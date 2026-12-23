@@ -1596,6 +1596,19 @@ const PRELUDE_SOURCE: &str = concat!(
     include_str!("builtins/bindings.ts"),
 );
 
+/// Where the prelude's own timers, globals and bindings start in [PRELUDE_SOURCE]: what is
+/// before them is JavaScript's built-ins.
+#[cfg(target_family = "wasm")]
+const PRELUDE_HOST: usize = 0;
+#[cfg(not(target_family = "wasm"))]
+const PRELUDE_HOST: usize = PRELUDE_SOURCE.len()
+    - include_str!("builtins/timers.ts").len()
+    - include_str!("builtins/global.ts").len()
+    - include_str!("builtins/versions.ts").len()
+    - include_str!("builtins/intrinsics.ts").len()
+    - include_str!("builtins/primordials.ts").len()
+    - include_str!("builtins/bindings.ts").len();
+
 /// A compiled program and what the lints reported about it.
 #[derive(Debug)]
 pub struct Compiled {
@@ -4220,6 +4233,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 .copied()
                 .unwrap_or_else(|| desugar::param_length(params.iter().copied())),
             constructible: !function.is_generator && !function.is_async,
+            method: false,
             fresh: false,
             generator: function.is_generator,
             is_async: function.is_async,
@@ -4364,6 +4378,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             name: name.into(),
             display: String::new(),
             file: String::new(),
+            shown: Shown::Helper,
             locals: 0,
             captures: 0,
             rest: false,
@@ -4429,6 +4444,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 name: vela_ir::ASYNC_ENTRY.into(),
                 display: String::new(),
                 file: String::new(),
+                shown: Shown::Helper,
                 locals: 0,
                 captures: 0,
                 rest: false,
@@ -4467,6 +4483,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 name: APPLY.into(),
                 display: String::new(),
                 file: String::new(),
+                shown: Shown::Helper,
                 locals: 0,
                 captures: 0,
                 rest: false,
@@ -4507,6 +4524,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 name: name.into(),
                 display: String::new(),
                 file: String::new(),
+                shown: Shown::Helper,
                 // The captured cell is local 0, never read here: the VM reads it from the
                 // closure.
                 locals: 1,
@@ -4572,6 +4590,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 name: TURN.into(),
                 display: String::new(),
                 file: String::new(),
+                shown: Shown::Helper,
                 locals: 0,
                 captures: 0,
                 rest: false,
@@ -4665,21 +4684,47 @@ impl Context<'_> {
         own.get(name).or_else(shared).copied()
     }
 
-    /// The file traces show for function `name`, shown as `display`.
-    fn file_of(&self, name: &str, display: &str) -> String {
+    /// The file of function `name`, called `display`, and what traces show of it.
+    fn place_of(&self, name: &str, display: &str, meta: &Meta) -> (String, Shown) {
         let source = self.source;
-        if display == "process.processTicksAndRejections" {
-            // Node's tick checkpoint is this frame (`at process.processTicksAndRejections`),
-            // which `util.callbackify` checks for. The rest of the prelude stays frameless.
-            "node:internal/process/task_queues".into()
-        } else if self.prelude
-            || source.name.starts_with("vela:")
-            || source.name.starts_with("host:vela:node/")
-            || (source.commonjs && commonjs_wrapper(name))
+        let shown = if self.prelude {
+            self.shown_built_in(display, meta)
+        } else if source.name == "host:node:internal/intl.ts"
+            || source.name.starts_with("host:node:internal/intl/")
+            || source.name == "host:node:internal/temporal.ts"
         {
-            // No frame: the library's code, Vela's stand-ins for Node's C++ bindings
-            // (`vela:node/*`), whose frames Node's traces cannot have, and the wrappers
-            // Vela puts around CommonJS.
+            // Whatever a program calls of these is a built-in; what that calls in turn
+            // has no frame (see [Shown::BuiltIn]).
+            if meta.js_name.is_empty() { Shown::Native } else { Shown::BuiltIn }
+        } else if source.name.starts_with("vela:")
+            || source.name.starts_with("host:vela:node/")
+            || source.name == "host:node:internal/wasm.ts"
+        {
+            Shown::Native
+        } else if source.commonjs && commonjs_wrapper(name) {
+            Shown::Helper
+        } else if source.name == "host:node:internal/bootstrap/node.ts" && display == "eval" {
+            Shown::BuiltIn
+        } else if source.name.starts_with("host:")
+            && display != "<module>"
+            && !display.starts_with("new ")
+            && meta.source.is_none_or(|span| span.is_dummy())
+        {
+            // A function made for a host export that is read as a value (`host_value_text`).
+            Shown::Native
+        } else {
+            Shown::Place
+        };
+        // The prelude's that Node has in its library. Its tick checkpoint is a frame which
+        // `util.callbackify` checks for.
+        let in_node = match display {
+            "process.processTicksAndRejections" | "queueMicrotask" | "nextTick" => "node:internal/process/task_queues",
+            "setTimeout" | "setInterval" | "setImmediate" => "node:timers",
+            _ => "",
+        };
+        let file = if self.prelude && !in_node.is_empty() {
+            return (in_node.into(), Shown::Place);
+        } else if shown != Shown::Place {
             String::new()
         } else if let Some(id) = source.name.strip_prefix("host:") {
             // A built-in's frames name it as Node does: `node:fs`, not its source file.
@@ -4689,6 +4734,33 @@ impl Context<'_> {
             modules::file_url(&source.name)
         } else {
             source.name.clone()
+        };
+        (file, shown)
+    }
+
+    /// What traces show of the prelude's function `display`. What programs can call is
+    /// written as methods, classes and constructor functions there; the other functions
+    /// are what it uses itself.
+    fn shown_built_in(&self, display: &str, meta: &Meta) -> Shown {
+        let host = meta
+            .source
+            .and_then(|span| span.lo.0.checked_sub(self.source.file.start.0))
+            .is_none_or(|at| at as usize >= PRELUDE_HOST);
+        let made = display.strip_prefix("new ");
+        match display {
+            // V8's own code for these has no frame.
+            "apply" | "call" | "construct" | "new Array" | "new Proxy" => Shown::Helper,
+            "Error.captureStackTrace" => Shown::Native,
+            // An error is made where `new` is.
+            _ if made.is_some_and(|class| class.ends_with("Error")) => Shown::Native,
+            _ if !host
+                && (meta.method
+                    || made.is_some()
+                    || meta.constructible && display.starts_with(|first: char| first.is_ascii_uppercase())) =>
+            {
+                Shown::BuiltIn
+            }
+            _ => Shown::Helper,
         }
     }
 
@@ -4699,8 +4771,10 @@ impl Context<'_> {
 
 /// A function to compile when it is called (see [late]): all of it but its code.
 fn stub(name: String, display: String, meta: &Meta, captures: u32, context: &Context<'_>) -> Function {
+    let (file, shown) = context.place_of(&name, &display, meta);
     Function {
-        file: context.file_of(&name, &display),
+        file,
+        shown,
         name,
         display,
         locals: captures,
@@ -5304,6 +5378,8 @@ struct Meta {
     js_name: String,
     length: u32,
     constructible: bool,
+    /// Written as a method or an accessor, in a class or an object.
+    method: bool,
     fresh: bool,
     generator: bool,
     /// An async function: its body runs inside a `try` that rejects its promise, and
@@ -5630,12 +5706,13 @@ impl<'a> Builder<'a> {
     /// The generic copy's function, with the typed copy's blocks placed first as the entry.
     fn into_functions(mut self, mut fast: Vec<Block>, type_slots: Vec<TypeSlot>) -> Vec<Function> {
         fast.append(&mut self.blocks);
-        let file = self.context.file_of(&self.name, &self.display);
+        let (file, shown) = self.context.place_of(&self.name, &self.display, &self.meta);
         let source = self.context.text_of(&self.meta);
         self.children.push(Function {
             name: self.name,
             display: self.display,
             file,
+            shown,
             locals: self.locals,
             captures: self.captures,
             rest: self.rest,
@@ -6418,6 +6495,7 @@ impl<'a> Builder<'a> {
                 js_name: exact_name.unwrap_or_else(|| js_name(&display)),
                 length: length.unwrap_or_else(|| desugar::param_length(params.iter().copied())),
                 constructible,
+                method: binds_this && !constructible,
                 fresh: true,
                 generator,
                 is_async,
@@ -9711,6 +9789,13 @@ impl<'a> Builder<'a> {
                     if let Some(name) = static_key(&method.key) {
                         // As V8 shows them in a stack: `Point.norm`, but `get x`.
                         let (hint, js_name) = match method.kind {
+                            // V8's own names for these functions.
+                            ast::MethodKind::Method if self.context.prelude && class_name == "DataView" => {
+                                (format!("DataView.prototype.{name}"), name)
+                            }
+                            ast::MethodKind::Getter if self.context.prelude && class_name == "DataView" => {
+                                (format!("get DataView.prototype.{name}"), format!("get {name}"))
+                            }
                             ast::MethodKind::Method => (format!("{class_name}.{name}"), name),
                             ast::MethodKind::Getter => (format!("get {name}"), format!("get {name}")),
                             ast::MethodKind::Setter => (format!("set {name}"), format!("set {name}")),

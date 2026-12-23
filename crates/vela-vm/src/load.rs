@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use vela_ir::{
     UnaryOp,
-    Block, Case, Function, Instruction, Loc, Module, NumericOp, Op, Reg, Target, Terminator, Type,
+    Block, Case, Function, Instruction, Loc, Module, NumericOp, Op, Reg, Shown, Target, Terminator, Type,
 };
 
 use crate::{Fault, RunError, immediate, switch, value::{MAX_SHORT, Units}};
@@ -559,7 +559,14 @@ impl Lazy {
         let mut debug = DebugInfo { locs, starts, ..DebugInfo::default() };
         input.list(|input| {
             let label = input.string()?.into();
-            debug.label(label, &input.string()?);
+            let file = input.string()?;
+            let shown = match input.u16()? {
+                n if n == Shown::Place as u16 => Shown::Place,
+                n if n == Shown::BuiltIn as u16 => Shown::BuiltIn,
+                n if n == Shown::Native as u16 => Shown::Native,
+                _ => Shown::Helper,
+            };
+            debug.label(label, &file, shown);
             Some(())
         })?;
         debug.names = input.list(|input| Some(input.string()?.into()))?;
@@ -573,7 +580,7 @@ impl Lazy {
         DebugInfo {
             locs: Locs { len: self.code_len, ..Locs::default() },
             starts: funcs.iter().take(functions).map(|info| info.get().entry).collect(),
-            labels: vec![(Box::from(""), Arc::from("")); functions],
+            labels: vec![(Box::from(""), Arc::from(""), Shown::Helper); functions],
             names: vec![Box::default(); functions],
             globals: Vec::new(),
             derived: Vec::new(),
@@ -587,8 +594,9 @@ pub(crate) struct DebugInfo {
     pub locs: Locs,
     /// Per function, in code order: where its code starts.
     pub starts: Vec<u32>,
-    /// Per function: the name traces show, and its file (empty for the prelude).
-    pub labels: Vec<(Box<str>, Arc<str>)>,
+    /// Per function: the name traces show, its file (empty for the library's), and what
+    /// traces show of it.
+    pub labels: Vec<(Box<str>, Arc<str>, Shown)>,
     /// Per function: its local slots' source names (empty when unnamed), a `NUL` after each.
     pub names: Vec<Box<str>>,
     /// The globals functions read: where the function starts, the global, its name there.
@@ -742,6 +750,9 @@ fn ends_with_method(name: &str, method: &str) -> bool {
 }
 
 impl StackFrame {
+    /// The file of a built-in's frame, as V8 writes it.
+    pub(crate) const NO_FILE: &str = "<anonymous>";
+
     /// Composes the head before ` (place)` from structured parts (V8 `SerializeJSStackFrame`).
     pub(crate) fn format_head(
         type_name: Option<&str>,
@@ -968,19 +979,20 @@ impl DebugInfo {
     }
 
     /// The next function's label and file. Neighbours share the file's name.
-    fn label(&mut self, label: Box<str>, file: &str) {
+    fn label(&mut self, label: Box<str>, file: &str, shown: Shown) {
         let file = match self.labels.last() {
-            Some((_, last)) if **last == *file => last.clone(),
+            Some((_, last, _)) if **last == *file => last.clone(),
             _ => file.into(),
         };
-        self.labels.push((label, file));
+        let shown = if file.is_empty() && shown == Shown::Place { Shown::Helper } else { shown };
+        self.labels.push((label, file, shown));
     }
 
     /// Adds what traces need of `function`, whose code starts at `entry`.
     fn function(&mut self, function: &Function, entry: u32) {
         self.starts.push(entry);
         self.globals.extend(function.global_names.iter().map(|(slot, name)| (entry, *slot, name.as_str().into())));
-        self.label(label(function), &function.file);
+        self.label(label(function), &function.file, function.shown);
         // By frame slot: the parameters, which no instruction names, are first.
         // Each is the variable it starts, if it has one.
         self.derived.extend(function.derived_this.map(|slot| (entry, function.blocks[0].params.len() as u32 + slot)));
@@ -1028,14 +1040,16 @@ impl DebugInfo {
         read.into_iter().find(|&&(_, global, _)| global == cell).map(|(.., name)| &**name)
     }
 
-    /// The frame for code at `pc`; `None` for the prelude and generated code.
-    pub(crate) fn frame(&self, pc: usize) -> Option<StackFrame> {
+    /// What traces show of the function at `pc`, and the frame for the code there: `None`
+    /// for what has none.
+    pub(crate) fn frame(&self, pc: usize) -> Option<(Shown, Option<StackFrame>)> {
         let func = self.starts.partition_point(|&start| start as usize <= pc);
-        let (function, file) = self.labels.get(func.checked_sub(1)?)?;
-        if file.is_empty() {
-            return None;
-        }
-        let loc = self.locs.get(pc);
+        let (function, file, shown) = self.labels.get(func.checked_sub(1)?)?;
+        let (file, loc) = match shown {
+            Shown::Place => (&**file, self.locs.get(pc)),
+            Shown::BuiltIn => (StackFrame::NO_FILE, Loc::default()),
+            Shown::Helper | Shown::Native => return Some((*shown, None)),
+        };
         let label = function.as_ref();
         let (is_constructor, fn_name, is_toplevel) = if let Some(rest) = label.strip_prefix("new ") {
             let name = (!rest.is_empty() && rest != "<anonymous>").then(|| rest.to_string());
@@ -1045,7 +1059,7 @@ impl DebugInfo {
         } else {
             (false, Some(label.to_string()), true)
         };
-        Some(StackFrame::from_parts(
+        let frame = StackFrame::from_parts(
             None,
             fn_name,
             None,
@@ -1057,7 +1071,8 @@ impl DebugInfo {
             false,
             is_toplevel,
             false,
-        ))
+        );
+        Some((*shown, Some(frame)))
     }
 }
 
@@ -1210,9 +1225,10 @@ impl Lowered {
         debug.locs.write(&mut tables);
         tables.u32s(&debug.starts);
         tables.len(debug.labels.len());
-        for (label, file) in &debug.labels {
+        for (label, file, shown) in &debug.labels {
             tables.str(label);
             tables.str(file);
+            tables.u16(*shown as u16);
         }
         tables.len(debug.names.len());
         for names in &debug.names {

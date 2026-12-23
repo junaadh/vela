@@ -171,14 +171,31 @@ impl Loc {
     }
 }
 
+/// What stack traces show of a function.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Shown {
+    /// Its place in its file. One without a file is a [Shown::Helper].
+    #[default]
+    Place,
+    /// A built-in that programs call (`JSON.parse`): its name and no place, when the
+    /// library did not call it itself.
+    BuiltIn,
+    /// Nothing: code the library or the compiler calls on the way.
+    Helper,
+    /// Nothing, and nothing of the built-ins it calls: it stands in for code that Node
+    /// has in C++.
+    Native,
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Function {
     pub name: String,
     /// The name stack traces show (`area`, `Point.norm`, `new Point`). Empty: `name`.
     pub display: String,
-    /// The source file the function came from, for locations. Empty when unknown; stack
-    /// traces leave out functions without one (the built-in prelude).
+    /// The source file the function came from, for locations. Empty when unknown and for
+    /// the library's (see `shown`).
     pub file: String,
+    pub shown: Shown,
     pub locals: u32,
     pub captures: u32,
     /// The last parameter is a rest parameter: it receives the remaining arguments as an

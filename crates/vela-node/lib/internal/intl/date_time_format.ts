@@ -1704,13 +1704,12 @@ export function installDateTimeFormatPrototype(prototype: object, DateTimeFormat
     format(this: unknown): (date?: unknown) => string {
       const s = unwrapFormat(this);
       if (s.boundFormat === undefined) {
-        const bound = (date?: unknown): string => {
+        // Without a name, as the specification has it: no frame either.
+        s.boundFormat = { '': (date?: unknown): string => {
           const kind = temporalKind(date);
           if (kind !== 0) return formatText(temporalSlots(s, kind, date), temporal.epochMilliseconds(date as object));
           return formatText(s, toTimeValue(date));
-        };
-        ObjectDefineProperty(bound, 'name', { __proto__: null, value: '' });
-        s.boundFormat = bound;
+        } }[''];
       }
       return s.boundFormat;
     },

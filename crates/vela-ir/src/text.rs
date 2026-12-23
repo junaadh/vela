@@ -64,6 +64,16 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
                 parts.next();
                 display = self::name(required(&mut parts)?)?;
             }
+            let mut shown = Shown::default();
+            if parts.as_slice().first().is_some_and(|part| *part == "shown") {
+                parts.next();
+                shown = match required(&mut parts)? {
+                    "builtin" => Shown::BuiltIn,
+                    "helper" => Shown::Helper,
+                    "native" => Shown::Native,
+                    other => return Err(format!("unknown kind of frame `{other}`").into()),
+                };
+            }
             let mut js_name = String::new();
             if parts.as_slice().first().is_some_and(|part| *part == "jsname") {
                 parts.next();
@@ -137,6 +147,7 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
                 name,
                 display,
                 file,
+                shown,
                 locals,
                 captures,
                 rest,
@@ -933,6 +944,12 @@ pub fn print(module: &Module) -> String {
         }
         if !function.display.is_empty() {
             write!(out, " display {}", quote(function.display.encode_utf16())).unwrap();
+        }
+        match function.shown {
+            Shown::Place => {}
+            Shown::BuiltIn => out.push_str(" shown builtin"),
+            Shown::Helper => out.push_str(" shown helper"),
+            Shown::Native => out.push_str(" shown native"),
         }
         if !function.js_name.is_empty() {
             write!(out, " jsname {}", quote(function.js_name.encode_utf16())).unwrap();

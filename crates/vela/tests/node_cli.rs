@@ -1355,3 +1355,8 @@ fn sockets_behave_as_in_node() {
 fn http_behaves_as_in_node() {
     fixture_agrees("http_port", include_str!("fixtures/http_port.txt"));
 }
+
+#[test]
+fn built_ins_have_the_frames_node_shows() {
+    fixture_agrees("builtin_frames", include_str!("fixtures/builtin_frames.txt"));
+}

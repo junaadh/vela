@@ -3662,6 +3662,8 @@ handlers! {
         let import = ops[args as usize];
         let (base, top) = (cx.base, cx.top);
         let argc = cx.vm.pass_args(program, args + 1, base, top);
+        // Where a trace finds this frame, should the host call JavaScript.
+        cx.vm.fault_pc = pc;
         let host_error = |message: String| {
             let (module, export) = &program.imports[(import - program.import_base) as usize];
             RunError::Host {

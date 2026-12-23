@@ -7941,6 +7941,21 @@ impl Heap {
             V::Symbol(id) => self.symbols.get(id as usize).map(|&(_, atom)| atom),
             _ => None,
         };
+        // What made an object names it before its tag does, as in V8: the constructor its own
+        // prototype has. Not `Object`.
+        if let V::Object(index) = receiver.unpack()
+            && let Some(rec) = self.objects.get(index)
+            && let proto = self.shapes.proto(rec.shape)
+            && self.intrinsics[OBJECT_PROTO] != Val::object(proto)
+            && let Some(rec) = self.objects.get(proto)
+            && let Some(ctor_atom) = ctor_atom
+            && let Some((slot, flags)) = self.shapes.peek(rec.shape, ctor_atom)
+            && flags & shape::ACCESSOR == 0
+            && let Some(func) = self.ctor_func(self.slots.data[(rec.start + slot) as usize])
+            && has_fn_name(func)
+        {
+            return Ok(ReceiverTypeKey::FnId(func));
+        }
         if let Some(found) = self.walk_receiver_protos(receiver, |_, rec| {
             if let Some(tag_atom) = tag_atom
                 && let Some((slot, flags)) = self.shapes.peek(rec.shape, tag_atom)

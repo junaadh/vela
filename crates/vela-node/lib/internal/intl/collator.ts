@@ -178,12 +178,12 @@ export function installCollatorPrototype(prototype: object, Collator: Function):
       const s = slots.get(this as object) as Slots;
       if (s.boundCompare === undefined) {
         const asked = optionsNumber(s);
-        const bound = (a?: unknown, b?: unknown): number => {
+        // Without a name, as the specification has it: no frame either.
+        const bound = { '': (a?: unknown, b?: unknown): number => {
           const left = typeof a === 'string' ? a : toStringOption(a);
           const right = typeof b === 'string' ? b : toStringOption(b);
           return __vela_native('collate', left, right, asked);
-        };
-        ObjectDefineProperty(bound, 'name', { __proto__: null, value: '' });
+        } }[''];
         ObjectDefineProperty(bound, 'length', { __proto__: null, value: 2 });
         s.boundCompare = bound;
       }

@@ -909,9 +909,8 @@ export function installNumberFormatPrototype(prototype: object, NumberFormat: Fu
     format(this: unknown): (value?: unknown) => string {
       const s = unwrapFormat(this);
       if (s.boundFormat === undefined) {
-        const bound = (value?: unknown): string => formatNumber(s, value);
-        ObjectDefineProperty(bound, 'name', { __proto__: null, value: '' });
-        s.boundFormat = bound;
+        // Without a name, as the specification has it: no frame either.
+        s.boundFormat = { '': (value?: unknown): string => formatNumber(s, value) }[''];
       }
       return s.boundFormat;
     },

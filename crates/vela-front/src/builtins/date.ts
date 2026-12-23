@@ -547,30 +547,31 @@ __vela_native("defineProperty", Date, "length", 7, 4);
 __vela_native("defineProperty", Date.prototype, "toGMTString", Date.prototype.toUTCString, 5);
 
 // Date.prototype[Symbol.toPrimitive](hint): a string first for "string" and "default".
-const dateToPrimitive = function (this: unknown, hint: unknown): unknown {
-  if (!isObject(this)) {
-    throw new TypeError("Date.prototype [ @@toPrimitive ] called on non-object");
-  }
-  let order: string[];
-  if (hint === "string" || hint === "default") {
-    order = ["toString", "valueOf"];
-  } else if (hint === "number") {
-    order = ["valueOf", "toString"];
-  } else {
-    throw new TypeError("Invalid hint: " + shownText(hint));
-  }
-  for (const name of order) {
-    const method = (this as Properties)[name];
-    if (typeof method === "function") {
-      const result = __vela_call(method, this);
-      if (isPrimitive(result)) {
-        return result;
+const dateToPrimitive = {
+  "[Symbol.toPrimitive]"(this: unknown, hint: unknown): unknown {
+    if (!isObject(this)) {
+      throw new TypeError("Date.prototype [ @@toPrimitive ] called on non-object");
+    }
+    let order: string[];
+    if (hint === "string" || hint === "default") {
+      order = ["toString", "valueOf"];
+    } else if (hint === "number") {
+      order = ["valueOf", "toString"];
+    } else {
+      throw new TypeError("Invalid hint: " + shownText(hint));
+    }
+    for (const name of order) {
+      const method = (this as Properties)[name];
+      if (typeof method === "function") {
+        const result = __vela_call(method, this);
+        if (isPrimitive(result)) {
+          return result;
+        }
       }
     }
-  }
-  throw new TypeError("Cannot convert object to primitive value");
-};
-__vela_native("defineProperty", dateToPrimitive, "name", "[Symbol.toPrimitive]", 4);
+    throw new TypeError("Cannot convert object to primitive value");
+  },
+}["[Symbol.toPrimitive]"];
 __vela_native("defineProperty", Date.prototype, Symbol.toPrimitive, dateToPrimitive, 4);
 
 // For `JSON.stringify`, which writes a `Date` itself while this still holds.
