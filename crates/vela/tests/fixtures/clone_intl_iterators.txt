@@ -1,0 +1,71 @@
+intl tag NumberFormat [object Intl.NumberFormat] NumberFormat
+intl clone NumberFormat throws DataCloneError #<NumberFormat> could not be cloned.
+intl tag DateTimeFormat [object Intl.DateTimeFormat] DateTimeFormat
+intl clone DateTimeFormat throws DataCloneError #<DateTimeFormat> could not be cloned.
+intl tag Collator [object Intl.Collator] Collator
+intl clone Collator throws DataCloneError #<Collator> could not be cloned.
+intl tag PluralRules [object Intl.PluralRules] PluralRules
+intl clone PluralRules throws DataCloneError #<PluralRules> could not be cloned.
+intl tag RelativeTimeFormat [object Intl.RelativeTimeFormat] RelativeTimeFormat
+intl clone RelativeTimeFormat throws DataCloneError #<RelativeTimeFormat> could not be cloned.
+intl tag ListFormat [object Intl.ListFormat] ListFormat
+intl clone ListFormat throws DataCloneError #<ListFormat> could not be cloned.
+intl tag DisplayNames [object Intl.DisplayNames] DisplayNames
+intl clone DisplayNames throws DataCloneError #<DisplayNames> could not be cloned.
+intl tag Locale [object Intl.Locale] Locale
+intl clone Locale throws DataCloneError [object Intl.Locale] could not be cloned.
+intl tag Segmenter [object Intl.Segmenter] Segmenter
+intl clone Segmenter throws DataCloneError #<Segmenter> could not be cloned.
+intl tag DurationFormat [object Intl.DurationFormat] DurationFormat
+intl clone DurationFormat throws DataCloneError #<DurationFormat> could not be cloned.
+intl subclass NumberFormat throws DataCloneError #<NF> could not be cloned.
+intl inherit NumberFormat {}
+iter tag array values [object Array Iterator] Iterator
+iter clone array values throws DataCloneError [object Array Iterator] could not be cloned.
+iter tag array keys [object Array Iterator] Iterator
+iter clone array keys throws DataCloneError [object Array Iterator] could not be cloned.
+iter tag array entries [object Array Iterator] Iterator
+iter clone array entries throws DataCloneError [object Array Iterator] could not be cloned.
+iter tag typed values [object Array Iterator] Iterator
+iter clone typed values throws DataCloneError [object Array Iterator] could not be cloned.
+iter tag string [object String Iterator] Iterator
+iter clone string throws DataCloneError [object String Iterator] could not be cloned.
+iter tag map keys [object Map Iterator] Iterator
+iter clone map keys throws DataCloneError [object Map Iterator] could not be cloned.
+iter tag map values [object Map Iterator] Iterator
+iter clone map values throws DataCloneError [object Map Iterator] could not be cloned.
+iter tag map entries [object Map Iterator] Iterator
+iter clone map entries throws DataCloneError [object Map Iterator] could not be cloned.
+iter tag set values [object Set Iterator] Iterator
+iter clone set values throws DataCloneError [object Set Iterator] could not be cloned.
+iter tag set keys [object Set Iterator] Iterator
+iter clone set keys throws DataCloneError [object Set Iterator] could not be cloned.
+iter tag set entries [object Set Iterator] Iterator
+iter clone set entries throws DataCloneError [object Set Iterator] could not be cloned.
+iter tag regexp string [object RegExp String Iterator] Iterator
+iter clone regexp string throws DataCloneError [object RegExp String Iterator] could not be cloned.
+iter tag helper map [object Iterator Helper] Iterator
+iter clone helper map throws DataCloneError [object Iterator Helper] could not be cloned.
+iter tag helper filter [object Iterator Helper] Iterator
+iter clone helper filter throws DataCloneError [object Iterator Helper] could not be cloned.
+iter tag helper take [object Iterator Helper] Iterator
+iter clone helper take throws DataCloneError [object Iterator Helper] could not be cloned.
+iter tag helper drop [object Iterator Helper] Iterator
+iter clone helper drop throws DataCloneError [object Iterator Helper] could not be cloned.
+iter tag helper flatMap [object Iterator Helper] Iterator
+iter clone helper flatMap throws DataCloneError [object Iterator Helper] could not be cloned.
+iter tag helper concat [object Iterator Helper] Iterator
+iter clone helper concat throws DataCloneError [object Iterator Helper] could not be cloned.
+iter tag iterator from [object Array Iterator] Iterator
+iter clone iterator from throws DataCloneError [object Array Iterator] could not be cloned.
+iter tag iterator from plain [object Iterator] Iterator
+iter clone iterator from plain throws DataCloneError [object Object] could not be cloned.
+iter tag generator [object Generator] 
+iter clone generator throws DataCloneError [object Generator] could not be cloned.
+iter tag async generator [object AsyncGenerator] 
+iter clone async generator throws DataCloneError [object AsyncGenerator] could not be cloned.
+iter tag segment iterator [object Segmenter String Iterator] Iterator
+iter clone segment iterator throws DataCloneError [object Segmenter String Iterator] could not be cloned.
+class throwing tag {"a":1}
+plain throwing tag {"a":1}
+arguments throwing tag throws DataCloneError #<Object> could not be cloned.

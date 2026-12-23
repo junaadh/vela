@@ -1,0 +1,17 @@
+{"timeStyle":"short"} |date 02:05 PM |pt 2:05 PM |i 2:05 PM |ym TypeError |md TypeError |pd TypeError
+{"timeStyle":"medium","hourCycle":"h23"} |date 14:05:00 |pt 14:05:00 |i 14:05:00 |ym TypeError |md TypeError |pd TypeError
+{"timeStyle":"long"} |date 02:05:00 PM UTC |pt 2:05:00 PM |i 2:05:00 PM UTC |ym TypeError |md TypeError |pd TypeError
+{"month":"numeric"} |date 1 |pt TypeError |i 1 |ym 1 |md 1 |pd 1
+{"month":"2-digit"} |date 01 |pt TypeError |i 01 |ym 01 |md 01 |pd 01
+{"dateStyle":"short"} |date 2020-01-01 |pt TypeError |i 2020-01-01 |ym 2020-01 |md 01-01 |pd 2020-01-01
+{"month":"short"} |date Jan |pt TypeError |i Jan |ym Jan |md Jan |pd Jan
+{"month":"numeric","day":"numeric"} |date 01-01 |pt TypeError |i 01-01 |ym 01 |md 01-01 |pd 01-01
+{"year":"numeric","month":"numeric"} |date 2020-01 |pt TypeError |i 2020-01 |ym 2020-01 |md 01 |pd 2020-01
+{"month":"numeric","weekday":"short"} |date Wed, 1 |pt TypeError |i Wed, 1 |ym 1 |md 1 |pd Wed, 1
+{"day":"numeric"} |date 1 |pt TypeError |i 1 |ym TypeError |md 1 |pd 1
+{"hour":"2-digit","minute":"2-digit"} |date 02:05 PM |pt 2:05 PM |i 2:05 PM |ym TypeError |md TypeError |pd TypeError
+{"dateStyle":"short","timeStyle":"short"} |date 2020-01-01, 02:05 PM |pt TypeError |i 2020-01-01, 2:05 PM |ym TypeError |md TypeError |pd TypeError
+h23 {"timeStyle":"short","hourCycle":"h23"} 09:05 | 09:05
+h23 {"hour":"2-digit","minute":"2-digit","hourCycle":"h23"} 09:05 | 09:05
+h12 {"timeStyle":"short","hourCycle":"h12"} 9:05 AM | 9:05 AM
+h12 {"hour":"2-digit","minute":"2-digit","hourCycle":"h12"} 9:05 AM | 9:05 AM

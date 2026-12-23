@@ -1,0 +1,8 @@
+{"month":"numeric"} 6 | 10 | 6 | 13
+{"month":"2-digit"} 06 | 10 | 06 | 13
+{"month":"narrow"} 7 | 11 | 6 | 13
+{"month":"numeric","day":"numeric"} 29 Adar | 12 Tamuz | 21 Adar I | 12 Elul
+{"month":"2-digit","year":"numeric"} Adar 5783 | Tamuz 5783 | Adar I 5784 | Elul 5784
+{"month":"narrow","day":"numeric"} 29 7 | 12 11 | 21 6 | 12 13
+{"month":"narrow","year":"numeric"} 7 5783 | 11 5783 | 6 5784 | 13 5784
+{"month":"narrow","weekday":"short"} Wed (month: 7) | Sat (month: 11) | Fri (month: 6) | Sun (month: 13)

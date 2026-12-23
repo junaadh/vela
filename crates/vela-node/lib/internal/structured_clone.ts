@@ -20,7 +20,6 @@ import { codes } from 'node:internal/errors';
 import { exoticProxies } from 'node:internal/util';
 import { isMarkedUncloneable, programMarked } from 'node:internal/uncloneable';
 import {
-  isArgumentsObject,
   isArrayBuffer,
   isBigIntObject,
   isBooleanObject,
@@ -57,6 +56,7 @@ const {
   ArrayBufferPrototypeGetMaxByteLength,
   ArrayBufferPrototypeGetResizable,
   ArrayIteratorPrototype,
+  AsyncIteratorPrototype,
   BigInt64Array,
   BigIntPrototypeValueOf,
   BigUint64Array,
@@ -75,6 +75,7 @@ const {
   Int8Array,
   Int16Array,
   Int32Array,
+  IteratorHelperPrototype,
   Map,
   MapPrototypeEntries,
   MapIteratorPrototypeNext,
@@ -95,6 +96,7 @@ const {
   RegExp,
   RegExpPrototypeGetFlags,
   RegExpPrototypeGetSource,
+  RegExpStringIteratorPrototype,
   SafeMap,
   SafeSet,
   Set,
@@ -106,10 +108,12 @@ const {
   SharedArrayBufferPrototypeGetGrowable,
   SharedArrayBufferPrototypeGetMaxByteLength,
   String,
+  StringIteratorPrototype,
   StringPrototypeCharCodeAt,
   StringPrototypeValueOf,
   SymbolIterator,
   SymbolPrototypeToString,
+  SymbolToStringTag,
   SyntaxError,
   TypeError,
   Uint8Array,
@@ -117,8 +121,22 @@ const {
   Uint16Array,
   Uint32Array,
   URIError,
+  WrapForValidIteratorPrototype,
   SafeWeakSet,
 } = primordials;
+
+const intlClassNames = [
+  'Collator',
+  'DateTimeFormat',
+  'DisplayNames',
+  'DurationFormat',
+  'ListFormat',
+  'Locale',
+  'NumberFormat',
+  'PluralRules',
+  'RelativeTimeFormat',
+  'Segmenter',
+] as const;
 
 const { getProxyDetails } = internalBinding('util');
 
@@ -165,10 +183,18 @@ export function cloneLabel(value: unknown): string {
   if (t === 'symbol') return SymbolPrototypeToString(value as symbol);
   if (isSymbolObject(value)) return '[object Symbol]';
   if (isProxy(value)) return ArrayIsArray(value) ? '[object Array]' : '#<Object>';
-  if (isGeneratorObject(value)) return '[object Generator]';
-  if (isMapIterator(value) || isSetIterator(value) || isArrayIterator(value)) {
-    return ObjectPrototypeToString(value);
+  if (isGeneratorObject(value)) {
+    return isAsyncGeneratorObject(value) ? '[object AsyncGenerator]' : '[object Generator]';
   }
+  if (isMapIterator(value)) return '[object Map Iterator]';
+  if (isSetIterator(value)) return '[object Set Iterator]';
+  if (isArrayIterator(value)) return '[object Array Iterator]';
+  if (hasDirectProto(value, StringIteratorPrototype)) return '[object String Iterator]';
+  if (hasDirectProto(value, RegExpStringIteratorPrototype)) return '[object RegExp String Iterator]';
+  if (hasDirectProto(value, IteratorHelperPrototype)) return '[object Iterator Helper]';
+  if (hasDirectProto(value, WrapForValidIteratorPrototype)) return '[object Object]';
+  const segmented = segmentLabel(value);
+  if (segmented !== undefined) return segmented;
   if (isTypedArray(value) && __vela_native('viewOutOfBounds', value as object)) return '[object Object]';
   if (isDataView(value) && __vela_native('viewOutOfBounds', value as object)) return '[object Object]';
   if (isWeakMap(value)) return '#<WeakMap>';
@@ -176,16 +202,65 @@ export function cloneLabel(value: unknown): string {
   if (isWeakRef(value)) return '#<WeakRef>';
   if (isFinalizationRegistry(value)) return '#<FinalizationRegistry>';
   if (isPromise(value)) return '#<Promise>';
-  if (isArgumentsObject(value) || value === globalThis) return '#<Object>';
+  if (isArgumentsClone(value) || value === globalThis) return '#<Object>';
   if (isDisposable(value)) return '#<DisposableStack>';
-  if (isIntl(value, 'Collator')) return '#<Collator>';
-  if (isIntl(value, 'Segmenter')) return '#<Segmenter>';
+  const intl = intlClass(value);
+  if (intl !== undefined) return intl;
   const text = ObjectPrototypeToString(value);
   return text === '[object Object]' ? '#<Object>' : text;
 }
 
+function hasDirectProto(value: unknown, proto: object): boolean {
+  return value !== null && typeof value === 'object' && ObjectGetPrototypeOf(value) === proto;
+}
+
 function isArrayIterator(value: unknown): boolean {
-  return value !== null && typeof value === 'object' && ObjectGetPrototypeOf(value) === ArrayIteratorPrototype;
+  return hasDirectProto(value, ArrayIteratorPrototype);
+}
+
+function isAsyncGeneratorObject(value: unknown): boolean {
+  if (!isGeneratorObject(value) || value === null || typeof value !== 'object') return false;
+  let proto = ObjectGetPrototypeOf(value);
+  while (proto !== null) {
+    if (proto === AsyncIteratorPrototype) return true;
+    proto = ObjectGetPrototypeOf(proto);
+  }
+  return false;
+}
+
+/**
+ * Arguments objects, without reading a user `Symbol.toStringTag` getter. Theirs is not
+ * enumerable, which a tag a literal writes is.
+ */
+function isArgumentsClone(value: unknown): boolean {
+  if (value === null || typeof value !== 'object') return false;
+  const desc = ObjectGetOwnPropertyDescriptor(value, SymbolToStringTag);
+  return desc !== undefined && desc.value === 'Arguments' && desc.enumerable === false;
+}
+
+interface Segmenter {
+  segment(input: string): object;
+}
+
+let segmentsPrototype: object | null = null;
+let segmentIteratorPrototype: object | null = null;
+
+/** What a clone says of an Intl segments object or its iterator. */
+function segmentLabel(value: unknown): string | undefined {
+  if (value === null || typeof value !== 'object') return undefined;
+  if (segmentsPrototype === null) {
+    const flags = __vela_native('propertyFlags', globalThis, 'Intl');
+    if (flags < 0 || (flags & 16) !== 0) return undefined;
+    const intl = ReflectGet(globalThis, 'Intl') as { Segmenter?: new () => Segmenter } | undefined;
+    if (intl === undefined || intl.Segmenter === undefined) return undefined;
+    const segments = new intl.Segmenter().segment('');
+    segmentsPrototype = ObjectGetPrototypeOf(segments);
+    const iterate = ReflectGet(segments, SymbolIterator) as () => object;
+    segmentIteratorPrototype = ObjectGetPrototypeOf(ReflectApply(iterate, segments, []));
+  }
+  const proto = ObjectGetPrototypeOf(value);
+  if (proto === segmentsPrototype) return '#<Object>';
+  return proto === segmentIteratorPrototype ? '[object Segmenter String Iterator]' : undefined;
 }
 
 function isDisposable(value: unknown): boolean {
@@ -201,21 +276,29 @@ function isDisposable(value: unknown): boolean {
   }
 }
 
-function isIntl(value: unknown, name: 'Collator' | 'Segmenter'): boolean {
+/** What a clone says of an instance of an Intl class, or of a subclass of one. */
+function intlClass(value: unknown): string | undefined {
   // A lazy Intl is still an EXPORT accessor. Reading it would load the module;
-  // no Collator or Segmenter exists until something has already loaded Intl.
+  // no Intl instance exists until something has already loaded Intl.
   const flags = __vela_native('propertyFlags', globalThis, 'Intl');
-  if (flags < 0 || (flags & 16) !== 0) return false;
+  if (flags < 0 || (flags & 16) !== 0) return undefined;
   const intl = ReflectGet(globalThis, 'Intl') as Record<string, { prototype: object }> | undefined;
-  if (intl === undefined || value === null || typeof value !== 'object') return false;
-  const ctor = intl[name];
-  if (ctor === undefined) return false;
-  let proto = ObjectGetPrototypeOf(value);
+  if (intl === undefined || value === null || typeof value !== 'object') return undefined;
+  const first = ObjectGetPrototypeOf(value);
+  let proto = first;
   while (proto !== null) {
-    if (proto === ctor.prototype) return true;
+    for (let i = 0; i < intlClassNames.length; i++) {
+      const name = intlClassNames[i];
+      if (proto !== intl[name]?.prototype) continue;
+      if (name === 'Locale') return '[object Intl.Locale]';
+      const made = first === null || first === proto ? undefined : ownData(first, 'constructor')?.value;
+      return `#<${typeof made === 'function' ? made.name : name}>`;
+    }
+    // A subclass prototype names its constructor; an instance used as a prototype does not.
+    if (ownData(proto, 'constructor') === undefined) return undefined;
     proto = ObjectGetPrototypeOf(proto);
   }
-  return false;
+  return undefined;
 }
 
 function ownData(object: object, key: string): { value: unknown } | undefined {
@@ -362,8 +445,11 @@ export function isUncloneable(obj: object, kind: string): boolean {
   return (
     kind === 'proxy' || kind === 'symbol' || kind === 'weakmap' || kind === 'weakset' || kind === 'weakref' ||
     kind === 'finalization' || kind === 'promise' || isGeneratorObject(obj) || isMapIterator(obj) ||
-    isSetIterator(obj) || isArrayIterator(obj) || isArgumentsObject(obj) || isModuleNamespaceObject(obj) ||
-    isDisposable(obj) || isIntl(obj, 'Collator') || isIntl(obj, 'Segmenter') || temporal.kind(obj) !== 0 ||
+    isSetIterator(obj) || isArrayIterator(obj) || hasDirectProto(obj, StringIteratorPrototype) ||
+    hasDirectProto(obj, RegExpStringIteratorPrototype) || hasDirectProto(obj, IteratorHelperPrototype) ||
+    hasDirectProto(obj, WrapForValidIteratorPrototype) || segmentLabel(obj) !== undefined || isArgumentsClone(obj) ||
+    isModuleNamespaceObject(obj) ||
+    isDisposable(obj) || intlClass(obj) !== undefined || temporal.kind(obj) !== 0 ||
     obj === globalThis
   );
 }

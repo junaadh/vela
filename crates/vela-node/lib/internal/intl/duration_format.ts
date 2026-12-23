@@ -6,12 +6,14 @@ import {
   char,
   getStringOption,
   resolveLocale,
+  withKeywords,
   supportedLocalesOf as supportedLocalesOfShared,
   toNumberOption,
   toObject,
   toStringOption,
   unicodeTypeOk,
 } from 'node:internal/intl/common';
+import { ARABIC_DECIMAL, resolveNumbering } from 'node:internal/intl/numbering';
 import * as temporal from 'vela:node/temporal';
 import { unitListSeparator } from 'node:internal/intl/list_format';
 import {
@@ -173,19 +175,20 @@ function readFractionalDigits(options: object): number | undefined {
 
 export function initializeDurationFormat(locales: unknown, options: unknown): Slots {
   const requested = canonicalizeLocaleList(locales);
-  const locale = resolveLocale(requested);
   let opts: object;
   if (options === undefined) opts = ObjectCreate(null) as object;
   else opts = toObject(options, 'invalid_argument');
 
   getStringOption(opts, 'localeMatcher', ['lookup', 'best fit'], 'best fit', 'DurationFormat');
   const numberingRaw = ReflectGet(opts, 'numberingSystem');
-  let numberingSystem = 'latn';
+  let numberingOption: string | undefined;
   if (numberingRaw !== undefined) {
-    numberingSystem = toStringOption(numberingRaw);
-    if (!unicodeTypeOk(numberingSystem)) throw new RangeError('Invalid numberingSystem : ' + numberingSystem);
-    numberingSystem = StringPrototypeToLowerCase(numberingSystem);
+    numberingOption = toStringOption(numberingRaw);
+    if (!unicodeTypeOk(numberingOption)) throw new RangeError('Invalid numberingSystem : ' + numberingOption);
+    numberingOption = StringPrototypeToLowerCase(numberingOption);
   }
+  const numbering = resolveNumbering(requested, numberingOption);
+  const locale = withKeywords(resolveLocale(requested), undefined, undefined, numbering.keyword);
   const style = getStringOption(opts, 'style', ['long', 'short', 'narrow', 'digital'], 'short', 'DurationFormat') as string;
 
   const resolved: Record<string, string> = {};
@@ -231,7 +234,7 @@ export function initializeDurationFormat(locales: unknown, options: unknown): Sl
   return {
     numbers: [],
     locale,
-    numberingSystem,
+    numberingSystem: numbering.system,
     style,
     years: resolved.years,
     yearsDisplay: resolved.yearsDisplay,
@@ -419,7 +422,7 @@ function formatParts(s: Slots, duration: unknown, apart: boolean): DurationPart[
         (unit === 'seconds' || (unit === 'minutes' && isDigitalStyle(s.hours)));
       if (!joined) ArrayPrototypePush(groups, []);
       const group = groups[groups.length - 1];
-      if (joined) ArrayPrototypePush(group, { type: 'literal', value: ':' });
+      if (joined) ArrayPrototypePush(group, { type: 'literal', value: s.numberingSystem === 'arabext' ? ARABIC_DECIMAL : ':' });
       if (apart) {
         const number = formatNumberParts(format, value);
         for (let p = 0; p < number.length; p++) {

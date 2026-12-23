@@ -6,26 +6,18 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | | tests |
 |---|---|
 | total | 52505 |
-| pass | 44082 |
+| pass | 44269 |
 | skip | 1125 |
-| fail or not run | 7298 |
+| fail or not run | 7111 |
 
-## Commonest failures under test/built-ins/Temporal (last report)
+## Commonest failures under test/intl402/DurationFormat (last report)
 
 | tests | reason | e.g. |
 |---|---|---|
-| 9 | runtime RangeError: Temporal error: Time is ambiguous with MonthDay | built-ins/Temporal/PlainDate/prototype/toPlainDateTime/argument-string-time-designator-required-for-disambiguation.js |
-| 3 | runtime TestNError: "" is not a valid PlainYearMonth string Expected a RangeError to be thrown but no exception was thrown at all | built-ins/Temporal/PlainYearMonth/prototype/equals/argument-string-invalid.js |
-| 3 | runtime TestNError: Missing month throws TypeError before out-of-range year throws RangeError Expected a TypeError but got a RangeError | built-ins/Temporal/PlainDateTime/from/calendarresolvefields-error-ordering.js |
-| 2 | runtime TestNError: Expected a RangeError to be thrown but no exception was thrown at all | built-ins/Temporal/Duration/from/argument-string-invalid.js |
-| 1 | runtime TestNError: "" is invalid (first argument) Expected a RangeError to be thrown but no exception was thrown at all | built-ins/Temporal/PlainYearMonth/compare/argument-string-invalid.js |
-| 1 | runtime TestNError: "" is not a valid PlainMonthDay string Expected a RangeError to be thrown but no exception was thrown at all | built-ins/Temporal/PlainMonthDay/prototype/equals/argument-string-invalid.js |
-| 1 | runtime TestNError: "" not a valid PlainMonthDay string Expected a RangeError to be thrown but no exception was thrown at all | built-ins/Temporal/PlainMonthDay/from/fields-string.js |
-| 1 | runtime TestNError: "" should not be a valid ISO string for a PlainDate Expected a RangeError to be thrown but no exception was thrown at al | built-ins/Temporal/PlainDate/from/argument-string-invalid.js |
-| 1 | runtime TestNError: "" should not be a valid ISO string for a PlainTime Expected a RangeError to be thrown but no exception was thrown at al | built-ins/Temporal/PlainTime/from/argument-string-invalid.js |
-| 1 | runtime TestNError: "" should not be a valid ISO string for an Instant Expected a RangeError to be thrown but no exception was thrown at all | built-ins/Temporal/Instant/from/argument-string-invalid.js |
-| 1 | runtime TestNError: ISO year N is used to check leap year status: day result: Expected SameValue(«», «») to be true | built-ins/Temporal/PlainMonthDay/from/iso-year-used-only-for-overflow.js |
-| 1 | runtime TestNError: invalid date-time string (N-N-N[Bad/IANA/N]) Expected a RangeError to be thrown but no exception was thrown at all | built-ins/Temporal/PlainDateTime/from/argument-string-invalid.js |
+| 2 | runtime TestNError: Expected a TypeError to be thrown but no exception was thrown at all | intl402/DurationFormat/constructor-locales-invalid.js |
+| 1 | runtime TestNError: Actual [] and expected [sr] should have the same contents. | intl402/DurationFormat/supportedLocalesOf/locales-specific.js |
+| 1 | runtime TestNError: Duration is {"":N,"":N,"":N,"":N} Expected SameValue(«», «») to be true | intl402/DurationFormat/prototype/format/digital-style-with-hours-display-auto-with-zero-hour.js |
+| 1 | runtime TestNError: Object with length Expected SameValue(«», «») to be true | intl402/DurationFormat/constructor-locales-valid.js |
 
 ## By area
 
@@ -101,17 +93,17 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | intl402/BigInt | 7 | 0 | 11 |
 | intl402/Collator | 30 | 0 | 66 |
 | intl402/Date | 10 | 0 | 12 |
-| intl402/DateTimeFormat | 211 | 0 | 248 |
+| intl402/DateTimeFormat | 216 | 0 | 248 |
 | intl402/DisplayNames | 4 | 0 | 57 |
-| intl402/DurationFormat | 102 | 0 | 110 |
+| intl402/DurationFormat | 105 | 0 | 110 |
 | intl402/FallbackSymbol | 0 | 0 | 2 |
 | intl402/Intl | 1 | 0 | 66 |
 | intl402/ListFormat | 53 | 0 | 81 |
 | intl402/Locale | 0 | 0 | 191 |
 | intl402/Number | 4 | 0 | 7 |
-| intl402/NumberFormat | 87 | 0 | 253 |
+| intl402/NumberFormat | 200 | 0 | 253 |
 | intl402/PluralRules | 2 | 0 | 58 |
-| intl402/RelativeTimeFormat | 0 | 0 | 80 |
+| intl402/RelativeTimeFormat | 66 | 0 | 80 |
 | intl402/Segmenter | 48 | 0 | 79 |
 | intl402/String | 8 | 0 | 19 |
 | intl402/Temporal | 2058 | 0 | 2071 |

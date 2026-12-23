@@ -1,0 +1,153 @@
+en-US-u-hc-h23 {} 3/5/2024 ; en-US-u-hc-h23 ;  ;  ; latn
+en-US-u-hc-h23 {"hour":"numeric"} 15 ; en-US-u-hc-h23 ; h23 ; false ; latn
+en-US-u-hc-h23 {"hour":"numeric","hourCycle":"h12"} 3 PM ; en-US ; h12 ; true ; latn
+en-US-u-hc-h23 {"hour":"numeric","hourCycle":"h23"} 15 ; en-US-u-hc-h23 ; h23 ; false ; latn
+en-US-u-hc-h23 {"hour":"2-digit","minute":"2-digit","hour12":true} 03:07 PM ; en-US ; h12 ; true ; latn
+en-US-u-hc-h23 {"hour":"numeric","hour12":false} 15 ; en-US-u-hc-h23 ; h23 ; false ; latn
+en-US-u-hc-h23 {"timeStyle":"medium"} 15:07:09 ; en-US-u-hc-h23 ; h23 ; false ; latn
+en-US-u-hc-h23 {"dateStyle":"short","numberingSystem":"arab"} ٣/٥/٢٤ ; en-US-u-hc-h23 ;  ;  ; arab
+en-US-u-hc-h23 {"numberingSystem":"latn"} 3/5/2024 ; en-US-u-hc-h23 ;  ;  ; latn
+en-US-u-hc-h12 {} 3/5/2024 ; en-US-u-hc-h12 ;  ;  ; latn
+en-US-u-hc-h12 {"hour":"numeric"} 3 PM ; en-US-u-hc-h12 ; h12 ; true ; latn
+en-US-u-hc-h12 {"hour":"numeric","hourCycle":"h12"} 3 PM ; en-US-u-hc-h12 ; h12 ; true ; latn
+en-US-u-hc-h12 {"hour":"numeric","hourCycle":"h23"} 15 ; en-US ; h23 ; false ; latn
+en-US-u-hc-h12 {"hour":"2-digit","minute":"2-digit","hour12":true} 03:07 PM ; en-US-u-hc-h12 ; h12 ; true ; latn
+en-US-u-hc-h12 {"hour":"numeric","hour12":false} 15 ; en-US ; h23 ; false ; latn
+en-US-u-hc-h12 {"timeStyle":"medium"} 3:07:09 PM ; en-US-u-hc-h12 ; h12 ; true ; latn
+en-US-u-hc-h12 {"dateStyle":"short","numberingSystem":"arab"} ٣/٥/٢٤ ; en-US-u-hc-h12 ;  ;  ; arab
+en-US-u-hc-h12 {"numberingSystem":"latn"} 3/5/2024 ; en-US-u-hc-h12 ;  ;  ; latn
+en-US-u-hc-h11 {} 3/5/2024 ; en-US-u-hc-h11 ;  ;  ; latn
+en-US-u-hc-h11 {"hour":"numeric"} 3 PM ; en-US-u-hc-h11 ; h11 ; true ; latn
+en-US-u-hc-h11 {"hour":"numeric","hourCycle":"h12"} 3 PM ; en-US ; h12 ; true ; latn
+en-US-u-hc-h11 {"hour":"numeric","hourCycle":"h23"} 15 ; en-US ; h23 ; false ; latn
+en-US-u-hc-h11 {"hour":"2-digit","minute":"2-digit","hour12":true} 03:07 PM ; en-US-u-hc-h11 ; h11 ; true ; latn
+en-US-u-hc-h11 {"hour":"numeric","hour12":false} 15 ; en-US ; h23 ; false ; latn
+en-US-u-hc-h11 {"timeStyle":"medium"} 3:07:09 PM ; en-US-u-hc-h11 ; h11 ; true ; latn
+en-US-u-hc-h11 {"dateStyle":"short","numberingSystem":"arab"} ٣/٥/٢٤ ; en-US-u-hc-h11 ;  ;  ; arab
+en-US-u-hc-h11 {"numberingSystem":"latn"} 3/5/2024 ; en-US-u-hc-h11 ;  ;  ; latn
+en-US-u-hc-h24 {} 3/5/2024 ; en-US-u-hc-h24 ;  ;  ; latn
+en-US-u-hc-h24 {"hour":"numeric"} 15 ; en-US-u-hc-h24 ; h24 ; false ; latn
+en-US-u-hc-h24 {"hour":"numeric","hourCycle":"h12"} 3 PM ; en-US ; h12 ; true ; latn
+en-US-u-hc-h24 {"hour":"numeric","hourCycle":"h23"} 15 ; en-US ; h23 ; false ; latn
+en-US-u-hc-h24 {"hour":"2-digit","minute":"2-digit","hour12":true} 03:07 PM ; en-US ; h12 ; true ; latn
+en-US-u-hc-h24 {"hour":"numeric","hour12":false} 15 ; en-US-u-hc-h24 ; h24 ; false ; latn
+en-US-u-hc-h24 {"timeStyle":"medium"} 15:07:09 ; en-US-u-hc-h24 ; h24 ; false ; latn
+en-US-u-hc-h24 {"dateStyle":"short","numberingSystem":"arab"} ٣/٥/٢٤ ; en-US-u-hc-h24 ;  ;  ; arab
+en-US-u-hc-h24 {"numberingSystem":"latn"} 3/5/2024 ; en-US-u-hc-h24 ;  ;  ; latn
+en-US-u-hc-zz {} 3/5/2024 ; en-US ;  ;  ; latn
+en-US-u-hc-zz {"hour":"numeric"} 3 PM ; en-US ; h12 ; true ; latn
+en-US-u-hc-zz {"hour":"numeric","hourCycle":"h12"} 3 PM ; en-US ; h12 ; true ; latn
+en-US-u-hc-zz {"hour":"numeric","hourCycle":"h23"} 15 ; en-US ; h23 ; false ; latn
+en-US-u-hc-zz {"hour":"2-digit","minute":"2-digit","hour12":true} 03:07 PM ; en-US ; h12 ; true ; latn
+en-US-u-hc-zz {"hour":"numeric","hour12":false} 15 ; en-US ; h23 ; false ; latn
+en-US-u-hc-zz {"timeStyle":"medium"} 3:07:09 PM ; en-US ; h12 ; true ; latn
+en-US-u-hc-zz {"dateStyle":"short","numberingSystem":"arab"} ٣/٥/٢٤ ; en-US ;  ;  ; arab
+en-US-u-hc-zz {"numberingSystem":"latn"} 3/5/2024 ; en-US ;  ;  ; latn
+en-US-u-nu-arab {} ٣/٥/٢٠٢٤ ; en-US-u-nu-arab ;  ;  ; arab
+en-US-u-nu-arab {"hour":"numeric"} ٣ PM ; en-US-u-nu-arab ; h12 ; true ; arab
+en-US-u-nu-arab {"hour":"numeric","hourCycle":"h12"} ٣ PM ; en-US-u-nu-arab ; h12 ; true ; arab
+en-US-u-nu-arab {"hour":"numeric","hourCycle":"h23"} ١٥ ; en-US-u-nu-arab ; h23 ; false ; arab
+en-US-u-nu-arab {"hour":"2-digit","minute":"2-digit","hour12":true} ٠٣:٠٧ PM ; en-US-u-nu-arab ; h12 ; true ; arab
+en-US-u-nu-arab {"hour":"numeric","hour12":false} ١٥ ; en-US-u-nu-arab ; h23 ; false ; arab
+en-US-u-nu-arab {"timeStyle":"medium"} ٣:٠٧:٠٩ PM ; en-US-u-nu-arab ; h12 ; true ; arab
+en-US-u-nu-arab {"dateStyle":"short","numberingSystem":"arab"} ٣/٥/٢٤ ; en-US-u-nu-arab ;  ;  ; arab
+en-US-u-nu-arab {"numberingSystem":"latn"} 3/5/2024 ; en-US ;  ;  ; latn
+en-US-u-nu-latn {} 3/5/2024 ; en-US-u-nu-latn ;  ;  ; latn
+en-US-u-nu-latn {"hour":"numeric"} 3 PM ; en-US-u-nu-latn ; h12 ; true ; latn
+en-US-u-nu-latn {"hour":"numeric","hourCycle":"h12"} 3 PM ; en-US-u-nu-latn ; h12 ; true ; latn
+en-US-u-nu-latn {"hour":"numeric","hourCycle":"h23"} 15 ; en-US-u-nu-latn ; h23 ; false ; latn
+en-US-u-nu-latn {"hour":"2-digit","minute":"2-digit","hour12":true} 03:07 PM ; en-US-u-nu-latn ; h12 ; true ; latn
+en-US-u-nu-latn {"hour":"numeric","hour12":false} 15 ; en-US-u-nu-latn ; h23 ; false ; latn
+en-US-u-nu-latn {"timeStyle":"medium"} 3:07:09 PM ; en-US-u-nu-latn ; h12 ; true ; latn
+en-US-u-nu-latn {"dateStyle":"short","numberingSystem":"arab"} ٣/٥/٢٤ ; en-US ;  ;  ; arab
+en-US-u-nu-latn {"numberingSystem":"latn"} 3/5/2024 ; en-US-u-nu-latn ;  ;  ; latn
+en-US-u-nu-thai {} ๓/๕/๒๐๒๔ ; en-US-u-nu-thai ;  ;  ; thai
+en-US-u-nu-thai {"hour":"numeric"} ๓ PM ; en-US-u-nu-thai ; h12 ; true ; thai
+en-US-u-nu-thai {"hour":"numeric","hourCycle":"h12"} ๓ PM ; en-US-u-nu-thai ; h12 ; true ; thai
+en-US-u-nu-thai {"hour":"numeric","hourCycle":"h23"} ๑๕ ; en-US-u-nu-thai ; h23 ; false ; thai
+en-US-u-nu-thai {"hour":"2-digit","minute":"2-digit","hour12":true} ๐๓:๐๗ PM ; en-US-u-nu-thai ; h12 ; true ; thai
+en-US-u-nu-thai {"hour":"numeric","hour12":false} ๑๕ ; en-US-u-nu-thai ; h23 ; false ; thai
+en-US-u-nu-thai {"timeStyle":"medium"} ๓:๐๗:๐๙ PM ; en-US-u-nu-thai ; h12 ; true ; thai
+en-US-u-nu-thai {"dateStyle":"short","numberingSystem":"arab"} ٣/٥/٢٤ ; en-US ;  ;  ; arab
+en-US-u-nu-thai {"numberingSystem":"latn"} 3/5/2024 ; en-US ;  ;  ; latn
+en-US-u-nu-fullwide {} ３/５/２０２４ ; en-US-u-nu-fullwide ;  ;  ; fullwide
+en-US-u-nu-fullwide {"hour":"numeric"} ３ PM ; en-US-u-nu-fullwide ; h12 ; true ; fullwide
+en-US-u-nu-fullwide {"hour":"numeric","hourCycle":"h12"} ３ PM ; en-US-u-nu-fullwide ; h12 ; true ; fullwide
+en-US-u-nu-fullwide {"hour":"numeric","hourCycle":"h23"} １５ ; en-US-u-nu-fullwide ; h23 ; false ; fullwide
+en-US-u-nu-fullwide {"hour":"2-digit","minute":"2-digit","hour12":true} ０３:０７ PM ; en-US-u-nu-fullwide ; h12 ; true ; fullwide
+en-US-u-nu-fullwide {"hour":"numeric","hour12":false} １５ ; en-US-u-nu-fullwide ; h23 ; false ; fullwide
+en-US-u-nu-fullwide {"timeStyle":"medium"} ３:０７:０９ PM ; en-US-u-nu-fullwide ; h12 ; true ; fullwide
+en-US-u-nu-fullwide {"dateStyle":"short","numberingSystem":"arab"} ٣/٥/٢٤ ; en-US ;  ;  ; arab
+en-US-u-nu-fullwide {"numberingSystem":"latn"} 3/5/2024 ; en-US ;  ;  ; latn
+en-US-u-nu-hanidec {} 三/五/二〇二四 ; en-US-u-nu-hanidec ;  ;  ; hanidec
+en-US-u-nu-hanidec {"hour":"numeric"} 三 PM ; en-US-u-nu-hanidec ; h12 ; true ; hanidec
+en-US-u-nu-hanidec {"hour":"numeric","hourCycle":"h12"} 三 PM ; en-US-u-nu-hanidec ; h12 ; true ; hanidec
+en-US-u-nu-hanidec {"hour":"numeric","hourCycle":"h23"} 一五 ; en-US-u-nu-hanidec ; h23 ; false ; hanidec
+en-US-u-nu-hanidec {"hour":"2-digit","minute":"2-digit","hour12":true} 〇三:〇七 PM ; en-US-u-nu-hanidec ; h12 ; true ; hanidec
+en-US-u-nu-hanidec {"hour":"numeric","hour12":false} 一五 ; en-US-u-nu-hanidec ; h23 ; false ; hanidec
+en-US-u-nu-hanidec {"timeStyle":"medium"} 三:〇七:〇九 PM ; en-US-u-nu-hanidec ; h12 ; true ; hanidec
+en-US-u-nu-hanidec {"dateStyle":"short","numberingSystem":"arab"} ٣/٥/٢٤ ; en-US ;  ;  ; arab
+en-US-u-nu-hanidec {"numberingSystem":"latn"} 3/5/2024 ; en-US ;  ;  ; latn
+en-US-u-nu-bogus {} 3/5/2024 ; en-US ;  ;  ; latn
+en-US-u-nu-bogus {"hour":"numeric"} 3 PM ; en-US ; h12 ; true ; latn
+en-US-u-nu-bogus {"hour":"numeric","hourCycle":"h12"} 3 PM ; en-US ; h12 ; true ; latn
+en-US-u-nu-bogus {"hour":"numeric","hourCycle":"h23"} 15 ; en-US ; h23 ; false ; latn
+en-US-u-nu-bogus {"hour":"2-digit","minute":"2-digit","hour12":true} 03:07 PM ; en-US ; h12 ; true ; latn
+en-US-u-nu-bogus {"hour":"numeric","hour12":false} 15 ; en-US ; h23 ; false ; latn
+en-US-u-nu-bogus {"timeStyle":"medium"} 3:07:09 PM ; en-US ; h12 ; true ; latn
+en-US-u-nu-bogus {"dateStyle":"short","numberingSystem":"arab"} ٣/٥/٢٤ ; en-US ;  ;  ; arab
+en-US-u-nu-bogus {"numberingSystem":"latn"} 3/5/2024 ; en-US ;  ;  ; latn
+en-US-u-nu-native {} 3/5/2024 ; en-US ;  ;  ; latn
+en-US-u-nu-native {"hour":"numeric"} 3 PM ; en-US ; h12 ; true ; latn
+en-US-u-nu-native {"hour":"numeric","hourCycle":"h12"} 3 PM ; en-US ; h12 ; true ; latn
+en-US-u-nu-native {"hour":"numeric","hourCycle":"h23"} 15 ; en-US ; h23 ; false ; latn
+en-US-u-nu-native {"hour":"2-digit","minute":"2-digit","hour12":true} 03:07 PM ; en-US ; h12 ; true ; latn
+en-US-u-nu-native {"hour":"numeric","hour12":false} 15 ; en-US ; h23 ; false ; latn
+en-US-u-nu-native {"timeStyle":"medium"} 3:07:09 PM ; en-US ; h12 ; true ; latn
+en-US-u-nu-native {"dateStyle":"short","numberingSystem":"arab"} ٣/٥/٢٤ ; en-US ;  ;  ; arab
+en-US-u-nu-native {"numberingSystem":"latn"} 3/5/2024 ; en-US ;  ;  ; latn
+en-US-u-ca-buddhist-hc-h23-nu-thai {} ๓/๕/๒๕๖๗ BE ; en-US-u-ca-buddhist-hc-h23-nu-thai ;  ;  ; thai
+en-US-u-ca-buddhist-hc-h23-nu-thai {"hour":"numeric"} ๑๕ ; en-US-u-ca-buddhist-hc-h23-nu-thai ; h23 ; false ; thai
+en-US-u-ca-buddhist-hc-h23-nu-thai {"hour":"numeric","hourCycle":"h12"} ๓ PM ; en-US-u-ca-buddhist-nu-thai ; h12 ; true ; thai
+en-US-u-ca-buddhist-hc-h23-nu-thai {"hour":"numeric","hourCycle":"h23"} ๑๕ ; en-US-u-ca-buddhist-hc-h23-nu-thai ; h23 ; false ; thai
+en-US-u-ca-buddhist-hc-h23-nu-thai {"hour":"2-digit","minute":"2-digit","hour12":true} ๐๓:๐๗ PM ; en-US-u-ca-buddhist-nu-thai ; h12 ; true ; thai
+en-US-u-ca-buddhist-hc-h23-nu-thai {"hour":"numeric","hour12":false} ๑๕ ; en-US-u-ca-buddhist-hc-h23-nu-thai ; h23 ; false ; thai
+en-US-u-ca-buddhist-hc-h23-nu-thai {"timeStyle":"medium"} ๑๕:๐๗:๐๙ ; en-US-u-ca-buddhist-hc-h23-nu-thai ; h23 ; false ; thai
+en-US-u-ca-buddhist-hc-h23-nu-thai {"dateStyle":"short","numberingSystem":"arab"} ٣/٥/٢٥٦٧ BE ; en-US-u-ca-buddhist-hc-h23 ;  ;  ; arab
+en-US-u-ca-buddhist-hc-h23-nu-thai {"numberingSystem":"latn"} 3/5/2567 BE ; en-US-u-ca-buddhist-hc-h23 ;  ;  ; latn
+en-US-u-nu-thai-hc-h23 {} ๓/๕/๒๐๒๔ ; en-US-u-hc-h23-nu-thai ;  ;  ; thai
+en-US-u-nu-thai-hc-h23 {"hour":"numeric"} ๑๕ ; en-US-u-hc-h23-nu-thai ; h23 ; false ; thai
+en-US-u-nu-thai-hc-h23 {"hour":"numeric","hourCycle":"h12"} ๓ PM ; en-US-u-nu-thai ; h12 ; true ; thai
+en-US-u-nu-thai-hc-h23 {"hour":"numeric","hourCycle":"h23"} ๑๕ ; en-US-u-hc-h23-nu-thai ; h23 ; false ; thai
+en-US-u-nu-thai-hc-h23 {"hour":"2-digit","minute":"2-digit","hour12":true} ๐๓:๐๗ PM ; en-US-u-nu-thai ; h12 ; true ; thai
+en-US-u-nu-thai-hc-h23 {"hour":"numeric","hour12":false} ๑๕ ; en-US-u-hc-h23-nu-thai ; h23 ; false ; thai
+en-US-u-nu-thai-hc-h23 {"timeStyle":"medium"} ๑๕:๐๗:๐๙ ; en-US-u-hc-h23-nu-thai ; h23 ; false ; thai
+en-US-u-nu-thai-hc-h23 {"dateStyle":"short","numberingSystem":"arab"} ٣/٥/٢٤ ; en-US-u-hc-h23 ;  ;  ; arab
+en-US-u-nu-thai-hc-h23 {"numberingSystem":"latn"} 3/5/2024 ; en-US-u-hc-h23 ;  ;  ; latn
+en-US-u-hc-h23-x-a {} 3/5/2024 ; en-US-u-hc-h23 ;  ;  ; latn
+en-US-u-hc-h23-x-a {"hour":"numeric"} 15 ; en-US-u-hc-h23 ; h23 ; false ; latn
+en-US-u-hc-h23-x-a {"hour":"numeric","hourCycle":"h12"} 3 PM ; en-US ; h12 ; true ; latn
+en-US-u-hc-h23-x-a {"hour":"numeric","hourCycle":"h23"} 15 ; en-US-u-hc-h23 ; h23 ; false ; latn
+en-US-u-hc-h23-x-a {"hour":"2-digit","minute":"2-digit","hour12":true} 03:07 PM ; en-US ; h12 ; true ; latn
+en-US-u-hc-h23-x-a {"hour":"numeric","hour12":false} 15 ; en-US-u-hc-h23 ; h23 ; false ; latn
+en-US-u-hc-h23-x-a {"timeStyle":"medium"} 15:07:09 ; en-US-u-hc-h23 ; h23 ; false ; latn
+en-US-u-hc-h23-x-a {"dateStyle":"short","numberingSystem":"arab"} ٣/٥/٢٤ ; en-US-u-hc-h23 ;  ;  ; arab
+en-US-u-hc-h23-x-a {"numberingSystem":"latn"} 3/5/2024 ; en-US-u-hc-h23 ;  ;  ; latn
+en-US-u-hc {} 3/5/2024 ; en-US ;  ;  ; latn
+en-US-u-hc {"hour":"numeric"} 3 PM ; en-US ; h12 ; true ; latn
+en-US-u-hc {"hour":"numeric","hourCycle":"h12"} 3 PM ; en-US ; h12 ; true ; latn
+en-US-u-hc {"hour":"numeric","hourCycle":"h23"} 15 ; en-US ; h23 ; false ; latn
+en-US-u-hc {"hour":"2-digit","minute":"2-digit","hour12":true} 03:07 PM ; en-US ; h12 ; true ; latn
+en-US-u-hc {"hour":"numeric","hour12":false} 15 ; en-US ; h23 ; false ; latn
+en-US-u-hc {"timeStyle":"medium"} 3:07:09 PM ; en-US ; h12 ; true ; latn
+en-US-u-hc {"dateStyle":"short","numberingSystem":"arab"} ٣/٥/٢٤ ; en-US ;  ;  ; arab
+en-US-u-hc {"numberingSystem":"latn"} 3/5/2024 ; en-US ;  ;  ; latn
+en-US-u-foo-hc-h23 {} 3/5/2024 ; en-US-u-hc-h23 ;  ;  ; latn
+en-US-u-foo-hc-h23 {"hour":"numeric"} 15 ; en-US-u-hc-h23 ; h23 ; false ; latn
+en-US-u-foo-hc-h23 {"hour":"numeric","hourCycle":"h12"} 3 PM ; en-US ; h12 ; true ; latn
+en-US-u-foo-hc-h23 {"hour":"numeric","hourCycle":"h23"} 15 ; en-US-u-hc-h23 ; h23 ; false ; latn
+en-US-u-foo-hc-h23 {"hour":"2-digit","minute":"2-digit","hour12":true} 03:07 PM ; en-US ; h12 ; true ; latn
+en-US-u-foo-hc-h23 {"hour":"numeric","hour12":false} 15 ; en-US-u-hc-h23 ; h23 ; false ; latn
+en-US-u-foo-hc-h23 {"timeStyle":"medium"} 15:07:09 ; en-US-u-hc-h23 ; h23 ; false ; latn
+en-US-u-foo-hc-h23 {"dateStyle":"short","numberingSystem":"arab"} ٣/٥/٢٤ ; en-US-u-hc-h23 ;  ;  ; arab
+en-US-u-foo-hc-h23 {"numberingSystem":"latn"} 3/5/2024 ; en-US-u-hc-h23 ;  ;  ; latn

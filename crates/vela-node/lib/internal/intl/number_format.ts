@@ -29,12 +29,14 @@ import {
   getStringOption,
   receiverText,
   resolveLocale,
+  withKeywords,
   supportedLocalesOf as supportedLocalesOfShared,
   toObject,
   toPrimitive,
   toStringOption,
   unicodeTypeOk,
 } from 'node:internal/intl/common';
+import { localizeNumberParts, resolveNumbering } from 'node:internal/intl/numbering';
 
 const {
   ArrayPrototypePush,
@@ -238,19 +240,20 @@ function unitId(value: string): string {
 
 export function initializeNumberFormat(locales: unknown, options: unknown): Slots {
   const requested = canonicalizeLocaleList(locales);
-  const locale = resolveLocale(requested);
-  let opts: object;
+    let opts: object;
   if (options === undefined) opts = ObjectCreate(null) as object;
   else opts = toObject(options, 'Intl.NumberFormat called on null or undefined');
 
   getStringOption(opts, 'localeMatcher', ['lookup', 'best fit'], 'best fit', 'NumberFormat');
   const numberingRaw = ReflectGet(opts, 'numberingSystem');
-  let numberingSystem = 'latn';
+  let numberingOption: string | undefined;
   if (numberingRaw !== undefined) {
-    numberingSystem = toStringOption(numberingRaw);
-    if (!unicodeTypeOk(numberingSystem)) throw new RangeError('Invalid numberingSystem : ' + numberingSystem);
-    numberingSystem = StringPrototypeToLowerCase(numberingSystem);
+    numberingOption = toStringOption(numberingRaw);
+    if (!unicodeTypeOk(numberingOption)) throw new RangeError('Invalid numberingSystem : ' + numberingOption);
+    numberingOption = StringPrototypeToLowerCase(numberingOption);
   }
+  const numbering = resolveNumbering(requested, numberingOption);
+  const locale = withKeywords(resolveLocale(requested), undefined, undefined, numbering.keyword);
   const style = getStringOption(opts, 'style', ['decimal', 'percent', 'currency', 'unit'], 'decimal', 'NumberFormat') as string;
   const currencyRaw = ReflectGet(opts, 'currency');
   let currency: string | undefined;
@@ -268,7 +271,7 @@ export function initializeNumberFormat(locales: unknown, options: unknown): Slot
   const defaults = defaultFractionDigits(style, currency, notation);
   const created: Slots = {
     locale,
-    numberingSystem,
+    numberingSystem: numbering.system,
     style,
     currency,
     currencyDisplay,
@@ -538,6 +541,12 @@ function splitCurrencySymbol(symbol: string): { currency: string; space: string 
 }
 
 function formatParts(s: Slots, value: unknown): NumberFormatPart[] {
+  const parts = formatLatinParts(s, value);
+  if (s.numberingSystem === 'latn') return parts;
+  return localizeNumberParts(parts, s.numberingSystem, s.style === 'currency');
+}
+
+function formatLatinParts(s: Slots, value: unknown): NumberFormatPart[] {
   const mv = toMathematicalValue(value);
   if (mv.kind === 'nan' || mv.kind === 'inf') {
     const parts: NumberFormatPart[] = [];
@@ -674,7 +683,7 @@ function simpleFormat(s: Slots): SimpleFormat | null {
   if (
     !styled || least === undefined || most === undefined || s.notation !== 'standard' ||
     (s.signDisplay !== 'auto' && s.signDisplay !== 'never') || s.useGrouping === 'min2' || s.roundingType !== 'fractionDigits' ||
-    s.roundingIncrement !== 1 || rounding === undefined || s.trailingZeroDisplay !== 'auto'
+    s.roundingIncrement !== 1 || rounding === undefined || s.trailingZeroDisplay !== 'auto' || s.numberingSystem !== 'latn'
   ) return null;
   // What stands around a number, from one formatted in full (a unit's name in the plural).
   const parts = formatParts(s, 2);

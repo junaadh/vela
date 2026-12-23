@@ -1,0 +1,409 @@
+en-US{}iso8601 2020-01-31 iso8601 en-US
+md 01-31
+ym 2020-01
+pd 2020-01-31
+dt 2020-01-31, 2:05:00 PM
+en-US{}gregory 1/31/2020 gregory en-US
+en-US{}undefined 1/31/2020 gregory en-US
+en-US{}zz !! RangeError: Invalid calendar : zz
+en-US{}buddhist 1/31/2563 BE buddhist en-US
+en-US{}islamic 6/7/1441 AH islamic en-US
+en-US{"dateStyle":"short"}iso8601 2020-01-31 iso8601 en-US
+md 01-31
+ym 2020-01
+pd 2020-01-31
+dt 2020-01-31
+en-US{"dateStyle":"short"}gregory 1/31/20 gregory en-US
+en-US{"dateStyle":"short"}undefined 1/31/20 gregory en-US
+en-US{"dateStyle":"short"}zz !! RangeError: Invalid calendar : zz
+en-US{"dateStyle":"short"}buddhist 1/31/2563 BE buddhist en-US
+en-US{"dateStyle":"short"}islamic 6/7/1441 AH islamic en-US
+en-US{"dateStyle":"medium"}iso8601 2020 Jan 31 iso8601 en-US
+md Jan 31
+ym 2020 Jan
+pd 2020 Jan 31
+dt 2020 Jan 31
+en-US{"dateStyle":"medium"}gregory Jan 31, 2020 gregory en-US
+en-US{"dateStyle":"medium"}undefined Jan 31, 2020 gregory en-US
+en-US{"dateStyle":"medium"}zz !! RangeError: Invalid calendar : zz
+en-US{"dateStyle":"medium"}buddhist Jan 31, 2563 BE buddhist en-US
+en-US{"dateStyle":"medium"}islamic Jum. II 7, 1441 AH islamic en-US
+en-US{"dateStyle":"long"}iso8601 2020 January 31 iso8601 en-US
+md January 31
+ym 2020 January
+pd 2020 January 31
+dt 2020 January 31
+en-US{"dateStyle":"long"}gregory January 31, 2020 gregory en-US
+en-US{"dateStyle":"long"}undefined January 31, 2020 gregory en-US
+en-US{"dateStyle":"long"}zz !! RangeError: Invalid calendar : zz
+en-US{"dateStyle":"long"}buddhist January 31, 2563 BE buddhist en-US
+en-US{"dateStyle":"long"}islamic Jumada II 7, 1441 AH islamic en-US
+en-US{"dateStyle":"full"}iso8601 2020 January 31, Friday iso8601 en-US
+md January 31
+ym 2020 January
+pd 2020 January 31, Friday
+dt 2020 January 31, Friday
+en-US{"dateStyle":"full"}gregory Friday, January 31, 2020 gregory en-US
+en-US{"dateStyle":"full"}undefined Friday, January 31, 2020 gregory en-US
+en-US{"dateStyle":"full"}zz !! RangeError: Invalid calendar : zz
+en-US{"dateStyle":"full"}buddhist Friday, January 31, 2563 BE buddhist en-US
+en-US{"dateStyle":"full"}islamic Friday, Jumada II 7, 1441 AH islamic en-US
+en-US{"timeStyle":"short"}iso8601 02:05 PM iso8601 en-US
+md !! TypeError: Invalid option : timeStyle
+ym !! TypeError: Invalid option : timeStyle
+pd !! TypeError: Invalid option : timeStyle
+dt 2:05 PM
+en-US{"timeStyle":"short"}gregory 2:05 PM gregory en-US
+en-US{"timeStyle":"short"}undefined 2:05 PM gregory en-US
+en-US{"timeStyle":"short"}zz !! RangeError: Invalid calendar : zz
+en-US{"timeStyle":"short"}buddhist 2:05 PM buddhist en-US
+en-US{"timeStyle":"short"}islamic 2:05 PM islamic en-US
+en-US{"dateStyle":"long","timeStyle":"long"}iso8601 2020 January 31 at 02:05:06 PM UTC iso8601 en-US
+md !! TypeError: Invalid option : timeStyle
+ym !! TypeError: Invalid option : timeStyle
+pd !! TypeError: Invalid option : timeStyle
+dt 2020 January 31 at 2:05:00 PM
+en-US{"dateStyle":"long","timeStyle":"long"}gregory January 31, 2020 at 2:05:06 PM UTC gregory en-US
+en-US{"dateStyle":"long","timeStyle":"long"}undefined January 31, 2020 at 2:05:06 PM UTC gregory en-US
+en-US{"dateStyle":"long","timeStyle":"long"}zz !! RangeError: Invalid calendar : zz
+en-US{"dateStyle":"long","timeStyle":"long"}buddhist January 31, 2563 BE at 2:05:06 PM UTC buddhist en-US
+en-US{"dateStyle":"long","timeStyle":"long"}islamic Jumada II 7, 1441 AH at 2:05:06 PM UTC islamic en-US
+en-US{"dateStyle":"short","timeStyle":"short"}iso8601 2020-01-31, 02:05 PM iso8601 en-US
+md !! TypeError: Invalid option : timeStyle
+ym !! TypeError: Invalid option : timeStyle
+pd !! TypeError: Invalid option : timeStyle
+dt 2020-01-31, 2:05 PM
+en-US{"dateStyle":"short","timeStyle":"short"}gregory 1/31/20, 2:05 PM gregory en-US
+en-US{"dateStyle":"short","timeStyle":"short"}undefined 1/31/20, 2:05 PM gregory en-US
+en-US{"dateStyle":"short","timeStyle":"short"}zz !! RangeError: Invalid calendar : zz
+en-US{"dateStyle":"short","timeStyle":"short"}buddhist 1/31/2563 BE, 2:05 PM buddhist en-US
+en-US{"dateStyle":"short","timeStyle":"short"}islamic 6/7/1441 AH, 2:05 PM islamic en-US
+en-US{"month":"long"}iso8601 January iso8601 en-US
+md January
+ym January
+pd January
+dt January
+en-US{"month":"long"}gregory January gregory en-US
+en-US{"month":"long"}undefined January gregory en-US
+en-US{"month":"long"}zz !! RangeError: Invalid calendar : zz
+en-US{"month":"long"}buddhist January buddhist en-US
+en-US{"month":"long"}islamic Jumada II islamic en-US
+en-US{"month":"numeric","day":"numeric"}iso8601 01-31 iso8601 en-US
+md 01-31
+ym 01
+pd 01-31
+dt 01-31
+en-US{"month":"numeric","day":"numeric"}gregory 1/31 gregory en-US
+en-US{"month":"numeric","day":"numeric"}undefined 1/31 gregory en-US
+en-US{"month":"numeric","day":"numeric"}zz !! RangeError: Invalid calendar : zz
+en-US{"month":"numeric","day":"numeric"}buddhist 1/31 buddhist en-US
+en-US{"month":"numeric","day":"numeric"}islamic 6/7 islamic en-US
+en-US{"year":"numeric","month":"numeric"}iso8601 2020-01 iso8601 en-US
+md 01
+ym 2020-01
+pd 2020-01
+dt 2020-01
+en-US{"year":"numeric","month":"numeric"}gregory 1/2020 gregory en-US
+en-US{"year":"numeric","month":"numeric"}undefined 1/2020 gregory en-US
+en-US{"year":"numeric","month":"numeric"}zz !! RangeError: Invalid calendar : zz
+en-US{"year":"numeric","month":"numeric"}buddhist 1/2563 BE buddhist en-US
+en-US{"year":"numeric","month":"numeric"}islamic 6/1441 AH islamic en-US
+en-US{"year":"numeric","month":"long","day":"numeric"}iso8601 2020 January 31 iso8601 en-US
+md January 31
+ym 2020 January
+pd 2020 January 31
+dt 2020 January 31
+en-US{"year":"numeric","month":"long","day":"numeric"}gregory January 31, 2020 gregory en-US
+en-US{"year":"numeric","month":"long","day":"numeric"}undefined January 31, 2020 gregory en-US
+en-US{"year":"numeric","month":"long","day":"numeric"}zz !! RangeError: Invalid calendar : zz
+en-US{"year":"numeric","month":"long","day":"numeric"}buddhist January 31, 2563 BE buddhist en-US
+en-US{"year":"numeric","month":"long","day":"numeric"}islamic Jumada II 7, 1441 AH islamic en-US
+en-US{"year":"numeric","month":"short","day":"numeric","weekday":"short","hour":"numeric","minute":"numeric"}iso8601 2020 Jan 31, Fri, 2:05 PM iso8601 en-US
+md Jan 31
+ym 2020 Jan
+pd 2020 Jan 31, Fri
+dt 2020 Jan 31, Fri, 2:05 PM
+en-US{"year":"numeric","month":"short","day":"numeric","weekday":"short","hour":"numeric","minute":"numeric"}gregory Fri, Jan 31, 2020, 2:05 PM gregory en-US
+en-US{"year":"numeric","month":"short","day":"numeric","weekday":"short","hour":"numeric","minute":"numeric"}undefined Fri, Jan 31, 2020, 2:05 PM gregory en-US
+en-US{"year":"numeric","month":"short","day":"numeric","weekday":"short","hour":"numeric","minute":"numeric"}zz !! RangeError: Invalid calendar : zz
+en-US{"year":"numeric","month":"short","day":"numeric","weekday":"short","hour":"numeric","minute":"numeric"}buddhist Fri, Jan 31, 2563 BE, 2:05 PM buddhist en-US
+en-US{"year":"numeric","month":"short","day":"numeric","weekday":"short","hour":"numeric","minute":"numeric"}islamic Fri, Jum. II 7, 1441 AH, 2:05 PM islamic en-US
+en-US{"hour":"numeric"}iso8601 2 PM iso8601 en-US
+md !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay]
+ym !! TypeError: Invalid argument for Temporal [object Temporal.PlainYearMonth]
+pd !! TypeError: Invalid argument for Temporal [object Temporal.PlainDate]
+dt 2 PM
+en-US{"hour":"numeric"}gregory 2 PM gregory en-US
+en-US{"hour":"numeric"}undefined 2 PM gregory en-US
+en-US{"hour":"numeric"}zz !! RangeError: Invalid calendar : zz
+en-US{"hour":"numeric"}buddhist 2 PM buddhist en-US
+en-US{"hour":"numeric"}islamic 2 PM islamic en-US
+en-US{"weekday":"long"}iso8601 Friday iso8601 en-US
+md !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay]
+ym !! TypeError: Invalid argument for Temporal [object Temporal.PlainYearMonth]
+pd Friday
+dt Friday
+en-US{"weekday":"long"}gregory Friday gregory en-US
+en-US{"weekday":"long"}undefined Friday gregory en-US
+en-US{"weekday":"long"}zz !! RangeError: Invalid calendar : zz
+en-US{"weekday":"long"}buddhist Friday buddhist en-US
+en-US{"weekday":"long"}islamic Friday islamic en-US
+en-US{"era":"short"}iso8601 AD 2020-01-31 iso8601 en-US
+md 01-31
+ym AD
+pd AD
+dt AD
+en-US{"era":"short"}gregory 1/31/2020 AD gregory en-US
+en-US{"era":"short"}undefined 1/31/2020 AD gregory en-US
+en-US{"era":"short"}zz !! RangeError: Invalid calendar : zz
+en-US{"era":"short"}buddhist 1/31/2563 BE buddhist en-US
+en-US{"era":"short"}islamic 6/7/1441 AH islamic en-US
+en-US{"year":"2-digit","month":"2-digit","day":"2-digit"}iso8601 20-01-31 iso8601 en-US
+md 01-31
+ym 20-01
+pd 20-01-31
+dt 20-01-31
+en-US{"year":"2-digit","month":"2-digit","day":"2-digit"}gregory 01/31/20 gregory en-US
+en-US{"year":"2-digit","month":"2-digit","day":"2-digit"}undefined 01/31/20 gregory en-US
+en-US{"year":"2-digit","month":"2-digit","day":"2-digit"}zz !! RangeError: Invalid calendar : zz
+en-US{"year":"2-digit","month":"2-digit","day":"2-digit"}buddhist 01/31/63 BE buddhist en-US
+en-US{"year":"2-digit","month":"2-digit","day":"2-digit"}islamic 06/07/41 AH islamic en-US
+en-US{"month":"short","day":"numeric"}iso8601 Jan 31 iso8601 en-US
+md Jan 31
+ym Jan
+pd Jan 31
+dt Jan 31
+en-US{"month":"short","day":"numeric"}gregory Jan 31 gregory en-US
+en-US{"month":"short","day":"numeric"}undefined Jan 31 gregory en-US
+en-US{"month":"short","day":"numeric"}zz !! RangeError: Invalid calendar : zz
+en-US{"month":"short","day":"numeric"}buddhist Jan 31 buddhist en-US
+en-US{"month":"short","day":"numeric"}islamic Jum. II 7 islamic en-US
+en-US{"year":"numeric","month":"long"}iso8601 2020 January iso8601 en-US
+md January
+ym 2020 January
+pd 2020 January
+dt 2020 January
+en-US{"year":"numeric","month":"long"}gregory January 2020 gregory en-US
+en-US{"year":"numeric","month":"long"}undefined January 2020 gregory en-US
+en-US{"year":"numeric","month":"long"}zz !! RangeError: Invalid calendar : zz
+en-US{"year":"numeric","month":"long"}buddhist January 2563 BE buddhist en-US
+en-US{"year":"numeric","month":"long"}islamic Jumada II 1441 AH islamic en-US
+en-US-u-ca-iso8601{}iso8601 2020-01-31 iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{}gregory 1/31/2020 gregory en-US
+en-US-u-ca-iso8601{}undefined 2020-01-31 iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{}zz !! RangeError: Invalid calendar : zz
+en-US-u-ca-iso8601{}buddhist 1/31/2563 BE buddhist en-US
+en-US-u-ca-iso8601{}islamic 6/7/1441 AH islamic en-US
+en-US-u-ca-iso8601{"dateStyle":"short"}iso8601 2020-01-31 iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"dateStyle":"short"}gregory 1/31/20 gregory en-US
+en-US-u-ca-iso8601{"dateStyle":"short"}undefined 2020-01-31 iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"dateStyle":"short"}zz !! RangeError: Invalid calendar : zz
+en-US-u-ca-iso8601{"dateStyle":"short"}buddhist 1/31/2563 BE buddhist en-US
+en-US-u-ca-iso8601{"dateStyle":"short"}islamic 6/7/1441 AH islamic en-US
+en-US-u-ca-iso8601{"dateStyle":"medium"}iso8601 2020 Jan 31 iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"dateStyle":"medium"}gregory Jan 31, 2020 gregory en-US
+en-US-u-ca-iso8601{"dateStyle":"medium"}undefined 2020 Jan 31 iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"dateStyle":"medium"}zz !! RangeError: Invalid calendar : zz
+en-US-u-ca-iso8601{"dateStyle":"medium"}buddhist Jan 31, 2563 BE buddhist en-US
+en-US-u-ca-iso8601{"dateStyle":"medium"}islamic Jum. II 7, 1441 AH islamic en-US
+en-US-u-ca-iso8601{"dateStyle":"long"}iso8601 2020 January 31 iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"dateStyle":"long"}gregory January 31, 2020 gregory en-US
+en-US-u-ca-iso8601{"dateStyle":"long"}undefined 2020 January 31 iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"dateStyle":"long"}zz !! RangeError: Invalid calendar : zz
+en-US-u-ca-iso8601{"dateStyle":"long"}buddhist January 31, 2563 BE buddhist en-US
+en-US-u-ca-iso8601{"dateStyle":"long"}islamic Jumada II 7, 1441 AH islamic en-US
+en-US-u-ca-iso8601{"dateStyle":"full"}iso8601 2020 January 31, Friday iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"dateStyle":"full"}gregory Friday, January 31, 2020 gregory en-US
+en-US-u-ca-iso8601{"dateStyle":"full"}undefined 2020 January 31, Friday iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"dateStyle":"full"}zz !! RangeError: Invalid calendar : zz
+en-US-u-ca-iso8601{"dateStyle":"full"}buddhist Friday, January 31, 2563 BE buddhist en-US
+en-US-u-ca-iso8601{"dateStyle":"full"}islamic Friday, Jumada II 7, 1441 AH islamic en-US
+en-US-u-ca-iso8601{"timeStyle":"short"}iso8601 02:05 PM iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"timeStyle":"short"}gregory 2:05 PM gregory en-US
+en-US-u-ca-iso8601{"timeStyle":"short"}undefined 02:05 PM iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"timeStyle":"short"}zz !! RangeError: Invalid calendar : zz
+en-US-u-ca-iso8601{"timeStyle":"short"}buddhist 2:05 PM buddhist en-US
+en-US-u-ca-iso8601{"timeStyle":"short"}islamic 2:05 PM islamic en-US
+en-US-u-ca-iso8601{"dateStyle":"long","timeStyle":"long"}iso8601 2020 January 31 at 02:05:06 PM UTC iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"dateStyle":"long","timeStyle":"long"}gregory January 31, 2020 at 2:05:06 PM UTC gregory en-US
+en-US-u-ca-iso8601{"dateStyle":"long","timeStyle":"long"}undefined 2020 January 31 at 02:05:06 PM UTC iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"dateStyle":"long","timeStyle":"long"}zz !! RangeError: Invalid calendar : zz
+en-US-u-ca-iso8601{"dateStyle":"long","timeStyle":"long"}buddhist January 31, 2563 BE at 2:05:06 PM UTC buddhist en-US
+en-US-u-ca-iso8601{"dateStyle":"long","timeStyle":"long"}islamic Jumada II 7, 1441 AH at 2:05:06 PM UTC islamic en-US
+en-US-u-ca-iso8601{"dateStyle":"short","timeStyle":"short"}iso8601 2020-01-31, 02:05 PM iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"dateStyle":"short","timeStyle":"short"}gregory 1/31/20, 2:05 PM gregory en-US
+en-US-u-ca-iso8601{"dateStyle":"short","timeStyle":"short"}undefined 2020-01-31, 02:05 PM iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"dateStyle":"short","timeStyle":"short"}zz !! RangeError: Invalid calendar : zz
+en-US-u-ca-iso8601{"dateStyle":"short","timeStyle":"short"}buddhist 1/31/2563 BE, 2:05 PM buddhist en-US
+en-US-u-ca-iso8601{"dateStyle":"short","timeStyle":"short"}islamic 6/7/1441 AH, 2:05 PM islamic en-US
+en-US-u-ca-iso8601{"month":"long"}iso8601 January iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"month":"long"}gregory January gregory en-US
+en-US-u-ca-iso8601{"month":"long"}undefined January iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"month":"long"}zz !! RangeError: Invalid calendar : zz
+en-US-u-ca-iso8601{"month":"long"}buddhist January buddhist en-US
+en-US-u-ca-iso8601{"month":"long"}islamic Jumada II islamic en-US
+en-US-u-ca-iso8601{"month":"numeric","day":"numeric"}iso8601 01-31 iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"month":"numeric","day":"numeric"}gregory 1/31 gregory en-US
+en-US-u-ca-iso8601{"month":"numeric","day":"numeric"}undefined 01-31 iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"month":"numeric","day":"numeric"}zz !! RangeError: Invalid calendar : zz
+en-US-u-ca-iso8601{"month":"numeric","day":"numeric"}buddhist 1/31 buddhist en-US
+en-US-u-ca-iso8601{"month":"numeric","day":"numeric"}islamic 6/7 islamic en-US
+en-US-u-ca-iso8601{"year":"numeric","month":"numeric"}iso8601 2020-01 iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"year":"numeric","month":"numeric"}gregory 1/2020 gregory en-US
+en-US-u-ca-iso8601{"year":"numeric","month":"numeric"}undefined 2020-01 iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"year":"numeric","month":"numeric"}zz !! RangeError: Invalid calendar : zz
+en-US-u-ca-iso8601{"year":"numeric","month":"numeric"}buddhist 1/2563 BE buddhist en-US
+en-US-u-ca-iso8601{"year":"numeric","month":"numeric"}islamic 6/1441 AH islamic en-US
+en-US-u-ca-iso8601{"year":"numeric","month":"long","day":"numeric"}iso8601 2020 January 31 iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"year":"numeric","month":"long","day":"numeric"}gregory January 31, 2020 gregory en-US
+en-US-u-ca-iso8601{"year":"numeric","month":"long","day":"numeric"}undefined 2020 January 31 iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"year":"numeric","month":"long","day":"numeric"}zz !! RangeError: Invalid calendar : zz
+en-US-u-ca-iso8601{"year":"numeric","month":"long","day":"numeric"}buddhist January 31, 2563 BE buddhist en-US
+en-US-u-ca-iso8601{"year":"numeric","month":"long","day":"numeric"}islamic Jumada II 7, 1441 AH islamic en-US
+en-US-u-ca-iso8601{"year":"numeric","month":"short","day":"numeric","weekday":"short","hour":"numeric","minute":"numeric"}iso8601 2020 Jan 31, Fri, 2:05 PM iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"year":"numeric","month":"short","day":"numeric","weekday":"short","hour":"numeric","minute":"numeric"}gregory Fri, Jan 31, 2020, 2:05 PM gregory en-US
+en-US-u-ca-iso8601{"year":"numeric","month":"short","day":"numeric","weekday":"short","hour":"numeric","minute":"numeric"}undefined 2020 Jan 31, Fri, 2:05 PM iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"year":"numeric","month":"short","day":"numeric","weekday":"short","hour":"numeric","minute":"numeric"}zz !! RangeError: Invalid calendar : zz
+en-US-u-ca-iso8601{"year":"numeric","month":"short","day":"numeric","weekday":"short","hour":"numeric","minute":"numeric"}buddhist Fri, Jan 31, 2563 BE, 2:05 PM buddhist en-US
+en-US-u-ca-iso8601{"year":"numeric","month":"short","day":"numeric","weekday":"short","hour":"numeric","minute":"numeric"}islamic Fri, Jum. II 7, 1441 AH, 2:05 PM islamic en-US
+en-US-u-ca-iso8601{"hour":"numeric"}iso8601 2 PM iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"hour":"numeric"}gregory 2 PM gregory en-US
+en-US-u-ca-iso8601{"hour":"numeric"}undefined 2 PM iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"hour":"numeric"}zz !! RangeError: Invalid calendar : zz
+en-US-u-ca-iso8601{"hour":"numeric"}buddhist 2 PM buddhist en-US
+en-US-u-ca-iso8601{"hour":"numeric"}islamic 2 PM islamic en-US
+en-US-u-ca-iso8601{"weekday":"long"}iso8601 Friday iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"weekday":"long"}gregory Friday gregory en-US
+en-US-u-ca-iso8601{"weekday":"long"}undefined Friday iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"weekday":"long"}zz !! RangeError: Invalid calendar : zz
+en-US-u-ca-iso8601{"weekday":"long"}buddhist Friday buddhist en-US
+en-US-u-ca-iso8601{"weekday":"long"}islamic Friday islamic en-US
+en-US-u-ca-iso8601{"era":"short"}iso8601 AD 2020-01-31 iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"era":"short"}gregory 1/31/2020 AD gregory en-US
+en-US-u-ca-iso8601{"era":"short"}undefined AD 2020-01-31 iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"era":"short"}zz !! RangeError: Invalid calendar : zz
+en-US-u-ca-iso8601{"era":"short"}buddhist 1/31/2563 BE buddhist en-US
+en-US-u-ca-iso8601{"era":"short"}islamic 6/7/1441 AH islamic en-US
+en-US-u-ca-iso8601{"year":"2-digit","month":"2-digit","day":"2-digit"}iso8601 20-01-31 iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"year":"2-digit","month":"2-digit","day":"2-digit"}gregory 01/31/20 gregory en-US
+en-US-u-ca-iso8601{"year":"2-digit","month":"2-digit","day":"2-digit"}undefined 20-01-31 iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"year":"2-digit","month":"2-digit","day":"2-digit"}zz !! RangeError: Invalid calendar : zz
+en-US-u-ca-iso8601{"year":"2-digit","month":"2-digit","day":"2-digit"}buddhist 01/31/63 BE buddhist en-US
+en-US-u-ca-iso8601{"year":"2-digit","month":"2-digit","day":"2-digit"}islamic 06/07/41 AH islamic en-US
+en-US-u-ca-iso8601{"month":"short","day":"numeric"}iso8601 Jan 31 iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"month":"short","day":"numeric"}gregory Jan 31 gregory en-US
+en-US-u-ca-iso8601{"month":"short","day":"numeric"}undefined Jan 31 iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"month":"short","day":"numeric"}zz !! RangeError: Invalid calendar : zz
+en-US-u-ca-iso8601{"month":"short","day":"numeric"}buddhist Jan 31 buddhist en-US
+en-US-u-ca-iso8601{"month":"short","day":"numeric"}islamic Jum. II 7 islamic en-US
+en-US-u-ca-iso8601{"year":"numeric","month":"long"}iso8601 2020 January iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"year":"numeric","month":"long"}gregory January 2020 gregory en-US
+en-US-u-ca-iso8601{"year":"numeric","month":"long"}undefined 2020 January iso8601 en-US-u-ca-iso8601
+en-US-u-ca-iso8601{"year":"numeric","month":"long"}zz !! RangeError: Invalid calendar : zz
+en-US-u-ca-iso8601{"year":"numeric","month":"long"}buddhist January 2563 BE buddhist en-US
+en-US-u-ca-iso8601{"year":"numeric","month":"long"}islamic Jumada II 1441 AH islamic en-US
+zdt +01:00undefined 1/1/1970, 1:00:00 AM GMT+1
+dtf +01:00undefined 1/1/1970+01:00
+zdt +01:00{"timeZoneName":"long"} 1/1/1970, 1:00:00 AM GMT+01:00
+dtf +01:00{"timeZoneName":"long"} 1/1/1970, GMT+01:00+01:00
+zdt +01:00{"timeZoneName":"shortOffset"} 1/1/1970, 1:00:00 AM GMT+1
+dtf +01:00{"timeZoneName":"shortOffset"} 1/1/1970, GMT+1+01:00
+zdt +01:00{"timeZoneName":"longGeneric"} 1/1/1970, 1:00:00 AM GMT+01:00
+dtf +01:00{"timeZoneName":"longGeneric"} 1/1/1970, GMT+01:00+01:00
+zdt +01:00{"timeStyle":"long"} 1:00:00 AM GMT+1
+dtf +01:00{"timeStyle":"long"} 1:00:00 AM GMT+1+01:00
+zdt +01:00{"timeStyle":"full"} 1:00:00 AM GMT+01:00
+dtf +01:00{"timeStyle":"full"} 1:00:00 AM GMT+01:00+01:00
+zdt -0530undefined 12/31/1969, 6:30:00 PM GMT-5:30
+dtf -0530undefined 12/31/1969-05:30
+zdt -0530{"timeZoneName":"long"} 12/31/1969, 6:30:00 PM GMT-05:30
+dtf -0530{"timeZoneName":"long"} 12/31/1969, GMT-05:30-05:30
+zdt -0530{"timeZoneName":"shortOffset"} 12/31/1969, 6:30:00 PM GMT-5:30
+dtf -0530{"timeZoneName":"shortOffset"} 12/31/1969, GMT-5:30-05:30
+zdt -0530{"timeZoneName":"longGeneric"} 12/31/1969, 6:30:00 PM GMT-05:30
+dtf -0530{"timeZoneName":"longGeneric"} 12/31/1969, GMT-05:30-05:30
+zdt -0530{"timeStyle":"long"} 6:30:00 PM GMT-5:30
+dtf -0530{"timeStyle":"long"} 6:30:00 PM GMT-5:30-05:30
+zdt -0530{"timeStyle":"full"} 6:30:00 PM GMT-05:30
+dtf -0530{"timeStyle":"full"} 6:30:00 PM GMT-05:30-05:30
+zdt +01undefined 1/1/1970, 1:00:00 AM GMT+1
+dtf +01undefined 1/1/1970+01:00
+zdt +01{"timeZoneName":"long"} 1/1/1970, 1:00:00 AM GMT+01:00
+dtf +01{"timeZoneName":"long"} 1/1/1970, GMT+01:00+01:00
+zdt +01{"timeZoneName":"shortOffset"} 1/1/1970, 1:00:00 AM GMT+1
+dtf +01{"timeZoneName":"shortOffset"} 1/1/1970, GMT+1+01:00
+zdt +01{"timeZoneName":"longGeneric"} 1/1/1970, 1:00:00 AM GMT+01:00
+dtf +01{"timeZoneName":"longGeneric"} 1/1/1970, GMT+01:00+01:00
+zdt +01{"timeStyle":"long"} 1:00:00 AM GMT+1
+dtf +01{"timeStyle":"long"} 1:00:00 AM GMT+1+01:00
+zdt +01{"timeStyle":"full"} 1:00:00 AM GMT+01:00
+dtf +01{"timeStyle":"full"} 1:00:00 AM GMT+01:00+01:00
+zdt UTCundefined 1/1/1970, 12:00:00 AM UTC
+dtf UTCundefined 1/1/1970UTC
+zdt UTC{"timeZoneName":"long"} 1/1/1970, 12:00:00 AM Coordinated Universal Time
+dtf UTC{"timeZoneName":"long"} 1/1/1970, Coordinated Universal TimeUTC
+zdt UTC{"timeZoneName":"shortOffset"} 1/1/1970, 12:00:00 AM GMT+0
+dtf UTC{"timeZoneName":"shortOffset"} 1/1/1970, GMT+0UTC
+zdt UTC{"timeZoneName":"longGeneric"} 1/1/1970, 12:00:00 AM GMT+00:00
+dtf UTC{"timeZoneName":"longGeneric"} 1/1/1970, GMT+00:00UTC
+zdt UTC{"timeStyle":"long"} 12:00:00 AM UTC
+dtf UTC{"timeStyle":"long"} 12:00:00 AM UTCUTC
+zdt UTC{"timeStyle":"full"} 12:00:00 AM Coordinated Universal Time
+dtf UTC{"timeStyle":"full"} 12:00:00 AM Coordinated Universal TimeUTC
+zdt -00:00undefined 1/1/1970, 12:00:00 AM GMT
+dtf -00:00undefined 1/1/1970+00:00
+zdt -00:00{"timeZoneName":"long"} 1/1/1970, 12:00:00 AM Greenwich Mean Time
+dtf -00:00{"timeZoneName":"long"} 1/1/1970, Greenwich Mean Time+00:00
+zdt -00:00{"timeZoneName":"shortOffset"} 1/1/1970, 12:00:00 AM GMT+0
+dtf -00:00{"timeZoneName":"shortOffset"} 1/1/1970, GMT+0+00:00
+zdt -00:00{"timeZoneName":"longGeneric"} 1/1/1970, 12:00:00 AM Greenwich Mean Time
+dtf -00:00{"timeZoneName":"longGeneric"} 1/1/1970, Greenwich Mean Time+00:00
+zdt -00:00{"timeStyle":"long"} 12:00:00 AM GMT
+dtf -00:00{"timeStyle":"long"} 12:00:00 AM GMT+00:00
+zdt -00:00{"timeStyle":"full"} 12:00:00 AM Greenwich Mean Time
+dtf -00:00{"timeStyle":"full"} 12:00:00 AM Greenwich Mean Time+00:00
+zdt Etc/GMT+5undefined 12/31/1969, 7:00:00 PM GMT-5
+dtf Etc/GMT+5undefined 12/31/1969Etc/GMT+5
+zdt Etc/GMT+5{"timeZoneName":"long"} 12/31/1969, 7:00:00 PM GMT-05:00
+dtf Etc/GMT+5{"timeZoneName":"long"} 12/31/1969, GMT-05:00Etc/GMT+5
+zdt Etc/GMT+5{"timeZoneName":"shortOffset"} 12/31/1969, 7:00:00 PM GMT-5
+dtf Etc/GMT+5{"timeZoneName":"shortOffset"} 12/31/1969, GMT-5Etc/GMT+5
+zdt Etc/GMT+5{"timeZoneName":"longGeneric"} 12/31/1969, 7:00:00 PM GMT-05:00
+dtf Etc/GMT+5{"timeZoneName":"longGeneric"} 12/31/1969, GMT-05:00Etc/GMT+5
+zdt Etc/GMT+5{"timeStyle":"long"} 7:00:00 PM GMT-5
+dtf Etc/GMT+5{"timeStyle":"long"} 7:00:00 PM GMT-5Etc/GMT+5
+zdt Etc/GMT+5{"timeStyle":"full"} 7:00:00 PM GMT-05:00
+dtf Etc/GMT+5{"timeStyle":"full"} 7:00:00 PM GMT-05:00Etc/GMT+5
+zdt +23:59undefined 1/1/1970, 11:59:00 PM GMT+23:59
+dtf +23:59undefined 1/1/1970+23:59
+zdt +23:59{"timeZoneName":"long"} 1/1/1970, 11:59:00 PM GMT+23:59
+dtf +23:59{"timeZoneName":"long"} 1/1/1970, GMT+23:59+23:59
+zdt +23:59{"timeZoneName":"shortOffset"} 1/1/1970, 11:59:00 PM GMT+23:59
+dtf +23:59{"timeZoneName":"shortOffset"} 1/1/1970, GMT+23:59+23:59
+zdt +23:59{"timeZoneName":"longGeneric"} 1/1/1970, 11:59:00 PM GMT+23:59
+dtf +23:59{"timeZoneName":"longGeneric"} 1/1/1970, GMT+23:59+23:59
+zdt +23:59{"timeStyle":"long"} 11:59:00 PM GMT+23:59
+dtf +23:59{"timeStyle":"long"} 11:59:00 PM GMT+23:59+23:59
+zdt +23:59{"timeStyle":"full"} 11:59:00 PM GMT+23:59
+dtf +23:59{"timeStyle":"full"} 11:59:00 PM GMT+23:59+23:59
+digits 2.5 01:02:03.00
+digits 9.7 01:02:03.004005006
+digits -0.6 !! RangeError: fractionalSecondDigits value is out of range.
+digits NaN !! RangeError: fractionalSecondDigits value is out of range.
+digits Infinity !! RangeError: fractionalSecondDigits value is out of range.
+digits 10 !! RangeError: fractionalSecondDigits value is out of range.
+digits 2 !! RangeError: fractionalSecondDigits value is out of range.
+digits auto 01:02:03.004005006
+digits null !! RangeError: fractionalSecondDigits value is out of range.
+digits true !! RangeError: fractionalSecondDigits value is out of range.
+digits 0 01:02:03
+fractionalSecondDigits,roundingMode,smallestUnit,timeZone
+order day !! RangeError: Temporal error: Found date unit, expect time unit
+calendarName,fractionalSecondDigits,offset,roundingMode,smallestUnit,timeZoneName
+order day !! RangeError: Temporal error: Found date unit, expect time unit
+fractionalSecondDigits,roundingMode,smallestUnit,timeZone
+order hour !! RangeError: smallestUnit value is out of range.
+calendarName,fractionalSecondDigits,offset,roundingMode,smallestUnit,timeZoneName
+order hour !! RangeError: Temporal error: smallestUnit cannot be Hour.
+big !! TypeError: Do not use Temporal.Duration.prototype.valueOf; use Temporal.Duration.prototype.compare for comparison.
+big2 1.1805916207174113e+21

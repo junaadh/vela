@@ -367,6 +367,46 @@ export function resolveLocale(requested: string[]): string {
   return 'en-US';
 }
 
+function isKey(part: string): boolean {
+  if (part.length !== 2) return false;
+  const a = char(part, 0);
+  const b = char(part, 1);
+  return ((a >= 'a' && a <= 'z') || (a >= '0' && a <= '9')) && ((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9'));
+}
+
+/** The value of `key` in the `-u-` extension of the locale that resolves, in lower case. */
+export function localeKeyword(requested: string[], key: string): string | undefined {
+  let tag = '';
+  for (let i = 0; i < requested.length && tag === ''; i++) if (isSupported(requested[i])) tag = requested[i];
+  const at = StringPrototypeIndexOf(tag, '-u-');
+  if (at < 0) return undefined;
+  let found = false;
+  let value = '';
+  let part = '';
+  for (let i = at + 3; i <= tag.length; i++) {
+    if (i < tag.length && char(tag, i) !== '-') {
+      part += char(tag, i);
+      continue;
+    }
+    const next = StringPrototypeToLowerCase(part);
+    part = '';
+    // A singleton ends the extension, and another key ends a value.
+    if (next.length === 1 || (found && isKey(next))) break;
+    if (found) value = value === '' ? next : value + '-' + next;
+    else found = next === key;
+  }
+  return value === '' ? undefined : value;
+}
+
+/** `base` with the keywords a service kept, which are given in their keys' order. */
+export function withKeywords(base: string, ca: string | undefined, hc: string | undefined, nu: string | undefined): string {
+  let keywords = '';
+  if (ca !== undefined) keywords += '-ca-' + ca;
+  if (hc !== undefined) keywords += '-hc-' + hc;
+  if (nu !== undefined) keywords += '-nu-' + nu;
+  return keywords === '' ? base : base + '-u' + keywords;
+}
+
 export function supportedLocalesOf(locales: unknown, options: unknown, service: string): string[] {
   if (options !== undefined) {
     const opts = toObject(options, 'Cannot convert undefined or null to object');

@@ -1,7 +1,7 @@
 // Calendar fields and en-US names for Intl.DateTimeFormat. Date arithmetic is the
 // Temporal host's: a plain object is given an ISO date in the calendar, then read back.
 
-import { char, isSupported, resolveLocale } from 'node:internal/intl/common';
+import { char, localeKeyword } from 'node:internal/intl/common';
 import {
   MONTH_LONG,
   MONTH_NARROW,
@@ -18,7 +18,6 @@ const {
   MathFloor,
   ObjectCreate,
   RangeError,
-  StringPrototypeIndexOf,
   StringPrototypeToLowerCase,
 } = primordials;
 
@@ -88,78 +87,21 @@ function canonicalCalendar(value: string): string | undefined {
   return CANON[key] ?? undefined;
 }
 
-function isKey(part: string): boolean {
-  if (part.length !== 2) return false;
-  const a = char(part, 0);
-  const b = char(part, 1);
-  return ((a >= 'a' && a <= 'z') || (a >= '0' && a <= '9')) && ((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9'));
-}
-
-/** The `ca` value of a unicode locale, already lower case, or undefined. */
-function localeCalendar(tag: string): string | undefined {
-  const at = StringPrototypeIndexOf(tag, '-u-');
-  if (at < 0) return undefined;
-  const parts: string[] = [];
-  let current = '';
-  for (let i = at + 3; i <= tag.length; i++) {
-    if (i === tag.length || char(tag, i) === '-') {
-      ArrayPrototypePush(parts, current);
-      current = '';
-    } else {
-      current += char(tag, i);
-    }
-  }
-  for (let i = 0; i < parts.length; i++) {
-    const part = StringPrototypeToLowerCase(parts[i]);
-    if (part.length === 1) break;
-    if (part === 'ca') {
-      let value = '';
-      for (let j = i + 1; j < parts.length; j++) {
-        const next = StringPrototypeToLowerCase(parts[j]);
-        if (next.length === 1 || isKey(next)) break;
-        value = value === '' ? next : value + '-' + next;
-      }
-      return value === '' ? undefined : value;
-    }
-  }
-  return undefined;
-}
-
 /**
- * The locale and calendar DateTimeFormat resolves. `option` is the calendar option
- * already turned into a string, or undefined. An unknown option is refused.
+ * The calendar DateTimeFormat resolves, and the `ca` keyword its locale keeps. `option`
+ * is the calendar option already turned into a string. An unknown option is refused.
  */
 export function resolveDateCalendar(
   requested: string[],
   option: string | undefined,
   optionOk: boolean,
-): { locale: string; calendar: string } {
-  let matched = '';
-  for (let i = 0; i < requested.length; i++) {
-    if (isSupported(requested[i])) {
-      matched = requested[i];
-      break;
-    }
-  }
-  const base = resolveLocale(requested);
-  const fromLocale = matched === '' ? undefined : localeCalendar(matched);
-  const localeCanon = fromLocale === undefined ? undefined : canonicalCalendar(fromLocale);
-
-  let calendar = 'gregory';
-  if (option !== undefined) {
-    if (!optionOk) throw new RangeError('Invalid calendar : ' + option);
-    const canon = canonicalCalendar(option);
-    if (canon === undefined) throw new RangeError('Invalid calendar : ' + option);
-    calendar = canon;
-  } else if (localeCanon !== undefined) {
-    calendar = localeCanon;
-  }
-
-  let locale = base;
-  if (localeCanon !== undefined && (option === undefined || localeCanon === calendar)) {
-    locale = base + '-u-ca-' + localeCanon;
-  }
-  return { locale, calendar };
+): { calendar: string; keyword: string | undefined } {
+  const fromLocale = localeKeyword(requested, 'ca');
+  const keyword = fromLocale === undefined ? undefined : canonicalCalendar(fromLocale);
+  if (option === undefined) return { calendar: keyword ?? 'gregory', keyword };
+  const calendar = optionOk ? canonicalCalendar(option) : undefined;
+  if (calendar === undefined) throw new RangeError('Invalid calendar : ' + option);
+  return { calendar, keyword: keyword === calendar ? keyword : undefined };
 }
 
 /** Defaults that ICU's calendar skeletons change after the usual field matching. */
@@ -188,8 +130,8 @@ export function applyCalendarDefaults(s: CalendarSlots): void {
   }
   if (s.calendar === 'chinese' || s.calendar === 'dangi') {
     if (s.implied) s.year = undefined;
-    // An era is not written; with the default fields it asks for the medium form.
-    if (s.era !== undefined && s.month === 'numeric') s.month = 'short';
+    // An era is not written beside a year; with a whole date it asks for the medium form.
+    if (s.era !== undefined && yearShown(s) && s.month === 'numeric') s.month = 'short';
     return;
   }
   if (s.calendar === 'japanese' && s.implied && s.era === undefined) s.era = 'narrow';
@@ -295,7 +237,12 @@ function mod(n: number, m: number): number {
   return r < 0 ? r + m : r;
 }
 
-function yearNameOf(related: number): string {
+/** The number of the Chinese year that began in the year `related`, from 1 to 60. */
+export function yearInCycle(related: number): number {
+  return mod(related - 4, 60) + 1;
+}
+
+export function yearNameOf(related: number): string {
   return STEMS[mod(related - 4, 10)] + '-' + BRANCHES[mod(related - 4, 12)];
 }
 
@@ -459,6 +406,11 @@ function dayValue(day: number, width: string | undefined): string {
   return width === '2-digit' ? pad2(day) : '' + day;
 }
 
+/** The number of the sixty-year cycle, which is the era of the Chinese and Korean calendars. */
+function cycleOf(related: number): string {
+  return '' + (MathFloor((related + 2636) / 60) + 1);
+}
+
 function yearShown(s: CalendarSlots): boolean {
   if (s.year !== undefined) return true;
   return (s.calendar === 'chinese' || s.calendar === 'dangi') && s.implied;
@@ -543,6 +495,17 @@ export function calendarFields(isoYear: number, isoMonth: number, isoDay: number
 }
 
 /** Writes the date fields of a calendar other than gregory. */
+/**
+ * The Hebrew, Chinese and Korean calendars have no pattern for an era with a month or a
+ * day alone: the fields are spelled out.
+ */
+function spellsOut(s: CalendarSlots): boolean {
+  if (s.calendar !== 'hebrew' && s.calendar !== 'chinese' && s.calendar !== 'dangi') return false;
+  if (s.era === undefined || yearShown(s)) return false;
+  if (s.month !== undefined && s.day === undefined) return s.era === 'short' || (s.month === 'long' && s.weekday === undefined);
+  return s.era === 'short' && s.month === undefined && s.weekday === undefined && s.day !== undefined;
+}
+
 export function emitCalendarDate(
   parts: CalendarPart[],
   s: CalendarSlots,
@@ -552,7 +515,21 @@ export function emitCalendarDate(
   weekday: number,
 ): void {
   const date = calendarFields(isoYear, isoMonth, isoDay, s.calendar);
-  if (s.calendar === 'iso8601') emitIso(parts, s, date, isoYear, weekday);
+  // A narrow month, or a padded Hebrew one, beside a weekday alone is named for what it is.
+  const beside = s.weekday !== undefined && s.day === undefined && s.year === undefined &&
+    (s.month === 'narrow' || ((s.calendar === 'hebrew' || s.calendar === 'iso8601') && s.month === '2-digit'));
+  if (beside) {
+    push(parts, 'weekday', weekdayValue(weekday, s.weekday as string));
+    push(parts, 'literal', ' (month: ');
+    push(parts, 'month', monthValue(s.calendar, date, s.month as string, s.month === '2-digit'));
+    push(parts, 'literal', ')');
+  } else if (spellsOut(s)) {
+    push(parts, 'era', s.calendar === 'hebrew' ? 'AM' : cycleOf(date.year));
+    push(parts, 'literal', s.month !== undefined ? ' (month: ' : ' (day: ');
+    if (s.month !== undefined) push(parts, 'month', monthValue(s.calendar, date, s.month, false));
+    else push(parts, 'day', dayValue(date.day, s.day));
+    push(parts, 'literal', ')');
+  } else if (s.calendar === 'iso8601') emitIso(parts, s, date, isoYear, weekday);
   else if (s.calendar === 'hebrew') emitHebrew(parts, s, date, isoYear, weekday);
   else if (s.calendar === 'chinese' || s.calendar === 'dangi') emitChinese(parts, s, date, isoYear, weekday);
   else emitStandard(parts, s, date, isoYear, weekday);
@@ -610,6 +587,10 @@ function emitChinese(
     if (y) push(parts, 'literal', slash ? '/' : ', ');
   }
   if (y) appendYear(parts, s, date, isoYear);
+  else if (s.era !== undefined) {
+    if (parts.length > 0) push(parts, 'literal', s.era === 'short' && m === undefined && d === undefined ? ', ' : ' ');
+    push(parts, 'era', cycleOf(date.year));
+  }
 }
 
 function emitHebrew(
@@ -627,7 +608,7 @@ function emitHebrew(
     if (m !== undefined || y) push(parts, 'literal', ' ');
   }
   if (m !== undefined) {
-    const alone = d === undefined && !y && s.weekday === undefined && s.era === undefined;
+    const alone = d === undefined && !y && s.era === undefined;
     push(parts, 'month', monthValue('hebrew', date, m, alone));
     if (y) push(parts, 'literal', ' ');
   }
@@ -635,7 +616,7 @@ function emitHebrew(
     push(parts, 'year', yearValue('hebrew', date, isoYear, s.year as string));
     if (s.era !== undefined) writeEra(parts, s, date, isoYear);
   } else if (s.era !== undefined) {
-    if (parts.length > 0) push(parts, 'literal', ' ');
+    if (parts.length > 0) push(parts, 'literal', s.era === 'short' && m === undefined && d === undefined ? ', ' : ' ');
     push(parts, 'era', 'AM');
   }
 }
@@ -650,6 +631,12 @@ function emitIso(
   const together = y || d !== undefined;
   const monthWidth = numeric && together && m === 'numeric' ? '2-digit' : m;
   const dayWidth = d === 'numeric' && (numeric || (y && m === undefined)) ? '2-digit' : d;
+  // Beside a month with no day, the weekday comes first.
+  const weekdayFirst = m !== undefined && d === undefined && s.era === undefined;
+  if (s.weekday !== undefined && weekdayFirst) {
+    push(parts, 'weekday', weekdayValue(weekday, s.weekday));
+    push(parts, 'literal', ', ');
+  }
 
   if (s.era !== undefined) {
     push(parts, 'era', eraValue('iso8601', date, isoYear, s.era));
@@ -666,7 +653,7 @@ function emitIso(
     push(parts, 'literal', '-');
   }
   if (d !== undefined) push(parts, 'day', dayValue(date.day, dayWidth));
-  if (s.weekday !== undefined) {
+  if (s.weekday !== undefined && !weekdayFirst) {
     if (parts.length > 0) push(parts, 'literal', ', ');
     push(parts, 'weekday', weekdayValue(weekday, s.weekday));
   }

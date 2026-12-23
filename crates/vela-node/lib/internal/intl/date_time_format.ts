@@ -10,6 +10,9 @@ import {
   toObject,
   toStringOption,
   unicodeTypeOk,
+  localeKeyword,
+  resolveLocale,
+  withKeywords,
 } from 'node:internal/intl/common';
 import {
   ERA_LONG,
@@ -29,12 +32,17 @@ import {
   calendarFields,
   emitCalendarDate,
   resolveDateCalendar,
+  yearInCycle,
+  yearNameOf,
 } from 'node:internal/intl/calendar';
+import { localizeDateParts, resolveNumbering } from 'node:internal/intl/numbering';
 import { canonicalTimeZone, zoneInfo } from 'node:internal/intl/time_zone';
 import * as temporal from 'vela:node/temporal';
 
 const {
   ArrayPrototypePush,
+  ArrayPrototypeSlice,
+  StringPrototypeStartsWith,
   Date,
   DateNow,
   DatePrototypeGetTime,
@@ -209,11 +217,11 @@ function matchFields(s: Slots): void {
   }
 }
 
-function resolveHourCycle(hour12: boolean | undefined, hourCycle: string | undefined): string {
-  if (hour12 === true) return 'h12';
-  if (hour12 === false) return 'h23';
-  if (hourCycle !== undefined) return hourCycle;
-  return 'h12';
+function resolveHourCycle(hour12: boolean | undefined, hourCycle: string | undefined, locale: string | undefined): string {
+  // `hour12` picks between the locale's cycles of that kind.
+  if (hour12 === true) return locale === 'h11' ? 'h11' : 'h12';
+  if (hour12 === false) return locale === 'h24' ? 'h24' : 'h23';
+  return hourCycle ?? locale ?? 'h12';
 }
 
 export function initializeDateTimeFormat(locales: unknown, options: unknown): Slots {
@@ -231,15 +239,17 @@ export function initializeDateTimeFormat(locales: unknown, options: unknown): Sl
     calendarOk = unicodeTypeOk(calendarOption);
   }
   const resolved = resolveDateCalendar(requested, calendarOption, calendarOk);
-  const locale = resolved.locale;
   const calendar = resolved.calendar;
   const numberingRaw = ReflectGet(opts, 'numberingSystem');
-  let numberingSystem = 'latn';
+  let numberingOption: string | undefined;
   if (numberingRaw !== undefined) {
-    numberingSystem = toStringOption(numberingRaw);
-    if (!unicodeTypeOk(numberingSystem)) throw new RangeError('Invalid numberingSystem : ' + numberingSystem);
-    numberingSystem = StringPrototypeToLowerCase(numberingSystem);
+    numberingOption = toStringOption(numberingRaw);
+    if (!unicodeTypeOk(numberingOption)) throw new RangeError('Invalid numberingSystem : ' + numberingOption);
+    numberingOption = StringPrototypeToLowerCase(numberingOption);
   }
+  const numbering = resolveNumbering(requested, numberingOption);
+  let localeCycle = localeKeyword(requested, 'hc');
+  if (localeCycle !== 'h11' && localeCycle !== 'h12' && localeCycle !== 'h23' && localeCycle !== 'h24') localeCycle = undefined;
   const hour12 = getBooleanOption(opts, 'hour12', undefined);
   const hourCycleOpt = getStringOption(opts, 'hourCycle', ['h11', 'h12', 'h23', 'h24'], undefined, 'DateTimeFormat');
   const timeZoneRaw = ReflectGet(opts, 'timeZone');
@@ -281,9 +291,9 @@ export function initializeDateTimeFormat(locales: unknown, options: unknown): Sl
   }
 
   const created: Slots = {
-    locale,
+    locale: '',
     calendar,
-    numberingSystem,
+    numberingSystem: numbering.system,
     timeZone,
     // One the database has no name for has to be read as the system's.
     systemZone: timeZoneRaw === undefined && canonicalTimeZone(timeZone) === undefined,
@@ -305,7 +315,7 @@ export function initializeDateTimeFormat(locales: unknown, options: unknown): Sl
     timeStyle,
     boundFormat: undefined,
     implied: false,
-    cycle: resolveHourCycle(hour12, hourCycleOpt),
+    cycle: resolveHourCycle(hour12, hourCycleOpt, localeCycle),
     temporal: undefined,
     pattern: undefined,
     zoneNames: ['', ''],
@@ -315,6 +325,10 @@ export function initializeDateTimeFormat(locales: unknown, options: unknown): Sl
   if (created.hour !== undefined || created.timeStyle !== undefined) {
     setHourCycle(created);
   }
+  // The locale keeps `hc` when it decided the cycle, or was not asked against one.
+  const timed = created.hour !== undefined || created.timeStyle !== undefined;
+  const keepsCycle = timed ? localeCycle === created.cycle : hour12 === undefined && hourCycleOpt === undefined;
+  created.locale = withKeywords(resolveLocale(requested), resolved.keyword, keepsCycle ? localeCycle : undefined, numbering.keyword);
   return created;
 }
 
@@ -405,6 +419,14 @@ function temporalFields(s: Slots, kind: number): Slots {
     own.month = undefined;
     own.dateStyle = undefined;
     own.hiddenDay = false;
+  }
+  if (own.calendar === 'iso8601') {
+    // ICU matches the pattern before the fields are dropped: a month that was beside a year
+    // or a day stays padded, and only a Date's time style pads the hour.
+    if (own.month === 'numeric' && own.year === undefined && own.day === undefined && (s.year !== undefined || s.day !== undefined)) {
+      own.month = '2-digit';
+    }
+    if (own.hour === '2-digit' && own.cycle !== 'h23') own.hour = 'numeric';
   }
   return own;
 }
@@ -544,6 +566,10 @@ function textMonth(width: string | undefined): boolean {
 function fallbackDate(parts: DateTimeFormatPart[], s: Slots, c: Civil): void {
   if (s.year !== undefined) {
     push(parts, 'year', yearText(c, s.year, s.year === '2-digit'));
+    if (s.era === 'short' && s.day !== undefined) {
+      push(parts, 'literal', ' ');
+      push(parts, 'era', eraText(c, s.era));
+    }
   } else if (s.era !== undefined) {
     push(parts, 'era', eraText(c, s.era));
   } else if (s.weekday !== undefined) {
@@ -573,7 +599,14 @@ function emitDate(parts: DateTimeFormatPart[], s: Slots, c: Civil): void {
     !(w !== undefined && d !== undefined && (m === 'short' || m === 'narrow'));
 
   if (w === undefined && y === undefined && m === undefined && d !== undefined) {
+    if (s.era !== 'short') {
+      push(parts, 'day', dayText(c.day, d));
+      return;
+    }
+    push(parts, 'era', eraText(c, s.era));
+    push(parts, 'literal', ' (day: ');
     push(parts, 'day', dayText(c.day, d));
+    push(parts, 'literal', ')');
     return;
   }
   // ICU has no pattern for an era with a month alone and spells the fields out.
@@ -863,8 +896,8 @@ function preparePattern(s: Slots): string {
     else if (style === 'longGeneric') s.zoneNames = [names[5], names[5]];
     else s.zoneNames = long ? [names[2], names[3]] : [names[0], names[1]];
   }
-  // The native writer knows only the Gregorian calendar.
-  if (s.calendar !== 'gregory') {
+  // The native writer knows only the Gregorian calendar and Latin digits.
+  if (s.calendar !== 'gregory' || s.numberingSystem !== 'latn') {
     s.pattern = '';
     return s.pattern;
   }
@@ -927,6 +960,7 @@ function partsOfCivil(s: Slots, c: Civil): DateTimeFormatPart[] {
     push(parts, 'literal', timed || dateLength === 0 ? ' ' : dateTimeGlue(s));
     push(parts, 'timeZoneName', zoneDisplay(s, c));
   }
+  if (s.numberingSystem !== 'latn') localizeDateParts(parts, s.numberingSystem);
   return parts;
 }
 
@@ -1038,28 +1072,107 @@ function appendRange(out: DateTimeFormatPart[], parts: DateTimeFormatPart[], fro
 }
 
 /**
+ * The ends of a range in the Chinese or Korean calendar that are told apart by their year:
+ * beside a month in words by its name, and else by its number in the sixty-year cycle.
+ */
+function cycleYear(parts: DateTimeFormatPart[], s: Slots, related: number): DateTimeFormatPart[] {
+  const out: DateTimeFormatPart[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (part.type !== 'relatedYear') {
+      ArrayPrototypePush(out, part);
+      continue;
+    }
+    if (numericMonth(s.month as string)) ArrayPrototypePush(out, { type: 'year', value: '' + yearInCycle(related), source: part.source });
+    else ArrayPrototypePush(out, { type: 'yearName', value: yearNameOf(related), source: part.source });
+    // The name in parentheses would repeat it.
+    if (i + 2 < parts.length && parts[i + 2].type === 'yearName') {
+      i += 3;
+      // The closing parenthesis may have the range's separator with it.
+      const after = StringPrototypeSlice(parts[i].value, 1);
+      if (after !== '') ArrayPrototypePush(out, { type: 'literal', value: after, source: parts[i].source });
+    }
+  }
+  return out;
+}
+
+/** A Hebrew date with its era has the month before the day in a range. */
+function monthBeforeDay(parts: DateTimeFormatPart[]): boolean {
+  const day = partIndex(parts, 'day');
+  const month = partIndex(parts, 'month');
+  if (day < 0 || month < day) return false;
+  const first = parts[day];
+  parts[day] = parts[month];
+  parts[month] = first;
+  if (month + 2 < parts.length && parts[month + 2].type === 'year') parts[month + 1].value = ', ';
+  return true;
+}
+
+/**
  * A range of dates of another calendar. The era is written once, a year both ends have after
  * a month in words too, and so is a month with no weekday before it.
  */
 function calendarRangeParts(s: Slots, a: Civil, b: Civil, startMs: number, endMs: number): DateTimeFormatPart[] {
-  // A range of the sixty-year calendars is not collapsed.
-  if (s.calendar === 'chinese' || s.calendar === 'dangi') return fullRangeParts(s, startMs, endMs);
+  const told = toldApart(s, a, b);
+  const cyclic = s.calendar === 'chinese' || s.calendar === 'dangi';
+  if (cyclic) {
+    // A month in words alone tells the year by its name; an added year does too.
+    const named = s.month === 'long' && s.day === undefined && s.year !== undefined;
+    if (named || (!s.implied && told.year !== s.year)) {
+      const parts = fullRangeParts(told, startMs, endMs);
+      let split = 0;
+      while (split < parts.length && parts[split].source !== 'endRange') split++;
+      const out = cycleYear(ArrayPrototypeSlice(parts, 0, split), told, a.year);
+      const rest = cycleYear(ArrayPrototypeSlice(parts, split), told, b.year);
+      for (let i = 0; i < rest.length; i++) ArrayPrototypePush(out, rest[i]);
+      return out;
+    }
+    // A written year is not collapsed.
+    if (s.year !== undefined || s.implied) return fullRangeParts(s, startMs, endMs);
+  }
+  s = told;
+  const hebrew = s.calendar === 'hebrew';
   const start = formatPartsOf(s, startMs);
   const end = formatPartsOf(s, endMs);
-  const textual = textMonth(s.month);
+  // With an era, or a long month and no year, a Hebrew range has the month before the day.
+  let swapped = false;
+  if (hebrew && ((s.era !== undefined && s.year !== undefined) || (s.month === 'long' && s.year === undefined))) {
+    swapped = monthBeforeDay(start);
+    monthBeforeDay(end);
+  }
+  // Hebrew months are named where other calendars have numbers.
+  const textual = textMonth(s.month) || (hebrew && s.month !== undefined && (s.day !== undefined || s.year !== undefined));
   const day = partIndex(start, 'day');
   const year = partIndex(start, 'year');
   const month = partIndex(start, 'month');
   const era = partIndex(start, 'era');
-  const sameYear = textual && a.year === b.year && month >= 0 && year > 0;
+  const sameYear = textual && a.year === b.year && month >= 0 && year > 0 &&
+    !(s.month === 'narrow' && s.weekday !== undefined && s.day === undefined);
   // What the end writes for both.
   let tail = 0;
   if (sameYear) tail = start.length - year + 1;
-  else if (era > 0 && era === start.length - 1 && start[era].value === end[end.length - 1].value) tail = 2;
-  const sameMonth = textual && day >= 0 && month >= 0 && s.weekday === undefined && a.month === b.month && a.year === b.year;
+  else if (!cyclic && !(hebrew && s.year === undefined) && era > 0 && era === start.length - 1 && start[era].value === end[end.length - 1].value) tail = 2;
+  const sameMonth = textual && day >= 0 && month >= 0 && s.weekday === undefined && a.month === b.month && a.year === b.year &&
+    !(hebrew && s.era !== undefined && s.year === undefined);
   // The Hebrew calendar writes the day first.
   if (sameMonth && month > day) tail = start.length - day - 1;
-  if (tail === 0 && !sameMonth) return fullRangeParts(s, startMs, endMs);
+  if (tail === 0 && !sameMonth) {
+    let parts: DateTimeFormatPart[];
+    if (swapped) {
+      parts = [];
+      appendRange(parts, start, 0, start.length, 'startRange');
+      ArrayPrototypePush(parts, { type: 'literal', value: RANGE_SEP, source: 'shared' });
+      appendRange(parts, end, 0, end.length, 'endRange');
+    } else {
+      parts = fullRangeParts(s, startMs, endMs);
+    }
+    // Hebrew years that differ have their era written after both.
+    if (hebrew && s.era === undefined && s.month === undefined && s.day === undefined && s.weekday === undefined && a.year !== b.year) {
+      ArrayPrototypePush(parts, { type: 'literal', value: ' ', source: 'shared' });
+      ArrayPrototypePush(parts, { type: 'era', value: 'AM', source: 'shared' });
+    }
+    return parts;
+  }
   const out: DateTimeFormatPart[] = [];
   const shared = sameMonth && month < day ? day : 0;
   appendRange(out, start, 0, shared, 'shared');
@@ -1101,6 +1214,32 @@ function append(out: DateTimeFormatPart[], parts: DateTimeFormatPart[], source: 
 }
 
 function formatRangeParts(s: Slots, startMs: number, endMs: number): DateTimeFormatPart[] {
+  let parts = latinRangeParts(s, startMs, endMs);
+  if (s.weekday !== undefined && s.month !== undefined && s.day === undefined && s.year === undefined) parts = joinedMonth(parts);
+  // What a range writes itself is in Latin digits.
+  if (s.numberingSystem !== 'latn') localizeDateParts(parts, s.numberingSystem);
+  return parts;
+}
+
+/** A range writes a weekday and month with a comma, where one date has "(month: …)". */
+function joinedMonth(parts: DateTimeFormatPart[]): DateTimeFormatPart[] {
+  let ranged = false;
+  for (let i = 0; i < parts.length; i++) if (parts[i].source !== 'shared') ranged = true;
+  if (!ranged) return parts;
+  const out: DateTimeFormatPart[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (part.type === 'literal' && part.value === ' (month: ') part.value = ', ';
+    else if (part.type === 'literal' && StringPrototypeStartsWith(part.value, ')')) {
+      part.value = StringPrototypeSlice(part.value, 1);
+      if (part.value === '') continue;
+    }
+    ArrayPrototypePush(out, part);
+  }
+  return out;
+}
+
+function latinRangeParts(s: Slots, startMs: number, endMs: number): DateTimeFormatPart[] {
   const a = civilOf(startMs, s);
   const b = civilOf(endMs, s);
   if (s.calendar !== 'gregory') {
@@ -1127,7 +1266,8 @@ function formatRangeParts(s: Slots, startMs: number, endMs: number): DateTimeFor
   dateSlots.timeZoneName = undefined;
   dateSlots.timeStyle = undefined;
   const out = markSource(formatPartsOf(dateSlots, startMs), 'shared');
-  ArrayPrototypePush(out, { type: 'literal', value: ', ', source: 'shared' });
+  if (out.length > 0 && out[out.length - 1].type === 'literal') out[out.length - 1].value += ', ';
+  else ArrayPrototypePush(out, { type: 'literal', value: ', ', source: 'shared' });
   const timeSlots = cloneSlots(s);
   timeSlots.weekday = undefined;
   timeSlots.era = undefined;
@@ -1150,6 +1290,8 @@ function hasIntervalTime(s: Slots): boolean {
 /** The slots for ends on different days: each is written whole, with the date it needs to be told apart. */
 function datedSlots(s: Slots, differs: number): Slots {
   const dated = hasDateField(s) || s.era !== undefined;
+  // Another era is told apart by the era alone.
+  if (differs === ERA && s.era !== undefined) return s;
   if (dated && !hasIntervalTime(s)) return s;
   // What is added is the differing field, where the pattern does not name it, and those below.
   let year = false;
@@ -1222,7 +1364,7 @@ function timeRangeParts(
 
 function dateRangeParts(s: Slots, a: Civil, b: Civil, startMs: number, endMs: number): DateTimeFormatPart[] {
   if (s.calendar === 'iso8601') return isoRangeParts(toldApart(s, a, b), a, b, startMs, endMs);
-  if (s.calendar !== 'gregory') return calendarRangeParts(toldApart(s, a, b), a, b, startMs, endMs);
+  if (s.calendar !== 'gregory') return calendarRangeParts(s, a, b, startMs, endMs);
   // An era both ends have follows a range that names years.
   if (s.era !== undefined && s.year !== undefined && s.timeZoneName === undefined && (a.year <= 0) === (b.year <= 0)) {
     const plain = cloneSlots(s);
@@ -1270,7 +1412,7 @@ function dateRangeParts(s: Slots, a: Civil, b: Civil, startMs: number, endMs: nu
     return tagged;
   }
 
-  if (s.timeZoneName === undefined && s.month !== undefined && textMonth(s.month) && s.day !== undefined && s.year === undefined && a.year === b.year) {
+  if (s.timeZoneName === undefined && s.month !== undefined && textMonth(s.month) && s.day !== undefined && s.year === undefined && s.weekday === undefined && a.year === b.year) {
     if (a.month === b.month) {
       push(out, 'month', monthText(a.month, s.month));
       push(out, 'literal', ' ');
@@ -1282,7 +1424,7 @@ function dateRangeParts(s: Slots, a: Civil, b: Civil, startMs: number, endMs: nu
     return fullRangeParts(s, startMs, endMs);
   }
 
-  if (s.timeZoneName === undefined && s.month !== undefined && textMonth(s.month) && s.year !== undefined && s.day === undefined && a.year === b.year && a.month !== b.month) {
+  if (s.timeZoneName === undefined && s.month !== undefined && textMonth(s.month) && s.year !== undefined && s.day === undefined && s.weekday === undefined && a.year === b.year && a.month !== b.month) {
     push(out, 'month', monthText(a.month, s.month));
     push(out, 'literal', RANGE_SEP);
     push(out, 'month', monthText(b.month, s.month));

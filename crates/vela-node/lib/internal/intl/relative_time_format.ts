@@ -4,12 +4,14 @@ import {
   canonicalizeLocaleList,
   getStringOption,
   resolveLocale,
+  withKeywords,
   supportedLocalesOf as supportedLocalesOfShared,
   toNumberOption,
   toObject,
   toStringOption,
   unicodeTypeOk,
 } from 'node:internal/intl/common';
+import { resolveNumbering } from 'node:internal/intl/numbering';
 import {
   formatNumber,
   formatNumberParts,
@@ -182,22 +184,23 @@ function formatRelative(s: Slots, value: unknown, unitRaw: unknown, partsMode: b
 
 export function initializeRelativeTimeFormat(locales: unknown, options: unknown): Slots {
   const requested = canonicalizeLocaleList(locales);
-  const locale = resolveLocale(requested);
   let opts: object;
   if (options === undefined) opts = ObjectCreate(null) as object;
   else opts = toObject(options, 'Intl.RelativeTimeFormat called on null or undefined');
   getStringOption(opts, 'localeMatcher', ['lookup', 'best fit'], 'best fit', 'RelativeTimeFormat');
   const numberingRaw = ReflectGet(opts, 'numberingSystem');
-  let numberingSystem = 'latn';
+  let numberingOption: string | undefined;
   if (numberingRaw !== undefined) {
-    numberingSystem = toStringOption(numberingRaw);
-    if (!unicodeTypeOk(numberingSystem)) throw new RangeError('Invalid numberingSystem : ' + numberingSystem);
-    numberingSystem = StringPrototypeToLowerCase(numberingSystem);
+    numberingOption = toStringOption(numberingRaw);
+    if (!unicodeTypeOk(numberingOption)) throw new RangeError('Invalid numberingSystem : ' + numberingOption);
+    numberingOption = StringPrototypeToLowerCase(numberingOption);
   }
+  const numbering = resolveNumbering(requested, numberingOption);
+  const locale = withKeywords(resolveLocale(requested), undefined, undefined, numbering.keyword);
   const style = getStringOption(opts, 'style', ['long', 'short', 'narrow'], 'long', 'RelativeTimeFormat') as string;
   const numeric = getStringOption(opts, 'numeric', ['always', 'auto'], 'always', 'RelativeTimeFormat') as string;
-  const numbers = initializeNumberFormat(undefined, { numberingSystem, roundingMode: 'halfEven' });
-  return { locale, style, numeric, numberingSystem: 'latn', numbers };
+  const numbers = initializeNumberFormat(undefined, { numberingSystem: numbering.system, roundingMode: 'halfEven' });
+  return { locale, style, numeric, numberingSystem: numbering.system, numbers };
 }
 
 export function createRelativeTimeFormat(newTarget: Function, locales: unknown, options: unknown): object {
