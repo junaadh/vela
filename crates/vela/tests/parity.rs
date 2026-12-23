@@ -393,6 +393,11 @@ fn with_statement_matches_node() {
 }
 
 #[test]
+fn string_sums_match_node() {
+    agree_with_file("string_sums.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");

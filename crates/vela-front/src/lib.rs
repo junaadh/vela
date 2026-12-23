@@ -4830,6 +4830,32 @@ fn assigned_first(names: &Names, fields: &[FieldInit], statements: &[ast::Stmt])
         })
 }
 
+/// What `a + b + ...` comes to (see `Compiler::sum`).
+enum Sum {
+    /// Primitives to join: one of the first two is a string.
+    Text(Vec<Reg>),
+    Value(ExprValue),
+}
+
+/// The additions of `a + b + c`, the last first, when one adds a literal string; none for
+/// other expressions.
+fn text_sum(binary: &ast::BinExpr) -> Vec<&ast::BinExpr> {
+    let literal = |expr: &ast::Expr| matches!(expr, ast::Expr::Lit(ast::Lit::Str(_)) | ast::Expr::Tpl(_));
+    let mut spine = vec![];
+    let mut next = Some(binary);
+    while let Some(sum) = next.filter(|sum| sum.op == ast::BinaryOp::Add) {
+        spine.push(sum);
+        next = match &*sum.left {
+            ast::Expr::Bin(left) => Some(left),
+            _ => None,
+        };
+    }
+    if !spine.iter().any(|sum| literal(&sum.left) || literal(&sum.right)) {
+        spine.clear();
+    }
+    spine
+}
+
 fn has_spread(args: &[ast::ExprOrSpread]) -> bool {
     args.iter().any(|arg| arg.spread.is_some())
 }
@@ -8082,6 +8108,86 @@ impl<'a> Builder<'a> {
         Ok(result)
     }
 
+    /// `left + right` where that is a longer text, joined at once: `a + b + c` from the first
+    /// string on, and `a + (b + "c")`. `None`, with nothing done, for other expressions.
+    fn addition(&mut self, binary: &ast::BinExpr) -> Result<Option<ExprValue>> {
+        if binary.op != ast::BinaryOp::Add || self.context.global("%template_part").is_none() {
+            return Ok(None);
+        }
+        let spine = text_sum(binary);
+        if spine.len() > 1 {
+            return Ok(Some(match self.sum(&spine, false)? {
+                Sum::Text(parts) => self.joined(parts),
+                Sum::Value(value) => value,
+            }));
+        }
+        let ast::Expr::Bin(right) = binary.right.unwrap_parens() else { return Ok(None) };
+        let spine = text_sum(right);
+        if spine.is_empty() {
+            return Ok(None);
+        }
+        let left = self.expr(&binary.left)?;
+        let loc = self.context.source.operator_after(binary.left.span());
+        self.add_sum(left, &spine, loc, binary).map(Some)
+    }
+
+    /// `left + sum`, at `loc`.
+    fn add_sum(&mut self, left: ExprValue, sum: &[&ast::BinExpr], loc: Option<Loc>, node: &impl Spanned) -> Result<ExprValue> {
+        let sum = self.sum(sum, true)?;
+        self.loc = loc.unwrap_or(self.loc);
+        let left = self.refreshed(left);
+        match sum {
+            Sum::Text(mut parts) => {
+                let left = self.text_part(left, node)?;
+                parts.insert(0, left);
+                Ok(self.joined(parts))
+            }
+            Sum::Value(right) => {
+                let (op, ty) = self.binary(ast::BinaryOp::Add, left, right, node)?;
+                Ok(self.value(op, ty))
+            }
+        }
+    }
+
+    /// The parts of `a + b + ...`, a [text_sum]. Each is made a primitive before the next is
+    /// evaluated, so joining them later shows nothing. `apart`: also when there are two.
+    fn sum(&mut self, spine: &[&ast::BinExpr], apart: bool) -> Result<Sum> {
+        let mut sum = self.expr(&spine[spine.len() - 1].left)?;
+        let mut parts: Vec<Reg> = Vec::new();
+        for (at, &node) in spine.iter().enumerate().rev() {
+            let right = self.expr(&node.right)?;
+            let outer = self.loc;
+            self.loc = self.context.source.operator_after(node.left.span()).unwrap_or(outer);
+            if parts.is_empty() {
+                sum = self.refreshed(sum);
+                if (at == 0 && !apart) || (sum.ty != Type::String && right.ty != Type::String) {
+                    let (op, ty) = self.binary(ast::BinaryOp::Add, sum, right, node)?;
+                    sum = self.value(op, ty);
+                    self.loc = outer;
+                    continue;
+                }
+                parts.push(self.text_part(sum, node)?);
+            }
+            parts.push(self.text_part(right, node)?);
+            self.loc = outer;
+        }
+        Ok(if parts.is_empty() { Sum::Value(sum) } else { Sum::Text(parts) })
+    }
+
+    fn joined(&mut self, parts: Vec<Reg>) -> ExprValue {
+        self.value(Op::Native { name: "concat".into(), args: parts }, Type::String)
+    }
+
+    /// `value` as a part of a longer string: `"" + value`, unless it is a primitive already.
+    fn text_part(&mut self, value: ExprValue, node: &impl Spanned) -> Result<Reg> {
+        if value.ty != Type::Value {
+            return Ok(value.reg);
+        }
+        let empty = self.value(Op::ConstString(vec![]), Type::String);
+        let (op, ty) = self.binary(ast::BinaryOp::Add, empty, value, node)?;
+        Ok(self.value(op, ty).reg)
+    }
+
     /// `x op= y` on a local.
     fn compound_assignment(&mut self, assignment: &ast::AssignExpr, inferred: Option<String>) -> Result<ExprValue> {
         use ast::AssignOp::*;
@@ -8105,16 +8211,25 @@ impl<'a> Builder<'a> {
         };
         let place = self.place(&assignment.left, assignment)?;
         let outer = self.loc;
-        let right = self.expr(&assignment.right)?;
         if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) = &assignment.left {
             self.loc = self.context.source.locate(member.prop.span()).unwrap_or(outer);
         }
         let current = self.load(&place)?;
         self.loc = outer;
         // Where V8 places it: at the right operand's position.
-        self.loc = self.context.source.position(&assignment.right).unwrap_or(outer);
-        let (op, ty) = self.binary(op, current, right, assignment)?;
-        let value = self.value(op, ty);
+        let at = self.context.source.position(&assignment.right);
+        let sum = match assignment.right.unwrap_parens() {
+            ast::Expr::Bin(right) if op == ast::BinaryOp::Add && self.context.global("%template_part").is_some() => text_sum(right),
+            _ => vec![],
+        };
+        let value = if sum.is_empty() {
+            let right = self.expr(&assignment.right)?;
+            self.loc = at.unwrap_or(outer);
+            let (op, ty) = self.binary(op, current, right, assignment)?;
+            self.value(op, ty)
+        } else {
+            self.add_sum(current, &sum, at, assignment)?
+        };
         self.loc = self.context.source.operator_after(assignment.left.span()).unwrap_or(outer);
         Ok(self.assign(&place, value))
     }
@@ -10777,6 +10892,9 @@ impl<'a> Builder<'a> {
                 (Op::Truthy(has), Type::Boolean)
             }
             ast::Expr::Bin(binary) => {
+                if let Some(joined) = self.addition(binary)? {
+                    return Ok(joined);
+                }
                 let left = self.expr(&binary.left)?;
                 let right = self.expr(&binary.right)?;
                 // At the operator, as V8 places it in stack traces; `expr` restores `loc`.

@@ -1645,12 +1645,23 @@ impl Heap {
             }
             return Ok(text);
         }
+        // A text that grows: what is added goes after it in place.
+        if let [first, rest @ ..] = parts
+            && let V::Str(S::Heap { len, .. }) = first.unpack()
+            && len >= 32
+            && rest.iter().all(|part| !matches!(part.unpack(), V::Str(S::Heap { len, .. }) if len >= 32))
+        {
+            if let Some(text) = self.append_few(pool, *first, rest) {
+                return Ok(text);
+            }
+            return rest.iter().try_fold(*first, |text, &part| self.concat(pool, text, part));
+        }
         if let Some(text) = self.concat_few(pool, parts) {
             return text;
         }
+        let (mut digits, mut scratch) = (ryu_js::Buffer::new(), [0; 32]);
         let mut texts = [empty; MOST];
         let texts = &mut texts[..parts.len()];
-            let (mut digits, mut scratch) = (ryu_js::Buffer::new(), [0; 32]);
         let mut total = 0;
         let mut wide = false;
         let mut first_len = 0;
@@ -1671,7 +1682,6 @@ impl Heap {
                 text = self.concat(pool, text, part)?;
             }
             return Ok(text);
-            let (mut digits, mut scratch) = (ryu_js::Buffer::new(), [0; 32]);
         }
         let block = self.new_block(total, wide)?;
         self.blocks.items[block as usize].used = total as u32;
@@ -1688,7 +1698,41 @@ impl Heap {
     /// `None`, with nothing done, for others.
     #[inline(always)]
     fn concat_few(&mut self, pool: Pool<'_>, parts: &[Val]) -> Option<Result<Val, RunError>> {
-        let mut out = [0; 96];
+        let mut out = [0; FEW];
+        let len = self.gather(pool, parts, &mut out)?;
+        Some(self.alloc_bytes(&out[..len]))
+    }
+
+    /// `parts`, likewise few, after `text` in its block, when it is the longest there and the
+    /// block has room.
+    fn append_few(&mut self, pool: Pool<'_>, text: Val, parts: &[Val]) -> Option<Val> {
+        let V::Str(S::Heap { block, len }) = text.unpack() else { return None };
+        let head = *self.blocks.items.get(block as usize)?;
+        if len == LONG_STR || head.used != len {
+            return None;
+        }
+        let mut out = [0; FEW];
+        let added = self.gather(pool, parts, &mut out)?;
+        if added > (head.capacity().min(LONG_STR - 1) - len) as usize {
+            return None;
+        }
+        let at = (head.start + len) as usize;
+        if head.wide() {
+            widen(&out[..added], self.units.data.get_mut(at..at + added)?);
+        } else {
+            self.bytes.data.get_mut(at..at + added)?.copy_from_slice(&out[..added]);
+        }
+        let total = len + added as u32;
+        let rec = self.blocks.items.get_mut(block as usize)?;
+        rec.used = total;
+        rec.atom = NO_ATOM;
+        self.allocated += added << u32::from(head.wide());
+        Some(Val::heap_str(block, total))
+    }
+
+    /// Writes `parts` to `out`, one after another; how much that is.
+    #[inline(always)]
+    fn gather(&self, pool: Pool<'_>, parts: &[Val], out: &mut [u8; FEW]) -> Option<usize> {
         let mut len = 0;
         for &part in parts {
             let room = &mut out[len..];
@@ -1701,9 +1745,10 @@ impl Heap {
                 V::Str(S::Const(id)) => {
                     let text = pool.get(id);
                     let room = room.get_mut(..text.len())?;
-                    for (to, &from) in room.iter_mut().zip(text) {
-                        *to = u8::try_from(from).ok()?;
+                    if !is_narrow(text) {
+                        return None;
                     }
+                    narrow(text, room);
                     text.len()
                 }
                 // A longer one may have room for the others after it.
@@ -1725,7 +1770,7 @@ impl Heap {
                 _ => return None,
             };
         }
-        Some(self.alloc_bytes(&out[..len]))
+        Some(len)
     }
 
     /// `concat` in the common case of building a string: `a` can grow in place and `b`

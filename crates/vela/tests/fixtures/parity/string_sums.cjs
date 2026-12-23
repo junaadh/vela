@@ -1,0 +1,27 @@
+// `a + b + c` with strings: when each part is converted, and what throws where.
+const out = []; const t = (f) => { try { out.push(f()); } catch (e) { out.push(e.name + ': ' + e.message); } };
+const log = []; const o = (n) => ({ valueOf() { log.push('v' + n); return n; }, toString() { log.push('s' + n); return 'S' + n; } });
+const g = (n, v) => { log.push('g' + n); return v; };
+t(() => 1 + 2 + 'a' + 3 + 4); t(() => 1 + 2 + 3 + 'a'); t(() => 'a' + 1 + 2 + 3); t(() => o(1) + o(2) + 'x' + o(3) + g(4, o(4)) + g(5, 1));
+t(() => 'x' + g(1, o(1)) + g(2, o(2)) + g(3, 'q')); t(() => 'x' + g(1, Symbol('s')) + g(2, 1)); t(() => 'x' + null + undefined + true + 1.5 + 10n + -0 + NaN);
+t(() => 'x' + [1, [2, 3]] + {} + (() => 1)); t(() => 'x' + { [Symbol.toPrimitive](h) { return h; } } + 'y'); t(() => 'x' + { toString() { return {}; }, valueOf() { return {}; } } + g(9, 'y'));
+t(() => { let s = ''; for (let i = 0; i < 300; i++) s = s + '<' + i + '>' + 'é' + (i % 50 ? '' : '😀'); return [s.length, s.slice(-30)]; });
+t(() => { let p = { x: 1 }; return 'a' + { toString() { p.x = 2; return 'b'; } } + p.x; });
+t(() => { let k = 1; return 'a' + k + (k = 5) + k; });
+t(() => 'a' + 1 + 'b' + 2 + 'c' + 3 + 'd' + 4 + 'e' + 5 + 'f' + 6 + 'g' + 7 + 'h' + 8 + 'i' + 9 + 'j' + 10 + 'k');
+t(() => [...(function* () { const r = 'a' + (yield 1) + 'b' + (yield 2) + 'c'; yield r; })()]);
+t(() => { const a = 'z'.repeat(5000); const s = 'x' + a + 'y'; return [s.length, (s + s + 'q' + s).length]; });
+t(() => 'a' + 'b' + 'c'); t(() => `a${1}` + 2 + 3); t(() => 'a' + (1 + 2) + (3 + 'c' + 4));
+t(() => { try { 'aa' + 1 + Symbol(); } catch (e) { return e.stack.split('\n')[1].match(/:(\d+:\d+)/)[1]; } });
+t(() => { try { 'aa' + null.x + 1; } catch (e) { return e.stack.split('\n')[1].match(/:(\d+:\d+)/)[1]; } });
+t(() => { let s = o(6); s += g(6, 'x') + o(7) + g(7, 1); return s; });
+t(() => { let s = 1; s += 2 + 3 + 'a'; s += 1 + 'b'; s += 'c' + (2 + 'd') + (1 + 1); return s; });
+t(() => { const q = { s: '' }; for (let i = 0; i < 40; i++) q.s += '<' + i + '>'; return q.s; });
+t(() => { let s = 'k'; const f = () => { s = 'changed'; return 'f'; }; s += f() + '!'; return s; });
+t(() => { let s = Symbol('q'); s += 'a' + g(8, 'b'); return s; });
+t(() => 'a' + (g(9, o(9)) + 'b' + o(8)) + 1); t(() => o(3) + ('b' + o(4)));
+t(() => { let s = ''; s += 'a' + 'b'; const keep = s; s += 'c' + 1; return [keep, s]; });
+t(() => { try { let s = {}; s += 'aa' + Symbol(); } catch (e) { return e.stack.split('\n')[1].match(/:(\d+:\d+)/)[1]; } });
+t(() => { try { let s = Symbol(); s += 'aa' + 1; } catch (e) { return e.stack.split('\n')[1].match(/:(\d+:\d+)/)[1]; } });
+out.push(log.join());
+module.exports = JSON.stringify(out, (key, value) => (value === undefined ? 'undefined' : value));

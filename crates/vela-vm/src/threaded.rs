@@ -1032,6 +1032,11 @@ handler! {
             }
             _ => unreachable!("op_add_slow reached from a non-add instruction"),
         };
+        // A part of a longer string (`addition` in vela-front), usually one already.
+        if a == Val::str(crate::value::EMPTY) && matches!(b.unpack(), V::Str(_)) {
+            w!(dst, b);
+            next!(pc + 1)
+        }
         let (a, b) = if a.converts() || b.converts() {
             match cx.vm.heap.array_operands(cx.program.pool(), a, b, false) {
                 Some(pair) => pair,
