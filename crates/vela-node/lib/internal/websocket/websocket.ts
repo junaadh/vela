@@ -11,11 +11,11 @@ import {
   MessageEvent,
   argumentLengthCheck,
   illegalInvocation,
-  markUncloneable,
   toDOMString,
   toUSVString,
 } from 'node:internal/events/websocket';
 import { DOMException } from 'node:internal/per_context/domexception';
+import { addUncloneable } from 'node:internal/structured_clone';
 import { URL } from 'node:internal/url';
 import { defineToStringTag, kEnumerableProperty } from 'node:internal/util';
 import { isAnyArrayBuffer } from 'node:internal/util/types';
@@ -166,7 +166,7 @@ export class WebSocket extends EventTarget {
 
   constructor(url: unknown, protocols: unknown = []) {
     super();
-    markUncloneable(this);
+    addUncloneable(this);
     argumentLengthCheck(arguments.length, 1, 'WebSocket constructor');
     let list: string[];
     let headers: string[] = [];

@@ -15,7 +15,7 @@ import { isMarkedAsUntransferable, markAsUntransferable } from 'node:internal/bu
 import { inspect } from 'node:internal/util/inspect';
 import { adjustKeepAlive } from 'vela:node/process';
 import { createMessageEvent, type MessageEvent } from 'node:internal/events/websocket';
-import { structuredClone } from 'node:internal/structured_clone';
+import { markAsUncloneable, structuredClone } from 'node:internal/structured_clone';
 import { messaging_transfer_symbol } from 'node:internal/per_context/domexception';
 import { codes } from 'node:internal/errors';
 import { validateString } from 'node:internal/validators';
@@ -30,7 +30,6 @@ const {
   ObjectDefineProperty,
   SafeMap,
   SafeSet,
-  SafeWeakSet,
   String,
 } = primordials;
 
@@ -55,15 +54,7 @@ function iterableList(value: unknown, message: string): unknown[] {
   }
 }
 
-const uncloneableObjects = new SafeWeakSet<object>();
-
 export { isMarkedAsUntransferable, markAsUntransferable };
-
-export function markAsUncloneable(value: unknown): void {
-  if ((typeof value === 'object' && value !== null) || typeof value === 'function') {
-    uncloneableObjects.add(value as object);
-  }
-}
 
 /** The other end of a port that is in another thread, which is a process. */
 export interface RemoteEnd {
@@ -230,9 +221,6 @@ export class MessagePort extends NodeEventTarget {
           throw new DOMException('Found invalid value in transferList.', 'DataCloneError');
         }
       }
-    }
-    if (typeof value === 'object' && value !== null && uncloneableObjects.has(value)) {
-      throw new DOMException('Object could not be cloned.', 'DataCloneError');
     }
     const cloned = transferList === undefined
       ? structuredClone(value)
@@ -452,6 +440,8 @@ defineToStringTag(MessagePort, 'MessagePort');
 defineToStringTag(BroadcastChannel, 'BroadcastChannel');
 makeEnumerable(MessagePort.prototype, ['hasRef', 'postMessage', 'ref', 'start', 'unref']);
 makeEnumerable(BroadcastChannel.prototype, ['close', 'name', 'onmessage', 'onmessageerror', 'postMessage']);
+
+export { markAsUncloneable };
 
 export default {
   MessageChannel,

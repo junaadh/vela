@@ -1,0 +1,27 @@
+response string arrayBuffer 3
+response string bytes 3/3
+request string arrayBuffer 3
+response params arrayBuffer 3
+response params bytes 3/3
+request params arrayBuffer 3
+response buffer arrayBuffer 3
+response buffer bytes 3/3
+request buffer arrayBuffer 3
+response view arrayBuffer 2
+response view bytes 2/2
+request view arrayBuffer 2
+AES-CBC ArrayBuffer import is a copy 01010101010101010101010101010101
+AES-CBC ArrayBuffer export is not the input true
+AES-CBC ArrayBuffer export is a copy 01010101010101010101010101010101
+AES-CBC view import is a copy 01010101010101010101010101010101
+AES-CBC view export is not the input true
+AES-CBC view export is a copy 01010101010101010101010101010101
+HMAC ArrayBuffer import is a copy 01010101010101010101010101010101
+HMAC ArrayBuffer export is not the input true
+HMAC ArrayBuffer export is a copy 01010101010101010101010101010101
+HMAC view import is a copy 01010101010101010101010101010101
+HMAC view export is not the input true
+HMAC view export is a copy 01010101010101010101010101010101
+ecdsa spki export is a copy true
+ecdsa pkcs8 export is a copy true
+ecdsa raw export is a copy true

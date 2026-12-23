@@ -47,7 +47,9 @@ const {
   StringPrototypePadStart,
   StringPrototypeReplace,
   StringPrototypeSlice,
+  StringPrototypeSplit,
   StringPrototypeToLowerCase,
+  StringPrototypeTrim,
   StringPrototypeToUpperCase,
   StringPrototypeToWellFormed,
   SymbolFor,
@@ -577,6 +579,7 @@ function isDisturbed(stream: ReadableStream): boolean {
 interface StreamController {
   enqueue(chunk: Uint8Array): void;
   close(): void;
+  error(reason: unknown): void;
 }
 
 /**
@@ -1349,13 +1352,16 @@ function initializeResponse(response: Response, init: ResponseMembers, extracted
 
 // A response as the network gave it, which no check of `new Response` limits.
 function receivedResponse(
-  url: string, status: number, statusText: string, headers: HeaderList, bytes: Uint8Array | null,
+  url: string, status: number, statusText: string, headers: HeaderList,
+  body: Uint8Array | ReadableStream | null,
 ): Response {
   const response = new Response();
   ObjectAssign(stateOf(response), { status, statusText, url, type: 'basic' });
   const own = responseOwner(response);
   adoptHeaders(own.headers, headers, 'immutable');
-  own.body = bytes === null || isNullBodyStatus(status) ? null : new Body(bytes);
+  if (body === null || isNullBodyStatus(status)) own.body = null;
+  else if (body instanceof Uint8Array) own.body = new Body(body);
+  else own.body = new Body(null, body);
   return response;
 }
 
@@ -1433,6 +1439,7 @@ export function fetch(input: string | URL | Request, init: RequestInit | undefin
 
 async function fetchResponse(input: string | URL | Request, init: RequestInit | undefined): Promise<Response> {
   const req = input instanceof Request && !init ? input : new Request(input, init);
+  if (req.signal.aborted) throw req.signal.reason;
   const parsed = new URL(req.url);
   if (parsed.protocol === 'blob:') {
     const blob = resolveObjectURL(req.url);
@@ -1440,6 +1447,7 @@ async function fetchResponse(input: string | URL | Request, init: RequestInit | 
       throw new TypeError('fetch failed', { cause: new Error('invalid blob URL') });
     }
     const bytes = new Uint8Array(await blob.arrayBuffer());
+    if (req.signal.aborted) throw req.signal.reason;
     const headers = new HeaderList();
     headers.append('content-length', String(bytes.byteLength));
     headers.append('content-type', blob.type);
@@ -1452,48 +1460,339 @@ interface RoundTrip {
   status: number;
   statusText: string;
   headers: HeaderList;
-  bytes: Uint8Array;
+  body: ReadableStream | null;
+  discard(): void;
+}
+
+interface Incoming {
+  statusCode?: number;
+  statusMessage?: string;
+  headers: Record<string, string | string[] | undefined>;
+  socket?: { destroy(): void };
+  on(event: 'data', listener: (chunk: Buffer | string) => void): void;
+  on(event: 'end', listener: () => void): void;
+  on(event: 'error', listener: (err: Error) => void): void;
+  resume(): void;
+  destroy(): void;
+}
+
+interface ClientReq {
+  on(event: 'error', listener: (err: Error) => void): void;
+  write(chunk: Buffer): void;
+  end(): void;
+  destroy(): void;
+  socket?: { destroy(): void } | null;
+}
+
+interface ByteTransform {
+  write(chunk: Uint8Array): boolean;
+  end(): void;
+  destroy(): void;
+  on(event: 'data', listener: (chunk: Buffer) => void): void;
+  on(event: 'end', listener: () => void): void;
+  on(event: 'error', listener: (err: Error) => void): void;
 }
 
 function networkError(cause: unknown): TypeError {
   return new TypeError('fetch failed', { cause: typeof cause === 'string' ? new Error(cause) : cause });
 }
 
-// One request and its whole response.
+// What reading a body fails with when its connection is lost, as undici words it.
+function terminated(error: Error & { code?: string }): TypeError {
+  let cause: Error = error;
+  if (error.code === 'ECONNRESET') {
+    const closed = new Error('other side closed') as Error & { code: string };
+    closed.name = 'SocketError';
+    closed.code = 'UND_ERR_SOCKET';
+    cause = closed;
+  }
+  return new TypeError('terminated', { cause });
+}
+
+function headerListOf(raw: Record<string, string | string[] | undefined>): HeaderList {
+  const list = new HeaderList();
+  const keys = ObjectKeys(raw);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    const v = raw[k];
+    if (ArrayIsArray(v)) {
+      for (let j = 0; j < v.length; j++) list.append(k, v[j]);
+    } else if (v !== undefined) {
+      list.append(k, v);
+    }
+  }
+  return list;
+}
+
+function destroyExchange(clientReq: ClientReq, res: Incoming | null): void {
+  clientReq.destroy();
+  clientReq.socket?.destroy();
+  res?.destroy();
+  res?.socket?.destroy();
+}
+
+// undici leaves the body encoded when any coding is one it does not know.
+function contentCodings(headers: HeaderList): string[] | null {
+  const value = headers.get('content-encoding');
+  if (value === null || value === '') return [];
+  const parts = StringPrototypeSplit(StringPrototypeToLowerCase(value), ',');
+  if (parts.length > 5) {
+    throw new Error(`too many content-encodings in response: ${parts.length}, maximum allowed is 5`);
+  }
+  const codings: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const coding = StringPrototypeTrim(parts[i]);
+    if (coding !== 'gzip' && coding !== 'x-gzip' && coding !== 'deflate' && coding !== 'br' && coding !== 'zstd') {
+      return null;
+    }
+    ArrayPrototypePush(codings, coding);
+  }
+  return codings;
+}
+
+// Loaded by the first encoded body: `fetch` loads with `structuredClone`.
+function zlibModule(): typeof import('node:zlib') {
+  return require('node:zlib') as typeof import('node:zlib');
+}
+
+function decoderFor(coding: string): ByteTransform {
+  const { createBrotliDecompress, createGunzip, createZstdDecompress, constants: zlibConstants } = zlibModule();
+  const zlibFlush = { flush: zlibConstants.Z_SYNC_FLUSH, finishFlush: zlibConstants.Z_SYNC_FLUSH };
+  if (coding === 'gzip' || coding === 'x-gzip') return createGunzip(zlibFlush) as ByteTransform;
+  if (coding === 'br') {
+    return createBrotliDecompress({
+      flush: zlibConstants.BROTLI_OPERATION_FLUSH,
+      finishFlush: zlibConstants.BROTLI_OPERATION_FLUSH,
+    }) as ByteTransform;
+  }
+  return createZstdDecompress({
+    flush: zlibConstants.ZSTD_e_continue,
+    finishFlush: zlibConstants.ZSTD_e_end,
+  }) as ByteTransform;
+}
+
+// A deflate body is zlib-wrapped when the low nibble of its first byte is 8.
+function inflateChoice(): ByteTransform & { push(chunk: Uint8Array, done: boolean): void } {
+  const { createInflate, createInflateRaw, constants: zlibConstants } = zlibModule();
+  const zlibFlush = { flush: zlibConstants.Z_SYNC_FLUSH, finishFlush: zlibConstants.Z_SYNC_FLUSH };
+  let inner: ByteTransform | null = null;
+  const pending: Uint8Array[] = [];
+  let ended = false;
+  const listeners: {
+    data: Array<(chunk: Buffer) => void>;
+    end: Array<() => void>;
+    error: Array<(err: Error) => void>;
+  } = { data: [], end: [], error: [] };
+  const emit = (kind: 'data' | 'end' | 'error', arg?: Buffer | Error): void => {
+    if (kind === 'data') {
+      for (let i = 0; i < listeners.data.length; i++) listeners.data[i](arg as Buffer);
+    } else if (kind === 'end') {
+      for (let i = 0; i < listeners.end.length; i++) listeners.end[i]();
+    } else {
+      for (let i = 0; i < listeners.error.length; i++) listeners.error[i](arg as Error);
+    }
+  };
+  const attach = (stream: ByteTransform): void => {
+    inner = stream;
+    stream.on('data', (chunk) => emit('data', chunk));
+    stream.on('end', () => emit('end'));
+    stream.on('error', (err) => emit('error', err));
+    for (let i = 0; i < pending.length; i++) stream.write(pending[i]);
+    pending.length = 0;
+    if (ended) stream.end();
+  };
+  return {
+    write(chunk: Uint8Array): boolean {
+      this.push(chunk, false);
+      return true;
+    },
+    end(): void {
+      this.push(new Uint8Array(0), true);
+    },
+    destroy(): void {
+      inner?.destroy();
+    },
+    on(event: 'data' | 'end' | 'error', listener: ((chunk: Buffer) => void) | (() => void) | ((err: Error) => void)): void {
+      if (event === 'data') ArrayPrototypePush(listeners.data, listener as (chunk: Buffer) => void);
+      else if (event === 'end') ArrayPrototypePush(listeners.end, listener as () => void);
+      else ArrayPrototypePush(listeners.error, listener as (err: Error) => void);
+    },
+    push(chunk: Uint8Array, done: boolean): void {
+      if (inner === null && chunk.byteLength > 0) {
+        attach(((chunk[0] & 0x0f) === 0x08 ? createInflate(zlibFlush) : createInflateRaw(zlibFlush)) as ByteTransform);
+      }
+      if (inner === null) {
+        if (chunk.byteLength > 0) ArrayPrototypePush(pending, chunk);
+        if (done) {
+          ended = true;
+          emit('end');
+        }
+        return;
+      }
+      if (chunk.byteLength > 0) inner.write(chunk);
+      if (done) inner.end();
+    },
+  };
+}
+
+function responseBody(res: Incoming, codings: string[] | null, signal: AbortSignal, clientReq: ClientReq): ReadableStream {
+  let controller: StreamController | null = null;
+  let failed = false;
+  let failReason: unknown;
+  const stages: ByteTransform[] = [];
+  const stop = (): void => {
+    signal.removeEventListener('abort', onAbort);
+    for (let i = 0; i < stages.length; i++) stages[i].destroy();
+    destroyExchange(clientReq, res);
+  };
+  const fail = (reason: unknown): void => {
+    if (failed) return;
+    failed = true;
+    failReason = reason;
+    stop();
+    controller?.error(reason);
+  };
+  // Set once every chunk is in the stream: the socket may then serve another request.
+  let complete = false;
+  // An abort still errors a body that has all arrived and has not been read.
+  const onAbort = (): void => {
+    if (complete) controller?.error(signal.reason);
+    else fail(signal.reason);
+  };
+  if (signal.aborted) fail(signal.reason);
+  else signal.addEventListener('abort', onAbort, { once: true });
+
+  const finish = (): void => {
+    if (failed) return;
+    complete = true;
+    controller?.close();
+  };
+
+  let input: ((chunk: Uint8Array) => void) | null = null;
+  let endInput: (() => void) | null = null;
+  if (codings !== null && codings.length > 0) {
+    for (let i = codings.length - 1; i >= 0; i--) {
+      ArrayPrototypePush(stages, codings[i] === 'deflate' ? inflateChoice() : decoderFor(codings[i]));
+    }
+    for (let i = 0; i < stages.length; i++) {
+      const stage = stages[i];
+      const next = stages[i + 1];
+      stage.on('data', (chunk) => {
+        if (next) next.write(chunk);
+        else if (!failed) controller?.enqueue(new Uint8Array(chunk));
+      });
+      stage.on('error', (err) => fail(new TypeError('terminated', { cause: err })));
+      if (!next) stage.on('end', finish);
+      else stage.on('end', () => next.end());
+    }
+    input = (chunk) => stages[0].write(chunk);
+    endInput = () => stages[0].end();
+  }
+
+  return new ReadableStream<unknown>({
+    start(streamController: StreamController) {
+      controller = streamController;
+      if (failed) {
+        streamController.error(failReason);
+        return;
+      }
+      res.on('data', (chunk) => {
+        if (failed) return;
+        const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+        if (input) input(bytes);
+        else streamController.enqueue(new Uint8Array(bytes));
+      });
+      res.on('end', () => {
+        if (failed) return;
+        if (endInput) endInput();
+        else finish();
+      });
+      res.on('error', (err) => fail(signal.aborted ? signal.reason : terminated(err)));
+      res.resume();
+    },
+    cancel() {
+      if (!failed) {
+        failed = true;
+        stop();
+      }
+    },
+  });
+}
+
+// One request. The promise settles when the headers arrive; the body is read after.
 function roundTrip(
   url: URL, method: string, headers: Record<string, string>, body: Uint8Array | null,
+  signal: AbortSignal, redirectMode: string,
 ): Promise<RoundTrip> {
   const transport = url.protocol === 'https:' ? https : http;
   return new Promise<RoundTrip>((resolve, reject) => {
-    const clientReq = transport.request(url.href, { method, headers }, (res) => {
-      const chunks: Buffer[] = [];
-      res.on('data', (chunk: Buffer | string) => {
-        chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
-      });
-      res.on('end', () => {
-        const buf = Buffer.concat(chunks);
-        const list = new HeaderList();
-        const raw = res.headers as Record<string, string | string[] | undefined>;
-        const keys = ObjectKeys(raw);
-        for (let i = 0; i < keys.length; i++) {
-          const k = keys[i];
-          const v = raw[k];
-          if (ArrayIsArray(v)) {
-            for (let j = 0; j < v.length; j++) list.append(k, v[j]);
-          } else if (v !== undefined) {
-            list.append(k, v);
-          }
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    let settled = false;
+    let res: Incoming | null = null;
+    const clientReq = transport.request(url.href, { method, headers }, (incoming) => {
+      res = incoming as Incoming;
+      if (signal.aborted) {
+        destroyExchange(clientReq as ClientReq, res);
+        if (!settled) {
+          settled = true;
+          signal.removeEventListener('abort', onAbort);
+          reject(signal.reason);
         }
-        resolve({
-          status: res.statusCode ?? 200,
-          statusText: res.statusMessage ?? '',
-          headers: list,
-          bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
-        });
+        return;
+      }
+      const list = headerListOf(res.headers);
+      const status = res.statusCode ?? 200;
+      const redirect = status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
+      const empty = method === 'HEAD' || isNullBodyStatus(status);
+      const location = list.get('location');
+      // undici follows only when Location is present, and does not decode that body.
+      const willFollow = redirect && redirectMode === 'follow' && location !== null && location !== '';
+      const drop = empty || willFollow || (redirect && redirectMode === 'error');
+      let codings: string[] | null = [];
+      if (!willFollow && !drop) {
+        try {
+          codings = contentCodings(list);
+        } catch (error) {
+          destroyExchange(clientReq as ClientReq, res);
+          settled = true;
+          signal.removeEventListener('abort', onAbort);
+          reject(networkError(error));
+          return;
+        }
+      }
+      if (drop) res.resume();
+      const stream = drop ? null : responseBody(res, willFollow ? [] : codings, signal, clientReq as ClientReq);
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      resolve({
+        status,
+        statusText: res.statusMessage ?? '',
+        headers: list,
+        body: stream,
+        discard() {
+          signal.removeEventListener('abort', onAbort);
+          if (stream !== null) stream.cancel().catch(() => {});
+          else destroyExchange(clientReq as ClientReq, res);
+        },
       });
-      res.on('error', (err: Error) => reject(networkError(err)));
+    }) as ClientReq;
+    const onAbort = (): void => {
+      if (!settled) {
+        settled = true;
+        reject(signal.reason);
+      }
+      destroyExchange(clientReq, res);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    clientReq.on('error', (err: Error) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      reject(signal.aborted ? signal.reason : networkError(err));
     });
-    clientReq.on('error', (err: Error) => reject(networkError(err)));
     if (body !== null && body.byteLength > 0) {
       clientReq.write(Buffer.from(body.buffer, body.byteOffset, body.byteLength));
     }
@@ -1537,12 +1836,50 @@ function withoutHeaders(headers: Record<string, string>, dropped: Set<string>): 
   return kept;
 }
 
+function hasHeader(headers: Record<string, string>, name: string): boolean {
+  return headerValue(headers, name) !== null;
+}
+
+function headerValue(headers: Record<string, string>, name: string): string | null {
+  const names = ObjectKeys(headers);
+  for (let i = 0; i < names.length; i++) {
+    if (StringPrototypeToLowerCase(names[i]) === name) return headers[names[i]];
+  }
+  return null;
+}
+
+// undici writes host and connection first, then the request headers. Defaults
+// are added only when the caller did not send them.
+function withDefaultHeaders(headers: Record<string, string>, url: URL, mode: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  out.host = url.host;
+  out.connection = headerValue(headers, 'connection') ?? 'keep-alive';
+  const names = ObjectKeys(headers);
+  // content-length goes last, after the defaults.
+  const length = headerValue(headers, 'content-length');
+  for (let i = 0; i < names.length; i++) {
+    const lower = StringPrototypeToLowerCase(names[i]);
+    if (lower !== 'host' && lower !== 'connection' && lower !== 'content-length') out[names[i]] = headers[names[i]];
+  }
+  if (!hasHeader(out, 'accept')) out.accept = '*/*';
+  if (!hasHeader(out, 'accept-language')) out['accept-language'] = '*';
+  if (!hasHeader(out, 'sec-fetch-mode')) out['sec-fetch-mode'] = mode;
+  if (!hasHeader(out, 'user-agent')) out['user-agent'] = 'node';
+  if (hasHeader(out, 'range') && !hasHeader(out, 'accept-encoding')) out['accept-encoding'] = 'identity';
+  if (!hasHeader(out, 'accept-encoding')) {
+    out['accept-encoding'] = url.protocol === 'https:' ? 'br, gzip, deflate, zstd' : 'gzip, deflate';
+  }
+  if (length !== null) out['content-length'] = length;
+  return out;
+}
+
 // Fetch's HTTP fetch, with its redirects, as undici does them.
 async function httpFetch(req: Request, first: URL): Promise<Response> {
   const own = requestOwner(req);
   // A streamed body cannot be sent a second time.
   const streamed = own.body !== null && own.body.source === null;
   let body = own.body === null ? null : await consume(own);
+  if (req.signal.aborted) throw req.signal.reason;
   let method = req.method;
   let headers = listOfHeaders(own.headers).written();
   if (!listOfHeaders(own.headers).has('content-length')) {
@@ -1554,11 +1891,16 @@ async function httpFetch(req: Request, first: URL): Promise<Response> {
   // Set once a redirect leaves the first URL's origin, and kept from then on.
   let tainted = false;
   while (true) {
-    const result = await roundTrip(url, method, headers, body);
+    if (req.signal.aborted) throw req.signal.reason;
+    const sent = withDefaultHeaders(headers, url, req.mode);
+    const result = await roundTrip(url, method, sent, body, req.signal, req.redirect);
     const { status } = result;
     let next: URL | null = null;
     if (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) {
-      if (req.redirect === 'error') throw networkError('unexpected redirect');
+      if (req.redirect === 'error') {
+        result.discard();
+        throw networkError('unexpected redirect');
+      }
       if (req.redirect === 'follow') next = redirectTarget(result.headers.get('location'), url);
     }
     if (next === null) {
@@ -1567,15 +1909,17 @@ async function httpFetch(req: Request, first: URL): Promise<Response> {
       final.hash = '';
       // A `no-cors` request shows nothing of another origin's answer.
       const opaque = tainted && req.mode === 'no-cors';
+      if (opaque) result.discard();
       const response = opaque
         ? receivedResponse(final.href, 0, '', new HeaderList(), null)
         : receivedResponse(
-          final.href, status, result.statusText, result.headers, method === 'HEAD' ? null : result.bytes);
+          final.href, status, result.statusText, result.headers, method === 'HEAD' ? null : result.body);
       const state = stateOf(response);
       state.redirected = redirects > 0;
       if (tainted) state.type = opaque ? 'opaque' : 'cors';
       return response;
     }
+    result.discard();
     if (next.protocol !== 'http:' && next.protocol !== 'https:') {
       throw networkError('URL scheme must be a HTTP(S) scheme');
     }

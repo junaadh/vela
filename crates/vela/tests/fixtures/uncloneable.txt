@@ -1,0 +1,80 @@
+object top !DataCloneError: Cannot clone object of unsupported type.
+object nested !DataCloneError: Cannot clone object of unsupported type.
+object post !DataCloneError: Cannot clone object of unsupported type.
+object post nested !DataCloneError: Cannot clone object of unsupported type.
+nullProto top !DataCloneError: Cannot clone object of unsupported type.
+nullProto nested !DataCloneError: Cannot clone object of unsupported type.
+nullProto post !DataCloneError: Cannot clone object of unsupported type.
+nullProto post nested !DataCloneError: Cannot clone object of unsupported type.
+instance top !DataCloneError: Cannot clone object of unsupported type.
+instance nested !DataCloneError: Cannot clone object of unsupported type.
+instance post !DataCloneError: Cannot clone object of unsupported type.
+instance post nested !DataCloneError: Cannot clone object of unsupported type.
+array top [1]
+array nested [1]
+array post [1]
+array post nested [1]
+map top Map 1
+map nested Map 1
+map post Map 1
+map post nested Map 1
+set top Set 1
+set nested Set 1
+set post Set 1
+set post nested Set 1
+date top Date
+date nested Date
+date post Date
+date post nested Date
+regexp top RegExp
+regexp nested RegExp
+regexp post RegExp
+regexp post nested RegExp
+error top !DataCloneError: Cannot clone object of unsupported type.
+error nested !DataCloneError: Cannot clone object of unsupported type.
+error post !DataCloneError: Cannot clone object of unsupported type.
+error post nested !DataCloneError: Cannot clone object of unsupported type.
+boxedNumber top 1
+boxedNumber nested 1
+boxedNumber post 1
+boxedNumber post nested 1
+boxedString top "s"
+boxedString nested "s"
+boxedString post "s"
+boxedString post nested "s"
+arrayBuffer top ArrayBuffer 2
+arrayBuffer nested ArrayBuffer 2
+arrayBuffer post ArrayBuffer 2
+arrayBuffer post nested ArrayBuffer 2
+typed top Uint8Array 2
+typed nested Uint8Array 2
+typed post Uint8Array 2
+typed post nested Uint8Array 2
+dataView top DataView 2
+dataView nested DataView 2
+dataView post DataView 2
+dataView post nested DataView 2
+buffer top Uint8Array 2
+buffer nested Uint8Array 2
+buffer post Uint8Array 2
+buffer post nested Uint8Array 2
+blob top !DataCloneError: Cannot clone object of unsupported type.
+blob nested !DataCloneError: Cannot clone object of unsupported type.
+blob post !DataCloneError: Cannot clone object of unsupported type.
+blob post nested !DataCloneError: Cannot clone object of unsupported type.
+domException top !DataCloneError: Cannot clone object of unsupported type.
+domException nested !DataCloneError: Cannot clone object of unsupported type.
+domException post !DataCloneError: Cannot clone object of unsupported type.
+domException post nested !DataCloneError: Cannot clone object of unsupported type.
+in set !DataCloneError: Cannot clone object of unsupported type.
+as map key !DataCloneError: Cannot clone object of unsupported type.
+as error cause !DataCloneError: Cannot clone object of unsupported type.
+inherits mark {}
+order DataCloneError after first
+marked by an earlier getter !DataCloneError: Cannot clone object of unsupported type.
+marked frozen !DataCloneError: Cannot clone object of unsupported type.
+keys after mark 1
+v8.serialize {"inner":{"a":1}}
+primitive undefined
+marked port transferred moved
+marked arguments !DataCloneError: #<Object> could not be cloned.

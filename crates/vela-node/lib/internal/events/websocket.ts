@@ -14,7 +14,6 @@ const {
   NumberIsFinite,
   ObjectFreeze,
   ObjectIsFrozen,
-  SafeWeakSet,
   String,
   StringPrototypeToWellFormed,
   Symbol,
@@ -427,16 +426,9 @@ class MessageEvent extends Event {
   }
 }
 
-const uncloneable = new SafeWeakSet<object>();
-
-/** Has `structuredClone` refuse `value`: undici's `webidl.util.markAsUncloneable`. */
-function markUncloneable(value: object): void {
-  uncloneable.add(value);
-}
-
-/** Whether `value` is one of these events, or was marked. */
+/** Whether `value` is one of these events. */
 function isUncloneableHere(value: object): boolean {
-  return isCloseEvent(value) || isErrorEvent(value) || isMessageEvent(value) || uncloneable.has(value);
+  return isCloseEvent(value) || isErrorEvent(value) || isMessageEvent(value);
 }
 
 /** The `message` event a port or channel delivers. */
@@ -459,7 +451,6 @@ export {
   createMessageEvent,
   illegalInvocation,
   isUncloneableHere,
-  markUncloneable,
   toDOMString,
   toUSVString,
 };

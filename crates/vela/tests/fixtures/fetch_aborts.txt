@@ -1,0 +1,26 @@
+already aborted !AbortError|This operation was aborted|20|-| reason=AbortError|This operation was aborted|AbortError: This operation was aborted
+already aborted reason stop
+request signal false,true,why,why
+abort headers AbortError|This operation was aborted|AbortError: This operation was aborted
+abort body text body-stop
+abort body json AbortError|This operation was aborted|AbortError: This operation was aborted
+abort body arrayBuffer AbortError|This operation was aborted|AbortError: This operation was aborted
+abort body blob AbortError|This operation was aborted|AbortError: This operation was aborted
+abort body bytes AbortError|This operation was aborted|AbortError: This operation was aborted
+abort reader reader
+abort iterate iter
+decode /gzip 200,gzip,decoded-body
+decode /x-gzip 200,x-gzip,decoded-body
+decode /deflate 200,deflate,decoded-body
+decode /deflate-raw 200,deflate,decoded-body
+decode /br 200,br,decoded-body
+decode /zstd 200,zstd,decoded-body
+decode /multi 200,gzip, br,decoded-body
+decode unknown compress,decoded-body
+decode corrupt TypeError|terminated|-|Error:incorrect header check:Z_DATA_ERROR|
+decode head 200,gzip,,
+decode 204 204,,
+decode many !TypeError|fetch failed|-|Error:too many content-encodings in response: 6, maximum allowed is 5:-| reason=TypeError|fetch failed|TypeError: fetch failed
+headers default /plain host=127.0.0.1,connection=keep-alive,accept=*/*,accept-language=*,sec-fetch-mode=cors,user-agent=node,accept-encoding=gzip, deflate
+headers caller /plain host=127.0.0.1,connection=keep-alive,accept=text/plain,user-agent=mine,accept-encoding=identity,accept-language=*,sec-fetch-mode=cors
+headers redirect true,/redir host=127.0.0.1,connection=keep-alive,accept=*/*,accept-language=*,sec-fetch-mode=cors,user-agent=node,accept-encoding=gzip, deflate || /plain host=127.0.0.1,connection=keep-alive,accept=*/*,accept-language=*,sec-fetch-mode=cors,user-agent=node,accept-encoding=gzip, deflate

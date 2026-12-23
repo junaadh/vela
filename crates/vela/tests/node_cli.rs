@@ -105,6 +105,20 @@ fn websockets_talk_as_nodes_do() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "false\n", "{output:?}");
 }
 
+/// The expected output is Node's.
+#[test]
+fn fetch_clones_and_buffers_do_as_nodes_do() {
+    for (script, expected) in [
+        ("fetch_aborts", include_str!("fixtures/fetch_aborts.txt")),
+        ("fetch_bodies", include_str!("fixtures/fetch_bodies.txt")),
+        ("uncloneable", include_str!("fixtures/uncloneable.txt")),
+        ("pooled_buffers", include_str!("fixtures/pooled_buffers.txt")),
+    ] {
+        let output = vela().args(["--no-warnings", &format!("tests/fixtures/{script}.cjs")]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{script}: {output:?}");
+    }
+}
+
 #[test]
 fn fetch_follows_redirects_as_nodes_does() {
     let output = vela().args(["--no-warnings", "tests/fixtures/fetch_redirects.cjs"]).output().unwrap();

@@ -1,0 +1,13 @@
+get "host=HOST;connection=keep-alive;accept=*/*;accept-language=*;sec-fetch-mode=cors;user-agent=node;accept-encoding=gzip, deflate"
+post string "host=HOST;connection=keep-alive;content-type=text/plain;charset=UTF-8;accept=*/*;accept-language=*;sec-fetch-mode=cors;user-agent=node;accept-encoding=gzip, deflate;content-length=1"
+post empty "host=HOST;connection=keep-alive;accept=*/*;accept-language=*;sec-fetch-mode=cors;user-agent=node;accept-encoding=gzip, deflate;content-length=0"
+custom "host=HOST;connection=keep-alive;X-A=1;Accept=a/b;Accept-Language=fr;sec-fetch-mode=cors;user-agent=node;accept-encoding=gzip, deflate"
+range "host=HOST;connection=keep-alive;range=bytes=0-1;accept=*/*;accept-language=*;sec-fetch-mode=cors;user-agent=node;accept-encoding=identity"
+after 303 "host=HOST;connection=keep-alive;accept=*/*;accept-language=*;sec-fetch-mode=cors;user-agent=node;accept-encoding=gzip, deflate"
+no-cors "host=HOST;connection=keep-alive;accept=*/*;accept-language=*;sec-fetch-mode=no-cors;user-agent=node;accept-encoding=gzip, deflate"
+truncated gzip "h"
+cut off !TypeError|terminated|SocketError:UND_ERR_SOCKET
+empty gzip ""
+text ok
+abort after the end 200
+abort before reading !late
