@@ -12,6 +12,7 @@ import {
   toStringOption,
   unicodeTypeOk,
 } from 'node:internal/intl/common';
+import * as temporal from 'vela:node/temporal';
 import { unitListSeparator } from 'node:internal/intl/list_format';
 import {
   formatNumber,
@@ -284,149 +285,14 @@ function acceptField(record: DurationRecord, index: number, value: number): void
   }
 }
 
-function isDigit(c: string): boolean {
-  return c >= '0' && c <= '9';
-}
-
-function digitValue(c: string): number {
-  if (c === '0') return 0;
-  if (c === '1') return 1;
-  if (c === '2') return 2;
-  if (c === '3') return 3;
-  if (c === '4') return 4;
-  if (c === '5') return 5;
-  if (c === '6') return 6;
-  if (c === '7') return 7;
-  if (c === '8') return 8;
-  return 9;
-}
-
-function parseDurationBody(text: string): DurationRecord {
-  const record = emptyRecord();
-  let i = 0;
-  let sign = 1;
-  if (text.length === 0) throw new RangeError('Temporal error: Parsing ended abruptly.');
-  const first = char(text, 0);
-  if (first === '+' || first === '-') {
-    if (first === '-') sign = -1;
-    i = 1;
-    if (i >= text.length) throw new RangeError('Temporal error: Parsing ended abruptly.');
-  }
-  if (char(text, i) !== 'P') throw new RangeError('Temporal error: Invalid duration designator.');
-  i++;
-  if (i >= text.length) throw new RangeError('Temporal error: Invalid duration designator.');
-
-  let inTime = false;
-  let saw = false;
-  let fractionUsed = false;
-  let dateRank = 0;
-  let timeRank = 0;
-  const dateRankOf: Record<string, number> = { Y: 1, M: 2, W: 3, D: 4 };
-  const timeRankOf: Record<string, number> = { H: 1, M: 2, S: 3 };
-  const dateIndex: Record<string, number> = { Y: 0, M: 1, W: 2, D: 3 };
-  const timeIndex: Record<string, number> = { H: 4, M: 5, S: 6 };
-
-  while (i < text.length) {
-    if (char(text, i) === 'T') {
-      if (inTime || fractionUsed) throw new RangeError('Temporal error: Invalid duration designator.');
-      inTime = true;
-      i++;
-      if (i >= text.length) throw new RangeError('Temporal error: Parsing ended abruptly.');
-      continue;
-    }
-    if (fractionUsed) throw new RangeError('Temporal error: Invalid duration designator.');
-    if (!isDigit(char(text, i))) throw new RangeError('Temporal error: Invalid duration designator.');
-    let whole = 0;
-    while (i < text.length && isDigit(char(text, i))) {
-      whole = whole * 10 + digitValue(char(text, i));
-      i++;
-    }
-    let frac = '';
-    if (i < text.length && (char(text, i) === '.' || char(text, i) === ',')) {
-      i++;
-      if (i >= text.length || !isDigit(char(text, i))) throw new RangeError('Temporal error: Parsing ended abruptly.');
-      while (i < text.length && isDigit(char(text, i))) {
-        frac += char(text, i);
-        i++;
-      }
-      fractionUsed = true;
-    }
-    if (i >= text.length) throw new RangeError('Temporal error: Parsing ended abruptly.');
-    const designator = char(text, i);
-    i++;
-    if (!inTime) {
-      const rank = dateRankOf[designator];
-      if (rank === undefined || rank <= dateRank) throw new RangeError('Temporal error: Invalid duration designator.');
-      if (frac !== '') throw new RangeError('Temporal error: Invalid duration designator.');
-      dateRank = rank;
-      acceptField(record, dateIndex[designator], sign * whole);
-      saw = true;
-    } else {
-      const rank = timeRankOf[designator];
-      if (rank === undefined || rank <= timeRank) throw new RangeError('Temporal error: Invalid duration designator.');
-      timeRank = rank;
-      if (frac === '') acceptField(record, timeIndex[designator], sign * whole);
-      else applyFraction(record, designator, whole, frac, sign);
-      saw = true;
-    }
-  }
-  if (!saw) throw new RangeError('Temporal error: Invalid duration designator.');
-  return record;
-}
-
-function applyFraction(record: DurationRecord, designator: string, whole: number, frac: string, sign: number): void {
-  let nanos = 0;
-  let scale = 100000000;
-  const limit = frac.length < 9 ? frac.length : 9;
-  for (let i = 0; i < limit; i++) {
-    nanos += digitValue(char(frac, i)) * scale;
-    scale = scale / 10;
-  }
-  for (let i = 9; i < frac.length; i++) {
-    if (digitValue(char(frac, i)) !== 0) throw new RangeError('Temporal error: Expected finite integer.');
-  }
-  let totalNs = 0;
-  if (designator === 'S') totalNs = whole * 1000000000 + nanos;
-  else if (designator === 'M') totalNs = (whole * 60 * 1000000000) + (nanos * 60);
-  else totalNs = (whole * 3600 * 1000000000) + (nanos * 3600);
-  if (!NumberIsFinite(totalNs) || !NumberIsInteger(totalNs)) {
-    throw new RangeError('Temporal error: Expected finite integer.');
-  }
-
-  const hours = MathFloor(totalNs / 3600000000000);
-  totalNs -= hours * 3600000000000;
-  const minutes = MathFloor(totalNs / 60000000000);
-  totalNs -= minutes * 60000000000;
-  const seconds = MathFloor(totalNs / 1000000000);
-  totalNs -= seconds * 1000000000;
-  const milliseconds = MathFloor(totalNs / 1000000);
-  totalNs -= milliseconds * 1000000;
-  const microseconds = MathFloor(totalNs / 1000);
-  const nanoseconds = totalNs - microseconds * 1000;
-
-  if (designator === 'H') {
-    acceptField(record, 4, sign * hours);
-    if (minutes !== 0) acceptField(record, 5, sign * minutes);
-    if (seconds !== 0) acceptField(record, 6, sign * seconds);
-  } else if (designator === 'M') {
-    acceptField(record, 5, sign * minutes);
-    if (seconds !== 0) acceptField(record, 6, sign * seconds);
-  } else {
-    acceptField(record, 6, sign * seconds);
-  }
-  if (milliseconds !== 0) acceptField(record, 7, sign * milliseconds);
-  if (microseconds !== 0) acceptField(record, 8, sign * microseconds);
-  if (nanoseconds !== 0) acceptField(record, 9, sign * nanoseconds);
-}
-
 // The limits of a Temporal duration: years, months and weeks below 2^32, and the rest
 // below 2^53 seconds in all.
 const NANOS_PER_UNIT = [86400000000000, 3600000000000, 60000000000, 1000000000, 1000000, 1000, 1];
 
-function checkRange(record: DurationRecord, calendarMessage: string): DurationRecord {
+function checkRange(record: DurationRecord): DurationRecord {
   for (let i = 0; i < 3; i++) {
     const value = record.values[i];
-    if (value >= 4294967296 || value <= -4294967296) throw new RangeError(calendarMessage);
+    if (value >= 4294967296 || value <= -4294967296) throw new RangeError('Temporal error: Duration was not valid.');
   }
   let nanos = BigInt(0);
   for (let i = 0; i < NANOS_PER_UNIT.length; i++) {
@@ -439,14 +305,28 @@ function checkRange(record: DurationRecord, calendarMessage: string): DurationRe
   return record;
 }
 
+// Temporal.Duration, as src/temporal.rs numbers its class; its fields are in the order here.
+const DURATION = 5;
+
+function recordOf(fields: number[]): DurationRecord {
+  const record = emptyRecord();
+  for (let i = 0; i < fields.length; i++) acceptField(record, i, fields[i]);
+  return record;
+}
+
+function ownRecord(duration: object): DurationRecord {
+  const fields: number[] = [];
+  for (let i = 0; i < UNITS_ORDER.length; i++) fields[i] = temporal.get(duration, DURATION, i) as number;
+  return recordOf(fields);
+}
+
 function toDurationRecord(value: unknown): DurationRecord {
-  if (typeof value === 'string') {
-    return checkRange(parseDurationBody(value), 'Temporal error: Provided Duration field value exceeds supported range.');
-  }
+  if (typeof value === 'string') return recordOf(temporal.durationFields(value));
   if (value === null || value === undefined || (typeof value !== 'object' && typeof value !== 'function')) {
     throw new TypeError('Temporal error: Duration argument must be Duration or string.');
   }
   const object = value as object;
+  if (temporal.kind(object) === DURATION) return ownRecord(object);
   const record = emptyRecord();
   let seen = false;
   for (let i = 0; i < UNITS_ORDER.length; i++) {
@@ -456,7 +336,7 @@ function toDurationRecord(value: unknown): DurationRecord {
     acceptField(record, i, toNumberOption(raw));
   }
   if (!seen) throw new TypeError('Temporal error: Did not provide any valid Duration fields.');
-  return checkRange(record, 'Temporal error: Duration was not valid.');
+  return checkRange(record);
 }
 
 // What a unit that takes in the smaller ones is worth: seconds (or milliseconds, or

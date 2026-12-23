@@ -1,0 +1,622 @@
+inspect pd => "Temporal.PlainDate {}"
+inspect nested pd => "{\n  a: { b: { c: Temporal.PlainDate {} } },\n  d: [ Temporal.PlainDate {} ]\n}"
+String => "2020-01-31"
+json => "{\"v\":\"2020-01-31\"}"
+valueOf pd !! TypeError: Do not use Temporal.PlainDate.prototype.valueOf; use Temporal.PlainDate.prototype.compare for comparison. 
+cmp pd !! TypeError: Do not use Temporal.PlainDate.prototype.valueOf; use Temporal.PlainDate.prototype.compare for comparison. 
+add pd !! TypeError: Do not use Temporal.PlainDate.prototype.valueOf; use Temporal.PlainDate.prototype.compare for comparison. 
+clone pd !! DataCloneError: [object Temporal.PlainDate] could not be cloned. 25
+ser pd !! Error: [object Temporal.PlainDate] could not be cloned. 
+locale pd => "1/31/2020"
+locale opts pd => "Friday, January 31, 2020"
+locale2 pd => "1/31/2020"
+equal pd => true
+call pd !! TypeError: Method invoked on an object that is not Temporal.PlainDate. 
+new none pd !! RangeError: Temporal error: Expected finite integer. 
+from undefined pd !! TypeError: Temporal error: Date argument must be object or string. 
+from {} pd !! TypeError: Temporal error: Invalid PlainDate fields provided. 
+from str pd !! RangeError: Temporal error: Invalid character while parsing year value. 
+from num pd !! TypeError: Temporal error: Date argument must be object or string. 
+from null pd !! TypeError: Temporal error: Date argument must be object or string. 
+from sym pd !! TypeError: Temporal error: Date argument must be object or string. 
+class str pd => "function PlainDate() { [native code] }"
+compare pd !! TypeError: Temporal error: Date argument must be object or string. 
+until none pd !! TypeError: Temporal error: Date argument must be object or string. 
+until bad unit pd !! RangeError: Value zz out of range for Temporal.PlainDate.prototype.until options property largestUnit 
+until opts 1 pd !! TypeError: invalid_argument 
+round none pd => undefined
+round {} pd => undefined
+round zz pd => undefined
+round inc pd => undefined
+round inc0 pd => undefined
+round incinf pd => undefined
+round mode pd => undefined
+tostr digits pd => "2020-01-31"
+tostr digits s pd => "2020-01-31"
+tostr unit pd => "2020-01-31"
+tostr cal pd !! RangeError: Value x out of range for Temporal.PlainDate.prototype.toString options property calendarName 
+tostr 1 pd !! TypeError: invalid_argument 
+with none pd !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+with {} pd !! TypeError: Temporal error: Must specify at least one calendar field. 
+with cal pd !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+with tz pd !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+with self pd !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+add none pd !! TypeError: Temporal error: Duration argument must be Duration or string. 
+add {} pd !! TypeError: Temporal error: Did not provide any valid Duration fields. 
+add mixed pd !! RangeError: Temporal error: Duration was not valid. 
+add frac pd !! RangeError: Temporal error: Expected finite integer. 
+add overflow pd !! RangeError: Value x out of range for Temporal.PlainDate.prototype.add options property overflow 
+add rej pd !! RangeError: Temporal error: not a valid ISO date. 
+add big pd !! RangeError: Temporal error: Duration field out of range. 
+keys pd => []
+inspect pt => "Temporal.PlainTime {}"
+inspect nested pt => "{\n  a: { b: { c: Temporal.PlainTime {} } },\n  d: [ Temporal.PlainTime {} ]\n}"
+String => "01:02:03"
+json => "{\"v\":\"01:02:03\"}"
+valueOf pt !! TypeError: Do not use Temporal.PlainTime.prototype.valueOf; use Temporal.PlainTime.prototype.compare for comparison. 
+cmp pt !! TypeError: Do not use Temporal.PlainTime.prototype.valueOf; use Temporal.PlainTime.prototype.compare for comparison. 
+add pt !! TypeError: Do not use Temporal.PlainTime.prototype.valueOf; use Temporal.PlainTime.prototype.compare for comparison. 
+clone pt !! DataCloneError: [object Temporal.PlainTime] could not be cloned. 25
+ser pt !! Error: [object Temporal.PlainTime] could not be cloned. 
+locale pt => "1:02:03 AM"
+locale opts pt !! TypeError: Invalid option : dateStyle 
+locale2 pt => "1:02:03 AM"
+equal pt => true
+call pt !! TypeError: Method invoked on an object that is not Temporal.PlainTime. 
+new none pt => Temporal.PlainTime {}
+from undefined pt !! TypeError: Temporal error: Time-like argument must be object or string 
+from {} pt !! TypeError: Temporal error: Must specify at least one time field. 
+from str pt !! RangeError: Temporal error: Invalid character while parsing hour value. 
+from num pt !! TypeError: Temporal error: Time-like argument must be object or string 
+from null pt !! TypeError: Temporal error: Time-like argument must be object or string 
+from sym pt !! TypeError: Temporal error: Time-like argument must be object or string 
+class str pt => "function PlainTime() { [native code] }"
+compare pt !! TypeError: Temporal error: Time-like argument must be object or string 
+until none pt !! TypeError: Temporal error: Time-like argument must be object or string 
+until bad unit pt !! RangeError: Value zz out of range for Temporal.PlainTime.prototype.until options property largestUnit 
+until opts 1 pt !! TypeError: invalid_argument 
+round none pt !! TypeError: Temporal error: Must specify a roundTo parameter. 
+round {} pt !! RangeError: Value undefined out of range for Temporal.PlainDateTime.prototype.round options property smallestUnit 
+round zz pt !! RangeError: Value zz out of range for Temporal.PlainDateTime.prototype.round options property smallestUnit 
+round inc pt !! RangeError: Temporal error: dividend is not divisible by roundingIncrement 
+round inc0 pt !! RangeError: Temporal error: Integer out of range. 
+round incinf pt !! RangeError: Temporal error: Expected finite integer. 
+round mode pt !! RangeError: Value x out of range for Temporal.PlainDateTime.prototype.round options property roundingMode 
+tostr digits pt !! RangeError: fractionalSecondDigits value is out of range. 
+tostr digits s pt !! RangeError: fractionalSecondDigits value is out of range. 
+tostr unit pt !! RangeError: Temporal error: Found date unit, expect time unit 
+tostr cal pt => "01:02:03"
+tostr 1 pt !! TypeError: invalid_argument 
+with none pt !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+with {} pt !! TypeError: Temporal error: Must specify at least one time field. 
+with cal pt !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+with tz pt !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+with self pt !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+add none pt !! TypeError: Temporal error: Duration argument must be Duration or string. 
+add {} pt !! TypeError: Temporal error: Did not provide any valid Duration fields. 
+add mixed pt !! RangeError: Temporal error: Duration was not valid. 
+add frac pt !! RangeError: Temporal error: Expected finite integer. 
+add overflow pt => Temporal.PlainTime {}
+add rej pt => Temporal.PlainTime {}
+add big pt !! RangeError: Temporal error: Duration field out of range. 
+keys pt => []
+inspect dt => "Temporal.PlainDateTime {}"
+inspect nested dt => "{\n  a: { b: { c: Temporal.PlainDateTime {} } },\n  d: [ Temporal.PlainDateTime {} ]\n}"
+String => "2020-01-31T04:05:06.007008009"
+json => "{\"v\":\"2020-01-31T04:05:06.007008009\"}"
+valueOf dt !! TypeError: Do not use Temporal.PlainDateTime.prototype.valueOf; use Temporal.PlainDateTime.prototype.compare for comparison. 
+cmp dt !! TypeError: Do not use Temporal.PlainDateTime.prototype.valueOf; use Temporal.PlainDateTime.prototype.compare for comparison. 
+add dt !! TypeError: Do not use Temporal.PlainDateTime.prototype.valueOf; use Temporal.PlainDateTime.prototype.compare for comparison. 
+clone dt !! DataCloneError: [object Temporal.PlainDateTime] could not be cloned. 25
+ser dt !! Error: [object Temporal.PlainDateTime] could not be cloned. 
+locale dt => "1/31/2020, 4:05:06 AM"
+locale opts dt => "Friday, January 31, 2020"
+locale2 dt => "1/31/2020, 4:05:06 AM"
+equal dt => true
+call dt !! TypeError: Method invoked on an object that is not Temporal.PlainDateTime. 
+new none dt !! RangeError: Temporal error: Expected finite integer. 
+from undefined dt !! TypeError: Temporal error: DateTime argument must be object or string. 
+from {} dt !! TypeError: Temporal error: PartialDateTime cannot be empty. 
+from str dt !! RangeError: Temporal error: Invalid character while parsing year value. 
+from num dt !! TypeError: Temporal error: DateTime argument must be object or string. 
+from null dt !! TypeError: Temporal error: DateTime argument must be object or string. 
+from sym dt !! TypeError: Temporal error: DateTime argument must be object or string. 
+class str dt => "function PlainDateTime() { [native code] }"
+compare dt !! TypeError: Temporal error: DateTime argument must be object or string. 
+until none dt !! TypeError: Temporal error: DateTime argument must be object or string. 
+until bad unit dt !! RangeError: Value zz out of range for Temporal.PlainDateTime.prototype.until options property largestUnit 
+until opts 1 dt !! TypeError: invalid_argument 
+round none dt !! TypeError: Temporal error: Must specify a roundTo parameter. 
+round {} dt !! RangeError: Value undefined out of range for Temporal.PlainDateTime.prototype.round options property smallestUnit 
+round zz dt !! RangeError: Value zz out of range for Temporal.PlainDateTime.prototype.round options property smallestUnit 
+round inc dt !! RangeError: Temporal error: dividend is not divisible by roundingIncrement 
+round inc0 dt !! RangeError: Temporal error: Integer out of range. 
+round incinf dt !! RangeError: Temporal error: Expected finite integer. 
+round mode dt !! RangeError: Value x out of range for Temporal.PlainDateTime.prototype.round options property roundingMode 
+tostr digits dt !! RangeError: fractionalSecondDigits value is out of range. 
+tostr digits s dt !! RangeError: fractionalSecondDigits value is out of range. 
+tostr unit dt !! RangeError: Temporal error: Found date unit, expect time unit 
+tostr cal dt !! RangeError: Value x out of range for Temporal.DateTime.prototype.toString options property calendarName 
+tostr 1 dt !! TypeError: invalid_argument 
+with none dt !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+with {} dt !! TypeError: Temporal error: Must specify at least one calendar field. 
+with cal dt !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+with tz dt !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+with self dt !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+add none dt !! TypeError: Temporal error: Duration argument must be Duration or string. 
+add {} dt !! TypeError: Temporal error: Did not provide any valid Duration fields. 
+add mixed dt !! RangeError: Temporal error: Duration was not valid. 
+add frac dt !! RangeError: Temporal error: Expected finite integer. 
+add overflow dt !! RangeError: Value x out of range for Temporal.PlainDateTime.prototype.add options property overflow 
+add rej dt !! RangeError: Temporal error: not a valid ISO date. 
+add big dt !! RangeError: Temporal error: Duration field out of range. 
+keys dt => []
+inspect zd => "Temporal.ZonedDateTime {}"
+inspect nested zd => "{\n  a: { b: { c: Temporal.ZonedDateTime {} } },\n  d: [ Temporal.ZonedDateTime {} ]\n}"
+String => "2020-03-08T12:00:00-04:00[America/New_York]"
+json => "{\"v\":\"2020-03-08T12:00:00-04:00[America/New_York]\"}"
+valueOf zd !! TypeError: Do not use Temporal.ZonedDateTime.prototype.valueOf; use Temporal.ZonedDateTime.prototype.compare for comparison. 
+cmp zd !! TypeError: Do not use Temporal.ZonedDateTime.prototype.valueOf; use Temporal.ZonedDateTime.prototype.compare for comparison. 
+add zd !! TypeError: Do not use Temporal.ZonedDateTime.prototype.valueOf; use Temporal.ZonedDateTime.prototype.compare for comparison. 
+clone zd !! DataCloneError: [object Temporal.ZonedDateTime] could not be cloned. 25
+ser zd !! Error: [object Temporal.ZonedDateTime] could not be cloned. 
+locale zd => "3/8/2020, 12:00:00 PM EDT"
+locale opts zd => "Sunday, March 8, 2020"
+locale2 zd !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+equal zd => true
+call zd !! TypeError: Method invoked on an object that is not Temporal.ZonedDateTime. 
+new none zd !! TypeError: Cannot convert undefined to a BigInt 
+from undefined zd !! TypeError: Temporal error: ZonedDateTime argument must be object or string. 
+from {} zd !! TypeError: Temporal error: Must specify time zone. 
+from str zd !! RangeError: Temporal error: Invalid character while parsing year value. 
+from num zd !! TypeError: Temporal error: ZonedDateTime argument must be object or string. 
+from null zd !! TypeError: Temporal error: ZonedDateTime argument must be object or string. 
+from sym zd !! TypeError: Temporal error: ZonedDateTime argument must be object or string. 
+class str zd => "function ZonedDateTime() { [native code] }"
+compare zd !! TypeError: Temporal error: ZonedDateTime argument must be object or string. 
+until none zd !! TypeError: Temporal error: ZonedDateTime argument must be object or string. 
+until bad unit zd !! RangeError: Value zz out of range for Temporal.ZonedDateTime.prototype.since options property largestUnit 
+until opts 1 zd !! TypeError: invalid_argument 
+round none zd !! TypeError: Temporal error: Must specify a roundTo parameter. 
+round {} zd !! RangeError: Value undefined out of range for Temporal.PlainDateTime.prototype.round options property smallestUnit 
+round zz zd !! RangeError: Value zz out of range for Temporal.PlainDateTime.prototype.round options property smallestUnit 
+round inc zd !! RangeError: Temporal error: dividend is not divisible by roundingIncrement 
+round inc0 zd !! RangeError: Temporal error: Integer out of range. 
+round incinf zd !! RangeError: Temporal error: Expected finite integer. 
+round mode zd !! RangeError: Value x out of range for Temporal.PlainDateTime.prototype.round options property roundingMode 
+tostr digits zd !! RangeError: fractionalSecondDigits value is out of range. 
+tostr digits s zd !! RangeError: fractionalSecondDigits value is out of range. 
+tostr unit zd !! RangeError: Temporal error: Found date unit, expect time unit 
+tostr cal zd !! RangeError: Value x out of range for Temporal.ZonedDateTime.prototype.toString options property calendarName 
+tostr 1 zd !! TypeError: invalid_argument 
+with none zd !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+with {} zd !! TypeError: Temporal error: Must specify at least one calendar field. 
+with cal zd !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+with tz zd !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+with self zd !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+add none zd !! TypeError: Temporal error: Duration argument must be Duration or string. 
+add {} zd !! TypeError: Temporal error: Did not provide any valid Duration fields. 
+add mixed zd !! RangeError: Temporal error: Duration was not valid. 
+add frac zd !! RangeError: Temporal error: Expected finite integer. 
+add overflow zd !! RangeError: Value x out of range for Temporal.ZonedDateTime.prototype.add options property overflow 
+add rej zd => Temporal.ZonedDateTime {}
+add big zd !! RangeError: Temporal error: Duration field out of range. 
+keys zd => []
+inspect du => "Temporal.Duration {}"
+inspect nested du => "{ a: { b: { c: Temporal.Duration {} } }, d: [ Temporal.Duration {} ] }"
+String => "P1Y2M3DT4H5M6.789S"
+json => "{\"v\":\"P1Y2M3DT4H5M6.789S\"}"
+valueOf du !! TypeError: Do not use Temporal.Duration.prototype.valueOf; use Temporal.Duration.prototype.compare for comparison. 
+cmp du !! TypeError: Do not use Temporal.Duration.prototype.valueOf; use Temporal.Duration.prototype.compare for comparison. 
+add du !! TypeError: Do not use Temporal.Duration.prototype.valueOf; use Temporal.Duration.prototype.compare for comparison. 
+clone du !! DataCloneError: [object Temporal.Duration] could not be cloned. 25
+ser du !! Error: [object Temporal.Duration] could not be cloned. 
+locale du => "1 yr, 2 mths, 3 days, 4 hr, 5 min, 6 sec, 789 ms"
+locale opts du => "1 yr, 2 mths, 3 days, 4 hr, 5 min, 6 sec, 789 ms"
+locale2 du !! TypeError: Do not use Temporal.Duration.prototype.valueOf; use Temporal.Duration.prototype.compare for comparison. 
+equal du => true
+call du !! TypeError: Method invoked on an object that is not Temporal.Duration. 
+new none du => Temporal.Duration {}
+from undefined du !! TypeError: Temporal error: Duration argument must be Duration or string. 
+from {} du !! TypeError: Temporal error: Did not provide any valid Duration fields. 
+from str du !! RangeError: Temporal error: Invalid duration designator. 
+from num du !! TypeError: Temporal error: Duration argument must be Duration or string. 
+from null du !! TypeError: Temporal error: Duration argument must be Duration or string. 
+from sym du !! TypeError: Temporal error: Duration argument must be Duration or string. 
+class str du => "function Duration() { [native code] }"
+compare du !! TypeError: Temporal error: Duration argument must be Duration or string. 
+until none du => undefined
+until bad unit du => undefined
+until opts 1 du => undefined
+round none du !! TypeError: Temporal error: Must specify a roundTo parameter. 
+round {} du !! RangeError: Temporal error: smallestUnit and largestUnit cannot both be None. 
+round zz du !! RangeError: Value zz out of range for Temporal.Duration.prototype.round options property smallestUnit 
+round inc du !! RangeError: Temporal error: dividend is not divisible by roundingIncrement 
+round inc0 du !! RangeError: Temporal error: Integer out of range. 
+round incinf du !! RangeError: Temporal error: Expected finite integer. 
+round mode du !! RangeError: Value x out of range for Temporal.Duration.prototype.round options property roundingMode 
+tostr digits du !! RangeError: fractionalSecondDigits value is out of range. 
+tostr digits s du !! RangeError: fractionalSecondDigits value is out of range. 
+tostr unit du !! RangeError: Temporal error: Found date unit, expect time unit 
+tostr cal du => "P1Y2M3DT4H5M6.789S"
+tostr 1 du !! TypeError: invalid_argument 
+with none du !! TypeError: Temporal error: Must provide a duration. 
+with {} du !! TypeError: Temporal error: Did not provide any valid Duration fields. 
+with cal du !! TypeError: Temporal error: Did not provide any valid Duration fields. 
+with tz du !! TypeError: Temporal error: Did not provide any valid Duration fields. 
+with self du => Temporal.Duration {}
+add none du !! TypeError: Temporal error: Duration argument must be Duration or string. 
+add {} du !! TypeError: Temporal error: Did not provide any valid Duration fields. 
+add mixed du !! RangeError: Temporal error: Duration was not valid. 
+add frac du !! RangeError: Temporal error: Expected finite integer. 
+add overflow du !! RangeError: Temporal error: Largest unit cannot be a calendar unit when adding two durations. 
+add rej du !! RangeError: Temporal error: Largest unit cannot be a calendar unit when adding two durations. 
+add big du !! RangeError: Temporal error: Duration field out of range. 
+keys du => []
+inspect ins => "Temporal.Instant {}"
+inspect nested ins => "{ a: { b: { c: Temporal.Instant {} } }, d: [ Temporal.Instant {} ] }"
+String => "2020-01-01T00:00:00Z"
+json => "{\"v\":\"2020-01-01T00:00:00Z\"}"
+valueOf ins !! TypeError: Do not use Temporal.Instant.prototype.valueOf; use Temporal.Instant.prototype.compare for comparison. 
+cmp ins !! TypeError: Do not use Temporal.Instant.prototype.valueOf; use Temporal.Instant.prototype.compare for comparison. 
+add ins !! TypeError: Do not use Temporal.Instant.prototype.valueOf; use Temporal.Instant.prototype.compare for comparison. 
+clone ins !! DataCloneError: [object Temporal.Instant] could not be cloned. 25
+ser ins !! Error: [object Temporal.Instant] could not be cloned. 
+locale ins => "1/1/2020, 9:00:00 AM"
+locale opts ins => "Wednesday, January 1, 2020"
+locale2 ins => "1/1/2020, 12:00:00 AM"
+equal ins => true
+call ins !! TypeError: Method invoked on an object that is not Temporal.Instant. 
+new none ins !! TypeError: Cannot convert undefined to a BigInt 
+from undefined ins !! TypeError: Temporal error: Instant argument must be Instant or string. 
+from {} ins !! RangeError: Temporal error: Invalid character while parsing year value. 
+from str ins !! RangeError: Temporal error: Invalid character while parsing year value. 
+from num ins !! TypeError: Temporal error: Instant argument must be Instant or string. 
+from null ins !! TypeError: Temporal error: Instant argument must be Instant or string. 
+from sym ins !! TypeError: Temporal error: Instant argument must be Instant or string. 
+class str ins => "function Instant() { [native code] }"
+compare ins !! TypeError: Temporal error: Instant argument must be Instant or string. 
+until none ins !! TypeError: Temporal error: Instant argument must be Instant or string. 
+until bad unit ins !! RangeError: Value zz out of range for Temporal.Instant.prototype.until options property largestUnit 
+until opts 1 ins !! TypeError: invalid_argument 
+round none ins !! TypeError: Temporal error: Must specify a roundTo parameter. 
+round {} ins !! RangeError: Value undefined out of range for Temporal.Instant.prototype.round options property smallestUnit 
+round zz ins !! RangeError: Value zz out of range for Temporal.Instant.prototype.round options property smallestUnit 
+round inc ins !! RangeError: Temporal error: dividend is not divisible by roundingIncrement 
+round inc0 ins !! RangeError: Temporal error: Integer out of range. 
+round incinf ins !! RangeError: Temporal error: Expected finite integer. 
+round mode ins !! RangeError: Value x out of range for Temporal.Instant.prototype.round options property roundingMode 
+tostr digits ins !! RangeError: fractionalSecondDigits value is out of range. 
+tostr digits s ins !! RangeError: fractionalSecondDigits value is out of range. 
+tostr unit ins !! RangeError: Temporal error: Found date unit, expect time unit 
+tostr cal ins => "2020-01-01T00:00:00Z"
+tostr 1 ins !! TypeError: invalid_argument 
+with none ins => undefined
+with {} ins => undefined
+with cal ins => undefined
+with tz ins => undefined
+with self ins => undefined
+add none ins !! TypeError: Temporal error: Duration argument must be Duration or string. 
+add {} ins !! TypeError: Temporal error: Did not provide any valid Duration fields. 
+add mixed ins !! RangeError: Temporal error: Duration was not valid. 
+add frac ins !! RangeError: Temporal error: Expected finite integer. 
+add overflow ins !! RangeError: Temporal error: Largest unit cannot be a date unit 
+add rej ins !! RangeError: Temporal error: Largest unit cannot be a date unit 
+add big ins !! RangeError: Temporal error: Duration field out of range. 
+keys ins => []
+inspect ym => "Temporal.PlainYearMonth {}"
+inspect nested ym => "{\n  a: { b: { c: Temporal.PlainYearMonth {} } },\n  d: [ Temporal.PlainYearMonth {} ]\n}"
+String => "2020-02"
+json => "{\"v\":\"2020-02\"}"
+valueOf ym !! TypeError: Do not use Temporal.PlainYearMonth.prototype.valueOf; use Temporal.PlainYearMonth.prototype.compare for comparison. 
+cmp ym !! TypeError: Do not use Temporal.PlainYearMonth.prototype.valueOf; use Temporal.PlainYearMonth.prototype.compare for comparison. 
+add ym !! TypeError: Do not use Temporal.PlainYearMonth.prototype.valueOf; use Temporal.PlainYearMonth.prototype.compare for comparison. 
+clone ym !! DataCloneError: [object Temporal.PlainYearMonth] could not be cloned. 25
+ser ym !! Error: [object Temporal.PlainYearMonth] could not be cloned. 
+locale ym !! RangeError: Mismatched calendars. 
+locale opts ym !! RangeError: Mismatched calendars. 
+locale2 ym !! RangeError: Mismatched calendars. 
+equal ym => true
+call ym !! TypeError: Method invoked on an object that is not Temporal.PlainYearMonth. 
+new none ym !! RangeError: Temporal error: Expected finite integer. 
+from undefined ym !! TypeError: Temporal error: YearMonth argument must be object or string. 
+from {} ym !! TypeError: Temporal error: Required year field is empty. 
+from str ym !! RangeError: Temporal error: Invalid character while parsing year value. 
+from num ym !! TypeError: Temporal error: YearMonth argument must be object or string. 
+from null ym !! TypeError: Temporal error: YearMonth argument must be object or string. 
+from sym ym !! TypeError: Temporal error: YearMonth argument must be object or string. 
+class str ym => "function PlainYearMonth() { [native code] }"
+compare ym !! TypeError: Temporal error: YearMonth argument must be object or string. 
+until none ym !! TypeError: Temporal error: YearMonth argument must be object or string. 
+until bad unit ym !! RangeError: Value zz out of range for Temporal.PlainYearMonth.prototype.until options property largestUnit 
+until opts 1 ym !! TypeError: invalid_argument 
+round none ym => undefined
+round {} ym => undefined
+round zz ym => undefined
+round inc ym => undefined
+round inc0 ym => undefined
+round incinf ym => undefined
+round mode ym => undefined
+tostr digits ym => "2020-02"
+tostr digits s ym => "2020-02"
+tostr unit ym => "2020-02"
+tostr cal ym !! RangeError: Value x out of range for Temporal.PlainYearMonth.prototype.toString options property calendarName 
+tostr 1 ym !! TypeError: invalid_argument 
+with none ym !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+with {} ym !! TypeError: Temporal error: Must specify at least one calendar field. 
+with cal ym !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+with tz ym !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+with self ym !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+add none ym !! TypeError: Temporal error: Duration argument must be Duration or string. 
+add {} ym !! TypeError: Temporal error: Did not provide any valid Duration fields. 
+add mixed ym !! RangeError: Temporal error: Duration was not valid. 
+add frac ym !! RangeError: Temporal error: Expected finite integer. 
+add overflow ym !! RangeError: Value x out of range for Temporal.PlainYearMonth.prototype.add options property overflow 
+add rej ym => Temporal.PlainYearMonth {}
+add big ym !! RangeError: Temporal error: Duration field out of range. 
+keys ym => []
+inspect md => "Temporal.PlainMonthDay {}"
+inspect nested md => "{\n  a: { b: { c: Temporal.PlainMonthDay {} } },\n  d: [ Temporal.PlainMonthDay {} ]\n}"
+String => "02-29"
+json => "{\"v\":\"02-29\"}"
+valueOf md !! TypeError: Do not use Temporal.PlainMonthDay.prototype.valueOf; use Temporal.PlainMonthDay.prototype.compare for comparison. 
+cmp md !! TypeError: Do not use Temporal.PlainMonthDay.prototype.valueOf; use Temporal.PlainMonthDay.prototype.compare for comparison. 
+add md !! TypeError: Do not use Temporal.PlainMonthDay.prototype.valueOf; use Temporal.PlainMonthDay.prototype.compare for comparison. 
+clone md !! DataCloneError: [object Temporal.PlainMonthDay] could not be cloned. 25
+ser md !! Error: [object Temporal.PlainMonthDay] could not be cloned. 
+locale md !! RangeError: Mismatched calendars. 
+locale opts md !! RangeError: Mismatched calendars. 
+locale2 md !! RangeError: Mismatched calendars. 
+equal md => true
+call md !! TypeError: Method invoked on an object that is not Temporal.PlainYearMonth. 
+new none md !! RangeError: Temporal error: Expected finite integer. 
+from undefined md !! TypeError: Temporal error: MonthDay argument must be object or string. 
+from {} md !! TypeError: Temporal error: Required day field is empty. 
+from str md !! RangeError: Temporal error: Invalid character while parsing month value. 
+from num md !! TypeError: Temporal error: MonthDay argument must be object or string. 
+from null md !! TypeError: Temporal error: MonthDay argument must be object or string. 
+from sym md !! TypeError: Temporal error: MonthDay argument must be object or string. 
+class str md => "function PlainMonthDay() { [native code] }"
+compare md => undefined
+until none md => undefined
+until bad unit md => undefined
+until opts 1 md => undefined
+round none md => undefined
+round {} md => undefined
+round zz md => undefined
+round inc md => undefined
+round inc0 md => undefined
+round incinf md => undefined
+round mode md => undefined
+tostr digits md => "02-29"
+tostr digits s md => "02-29"
+tostr unit md => "02-29"
+tostr cal md !! RangeError: Value x out of range for Temporal.PlainMonthDay.prototype.toString options property calendarName 
+tostr 1 md !! TypeError: invalid_argument 
+with none md !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+with {} md !! TypeError: Temporal error: Must specify at least one calendar field. 
+with cal md !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+with tz md !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+with self md !! TypeError: Temporal error: Argument to with() must contain some date/time fields. 
+add none md => undefined
+add {} md => undefined
+add mixed md => undefined
+add frac md => undefined
+add overflow md => undefined
+add rej md => undefined
+add big md => undefined
+keys md => []
+recv PlainDate.year undefined !! TypeError: Method Temporal.PlainDate.prototype.year called on incompatible receiver undefined 
+recv PlainDate.year null !! TypeError: Method Temporal.PlainDate.prototype.year called on incompatible receiver null 
+recv PlainDate.year 1 !! TypeError: Method Temporal.PlainDate.prototype.year called on incompatible receiver 1 
+recv PlainDate.year 'x' !! TypeError: Method Temporal.PlainDate.prototype.year called on incompatible receiver x 
+recv PlainDate.year {} !! TypeError: Method Temporal.PlainDate.prototype.year called on incompatible receiver #<Object> 
+recv PlainDate.year [] !! TypeError: Method Temporal.PlainDate.prototype.year called on incompatible receiver [object Array] 
+recv PlainDate.year Foo {} !! TypeError: Method Temporal.PlainDate.prototype.year called on incompatible receiver #<Foo> 
+recv PlainDate.year [Function (anonymous)] !! TypeError: Method Temporal.PlainDate.prototype.year called on incompatible receiver () => 1 
+recv PlainDate.year Temporal.PlainDate {} => 2020
+recv PlainDate.add undefined !! TypeError: Method Temporal.PlainDate.prototype.add called on incompatible receiver undefined 
+recv PlainDate.add null !! TypeError: Method Temporal.PlainDate.prototype.add called on incompatible receiver null 
+recv PlainDate.add 1 !! TypeError: Method Temporal.PlainDate.prototype.add called on incompatible receiver 1 
+recv PlainDate.add 'x' !! TypeError: Method Temporal.PlainDate.prototype.add called on incompatible receiver x 
+recv PlainDate.add {} !! TypeError: Method Temporal.PlainDate.prototype.add called on incompatible receiver #<Object> 
+recv PlainDate.add [] !! TypeError: Method Temporal.PlainDate.prototype.add called on incompatible receiver [object Array] 
+recv PlainDate.add Foo {} !! TypeError: Method Temporal.PlainDate.prototype.add called on incompatible receiver #<Foo> 
+recv PlainDate.add [Function (anonymous)] !! TypeError: Method Temporal.PlainDate.prototype.add called on incompatible receiver () => 1 
+recv PlainDate.add Temporal.PlainDate {} !! TypeError: Temporal error: Duration argument must be Duration or string. 
+recv PlainDate.toString undefined !! TypeError: Method Temporal.PlainDate.prototype.toString called on incompatible receiver undefined 
+recv PlainDate.toString null !! TypeError: Method Temporal.PlainDate.prototype.toString called on incompatible receiver null 
+recv PlainDate.toString 1 !! TypeError: Method Temporal.PlainDate.prototype.toString called on incompatible receiver 1 
+recv PlainDate.toString 'x' !! TypeError: Method Temporal.PlainDate.prototype.toString called on incompatible receiver x 
+recv PlainDate.toString {} !! TypeError: Method Temporal.PlainDate.prototype.toString called on incompatible receiver #<Object> 
+recv PlainDate.toString [] !! TypeError: Method Temporal.PlainDate.prototype.toString called on incompatible receiver [object Array] 
+recv PlainDate.toString Foo {} !! TypeError: Method Temporal.PlainDate.prototype.toString called on incompatible receiver #<Foo> 
+recv PlainDate.toString [Function (anonymous)] !! TypeError: Method Temporal.PlainDate.prototype.toString called on incompatible receiver () => 1 
+recv PlainDate.toString Temporal.PlainDate {} => "2020-01-31"
+recv Duration.years undefined !! TypeError: Method Temporal.Duration.prototype.years called on incompatible receiver undefined 
+recv Duration.years null !! TypeError: Method Temporal.Duration.prototype.years called on incompatible receiver null 
+recv Duration.years 1 !! TypeError: Method Temporal.Duration.prototype.years called on incompatible receiver 1 
+recv Duration.years 'x' !! TypeError: Method Temporal.Duration.prototype.years called on incompatible receiver x 
+recv Duration.years {} !! TypeError: Method Temporal.Duration.prototype.years called on incompatible receiver #<Object> 
+recv Duration.years [] !! TypeError: Method Temporal.Duration.prototype.years called on incompatible receiver [object Array] 
+recv Duration.years Foo {} !! TypeError: Method Temporal.Duration.prototype.years called on incompatible receiver #<Foo> 
+recv Duration.years [Function (anonymous)] !! TypeError: Method Temporal.Duration.prototype.years called on incompatible receiver () => 1 
+recv Duration.years Temporal.PlainDate {} !! TypeError: Method Temporal.Duration.prototype.years called on incompatible receiver [object Temporal.PlainDate] 
+recv Duration.sign undefined !! TypeError: Method Temporal.Duration.prototype.sign called on incompatible receiver undefined 
+recv Duration.sign null !! TypeError: Method Temporal.Duration.prototype.sign called on incompatible receiver null 
+recv Duration.sign 1 !! TypeError: Method Temporal.Duration.prototype.sign called on incompatible receiver 1 
+recv Duration.sign 'x' !! TypeError: Method Temporal.Duration.prototype.sign called on incompatible receiver x 
+recv Duration.sign {} !! TypeError: Method Temporal.Duration.prototype.sign called on incompatible receiver #<Object> 
+recv Duration.sign [] !! TypeError: Method Temporal.Duration.prototype.sign called on incompatible receiver [object Array] 
+recv Duration.sign Foo {} !! TypeError: Method Temporal.Duration.prototype.sign called on incompatible receiver #<Foo> 
+recv Duration.sign [Function (anonymous)] !! TypeError: Method Temporal.Duration.prototype.sign called on incompatible receiver () => 1 
+recv Duration.sign Temporal.PlainDate {} !! TypeError: Method Temporal.Duration.prototype.sign called on incompatible receiver [object Temporal.PlainDate] 
+recv Duration.round undefined !! TypeError: Method Temporal.Duration.prototype.round called on incompatible receiver undefined 
+recv Duration.round null !! TypeError: Method Temporal.Duration.prototype.round called on incompatible receiver null 
+recv Duration.round 1 !! TypeError: Method Temporal.Duration.prototype.round called on incompatible receiver 1 
+recv Duration.round 'x' !! TypeError: Method Temporal.Duration.prototype.round called on incompatible receiver x 
+recv Duration.round {} !! TypeError: Method Temporal.Duration.prototype.round called on incompatible receiver #<Object> 
+recv Duration.round [] !! TypeError: Method Temporal.Duration.prototype.round called on incompatible receiver [object Array] 
+recv Duration.round Foo {} !! TypeError: Method Temporal.Duration.prototype.round called on incompatible receiver #<Foo> 
+recv Duration.round [Function (anonymous)] !! TypeError: Method Temporal.Duration.prototype.round called on incompatible receiver () => 1 
+recv Duration.round Temporal.PlainDate {} !! TypeError: Method Temporal.Duration.prototype.round called on incompatible receiver [object Temporal.PlainDate] 
+recv Instant.epochMilliseconds undefined !! TypeError: Method Temporal.Instant.prototype.epochMilliseconds called on incompatible receiver undefined 
+recv Instant.epochMilliseconds null !! TypeError: Method Temporal.Instant.prototype.epochMilliseconds called on incompatible receiver null 
+recv Instant.epochMilliseconds 1 !! TypeError: Method Temporal.Instant.prototype.epochMilliseconds called on incompatible receiver 1 
+recv Instant.epochMilliseconds 'x' !! TypeError: Method Temporal.Instant.prototype.epochMilliseconds called on incompatible receiver x 
+recv Instant.epochMilliseconds {} !! TypeError: Method Temporal.Instant.prototype.epochMilliseconds called on incompatible receiver #<Object> 
+recv Instant.epochMilliseconds [] !! TypeError: Method Temporal.Instant.prototype.epochMilliseconds called on incompatible receiver [object Array] 
+recv Instant.epochMilliseconds Foo {} !! TypeError: Method Temporal.Instant.prototype.epochMilliseconds called on incompatible receiver #<Foo> 
+recv Instant.epochMilliseconds [Function (anonymous)] !! TypeError: Method Temporal.Instant.prototype.epochMilliseconds called on incompatible receiver () => 1 
+recv Instant.epochMilliseconds Temporal.PlainDate {} !! TypeError: Method Temporal.Instant.prototype.epochMilliseconds called on incompatible receiver [object Temporal.PlainDate] 
+recv Instant.equals undefined !! TypeError: Method Temporal.Instant.prototype.equals called on incompatible receiver undefined 
+recv Instant.equals null !! TypeError: Method Temporal.Instant.prototype.equals called on incompatible receiver null 
+recv Instant.equals 1 !! TypeError: Method Temporal.Instant.prototype.equals called on incompatible receiver 1 
+recv Instant.equals 'x' !! TypeError: Method Temporal.Instant.prototype.equals called on incompatible receiver x 
+recv Instant.equals {} !! TypeError: Method Temporal.Instant.prototype.equals called on incompatible receiver #<Object> 
+recv Instant.equals [] !! TypeError: Method Temporal.Instant.prototype.equals called on incompatible receiver [object Array] 
+recv Instant.equals Foo {} !! TypeError: Method Temporal.Instant.prototype.equals called on incompatible receiver #<Foo> 
+recv Instant.equals [Function (anonymous)] !! TypeError: Method Temporal.Instant.prototype.equals called on incompatible receiver () => 1 
+recv Instant.equals Temporal.PlainDate {} !! TypeError: Method Temporal.Instant.prototype.equals called on incompatible receiver [object Temporal.PlainDate] 
+recv ZonedDateTime.hoursInDay undefined !! TypeError: Method Temporal.ZonedDateTime.prototype.hoursInDay called on incompatible receiver undefined 
+recv ZonedDateTime.hoursInDay null !! TypeError: Method Temporal.ZonedDateTime.prototype.hoursInDay called on incompatible receiver null 
+recv ZonedDateTime.hoursInDay 1 !! TypeError: Method Temporal.ZonedDateTime.prototype.hoursInDay called on incompatible receiver 1 
+recv ZonedDateTime.hoursInDay 'x' !! TypeError: Method Temporal.ZonedDateTime.prototype.hoursInDay called on incompatible receiver x 
+recv ZonedDateTime.hoursInDay {} !! TypeError: Method Temporal.ZonedDateTime.prototype.hoursInDay called on incompatible receiver #<Object> 
+recv ZonedDateTime.hoursInDay [] !! TypeError: Method Temporal.ZonedDateTime.prototype.hoursInDay called on incompatible receiver [object Array] 
+recv ZonedDateTime.hoursInDay Foo {} !! TypeError: Method Temporal.ZonedDateTime.prototype.hoursInDay called on incompatible receiver #<Foo> 
+recv ZonedDateTime.hoursInDay [Function (anonymous)] !! TypeError: Method Temporal.ZonedDateTime.prototype.hoursInDay called on incompatible receiver () => 1 
+recv ZonedDateTime.hoursInDay Temporal.PlainDate {} !! TypeError: Method Temporal.ZonedDateTime.prototype.hoursInDay called on incompatible receiver [object Temporal.PlainDate] 
+recv ZonedDateTime.offset undefined !! TypeError: Method Temporal.ZonedDateTime.prototype.offset called on incompatible receiver undefined 
+recv ZonedDateTime.offset null !! TypeError: Method Temporal.ZonedDateTime.prototype.offset called on incompatible receiver null 
+recv ZonedDateTime.offset 1 !! TypeError: Method Temporal.ZonedDateTime.prototype.offset called on incompatible receiver 1 
+recv ZonedDateTime.offset 'x' !! TypeError: Method Temporal.ZonedDateTime.prototype.offset called on incompatible receiver x 
+recv ZonedDateTime.offset {} !! TypeError: Method Temporal.ZonedDateTime.prototype.offset called on incompatible receiver #<Object> 
+recv ZonedDateTime.offset [] !! TypeError: Method Temporal.ZonedDateTime.prototype.offset called on incompatible receiver [object Array] 
+recv ZonedDateTime.offset Foo {} !! TypeError: Method Temporal.ZonedDateTime.prototype.offset called on incompatible receiver #<Foo> 
+recv ZonedDateTime.offset [Function (anonymous)] !! TypeError: Method Temporal.ZonedDateTime.prototype.offset called on incompatible receiver () => 1 
+recv ZonedDateTime.offset Temporal.PlainDate {} !! TypeError: Method Temporal.ZonedDateTime.prototype.offset called on incompatible receiver [object Temporal.PlainDate] 
+recv PlainTime.hour undefined !! TypeError: Method Temporal.PlainTime.prototype.hour called on incompatible receiver undefined 
+recv PlainTime.hour null !! TypeError: Method Temporal.PlainTime.prototype.hour called on incompatible receiver null 
+recv PlainTime.hour 1 !! TypeError: Method Temporal.PlainTime.prototype.hour called on incompatible receiver 1 
+recv PlainTime.hour 'x' !! TypeError: Method Temporal.PlainTime.prototype.hour called on incompatible receiver x 
+recv PlainTime.hour {} !! TypeError: Method Temporal.PlainTime.prototype.hour called on incompatible receiver #<Object> 
+recv PlainTime.hour [] !! TypeError: Method Temporal.PlainTime.prototype.hour called on incompatible receiver [object Array] 
+recv PlainTime.hour Foo {} !! TypeError: Method Temporal.PlainTime.prototype.hour called on incompatible receiver #<Foo> 
+recv PlainTime.hour [Function (anonymous)] !! TypeError: Method Temporal.PlainTime.prototype.hour called on incompatible receiver () => 1 
+recv PlainTime.hour Temporal.PlainDate {} !! TypeError: Method Temporal.PlainTime.prototype.hour called on incompatible receiver [object Temporal.PlainDate] 
+pd inf !! RangeError: Temporal error: Expected finite integer. 
+pd nan !! RangeError: Temporal error: Expected finite integer. 
+pd sym !! TypeError: Cannot convert a Symbol value to a number 
+pd big !! TypeError: Cannot convert a BigInt value to a number 
+pd range !! RangeError: Temporal error: Invalid ISO date. 
+pd range2 !! RangeError: Temporal error: Date is not within ISO date time limits. 
+pd cal !! RangeError: Temporal error: Unknown calendar type zz. 
+pd cal n !! TypeError: Temporal error: Calendar must be string. 
+pd cal o !! TypeError: Temporal error: Calendar must be string. 
+pd cal null !! TypeError: Temporal error: Calendar must be string. 
+pd cal iso !! RangeError: Temporal error: Unknown calendar type 2020-01-01. 
+pd heb => Temporal.PlainDate {}
+pd HEB => "hebrew"
+bag inf !! RangeError: Temporal error: Expected finite integer. 
+bag neg !! RangeError: Temporal error: Expected positive integer. 
+bag m0 !! RangeError: Temporal error: Expected positive integer. 
+bag str !! RangeError: Temporal error: Expected finite integer. 
+bag mc !! RangeError: Temporal error: MonthCode was not valid for the current calendar. 
+bag mcn !! TypeError: Temporal error: Month code out of range. 
+bag mcz !! RangeError: Temporal error: Month code out of range. 
+bag mcc !! RangeError: Temporal error: Month does not match monthCode. 
+bag big => Temporal.PlainDate {}
+bag bigr !! RangeError: Temporal error: Integer out of range. 
+bag era => Temporal.PlainDate {}
+bag era isolated !! TypeError: Temporal error: Invalid PlainDate fields provided. 
+zd ctor !! RangeError: Temporal error: Unknown time zone identifier 
+zd ctor n !! TypeError: Temporal error: Time zone must be string 
+zd ctor0 !! TypeError: Cannot convert 0 to a BigInt 
+zd ctor u !! TypeError: Temporal error: Time zone must be string 
+zd ctor big !! RangeError: Temporal error: Nanoseconds out of range. 
+zd ctor off => Temporal.ZonedDateTime {}
+zd ctor offs !! RangeError: Temporal error: Invalid TimeZone Identifier 
+zd tz lower => "Europe/Paris"
+zd tz iso !! RangeError: Temporal error: Invalid TimeZone Identifier 
+zd bag !! TypeError: Temporal error: Must specify time zone. 
+zd bag off !! RangeError: Temporal error: UTC offset needs a sign 
+zd bag offm !! RangeError: Temporal error: Offsets could not be determined without disambiguation 
+zd str offm !! RangeError: Temporal error: Offsets could not be determined without disambiguation 
+zd str notz !! RangeError: Temporal error: Time zone annotation is required for parsing a zoned date time. 
+trans => Temporal.ZonedDateTime {}
+trans bad !! RangeError: Value x out of range for Temporal.ZonedDateTime.prototype.getTimeZoneTransition options property direction 
+trans none !! TypeError: Temporal error: Must specify a direction parameter. 
+trans {} !! RangeError: Value undefined out of range for Temporal.ZonedDateTime.prototype.getTimeZoneTransition options property direction 
+trans utc => null
+diffcal !! RangeError: Mismatched calendars. 
+diffzone !! RangeError: Temporal error: Timezones must be the same if unit is a day unit. 
+dur mixed !! RangeError: Temporal error: Duration was not valid. 
+dur frac !! RangeError: Temporal error: Expected finite integer. 
+dur inf !! RangeError: Temporal error: Expected finite integer. 
+dur big !! RangeError: Temporal error: Duration was not valid. 
+dur total !! RangeError: Temporal error:  
+dur total none !! TypeError: Temporal error: Must specify a totalOf parameter 
+dur total {} !! RangeError: Value undefined out of range for Temporal.Duration.prototype.total options property unit 
+dur total rel => 10276.085219166667
+dur total rel bad !! RangeError: Temporal error: Invalid character while parsing year value. 
+dur total rel 5 !! TypeError: Temporal error: relativeTo must be object or string. 
+dur total rel {} !! TypeError: Temporal error: Invalid PlainDate fields provided. 
+dur cmp !! RangeError: Temporal error:  
+dur round none !! RangeError: Temporal error: largestUnit when rounding Duration was not the largest provided unit 
+dur sum !! RangeError: Temporal error: Largest unit cannot be a calendar unit when adding two durations. 
+dur from {} !! TypeError: Temporal error: Did not provide any valid Duration fields. 
+inst ns !! TypeError: Cannot convert 5 to a BigInt 
+inst ms !! RangeError: Temporal error: Expected finite integer. 
+inst ms big !! RangeError: Temporal error: Instant nanoseconds are not within a valid epoch range. 
+inst ns big !! RangeError: Temporal error: Nanoseconds out of range. 
+inst ctor str => 5n
+inst ctor str bad !! SyntaxError: Cannot convert x to a BigInt 
+inst add d !! RangeError: Temporal error: Largest unit cannot be a date unit 
+now bad => true
+now tz !! RangeError: Temporal error: Not a valid time zone string 
+now tz n !! TypeError: Temporal error: Time zone must be string or ZonedDateTime object. 
+now tz null !! TypeError: Temporal error: Time zone must be string or ZonedDateTime object. 
+md pd !! TypeError: Temporal error: year argument must be an object. 
+md pd {} !! TypeError: Temporal error: PartialDate must contain a year or era/era_year fields 
+md pd => Temporal.PlainDate {}
+ym pd => Temporal.PlainDate {}
+ym pd n !! TypeError: Temporal error: year argument must be an object. 
+dt tz !! RangeError: Temporal error: Not a valid time zone string 
+dt tz !! TypeError: Temporal error: Time zone must be string or ZonedDateTime object. 
+dt gap !! RangeError: Temporal error: Rejecting ambiguous time zones. 
+pd zdt => Temporal.ZonedDateTime {}
+pd zdt o => Temporal.ZonedDateTime {}
+pd zdt e !! TypeError: Temporal error: Time zone must be string or ZonedDateTime object. 
+pd zdt u !! TypeError: Temporal error: Time zone must be string or ZonedDateTime object. 
+wPT => Temporal.PlainDateTime {}
+wPT null !! TypeError: Temporal error: Time-like argument must be object or string 
+wC !! TypeError: Temporal error: Calendar must be string or calendared Temporal object. 
+wC => "reiwa"
+date => Temporal.Instant {}
+date nan !! RangeError: The number NaN cannot be converted to a BigInt because it is not an integer 
+date recv !! TypeError: Method Date.prototype.toTemporalInstant called on incompatible receiver #<Object> 
+tag => "[object Temporal]"
+T insp => "Object [Temporal] {}"
+now insp => "Object [Temporal.Now] {}"
+durfmt => "1 yr, 2 mths, 3 days, 4 hr, 5 min, 6 sec, 789 ms"
+durfmt s => "5 min"
+range => "1/31/2020 – 2/3/2020"
+range mix !! TypeError: Invalid argument for Temporal [object Temporal.PlainDateTime] 
+order pd get calendar, get day, get month, get monthCode, get year, get o.overflow
+order zd get calendar, get day, get hour, get microsecond, get millisecond, get minute, get month, get monthCode, get nanosecond, get offset, get second, get timeZone, get year, get o.disambiguation, get o.offset, get o.overflow
+order zd with get calendar, get timeZone, get day, get hour, get microsecond, get millisecond, get minute, get month, get monthCode, get nanosecond, get offset, get second, get year, get o.disambiguation, get o.offset, get o.overflow
+order until get calendar, get day, get month, get monthCode, get year, get o.largestUnit, get o.roundingIncrement, get o.roundingMode, get o.smallestUnit
+order round get roundingIncrement, get roundingMode, get smallestUnit
+order dur round get largestUnit, get relativeTo, get roundingIncrement, get roundingMode, get smallestUnit
+order total get relativeTo, get unit
+order tostr zd get calendarName, get fractionalSecondDigits, get offset, get roundingMode, get smallestUnit, get timeZoneName
+order tostr dt get calendarName, get fractionalSecondDigits, get roundingMode, get smallestUnit
+order ym get calendar, get month, get monthCode, get year
+order md get calendar, get day, get month, get monthCode, get year
+order pt get hour, get microsecond, get millisecond, get minute, get nanosecond, get second
+order dur get days, get hours, get microseconds, get milliseconds, get minutes, get months, get nanoseconds, get seconds, get weeks, get years
+order greg get calendar, get day, get era, get eraYear, get month, get monthCode, get year
+order str opts !! Temporal error: Invalid character while parsing year value.
+order inst tostr get fractionalSecondDigits, get roundingMode, get smallestUnit, get timeZone
+[object Object]

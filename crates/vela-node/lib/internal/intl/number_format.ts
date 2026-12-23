@@ -27,6 +27,7 @@ import {
   char,
   getNumberOption,
   getStringOption,
+  receiverText,
   resolveLocale,
   supportedLocalesOf as supportedLocalesOfShared,
   toObject,
@@ -607,17 +608,6 @@ function joinParts(parts: NumberFormatPart[]): string {
   let out = '';
   for (let i = 0; i < parts.length; i++) out += parts[i].value;
   return out;
-}
-
-function receiverText(value: unknown): string {
-  if (value === undefined) return 'undefined';
-  if (value === null) return 'null';
-  if (typeof value === 'object' || typeof value === 'function') {
-    const tag = ObjectPrototypeToString(value);
-    if (tag === '[object Object]') return '#<Object>';
-    return tag;
-  }
-  return String(value);
 }
 
 function unwrap(thisValue: unknown, method: string): Slots {

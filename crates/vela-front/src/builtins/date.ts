@@ -487,6 +487,9 @@ class Date {
   toLocaleTimeString(): string {
     return dateLocaleText(this, "toLocaleTimeString", TIME_PATTERN, arguments[0], arguments[1]);
   }
+  toTemporalInstant(): unknown {
+    return __vela_call(__vela_native("getIntrinsic", 117), undefined, this);
+  }
 }
 
 // The time setters: `first` is the first field given (0 hours, 1 minutes, 2 seconds,

@@ -34,5 +34,7 @@ ring = "0.17"
 hpack = "0.3"
 rsa = { version = "0.9", features = ["sha1", "sha2"] }
 rand = "0.8"
+# The dates, times and time zones under `Temporal`: what V8 uses.
+temporal = { version = "1", default-features = false, features = ["compiled_data"] }
 sha1 = { version = "0.10", features = ["oid"] }
 sha2 = { version = "0.10", features = ["oid"] }

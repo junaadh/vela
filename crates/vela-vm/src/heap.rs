@@ -589,7 +589,7 @@ const SET_ARRAY_LENGTH: usize = 107;
 /// `RegExp` and its `get [Symbol.species]`, for `split` with a plain RegExp.
 pub(super) const REGEXP_CLASS: usize = 115;
 pub(super) const REGEXP_SPECIES_GETTER: usize = 116;
-const INTRINSICS: usize = 117;
+const INTRINSICS: usize = 118;
 /// The most bytes `concat_few` joins on the stack.
 const FEW: usize = 96;
 

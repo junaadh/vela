@@ -1,0 +1,22 @@
+digits 2.5 01:02:03.00
+digits 9.7 01:02:03.004005006
+digits -0.6 !! RangeError: fractionalSecondDigits value is out of range.
+digits NaN !! RangeError: fractionalSecondDigits value is out of range.
+digits Infinity !! RangeError: fractionalSecondDigits value is out of range.
+digits 10 !! RangeError: fractionalSecondDigits value is out of range.
+digits 2 !! RangeError: fractionalSecondDigits value is out of range.
+digits auto 01:02:03.004005006
+digits null !! RangeError: fractionalSecondDigits value is out of range.
+digits true !! RangeError: fractionalSecondDigits value is out of range.
+digits 0 01:02:03
+fractionalSecondDigits,roundingMode,smallestUnit,timeZone
+order day !! RangeError: Temporal error: Found date unit, expect time unit
+calendarName,fractionalSecondDigits,offset,roundingMode,smallestUnit,timeZoneName
+order day !! RangeError: Temporal error: Found date unit, expect time unit
+fractionalSecondDigits,roundingMode,smallestUnit,timeZone
+order hour !! RangeError: smallestUnit value is out of range.
+calendarName,fractionalSecondDigits,offset,roundingMode,smallestUnit,timeZoneName
+order hour !! RangeError: Temporal error: smallestUnit cannot be Hour.
+big !! TypeError: Do not use Temporal.Duration.prototype.valueOf; use Temporal.Duration.prototype.compare for comparison.
+big2 1.1805916207174113e+21
+[object Object]

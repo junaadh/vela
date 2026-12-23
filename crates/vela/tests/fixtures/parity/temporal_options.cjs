@@ -1,0 +1,5 @@
+// The order options are read in, digits of a second, and durations beyond exact numbers.
+const d = new Date(1580479506007), T = Temporal; const t = (n, f) => { try { console.log(n, f()); } catch (e) { console.log(n, '!!', e.name + ': ' + e.message); } };
+for (const n of [2.5, 9.7, -0.6, NaN, Infinity, 10, '2', 'auto', null, true, 0]) t('digits ' + n, () => new T.PlainTime(1, 2, 3, 4, 5, 6).toString({ fractionalSecondDigits: n }));
+for (const u of ['day', 'hour']) for (const v of [new T.Instant(0n), new T.ZonedDateTime(0n, 'UTC')]) { const log = []; t('order ' + u, () => { try { return v.toString(new Proxy({}, { get(_, k) { log.push(k); return k === 'smallestUnit' ? u : undefined; } })); } finally { console.log(log.join()); } }); }
+const big = new T.Duration(0, 0, 0, 0, 0, 0, 0, 0, Number.MAX_SAFE_INTEGER); t('big', () => big.add(big) + ' ' + big.negated() + ' ' + big.add({ nanoseconds: 999 }) + ' ' + new T.Duration(0, 0, 0, 0, 0, 0, 0, 0, 0, 2 ** 80) + ' ' + big.add(big).milliseconds); t('big2', () => new T.Duration(0, 0, 0, 0, 0, 0, 0, 0, 0, 2 ** 70).add({ nanoseconds: 1 }).nanoseconds);

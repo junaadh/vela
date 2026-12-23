@@ -675,6 +675,11 @@ impl<'a> Cx<'a> {
         }
     }
 
+    /// The `T` that `value` carries, in place; none also while a call has taken it out.
+    pub fn hosted<T: Any>(&self, value: impl Into<JsValue>) -> Option<&T> {
+        self.vm.heap.hosted(self.val(value).ok()?)
+    }
+
     /// Whether `value` is an object carrying a `T`.
     pub fn hosts<T: Any>(&self, value: impl Into<JsValue>) -> bool {
         self.val(value).is_ok_and(|value| self.vm.heap.hosts::<T>(value))

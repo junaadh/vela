@@ -835,6 +835,8 @@ defineLazyProperties(
 // Intl loads on first read. Start-up does not touch the module.
 defineLazyProperties(globalThis, () => require('node:internal/intl') as object, ['Intl'], false);
 
+// As it does for Temporal.
+defineLazyProperties(globalThis, () => require('node:internal/temporal') as object, ['Temporal'], false);
 require('node:internal/intl/locale_string');
 defineLazyProperties(
   globalThis,

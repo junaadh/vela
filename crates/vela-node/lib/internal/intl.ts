@@ -54,7 +54,7 @@ import {
 } from 'node:internal/intl/duration_format';
 import { supportedValuesOf as supportedValuesOfImpl } from 'node:internal/intl/supported_values';
 
-const { ObjectDefineProperty, SymbolToStringTag, TypeError } = primordials;
+const { FunctionPrototypeCall, ObjectDefineProperty, SymbolToStringTag, TypeError } = primordials;
 
 function NumberFormat(this: unknown, locales?: unknown, options?: unknown): object {
   const target = new.target === undefined ? NumberFormat : new.target;
@@ -276,6 +276,13 @@ export function numberToLocaleString(value: number, locales: unknown, options: u
 
 export function bigintToLocaleString(value: bigint, locales: unknown, options: unknown): string {
   return localeFormat(value, locales, options);
+}
+
+export { temporalToLocaleString } from 'node:internal/intl/date_time_format';
+
+export function durationToLocaleString(value: object, locales: unknown, options: unknown): string {
+  const { format } = DurationFormat.prototype as { format(this: object, duration: object): string };
+  return FunctionPrototypeCall(format, createDurationFormat(DurationFormat, locales, options), value);
 }
 
 export function dateToLocaleString(

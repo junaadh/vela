@@ -897,6 +897,55 @@ declare module 'vela:node/shared' {
   export function sleep(ticket: number, ms: number): Promise<boolean>;
 }
 
+/** Values of Temporal, whose classes are numbered from 1 for PlainDate: src/temporal.rs. */
+declare module 'vela:node/temporal' {
+  export function setClasses(protos: object[]): void;
+  export function kind(value: unknown): number;
+  export function get(value: unknown, kind: number, property: number): unknown;
+  export function init(object: object, kind: number, numbers: Float64Array, calendar?: string): void;
+  export function initEpoch(object: object, epoch: bigint, timeZone?: string, calendar?: string): void;
+  export function parse(kind: number, text: string, disambiguation: number, offset: number): object;
+  /** Years to nanoseconds of a duration in text, without a Temporal.Duration. */
+  export function durationFields(text: string): number[];
+  export function fromFields(
+    kind: number, numbers: Float64Array, monthCode?: string, era?: string, calendar?: string, offset?: string, timeZone?: string,
+  ): object;
+  function change(value: object, numbers: Float64Array, monthCode?: string, era?: string, offset?: string): object;
+  export { change as with };
+  export function convert(value: object, kind: number): object;
+  export function withCalendar(value: object, calendar: string): object;
+  export function withTime(value: object, time: object | undefined): object;
+  export function toZoned(value: object, timeZone: string, time: object | undefined, disambiguation: number): object;
+  export function complete(value: object, numbers: Float64Array, era?: string): object;
+  export function add(value: object, duration: object, negate: boolean, overflow: number): object;
+  export function difference(
+    value: object, other: object, since: boolean, largest: number, smallest: number, increment: number, mode: number,
+  ): object;
+  export function round(value: object, smallest: number, increment: number, mode: number): object;
+  export function compare(a: object, b: object): number;
+  export function equals(a: object, b: object): boolean;
+  export function text(value: object, shown: number, digits: number, smallest: number, mode: number, timeZone?: string): string;
+  export function instant(milliseconds: number): object;
+  export function instantOf(epoch: bigint): object;
+  export function now(): object;
+  export function startOfDay(value: object): object;
+  export function transition(value: object, next: boolean): object | null;
+  export function epochMilliseconds(value: object): number;
+  export function sameCalendars(a: object, b: object): boolean;
+  export function calendar(text: string, strict: boolean): string;
+  export function timeZone(text: string, strict: boolean): string;
+  export function checkOffset(text: string): void;
+  export function checkMonthCode(text: string): void;
+  export function relativeTo(text: string): object;
+  export function negated(value: object): object;
+  export function abs(value: object): object;
+  export function roundDuration(
+    value: object, largest: number, smallest: number, increment: number, mode: number, relativeTo: object | undefined,
+  ): object;
+  export function total(value: object, unit: number, relativeTo: object | undefined): number;
+  export function compareDurations(a: object, b: object, relativeTo: object | undefined): number;
+}
+
 declare module 'vela:node/wasm' {
   export function setup(
     coerce: (kinds: number[], values: unknown[]) => unknown[],

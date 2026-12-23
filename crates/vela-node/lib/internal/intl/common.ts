@@ -4,6 +4,7 @@ const {
   ArrayPrototypePush,
   BigIntPrototypeToString,
   FunctionPrototypeCall,
+  FunctionPrototypeToString,
   MathFloor,
   Number,
   NumberPrototypeToString,
@@ -21,6 +22,8 @@ const {
   RangeError,
 } = primordials;
 
+const { getConstructorName } = internalBinding('util');
+
 export function char(text: string, index: number): string {
   return StringPrototypeCharAt(text, index);
 }
@@ -28,6 +31,14 @@ export function char(text: string, index: number): string {
 export function includes(list: readonly string[], value: string): boolean {
   for (let i = 0; i < list.length; i++) if (list[i] === value) return true;
   return false;
+}
+
+/** `value` as V8 names a receiver it refuses. */
+export function receiverText(value: unknown): string {
+  if (typeof value === 'function') return FunctionPrototypeToString(value);
+  if (typeof value !== 'object' || value === null) return String(value);
+  const tag = ObjectPrototypeToString(value);
+  return tag === '[object Object]' ? `#<${getConstructorName(value)}>` : tag;
 }
 
 export function toObject(value: unknown, message: string): object {

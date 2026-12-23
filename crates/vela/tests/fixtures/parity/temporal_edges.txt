@@ -1,0 +1,838 @@
+pd 2020,13,1 !! RangeError: Temporal error: Invalid ISO date. 
+dt 2020,13,1 !! RangeError: Temporal error: Invalid ISO date. 
+ym 2020,13,1 !! RangeError: Temporal error: Invalid ISO date. 
+md 2020,13,1 !! RangeError: Temporal error: Invalid ISO date. 
+pd 2020,0,1 !! RangeError: Temporal error: Invalid ISO date. 
+dt 2020,0,1 !! RangeError: Temporal error: Invalid ISO date. 
+ym 2020,0,1 !! RangeError: Temporal error: Invalid ISO date. 
+md 2020,0,1 !! RangeError: Temporal error: Invalid ISO date. 
+pd 2020,2,30 !! RangeError: Temporal error: Invalid ISO date. 
+dt 2020,2,30 !! RangeError: Temporal error: Invalid ISO date. 
+ym 2020,2,30 !! RangeError: Temporal error: Invalid ISO date. 
+md 2020,2,30 !! RangeError: Temporal error: Invalid ISO date. 
+pd 2020,-1,1 !! RangeError: Temporal error: Invalid ISO date. 
+dt 2020,-1,1 !! RangeError: Temporal error: Invalid ISO date. 
+ym 2020,-1,1 !! RangeError: Temporal error: Invalid ISO date. 
+md 2020,-1,1 !! RangeError: Temporal error: Invalid ISO date. 
+pd 2020,300,1 !! RangeError: Temporal error: Invalid ISO date. 
+dt 2020,300,1 !! RangeError: Temporal error: Invalid ISO date. 
+ym 2020,300,1 !! RangeError: Temporal error: Invalid ISO date. 
+md 2020,300,1 !! RangeError: Temporal error: Invalid ISO date. 
+pd 1000000000,1,1 !! RangeError: Temporal error: Date is not within ISO date time limits. 
+dt 1000000000,1,1 !! RangeError: Temporal error: Date is not within ISO date time limits. 
+ym 1000000000,1,1 !! RangeError: Temporal error: Exceeded valid range. 
+md 1000000000,1,1 !! RangeError: Temporal error: Date is not within ISO date time limits. 
+pd 1000000,1,1 !! RangeError: Temporal error: Date is not within ISO date time limits. 
+dt 1000000,1,1 !! RangeError: Temporal error: Date is not within ISO date time limits. 
+ym 1000000,1,1 !! RangeError: Temporal error: Exceeded valid range. 
+md 1000000,1,1 !! RangeError: Temporal error: Date is not within ISO date time limits. 
+pd -271821,4,18 !! RangeError: Temporal error: Date is not within ISO date time limits. 
+dt -271821,4,18 !! RangeError: Temporal error: Date is not within ISO date time limits. 
+ym -271821,4,18 => "-271821-04"
+md -271821,4,18 !! RangeError: Temporal error: Date is not within ISO date time limits. 
+pd 275760,9,14 !! RangeError: Temporal error: Date is not within ISO date time limits. 
+dt 275760,9,14 !! RangeError: Temporal error: Date is not within ISO date time limits. 
+ym 275760,9,14 => "+275760-09"
+md 275760,9,14 !! RangeError: Temporal error: Date is not within ISO date time limits. 
+pd 2020,1,10000000000 !! RangeError: Temporal error: Invalid ISO date. 
+dt 2020,1,10000000000 !! RangeError: Temporal error: Invalid ISO date. 
+ym 2020,1,10000000000 !! RangeError: Temporal error: Invalid ISO date. 
+md 2020,1,10000000000 !! RangeError: Temporal error: Invalid ISO date. 
+pd NaN,1,1 !! RangeError: Temporal error: Expected finite integer. 
+dt NaN,1,1 !! RangeError: Temporal error: Expected finite integer. 
+ym NaN,1,1 !! RangeError: Temporal error: Expected finite integer. 
+md NaN,1,1 !! RangeError: Temporal error: Expected finite integer. 
+pt 24 !! RangeError: Temporal error: Invalid time 
+dt time 24 !! RangeError: Temporal error: Invalid time 
+pt -1 !! RangeError: Temporal error: Invalid time 
+dt time -1 !! RangeError: Temporal error: Invalid time 
+pt 1,60 !! RangeError: Temporal error: Invalid time 
+dt time 1,60 !! RangeError: Temporal error: Invalid time 
+pt 1,1,60 !! RangeError: Temporal error: Invalid time 
+dt time 1,1,60 !! RangeError: Temporal error: Invalid time 
+pt 1,1,1,1000 !! RangeError: Temporal error: Invalid time 
+dt time 1,1,1,1000 !! RangeError: Temporal error: Invalid time 
+pt 1,1,1,1,1,1000000000 !! RangeError: Temporal error: Invalid time 
+dt time 1,1,1,1,1,1000000000 !! RangeError: Temporal error: Invalid time 
+pt 300 !! RangeError: Temporal error: Invalid time 
+dt time 300 !! RangeError: Temporal error: Invalid time 
+pt 1,300 !! RangeError: Temporal error: Invalid time 
+dt time 1,300 !! RangeError: Temporal error: Invalid time 
+tz zz !! RangeError: Temporal error: Not a valid time zone string 
+ctor tz zz !! RangeError: Temporal error: Unknown time zone identifier 
+eq zz !! RangeError: Temporal error: Not a valid time zone string 
+tz  !! RangeError: Temporal error: Not a valid time zone string 
+ctor tz  !! RangeError: Temporal error: Invalid TimeZone Identifier 
+eq  !! RangeError: Temporal error: Not a valid time zone string 
+tz +25:00 !! RangeError: Temporal error: Not a valid time zone string 
+ctor tz +25:00 !! RangeError: Temporal error: Invalid TimeZone Identifier 
+eq +25:00 !! RangeError: Temporal error: Not a valid time zone string 
+tz +01:00 => "+01:00"
+ctor tz +01:00 => "+01:00"
+eq +01:00 => false
+tz +01 => "+01:00"
+ctor tz +01 => "+01:00"
+eq +01 => false
+tz +0100 => "+01:00"
+ctor tz +0100 => "+01:00"
+eq +0100 => false
+tz -00:00 => "+00:00"
+ctor tz -00:00 => "+00:00"
+eq -00:00 => false
+tz +01:00:30 !! RangeError: Temporal error: Not a valid time zone string 
+ctor tz +01:00:30 !! RangeError: Temporal error: Invalid TimeZone Identifier 
+eq +01:00:30 !! RangeError: Temporal error: Not a valid time zone string 
+tz UTC => "UTC"
+ctor tz UTC => "UTC"
+eq UTC => true
+tz utc => "UTC"
+ctor tz utc => "UTC"
+eq utc => true
+tz Etc/GMT+1 => "Etc/GMT+1"
+ctor tz Etc/GMT+1 => "Etc/GMT+1"
+eq Etc/GMT+1 => false
+tz GMT => "GMT"
+ctor tz GMT => "GMT"
+eq GMT => true
+tz Asia/Calcutta => "Asia/Calcutta"
+ctor tz Asia/Calcutta => "Asia/Calcutta"
+eq Asia/Calcutta => false
+tz US/Pacific => "US/Pacific"
+ctor tz US/Pacific => "US/Pacific"
+eq US/Pacific => false
+tz 2020-01-01T00:00Z => "UTC"
+ctor tz 2020-01-01T00:00Z !! RangeError: Temporal error: Invalid TimeZone Identifier 
+eq 2020-01-01T00:00Z => true
+tz 2020-01-01T00:00+01:00 => "+01:00"
+ctor tz 2020-01-01T00:00+01:00 !! RangeError: Temporal error: Invalid TimeZone Identifier 
+eq 2020-01-01T00:00+01:00 => false
+tz 2020-01-01T00:00[Asia/Tokyo] => "Asia/Tokyo"
+ctor tz 2020-01-01T00:00[Asia/Tokyo] !! RangeError: Temporal error: Invalid TimeZone Identifier 
+eq 2020-01-01T00:00[Asia/Tokyo] => false
+tz 2020-01-01 !! RangeError: Temporal error: Not a valid time zone string 
+ctor tz 2020-01-01 !! RangeError: Temporal error: Invalid TimeZone Identifier 
+eq 2020-01-01 !! RangeError: Temporal error: Not a valid time zone string 
+tz 2020-01-01T00:00:00+01:00:30 !! RangeError: Temporal error: Not a valid time zone string 
+ctor tz 2020-01-01T00:00:00+01:00:30 !! RangeError: Temporal error: Invalid TimeZone Identifier 
+eq 2020-01-01T00:00:00+01:00:30 !! RangeError: Temporal error: Not a valid time zone string 
+tz Z !! RangeError: Temporal error: Not a valid time zone string 
+ctor tz Z !! RangeError: Temporal error: Unknown time zone identifier 
+eq Z !! RangeError: Temporal error: Not a valid time zone string 
+tz America/new_york => "America/New_York"
+ctor tz America/new_york => "America/New_York"
+eq America/new_york => false
+cal iso8601 => "iso8601,2024,6,M06,15,,,30,366,12,true,24,2024,2024-06-15"
+cal ISO8601 => "iso8601,2024,6,M06,15,,,30,366,12,true,24,2024,2024-06-15"
+cal gregory => "gregory,2024,6,M06,15,ce,2024,30,366,12,true,,,2024-06-15[u-ca=gregory]"
+cal islamicc => "islamic-civil,1445,12,M12,8,ah,1445,30,355,12,true,,,2024-06-15[u-ca=islamic-civil]"
+cal islamic !! RangeError: Temporal error: Invalid calendar string 
+cal islamic-rgsa !! RangeError: Temporal error: Invalid calendar string 
+cal ethiopic-amete-alem => "ethioaa,7516,10,M10,8,aa,7516,30,365,13,false,,,2024-06-15[u-ca=ethioaa]"
+cal ethioaa => "ethioaa,7516,10,M10,8,aa,7516,30,365,13,false,,,2024-06-15[u-ca=ethioaa]"
+cal buddhist => "buddhist,2567,6,M06,15,be,2567,30,366,12,true,,,2024-06-15[u-ca=buddhist]"
+cal zz !! RangeError: Temporal error: Invalid calendar string 
+cal  !! RangeError: Temporal error: Invalid calendar string 
+cal 2020-01-01 => "iso8601,2024,6,M06,15,,,30,366,12,true,24,2024,2024-06-15"
+cal 2020-01-01[u-ca=hebrew] => "hebrew,5784,10,M09,9,am,5784,30,383,13,true,,,2024-06-15[u-ca=hebrew]"
+cal 01-01 => "iso8601,2024,6,M06,15,,,30,366,12,true,24,2024,2024-06-15"
+cal 2020-01 => "iso8601,2024,6,M06,15,,,30,366,12,true,24,2024,2024-06-15"
+cal 10:00 => "iso8601,2024,6,M06,15,,,30,366,12,true,24,2024,2024-06-15"
+cal japanese => "japanese,2024,6,M06,15,reiwa,6,30,366,12,true,,,2024-06-15[u-ca=japanese]"
+cal roc => "roc,113,6,M06,15,roc,113,30,366,12,true,,,2024-06-15[u-ca=roc]"
+cal coptic => "coptic,1740,10,M10,8,am,1740,30,365,13,false,,,2024-06-15[u-ca=coptic]"
+cal indian => "indian,1946,3,M03,25,shaka,1946,31,366,12,true,,,2024-06-15[u-ca=indian]"
+cal persian => "persian,1403,3,M03,26,ap,1403,31,366,12,true,,,2024-06-15[u-ca=persian]"
+cal chinese => "chinese,2024,5,M05,10,,,30,354,12,false,,,2024-06-15[u-ca=chinese]"
+cal dangi => "dangi,2024,5,M05,10,,,30,354,12,false,,,2024-06-15[u-ca=dangi]"
+cal islamic-civil => "islamic-civil,1445,12,M12,8,ah,1445,30,355,12,true,,,2024-06-15[u-ca=islamic-civil]"
+cal islamic-tbla => "islamic-tbla,1445,12,M12,9,ah,1445,30,355,12,true,,,2024-06-15[u-ca=islamic-tbla]"
+cal islamic-umalqura => "islamic-umalqura,1445,12,M12,9,ah,1445,30,354,12,false,,,2024-06-15[u-ca=islamic-umalqura]"
+mc M1 !! RangeError: Temporal error: Month code out of range. 
+mc heb M1 !! RangeError: Temporal error: Month code out of range. 
+mc M001 !! RangeError: Temporal error: Month code out of range. 
+mc heb M001 !! RangeError: Temporal error: Month code out of range. 
+mc M00 !! RangeError: Temporal error: Month code out of range. 
+mc heb M00 !! RangeError: Temporal error: Month code out of range. 
+mc M00L !! RangeError: Temporal error: MonthCode was not valid for the current calendar. 
+mc heb M00L !! RangeError: Temporal error: Month code not in calendar. 
+mc M13 !! RangeError: Temporal error: MonthCode was not valid for the current calendar. 
+mc heb M13 !! RangeError: Temporal error: Month code not in calendar. 
+mc M13L !! RangeError: Temporal error: MonthCode was not valid for the current calendar. 
+mc heb M13L !! RangeError: Temporal error: Month code not in calendar. 
+mc m01 !! RangeError: Temporal error: Month code out of range. 
+mc heb m01 !! RangeError: Temporal error: Month code out of range. 
+mc L01 !! RangeError: Temporal error: Month code out of range. 
+mc heb L01 !! RangeError: Temporal error: Month code out of range. 
+mc M99L !! RangeError: Temporal error: MonthCode was not valid for the current calendar. 
+mc heb M99L !! RangeError: Temporal error: Month code not in calendar. 
+mc  !! RangeError: Temporal error: Month code out of range. 
+mc heb  !! RangeError: Temporal error: Month code out of range. 
+mc M12L !! RangeError: Temporal error: MonthCode was not valid for the current calendar. 
+mc heb M12L !! RangeError: Temporal error: Month code not in calendar. 
+mc M05L !! RangeError: Temporal error: MonthCode was not valid for the current calendar. 
+mc heb M05L => "2024-02-10[u-ca=hebrew]"
+text year !! RangeError: Temporal error: Found date unit, expect time unit 
+ins text year !! RangeError: Temporal error: Found date unit, expect time unit 
+du text year !! RangeError: Temporal error: Found date unit, expect time unit 
+pt round year !! RangeError: Temporal error: Found date unit, expect time unit 
+dt round year !! RangeError: Temporal error: Found date unit, expect time unit 
+ins round year !! RangeError: Temporal error: Found date unit, expect time unit 
+pd until year => "P1Y2M3D"
+pd until small year => "P1Y"
+pt until year !! RangeError: Temporal error: Unit was not part of the time unit group. 
+ym until year => "-P3Y2M"
+zd until year => "P2M1DT13H"
+ins until year !! RangeError: Temporal error: Unit was not part of the time unit group. 
+du total year !! RangeError: Temporal error:  
+du round year !! RangeError: Temporal error: largestUnit when rounding Duration was not the largest provided unit 
+du round rel year => "P2Y1M5DT3H46M40S"
+du total zrel year => 1.0963216641298834
+text month !! RangeError: Temporal error: Found date unit, expect time unit 
+ins text month !! RangeError: Temporal error: Found date unit, expect time unit 
+du text month !! RangeError: Temporal error: Found date unit, expect time unit 
+pt round month !! RangeError: Temporal error: Found date unit, expect time unit 
+dt round month !! RangeError: Temporal error: Found date unit, expect time unit 
+ins round month !! RangeError: Temporal error: Found date unit, expect time unit 
+pd until month => "P14M3D"
+pd until small month => "P14M"
+pt until month !! RangeError: Temporal error: Unit was not part of the time unit group. 
+ym until month => "-P38M"
+zd until month => "P2M1DT13H"
+ins until month !! RangeError: Temporal error: Unit was not part of the time unit group. 
+du total month !! RangeError: Temporal error:  
+du round month !! RangeError: Temporal error: largestUnit when rounding Duration was not the largest provided unit 
+du round rel month => "P25M5DT3H46M40S"
+du total zrel month => 13.148478835978835
+text week !! RangeError: Temporal error: Found date unit, expect time unit 
+ins text week !! RangeError: Temporal error: Found date unit, expect time unit 
+du text week !! RangeError: Temporal error: Found date unit, expect time unit 
+pt round week !! RangeError: Temporal error: Found date unit, expect time unit 
+dt round week !! RangeError: Temporal error: Found date unit, expect time unit 
+ins round week !! RangeError: Temporal error: Found date unit, expect time unit 
+pd until week => "P61W1D"
+pd until small week => "P61W"
+pt until week !! RangeError: Temporal error: Unit was not part of the time unit group. 
+ym until week !! RangeError: Temporal error: Weeks and days are not allowed in this operation. 
+zd until week => "P8W6DT13H"
+ins until week !! RangeError: Temporal error: Unit was not part of the time unit group. 
+du total week !! RangeError: Temporal error:  
+du round week !! RangeError: Temporal error: largestUnit when rounding Duration was not the largest provided unit 
+du round rel week => "P109W4DT3H46M40S"
+du total zrel week => 57.30820105820106
+text day !! RangeError: Temporal error: Found date unit, expect time unit 
+ins text day !! RangeError: Temporal error: Found date unit, expect time unit 
+du text day !! RangeError: Temporal error: Found date unit, expect time unit 
+pt round day !! RangeError: Temporal error: Found date unit, expect time unit 
+dt round day => "2020-05-06T00:00:00"
+ins round day !! RangeError: Temporal error: Found date unit, expect time unit 
+pd until day => "P428D"
+pd until small day => "P428D"
+pt until day !! RangeError: Temporal error: Unit was not part of the time unit group. 
+ym until day !! RangeError: Temporal error: Weeks and days are not allowed in this operation. 
+zd until day => "P62DT13H"
+ins until day !! RangeError: Temporal error: Unit was not part of the time unit group. 
+du total day => 1.1574074074074074
+du round day => "P1DT3H46M40S"
+du round rel day => "P767DT3H46M40S"
+du total zrel day => 401.1574074074074
+text hour !! RangeError: Temporal error: smallestUnit must be a valid time unit. 
+ins text hour !! RangeError: smallestUnit value is out of range. 
+du text hour !! RangeError: Temporal error: string rounding options cannot have hour or minute smallest unit. 
+pt round hour => "12:00:00"
+dt round hour => "2020-05-06T12:00:00"
+ins round hour => "2009-02-14T00:00:00Z"
+pd until hour !! RangeError: Temporal error: Unit was not part of the date unit group. 
+pd until small hour !! RangeError: Temporal error: Unit was not part of the date unit group. 
+pt until hour => "PT4H6M7.008S"
+ym until hour !! RangeError: Temporal error: Unit was not part of the date unit group. 
+zd until hour => "PT1500H"
+ins until hour => "PT277777H46M40S"
+du total hour => 27.77777777777778
+du round hour => "PT27H46M40S"
+du round rel hour => "PT18411H46M40S"
+du total zrel hour => 9627.777777777777
+text minute => "01:02"
+ins text minute => "1970-01-01T00:00Z"
+du text minute !! RangeError: Temporal error: string rounding options cannot have hour or minute smallest unit. 
+pt round minute => "11:43:00"
+dt round minute => "2020-05-06T11:43:00"
+ins round minute => "2009-02-13T23:32:00Z"
+pd until minute !! RangeError: Temporal error: Unit was not part of the date unit group. 
+pd until small minute !! RangeError: Temporal error: Unit was not part of the date unit group. 
+pt until minute => "PT246M7.008S"
+ym until minute !! RangeError: Temporal error: Unit was not part of the date unit group. 
+zd until minute => "PT90000M"
+ins until minute => "PT16666666M40S"
+du total minute => 1666.6666666666667
+du round minute => "PT1666M40S"
+du round rel minute => "PT1104706M40S"
+du total zrel minute => 577666.6666666666
+text second => "01:02:03"
+ins text second => "1970-01-01T00:00:00Z"
+du text second => "P1YT0S"
+pt round second => "11:42:33"
+dt round second => "2020-05-06T11:42:33"
+ins round second => "2009-02-13T23:31:30Z"
+pd until second !! RangeError: Temporal error: Unit was not part of the date unit group. 
+pd until small second !! RangeError: Temporal error: Unit was not part of the date unit group. 
+pt until second => "PT14767.008S"
+ym until second !! RangeError: Temporal error: Unit was not part of the date unit group. 
+zd until second => "PT5400000S"
+ins until second => "PT1000000000S"
+du total second => 100000
+du round second => "PT100000S"
+du round rel second => "PT66282400S"
+du total zrel second => 34660000
+text millisecond => "01:02:03.004"
+ins text millisecond => "1970-01-01T00:00:00.000Z"
+du text millisecond => "P1YT0.000S"
+pt round millisecond => "11:42:33.004"
+dt round millisecond => "2020-05-06T11:42:33.004"
+ins round millisecond => "2009-02-13T23:31:30.123Z"
+pd until millisecond !! RangeError: Temporal error: Unit was not part of the date unit group. 
+pd until small millisecond !! RangeError: Temporal error: Unit was not part of the date unit group. 
+pt until millisecond => "PT14767.008S"
+ym until millisecond !! RangeError: Temporal error: Unit was not part of the date unit group. 
+zd until millisecond => "PT5400000S"
+ins until millisecond => "PT1000000000S"
+du total millisecond => 100000000
+du round millisecond => "PT100000S"
+du round rel millisecond => "PT66282400S"
+du total zrel millisecond => 34660000000
+text auto !! RangeError: Temporal error: Auto unit not allowed here 
+ins text auto !! RangeError: Temporal error: Auto unit not allowed here 
+du text auto !! RangeError: Temporal error: Auto unit not allowed here 
+pt round auto !! RangeError: Temporal error: Auto unit not allowed here 
+dt round auto !! RangeError: Temporal error: Auto unit not allowed here 
+ins round auto !! RangeError: Temporal error: Auto unit not allowed here 
+pd until auto => "P428D"
+pd until small auto !! RangeError: Temporal error: Unit was not part of the date unit group. 
+pt until auto => "PT4H6M7.008S"
+ym until auto => "-P3Y2M"
+zd until auto => "PT1500H"
+ins until auto => "PT1000000000S"
+du total auto !! RangeError: Temporal error: Auto unit not allowed here 
+du round auto => "PT100000S"
+du round rel auto => "P2Y1M5DT3H46M40S"
+du total zrel auto !! RangeError: Temporal error: Auto unit not allowed here 
+text hours !! RangeError: Temporal error: smallestUnit must be a valid time unit. 
+ins text hours !! RangeError: smallestUnit value is out of range. 
+du text hours !! RangeError: Temporal error: string rounding options cannot have hour or minute smallest unit. 
+pt round hours => "12:00:00"
+dt round hours => "2020-05-06T12:00:00"
+ins round hours => "2009-02-14T00:00:00Z"
+pd until hours !! RangeError: Temporal error: Unit was not part of the date unit group. 
+pd until small hours !! RangeError: Temporal error: Unit was not part of the date unit group. 
+pt until hours => "PT4H6M7.008S"
+ym until hours !! RangeError: Temporal error: Unit was not part of the date unit group. 
+zd until hours => "PT1500H"
+ins until hours => "PT277777H46M40S"
+du total hours => 27.77777777777778
+du round hours => "PT27H46M40S"
+du round rel hours => "PT18411H46M40S"
+du total zrel hours => 9627.777777777777
+loc pd undefined => "1/31/2020"
+dtf pd undefined => "1/31/2020"
+parts pd undefined => "month:1|literal:/|day:31|literal:/|year:2020"
+loc pd {} => "1/31/2020"
+dtf pd {} => "1/31/2020"
+parts pd {} => "month:1|literal:/|day:31|literal:/|year:2020"
+loc pd {"dateStyle":"short"} => "1/31/20"
+dtf pd {"dateStyle":"short"} => "1/31/20"
+parts pd {"dateStyle":"short"} => "month:1|literal:/|day:31|literal:/|year:20"
+loc pd {"dateStyle":"medium"} => "Jan 31, 2020"
+dtf pd {"dateStyle":"medium"} => "Jan 31, 2020"
+parts pd {"dateStyle":"medium"} => "month:Jan|literal: |day:31|literal:, |year:2020"
+loc pd {"dateStyle":"long"} => "January 31, 2020"
+dtf pd {"dateStyle":"long"} => "January 31, 2020"
+parts pd {"dateStyle":"long"} => "month:January|literal: |day:31|literal:, |year:2020"
+loc pd {"timeStyle":"short"} !! TypeError: Invalid option : timeStyle 
+dtf pd {"timeStyle":"short"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainDate] 
+parts pd {"timeStyle":"short"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainDate] 
+loc pd {"timeStyle":"full"} !! TypeError: Invalid option : timeStyle 
+dtf pd {"timeStyle":"full"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainDate] 
+parts pd {"timeStyle":"full"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainDate] 
+loc pd {"dateStyle":"long","timeStyle":"long"} !! TypeError: Invalid option : timeStyle 
+dtf pd {"dateStyle":"long","timeStyle":"long"} => "January 31, 2020"
+parts pd {"dateStyle":"long","timeStyle":"long"} => "month:January|literal: |day:31|literal:, |year:2020"
+loc pd {"year":"numeric"} => "2020"
+dtf pd {"year":"numeric"} => "2020"
+parts pd {"year":"numeric"} => "year:2020"
+loc pd {"month":"long"} => "January"
+dtf pd {"month":"long"} => "January"
+parts pd {"month":"long"} => "month:January"
+loc pd {"weekday":"long"} => "Friday"
+dtf pd {"weekday":"long"} => "Friday"
+parts pd {"weekday":"long"} => "weekday:Friday"
+loc pd {"hour":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainDate] 
+dtf pd {"hour":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainDate] 
+parts pd {"hour":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainDate] 
+loc pd {"hour":"numeric","hour12":false} !! TypeError: Invalid argument for Temporal [object Temporal.PlainDate] 
+dtf pd {"hour":"numeric","hour12":false} !! TypeError: Invalid argument for Temporal [object Temporal.PlainDate] 
+parts pd {"hour":"numeric","hour12":false} !! TypeError: Invalid argument for Temporal [object Temporal.PlainDate] 
+loc pd {"hour12":false} => "1/31/2020"
+dtf pd {"hour12":false} => "1/31/2020"
+parts pd {"hour12":false} => "month:1|literal:/|day:31|literal:/|year:2020"
+loc pd {"hourCycle":"h23"} => "1/31/2020"
+dtf pd {"hourCycle":"h23"} => "1/31/2020"
+parts pd {"hourCycle":"h23"} => "month:1|literal:/|day:31|literal:/|year:2020"
+loc pd {"era":"short"} => "AD"
+dtf pd {"era":"short"} => "AD"
+parts pd {"era":"short"} => "era:AD"
+loc pd {"timeZoneName":"long"} => "1/31/2020"
+dtf pd {"timeZoneName":"long"} => "1/31/2020"
+parts pd {"timeZoneName":"long"} => "month:1|literal:/|day:31|literal:/|year:2020"
+loc pd {"timeZone":"Asia/Tokyo"} => "1/31/2020"
+dtf pd {"timeZone":"Asia/Tokyo"} => "1/31/2020"
+parts pd {"timeZone":"Asia/Tokyo"} => "month:1|literal:/|day:31|literal:/|year:2020"
+loc pd {"calendar":"gregory"} => "1/31/2020"
+dtf pd {"calendar":"gregory"} => "1/31/2020"
+parts pd {"calendar":"gregory"} => "month:1|literal:/|day:31|literal:/|year:2020"
+loc pd {"month":"short","day":"numeric"} => "Jan 31"
+dtf pd {"month":"short","day":"numeric"} => "Jan 31"
+parts pd {"month":"short","day":"numeric"} => "month:Jan|literal: |day:31"
+loc pd {"fractionalSecondDigits":3} !! TypeError: Invalid argument for Temporal [object Temporal.PlainDate] 
+dtf pd {"fractionalSecondDigits":3} !! TypeError: Invalid argument for Temporal [object Temporal.PlainDate] 
+parts pd {"fractionalSecondDigits":3} !! TypeError: Invalid argument for Temporal [object Temporal.PlainDate] 
+loc pd {"dayPeriod":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainDate] 
+dtf pd {"dayPeriod":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainDate] 
+parts pd {"dayPeriod":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainDate] 
+loc pd {"year":"numeric","hour":"numeric"} => "2020"
+dtf pd {"year":"numeric","hour":"numeric"} => "2020"
+parts pd {"year":"numeric","hour":"numeric"} => "year:2020"
+loc pd null !! TypeError: Temporal.PlainDate.prototype.toLocaleString called on null or undefined 
+loc pd 5 => "1/31/2020"
+loc pt undefined => "1:02:03 PM"
+dtf pt undefined => "1:02:03 PM"
+parts pt undefined => "hour:1|literal::|minute:02|literal::|second:03|literal: |dayPeriod:PM"
+loc pt {} => "1:02:03 PM"
+dtf pt {} => "1:02:03 PM"
+parts pt {} => "hour:1|literal::|minute:02|literal::|second:03|literal: |dayPeriod:PM"
+loc pt {"dateStyle":"short"} !! TypeError: Invalid option : dateStyle 
+dtf pt {"dateStyle":"short"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainTime] 
+parts pt {"dateStyle":"short"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainTime] 
+loc pt {"dateStyle":"medium"} !! TypeError: Invalid option : dateStyle 
+dtf pt {"dateStyle":"medium"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainTime] 
+parts pt {"dateStyle":"medium"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainTime] 
+loc pt {"dateStyle":"long"} !! TypeError: Invalid option : dateStyle 
+dtf pt {"dateStyle":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainTime] 
+parts pt {"dateStyle":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainTime] 
+loc pt {"timeStyle":"short"} => "1:02 PM"
+dtf pt {"timeStyle":"short"} => "1:02 PM"
+parts pt {"timeStyle":"short"} => "hour:1|literal::|minute:02|literal: |dayPeriod:PM"
+loc pt {"timeStyle":"full"} => "1:02:03 PM"
+dtf pt {"timeStyle":"full"} => "1:02:03 PM"
+parts pt {"timeStyle":"full"} => "hour:1|literal::|minute:02|literal::|second:03|literal: |dayPeriod:PM"
+loc pt {"dateStyle":"long","timeStyle":"long"} !! TypeError: Invalid option : dateStyle 
+dtf pt {"dateStyle":"long","timeStyle":"long"} => "1:02:03 PM"
+parts pt {"dateStyle":"long","timeStyle":"long"} => "hour:1|literal::|minute:02|literal::|second:03|literal: |dayPeriod:PM"
+loc pt {"year":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainTime] 
+dtf pt {"year":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainTime] 
+parts pt {"year":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainTime] 
+loc pt {"month":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainTime] 
+dtf pt {"month":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainTime] 
+parts pt {"month":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainTime] 
+loc pt {"weekday":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainTime] 
+dtf pt {"weekday":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainTime] 
+parts pt {"weekday":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainTime] 
+loc pt {"hour":"numeric"} => "1 PM"
+dtf pt {"hour":"numeric"} => "1 PM"
+parts pt {"hour":"numeric"} => "hour:1|literal: |dayPeriod:PM"
+loc pt {"hour":"numeric","hour12":false} => "13"
+dtf pt {"hour":"numeric","hour12":false} => "13"
+parts pt {"hour":"numeric","hour12":false} => "hour:13"
+loc pt {"hour12":false} => "1:02:03 PM"
+dtf pt {"hour12":false} => "1:02:03 PM"
+parts pt {"hour12":false} => "hour:1|literal::|minute:02|literal::|second:03|literal: |dayPeriod:PM"
+loc pt {"hourCycle":"h23"} => "1:02:03 PM"
+dtf pt {"hourCycle":"h23"} => "1:02:03 PM"
+parts pt {"hourCycle":"h23"} => "hour:1|literal::|minute:02|literal::|second:03|literal: |dayPeriod:PM"
+loc pt {"era":"short"} => "1:02:03 PM"
+dtf pt {"era":"short"} => "1:02:03 PM"
+parts pt {"era":"short"} => "hour:1|literal::|minute:02|literal::|second:03|literal: |dayPeriod:PM"
+loc pt {"timeZoneName":"long"} => "1:02:03 PM"
+dtf pt {"timeZoneName":"long"} => "1:02:03 PM"
+parts pt {"timeZoneName":"long"} => "hour:1|literal::|minute:02|literal::|second:03|literal: |dayPeriod:PM"
+loc pt {"timeZone":"Asia/Tokyo"} => "1:02:03 PM"
+dtf pt {"timeZone":"Asia/Tokyo"} => "1:02:03 PM"
+parts pt {"timeZone":"Asia/Tokyo"} => "hour:1|literal::|minute:02|literal::|second:03|literal: |dayPeriod:PM"
+loc pt {"calendar":"gregory"} => "1:02:03 PM"
+dtf pt {"calendar":"gregory"} => "1:02:03 PM"
+parts pt {"calendar":"gregory"} => "hour:1|literal::|minute:02|literal::|second:03|literal: |dayPeriod:PM"
+loc pt {"month":"short","day":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainTime] 
+dtf pt {"month":"short","day":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainTime] 
+parts pt {"month":"short","day":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainTime] 
+loc pt {"fractionalSecondDigits":3} => "000"
+dtf pt {"fractionalSecondDigits":3} => "000"
+parts pt {"fractionalSecondDigits":3} => "fractionalSecond:000"
+loc pt {"dayPeriod":"long"} => "in the afternoon"
+dtf pt {"dayPeriod":"long"} => "in the afternoon"
+parts pt {"dayPeriod":"long"} => "dayPeriod:in the afternoon"
+loc pt {"year":"numeric","hour":"numeric"} => "1 PM"
+dtf pt {"year":"numeric","hour":"numeric"} => "1 PM"
+parts pt {"year":"numeric","hour":"numeric"} => "hour:1|literal: |dayPeriod:PM"
+loc pt null !! TypeError: Temporal.PlainTime.prototype.toLocaleString called on null or undefined 
+loc pt 5 => "1:02:03 PM"
+loc dt undefined => "1/31/2020, 2:05:06 PM"
+dtf dt undefined => "1/31/2020, 2:05:06 PM"
+parts dt undefined => "month:1|literal:/|day:31|literal:/|year:2020|literal:, |hour:2|literal::|minute:05|literal::|second:06|literal: |dayPeriod:PM"
+loc dt {} => "1/31/2020, 2:05:06 PM"
+dtf dt {} => "1/31/2020, 2:05:06 PM"
+parts dt {} => "month:1|literal:/|day:31|literal:/|year:2020|literal:, |hour:2|literal::|minute:05|literal::|second:06|literal: |dayPeriod:PM"
+loc dt {"dateStyle":"short"} => "1/31/20"
+dtf dt {"dateStyle":"short"} => "1/31/20"
+parts dt {"dateStyle":"short"} => "month:1|literal:/|day:31|literal:/|year:20"
+loc dt {"dateStyle":"medium"} => "Jan 31, 2020"
+dtf dt {"dateStyle":"medium"} => "Jan 31, 2020"
+parts dt {"dateStyle":"medium"} => "month:Jan|literal: |day:31|literal:, |year:2020"
+loc dt {"dateStyle":"long"} => "January 31, 2020"
+dtf dt {"dateStyle":"long"} => "January 31, 2020"
+parts dt {"dateStyle":"long"} => "month:January|literal: |day:31|literal:, |year:2020"
+loc dt {"timeStyle":"short"} => "2:05 PM"
+dtf dt {"timeStyle":"short"} => "2:05 PM"
+parts dt {"timeStyle":"short"} => "hour:2|literal::|minute:05|literal: |dayPeriod:PM"
+loc dt {"timeStyle":"full"} => "2:05:06 PM"
+dtf dt {"timeStyle":"full"} => "2:05:06 PM"
+parts dt {"timeStyle":"full"} => "hour:2|literal::|minute:05|literal::|second:06|literal: |dayPeriod:PM"
+loc dt {"dateStyle":"long","timeStyle":"long"} => "January 31, 2020 at 2:05:06 PM"
+dtf dt {"dateStyle":"long","timeStyle":"long"} => "January 31, 2020 at 2:05:06 PM"
+parts dt {"dateStyle":"long","timeStyle":"long"} => "month:January|literal: |day:31|literal:, |year:2020|literal: at |hour:2|literal::|minute:05|literal::|second:06|literal: |dayPeriod:PM"
+loc dt {"year":"numeric"} => "2020"
+dtf dt {"year":"numeric"} => "2020"
+parts dt {"year":"numeric"} => "year:2020"
+loc dt {"month":"long"} => "January"
+dtf dt {"month":"long"} => "January"
+parts dt {"month":"long"} => "month:January"
+loc dt {"weekday":"long"} => "Friday"
+dtf dt {"weekday":"long"} => "Friday"
+parts dt {"weekday":"long"} => "weekday:Friday"
+loc dt {"hour":"numeric"} => "2 PM"
+dtf dt {"hour":"numeric"} => "2 PM"
+parts dt {"hour":"numeric"} => "hour:2|literal: |dayPeriod:PM"
+loc dt {"hour":"numeric","hour12":false} => "14"
+dtf dt {"hour":"numeric","hour12":false} => "14"
+parts dt {"hour":"numeric","hour12":false} => "hour:14"
+loc dt {"hour12":false} => "1/31/2020, 2:05:06 PM"
+dtf dt {"hour12":false} => "1/31/2020, 2:05:06 PM"
+parts dt {"hour12":false} => "month:1|literal:/|day:31|literal:/|year:2020|literal:, |hour:2|literal::|minute:05|literal::|second:06|literal: |dayPeriod:PM"
+loc dt {"hourCycle":"h23"} => "1/31/2020, 2:05:06 PM"
+dtf dt {"hourCycle":"h23"} => "1/31/2020, 2:05:06 PM"
+parts dt {"hourCycle":"h23"} => "month:1|literal:/|day:31|literal:/|year:2020|literal:, |hour:2|literal::|minute:05|literal::|second:06|literal: |dayPeriod:PM"
+loc dt {"era":"short"} => "AD"
+dtf dt {"era":"short"} => "AD"
+parts dt {"era":"short"} => "era:AD"
+loc dt {"timeZoneName":"long"} => "1/31/2020, 2:05:06 PM"
+dtf dt {"timeZoneName":"long"} => "1/31/2020, 2:05:06 PM"
+parts dt {"timeZoneName":"long"} => "month:1|literal:/|day:31|literal:/|year:2020|literal:, |hour:2|literal::|minute:05|literal::|second:06|literal: |dayPeriod:PM"
+loc dt {"timeZone":"Asia/Tokyo"} => "1/31/2020, 2:05:06 PM"
+dtf dt {"timeZone":"Asia/Tokyo"} => "1/31/2020, 2:05:06 PM"
+parts dt {"timeZone":"Asia/Tokyo"} => "month:1|literal:/|day:31|literal:/|year:2020|literal:, |hour:2|literal::|minute:05|literal::|second:06|literal: |dayPeriod:PM"
+loc dt {"calendar":"gregory"} => "1/31/2020, 2:05:06 PM"
+dtf dt {"calendar":"gregory"} => "1/31/2020, 2:05:06 PM"
+parts dt {"calendar":"gregory"} => "month:1|literal:/|day:31|literal:/|year:2020|literal:, |hour:2|literal::|minute:05|literal::|second:06|literal: |dayPeriod:PM"
+loc dt {"month":"short","day":"numeric"} => "Jan 31"
+dtf dt {"month":"short","day":"numeric"} => "Jan 31"
+parts dt {"month":"short","day":"numeric"} => "month:Jan|literal: |day:31"
+loc dt {"fractionalSecondDigits":3} => "007"
+dtf dt {"fractionalSecondDigits":3} => "007"
+parts dt {"fractionalSecondDigits":3} => "fractionalSecond:007"
+loc dt {"dayPeriod":"long"} => "in the afternoon"
+dtf dt {"dayPeriod":"long"} => "in the afternoon"
+parts dt {"dayPeriod":"long"} => "dayPeriod:in the afternoon"
+loc dt {"year":"numeric","hour":"numeric"} => "2020, 2 PM"
+dtf dt {"year":"numeric","hour":"numeric"} => "2020, 2 PM"
+parts dt {"year":"numeric","hour":"numeric"} => "year:2020|literal:, |hour:2|literal: |dayPeriod:PM"
+loc dt null !! TypeError: Temporal.PlainDateTime.prototype.toLocaleString called on null or undefined 
+loc dt 5 => "1/31/2020, 2:05:06 PM"
+loc zd undefined => "3/8/2020, 12:00:00 PM EDT"
+dtf zd undefined !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd undefined !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {} => "3/8/2020, 12:00:00 PM EDT"
+dtf zd {} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {"dateStyle":"short"} => "3/8/20"
+dtf zd {"dateStyle":"short"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {"dateStyle":"short"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {"dateStyle":"medium"} => "Mar 8, 2020"
+dtf zd {"dateStyle":"medium"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {"dateStyle":"medium"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {"dateStyle":"long"} => "March 8, 2020"
+dtf zd {"dateStyle":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {"dateStyle":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {"timeStyle":"short"} => "12:00 PM"
+dtf zd {"timeStyle":"short"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {"timeStyle":"short"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {"timeStyle":"full"} => "12:00:00 PM Eastern Daylight Time"
+dtf zd {"timeStyle":"full"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {"timeStyle":"full"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {"dateStyle":"long","timeStyle":"long"} => "March 8, 2020 at 12:00:00 PM EDT"
+dtf zd {"dateStyle":"long","timeStyle":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {"dateStyle":"long","timeStyle":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {"year":"numeric"} => "2020"
+dtf zd {"year":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {"year":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {"month":"long"} => "March"
+dtf zd {"month":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {"month":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {"weekday":"long"} => "Sunday"
+dtf zd {"weekday":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {"weekday":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {"hour":"numeric"} => "12 PM"
+dtf zd {"hour":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {"hour":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {"hour":"numeric","hour12":false} => "12"
+dtf zd {"hour":"numeric","hour12":false} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {"hour":"numeric","hour12":false} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {"hour12":false} => "3/8/2020, 12:00:00 PM EDT"
+dtf zd {"hour12":false} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {"hour12":false} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {"hourCycle":"h23"} => "3/8/2020, 12:00:00 PM EDT"
+dtf zd {"hourCycle":"h23"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {"hourCycle":"h23"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {"era":"short"} => "AD"
+dtf zd {"era":"short"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {"era":"short"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {"timeZoneName":"long"} => "3/8/2020, 12:00:00 PM Eastern Daylight Time"
+dtf zd {"timeZoneName":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {"timeZoneName":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {"timeZone":"Asia/Tokyo"} !! TypeError: Invalid time zone specified: America/New_York 
+dtf zd {"timeZone":"Asia/Tokyo"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {"timeZone":"Asia/Tokyo"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {"calendar":"gregory"} => "3/8/2020, 12:00:00 PM EDT"
+dtf zd {"calendar":"gregory"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {"calendar":"gregory"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {"month":"short","day":"numeric"} => "Mar 8"
+dtf zd {"month":"short","day":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {"month":"short","day":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {"fractionalSecondDigits":3} => "000"
+dtf zd {"fractionalSecondDigits":3} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {"fractionalSecondDigits":3} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {"dayPeriod":"long"} => "noon"
+dtf zd {"dayPeriod":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {"dayPeriod":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd {"year":"numeric","hour":"numeric"} => "2020, 12 PM"
+dtf zd {"year":"numeric","hour":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+parts zd {"year":"numeric","hour":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.ZonedDateTime] 
+loc zd null !! TypeError: Temporal.ZonedDateTime.prototype.toLocaleString called on null or undefined 
+loc zd 5 => "3/8/2020, 12:00:00 PM EDT"
+loc ins undefined => "1/1/1970, 9:00:00 AM"
+dtf ins undefined => "1/1/1970, 9:00:00 AM"
+parts ins undefined => "month:1|literal:/|day:1|literal:/|year:1970|literal:, |hour:9|literal::|minute:00|literal::|second:00|literal: |dayPeriod:AM"
+loc ins {} => "1/1/1970, 9:00:00 AM"
+dtf ins {} => "1/1/1970, 9:00:00 AM"
+parts ins {} => "month:1|literal:/|day:1|literal:/|year:1970|literal:, |hour:9|literal::|minute:00|literal::|second:00|literal: |dayPeriod:AM"
+loc ins {"dateStyle":"short"} => "1/1/70"
+dtf ins {"dateStyle":"short"} => "1/1/70"
+parts ins {"dateStyle":"short"} => "month:1|literal:/|day:1|literal:/|year:70"
+loc ins {"dateStyle":"medium"} => "Jan 1, 1970"
+dtf ins {"dateStyle":"medium"} => "Jan 1, 1970"
+parts ins {"dateStyle":"medium"} => "month:Jan|literal: |day:1|literal:, |year:1970"
+loc ins {"dateStyle":"long"} => "January 1, 1970"
+dtf ins {"dateStyle":"long"} => "January 1, 1970"
+parts ins {"dateStyle":"long"} => "month:January|literal: |day:1|literal:, |year:1970"
+loc ins {"timeStyle":"short"} => "9:00 AM"
+dtf ins {"timeStyle":"short"} => "9:00 AM"
+parts ins {"timeStyle":"short"} => "hour:9|literal::|minute:00|literal: |dayPeriod:AM"
+loc ins {"timeStyle":"full"} => "9:00:00 AM Japan Standard Time"
+dtf ins {"timeStyle":"full"} => "9:00:00 AM Japan Standard Time"
+parts ins {"timeStyle":"full"} => "hour:9|literal::|minute:00|literal::|second:00|literal: |dayPeriod:AM|literal: |timeZoneName:Japan Standard Time"
+loc ins {"dateStyle":"long","timeStyle":"long"} => "January 1, 1970 at 9:00:00 AM GMT+9"
+dtf ins {"dateStyle":"long","timeStyle":"long"} => "January 1, 1970 at 9:00:00 AM GMT+9"
+parts ins {"dateStyle":"long","timeStyle":"long"} => "month:January|literal: |day:1|literal:, |year:1970|literal: at |hour:9|literal::|minute:00|literal::|second:00|literal: |dayPeriod:AM|literal: |timeZoneName:GMT+9"
+loc ins {"year":"numeric"} => "1970"
+dtf ins {"year":"numeric"} => "1970"
+parts ins {"year":"numeric"} => "year:1970"
+loc ins {"month":"long"} => "January"
+dtf ins {"month":"long"} => "January"
+parts ins {"month":"long"} => "month:January"
+loc ins {"weekday":"long"} => "Thursday"
+dtf ins {"weekday":"long"} => "Thursday"
+parts ins {"weekday":"long"} => "weekday:Thursday"
+loc ins {"hour":"numeric"} => "9 AM"
+dtf ins {"hour":"numeric"} => "9 AM"
+parts ins {"hour":"numeric"} => "hour:9|literal: |dayPeriod:AM"
+loc ins {"hour":"numeric","hour12":false} => "09"
+dtf ins {"hour":"numeric","hour12":false} => "09"
+parts ins {"hour":"numeric","hour12":false} => "hour:09"
+loc ins {"hour12":false} => "1/1/1970, 9:00:00 AM"
+dtf ins {"hour12":false} => "1/1/1970, 9:00:00 AM"
+parts ins {"hour12":false} => "month:1|literal:/|day:1|literal:/|year:1970|literal:, |hour:9|literal::|minute:00|literal::|second:00|literal: |dayPeriod:AM"
+loc ins {"hourCycle":"h23"} => "1/1/1970, 9:00:00 AM"
+dtf ins {"hourCycle":"h23"} => "1/1/1970, 9:00:00 AM"
+parts ins {"hourCycle":"h23"} => "month:1|literal:/|day:1|literal:/|year:1970|literal:, |hour:9|literal::|minute:00|literal::|second:00|literal: |dayPeriod:AM"
+loc ins {"era":"short"} => "AD"
+dtf ins {"era":"short"} => "AD"
+parts ins {"era":"short"} => "era:AD"
+loc ins {"timeZoneName":"long"} => "1/1/1970, 9:00:00 AM Japan Standard Time"
+dtf ins {"timeZoneName":"long"} => "1/1/1970, 9:00:00 AM Japan Standard Time"
+parts ins {"timeZoneName":"long"} => "month:1|literal:/|day:1|literal:/|year:1970|literal:, |hour:9|literal::|minute:00|literal::|second:00|literal: |dayPeriod:AM|literal: |timeZoneName:Japan Standard Time"
+loc ins {"timeZone":"Asia/Tokyo"} => "1/1/1970, 9:00:00 AM"
+dtf ins {"timeZone":"Asia/Tokyo"} => "1/1/1970, 9:00:00 AM"
+parts ins {"timeZone":"Asia/Tokyo"} => "month:1|literal:/|day:1|literal:/|year:1970|literal:, |hour:9|literal::|minute:00|literal::|second:00|literal: |dayPeriod:AM"
+loc ins {"calendar":"gregory"} => "1/1/1970, 9:00:00 AM"
+dtf ins {"calendar":"gregory"} => "1/1/1970, 9:00:00 AM"
+parts ins {"calendar":"gregory"} => "month:1|literal:/|day:1|literal:/|year:1970|literal:, |hour:9|literal::|minute:00|literal::|second:00|literal: |dayPeriod:AM"
+loc ins {"month":"short","day":"numeric"} => "Jan 1"
+dtf ins {"month":"short","day":"numeric"} => "Jan 1"
+parts ins {"month":"short","day":"numeric"} => "month:Jan|literal: |day:1"
+loc ins {"fractionalSecondDigits":3} => "000"
+dtf ins {"fractionalSecondDigits":3} => "000"
+parts ins {"fractionalSecondDigits":3} => "fractionalSecond:000"
+loc ins {"dayPeriod":"long"} => "in the morning"
+dtf ins {"dayPeriod":"long"} => "in the morning"
+parts ins {"dayPeriod":"long"} => "dayPeriod:in the morning"
+loc ins {"year":"numeric","hour":"numeric"} => "1970, 9 AM"
+dtf ins {"year":"numeric","hour":"numeric"} => "1970, 9 AM"
+parts ins {"year":"numeric","hour":"numeric"} => "year:1970|literal:, |hour:9|literal: |dayPeriod:AM"
+loc ins null !! TypeError: Temporal.Instant.prototype.toLocaleString called on null or undefined 
+loc ins 5 => "1/1/1970, 9:00:00 AM"
+loc ym undefined => "2/2020"
+dtf ym undefined => "2/2020"
+parts ym undefined => "month:2|literal:/|year:2020"
+loc ym {} => "2/2020"
+dtf ym {} => "2/2020"
+parts ym {} => "month:2|literal:/|year:2020"
+loc ym {"dateStyle":"short"} => "2/20"
+dtf ym {"dateStyle":"short"} => "2/20"
+parts ym {"dateStyle":"short"} => "month:2|literal:/|year:20"
+loc ym {"dateStyle":"medium"} => "Feb 2020"
+dtf ym {"dateStyle":"medium"} => "Feb 2020"
+parts ym {"dateStyle":"medium"} => "month:Feb|literal: |year:2020"
+loc ym {"dateStyle":"long"} => "February 2020"
+dtf ym {"dateStyle":"long"} => "February 2020"
+parts ym {"dateStyle":"long"} => "month:February|literal: |year:2020"
+loc ym {"timeStyle":"short"} !! TypeError: Invalid option : timeStyle 
+dtf ym {"timeStyle":"short"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainYearMonth] 
+parts ym {"timeStyle":"short"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainYearMonth] 
+loc ym {"timeStyle":"full"} !! TypeError: Invalid option : timeStyle 
+dtf ym {"timeStyle":"full"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainYearMonth] 
+parts ym {"timeStyle":"full"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainYearMonth] 
+loc ym {"dateStyle":"long","timeStyle":"long"} !! TypeError: Invalid option : timeStyle 
+dtf ym {"dateStyle":"long","timeStyle":"long"} => "February 2020"
+parts ym {"dateStyle":"long","timeStyle":"long"} => "month:February|literal: |year:2020"
+loc ym {"year":"numeric"} => "2020"
+dtf ym {"year":"numeric"} => "2020"
+parts ym {"year":"numeric"} => "year:2020"
+loc ym {"month":"long"} => "February"
+dtf ym {"month":"long"} => "February"
+parts ym {"month":"long"} => "month:February"
+loc ym {"weekday":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainYearMonth] 
+dtf ym {"weekday":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainYearMonth] 
+parts ym {"weekday":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainYearMonth] 
+loc ym {"hour":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainYearMonth] 
+dtf ym {"hour":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainYearMonth] 
+parts ym {"hour":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainYearMonth] 
+loc ym {"hour":"numeric","hour12":false} !! TypeError: Invalid argument for Temporal [object Temporal.PlainYearMonth] 
+dtf ym {"hour":"numeric","hour12":false} !! TypeError: Invalid argument for Temporal [object Temporal.PlainYearMonth] 
+parts ym {"hour":"numeric","hour12":false} !! TypeError: Invalid argument for Temporal [object Temporal.PlainYearMonth] 
+loc ym {"hour12":false} => "2/2020"
+dtf ym {"hour12":false} => "2/2020"
+parts ym {"hour12":false} => "month:2|literal:/|year:2020"
+loc ym {"hourCycle":"h23"} => "2/2020"
+dtf ym {"hourCycle":"h23"} => "2/2020"
+parts ym {"hourCycle":"h23"} => "month:2|literal:/|year:2020"
+loc ym {"era":"short"} => "AD"
+dtf ym {"era":"short"} => "AD"
+parts ym {"era":"short"} => "era:AD"
+loc ym {"timeZoneName":"long"} => "2/2020"
+dtf ym {"timeZoneName":"long"} => "2/2020"
+parts ym {"timeZoneName":"long"} => "month:2|literal:/|year:2020"
+loc ym {"timeZone":"Asia/Tokyo"} => "2/2020"
+dtf ym {"timeZone":"Asia/Tokyo"} => "2/2020"
+parts ym {"timeZone":"Asia/Tokyo"} => "month:2|literal:/|year:2020"
+loc ym {"calendar":"gregory"} => "2/2020"
+dtf ym {"calendar":"gregory"} => "2/2020"
+parts ym {"calendar":"gregory"} => "month:2|literal:/|year:2020"
+loc ym {"month":"short","day":"numeric"} => "Feb"
+dtf ym {"month":"short","day":"numeric"} => "Feb"
+parts ym {"month":"short","day":"numeric"} => "month:Feb"
+loc ym {"fractionalSecondDigits":3} !! TypeError: Invalid argument for Temporal [object Temporal.PlainYearMonth] 
+dtf ym {"fractionalSecondDigits":3} !! TypeError: Invalid argument for Temporal [object Temporal.PlainYearMonth] 
+parts ym {"fractionalSecondDigits":3} !! TypeError: Invalid argument for Temporal [object Temporal.PlainYearMonth] 
+loc ym {"dayPeriod":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainYearMonth] 
+dtf ym {"dayPeriod":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainYearMonth] 
+parts ym {"dayPeriod":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainYearMonth] 
+loc ym {"year":"numeric","hour":"numeric"} => "2020"
+dtf ym {"year":"numeric","hour":"numeric"} => "2020"
+parts ym {"year":"numeric","hour":"numeric"} => "year:2020"
+loc ym null !! TypeError: Temporal.PlainYearMonth.prototype.toLocaleString called on null or undefined 
+loc ym 5 => "2/2020"
+loc md undefined => "2/29"
+dtf md undefined => "2/29"
+parts md undefined => "month:2|literal:/|day:29"
+loc md {} => "2/29"
+dtf md {} => "2/29"
+parts md {} => "month:2|literal:/|day:29"
+loc md {"dateStyle":"short"} => "2/29"
+dtf md {"dateStyle":"short"} => "2/29"
+parts md {"dateStyle":"short"} => "month:2|literal:/|day:29"
+loc md {"dateStyle":"medium"} => "Feb 29"
+dtf md {"dateStyle":"medium"} => "Feb 29"
+parts md {"dateStyle":"medium"} => "month:Feb|literal: |day:29"
+loc md {"dateStyle":"long"} => "February 29"
+dtf md {"dateStyle":"long"} => "February 29"
+parts md {"dateStyle":"long"} => "month:February|literal: |day:29"
+loc md {"timeStyle":"short"} !! TypeError: Invalid option : timeStyle 
+dtf md {"timeStyle":"short"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+parts md {"timeStyle":"short"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+loc md {"timeStyle":"full"} !! TypeError: Invalid option : timeStyle 
+dtf md {"timeStyle":"full"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+parts md {"timeStyle":"full"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+loc md {"dateStyle":"long","timeStyle":"long"} !! TypeError: Invalid option : timeStyle 
+dtf md {"dateStyle":"long","timeStyle":"long"} => "February 29"
+parts md {"dateStyle":"long","timeStyle":"long"} => "month:February|literal: |day:29"
+loc md {"year":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+dtf md {"year":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+parts md {"year":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+loc md {"month":"long"} => "February"
+dtf md {"month":"long"} => "February"
+parts md {"month":"long"} => "month:February"
+loc md {"weekday":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+dtf md {"weekday":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+parts md {"weekday":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+loc md {"hour":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+dtf md {"hour":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+parts md {"hour":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+loc md {"hour":"numeric","hour12":false} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+dtf md {"hour":"numeric","hour12":false} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+parts md {"hour":"numeric","hour12":false} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+loc md {"hour12":false} => "2/29"
+dtf md {"hour12":false} => "2/29"
+parts md {"hour12":false} => "month:2|literal:/|day:29"
+loc md {"hourCycle":"h23"} => "2/29"
+dtf md {"hourCycle":"h23"} => "2/29"
+parts md {"hourCycle":"h23"} => "month:2|literal:/|day:29"
+loc md {"era":"short"} => "2/29"
+dtf md {"era":"short"} => "2/29"
+parts md {"era":"short"} => "month:2|literal:/|day:29"
+loc md {"timeZoneName":"long"} => "2/29"
+dtf md {"timeZoneName":"long"} => "2/29"
+parts md {"timeZoneName":"long"} => "month:2|literal:/|day:29"
+loc md {"timeZone":"Asia/Tokyo"} => "2/29"
+dtf md {"timeZone":"Asia/Tokyo"} => "2/29"
+parts md {"timeZone":"Asia/Tokyo"} => "month:2|literal:/|day:29"
+loc md {"calendar":"gregory"} => "2/29"
+dtf md {"calendar":"gregory"} => "2/29"
+parts md {"calendar":"gregory"} => "month:2|literal:/|day:29"
+loc md {"month":"short","day":"numeric"} => "Feb 29"
+dtf md {"month":"short","day":"numeric"} => "Feb 29"
+parts md {"month":"short","day":"numeric"} => "month:Feb|literal: |day:29"
+loc md {"fractionalSecondDigits":3} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+dtf md {"fractionalSecondDigits":3} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+parts md {"fractionalSecondDigits":3} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+loc md {"dayPeriod":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+dtf md {"dayPeriod":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+parts md {"dayPeriod":"long"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+loc md {"year":"numeric","hour":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+dtf md {"year":"numeric","hour":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+parts md {"year":"numeric","hour":"numeric"} !! TypeError: Invalid argument for Temporal [object Temporal.PlainMonthDay] 
+loc md null !! TypeError: Temporal.PlainMonthDay.prototype.toLocaleString called on null or undefined 
+loc md 5 => "2/29"
+dtf heb !! RangeError: Mismatched calendars. 
+range num !! TypeError: Invalid argument for Temporal 5 
+range num2 !! TypeError: Invalid argument for Temporal [object Temporal.PlainDate] 
+dtf dur !! TypeError: Do not use Temporal.Duration.prototype.valueOf; use Temporal.Duration.prototype.compare for comparison. 
+sub => [ Sub [Temporal.PlainDate] {}, true, '2020-01-01', false, 1 ]
+reflect => true
+frozen => 2020
+[object Object]

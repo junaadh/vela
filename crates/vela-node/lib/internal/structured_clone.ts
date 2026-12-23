@@ -8,6 +8,7 @@ import {
   messaging_transfer_symbol,
 } from 'node:internal/per_context/domexception';
 import type { MessagePort, PortTransfer } from 'node:internal/worker/io';
+import * as temporal from 'vela:node/temporal';
 import { cloneBlob, isBlob } from 'node:internal/blob';
 import { isMarkedAsUntransferable } from 'node:internal/buffer';
 import { cloneX509Certificate, isX509Certificate } from 'node:internal/crypto/x509';
@@ -356,7 +357,8 @@ export function isUncloneable(obj: object, kind: string): boolean {
     kind === 'proxy' || kind === 'symbol' || kind === 'weakmap' || kind === 'weakset' || kind === 'weakref' ||
     kind === 'finalization' || kind === 'promise' || isGeneratorObject(obj) || isMapIterator(obj) ||
     isSetIterator(obj) || isArrayIterator(obj) || isArgumentsObject(obj) || isModuleNamespaceObject(obj) ||
-    isDisposable(obj) || isIntl(obj, 'Collator') || isIntl(obj, 'Segmenter') || obj === globalThis
+    isDisposable(obj) || isIntl(obj, 'Collator') || isIntl(obj, 'Segmenter') || temporal.kind(obj) !== 0 ||
+    obj === globalThis
   );
 }
 

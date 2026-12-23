@@ -22,6 +22,7 @@ mod http2;
 mod net;
 mod pkcs12;
 mod signal;
+mod temporal;
 mod worker;
 mod tls;
 mod url;
@@ -614,6 +615,7 @@ pub fn install(registry: &mut Registry) {
     wasm::install(registry);
     worker::install(registry);
     zlib::install(registry);
+    temporal::install(registry);
 }
 
 /// libuv's error for system error `errno`: its (negative) number, name and message.

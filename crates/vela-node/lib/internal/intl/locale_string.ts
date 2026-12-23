@@ -1,6 +1,8 @@
 // Number.prototype.toLocaleString, BigInt.prototype.toLocaleString, and what the prelude's Date
 // methods and String.prototype.localeCompare ask when given locales or options. They load Intl
 // only when called, and do not read globalThis.Intl.
+import { isDate } from 'node:internal/util/types';
+
 const {
   BigInt,
   BigIntPrototypeValueOf,
@@ -95,6 +97,17 @@ const dateLocale = {
   },
 };
 __vela_native('setIntrinsic', 112, dateLocale.format);
+
+const dateTemporal = {
+  instant(date: unknown): object {
+    if (!isDate(date)) {
+      const { receiverText } = require('node:internal/intl/common') as typeof import('node:internal/intl/common');
+      throw new TypeError('Method Date.prototype.toTemporalInstant called on incompatible receiver ' + receiverText(date));
+    }
+    return (require('node:internal/temporal') as typeof import('node:internal/temporal')).instantOfDate(date);
+  },
+};
+__vela_native('setIntrinsic', 117, dateTemporal.instant);
 
 const zoneLocale = {
   // What Date.prototype.toString calls the zone in standard and in daylight time; '' for its offset.

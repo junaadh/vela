@@ -27,6 +27,7 @@ import {
 } from 'node:internal/intl/date_data';
 import { patternOf, PROBE } from 'node:internal/intl/date_pattern';
 import { canonicalTimeZone, zoneInfo } from 'node:internal/intl/time_zone';
+import * as temporal from 'vela:node/temporal';
 
 const {
   ArrayPrototypePush,
@@ -91,6 +92,12 @@ interface Slots {
   dateStyle: string | undefined;
   timeStyle: string | undefined;
   boundFormat: ((date?: unknown) => string) | undefined;
+  /** No field was asked for: those there are the defaults. */
+  implied: boolean;
+  /** The cycle of an hour, if one comes to be written. */
+  cycle: string;
+  /** What Temporal values are written by, by the number of their class. */
+  temporal: (Slots | undefined)[] | undefined;
   /** What the VM writes a date by; '' when it cannot, and undefined until a date is formatted. */
   pattern: string | undefined;
   zoneNames: [standard: string, daylight: string];
@@ -179,6 +186,7 @@ function matchFields(s: Slots): void {
     s.year = 'numeric';
     s.month = 'numeric';
     s.day = 'numeric';
+    s.implied = true;
   }
   // ICU reports a day for an hour and second without a minute, and writes none.
   if (s.hour !== undefined && s.second !== undefined && s.minute === undefined && s.day === undefined) {
@@ -290,18 +298,146 @@ export function initializeDateTimeFormat(locales: unknown, options: unknown): Sl
     dateStyle,
     timeStyle,
     boundFormat: undefined,
+    implied: false,
+    cycle: resolveHourCycle(hour12, hourCycleOpt),
+    temporal: undefined,
     pattern: undefined,
     zoneNames: ['', ''],
   };
   matchFields(created);
   if (created.hour !== undefined || created.timeStyle !== undefined) {
-    created.hourCycle = resolveHourCycle(hour12, hourCycleOpt);
-    created.hour12 = created.hourCycle === 'h11' || created.hourCycle === 'h12';
-    if (created.hour !== undefined && (created.hourCycle === 'h23' || created.hourCycle === 'h24')) {
-      created.hour = '2-digit';
-    }
+    setHourCycle(created);
   }
   return created;
+}
+
+function setHourCycle(s: Slots): void {
+  s.hourCycle = s.cycle;
+  s.hour12 = s.cycle === 'h11' || s.cycle === 'h12';
+  if (s.hour !== undefined && !s.hour12) s.hour = '2-digit';
+}
+
+// Temporal's classes, as src/temporal.rs numbers them.
+const PLAIN_DATE = 1;
+const PLAIN_TIME = 2;
+const PLAIN_DATE_TIME = 3;
+const ZONED_DATE_TIME = 4;
+const DURATION = 5;
+const INSTANT = 6;
+const PLAIN_YEAR_MONTH = 7;
+const PLAIN_MONTH_DAY = 8;
+const CALENDAR_ID = 15;
+const TIME_ZONE_ID = 27;
+
+/** The number of the Temporal class `value` is of, but for a Duration, which is no time. */
+function temporalKind(value: unknown): number {
+  if (typeof value !== 'object' || value === null) return 0;
+  const kind = temporal.kind(value);
+  return kind === DURATION ? 0 : kind;
+}
+
+function refuseTemporal(value: unknown): TypeError {
+  return new TypeError('Invalid argument for Temporal ' + (typeof value === 'object' && value !== null ? ObjectPrototypeToString(value) : String(value)));
+}
+
+/** The slots that write `value`, of Temporal class `kind`: those fields of `s` that it has. */
+function temporalSlots(s: Slots, kind: number, value: unknown): Slots {
+  if (kind === ZONED_DATE_TIME) throw refuseTemporal(value);
+  if (kind !== INSTANT && kind !== PLAIN_TIME) {
+    const calendar = temporal.get(value, kind, CALENDAR_ID);
+    if (calendar !== s.calendar && (calendar !== 'iso8601' || kind === PLAIN_YEAR_MONTH || kind === PLAIN_MONTH_DAY)) {
+      throw new RangeError('Mismatched calendars.');
+    }
+  }
+  s.temporal ??= [];
+  let own = s.temporal[kind];
+  if (own === undefined) {
+    own = temporalFields(s, kind);
+    if (!hasDateField(own) && !hasTimeField(own)) throw refuseTemporal(value);
+    s.temporal[kind] = own;
+  }
+  return own;
+}
+
+function temporalFields(s: Slots, kind: number): Slots {
+  const own = cloneSlots(s);
+  const timed = kind === PLAIN_TIME || kind === PLAIN_DATE_TIME || kind === INSTANT;
+  if (kind !== INSTANT) {
+    own.timeZone = 'UTC';
+    own.systemZone = false;
+    own.timeZoneName = undefined;
+  }
+  if (s.implied && s.era !== undefined && kind !== PLAIN_TIME && kind !== PLAIN_MONTH_DAY) {
+    // Unlike a Date's, an era alone is written alone. Those two have none.
+    own.year = undefined;
+    own.month = undefined;
+    own.day = undefined;
+  } else if (s.implied && timed) {
+    // Whichever hour cycle was asked for is of no account.
+    own.cycle = 'h12';
+    own.hour = 'numeric';
+    own.minute = '2-digit';
+    own.second = '2-digit';
+    setHourCycle(own);
+  }
+  if (!timed) {
+    own.dayPeriod = undefined;
+    own.hour = undefined;
+    own.minute = undefined;
+    own.second = undefined;
+    own.fractionalSecondDigits = undefined;
+    own.timeStyle = undefined;
+  }
+  if (kind === PLAIN_TIME || kind === PLAIN_YEAR_MONTH || kind === PLAIN_MONTH_DAY) own.weekday = undefined;
+  if (kind === PLAIN_TIME || kind === PLAIN_MONTH_DAY) {
+    own.era = undefined;
+    own.year = undefined;
+  }
+  if (kind === PLAIN_TIME || kind === PLAIN_YEAR_MONTH) own.day = undefined;
+  if (kind === PLAIN_TIME) {
+    own.month = undefined;
+    own.dateStyle = undefined;
+    own.hiddenDay = false;
+  }
+  return own;
+}
+
+const CLASS_NAMES = ['', 'PlainDate', 'PlainTime', 'PlainDateTime', 'ZonedDateTime', '', 'Instant', 'PlainYearMonth', 'PlainMonthDay'];
+
+export function temporalToLocaleString(value: object, locales: unknown, options: unknown): string {
+  const kind = temporal.kind(value);
+  const given = copyOptions(options, `Temporal.${CLASS_NAMES[kind]}.prototype.toLocaleString called on null or undefined`);
+  if (kind === ZONED_DATE_TIME) return zonedToLocaleString(value, locales, given);
+  if (kind !== PLAIN_TIME && kind !== PLAIN_DATE_TIME && kind !== INSTANT && ReflectGet(given, 'timeStyle') !== undefined) {
+    throw new TypeError('Invalid option : timeStyle');
+  }
+  if (kind === PLAIN_TIME && ReflectGet(given, 'dateStyle') !== undefined) throw new TypeError('Invalid option : dateStyle');
+  const own = temporalSlots(initializeDateTimeFormat(locales, given), kind, value);
+  return formatText(own, temporal.epochMilliseconds(value));
+}
+
+function zonedToLocaleString(value: object, locales: unknown, given: object): string {
+  const zone = temporal.get(value, ZONED_DATE_TIME, TIME_ZONE_ID);
+  if (ReflectGet(given, 'timeZone') !== undefined) throw new TypeError('Invalid time zone specified: ' + zone);
+  ObjectDefineProperty(given, 'timeZone', { __proto__: null, value: zone, writable: true, enumerable: true, configurable: true });
+  const s = initializeDateTimeFormat(locales, given);
+  const calendar = temporal.get(value, ZONED_DATE_TIME, CALENDAR_ID);
+  if (calendar !== 'iso8601' && calendar !== s.calendar) throw new RangeError('Mismatched calendars.');
+  const own = temporalFields(s, INSTANT);
+  if (s.implied && s.era === undefined && s.timeZoneName === undefined) own.timeZoneName = 'short';
+  return formatText(own, temporal.epochMilliseconds(value));
+}
+
+/** The parts of a range, whose ends are of the same class if one is Temporal's. */
+function rangeParts(s: Slots, start: unknown, end: unknown): DateTimeFormatPart[] {
+  if (start === undefined || end === undefined) throw new TypeError('Invalid time value');
+  const kind = temporalKind(start);
+  const other = temporalKind(end);
+  if (kind === 0 && other === 0) return formatRangeParts(s, toTimeValue(start), toTimeValue(end));
+  if (kind !== other) throw refuseTemporal(end);
+  const own = temporalSlots(s, kind, start);
+  temporalSlots(s, kind, end);
+  return formatRangeParts(own, temporal.epochMilliseconds(start as object), temporal.epochMilliseconds(end as object));
 }
 
 function timeClip(time: number): number {
@@ -806,6 +942,9 @@ function cloneSlots(s: Slots): Slots {
     dateStyle: s.dateStyle,
     timeStyle: s.timeStyle,
     boundFormat: undefined,
+    implied: s.implied,
+    cycle: s.cycle,
+    temporal: undefined,
     pattern: undefined,
     zoneNames: ['', ''],
   };
@@ -1054,6 +1193,11 @@ function unwrapFormat(thisValue: unknown): Slots {
   throw new TypeError('Method UnwrapDateTimeFormat called on incompatible receiver ' + receiverText(thisValue));
 }
 
+const STYLES = ['dateStyle', 'timeStyle'] as const;
+const FIELDS = [
+  'weekday', 'era', 'year', 'month', 'day', 'dayPeriod', 'hour', 'minute', 'second', 'fractionalSecondDigits', 'timeZoneName',
+] as const;
+
 export function resolvedDateOptions(s: Slots): Record<string, unknown> {
   const out: Record<string, unknown> = {
     locale: s.locale,
@@ -1061,26 +1205,15 @@ export function resolvedDateOptions(s: Slots): Record<string, unknown> {
     numberingSystem: s.numberingSystem,
     timeZone: s.timeZone,
   };
-  if (s.hourCycle !== undefined) {
-    out.hourCycle = s.hourCycle;
-    out.hour12 = s.hour12;
-  }
-  if (s.dateStyle !== undefined || s.timeStyle !== undefined) {
-    if (s.dateStyle !== undefined) out.dateStyle = s.dateStyle;
-    if (s.timeStyle !== undefined) out.timeStyle = s.timeStyle;
-    return out;
-  }
-  if (s.weekday !== undefined) out.weekday = s.weekday;
-  if (s.era !== undefined) out.era = s.era;
-  if (s.year !== undefined) out.year = s.year;
-  if (s.month !== undefined) out.month = s.month;
-  if (s.day !== undefined) out.day = s.day;
-  if (s.dayPeriod !== undefined) out.dayPeriod = s.dayPeriod;
-  if (s.hour !== undefined) out.hour = s.hour;
-  if (s.minute !== undefined) out.minute = s.minute;
-  if (s.second !== undefined) out.second = s.second;
-  if (s.fractionalSecondDigits !== undefined) out.fractionalSecondDigits = s.fractionalSecondDigits;
-  if (s.timeZoneName !== undefined) out.timeZoneName = s.timeZoneName;
+  // Defined, not set: a program may have put setters on Object.prototype.
+  const define = (name: string, value: unknown): void => {
+    if (value === undefined) return;
+    ObjectDefineProperty(out, name, { __proto__: null, value, writable: true, enumerable: true, configurable: true });
+  };
+  define('hourCycle', s.hourCycle);
+  if (s.hourCycle !== undefined) define('hour12', s.hour12);
+  const names = s.dateStyle !== undefined || s.timeStyle !== undefined ? STYLES : FIELDS;
+  for (let i = 0; i < names.length; i++) define(names[i], s[names[i]]);
   return out;
 }
 
@@ -1102,17 +1235,16 @@ export function installDateTimeFormatPrototype(prototype: object, DateTimeFormat
       return resolvedDateOptions(unwrap(this, 'resolvedOptions'));
     },
     formatToParts(this: unknown, date?: unknown): DateTimeFormatPart[] {
-      return formatPartsOf(unwrap(this, 'formatToParts'), toTimeValue(date));
+      const s = unwrap(this, 'formatToParts');
+      const kind = temporalKind(date);
+      if (kind !== 0) return formatPartsOf(temporalSlots(s, kind, date), temporal.epochMilliseconds(date as object));
+      return formatPartsOf(s, toTimeValue(date));
     },
     formatRange(this: unknown, start: unknown, end: unknown): string {
-      const s = unwrap(this, 'formatRange');
-      if (start === undefined || end === undefined) throw new TypeError('Invalid time value');
-      return joinParts(formatRangeParts(s, toTimeValue(start), toTimeValue(end)));
+      return joinParts(rangeParts(unwrap(this, 'formatRange'), start, end));
     },
     formatRangeToParts(this: unknown, start: unknown, end: unknown): DateTimeFormatPart[] {
-      const s = unwrap(this, 'formatRangeToParts');
-      if (start === undefined || end === undefined) throw new TypeError('Invalid time value');
-      return formatRangeParts(s, toTimeValue(start), toTimeValue(end));
+      return rangeParts(unwrap(this, 'formatRangeToParts'), start, end);
     },
   };
   ObjectDefineProperty(prototype, 'constructor', { __proto__: null, value: DateTimeFormat, writable: true, enumerable: false, configurable: true });
@@ -1122,7 +1254,11 @@ export function installDateTimeFormatPrototype(prototype: object, DateTimeFormat
     format(this: unknown): (date?: unknown) => string {
       const s = unwrapFormat(this);
       if (s.boundFormat === undefined) {
-        const bound = (date?: unknown): string => formatText(s, toTimeValue(date));
+        const bound = (date?: unknown): string => {
+          const kind = temporalKind(date);
+          if (kind !== 0) return formatText(temporalSlots(s, kind, date), temporal.epochMilliseconds(date as object));
+          return formatText(s, toTimeValue(date));
+        };
         ObjectDefineProperty(bound, 'name', { __proto__: null, value: '' });
         s.boundFormat = bound;
       }
@@ -1140,10 +1276,10 @@ export function supportedDateLocalesOf(locales: unknown, options: unknown): stri
   return supportedLocalesOfShared(locales, options, 'DateTimeFormat');
 }
 
-function copyOptions(options: unknown): object {
+function copyOptions(options: unknown, refusal = 'Cannot convert undefined or null to object'): object {
   const out = ObjectCreate(null) as object;
   if (options === undefined) return out;
-  const src = toObject(options, 'Cannot convert undefined or null to object');
+  const src = toObject(options, refusal);
   // Read in the same order the constructor does, so a proxy sees one pass.
   const names = [
     'localeMatcher', 'calendar', 'numberingSystem', 'hour12', 'hourCycle', 'timeZone',

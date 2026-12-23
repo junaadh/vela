@@ -217,7 +217,7 @@ struct Source {
 /// Whether the built-in module parsed as `name` has what V8 brings, not Node's JavaScript.
 fn native_module(name: &str) -> bool {
     let name = name.strip_prefix("host:node:internal/").and_then(|name| name.strip_suffix(".ts"));
-    name.is_some_and(|name| matches!(name, "intl" | "wasm") || name.starts_with("intl/"))
+    name.is_some_and(|name| matches!(name, "intl" | "temporal" | "wasm") || name.starts_with("intl/"))
 }
 
 /// Parse a single file without resolving imports or executing the program.
