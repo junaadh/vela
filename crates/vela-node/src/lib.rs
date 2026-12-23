@@ -612,6 +612,7 @@ pub fn install(registry: &mut Registry) {
     tls::install(registry);
     url::install(registry);
     wasm::install(registry);
+    worker::install(registry);
     zlib::install(registry);
 }
 

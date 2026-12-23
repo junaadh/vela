@@ -10,6 +10,7 @@ pub mod pages;
 pub mod process;
 pub mod reactor;
 pub mod region;
+pub mod shared;
 pub mod signal;
 pub mod tty;
 pub mod watch;

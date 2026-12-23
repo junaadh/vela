@@ -14,7 +14,6 @@ const ALIGN: usize = 8;
 pub struct Region {
     start: NonNull<u8>,
     len: usize,
-    #[expect(dead_code, reason = "held for what it keeps alive")]
     owner: Arc<dyn Any + Send + Sync>,
 }
 
@@ -37,6 +36,11 @@ impl Region {
 
     pub fn is_empty(&self) -> bool {
         self.len == 0
+    }
+
+    /// Who keeps the bytes in place, if that is a `T`.
+    pub fn owner<T: Any + Send + Sync>(&self) -> Option<Arc<T>> {
+        self.owner.clone().downcast().ok()
     }
 
     #[inline]

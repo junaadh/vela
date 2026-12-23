@@ -1323,137 +1323,161 @@ class DataView {
 __vela_native("defineProperty", DataView.prototype, Symbol.toStringTag, "DataView", 4);
 __vela_native("classCall", DataView, 1);
 
-// Atomics. Single-threaded: `wait` can only time out, and `notify` wakes nobody.
-// `wake` is absent; it was renamed to `notify`.
-const ATOMICS_INT_KINDS = [0, 1, 3, 4, 5, 6, 10, 11];
+// Atomics. Other threads are other processes; the VM's natives do each step on memory they
+// share. The numbers of what `atomicsUpdate` does:
+const ATOMICS_ADD = 0;
+const ATOMICS_AND = 1;
+const ATOMICS_EXCHANGE = 2;
+const ATOMICS_LOAD = 3;
+const ATOMICS_OR = 4;
+const ATOMICS_STORE = 5;
+const ATOMICS_SUB = 6;
+const ATOMICS_XOR = 7;
+const ATOMICS_COMPARE_EXCHANGE = 8;
 
-function atomicsView(typedArray: unknown, method: string): { kind: number; length: number } {
-  const kind: number = __vela_native("viewKind", typedArray);
-  if (kind < 0 || ATOMICS_INT_KINDS.indexOf(kind) < 0) {
-    throw new TypeError("Atomics." + method + " called on a non-integer typed array");
-  }
-  return { kind: kind, length: __vela_native("viewLength", typedArray) };
+type AtomicsValue = number | bigint;
+
+function atomicsShown(value: unknown): string {
+  return Array.isArray(value) || __vela_native("viewKind", value) >= 0 && !(value instanceof DataView)
+    ? Object.prototype.toString.call(value) as string
+    : describeReceiver(value);
 }
 
-function atomicsIndex(index: unknown, length: number): number {
-  const i = toIndex(index, "Atomics index is out of range");
-  if (i >= length) {
-    throw new RangeError("Atomics index is out of range");
+// The element kind of `typedArray`, which has to be one of integers; with `waits`, one that
+// a thread can wait on.
+function atomicsKind(typedArray: unknown, waits: boolean): number {
+  const kind: number = __vela_native("viewKind", typedArray);
+  if (waits ? kind !== 5 && kind !== 10 : kind < 0 || kind === 2 || (kind >= 7 && kind <= 9) || kind > 11) {
+    throw new TypeError(atomicsShown(typedArray) + (waits ? " is not an int32 or BigInt64 typed array." : " is not an integer typed array."));
+  }
+  return kind;
+}
+
+function atomicsIndex(typedArray: unknown, index: unknown, method: string): number {
+  atomicsAttached(typedArray, method);
+  const i = toIndex(index, "Invalid atomic access index");
+  if (i >= __vela_native("viewLength", typedArray)) {
+    throw new RangeError("Invalid atomic access index");
   }
   return i;
 }
 
-function atomicsRead(typedArray: Elements, kind: number, index: number): number {
-  return typedArray[index];
-}
-
-function atomicsWrite(typedArray: Elements, index: number, value: number): void {
-  typedArray[index] = value;
-}
-
-function atomicsValue(kind: number, value: unknown): number {
-  if (kind >= BIGINT_KIND) {
-    return toBigInt(value) as unknown as number;
+function atomicsAttached(typedArray: unknown, method: string): void {
+  if (__vela_native("viewOutOfBounds", typedArray) || __vela_native("bufferDetached", __vela_native("viewBuffer", typedArray)) === 1) {
+    throw new TypeError("Cannot perform Atomics." + method + " on a detached or out-of-bounds ArrayBuffer");
   }
-  return toInteger(value);
 }
 
-function atomicsOp(method: string, typedArray: unknown, index: unknown, value: unknown, op: (current: number, next: number) => number): number {
-  const view = atomicsView(typedArray, method);
-  const i = atomicsIndex(index, view.length);
-  const next = atomicsValue(view.kind, value);
-  const current = atomicsRead(typedArray as Elements, view.kind, i);
-  atomicsWrite(typedArray as Elements, i, op(current, next));
-  return current;
+function atomicsValue(kind: number, value: unknown): AtomicsValue {
+  // Not -0, which `store` returns.
+  return kind >= BIGINT_KIND ? toBigInt(value) : toInteger(value) + 0;
+}
+
+function atomicsUpdate(method: string, how: number, typedArray: unknown, index: unknown, value: unknown): AtomicsValue {
+  const done = __vela_native("atomicsUpdate", typedArray, how, index, value, undefined);
+  if (done !== undefined) {
+    return done;
+  }
+  const kind = atomicsKind(typedArray, false);
+  const i = atomicsIndex(typedArray, index, method);
+  const next = atomicsValue(kind, value);
+  // The conversion may have run code that detached it.
+  atomicsAttached(typedArray, method);
+  return __vela_native("atomicsUpdate", typedArray, how, i, next, undefined)!;
+}
+
+// What `wait` and `waitAsync` do first: the index, the value and the time to wait, or how
+// it ended already.
+function atomicsWaiting(
+  typedArray: unknown, index: unknown, value: unknown, timeout: unknown, method: string,
+): { index: number; value: AtomicsValue; ms: number } | "not-equal" | "timed-out" {
+  const kind = atomicsKind(typedArray, true);
+  if (!isSharedBuffer(__vela_native("viewBuffer", typedArray))) {
+    throw new TypeError(atomicsShown(typedArray) + " is not a shared typed array.");
+  }
+  const i = atomicsIndex(typedArray, index, method);
+  const want = kind >= BIGINT_KIND ? BigInt.asIntN(64, toBigInt(value)) : toNumber(value) | 0;
+  const time = timeout === undefined ? Infinity : toNumber(timeout);
+  const ms = time !== time ? Infinity : time < 0 ? 0 : time;
+  if (__vela_native("atomicsUpdate", typedArray, ATOMICS_LOAD, i, undefined, undefined) !== want) {
+    return "not-equal";
+  }
+  return ms === 0 ? "timed-out" : { index: i, value: want, ms };
 }
 
 const Atomics = {
-  add(typedArray: unknown, index: unknown, value: unknown): number {
-    return atomicsOp("add", typedArray, index, value, (current, next) => (current as number) + (next as number));
-  },
-  and(typedArray: unknown, index: unknown, value: unknown): number {
-    return atomicsOp("and", typedArray, index, value, (current, next) => (current as number) & (next as number));
-  },
-  compareExchange(typedArray: unknown, index: unknown, expected: unknown, replacement: unknown): number {
-    const view = atomicsView(typedArray, "compareExchange");
-    const i = atomicsIndex(index, view.length);
-    const want = atomicsValue(view.kind, expected);
-    const next = atomicsValue(view.kind, replacement);
-    const current = atomicsRead(typedArray as Elements, view.kind, i);
-    if (current === want) {
-      atomicsWrite(typedArray as Elements, i, next);
+  load(typedArray: unknown, index: unknown): AtomicsValue {
+    const done = __vela_native("atomicsUpdate", typedArray, ATOMICS_LOAD, index, undefined, undefined);
+    if (done !== undefined) {
+      return done;
     }
-    return current;
+    atomicsKind(typedArray, false);
+    const i = atomicsIndex(typedArray, index, "load");
+    atomicsAttached(typedArray, "load");
+    return __vela_native("atomicsUpdate", typedArray, ATOMICS_LOAD, i, undefined, undefined)!;
   },
-  exchange(typedArray: unknown, index: unknown, value: unknown): number {
-    return atomicsOp("exchange", typedArray, index, value, (_current, next) => next);
+  store(typedArray: unknown, index: unknown, value: unknown): AtomicsValue {
+    return atomicsUpdate("store", ATOMICS_STORE, typedArray, index, value);
+  },
+  add(typedArray: unknown, index: unknown, value: unknown): AtomicsValue {
+    return atomicsUpdate("add", ATOMICS_ADD, typedArray, index, value);
+  },
+  sub(typedArray: unknown, index: unknown, value: unknown): AtomicsValue {
+    return atomicsUpdate("sub", ATOMICS_SUB, typedArray, index, value);
+  },
+  and(typedArray: unknown, index: unknown, value: unknown): AtomicsValue {
+    return atomicsUpdate("and", ATOMICS_AND, typedArray, index, value);
+  },
+  or(typedArray: unknown, index: unknown, value: unknown): AtomicsValue {
+    return atomicsUpdate("or", ATOMICS_OR, typedArray, index, value);
+  },
+  xor(typedArray: unknown, index: unknown, value: unknown): AtomicsValue {
+    return atomicsUpdate("xor", ATOMICS_XOR, typedArray, index, value);
+  },
+  exchange(typedArray: unknown, index: unknown, value: unknown): AtomicsValue {
+    return atomicsUpdate("exchange", ATOMICS_EXCHANGE, typedArray, index, value);
+  },
+  compareExchange(typedArray: unknown, index: unknown, expected: unknown, replacement: unknown): AtomicsValue {
+    const done = __vela_native("atomicsUpdate", typedArray, ATOMICS_COMPARE_EXCHANGE, index, expected, replacement);
+    if (done !== undefined) {
+      return done;
+    }
+    const kind = atomicsKind(typedArray, false);
+    const i = atomicsIndex(typedArray, index, "compareExchange");
+    const want = atomicsValue(kind, expected);
+    const next = atomicsValue(kind, replacement);
+    atomicsAttached(typedArray, "compareExchange");
+    return __vela_native("atomicsUpdate", typedArray, ATOMICS_COMPARE_EXCHANGE, i, want, next)!;
   },
   isLockFree(size: unknown): boolean {
     const n = toInteger(size);
     return n === 1 || n === 2 || n === 4 || n === 8;
   },
-  load(typedArray: unknown, index: unknown): number {
-    const view = atomicsView(typedArray, "load");
-    const i = atomicsIndex(index, view.length);
-    return atomicsRead(typedArray as Elements, view.kind, i);
+  wait(typedArray: unknown, index: unknown, value: unknown, timeout: unknown): string {
+    const waiting = atomicsWaiting(typedArray, index, value, timeout, "wait");
+    if (typeof waiting === "string") {
+      return waiting;
+    }
+    const ended = __vela_native("atomicsWait", typedArray, waiting.index, waiting.value, waiting.ms);
+    return ended === 0 ? "ok" : ended === 1 ? "not-equal" : "timed-out";
   },
-  notify(typedArray: unknown, index: unknown, count: unknown = Infinity): number {
-    const view = atomicsView(typedArray, "notify");
-    if (view.kind !== 5 && view.kind !== 10) {
-      throw new TypeError("Atomics.notify expects an Int32Array or BigInt64Array");
-    }
-    if (!isSharedBuffer(__vela_native("viewBuffer", typedArray))) {
-      throw new TypeError("Atomics.notify expects a SharedArrayBuffer");
-    }
-    atomicsIndex(index, view.length);
-    if (count !== undefined) {
-      toInteger(count);
-    }
-    return 0;
+  // Its `value` when it has to wait is for a host with threads, which puts a promise there
+  // (vela-node's internal/atomics).
+  waitAsync(typedArray: unknown, index: unknown, value: unknown, timeout: unknown): { async: boolean; value: unknown } {
+    const waiting = atomicsWaiting(typedArray, index, value, timeout, "waitAsync");
+    return { async: typeof waiting !== "string", value: waiting };
   },
-  or(typedArray: unknown, index: unknown, value: unknown): number {
-    return atomicsOp("or", typedArray, index, value, (current, next) => (current as number) | (next as number));
+  notify(typedArray: unknown, index: unknown, count: unknown): number {
+    atomicsKind(typedArray, true);
+    const i = atomicsIndex(typedArray, index, "notify");
+    const most = count === undefined ? Infinity : toInteger(count);
+    return __vela_native("atomicsNotify", typedArray, i, most < 0 ? 0 : most);
   },
-  store(typedArray: unknown, index: unknown, value: unknown): number {
-    const view = atomicsView(typedArray, "store");
-    const i = atomicsIndex(index, view.length);
-    const next = atomicsValue(view.kind, value);
-    atomicsWrite(typedArray as Elements, i, next);
-    return next;
-  },
-  sub(typedArray: unknown, index: unknown, value: unknown): number {
-    return atomicsOp("sub", typedArray, index, value, (current, next) => (current as number) - (next as number));
-  },
-  wait(typedArray: unknown, index: unknown, value: unknown, timeout: unknown = Infinity): string {
-    const view = atomicsView(typedArray, "wait");
-    if (view.kind !== 5 && view.kind !== 10) {
-      throw new TypeError("Atomics.wait expects an Int32Array or BigInt64Array");
+  pause(...hints: unknown[]): void {
+    const hint = hints[0];
+    if (hint !== undefined && !Number.isInteger(hint)) {
+      throw new TypeError("Atomics.pause argument must be undefined or an integer");
     }
-    if (!isSharedBuffer(__vela_native("viewBuffer", typedArray))) {
-      throw new TypeError("Atomics.wait expects a SharedArrayBuffer");
-    }
-    const i = atomicsIndex(index, view.length);
-    const want = atomicsValue(view.kind, value);
-    if (atomicsRead(typedArray as Elements, view.kind, i) !== want) {
-      return "not-equal";
-    }
-    let ms = timeout === undefined ? Infinity : toNumber(timeout);
-    if (ms !== ms || ms === Infinity) {
-      ms = Infinity;
-    } else if (ms < 0) {
-      ms = 0;
-    }
-    if (ms === 0) {
-      return "timed-out";
-    }
-    const start = Date.now();
-    while (Date.now() - start < ms) {
-      // No other agent can notify this thread, so a finite wait ends in timeout.
-    }
-    return "timed-out";
-  },
-  xor(typedArray: unknown, index: unknown, value: unknown): number {
-    return atomicsOp("xor", typedArray, index, value, (current, next) => (current as number) ^ (next as number));
   },
 };
 hideOwnFunctions(Atomics);

@@ -3,6 +3,8 @@
 import { Buffer } from 'node:buffer';
 import { codes } from 'node:internal/errors';
 import { builtinKind, cloneLabel, isUncloneable, snapshotMap, snapshotSet } from 'node:internal/structured_clone';
+import { receiveShared } from 'node:internal/atomics';
+import { isSharedArrayBuffer } from 'node:internal/util/types';
 import { validateString } from 'node:internal/validators';
 import { heapStatistics } from 'vela:node/process';
 import promiseHooks from 'node:internal/promise_hooks';
@@ -68,9 +70,16 @@ function bytesOf(val: ArrayBufferView): string {
 /** Makes the error for a value that cannot be cloned: `Serializer.prototype._getDataCloneError`. */
 type CloneError = (message: string) => Error;
 
-function encodeValue(val: unknown, seen: Map<object, number>, refuse: CloneError): unknown {
+/** What a serializer decides about the values it writes. */
+interface CloneHost {
+  refuse: CloneError;
+  /** The number that stands for a buffer: `Serializer.prototype._getSharedArrayBufferId`. */
+  share: ((buffer: SharedArrayBuffer) => number) | undefined;
+}
+
+function encodeValue(val: unknown, seen: Map<object, number>, host: CloneHost): unknown {
   if (typeof val === 'function' || typeof val === 'symbol') {
-    throw refuse(`${String(val)} could not be cloned.`);
+    throw host.refuse(`${String(val)} could not be cloned.`);
   }
   if (val === undefined) return { $t: 'undef' };
   if (typeof val === 'number') {
@@ -85,17 +94,24 @@ function encodeValue(val: unknown, seen: Map<object, number>, refuse: CloneError
   if (kind === 'array') {
     const items: unknown[] = [];
     // By index: `map` would leave a hole, which JSON makes null.
-    for (let i = 0; i < val.length; i++) ArrayPrototypePush(items, i in val ? encodeValue(val[i], seen, refuse) : { $t: 'hole' });
+    const array = val as unknown[];
+    for (let i = 0; i < array.length; i++) {
+      ArrayPrototypePush(items, i in array ? encodeValue(array[i], seen, host) : { $t: 'hole' });
+    }
     return items;
   }
   if (kind === 'date') return { $t: 'date', v: DatePrototypeGetTime(val as Date) };
   if (kind === 'regexp') return { $t: 'regexp', s: RegExpPrototypeGetSource(val as RegExp), f: RegExpPrototypeGetFlags(val as RegExp) };
-  if (kind === 'boolean') return { $t: 'box', v: encodeValue(BooleanPrototypeValueOf(val as Boolean), seen, refuse) };
-  if (kind === 'number') return { $t: 'box', v: encodeValue(NumberPrototypeValueOf(val as Number), seen, refuse) };
-  if (kind === 'string') return { $t: 'box', v: encodeValue(StringPrototypeValueOf(val as String), seen, refuse) };
-  if (kind === 'bigint') return { $t: 'box', v: encodeValue(BigIntPrototypeValueOf(val as BigInt), seen, refuse) };
+  if (kind === 'boolean') return { $t: 'box', v: encodeValue(BooleanPrototypeValueOf(val as Boolean), seen, host) };
+  if (kind === 'number') return { $t: 'box', v: encodeValue(NumberPrototypeValueOf(val as Number), seen, host) };
+  if (kind === 'string') return { $t: 'box', v: encodeValue(StringPrototypeValueOf(val as String), seen, host) };
+  if (kind === 'bigint') return { $t: 'box', v: encodeValue(BigIntPrototypeValueOf(val as BigInt), seen, host) };
   if (kind === 'view') {
     const view = val as ArrayBufferView;
+    const buffer: unknown = view.buffer;
+    if (isSharedArrayBuffer(buffer)) {
+      return { $t: 'sv', c: view.constructor.name, b: encodeValue(buffer, seen, host), o: view.byteOffset, l: view.byteLength };
+    }
     if (Buffer.isBuffer(view)) return { $t: 'buf', v: view.toString('base64') };
     return { $t: 'ta', c: view.constructor.name, v: bytesOf(view) };
   }
@@ -104,14 +120,14 @@ function encodeValue(val: unknown, seen: Map<object, number>, refuse: CloneError
     const entries: unknown[] = [];
     const pairs = snapshotMap(val as Map<unknown, unknown>);
     for (let i = 0; i < pairs.length; i++) {
-      ArrayPrototypePush(entries, [encodeValue(pairs[i][0], seen, refuse), encodeValue(pairs[i][1], seen, refuse)]);
+      ArrayPrototypePush(entries, [encodeValue(pairs[i][0], seen, host), encodeValue(pairs[i][1], seen, host)]);
     }
     return { $t: 'map', v: entries };
   }
   if (kind === 'set') {
     const items: unknown[] = [];
     const values = snapshotSet(val as Set<unknown>);
-    for (let i = 0; i < values.length; i++) ArrayPrototypePush(items, encodeValue(values[i], seen, refuse));
+    for (let i = 0; i < values.length; i++) ArrayPrototypePush(items, encodeValue(values[i], seen, host));
     return { $t: 'set', v: items };
   }
   if (kind === 'error') {
@@ -125,16 +141,19 @@ function encodeValue(val: unknown, seen: Map<object, number>, refuse: CloneError
       name: err.name,
       message: message === undefined ? undefined : String(message.value),
       stack: typeof stack === 'string' ? stack : undefined,
-      cause: cause === undefined ? undefined : [encodeValue(cause.value, seen, refuse)],
+      cause: cause === undefined ? undefined : [encodeValue(cause.value, seen, host)],
     };
   }
-  // A SharedArrayBuffer is shared by a clone, never written.
-  if (kind === 'shared') throw refuse('#<SharedArrayBuffer> could not be cloned.');
-  if (isUncloneable(val, kind)) throw refuse(`${cloneLabel(val)} could not be cloned.`);
+  if (kind === 'shared') {
+    // The buffer itself is not written.
+    if (host.share === undefined) throw host.refuse('#<SharedArrayBuffer> could not be cloned.');
+    return { $t: 'sab', v: host.share(val as SharedArrayBuffer) };
+  }
+  if (isUncloneable(val, kind)) throw host.refuse(`${cloneLabel(val)} could not be cloned.`);
   const obj: Record<string, unknown> = { __proto__: null };
   const keys = ObjectKeys(val);
   for (let i = 0; i < keys.length; i++) {
-    obj[keys[i]] = encodeValue(ReflectGet(val, keys[i]), seen, refuse);
+    obj[keys[i]] = encodeValue(ReflectGet(val, keys[i]), seen, host);
   }
   return { $t: 'obj', v: obj };
 }
@@ -144,6 +163,11 @@ function arrayBufferOf(base64: unknown): ArrayBuffer {
   const out = new ArrayBuffer(bytes.length);
   new Uint8Array(out).set(bytes);
   return out;
+}
+
+interface ViewConstructor {
+  readonly BYTES_PER_ELEMENT?: number;
+  new (buffer: ArrayBuffer, offset: number, length: number): ArrayBufferView;
 }
 
 function decodeValue(node: unknown, seen: object[]): unknown {
@@ -177,6 +201,17 @@ function decodeValue(node: unknown, seen: object[]): unknown {
       const Ctor = ReflectGet(globalThis, String(rec.c)) as (new (ab: ArrayBuffer) => ArrayBufferView) | undefined;
       const bytes = arrayBufferOf(rec.v);
       return met(Ctor ? new Ctor(bytes) : new Uint8Array(bytes));
+    }
+    case 'sab': return met(receiveShared(Number(rec.v)));
+    case 'sv': {
+      // Numbered before its buffer, as it was written.
+      const at = seen.length;
+      met(rec);
+      const buffer = decodeValue(rec.b, seen) as ArrayBuffer;
+      const Ctor = ReflectGet(globalThis, String(rec.c)) as ViewConstructor;
+      const view = new Ctor(buffer, Number(rec.o), Number(rec.l) / (Ctor.BYTES_PER_ELEMENT ?? 1));
+      seen[at] = view;
+      return view;
     }
     case 'map': {
       const out = met(new Map<unknown, unknown>());
@@ -222,6 +257,7 @@ function decodeValue(node: unknown, seen: object[]): unknown {
 
 export class Serializer {
   declare _getDataCloneError: CloneError;
+  declare _getSharedArrayBufferId?: (buffer: SharedArrayBuffer) => number;
   #chunks: Buffer[] = [];
 
   writeHeader(): void {
@@ -231,7 +267,10 @@ export class Serializer {
   writeValue(value: unknown): boolean {
     // Encode the live value. `structuredClone` turns a Buffer into a Uint8Array,
     // and Node's serializer keeps a Buffer a Buffer.
-    const json = JSONStringify(encodeValue(value, new SafeMap(), this._getDataCloneError));
+    const json = JSONStringify(encodeValue(value, new SafeMap(), {
+      refuse: this._getDataCloneError,
+      share: this._getSharedArrayBufferId,
+    }));
     const buf = Buffer.from(json, 'utf8');
     const len = Buffer.alloc(4);
     len.writeUInt32BE(buf.length, 0);

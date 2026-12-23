@@ -809,6 +809,17 @@ defineLazyProperties(
 );
 defineLazyProperties(globalThis, () => require('node:crypto') as object, ['Crypto', 'CryptoKey', 'SubtleCrypto'], false);
 defineLazyProperties(globalThis, () => require('node:internal/wasm') as object, ['WebAssembly'], false);
+
+// The prelude's checks what it is given and whether there is anything to wait for.
+const { waitAsync: startWait } = Atomics;
+const { waitAsync } = {
+  waitAsync(array: Int32Array, index: number, value: number, timeout: number) {
+    const result = startWait(array, index, value, timeout);
+    if (!result.async) return result;
+    return (require('node:internal/atomics') as typeof import('node:internal/atomics')).waitAsync(array, result);
+  },
+};
+ObjectDefineProperty(Atomics, 'waitAsync', { __proto__: null, value: waitAsync, writable: true, enumerable: false, configurable: true });
 defineLazyProperties(
   globalThis,
   () => require('node:internal/fetch') as object,

@@ -852,6 +852,21 @@ declare module 'vela:addons' {
   export function load(path: string, global: typeof globalThis, node: number): unknown;
 }
 
+declare module 'vela:node/shared' {
+  export function directory(): string;
+  export function joinDirectory(path: string): void;
+  /** For `receive` in another process, once; -1 when it cannot be shared. */
+  export function send(buffer: ArrayBuffer | SharedArrayBuffer): number;
+  export function receive(id: number): ArrayBuffer;
+  export function enqueue(
+    buffer: ArrayBuffer | SharedArrayBuffer,
+    array: ArrayBufferView,
+    index: number,
+    value: number | bigint,
+  ): number;
+  export function sleep(ticket: number, ms: number): Promise<boolean>;
+}
+
 declare module 'vela:node/wasm' {
   export function setup(
     coerce: (kinds: number[], values: unknown[]) => unknown[],

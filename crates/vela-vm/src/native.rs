@@ -232,6 +232,9 @@ natives! {
     BUFFER_RESIZE = "bufferResize",
     BUFFER_COPY = "bufferCopy",
     BUFFER_SHARE = "bufferShare",
+    ATOMICS_UPDATE = "atomicsUpdate",
+    ATOMICS_WAIT = "atomicsWait",
+    ATOMICS_NOTIFY = "atomicsNotify",
     BUFFER_TRANSFER = "bufferTransfer",
     VIEW_NEW = "viewNew",
     VIEW_KIND = "viewKind",
@@ -797,6 +800,14 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             heap.buffer_copy(arg(0), from, arg(2), to, count).map(|()| Val::UNDEFINED)
         }
         id::BUFFER_SHARE => heap.buffer_share(arg(0), arg(1)).map(|()| Val::UNDEFINED),
+        // `atomicsUpdate(array, how, index, value, other)`: the element before, or undefined
+        // when the prelude has to check or convert something first.
+        id::ATOMICS_UPDATE => Ok(heap.atomics_update(arg(0), num(heap, 1)?, arg(2), [arg(3), arg(4)])),
+        id::ATOMICS_WAIT => {
+            let (index, ms) = (num(heap, 1)?, num(heap, 3)?);
+            heap.atomics_wait(pool, arg(0), index, arg(2), ms).map(Val::num)
+        }
+        id::ATOMICS_NOTIFY => Ok(Val::num(heap.atomics_notify(arg(0), num(heap, 1)?, num(heap, 2)?))),
         id::BUFFER_TRANSFER => heap.buffer_transfer(arg(0), arg(1), num(heap, 2)?).map(|()| Val::UNDEFINED),
         id::VIEW_NEW => {
             let kind = num(heap, 1)? as u8;

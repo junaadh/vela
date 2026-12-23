@@ -13,7 +13,10 @@
 use super::{Heap, NO_HOST, V, Val, number_units};
 use crate::{Fault, RunError};
 use crate::value::{Pool, SMALL_MAX, SMALL_MIN, parse_number, to_number};
+use std::sync::Arc;
+use std::time::Duration;
 use vela_sys::region::Region;
+use vela_sys::shared::{SharedBytes, Ticket, Update, update as atomics};
 
 /// `ObjectRec::host` of an `ArrayBuffer`: its index in [Buffers::buffers].
 pub(crate) const BUFFER_TAG: u32 = 0x4000_0000;
@@ -137,6 +140,13 @@ impl ElementKind {
             // The callers convert first: a mismatch writes nothing.
             _ => {}
         }
+    }
+
+    /// `elem`'s bits as this kind has them.
+    pub(crate) fn bits(self, elem: Elem) -> u64 {
+        let mut out = [0; 8];
+        self.store(elem, &mut out[..self.size()], Some(true));
+        u64::from_le_bytes(out)
     }
 
     /// The element in `bytes` (of its size), in the platform's byte order unless
@@ -651,6 +661,118 @@ impl Heap {
         let rec = self.objects.get_mut(object).ok_or(Fault::NotObject)?;
         rec.host = BUFFER_TAG | source_index;
         Ok(())
+    }
+
+    /// The [SharedBytes] that buffer `value` is on, if it is shared with another process.
+    pub(crate) fn buffer_shared(&self, value: Val) -> Option<Arc<SharedBytes>> {
+        let index = self.buffer_index(value)?;
+        self.buffers.buffers.get(index as usize)?.as_ref()?.region.as_ref()?.owner()
+    }
+
+    /// Whether the bytes of buffer `value` are the heap's own.
+    pub(crate) fn buffer_owned(&self, value: Val) -> bool {
+        let buffer = self.buffer_index(value).and_then(|index| self.buffers.buffers.get(index as usize)?.as_ref());
+        buffer.is_some_and(|buffer| buffer.region.is_none())
+    }
+
+    /// `Atomics.add` and the like (an [Update] by its number) on element `index` of typed
+    /// array `array`: the element before. Undefined, with nothing done, unless the array has
+    /// integers and the element, and the values it takes are whole numbers or BigInts.
+    pub(crate) fn atomics_update(&mut self, array: Val, how: f64, index: Val, values: [Val; 2]) -> Val {
+        const HOW: [(Update, usize); 9] = [
+            (Update::Add, 1),
+            (Update::And, 1),
+            (Update::Exchange, 1),
+            (Update::Load, 0),
+            (Update::Or, 1),
+            (Update::Store, 1),
+            (Update::Sub, 1),
+            (Update::Xor, 1),
+            (Update::CompareExchange, 2),
+        ];
+        let plain = || {
+            let (view, kind) = self.typed_array(array)?;
+            if matches!(kind.code(), 2 | 7..=9) {
+                return None;
+            }
+            let index = index.as_num().filter(|index| index.trunc() == *index && *index >= 0.0)?;
+            let (how, takes) = *HOW.get(how as usize)?;
+            let mut bits = [0; 2];
+            for (bits, value) in bits.iter_mut().zip(&values[..takes]) {
+                let elem = if kind.is_bigint() {
+                    Elem::Word(self.bigint_word(*value)?)
+                } else {
+                    let whole = |n: &f64| n.trunc() == *n && !(*n == 0.0 && n.is_sign_negative());
+                    Elem::Num(value.as_num().filter(whole)?)
+                };
+                *bits = kind.bits(elem);
+            }
+            Some((view, kind, index as usize, how, bits))
+        };
+        let Some((view, kind, index, how, bits)) = plain() else { return Val::UNDEFINED };
+        let size = kind.size();
+        let bytes = self.view_bytes_mut(&view).chunks_exact_mut(size).nth(index);
+        let Some(before) = bytes.and_then(|bytes| atomics(bytes, how, bits[0], bits[1])) else {
+            return Val::UNDEFINED;
+        };
+        if how == Update::Store {
+            return values[0];
+        }
+        if kind.is_bigint() {
+            return self.word_value(kind, before);
+        }
+        Val::num(kind.decode(&before.to_le_bytes()[..size], Some(true)))
+    }
+
+    /// Joins the queue of those that wait at element `index` of typed array `array`, on
+    /// `shared`: `None` when the element is not `value`.
+    pub(crate) fn atomics_enqueue(
+        &mut self,
+        pool: Pool<'_>,
+        shared: &SharedBytes,
+        array: Val,
+        index: f64,
+        value: Val,
+    ) -> Result<Option<Ticket>, RunError> {
+        let (view, kind) = self.typed_array(array).ok_or(Fault::NotArrayBuffer)?;
+        let want = kind.bits(self.element_of(pool, kind, value)?);
+        let place = index as usize * kind.size();
+        let bytes = self.view_bytes_mut(&view).get_mut(place..place + kind.size()).ok_or(Fault::NotArrayBuffer)?;
+        let equal = || atomics(bytes, Update::Load, 0, 0) == Some(want);
+        shared.enqueue(view.offset as usize + place, equal).map_err(|error| RunError::Thrown {
+            kind: crate::api::ErrorKind::RangeError,
+            message: error.to_string(),
+        })
+    }
+
+    /// `Atomics.wait` for `ms`: 0 when it was woken, 1 when the element is not `value`, 2
+    /// when the time was up. The prelude looked at the element first.
+    pub(crate) fn atomics_wait(&mut self, pool: Pool<'_>, array: Val, index: f64, value: Val, ms: f64) -> Result<f64, RunError> {
+        let (view, _) = self.typed_array(array).ok_or(Fault::NotArrayBuffer)?;
+        let timeout = Duration::try_from_secs_f64(ms / 1000.0).ok();
+        let Some(shared) = self.buffer_shared(view.buffer) else {
+            // No other thread has it: nothing wakes this one, nor changes the element.
+            let Some(timeout) = timeout else {
+                loop {
+                    std::thread::park();
+                }
+            };
+            std::thread::sleep(timeout);
+            return Ok(2.0);
+        };
+        let ticket = self.atomics_enqueue(pool, &shared, array, index, value)?;
+        Ok(match ticket.map(|ticket| shared.sleep(ticket, timeout)) {
+            None => 1.0,
+            Some(true) => 0.0,
+            Some(false) => 2.0,
+        })
+    }
+
+    /// `Atomics.notify`: how many it woke.
+    pub(crate) fn atomics_notify(&mut self, array: Val, index: f64, count: f64) -> f64 {
+        let Some((view, kind)) = self.typed_array(array) else { return 0.0 };
+        let Some(shared) = self.buffer_shared(view.buffer) else { return 0.0 };
+        shared.notify(view.offset as usize + index as usize * kind.size(), count as usize) as f64
     }
 
     /// Whether view `value` follows its buffer's length.

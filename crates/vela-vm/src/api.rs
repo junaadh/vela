@@ -16,6 +16,7 @@ use crate::heap::{self, Heap};
 use std::any::{Any, TypeId};
 use std::sync::atomic::{AtomicU32, Ordering};
 use crate::value::{Units, V, Val, Wide, units};
+use vela_sys::shared::{SharedBytes, Ticket};
 use crate::{Fault, Host, Limits, Program, RunError, Vm};
 
 /// A JavaScript value, for the scope that made it.
@@ -799,6 +800,40 @@ impl<'a> Cx<'a> {
     pub fn move_buffer(&mut self, buffer: ArrayBuffer, region: vela_sys::region::Region) -> Result<(), Throw> {
         let val = self.val(buffer)?;
         Ok(self.vm.heap.buffer_place(val, region)?)
+    }
+
+    /// The bytes `buffer` shares with other processes. It gets a place in `directory` the
+    /// first time. `None` when its bytes are not the VM's to move (a `WebAssembly.Memory`'s).
+    pub fn share_buffer(
+        &mut self,
+        buffer: ArrayBuffer,
+        directory: &std::path::Path,
+    ) -> Result<Option<std::sync::Arc<SharedBytes>>, Throw> {
+        let val = self.val(buffer)?;
+        if let Some(shared) = self.vm.heap.buffer_shared(val) {
+            return Ok(Some(shared));
+        }
+        if !self.vm.heap.buffer_owned(val) {
+            return Ok(None);
+        }
+        let failed = |_| Throw::range_error("Array buffer allocation failed");
+        let shared = SharedBytes::new(directory, self.bytes(buffer)?).map_err(failed)?;
+        let region = shared.region().ok_or_else(|| Throw::range_error("Array buffer allocation failed"))?;
+        self.vm.heap.buffer_place(val, region)?;
+        Ok(Some(shared))
+    }
+
+    /// `Atomics.waitAsync` on element `index` of `array`, whose buffer [Cx::share_buffer]
+    /// placed: what to sleep on, or `None` when the element is not `value`.
+    pub fn enqueue_wait(
+        &mut self,
+        shared: &SharedBytes,
+        array: JsValue,
+        index: f64,
+        value: JsValue,
+    ) -> Result<Option<Ticket>, Throw> {
+        let (array, value) = (self.val(array)?, self.val(value)?);
+        Ok(self.vm.heap.atomics_enqueue(self.program.pool(), shared, array, index, value)?)
     }
 
     /// Detaches `buffer`: it and its views are empty from now on.

@@ -484,6 +484,14 @@ fn wasm_streams_from_responses() {
 
 /// The expected output is Node's.
 #[test]
+fn shared_buffers_and_atomics_work_between_workers() {
+    let output = vela().arg("tests/fixtures/shared_workers.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/shared_workers.txt"), "{output:?}");
+    assert_eq!(output.status.code(), Some(0));
+}
+
+/// The expected output is Node's.
+#[test]
 fn message_ports_keep_the_program_running_as_in_node() {
     let output = vela().arg("tests/fixtures/message_ports.cjs").output().unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/message_ports.txt"), "{output:?}");

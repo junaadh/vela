@@ -1,0 +1,76 @@
+Int8Array false [100,100,-106,-50,-58,-50,49,112,5,5,[5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]]
+Int8Array true [100,100,-106,-50,-58,-50,49,112,5,5,[5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]]
+Uint8Array false [100,100,150,206,198,206,49,112,5,5,[5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]]
+Uint8Array true [100,100,150,206,198,206,49,112,5,5,[5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]]
+Int16Array false [100,100,150,-50,198,4302,-4303,4464,5,5,[5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]]
+Int16Array true [100,100,150,-50,198,4302,-4303,4464,5,5,[5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]]
+Uint16Array false [100,100,150,65486,198,4302,61233,4464,5,5,[5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]]
+Uint16Array true [100,100,150,65486,198,4302,61233,4464,5,5,[5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]]
+Int32Array false [100,100,150,-50,198,4302,-4303,70000,5,5,[5,0,0,0,0,0,0,0]]
+Int32Array true [100,100,150,-50,198,4302,-4303,70000,5,5,[5,0,0,0,0,0,0,0]]
+Uint32Array false [100,100,150,4294967246,198,4302,4294962993,70000,5,5,[5,0,0,0,0,0,0,0]]
+Uint32Array true [100,100,150,4294967246,198,4302,4294962993,70000,5,5,[5,0,0,0,0,0,0,0]]
+BigInt64Array false [100n,100n,150n,-50n,198n,4302n,-4303n,70000n,5n,5n,[5n,0n,0n,0n]]
+BigInt64Array true [100n,100n,150n,-50n,198n,4302n,-4303n,70000n,5n,5n,[5n,0n,0n,0n]]
+BigUint64Array false [100n,100n,150n,18446744073709551566n,198n,4302n,18446744073709547313n,70000n,5n,5n,[5n,0n,0n,0n]]
+BigUint64Array true [100n,100n,150n,18446744073709551566n,198n,4302n,18446744073709547313n,70000n,5n,5n,[5n,0n,0n,0n]]
+store returns [8589934595,3,0,12,0,Infinity,0]
+store order [index,value]
+compare wraps [255,9]
+load float throws TypeError [object Float64Array] is not an integer typed array.
+store float throws TypeError [object Float64Array] is not an integer typed array.
+add float throws TypeError [object Float64Array] is not an integer typed array.
+wait float throws TypeError [object Float64Array] is not an int32 or BigInt64 typed array.
+notify float throws TypeError [object Float64Array] is not an int32 or BigInt64 typed array.
+waitAsync float throws TypeError [object Float64Array] is not an int32 or BigInt64 typed array.
+load clamped throws TypeError [object Uint8ClampedArray] is not an integer typed array.
+store clamped throws TypeError [object Uint8ClampedArray] is not an integer typed array.
+add clamped throws TypeError [object Uint8ClampedArray] is not an integer typed array.
+wait clamped throws TypeError [object Uint8ClampedArray] is not an int32 or BigInt64 typed array.
+notify clamped throws TypeError [object Uint8ClampedArray] is not an int32 or BigInt64 typed array.
+waitAsync clamped throws TypeError [object Uint8ClampedArray] is not an int32 or BigInt64 typed array.
+load array throws TypeError [object Array] is not an integer typed array.
+store array throws TypeError [object Array] is not an integer typed array.
+add array throws TypeError [object Array] is not an integer typed array.
+wait array throws TypeError [object Array] is not an int32 or BigInt64 typed array.
+notify array throws TypeError [object Array] is not an int32 or BigInt64 typed array.
+waitAsync array throws TypeError [object Array] is not an int32 or BigInt64 typed array.
+load none throws TypeError undefined is not an integer typed array.
+store none throws TypeError undefined is not an integer typed array.
+add none throws TypeError undefined is not an integer typed array.
+wait none throws TypeError undefined is not an int32 or BigInt64 typed array.
+notify none throws TypeError undefined is not an int32 or BigInt64 typed array.
+waitAsync none throws TypeError undefined is not an int32 or BigInt64 typed array.
+load view throws TypeError #<DataView> is not an integer typed array.
+store view throws TypeError #<DataView> is not an integer typed array.
+add view throws TypeError #<DataView> is not an integer typed array.
+wait view throws TypeError #<DataView> is not an int32 or BigInt64 typed array.
+notify view throws TypeError #<DataView> is not an int32 or BigInt64 typed array.
+waitAsync view throws TypeError #<DataView> is not an int32 or BigInt64 typed array.
+index 4 throws RangeError Invalid atomic access index
+index -1 throws RangeError Invalid atomic access index
+index 1.5 0
+index 1 0
+index NaN 1
+index undefined 1
+bigint in int throws TypeError Cannot convert a BigInt value to a number
+int in bigint throws TypeError Cannot convert 1 to a BigInt
+detached throws TypeError Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer
+isLockFree [true,true,false,true,true,false]
+pause [undefined,undefined,0]
+pause 1.5 throws TypeError Atomics.pause argument must be undefined or an integer
+pause 1 throws TypeError Atomics.pause argument must be undefined or an integer
+pause null throws TypeError Atomics.pause argument must be undefined or an integer
+pause -1 undefined
+pause NaN throws TypeError Atomics.pause argument must be undefined or an integer
+notify [0,0,0,0]
+notify count 0
+notify count symbol throws TypeError Cannot convert a Symbol value to a number
+notify uint throws TypeError [object Uint32Array] is not an int32 or BigInt64 typed array.
+wait [not-equal,timed-out,timed-out,timed-out,timed-out,not-equal]
+wait unshared throws TypeError [object Int32Array] is not a shared typed array.
+wait uint throws TypeError [object Uint32Array] is not an int32 or BigInt64 typed array.
+waitAsync [{"async":false,"value":"not-equal"},{"async":false,"value":"timed-out"}]
+waitAsync unshared throws TypeError [object Int32Array] is not a shared typed array.
+waitAsync waits [[async,value],true,true,1,0]
+members [[load,2,true,false,true],[store,3,true,false,true],[add,3,true,false,true],[sub,3,true,false,true],[and,3,true,false,true],[or,3,true,false,true],[xor,3,true,false,true],[exchange,3,true,false,true],[compareExchange,4,true,false,true],[isLockFree,1,true,false,true],[wait,4,true,false,true],[waitAsync,4,true,false,true],[notify,3,true,false,true],[pause,0,true,false,true],[Symbol(Symbol.toStringTag),Atomics,false,false,true]]

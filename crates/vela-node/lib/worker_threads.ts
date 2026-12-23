@@ -25,8 +25,10 @@ import {
 } from 'node:internal/worker/io';
 import { DOMException } from 'node:internal/per_context/domexception';
 import { DefaultSerializer, deserialize } from 'node:v8';
+import { sendShared } from 'node:internal/atomics';
 import { internalEventLoopUtilization, type EventLoopUtilization } from 'node:internal/perf/event_loop_utilization';
 import { validateNumber, validateObject, validateStringArray } from 'node:internal/validators';
+import { directory, joinDirectory } from 'vela:node/shared';
 import { adjustKeepAlive, processCpuUsage, shareLoop, unwatchLoop, watchedLoop, watchLoop } from 'vela:node/process';
 
 const {
@@ -63,11 +65,18 @@ export const resourceLimits: Record<string, number> = {};
 const encode = (value: unknown): string => {
   const serializer = new DefaultSerializer();
   serializer._getDataCloneError = (message) => new DOMException(message, 'DataCloneError');
+  serializer._getSharedArrayBufferId = (buffer) => {
+    const id = sendShared(buffer);
+    if (id === undefined) throw new DOMException('#<SharedArrayBuffer> could not be cloned.', 'DataCloneError');
+    return id;
+  };
   serializer.writeHeader();
   serializer.writeValue(value);
   return serializer.releaseBuffer().toString('base64');
 };
 const decode = (text: string): unknown => deserialize(Buffer.from(text, 'base64'));
+
+if (told.__VELA_SHARED !== undefined) joinDirectory(told.__VELA_SHARED);
 
 export const workerData: unknown = told.__VELA_WORKER_DATA === undefined ? null : decode(told.__VELA_WORKER_DATA);
 
@@ -210,6 +219,7 @@ export class Worker extends EventEmitter {
         : ObjectAssign({}, process.env);
 
     childEnv.__VELA_WORKER_THREAD_ID = String(this.threadId);
+    childEnv.__VELA_SHARED = directory();
     childEnv.__VELA_TIME_ORIGIN = String(performance.timeOrigin);
     if (data !== undefined) childEnv.__VELA_WORKER_DATA = data;
     if (environmentData.size > 0) {
