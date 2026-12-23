@@ -190,7 +190,7 @@ pub(crate) struct Problem {
 }
 
 impl Problem {
-    fn new(code: &'static str, message: String) -> Problem {
+    pub(crate) fn new(code: &'static str, message: String) -> Problem {
         Problem {
             code,
             message,

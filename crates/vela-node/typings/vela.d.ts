@@ -1174,7 +1174,8 @@ declare module 'node:internal/process/task_queues' {
 }
 
 declare module 'vela:eval' {
-  export function resolveImport(specifier: string, filename: string): string;
+  /** The URL `import(specifier)` in `filename` loads, or the code and message of the error. */
+  export function resolveImport(specifier: string, filename: string, type?: string): [string] | [string, string];
   export function resolveRequire(specifier: string, parentDir: string): string;
   export function evalCode(code: string, filename?: string): unknown;
   /** Indirect `eval`: global code, a classic script whose `let` and `const` are its own. */

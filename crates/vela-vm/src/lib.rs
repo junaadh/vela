@@ -518,6 +518,8 @@ pub struct Program {
     frames: std::cell::RefCell<Vec<(u32, u32)>>,
     /// For dynamic programs, pointer to the main program owning the shared pool.
     pool_owner: Option<*const Program>,
+    /// What the host keeps with it (see [Program::keep]).
+    kept: Option<Box<dyn std::any::Any + Send + Sync>>,
     /// Where the program's [EACH_CODE] cells for `array.forEach(f)` and its kin are: what
     /// `f` returns to (see [Program::each_pc]).
     each_at: u32,
@@ -654,6 +656,16 @@ impl Base {
 const SNAPSHOT_MAGIC: &[u8] = b"vela-base\x04";
 
 impl Program {
+    /// Keeps `value` with the program, for the host.
+    pub fn keep(&mut self, value: impl std::any::Any + Send + Sync) {
+        self.kept = Some(Box::new(value));
+    }
+
+    /// What [Program::keep] was given, if it is a `T`.
+    pub fn kept<T: std::any::Any>(&self) -> Option<&T> {
+        self.kept.as_ref()?.downcast_ref()
+    }
+
     /// Whether the program has a function named `name` to call.
     pub fn has_function(&self, name: &str) -> bool {
         self.names.contains_key(name)
@@ -933,6 +945,7 @@ impl Program {
                 files: Default::default(),
                 frames: Default::default(),
                 pool_owner: Some(main),
+                kept: None,
                 each_at: 0,
             })
         };
@@ -1059,6 +1072,7 @@ impl Program {
             files: Default::default(),
             frames: Default::default(),
             pool_owner: None,
+            kept: None,
             each_at: each_at as u32,
         }
     }
@@ -7468,6 +7482,14 @@ impl Vm {
         stack_sites(program, &self.frames, pc, self.stack_root(), current_root_receiver, current_task, awaiting, &self.regs, running.last().copied())
             .chain(resumers)
             .chain(outer)
+    }
+
+    /// The file, as a path or URL, of the innermost frame that is in one.
+    fn caller_file(&self, program: &Program) -> Option<String> {
+        self.call_sites(program, self.fault_pc as u32)
+            .filter_map(|site| site.program.frame(site.pc as usize))
+            .map(|frame| frame.file)
+            .find(|file| (file.starts_with('/') || file.starts_with("file:")) && !file.ends_with(">.js"))
     }
 
     /// The frames of the stack, for a program to be told of.

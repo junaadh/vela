@@ -21,12 +21,16 @@ pub struct Scope {
     next_global: u32,
 }
 
-// A file's namespace and export bindings point into the session heap.
-// CommonJS files share the cache in the loader module itself.
-struct CachedModule {
+/// A module of a running program or session: its namespace and export bindings point into
+/// the heap. CommonJS files share the cache in the loader module itself.
+pub(crate) struct CachedModule {
     id: String,
     path: Option<PathBuf>,
-    namespace: Global,
+    /// See `Unit::query`.
+    query: String,
+    /// What it imports, by path and query.
+    pub(crate) dependencies: Vec<(PathBuf, String)>,
+    namespace: Option<Global>,
     top_level_await: bool,
     globals: Globals,
     symbols: HashMap<String, Callee>,
@@ -39,8 +43,10 @@ impl CachedModule {
         Self {
             id: unit.id.clone(),
             path: unit.path.clone(),
+            query: unit.query.clone(),
+            dependencies: Vec::new(),
             top_level_await: unit.source.top_level_await,
-            namespace: unit.namespace.expect("interactive modules have namespaces"),
+            namespace: unit.namespace,
             globals: unit
                 .globals
                 .iter()
@@ -56,17 +62,20 @@ impl CachedModule {
         }
     }
 
-    fn register(&self, compiler: &mut Compiler) {
+    /// Makes it a unit of `compiler`, to link to: its index.
+    pub(crate) fn register(&self, compiler: &mut Compiler) -> usize {
         let index = compiler.units.len();
         if let Some(path) = &self.path {
-            compiler.by_path.insert(path.clone(), index);
+            compiler.by_path.insert((path.clone(), self.query.clone()), index);
         } else {
             compiler.commonjs_runtime = Some(index);
         }
         let mut unit = Unit {
             id: self.id.clone(),
             path: self.path.clone(),
-            namespace: Some(self.namespace),
+            query: self.query.clone(),
+            loaded: true,
+            namespace: self.namespace,
             globals: self.globals.clone(),
             symbols: self.symbols.clone(),
             source: Source {
@@ -82,6 +91,71 @@ impl CachedModule {
                 .insert(name.into(), (Export::Local(local.clone()), DUMMY_SP));
         }
         compiler.units.push(unit);
+        index
+    }
+}
+
+/// The modules of a running program that are files, by path and `Unit::query`: code compiled
+/// as it runs links to them, and so finds each one's own bindings, run once. Everything such
+/// code numbers (modules, globals) follows on from here, so that no two mean the same.
+#[derive(Clone, Default)]
+pub struct LoadedModules {
+    modules: Arc<HashMap<(PathBuf, String), Arc<CachedModule>>>,
+    next_module: usize,
+    next_global: u32,
+    /// The first global that is not the program's own.
+    first_global: u32,
+}
+
+impl std::fmt::Debug for LoadedModules {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_set().entries(self.modules.keys().map(|(path, query)| format!("{}{query}", path.display()))).finish()
+    }
+}
+
+impl LoadedModules {
+    pub(crate) fn get(&self, key: &(PathBuf, String)) -> Option<Arc<CachedModule>> {
+        self.modules.get(key).cloned()
+    }
+}
+
+impl Compiler<'_> {
+    /// The modules there are once this program runs: those it links to, and its own. With
+    /// `shares`, what the VM must keep of its own for them.
+    pub(crate) fn loaded_modules(&self, mut shares: Option<&mut Shares>) -> LoadedModules {
+        let mut all = self.loaded.as_deref().cloned().unwrap_or_default();
+        if !self.keeps {
+            return all;
+        }
+        for (key, &index) in &self.by_path {
+            let unit = &self.units[index];
+            if unit.loaded && all.modules.get(key).is_some_and(|known| known.namespace == unit.namespace) {
+                continue;
+            }
+            let mut module = CachedModule::save(unit);
+            module.dependencies = unit
+                .dependencies()
+                .filter_map(|dependency| {
+                    let unit = &self.units[dependency];
+                    Some((unit.path.clone()?, unit.query.clone()))
+                })
+                .collect();
+            if let Some(shares) = &mut shares {
+                shares.functions.push(format!("{}:@init", unit.id));
+                shares.functions.extend(module.symbols.values().filter_map(|callee| match callee {
+                    Callee::Local(name) => Some(name.clone()),
+                    Callee::Host { .. } => None,
+                }));
+                shares.globals.extend(module.globals.values().chain(&module.namespace).map(|global| global.slot));
+            }
+            Arc::make_mut(&mut all.modules).insert(key.clone(), Arc::new(module));
+        }
+        all.next_module = self.next_module;
+        all.next_global = self.next_global;
+        if shares.is_none() {
+            all.first_global = self.next_global;
+        }
+        all
     }
 }
 
@@ -168,7 +242,7 @@ impl Scope {
     /// Read namespace exports through their immutable binding metadata.
     /// Ordinary object accessors remain off limits to the editor.
     pub fn namespace_export(&self, slot: u32, name: &str) -> Option<ExportBinding<'_>> {
-        if let Some(module) = self.modules.iter().find(|module| module.namespace.slot == slot) {
+        if let Some(module) = self.modules.iter().find(|module| module.namespace.is_some_and(|global| global.slot == slot)) {
             let local = format!("%export:{name}");
             if let Some(global) = module.globals.get(&local) {
                 return Some(ExportBinding::Slot(global.slot));
@@ -339,15 +413,6 @@ impl Scope {
             }
         }
         compiler.link_and_compile(entry)?;
-        // The stubs participate in linking only. Their real, guarded functions
-        // already exist in the VM and retain their original module ids.
-        if entry != 0 {
-            let cached: HashSet<_> = self.modules.iter().map(|m| m.id.as_str()).collect();
-            compiler
-                .module
-                .functions
-                .retain(|f| !f.name.split_once(':').is_some_and(|(id, _)| cached.contains(id)));
-        }
         for index in new_modules {
             modules.push(Arc::new(CachedModule::save(&compiler.units[index])));
         }
@@ -378,6 +443,8 @@ pub struct EvalLoader {
     waits_from: usize,
     /// Compiled code of earlier runs, for the files `require` loads.
     cache: Option<std::rc::Rc<cache::Cache>>,
+    /// The modules of the program that runs, and of what was compiled since.
+    modules: std::cell::RefCell<Arc<LoadedModules>>,
 }
 
 /// What [compile_eval] makes: `@init` returns the script's completion value.
@@ -389,7 +456,12 @@ pub struct Evaluated {
     /// What its stack frames call it, and the text they are in.
     pub file: String,
     pub text: Arc<str>,
+    /// Its functions and globals that code compiled later may name. `None`: it is numbered
+    /// on its own, not after the program's modules ([LoadedModules]).
+    pub shares: Option<Shares>,
 }
+
+pub use vela_ir::Shares;
 
 /// Below this, parsing functions again costs more than compiling all of them at once.
 const WAITS_FROM: usize = 2048;
@@ -403,6 +475,7 @@ impl EvalLoader {
             library: std::cell::OnceCell::new(),
             waits_from: WAITS_FROM,
             cache: None,
+            modules: Default::default(),
         }
     }
 
@@ -421,6 +494,7 @@ impl EvalLoader {
             library: self.library.clone(),
             waits_from: self.waits_from,
             cache: None,
+            modules: Default::default(),
         }
     }
 
@@ -430,6 +504,11 @@ impl EvalLoader {
             Some(library) => library.next_global,
             None => Prelude::shared()?.next_global,
         })
+    }
+
+    /// A program starts, with these modules.
+    pub fn starts(&self, modules: &LoadedModules) {
+        *self.modules.borrow_mut() = Arc::new(modules.clone());
     }
 
     pub fn config(&self) -> &LoaderConfig {
@@ -476,7 +555,7 @@ pub fn compile_eval(
     eval: &EvalLoader,
     wrapper: bool,
 ) -> Result<Evaluated> {
-    compile_eval_script(path, text, eval, wrapper, None)
+    compile_eval_script(path, text, eval, wrapper, None, None)
 }
 
 /// What a classic script is, for what its declarations do to the global scope.
@@ -491,25 +570,27 @@ pub enum ScriptKind {
 
 /// Like [compile_eval], and with `script` a classic script: its `var` and function
 /// declarations become properties of the global object, and its `let`, `const` and
-/// `class` bindings stay visible to the next script in the same context.
+/// `class` bindings stay visible to the next script in the same context. `referrer`: the
+/// file whose code gave the text to `eval` or `Function`, which its `import()`s start from.
 pub fn compile_eval_script(
     path: &Path,
     text: &str,
     eval: &EvalLoader,
     wrapper: bool,
     script: Option<ScriptKind>,
+    referrer: Option<&Path>,
 ) -> Result<Evaluated> {
     if wrapper && let Some(on_load) = eval.loader.on_load {
         on_load(path);
     }
     let text = sources::unmarked(text.into());
     let Some(cache) = eval.cache.as_ref().filter(|_| wrapper && script.is_none()) else {
-        return compile_now(path, &text, eval, wrapper, script).map(|(made, _)| made);
+        return compile_again(path, &text, eval, wrapper, script, referrer).map(|(made, _)| made);
     };
     if let Some(found) = cache.find(path, &text, eval) {
         return Ok(found);
     }
-    let (mut made, alone) = compile_now(path, &text, eval, wrapper, script)?;
+    let (mut made, alone) = compile_again(path, &text, eval, wrapper, script, referrer)?;
     if alone {
         cache.keep(path, &mut made, eval);
     }
@@ -521,16 +602,46 @@ fn shown(path: &Path) -> String {
     std::path::absolute(path).unwrap_or_else(|_| path.to_owned()).display().to_string()
 }
 
+/// [compile_now], and once more without what its `import("literal")`s ask for if that fails.
+fn compile_again(
+    path: &Path,
+    text: &Arc<str>,
+    eval: &EvalLoader,
+    wrapper: bool,
+    kind: Option<ScriptKind>,
+    referrer: Option<&Path>,
+) -> Result<(Evaluated, bool)> {
+    let mut deferrable = false;
+    compile_now(path, text, eval, wrapper, kind, referrer, false, &mut deferrable).or_else(|error| match deferrable {
+        true => compile_now(path, text, eval, wrapper, kind, referrer, true, &mut deferrable),
+        false => Err(error),
+    })
+}
+
 /// [compile_eval] without the cache, and whether what it made depends on nothing but the
 /// file's path and text, the options and this build: no other module was linked in.
-fn compile_now(path: &Path, text: &Arc<str>, eval: &EvalLoader, wrapper: bool, kind: Option<ScriptKind>) -> Result<(Evaluated, bool)> {
+/// `defers`: see `Compiler::defers`; `deferrable` is set when that could make a difference.
+#[allow(clippy::too_many_arguments)]
+fn compile_now(
+    path: &Path,
+    text: &Arc<str>,
+    eval: &EvalLoader,
+    wrapper: bool,
+    kind: Option<ScriptKind>,
+    referrer: Option<&Path>,
+    defers: bool,
+    deferrable: &mut bool,
+) -> Result<(Evaluated, bool)> {
     let target = target::Target::default();
     let prelude = Prelude::shared()?;
     // A runtime import shares the initialized library with its caller. Only
     // the newly compiled modules need fresh global slots.
     let library = eval.library();
-    let prelude_globals = eval.prelude_globals()?;
+    let mut prelude_globals = eval.prelude_globals()?;
+    let file_name = path.file_name().and_then(|name| name.to_str());
     let mut compiler = Compiler {
+        defers,
+        imports: file_name == Some(IMPORT_EVAL),
         next_global: prelude_globals,
         next_module: 1,
         library,
@@ -549,6 +660,19 @@ fn compile_now(path: &Path, text: &Arc<str>, eval: &EvalLoader, wrapper: bool, k
     let script = kind.is_some();
     let shape = if wrapper { Shape::Wrapper } else if script { Shape::Script } else { Shape::Eval };
     let mut source = compiler.sources.parse_as(shape, path, text.clone(), None, true)?;
+    // It may link to the program's modules, and add to them. A file `require` loads that
+    // imports nothing cannot: numbered on its own, its code can be kept for another run.
+    let shares = !wrapper || source.imports;
+    if shares {
+        let modules = eval.modules.borrow().clone();
+        if modules.first_global != 0 {
+            prelude_globals = modules.first_global;
+            compiler.next_global = modules.next_global;
+            compiler.next_module = modules.next_module;
+        }
+        compiler.loaded = Some(modules);
+        compiler.keeps = compiler.compiles_later();
+    }
     // Parsing made a classic script sloppy unless its directive prologue says otherwise.
     source.script = script;
     // Strict eval code has a variable environment of its own: nothing to publish.
@@ -600,19 +724,30 @@ fn compile_now(path: &Path, text: &Arc<str>, eval: &EvalLoader, wrapper: bool, k
     // A classic `vm` script's frames name its `filename` as given (`REPL1`,
     // `evalmachine.<anonymous>`), as V8's do.
     let shown = if script { path.display().to_string() } else { shown(path) };
-    let entry = compiler.add(None, source, location.parent().map(Path::to_owned))?;
+    let referrer = referrer.map(|file| match file.to_str().filter(|file| file.starts_with("file:")) {
+        Some(url) => url::Url::parse(url).ok().and_then(|url| crate::modules::file_path(&url)).unwrap_or(location.clone()),
+        None => file.to_owned(),
+    });
+    let location = referrer.unwrap_or(location);
+    let entry = compiler.add(None, source, location.parent().map(Path::to_owned));
+    *deferrable = compiler.deferrable;
+    let entry = entry?;
     // `require()` of an ES module: link the facade (`__esModule` beside a default) before
     // the module runs. A plain `import *` would hand back the namespace without it.
-    if path.file_name().and_then(|name| name.to_str()) == Some(REQUIRE_ESM_EVAL) {
+    if file_name == Some(REQUIRE_ESM_EVAL) {
         compiler.link_require_facade(entry);
     }
     compiler.units[entry].path = Some(location);
     compiler.link_and_compile(entry)?;
     compiler.version_set = true;
-    let alone = compiler.units.iter().all(|unit| {
-        compiler.units.len() == 1 && unit.dynamic.imports.is_empty() && unit.dynamic.meta.is_none() && unit.created_requires.is_none()
+    let alone = !shares && compiler.units.len() == 1 && compiler.units[entry].created_requires.is_none();
+    let shares = shares.then(|| {
+        let mut shares = Shares::default();
+        *eval.modules.borrow_mut() = Arc::new(compiler.loaded_modules(Some(&mut shares)));
+        shares
     });
     let mut left = std::mem::take(&mut compiler.late);
+    let entry_id = compiler.units[entry].id.clone();
     let units: Vec<_> = std::mem::take(&mut compiler.units)
         .into_iter()
         .enumerate()
@@ -632,11 +767,13 @@ fn compile_now(path: &Path, text: &Arc<str>, eval: &EvalLoader, wrapper: bool, k
     let late = (!units.is_empty()).then(|| Box::new(late::LateUnits { units, file: shown.clone() }) as Box<dyn FunctionSource>);
     let mut module = compiler.finish_with_jobs(Some(JOBS));
     for function in &mut module.functions {
-        if !function.file.is_empty() {
+        // Those of modules it loads are in files of their own.
+        let own = function.name.split_once(':').is_none_or(|(unit, _)| unit == entry_id);
+        if own && !function.file.is_empty() {
             function.file = shown.clone();
         }
     }
-    Ok((Evaluated { module, prelude_globals, late, file: shown, text }, alone))
+    Ok((Evaluated { module, prelude_globals, late, file: shown, text, shares }, alone))
 }
 
 /// A `var` declaration that copies a classic script's bindings out, without changing

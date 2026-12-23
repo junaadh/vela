@@ -1438,6 +1438,7 @@ E('ERR_MISSING_ARGS',
     return `${msg} must be specified`;
   }, TypeError);
 E('ERR_MISSING_OPTION', '%s is required', TypeError);
+E('ERR_MODULE_NOT_FOUND', '%s', Error);
 E('ERR_MULTIPLE_CALLBACK', 'Callback called multiple times', Error);
 E('ERR_NO_CRYPTO',
   'Node.js is not compiled with OpenSSL crypto support', Error);
@@ -1540,6 +1541,8 @@ E('ERR_UNHANDLED_ERROR',
     if (err === undefined) return msg;
     return `${msg} (${err})`;
   }, Error);
+E('ERR_PACKAGE_IMPORT_NOT_DEFINED', '%s', TypeError);
+E('ERR_PACKAGE_PATH_NOT_EXPORTED', '%s', Error);
 E('ERR_PERFORMANCE_INVALID_TIMESTAMP',
   '%s is not a valid timestamp', TypeError);
 E('ERR_PERFORMANCE_MEASURE_INVALID_OPTIONS', '%s', TypeError);
@@ -1569,6 +1572,12 @@ E('ERR_HTTP_SOCKET_ENCODING', 'Changing the socket encoding is not allowed per R
 E('ERR_HTTP_TRAILER_INVALID', 'Trailers are invalid with this transfer encoding', Error);
 E('ERR_INVALID_FD', '"fd" must be a positive integer: %s', RangeError);
 E('ERR_TTY_INIT_FAILED', 'TTY initialization failed', SystemError);
+E('ERR_IMPORT_ATTRIBUTE_MISSING', '%s', TypeError);
+E('ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE', '%s', TypeError);
+E('ERR_IMPORT_ATTRIBUTE_UNSUPPORTED', '%s', TypeError);
+E('ERR_INVALID_MODULE_SPECIFIER', '%s', TypeError);
+E('ERR_INVALID_PACKAGE_CONFIG', '%s', Error);
+E('ERR_INVALID_PACKAGE_TARGET', '%s', Error);
 E('ERR_INVALID_PROTOCOL', 'Protocol "%s" not supported. Expected "%s"', TypeError);
 E('ERR_CRYPTO_INVALID_DIGEST', 'Invalid digest: %s', TypeError);
 E('ERR_CRYPTO_SIGN_KEY_REQUIRED', 'No key provided to sign', Error);
@@ -1587,5 +1596,8 @@ E('ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET',
 E('ERR_UNESCAPED_CHARACTERS', '%s contains unescaped characters', TypeError);
 E('ERR_UNKNOWN_BUILTIN_MODULE', 'No such built-in module: %s', Error);
 E('ERR_UNKNOWN_ENCODING', 'Unknown encoding: %s', TypeError);
+E('ERR_UNKNOWN_FILE_EXTENSION', '%s', TypeError);
 E('ERR_UNKNOWN_SIGNAL', 'Unknown signal: %s', TypeError, HideStackFramesError);
+E('ERR_UNSUPPORTED_DIR_IMPORT', '%s', Error);
+E('ERR_UNSUPPORTED_ESM_URL_SCHEME', '%s', Error);
 E('ERR_USE_AFTER_CLOSE', '%s was closed', Error);

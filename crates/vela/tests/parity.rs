@@ -729,11 +729,9 @@ fn a_spread_inside_a_concatenation_keeps_the_typed_copy_valid() {
 
 #[test]
 fn dynamic_import_and_import_meta() {
-    // Node rejects the last `import()` only if there is no such file: Vela, which loads
-    // modules when it compiles, rejects every specifier it cannot see.
     agree(
         "dynamic/main.mjs",
-        "start | after call | micro | dep runs | 1Ddefault,xtrue | via then | 3,undefined | ERR_MODULE_NOT_FOUND Cannot find module '/main.mjs | string | true | true | true | true | true | node:fs | node:fs | true | dirname,filename,main,resolve,url |  | true | Error",
+        "start | after call | micro | dep runs | 1Ddefault,xtrue | via then | 3,undefined | ERR_MODULE_NOT_FOUND Cannot find module '/main.mjs | string | true | true | true | true | true | node:fs | node:fs | true | dirname,filename,main,resolve,url |  | true",
     );
 }
 

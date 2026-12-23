@@ -1446,8 +1446,7 @@ pub(crate) fn lower_onto(mut out: Lowered, module: &Module) -> Result<Lowered, R
 /// The first has id `first`. One without blocks stays a stub.
 pub(crate) fn lower_dynamic(
     functions: &[Function],
-    names: &crate::FastMap<String, u32>,
-    main: &crate::FastMap<String, u32>,
+    names: &[&crate::FastMap<String, u32>],
     first: u32,
 ) -> Result<Lowered, RunError> {
     let mut out = Lowered::fresh();
@@ -1469,7 +1468,7 @@ pub(crate) fn lower_dynamic(
             out.funcs.push(FuncInfo::later(function));
             continue;
         }
-        let info = FunctionLowering::new(function, &mut out, &mut import_ids, &[names, main], first)?.run()?;
+        let info = FunctionLowering::new(function, &mut out, &mut import_ids, names, first)?.run()?;
         out.debug.function(function, info.entry);
         out.funcs.push(info);
     }

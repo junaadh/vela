@@ -20,7 +20,7 @@ import { setHost as setLoaderHost } from 'node:internal/modules/cjs/loader';
 import { emitWarning, onWarning } from 'node:internal/process/warning';
 import { parseFileMode, validateInteger, validateString } from 'node:internal/validators';
 import { load as hostLoadAddon, setLibrary, version as napiVersion } from 'vela:addons';
-import { compileWrapper, evalCode as hostEvalCode, evalFunction as hostEvalFunction, evalGlobal as hostEvalGlobal, evalScript as hostEvalScript, resolveImport, resolveRequire as hostResolveRequire } from 'vela:eval';
+import { compileWrapper, evalCode as hostEvalCode, evalFunction as hostEvalFunction, evalGlobal as hostEvalGlobal, evalScript as hostEvalScript, resolveRequire as hostResolveRequire } from 'vela:eval';
 import {
   abort as hostAbort,
   arch,
@@ -1025,7 +1025,9 @@ const checkStringsCodeGen = (globalThis as Record<string, unknown>).__velaCheckS
 // Runtime `eval` and `Function` support backed by `vela:eval`.
 ObjectDefineProperty(globalThis, '__velaResolveImport', {
   __proto__: null,
-  value: resolveImport,
+  value: (specifier: string, parent: string, type?: string): string =>
+    (require('node:internal/modules/esm/resolve') as { resolve: (specifier: string, parent: string, type?: string) => string })
+      .resolve(specifier, parent, type),
   configurable: true,
 });
 ObjectDefineProperty(globalThis, '__velaEvalCode', {

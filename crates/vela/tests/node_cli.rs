@@ -1360,3 +1360,19 @@ fn http_behaves_as_in_node() {
 fn built_ins_have_the_frames_node_shows() {
     fixture_agrees("builtin_frames", include_str!("fixtures/builtin_frames.txt"));
 }
+
+/// `import()` of a name only running tells: one instance of each module whoever asks,
+/// cycles, URLs, whose `import()` it is, options and errors. The expected output is Node's.
+#[test]
+fn computed_import_shares_modules_as_node_does() {
+    let run = |main: &str| {
+        let output = vela().args(["--no-warnings", &format!("tests/fixtures/computed_import/{main}.mjs")]).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(run("main"), include_str!("fixtures/computed_import.txt"));
+    // The entry in a cycle, with and without a top-level `await`.
+    let ring = "main b ReferenceError\nring c\nring b ReferenceError\nring a\nmain a\n";
+    assert_eq!(run("main_ring"), ring);
+    assert_eq!(run("main_ring_sync"), ring);
+}

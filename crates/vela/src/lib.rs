@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use vela_front::lint::repl::ScriptKind;
 use vela_host::{Completion, Module, Registry};
 pub use vela_host::{
@@ -120,7 +120,6 @@ fn evaluate(
 }
 
 /// With `script`, a classic script of that kind, run within those bounds.
-
 fn evaluate_script(
     cx: &mut Cx,
     loader: &vela_front::lint::repl::EvalLoader,
@@ -129,14 +128,31 @@ fn evaluate_script(
     wrapper: bool,
     script: Option<(ScriptKind, Bounds)>,
 ) -> Result<Result<JsValue, Throw>, Box<vela_front::CompileError>> {
-    let kind = script.as_ref().map(|(kind, _)| *kind);
-    let compiled = vela_front::lint::repl::compile_eval_script(Path::new(file), code, loader, wrapper, kind)?;
+    let compiled = compile_script(cx, loader, code, file, wrapper, script.as_ref().map(|(kind, _)| *kind))?;
     vela_vm::note_eval_source(compiled.file, compiled.text);
-    let run = |cx: &mut Cx| cx.eval_ir_module(compiled.module, compiled.prelude_globals, compiled.late);
+    let run = |cx: &mut Cx| cx.eval_ir_module(compiled.module, compiled.prelude_globals, compiled.late, compiled.shares);
     Ok(match script {
         Some((_, bounds)) if bounds.any() => bounded(cx, bounds, run),
         _ => run(cx),
     })
+}
+
+/// Whether `code` may ask whose it is, as an `import()` in evaluated code does.
+fn asks_caller(code: &str) -> bool {
+    code.contains("import")
+}
+
+fn compile_script(
+    cx: &Cx,
+    loader: &vela_front::lint::repl::EvalLoader,
+    code: &str,
+    file: &str,
+    wrapper: bool,
+    kind: Option<ScriptKind>,
+) -> Result<vela_front::lint::repl::Evaluated, Box<vela_front::CompileError>> {
+    let evaluated = file == EVAL_FILE && asks_caller(code);
+    let referrer = evaluated.then(|| cx.caller_file()).flatten().map(PathBuf::from);
+    vela_front::lint::repl::compile_eval_script(Path::new(file), code, loader, wrapper, kind, referrer.as_deref())
 }
 
 /// What `vm` runs a script with.
@@ -199,6 +215,24 @@ fn bounded(cx: &mut Cx, bounds: Bounds, run: impl FnOnce(&mut Cx) -> Result<JsVa
     let code = cx.string(code)?;
     cx.set(error, "code", code)?;
     Err(Throw::Value(error.value()))
+}
+
+/// What code that does not compile throws: Node's error for a module that is not there, else
+/// a `SyntaxError` of what is wrong, then where.
+fn compile_error(cx: &mut Cx, error: Box<vela_front::CompileError>) -> Throw {
+    let Some(thrown) = error.thrown else { return syntax_error(error) };
+    let kind = match thrown.code {
+        None => ErrorKind::SyntaxError,
+        Some(_) if thrown.type_error => ErrorKind::TypeError,
+        Some(_) => ErrorKind::Error,
+    };
+    let Some(code) = thrown.code else { return Throw::Error { kind, message: thrown.message } };
+    let made = cx.new_error(kind, &thrown.message).and_then(|made| {
+        let code = cx.string(code)?;
+        cx.set(made, "code", code)?;
+        Ok(Throw::Value(made.value()))
+    });
+    made.unwrap_or_else(|failed| failed)
 }
 
 /// The `SyntaxError` for code that does not compile: what is wrong, then where.
@@ -265,9 +299,15 @@ impl Rt {
         let [imports, requires, loader, scripts, globals, functions, wrappers] = std::array::from_fn(|_| self.runtime_loader.clone());
         self.host
             .module("vela:eval")
-            .function("resolveImport", move |specifier: String, filename: String| {
+            // The URL, or why there is none: the error's code and message. `kind`: the
+            // `type` attribute, `""` without one; none for `import.meta.resolve`.
+            .function("resolveImport", move |specifier: String, filename: String, kind: Option<String>| -> Vec<String> {
                 let loader = imports.borrow();
-                vela_front::resolve_import_url(loader.config(), loader.files(), &specifier, &filename).unwrap_or_default()
+                let kind = kind.as_deref().map(|kind| Some(kind).filter(|kind| !kind.is_empty()));
+                match vela_front::resolve_import(loader.config(), loader.files(), &specifier, &filename, kind) {
+                    Ok(url) => vec![url],
+                    Err(problem) => vec![problem.code.into(), problem.message],
+                }
             })
             .expect("resolveImport registers once")
             .function("resolveRequire", move |specifier: String, parent_dir: String| {
@@ -277,7 +317,7 @@ impl Rt {
             .expect("resolveRequire registers once")
             .function("evalCode", move |cx: &mut Cx, code: String, filename: Option<String>| -> Result<JsValue, Throw> {
                 let file = filename.as_deref().unwrap_or(EVAL_FILE);
-                evaluate(cx, &loader.borrow(), &code, file, false).map_err(syntax_error)?
+                evaluate(cx, &loader.borrow(), &code, file, false).map_err(|error| compile_error(cx, error))?
             })
             .expect("evalCode registers once")
             .function(
@@ -299,7 +339,7 @@ impl Rt {
             // lexical bindings are its own.
             .function("evalGlobal", move |cx: &mut Cx, code: String| -> Result<JsValue, Throw> {
                 let script = Some((ScriptKind::IndirectEval, Bounds::default()));
-                evaluate_script(cx, &globals.borrow(), &code, EVAL_FILE, false, script).map_err(syntax_error)?
+                evaluate_script(cx, &globals.borrow(), &code, EVAL_FILE, false, script).map_err(|error| compile_error(cx, error))?
             })
             .expect("evalGlobal registers once")
             // `Function` and its kin, whose `code` is one function expression: nothing at the
@@ -313,12 +353,11 @@ impl Rt {
                     return Ok(None);
                 }
                 let kind = Some(ScriptKind::IndirectEval);
-                let compiled = vela_front::lint::repl::compile_eval_script(Path::new(EVAL_FILE), &code, &functions.borrow(), false, kind)
-                    .map_err(syntax_error)?;
+                let compiled = compile_script(cx, &functions.borrow(), &code, EVAL_FILE, false, kind).map_err(|error| compile_error(cx, error))?;
                 vela_vm::note_eval_source(compiled.file, compiled.text.clone());
-                let loaded = cx.load_ir_module(compiled.module, compiled.prelude_globals, compiled.late)?;
+                let loaded = cx.load_ir_module(compiled.module, compiled.prelude_globals, compiled.late, compiled.shares)?;
                 // A template's strings belong to the one function that has it.
-                if !code.contains('`') && code.len() <= KEPT_CODE {
+                if !code.contains('`') && !asks_caller(&code) && code.len() <= KEPT_CODE {
                     let mut made = made.borrow_mut();
                     if made.len() >= KEPT_FUNCTIONS {
                         made.clear();
@@ -332,7 +371,7 @@ impl Rt {
                 match evaluate(cx, &wrappers.borrow(), &code, &filename, true) {
                     Ok(function) => function.map(Some),
                     Err(error) if error.module_syntax => Ok(None),
-                    Err(error) => Err(syntax_error(error)),
+                    Err(error) => Err(compile_error(cx, error)),
                 }
             })
             .expect("vela:eval registers once");
@@ -451,15 +490,17 @@ impl Rt {
     /// A compiled program ready to run, linked with the prelude when it uses it. The
     /// prelude is lowered once per process and shared.
     pub fn link(&self, compiled: vela_front::Compiled) -> Result<Program, Error> {
-        if !compiled.prelude {
+        let mut program = if !compiled.prelude {
             return Ok(Program::new(compiled.module)?);
-        }
-        // A base of its own, read from the embedded bytes (little is read up front):
-        // nothing to copy.
-        if let Some(base) = vela_vm::Base::from_bytes(PRELUDE_BASE) {
-            return Ok(Program::link_owned(base, compiled.module)?);
-        }
-        Ok(Program::link(prelude_base(self)?, compiled.module)?)
+        } else if let Some(base) = vela_vm::Base::from_bytes(PRELUDE_BASE) {
+            // A base of its own, read from the embedded bytes (little is read up front):
+            // nothing to copy.
+            Program::link_owned(base, compiled.module)?
+        } else {
+            Program::link(prelude_base(self)?, compiled.module)?
+        };
+        program.keep(compiled.modules);
+        Ok(program)
     }
 
     /// Runs the program at `path` and its event loop until nothing keeps it alive: its

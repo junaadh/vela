@@ -29,15 +29,91 @@ use vela_ir::*;
 pub use lint::{Diagnostic, Level, LintConfig};
 pub use packages::{Files, LoaderConfig};
 
-/// Resolve a computed bare specifier using the same package rules as an ESM import.
-pub fn resolve_import_url(loader: &LoaderConfig, files: &Files, specifier: &str, filename: &str) -> Option<String> {
-    if packages::is_builtin(specifier) {
-        return Some(format!("node:{specifier}"));
+/// Why Node refuses an `import()`.
+pub struct ImportProblem {
+    pub code: &'static str,
+    pub message: String,
+}
+
+/// The URL `import(specifier)` in file `filename` loads, by which the registry of modules
+/// knows it, as Node's ESM loader resolves it. `kind`: the `type` its attributes give, or
+/// for `import.meta.resolve`, which does not look at the file, `None`.
+pub fn resolve_import(
+    loader: &LoaderConfig,
+    files: &Files,
+    specifier: &str,
+    filename: &str,
+    kind: Option<Option<&str>>,
+) -> std::result::Result<String, ImportProblem> {
+    let refused = |code, message| Err(ImportProblem { code, message });
+    let is_host = |name: &str| loader.hosts.as_ref().is_some_and(|hosts| hosts.iter().any(|host| host == name));
+    let name = specifier.strip_prefix("node:").unwrap_or(specifier);
+    if packages::BUILTINS.contains(&name) && !is_host(specifier) {
+        return Ok(format!("node:{name}"));
     }
-    let dir = std::path::Path::new(filename).parent()?;
-    let conditions = packages::conditions(packages::Mode::Import, true, loader);
-    let path = packages::resolve(files, specifier, dir, packages::Mode::Import, &conditions, loader.preserve_symlinks, false).ok()??;
-    Some(modules::file_url(&path.display().to_string()))
+    if is_host(specifier) || loader.host_sources.contains_key(specifier) && !specifier.starts_with("node:internal/") {
+        return Ok(specifier.into());
+    }
+    if specifier.starts_with("node:") {
+        return refused("ERR_UNKNOWN_BUILTIN_MODULE", format!("No such built-in module: {specifier}"));
+    }
+    let parent = Path::new(filename);
+    let failed = |problem: packages::Problem| ImportProblem {
+        code: problem.code,
+        message: problem.text(packages::Mode::Import, parent),
+    };
+    let dir = parent.parent().unwrap_or(Path::new("/"));
+    let (path, query) = if modules::is_relative(specifier) {
+        match modules::resolve_import(dir, specifier, modules::guesses_extensions(Some(parent))).map_err(failed)? {
+            (modules::Found::Code(path), query) => (files.module_path(path, loader.preserve_symlinks), query),
+            (modules::Found::Types(path), _) => {
+                let message = format!("'{specifier}' has only type declarations ({}): nothing to import at run time", path.display());
+                return refused("ERR_MODULE_NOT_FOUND", message);
+            }
+        }
+    } else if specifier.is_empty() {
+        return refused("ERR_MODULE_NOT_FOUND", format!("Cannot find package '' imported from {filename}"));
+    } else if modules::data_module(specifier).is_some() {
+        return Ok(specifier.into());
+    } else if let Ok(url) = url::Url::parse(specifier) {
+        let known = if matches!(url.scheme(), "http" | "https") { "file and data are" } else { "file, data, and node are" };
+        let message = format!("Only URLs with a scheme in: {known} supported by the default ESM loader. Received protocol '{}:'", url.scheme());
+        return refused("ERR_UNSUPPORTED_ESM_URL_SCHEME", message);
+    } else {
+        let conditions = packages::conditions(packages::Mode::Import, true, loader);
+        let found = packages::resolve(files, specifier, dir, packages::Mode::Import, &conditions, loader.preserve_symlinks, false);
+        match found.map_err(failed)? {
+            Some(path) => (path, String::new()),
+            None => {
+                let message = format!("Cannot find package '{specifier}' imported from {filename}");
+                return refused("ERR_MODULE_NOT_FOUND", message);
+            }
+        }
+    };
+    let url = modules::file_url(&path.display().to_string()) + &query;
+    let Some(kind) = kind else { return Ok(url) };
+    let json = match path.extension().map(|extension| extension.to_string_lossy()).as_deref() {
+        None | Some("js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts" | "tsx" | "node") => false,
+        Some("json") => true,
+        Some(other) => {
+            let message = format!("Unknown file extension \".{other}\" for {}", path.display());
+            return refused("ERR_UNKNOWN_FILE_EXTENSION", message);
+        }
+    };
+    match kind {
+        Some("json") if !json => {
+            refused("ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE", format!("Module \"{url}\" is not of type \"json\""))
+        }
+        None if json => {
+            let message = format!("Module \"{url}\" needs an import attribute of \"type: json\"");
+            refused("ERR_IMPORT_ATTRIBUTE_MISSING", message)
+        }
+        None | Some("json") => Ok(url),
+        Some(other) => {
+            let message = format!("Import attribute \"type\" with value \"{other}\" is not supported in {url}");
+            refused("ERR_IMPORT_ATTRIBUTE_UNSUPPORTED", message)
+        }
+    }
 }
 
 /// Resolve a CommonJS `require()` / `require.resolve()` specifier from `parent_dir`
@@ -79,6 +155,9 @@ pub const ENTRY: &str = "@entry";
 /// links that eval with the same facade as a static `require`, so the name is part of
 /// the linker, not a label.
 pub const REQUIRE_ESM_EVAL: &str = "<require-esm>.mjs";
+/// Filename of the `eval` a computed `import(x)` becomes: `import("url")`, of the module it
+/// resolved to.
+pub const IMPORT_EVAL: &str = "<import>.mjs";
 /// What the host module `vela:eval` has.
 pub const EVAL_EXPORTS: [&str; 7] = ["compileWrapper", "evalCode", "evalFunction", "evalGlobal", "evalScript", "resolveImport", "resolveRequire"];
 /// `APPLY(f, this, args)`: calls `f` with `this` and the array `args`, for the host.
@@ -113,6 +192,28 @@ pub struct CompileError {
     pub help: Option<String>,
     /// CommonJS code that does not parse, but would as an ES module.
     pub module_syntax: bool,
+    /// What Node throws for it, when the code is compiled as the program runs and that is
+    /// not a `SyntaxError` with this message.
+    pub thrown: Option<Thrown>,
+}
+
+/// See `CompileError::thrown`.
+#[derive(Clone, Debug)]
+pub struct Thrown {
+    /// The error's `code`; `None` for a `SyntaxError`.
+    pub code: Option<&'static str>,
+    pub message: String,
+    pub type_error: bool,
+}
+
+impl Thrown {
+    fn of(problem: &packages::Problem, parent: Option<&Path>) -> Option<Self> {
+        Some(Self {
+            code: Some(problem.code),
+            message: problem.text(packages::Mode::Import, parent.unwrap_or(Path::new(""))),
+            type_error: problem.type_error,
+        })
+    }
 }
 
 impl fmt::Display for CompileError {
@@ -201,6 +302,8 @@ struct Source {
     new_target: bool,
     /// There may be something for [`modules::dynamic_imports`] to rewrite.
     dynamic: bool,
+    /// `import(...)` or `import.meta` is there.
+    imports: bool,
     /// A CommonJS module or classic script without `"use strict"`. Node runs those
     /// sloppily, so `delete name` is allowed and returns whether the binding went away.
     sloppy: bool,
@@ -354,6 +457,7 @@ impl Sources {
             assigned: HashSet::new(),
             new_target: false,
             dynamic: true,
+            imports: true,
             sloppy: false,
             script: false,
             evaluated: matches!(shape, Shape::Eval | Shape::Script),
@@ -481,6 +585,7 @@ impl Sources {
         // The helpers of lowered syntax may read it too.
         source.new_target = special.new_target || special.decorators || special.using;
         source.dynamic = special.dynamic;
+        source.imports = special.imports;
         if let Some((span, reason)) = special.invalid_regex {
             return Err(source.error(Some(span), format!("SyntaxError: {reason}")));
         }
@@ -792,6 +897,7 @@ impl Source {
             span,
             text: Some(self.text.clone()),
             module_syntax: false,
+            thrown: None,
         })
     }
 }
@@ -878,6 +984,11 @@ struct Unit {
     json: HashSet<String>,
     /// Its file, for `__filename` and `__dirname`.
     path: Option<PathBuf>,
+    /// What its URL has after the path (`?a#b`): with another it is another module.
+    query: String,
+    /// A module of the running program ([lint::repl::LoadedModules]): compiled, and
+    /// perhaps run, before; this program links to it.
+    loaded: bool,
     /// The host module it is the source of (see `LoaderConfig::host_sources`): an
     /// import of that name in it is the host's own module.
     host: Option<String>,
@@ -897,6 +1008,18 @@ struct Unit {
     /// An ES module that calls `createRequire`: what the `require`s it makes are
     /// called with (see `modules::created_requires`).
     created_requires: Option<Vec<String>>,
+}
+
+impl Unit {
+    /// The modules its static imports run first, in order.
+    fn dependencies(&self) -> impl Iterator<Item = usize> + '_ {
+        self.requests.iter().filter(|(specifier, _)| !self.lazy.contains(specifier)).filter_map(|(specifier, _)| {
+            match self.resolved.get(specifier) {
+                Some(Dependency::Module(dependency)) => Some(*dependency),
+                _ => None,
+            }
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -936,7 +1059,7 @@ enum Binds {
 enum Found {
     /// Its module.
     Loaded(usize),
-    Parsed(PathBuf, Source),
+    Parsed((PathBuf, String), Source),
 }
 
 enum Dependency {
@@ -1104,21 +1227,53 @@ fn rename_host_value(statements: &mut [ast::Stmt], global: &str) {
     }
 }
 
+/// The callee of an `import(x)` in `parent` that is resolved when it runs.
+fn import_computed(parent: &str) -> String {
+    format!("(specifier, options) => $$vela_dynamic_import_computed(specifier, options, {})", modules::quote(parent))
+}
+
 /// Module `index` and its dependencies, dependencies first, each once.
 fn evaluation_order(units: &[Unit], index: usize, visited: &mut HashSet<usize>, order: &mut Vec<usize>) {
     if !visited.insert(index) {
         return;
     }
-    let unit = &units[index];
-    for (specifier, _) in &unit.requests {
-        if unit.lazy.contains(specifier) {
-            continue;
-        }
-        if let Some(Dependency::Module(dependency)) = unit.resolved.get(specifier) {
-            evaluation_order(units, *dependency, visited, order);
-        }
+    for dependency in units[index].dependencies() {
+        evaluation_order(units, dependency, visited, order);
     }
     order.push(index);
+}
+
+/// For each module of `order` ([evaluation_order]'s), the module its import cycle was
+/// reached by, which runs last of them: itself when it is in none.
+fn cycle_roots(units: &[Unit], order: &[usize]) -> HashMap<usize, usize> {
+    let mut importers: HashMap<usize, Vec<usize>> = HashMap::new();
+    for &index in order {
+        for dependency in units[index].dependencies() {
+            importers.entry(dependency).or_default().push(index);
+        }
+    }
+    let mut roots = HashMap::new();
+    for &root in order.iter().rev() {
+        let mut stack = vec![root];
+        while let Some(index) = stack.pop() {
+            if let std::collections::hash_map::Entry::Vacant(entry) = roots.entry(index) {
+                entry.insert(root);
+                stack.extend(importers.get(&index).into_iter().flatten());
+            }
+        }
+    }
+    roots
+}
+
+/// A module in the order `evaluateModules` runs them.
+struct ModuleRun {
+    init: String,
+    /// It has an `await` at its top level.
+    awaits: bool,
+    /// What it imports, by position in the order.
+    dependencies: Vec<usize>,
+    /// The URL the registry of modules has it by, if it is a file.
+    url: String,
 }
 
 #[derive(Default)]
@@ -1128,7 +1283,19 @@ struct Compiler<'a> {
     target: target::Target,
     /// Every module of the program, in load order.
     units: Vec<Unit>,
-    by_path: HashMap<PathBuf, usize>,
+    /// Those that are files, by path and `Unit::query`.
+    by_path: HashMap<(PathBuf, String), usize>,
+    /// The modules of the program this one is added to.
+    loaded: Option<Arc<lint::repl::LoadedModules>>,
+    /// More code may be compiled while this runs, which can ask for any module here.
+    keeps: bool,
+    /// Leaves what `import("literal")` asks for until it runs: something it needs did not
+    /// compile, and then that `import()` fails, not the program.
+    defers: bool,
+    /// Something is there for `defers` to leave.
+    deferrable: bool,
+    /// The entry is the one `import("url")` a computed `import(x)` became.
+    imports: bool,
     sources: Sources,
     /// The units of host modules with sources, by name.
     by_host: HashMap<String, usize>,
@@ -1138,7 +1305,7 @@ struct Compiler<'a> {
     /// With a top-level `await` in the graph, the modules' initializers in evaluation
     /// order, whether each awaits at its top level, and each one's dependencies (by
     /// position in this list): what `evaluateModules` runs.
-    module_plan: Option<Vec<(String, bool, Vec<usize>)>>,
+    module_plan: Option<Vec<ModuleRun>>,
     next_module: usize,
     /// Globals numbered so far, across modules.
     next_global: u32,
@@ -1238,8 +1405,7 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%dynamic_import", "dynamicImport"),
     ("%dynamic_import_failed", "dynamicImportFailed"),
     ("%dynamic_import_graph", "dynamicImportGraph"),
-    ("%dynamic_import_missing", "dynamicImportMissing"),
-    ("%dynamic_import_unknown", "dynamicImportUnknown"),
+    ("%dynamic_import_computed", "dynamicImportComputed"),
     ("%make_import_meta", "makeImportMeta"),
     ("%name_by_key", "nameByKeyGlobal"),
     ("%delete_strict", "deleteStrict"),
@@ -1624,6 +1790,8 @@ pub struct Compiled {
     /// When the program uses the [Library]: what it was compiled with, should its
     /// functions have to be compiled (see [Compiled::into_module]).
     library: Option<Box<(LoaderConfig, Options)>>,
+    /// Its modules, for code compiled while it runs.
+    pub modules: lint::repl::LoadedModules,
 }
 
 /// The prelude compiled on its own, the same for every program: what a program compiled
@@ -2147,84 +2315,59 @@ pub fn compile(
     target: &TargetConfig,
     loader: &LoaderConfig,
 ) -> Result<Compiled> {
+    compile_program(path, content, options, lints, target, loader, false).or_else(|(error, deferrable)| match deferrable {
+        // What failed may be a module only an `import()` asks for.
+        true => compile_program(path, content, options, lints, target, loader, true).map_err(|(error, _)| error),
+        false => Err(error),
+    })
+}
+
+/// [compile], with `Compiler::defers`; whether that could help comes with the error.
+fn compile_program(
+    path: &Path,
+    content: Option<&str>,
+    options: Options,
+    lints: &LintConfig,
+    target: &TargetConfig,
+    loader: &LoaderConfig,
+    defers: bool,
+) -> std::result::Result<Compiled, (Box<CompileError>, bool)> {
     // Resolve the target before following npm bin links so workspace engines apply.
     let dir = match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
         _ => PathBuf::from("."),
     };
     let target = target::Target::resolve(&dir, target).map_err(|(manifest, message)| {
-        Box::new(CompileError {
-            source: manifest.map_or_else(|| "the command line".into(), |path| path.display().to_string()),
-            message,
-            ..Default::default()
-        })
+        let source = manifest.map_or_else(|| "the command line".into(), |path| path.display().to_string());
+        (Box::new(CompileError { source, message, ..Default::default() }), false)
     })?;
     let mut compiler = Compiler {
         options,
         target,
         lint_settings: Some(lints.clone()),
-
         loader,
+        defers,
         // The prelude's globals come first (see `Prelude`).
-        next_global: Prelude::shared()?.next_global,
+        next_global: Prelude::shared().map_err(|error| (error, false))?.next_global,
         ..Default::default()
     };
+    compiler.keeps = compiler.compiles_later();
     compiler.sources.watch = loader.on_load;
     // Then the library's, when this program can link against it.
     if let Some(library) = Library::shared().filter(|library| library.fits(loader, options)) {
         compiler.library = Some(library);
         compiler.next_global = library.next_global;
     }
-    let entry = match content {
-        Some(content) => {
-            let source = compiler.sources.parse(path, content.into(), Some(compiler.target), true)?;
-            let base = path.parent().filter(|dir| dir.is_dir()).map(Path::to_path_buf);
-            compiler.add(None, source, base)?
-        }
-        None => compiler.load_entry(path)?,
-    };
-    // Separate roots keep the main module's identity, source positions and
-    // resolution base intact. Node runs all requires before the first import.
-    if !loader.require.is_empty() || !loader.import.is_empty() {
-        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let mut preload = |name: &str, code: String| -> Result<()> {
-            let mut source = compiler.sources.parse(&cwd.join(name), code.into(), None, true)?;
-            source.wants_prelude = true;
-            let index = compiler.add(None, source, Some(cwd.clone()))?;
-            compiler.preloads.push(index);
-            Ok(())
-        };
-        // The CommonJS cache keys the wrapper by filename. Use one parent
-        // for all requires, just as Node's Module._preloadModules does.
-        if !loader.require.is_empty() {
-            let code = loader.require.iter()
-                .map(|specifier| format!("require({});\n", modules::quote(specifier)))
-                .collect();
-            preload("[preload].cjs", code)?;
-        }
-        for specifier in &loader.import {
-            preload("[preload].mjs", format!("import {};", modules::quote(specifier)))?;
-        }
-    }
-    // Node's bootstrap sets up what the prelude holds (`process`): a program that does not
-    // use the prelude has nothing for it to set up.
-    if loader.host_sources.contains_key(BOOTSTRAP) && compiler.units.iter().any(|unit| unit.source.wants_prelude) {
-        compiler.bootstrap = Some(compiler.host_source(BOOTSTRAP)?);
-    }
-    compiler.link_and_compile(entry)?;
-    if let Some(settings) = &compiler.lint_settings {
-        compiler.diagnostics.extend(compiler.sources.diagnostics(settings));
-    }
-    let diagnostics = std::mem::take(&mut compiler.diagnostics);
+    compiler.program(path, content).map_err(|error| (error, compiler.deferrable && !defers))?;
     // The library's code is in the prelude's bytecode: a program using it links with it.
     let library = compiler.library_used.then(|| Box::new((loader.clone(), options)));
-    let prelude = compiler.linked_prelude.is_some() || library.is_some();
     Ok(Compiled {
         entry_commonjs: compiler.entry_commonjs,
-        module: compiler.finish(),
-        prelude,
-        diagnostics,
+        prelude: compiler.linked_prelude.is_some() || library.is_some(),
+        diagnostics: std::mem::take(&mut compiler.diagnostics),
         library,
+        modules: compiler.loaded_modules(None),
+        module: compiler.finish(),
     })
 }
 
@@ -2243,6 +2386,7 @@ fn unless_denied(mut compiled: Compiled) -> Result<Module> {
             text: diagnostic.text,
             help: diagnostic.help,
             module_syntax: false,
+            thrown: None,
         })),
         None => Ok(compiled.into_module()),
     }
@@ -2260,24 +2404,99 @@ pub fn compile_file(path: &Path, options: Options) -> Result<Module> {
 }
 
 impl Compiler<'_> {
-    /// Loads the module at `path` and, depth first, what it imports: its index.
-    fn load(&mut self, path: &Path) -> Result<usize> {
-        self.load_as(path, self.loader.preserve_symlinks)
+    /// Loads and links the program at `path` (or `content` as if it were that file).
+    fn program(&mut self, path: &Path, content: Option<&str>) -> Result<()> {
+        let loader = self.loader;
+        let entry = match content {
+            Some(content) => {
+                let source = self.sources.parse(path, content.into(), Some(self.target), true)?;
+                let base = path.parent().filter(|dir| dir.is_dir()).map(Path::to_path_buf);
+                self.add(None, source, base)?
+            }
+            None => self.load_entry(path)?,
+        };
+        // Separate roots keep the main module's identity, source positions and
+        // resolution base intact. Node runs all requires before the first import.
+        if !loader.require.is_empty() || !loader.import.is_empty() {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let mut preload = |name: &str, code: String| -> Result<()> {
+                let mut source = self.sources.parse(&cwd.join(name), code.into(), None, true)?;
+                source.wants_prelude = true;
+                let index = self.add(None, source, Some(cwd.clone()))?;
+                self.preloads.push(index);
+                Ok(())
+            };
+            // The CommonJS cache keys the wrapper by filename. Use one parent
+            // for all requires, just as Node's Module._preloadModules does.
+            if !loader.require.is_empty() {
+                let code = loader.require.iter()
+                    .map(|specifier| format!("require({});\n", modules::quote(specifier)))
+                    .collect();
+                preload("[preload].cjs", code)?;
+            }
+            for specifier in &loader.import {
+                preload("[preload].mjs", format!("import {};", modules::quote(specifier)))?;
+            }
+        }
+        // Node's bootstrap sets up what the prelude holds (`process`): a program that does not
+        // use the prelude has nothing for it to set up.
+        if loader.host_sources.contains_key(BOOTSTRAP) && self.units.iter().any(|unit| unit.source.wants_prelude) {
+            self.bootstrap = Some(self.host_source(BOOTSTRAP)?);
+        }
+        self.link_and_compile(entry)?;
+        if let Some(settings) = &self.lint_settings {
+            self.diagnostics.extend(self.sources.diagnostics(settings));
+        }
+        Ok(())
     }
 
-    /// [`Self::load`], keeping symbolic links in the module's path with `preserve`.
-    fn load_as(&mut self, path: &Path, preserve: bool) -> Result<usize> {
-        match self.parse_file(path, preserve)? {
+    /// Whether the host compiles code as the program runs (`vela:eval`, for Node's modules).
+    fn compiles_later(&self) -> bool {
+        self.is_host("vela:eval") && self.loader.host_sources.contains_key(BOOTSTRAP)
+    }
+
+    /// Loads the module at `path` and, depth first, what it imports: its index.
+    /// `query`: see `Unit::query`.
+    fn load(&mut self, path: &Path, query: &str) -> Result<usize> {
+        match self.parse_file(path, query, self.loader.preserve_symlinks)? {
             Found::Loaded(index) => Ok(index),
-            Found::Parsed(path, source) => {
-                let base = path.parent().map(Path::to_path_buf);
-                self.add(Some(path), source, base)
+            Found::Parsed(key, source) => {
+                let base = key.0.parent().map(Path::to_path_buf);
+                self.add(Some(key), source, base)
             }
         }
     }
 
+    /// The module a `data:` URL holds, whose code is `text`.
+    fn load_data(&mut self, url: &str, text: String) -> Result<usize> {
+        let key = (PathBuf::from(url), String::new());
+        if let Some(index) = self.by_path.get(&key).copied().or_else(|| self.link_loaded(&key)) {
+            return Ok(index);
+        }
+        let mut source = self.sources.parse(Path::new("<data>.mjs"), text.into(), None, true)?;
+        source.name = url.into();
+        self.add(Some(key), source, None)
+    }
+
+    /// Links to the module of the running program that `key` names, if there is one.
+    fn link_loaded(&mut self, key: &(PathBuf, String)) -> Option<usize> {
+        let modules = self.loaded.clone()?;
+        let module = modules.get(key)?;
+        let index = module.register(self);
+        for dependency in &module.dependencies {
+            let known = self.by_path.get(dependency).copied();
+            let Some(at) = known.or_else(|| self.link_loaded(dependency)) else { continue };
+            // By a name of its own: only the order of evaluation asks for it.
+            let name = format!("{}{}", dependency.0.display(), dependency.1);
+            let unit = &mut self.units[index];
+            unit.requests.push((name.clone(), DUMMY_SP));
+            unit.resolved.insert(name, Dependency::Module(at));
+        }
+        Some(index)
+    }
+
     /// The file at `path` read and parsed, unless it is loaded already.
-    fn parse_file(&mut self, path: &Path, preserve: bool) -> Result<Found> {
+    fn parse_file(&mut self, path: &Path, query: &str, preserve: bool) -> Result<Found> {
         let io_error = |error: std::io::Error| {
             Box::new(CompileError {
                 source: path.display().to_string(),
@@ -2286,21 +2505,23 @@ impl Compiler<'_> {
             })
         };
         let path = packages::module_path(path, preserve).map_err(io_error)?;
-        if let Some(&index) = self.by_path.get(&path) {
+        let key = (path, query.to_owned());
+        if let Some(index) = self.by_path.get(&key).copied().or_else(|| self.link_loaded(&key)) {
             return Ok(Found::Loaded(index));
         }
+        let path = &key.0;
         if let Some(on_load) = self.loader.on_load {
-            on_load(&path);
+            on_load(path);
         }
         let content = if path.extension().is_some_and(|extension| extension == "node") {
             modules::addon_module(&path.display().to_string(), self.target.node_number())
         } else {
-            std::fs::read_to_string(&path).map_err(io_error)?
+            std::fs::read_to_string(path).map_err(io_error)?
         };
         let heard = |settings: &LintConfig| !settings.silent() || content.contains("vela:") || !self.target.gated_globals().is_empty();
         let lint = self.lint_settings.as_ref().is_some_and(heard).then_some(self.target);
-        let source = self.sources.parse(&path, content.into(), lint, true)?;
-        Ok(Found::Parsed(path, source))
+        let source = self.sources.parse(path, content.into(), lint, true)?;
+        Ok(Found::Parsed(key, source))
     }
 
     /// Keeps what the lints found in `source`, a module in `base`.
@@ -2321,10 +2542,10 @@ impl Compiler<'_> {
         // loads its `index`. `process.argv[1]` stays the path the caller gave.
         let resolved = packages::resolve_main(path);
         let path = resolved.as_path();
-        let index_or_source = self.parse_file(path, self.loader.preserve_symlinks_main)?;
+        let index_or_source = self.parse_file(path, "", self.loader.preserve_symlinks_main)?;
         let (path, mut source) = match index_or_source {
             Found::Loaded(index) => return Ok(index),
-            Found::Parsed(path, source) => (path, source),
+            Found::Parsed((path, _), source) => (path, source),
         };
         let base = path.parent().map(Path::to_path_buf);
         let by_loader = source.commonjs
@@ -2335,7 +2556,7 @@ impl Compiler<'_> {
             && self.is_host("vela:eval")
             && self.loader.host_sources.contains_key(BOOTSTRAP);
         if !by_loader {
-            return self.add(Some(path), source, base);
+            return self.add(Some((path, String::new())), source, base);
         }
         self.report_lints(&mut source, base.as_deref());
         let text = format!(
@@ -2351,9 +2572,9 @@ impl Compiler<'_> {
         self.add(None, main, base)
     }
 
-    /// Declares `source` as a module (keyed by `path` when it is a file) and loads its
-    /// dependencies. A dependency already loading (a cycle) is linked like any other.
-    fn add(&mut self, path: Option<PathBuf>, mut source: Source, base: Option<PathBuf>) -> Result<usize> {
+    /// Declares `source` as a module (keyed by `key` when it is a file, see `by_path`) and
+    /// loads its dependencies. A dependency already loading (a cycle) is linked like any other.
+    fn add(&mut self, key: Option<(PathBuf, String)>, mut source: Source, base: Option<PathBuf>) -> Result<usize> {
         self.report_lints(&mut source, base.as_deref());
         let id = format!("{}{}", self.id_prefix, self.next_module);
         self.next_module += 1;
@@ -2427,13 +2648,17 @@ impl Compiler<'_> {
                 unit.dynamic_candidates.insert(at, candidates);
             }
         }
+        // One module asks for one file both ways: the second is looked at when it runs.
+        unit.json.extend(dynamic.json.iter().filter(|specifier| unit.dynamic_only.contains(*specifier)).cloned());
+        self.deferrable |= !unit.dynamic_only.is_empty();
+        let defers = self.defers && !(self.imports && self.units.is_empty());
         unit.dynamic = dynamic;
         unit.base = base;
-        unit.path = path.clone();
         unit.host = self.adding_host.take();
         let index = self.units.len();
-        if let Some(path) = path {
-            self.by_path.insert(path, index);
+        if let Some(key) = key {
+            (unit.path, unit.query) = (Some(key.0.clone()), key.1.clone());
+            self.by_path.insert(key, index);
         }
         // Before its imports, which can come back to it (a cycle among host sources).
         if let Some(name) = &unit.host {
@@ -2443,7 +2668,9 @@ impl Compiler<'_> {
         self.units.push(unit);
         for (specifier, span) in requests {
             let relative = modules::is_relative(&specifier);
-            let dependency = if specifier == commonjs::RUNTIME_SPECIFIER {
+            let dependency = if defers && self.units[index].dynamic_only.contains(&specifier) {
+                Dependency::Missing
+            } else if specifier == commonjs::RUNTIME_SPECIFIER {
                 Dependency::Module(self.commonjs_runtime()?)
             } else if self.units[index].host.as_ref() == Some(&specifier) {
                 if self.host_needs_prelude(&specifier) {
@@ -2474,23 +2701,31 @@ impl Compiler<'_> {
                     message,
                     type_error: false,
                 }
+            } else if let Some(text) = modules::data_module(&specifier) {
+                Dependency::Module(self.load_data(&specifier, text)?)
             } else if relative {
                 let unit = &self.units[index];
                 let Some(base) = unit.base.clone() else {
                     return Err(unit.source.error(Some(span), "relative imports require compile_file"));
                 };
-                let found = if unit.lazy.contains(&specifier) && !unit.dynamic_only.contains(&specifier) {
-                    packages::relative_require(&self.sources.files, &base, &specifier)
+                let mut problem = None;
+                let mut import = |guesses| modules::resolve_import(&base, &specifier, guesses).map_err(|why| problem = Some(why)).ok();
+                let found = if unit.dynamic_only.contains(&specifier) {
+                    import(modules::guesses_extensions(unit.path.as_deref()))
+                } else if unit.lazy.contains(&specifier) {
+                    packages::relative_require(&self.sources.files, &base, &specifier).map(|found| (found, String::new()))
                 } else {
-                    modules::resolve(&base, &specifier)
+                    import(true)
                 };
                 match found {
-                    Some(modules::Found::Code(path)) => self.load_found(index, &specifier, span, &path)?,
-                    Some(modules::Found::Types(path)) => Dependency::Types(path),
+                    Some((modules::Found::Code(path), query)) => self.load_found(index, &specifier, span, &path, &query)?,
+                    Some((modules::Found::Types(path), _)) => Dependency::Types(path),
                     // `require` of what is not there: `MODULE_NOT_FOUND` when it runs.
                     None if unit.lazy.contains(&specifier) => Dependency::Missing,
                     None => {
-                        return Err(unit.source.error(Some(span), format!("cannot find module '{specifier}'")));
+                        let mut error = unit.source.error(Some(span), format!("cannot find module '{specifier}'"));
+                        error.thrown = problem.and_then(|problem| Thrown::of(&problem, unit.path.as_deref()));
+                        return Err(error);
                     }
                 }
             } else if packages::is_builtin(&specifier) || self.units[index].base.is_none() {
@@ -2649,7 +2884,7 @@ impl Compiler<'_> {
         let base = unit.base.clone().unwrap_or_default();
         let parent = unit.path.clone().unwrap_or_default();
         match self.sources.resolve(unit, specifier, mode, self.loader, self.target.require_module()) {
-            Ok(Some(modules::Found::Code(path))) => self.load_found(index, specifier, span, &path),
+            Ok(Some(modules::Found::Code(path))) => self.load_found(index, specifier, span, &path, ""),
             Ok(Some(modules::Found::Types(path))) => Ok(Dependency::Types(path)),
             Ok(None) if lazy && !self.is_host(specifier) => Ok(Dependency::Missing),
             Ok(None) if self.loader.hosts.as_ref().is_some_and(|hosts| !hosts.iter().any(|host| host == specifier)) => {
@@ -2662,6 +2897,8 @@ impl Compiler<'_> {
                     "no `node_modules/{name}` in {} or a directory above it, and no host module '{specifier}': install it (`npm install {name}`)",
                     base.display()
                 ));
+                let problem = packages::Problem::new("ERR_MODULE_NOT_FOUND", format!("Cannot find package '{specifier}'"));
+                error.thrown = Thrown::of(&problem, Some(&parent));
                 Err(error)
             }
             Ok(None) => {
@@ -2679,6 +2916,7 @@ impl Compiler<'_> {
                 let mut error = unit
                     .source
                     .error(Some(span), format!("{} [{}]", problem.text(mode, &parent), problem.code));
+                error.thrown = Thrown::of(&problem, Some(&parent));
                 if problem.help.is_some() {
                     error.help = problem.help;
                 }
@@ -2688,11 +2926,16 @@ impl Compiler<'_> {
     }
 
     /// A file a specifier in unit `index` resolved to, loaded.
-    fn load_found(&mut self, index: usize, specifier: &str, span: Span, path: &Path) -> Result<Dependency> {
+    fn load_found(&mut self, index: usize, specifier: &str, span: Span, path: &Path, query: &str) -> Result<Dependency> {
         let unit = &self.units[index];
         let lazy = unit.lazy.contains(specifier);
         let wants_json = unit.json.contains(specifier);
-        match path.extension().and_then(|extension| extension.to_str()) {
+        let extension = path.extension().and_then(|extension| extension.to_str());
+        // `import()` of it is refused, when it runs.
+        if unit.dynamic_only.contains(specifier) && wants_json != (extension == Some("json")) {
+            return Ok(Dependency::Missing);
+        }
+        match extension {
             // The module `require` makes of it too, so both see one object; a file that
             // is not JSON is an error before anything runs, as in Node.
             Some("json") if wants_json => {
@@ -2700,11 +2943,11 @@ impl Compiler<'_> {
                 if let Some(why) = vela_ir::json::error(&content.strip_prefix('\u{feff}').unwrap_or(&content).encode_utf16().collect::<Vec<_>>()) {
                     return Err(Box::new(CompileError {
                         source: path.display().to_string(),
-                        message: format!("SyntaxError: {why}"),
+                        message: format!("SyntaxError: {}: {why}", path.display()),
                         ..Default::default()
                     }));
                 }
-                Ok(Dependency::Module(self.load(path)?))
+                Ok(Dependency::Module(self.load(path, query)?))
             }
             // Node imports JSON only with `with { type: "json" }`.
             Some("json") if !lazy => Err(unit.source.error(
@@ -2716,7 +2959,7 @@ impl Compiler<'_> {
                 format!("'{specifier}' is not JSON, but its import says `type: \"json\"` [ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE]"),
             )),
             // A host that loads native addons (`vela:addons`): a module of its exports.
-            Some("node") if self.loads_addons() => Ok(Dependency::Module(self.load(path)?)),
+            Some("node") if self.loads_addons() => Ok(Dependency::Module(self.load(path, query)?)),
             Some("node") if lazy => Ok(Dependency::Failed {
                 code: "ERR_DLOPEN_FAILED",
                 message: format!("Vela cannot load native addons: {}", path.display()),
@@ -2759,7 +3002,7 @@ impl Compiler<'_> {
             {
                 Ok(Dependency::Missing)
             }
-            _ => Ok(Dependency::Module(self.load(path)?)),
+            _ => Ok(Dependency::Module(self.load(path, query)?)),
         }
     }
 
@@ -3431,32 +3674,31 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         if imports.is_empty() {
             return;
         }
+        // What `import("url")` could not load, though it was found, is not looked for again.
+        let refuses = self.imports && index == 0;
         let parent_name = self.units[index].path.as_ref().map_or_else(|| self.units[index].source.name.clone(), |path| path.display().to_string());
         let mut callees = Vec::with_capacity(imports.len());
         for (at, (specifier, _)) in imports.iter().enumerate() {
             let text = match specifier {
                 Some(specifier) => self.dynamic_callee(index, &at.to_string(), specifier, &parent_name),
                 None => match self.units[index].dynamic_candidates.get(&at).cloned() {
-                    // A pattern: the file whose specifier the string is, else Node's error
-                    // for a module that is not there.
+                    // A pattern: the file whose specifier the string is, else what there is when
+                    // it runs.
                     Some(candidates) => {
-                        let mut text = String::from("(specifier) => { switch (specifier) { ");
+                        let mut text = String::from("(specifier, options) => { switch (specifier) { ");
                         for (c, candidate) in candidates.iter().enumerate() {
                             let callee = self.dynamic_callee(index, &format!("{at}_{c}"), candidate, &parent_name);
                             text.push_str(&format!("case {}: return ({callee})(specifier); ", modules::quote(candidate)));
                         }
-                        let base = self.units[index].base.as_ref().map_or_else(String::new, |base| base.display().to_string());
-                        text.push_str(&format!(
-                            "default: return $$vela_dynamic_import_missing(specifier, {}, {}); }} }}",
-                            modules::quote(&base),
-                            modules::quote(&parent_name)
-                        ));
+                        text.push_str(&format!("default: return ({})(specifier, options); }} }}", import_computed(&parent_name)));
                         text
                     }
-                    None => "(specifier) => $$vela_dynamic_import_unknown(specifier)".to_string(),
+                    None => import_computed(&parent_name),
                 },
             };
-            callees.push(text);
+            let failed = || format!("(specifier) => $$vela_dynamic_import_failed(\"ERR_MODULE_NOT_FOUND\", {})", modules::quote("Cannot load the module"));
+            let loads = matches!(specifier.as_ref().and_then(|name| self.units[index].resolved.get(name)), Some(Dependency::Module(_) | Dependency::Host(_)));
+            callees.push(if refuses && !loads { failed() } else { text });
         }
         let mut expressions: Vec<Box<ast::Expr>> = callees
             .iter()
@@ -3489,41 +3731,37 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         self.units[dependency]
             .path
             .as_ref()
-            .map(|path| modules::file_url(&path.display().to_string()))
+            .map(|path| modules::module_url(path, &self.units[dependency].query))
             .unwrap_or_default()
     }
 
     /// What `import(specifier)` in module `index` does, for a specifier the loader saw:
     /// its bindings are named after `at`.
     fn dynamic_callee(&mut self, index: usize, at: &str, specifier: &str, parent_name: &str) -> String {
-        let failed = |code: &str, message: String, type_error: bool| {
-            format!("(specifier) => $$vela_dynamic_import_failed({}, {}, {type_error})", modules::quote(code), modules::quote(&message))
-        };
-    match self.units[index].resolved.get(specifier) {
-            Some(Dependency::Module(dependency)) if self.units[*dependency].commonjs.is_none() && self.graph_awaits(*dependency) => {
+        match self.units[index].resolved.get(specifier) {
+            Some(Dependency::Module(dependency))
+                if self.units[*dependency].commonjs.is_none() && (self.imports && self.units[*dependency].path.is_some() || self.graph_awaits(*dependency)) =>
+            {
                 // Its graph in evaluation order (the module last), run as async
                 // module evaluation runs it.
                 let dependency = *dependency;
                 let mut order = Vec::new();
                 evaluation_order(&self.units, dependency, &mut HashSet::new(), &mut order);
+                let roots = cycle_roots(&self.units, &order);
                 let position: HashMap<usize, usize> = order.iter().enumerate().map(|(at, &module)| (module, at)).collect();
-                let (mut ids, mut inits, mut awaits, mut lists) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+                let (mut urls, mut inits, mut awaits, mut lists) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
                 for (k, &module) in order.iter().enumerate() {
                     let unit = &self.units[module];
-                    let dependencies: Vec<String> = unit
-                        .requests
-                        .iter()
-                        .filter(|(specifier, _)| !unit.lazy.contains(specifier))
-                        .filter_map(|(specifier, _)| match unit.resolved.get(specifier) {
-                            Some(Dependency::Module(dependency)) => position.get(dependency).map(usize::to_string),
-                            _ => None,
-                        })
-                        .collect();
-                    ids.push(module.to_string());
+                    let dependencies: Vec<String> =
+                        unit.dependencies().filter_map(|dependency| position.get(&dependency).map(usize::to_string)).collect();
+                    urls.push(modules::quote(&self.dependency_url(module)));
                     awaits.push(unit.source.top_level_await.to_string());
                     lists.push(format!("[{}]", dependencies.join(", ")));
                     inits.push(format!("$$vela_dimp_{at}_init_{k}"));
-                    let init = format!("{}:@init", unit.id);
+                    // A cycle's guards run it from the module that was reached first.
+                    let root = roots[&module];
+                    let runs = if self.graph_awaits(root) { module } else { root };
+                    let init = format!("{}:@init", self.units[runs].id);
                     if self.graph_awaits(module) {
                         self.async_lazy.insert(module);
                     }
@@ -3534,7 +3772,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 format!(
                     "(specifier) => $$vela_dynamic_import_graph({}, () => $$vela_dimp_{at}, [{}], [{}], [{}], [{}])",
                     modules::quote(&self.dependency_url(dependency)),
-                    ids.join(", "),
+                    urls.join(", "),
                     inits.join(", "),
                     awaits.join(", "),
                     lists.join(", ")
@@ -3551,7 +3789,6 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                     modules::quote(&self.dependency_url(dependency)),
                 )
             }
-            Some(Dependency::Failed { code, message, type_error }) => failed(code, message.clone(), *type_error),
             Some(Dependency::Host(module)) => {
                 let module = module.clone();
                 match self.host_namespace(index, &module) {
@@ -3560,29 +3797,15 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                         modules::quote(&module),
                         &global[1..],
                     ),
-                    None => failed(
-                        "ERR_VELA_UNSUPPORTED",
-                        format!("import('{module}'): the host did not say what this module exports"),
-                        false,
-                    ),
+                    None => {
+                        let message = format!("import('{module}'): the host did not say what this module exports");
+                        format!("(specifier) => $$vela_dynamic_import_failed(\"ERR_VELA_UNSUPPORTED\", {})", modules::quote(&message))
+                    }
                 }
             }
-            Some(Dependency::Types(path)) => failed(
-                "ERR_MODULE_NOT_FOUND",
-                format!("'{specifier}' has only type declarations ({}): nothing to import at run time", path.display()),
-                false,
-            ),
-            Some(Dependency::Missing) | None => {
-                let relative = modules::is_relative(specifier);
-                let message = match &self.units[index].base {
-                    Some(base) if relative => {
-                        format!("Cannot find module '{}' imported from {parent_name}", base.join(specifier).display())
-                    }
-                    _ => format!("Cannot find package '{specifier}' imported from {parent_name}"),
-                };
-                failed("ERR_MODULE_NOT_FOUND", message, false)
-            }
-    }
+            // Not there, or not to be had: that is looked at again when it runs.
+            Some(Dependency::Failed { .. } | Dependency::Types(_) | Dependency::Missing) | None => import_computed(parent_name),
+        }
     }
 
     /// The global holding host module `module`'s namespace object in module `index`
@@ -3662,7 +3885,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         let unit = &self.units[index];
         let filename = unit.path.as_ref().map_or_else(|| unit.source.name.clone(), |path| path.display().to_string());
         let dirname = unit.path.as_ref().and_then(|path| path.parent()).map_or_else(|| ".".to_string(), |dir| dir.display().to_string());
-        let url = modules::file_url(&filename);
+        let url = modules::module_url(Path::new(&filename), &unit.query);
+        let in_file = !modules::is_data(Path::new(&filename));
         // What the bare names `import.meta.resolve` is called with resolve to.
         let mut resolved = Vec::new();
         if unit.base.is_some() {
@@ -3684,7 +3908,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 }
             }
         }
-        let flags = u8::from(has.resolve) | (u8::from(has.paths) << 1) | (u8::from(has.main) << 2);
+        let flags = u8::from(has.resolve) | (u8::from(has.paths && in_file) << 1) | (u8::from(has.main) << 2);
         let text = format!(
             "$$vela_import_meta = $$vela_make_import_meta({}, {}, {}, {}, {{ {} }}, {flags});",
             modules::quote(&url),
@@ -3786,6 +4010,18 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 self.required_modules.insert(dependency);
             }
         }
+        // What code compiled later may ask for: what each module exports, and that it runs
+        // once, whoever asks first.
+        if self.keeps {
+            let awaits = self.units.iter().any(|unit| unit.source.top_level_await);
+            for index in self.own_files() {
+                self.bind_exports(index);
+                self.required_modules.insert(index);
+                if awaits && self.graph_awaits(index) {
+                    self.async_lazy.insert(index);
+                }
+            }
+        }
         // Namespace objects, built at the start of their module's initialization. Making
         // one can ask for more (`export * as`).
         let mut built = HashSet::new();
@@ -3794,7 +4030,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 .filter(|&index| {
                     let unit = &self.units[index];
                     // A library module built its own.
-                    unit.namespace.is_some() && unit.library.is_none() && !built.contains(&index)
+                    unit.namespace.is_some() && unit.library.is_none() && !unit.loaded && !built.contains(&index)
                 })
                 .collect();
             if wanted.is_empty() {
@@ -3812,19 +4048,10 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         let mut guarded = HashSet::new();
         while let Some(index) = pending.pop() {
             // A library module's initializer runs once already, its imports first.
-            if !guarded.insert(index) || self.units[index].library.is_some() {
+            if !guarded.insert(index) || self.units[index].library.is_some() || self.units[index].loaded {
                 continue;
             }
-            let unit = &self.units[index];
-            let dependencies: Vec<usize> = unit
-                .requests
-                .iter()
-                .filter(|(specifier, _)| !unit.lazy.contains(specifier))
-                .filter_map(|(specifier, _)| match unit.resolved.get(specifier) {
-                    Some(Dependency::Module(dependency)) => Some(*dependency),
-                    _ => None,
-                })
-                .collect();
+            let dependencies: Vec<usize> = self.units[index].dependencies().collect();
             // Run in order by `dynamicImportGraph` instead, those that wait.
             let own = if self.async_lazy.contains(&index) { &[][..] } else { &dependencies[..] };
             self.guard_evaluation(index, own);
@@ -3844,13 +4071,30 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         // root's dependencies start. Shared modules still evaluate only once.
         let mut after = HashMap::new();
         let mut previous = None;
+        let mut under_entry = 0;
         for root in self.preloads.iter().copied().chain([entry]) {
             let start = order.len();
             evaluation_order(&units, root, &mut visited, &mut order);
+            under_entry = order.len() - start;
             if let Some(prior) = previous {
                 after.extend(order[start..].iter().map(|&index| (index, prior)));
             }
             previous = Some(root);
+        }
+        // A guarded module runs its imports first, so a cycle is run by the module it was
+        // reached by: from another one, they would run in another order. The entry then
+        // runs all that is under it, and its value is the program's.
+        let roots = cycle_roots(&units, &order);
+        let runs_imports = |index: usize| guarded.contains(&index) && !self.async_lazy.contains(&index);
+        if runs_imports(entry) && order.iter().any(|&index| index != entry && roots[&index] == entry) {
+            order.truncate(order.len() - under_entry);
+            order.push(entry);
+        }
+        for &index in &order {
+            let root = roots[&index];
+            if root != index && runs_imports(root) {
+                inits[index] = inits[root].clone();
+            }
         }
         if order.iter().any(|&index| units[index].source.top_level_await) {
             let position: HashMap<usize, usize> = order.iter().enumerate().map(|(at, &index)| (index, at)).collect();
@@ -3858,17 +4102,18 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 .iter()
                 .map(|&index| {
                     let unit = &units[index];
+                    let url = unit.path.as_ref().map(|path| modules::module_url(path, &unit.query));
                     let dependencies = unit
-                        .requests
-                        .iter()
-                        .filter(|(specifier, _)| !unit.lazy.contains(specifier))
-                        .filter_map(|(specifier, _)| match unit.resolved.get(specifier) {
-                            Some(Dependency::Module(dependency)) => position.get(dependency).copied(),
-                            _ => None,
-                        })
+                        .dependencies()
+                        .filter_map(|dependency| position.get(&dependency).copied())
                         .chain(after.get(&index).map(|prior| position[prior]))
                         .collect();
-                    (inits[index].clone(), unit.source.top_level_await, dependencies)
+                    ModuleRun {
+                        init: inits[index].clone(),
+                        awaits: unit.source.top_level_await,
+                        dependencies,
+                        url: url.unwrap_or_default(),
+                    }
                 })
                 .collect();
             self.module_plan = Some(plan);
@@ -3891,10 +4136,13 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                     ImportKind::Namespace => Ok(Binds::Namespace(dependency)),
                     ImportKind::Name(name) => match self.export_target(dependency, name, visiting) {
                         Some(target) => Ok(target),
-                        None => Err(self.units[index].source.error(
-                            Some(import.span),
-                            format!("the module '{}' has no export named '{name}'", import.specifier),
-                        )),
+                        None => {
+                            let text = format!("the module '{}' has no export named '{name}'", import.specifier);
+                            let mut error = self.units[index].source.error(Some(import.span), text);
+                            let message = format!("The requested module '{}' does not provide an export named '{name}'", import.specifier);
+                            error.thrown = Some(Thrown { code: None, message, type_error: false });
+                            Err(error)
+                        }
                     },
                 }
             }
@@ -4035,18 +4283,30 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             }
             return global;
         }
+        let loaded = self.units[index].loaded;
         let global = Global {
             slot: self.next_global,
             mutable: false,
         };
         self.next_global += 1;
         self.units[index].namespace = Some(global);
+        // One of the running program that nothing asked for as an object: made here.
+        if loaded {
+            let init = self.namespace_builder(index).expect("the prelude is there: the program runs");
+            self.namespace_inits.push(init);
+        }
         global
     }
 
-    /// Makes module `index` build its namespace object first thing when it initializes:
-    /// an object without prototype whose properties read the module's exports live.
-    fn build_namespace(&mut self, index: usize) -> Result<()> {
+    /// The modules that are files, but for those of the running program.
+    fn own_files(&self) -> Vec<usize> {
+        let mut own: Vec<usize> = self.by_path.values().copied().filter(|&index| !self.units[index].loaded).collect();
+        own.sort_unstable();
+        own
+    }
+
+    /// Binds what module `index` exports under `%export:name` in it; the names, with those.
+    fn bind_exports(&mut self, index: usize) -> Vec<(String, String)> {
         let mut names = Vec::new();
         self.export_names(index, &mut HashSet::new(), &mut names);
         names.sort();
@@ -4056,14 +4316,21 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             let Some(target) = self.export_target(index, &name, &mut HashSet::new()) else {
                 continue;
             };
+            let host = matches!(target, Binds::Host { .. });
             let alias = format!("%export:{name}");
-            match target {
-                Binds::Host { .. } => continue,
-                target => self.bind(index, alias.clone(), target),
-            }
+            self.bind(index, alias.clone(), target);
             // `bind` makes globals read-only; these only read.
-            readable.push((name, alias));
+            if !host {
+                readable.push((name, alias));
+            }
         }
+        readable
+    }
+
+    /// Makes module `index` build its namespace object first thing when it initializes:
+    /// an object without prototype whose properties read the module's exports live.
+    fn build_namespace(&mut self, index: usize) -> Result<()> {
+        let readable = self.bind_exports(index);
         let global = self.units[index].namespace.expect("asked for");
         let unit = &mut self.units[index];
         unit.globals.insert(modules::NAMESPACE.into(), global);
@@ -4121,6 +4388,9 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             }
             self.use_library();
             return Ok(format!("{}:@init", library.id));
+        }
+        if unit.loaded {
+            return Ok(format!("{}:@init", unit.id));
         }
         let source = &unit.source;
         let id = &unit.id;
@@ -4316,7 +4586,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 loc: Loc::default(),
             });
         }
-        let planned: HashSet<String> = self.module_plan.iter().flatten().map(|(init, _, _)| init.clone()).collect();
+        let planned: HashSet<String> = self.module_plan.iter().flatten().map(|run| run.init.clone()).collect();
         for function in self.initializers {
             if planned.contains(&function) {
                 continue;
@@ -4352,7 +4622,9 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             let mut inits = Vec::new();
             let mut flags = Vec::new();
             let mut lists = Vec::new();
-            for (function, awaits, dependencies) in plan {
+            let mut urls = Vec::new();
+            for ModuleRun { init: function, awaits, dependencies, url } in plan {
+                urls.push(emit(&mut instructions, Op::ConstString(url.encode_utf16().collect())));
                 inits.push(emit(&mut instructions, Op::Closure { function, captures: vec![] }));
                 flags.push(emit(&mut instructions, Op::ConstBoolean(awaits)));
                 let items: Vec<Reg> = dependencies
@@ -4364,10 +4636,11 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             let inits = emit(&mut instructions, Op::NewArray(inits));
             let flags = emit(&mut instructions, Op::NewArray(flags));
             let lists = emit(&mut instructions, Op::NewArray(lists));
+            let urls = emit(&mut instructions, Op::NewArray(urls));
             let callee = emit(&mut instructions, Op::GlobalGet(evaluate));
             emit(&mut instructions, Op::CallValue {
                 callee,
-                args: vec![inits, flags, lists],
+                args: vec![inits, flags, lists, urls],
             });
         }
         let result = instructions
@@ -5078,7 +5351,7 @@ struct Binding {
 /// Module-level bindings by name.
 type Globals = HashMap<String, Global>;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Global {
     slot: u32,
     mutable: bool,

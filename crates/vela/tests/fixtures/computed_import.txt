@@ -1,0 +1,86 @@
+order object
+ring b ReferenceError
+ring c
+ring a
+static true 1
+live 1 1
+literal true
+late true 1
+waits true 1
+linked true true true 1
+linked live 2 2
+required true true
+required first true 1
+commonjs true 1 1
+builtin true true
+together true true 1
+cycle a ab
+ring e ReferenceError
+ring d
+ring ok d undefined
+loop b ReferenceError
+loop waits
+loop waited
+loop a
+loop ok a undefined
+query false true count.mjs?1 count.mjs?2 2
+query static true 1
+percent ok default "space"
+space ok default "space"
+absolute ok default,late "late"
+file url ok default,late "late"
+data ok default,url 1
+data base64 ok default 2
+place inner.mjs:3:28)
+from sub ok default,late "late"
+from sub missing Error ERR_MODULE_NOT_FOUND Cannot find module 'DIR/sub/late.mjs' imported from DIR/sub/inner.mjs
+from commonjs ok default,late "late"
+from commonjs missing Error ERR_MODULE_NOT_FOUND Cannot find module 'DIR/sub/late.mjs' imported from DIR/sub/loader.cjs
+from Function ok default,late "late"
+from Function in sub ok default,late "late"
+from eval ok default,late "late"
+number TypeError undefined The second argument to import() must be an object
+null TypeError undefined The second argument to import() must be an object
+undefined ok default,late "late"
+no with ok default,late "late"
+with number TypeError undefined The 'with' option must be an object
+with undefined ok default,late "late"
+value TypeError undefined Import attribute value must be a string
+unknown attribute ok default,late "late"
+unknown type TypeError ERR_IMPORT_ATTRIBUTE_UNSUPPORTED Import attribute "type" with value "css" is not supported in file://DIR/late.mjs
+not json TypeError ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE Module "file://DIR/late.mjs" is not of type "json"
+json ok default {"a":1}
+json literal ok default {"a":1}
+json without TypeError ERR_IMPORT_ATTRIBUTE_MISSING Module "file://DIR/data.json" needs an import attribute of "type: json"
+json literal without TypeError ERR_IMPORT_ATTRIBUTE_MISSING Module "file://DIR/data.json" needs an import attribute of "type: json"
+bad json SyntaxError undefined 
+getter Error undefined read
+no string Error undefined asked
+symbol TypeError undefined Cannot convert a Symbol value to a string
+asked at once 1
+no extension Error ERR_MODULE_NOT_FOUND Cannot find module 'DIR/late' imported from DIR/main.mjs
+no extension literal Error ERR_MODULE_NOT_FOUND Cannot find module 'DIR/late' imported from DIR/main.mjs
+directory Error ERR_UNSUPPORTED_DIR_IMPORT Directory import 'DIR/sub' is not supported resolving ES modules imported from DIR/main.mjs
+directory slash Error ERR_UNSUPPORTED_DIR_IMPORT Directory import 'DIR/sub/' is not supported resolving ES modules imported from DIR/main.mjs
+dot Error ERR_UNSUPPORTED_DIR_IMPORT Directory import 'DIR/' is not supported resolving ES modules imported from DIR/main.mjs
+missing Error ERR_MODULE_NOT_FOUND Cannot find module 'DIR/nope.mjs' imported from DIR/main.mjs
+missing literal Error ERR_MODULE_NOT_FOUND Cannot find module 'DIR/nope.mjs' imported from DIR/main.mjs
+missing package Error ERR_MODULE_NOT_FOUND Cannot find package 'nope-package' imported from DIR/main.mjs
+empty Error ERR_MODULE_NOT_FOUND Cannot find package '' imported from DIR/main.mjs
+hash TypeError ERR_PACKAGE_IMPORT_NOT_DEFINED Package import specifier "#x" is not defined imported from DIR/main.mjs
+builtin name Error ERR_UNKNOWN_BUILTIN_MODULE No such built-in module: node:nope
+scheme Error ERR_UNSUPPORTED_ESM_URL_SCHEME Only URLs with a scheme in: file, data, and node are supported by the default ESM loader. Received protocol 'foo:'
+https Error ERR_UNSUPPORTED_ESM_URL_SCHEME Only URLs with a scheme in: file and data are supported by the default ESM loader. Received protocol 'https:'
+encoded slash TypeError ERR_INVALID_MODULE_SPECIFIER Invalid module "DIR/a%2fb.mjs" must not include encoded "/" or "\" characters imported from DIR/main.mjs
+extension TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for DIR/file.txt
+syntax SyntaxError undefined 
+syntax literal SyntaxError undefined 
+no export SyntaxError undefined 
+nested missing Error ERR_MODULE_NOT_FOUND Cannot find module 'DIR/gone.mjs' imported from DIR/nested_missing.mjs
+nested missing literal Error ERR_MODULE_NOT_FOUND Cannot find module 'DIR/gone.mjs' imported from DIR/nested_missing.mjs
+throws Error undefined thrown 1
+throws again Error undefined thrown 1
+imports what threw Error undefined thrown 1
+rejects Error undefined rejected 1
+rejects again Error undefined rejected 1
+itself own

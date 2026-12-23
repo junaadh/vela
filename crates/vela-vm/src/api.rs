@@ -1447,16 +1447,24 @@ impl Cx<'_> {
         Ok(self.handle(prev))
     }
 
+    /// The file of the innermost function on the stack that is in one, and not in the library
+    /// or in evaluated text: whose code called this host function.
+    pub fn caller_file(&self) -> Option<String> {
+        self.vm.caller_file(self.program)
+    }
+
     /// Loads a dynamically compiled IR module onto this VM and runs its `@init` entry
     /// function, returning its completion value. `late` has the code of the functions that
-    /// are stubs in `module`, each compiled when it is first called.
+    /// are stubs in `module`, each compiled when it is first called; `shares` is what modules
+    /// loaded later may name of it.
     pub fn eval_ir_module(
         &mut self,
         module: vela_ir::Module,
         prelude_globals: u32,
         late: Option<Box<dyn vela_ir::FunctionSource>>,
+        shares: Option<vela_ir::Shares>,
     ) -> Result<JsValue, Throw> {
-        let loaded = self.load_ir_module(module, prelude_globals, late)?;
+        let loaded = self.load_ir_module(module, prelude_globals, late, shares)?;
         self.run_loaded(loaded)
     }
 
@@ -1466,13 +1474,14 @@ impl Cx<'_> {
         module: vela_ir::Module,
         prelude_globals: u32,
         late: Option<Box<dyn vela_ir::FunctionSource>>,
+        shares: Option<vela_ir::Shares>,
     ) -> Result<Loaded, Throw> {
         let Some(inside) = self.inside else {
             return Err(Throw::Vm(RunError::Fault(Fault::EvalOutsideCall)));
         };
         let entry = self
             .vm
-            .load_dynamic_module(self.program, inside.host, module, prelude_globals, late)?;
+            .load_dynamic_module(self.program, inside.host, module, prelude_globals, late, shares)?;
         Ok(Loaded { entry, run: self.vm.run, vm: self.vm.id })
     }
 

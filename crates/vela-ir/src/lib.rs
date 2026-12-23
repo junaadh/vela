@@ -241,6 +241,14 @@ pub struct Function {
     pub type_slots: Vec<TypeSlot>,
 }
 
+/// The functions and globals of a module added to a running program that modules added later
+/// name as this one does.
+#[derive(Clone, Debug, Default)]
+pub struct Shares {
+    pub functions: Vec<String>,
+    pub globals: Vec<u32>,
+}
+
 /// Where a running program gets the code of functions left out of a module, each the first
 /// time it is called.
 pub trait FunctionSource {

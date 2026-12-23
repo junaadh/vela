@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use crate::packages::Problem;
 use swc_common::{DUMMY_SP, Span, Spanned, SyntaxContext};
 use swc_ecma_ast as ast;
 
@@ -348,14 +349,77 @@ impl Paths {
 }
 
 /// The file a `file:` URL names: on WebAssembly there are none.
-fn file_path(url: &str) -> Option<PathBuf> {
+pub(crate) fn file_path(url: &url::Url) -> Option<PathBuf> {
     #[cfg(not(target_family = "wasm"))]
-    return url::Url::parse(url).ok()?.to_file_path().ok();
+    return url.to_file_path().ok();
     #[cfg(target_family = "wasm")]
     {
         let _ = url;
         None
     }
+}
+
+/// The `file:` URL of an absolute path, likewise.
+fn url_of(path: PathBuf) -> Option<url::Url> {
+    #[cfg(not(target_family = "wasm"))]
+    return url::Url::from_file_path(path).ok();
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Where `import` of `specifier`, a path or `file:` URL ([is_relative]), leads from
+/// directory `dir`: the file, and its URL's query and fragment (`?a#b`), which make it a
+/// module of its own. A path is a URL reference, as in Node: `%20` is a space. `guesses`:
+/// a missing extension is added and a directory's index file found, as TypeScript and
+/// bundlers do; Node refuses both.
+pub(crate) fn resolve_import(dir: &Path, specifier: &str, guesses: bool) -> std::result::Result<(Found, String), Problem> {
+    let missing = |path: &str| Problem::new("ERR_MODULE_NOT_FOUND", format!("Cannot find module '{path}'"));
+    let url = std::path::absolute(dir.join("_"))
+        .ok()
+        .and_then(url_of)
+        .and_then(|from| from.join(specifier).ok())
+        .ok_or_else(|| missing(specifier))?;
+    let encoded = url.path().to_ascii_lowercase();
+    if encoded.contains("%2f") || encoded.contains("%5c") {
+        return Err(Problem {
+            type_error: true,
+            ..Problem::new(
+                "ERR_INVALID_MODULE_SPECIFIER",
+                format!("Invalid module \"{}\" must not include encoded \"/\" or \"\\\" characters", url.path()),
+            )
+        });
+    }
+    let target = file_path(&url).ok_or_else(|| missing(specifier))?;
+    let shown = target.display().to_string();
+    let part = |mark: char, text: Option<&str>| text.map_or_else(String::new, |text| format!("{mark}{text}"));
+    let query = part('?', url.query()) + &part('#', url.fragment());
+    if target.is_file() && !shown.ends_with('/') && !is_declaration_file(&target) {
+        return Ok((Found::Code(target), query));
+    }
+    let named = target.extension().and_then(|extension| extension.to_str());
+    let swaps = matches!(named, Some("js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts" | "tsx"));
+    if (guesses || swaps)
+        && let Some(found) = resolve(dir, &shown)
+    {
+        return Ok((found, query));
+    }
+    if target.is_dir() {
+        return Err(Problem::new(
+            "ERR_UNSUPPORTED_DIR_IMPORT",
+            format!("Directory import '{shown}' is not supported resolving ES modules"),
+        ));
+    }
+    Err(missing(&shown))
+}
+
+/// Whether imports in the file at `path` may leave out extensions: TypeScript's, whose
+/// authors write them so.
+pub(crate) fn guesses_extensions(path: Option<&Path>) -> bool {
+    let extension = path.and_then(|path| path.extension()).and_then(|extension| extension.to_str());
+    matches!(extension, Some("ts" | "tsx" | "mts" | "cts" | "jsx"))
 }
 
 /// Resolves a relative specifier from `dir` as TypeScript (`moduleResolution: bundler`)
@@ -364,7 +428,7 @@ fn file_path(url: &str) -> Option<PathBuf> {
 /// then `a/index.ts` and `a/index.js` (and `.tsx`, `.jsx`); failing those, `a.d.ts` (types only).
 pub(crate) fn resolve(dir: &Path, specifier: &str) -> Option<Found> {
     if specifier.starts_with("file:") {
-        let path = file_path(specifier)?;
+        let path = file_path(&url::Url::parse(specifier).ok()?)?;
         return path.is_file().then_some(Found::Code(path));
     }
     // `.`, `..` and `x/`: a directory (Node's LOAD_AS_DIRECTORY), so its index file.
@@ -1015,6 +1079,8 @@ pub(crate) struct Special {
     pub new_target: bool,
     /// What [`dynamic_imports`] rewrites: `import(...)`, `import.meta` or a call of `eval`.
     pub dynamic: bool,
+    /// `import(...)` or `import.meta` is there.
+    pub imports: bool,
     pub regex: bool,
     /// The first regular expression literal that is not a pattern (or has flags JavaScript
     /// does not have), with the reason: an early `SyntaxError`, as in JavaScript.
@@ -1062,9 +1128,11 @@ impl swc_ecma_visit::Visit for Special {
     fn visit_meta_prop_expr(&mut self, meta: &ast::MetaPropExpr) {
         self.new_target |= meta.kind == ast::MetaPropKind::NewTarget;
         self.dynamic |= meta.kind == ast::MetaPropKind::ImportMeta;
+        self.imports |= meta.kind == ast::MetaPropKind::ImportMeta;
     }
     fn visit_call_expr(&mut self, call: &ast::CallExpr) {
         use swc_ecma_visit::VisitWith;
+        self.imports |= matches!(call.callee, ast::Callee::Import(_));
         self.dynamic |= match &call.callee {
             ast::Callee::Import(_) => true,
             ast::Callee::Expr(callee) => matches!(&**callee, ast::Expr::Ident(name) if name.sym == "eval"),
@@ -1834,6 +1902,8 @@ pub(crate) struct Dynamic {
     /// Each `import(...)`, now a call to `%dyn:i`: its specifier when it is a string
     /// literal, and where it is.
     pub(crate) imports: Vec<(Option<String>, Span)>,
+    /// The specifiers imported `with: { type: "json" }`.
+    pub(crate) json: Vec<String>,
     /// Where `import.meta` is used, now `%import_meta`.
     pub(crate) meta: Option<Span>,
     /// The string literals `import.meta.resolve` is called with.
@@ -2027,8 +2097,17 @@ pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem], map: &swc_common::So
             expr.visit_mut_children_with(self);
             match expr {
                 ast::Expr::Call(call) if matches!(call.callee, ast::Callee::Import(_)) => {
-                    let specifier = call.args.first().and_then(|first| literal(&first.expr));
+                    // Options but `{ with: { type: "json" } }`, and spelled-out ones, are looked at
+                    // when it runs.
+                    let options = call.args.get(1).map(|options| json_option(&options.expr));
+                    let specifier = call.args.first().and_then(|first| literal(&first.expr)).filter(|_| options != Some(false));
+                    if let Some(specifier) = &specifier
+                        && options == Some(true)
+                    {
+                        self.0.json.push(specifier.clone());
+                    }
                     if specifier.is_none()
+                        && options.is_none()
                         && let Some(parts) = call.args.first().and_then(|first| pattern(&first.expr))
                     {
                         self.0.patterns.insert(self.0.imports.len(), parts);
@@ -2078,6 +2157,23 @@ pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem], map: &swc_common::So
                 _ => {}
             }
         }
+    }
+    /// Whether `expr` is `{ with: { type: "json" } }`.
+    fn json_option(expr: &ast::Expr) -> bool {
+        fn only<'a>(expr: &'a ast::Expr, name: &str) -> Option<&'a ast::Expr> {
+            let ast::Expr::Object(object) = expr else { return None };
+            let [ast::PropOrSpread::Prop(prop)] = &object.props[..] else { return None };
+            let ast::Prop::KeyValue(pair) = &**prop else { return None };
+            let named = match &pair.key {
+                ast::PropName::Ident(key) => key.sym == name,
+                ast::PropName::Str(key) => key.value.as_str() == Some(name),
+                _ => false,
+            };
+            named.then_some(&*pair.value)
+        }
+        only(expr, "with")
+            .and_then(|with| only(with, "type"))
+            .is_some_and(|kind| matches!(kind, ast::Expr::Lit(ast::Lit::Str(text)) if text.value.as_str() == Some("json")))
     }
     fn literal(expr: &ast::Expr) -> Option<String> {
         match expr {
@@ -2222,6 +2318,70 @@ pub(crate) fn pattern_files(base: &std::path::Path, parts: &[String]) -> Vec<Str
     }
     found.sort();
     found
+}
+
+/// The URL of the module that is file `path` (or `data:` URL `path`): see `Unit::query`.
+pub(crate) fn module_url(path: &Path, query: &str) -> String {
+    match path.to_str() {
+        Some(url) if is_data(path) => url.into(),
+        _ => file_url(&path.display().to_string()) + query,
+    }
+}
+
+/// Whether a module's `path` is a `data:` URL.
+pub(crate) fn is_data(path: &Path) -> bool {
+    path.to_str().is_some_and(|path| path.starts_with("data:"))
+}
+
+/// The code in `specifier` when it is a `data:text/javascript` URL.
+pub(crate) fn data_module(specifier: &str) -> Option<String> {
+    let (head, body) = specifier.strip_prefix("data:")?.split_once(',')?;
+    let mut parts = head.split(';').map(str::trim);
+    if !matches!(parts.next()?.to_ascii_lowercase().as_str(), "text/javascript" | "application/javascript") {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(body.len());
+    let mut rest = body.split('#').next()?.as_bytes();
+    while let [first, tail @ ..] = rest {
+        let digit = |at: usize| tail.get(at).and_then(|&byte| char::from(byte).to_digit(16));
+        if *first == b'%'
+            && let (Some(high), Some(low)) = (digit(0), digit(1))
+        {
+            bytes.push((high * 16 + low) as u8);
+            rest = &tail[2..];
+        } else {
+            bytes.push(*first);
+            rest = tail;
+        }
+    }
+    if parts.any(|part| part.eq_ignore_ascii_case("base64")) {
+        bytes = base64(&bytes)?;
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Decodes base64, either alphabet, padding and white space left out.
+fn base64(text: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut held, mut bits) = (0u32, 0);
+    for &byte in text {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            b'=' | b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return None,
+        };
+        held = held << 6 | u32::from(value);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((held >> bits) as u8);
+        }
+    }
+    Some(out)
 }
 
 /// `path` as a `file:` URL, encoded as Node's `pathToFileURL` encodes it.

@@ -90,6 +90,9 @@ impl<'rt> Run<'rt> {
         // Resolvers of an earlier run send completions that this one ignores.
         rt.host.next_run();
         rt.exit_code.set(None);
+        if let Some(modules) = program.kept() {
+            rt.runtime_loader.borrow().starts(modules);
+        }
         let started = rt.vm()?.start(program, entry, &[], &rt.host, rt.limits);
         let mut run = Self::new(rt, program, false);
         // Node runs a worker's program when its loop polls, so the check phase comes next.

@@ -11,7 +11,7 @@ use crate::{
     load::{self, FuncInfo, Insn},
     value,
 };
-use vela_ir::{Function, FunctionSource, Module};
+use vela_ir::{Function, FunctionSource, Module, Shares};
 
 /// What is left of the files loaded so far.
 #[derive(Default)]
@@ -22,6 +22,10 @@ pub(crate) struct Late {
     /// Stubs whose program was full when they were compiled: the function in another
     /// program that has the code.
     moved: FastMap<u32, u32>,
+    /// What the files loaded so far share ([vela_ir::Shares]): functions' ids by name, and
+    /// globals' cells.
+    names: FastMap<String, u32>,
+    cells: FastMap<u32, u32>,
 }
 
 impl Late {
@@ -42,6 +46,8 @@ struct File {
     /// The module's globals from `first_global` on have cells of their own.
     first_global: u32,
     cells: FastMap<u32, u32>,
+    /// It is numbered after what the files before it share, and may name that.
+    shares: bool,
 }
 
 impl File {
@@ -58,7 +64,8 @@ impl File {
 impl Vm {
     /// Loads a dynamically compiled `Module` onto this VM without mutating the running
     /// `Program`. Returns the global function id of `@entry`. `source` has the code of
-    /// those of its functions that are stubs.
+    /// those of its functions that are stubs. `shares`: what later modules may name of it,
+    /// when it is numbered to follow on from those before it.
     pub(crate) fn load_dynamic_module(
         &mut self,
         current: &Program,
@@ -66,9 +73,21 @@ impl Vm {
         module: Module,
         prelude_globals: u32,
         source: Option<Box<dyn FunctionSource>>,
+        shares: Option<Shares>,
     ) -> Result<u32, RunError> {
-        let mut file = File { source, first_global: prelude_globals, ..File::default() };
+        let mut file = File { source, first_global: prelude_globals, shares: shares.is_some(), ..File::default() };
         self.add_functions(current, host, module.functions, &mut file, None)?;
+        for name in shares.iter().flat_map(|shares| &shares.functions) {
+            if let Some(&id) = file.names.get(name) {
+                self.late.names.insert(name.clone(), id);
+            }
+        }
+        for &global in shares.iter().flat_map(|shares| &shares.globals) {
+            if global >= prelude_globals && !self.late.cells.contains_key(&global) {
+                let cell = file.cell(&mut self.heap, global);
+                self.late.cells.insert(global, cell);
+            }
+        }
         let entry = file.names.get("@entry").copied().ok_or(RunError::UnknownFunction("@entry".into()))?;
         if file.pending != 0 {
             self.late.files.push(file);
@@ -145,7 +164,10 @@ impl Vm {
             if let GlobalGet(id) | GlobalInit(id, _) | GlobalSet(id, _) = &mut instruction.op
                 && *id >= file.first_global
             {
-                *id = file.cell(&mut self.heap, *id);
+                *id = match self.late.cells.get(id).filter(|_| file.shares) {
+                    Some(&shared) => shared,
+                    None => file.cell(&mut self.heap, *id),
+                };
             }
         }
         // The stub has its name and id already.
@@ -154,7 +176,7 @@ impl Vm {
         for (i, function) in functions[..new].iter().enumerate() {
             file.names.insert(function.name.clone(), func_base + i as u32);
         }
-        let mut lowered = load::lower_dynamic(&functions, &file.names, &main.names, func_base)?;
+        let mut lowered = load::lower_dynamic(&functions, &[&file.names, if file.shares { &self.late.names } else { &file.names }, &main.names], func_base)?;
 
         // Remap atoms into main_program + vm.heap.atoms.
         let pool = main.pool();
