@@ -1,0 +1,59 @@
+0 [ null, null, null ] undefined
+"one\ntwo\n"
+0 [ null, 'one\ntwo\n', '' ] undefined
+to the first
+0 [ null, null, '' ] undefined
+swapped
+0 [ null, '', null ] undefined
+0 [ null, 'piped\n', '' ] undefined
+null undefined spawnSync /bin/sh EBADF
+spawn TypeError ERR_INVALID_ARG_VALUE The argument 'stdio' is invalid. Received 'foo'
+spawnSync TypeError ERR_INVALID_ARG_VALUE The argument 'stdio' is invalid. Received 'foo'
+spawn TypeError ERR_INVALID_ARG_VALUE The argument 'stdio' is invalid. Received 5
+spawnSync TypeError ERR_INVALID_ARG_VALUE The argument 'stdio' is invalid. Received 5
+spawn started number
+spawnSync Error ERR_IPC_SYNC_FORK IPC cannot be used with synchronous forks
+spawn Error ERR_IPC_ONE_PIPE Child process can have only one IPC pipe
+spawnSync Error ERR_IPC_SYNC_FORK IPC cannot be used with synchronous forks
+spawn TypeError ERR_INVALID_ARG_VALUE The argument 'stdio' is invalid. Received { foo: 1 }
+spawnSync TypeError ERR_INVALID_ARG_VALUE The argument 'stdio' is invalid. Received { foo: 1 }
+spawn TypeError ERR_INVALID_ARG_VALUE The argument 'stdio' is invalid. Received [Function (anonymous)]
+spawnSync TypeError ERR_INVALID_ARG_VALUE The argument 'stdio' is invalid. Received [Function (anonymous)]
+error,status,signal,output,pid,stdout,stderr null undefined null null
+spawnSync /no/such ENOENT [
+  [ 'errno', -2 ],
+  [ 'code', 'ENOENT' ],
+  [ 'syscall', 'spawnSync /no/such' ],
+  [ 'path', '/no/such' ],
+  [ 'spawnargs', [ '5' ] ]
+]
+error,status,signal,output,pid,stdout,stderr null undefined null null
+spawnSync /no/such ENOENT [
+  [ 'errno', -2 ],
+  [ 'code', 'ENOENT' ],
+  [ 'syscall', 'spawnSync /no/such' ],
+  [ 'path', '/no/such' ],
+  [ 'spawnargs', [ '5' ] ]
+]
+error,status,signal,output,pid,stdout,stderr [ null, <Buffer >, <Buffer > ] <Buffer > null SIGTERM
+spawnSync sleep ETIMEDOUT [
+  [ 'errno', -60 ],
+  [ 'code', 'ETIMEDOUT' ],
+  [ 'syscall', 'spawnSync sleep' ],
+  [ 'path', 'sleep' ],
+  [ 'spawnargs', [ '5' ] ]
+]
+spawn EBADF [ [ 'errno', -9 ], [ 'code', 'EBADF' ], [ 'syscall', 'spawn' ] ]
+not open yet ERR_INVALID_ARG_VALUE
+spawn /no/such ENOENT [
+  [ 'errno', -2 ],
+  [ 'code', 'ENOENT' ],
+  [ 'syscall', 'spawn /no/such' ],
+  [ 'path', '/no/such' ],
+  [ 'spawnargs', [ 'a' ] ]
+]
+closed [ -2, null ]
+null null null
+0 "out\nerr\n"
+null null
+0 "from the child\nanswered\n"

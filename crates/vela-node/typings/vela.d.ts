@@ -775,7 +775,7 @@ declare module 'vela:node/child_process' {
     args: string[],
     cwd: string,
     envPairs: string[],
-    stdioModes: string[],
+    stdioModes: number[],
     input: Uint8Array,
     flags: number[],
   ): [number, number, number, Uint8Array, Uint8Array, number];
@@ -786,9 +786,11 @@ declare module 'vela:node/child_process' {
     cwd: string,
     envPairs: string[],
     hasEnv: boolean,
-    stdioModes: string[],
+    stdioModes: number[],
   ): [number, number, number];
 
+  /** Another descriptor of what `fd` is open on, or -1. */
+  export function duplicate(fd: number): number;
   export function writeInput(id: number, ipc: boolean, data: Uint8Array): Promise<number>;
   export function endInput(id: number, ipc: boolean): void;
   export function readStdout(id: number): Promise<[number, Uint8Array]>;

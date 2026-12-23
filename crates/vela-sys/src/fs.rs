@@ -291,19 +291,25 @@ pub fn fs_constants() -> Vec<(&'static str, i64)> {
     constants
 }
 
+/// Another descriptor of what `fd` is open on, clear of the standard three and closed on exec.
+pub fn duplicate(fd: i32) -> io::Result<std::os::fd::OwnedFd> {
+    use std::os::fd::FromRawFd;
+    // SAFETY: fcntl checks the descriptor and returns a fresh one on success.
+    let duplicate = check(unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) })?;
+    // SAFETY: the duplicate is live and has no other owner.
+    Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(duplicate) })
+}
+
 /// Give only this child the read end of a private pipe. Clearing CLOEXEC in
 /// the parent would leak the descriptor into concurrently spawned children.
 pub fn child_channel(command: &mut std::process::Command) -> io::Result<std::fs::File> {
-    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::fd::{AsRawFd, OwnedFd};
     use std::os::unix::process::CommandExt;
 
     let (reader, writer) = io::pipe()?;
     // Keep clear of the standard descriptors even if one was closed.
-    // SAFETY: fcntl returns a fresh descriptor on success.
-    let fd = check(unsafe { libc::fcntl(reader.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 3) })?;
-    // SAFETY: the duplicate belongs to this closure until Command is dropped.
-    let input = unsafe { OwnedFd::from_raw_fd(fd) };
-    command.env("__VELA_CHANNEL_FD", fd.to_string());
+    let input = duplicate(reader.as_raw_fd())?;
+    command.env("__VELA_CHANNEL_FD", input.as_raw_fd().to_string());
     // SAFETY: after fork only call async-signal-safe fcntl and read errno.
     unsafe {
         command.pre_exec(move || {

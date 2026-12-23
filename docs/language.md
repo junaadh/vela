@@ -165,6 +165,7 @@ See [Lints](lints.md) for issues that produce diagnostics without stopping compi
 | Networking | partial | `net` handles TCP and Unix streams, `dgram` handles UDP and `tls` uses rustls. The library also provides DNS, HTTP, HTTPS and HTTP/2. Added 2026-12-14. Since 2026-12-16, the reactor reports socket readiness to the owning loop. Blocking connections and TLS handshakes run on the worker pool. |
 | WebAssembly | partial | The Node-enabled runtime exposes `validate`, `compile`, `instantiate`, modules, instances, memories, tables and globals. Added 2026-12-14. |
 | `process.stdin`, `node:tty` | partial | Pipes, files, terminal input and async iteration. Since 2026-12-16, `setRawMode` works on a terminal attached to a standard descriptor. Disabling raw mode or exiting normally restores the saved terminal settings. |
+| `stdio` of `child_process` | partial | Since 2026-12-23, descriptors and the streams of open files are the child's own standard streams, in `spawn`, `spawnSync` and `fork`; before, they were silently pipes. Missing: more than the three streams and the channel, and sockets or another child's streams, which become pipes. The options `detached`, `uid`, `gid` and `argv0` are ignored. |
 | `child_process.fork` and `worker_threads` input | partial | Since 2026-12-16, the parent sends IPC messages on a separate pipe. A fork with piped stdin and a worker created with `{ stdin: true }` can read binary input to EOF while receiving messages. Vela runs workers in separate processes. |
 
 ### Node command-line options

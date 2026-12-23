@@ -3,16 +3,17 @@
 // The spawn binding is called from here.
 
 import { Buffer } from 'node:buffer';
+import { closeSync, writeSync } from 'node:fs';
 import dgram from 'node:dgram';
 import EventEmitter from 'node:events';
 import net from 'node:net';
 import { constants as osConstants } from 'node:os';
 import { PassThrough, Readable, Writable } from 'node:stream';
 import { clearTimeout, setTimeout } from 'node:timers';
-import { promisify } from 'node:util';
+import { getSystemErrorName, inspect, promisify } from 'node:util';
 import type { AbortSignal } from 'node:internal/abort_controller';
 import { FrameSplitter } from 'node:internal/channel';
-import { AbortError, codes, uvErrmapGet } from 'node:internal/errors';
+import { AbortError, codes, ErrnoException } from 'node:internal/errors';
 import { addAbortListener } from 'node:internal/events/abort_listener';
 import { fileURLToPath, isURL } from 'node:internal/url';
 import { kEmptyObject } from 'node:internal/util';
@@ -30,6 +31,7 @@ import {
   validateUint32,
 } from 'node:internal/validators';
 import {
+  duplicate,
   endInput,
   killChild,
   readStderr,
@@ -66,6 +68,7 @@ const {
   ERR_INVALID_HANDLE_TYPE,
   ERR_INVALID_SYNC_FORK_INPUT,
   ERR_IPC_DISCONNECTED,
+  ERR_IPC_ONE_PIPE,
   ERR_IPC_SYNC_FORK,
   ERR_OUT_OF_RANGE,
   ERR_UNKNOWN_SIGNAL,
@@ -109,26 +112,18 @@ function signalNameFromNumber(sig: number): string | null {
   return signalNumberToName.get(sig) ?? `SIG${sig}`;
 }
 
-function makeSpawnError(errno: number, syscall: string, path?: string, spawnargs?: string[]): Error {
-  const info = uvErrmapGet(errno);
-  const code = info ? info[0] : 'UNKNOWN';
-  const desc = info ? info[1] : 'unknown error';
-  const msg = path ? `${syscall} ${path} ${code}` : `${syscall} ${code}`;
-  const err = new Error(msg) as Error & {
-    errno?: number;
-    code?: string;
-    syscall?: string;
-    path?: string;
-    spawnargs?: string[];
-    description?: string;
-  };
-  err.errno = errno;
-  err.code = code;
-  err.syscall = syscall;
-  if (path !== undefined) err.path = path;
-  if (spawnargs !== undefined) err.spawnargs = spawnargs;
-  err.description = desc;
-  return err;
+/** What `error` says of the program that did not start: Node's own properties, in its order. */
+function spawnError(errno: number, syscall: string, path: string, spawnargs: string[]): Error {
+  const error: ErrnoException & { path?: string; spawnargs?: string[] } = new ErrnoException(errno, `${syscall} ${path}`);
+  error.path = path;
+  error.spawnargs = spawnargs;
+  return error;
+}
+
+// Failures of the system that are told by 'error'. Others are thrown.
+const { EACCES, EAGAIN, EMFILE, ENFILE, ENOENT } = osConstants.errno;
+function isRuntimeError(errno: number): boolean {
+  return errno === -EACCES || errno === -EAGAIN || errno === -EMFILE || errno === -ENFILE || errno === -ENOENT;
 }
 
 function encodeEnv(env: Record<string, string | undefined> | undefined): { pairs: string[]; hasEnv: boolean } {
@@ -154,36 +149,20 @@ function encodeEnv(env: Record<string, string | undefined> | undefined): { pairs
   return { pairs, hasEnv: true };
 }
 
-function normalizeStdio(stdio: unknown): [string, string, string] {
-  if (stdio === undefined || stdio === 'pipe') {
-    return ['pipe', 'pipe', 'pipe'];
-  }
-  if (stdio === 'ignore') {
-    return ['ignore', 'ignore', 'ignore'];
-  }
-  if (stdio === 'inherit') {
-    return ['inherit', 'inherit', 'inherit'];
-  }
-  if (stdio === 'overlapped') {
-    return ['pipe', 'pipe', 'pipe'];
-  }
-  if (ArrayIsArray(stdio)) {
-    const out: [string, string, string] = ['pipe', 'pipe', 'pipe'];
-    for (let i = 0; i < 3; i++) {
-      const entry = stdio[i];
-      if (entry === undefined || entry === null || entry === 'pipe' || entry === 'overlapped') {
-        out[i] = 'pipe';
-      } else if (entry === 'ignore') {
-        out[i] = 'ignore';
-      } else if (entry === 'inherit' || entry === 0 || entry === 1 || entry === 2) {
-        out[i] = 'inherit';
-      } else {
-        out[i] = 'pipe';
-      }
-    }
-    return out;
-  }
-  throw new ERR_INVALID_ARG_VALUE('stdio', stdio);
+// What a standard stream of a child is, for the host: a descriptor to share, or one of these.
+const kStdioPipe = -1;
+const kStdioIgnore = -2;
+const kStdioIpc = -3;
+
+/** The three standard streams of a child. The channel is not one of them. */
+function stdioModes(stdio: unknown, sync: boolean): [number, number, number] {
+  const entries = getValidStdio(stdio || 'pipe', sync).stdio;
+  const mode = (entry: StdioEntry | undefined): number => {
+    if (entry === undefined || entry.ipc) return kStdioIgnore;
+    if (entry.fd !== undefined) return entry.fd;
+    return entry.type === 'ignore' ? kStdioIgnore : kStdioPipe;
+  };
+  return [mode(entries[0]), mode(entries[1]), mode(entries[2])];
 }
 
 function resolveShell(
@@ -266,9 +245,10 @@ export interface SpawnSyncOptions extends SpawnOptions {
 
 export interface SpawnSyncReturns<T = Buffer | string> {
   pid: number;
-  output: [null, T | null, T | null];
-  stdout: T | null;
-  stderr: T | null;
+  /** None, nor what follows, when the program did not start. */
+  output: Array<T | null> | null;
+  stdout: T | null | undefined;
+  stderr: T | null | undefined;
   status: number | null;
   signal: string | null;
   error?: Error;
@@ -416,7 +396,7 @@ class ChildProcess extends EventEmitter {
   ): void {
     const cwd = resolveCwd(options.cwd);
     const { pairs: envPairs, hasEnv } = encodeEnv(options.env);
-    const [stdinMode, stdoutMode, stderrMode] = normalizeStdio(options.stdio);
+    const [stdinMode, stdoutMode, stderrMode] = stdioModes(options.stdio, false);
     const timeout = validateTimeout(options.timeout);
     this.#killSignal = convertSignal(options.killSignal);
 
@@ -443,14 +423,16 @@ class ChildProcess extends EventEmitter {
       cwd,
       envPairs,
       hasEnv,
-      [stdinMode, stdoutMode, stderrMode, ipc ? 'ipc' : ''],
+      [stdinMode, stdoutMode, stderrMode, ipc ? kStdioIpc : kStdioIgnore],
     );
 
     if (errno !== 0) {
-      const err = makeSpawnError(errno, 'spawn', resolved.file, this.spawnargs);
+      if (!isRuntimeError(errno)) throw new ErrnoException(errno, 'spawn');
+      const err = spawnError(errno, 'spawn', resolved.file, resolved.args);
       process.nextTick(() => {
+        this.exitCode = errno;
         this.emit('error', err);
-        this.emit('close', null, null);
+        this.emit('close', errno, null);
       });
       return;
     }
@@ -466,7 +448,7 @@ class ChildProcess extends EventEmitter {
         writeInput(handleId, channel, buf).then(
           (writeErrno) => {
             if (writeErrno !== 0) {
-              callback(makeSpawnError(writeErrno, 'write'));
+              callback(new ErrnoException(writeErrno, 'write'));
             } else {
               callback(null);
             }
@@ -479,7 +461,7 @@ class ChildProcess extends EventEmitter {
         callback(null);
       },
     });
-    if (stdinMode === 'pipe') this.stdin = inputStream(false);
+    if (stdinMode === kStdioPipe) this.stdin = inputStream(false);
     if (ipc) this._channelInput = inputStream(true);
 
     const onStreamClosed = (): void => {
@@ -487,11 +469,11 @@ class ChildProcess extends EventEmitter {
       this.#maybeEmitClose();
     };
 
-    if (stdoutMode === 'pipe') {
+    if (stdoutMode === kStdioPipe) {
       this.#pendingStreams++;
       this.stdout = outputStream(() => readStdout(handleId), onStreamClosed);
     }
-    if (stderrMode === 'pipe') {
+    if (stderrMode === kStdioPipe) {
       this.#pendingStreams++;
       this.stderr = outputStream(() => readStderr(handleId), onStreamClosed);
     }
@@ -645,15 +627,6 @@ function stdioHasIpc(stdio: unknown): boolean {
   return false;
 }
 
-function spawnStdioModes(stdio: unknown): [string, string, string] {
-  if (!ArrayIsArray(stdio)) return normalizeStdio(stdio);
-  const cleaned: unknown[] = [];
-  for (let i = 0; i < 3; i++) {
-    cleaned[i] = stdio[i] === 'ipc' ? 'ignore' : stdio[i];
-  }
-  return normalizeStdio(cleaned);
-}
-
 function spawn(file: string, args?: string[] | SpawnOptions, options?: SpawnOptions): ChildProcess {
   const normalized = normalizeSpawnArgs(file, args, options);
   const child = new ChildProcess();
@@ -662,7 +635,9 @@ function spawn(file: string, args?: string[] | SpawnOptions, options?: SpawnOpti
     return child;
   }
   const serialization = normalized.options.serialization ?? 'json';
-  const [input, output, error] = spawnStdioModes(normalized.options.stdio);
+  const [input, output, error] = stdioModes(normalized.options.stdio, false);
+  // The child has its own copy of a descriptor to write to; here one is kept for what it writes.
+  const shared = output > 2 ? duplicate(output) : output;
   const childEnv: Record<string, string | undefined> = ObjectAssign(
     {},
     normalized.options.env ?? process.env,
@@ -678,14 +653,14 @@ function spawn(file: string, args?: string[] | SpawnOptions, options?: SpawnOpti
     env: childEnv,
     stdio: [input, 'pipe', error, 'ipc'],
   });
-  attachIpc(child, serialization, output);
+  attachIpc(child, serialization, shared);
   return child;
 }
 
-function attachIpc(child: ChildProcess, serialization: string, output: string): void {
+function attachIpc(child: ChildProcess, serialization: string, output: number): void {
   const rawStdout = child.stdout;
   const channelInput = child._channelInput;
-  const stdout = output === 'pipe' ? new PassThrough() : null;
+  const stdout = output === kStdioPipe ? new PassThrough() : null;
   child.stdout = stdout;
   child.stdio[1] = stdout;
   child.connected = true;
@@ -726,7 +701,8 @@ function attachIpc(child: ChildProcess, serialization: string, output: string): 
   };
   const writeOutput = (bytes: Buffer): void => {
     if (stdout) stdout.write(bytes);
-    else if (output === 'inherit') process.stdout.write(bytes);
+    else if (output === 1) process.stdout.write(bytes);
+    else if (output >= 0) writeSync(output, bytes);
   };
   const disconnected = (): void => {
     if (!child.connected) return;
@@ -751,6 +727,7 @@ function attachIpc(child: ChildProcess, serialization: string, output: string): 
   rawStdout?.prependListener('end', () => {
     frames.end();
     stdout?.end();
+    if (output > 2) closeSync(output);
     disconnected();
   });
 }
@@ -764,7 +741,7 @@ function spawnSync(
   const opts = normalized.options as SpawnSyncOptions;
   const cwd = resolveCwd(opts.cwd);
   const { pairs: envPairs, hasEnv } = encodeEnv(opts.env);
-  const [stdinMode, stdoutMode, stderrMode] = normalizeStdio(opts.stdio);
+  const [stdinMode, stdoutMode, stderrMode] = stdioModes(opts.stdio, true);
   const { bytes: inputBytes, hasInput } = toInputBytes(opts.input);
   const timeout = validateTimeout(opts.timeout);
   const maxBuffer = validateMaxBuffer(opts.maxBuffer);
@@ -788,14 +765,14 @@ function spawnSync(
   let stderrVal: Buffer | string | null = null;
   let error: Error | undefined;
 
-  if (stdoutMode === 'pipe') {
+  if (stdoutMode === kStdioPipe) {
     const buf = Buffer.from(stdoutBytes.buffer, stdoutBytes.byteOffset, stdoutBytes.byteLength);
     if (buf.length > maxBuffer) {
       error = new ERR_CHILD_PROCESS_STDIO_MAXBUFFER('stdout');
     }
     stdoutVal = hasEncoding ? buf.toString(encoding) : buf;
   }
-  if (stderrMode === 'pipe') {
+  if (stderrMode === kStdioPipe) {
     const buf = Buffer.from(stderrBytes.buffer, stderrBytes.byteOffset, stderrBytes.byteLength);
     if (buf.length > maxBuffer && !error) {
       error = new ERR_CHILD_PROCESS_STDIO_MAXBUFFER('stderr');
@@ -804,21 +781,20 @@ function spawnSync(
   }
 
   if (errno !== 0 && !error) {
-    error = makeSpawnError(errno, 'spawnSync', resolved.file, [resolved.file, ...resolved.args]);
+    error = spawnError(errno, 'spawnSync', resolved.file, resolved.args);
   }
 
-  const result: SpawnSyncReturns = {
-    pid,
-    output: [null, stdoutVal, stderrVal],
-    stdout: stdoutVal,
-    stderr: stderrVal,
+  // A program that did not start has no output.
+  const output = pid === 0 ? null : [null, stdoutVal, stderrVal];
+  return {
+    ...(error && { error }),
     status: status >= 0 ? status : null,
     signal: signalNameFromNumber(sigNum),
+    output,
+    pid,
+    stdout: output?.[1],
+    stderr: output?.[2],
   };
-  if (error !== undefined) {
-    result.error = error;
-  }
-  return result;
 }
 
 type ExecCallback = (error: Error | null, stdout: string | Buffer, stderr: string | Buffer) => void;
@@ -937,8 +913,7 @@ function execFile(
       cmd?: string;
     };
     if (typeof code === 'number' && code < 0) {
-      const uv = uvErrmapGet(code);
-      err.code = uv ? uv[0] : code;
+      err.code = getSystemErrorName(code);
     } else {
       err.code = code;
     }
@@ -1026,7 +1001,7 @@ function execFileSync(
     const err = new Error(`Command failed: ${file}`) as Error & {
       status?: number | null;
       signal?: string | null;
-      output?: unknown[];
+      output?: unknown[] | null;
       pid?: number;
       stdout?: Buffer | string | null;
       stderr?: Buffer | string | null;
@@ -1163,26 +1138,43 @@ function fork(modulePath: string | { href: string }, args?: string[] | ForkOptio
   });
 }
 
-function stdioEntryFd(value: unknown): number | undefined {
-  if (typeof value === 'number') return value;
-  if (value !== null && typeof value === 'object' && 'fd' in value) {
-    const fd = (value as { fd: unknown }).fd;
-    if (typeof fd === 'number') return fd;
+function stdioStringToArray(stdio: string): unknown[] {
+  switch (stdio) {
+    case 'ignore':
+    case 'overlapped':
+    case 'pipe': return [stdio, stdio, stdio];
+    case 'inherit': return [0, 1, 2];
+    default:
+      throw new ERR_INVALID_ARG_VALUE('stdio', stdio);
   }
-  return undefined;
 }
 
+interface StdioEntry {
+  type: string;
+  fd?: number;
+  readable?: boolean;
+  writable?: boolean;
+  ipc?: boolean;
+}
+
+/** Whether `value` is a stream without a descriptor: a pipe of another child, a socket. */
+function isStream(value: object): boolean {
+  // A file's stream has one, which is null until it is open; Node refuses it until then.
+  if ('fd' in value) return false;
+  return ('pipe' in value && typeof value.pipe === 'function') ||
+    ('write' in value && typeof value.write === 'function');
+}
+
+// Node's, but for the handles: there are none here to make or to share, so the stream of
+// another child or a socket is a pipe of its own.
 function getValidStdio(stdio: unknown, sync?: boolean): {
-  stdio: Array<{ type: string; fd?: number } | undefined>;
+  stdio: StdioEntry[];
   ipc: number | undefined;
-  ipcFd: undefined;
+  ipcFd: number | undefined;
 } {
   let list: unknown[];
   if (typeof stdio === 'string') {
-    if (stdio !== 'ignore' && stdio !== 'pipe' && stdio !== 'inherit') {
-      throw new ERR_INVALID_ARG_VALUE('stdio', stdio);
-    }
-    list = [stdio, stdio, stdio];
+    list = stdioStringToArray(stdio);
   } else if (!ArrayIsArray(stdio)) {
     throw new ERR_INVALID_ARG_VALUE('stdio', stdio);
   } else {
@@ -1193,36 +1185,37 @@ function getValidStdio(stdio: unknown, sync?: boolean): {
   }
 
   let ipc: number | undefined;
-  const result: Array<{ type: string; fd?: number } | undefined> = [];
+  const result: StdioEntry[] = [];
   for (let i = 0; i < list.length; i++) {
-    const fd = list[i];
-    if (fd === undefined || fd === null) {
-      ArrayPrototypePush(result, undefined);
-      continue;
-    }
-    if (fd === 'ignore' || fd === 'pipe' || fd === 'inherit') {
-      ArrayPrototypePush(result, { type: fd });
-      continue;
-    }
-    if (fd === 'ipc') {
-      if (sync) {
-        throw new ERR_IPC_SYNC_FORK();
-      }
+    const entry = list[i] ?? (i < 3 ? 'pipe' : 'ignore');
+    if (entry === 'ignore') {
+      ArrayPrototypePush(result, { type: 'ignore' });
+    } else if (entry === 'pipe' || entry === 'overlapped' || (typeof entry === 'number' && entry < 0)) {
+      ArrayPrototypePush(result, {
+        type: entry === 'overlapped' ? 'overlapped' : 'pipe',
+        readable: i === 0,
+        writable: i !== 0,
+      });
+    } else if (entry === 'ipc') {
+      if (sync) throw new ERR_IPC_SYNC_FORK();
+      if (ipc !== undefined) throw new ERR_IPC_ONE_PIPE();
       ipc = i;
-      ArrayPrototypePush(result, { type: 'ipc' });
-      continue;
+      ArrayPrototypePush(result, { type: 'pipe', ipc: true });
+    } else if (entry === 'inherit') {
+      ArrayPrototypePush(result, { type: 'inherit', fd: i });
+    } else if (typeof entry === 'number') {
+      ArrayPrototypePush(result, { type: 'fd', fd: entry });
+    } else if (typeof entry === 'object' && 'fd' in entry && typeof entry.fd === 'number') {
+      ArrayPrototypePush(result, { type: 'fd', fd: entry.fd });
+    } else if (typeof entry === 'object' && isStream(entry)) {
+      ArrayPrototypePush(result, { type: 'pipe', readable: i === 0, writable: i !== 0 });
+    } else if (isArrayBufferView(entry) || typeof entry === 'string') {
+      if (!sync) throw new ERR_INVALID_SYNC_FORK_INPUT(inspect(entry));
+    } else {
+      throw new ERR_INVALID_ARG_VALUE('stdio', entry);
     }
-    const numeric = stdioEntryFd(fd);
-    if (numeric !== undefined) {
-      ArrayPrototypePush(result, { type: 'fd', fd: numeric });
-      continue;
-    }
-    if (typeof fd === 'string') {
-      throw new ERR_INVALID_SYNC_FORK_INPUT(fd);
-    }
-    throw new ERR_INVALID_ARG_VALUE('stdio', fd);
   }
-  return { stdio: result, ipc, ipcFd: undefined };
+  return { stdio: result, ipc, ipcFd: ipc };
 }
 
 const childProcess = {

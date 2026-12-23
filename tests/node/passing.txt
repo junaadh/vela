@@ -182,6 +182,7 @@ test/parallel/test-child-process-send-utf8.js
 test/parallel/test-child-process-set-blocking.js
 test/parallel/test-child-process-silent.js
 test/parallel/test-child-process-spawn-args.mjs
+test/parallel/test-child-process-spawn-error.js
 test/parallel/test-child-process-spawn-event.js
 test/parallel/test-child-process-spawn-timeout-clear-on-error.js
 test/parallel/test-child-process-spawn-timeout-kill-signal.js
@@ -191,9 +192,11 @@ test/parallel/test-child-process-spawnsync-env.js
 test/parallel/test-child-process-spawnsync-input.js
 test/parallel/test-child-process-spawnsync-non-string-args.js
 test/parallel/test-child-process-spawnsync-timeout.js
+test/parallel/test-child-process-spawnsync.js
 test/parallel/test-child-process-stdin-ipc.js
 test/parallel/test-child-process-stdio-big-write-end.js
 test/parallel/test-child-process-stdio-inherit.js
+test/parallel/test-child-process-stdio.js
 test/parallel/test-child-process-stdout-flush-exit.js
 test/parallel/test-child-process-stdout-flush.js
 test/parallel/test-child-process-stdout-ipc.js

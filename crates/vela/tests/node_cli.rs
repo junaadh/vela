@@ -29,6 +29,15 @@ fn signals_are_heard_on_the_turns_node_hears_them() {
     }
 }
 
+/// Descriptors as the streams of a child, and programs that do not start. The expected output is
+/// Node's.
+#[test]
+fn a_childs_streams_are_the_descriptors_given() {
+    let output = vela().arg("tests/fixtures/child_stdio.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/child_stdio.txt"), "{output:?}");
+    assert_eq!(output.status.code(), Some(0));
+}
+
 /// The order of async functions' steps among other jobs, with and without promise hooks.
 /// The expected output is Node's.
 #[test]

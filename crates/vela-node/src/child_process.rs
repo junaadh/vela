@@ -6,7 +6,7 @@ use crate::handles::Handles;
 use std::cell::RefCell;
 use std::fs::File;
 use std::io::{Read, Write};
-use std::os::fd::OwnedFd;
+use std::os::fd::{IntoRawFd, OwnedFd};
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -120,11 +120,17 @@ fn ended(status: Option<ExitStatus>) -> (f64, f64) {
     status.map_or((-1.0, 0.0), |status| (status.code().map_or(-1.0, f64::from), status.signal().map_or(0.0, f64::from)))
 }
 
-fn to_stdio(mode: &str) -> Stdio {
-    match mode {
-        "ignore" => Stdio::null(),
-        "inherit" => Stdio::inherit(),
-        _ => Stdio::piped(),
+/// What a standard stream of a child is, where it is not a descriptor of this process.
+const PIPE: f64 = -1.0;
+const IGNORE: f64 = -2.0;
+/// Only the fourth, which is the channel then.
+const IPC: f64 = -3.0;
+
+fn to_stdio(mode: Option<&f64>) -> std::io::Result<Stdio> {
+    match mode.copied().unwrap_or(PIPE) {
+        IGNORE => Ok(Stdio::null()),
+        fd if fd >= 0.0 => vela_sys::fs::duplicate(fd as i32).map(Stdio::from),
+        _ => Ok(Stdio::piped()),
     }
 }
 
@@ -134,11 +140,8 @@ fn build_command(
     cwd: &str,
     env_pairs: &[String],
     has_env: bool,
-    stdio_modes: &[String],
-) -> Command {
-    let stdin_mode = stdio_modes.first().map_or("pipe", String::as_str);
-    let stdout_mode = stdio_modes.get(1).map_or("pipe", String::as_str);
-    let stderr_mode = stdio_modes.get(2).map_or("pipe", String::as_str);
+    stdio_modes: &[f64],
+) -> std::io::Result<Command> {
     let mut cmd = Command::new(file);
     cmd.args(args);
     if !cwd.is_empty() {
@@ -152,10 +155,10 @@ fn build_command(
             }
         }
     }
-    cmd.stdin(to_stdio(stdin_mode));
-    cmd.stdout(to_stdio(stdout_mode));
-    cmd.stderr(to_stdio(stderr_mode));
-    cmd
+    cmd.stdin(to_stdio(stdio_modes.first())?);
+    cmd.stdout(to_stdio(stdio_modes.get(1))?);
+    cmd.stderr(to_stdio(stdio_modes.get(2))?);
+    Ok(cmd)
 }
 
 pub fn send_signal(pid: u32, sig: i32) -> i32 {
@@ -183,7 +186,7 @@ fn run_spawn_sync(
     args: Vec<String>,
     cwd: String,
     env_pairs: Vec<String>,
-    stdio_modes: Vec<String>,
+    stdio_modes: Vec<f64>,
     input: Vec<u8>,
     flags: Vec<f64>,
 ) -> SpawnSyncResult {
@@ -191,8 +194,8 @@ fn run_spawn_sync(
     let has_input = flags.get(1).copied().unwrap_or(0.0) != 0.0;
     let timeout_ms = flags.get(2).copied().unwrap_or(0.0);
     let kill_signal = flags.get(3).copied().unwrap_or(15.0);
-    let mut cmd = build_command(&file, &args, &cwd, &env_pairs, has_env, &stdio_modes);
-    let mut child = match cmd.spawn() {
+    let spawned = build_command(&file, &args, &cwd, &env_pairs, has_env, &stdio_modes).and_then(|mut cmd| cmd.spawn());
+    let mut child = match spawned {
         Ok(c) => c,
         Err(err) => {
             return (0.0, -1.0, 0.0, Typed(Vec::new()), Typed(Vec::new()), errno_of(&err));
@@ -280,7 +283,7 @@ pub(crate) fn install(registry: &mut Registry) {
              args: Vec<String>,
              cwd: String,
              env_pairs: Vec<String>,
-             stdio_modes: Vec<String>,
+             stdio_modes: Vec<f64>,
              input: TypedArray<u8>,
              flags: Vec<f64>|
              -> Result<SpawnSyncResult, Throw> {
@@ -298,10 +301,13 @@ pub(crate) fn install(registry: &mut Registry) {
                  cwd: String,
                  env_pairs: Vec<String>,
                  has_env: bool,
-                 stdio_modes: Vec<String>|
+                 stdio_modes: Vec<f64>|
                  -> (f64, f64, f64) {
-                    let mut cmd = build_command(&file, &args, &cwd, &env_pairs, has_env, &stdio_modes);
-                    let channel = if stdio_modes.get(3).is_some_and(|mode| mode == "ipc") {
+                    let mut cmd = match build_command(&file, &args, &cwd, &env_pairs, has_env, &stdio_modes) {
+                        Ok(cmd) => cmd,
+                        Err(err) => return (0.0, 0.0, errno_of(&err)),
+                    };
+                    let channel = if stdio_modes.get(3) == Some(&IPC) {
                         match vela_sys::fs::child_channel(&mut cmd) {
                             Ok(pipe) => Some(pipe),
                             Err(err) => return (0.0, 0.0, errno_of(&err)),
@@ -343,6 +349,11 @@ pub(crate) fn install(registry: &mut Registry) {
                         Box::new(move |child| child.inputs[index] = left.filter(|_| !child.closed[index])),
                     )
                 });
+            })
+        })
+        .and_then(|module| {
+            module.function("duplicate", |_: &mut Cx, fd: f64| -> f64 {
+                vela_sys::fs::duplicate(fd as i32).map_or(-1.0, |own| f64::from(own.into_raw_fd()))
             })
         })
         .and_then(|module| {
