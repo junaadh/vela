@@ -1,0 +1,20 @@
+t TypeError  ArrayBuffer is not detachable and could not be cloned.
+sc DataCloneError 25 Cannot transfer object of unsupported type.
+clone 65536
+old len 0,true,131072,false
+old t TypeError  Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer
+old sc DataCloneError 25 Cannot transfer object of unsupported type.
+old clone DataCloneError 25 An ArrayBuffer is detached and could not be cloned.
+new TypeError  ArrayBuffer is not detachable and could not be cloned.
+len 131072
+e0 Error,,stack,false,string,true,Error
+e1 Error,m,message+stack,true,string,true,Error
+e2 Error,,message+stack,true,string,true,Error
+e3 TypeError,m,cause+message+stack,true,string,true,TypeError
+e4 Error,,stack,false,string,true,Error
+e5 RangeError,x,message+stack,true,undefined,true,RangeError
+e6 TypeError,q,message+stack,true,string,true,TypeError
+e7 Error,z,message+stack,true,string,true,Error
+e8 [object Object]
+sc0 stack
+sc1 stack

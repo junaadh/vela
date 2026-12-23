@@ -1,10 +1,5 @@
 // Array and string iterators over every kind of source, stepped by hand.
-const lines = [];
-{
-const console = { log: (...parts) => lines.push(parts.map(String).join(' ')) };
 const lines = []; const print = (...a) => lines.push(a.map(String).join(' '));
 const out = []; const go = (n, mk, mut) => { const it = mk(); const r = []; for (let i = 0; i < 9; i++) { try { const x = it.next(); r.push(JSON.stringify(x)); } catch (e) { r.push(e.name + e.message); } mut?.(i); } out.push(n + ' ' + r.join('')); };
 const a = [1, , 3]; go('holes', () => a.values()); go('holes entries', () => a.entries()); go('keys', () => a.keys()); Array.prototype[1] = 'p'; go('inherited', () => a.values()); delete Array.prototype[1]; const g = [1, 2, 3]; go('grow', () => g.values(), (i) => { if (i < 3) g.push(i); }); const sh = [1, 2, 3, 4]; go('shrink', () => sh.values(), (i) => { sh.length = 2; if (i > 2) sh.push(9, 9); }); go('typed', () => new Uint8Array([5, 6]).values()); go('like', () => Array.prototype.values.call({ length: 2, 0: 'x', get 1() { return 'got'; } })); go('args', () => (function () { return arguments[Symbol.iterator](); })(1, 2)); const ac = [1, 2]; Object.defineProperty(ac, 1, { get() { return 'acc'; } }); go('accessor', () => ac.values()); const pr = [7, 8]; pr.x = 1; go('props', () => pr.values()); go('extra on iterator', () => Object.assign([1, 2].values(), { z: 1 })); go('text', () => 'a\u{1f600}é\u{4e00}'[Symbol.iterator]()); go('halves', () => (String.fromCharCode(0xd83d) + 'a' + String.fromCharCode(0xde00, 0xd83d))[Symbol.iterator]()); go('empty', () => ''[Symbol.iterator]()); go('empty array', () => [].values()); Object.defineProperty(Object.prototype, 'value', { configurable: true, set() { out.push('setter'); } }); go('setter on Object.prototype', () => [1].values()); delete Object.prototype.value; const same = [1, 2].values(); out.push(same.next() !== same.next()); print(out.join('\n'));
 module.exports = lines.join('\n');
-}
-module.exports = lines.join('\n').trimEnd();

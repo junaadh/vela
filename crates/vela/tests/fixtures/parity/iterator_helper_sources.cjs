@@ -1,7 +1,4 @@
 // Helpers over arrays, other helpers and hand-written iterators: order, closing and re-entry.
-const lines = [];
-{
-const console = { log: (...parts) => lines.push(parts.map(String).join(' ')) };
 const lines = []; const print = (...a) => lines.push(a.map(String).join(' '));
 // Iterator helpers: observable behaviour that the faster stepping must keep.
 const log = (...a) => print(...a);
@@ -164,5 +161,3 @@ t("generator", () => { function* g() { try { yield 1; yield 2; } finally { log("
 t("aggregate", () => new AggregateError([1, 2].values().map((x) => x)).errors);
 
 module.exports = lines.join('\n');
-}
-module.exports = lines.join('\n').trimEnd();

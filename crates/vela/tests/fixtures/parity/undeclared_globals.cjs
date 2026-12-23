@@ -1,7 +1,4 @@
 // Names nothing declares: properties of the global object, getters, vm contexts and script lexicals.
-const lines = [];
-{
-const console = { log: (...parts) => lines.push(parts.map(String).join(' ')) };
 const vm = require('vm'); const out = []; const show = (n, f) => { let r; for (let i = 0; i < 3; i++) { try { r = n + ' ' + String(f()); } catch (e) { r = n + ' ' + e.name + ' ' + e.message; } } out.push(r); };
 globalThis.g1 = 1; show('read', () => g1); g1 = 2; show('written', () => [g1, globalThis.g1].join()); show('missing', () => nope); show('typeof missing', () => typeof nope); show('typeof', () => [typeof g1, typeof g1 === 'number', typeof undefined].join());
 globalThis.nope = 5; show('now there', () => nope); delete globalThis.nope; show('gone again', () => nope); show('typeof gone', () => typeof nope);
@@ -19,5 +16,3 @@ const r = () => [typeof lex, (() => { try { return lex; } catch (e) { return e.n
 class X { static #p = 1; m() { return g1; } } show('method', () => new X().m()); show('stack', () => { try { missingOne; } catch (e) { return e.stack.split('\n')[1].replace(/.*[\\/(]/, ''); } });
 (async () => { globalThis.as = 1; await null; as = 2; })(); function* gen() { yield g1; g1 = 'g'; yield g1; } show('generator', () => [...gen()].join());
 module.exports = out.join('\n');
-}
-module.exports = lines.join('\n').trimEnd();

@@ -1,7 +1,4 @@
 // Date.prototype changed and put back between operations.
-const lines = [];
-{
-const console = { log: (...parts) => lines.push(parts.map(String).join(' ')) };
 const out = []; const show = (n, f) => { try { out.push(n + ' ' + String(f())); } catch (e) { out.push(n + ' ' + e.name + ' ' + e.message); } };
 const a = new Date(5), b = new Date(9); const all = (n) => { show(n, () => [b - a, a < b, a >= b, +a, -a, Number(b), a * 2, b % a, a ** 2, a | 0, ~a, a - '1'].join()); show(n + ' big', () => a - 1n); show(n + ' less', () => a < 7n); show(n + ' sym', () => a - Symbol('s')); };
 all('plain');
@@ -20,5 +17,3 @@ delete Date.prototype.valueOf; show('valueOf gone', () => +a); Date.prototype.va
 a.valueOf = () => 50; show('own', () => b - a); show('invalid', () => [new Date(NaN) - b, +new Date(NaN), new Date(NaN) < b].join()); show('sub', () => new (class extends Date { valueOf() { return 4; } })(9) - b); show('set', () => { b.setTime(12); return +b; });
 let n = 0; for (let i = 0; i < 300; i++) { if (i === 200) Date.prototype.valueOf = () => 1; n += b - 1; } show('patched in a loop', () => n);
 module.exports = out.join('\n');
-}
-module.exports = lines.join('\n').trimEnd();

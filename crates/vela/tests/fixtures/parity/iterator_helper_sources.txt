@@ -1,0 +1,109 @@
+map [0,2,4,6,8]
+keys [0,1]
+entries [[0,"a"],[1,"b"]]
+holes ["1","undefined","3"]
+grow [1,2,11,12,21]
+shrink [1,2]
+exhausted stays [{"done":true},{"done":true}]
+element getter order [["get0","get1","get2"],[2]]
+next patched after creation [{"value":1,"done":false},[2,3],[]]
+next patched before [[1,2],3]
+helper next patched [[1,2],[1,2],9]
+order drop take [[2],["read next","call 0","done 0","call 1","done 1","call 2","done 2","value 2","return"]]
+order map filter [[1],["read next","call 0","done 0","value 0","call 1","done 1","value 1","call 2","done 2","value 2","call 3","done 3"]]
+order some [true,["read next","call 0","done 0","value 0","call 1","done 1","value 1","return"]]
+order every [false,["read next","call 0","done 0","value 0","call 1","done 1","value 1","return"]]
+order find [1,["read next","call 0","done 0","value 0","call 1","done 1","value 1","return"]]
+order reduce [3,["read next","call 0","done 0","value 0","call 1","done 1","value 1","call 2","done 2","value 2","call 3","done 3"]]
+order forEach [null,["read next","call 0","done 0","value 0","call 1","done 1","value 1","call 2","done 2","value 2","call 3","done 3"]]
+order spread [[0,1,2],["read next","call 0","done 0","value 0","call 1","done 1","value 1","call 2","done 2","value 2","call 3","done 3"]]
+order concat [[0,1,2],["read next","call 0","done 0","value 0","call 1","done 1","value 1","call 2","done 2","value 2","call 3","done 3"]]
+order flatMap inner [[0,1,2],["read next","call 0","done 0","value 0","call 1","done 1","value 1","call 2","done 2","value 2","call 3","done 3"]]
+order from [[0,1,2],["read next","read next","call 0","done 0","value 0","call 1","done 1","value 1","call 2","done 2","value 2","call 3","done 3"]]
+next in map threw Error next
+next in spread threw Error next
+next in toArray threw Error next
+next in flatMap inner threw Error next
+next in nested flatMap threw Error next
+next closes outer return,outer return
+nonobject in map threw TypeError Iterator result 1 is not an object
+nonobject in spread threw TypeError Iterator result 1 is not an object
+nonobject in toArray threw TypeError Iterator result 1 is not an object
+nonobject in flatMap inner threw TypeError Iterator result 1 is not an object
+nonobject in nested flatMap threw TypeError Iterator result 1 is not an object
+nonobject closes outer return,outer return
+done in map threw Error done
+done in spread threw Error done
+done in toArray threw Error done
+done in flatMap inner threw Error done
+done in nested flatMap threw Error done
+done closes outer return,outer return
+value in map threw Error value
+value in spread threw Error value
+value in toArray threw Error value
+value in flatMap inner threw Error value
+value in nested flatMap threw Error value
+value closes outer return,outer return
+done after throw ["cb",{"done":true},{"done":true}]
+reentry next map next threw TypeError Generator is already running
+reentry after map next {"done":true}
+reentry next map spread threw TypeError Generator is already running
+reentry after map spread {"done":true}
+reentry next map toArray threw TypeError Generator is already running
+reentry after map toArray {"done":true}
+reentry next map for threw TypeError Generator is already running
+reentry after map for {"done":true}
+reentry return map threw TypeError Generator is already running
+reentry drain map threw TypeError Generator is already running
+reentry caught map [[[7]],"Generator is already running"]
+reentry next filter next threw TypeError Generator is already running
+reentry after filter next {"done":true}
+reentry next filter spread threw TypeError Generator is already running
+reentry after filter spread {"done":true}
+reentry next filter toArray threw TypeError Generator is already running
+reentry after filter toArray {"done":true}
+reentry next filter for threw TypeError Generator is already running
+reentry after filter for {"done":true}
+reentry return filter threw TypeError Generator is already running
+reentry drain filter threw TypeError Generator is already running
+reentry caught filter [[1],"Generator is already running"]
+reentry next flatMap next threw TypeError Generator is already running
+reentry after flatMap next {"done":true}
+reentry next flatMap spread threw TypeError Generator is already running
+reentry after flatMap spread {"done":true}
+reentry next flatMap toArray threw TypeError Generator is already running
+reentry after flatMap toArray {"done":true}
+reentry next flatMap for threw TypeError Generator is already running
+reentry after flatMap for {"done":true}
+reentry return flatMap threw TypeError Generator is already running
+reentry drain flatMap threw TypeError Generator is already running
+reentry caught flatMap [[7],"Generator is already running"]
+reentry next nested next threw TypeError Generator is already running
+reentry after nested next {"done":true}
+reentry next nested spread threw TypeError Generator is already running
+reentry after nested spread {"done":true}
+reentry next nested toArray threw TypeError Generator is already running
+reentry after nested toArray {"done":true}
+reentry next nested for threw TypeError Generator is already running
+reentry after nested for {"done":true}
+reentry return nested threw TypeError Generator is already running
+reentry drain nested threw TypeError Generator is already running
+reentry caught nested [[[7]],"Generator is already running"]
+take closes [[0,1],true]
+take zero [[],["read next","return"]]
+take return throws threw TypeError return called on non-object
+drop past end []
+drop helper [[3,4],[1,2,3,4]]
+return then next [{"done":true},{"done":true},[],[]]
+half consumed spread [[2,3],[]]
+flatMap break ["read next","call 0","done 0","value 0","return"]
+concat [1,2,3,4,5]
+reduce index "s:0=5:1=6:2=7"
+reduce no initial "5:1=6:2=7"
+reduce empty threw TypeError Reduce of a done iterator with no initial value
+collections [[1,2],[[1,2]],["a","b"]]
+finally
+finally
+finally
+generator [[1,2],[1],[2]]
+aggregate [1,2]

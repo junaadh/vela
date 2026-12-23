@@ -1,0 +1,53 @@
+arr obj TypeError Method Array Iterator.prototype.next called on incompatible receiver #<Object>
+arr num TypeError Method Array Iterator.prototype.next called on incompatible receiver 1
+arr nul TypeError Method Array Iterator.prototype.next called on incompatible receiver null
+arr und TypeError Method Array Iterator.prototype.next called on incompatible receiver undefined
+arr inh TypeError Method Array Iterator.prototype.next called on incompatible receiver [object Array Iterator]
+arr it_arr false 1
+arr it_str TypeError Method Array Iterator.prototype.next called on incompatible receiver [object String Iterator]
+arr it_map TypeError Method Array Iterator.prototype.next called on incompatible receiver [object Map Iterator]
+arr it_set TypeError Method Array Iterator.prototype.next called on incompatible receiver [object Set Iterator]
+arr it_re TypeError Method Array Iterator.prototype.next called on incompatible receiver [object RegExp String Iterator]
+str obj TypeError Method String Iterator.prototype.next called on incompatible receiver #<Object>
+str num TypeError Method String Iterator.prototype.next called on incompatible receiver 1
+str nul TypeError Method String Iterator.prototype.next called on incompatible receiver null
+str und TypeError Method String Iterator.prototype.next called on incompatible receiver undefined
+str inh TypeError Method String Iterator.prototype.next called on incompatible receiver [object String Iterator]
+str it_arr TypeError Method String Iterator.prototype.next called on incompatible receiver [object Array Iterator]
+str it_str false a
+str it_map TypeError Method String Iterator.prototype.next called on incompatible receiver [object Map Iterator]
+str it_set TypeError Method String Iterator.prototype.next called on incompatible receiver [object Set Iterator]
+str it_re TypeError Method String Iterator.prototype.next called on incompatible receiver [object RegExp String Iterator]
+map obj TypeError Method Map Iterator.prototype.next called on incompatible receiver #<Object>
+map num TypeError Method Map Iterator.prototype.next called on incompatible receiver 1
+map nul TypeError Method Map Iterator.prototype.next called on incompatible receiver null
+map und TypeError Method Map Iterator.prototype.next called on incompatible receiver undefined
+map inh TypeError Method Map Iterator.prototype.next called on incompatible receiver [object Map Iterator]
+map it_arr TypeError Method Map Iterator.prototype.next called on incompatible receiver [object Array Iterator]
+map it_str TypeError Method Map Iterator.prototype.next called on incompatible receiver [object String Iterator]
+map it_map false 2
+map it_set TypeError Method Map Iterator.prototype.next called on incompatible receiver [object Set Iterator]
+map it_re TypeError Method Map Iterator.prototype.next called on incompatible receiver [object RegExp String Iterator]
+set obj TypeError Method Set Iterator.prototype.next called on incompatible receiver #<Object>
+set num TypeError Method Set Iterator.prototype.next called on incompatible receiver 1
+set nul TypeError Method Set Iterator.prototype.next called on incompatible receiver null
+set und TypeError Method Set Iterator.prototype.next called on incompatible receiver undefined
+set inh TypeError Method Set Iterator.prototype.next called on incompatible receiver [object Set Iterator]
+set it_arr TypeError Method Set Iterator.prototype.next called on incompatible receiver [object Array Iterator]
+set it_str TypeError Method Set Iterator.prototype.next called on incompatible receiver [object String Iterator]
+set it_map TypeError Method Set Iterator.prototype.next called on incompatible receiver [object Map Iterator]
+set it_set false 1
+set it_re TypeError Method Set Iterator.prototype.next called on incompatible receiver [object RegExp String Iterator]
+re obj TypeError Method %RegExpStringIterator%.prototype.next called on incompatible receiver #<Object>
+re num TypeError Method %RegExpStringIterator%.prototype.next called on incompatible receiver 1
+re nul TypeError Method %RegExpStringIterator%.prototype.next called on incompatible receiver null
+re und TypeError Method %RegExpStringIterator%.prototype.next called on incompatible receiver undefined
+re inh TypeError Method %RegExpStringIterator%.prototype.next called on incompatible receiver [object RegExp String Iterator]
+re it_arr TypeError Method %RegExpStringIterator%.prototype.next called on incompatible receiver [object Array Iterator]
+re it_str TypeError Method %RegExpStringIterator%.prototype.next called on incompatible receiver [object String Iterator]
+re it_map TypeError Method %RegExpStringIterator%.prototype.next called on incompatible receiver [object Map Iterator]
+re it_set TypeError Method %RegExpStringIterator%.prototype.next called on incompatible receiver [object Set Iterator]
+re it_re false a
+TypeError Method Array Iterator.prototype.next called on incompatible receiver [object Array Iterator]
+TypeError Method Array Iterator.prototype.next called on incompatible receiver #<Object>
+TypeError Method Array Iterator.prototype.next called on incompatible receiver [object Array Iterator]

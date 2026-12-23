@@ -1,0 +1,54 @@
+plain 4,true,false,5,-5,9,10,4,25,5,-6,4
+plain big TypeError Cannot mix BigInt and other types, use explicit conversions
+plain less true
+plain sym TypeError Cannot convert a Symbol value to a number
+method added 4,true,false,5,-5,9,10,4,25,5,-6,4
+method added big TypeError Cannot mix BigInt and other types, use explicit conversions
+method added less true
+method added sym TypeError Cannot convert a Symbol value to a number
+getTime patched 4,true,false,5,-5,9,10,4,25,5,-6,4
+getTime patched big TypeError Cannot mix BigInt and other types, use explicit conversions
+getTime patched less true
+getTime patched sym TypeError Cannot convert a Symbol value to a number
+valueOf patched 0,false,true,100,-100,100,200,0,10000,100,-101,99
+valueOf patched big TypeError Cannot mix BigInt and other types, use explicit conversions
+valueOf patched less false
+valueOf patched sym TypeError Cannot convert a Symbol value to a number
+valueOf back 4,true,false,5,-5,9,10,4,25,5,-6,4
+valueOf back big TypeError Cannot mix BigInt and other types, use explicit conversions
+valueOf back less true
+valueOf back sym TypeError Cannot convert a Symbol value to a number
+valueOf getter 0,false,true,3,-3,3,6,0,9,3,-4,2
+valueOf getter big TypeError Cannot mix BigInt and other types, use explicit conversions
+valueOf getter less true
+valueOf getter sym TypeError Cannot convert a Symbol value to a number
+valueOf data again 4,true,false,5,-5,9,10,4,25,5,-6,4
+valueOf data again big TypeError Cannot mix BigInt and other types, use explicit conversions
+valueOf data again less true
+valueOf data again sym TypeError Cannot convert a Symbol value to a number
+toPrimitive patched 0,false,true,6,-6,6,12,0,36,6,-7,5
+toPrimitive patched big TypeError Cannot mix BigInt and other types, use explicit conversions
+toPrimitive patched less true
+toPrimitive patched sym TypeError Cannot convert a Symbol value to a number
+toPrimitive gone 4,true,false,5,-5,9,10,4,25,5,-6,4
+toPrimitive gone big TypeError Cannot mix BigInt and other types, use explicit conversions
+toPrimitive gone less true
+toPrimitive gone sym TypeError Cannot convert a Symbol value to a number
+inherited 0,false,true,8,-8,8,16,0,64,8,-9,7
+inherited big TypeError Cannot mix BigInt and other types, use explicit conversions
+inherited less false
+inherited sym TypeError Cannot convert a Symbol value to a number
+toPrimitive back 4,true,false,5,-5,9,10,4,25,5,-6,4
+toPrimitive back big TypeError Cannot mix BigInt and other types, use explicit conversions
+toPrimitive back less true
+toPrimitive back sym TypeError Cannot convert a Symbol value to a number
+valueOf gone NaN
+end 4,true,false,5,-5,9,10,4,25,5,-6,4
+end big TypeError Cannot mix BigInt and other types, use explicit conversions
+end less true
+end sym TypeError Cannot convert a Symbol value to a number
+own -41
+invalid NaN,NaN,false
+sub -5
+set 12
+patched in a loop 2200

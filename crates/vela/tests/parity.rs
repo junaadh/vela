@@ -29,6 +29,7 @@ fn agree(name: &str, expected: &str) {
 #[track_caller]
 fn agree_with_file(name: &str) {
     let expected = std::fs::read_to_string(fixture(name).with_extension("txt")).expect("the fixture's expected value");
+    assert!(!expected.trim().is_empty(), "{name} expects nothing, so it would check nothing");
     agree(name, &expected);
 }
 

@@ -1,0 +1,18 @@
+holes {"value":1,"done":false}{"done":false}{"value":3,"done":false}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}
+holes entries {"value":[0,1],"done":false}{"value":[1,null],"done":false}{"value":[2,3],"done":false}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}
+keys {"value":0,"done":false}{"value":1,"done":false}{"value":2,"done":false}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}
+inherited {"value":1,"done":false}{"value":"p","done":false}{"value":3,"done":false}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}
+grow {"value":1,"done":false}{"value":2,"done":false}{"value":3,"done":false}{"value":0,"done":false}{"value":1,"done":false}{"value":2,"done":false}{"done":true}{"done":true}{"done":true}
+shrink {"value":1,"done":false}{"value":2,"done":false}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}
+typed {"value":5,"done":false}{"value":6,"done":false}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}
+like {"value":"x","done":false}{"value":"got","done":false}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}
+args {"value":1,"done":false}{"value":2,"done":false}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}
+accessor {"value":1,"done":false}{"value":"acc","done":false}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}
+props {"value":7,"done":false}{"value":8,"done":false}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}
+extra on iterator {"value":1,"done":false}{"value":2,"done":false}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}
+text {"value":"a","done":false}{"value":"😀","done":false}{"value":"é","done":false}{"value":"一","done":false}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}
+halves {"value":"\ud83d","done":false}{"value":"a","done":false}{"value":"\ude00","done":false}{"value":"\ud83d","done":false}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}
+empty {"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}
+empty array {"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}
+setter on Object.prototype {"value":1,"done":false}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}{"done":true}
+true

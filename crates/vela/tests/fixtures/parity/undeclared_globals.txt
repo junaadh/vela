@@ -1,0 +1,50 @@
+read 1
+written 2,2
+missing ReferenceError nope is not defined
+typeof missing undefined
+typeof number,true,undefined
+now there 5
+gone again ReferenceError nope is not defined
+typeof gone undefined
+implicit ReferenceError imp is not defined
+strict write ReferenceError nothere is not defined
+strict own 9
+getter 3
+setter 43
+typeof getter number
+calls 46
+setter only undefined
+getter throws RangeError t
+typeof throws RangeError t
+read-only sloppy 7
+read-only strict TypeError Cannot assign to read only property 'ro' of object '#<Object>'
+writable now 10
+inherited i,string
+own over inherited own,i
+inherited gone undefined
+not a function TypeError g1 is not a function
+nullish TypeError Cannot read properties of undefined (reading 'x')
+call undefined
+update 8
+logical 6
+destructure 3,12
+for in q
+undef compare true
+order value,set1
+context ctx
+context fn undefinedstringctx
+main after q
+context write 5,6,undefined
+main function from a context q
+indirect eval number21
+Function 21
+before a script let undefined,ReferenceError
+property string,prop
+after a script let string,lexical
+script const TypeError Assignment to constant variable.
+script var 6
+lexical written set,prop
+others still 4,undefined,4,4
+method 4
+stack undeclared_globals.cjs:16:110
+generator g,g
