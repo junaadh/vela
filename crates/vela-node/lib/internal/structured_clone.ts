@@ -137,6 +137,7 @@ declare function __vela_native(name: 'viewOffset', view: object): number;
 declare function __vela_native(name: 'viewLength', view: object): number;
 declare function __vela_native(name: 'viewTracks', view: object): boolean;
 declare function __vela_native(name: 'propertyFlags', target: unknown, key: unknown): number;
+declare function __vela_native(name: 'structuredClonePlain', value: unknown): unknown;
 
 function dataCloneError(message: string): DOMException {
   return new DOMException(message, 'DataCloneError');
@@ -585,6 +586,10 @@ function readTransfer(options: object): Transfer {
 export function structuredClone<T>(value: T, options?: StructuredSerializeOptions): T {
   if (arguments.length === 0) {
     throw new ERR_MISSING_ARGS('The value argument must be specified');
+  }
+  if (options === undefined && value !== null && typeof value === 'object') {
+    const fast = __vela_native('structuredClonePlain', value);
+    if (fast !== undefined) return fast as T;
   }
   let transferred: Transfer | undefined;
   if (options !== undefined && options !== null) {

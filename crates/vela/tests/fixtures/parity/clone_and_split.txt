@@ -1,0 +1,261 @@
+frozen false false true {"a":{"value":1,"writable":true,"enumerable":true,"configurable":true},"b":{"value":[1],"writable":true,"enumerable":true,"configurable":true}} true
+sealed false false true {"a":{"value":1,"writable":true,"enumerable":true,"configurable":true}} true
+no ext false false true {"a":{"value":1,"writable":true,"enumerable":true,"configurable":true}} true
+frozen empty false false true {"x":{"value":1,"writable":true,"enumerable":true,"configurable":true}} true
+frozen array false false true {"0":{"value":1,"writable":true,"enumerable":true,"configurable":true},"1":{"value":[2],"writable":true,"enumerable":true,"configurable":true},"2":{"value":3,"writable":true,"enumerable":true,"configurable":true},"length":{"value":3,"writable":true,"enumerable":false,"configurable":false}} true
+sealed array [ 1, 3, [length]: 2 ]
+fixed length [ 1, 2, 1, [length]: 3 ]
+frozen map Map(1) { 1 => 2, x: 1 }
+frozen date [
+  1970-01-01T00:00:00.005Z { x: 1 },
+  5,
+  [ 'x', [length]: 1 ],
+  [length]: 3
+]
+readonly prop false false true {"a":{"value":1,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}} true
+arguments DataCloneError 25 #<Object> could not be cloned.
+mapped arguments DataCloneError 25 #<Object> could not be cloned.
+boxed {
+  a: [Number: 1],
+  b: [String: 'x'] { [length]: 1 },
+  c: [Boolean: true],
+  d: [BigInt: 1n]
+}
+neg zero true
+nan [ NaN, undefined, null, 1n, [length]: 4 ]
+getter [ { a: 1, b: 1 }, 1, [length]: 2 ]
+getter deep [ { x: [ 1, { a: 1 }, [length]: 2 ], y: { z: 1 } }, 1, [length]: 2 ]
+class { a: { a: 1 } }
+private data [ true, false, { a: 1 }, [length]: 3 ]
+null proto true
+inherit { b: 2 }
+symbols { b: 2 }
+symbol value DataCloneError 25 Symbol(q) could not be cloned.
+function DataCloneError 25 f() {} could not be cloned.
+fn root DataCloneError 25 () => 1 could not be cloned.
+sym root DataCloneError 25 Symbol(z) could not be cloned.
+cycle [ true, true, true, true, true, [length]: 5 ]
+shared date true
+invalid date Invalid Date
+map subclass [ Map(1) { 1 => 2 }, 'Map', [length]: 2 ]
+array subclass [ [ 1, 2, [length]: 2 ], 'Array', [length]: 2 ]
+date props 1970-01-01T00:00:00.003Z
+map with deleted [ 1, 3, 4, 3, [length]: 4 ]
+map in iteration [ 2, 1, [length]: 2 ]
+array props [ 1, [length]: 1, x: 2 ]
+holes [
+  [ 1, <1 empty item>, 3, <2 empty items>, [length]: 5 ],
+  false,
+  5,
+  [length]: 3
+]
+big [ 2000, 1999, false, [length]: 3 ]
+independent [
+  { x: { y: 1 }, l: [ 1, [length]: 1 ] },
+  { l: [ 1, 2, [length]: 2 ], q: 1 },
+  [length]: 2
+]
+deleted keys [ [ 'x', 1, [length]: 2 ], [ 'z', 3, [length]: 2 ], [length]: 2 ]
+int keys [ '1', '2', 'b', [length]: 3 ]
+globalThis DataCloneError
+proxy DataCloneError 25 #<Object> could not be cloned.
+promise DataCloneError 25 #<Promise> could not be cloned.
+weak DataCloneError 25 #<WeakMap> could not be cloned.
+iter DataCloneError 25 [object Array Iterator] could not be cloned.
+gen DataCloneError 25 [object Generator] could not be cloned.
+mapiter DataCloneError 25 [object Map Iterator] could not be cloned.
+typed [
+  true,
+  {
+    u: Uint8Array(2) [
+      1,
+      2,
+      [BYTES_PER_ELEMENT]: 1,
+      [length]: 2,
+      [byteLength]: 2,
+      [byteOffset]: 0,
+      [buffer]: ArrayBuffer { [byteLength]: 2 }
+    ],
+    b: ArrayBuffer { [Uint8Contents]: <01 02>, [byteLength]: 2 }
+  },
+  [length]: 2
+]
+error x
+regexp /a/gi { [lastIndex]: 0 }
+null opts [ { a: 1 }, { a: 1 }, { a: 1 }, [length]: 3 ]
+split 'a1b2c'/\d/undefined [
+  [ 'a', 'b', 'c', [length]: 3 ],
+  0,
+  '',
+  '',
+  1,
+  '',
+  '',
+  0,
+  [length]: 8
+]
+split 'a1b2c'/(\d)/undefined [
+  [ 'a', '1', 'b', '2', 'c', [length]: 5 ],
+  0,
+  '2',
+  '',
+  1,
+  '1',
+  '',
+  0,
+  [length]: 8
+]
+split 'a1b2c'/(\d)|(x)/4 [
+  [ 'a', '1', undefined, 'b', [length]: 4 ],
+  0,
+  '2',
+  '',
+  1,
+  '1',
+  '',
+  0,
+  [length]: 8
+]
+split ''/x/undefined [ [ '', [length]: 1 ], 0, '', '', -1, '', '', 0, [length]: 8 ]
+split ''/(?:)/undefined [ [ [length]: 0 ], 0, '', '', 0, '', '', 0, [length]: 8 ]
+split ''/()/undefined [ [ [length]: 0 ], 0, '', '', 0, '', '', 0, [length]: 8 ]
+split 'abc'/(?:)/undefined [
+  [ 'a', 'b', 'c', [length]: 3 ],
+  0,
+  '',
+  '',
+  0,
+  '',
+  '',
+  0,
+  [length]: 8
+]
+split 'a😀b'/(?:)/undefined [
+  [ 'a', '\ud83d', '\ude00', 'b', [length]: 4 ],
+  0,
+  '',
+  '',
+  0,
+  '',
+  '',
+  0,
+  [length]: 8
+]
+split 'a😀b'/(?:)/uundefined [
+  [ 'a', '😀', 'b', [length]: 3 ],
+  0,
+  '',
+  '',
+  0,
+  '',
+  '',
+  0,
+  [length]: 8
+]
+split 'aab'/a*/undefined [ [ '', 'b', [length]: 2 ], 0, '', '', 0, '', '', 0, [length]: 8 ]
+split 'aab'/a*?/undefined [
+  [ 'a', 'a', 'b', [length]: 3 ],
+  0,
+  '',
+  '',
+  0,
+  '',
+  '',
+  0,
+  [length]: 8
+]
+split 'test'/$/undefined [ [ 'test', [length]: 1 ], 0, '', '', 4, '', '', 0, [length]: 8 ]
+split 'test'/^/undefined [ [ 'test', [length]: 1 ], 0, '', '', 0, '', '', 0, [length]: 8 ]
+split 'a\nb'/^/mundefined [ [ 'a\n', 'b', [length]: 2 ], 0, '', '', 0, '', '', 0, [length]: 8 ]
+split 'ab'/(?=b)/undefined [ [ 'a', 'b', [length]: 2 ], 0, '', '', 1, '', '', 0, [length]: 8 ]
+split 'A<B>x</B>y'/<(\/)?([^<>]+)>/undefined [
+  [ 'A', undefined, 'B', 'x', '/', 'B', 'y', [length]: 7 ],
+  0,
+  '/',
+  'B',
+  1,
+  '',
+  'B',
+  0,
+  [length]: 8
+]
+split 'a,b'/,/0 [ [ [length]: 0 ], 0, '', '', 1, '', '', 0, [length]: 8 ]
+split 'a,b'/,/-1 [ [ 'a', 'b', [length]: 2 ], 0, '', '', 1, '', '', 0, [length]: 8 ]
+split 'a,b'/,/1.9 [ [ 'a', [length]: 1 ], 0, '', '', 1, '', '', 0, [length]: 8 ]
+split 'a,b,c'/,/gundefined [
+  [ 'a', 'b', 'c', [length]: 3 ],
+  0,
+  '',
+  '',
+  1,
+  '',
+  '',
+  0,
+  [length]: 8
+]
+split 'a,b,c'/,/yundefined [
+  [ 'a', 'b', 'c', [length]: 3 ],
+  0,
+  '',
+  '',
+  -1,
+  '',
+  '',
+  0,
+  [length]: 8
+]
+split 'a,b,c'/,/dundefined [
+  [ 'a', 'b', 'c', [length]: 3 ],
+  0,
+  '',
+  '',
+  1,
+  '',
+  '',
+  0,
+  [length]: 8
+]
+split 'ABa'/a/iundefined [ [ '', 'B', '', [length]: 3 ], 0, '', '', 0, '', '', 0, [length]: 8 ]
+split 'aXbxc'/x/ivundefined [
+  [ 'a', 'b', 'c', [length]: 3 ],
+  0,
+  '',
+  '',
+  1,
+  '',
+  '',
+  0,
+  [length]: 8
+]
+split 'a'/a/undefined [ [ '', '', [length]: 2 ], 0, '', '', 0, '', '', 0, [length]: 8 ]
+split 'aa'/a/undefined [ [ '', '', '', [length]: 3 ], 0, '', '', 0, '', '', 0, [length]: 8 ]
+split 'x'/(?<n>x)/undefined [
+  [ '', 'x', '', [length]: 3 ],
+  0,
+  'x',
+  '',
+  0,
+  'x',
+  '',
+  0,
+  [length]: 8
+]
+split 'abab'/(?<=a)b/undefined [ [ 'a', 'a', '', [length]: 3 ], 0, '', '', 1, '', '', 0, [length]: 8 ]
+split 'a b  c'/\s+/undefined [
+  [ 'a', 'b', 'c', [length]: 3 ],
+  0,
+  '',
+  '',
+  1,
+  '',
+  '',
+  0,
+  [length]: 8
+]
+patched exec [ [ 'a', 'b', [length]: 2 ], 1, true, [length]: 3 ]
+species [ [ 'a', 'b', [length]: 2 ], 1, [length]: 2 ]
+subclass [ [ 'a', 'b', [length]: 2 ], 1, 4, [length]: 3 ]
+patched split [ 'mine', [ 'a', 'b', [length]: 2 ], [length]: 2 ]
+patched search [ 'mine', 1, [length]: 2 ]
+patched proto exec [ [ [ 'a', 'b', [length]: 2 ], 1, [length]: 2 ], 4, [length]: 2 ]
+lastIndex kept [ 1, 2, [ 'a', '', '', [length]: 3 ], 2, [length]: 4 ]

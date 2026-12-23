@@ -1004,3 +1004,9 @@ fn quota_exceeded_errors_clone_as_nodes() {
 fn well_formed_strings_match_node() {
     agree_with_file("well_formed.cjs");
 }
+
+#[test]
+fn clones_splits_and_last_spreads_match_node() {
+    agree_with_file("clone_and_split.cjs");
+    agree_with_file("clone_split_spread.cjs");
+}

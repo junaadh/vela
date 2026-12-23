@@ -888,6 +888,100 @@ impl Heap {
         out.finish(self).map(Some)
     }
 
+    /// `Heap::direct_call` for `String.prototype.split` with a plain `RegExp` separator.
+    pub(super) fn split_regexp(&mut self, pool: Pool<'_>, subject: Val, sep: Val, limit: u32) -> Result<Option<Val>, RunError> {
+        let V::Str(text) = subject.unpack() else {
+            return Ok(None);
+        };
+        let Some(Matcher { pattern, .. }) = self.matcher(pool, sep) else {
+            return Ok(None);
+        };
+        if !self.plain_species(
+            sep,
+            self.intrinsics[super::REGEXP_CLASS],
+            self.intrinsics[super::REGEXP_SPECIES_GETTER],
+        ) {
+            return Ok(None);
+        }
+        if limit == 0 {
+            return self.new_array(std::iter::empty()).map(Some);
+        }
+        let size = super::units(pool, self, text).len();
+        if size == 0 {
+            if let Some(found) = self.regexp_first(pool, pattern, subject, 0)? {
+                self.remember_legacy(pool, text, &found);
+                return self.new_array(std::iter::empty()).map(Some);
+            }
+            return self.new_array(std::iter::once(subject)).map(Some);
+        }
+        let limit = limit as usize;
+        let mut ranges: Vec<Option<std::ops::Range<usize>>> = Vec::new();
+        let mut last_found: Option<Found> = None;
+        let mut p = 0usize;
+        let mut stopped = false;
+        self.regexp_search(pool, pattern, subject, 0, |found| {
+            let q = found.range.start;
+            if q >= size {
+                return false;
+            }
+            let e = found.range.end.min(size);
+            if e == p {
+                last_found = Some(found);
+                return true;
+            }
+            ranges.push(Some(p..q));
+            if ranges.len() == limit {
+                last_found = Some(found);
+                stopped = true;
+                return false;
+            }
+            p = e;
+            let mut hit_limit = false;
+            for group in found.captures() {
+                ranges.push(group.clone());
+                if ranges.len() == limit {
+                    hit_limit = true;
+                    break;
+                }
+            }
+            last_found = Some(found);
+            if hit_limit {
+                stopped = true;
+                return false;
+            }
+            true
+        })?;
+        if let Some(found) = &last_found {
+            self.remember_legacy(pool, text, found);
+        }
+        if !stopped {
+            ranges.push(Some(p..size));
+        }
+        let mut items = Vec::with_capacity(ranges.len());
+        for range in ranges {
+            items.push(match range {
+                Some(range) => self.substring(pool, text, range.start, range.end)?,
+                None => Val::UNDEFINED,
+            });
+        }
+        self.new_array(items.into_iter()).map(Some)
+    }
+
+    /// `Heap::direct_call` for `String.prototype.search` with a plain `RegExp`.
+    pub(super) fn search_regexp(&mut self, pool: Pool<'_>, subject: Val, regexp: Val) -> Result<Option<Val>, RunError> {
+        let V::Str(text) = subject.unpack() else {
+            return Ok(None);
+        };
+        let Some(Matcher { pattern, .. }) = self.matcher(pool, regexp) else {
+            return Ok(None);
+        };
+        let Some(found) = self.regexp_first(pool, pattern, subject, 0)? else {
+            return Ok(Some(Val::num(-1.0)));
+        };
+        self.remember_legacy(pool, text, &found);
+        Ok(Some(Val::num(found.range.start as f64)))
+    }
+
     /// `Heap::direct_call` for `exec`, `test` and `match`.
     pub(super) fn regexp_call(&mut self, pool: Pool<'_>, direct: Direct, target: Val, args: &[Val]) -> Result<Option<Val>, RunError> {
         let first = args.first().copied().unwrap_or(Val::UNDEFINED);

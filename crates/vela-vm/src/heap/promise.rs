@@ -893,7 +893,7 @@ impl Heap {
     /// Whether SpeciesConstructor(`value`, `class`) is `class` without running
     /// anything: `value`'s `constructor` is `class` through data properties, and
     /// `class[Symbol.species]` is still `getter`, the original.
-    fn plain_species(&mut self, value: Val, class: Val, getter: Val) -> bool {
+    pub(super) fn plain_species(&mut self, value: Val, class: Val, getter: Val) -> bool {
         if self.data_get(value, self.promises.constructor_atom) != Some(class) {
             return false;
         }

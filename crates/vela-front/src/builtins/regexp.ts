@@ -922,3 +922,5 @@ const regexpGuard = __vela_native("protoGuard", RegExp.prototype);
 __vela_native("setIntrinsic", 42, plainRegExp);
 __vela_native("setIntrinsic", 43, regexpGuard);
 __vela_native("setIntrinsic", 44, regexpBuiltinExec(plainRegExp as unknown as RegExpSlots, ""));
+__vela_native("setIntrinsic", 115, RegExp);
+__vela_native("setIntrinsic", 116, regexpSpeciesGetter);

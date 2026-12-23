@@ -1,0 +1,107 @@
+keys ["a","b","list","x y","t","big","nan","z","self"]
+identity [true,true,true,true,true,true]
+holes [false,true,6]
+values [true,true,true,"z"]
+proto [true,true]
+writable [1,2,1,false]
+map [true,true,true,false,3]
+set [true,true,3]
+date [true,5,null]
+holed map [[1,"a"],[3,"c"]]
+large set 6000
+frozen [false,false,3]
+deep 500
+proto key [["__proto__","a"],true]
+int keys ["1","2","b","a"]
+getters [{"a":1,"b":{"c":2}},["a","c"]]
+getter then function throws DataCloneError f() {} could not be cloned.
+getter log ["a"]
+function throws DataCloneError function max() { [native code] } could not be cloned.
+symbol value throws DataCloneError Symbol(s) could not be cloned.
+symbol key ["a"]
+non-enumerable ["a"]
+array props [["0",1],["1",2],["extra",{"q":1}]]
+class [{"x":1},false]
+null proto [{"a":1},true]
+weakmap throws DataCloneError #<WeakMap> could not be cloned.
+promise throws DataCloneError #<Promise> could not be cloned.
+proxy throws DataCloneError #<Object> could not be cloned.
+proxy array throws DataCloneError [object Array] could not be cloned.
+arguments throws DataCloneError #<Object> could not be cloned.
+boxed ["object"]
+boxed reproto 3
+date reproto [object Date]
+typed [1,2]
+error ["RangeError","r",true]
+regexp /a/gi
+math {}
+math alone {}
+date with prop [null,1]
+map subclass [false,true,1]
+options {"a":1}
+split "a,b,,c," /,/ undefined [["a","b","","c",""],"",""]
+split ",a" /,/ undefined [["","a"],"",""]
+split "" /,/ undefined [[""],"",""]
+split "" /x*/ undefined [[],"",""]
+split "" /(y)?/ undefined [[],"",""]
+split "abc" /x*/ undefined [["a","b","c"],"",""]
+split "abc" /b*/ undefined [["a","c"],"",""]
+split "aaa" /a*/ undefined [["",""],"",""]
+split "abbbc" /b*/ undefined [["a","c"],"",""]
+split "a1b2c" /(\d)/ undefined [["a","1","b","2","c"],"2",""]
+split "a1b" /(\d)(x)?/ undefined [["a","1",null,"b"],"1",""]
+split "ab" /(?:)/ undefined [["a","b"],"",""]
+split "ab" /(?=b)/ undefined [["a","b"],"",""]
+split "abab" /$/ undefined [["abab"],"",""]
+split "abab" /^/ undefined [["abab"],"",""]
+split "a\nb\nc" /^/m undefined [["a\n","b\n","c"],"",""]
+split "a\nb\nc" /$/m undefined [["a","\nb","\nc"],"",""]
+split "😀x" /(?:)/ undefined [["\ud83d","\ude00","x"],"",""]
+split "😀x" /(?:)/u undefined [["😀","x"],"",""]
+split "aXbxc" /x/i undefined [["a","b","c"],"",""]
+split "aXbxc" /x/g undefined [["aXb","c"],"",""]
+split "a.b.c" /\./ undefined [["a","b","c"],"",""]
+split "héllo wörld" /(ö)/ undefined [["héllo w","ö","rld"],"ö",""]
+split "one two  three" /\s+/ undefined [["one","two","three"],"",""]
+split "abc" /(?<g>b)/ undefined [["a","b","c"],"b",""]
+split "aaa" /a/y undefined [["","","",""],"",""]
+split "abc" /b/d undefined [["a","c"],"",""]
+split "a1b2c3d" /(\d)/ 0 [[],"",""]
+split "a1b2c3d" /(\d)/ 1 [["a"],"1",""]
+split "a1b2c3d" /(\d)/ 2 [["a","1"],"1",""]
+split "a1b2c3d" /(\d)/ 3 [["a","1","b"],"2",""]
+split "a1b2c3d" /(\d)/ 4 [["a","1","b","2"],"2",""]
+split "a1b2c3d" /(\d)/ -1 [["a","1","b","2","c","3","d"],"3",""]
+split "a1b2c3d" /(\d)/ 1.5 [["a"],"1",""]
+split "a1b2c3d" /(\d)/ NaN [[],"1",""]
+lastIndex split [["a","b","c"],2]
+string limit ["a","b"]
+search [2,-1,2,3,"c",-1,0,1,0]
+search object lastIndex [1,0,"object"]
+search frozen 1
+own exec search [1,["own"]]
+patched exec split [["a","b"],3]
+patched exec search [1,["0"]]
+patched species [["a,b","c"],["species"]]
+restored species ["a","b;c"]
+own constructor ["a","c"]
+patched flags [["a","b","c"],true]
+patched Symbol.search "mine"
+e1 throws TypeError Spread syntax requires ...iterable[Symbol.iterator] to be a function
+e2 throws TypeError Spread syntax requires ...iterable[Symbol.iterator] to be a function
+e3 throws TypeError u is not iterable (cannot read property undefined)
+e4 throws TypeError n is not iterable (cannot read property null)
+e5 throws TypeError Spread syntax requires ...iterable[Symbol.iterator] to be a function
+e6 throws TypeError u is not iterable (cannot read property undefined)
+e7 throws TypeError Spread syntax requires ...iterable[Symbol.iterator] to be a function
+e8 throws TypeError o.none is not iterable (cannot read property undefined)
+e9 throws TypeError Spread syntax requires ...iterable[Symbol.iterator] to be a function
+e10 throws TypeError Spread syntax requires ...iterable[Symbol.iterator] to be a function
+e11 throws TypeError Result of the Symbol.iterator method is not an object
+e12 throws TypeError Spread syntax requires ...iterable[Symbol.iterator] to be a function
+e14 throws TypeError null is not iterable (cannot read property null)
+e15 2
+e16 3
+e17 throws TypeError Spread syntax requires ...iterable[Symbol.iterator] to be a function
+e18 1
+e19 throws TypeError 5 is not iterable

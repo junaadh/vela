@@ -25,6 +25,7 @@ use crate::{FastMap as HashMap, FastSet as HashSet};
 mod arena;
 pub(crate) mod bigint;
 pub(crate) mod buffers;
+mod clone;
 mod collections;
 mod sequence;
 pub(crate) mod direct;
@@ -585,7 +586,10 @@ const BOUND_CTOR_TEMPLATE: usize = 105;
 const BOUND_ARROW_TEMPLATE: usize = 106;
 /// The prelude's `setArrayLength`.
 const SET_ARRAY_LENGTH: usize = 107;
-const INTRINSICS: usize = 115;
+/// `RegExp` and its `get [Symbol.species]`, for `split` with a plain RegExp.
+pub(super) const REGEXP_CLASS: usize = 115;
+pub(super) const REGEXP_SPECIES_GETTER: usize = 116;
+const INTRINSICS: usize = 117;
 /// The most bytes `concat_few` joins on the stack.
 const FEW: usize = 96;
 
