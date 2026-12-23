@@ -1,0 +1,28 @@
+same [ false, false, 2, 3, 'anonymous', 1, true ]
+props [ undefined, [] ]
+statics [ 1, 2 ]
+inner [ 1, 2, 1 ]
+objects false
+regexp false
+template [ true, false ]
+other templates [ 'c', 'd', 'a', 'b', 'e', 'f' ]
+changed module [ 'one', 'two' ]
+strict [ undefined, undefined ]
+sloppy true
+bad [ 'SyntaxError', 'SyntaxError' ]
+escape [ [ 'SyntaxError', 'SyntaxError' ], undefined ]
+class [ false, 1, 2, 1 ]
+construct [ 1, false, true ]
+realm [ 'main', 'other', 'main', 'other', true ]
+async [ false, true, '[object Promise]' ]
+many 94650
+uuid [ 600, true ]
+uuid options TypeError: The "options" argument must be of type object. Received type number (1)
+uuid option TypeError: The "options.disableEntropyCache" property must be of type boolean. Received type number (1)
+bytes [
+  '0,false,false',
+  '1,false,false',
+  '256,false,false',
+  '257,false,false',
+  '1000,false,false'
+]

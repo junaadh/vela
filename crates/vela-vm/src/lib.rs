@@ -71,7 +71,7 @@ pub fn number_text(n: f64) -> String {
     String::from_utf16_lossy(&units)
 }
 pub use api::{
-    Arguments, Array, ArrayBuffer, Cx, Element, ElementKind, FastGet, FastGetter, Function, Handle, Invocation, JsString, JsValue, Key, Kind, NativeFn,
+    Arguments, Array, ArrayBuffer, Cx, Element, ElementKind, FastGet, FastGetter, Function, Handle, Invocation, JsString, JsValue, Key, Kind, Loaded, NativeFn,
     Object, Root, Throw, TypedArray, Unhosted, ViewInfo, WeakRoot, with_utf8,
 };
 use heap::bigint::Arith;

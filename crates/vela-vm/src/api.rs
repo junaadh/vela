@@ -1456,12 +1456,38 @@ impl Cx<'_> {
         prelude_globals: u32,
         late: Option<Box<dyn vela_ir::FunctionSource>>,
     ) -> Result<JsValue, Throw> {
+        let loaded = self.load_ir_module(module, prelude_globals, late)?;
+        self.run_loaded(loaded)
+    }
+
+    /// Loads a dynamically compiled IR module, for [run_loaded](Self::run_loaded).
+    pub fn load_ir_module(
+        &mut self,
+        module: vela_ir::Module,
+        prelude_globals: u32,
+        late: Option<Box<dyn vela_ir::FunctionSource>>,
+    ) -> Result<Loaded, Throw> {
         let Some(inside) = self.inside else {
             return Err(Throw::Vm(RunError::Fault(Fault::EvalOutsideCall)));
         };
-        let global_entry = self
+        let entry = self
             .vm
             .load_dynamic_module(self.program, inside.host, module, prelude_globals, late)?;
+        Ok(Loaded { entry, run: self.vm.run, vm: self.vm.id })
+    }
+
+    /// Whether this run has `loaded`: another run starts without it.
+    pub fn has_loaded(&self, loaded: Loaded) -> bool {
+        loaded.run == self.vm.run && loaded.vm == self.vm.id
+    }
+
+    /// Runs the top level of a loaded module: its completion value. Its top-level bindings are
+    /// the same ones each time.
+    pub fn run_loaded(&mut self, loaded: Loaded) -> Result<JsValue, Throw> {
+        let Some(inside) = self.inside.filter(|_| self.has_loaded(loaded)) else {
+            return Err(Throw::Vm(RunError::Fault(Fault::EvalOutsideCall)));
+        };
+        let global_entry = loaded.entry;
         let result = self.vm.call_foreign_values(
             self.program,
             inside.host,
@@ -1484,6 +1510,14 @@ impl Cx<'_> {
             Err(err) => Err(Throw::Vm(err)),
         }
     }
+}
+
+/// Code loaded at runtime, for the run that loaded it: see [Cx::load_ir_module].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Loaded {
+    entry: u32,
+    run: u32,
+    vm: u32,
 }
 
 /// A slot in the heap's handle table, for the run that made it: see [Cx::root].

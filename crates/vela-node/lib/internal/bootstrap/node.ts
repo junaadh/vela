@@ -21,7 +21,7 @@ import { setHost as setLoaderHost } from 'node:internal/modules/cjs/loader';
 import { emitWarning, onWarning } from 'node:internal/process/warning';
 import { parseFileMode, validateInteger, validateString } from 'node:internal/validators';
 import { load as hostLoadAddon, setLibrary, version as napiVersion } from 'vela:addons';
-import { compileWrapper, evalCode as hostEvalCode, evalGlobal as hostEvalGlobal, evalScript as hostEvalScript, resolveImport, resolveRequire as hostResolveRequire } from 'vela:eval';
+import { compileWrapper, evalCode as hostEvalCode, evalFunction as hostEvalFunction, evalGlobal as hostEvalGlobal, evalScript as hostEvalScript, resolveImport, resolveRequire as hostResolveRequire } from 'vela:eval';
 import {
   abort as hostAbort,
   arch,
@@ -1030,9 +1030,9 @@ ObjectDefineProperty(globalThis, '__velaEvalScript', {
   enumerable: false,
   configurable: true,
 });
-ObjectDefineProperty(globalThis, '__velaEvalGlobal', {
+ObjectDefineProperty(globalThis, '__velaEvalFunction', {
   __proto__: null,
-  value: hostEvalGlobal,
+  value: hostEvalFunction,
   writable: true,
   enumerable: false,
   configurable: true,

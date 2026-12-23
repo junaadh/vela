@@ -80,7 +80,7 @@ pub const ENTRY: &str = "@entry";
 /// the linker, not a label.
 pub const REQUIRE_ESM_EVAL: &str = "<require-esm>.mjs";
 /// What the host module `vela:eval` has.
-pub const EVAL_EXPORTS: [&str; 6] = ["compileWrapper", "evalCode", "evalGlobal", "evalScript", "resolveImport", "resolveRequire"];
+pub const EVAL_EXPORTS: [&str; 7] = ["compileWrapper", "evalCode", "evalFunction", "evalGlobal", "evalScript", "resolveImport", "resolveRequire"];
 /// `APPLY(f, this, args)`: calls `f` with `this` and the array `args`, for the host.
 pub const APPLY: &str = "@apply";
 /// The function whose closures are functions with native bodies (`Cx::new_function`): it
@@ -208,10 +208,24 @@ struct Source {
     script: bool,
     /// Text compiled as the program runs, perhaps inside a `vm` context.
     evaluated: bool,
+    /// Tells it from other text by the same name: evaluated code, each time it is, and a
+    /// CommonJS module that changed before it was loaded again.
+    mark: u64,
     /// A built-in module: whoever calls it, its globals are the program's own.
     host: bool,
     /// A built-in module for what V8 has in C++: its functions show `[native code]`.
     native: bool,
+}
+
+/// [Source::mark] of `text`.
+fn mark(shape: Shape, text: &str) -> u64 {
+    static EVALUATED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    match shape {
+        Shape::File | Shape::Host => 0,
+        Shape::Eval | Shape::Script => EVALUATED.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        // The same for the same text, as the code kept on disk has it.
+        Shape::Wrapper => std::hash::BuildHasher::hash_one(&rustc_hash::FxBuildHasher, text),
+    }
 }
 
 /// Whether the built-in module parsed as `name` has what V8 brings, not Node's JavaScript.
@@ -328,6 +342,7 @@ impl Sources {
             typescript,
             // Code compiled as the program runs is linked with the prelude anyway.
             wants_prelude: matches!(shape, Shape::Eval | Shape::Script | Shape::Wrapper) || mentions_prelude(&text),
+            mark: mark(shape, &text),
             text,
             json,
             body: Vec::new(),
@@ -8103,7 +8118,7 @@ impl<'a> Builder<'a> {
                 (callee, self.value(Op::Undefined, Type::Value).reg)
             }
         };
-        let site = format!("{}:{}", self.context.source.name, tagged.span.lo.0.saturating_sub(self.context.source.file.start.0));
+        let site = format!("{}:{}:{}", self.context.source.name, self.context.source.mark, tagged.span.lo.0.saturating_sub(self.context.source.file.start.0));
         let mut args = vec![self.value(Op::ConstString(units(&site)), Type::String).reg];
         for element in &tagged.tpl.quasis {
             let cooked = match &element.cooked {

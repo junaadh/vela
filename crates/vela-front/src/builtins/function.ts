@@ -82,8 +82,8 @@ function Function(...args: unknown[]): Function {
   const check = globalObject.__velaCheckStringsCodeGen;
   if (typeof check === "function") (check as () => void)();
   // A classic script, so the function is sloppy unless its body says "use strict".
-  const evalFn = globalObject.__velaEvalGlobal;
-  if (typeof evalFn !== "function") {
+  const evalFn = globalObject.__velaEvalFunction as ((code: string, known: boolean) => unknown) | undefined;
+  if (evalFn === undefined) {
     throw new EvalError("Function constructor is not available");
   }
   const body = args.length > 0 ? stringOf(args[args.length - 1]) : "";
@@ -91,14 +91,15 @@ function Function(...args: unknown[]): Function {
   for (let i = 0; i < args.length - 1; i++) {
     params.push(stringOf(args[i]));
   }
+  const code = "(function anonymous(" + params.join(",") + "\n) {\n" + body + "\n})";
+  const made = evalFn(code, true);
+  if (made !== undefined) return made as Function;
   // The wrapper is evaluated as a script. A body that closes the function early
   // would run the rest as top-level code, so reject that the way Node does.
   if (functionBodyEscapes(body)) {
     throw new SyntaxError("Unexpected token '}'");
   }
-  return (evalFn as (code: string) => unknown)(
-    "(function anonymous(" + params.join(",") + "\n) {\n" + body + "\n})"
-  ) as Function;
+  return evalFn(code, false) as Function;
 }
 // `Function.prototype` for the checker; the line below sets it.
 declare namespace Function {

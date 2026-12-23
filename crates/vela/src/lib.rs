@@ -99,6 +99,13 @@ impl Default for Rt {
     }
 }
 
+/// What code made from text is called when nothing names it.
+const EVAL_FILE: &str = "<eval>.js";
+
+/// How many texts given to `Function` keep their code, each of at most [KEPT_CODE] bytes.
+const KEPT_FUNCTIONS: usize = 256;
+const KEPT_CODE: usize = 64 << 10;
+
 /// Compiles `code`, named `file`, while a program runs, and runs it: its completion value,
 /// or with `wrapper` the function Node runs the CommonJS module it is in.
 fn evaluate(
@@ -253,7 +260,8 @@ impl Rt {
             _ => loader,
         };
         *self.runtime_loader.borrow_mut() = loader;
-        let [imports, requires, loader, scripts, globals, wrappers] = std::array::from_fn(|_| self.runtime_loader.clone());
+        let made: RefCell<HashMap<String, (vela_vm::Loaded, std::sync::Arc<str>)>> = RefCell::default();
+        let [imports, requires, loader, scripts, globals, functions, wrappers] = std::array::from_fn(|_| self.runtime_loader.clone());
         self.host
             .module("vela:eval")
             .function("resolveImport", move |specifier: String, filename: String| {
@@ -267,7 +275,7 @@ impl Rt {
             })
             .expect("resolveRequire registers once")
             .function("evalCode", move |cx: &mut Cx, code: String, filename: Option<String>| -> Result<JsValue, Throw> {
-                let file = filename.as_deref().unwrap_or("<eval>.js");
+                let file = filename.as_deref().unwrap_or(EVAL_FILE);
                 evaluate(cx, &loader.borrow(), &code, file, false).map_err(syntax_error)?
             })
             .expect("evalCode registers once")
@@ -280,7 +288,7 @@ impl Rt {
                       sigint: Option<bool>,
                       checkpoint: Option<JsValue>|
                       -> Result<JsValue, Throw> {
-                    let file = filename.as_deref().unwrap_or("<eval>.js");
+                    let file = filename.as_deref().unwrap_or(EVAL_FILE);
                     let bounds = Bounds { timeout, sigint: sigint.unwrap_or(false), checkpoint };
                     evaluate_script(cx, &scripts.borrow(), &code, file, false, Some((ScriptKind::Vm, bounds))).map_err(syntax_error)?
                 },
@@ -290,9 +298,35 @@ impl Rt {
             // lexical bindings are its own.
             .function("evalGlobal", move |cx: &mut Cx, code: String| -> Result<JsValue, Throw> {
                 let script = Some((ScriptKind::IndirectEval, Bounds::default()));
-                evaluate_script(cx, &globals.borrow(), &code, "<eval>.js", false, script).map_err(syntax_error)?
+                evaluate_script(cx, &globals.borrow(), &code, EVAL_FILE, false, script).map_err(syntax_error)?
             })
             .expect("evalGlobal registers once")
+            // `Function` and its kin, whose `code` is one function expression: nothing at the
+            // top level that two runs would share. `undefined` if `known` and it is not.
+            .function("evalFunction", move |cx: &mut Cx, code: String, known: bool| -> Result<Option<JsValue>, Throw> {
+                if let Some((loaded, text)) = made.borrow().get(&code).filter(|(loaded, _)| cx.has_loaded(*loaded)).cloned() {
+                    vela_vm::note_eval_source(EVAL_FILE.to_string(), text);
+                    return cx.run_loaded(loaded).map(Some);
+                }
+                if known {
+                    return Ok(None);
+                }
+                let kind = Some(ScriptKind::IndirectEval);
+                let compiled = vela_front::lint::repl::compile_eval_script(Path::new(EVAL_FILE), &code, &functions.borrow(), false, kind)
+                    .map_err(syntax_error)?;
+                vela_vm::note_eval_source(compiled.file, compiled.text.clone());
+                let loaded = cx.load_ir_module(compiled.module, compiled.prelude_globals, compiled.late)?;
+                // A template's strings belong to the one function that has it.
+                if !code.contains('`') && code.len() <= KEPT_CODE {
+                    let mut made = made.borrow_mut();
+                    if made.len() >= KEPT_FUNCTIONS {
+                        made.clear();
+                    }
+                    made.insert(code, (loaded, compiled.text));
+                }
+                cx.run_loaded(loaded).map(Some)
+            })
+            .expect("evalFunction registers once")
             .function("compileWrapper", move |cx: &mut Cx, code: String, filename: String| -> Result<Option<JsValue>, Throw> {
                 match evaluate(cx, &wrappers.borrow(), &code, &filename, true) {
                     Ok(function) => function.map(Some),

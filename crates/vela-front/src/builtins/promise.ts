@@ -471,15 +471,13 @@ __vela_native("setIntrinsic", 60, asyncReject);
 // which uses the same host evaluator as `Function` when available.
 const AsyncFunctionPrototype: object = __vela_native("createObject", Function.prototype);
 const AsyncFunction = function AsyncFunction(_source: unknown): unknown {
-  const evalFn = globalObject.__velaEvalGlobal;
-  if (typeof evalFn !== "function") {
+  const evalFn = globalObject.__velaEvalFunction as ((code: string, known: boolean) => unknown) | undefined;
+  if (evalFn === undefined) {
     throw new EvalError("Code generation from strings disallowed for this context");
   }
   const parts = Array.from(arguments, stringOf);
   const body = parts.pop() ?? "";
-  return (evalFn as (code: string) => unknown)(
-    "(async function anonymous(" + parts.join(",") + "\n) {\n" + body + "\n})"
-  );
+  return evalFn("(async function anonymous(" + parts.join(",") + "\n) {\n" + body + "\n})", false);
 };
 __vela_native("defineProperty", AsyncFunction, "prototype", AsyncFunctionPrototype, 0);
 __vela_native("defineProperty", AsyncFunctionPrototype, "constructor", AsyncFunction, 4);
