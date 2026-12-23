@@ -70,6 +70,7 @@ __vela_native("setIntrinsic", 99, toPrimitiveRest);
 __vela_native("setIntrinsic", 100, dateGuard);
 __vela_native("setIntrinsic", 101, dateValue);
 __vela_native("setIntrinsic", 103, ""[Symbol.iterator]());
+__vela_native("setIntrinsic", 104, flatten);
 
 // The functions the VM can do itself, in the order of `ALL` in heap/direct.rs.
 const sampleResolving = resolvingFunctions(undefined);
@@ -225,5 +226,7 @@ const directFunctions: unknown[] = [
   String.prototype.padEnd,
   ArrayIterator.prototype.next,
   StringIterator.prototype.next,
+  Array.prototype.flat,
+  Array.prototype.flatMap,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

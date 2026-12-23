@@ -488,9 +488,10 @@ class Array<T> {
     return -1;
   }
   flat(depth: number | undefined = undefined): unknown[] {
+    const source = toObject(this) as ArrayLike<unknown>;
     const levels = depth === undefined ? 1 : toInteger(depth);
-    const made = arraySpecies<unknown>(this, 0);
-    return speciesResult(made, flatten(this, levels, []), false);
+    const made = arraySpecies<unknown>(source, 0);
+    return speciesResult(made, flatten(source, levels, []), false);
   }
   flatMap<U>(mapper: ArrayCallback<T, U | readonly U[]>, thisArg: unknown = undefined): U[] {
     const source = toObject(this) as T[];

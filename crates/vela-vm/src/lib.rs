@@ -2054,7 +2054,7 @@ impl Vm {
             let V::Array(array) = target.unpack() else {
                 return Ok(None);
             };
-            let makes = matches!(each, Each::Map | Each::Filter);
+            let makes = matches!(each, Each::Map | Each::Filter | Each::FlatMap);
             // `reduce` without a first value takes the first element, or throws.
             let reduces = each == Each::Reduce;
             if (makes && !self.heap.plain_array_species(target)) || (reduces && argc < 2) {
@@ -2068,7 +2068,7 @@ impl Vm {
         let result = match each {
             Each::From if target.as_array().is_some() => self.heap.new_array_reserving(std::iter::empty(), len as usize)?,
             Each::Map | Each::From => self.heap.new_array((0..len).map(|_| Val::UNDEFINED))?,
-            Each::Filter => self.heap.new_array(std::iter::empty())?,
+            Each::Filter | Each::FlatMap => self.heap.new_array(std::iter::empty())?,
             Each::Reduce => second,
             Each::Some => Val::bool(false),
             Each::Every => Val::bool(true),
@@ -2157,6 +2157,14 @@ impl Vm {
                 Each::From if reg(self, ARRAY).as_array().is_some() => self.heap.push_item(result, given)?,
                 Each::Map | Each::From => self.heap.put_item(result, index as u32, given),
                 Each::Reduce => self.regs[at + RESULT] = given,
+                Each::FlatMap if !self.heap.push_mapped(result, given)? => {
+                    let flatten = self.heap.flatten();
+                    let Some((func, captures)) = self.function(flatten) else {
+                        return Err(RunError::Fault(Fault::NotFunction));
+                    };
+                    let args = [given, Val::num(0.0), result];
+                    self.call_foreign_values(program, host, limits, at + FRAME, func, flatten, captures, Val::UNDEFINED, &args)?;
+                }
                 Each::Filter if given.truthy() => self.heap.push_item(result, reg(self, ITEM))?,
                 Each::Some if given.truthy() => return Ok(EachStep::Done(Val::bool(true))),
                 Each::Find if given.truthy() => return Ok(EachStep::Done(reg(self, ITEM))),

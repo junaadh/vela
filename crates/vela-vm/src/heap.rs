@@ -541,7 +541,9 @@ struct DateNumeric {
 
 /// An iterator `""[Symbol.iterator]()` made, for its structure.
 const PLAIN_STRING_ITERATOR: usize = 103;
-const INTRINSICS: usize = 104;
+/// The prelude's `flatten`.
+const FLATTEN: usize = 104;
+const INTRINSICS: usize = 105;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
 /// 32-element `Default` impl).
@@ -6145,6 +6147,11 @@ impl Heap {
             _ => return None,
         };
         Some(Val::num(f64::from(len)))
+    }
+
+    /// The prelude's `flatten`: see [Heap::push_mapped].
+    pub(crate) fn flatten(&self) -> Val {
+        self.intrinsics[FLATTEN]
     }
 
     /// `array.push(value)` with room: the new length, or `None` for anything else. No

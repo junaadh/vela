@@ -1,0 +1,80 @@
+default [1,2,[3,[4,[5]]],6]
+depth undefined [1,2,[3,[4,[5]]],6]
+depth 0 [1,[2,[3,[4,[5]]]],[],6]
+depth 0 [1,[2,[3,[4,[5]]]],[],6]
+depth -1 [1,[2,[3,[4,[5]]]],[],6]
+depth -Infinity [1,[2,[3,[4,[5]]]],[],6]
+depth NaN [1,[2,[3,[4,[5]]]],[],6]
+depth 0.9 [1,[2,[3,[4,[5]]]],[],6]
+depth 1.9 [1,2,[3,[4,[5]]],6]
+depth 2 [1,2,3,[4,[5]],6]
+depth 3 [1,2,3,4,[5],6]
+depth 4 [1,2,3,4,5,6]
+depth 63 [1,2,3,4,5,6]
+depth 64 [1,2,3,4,5,6]
+depth 65 [1,2,3,4,5,6]
+depth 1000000000 [1,2,3,4,5,6]
+depth Infinity [1,2,3,4,5,6]
+depth string [1,2,3,[4,[5]],6]
+depth null [1,[2,[3,[4,[5]]]],[],6]
+depth bool [1,2,[3,[4,[5]]],6]
+depth array [1,2,3,[4,[5]],6]
+depth object [1,2,3,[4,[5]],6] 1
+depth symbol threw TypeError Cannot convert a Symbol value to a number
+depth bigint threw TypeError Cannot convert a BigInt value to a number
+fresh true,true,[1,[2]]
+length and name 0,flat
+holes [1,2,3,4,undefined,undefined]
+holes at depth 0 [1,[2,<hole>,3]]
+only holes []
+new Array [][1]
+result not holey 0,1 2
+nan and strings [NaN,ab,cd,null,null]
+deep 62 [0]
+deep 62 to 63 3
+deep 63 [0]
+deep 63 to 63 3
+deep 64 [0]
+deep 64 to 63 5
+deep 65 [0]
+deep 65 to 63 7
+deep 200 [0]
+deep 200 to 63 277
+deep 1000 [0]
+deep 1000 to 63 1877
+cycle infinite threw RangeError Maximum call stack size exceeded
+cycle two wide threw RangeError Maximum call stack size exceeded
+cycle finite 102
+shared child [1,2,1,2,1,2]
+subclass receiver true,[1,2]
+subclass item [1,2,3]
+subclass item depth 0 true
+proxy item [1,2] length|has 0|0|has 1|1
+proxy item depth 0 true
+proxy of object [obj:[object Object]]
+revoked proxy item threw TypeError Cannot perform 'IsArray' on a proxy that has been revoked
+revoked proxy depth 0 1
+proxy receiver [1,2]
+Array.prototype item [1]
+typed and arguments [obj:[object Uint8Array],obj:[object Arguments],obj:[object Object]]
+array-like receiver [1,2]
+string receiver [a,b]
+null receiver threw TypeError Cannot convert undefined or null to object
+undefined receiver threw TypeError Cannot convert undefined or null to object
+frozen [1,2]
+extra props on item [1]
+extra prop on receiver [1]
+species 0
+own constructor {"0":1}
+constructor undefined [1]
+constructor number threw TypeError object.constructor[Symbol.species] is not a constructor
+constructor non-constructor threw TypeError object.constructor[Symbol.species] is not a constructor
+getter item [1,9,10]
+nested getter [1,g]
+prototype index [0,P,2,P,3]
+reparented Array.prototype [0,R,2,R,3]
+Object.prototype index [0,O,O,2]
+patched species [1] 1
+patched prototype constructor {"0":1,"made":true}
+after restore [1]
+flatMap [1,[1],undefined,3,[3],undefined][1]

@@ -326,6 +326,12 @@ fn globals_are_properties_programs_may_change() {
 }
 
 #[test]
+fn flat_and_flat_map_in_the_vm() {
+    agree_with_file("array_flat.cjs");
+    agree_with_file("array_flat_map.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");

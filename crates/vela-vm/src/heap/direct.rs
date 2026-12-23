@@ -62,6 +62,7 @@ pub(crate) enum Direct {
     DefineProperty,
     ObjectFreeze,
     ArrayConcat,
+    ArrayFlat,
     /// `decodeURI` and `decodeURIComponent` of a text with nothing to decode.
     DecodeUri,
     /// The prelude's `argumentsObject` and `sortItems`.
@@ -188,10 +189,11 @@ pub(crate) enum Each {
     FindIndex,
     Reduce,
     From,
+    FlatMap,
 }
 
 impl Each {
-    pub(crate) const ALL: [Each; 9] = [
+    pub(crate) const ALL: [Each; 10] = [
         Each::Map,
         Each::Visit,
         Each::Filter,
@@ -201,6 +203,7 @@ impl Each {
         Each::FindIndex,
         Each::Reduce,
         Each::From,
+        Each::FlatMap,
     ];
 
     /// Its place in [Each::ALL]: which of a program's [crate::load::Insn::EachNext] it returns to.
@@ -220,12 +223,13 @@ impl Each {
             Each::FindIndex => "findIndex",
             Each::Reduce => "reduce",
             Each::From => "from",
+            Each::FlatMap => "flatMap",
         }
     }
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 150] = [
+const ALL: [Direct; 152] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -376,6 +380,8 @@ const ALL: [Direct; 150] = [
     Direct::PadEnd,
     Direct::ArrayNext,
     Direct::StringNext,
+    Direct::ArrayFlat,
+    Direct::Each(Each::FlatMap),
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -415,7 +421,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91
     92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125
     126 127 128 129 130 131 132 133 134 135 136 137 138 139 140
-    141 142 143 144 145 146 147 148 149
+    141 142 143 144 145 146 147 148 149 150 151
 );
 
 impl Heap {
@@ -723,6 +729,7 @@ impl Heap {
                 _ => None,
             },
             Direct::ArrayConcat => self.joined_parts(pool, target, args)?,
+            Direct::ArrayFlat => self.array_flat(target, arg(0))?,
             Direct::DecodeUri => match arg(0).unpack() {
                 V::Str(text) if units(pool, self, text).find(Units::One(b"%"), 0).is_none() => Some(arg(0)),
                 _ => None,
@@ -1566,6 +1573,81 @@ impl Heap {
         self.new_array(out.into_iter()).map(Some)
     }
 
+    /// `target.flat(depth)` for plain arrays without index accessors or custom prototypes.
+    fn array_flat(&mut self, target: Val, depth: Val) -> Result<Option<Val>, RunError> {
+        let V::Array(root) = target.unpack() else {
+            return Ok(None);
+        };
+        let Some(rec) = self.arrays.get(root).copied() else {
+            return Ok(None);
+        };
+        if self.proto_indices
+            || rec.flags & (INDEX_ACCESSOR | CUSTOM_PROTO) != 0
+            || !self.plain_array_species(target)
+        {
+            return Ok(None);
+        }
+        const MAX_STACK: usize = 64;
+        let max_depth = match depth.unpack() {
+            V::Undefined => 1,
+            V::Num(n) if n.is_nan() || n <= 0.0 => 0,
+            V::Num(n) if n >= MAX_STACK as f64 => MAX_STACK,
+            V::Num(n) => n.trunc() as usize,
+            _ => return Ok(None),
+        };
+        let array_proto = self.intrinsics[ARRAY_PROTO];
+        let mut out = Vec::with_capacity(if rec.flags & HOLEY == 0 { rec.len as usize } else { 0 });
+        let mut stack = Vec::with_capacity(max_depth + 1);
+        stack.push((root, 0usize));
+        while let Some(&(array, pos)) = stack.last() {
+            let elements = self.elements(array);
+            if pos >= elements.len() {
+                stack.pop();
+                continue;
+            }
+            let item = elements[pos];
+            if let Some(top) = stack.last_mut() {
+                top.1 = pos + 1;
+            }
+            if item == Val::HOLE {
+                // A reparented `Array.prototype` may give the index; `proto_indices` misses that.
+                let V::Object(proto) = array_proto.unpack() else {
+                    return Ok(None);
+                };
+                let inherits = |rec: &super::ObjectRec| Val::object(self.shapes.proto(rec.shape)) != self.intrinsics[OBJECT_PROTO];
+                if self.objects.get(proto).is_none_or(inherits) {
+                    return Ok(None);
+                }
+                continue;
+            }
+            if stack.len() <= max_depth {
+                match item.unpack() {
+                    V::Array(inner) => {
+                        if self.arrays.get(inner).is_none_or(|rec| rec.flags & (INDEX_ACCESSOR | CUSTOM_PROTO) != 0)
+                            || stack.len() >= MAX_STACK
+                        {
+                            return Ok(None);
+                        }
+                        stack.push((inner, 0));
+                        continue;
+                    }
+                    V::Object(obj)
+                        if item == array_proto
+                            || self.objects.get(obj).is_none_or(|rec| rec.proxy != NO_PROXY) =>
+                    {
+                        return Ok(None);
+                    }
+                    _ => {}
+                }
+            }
+            if out.len() >= MAX_ARRAY as usize {
+                return Ok(None);
+            }
+            out.push(item);
+        }
+        self.new_array(out.into_iter()).map(Some)
+    }
+
     /// `text.split(separator, limit)`.
     pub(crate) fn split(&mut self, pool: Pool<'_>, s: S, separator: Option<S>, limit: usize) -> Result<Val, RunError> {
         if limit == 0 {
@@ -1829,6 +1911,45 @@ impl Heap {
             V::Array(array) if self.push_fast(made, item).is_none() => self.set_element(array, self.array_len(array), item),
             _ => Ok(()),
         }
+    }
+
+    /// Appends what `flatMap`'s callback gave to `made`, an array's items one by one. False,
+    /// with nothing done, when only the prelude's `flatten` can: a proxy, or an array with
+    /// holes or accessors.
+    pub(crate) fn push_mapped(&mut self, made: Val, given: Val) -> Result<bool, RunError> {
+        match given.unpack() {
+            V::Array(array) => {
+                if self.array(array)?.flags & (HOLEY | INDEX_ACCESSOR) != 0 {
+                    return Ok(false);
+                }
+                self.append_array(made, given)?;
+            }
+            V::Object(_) if self.proxy_id(given).is_some() => return Ok(false),
+            _ => self.push_item(made, given)?,
+        }
+        Ok(true)
+    }
+
+    /// [Heap::push_mapped] where `made` has room. `None`, with nothing done, otherwise.
+    #[inline]
+    pub(crate) fn push_mapped_fast(&mut self, made: Val, given: Val) -> Option<()> {
+        let V::Array(from) = given.unpack() else {
+            if given.as_object().is_some() && self.proxy_id(given).is_some() {
+                return None;
+            }
+            return self.push_fast(made, given).map(|_| ());
+        };
+        let from = *self.arrays.get(from)?;
+        let inherited = self.proto_indices;
+        let into = self.arrays.get_mut(made.as_array()?)?;
+        let len = into.len.checked_add(from.len)?;
+        if from.flags & (HOLEY | INDEX_ACCESSOR) != 0 || into.flags != 0 || inherited || len > into.capacity {
+            return None;
+        }
+        let (start, at) = (from.start as usize, (into.start + into.len) as usize);
+        into.len = len;
+        self.slots.data.copy_within(start..start + from.len as usize, at);
+        Some(())
     }
 
     fn has_own(&mut self, pool: Pool<'_>, target: Val, key: Val) -> Result<Option<Val>, RunError> {

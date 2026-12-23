@@ -396,6 +396,7 @@ fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
             vm.heap.push_fast(result, given)?;
         }
         Each::Map | Each::From => vm.heap.put_item(result, index, given),
+        Each::FlatMap => vm.heap.push_mapped_fast(result, given)?,
         Each::Filter if truth => {
             vm.heap.push_fast(result, item)?;
         }
