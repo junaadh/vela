@@ -3,6 +3,12 @@
 // functions its owner (`internal/js_stream_socket`) sets on it.
 
 import { StreamBase, type ShutdownWrap, type WriteWrap } from 'vela:node/stream_wrap';
+import {
+  destroyNativeResource,
+  enterNativeScope,
+  leaveNativeScope,
+  newNativeResource,
+} from 'node:internal/async_hooks';
 import { UV_EOF, UV_EPROTO } from 'node:internal/uv';
 
 const { createExternal } = internalBinding('util');
@@ -11,6 +17,7 @@ class JSStream extends StreamBase {
   /** Node's handle field: a V8 External the inspector test prints as `[External: …]`. */
   _externalStream: object = createExternal();
   close: (callback?: () => void) => void = () => {};
+  #made = newNativeResource(this, 'JSSTREAM');
   declare isClosing?: () => boolean;
   declare onreadstart?: () => number;
   declare onreadstop?: () => number;
@@ -42,11 +49,35 @@ class JSStream extends StreamBase {
   }
 
   readBuffer(chunk: Uint8Array): void {
-    this.emitRead(chunk);
+    this.#enter(() => this.emitRead(chunk));
   }
 
   emitEOF(): void {
-    this.emitEnd(UV_EOF);
+    this.#enter(() => this.emitEnd(UV_EOF));
+  }
+
+  #enter(run: () => void): void {
+    enterNativeScope(this.#made, this);
+    let failed = true;
+    try {
+      run();
+      failed = false;
+    } finally {
+      leaveNativeScope(failed);
+    }
+  }
+
+  getAsyncId(): number {
+    return this.#made.asyncId;
+  }
+
+  getProviderType(): string {
+    return 'JSSTREAM';
+  }
+
+  asyncReset(resource?: object): void {
+    destroyNativeResource(this.#made);
+    this.#made = newNativeResource(resource ?? this, 'JSSTREAM');
   }
 }
 

@@ -12,6 +12,7 @@ import tcpWrap from 'vela:node/tcp_wrap';
 import { osBinding } from 'node:os';
 import * as bufferBinding from 'vela:node/buffer_binding';
 import { jsStreamBinding } from 'vela:node/js_stream';
+import { httpParser } from 'vela:node/http_parser';
 import { streamWrap } from 'vela:node/stream_wrap';
 import { errorList } from 'vela:node/uv';
 
@@ -71,6 +72,7 @@ function filteredInternalBinding(id: string): object {
   if (id === 'tcp_wrap') return tcpWrap;
   if (id === 'pipe_wrap') return pipeWrap;
   if (id === 'stream_wrap') return streamWrap;
+  if (id === 'http_parser') return httpParser;
   if (id === 'js_stream') return jsStreamBinding;
   if (id === 'http2') return http2Binding;
   if (id === 'os') return osBinding;

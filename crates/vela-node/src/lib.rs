@@ -19,6 +19,7 @@ mod fs;
 mod fs_watch;
 mod handles;
 mod http2;
+mod http_parser;
 pub mod net;
 mod pkcs12;
 mod signal;
@@ -449,10 +450,12 @@ pub fn install(registry: &mut Registry) {
     // recorded and no category is enabled.
     registry
         .module("vela:node/trace_events")
-        .function("trace", |_: &mut Cx, _phase: f64, _category: String, _name: String, _id: f64, _data: Option<f64>| {})
+        .function("trace", |_: &mut Cx, _phase: f64, _category: String, _name: String, _id: f64, _data: Option<JsValue>| {})
         .and_then(|module| module.function("isTraceCategoryEnabled", |_: &mut Cx, _category: String| -> bool { false }))
         .and_then(|module| {
-            module.function("getCategoryEnabledBuffer", |_: &mut Cx, _category: String| -> Option<vela_host::Typed<u8>> { None })
+            module.function("getCategoryEnabledBuffer", |cx: &mut Cx, _category: String| -> Result<JsValue, Throw> {
+                Ok(cx.new_typed_array::<u8>(&[0])?.value())
+            })
         })
         .and_then(|module| module.function("usePerfetto", |_: &mut Cx| -> bool { false }))
         .expect("vela:node/trace_events registers once");
@@ -532,6 +535,7 @@ pub fn install(registry: &mut Registry) {
     fs_watch::install(registry);
     http2::install(registry);
     net::install(registry);
+    http_parser::install(registry);
     signal::install(registry);
     tls::install(registry);
     url::install(registry);

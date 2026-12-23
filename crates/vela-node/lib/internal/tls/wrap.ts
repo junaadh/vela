@@ -5,8 +5,8 @@ import { readFileSync } from 'node:fs';
 import net, { Server as NetServer, Socket as NetSocket, type SocketOptions } from 'node:net';
 import { symbols } from 'node:internal/async_hooks';
 import { codes } from 'node:internal/errors';
-import { getOptionValue } from 'node:internal/options';
-import { validateArray, validateFunction, validateObject, validateString } from 'node:internal/validators';
+import { getAllowUnauthorized, getOptionValue } from 'node:internal/options';
+import { validateArray, validateFunction, validateNumber, validateObject, validateString } from 'node:internal/validators';
 import { isArrayBufferView } from 'node:internal/util/types';
 import { X509Certificate, normalizeLegacyCert } from 'node:internal/crypto/x509';
 import { kReinitializeHandle } from 'node:internal/net';
@@ -252,6 +252,7 @@ export interface TLSSocketOptions extends SocketOptions, SecureContextOptions {
   SNICallback?: SNICallbackFn;
   checkServerIdentity?: (host: string, cert: Record<string, unknown>) => Error | undefined;
   timeout?: number;
+  handshakeTimeout?: number;
   host?: string;
   port?: number;
   path?: string;
@@ -486,7 +487,6 @@ function buildTlsCfg(
         ? ctxOpts.servername
         : '';
   const alpn = alpnToString(opts.ALPNProtocols ?? ctxOpts.ALPNProtocols);
-  const envReject = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
   let rejectUnauthorized: boolean;
   if (opts.rejectUnauthorized !== undefined) {
     rejectUnauthorized = Boolean(opts.rejectUnauthorized);
@@ -495,7 +495,7 @@ function buildTlsCfg(
   } else if (opts.isServer) {
     rejectUnauthorized = opts.requestCert ? true : false;
   } else {
-    rejectUnauthorized = envReject !== '0';
+    rejectUnauthorized = !getAllowUnauthorized();
   }
   const requestCert = Boolean(opts.requestCert ?? ctxOpts.requestCert ?? false);
   const minVersion = String(opts.minVersion ?? ctxOpts.minVersion ?? '');
@@ -854,6 +854,7 @@ class TLSSocket extends NetSocket {
   authorizationError: string | null = null;
   alpnProtocol: string | false = false;
   servername: string | false = false;
+  _secureEstablished = false;
 
   #wrap: TLSWrap;
   #isServer = false;
@@ -891,6 +892,9 @@ class TLSSocket extends NetSocket {
     }
     if (typeof opts.servername === 'string' && opts.servername.length > 0) {
       this.servername = opts.servername;
+    }
+    if (opts.handshakeTimeout !== undefined && opts.handshakeTimeout > 0) {
+      this.setTimeout(opts.handshakeTimeout, this._handleTimeout);
     }
 
     // Eagerly parse & validate PFX/credentials synchronously on construction if provided directly
@@ -1115,8 +1119,17 @@ class TLSSocket extends NetSocket {
     return super.connect({ ...opts, host: opts.path ? undefined : host, port: opts.path ? undefined : port });
   }
 
+  _handleTimeout(): void {
+    this.#fail(new codes.ERR_TLS_HANDSHAKE_TIMEOUT());
+  }
+
   #onHandshakeError(err: Error): void {
     this.#wrap.failed();
+    this.#fail(err);
+  }
+
+  /** Destroying the socket ends a handshake that still goes on. */
+  #fail(err: Error): void {
     if (this.destroyed) return;
     if (this.#isServer && this.#tlsServer) {
       this.#tlsServer.emit('tlsClientError', err, this);
@@ -1194,7 +1207,7 @@ class TLSSocket extends NetSocket {
           this.authorized = false;
           this.authorizationError =
             (verifyErr as Error & { code?: string }).code || verifyErr.message;
-          if (this.#tlsOptions.rejectUnauthorized !== false) {
+          if (this.#tlsOptions.rejectUnauthorized ?? !getAllowUnauthorized()) {
             hostTlsClose(tlsId);
             this.#onHandshakeError(verifyErr);
             return;
@@ -1204,6 +1217,9 @@ class TLSSocket extends NetSocket {
     }
 
     this.#wrap.established(tlsId);
+    this._secureEstablished = true;
+    const { handshakeTimeout } = this.#tlsOptions;
+    if (handshakeTimeout !== undefined && handshakeTimeout > 0) this.setTimeout(0, this._handleTimeout);
 
     if (this.#isServer) {
       this.emit('secure');
@@ -1298,6 +1314,7 @@ class TLSSocket extends NetSocket {
 class Server extends NetServer {
   #tlsOptions: TLSSocketOptions;
   _contexts: Array<[RegExp, SecureContext]> = [];
+  declare ALPNProtocols?: Buffer;
   #ticketKeys: Buffer = Buffer.alloc(48);
 
   constructor(
@@ -1312,6 +1329,8 @@ class Server extends NetServer {
       validateObject(options, 'options');
       opts = ObjectAssign({}, options);
     }
+    opts.handshakeTimeout ||= 120 * 1000;
+    validateNumber(opts.handshakeTimeout, 'options.handshakeTimeout');
     if (opts.SNICallback !== undefined) {
       validateFunction(opts.SNICallback, 'options.SNICallback');
     }
@@ -1321,19 +1340,22 @@ class Server extends NetServer {
     }
     super({ allowHalfOpen: opts.allowHalfOpen, pauseOnConnect: false });
     this.#tlsOptions = opts;
+    if (opts.ALPNProtocols) convertALPNProtocols(opts.ALPNProtocols, this);
 
     if (typeof cb === 'function') {
       this.on('secureConnection', cb);
     }
 
     this.on('connection', (rawSocket: NetSocket) => {
-      new TLSSocket(
+      const socket = new TLSSocket(
         rawSocket,
         ObjectAssign({}, this.#tlsOptions, {
           isServer: true,
           server: this,
         }),
       );
+      // The server was told as `tlsClientError`: an error of a client is not one of the program.
+      socket.on('error', () => {});
     });
   }
 
@@ -1435,7 +1457,7 @@ export function connect(
 
 export function convertALPNProtocols(
   protocols: unknown,
-  out: Record<string, unknown>,
+  out: { ALPNProtocols?: unknown },
 ): void {
   if (ArrayIsArray(protocols)) {
     const chunks: Buffer[] = [];

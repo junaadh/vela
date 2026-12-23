@@ -49,6 +49,8 @@ const USER_MEMORY: u16 = 1 << 7;
 const PIPE: u16 = 1 << 8;
 /// It is in `Net::fed`.
 const FED: u16 = 1 << 9;
+/// An HTTP parser takes its reads from `Net::space`.
+const CONSUMED: u16 = 1 << 10;
 
 /// Bytes the kernel did not take yet.
 struct Waiting {
@@ -409,6 +411,8 @@ struct Net {
     /// Given up for a moment when there are no descriptors left, to refuse a connection.
     spare: Option<OwnedFd>,
     space: Vec<u8>,
+    /// How much of it the last read that is consumed filled.
+    kept: usize,
 }
 
 thread_local! {
@@ -422,6 +426,7 @@ thread_local! {
         closing: 0,
         spare: None,
         space: Vec::new(),
+        kept: 0,
     }) };
 }
 
@@ -515,7 +520,7 @@ impl Net {
         if !stream.does(READING) {
             return None;
         }
-        if stream.does(USER_MEMORY) {
+        if stream.does(USER_MEMORY) && !stream.does(CONSUMED) {
             return Some(Told::Readable);
         }
         let mut space = std::mem::take(&mut self.space);
@@ -573,6 +578,11 @@ pub fn begin() -> bool {
 /// loop may not sleep.
 pub fn wakes() -> bool {
     NET.with_borrow(|net| net.closing > 0 || !net.fed.is_empty() || !net.due.is_empty() || net.more.is_some())
+}
+
+/// `f` on the bytes read last for a stream that is consumed.
+pub(crate) fn with_read<R>(f: impl FnOnce(&[u8]) -> R) -> R {
+    NET.with_borrow(|net| f(&net.space[..net.kept]))
 }
 
 /// Whether streams keep the loop going.
@@ -965,10 +975,28 @@ fn register(module: &mut Module<'_>) -> Result<(), RegistrationError> {
                 (*first, *second, *third) = (kind, id as i32, outcome);
             }
             match event {
-                Some(Told::Read(read)) if read > 0 => cx.new_array_buffer(&net.space[..read as usize]).map(Some),
+                Some(Told::Read(read)) if read > 0 => {
+                    if net.streams.get(id).is_some_and(|stream| stream.does(CONSUMED)) {
+                        net.kept = read as usize;
+                        return Ok(None);
+                    }
+                    cx.new_array_buffer(&net.space[..read as usize]).map(Some)
+                }
                 _ => Ok(None),
             }
         })
+    })?;
+    // From now on, or no more, the bytes read stay here for an HTTP parser.
+    module.function("consume", |_: &mut Cx, id: f64, on: bool| {
+        NET.with_borrow_mut(|net| {
+            if let Some(stream) = net.streams.get(id as u32) {
+                stream.set(CONSUMED, on);
+            }
+        });
+    })?;
+    // A copy of what was read last for one that is consumed.
+    module.function("lastRead", |cx: &mut Cx| -> Result<ArrayBuffer, Throw> {
+        with_read(|bytes| cx.new_array_buffer(bytes))
     })?;
     module.function("isIP", |_: &mut Cx, input: String| -> f64 {
         match input.parse::<IpAddr>() {

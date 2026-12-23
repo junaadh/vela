@@ -33,6 +33,15 @@ impl<T> Handles<T> {
         }
     }
 
+    /// Each kept value, with its id.
+    pub(crate) fn for_each_with_id(&mut self, mut each: impl FnMut(u32, &mut T)) {
+        for (at, slot) in self.slots.iter_mut().enumerate() {
+            if let Some(value) = slot.value.as_mut() {
+                each(slot.generation << SLOT_BITS | at as u32, value);
+            }
+        }
+    }
+
     /// Keeps `value`: its id, which is never 0.
     pub(crate) fn insert(&mut self, value: T) -> u32 {
         let id = self.reserve();

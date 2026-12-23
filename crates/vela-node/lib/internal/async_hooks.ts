@@ -24,6 +24,7 @@ const {
   ArrayPrototypeSplice,
   NumberIsSafeInteger,
   ObjectFreeze,
+  ObjectPrototypeHasOwnProperty,
   SafeWeakMap,
   SymbolDispose,
 } = primordials;
@@ -337,14 +338,25 @@ function destroyNativeResource(made: NativeResource): void {
  * `napi_make_callback` on `receiver` they are those of `made`, which may be none at all.
  */
 function enterNativeScope(made: NativeResource | undefined, receiver: object | undefined): void {
-  const asyncId = made === undefined ? 0 : made.asyncId;
-  const resource = made === undefined ? receiver : made.resource;
-  pushAsyncContext(asyncId, made === undefined ? 0 : made.triggerId, resource ?? topLevelResource);
+  // `pushAsyncContext`, written out: this runs for every callback of the event loop.
+  const at = ++depth;
+  let asyncId = 0;
+  if (made === undefined) {
+    asyncIdStack[at] = 0;
+    triggerIdStack[at] = 0;
+    resourceStack[at] = receiver ?? topLevelResource;
+  } else {
+    asyncId = made.asyncId;
+    asyncIdStack[at] = asyncId;
+    triggerIdStack[at] = made.triggerId;
+    resourceStack[at] = made.resource;
+  }
   nativeScopeIds[nativeScopeCount] = asyncId;
   // Without a storage there are no values.
-  nativeScopeContexts[nativeScopeCount] = alsActive ?
-    setAsyncContext(made === undefined || receiver === undefined ? undefined : made.context) :
-    undefined;
+  if (alsActive) {
+    nativeScopeContexts[nativeScopeCount] =
+      setAsyncContext(made === undefined || receiver === undefined ? undefined : made.context);
+  }
   nativeScopeCount++;
   if (asyncId !== 0 && activeHooks.length > 0) emitBefore(asyncId);
 }
@@ -353,7 +365,7 @@ function leaveNativeScope(failed: boolean): void {
   if (nativeScopeCount === 0) return;
   const asyncId = nativeScopeIds[--nativeScopeCount];
   if (!failed && asyncId !== 0 && activeHooks.length > 0) emitAfter(asyncId);
-  popAsyncContext();
+  if (depth !== 0) resourceStack[depth--] = topLevelResource;
   if (alsActive) {
     setAsyncContext(nativeScopeContexts[nativeScopeCount]);
     nativeScopeContexts[nativeScopeCount] = undefined;
@@ -787,6 +799,15 @@ function getDefaultTriggerAsyncId(): number {
   return defaultTriggerAsyncId < 0 ? asyncIdStack[depth] : defaultTriggerAsyncId;
 }
 
+/** The id `object` has as a resource, given to it when it has none. */
+function getOrSetAsyncId(object: { [asyncIdSymbol]?: number }): number {
+  if (ObjectPrototypeHasOwnProperty(object, asyncIdSymbol)) {
+    return object[asyncIdSymbol] as number;
+  }
+
+  return object[asyncIdSymbol] = newAsyncId();
+}
+
 /** Runs `block` with `triggerAsyncId` as what triggers the resources it makes. */
 function defaultTriggerAsyncIdScope<Args extends unknown[], Result>(
   triggerAsyncId: number | undefined,
@@ -828,6 +849,7 @@ export {
   newAsyncId,
   getDefaultTriggerAsyncId,
   defaultTriggerAsyncIdScope,
+  getOrSetAsyncId,
   newNativeResource,
   destroyNativeResource,
   enterNativeScope,

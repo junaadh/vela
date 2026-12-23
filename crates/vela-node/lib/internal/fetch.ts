@@ -2,8 +2,6 @@
 // Ported from undici's lib/web/fetch, as bundled with Node.js v26.12.1 (MIT).
 
 import { customInspectSymbol, defineToStringTag, makeEnumerable } from 'node:internal/util';
-import http from 'node:http';
-import https from 'node:https';
 import { resolveObjectURL, URL, URLSearchParams } from 'node:internal/url';
 import { Blob, File, blobBytes, isBlob } from 'node:internal/blob';
 import { AbortController, AbortSignal } from 'node:internal/abort_controller';
@@ -1738,7 +1736,10 @@ function roundTrip(
   url: URL, method: string, headers: Record<string, string>, body: Uint8Array | null,
   signal: AbortSignal, redirectMode: string,
 ): Promise<RoundTrip> {
-  const transport = url.protocol === 'https:' ? https : http;
+  // Loaded with the first request: `Headers` is used without one.
+  const transport = url.protocol === 'https:' ?
+    (require('node:https') as typeof import('node:https')) :
+    (require('node:http') as typeof import('node:http'));
   return new Promise<RoundTrip>((resolve, reject) => {
     if (signal.aborted) {
       reject(signal.reason);

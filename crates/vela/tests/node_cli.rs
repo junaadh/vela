@@ -1313,3 +1313,9 @@ fn socket_close_says_whether_there_was_an_error() {
 fn sockets_behave_as_in_node() {
     fixture_agrees("net_port", include_str!("fixtures/net_port.txt"));
 }
+
+/// The parser, messages, refusals and clients that leave, of `node:http`. The expected output is Node's.
+#[test]
+fn http_behaves_as_in_node() {
+    fixture_agrees("http_port", include_str!("fixtures/http_port.txt"));
+}

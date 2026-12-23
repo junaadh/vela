@@ -19,6 +19,7 @@ import {
   adopt,
   close as closeStream,
   closed as streamClosed,
+  consume,
   descriptor,
   hasPendingRead,
   nextEvent,
@@ -57,6 +58,9 @@ const streamBaseState = new Int32Array(5);
 
 /** Called with the bytes that came, `streamBaseState` saying how many or why there are none. */
 type OnRead<Handle> = (this: Handle, arrayBuffer: ArrayBuffer | undefined) => Uint8Array | undefined | void;
+
+/** Takes the bytes that came. Without them, they are where the event loop read them (`with_read`). */
+type Consumer = (bytes: Uint8Array | undefined) => void;
 
 /** What `getsockname` and `getpeername` fill in. */
 interface SocketName {
@@ -170,8 +174,14 @@ interface StreamHandle {
   unref?(): void;
   hasRef?(): boolean;
   getAsyncId?(): number;
+  getProviderType?(): string;
   asyncReset?(resource?: object): void;
+  readonly isStreamBase?: boolean;
+  /** Whether an HTTP parser has been given it. */
+  _consumed?: boolean;
   hasPendingRead?(): boolean;
+  /** Has `parser` take what is read, not `onread`; that still gets the end and errors. */
+  consume?(parser: Consumer | undefined): void;
   setNoDelay?(enable: boolean): number;
   setKeepAlive?(enable: boolean, initialDelay?: number, interval?: number, count?: number): number;
   setTypeOfService?(value: number): number;
@@ -195,6 +205,7 @@ abstract class StreamBase implements StreamHandle {
   reading = false;
   [owner_symbol]: object | null = null;
   #onread: OnRead<StreamHandle> | undefined = undefined;
+  #consumer: Consumer | undefined = undefined;
   #bytesRead = 0;
   #bytesWritten = 0;
   #userBuffer: Uint8Array | null = null;
@@ -238,6 +249,10 @@ abstract class StreamBase implements StreamHandle {
   emitRead(bytes: Uint8Array): void {
     let at = 0;
     this.#bytesRead += bytes.length;
+    if (this.#consumer !== undefined) {
+      this.#consumer(bytes);
+      return;
+    }
     while (at < bytes.length) {
       const into = this.#userBuffer;
       if (into === null) {
@@ -253,6 +268,10 @@ abstract class StreamBase implements StreamHandle {
       const next = this.#onread?.(undefined);
       if (next) this.#userBuffer = next;
     }
+  }
+
+  consume(parser: Consumer | undefined): void {
+    this.#consumer = parser;
   }
 
   /** The end came (`UV_EOF`), or an error. */
@@ -368,6 +387,7 @@ abstract class LibuvStreamWrap implements StreamHandle {
   #given = false;
   #onread: OnRead<StreamHandle> | undefined = undefined;
   #onclose: (() => void) | undefined = undefined;
+  #consumer: Consumer | undefined = undefined;
   #bytesRead = 0;
   #bytesWritten = 0;
   #userBuffer: Uint8Array | null = null;
@@ -470,7 +490,13 @@ abstract class LibuvStreamWrap implements StreamHandle {
   }
 
   #read(read: number, bytes: ArrayBuffer | undefined): void {
-    if (read > 0) this.#bytesRead += read;
+    if (read > 0) {
+      this.#bytesRead += read;
+      if (this.#consumer !== undefined) {
+        this.#consumer(undefined);
+        return;
+      }
+    }
     streamBaseState[kReadBytesOrError] = read;
     streamBaseState[kArrayBufferOffset] = 0;
     const onread = this.#onread;
@@ -638,6 +664,11 @@ abstract class LibuvStreamWrap implements StreamHandle {
   /** Whether the kernel has bytes for it that were not read. */
   hasPendingRead(): boolean {
     return hasPendingRead(this.#id);
+  }
+
+  consume(parser: Consumer | undefined): void {
+    this.#consumer = parser;
+    consume(this.#id, parser !== undefined);
   }
 
   setBlocking(_enable: boolean): number {

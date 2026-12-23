@@ -235,6 +235,8 @@ interface VelaInternalBindings {
     /** How many timeouts and immediates keep the loop running. */
     activeTimers(): [number, number];
     runMicrotasks(): void;
+    /** The `nextTick` queue and the microtasks, as after a callback the event loop made. */
+    runJobs(): void;
     /** How many async functions are running, and ends the hooks of those past `depth`. */
     asyncDepth(): number;
     leaveAsync(depth: number): void;
@@ -568,8 +570,8 @@ declare module 'vela:node/buffer' {
   export function byteLengthUtf8(string: string): number;
   /** The UTF-8 bytes of `string`, a lone surrogate as U+FFFD. */
   export function encodeUtf8(string: string): Uint8Array;
-  /** A WebSocket frame's mask, the four bytes before `start`, over what is from there on. */
-  export function mask(frame: Uint8Array, start: number): void;
+  /** A WebSocket's mask, its first byte the lowest of `key`, over `view` in place. */
+  export function mask(view: Uint8Array, key: number): void;
   /** `memcmp` over the shorter length, then the lengths: -1, 0 or 1. */
   export function compare(a: Uint8Array, b: Uint8Array): number;
   /** `compare` of `source[sourceStart, sourceEnd)` with `target[targetStart, targetEnd)`. */
@@ -724,7 +726,7 @@ declare module 'vela:node/diagnostics_channel' {
 declare module 'vela:node/trace_events' {
   // Node's `internalBinding('trace_events')`.
   /** Records a trace event (a no-op while tracing is off). */
-  export function trace(phase: number, category: string, name: string, id: number, data?: number): void;
+  export function trace(phase: number, category: string, name: string, id: number, data?: unknown): void;
   /** Whether the tracing controller records `category`. */
   export function isTraceCategoryEnabled(category: string): boolean;
   /** The category's enabled flag as a one-byte view, or undefined when the host keeps none. */
@@ -783,6 +785,30 @@ declare module 'vela:node/net' {
    * outcome. The bytes that were read are the result.
    */
   export function nextEvent(told: Int32Array): ArrayBuffer | undefined;
+  /** Whether the bytes read stay in the host for an HTTP parser: `nextEvent` then has none. */
+  export function consume(id: number, on: boolean): void;
+  /** A copy of the bytes read last for a stream that is consumed. */
+  export function lastRead(): ArrayBuffer;
+}
+
+/** The parsers of vela/http_parser.ts, by id; 0 is none. */
+declare module 'vela:node/llhttp' {
+  export function create(): number;
+  export function initialize(id: number, isRequest: boolean, maxHeaderSize: number, lenient: number, list: number): void;
+  /** Parses `data` until there is something to tell, which `info` has: see src/http_parser.rs. */
+  export function run(id: number, owner: object, info: Int32Array, at: number, asks: number, answer: number, data: Uint8Array): ArrayBuffer | unknown[] | false | undefined;
+  /** As `run`, on the bytes the event loop read last. */
+  export function runRead(id: number, owner: object, info: Int32Array, at: number, asks: number, answer: number): ArrayBuffer | unknown[] | false | undefined;
+  export function finish(id: number, owner: object, info: Int32Array, asks: number, answer: number): ArrayBuffer | unknown[] | false | undefined;
+  export function fail(id: number, callback: number): void;
+  export function remove(id: number): void;
+  export function pause(id: number, pauses: boolean): void;
+  export function close(id: number): void;
+  export function createList(): number;
+  export function listAll(list: number): number[];
+  export function listIdle(list: number): number[];
+  export function listActive(list: number): number[];
+  export function listExpired(list: number, headersTimeout: number, requestTimeout: number): number[];
 }
 
 declare module 'vela:node/tls' {

@@ -577,20 +577,16 @@ pub fn install(registry: &mut Registry) {
             )
         })
         .and_then(|module| {
-            // A WebSocket frame's mask, the four bytes before `start`, over what is from there on.
-            module.function("mask", |cx: &mut Cx, frame: TypedArray<u8>, start: f64| -> Result<(), Throw> {
-                let frame = cx.slice_mut(frame)?;
-                if let Some((head, payload)) = frame.split_at_mut_checked(start as usize)
-                    && let Some(&mask) = head.last_chunk::<4>()
-                {
-                    let whole = u32::from_ne_bytes(mask);
-                    let (words, rest) = payload.as_chunks_mut::<4>();
-                    for word in words {
-                        *word = (u32::from_ne_bytes(*word) ^ whole).to_ne_bytes();
-                    }
-                    for (byte, mask) in rest.iter_mut().zip(mask) {
-                        *byte ^= mask;
-                    }
+            // A WebSocket's mask, its first byte the lowest of `key`, over `view` in place.
+            module.function("mask", |cx: &mut Cx, view: TypedArray<u8>, key: f64| -> Result<(), Throw> {
+                let mask = (key as u32).to_le_bytes();
+                let whole = u32::from_ne_bytes(mask);
+                let (words, rest) = cx.slice_mut(view)?.as_chunks_mut::<4>();
+                for word in words {
+                    *word = (u32::from_ne_bytes(*word) ^ whole).to_ne_bytes();
+                }
+                for (byte, mask) in rest.iter_mut().zip(mask) {
+                    *byte ^= mask;
                 }
                 Ok(())
             })

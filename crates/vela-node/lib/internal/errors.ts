@@ -898,6 +898,19 @@ interface UVExceptionContext {
  * The goal is to migrate them to ERR_* errors later when compatibility is
  * not a concern.
  */
+class ConnResetException extends Error {
+  declare code: string;
+
+  constructor(msg: string, options?: ErrorOptions) {
+    super(msg, options);
+    this.code = 'ECONNRESET';
+  }
+
+  get ['constructor'](): ErrorConstructor {
+    return Error;
+  }
+}
+
 class UVException extends Error {
   declare errno: number;
   declare code: string;
@@ -1141,6 +1154,7 @@ export {
   uvGetErrorMap,
   aggregateTwoErrors,
   codes,
+  ConnResetException,
   defaultPrepareStackTrace,
   ErrorPrepareStackTrace,
   overrideStackTrace,
@@ -1238,7 +1252,7 @@ E('ERR_FS_FILE_TOO_LARGE', 'File size (%s) is greater than 2 GiB', RangeError);
 E('ERR_HTTP_BODY_NOT_ALLOWED', 'Adding content for this request method or response status is not allowed.', Error);
 E('ERR_HTTP_CONTENT_LENGTH_MISMATCH', "Response body's content-length of %s byte(s) does not match the content-length of %s byte(s) set in header", Error);
 E('ERR_HTTP_HEADERS_SENT', 'Cannot %s headers after they are sent to the client', Error);
-E('ERR_HTTP_INVALID_HEADER_VALUE', 'Invalid value "%s" for header "%s"', TypeError);
+E('ERR_HTTP_INVALID_HEADER_VALUE', 'Invalid value "%s" for header "%s"', TypeError, HideStackFramesError);
 E('ERR_HTTP_INVALID_STATUS_CODE', 'Invalid status code: %s', RangeError);
 E('ERR_HTTP_REQUEST_TIMEOUT', 'Request timeout', Error);
 E('ERR_HTTP_SOCKET_ASSIGNED', 'ServerResponse has already been assigned a socket', Error);
@@ -1258,8 +1272,17 @@ E('ERR_HTTP2_NESTED_PUSH',
 E('ERR_HTTP2_PUSH_DISABLED', 'HTTP/2 client has disabled push streams', Error);
 E('ERR_INSPECTOR_NOT_AVAILABLE', 'Inspector is not available', Error);
 E('ERR_INVALID_HANDLE_TYPE', 'This handle type cannot be sent', TypeError);
-E('ERR_INVALID_CHAR', 'Invalid character in %s ["%s"]', TypeError);
-E('ERR_INVALID_HTTP_TOKEN', '%s must be a valid HTTP token ["%s"]', TypeError);
+E('ERR_INVALID_CHAR',
+  // Using a default argument here is important so the argument is not counted
+  // towards `Function#length`.
+  (name: string, field: string | undefined = undefined) => {
+    let msg = `Invalid character in ${name}`;
+    if (field !== undefined) {
+      msg += ` ["${field}"]`;
+    }
+    return msg;
+  }, TypeError, HideStackFramesError);
+E('ERR_INVALID_HTTP_TOKEN', '%s must be a valid HTTP token ["%s"]', TypeError, HideStackFramesError);
 E('ERR_INVALID_MIME_SYNTAX',
   (production: string, str: string, invalidIndex: number) => {
     const msg = invalidIndex !== -1 ? ` at ${invalidIndex}` : '';
@@ -1520,6 +1543,8 @@ E('ERR_UNHANDLED_ERROR',
 E('ERR_PERFORMANCE_INVALID_TIMESTAMP',
   '%s is not a valid timestamp', TypeError);
 E('ERR_PERFORMANCE_MEASURE_INVALID_OPTIONS', '%s', TypeError);
+E('ERR_PROXY_INVALID_CONFIG', '%s', Error);
+E('ERR_PROXY_TUNNEL', '%s', Error);
 E('ERR_SOCKET_ALREADY_BOUND', 'Socket is already bound', Error);
 E('ERR_SOCKET_BAD_BUFFER_SIZE', 'Buffer size must be a positive integer', TypeError);
 E('ERR_SOCKET_BUFFER_SIZE', 'Could not get or set buffer size', SystemError);
@@ -1551,6 +1576,7 @@ E('ERR_CRYPTO_INVALID_STATE', 'Invalid state for operation %s', Error);
 E('ERR_CRYPTO_OPERATION_FAILED', 'Crypto operation failed', Error);
 E('ERR_CRYPTO_UNSUPPORTED_OPERATION', 'Unsupported crypto operation', Error);
 E('ERR_THROTTLED', 'The call was dropped by the throttled function', Error);
+E('ERR_TLS_HANDSHAKE_TIMEOUT', 'TLS handshake timeout', Error);
 E('ERR_TLS_RENEGOTIATION_DISABLED', 'TLS session renegotiation disabled for this socket', Error);
 E('ERR_TLS_REQUIRED_SERVER_NAME', '"servername" is required parameter for Server.addContext', Error);
 E('ERR_TLS_CERT_ALTNAME_FORMAT', 'Invalid subject alternative name string', SyntaxError);

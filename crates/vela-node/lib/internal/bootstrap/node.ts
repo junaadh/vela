@@ -5,7 +5,6 @@
 // Vela's own code, not a port: Node's file sets up far more, and the rest comes as the
 // modules that need it are ported. Where Node's lines are followed, they are quoted.
 
-import { HTTPParser as HttpParserBinding } from 'node:internal/http_parser';
 import { getSourceMapsSupport, setSourceMapsEnabled } from 'node:internal/source_map/source_map_cache';
 import { getOptionValue } from 'node:internal/options';
 import EventEmitter from 'node:events';
@@ -1063,10 +1062,6 @@ ObjectDefineProperty(globalThis, 'eval', {
 });
 
 evalIntrinsic.value = globalThis.eval;
-
-// `_http_common` reads this constructor when it loads. Tests replace it on the
-// binding object before that require.
-(internalBinding('http_parser') as { HTTPParser: unknown }).HTTPParser = HttpParserBinding;
 
 defineValue('dlopen', function dlopen(mod: { exports: unknown }, filename: string): void {
   mod.exports = hostLoadAddon(filename, globalThis, 261201);

@@ -174,6 +174,8 @@ struct TlsConn {
 }
 
 struct PendingAcceptor {
+    /// The net id it came with, which `abortHandshake` knows it by.
+    given: u32,
     accepted: Accepted,
     stream: RawStream,
 }
@@ -1169,7 +1171,8 @@ fn do_client_handshake(mut stream: RawStream, host_fallback: &str, cfg: TlsCfg) 
         Ok(sn) => sn,
         Err(_) => ServerName::try_from("localhost".to_string()).expect("valid localhost SNI"),
     };
-    if !send_sni {
+    // rustls has no name whose last label is a number: that is not sent, rather than another one.
+    if !send_sni || ServerName::try_from(sni_str.as_str()).is_err() {
         client_cfg.enable_sni = false;
     }
     let client_conn = match ClientConnection::new(Arc::new(client_cfg), server_name) {
@@ -1294,7 +1297,7 @@ fn do_server_handshake(mut stream: RawStream, cfg: TlsCfg) -> Handshake {
     Ok((TlsConn { conn, stream, write_wait: WriteWait::default() }, meta))
 }
 
-fn do_accept_hello(mut stream: RawStream) -> Result<(PendingAcceptor, String), TlsOpenResult> {
+fn do_accept_hello(given: u32, mut stream: RawStream) -> Result<(PendingAcceptor, String), TlsOpenResult> {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_nodelay(true);
     let mut acceptor = Acceptor::default();
@@ -1332,11 +1335,11 @@ fn do_accept_hello(mut stream: RawStream) -> Result<(PendingAcceptor, String), T
         }
     };
     let servername = accepted.client_hello().server_name().unwrap_or("").to_string();
-    Ok((PendingAcceptor { accepted, stream }, servername))
+    Ok((PendingAcceptor { given, accepted, stream }, servername))
 }
 
 fn do_finish_server(pending: Option<PendingAcceptor>, cfg: TlsCfg) -> Handshake {
-    let Some(PendingAcceptor { accepted, mut stream }) = pending else {
+    let Some(PendingAcceptor { accepted, mut stream, .. }) = pending else {
         return Err(err_open(0.0, "ERR_SOCKET_CLOSED", "TLS acceptor already closed"));
     };
     let (server_cfg, client_verifier, resolver, ca_ders) = match build_server_config(&cfg) {
@@ -1647,14 +1650,20 @@ pub(crate) fn install(registry: &mut Registry) {
                         ));
                         return;
                     };
+                    // The host waits for a client that may never say anything.
+                    let given = net_socket_id as u32;
+                    arm_handshake_abort(given, &stream);
                     resolver.spawn_blocking_map(
-                        move || do_accept_hello(RawStream::from_detached(stream)),
-                        |result| match result {
+                        move || do_accept_hello(given, RawStream::from_detached(stream)),
+                        move |result| match result {
                             Ok((pending, name)) => {
                                 let id = TLS_ACCEPTORS.with_borrow_mut(|m| m.insert(pending));
                                 (0.0, String::new(), String::new(), f64::from(id), name)
                             }
-                            Err(error) => error,
+                            Err(error) => {
+                                HANDSHAKE_ABORT.with_borrow_mut(|m| m.remove(&given));
+                                error
+                            }
                         },
                     )
                 },
@@ -1665,9 +1674,15 @@ pub(crate) fn install(registry: &mut Registry) {
                 "finishServer",
                 |acceptor_id: f64, cfg_vec: Vec<String>, resolver: Resolver<TlsOpenResult>| {
                     let pending = TLS_ACCEPTORS.with_borrow_mut(|m| m.remove(acceptor_id as u32));
+                    let given = pending.as_ref().map(|pending| pending.given);
                     resolver.spawn_blocking_map(
                         move || do_finish_server(pending, TlsCfg::from_vec(cfg_vec)),
-                        register_tls,
+                        move |result| {
+                            if let Some(given) = given {
+                                HANDSHAKE_ABORT.with_borrow_mut(|m| m.remove(&given));
+                            }
+                            register_tls(result)
+                        },
                     )
                 },
             )
@@ -1681,6 +1696,7 @@ pub(crate) fn install(registry: &mut Registry) {
             module.function("abortAcceptor", |_: &mut Cx, acceptor_id: f64| {
                 let pending = TLS_ACCEPTORS.with_borrow_mut(|m| m.remove(acceptor_id as u32));
                 if let Some(p) = pending {
+                    HANDSHAKE_ABORT.with_borrow_mut(|m| m.remove(&p.given));
                     let _ = p.stream.shutdown(Shutdown::Both);
                 }
             })

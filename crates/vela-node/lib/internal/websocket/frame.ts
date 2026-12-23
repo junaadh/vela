@@ -63,7 +63,7 @@ export function createFrame(opcode: Opcode, data: Uint8Array | undefined): Buffe
   frame[offset - 1] = maskBytes[at + 3];
   if (data !== undefined) {
     frame.set(data, offset);
-    mask(frame, offset);
+    mask(frame.subarray(offset), frame.readUInt32LE(offset - 4));
   }
   return frame;
 }

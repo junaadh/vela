@@ -1,0 +1,49 @@
+[[1,1,["Host","x","Empty","","Two","a b"],"GET","/a?b",null,null,false,true],["",[]],[1,0,["Content-Length","3"],"PUT","/c",null,null,false,false],["abc",[]]] 90 91
+[[1,1,["Transfer-Encoding","chunked"],"POST","/",null,null,false,true],["wiki",["End","1"]]] 72 73
+[[1,1,["H0","0","H1","1","H2","2","H3","3","H4","4","H5","5","H6","6","H7","7","H8","8","H9","9","H10","10","H11","11","H12","12","H13","13","H14","14","H15","15","H16","16","H17","17","H18","18","H19","19","H20","20","H21","21","H22","22","H23","23","H24","24","H25","25","H26","26","H27","27","H28","28","H29","29","H30","30","H31","31","H32","32","H33","33","H34","34","H35","35","H36","36","H37","37","H38","38","H39","39"],"GET","/",null,null,false,true],["",[]]] 357 358
+[[1,1,[],"CONNECT","a:1",null,null,true,true],["",[]]] 26 27
+[[1,1,["X","é"],null,"",204,"No Content",false,true],["",[]],[1,1,["Content-Length","2"],null,"",200,"OK",false,true],["hi",[]]] 72 73
+[[1,1,[],null,"",200,"",false,false]] 28 29
+[["HPE_INVALID_HEADER_TOKEN","Invalid header token",17]] 7 25
+[["HPE_INVALID_CONTENT_LENGTH","Invalid character in Content-Length",34]] 4 39
+[[1,1,["Transfer-Encoding","chunked"],null,"",200,"OK",false,true],["HPE_INVALID_CHUNK_SIZE","Invalid character in chunk size",47]] 3 51
+200 GET /0 {} a, b { 'x-end': 'yes' } false
+200 POST /1 some body{} a, b { 'x-end': 'yes' } false
+200 PUT /2 some body{} a, b { 'x-end': 'yes' } false
+400  undefined {} false
+sockets 1
+HTTP/1.1 200 OK
+X-Two: a
+X-Two: b
+Date: now
+Connection: close
+Transfer-Encoding: chunked
+
+16
+POST /c abc{"x-t":"1"}
+0
+X-End: yes
+
+
+"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nDate: now\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
+"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
+"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
+"HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n"
+"HTTP/1.1 417 Expectation Failed\r\nDate: now\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+"HTTP/1.1 200 OK\r\nDate: now\r\nConnection: close\r\n\r\nfine"
+Error HPE_INVALID_VERSION Invalid HTTP version 14 18
+left [ false, true ]
+stopped true true
+unread true
+upgrade x 
+101 Switching Protocols hello
+TypeError ERR_INVALID_HTTP_TOKEN Header name must be a valid HTTP token ["a b"]
+TypeError ERR_HTTP_INVALID_HEADER_VALUE Invalid value "undefined" for header "a"
+TypeError ERR_INVALID_CHAR Invalid character in header content ["a"]
+RangeError ERR_HTTP_INVALID_STATUS_CODE Invalid status code: 99
+TypeError ERR_INVALID_CHAR Invalid character in statusMessage
+TypeError ERR_UNESCAPED_CHARACTERS Request path contains unescaped characters
+TypeError ERR_INVALID_HTTP_TOKEN Method must be a valid HTTP token ["A B"]
+TypeError ERR_INVALID_PROTOCOL Protocol "ftp:" not supported. Expected "http:"
+RangeError ERR_OUT_OF_RANGE The value of "maxTotalSockets" is out of range. It must be >= 1. Received 0

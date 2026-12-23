@@ -550,6 +550,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         timerState.native.push(callback);
       },
       runMicrotasks,
+      runJobs: (): void => runJobs(false),
       asyncDepth: (): number => asyncEnterStack.length,
       leaveAsync: (depth: number): void => {
         while (asyncEnterStack.length > depth) leaveAsyncPromise(asyncEnterStack[asyncEnterStack.length - 1]);
@@ -575,30 +576,9 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       startSigintWatchdog: (): boolean => true,
       stopSigintWatchdog: (): boolean => false,
     },
-    // Node's llhttp binding. Bootstrap installs `HTTPParser`. The object stays
-    // mutable because tests replace the constructor before `_http_common` loads.
-    http_parser: {
-      HTTPParser: undefined as object | undefined,
-      methods: [
-        "DELETE", "GET", "HEAD", "POST", "PUT", "CONNECT", "OPTIONS", "TRACE",
-        "COPY", "LOCK", "MKCOL", "MOVE", "PROPFIND", "PROPPATCH", "SEARCH", "UNLOCK",
-        "BIND", "REBIND", "UNBIND", "ACL", "REPORT", "MKACTIVITY", "CHECKOUT", "MERGE",
-        "M-SEARCH", "NOTIFY", "SUBSCRIBE", "UNSUBSCRIBE", "PATCH", "PURGE",
-        "MKCALENDAR", "LINK", "UNLINK", "SOURCE", "QUERY",
-      ],
-      allMethods: [
-        "DELETE", "GET", "HEAD", "POST", "PUT", "CONNECT", "OPTIONS", "TRACE",
-        "COPY", "LOCK", "MKCOL", "MOVE", "PROPFIND", "PROPPATCH", "SEARCH", "UNLOCK",
-        "BIND", "REBIND", "UNBIND", "ACL", "REPORT", "MKACTIVITY", "CHECKOUT", "MERGE",
-        "M-SEARCH", "NOTIFY", "SUBSCRIBE", "UNSUBSCRIBE", "PATCH", "PURGE",
-        "MKCALENDAR", "LINK", "UNLINK", "SOURCE", "PRI", "DESCRIBE", "ANNOUNCE",
-        "SETUP", "PLAY", "PAUSE", "TEARDOWN", "GET_PARAMETER", "SET_PARAMETER",
-        "REDIRECT", "RECORD", "FLUSH", "QUERY",
-      ],
-    },
   };
   for (const name of Reflect.ownKeys(bindings)) {
-    if (name === "timers" || name === "http_parser") continue;
+    if (name === "timers") continue;
     Object.freeze(bindings[name as string]);
   }
   return function internalBinding(name: string): object {
