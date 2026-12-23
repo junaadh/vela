@@ -2,14 +2,21 @@
 // bootstrap fallbacks, moved here so start-up does not load them.
 
 import { hideOwnFunctions } from 'node:internal/namespace';
+import { canonicalizeLocaleList } from 'node:internal/intl/common';
 import {
-  canonicalizeLocaleList,
   createNumberFormat,
   installNumberFormatPrototype,
   localeFormat,
   setNumberFormatCtor,
   supportedLocalesOf,
 } from 'node:internal/intl/number_format';
+import {
+  createDateTimeFormat,
+  dateToLocale,
+  installDateTimeFormatPrototype,
+  setDateTimeFormatCtor,
+  supportedDateLocalesOf,
+} from 'node:internal/intl/date_time_format';
 
 const {
   ArrayIsArray,
@@ -75,16 +82,6 @@ class ListFormat {
     return text;
   }
   get [SymbolToStringTag](): string { return 'Intl.ListFormat'; }
-}
-
-class DateTimeFormat {
-  format(date?: Date | number): string {
-    const d = date instanceof Date ? date : new Date(date ?? Date.now());
-    return d.toISOString();
-  }
-  resolvedOptions(): Record<string, unknown> {
-    return { locale: 'en-US', timeZone: 'UTC' };
-  }
 }
 
 class Collator {
@@ -241,10 +238,20 @@ function NumberFormat(this: unknown, locales?: unknown, options?: unknown): obje
   return createNumberFormat(target, locales, options);
 }
 
+function DateTimeFormat(this: unknown, locales?: unknown, options?: unknown): object {
+  const target = new.target === undefined ? DateTimeFormat : new.target;
+  return createDateTimeFormat(target, locales, options);
+}
+
 ObjectDefineProperty(NumberFormat, 'length', { __proto__: null, value: 0 });
 ObjectDefineProperty(NumberFormat, 'prototype', { __proto__: null, writable: false });
 installNumberFormatPrototype(NumberFormat.prototype as object, NumberFormat);
 setNumberFormatCtor(NumberFormat);
+
+ObjectDefineProperty(DateTimeFormat, 'length', { __proto__: null, value: 0 });
+ObjectDefineProperty(DateTimeFormat, 'prototype', { __proto__: null, writable: false });
+installDateTimeFormatPrototype(DateTimeFormat.prototype as object, DateTimeFormat);
+setDateTimeFormatCtor(DateTimeFormat);
 
 const supported = {
   supportedLocalesOf(locales?: unknown, options?: unknown): string[] {
@@ -259,6 +266,20 @@ ObjectDefineProperty(NumberFormat, 'supportedLocalesOf', {
   configurable: true,
 });
 ObjectDefineProperty(supported.supportedLocalesOf, 'length', { __proto__: null, value: 1 });
+
+const dateSupported = {
+  supportedLocalesOf(locales?: unknown, options?: unknown): string[] {
+    return supportedDateLocalesOf(locales, options);
+  },
+};
+ObjectDefineProperty(DateTimeFormat, 'supportedLocalesOf', {
+  __proto__: null,
+  value: dateSupported.supportedLocalesOf,
+  writable: true,
+  enumerable: false,
+  configurable: true,
+});
+ObjectDefineProperty(dateSupported.supportedLocalesOf, 'length', { __proto__: null, value: 1 });
 
 function getCanonicalLocales(locales?: unknown): string[] {
   return canonicalizeLocaleList(locales);
@@ -295,4 +316,13 @@ export function numberToLocaleString(value: number, locales: unknown, options: u
 
 export function bigintToLocaleString(value: bigint, locales: unknown, options: unknown): string {
   return localeFormat(value, locales, options);
+}
+
+export function dateToLocaleString(
+  kind: 'toLocaleString' | 'toLocaleDateString' | 'toLocaleTimeString',
+  date: unknown,
+  locales: unknown,
+  options: unknown,
+): string {
+  return dateToLocale(kind, date, locales, options);
 }

@@ -54,6 +54,96 @@ pub(crate) fn iso_text(time: f64) -> String {
     format!("{year}-{month:02}-{date:02}T{hour:02}:{minute:02}:{second:02}.{:03}Z", ms % 1000)
 }
 
+/// The instant `time` ms after 1970, or the nearest one the zone database covers.
+fn instant(time: f64) -> Timestamp {
+    let (min, max) = (Timestamp::MIN.as_millisecond(), Timestamp::MAX.as_millisecond());
+    Timestamp::from_millisecond((time as i64).clamp(min, max)).unwrap_or(Timestamp::UNIX_EPOCH)
+}
+
+/// A local time, for [Heap::date_format].
+struct Fields {
+    year: i64,
+    month: i64,
+    day: i64,
+    /// From Sunday.
+    weekday: i64,
+    /// Of the day.
+    ms: i64,
+}
+
+/// The pattern's units for the zone's name, by the offset they fall back to: `GMT+5:30` and
+/// `GMT+05:30`.
+const ZONE_SHORT: u16 = 29;
+const ZONE_LONG: u16 = 30;
+
+impl Fields {
+    /// Writes the field `unit` asks for. The numbers are those of `FIELD` in
+    /// internal/intl/date_pattern.ts.
+    fn write(&self, unit: u16, out: &mut Vec<u16>) {
+        const MONTHS: [&str; 12] = [
+            "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+        ];
+        const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+        let hour = self.ms / 3_600_000;
+        let (minute, second, ms) = (self.ms / 60_000 % 60, self.ms / 1000 % 60, self.ms % 1000);
+        let name = |out: &mut Vec<u16>, name: &str, len: usize| out.extend(name.bytes().take(len).map(u16::from));
+        match unit {
+            1 => digits(out, self.year, 1),
+            2 => digits(out, self.year % 100, 2),
+            3 => digits(out, self.month, 1),
+            4 => digits(out, self.month, 2),
+            5 => name(out, MONTHS[self.month as usize - 1], 9),
+            6 => name(out, MONTHS[self.month as usize - 1], 3),
+            7 => name(out, MONTHS[self.month as usize - 1], 1),
+            8 => digits(out, self.day, 1),
+            9 => digits(out, self.day, 2),
+            10 => name(out, DAYS[self.weekday as usize], 9),
+            11 => name(out, DAYS[self.weekday as usize], 3),
+            12 => name(out, DAYS[self.weekday as usize], 1),
+            13 => digits(out, hour % 12, 1),
+            14 => digits(out, hour % 12, 2),
+            15 => digits(out, (hour + 11) % 12 + 1, 1),
+            16 => digits(out, (hour + 11) % 12 + 1, 2),
+            17 => digits(out, hour, 1),
+            18 => digits(out, hour, 2),
+            19 => digits(out, (hour + 23) % 24 + 1, 1),
+            20 => digits(out, (hour + 23) % 24 + 1, 2),
+            21 => digits(out, minute, 1),
+            22 => digits(out, minute, 2),
+            23 => digits(out, second, 1),
+            24 => digits(out, second, 2),
+            25 => digits(out, ms / 100, 1),
+            26 => digits(out, ms / 10, 2),
+            27 => digits(out, ms, 3),
+            28 => name(out, if hour < 12 { "AM" } else { "PM" }, 2),
+            _ => {}
+        }
+    }
+}
+
+/// `n` in at least `width` digits.
+fn digits(out: &mut Vec<u16>, n: i64, width: u32) {
+    let mut place = 10_i64.pow(width - 1);
+    while n / place >= 10 {
+        place *= 10;
+    }
+    while place > 0 {
+        out.push(b'0' as u16 + (n / place % 10) as u16);
+        place /= 10;
+    }
+}
+
+/// `GMT+5:30`, or with `long` `GMT+05:30`, for `minutes` ahead of UTC.
+fn offset_text(out: &mut Vec<u16>, minutes: i64, long: bool) {
+    out.extend(if minutes < 0 { "GMT-" } else { "GMT+" }.bytes().map(u16::from));
+    let minutes = minutes.abs();
+    digits(out, minutes / 60, if long { 2 } else { 1 });
+    if long || minutes % 60 != 0 {
+        out.push(u16::from(b':'));
+        digits(out, minutes % 60, 2);
+    }
+}
+
 impl Heap {
     fn zone(&mut self) -> &TimeZone {
         self.zone
@@ -100,6 +190,70 @@ impl Heap {
             .encode_utf16()
             .collect();
         self.alloc_str(&name)
+    }
+
+    /// `[id, offset, daylight]` of the zone `id` names in any case, or the local one, at UTC
+    /// time `time`: its name in the zone database, the milliseconds it is ahead of UTC, and
+    /// whether that is daylight time. `undefined` for a name the database does not have.
+    pub(crate) fn zone_info(&mut self, pool: Pool<'_>, id: Val, time: Val) -> Result<Val, RunError> {
+        let zone = if id == Val::UNDEFINED {
+            self.zone().clone()
+        } else {
+            let name = String::from_utf16_lossy(&self.to_units(pool, id)?);
+            match TimeZone::get(&name) {
+                Ok(zone) => zone,
+                Err(_) => return Ok(Val::UNDEFINED),
+            }
+        };
+        let info = zone.to_offset_info(instant(time.as_num().unwrap_or(0.0)));
+        let offset = Val::num(f64::from(info.offset().seconds()) * 1000.0);
+        let daylight = Val::bool(info.dst().is_dst());
+        let name = match zone.iana_name() {
+            Some(name) => self.alloc_bytes(name.as_bytes())?,
+            None => Val::UNDEFINED,
+        };
+        self.new_array([name, offset, daylight].into_iter())
+    }
+
+    /// `pattern` with its fields for UTC time `time` in the zone `id` names, or the local one:
+    /// what a date reads as in en-US. Units below 32 are fields (see [Fields::write]), the others
+    /// themselves; `names` is the zone's in standard and in daylight time, empty where that is
+    /// its offset. `undefined` for invalid times and zones the database lacks.
+    pub(crate) fn date_format(&mut self, pool: Pool<'_>, id: Val, time: Val, pattern: Val, names: [Val; 2]) -> Result<Val, RunError> {
+        let time = time.as_num().unwrap_or(f64::NAN);
+        if !(time.abs() <= 8.64e15) {
+            return Ok(Val::UNDEFINED);
+        }
+        let zone = if id == Val::UNDEFINED {
+            self.zone().clone()
+        } else {
+            match TimeZone::get(&String::from_utf16_lossy(&self.to_units(pool, id)?)) {
+                Ok(zone) => zone,
+                Err(_) => return Ok(Val::UNDEFINED),
+            }
+        };
+        let info = zone.to_offset_info(instant(time));
+        let (offset, daylight) = (i64::from(info.offset().seconds()), info.dst().is_dst());
+        let local = time as i64 + offset * 1000;
+        let (days, ms) = (local.div_euclid(MS_PER_DAY as i64), local.rem_euclid(MS_PER_DAY as i64));
+        let (year, month, day) = civil(days);
+        // A year before 1 is written as its year of the era.
+        let year = if year < 1 { 1 - year } else { year };
+        let at = Fields { year, month, day, weekday: (days + 4).rem_euclid(7), ms };
+        let pattern = self.to_units(pool, pattern)?;
+        let mut out: Vec<u16> = Vec::with_capacity(pattern.len() * 3);
+        for unit in pattern {
+            let long = unit == ZONE_LONG;
+            if unit >= 32 {
+                out.push(unit);
+            } else if unit == ZONE_SHORT || long {
+                let name = self.to_units(pool, names[usize::from(daylight)])?;
+                if name.is_empty() { offset_text(&mut out, offset / 60, long) } else { out.extend(name) }
+            } else {
+                at.write(unit, &mut out);
+            }
+        }
+        self.alloc_str(&out)
     }
 
     /// `Date.parse(text)`; NaN when nothing reads it.

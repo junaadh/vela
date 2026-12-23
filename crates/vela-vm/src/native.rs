@@ -131,6 +131,7 @@ natives! {
     SET_PROTOTYPE = "setPrototype",
     CREATE_OBJECT = "createObject",
     SET_INTRINSIC = "setIntrinsic",
+    GET_INTRINSIC = "getIntrinsic",
     SET_DIRECT = "setDirect",
     // Symbols
     NEW_SYMBOL = "newSymbol",
@@ -177,6 +178,8 @@ natives! {
     DATE_NOW = "dateNow",
     DATE_OFFSET = "dateOffset",
     DATE_ZONE_NAME = "dateZoneName",
+    ZONE_INFO = "zoneInfo",
+    DATE_FORMAT = "dateFormat",
     DATE_PARSE = "dateParse",
     DATE_ISO = "dateIso",
     JSON_PARSE = "jsonParse",
@@ -716,6 +719,8 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::DATE_NOW => Ok(heap.date_now()),
         id::DATE_OFFSET => heap.date_offset(arg(0), arg(1)),
         id::DATE_ZONE_NAME => heap.date_zone_name(pool, arg(0)),
+        id::ZONE_INFO => heap.zone_info(pool, arg(0), arg(1)),
+        id::DATE_FORMAT => heap.date_format(pool, arg(0), arg(1), arg(2), [arg(3), arg(4)]),
         id::DATE_PARSE => heap.date_parse(pool, arg(0)),
         id::DATE_ISO => heap.alloc_bytes(crate::heap::date::iso_text(num(heap, 0)?).as_bytes()),
         id::JSON_PARSE => heap.json_parse(pool, arg(0), arg(1)),
@@ -838,6 +843,10 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::SET_INTRINSIC => {
             heap.set_intrinsic(pool, arg(0).as_num().unwrap_or(-1.0) as usize, arg(1))?;
             Ok(Val::UNDEFINED)
+        }
+        // `getIntrinsic(index)`: a value the prelude or Node registered.
+        id::GET_INTRINSIC => {
+            Ok(heap.intrinsic(arg(0).as_num().unwrap_or(-1.0) as usize))
         }
         // `setDirect(which, f)`: a function the VM can do itself (see heap/direct.rs).
         id::SET_DIRECT => {

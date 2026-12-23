@@ -22,16 +22,24 @@ import {
   type RoundingMode,
 } from 'node:internal/intl/decimal';
 import { COMPACT_LONG, COMPACT_SHORT, UNITS, currencyData, type CurrencyData, type UnitData } from 'node:internal/intl/data';
+import {
+  canonicalizeLocaleList,
+  char,
+  getNumberOption,
+  getStringOption,
+  resolveLocale,
+  supportedLocalesOf as supportedLocalesOfShared,
+  toObject,
+  toPrimitive,
+  toStringOption,
+  unicodeTypeOk,
+} from 'node:internal/intl/common';
 
 const {
   ArrayPrototypePush,
-  BigIntPrototypeToString,
   FunctionPrototypeCall,
-  MathFloor,
   MathMax,
   MathMin,
-  Number,
-  NumberPrototypeToString,
   ObjectCreate,
   ObjectDefineProperty,
   ObjectPrototypeHasOwnProperty,
@@ -39,8 +47,6 @@ const {
   ReflectGet,
   SafeWeakMap,
   String,
-  StringPrototypeCharAt,
-  StringPrototypeCharCodeAt,
   StringPrototypeIndexOf,
   StringPrototypeSlice,
   StringPrototypeToLowerCase,
@@ -89,107 +95,6 @@ const ROUNDING_MODES: RoundingMode[] = [
 ];
 const INCREMENTS = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000];
 
-function char(text: string, index: number): string {
-  return StringPrototypeCharAt(text, index);
-}
-
-function includes(list: readonly string[], value: string): boolean {
-  for (let i = 0; i < list.length; i++) if (list[i] === value) return true;
-  return false;
-}
-
-function toObject(value: unknown, message: string): object {
-  if (value === null || value === undefined) throw new TypeError(message);
-  if (typeof value === 'object' || typeof value === 'function') return value as object;
-  return ObjectCreate(null) as object;
-}
-
-function toStringOption(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (typeof value === 'number') return NumberPrototypeToString(value, 10);
-  if (typeof value === 'bigint') return BigIntPrototypeToString(value, 10);
-  if (typeof value === 'boolean') return value ? 'true' : 'false';
-  if (value === null) return 'null';
-  if (value === undefined) return 'undefined';
-  if (typeof value === 'symbol') throw new TypeError('Cannot convert a Symbol value to a string');
-  const object = value as object;
-  const toString = ReflectGet(object, 'toString');
-  if (typeof toString === 'function') {
-    const result = FunctionPrototypeCall(toString as (this: unknown) => unknown, object);
-    if (typeof result === 'string') return result;
-    if (typeof result !== 'object' || result === null) return String(result);
-  }
-  const valueOf = ReflectGet(object, 'valueOf');
-  if (typeof valueOf === 'function') {
-    const result = FunctionPrototypeCall(valueOf as (this: unknown) => unknown, object);
-    if (typeof result !== 'object' || result === null) return String(result);
-  }
-  throw new TypeError('Cannot convert object to primitive value');
-}
-
-function toNumberOption(value: unknown): number {
-  if (typeof value === 'number') return value;
-  if (typeof value === 'string') return Number(value);
-  if (typeof value === 'boolean') return value ? 1 : 0;
-  if (value === null) return 0;
-  if (value === undefined) return NumberNaN();
-  if (typeof value === 'bigint') throw new TypeError('Cannot convert a BigInt value to a number');
-  if (typeof value === 'symbol') throw new TypeError('Cannot convert a Symbol value to a number');
-  return Number(toPrimitive(value as object, true));
-}
-
-function NumberNaN(): number {
-  return Number('NaN');
-}
-
-function toPrimitive(value: object, hintNumber: boolean): unknown {
-  const exotic = ReflectGet(value, Symbol.toPrimitive);
-  if (exotic !== undefined && exotic !== null) {
-    if (typeof exotic !== 'function') throw new TypeError('Cannot convert object to primitive value');
-    const result = FunctionPrototypeCall(exotic as (this: unknown, hint: string) => unknown, value, hintNumber ? 'number' : 'default');
-    if (typeof result !== 'object' || result === null) return result;
-    throw new TypeError('Cannot convert object to primitive value');
-  }
-  const first = hintNumber ? 'valueOf' : 'toString';
-  const second = hintNumber ? 'toString' : 'valueOf';
-  const a = ReflectGet(value, first);
-  if (typeof a === 'function') {
-    const result = FunctionPrototypeCall(a as (this: unknown) => unknown, value);
-    if (typeof result !== 'object' || result === null) return result;
-  }
-  const b = ReflectGet(value, second);
-  if (typeof b === 'function') {
-    const result = FunctionPrototypeCall(b as (this: unknown) => unknown, value);
-    if (typeof result !== 'object' || result === null) return result;
-  }
-  throw new TypeError('Cannot convert object to primitive value');
-}
-
-function getStringOption(
-  options: object,
-  name: string,
-  values: readonly string[] | undefined,
-  fallback: string | undefined,
-): string | undefined {
-  const raw = ReflectGet(options, name);
-  if (raw === undefined) return fallback;
-  const value = toStringOption(raw);
-  if (values !== undefined && !includes(values, value)) {
-    throw new RangeError(`Value ${value} out of range for Intl.NumberFormat options property ${name}`);
-  }
-  return value;
-}
-
-function getNumberOption(options: object, name: string, min: number, max: number, fallback: number | undefined): number | undefined {
-  const raw = ReflectGet(options, name);
-  if (raw === undefined) return fallback;
-  const value = toNumberOption(raw);
-  if (value !== value || value < min || value > max) {
-    throw new RangeError(`${name} value is out of range.`);
-  }
-  return MathFloor(value);
-}
-
 function defaultFractionDigits(style: string, currency: string | undefined, notation: string): { min: number; max: number } {
   // A currency's own digits are the default only in standard notation.
   if (style === 'currency' && currency !== undefined && notation === 'standard') {
@@ -212,9 +117,9 @@ function setDigitOptions(slotsOut: Slots, options: object, mnfdDefault: number, 
   for (let i = 0; i < INCREMENTS.length; i++) if (INCREMENTS[i] === roundingIncrement) allowed = true;
   if (!allowed) throw new RangeError('roundingIncrement value is out of range.');
   slotsOut.roundingIncrement = roundingIncrement;
-  slotsOut.roundingMode = getStringOption(options, 'roundingMode', ROUNDING_MODES, 'halfExpand') as RoundingMode;
-  slotsOut.roundingPriority = getStringOption(options, 'roundingPriority', ['auto', 'morePrecision', 'lessPrecision'], 'auto') as string;
-  slotsOut.trailingZeroDisplay = getStringOption(options, 'trailingZeroDisplay', ['auto', 'stripIfInteger'], 'auto') as string;
+  slotsOut.roundingMode = getStringOption(options, 'roundingMode', ROUNDING_MODES, 'halfExpand', 'NumberFormat') as RoundingMode;
+  slotsOut.roundingPriority = getStringOption(options, 'roundingPriority', ['auto', 'morePrecision', 'lessPrecision'], 'auto', 'NumberFormat') as string;
+  slotsOut.trailingZeroDisplay = getStringOption(options, 'trailingZeroDisplay', ['auto', 'stripIfInteger'], 'auto', 'NumberFormat') as string;
 
   if (slotsOut.roundingPriority === 'auto') {
     if (mnsd !== undefined || mxsd !== undefined) {
@@ -277,127 +182,10 @@ function setDigitOptions(slotsOut: Slots, options: object, mnfdDefault: number, 
   }
 }
 
-function isLanguageTag(tag: string): boolean {
-  if (tag === '' || char(tag, 0) === '-' || char(tag, tag.length - 1) === '-') return false;
-  let i = 0;
-  let parts = 0;
-  while (i < tag.length) {
-    let n = 0;
-    while (i < tag.length && char(tag, i) !== '-') {
-      const c = char(tag, i);
-      const alnum = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
-      if (!alnum) return false;
-      n++;
-      i++;
-    }
-    if (n === 0 || n > 8) return false;
-    parts++;
-    if (i < tag.length && char(tag, i) === '-') i++;
-  }
-  if (parts === 0) return false;
-  const dash = StringPrototypeIndexOf(tag, '-');
-  const first = StringPrototypeSlice(tag, 0, dash === -1 ? tag.length : dash);
-  if (first.length < 2 || first.length > 8) return false;
-  for (let k = 0; k < first.length; k++) {
-    const c = char(first, k);
-    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) return false;
-  }
-  return true;
-}
-
-function canonicalizeTag(tag: string): string {
-  const parts: string[] = [];
-  let current = '';
-  for (let i = 0; i <= tag.length; i++) {
-    if (i === tag.length || char(tag, i) === '-') {
-      ArrayPrototypePush(parts, current);
-      current = '';
-    } else {
-      current += char(tag, i);
-    }
-  }
-  if (parts.length === 0) return tag;
-  parts[0] = StringPrototypeToLowerCase(parts[0]);
-  for (let i = 1; i < parts.length; i++) {
-    const p = parts[i];
-    if (p.length === 4) {
-      parts[i] = StringPrototypeToUpperCase(char(p, 0)) + StringPrototypeToLowerCase(StringPrototypeSlice(p, 1));
-    } else if (p.length === 2) {
-      parts[i] = StringPrototypeToUpperCase(p);
-    } else {
-      parts[i] = StringPrototypeToLowerCase(p);
-    }
-  }
-  let out = parts[0];
-  for (let i = 1; i < parts.length; i++) out += '-' + parts[i];
-  return out;
-}
-
-export function canonicalizeLocaleList(locales: unknown): string[] {
-  if (locales === undefined) return [];
-  const seen: string[] = [];
-  const add = (value: unknown): void => {
-    if (typeof value !== 'string' && (typeof value !== 'object' || value === null)) {
-      throw new TypeError('Language ID should be string or object.');
-    }
-    const tag = typeof value === 'string' ? value : toStringOption(value);
-    if (!isLanguageTag(tag)) throw new RangeError('Invalid language tag: ' + tag);
-    const canonical = canonicalizeTag(tag);
-    if (!includes(seen, canonical)) ArrayPrototypePush(seen, canonical);
-  };
-  if (typeof locales === 'string') {
-    add(locales);
-    return seen;
-  }
-  const object = (typeof locales === 'object' && locales !== null) || typeof locales === 'function'
-    ? locales as object
-    : toObject(locales, 'Cannot convert undefined or null to object');
-  const lengthRaw = ReflectGet(object, 'length');
-  const length = lengthRaw === undefined ? 0 : toNumberOption(lengthRaw) >>> 0;
-  for (let i = 0; i < length; i++) {
-    const item = ReflectGet(object, String(i));
-    if (item !== undefined) add(item);
-  }
-  return seen;
-}
-
-function languageOf(tag: string): string {
-  let out = '';
-  for (let i = 0; i < tag.length; i++) {
-    if (char(tag, i) === '-') break;
-    out += char(tag, i);
-  }
-  return StringPrototypeToLowerCase(out);
-}
-
-// The limit of this Intl: the only locale data is English (United States). As a Node
-// built with small-icu does, another language resolves to en-US and `resolvedOptions`
-// says so. Other English regions keep their tag and are written the en-US way.
-function isSupported(tag: string): boolean {
-  return languageOf(tag) === 'en';
-}
-
-export function resolveLocale(requested: string[]): string {
-  for (let i = 0; i < requested.length; i++) {
-    if (isSupported(requested[i])) {
-      const extension = StringPrototypeIndexOf(requested[i], '-u-');
-      return extension < 0 ? requested[i] : StringPrototypeSlice(requested[i], 0, extension);
-    }
-  }
-  return 'en-US';
-}
+export { canonicalizeLocaleList, resolveLocale };
 
 export function supportedLocalesOf(locales: unknown, options: unknown): string[] {
-  if (options !== undefined) {
-    const opts = toObject(options, 'Cannot convert undefined or null to object');
-    getStringOption(opts, 'localeMatcher', ['lookup', 'best fit'], 'best fit');
-  }
-  const requested = canonicalizeLocaleList(locales);
-  const out: string[] = [];
-  for (let i = 0; i < requested.length; i++) {
-    if (isSupported(requested[i])) ArrayPrototypePush(out, requested[i]);
-  }
-  return out;
+  return supportedLocalesOfShared(locales, options, 'NumberFormat');
 }
 
 function currencyCode(value: string): string {
@@ -426,23 +214,6 @@ function unitId(value: string): string {
   throw new RangeError(`Invalid unit argument for Intl.NumberFormat() '${value}'`);
 }
 
-function numberingSystemOk(value: string): boolean {
-  if (value.length < 3) return false;
-  let part = 0;
-  for (let i = 0; i < value.length; i++) {
-    const c = char(value, i);
-    if (c === '-') {
-      if (part < 3 || part > 8) return false;
-      part = 0;
-      continue;
-    }
-    const ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
-    if (!ok) return false;
-    part++;
-  }
-  return part >= 3 && part <= 8;
-}
-
 export function initializeNumberFormat(locales: unknown, options: unknown): Slots {
   const requested = canonicalizeLocaleList(locales);
   const locale = resolveLocale(requested);
@@ -450,27 +221,27 @@ export function initializeNumberFormat(locales: unknown, options: unknown): Slot
   if (options === undefined) opts = ObjectCreate(null) as object;
   else opts = toObject(options, 'Intl.NumberFormat called on null or undefined');
 
-  getStringOption(opts, 'localeMatcher', ['lookup', 'best fit'], 'best fit');
+  getStringOption(opts, 'localeMatcher', ['lookup', 'best fit'], 'best fit', 'NumberFormat');
   const numberingRaw = ReflectGet(opts, 'numberingSystem');
   let numberingSystem = 'latn';
   if (numberingRaw !== undefined) {
     numberingSystem = toStringOption(numberingRaw);
-    if (!numberingSystemOk(numberingSystem)) throw new RangeError('Invalid numberingSystem : ' + numberingSystem);
+    if (!unicodeTypeOk(numberingSystem)) throw new RangeError('Invalid numberingSystem : ' + numberingSystem);
     numberingSystem = StringPrototypeToLowerCase(numberingSystem);
   }
-  const style = getStringOption(opts, 'style', ['decimal', 'percent', 'currency', 'unit'], 'decimal') as string;
+  const style = getStringOption(opts, 'style', ['decimal', 'percent', 'currency', 'unit'], 'decimal', 'NumberFormat') as string;
   const currencyRaw = ReflectGet(opts, 'currency');
   let currency: string | undefined;
   if (currencyRaw !== undefined) currency = currencyCode(toStringOption(currencyRaw));
-  const currencyDisplay = getStringOption(opts, 'currencyDisplay', ['code', 'symbol', 'narrowSymbol', 'name'], 'symbol') as string;
-  const currencySign = getStringOption(opts, 'currencySign', ['standard', 'accounting'], 'standard') as string;
+  const currencyDisplay = getStringOption(opts, 'currencyDisplay', ['code', 'symbol', 'narrowSymbol', 'name'], 'symbol', 'NumberFormat') as string;
+  const currencySign = getStringOption(opts, 'currencySign', ['standard', 'accounting'], 'standard', 'NumberFormat') as string;
   const unitRaw = ReflectGet(opts, 'unit');
   let unit: string | undefined;
   if (unitRaw !== undefined) unit = unitId(toStringOption(unitRaw));
   if (style === 'currency' && currency === undefined) throw new TypeError('Currency code is required with currency style.');
   if (style === 'unit' && unit === undefined) throw new TypeError(`Invalid unit argument for Intl.NumberFormat() ''`);
-  const unitDisplay = getStringOption(opts, 'unitDisplay', ['short', 'narrow', 'long'], 'short') as string;
-  const notation = getStringOption(opts, 'notation', ['standard', 'scientific', 'engineering', 'compact'], 'standard') as string;
+  const unitDisplay = getStringOption(opts, 'unitDisplay', ['short', 'narrow', 'long'], 'short', 'NumberFormat') as string;
+  const notation = getStringOption(opts, 'notation', ['standard', 'scientific', 'engineering', 'compact'], 'standard', 'NumberFormat') as string;
 
   const defaults = defaultFractionDigits(style, currency, notation);
   const created: Slots = {
@@ -499,7 +270,7 @@ export function initializeNumberFormat(locales: unknown, options: unknown): Slot
     boundFormat: undefined,
   };
   setDigitOptions(created, opts, defaults.min, defaults.max);
-  created.compactDisplay = getStringOption(opts, 'compactDisplay', ['short', 'long'], 'short') as string;
+  created.compactDisplay = getStringOption(opts, 'compactDisplay', ['short', 'long'], 'short', 'NumberFormat') as string;
   const groupingRaw = ReflectGet(opts, 'useGrouping');
   if (groupingRaw !== undefined) {
     if (groupingRaw === true) created.useGrouping = 'always';
@@ -515,7 +286,7 @@ export function initializeNumberFormat(locales: unknown, options: unknown): Slot
       }
     }
   }
-  created.signDisplay = getStringOption(opts, 'signDisplay', ['auto', 'never', 'always', 'exceptZero', 'negative'], 'auto') as string;
+  created.signDisplay = getStringOption(opts, 'signDisplay', ['auto', 'never', 'always', 'exceptZero', 'negative'], 'auto', 'NumberFormat') as string;
   return created;
 }
 

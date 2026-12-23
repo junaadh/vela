@@ -894,3 +894,15 @@ fn event_classes_match_node() {
 fn intl_number_matches_node() {
     agree_with_file("intl_number.mjs");
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn intl_date_matches_node() {
+    agree_with_file("intl_date.mjs");
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn intl_date_layouts_match_node() {
+    agree_with_file("intl_date_layouts.cjs");
+}

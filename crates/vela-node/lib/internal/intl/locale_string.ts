@@ -52,3 +52,28 @@ ObjectDefineProperty(BigInt.prototype, 'toLocaleString', {
 });
 ObjectDefineProperty(numberLocale.toLocaleString, 'length', { __proto__: null, value: 0 });
 ObjectDefineProperty(bigintLocale.toLocaleString, 'length', { __proto__: null, value: 0 });
+
+// Date.prototype keeps the prelude methods (redefining them would break the
+// protoGuard JSON.stringify uses). Node registers the Intl path once; the
+// methods call it when it is present.
+declare function __vela_native(name: 'setIntrinsic', index: number, value: unknown): void;
+
+const dateLocale = {
+  format(
+    date: unknown,
+    kind: 'toLocaleString' | 'toLocaleDateString' | 'toLocaleTimeString',
+    locales: unknown,
+    options: unknown,
+  ): string {
+    const intl = require('node:internal/intl') as {
+      dateToLocaleString(
+        kind: 'toLocaleString' | 'toLocaleDateString' | 'toLocaleTimeString',
+        date: unknown,
+        locales: unknown,
+        options: unknown,
+      ): string;
+    };
+    return intl.dateToLocaleString(kind, date, locales, options);
+  },
+};
+__vela_native('setIntrinsic', 112, dateLocale.format);

@@ -238,16 +238,20 @@ function timeZoneString(tv: number): string {
   return sign + hours + minutes + " (" + name + ")";
 }
 
-// The en-US forms `toLocaleString` and its kin give (locales and options aside).
-function localeDate(t: number): string {
-  const [month, date] = monthAndDate(t);
-  return month + 1 + "/" + date + "/" + yearFromTime(t);
-}
+// The en-US forms `toLocaleString` and its kin give by themselves, as patterns for the VM's
+// `dateFormat` (4/5/2003 and 6:07:08 AM). Intl takes a locale, options, and what is not a Date.
+const DATE_PATTERN = "\x03/\x08/\x01";
+const TIME_PATTERN = "\x0f:\x16:\x18 \x1c";
 
-function localeTime(t: number): string {
-  const hour = hourFromTime(t);
-  const twelve = hour % 12 === 0 ? 12 : hour % 12;
-  return twelve + ":" + pad(minFromTime(t), 2) + ":" + pad(secFromTime(t), 2) + (hour < 12 ? " AM" : " PM");
+function dateLocaleText(date: unknown, kind: string, pattern: string, locales: unknown, options: unknown): string {
+  if (locales !== undefined || options !== undefined || !isDateObject(date)) {
+    const hook = __vela_native("getIntrinsic", 112);
+    if (typeof hook === "function") {
+      return __vela_call(hook, undefined, date, kind, locales, options) as string;
+    }
+  }
+  const tv = thisTimeValue(date);
+  return tv !== tv ? "Invalid Date" : (__vela_native("dateFormat", undefined, tv, pattern) as string);
 }
 
 // The time a `Date` called with fields means: local fields, to UTC, clipped.
@@ -500,16 +504,13 @@ class Date {
     );
   }
   toLocaleString(): string {
-    const tv = thisTimeValue(this);
-    return tv !== tv ? "Invalid Date" : localeDate(localTime(tv)) + ", " + localeTime(localTime(tv));
+    return dateLocaleText(this, "toLocaleString", DATE_PATTERN + ", " + TIME_PATTERN, arguments[0], arguments[1]);
   }
   toLocaleDateString(): string {
-    const tv = thisTimeValue(this);
-    return tv !== tv ? "Invalid Date" : localeDate(localTime(tv));
+    return dateLocaleText(this, "toLocaleDateString", DATE_PATTERN, arguments[0], arguments[1]);
   }
   toLocaleTimeString(): string {
-    const tv = thisTimeValue(this);
-    return tv !== tv ? "Invalid Date" : localeTime(localTime(tv));
+    return dateLocaleText(this, "toLocaleTimeString", TIME_PATTERN, arguments[0], arguments[1]);
   }
 }
 
