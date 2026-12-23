@@ -1,6 +1,13 @@
 // WHATWG HTML structuredClone() for Vela, after V8 ValueSerializer.
 
-import { DOMException, cloneDOMException, isDOMException } from 'node:internal/per_context/domexception';
+import {
+  DOMException,
+  cloneDOMException,
+  isDOMException,
+  messaging_copy_symbol,
+  messaging_transfer_symbol,
+} from 'node:internal/per_context/domexception';
+import type { MessagePort, PortTransfer } from 'node:internal/worker/io';
 import { cloneBlob, isBlob } from 'node:internal/blob';
 import { cloneX509Certificate, isX509Certificate } from 'node:internal/crypto/x509';
 import { isURLInstance, isURLSearchParamsInstance } from 'node:internal/url';
@@ -115,7 +122,7 @@ const typedCtors = [
 ] as const;
 
 export interface StructuredSerializeOptions {
-  transfer?: Iterable<ArrayBuffer>;
+  transfer?: Iterable<ArrayBuffer | MessagePort>;
 }
 
 declare function __vela_native(name: 'bufferDetach', buffer: ArrayBuffer): void;
@@ -385,6 +392,11 @@ function cloneKeys(src: object, out: object, seen: Map<object, unknown>, skipInd
   }
 }
 
+interface HostObject {
+  [messaging_copy_symbol](): object | undefined;
+  [messaging_transfer_symbol](): PortTransfer | undefined;
+}
+
 function cloneValue(val: unknown, seen: Map<object, unknown>): unknown {
   if (val === null || val === undefined) return val;
   const t = typeof val;
@@ -396,7 +408,8 @@ function cloneValue(val: unknown, seen: Map<object, unknown>): unknown {
   const kind = builtinKind(obj);
   if (kind === 'proxy') fail(obj);
 
-  if (isBlob(obj)) {
+  // A Blob itself, not an object that inherits from one.
+  if (isBlob(obj) && !isBlob(ObjectGetPrototypeOf(obj))) {
     const out = cloneBlob(obj);
     seen.set(obj, out);
     return out;
@@ -405,6 +418,17 @@ function cloneValue(val: unknown, seen: Map<object, unknown>): unknown {
     const out = cloneX509Certificate(obj);
     seen.set(obj, out);
     return out;
+  }
+  const host = obj as Partial<HostObject>;
+  if (host[messaging_copy_symbol] !== undefined) {
+    const out = host[messaging_copy_symbol]();
+    if (out !== undefined) {
+      seen.set(obj, out);
+      return out;
+    }
+  }
+  if (host[messaging_transfer_symbol] !== undefined && host[messaging_transfer_symbol]() !== undefined) {
+    throw dataCloneError('Object that needs transfer was found in message but not listed in transferList');
   }
   if (kind === 'boolean') {
     const out = new Boolean(BooleanPrototypeValueOf(obj));
@@ -490,9 +514,14 @@ function invalidArg(name: string, expected: string, actual: unknown, message: st
   throw err;
 }
 
-function readTransfer(options: object): ArrayBuffer[] {
+interface Transfer {
+  buffers: ArrayBuffer[];
+  ports: Array<{ from: object; move: PortTransfer }>;
+}
+
+function readTransfer(options: object): Transfer {
   const transfer = ReflectGet(options, 'transfer');
-  if (transfer === undefined) return [];
+  if (transfer === undefined) return { buffers: [], ports: [] };
   if (transfer === null || (typeof transfer !== 'object' && typeof transfer !== 'function')) {
     invalidArg(
       'options.transfer',
@@ -520,6 +549,7 @@ function readTransfer(options: object): ArrayBuffer[] {
   }
   const seen = new SafeSet<unknown>();
   const buffers: ArrayBuffer[] = [];
+  const ports: Transfer['ports'] = [];
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (item === null || (typeof item !== 'object' && typeof item !== 'function')) {
@@ -530,6 +560,17 @@ function readTransfer(options: object): ArrayBuffer[] {
         `Failed to execute 'structuredClone': transfer in Options[${i}] is not an object.`,
       );
     }
+    const move = (item as Partial<HostObject>)[messaging_transfer_symbol] !== undefined
+      ? (item as HostObject)[messaging_transfer_symbol]()
+      : undefined;
+    if (move !== undefined) {
+      if (seen.has(item)) throw dataCloneError('Transfer list contains duplicate MessagePort');
+      if (move.remote) throw dataCloneError('Found invalid value in transferList.');
+      if (move.closed) throw dataCloneError('MessagePort in transfer list is already detached');
+      seen.add(item);
+      ports[ports.length] = { from: item as object, move };
+      continue;
+    }
     if (!isArrayBuffer(item)) throw dataCloneError('Found invalid value in transferList.');
     if (__vela_native('bufferDetached', item) === 1 || __vela_native('bufferPinned', item) === 1) {
       throw dataCloneError('Cannot transfer object of unsupported type.');
@@ -538,14 +579,14 @@ function readTransfer(options: object): ArrayBuffer[] {
     seen.add(item);
     buffers[buffers.length] = item;
   }
-  return buffers;
+  return { buffers, ports };
 }
 
 export function structuredClone<T>(value: T, options?: StructuredSerializeOptions): T {
   if (arguments.length === 0) {
     throw new ERR_MISSING_ARGS('The value argument must be specified');
   }
-  let transferred: ArrayBuffer[] = [];
+  let transferred: Transfer | undefined;
   if (options !== undefined && options !== null) {
     if (typeof options !== 'object' && typeof options !== 'function') {
       invalidArg(
@@ -557,7 +598,16 @@ export function structuredClone<T>(value: T, options?: StructuredSerializeOption
     }
     transferred = readTransfer(options as object);
   }
-  const cloned = cloneValue(value, new SafeMap()) as T;
-  for (let i = 0; i < transferred.length; i++) __vela_native('bufferDetach', transferred[i]);
+  const seen = new SafeMap<object, unknown>();
+  if (transferred !== undefined) {
+    const { ports } = transferred;
+    for (let i = 0; i < ports.length; i++) seen.set(ports[i].from, ports[i].move.port);
+  }
+  const cloned = cloneValue(value, seen) as T;
+  if (transferred !== undefined) {
+    const { buffers, ports } = transferred;
+    for (let i = 0; i < buffers.length; i++) __vela_native('bufferDetach', buffers[i]);
+    for (let i = 0; i < ports.length; i++) ports[i].move.commit();
+  }
   return cloned;
 }

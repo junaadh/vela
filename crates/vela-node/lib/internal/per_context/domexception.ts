@@ -22,6 +22,11 @@ const {
 } = primordials;
 
 export const messaging_clone_symbol: unique symbol = Symbol('messaging_clone_symbol') as typeof messaging_clone_symbol;
+// Vela: how structuredClone reaches a host object's own copying without loading
+// its module: a key's copy, and a port's move.
+export const messaging_copy_symbol: unique symbol = Symbol('messaging_copy_symbol') as typeof messaging_copy_symbol;
+export const messaging_transfer_symbol: unique symbol =
+  Symbol('messaging_transfer_symbol') as typeof messaging_transfer_symbol;
 export const messaging_deserialize_symbol: unique symbol =
   Symbol('messaging_deserialize_symbol') as typeof messaging_deserialize_symbol;
 

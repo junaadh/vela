@@ -359,6 +359,15 @@ __vela_native("defineProperty", String.prototype, "trimRight", String.prototype.
 // As the specification has them: one named parameter each.
 __vela_native("defineProperty", String.fromCharCode, "length", 1, 4);
 __vela_native("defineProperty", String.fromCodePoint, "length", 1, 4);
+__vela_native("defineProperty", String, "length", 1, 4);
+__vela_native("defineProperty", String.prototype.concat, "length", 1, 4);
+// The optional second argument is not counted.
+for (const method of [
+  String.prototype.endsWith, String.prototype.includes, String.prototype.indexOf, String.prototype.lastIndexOf,
+  String.prototype.padEnd, String.prototype.padStart, String.prototype.startsWith,
+]) {
+  __vela_native("defineProperty", method, "length", 1, 4);
+}
 
 // Search a primitive so a boxed receiver cannot dispatch back into the wrapper.
 function searchReceiver(value: unknown, method: string): string {

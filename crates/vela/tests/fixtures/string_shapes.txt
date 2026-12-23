@@ -1,0 +1,68 @@
+String 1 String
+static fromCharCode fromCharCode 1 false 1 0 1
+static fromCodePoint fromCodePoint 1 false 1 0 1
+static raw raw 1 false 1 0 1
+proto anchor anchor 1 false 1 0 1
+proto at at 1 false 1 0 1
+proto big big 0 false 1 0 1
+proto blink blink 0 false 1 0 1
+proto bold bold 0 false 1 0 1
+proto charAt charAt 1 false 1 0 1
+proto charCodeAt charCodeAt 1 false 1 0 1
+proto codePointAt codePointAt 1 false 1 0 1
+proto concat concat 1 false 1 0 1
+proto constructor String 1 true 1 0 1
+proto endsWith endsWith 1 false 1 0 1
+proto fixed fixed 0 false 1 0 1
+proto fontcolor fontcolor 1 false 1 0 1
+proto fontsize fontsize 1 false 1 0 1
+proto includes includes 1 false 1 0 1
+proto indexOf indexOf 1 false 1 0 1
+proto isWellFormed isWellFormed 0 false 1 0 1
+proto italics italics 0 false 1 0 1
+proto lastIndexOf lastIndexOf 1 false 1 0 1
+proto link link 1 false 1 0 1
+proto localeCompare localeCompare 1 false 1 0 1
+proto match match 1 false 1 0 1
+proto matchAll matchAll 1 false 1 0 1
+proto normalize normalize 0 false 1 0 1
+proto padEnd padEnd 1 false 1 0 1
+proto padStart padStart 1 false 1 0 1
+proto repeat repeat 1 false 1 0 1
+proto replace replace 2 false 1 0 1
+proto replaceAll replaceAll 2 false 1 0 1
+proto search search 1 false 1 0 1
+proto slice slice 2 false 1 0 1
+proto small small 0 false 1 0 1
+proto split split 2 false 1 0 1
+proto startsWith startsWith 1 false 1 0 1
+proto strike strike 0 false 1 0 1
+proto sub sub 0 false 1 0 1
+proto substr substr 2 false 1 0 1
+proto substring substring 2 false 1 0 1
+proto sup sup 0 false 1 0 1
+proto toLocaleLowerCase toLocaleLowerCase 0 false 1 0 1
+proto toLocaleUpperCase toLocaleUpperCase 0 false 1 0 1
+proto toLowerCase toLowerCase 0 false 1 0 1
+proto toString toString 0 false 1 0 1
+proto toUpperCase toUpperCase 0 false 1 0 1
+proto toWellFormed toWellFormed 0 false 1 0 1
+proto trim trim 0 false 1 0 1
+proto trimEnd trimEnd 0 false 1 0 1
+proto trimLeft trimStart 0 false 1 0 1
+proto trimRight trimEnd 0 false 1 0 1
+proto trimStart trimStart 0 false 1 0 1
+proto valueOf valueOf 0 false 1 0 1
+1,2 a-a bbb 2 a|b b 2 --abc
+match TypeError
+match new TypeError
+replace TypeError
+replace new TypeError
+split TypeError
+split new TypeError
+matchAll TypeError
+matchAll new TypeError
+replaceAll TypeError
+replaceAll new TypeError
+search TypeError
+search new TypeError

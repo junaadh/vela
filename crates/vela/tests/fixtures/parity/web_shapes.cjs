@@ -28,16 +28,11 @@ const classes = [
   'PerformanceMark', 'PerformanceMeasure', 'PerformanceResourceTiming', 'PerformanceObserver',
   'PerformanceObserverEntryList', 'Crypto', 'SubtleCrypto', 'CryptoKey',
 ];
-// Not made yet.
-const missing = {
-  SubtleCrypto: ['supports', 'wrapKey', 'unwrapKey', 'getPublicKey', 'encapsulateBits', 'encapsulateKey',
-    'decapsulateBits', 'decapsulateKey'],
-};
 for (const name of classes) {
   const C = globalThis[name];
   // (Node's MessagePort is a function, whose `prototype` can be written; ours is a class.)
-  describe(name, C, name === 'MessagePort' ? ['prototype'] : missing[name]);
-  describe(name + '.prototype', C.prototype, missing[name]);
+  describe(name, C, name === 'MessagePort' ? ['prototype'] : undefined);
+  describe(name + '.prototype', C.prototype);
 }
 const uint8 = ['fromBase64', 'fromHex', 'toBase64', 'toHex', 'setFromBase64', 'setFromHex'];
 for (const name of uint8) {

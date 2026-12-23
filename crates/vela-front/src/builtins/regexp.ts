@@ -776,142 +776,136 @@ __vela_native("defineProperty", regexpSpeciesGetter, "name", "get [Symbol.specie
 __vela_native("defineAccessor", RegExp, Symbol.species, regexpSpeciesGetter, undefined, 1, 4);
 
 // The String.prototype methods that take a pattern, which hand it the work through its
-// `Symbol.match` (and the rest), and their plain-string forms.
-function stringMatch(this: unknown, regexp: unknown): unknown {
-  const O = stringReceiver(this, "match");
-  if (regexp !== undefined && regexp !== null) {
-    const matcher = getMethod(regexp, Symbol.match);
-    if (matcher !== undefined) {
-      return __vela_call(matcher, regexp, O);
-    }
-  }
-  const S = stringOf(O);
-  const rx = new RegExp(regexp, undefined) as unknown as Properties;
-  return __vela_call(rx[Symbol.match], rx, S);
-}
-
-function stringMatchAll(this: unknown, regexp: unknown): unknown {
-  const O = stringReceiver(this, "matchAll");
-  if (regexp !== undefined && regexp !== null) {
-    if (isRegExp(regexp)) {
-      const flags = (regexp as Properties).flags;
-      if (flags === undefined || flags === null || stringOf(flags).indexOf("g") < 0) {
-        throw new TypeError("String.prototype.matchAll called with a non-global RegExp argument");
+// `Symbol.match` (and the rest), and their plain-string forms. Methods: they have no
+// `prototype`.
+const patternMethods = {
+  match(this: unknown, regexp: unknown): unknown {
+    const O = stringReceiver(this, "match");
+    if (regexp !== undefined && regexp !== null) {
+      const matcher = getMethod(regexp, Symbol.match);
+      if (matcher !== undefined) {
+        return __vela_call(matcher, regexp, O);
       }
     }
-    const matcher = getMethod(regexp, Symbol.matchAll);
-    if (matcher !== undefined) {
-      return __vela_call(matcher, regexp, O);
-    }
-  }
-  const S = stringOf(O);
-  const rx = new RegExp(regexp, "g") as unknown as Properties;
-  return __vela_call(rx[Symbol.matchAll], rx, S);
-}
+    const S = stringOf(O);
+    const rx = new RegExp(regexp, undefined) as unknown as Properties;
+    return __vela_call(rx[Symbol.match], rx, S);
+  },
 
-function stringReplace(this: unknown, searchValue: unknown, replaceValue: unknown): unknown {
-  const O = stringReceiver(this, "replace");
-  if (searchValue !== undefined && searchValue !== null) {
-    const replacer = getMethod(searchValue, Symbol.replace);
-    if (replacer !== undefined) {
-      return __vela_call(replacer, searchValue, O, replaceValue);
-    }
-  }
-  const string = stringOf(O);
-  const searchString = stringOf(searchValue);
-  const functionalReplace = typeof replaceValue === "function";
-  const replaceText = functionalReplace ? "" : stringOf(replaceValue);
-  const position = string.indexOf(searchString);
-  if (position < 0) {
-    return string;
-  }
-  const preceding = string.slice(0, position);
-  const following = string.slice(position + searchString.length);
-  const replacement = functionalReplace
-    ? stringOf(__vela_call(replaceValue, undefined, searchString, position, string))
-    : getSubstitution(searchString, string, position, [], undefined, replaceText);
-  return preceding + replacement + following;
-}
-
-function stringReplaceAll(this: unknown, searchValue: unknown, replaceValue: unknown): unknown {
-  const O = stringReceiver(this, "replaceAll");
-  if (searchValue !== undefined && searchValue !== null) {
-    if (isRegExp(searchValue)) {
-      const flags = (searchValue as Properties).flags;
-      if (flags === undefined || flags === null || stringOf(flags).indexOf("g") < 0) {
-        throw new TypeError("String.prototype.replaceAll called with a non-global RegExp argument");
+  matchAll(this: unknown, regexp: unknown): unknown {
+    const O = stringReceiver(this, "matchAll");
+    if (regexp !== undefined && regexp !== null) {
+      if (isRegExp(regexp)) {
+        const flags = (regexp as Properties).flags;
+        if (flags === undefined || flags === null || stringOf(flags).indexOf("g") < 0) {
+          throw new TypeError("String.prototype.matchAll called with a non-global RegExp argument");
+        }
+      }
+      const matcher = getMethod(regexp, Symbol.matchAll);
+      if (matcher !== undefined) {
+        return __vela_call(matcher, regexp, O);
       }
     }
-    const replacer = getMethod(searchValue, Symbol.replace);
-    if (replacer !== undefined) {
-      return __vela_call(replacer, searchValue, O, replaceValue);
+    const S = stringOf(O);
+    const rx = new RegExp(regexp, "g") as unknown as Properties;
+    return __vela_call(rx[Symbol.matchAll], rx, S);
+  },
+
+  replace(this: unknown, searchValue: unknown, replaceValue: unknown): unknown {
+    const O = stringReceiver(this, "replace");
+    if (searchValue !== undefined && searchValue !== null) {
+      const replacer = getMethod(searchValue, Symbol.replace);
+      if (replacer !== undefined) {
+        return __vela_call(replacer, searchValue, O, replaceValue);
+      }
     }
-  }
-  const string = stringOf(O);
-  const searchString = stringOf(searchValue);
-  const functionalReplace = typeof replaceValue === "function";
-  const replaceText = functionalReplace ? "" : stringOf(replaceValue);
-  const searchLength = searchString.length;
-  const advanceBy = searchLength > 1 ? searchLength : 1;
-  const positions: number[] = [];
-  let position = string.indexOf(searchString);
-  while (position >= 0) {
-    positions.push(position);
-    position = position + advanceBy > string.length ? -1 : string.indexOf(searchString, position + advanceBy);
-  }
-  let endOfLastMatch = 0;
-  let result = "";
-  for (const p of positions) {
-    const preserved = string.slice(endOfLastMatch, p);
+    const string = stringOf(O);
+    const searchString = stringOf(searchValue);
+    const functionalReplace = typeof replaceValue === "function";
+    const replaceText = functionalReplace ? "" : stringOf(replaceValue);
+    const position = string.indexOf(searchString);
+    if (position < 0) {
+      return string;
+    }
+    const preceding = string.slice(0, position);
+    const following = string.slice(position + searchString.length);
     const replacement = functionalReplace
-      ? stringOf(__vela_call(replaceValue, undefined, searchString, p, string))
-      : getSubstitution(searchString, string, p, [], undefined, replaceText);
-    result += preserved + replacement;
-    endOfLastMatch = p + searchLength;
-  }
-  if (endOfLastMatch < string.length) {
-    result += string.slice(endOfLastMatch);
-  }
-  return result;
-}
+      ? stringOf(__vela_call(replaceValue, undefined, searchString, position, string))
+      : getSubstitution(searchString, string, position, [], undefined, replaceText);
+    return preceding + replacement + following;
+  },
 
-function stringSearch(this: unknown, regexp: unknown): unknown {
-  const O = stringReceiver(this, "search");
-  if (regexp !== undefined && regexp !== null) {
-    const searcher = getMethod(regexp, Symbol.search);
-    if (searcher !== undefined) {
-      return __vela_call(searcher, regexp, O);
+  replaceAll(this: unknown, searchValue: unknown, replaceValue: unknown): unknown {
+    const O = stringReceiver(this, "replaceAll");
+    if (searchValue !== undefined && searchValue !== null) {
+      if (isRegExp(searchValue)) {
+        const flags = (searchValue as Properties).flags;
+        if (flags === undefined || flags === null || stringOf(flags).indexOf("g") < 0) {
+          throw new TypeError("String.prototype.replaceAll called with a non-global RegExp argument");
+        }
+      }
+      const replacer = getMethod(searchValue, Symbol.replace);
+      if (replacer !== undefined) {
+        return __vela_call(replacer, searchValue, O, replaceValue);
+      }
     }
-  }
-  const S = stringOf(O);
-  const rx = new RegExp(regexp, undefined) as unknown as Properties;
-  return __vela_call(rx[Symbol.search], rx, S);
-}
-
-function stringSplit(this: unknown, separator: unknown, limit: unknown): unknown {
-  const O = stringReceiver(this, "split");
-  if (separator !== undefined && separator !== null) {
-    const splitter = getMethod(separator, Symbol.split);
-    if (splitter !== undefined) {
-      return __vela_call(splitter, separator, O, limit);
+    const string = stringOf(O);
+    const searchString = stringOf(searchValue);
+    const functionalReplace = typeof replaceValue === "function";
+    const replaceText = functionalReplace ? "" : stringOf(replaceValue);
+    const searchLength = searchString.length;
+    const advanceBy = searchLength > 1 ? searchLength : 1;
+    const positions: number[] = [];
+    let position = string.indexOf(searchString);
+    while (position >= 0) {
+      positions.push(position);
+      position = position + advanceBy > string.length ? -1 : string.indexOf(searchString, position + advanceBy);
     }
-  }
-  const text = stringOf(O);
-  const count = limit === undefined ? undefined : toNumber(limit);
-  const by = separator === undefined ? undefined : stringOf(separator);
-  return __vela_native("split", text, by, count);
-}
+    let endOfLastMatch = 0;
+    let result = "";
+    for (const p of positions) {
+      const preserved = string.slice(endOfLastMatch, p);
+      const replacement = functionalReplace
+        ? stringOf(__vela_call(replaceValue, undefined, searchString, p, string))
+        : getSubstitution(searchString, string, p, [], undefined, replaceText);
+      result += preserved + replacement;
+      endOfLastMatch = p + searchLength;
+    }
+    if (endOfLastMatch < string.length) {
+      result += string.slice(endOfLastMatch);
+    }
+    return result;
+  },
 
-for (const [name, method] of [
-  ["match", stringMatch],
-  ["matchAll", stringMatchAll],
-  ["replace", stringReplace],
-  ["replaceAll", stringReplaceAll],
-  ["search", stringSearch],
-  ["split", stringSplit],
-] as [string, Callable][]) {
-  __vela_native("defineProperty", method, "name", name, 4);
-  __vela_native("defineProperty", String.prototype, name, method, 5);
+  search(this: unknown, regexp: unknown): unknown {
+    const O = stringReceiver(this, "search");
+    if (regexp !== undefined && regexp !== null) {
+      const searcher = getMethod(regexp, Symbol.search);
+      if (searcher !== undefined) {
+        return __vela_call(searcher, regexp, O);
+      }
+    }
+    const S = stringOf(O);
+    const rx = new RegExp(regexp, undefined) as unknown as Properties;
+    return __vela_call(rx[Symbol.search], rx, S);
+  },
+
+  split(this: unknown, separator: unknown, limit: unknown): unknown {
+    const O = stringReceiver(this, "split");
+    if (separator !== undefined && separator !== null) {
+      const splitter = getMethod(separator, Symbol.split);
+      if (splitter !== undefined) {
+        return __vela_call(splitter, separator, O, limit);
+      }
+    }
+    const text = stringOf(O);
+    const count = limit === undefined ? undefined : toNumber(limit);
+    const by = separator === undefined ? undefined : stringOf(separator);
+    return __vela_native("split", text, by, count);
+  },
+};
+for (const name of ["match", "matchAll", "replace", "replaceAll", "search", "split"] as const) {
+  __vela_native("defineProperty", String.prototype, name, patternMethods[name], 5);
 }
 
 // What `isPlainRegExp` compares with.

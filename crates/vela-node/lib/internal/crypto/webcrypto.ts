@@ -3,6 +3,7 @@
 import { customInspectSymbol, defineToStringTag, makeEnumerable } from 'node:internal/util';
 import { inspect } from 'node:util';
 import { codes } from 'node:internal/errors';
+import { messaging_copy_symbol } from 'node:internal/per_context/domexception';
 import { Buffer } from 'node:buffer';
 import {
   hash as hostHash,
@@ -28,6 +29,9 @@ const {
   ArrayPrototypeIncludes,
   ArrayPrototypePush,
   ArrayPrototypeSlice,
+  JSONParse,
+  JSONStringify,
+  NumberIsFinite,
   ObjectCreate,
   ObjectDefineProperty,
   ObjectFreeze,
@@ -194,6 +198,15 @@ export class CryptoKey {
     return this.#usages;
   }
 
+  // The structured clone of a key: its own copy of all it holds.
+  [messaging_copy_symbol](): CryptoKey | undefined {
+    if (!(#raw in this)) return undefined;
+    const algorithm = { ...this.#algorithm } as { hash?: object; publicExponent?: Uint8Array };
+    if (algorithm.hash !== undefined) algorithm.hash = { ...algorithm.hash };
+    if (algorithm.publicExponent !== undefined) algorithm.publicExponent = new Uint8Array(algorithm.publicExponent);
+    return createKey(this.#type, this.#extractable, algorithm, this.#usages, this.#raw);
+  }
+
   [customInspectSymbol](depth: number, options: { depth?: number | null }): unknown {
     if (depth < 0) return this;
     const inner = { ...options, depth: options.depth == null ? null : options.depth - 1 };
@@ -219,6 +232,198 @@ function createKey(
 function checkUsage(key: CryptoKey, usage: string): void {
   if (!ArrayPrototypeIncludes(key.usages, usage)) {
     throw domError(`Key does not support ${usage}`, 'InvalidAccessError');
+  }
+}
+
+// Web IDL's refusal of an argument, as Node words it.
+function argumentError(method: string, message: string, code: string): TypeError {
+  const error = new TypeError(`Failed to execute '${method}' on 'SubtleCrypto': ${message}`) as TypeError & { code: string };
+  error.code = code;
+  return error;
+}
+
+function requireCryptoKey(key: unknown, method: string, position: string): CryptoKey {
+  if (!(key instanceof CryptoKey)) {
+    throw argumentError(method, `${position} argument is not of type CryptoKey.`, 'ERR_INVALID_ARG_TYPE');
+  }
+  return key;
+}
+
+function requireKeyFormat(format: unknown, method: string): string {
+  const value = String(format);
+  if (value !== 'raw' && value !== 'pkcs8' && value !== 'spki' && value !== 'jwk') {
+    throw argumentError(method, `1st argument '${value}' is not a valid enum value of type KeyFormat.`, 'ERR_INVALID_ARG_VALUE');
+  }
+  return value;
+}
+
+function requireUsages(keyUsages: unknown, method: string, position: string): string[] {
+  if (!ArrayIsArray(keyUsages)) {
+    throw argumentError(method, `${position} argument cannot be converted to sequence.`, 'ERR_INVALID_ARG_TYPE');
+  }
+  const out: string[] = [];
+  for (let i = 0; i < keyUsages.length; i++) ArrayPrototypePush(out, String(keyUsages[i]));
+  return out;
+}
+
+// The algorithms that wrap a key: the ones that encrypt.
+function requireWrapping(alg: { name: string }, key: CryptoKey, usage: string): void {
+  const upper = StringPrototypeToUpperCase(alg.name);
+  if (upper !== 'AES-GCM' && upper !== 'AES-CBC' && upper !== 'AES-CTR' && upper !== 'RSA-OAEP') {
+    if (upper === 'AES-KW' && algorithmName(key) !== upper) {
+      throw domError('Key algorithm mismatch', 'InvalidAccessError');
+    }
+    throw domError('Unrecognized algorithm name', 'NotSupportedError');
+  }
+  if (algorithmName(key) !== upper) throw domError('Key algorithm mismatch', 'InvalidAccessError');
+  if (!ArrayPrototypeIncludes(key.usages, usage)) {
+    throw domError(`Unable to use this key to ${usage}`, 'InvalidAccessError');
+  }
+}
+
+function algorithmName(key: CryptoKey): string {
+  return StringPrototypeToUpperCase(String(key.algorithm.name));
+}
+
+function utf8Bytes(text: string): Uint8Array {
+  return new Uint8Array(Buffer.from(text, 'utf8'));
+}
+
+function bytesToUtf8(bytes: Uint8Array): string {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8');
+}
+
+function exportJwk(key: CryptoKey): Record<string, unknown> {
+  if (key.type !== 'secret') {
+    throw domError(`Unsupported export format: jwk`, 'NotSupportedError');
+  }
+  return {
+    kty: 'oct',
+    k: Buffer.from(rawKey(key)).toString('base64url'),
+    ext: key.extractable,
+    key_ops: ArrayPrototypeSlice(key.usages),
+  };
+}
+
+function exportKeyBytes(format: string, key: CryptoKey): Uint8Array {
+  if (!key.extractable) {
+    throw domError('key is not extractable', 'InvalidAccessError');
+  }
+  const name = algorithmName(key);
+  if (format === 'raw') {
+    if (key.type !== 'secret') throw domError('Unsupported export format: raw', 'NotSupportedError');
+    return rawKey(key);
+  }
+  if (format === 'jwk') {
+    return utf8Bytes(JSONStringify(exportJwk(key)));
+  }
+  if (format === 'spki') {
+    if (key.type !== 'public' || name !== 'RSA-OAEP') {
+      throw domError('Unsupported export format: spki', 'NotSupportedError');
+    }
+    return rawKey(key);
+  }
+  if (format === 'pkcs8') {
+    if (key.type !== 'private' || name !== 'RSA-OAEP') {
+      throw domError('Unsupported export format: pkcs8', 'NotSupportedError');
+    }
+    return rawKey(key);
+  }
+  throw domError(`Unsupported key format: ${format}`, 'NotSupportedError');
+}
+
+function parseWrappedKey(format: string, bytes: Uint8Array): unknown {
+  if (format !== 'jwk') return bytes;
+  try {
+    return JSONParse(bytesToUtf8(bytes));
+  } catch {
+    throw domError('Invalid JWK', 'DataError');
+  }
+}
+
+type Algorithm = { name: string; [k: string]: unknown };
+
+function isBytes(value: unknown, length?: number): boolean {
+  if (!ArrayBuffer.isView(value) && !(value instanceof ArrayBuffer)) return false;
+  return length === undefined || value.byteLength === length;
+}
+
+function isHash(value: unknown): boolean {
+  if (value === undefined || value === null) return false;
+  const name = StringPrototypeToUpperCase(String(typeof value === 'object' ? (value as Algorithm).name : value));
+  return name === 'SHA-1' || name === 'SHA-256' || name === 'SHA-384' || name === 'SHA-512';
+}
+
+function isAes(name: string): boolean {
+  return name === 'AES-GCM' || name === 'AES-CBC' || name === 'AES-CTR';
+}
+
+function canCrypt(alg: Algorithm, name: string): boolean {
+  if (name === 'AES-GCM') return isBytes(alg.iv);
+  if (name === 'AES-CBC') return isBytes(alg.iv, 16);
+  if (name === 'AES-CTR') {
+    return isBytes(alg.counter, 16) && typeof alg.length === 'number' && alg.length >= 1 && alg.length <= 128;
+  }
+  return name === 'RSA-OAEP';
+}
+
+function canImport(alg: Algorithm, name: string): boolean {
+  if (name === 'HMAC' || name === 'RSA-OAEP') return isHash(alg.hash);
+  return isAes(name) || name === 'PBKDF2' || name === 'HKDF';
+}
+
+function canDerive(alg: Algorithm, name: string): boolean {
+  if (!isHash(alg.hash) || !isBytes(alg.salt)) return false;
+  if (name === 'HKDF') return isBytes(alg.info);
+  return name === 'PBKDF2' && typeof alg.iterations === 'number' && alg.iterations > 0;
+}
+
+// `value` as an algorithm with its name in capitals, or null if it is none.
+function namedAlgorithm(value: unknown): { alg: Algorithm; name: string } | null {
+  if (typeof value !== 'string' && !(typeof value === 'object' && value !== null && 'name' in value)) return null;
+  const alg = normalizeAlg(value);
+  return { alg, name: StringPrototypeToUpperCase(String(alg.name)) };
+}
+
+// Whether the method named `operation` would take these parameters here.
+function supportsOperation(operation: string, algorithm: unknown, extra: unknown): boolean {
+  const named = namedAlgorithm(algorithm);
+  if (named === null) return false;
+  const { alg, name } = named;
+  const other = extra === undefined || extra === null ? null : namedAlgorithm(extra);
+  switch (operation) {
+    case 'digest':
+      return isHash(name);
+    case 'encrypt':
+    case 'decrypt':
+      return canCrypt(alg, name);
+    case 'sign':
+    case 'verify':
+      return name === 'HMAC';
+    case 'generateKey':
+      if (name === 'HMAC') return isHash(alg.hash);
+      return isAes(name) && (alg.length === 128 || alg.length === 192 || alg.length === 256);
+    case 'importKey':
+      return canImport(alg, name);
+    case 'exportKey':
+      return isAes(name) || name === 'HMAC';
+    case 'deriveBits':
+      return canDerive(alg, name) && typeof extra === 'number' && extra % 8 === 0;
+    case 'deriveKey':
+      if (other === null || !canDerive(alg, name)) return false;
+      if (other.name === 'HMAC') return isHash(other.alg.hash);
+      return isAes(other.name) && (other.alg.length === 128 || other.alg.length === 192 || other.alg.length === 256);
+    case 'wrapKey':
+      if (!canCrypt(alg, name)) return false;
+      return extra === undefined || (other !== null && (isAes(other.name) || other.name === 'HMAC' || other.name === 'RSA-OAEP'));
+    case 'unwrapKey':
+      if (!canCrypt(alg, name)) return false;
+      return extra === undefined || (other !== null && canImport(other.alg, other.name));
+    case 'getPublicKey':
+      return name === 'RSA-OAEP';
+    default:
+      // ML-KEM's encapsulation is not here.
+      return false;
   }
 }
 
@@ -381,10 +586,13 @@ class Operations {
   async encrypt(algorithm: unknown, key: CryptoKey, data: BufferSource): Promise<ArrayBuffer> {
     if (!(key instanceof CryptoKey)) throw new TypeError('Invalid CryptoKey');
     checkUsage(key, 'encrypt');
+    return this.encryptBytes(algorithm, key, toBytes(data));
+  }
+
+  encryptBytes(algorithm: unknown, key: CryptoKey, plain: Uint8Array): ArrayBuffer {
     const alg = normalizeAlg(algorithm);
     const upper = StringPrototypeToUpperCase(alg.name);
     const bits = rawKey(key).length * 8;
-    const plain = toBytes(data);
 
     if (upper === 'AES-GCM') {
       const iv = toBytes(alg.iv);
@@ -434,17 +642,20 @@ class Operations {
   async decrypt(algorithm: unknown, key: CryptoKey, data: BufferSource): Promise<ArrayBuffer> {
     if (!(key instanceof CryptoKey)) throw new TypeError('Invalid CryptoKey');
     checkUsage(key, 'decrypt');
+    return this.decryptBytes(algorithm, key, toBytes(data));
+  }
+
+  decryptBytes(algorithm: unknown, key: CryptoKey, input: Uint8Array): ArrayBuffer {
     const alg = normalizeAlg(algorithm);
     const upper = StringPrototypeToUpperCase(alg.name);
     const bits = rawKey(key).length * 8;
-    const input = toBytes(data);
 
     if (upper === 'AES-GCM') {
       const iv = toBytes(alg.iv);
       const tagBits = alg.tagLength !== undefined ? Number(alg.tagLength) : 128;
       const tagBytes = tagBits / 8;
       if (input.length < tagBytes) {
-        throw domError('Ciphertext shorter than auth tag', 'OperationError');
+        throw domError('The operation failed for an operation-specific reason', 'OperationError');
       }
       const ct = input.subarray(0, input.length - tagBytes);
       const tag = input.subarray(input.length - tagBytes);
@@ -542,6 +753,91 @@ class Operations {
     const rawBits = await this.deriveBits(algorithm, createKey(baseKey.type, false, baseKey.algorithm, ['deriveBits'], rawKey(baseKey)), bits);
     return this.importKey('raw', rawBits, derivedAlg, extractable, keyUsages);
   }
+
+  async wrapKey(
+    format: unknown,
+    key: unknown,
+    wrappingKey: unknown,
+    wrapAlgorithm: unknown,
+  ): Promise<ArrayBuffer> {
+    const keyFormat = requireKeyFormat(format, 'wrapKey');
+    const toWrap = requireCryptoKey(key, 'wrapKey', '2nd');
+    const wrapper = requireCryptoKey(wrappingKey, 'wrapKey', '3rd');
+    const alg = normalizeAlg(wrapAlgorithm);
+    requireWrapping(alg, wrapper, 'wrapKey');
+    const exported = exportKeyBytes(keyFormat, toWrap);
+    return this.encryptBytes(alg, wrapper, exported);
+  }
+
+  async unwrapKey(
+    format: unknown,
+    wrappedKey: unknown,
+    unwrappingKey: unknown,
+    unwrapAlgorithm: unknown,
+    unwrappedKeyAlgorithm: unknown,
+    extractable: boolean,
+    keyUsages: unknown,
+  ): Promise<CryptoKey> {
+    const keyFormat = requireKeyFormat(format, 'unwrapKey');
+    const wrapped = toBytes(wrappedKey);
+    const unwrapper = requireCryptoKey(unwrappingKey, 'unwrapKey', '3rd');
+    const alg = normalizeAlg(unwrapAlgorithm);
+    normalizeAlg(unwrappedKeyAlgorithm);
+    const usages = requireUsages(keyUsages, 'unwrapKey', '7th');
+    requireWrapping(alg, unwrapper, 'unwrapKey');
+    const plain = new Uint8Array(this.decryptBytes(alg, unwrapper, wrapped));
+    return this.importKey(keyFormat, parseWrappedKey(keyFormat, plain), unwrappedKeyAlgorithm, extractable, usages);
+  }
+
+  async getPublicKey(key: unknown, keyUsages: unknown): Promise<CryptoKey> {
+    const privateKey = requireCryptoKey(key, 'getPublicKey', '1st');
+    const usages = requireUsages(keyUsages, 'getPublicKey', '2nd');
+    if (privateKey.type !== 'private') {
+      throw domError('key must be a private key', privateKey.type === 'secret' ? 'NotSupportedError' : 'InvalidAccessError');
+    }
+    // RSA-OAEP's are the only private keys here.
+    for (let i = 0; i < usages.length; i++) {
+      if (usages[i] !== 'encrypt' && usages[i] !== 'wrapKey') {
+        throw domError('Unsupported key usage for RSA-OAEP key', 'SyntaxError');
+      }
+    }
+    const [ok, , , spki] = hostKeyParsePrivate(rawKey(privateKey));
+    if (!ok) throw domError('Invalid key data', 'DataError');
+    return createKey('public', true, privateKey.algorithm, usages, spki);
+  }
+
+  // ML-KEM is not here, so no algorithm encapsulates: each rejects as Node does
+  // for one it does not know, after the checks of its arguments.
+  async encapsulateBits(_algorithm: unknown, key: unknown): Promise<never> {
+    requireCryptoKey(key, 'encapsulateBits', '2nd');
+    throw domError('Unrecognized algorithm name', 'NotSupportedError');
+  }
+
+  async encapsulateKey(
+    _algorithm: unknown, key: unknown, sharedKeyAlgorithm: unknown, extractable: boolean, keyUsages: unknown,
+  ): Promise<never> {
+    requireCryptoKey(key, 'encapsulateKey', '2nd');
+    requireUsages(keyUsages, 'encapsulateKey', '5th');
+    throw domError('Unrecognized algorithm name', 'NotSupportedError');
+  }
+
+  async decapsulateBits(_algorithm: unknown, key: unknown, ciphertext: unknown): Promise<never> {
+    requireCryptoKey(key, 'decapsulateBits', '2nd');
+    if (!isBytes(ciphertext)) {
+      throw argumentError('decapsulateBits',
+        '3rd argument is not instance of ArrayBuffer, Buffer, TypedArray, or DataView.', 'ERR_INVALID_ARG_TYPE');
+    }
+    throw domError('Unrecognized algorithm name', 'NotSupportedError');
+  }
+
+  async decapsulateKey(
+    _algorithm: unknown, key: unknown, ciphertext: unknown, sharedKeyAlgorithm: unknown,
+    extractable: boolean, keyUsages: unknown,
+  ): Promise<never> {
+    requireCryptoKey(key, 'decapsulateKey', '2nd');
+    requireUsages(keyUsages, 'decapsulateKey', '6th');
+    throw domError('Unrecognized algorithm name', 'NotSupportedError');
+  }
 }
 
 const operations = new Operations();
@@ -604,12 +900,67 @@ const subtleMethods = [
     requireSubtle(this);
     return operations.exportKey(format, key);
   },
+  function wrapKey(this: unknown, format: unknown, key: unknown, wrappingKey: unknown, wrapAlgorithm: unknown) {
+    requireSubtle(this);
+    return operations.wrapKey(format, key, wrappingKey, wrapAlgorithm);
+  },
+  function unwrapKey(
+    this: unknown, format: unknown, wrappedKey: unknown, unwrappingKey: unknown,
+    unwrapAlgorithm: unknown, unwrappedKeyAlgorithm: unknown, extractable: boolean, keyUsages: unknown,
+  ) {
+    requireSubtle(this);
+    return operations.unwrapKey(
+      format, wrappedKey, unwrappingKey, unwrapAlgorithm, unwrappedKeyAlgorithm, extractable, keyUsages,
+    );
+  },
+  function getPublicKey(this: unknown, key: unknown, keyUsages: unknown) {
+    requireSubtle(this);
+    return operations.getPublicKey(key, keyUsages);
+  },
+  function encapsulateBits(this: unknown, algorithm: unknown, key: unknown) {
+    requireSubtle(this);
+    return operations.encapsulateBits(algorithm, key);
+  },
+  function encapsulateKey(
+    this: unknown, algorithm: unknown, key: unknown, sharedKeyAlgorithm: unknown,
+    extractable: boolean, keyUsages: unknown,
+  ) {
+    requireSubtle(this);
+    return operations.encapsulateKey(algorithm, key, sharedKeyAlgorithm, extractable, keyUsages);
+  },
+  function decapsulateBits(this: unknown, algorithm: unknown, key: unknown, ciphertext: unknown) {
+    requireSubtle(this);
+    return operations.decapsulateBits(algorithm, key, ciphertext);
+  },
+  function decapsulateKey(
+    this: unknown, algorithm: unknown, key: unknown, ciphertext: unknown,
+    sharedKeyAlgorithm: unknown, extractable: boolean, keyUsages: unknown,
+  ) {
+    requireSubtle(this);
+    return operations.decapsulateKey(algorithm, key, ciphertext, sharedKeyAlgorithm, extractable, keyUsages);
+  },
 ];
 for (let i = 0; i < subtleMethods.length; i++) {
   ObjectDefineProperty(SubtleCrypto.prototype, subtleMethods[i].name, {
     __proto__: null, value: subtleMethods[i], writable: true, enumerable: true, configurable: true,
   });
 }
+
+const supports = {
+  supports(operation: unknown, algorithm: unknown, extra: unknown = undefined): boolean {
+    if (arguments.length < 2) {
+      throw argumentError('supports', `2 arguments required, but only ${arguments.length} present.`, 'ERR_MISSING_ARGS');
+    }
+    if (typeof extra === 'number' && !NumberIsFinite(extra)) {
+      throw argumentError('supports', '3rd argument is not a finite number.', 'ERR_INVALID_ARG_TYPE');
+    }
+    return supportsOperation(String(operation), algorithm, extra);
+  },
+}.supports;
+
+ObjectDefineProperty(SubtleCrypto, 'supports', {
+  __proto__: null, value: supports, writable: true, enumerable: true, configurable: true,
+});
 
 export const subtle = ObjectCreate(SubtleCrypto.prototype) as SubtleCrypto;
 

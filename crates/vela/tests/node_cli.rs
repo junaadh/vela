@@ -981,3 +981,32 @@ exports.wait = async x => { const inner = async () => (await x) + 1; return inne
         assert_eq!(String::from_utf8(output.stdout).unwrap(), round.repeat(2), "VELA_EAGER={eager}");
     }
 }
+
+/// Headers, Request, Response and FormData: what they take, refuse and send, and the
+/// bodies they read back. The expected output is Node's.
+#[test]
+fn fetch_classes_do_what_nodes_do() {
+    let output = vela().args(["--no-warnings", "tests/fixtures/fetch_classes.cjs"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/fetch_classes.txt"), "{output:?}");
+}
+
+/// The expected output is Node's.
+#[test]
+fn structured_clone_copies_host_objects_and_moves_ports() {
+    let output = vela().args(["--no-warnings", "tests/fixtures/clone_hosts.cjs"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/clone_hosts.txt"), "{output:?}");
+}
+
+/// The expected output is Node's.
+#[test]
+fn subtle_crypto_wraps_and_tells_what_it_supports() {
+    let output = vela().args(["--no-warnings", "tests/fixtures/subtle_crypto.cjs"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/subtle_crypto.txt"), "{output:?}");
+}
+
+/// The expected output is Node's.
+#[test]
+fn string_methods_have_nodes_lengths_and_names() {
+    let output = vela().arg("tests/fixtures/string_shapes.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/string_shapes.txt"), "{output:?}");
+}

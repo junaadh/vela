@@ -94,7 +94,7 @@ function readFileBlob(file: FileBlobSource): Uint8Array {
   return view.subarray(file.offset, file.offset + file.length);
 }
 
-function blobBytes(blob: Blob): Uint8Array {
+export function blobBytes(blob: Blob): Uint8Array {
   const file = blob[kBlobFile];
   return file !== undefined ? readFileBlob(file) : blob[kBlobData];
 }

@@ -15,6 +15,7 @@ import { inspect } from 'node:internal/util/inspect';
 import { adjustKeepAlive } from 'vela:node/process';
 import { createMessageEvent, type MessageEvent } from 'node:internal/events/websocket';
 import { structuredClone } from 'node:internal/structured_clone';
+import { messaging_transfer_symbol } from 'node:internal/per_context/domexception';
 import { codes } from 'node:internal/errors';
 import { validateString } from 'node:internal/validators';
 import { setImmediate } from 'node:timers';
@@ -83,6 +84,17 @@ export interface RemoteEnd {
   close(): void;
 }
 
+/** A port on its way to another holder, for `structuredClone` with it in the transfer list. */
+export interface PortTransfer {
+  closed: boolean;
+  /** Its other end is in another thread, which knows this port only: it cannot move. */
+  remote: boolean;
+  /** What the clone refers to. */
+  port: MessagePort;
+  /** Gives `port` the other end and what waits here, and closes this one. */
+  commit(): void;
+}
+
 /** What waits on a port: a message, or that its other end closed. */
 type Item = { message: unknown } | null;
 
@@ -94,6 +106,7 @@ let enqueue: (port: MessagePort, item: Item) => void;
 let take: (port: MessagePort) => Item | undefined;
 let closePort: (port: MessagePort) => void;
 let deliver: (port: MessagePort) => void;
+let move: (from: MessagePort, to: MessagePort) => void;
 
 export class MessagePort extends NodeEventTarget {
   static {
@@ -116,6 +129,16 @@ export class MessagePort extends NodeEventTarget {
       if (port.#closed || port.#queue.length === 0 || (!port.#receiving && port.#queue[0] !== null)) return;
       const item = take(port);
       if (item) port[kHybridDispatch](item.message, 'message');
+    };
+    move = (from, to) => {
+      const peer = from.#peer;
+      if (peer !== null) {
+        entangle(to, peer);
+        from.#peer = null;
+      }
+      to.#queue = from.#queue;
+      if (to.#queue[0] === null) setImmediate(deliver, to);
+      closePort(from);
     };
     closePort = (port) => {
       if (port.#closed) return;
@@ -215,17 +238,37 @@ export class MessagePort extends NodeEventTarget {
         }
       }
     }
+    // Sent to its own other end: the channel is gone, and the message with it.
+    let lost = false;
+    if (transferList) {
+      for (let i = 0; i < transferList.length; i++) {
+        const item = transferList[i];
+        if (item === this) throw new DOMException('Transfer list contains source port', 'DataCloneError');
+        if (this.#peer !== null && item === this.#peer) lost = true;
+        // A port cannot move to another thread, which is a process.
+        if (this.#remote !== null && item instanceof MessagePort) {
+          throw new DOMException('Found invalid value in transferList.', 'DataCloneError');
+        }
+      }
+    }
     if (typeof value === 'object' && value !== null && uncloneableObjects.has(value)) {
       throw new DOMException('Object could not be cloned.', 'DataCloneError');
     }
     const cloned = transferList === undefined
       ? structuredClone(value)
-      : structuredClone(value, { transfer: transferList as Iterable<ArrayBuffer> });
+      : structuredClone(value, { transfer: transferList as Iterable<ArrayBuffer | MessagePort> });
+    if (lost) return;
     if (this.#remote !== null) {
       this.#remote.send(cloned);
     } else if (this.#peer !== null) {
       enqueue(this.#peer, { message: cloned });
     }
+  }
+
+  [messaging_transfer_symbol](): PortTransfer | undefined {
+    if (!(#closed in this)) return undefined;
+    const port = createPort(null);
+    return { closed: this.#closed, remote: this.#remote !== null, port, commit: () => move(this, port) };
   }
 
   start(): void {

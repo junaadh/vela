@@ -1,0 +1,30 @@
+blob [ false, true, 'Blob', 2, 'a/b', undefined ]
+blob twice true
+blob slice Blob { size: 2, type: 'c/d' }
+file [ true, 'n', 5, 2, 'a/b' ]
+blob subclass [ 'Blob', 1, undefined ]
+blob proto ! TypeError TypeError Value of "this" must be of type Blob ERR_INVALID_THIS
+inherits blob {}
+dom [ false, true, true, 'AbortError', 'm', 20, true, undefined, [] ]
+dom cause [ undefined, undefined, false ]
+dom cause fn 'm'
+dom no cause false
+dom subclass [ 'DOMException', 'n', 'm', undefined ]
+port not listed ! DOMException DataCloneError Object that needs transfer was found in message but not listed in transferList 25
+port nested not listed ! DOMException DataCloneError Object that needs transfer was found in message but not listed in transferList 25
+port transfer [ false, true, 'to two', 'to clone', undefined, undefined ]
+port queued [ 1, 2, undefined ]
+port in object [ true, true, true ]
+port listed twice ! DOMException DataCloneError Transfer list contains duplicate MessagePort 25
+port moved twice ! DOMException DataCloneError MessagePort in transfer list is already detached 25
+port closed ! DOMException DataCloneError MessagePort in transfer list is already detached 25
+failed clone keeps port 3
+port and buffer [ true, 2, true ]
+post port [ true, true, 'through' ]
+post blob [ true, 1, 'DataError', 'q' ]
+post own port ! DOMException DataCloneError Transfer list contains source port 25
+key [ false, true, 'secret', true, { name: 'HMAC', length: 256, hash: { name: 'SHA-256' } }, [ 'sign' ], undefined ]
+key twice true
+key hidden CryptoKey { type: 'secret', extractable: false, algorithm: { name: 'AES-GCM', length: 128 }, usages: [ 'encrypt', 'decrypt' ] }
+key own algorithm [ true, true ]
+signs 4298708ca9f5fb5ed0010c36a6989aa842883bcf47f83bcb6f70164390f18ee7

@@ -1,0 +1,63 @@
+shape wrapKey wrapKey 4 true 1 1 1
+shape unwrapKey unwrapKey 7 true 1 1 1
+shape getPublicKey getPublicKey 2 true 1 1 1
+shape encapsulateBits encapsulateBits 2 true 1 1 1
+shape encapsulateKey encapsulateKey 5 true 1 1 1
+shape decapsulateBits decapsulateBits 3 true 1 1 1
+shape decapsulateKey decapsulateKey 6 true 1 1 1
+shape supports supports 2 false 1 1 1
+supports none !TypeError:Failed to execute 'supports' on 'SubtleCrypto': 2 arguments required, but only 0 present.
+supports one !TypeError:Failed to execute 'supports' on 'SubtleCrypto': 2 arguments required, but only 1 present.
+supports digest sha256 true
+supports digest sha-256 lower true
+supports digest object true
+supports digest unknown false
+supports encrypt aes-gcm false
+supports encrypt aes-kw false
+supports wrap aes-gcm false
+supports wrap aes-cbc false
+supports wrap aes-ctr false
+supports wrap rsa-oaep true
+supports getPublicKey rsa-oaep true
+supports getPublicKey aes false
+supports unknown op false
+supports bad algorithm false
+supports deriveBits length false
+supports deriveBits bad length false
+supports length nan !TypeError:Failed to execute 'supports' on 'SubtleCrypto': 3rd argument is not a finite number.
+supports importKey rsa false
+supports exportKey aes true
+supports encrypt aes-gcm iv true
+supports deriveKey true
+supports sign hmac true
+wrap unwrap aes-ctr [16,"AES-CBC"]
+wrap raw aes-gcm ab:68d1adbbf29b02e1e80e866dcd7242a73bfc2e8d98008ab69be9ccb419283e4d
+unwrap raw aes-gcm true
+wrap jwk ["AES-CBC",true,"encrypt"]
+wrap unwrap aes-cbc "AES-CBC"
+wrap not extractable !InvalidAccessError:key is not extractable
+wrap bad format !TypeError:Failed to execute 'wrapKey' on 'SubtleCrypto': 1st argument 'hex' is not a valid enum value of type KeyFormat.
+wrap not key !TypeError:Failed to execute 'wrapKey' on 'SubtleCrypto': 2nd argument is not of type CryptoKey.
+wrap missing usage !InvalidAccessError:Unable to use this key to wrapKey
+wrap algorithm mismatch !InvalidAccessError:Key algorithm mismatch
+wrap aes-kw !InvalidAccessError:Key algorithm mismatch
+wrap aes-ctr !InvalidAccessError:Key algorithm mismatch
+unwrap bad usages !TypeError:Failed to execute 'unwrapKey' on 'SubtleCrypto': 7th argument cannot be converted to sequence.
+unwrap missing usage !InvalidAccessError:Unable to use this key to unwrapKey
+unwrap bad cipher !OperationError:The operation failed for an operation-specific reason
+getPublicKey key:public,true,RSA-OAEP,encrypt|wrapKey
+getPublicKey public !InvalidAccessError:key must be a private key
+getPublicKey secret !NotSupportedError:key must be a private key
+getPublicKey empty usages key:public,true,RSA-OAEP,
+getPublicKey bad usage !SyntaxError:Unsupported key usage for RSA-OAEP key
+getPublicKey not array !TypeError:Failed to execute 'getPublicKey' on 'SubtleCrypto': 2nd argument cannot be converted to sequence.
+wrap rsa-oaep true
+wrap spki ["public","RSA-OAEP"]
+encapsulateBits no key !TypeError:Failed to execute 'encapsulateBits' on 'SubtleCrypto': 2nd argument is not of type CryptoKey.
+encapsulateBits bad alg !NotSupportedError:Unrecognized algorithm name
+encapsulateBits aes !NotSupportedError:Unrecognized algorithm name
+encapsulateKey bad usages !TypeError:Failed to execute 'encapsulateKey' on 'SubtleCrypto': 5th argument cannot be converted to sequence.
+decapsulateBits bad cipher !TypeError:Failed to execute 'decapsulateBits' on 'SubtleCrypto': 3rd argument is not instance of ArrayBuffer, Buffer, TypedArray, or DataView.
+decapsulateKey aes !NotSupportedError:Unrecognized algorithm name
+wrapKey wrong this !TypeError:Value of "this" must be of type SubtleCrypto
+getPublicKey wrong this !TypeError:Value of "this" must be of type SubtleCrypto
