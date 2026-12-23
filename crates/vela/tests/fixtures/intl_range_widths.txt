@@ -1,0 +1,13 @@
+{"year":"2-digit","month":"2-digit","day":"2-digit"} 3/5/24 – 3/6/24 ## 3/5/24 – 4/6/25 ## 03/05/24
+{"year":"2-digit","month":"2-digit","day":"2-digit","era":"short"} 3/5/24 – 3/6/24 AD ## 3/5/24 – 4/6/25 AD ## 03/05/24 AD
+{"month":"2-digit","day":"2-digit"} 3/5 – 3/6 ## 3/5/2024 – 4/6/2025 ## 03/05
+{"year":"numeric","month":"2-digit"} 03/2024 ## 3/2024 – 4/2025 ## 03/2024
+{"dateStyle":"short"} 3/5/24 – 3/6/24 ## 3/5/24 – 4/6/25 ## 3/5/24
+{"timeZoneName":"shortOffset","timeZone":"Asia/Kolkata"} 3/5/2024 – 3/6/2024 ## 3/5/2024 – 4/6/2025 ## 3/5/2024, GMT+5:30
+{"timeZoneName":"short"} 3/5/2024, UTC – 3/6/2024, UTC ## 3/5/2024, UTC – 4/6/2025, UTC ## 3/5/2024, UTC
+{"timeZoneName":"long"} 3/5/2024, Coordinated Universal Time – 3/6/2024, Coordinated Universal Time ## 3/5/2024, Coordinated Universal Time – 4/6/2025, Coordinated Universal Time ## 3/5/2024, Coordinated Universal Time
+{"year":"2-digit","month":"short","day":"2-digit"} Mar 5 – 6, 24 ## Mar 5, 24 – Apr 6, 25 ## Mar 05, ’24
+{"style":"unit","unit":"percent"} -2% – 3% ## 2% – 3%
+{"style":"percent"} -200% – 300% ## 200% – 300%
+{"style":"unit","unit":"kilometer"} -2 – 3 km ## 2–3 km
+{"style":"currency","currency":"USD"} -$2.00 – $3.00 ## $2.00 – $3.00

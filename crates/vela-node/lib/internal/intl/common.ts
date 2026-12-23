@@ -357,12 +357,17 @@ export function isSupported(tag: string): boolean {
   return languageOf(tag) === 'en';
 }
 
+/** Where the extensions of a tag begin, at its first one-character subtag. */
+function extensionStart(tag: string): number {
+  for (let at = StringPrototypeIndexOf(tag, '-'); at >= 0; at = StringPrototypeIndexOf(tag, '-', at + 1)) {
+    if (at + 2 === tag.length || char(tag, at + 2) === '-') return at;
+  }
+  return tag.length;
+}
+
 export function resolveLocale(requested: string[]): string {
   for (let i = 0; i < requested.length; i++) {
-    if (isSupported(requested[i])) {
-      const extension = StringPrototypeIndexOf(requested[i], '-u-');
-      return extension < 0 ? requested[i] : StringPrototypeSlice(requested[i], 0, extension);
-    }
+    if (isSupported(requested[i])) return StringPrototypeSlice(requested[i], 0, extensionStart(requested[i]));
   }
   return 'en-US';
 }
@@ -378,6 +383,9 @@ function isKey(part: string): boolean {
 export function localeKeyword(requested: string[], key: string): string | undefined {
   let tag = '';
   for (let i = 0; i < requested.length && tag === ''; i++) if (isSupported(requested[i])) tag = requested[i];
+  // After -x- everything is private.
+  const priv = StringPrototypeIndexOf(tag, '-x-');
+  if (priv >= 0) tag = StringPrototypeSlice(tag, 0, priv);
   const at = StringPrototypeIndexOf(tag, '-u-');
   if (at < 0) return undefined;
   let found = false;

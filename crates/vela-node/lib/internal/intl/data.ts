@@ -160,5 +160,3 @@ export const UNITS: Record<string, UnitData> = {
   'foot-per-minute': unit('ft/min', 'foot per minute', 'feet per minute', '′/min', true, false),
 };
 
-export const COMPACT_SHORT = ['', 'K', 'M', 'B', 'T'];
-export const COMPACT_LONG = ['', 'thousand', 'million', 'billion', 'trillion'];

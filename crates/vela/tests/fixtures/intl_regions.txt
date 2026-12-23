@@ -1,0 +1,91 @@
+en-GB {"hour":"numeric","minute":"numeric","second":"numeric"} 00:04:09 | 15:04:09 | true
+en-GB {"hour":"numeric","minute":"numeric"} 00:04 | 15:04 | true
+en-GB {"hour":"numeric","minute":"2-digit"} 0:04 | 15:04 | true
+en-GB {"hour":"numeric"} 00 | 15 | true
+en-GB {"hour":"2-digit","minute":"2-digit"} 00:04 | 15:04 | true
+en-GB {"hour":"numeric","minute":"numeric","second":"numeric","fractionalSecondDigits":3} 00:04:09.000 | 15:04:09.000 | true
+en-GB {"month":"short","day":"numeric"} 5 Sept | 5 Sept | true
+en-GB {"dateStyle":"medium"} 5 Sept 2024 | 5 Sept 2024 | true
+en-GB {"dateStyle":"full","timeStyle":"long"} Thursday, 5 September 2024 at 00:04:09 UTC | Thursday, 5 September 2024 at 15:04:09 UTC | true
+en-GB {"weekday":"short","hour":"numeric","minute":"numeric"} Thu 00:04 | Thu 15:04 | true
+en-GB {"month":"short","day":"numeric","hour":"numeric","minute":"numeric"} 5 Sept, 00:04 | 5 Sept, 15:04 | true
+en-GB {"year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric"} 05/09/2024, 00:04 | 05/09/2024, 15:04 | true
+en-GB 00:04:09 | 05/09/2024, 00:04:09 | 05/09/2024 | 00:04 | 12:04:09 am | 00:04
+en-IE {"hour":"numeric","minute":"numeric","second":"numeric"} 00:04:09 | 15:04:09 | true
+en-IE {"hour":"numeric","minute":"numeric"} 00:04 | 15:04 | true
+en-IE {"hour":"numeric","minute":"2-digit"} 0:04 | 15:04 | true
+en-IE {"hour":"numeric"} 00 | 15 | true
+en-IE {"hour":"2-digit","minute":"2-digit"} 00:04 | 15:04 | true
+en-IE {"hour":"numeric","minute":"numeric","second":"numeric","fractionalSecondDigits":3} 00:04:09.000 | 15:04:09.000 | true
+en-IE {"month":"short","day":"numeric"} 5 Sept | 5 Sept | true
+en-IE {"dateStyle":"medium"} 5 Sept 2024 | 5 Sept 2024 | true
+en-IE {"dateStyle":"full","timeStyle":"long"} Thursday 5 September 2024 at 00:04:09 UTC | Thursday 5 September 2024 at 15:04:09 UTC | true
+en-IE {"weekday":"short","hour":"numeric","minute":"numeric"} Thu 00:04 | Thu 15:04 | true
+en-IE {"month":"short","day":"numeric","hour":"numeric","minute":"numeric"} 5 Sept, 00:04 | 5 Sept, 15:04 | true
+en-IE {"year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric"} 5/9/2024, 00:04 | 5/9/2024, 15:04 | true
+en-IE 00:04:09 | 5/9/2024, 00:04:09 | 5/9/2024 | 00:04 | 12:04:09 am | 00:04
+en-ZA {"hour":"numeric","minute":"numeric","second":"numeric"} 00:04:09 | 15:04:09 | true
+en-ZA {"hour":"numeric","minute":"numeric"} 00:04 | 15:04 | true
+en-ZA {"hour":"numeric","minute":"2-digit"} 0:04 | 15:04 | true
+en-ZA {"hour":"numeric"} 00 | 15 | true
+en-ZA {"hour":"2-digit","minute":"2-digit"} 00:04 | 15:04 | true
+en-ZA {"hour":"numeric","minute":"numeric","second":"numeric","fractionalSecondDigits":3} 00:04:09,000 | 15:04:09,000 | true
+en-ZA {"month":"short","day":"numeric"} 05 Sept | 05 Sept | true
+en-ZA {"dateStyle":"medium"} 05 Sept 2024 | 05 Sept 2024 | true
+en-ZA {"dateStyle":"full","timeStyle":"long"} Thursday, 05 September 2024 at 00:04:09 UTC | Thursday, 05 September 2024 at 15:04:09 UTC | true
+en-ZA {"weekday":"short","hour":"numeric","minute":"numeric"} Thu 00:04 | Thu 15:04 | true
+en-ZA {"month":"short","day":"numeric","hour":"numeric","minute":"numeric"} 05 Sept, 00:04 | 05 Sept, 15:04 | true
+en-ZA {"year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric"} 2024/09/05, 00:04 | 2024/09/05, 15:04 | true
+en-ZA 00:04:09 | 2024/09/05, 00:04:09 | 2024/09/05 | 00:04 | 12:04:09 am | 00:04
+en-AU {"hour":"numeric","minute":"numeric","second":"numeric"} 12:04:09 am | 3:04:09 pm | true
+en-AU {"hour":"numeric","minute":"numeric"} 12:04 am | 3:04 pm | true
+en-AU {"hour":"numeric","minute":"2-digit"} 12:04 am | 3:04 pm | true
+en-AU {"hour":"numeric"} 12 am | 3 pm | true
+en-AU {"hour":"2-digit","minute":"2-digit"} 12:04 am | 03:04 pm | true
+en-AU {"hour":"numeric","minute":"numeric","second":"numeric","fractionalSecondDigits":3} 12:04:09.000 am | 3:04:09.000 pm | true
+en-AU {"month":"short","day":"numeric"} 5 Sept | 5 Sept | true
+en-AU {"dateStyle":"medium"} 5 Sept 2024 | 5 Sept 2024 | true
+en-AU {"dateStyle":"full","timeStyle":"long"} Thursday, 5 September 2024 at 12:04:09 am UTC | Thursday, 5 September 2024 at 3:04:09 pm UTC | true
+en-AU {"weekday":"short","hour":"numeric","minute":"numeric"} Thu 12:04 am | Thu 3:04 pm | true
+en-AU {"month":"short","day":"numeric","hour":"numeric","minute":"numeric"} 5 Sept, 12:04 am | 5 Sept, 3:04 pm | true
+en-AU {"year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric"} 05/09/2024, 12:04 am | 05/09/2024, 3:04 pm | true
+en-AU 12:04:09 am | 05/09/2024, 12:04:09 am | 05/09/2024 | 12:04 am | 12:04:09 am | 12:04 am
+en-CA {"hour":"numeric","minute":"numeric","second":"numeric"} 12:04:09 a.m. | 3:04:09 p.m. | true
+en-CA {"hour":"numeric","minute":"numeric"} 12:04 a.m. | 3:04 p.m. | true
+en-CA {"hour":"numeric","minute":"2-digit"} 12:04 a.m. | 3:04 p.m. | true
+en-CA {"hour":"numeric"} 12 a.m. | 3 p.m. | true
+en-CA {"hour":"2-digit","minute":"2-digit"} 12:04 a.m. | 03:04 p.m. | true
+en-CA {"hour":"numeric","minute":"numeric","second":"numeric","fractionalSecondDigits":3} 12:04:09.000 a.m. | 3:04:09.000 p.m. | true
+en-CA {"month":"short","day":"numeric"} Sep 5 | Sep 5 | true
+en-CA {"dateStyle":"medium"} Sep 5, 2024 | Sep 5, 2024 | true
+en-CA {"dateStyle":"full","timeStyle":"long"} Thursday, September 5, 2024 at 12:04:09 a.m. UTC | Thursday, September 5, 2024 at 3:04:09 p.m. UTC | true
+en-CA {"weekday":"short","hour":"numeric","minute":"numeric"} Thu 12:04 a.m. | Thu 3:04 p.m. | true
+en-CA {"month":"short","day":"numeric","hour":"numeric","minute":"numeric"} Sep 5, 12:04 a.m. | Sep 5, 3:04 p.m. | true
+en-CA {"year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric"} 2024-09-05, 12:04 a.m. | 2024-09-05, 3:04 p.m. | true
+en-CA 12:04:09 a.m. | 2024-09-05, 12:04:09 a.m. | 2024-09-05 | 12:04 a.m. | 12:04:09 a.m. | 12:04 a.m.
+en-NZ {"hour":"numeric","minute":"numeric","second":"numeric"} 12:04:09 am | 3:04:09 pm | true
+en-NZ {"hour":"numeric","minute":"numeric"} 12:04 am | 3:04 pm | true
+en-NZ {"hour":"numeric","minute":"2-digit"} 12:04 am | 3:04 pm | true
+en-NZ {"hour":"numeric"} 12 am | 3 pm | true
+en-NZ {"hour":"2-digit","minute":"2-digit"} 12:04 am | 03:04 pm | true
+en-NZ {"hour":"numeric","minute":"numeric","second":"numeric","fractionalSecondDigits":3} 12:04:09.000 am | 3:04:09.000 pm | true
+en-NZ {"month":"short","day":"numeric"} 5 Sept | 5 Sept | true
+en-NZ {"dateStyle":"medium"} 5 Sept 2024 | 5 Sept 2024 | true
+en-NZ {"dateStyle":"full","timeStyle":"long"} Thursday, 5 September 2024 at 12:04:09 am UTC | Thursday, 5 September 2024 at 3:04:09 pm UTC | true
+en-NZ {"weekday":"short","hour":"numeric","minute":"numeric"} Thu 12:04 am | Thu 3:04 pm | true
+en-NZ {"month":"short","day":"numeric","hour":"numeric","minute":"numeric"} 5 Sept, 12:04 am | 5 Sept, 3:04 pm | true
+en-NZ {"year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric"} 5/09/2024, 12:04 am | 5/09/2024, 3:04 pm | true
+en-NZ 12:04:09 am | 5/09/2024, 12:04:09 am | 5/09/2024 | 12:04 am | 12:04:09 am | 12:04 am
+en-IN {"hour":"numeric","minute":"numeric","second":"numeric"} 12:04:09 AM | 3:04:09 PM | true
+en-IN {"hour":"numeric","minute":"numeric"} 12:04 AM | 3:04 PM | true
+en-IN {"hour":"numeric","minute":"2-digit"} 12:04 AM | 3:04 PM | true
+en-IN {"hour":"numeric"} 12 AM | 3 PM | true
+en-IN {"hour":"2-digit","minute":"2-digit"} 12:04 AM | 03:04 PM | true
+en-IN {"hour":"numeric","minute":"numeric","second":"numeric","fractionalSecondDigits":3} 12:04:09.000 AM | 3:04:09.000 PM | true
+en-IN {"month":"short","day":"numeric"} 5 Sept | 5 Sept | true
+en-IN {"dateStyle":"medium"} 5 Sept 2024 | 5 Sept 2024 | true
+en-IN {"dateStyle":"full","timeStyle":"long"} Thursday, 5 September 2024 at 12:04:09 AM UTC | Thursday, 5 September 2024 at 3:04:09 PM UTC | true
+en-IN {"weekday":"short","hour":"numeric","minute":"numeric"} Thu, 12:04 AM | Thu, 3:04 PM | true
+en-IN {"month":"short","day":"numeric","hour":"numeric","minute":"numeric"} 5 Sept, 12:04 AM | 5 Sept, 3:04 PM | true
+en-IN {"year":"numeric","month":"numeric","day":"numeric","hour":"numeric","minute":"numeric"} 5/9/2024, 12:04 AM | 5/9/2024, 3:04 PM | true
+en-IN 12:04:09 AM | 5/9/2024, 12:04:09 AM | 5/9/2024 | 12:04 AM | 12:04:09 AM | 12:04 AM

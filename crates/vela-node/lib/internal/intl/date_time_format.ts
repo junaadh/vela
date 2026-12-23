@@ -36,6 +36,7 @@ import {
   yearNameOf,
 } from 'node:internal/intl/calendar';
 import { localizeDateParts, resolveNumbering } from 'node:internal/intl/numbering';
+import { type Region, padsTextualDay, regionDate, regionOf, regionWidths } from 'node:internal/intl/region';
 import { canonicalTimeZone, zoneInfo } from 'node:internal/intl/time_zone';
 import * as temporal from 'vela:node/temporal';
 
@@ -82,6 +83,12 @@ export interface DateTimeFormatPart {
 interface Slots {
   locale: string;
   calendar: string;
+  /** How an English region writes, where it is not as US does. */
+  region: Region | undefined;
+  /** The `hour` asked for, before a 24-hour clock padded it. */
+  askedHour: string | undefined;
+  /** The minute, and the second if there is one, were asked for in two digits. */
+  exactTime: boolean;
   numberingSystem: string;
   timeZone: string;
   /** The zone is the system's and has no name to ask for it by. */
@@ -293,6 +300,9 @@ export function initializeDateTimeFormat(locales: unknown, options: unknown): Sl
   const created: Slots = {
     locale: '',
     calendar,
+    region: regionOf(resolveLocale(requested)),
+    askedHour: hour,
+    exactTime: minute === '2-digit' && (second === '2-digit' || (second === undefined && fractionalSecondDigits === undefined)),
     numberingSystem: numbering.system,
     timeZone,
     // One the database has no name for has to be read as the system's.
@@ -315,12 +325,24 @@ export function initializeDateTimeFormat(locales: unknown, options: unknown): Sl
     timeStyle,
     boundFormat: undefined,
     implied: false,
-    cycle: resolveHourCycle(hour12, hourCycleOpt, localeCycle),
+    cycle: '',
     temporal: undefined,
     pattern: undefined,
     zoneNames: ['', ''],
   };
+  const region = created.region;
+  // A region with a 24-hour clock has its own when neither was asked for.
+  created.cycle = region?.cycle === 'h23' && hour12 === undefined && hourCycleOpt === undefined && localeCycle === undefined
+    ? 'h23'
+    : resolveHourCycle(hour12, hourCycleOpt, localeCycle);
   matchFields(created);
+  if (region !== undefined) {
+    // A 24-hour region's time style stays padded when `hour12` asks for the other clock.
+    if (region.cycle === 'h23' && timeStyle !== undefined && hour12 === true) created.askedHour = '2-digit';
+    if (dateStyle === 'short') created.year = region.shortYear;
+    // A region's 24-hour patterns name no part of the day.
+    if (created.cycle === 'h23' && created.hour !== undefined) created.dayPeriod = undefined;
+  }
   applyCalendarDefaults(created);
   if (created.hour !== undefined || created.timeStyle !== undefined) {
     setHourCycle(created);
@@ -516,9 +538,10 @@ function push(parts: DateTimeFormatPart[], type: string, value: string): void {
   } else ArrayPrototypePush(parts, { type, value });
 }
 
-function monthText(month: number, width: string): string {
+function monthText(month: number, width: string, region?: Region): string {
   if (width === 'long') return MONTH_LONG[month - 1];
-  if (width === 'short') return MONTH_SHORT[month - 1];
+  // Four letters outside the US and Canada.
+  if (width === 'short') return month === 9 && region?.dayFirst ? 'Sept' : MONTH_SHORT[month - 1];
   if (width === 'narrow') return MONTH_NARROW[month - 1];
   if (width === '2-digit') return pad2(month);
   return '' + month;
@@ -539,13 +562,15 @@ function yearNumber(c: Civil): number {
   return c.year <= 0 ? 1 - c.year : c.year;
 }
 
-function yearText(c: Civil, width: string, apostrophe: boolean): string {
+function yearText(c: Civil, width: string): string {
   const y = yearNumber(c);
-  if (width === '2-digit') {
-    const two = pad2(y % 100);
-    return apostrophe ? '\u2019' + two : two;
-  }
-  return '' + y;
+  return width === '2-digit' ? pad2(y % 100) : '' + y;
+}
+
+/** The year, after the apostrophe that stands for its century where the pattern has one. */
+function pushYear(parts: DateTimeFormatPart[], c: Civil, width: string, apostrophe: boolean): void {
+  if (apostrophe) push(parts, 'literal', '’');
+  push(parts, 'year', yearText(c, width));
 }
 
 function eraText(c: Civil, width: string): string {
@@ -565,7 +590,7 @@ function textMonth(width: string | undefined): boolean {
 
 function fallbackDate(parts: DateTimeFormatPart[], s: Slots, c: Civil): void {
   if (s.year !== undefined) {
-    push(parts, 'year', yearText(c, s.year, s.year === '2-digit'));
+    pushYear(parts, c, s.year, s.year === '2-digit');
     if (s.era === 'short' && s.day !== undefined) {
       push(parts, 'literal', ' ');
       push(parts, 'era', eraText(c, s.era));
@@ -575,7 +600,7 @@ function fallbackDate(parts: DateTimeFormatPart[], s: Slots, c: Civil): void {
   } else if (s.weekday !== undefined) {
     push(parts, 'weekday', weekdayText(c.weekday, s.weekday));
   } else if (s.month !== undefined) {
-    push(parts, 'month', monthText(c.month, s.month));
+    push(parts, 'month', monthText(c.month, s.month, s.region));
   } else if (s.day !== undefined) {
     push(parts, 'day', dayText(c.day, s.day));
   }
@@ -585,7 +610,7 @@ function fallbackDate(parts: DateTimeFormatPart[], s: Slots, c: Civil): void {
     push(parts, 'literal', ')');
   } else if (s.month !== undefined && (s.year !== undefined || s.era !== undefined || s.weekday !== undefined)) {
     push(parts, 'literal', ' (month: ');
-    push(parts, 'month', monthText(c.month, s.month));
+    push(parts, 'month', monthText(c.month, s.month, s.region));
     push(parts, 'literal', ')');
   }
 }
@@ -613,22 +638,22 @@ function emitDate(parts: DateTimeFormatPart[], s: Slots, c: Civil): void {
   if (s.era === 'short' && w === undefined && y === undefined && d === undefined && m !== undefined) {
     push(parts, 'era', eraText(c, s.era));
     push(parts, 'literal', ' (month: ');
-    push(parts, 'month', monthText(c.month, m));
+    push(parts, 'month', monthText(c.month, m, s.region));
     push(parts, 'literal', ')');
     return;
   }
   if (w === undefined && y === undefined && m !== undefined && d === undefined) {
-    push(parts, 'month', monthText(c.month, m));
+    push(parts, 'month', monthText(c.month, m, s.region));
     return;
   }
   if (w === undefined && y === undefined && m !== undefined && d !== undefined) {
-    push(parts, 'month', monthText(c.month, m));
+    push(parts, 'month', monthText(c.month, m, s.region));
     push(parts, 'literal', numericMonth(m) ? '/' : ' ');
     push(parts, 'day', dayText(c.day, d));
     return;
   }
   if (w === undefined && y !== undefined && m === undefined && d === undefined) {
-    push(parts, 'year', yearText(c, y, y === '2-digit'));
+    pushYear(parts, c, y, y === '2-digit');
     return;
   }
   if (w === undefined && y !== undefined && m === undefined && d !== undefined) {
@@ -637,29 +662,29 @@ function emitDate(parts: DateTimeFormatPart[], s: Slots, c: Civil): void {
   }
   if (w === undefined && y !== undefined && m !== undefined && d === undefined) {
     if (numericMonth(m)) {
-      push(parts, 'month', monthText(c.month, m));
+      push(parts, 'month', monthText(c.month, m, s.region));
       push(parts, 'literal', '/');
-      push(parts, 'year', yearText(c, y, false));
+      pushYear(parts, c, y, false);
     } else {
-      push(parts, 'month', monthText(c.month, m));
+      push(parts, 'month', monthText(c.month, m, s.region));
       push(parts, 'literal', ' ');
-      push(parts, 'year', yearText(c, y, y === '2-digit' && (m === 'short' || m === 'narrow')));
+      pushYear(parts, c, y, y === '2-digit' && (m === 'short' || m === 'narrow'));
     }
     return;
   }
   if (w === undefined && y !== undefined && m !== undefined && d !== undefined) {
     if (numericMonth(m)) {
-      push(parts, 'month', monthText(c.month, m));
+      push(parts, 'month', monthText(c.month, m, s.region));
       push(parts, 'literal', '/');
       push(parts, 'day', dayText(c.day, d));
       push(parts, 'literal', '/');
-      push(parts, 'year', yearText(c, y, false));
+      pushYear(parts, c, y, false);
     } else {
-      push(parts, 'month', monthText(c.month, m));
+      push(parts, 'month', monthText(c.month, m, s.region));
       push(parts, 'literal', ' ');
       push(parts, 'day', dayText(c.day, d));
       push(parts, 'literal', ', ');
-      push(parts, 'year', yearText(c, y, y === '2-digit' && (m === 'short' || m === 'narrow')));
+      pushYear(parts, c, y, y === '2-digit' && (m === 'short' || m === 'narrow'));
     }
     return;
   }
@@ -680,13 +705,13 @@ function emitDate(parts: DateTimeFormatPart[], s: Slots, c: Civil): void {
     }
     push(parts, 'weekday', weekdayText(c.weekday, w));
     push(parts, 'literal', numericMonth(m) || textMonth(m) ? ', ' : ' ');
-    push(parts, 'month', monthText(c.month, m));
+    push(parts, 'month', monthText(c.month, m, s.region));
     return;
   }
   if (w !== undefined && y === undefined && m !== undefined && d !== undefined) {
     push(parts, 'weekday', weekdayText(c.weekday, w));
     push(parts, 'literal', ', ');
-    push(parts, 'month', monthText(c.month, m));
+    push(parts, 'month', monthText(c.month, m, s.region));
     push(parts, 'literal', numericMonth(m) ? '/' : ' ');
     push(parts, 'day', dayText(c.day, d));
     return;
@@ -694,7 +719,7 @@ function emitDate(parts: DateTimeFormatPart[], s: Slots, c: Civil): void {
   if (w !== undefined && y !== undefined && m === undefined && d === undefined) {
     push(parts, 'weekday', weekdayText(c.weekday, w));
     push(parts, 'literal', ', ');
-    push(parts, 'year', yearText(c, y, y === '2-digit'));
+    pushYear(parts, c, y, y === '2-digit');
     return;
   }
   if (w !== undefined && y !== undefined && m === undefined && d !== undefined) {
@@ -702,20 +727,20 @@ function emitDate(parts: DateTimeFormatPart[], s: Slots, c: Civil): void {
     push(parts, 'literal', ' ');
     push(parts, 'weekday', weekdayText(c.weekday, w));
     push(parts, 'literal', ' ');
-    push(parts, 'year', yearText(c, y, y === '2-digit'));
+    pushYear(parts, c, y, y === '2-digit');
     return;
   }
   if (w !== undefined && y !== undefined && m !== undefined && d === undefined) {
     push(parts, 'weekday', weekdayText(c.weekday, w));
     push(parts, 'literal', ', ');
     if (numericMonth(m)) {
-      push(parts, 'month', monthText(c.month, m));
+      push(parts, 'month', monthText(c.month, m, s.region));
       push(parts, 'literal', '/');
-      push(parts, 'year', yearText(c, y, false));
+      pushYear(parts, c, y, false);
     } else {
-      push(parts, 'month', monthText(c.month, m));
+      push(parts, 'month', monthText(c.month, m, s.region));
       push(parts, 'literal', ' ');
-      push(parts, 'year', yearText(c, y, y === '2-digit' && (m === 'short' || m === 'narrow')));
+      pushYear(parts, c, y, y === '2-digit' && (m === 'short' || m === 'narrow'));
     }
     return;
   }
@@ -723,17 +748,17 @@ function emitDate(parts: DateTimeFormatPart[], s: Slots, c: Civil): void {
     push(parts, 'weekday', weekdayText(c.weekday, w));
     push(parts, 'literal', ', ');
     if (numericMonth(m)) {
-      push(parts, 'month', monthText(c.month, m));
+      push(parts, 'month', monthText(c.month, m, s.region));
       push(parts, 'literal', '/');
       push(parts, 'day', dayText(c.day, d));
       push(parts, 'literal', '/');
-      push(parts, 'year', yearText(c, y, false));
+      pushYear(parts, c, y, false);
     } else {
-      push(parts, 'month', monthText(c.month, m));
+      push(parts, 'month', monthText(c.month, m, s.region));
       push(parts, 'literal', ' ');
       push(parts, 'day', dayText(c.day, d));
       push(parts, 'literal', ', ');
-      push(parts, 'year', yearText(c, y, apostropheYear));
+      pushYear(parts, c, y, apostropheYear);
     }
     return;
   }
@@ -742,7 +767,7 @@ function emitDate(parts: DateTimeFormatPart[], s: Slots, c: Civil): void {
       fallbackDate(parts, s, c);
       return;
     }
-    push(parts, 'month', monthText(c.month, m));
+    push(parts, 'month', monthText(c.month, m, s.region));
     return;
   }
   fallbackDate(parts, s, c);
@@ -755,8 +780,9 @@ function hourValue(c: Civil, cycle: string): number {
   return c.hour;
 }
 
-function dayPeriodText(c: Civil, width: string): string {
-  const exactNoon = c.hour === 12 && c.minute === 0 && c.second === 0 && c.ms === 0;
+function dayPeriodText(c: Civil, width: string, s: Slots): string {
+  // Noon is as exact as what is shown.
+  const exactNoon = c.hour === 12 && (s.minute === undefined || (c.minute === 0 && (s.second === undefined || c.second === 0)));
   if (exactNoon) return width === 'narrow' ? 'n' : 'noon';
   if (c.hour < 12) return 'in the morning';
   if (c.hour < 18) return 'in the afternoon';
@@ -792,12 +818,30 @@ function secondAside(s: Slots): boolean {
   return s.hour !== undefined && s.second !== undefined && s.minute === undefined;
 }
 
+function meridiem(s: Slots, c: Civil): string {
+  if (s.region === undefined) return c.hour < 12 ? 'AM' : 'PM';
+  return c.hour < 12 ? s.region.am : s.region.pm;
+}
+
+/**
+ * Whether a region with a 24-hour clock of its own leaves the hour beside minutes unpadded, as
+ * its patterns do not: where the other fields are in two digits as asked, or it has seconds and
+ * a zone. A weekday alone comes with a pattern that pads.
+ */
+function plainHour(s: Slots): boolean {
+  if (s.region?.cycle !== 'h23' || s.askedHour === '2-digit' || s.timeStyle !== undefined || s.minute === undefined) return false;
+  if (s.weekday !== undefined && s.month === undefined && s.day === undefined) return false;
+  return s.exactTime || (s.second !== undefined && s.timeZoneName !== undefined && s.fractionalSecondDigits === undefined);
+}
+
 function emitTime(parts: DateTimeFormatPart[], s: Slots, c: Civil): void {
   const cycle = s.hourCycle ?? 'h12';
   const hour12 = cycle === 'h11' || cycle === 'h12';
   if (s.hour !== undefined) {
     const hv = hourValue(c, cycle);
-    push(parts, 'hour', s.hour === '2-digit' ? pad2(hv) : '' + hv);
+    // A 24-hour region's time styles pad a twelve-hour clock too.
+    const pads = (s.hour === '2-digit' && !plainHour(s)) || (s.timeStyle !== undefined && s.askedHour === '2-digit');
+    push(parts, 'hour', pads ? pad2(hv) : '' + hv);
     if (s.minute !== undefined) {
       push(parts, 'literal', ':');
       push(parts, 'minute', s.minute === '2-digit' ? pad2(c.minute) : '' + c.minute);
@@ -805,7 +849,7 @@ function emitTime(parts: DateTimeFormatPart[], s: Slots, c: Civil): void {
         push(parts, 'literal', ':');
         push(parts, 'second', s.second === '2-digit' ? pad2(c.second) : '' + c.second);
         if (s.fractionalSecondDigits !== undefined) {
-          push(parts, 'literal', '.');
+          push(parts, 'literal', s.region?.fraction ?? '.');
           const frac = padMs(c.ms, s.fractionalSecondDigits);
           push(parts, 'fractionalSecond', frac);
         }
@@ -813,7 +857,7 @@ function emitTime(parts: DateTimeFormatPart[], s: Slots, c: Civil): void {
     } else if (s.second !== undefined) {
       if (hour12 && s.dayPeriod === undefined) {
         push(parts, 'literal', ' ');
-        push(parts, 'dayPeriod', c.hour < 12 ? 'AM' : 'PM');
+        push(parts, 'dayPeriod', meridiem(s, c));
       }
       if (s.timeZoneName !== undefined) {
         push(parts, 'literal', ' ');
@@ -826,10 +870,10 @@ function emitTime(parts: DateTimeFormatPart[], s: Slots, c: Civil): void {
     }
     if (s.dayPeriod !== undefined) {
       push(parts, 'literal', ' ');
-      push(parts, 'dayPeriod', dayPeriodText(c, s.dayPeriod));
+      push(parts, 'dayPeriod', dayPeriodText(c, s.dayPeriod, s));
     } else if (hour12) {
       push(parts, 'literal', ' ');
-      push(parts, 'dayPeriod', c.hour < 12 ? 'AM' : 'PM');
+      push(parts, 'dayPeriod', meridiem(s, c));
     }
     return;
   }
@@ -838,7 +882,7 @@ function emitTime(parts: DateTimeFormatPart[], s: Slots, c: Civil): void {
     push(parts, 'literal', ':');
     push(parts, 'second', pad2(c.second));
     if (s.fractionalSecondDigits !== undefined) {
-      push(parts, 'literal', '.');
+      push(parts, 'literal', s.region?.fraction ?? '.');
       push(parts, 'fractionalSecond', padMs(c.ms, s.fractionalSecondDigits));
     }
     return;
@@ -850,7 +894,7 @@ function emitTime(parts: DateTimeFormatPart[], s: Slots, c: Civil): void {
   if (s.second !== undefined) {
     push(parts, 'second', '' + c.second);
     if (s.fractionalSecondDigits !== undefined) {
-      push(parts, 'literal', '.');
+      push(parts, 'literal', s.region?.fraction ?? '.');
       push(parts, 'fractionalSecond', padMs(c.ms, s.fractionalSecondDigits));
     }
     return;
@@ -860,7 +904,7 @@ function emitTime(parts: DateTimeFormatPart[], s: Slots, c: Civil): void {
     return;
   }
   if (s.dayPeriod !== undefined) {
-    push(parts, 'dayPeriod', dayPeriodText(c, s.dayPeriod));
+    push(parts, 'dayPeriod', dayPeriodText(c, s.dayPeriod, s));
   }
 }
 
@@ -880,7 +924,8 @@ function dateTimeGlue(s: Slots): string {
   const twelve = s.hourCycle === undefined || s.hourCycle === 'h11' || s.hourCycle === 'h12';
   const ordinaryTime = s.hour !== undefined && (s.minute !== undefined || (s.second === undefined && twelve)) &&
     s.fractionalSecondDigits === undefined && s.timeZoneName === undefined;
-  return weekdayAlone && ordinaryTime ? ' ' : ', ';
+  // India keeps the comma after a weekday.
+  return weekdayAlone && ordinaryTime && !(s.region?.am === 'AM') ? ' ' : ', ';
 }
 
 declare function __vela_native(
@@ -896,8 +941,10 @@ function preparePattern(s: Slots): string {
     else if (style === 'longGeneric') s.zoneNames = [names[5], names[5]];
     else s.zoneNames = long ? [names[2], names[3]] : [names[0], names[1]];
   }
-  // The native writer knows only the Gregorian calendar and Latin digits.
-  if (s.calendar !== 'gregory' || s.numberingSystem !== 'latn') {
+  // The native writer knows only the Gregorian calendar and Latin digits, "AM" and "Sep".
+  const spelled = s.region !== undefined && ((s.region.dayFirst && s.month === 'short') ||
+    (s.region.am !== 'AM' && (s.hourCycle === 'h11' || s.hourCycle === 'h12')));
+  if (s.calendar !== 'gregory' || s.numberingSystem !== 'latn' || spelled) {
     s.pattern = '';
     return s.pattern;
   }
@@ -923,12 +970,25 @@ function formatPartsOf(s: Slots, epochMs: number): DateTimeFormatPart[] {
   return partsOfCivil(s, civilOf(epochMs, s));
 }
 
+function writesAsGregorian(calendar: string): boolean {
+  return calendar !== 'iso8601' && calendar !== 'hebrew' && calendar !== 'chinese' && calendar !== 'dangi';
+}
+
 function partsOfCivil(s: Slots, c: Civil): DateTimeFormatPart[] {
+  const region = s.region;
   const parts: DateTimeFormatPart[] = [];
   const dated = s.hiddenDay ? { ...s, day: undefined } : s;
   if (s.calendar !== 'gregory') {
     if (hasDateField(dated) || dated.era !== undefined) emitCalendarDate(parts, dated, c.year, c.month, c.day, c.weekday);
-  } else if (hasDateField(dated) || s.era !== undefined) emitDate(parts, dated, c);
+  } else if (hasDateField(dated) || s.era !== undefined) {
+    emitDate(parts, dated, c);
+    if (region !== undefined) regionDate(parts, region, dated);
+  }
+  // The calendars with Gregorian patterns are written as the region writes its dates.
+  if (region !== undefined && region.dayFirst && s.calendar !== 'gregory' && writesAsGregorian(s.calendar) &&
+      (region.order === 'dmy' || textMonth(s.month))) {
+    regionDate(parts, region, dated);
+  }
   if (s.calendar === 'gregory' && s.era !== undefined && parts.length > 0) {
     let hasEra = false;
     for (let i = 0; i < parts.length; i++) if (parts[i].type === 'era') hasEra = true;
@@ -954,7 +1014,7 @@ function partsOfCivil(s: Slots, c: Civil): DateTimeFormatPart[] {
     if (dateLength > 0) push(parts, 'literal', dateTimeGlue(s));
     push(parts, 'timeZoneName', zoneDisplay(s, c));
     push(parts, 'literal', ' ├AM/PM: ');
-    push(parts, 'dayPeriod', dayPeriodText(c, s.dayPeriod));
+    push(parts, 'dayPeriod', dayPeriodText(c, s.dayPeriod, s));
     push(parts, 'literal', '┤');
   } else if (s.timeZoneName !== undefined && !secondAside(s)) {
     push(parts, 'literal', timed || dateLength === 0 ? ' ' : dateTimeGlue(s));
@@ -988,6 +1048,9 @@ function cloneSlots(s: Slots): Slots {
   return {
     locale: s.locale,
     calendar: s.calendar,
+    region: s.region,
+    askedHour: s.askedHour,
+    exactTime: s.exactTime,
     numberingSystem: s.numberingSystem,
     timeZone: s.timeZone,
     systemZone: s.systemZone,
@@ -1215,10 +1278,63 @@ function append(out: DateTimeFormatPart[], parts: DateTimeFormatPart[], source: 
 
 function formatRangeParts(s: Slots, startMs: number, endMs: number): DateTimeFormatPart[] {
   let parts = latinRangeParts(s, startMs, endMs);
+  // A range of a two-digit year has no apostrophe.
+  if (s.year === '2-digit') parts = withoutApostrophes(parts);
   if (s.weekday !== undefined && s.month !== undefined && s.day === undefined && s.year === undefined) parts = joinedMonth(parts);
   // What a range writes itself is in Latin digits.
   if (s.numberingSystem !== 'latn') localizeDateParts(parts, s.numberingSystem);
   return parts;
+}
+
+function withoutApostrophes(parts: DateTimeFormatPart[]): DateTimeFormatPart[] {
+  let ranged = false;
+  for (let i = 0; i < parts.length; i++) if (parts[i].source !== 'shared') ranged = true;
+  if (!ranged) return parts;
+  const out: DateTimeFormatPart[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    const last = part.value.length - 1;
+    if (part.type === 'literal' && part.value[last] === '’') {
+      if (last === 0) continue;
+      part.value = StringPrototypeSlice(part.value, 0, last);
+    }
+    ArrayPrototypePush(out, part);
+  }
+  return out;
+}
+
+/**
+ * ICU has no interval pattern for dates with an era and no year, or a weekday and day with no
+ * month: the two are written whole.
+ */
+function writtenWhole(s: Slots): boolean {
+  return !hasTimeField(s) && ((s.era !== undefined && s.year === undefined) ||
+    (s.weekday !== undefined && s.day !== undefined && s.month === undefined));
+}
+
+/**
+ * A range has interval patterns of its own: in them a padded day, month or twelve-hour hour
+ * is plain, and a zone written as an offset is left out.
+ */
+function rangeSlots(s: Slots, sameDay: boolean): Slots {
+  if (s.calendar !== 'gregory') return s;
+  const timed = hasTimeField(s);
+  // ICU has no interval pattern for an era with no year, or a weekday and day with no month:
+  // the two dates are written whole.
+  if (writtenWhole(s)) return s;
+  // Two days written with their dates keep the zone.
+  const offset = (s.timeZoneName === 'shortOffset' || s.timeZoneName === 'longOffset') &&
+    (!timed || sameDay || (!hasDateField(s) && s.era === undefined));
+  const hour = timed && s.hour === '2-digit' && (s.cycle === 'h12' || s.cycle === 'h11');
+  const day = !timed && s.day === '2-digit';
+  const month = !timed && s.month === '2-digit' && (s.day !== undefined || s.year !== undefined);
+  if (!offset && !hour && !day && !month) return s;
+  const out = cloneSlots(s);
+  if (offset) out.timeZoneName = undefined;
+  if (hour) out.hour = 'numeric';
+  if (day) out.day = 'numeric';
+  if (month) out.month = 'numeric';
+  return out;
 }
 
 /** A range writes a weekday and month with a comma, where one date has "(month: …)". */
@@ -1248,11 +1364,13 @@ function latinRangeParts(s: Slots, startMs: number, endMs: number): DateTimeForm
   }
   const differs = differingField(s, a, b);
   if (differs > finestField(s)) return markSource(formatPartsOf(s, startMs), 'shared');
+  s = rangeSlots(s, differs > DAY);
   // ISO 8601 pads a time style's hour, but not in a range.
   if (s.calendar === 'iso8601' && s.hour === '2-digit' && s.timeStyle !== undefined && s.hourCycle !== 'h23') {
     s = cloneSlots(s);
     s.hour = 'numeric';
   }
+  if (s.calendar === 'gregory' && writtenWhole(s)) return fullRangeParts(toldApart(s, a, b), startMs, endMs);
   if (!hasTimeField(s)) return dateRangeParts(s, a, b, startMs, endMs);
   if (differs <= DAY) return fullRangeParts(datedSlots(s, differs), startMs, endMs);
   if (!hasDateField(s)) return timeRangeParts(s, a, b, startMs, endMs, false);
@@ -1393,7 +1511,7 @@ function dateRangeParts(s: Slots, a: Civil, b: Civil, startMs: number, endMs: nu
       }
       push(out, 'day', dayText(b.day, s.day));
       push(out, 'literal', ', ');
-      push(out, 'year', yearText(a, s.year, false));
+      push(out, 'year', yearText(a, s.year));
       return tagCollapsed(out, a, b, s);
     }
     const startParts = formatPartsOf({ ...s, boundFormat: undefined, year: undefined }, startMs);
@@ -1429,7 +1547,7 @@ function dateRangeParts(s: Slots, a: Civil, b: Civil, startMs: number, endMs: nu
     push(out, 'literal', RANGE_SEP);
     push(out, 'month', monthText(b.month, s.month));
     push(out, 'literal', ' ');
-    push(out, 'year', yearText(a, s.year, false));
+    push(out, 'year', yearText(a, s.year));
     return tagCollapsed(out, a, b, s);
   }
 
@@ -1535,6 +1653,18 @@ export function resolvedDateOptions(s: Slots): Record<string, unknown> {
   if (s.hourCycle !== undefined) define('hour12', s.hour12);
   const names = s.dateStyle !== undefined || s.timeStyle !== undefined ? STYLES : FIELDS;
   for (let i = 0; i < names.length; i++) define(names[i], s[names[i]]);
+  // A region's numeric date pads what was asked for as numeric.
+  const region = s.region;
+  if (region !== undefined && s.dateStyle === undefined && s.timeStyle === undefined) {
+    if (numericMonth(s.month) && (s.day !== undefined || s.year !== undefined)) {
+      const widths = regionWidths(region, s);
+      if (widths.month) out.month = '2-digit';
+      if (widths.day && s.day !== undefined) out.day = '2-digit';
+    } else if (region.dayFirst && textMonth(s.month) && padsTextualDay(region, s)) {
+      out.day = '2-digit';
+    }
+    if (s.hour !== undefined && plainHour(s)) out.hour = 'numeric';
+  }
   return out;
 }
 

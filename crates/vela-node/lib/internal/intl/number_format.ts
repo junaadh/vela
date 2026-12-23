@@ -3,15 +3,10 @@
 
 import {
   absFinite,
-  compareDigits,
-  finite,
   fromBigInt,
   fromNumber,
   isZero,
   magnitudeExp,
-  mulPow10,
-  subDigits,
-  compareFinite,
   padInteger,
   parseNumericString,
   roundToQuantum,
@@ -21,7 +16,7 @@ import {
   type MathValue,
   type RoundingMode,
 } from 'node:internal/intl/decimal';
-import { COMPACT_LONG, COMPACT_SHORT, UNITS, currencyData, type CurrencyData, type UnitData } from 'node:internal/intl/data';
+import { UNITS, currencyData, type CurrencyData, type UnitData } from 'node:internal/intl/data';
 import {
   canonicalizeLocaleList,
   char,
@@ -37,6 +32,8 @@ import {
   unicodeTypeOk,
 } from 'node:internal/intl/common';
 import { localizeNumberParts, resolveNumbering } from 'node:internal/intl/numbering';
+import { regionOf } from 'node:internal/intl/region';
+import { COMPACT_LONG, COMPACT_SHORT, type CompactStep, type NumberRegion } from 'node:internal/intl/region_numbers';
 
 const {
   ArrayPrototypePush,
@@ -69,6 +66,7 @@ export interface NumberFormatPart {
 export interface Slots {
   locale: string;
   numberingSystem: string;
+  region: NumberRegion | undefined;
   style: string;
   currency: string | undefined;
   currencyDisplay: string;
@@ -272,6 +270,7 @@ export function initializeNumberFormat(locales: unknown, options: unknown): Slot
   const created: Slots = {
     locale,
     numberingSystem: numbering.system,
+    region: regionOf(locale)?.numbers,
     style,
     currency,
     currencyDisplay,
@@ -361,40 +360,35 @@ function applyRounding(value: FiniteDecimal, s: Slots): Rounded {
     const rounded = roundSignificant(value, s.minimumSignificantDigits as number, s.maximumSignificantDigits as number, s.roundingMode);
     return { rounded, minFrac: 0, maxFrac: 100, significant: true };
   }
-  const frac = roundToQuantum(value, s.roundingIncrement, -(s.maximumFractionDigits as number), s.roundingMode);
-  const sig = roundSignificant(value, s.minimumSignificantDigits as number, s.maximumSignificantDigits as number, s.roundingMode);
-  const fracErr = absDiff(value, frac);
-  const sigErr = absDiff(value, sig);
-  const cmp = compareFinite(fracErr, sigErr);
-  let useFrac: boolean;
-  if (cmp === 0) useFrac = s.roundingType === 'lessPrecision';
-  else if (s.roundingType === 'morePrecision') useFrac = cmp < 0;
-  else useFrac = cmp > 0;
-  if (useFrac) {
-    return { rounded: frac, minFrac: s.minimumFractionDigits as number, maxFrac: s.maximumFractionDigits as number, significant: false };
+  // Which of the two stops at the lower place, whether or not that changes this value.
+  const maxFrac = s.maximumFractionDigits as number;
+  const maxSig = s.maximumSignificantDigits as number;
+  const sig = roundSignificant(value, s.minimumSignificantDigits as number, maxSig, s.roundingMode);
+  const finer = (isZero(sig) ? 0 : magnitudeExp(sig)) - maxSig + 1 <= -maxFrac;
+  if (finer !== (s.roundingType === 'morePrecision')) {
+    const rounded = roundToQuantum(value, s.roundingIncrement, -maxFrac, s.roundingMode);
+    return { rounded, minFrac: s.minimumFractionDigits as number, maxFrac, significant: false };
   }
   return { rounded: sig, minFrac: 0, maxFrac: 100, significant: true };
 }
 
-/** `|a - b|`, to see which of two roundings stayed closer to the value. */
-function absDiff(a: FiniteDecimal, b: FiniteDecimal): FiniteDecimal {
-  const exp = a.exp < b.exp ? a.exp : b.exp;
-  const ac = mulPow10(a.coeff, a.exp - exp);
-  const bc = mulPow10(b.coeff, b.exp - exp);
-  return finite(false, compareDigits(ac, bc) >= 0 ? subDigits(ac, bc) : subDigits(bc, ac), exp);
-}
-
-function groupInteger(integer: string, grouping: string | false): NumberFormatPart[] {
+function groupInteger(integer: string, grouping: string | false, region: NumberRegion | undefined, accounting: boolean): NumberFormatPart[] {
   const parts: NumberFormatPart[] = [];
   if (grouping === false || (grouping === 'min2' && integer.length < 5)) {
     ArrayPrototypePush(parts, { type: 'integer', value: integer });
     return parts;
   }
-  const first = integer.length % 3 === 0 ? 3 : integer.length % 3;
+  // The last group has three digits; those above it have two where the region counts in lakhs.
+  const size = region?.lakh && !accounting ? 2 : 3;
+  const group = region?.group ?? ',';
+  const last = integer.length - 3;
+  const first = last <= 0 ? integer.length : last % size === 0 ? size : last % size;
   ArrayPrototypePush(parts, { type: 'integer', value: StringPrototypeSlice(integer, 0, first) });
-  for (let i = first; i < integer.length; i += 3) {
-    ArrayPrototypePush(parts, { type: 'group', value: ',' });
-    ArrayPrototypePush(parts, { type: 'integer', value: StringPrototypeSlice(integer, i, i + 3) });
+  for (let i = first; i < integer.length;) {
+    const end = i < last ? i + size : integer.length;
+    ArrayPrototypePush(parts, { type: 'group', value: group });
+    ArrayPrototypePush(parts, { type: 'integer', value: StringPrototypeSlice(integer, i, end) });
+    i = end;
   }
   return parts;
 }
@@ -423,19 +417,26 @@ function pluralOne(integer: string, fraction: string): boolean {
   return integer === '1' && fraction === '';
 }
 
+/** The largest compact step a number of this magnitude reaches. */
+function compactStep(steps: CompactStep[], magnitude: number): CompactStep | undefined {
+  let found: CompactStep | undefined;
+  for (let i = 0; i < steps.length && steps[i].exp <= magnitude; i++) found = steps[i];
+  return found;
+}
+
 function formatFiniteParts(value: FiniteDecimal, s: Slots): { parts: NumberFormatPart[]; roundedZero: boolean } {
   let working = value;
   if (s.style === 'percent') working = scalePow10(working, 2);
 
-  let compactExp = 0;
+  // A currency has only the short names.
+  const short = s.compactDisplay !== 'long' || s.style === 'currency';
+  const steps = short ? s.region?.compactShort ?? COMPACT_SHORT : s.region?.compactLong ?? COMPACT_LONG;
+  let step: CompactStep | undefined;
   let exponent = 0;
   let scientific = false;
   if (s.notation === 'compact' && !isZero(working)) {
-    let mag = magnitudeExp(absFinite(working));
-    if (mag >= 3) {
-      compactExp = mag >= 12 ? 12 : mag - (mag % 3);
-      working = scalePow10(working, -compactExp);
-    }
+    step = compactStep(steps, magnitudeExp(absFinite(working)));
+    if (step !== undefined) working = scalePow10(working, -step.exp);
   } else if ((s.notation === 'scientific' || s.notation === 'engineering') && !isZero(working)) {
     scientific = true;
     exponent = magnitudeExp(absFinite(working));
@@ -451,10 +452,12 @@ function formatFiniteParts(value: FiniteDecimal, s: Slots): { parts: NumberForma
 
   let { rounded, minFrac, maxFrac, significant } = applyRounding(working, s);
 
-  if (s.notation === 'compact' && compactExp < 12 && !isZero(rounded) && magnitudeExp(rounded) >= 3) {
-    compactExp += 3;
+  // Rounding may carry a number up to the next name.
+  const carried = s.notation === 'compact' && !isZero(rounded) ? compactStep(steps, (step?.exp ?? 0) + magnitudeExp(rounded)) : step;
+  if (carried !== undefined && carried !== step) {
+    step = carried;
     const source = s.style === 'percent' ? scalePow10(value, 2) : value;
-    working = scalePow10(absFinite(source), -compactExp);
+    working = scalePow10(absFinite(source), -step.exp);
     const again = applyRounding(working, s);
     rounded = again.rounded;
     minFrac = again.minFrac;
@@ -495,21 +498,20 @@ function formatFiniteParts(value: FiniteDecimal, s: Slots): { parts: NumberForma
   }
 
   const parts: NumberFormatPart[] = [];
-  const grouped = groupInteger(integer, s.useGrouping);
+  // India's accounting amounts are grouped by thousands.
+  const accounting = s.style === 'currency' && s.currencySign === 'accounting' && s.currencyDisplay !== 'name';
+  const grouped = groupInteger(integer, s.useGrouping, s.region, accounting);
   for (let i = 0; i < grouped.length; i++) ArrayPrototypePush(parts, grouped[i]);
   if (fraction !== '') {
-    ArrayPrototypePush(parts, { type: 'decimal', value: '.' });
+    ArrayPrototypePush(parts, { type: 'decimal', value: s.region?.decimal ?? '.' });
     ArrayPrototypePush(parts, { type: 'fraction', value: fraction });
   }
-  if (s.notation === 'compact' && compactExp > 0) {
-    const idx = compactExp / 3;
-    const short = s.compactDisplay !== 'long' || s.style === 'currency';
-    const label = short ? COMPACT_SHORT[idx] : COMPACT_LONG[idx];
-    if (!short) ArrayPrototypePush(parts, { type: 'literal', value: ' ' });
-    ArrayPrototypePush(parts, { type: 'compact', value: label });
+  if (step !== undefined) {
+    if (!short) ArrayPrototypePush(parts, { type: 'literal', value: step.space });
+    ArrayPrototypePush(parts, { type: 'compact', value: step.label });
   }
   if (scientific) {
-    ArrayPrototypePush(parts, { type: 'exponentSeparator', value: 'E' });
+    ArrayPrototypePush(parts, { type: 'exponentSeparator', value: s.region?.exponent ?? 'E' });
     if (exponent < 0) ArrayPrototypePush(parts, { type: 'exponentMinusSign', value: '-' });
     ArrayPrototypePush(parts, { type: 'exponentInteger', value: String(exponent < 0 ? -exponent : exponent) });
   }
@@ -540,6 +542,28 @@ function splitCurrencySymbol(symbol: string): { currency: string; space: string 
   return { currency: symbol, space: undefined };
 }
 
+/** A unit's words as the region writes them. */
+function unitOf(s: Slots, name: string): UnitData {
+  const base = UNITS[name];
+  const changes = s.region?.units[name];
+  return changes === undefined ? base : { ...base, ...changes };
+}
+
+/** A currency's symbols and names as the region writes them. */
+function currencyOf(s: Slots, code: string): CurrencyData {
+  const base = currencyData(code);
+  const region = s.region;
+  if (region === undefined) return base;
+  const names = region.names[code];
+  return {
+    digits: base.digits,
+    symbol: region.symbols[code] ?? base.symbol,
+    narrow: region.narrows[code] ?? base.narrow,
+    one: names === undefined ? base.one : names[0],
+    other: names === undefined ? base.other : names[1],
+  };
+}
+
 function formatParts(s: Slots, value: unknown): NumberFormatPart[] {
   const parts = formatLatinParts(s, value);
   if (s.numberingSystem === 'latn') return parts;
@@ -556,7 +580,7 @@ function formatLatinParts(s: Slots, value: unknown): NumberFormatPart[] {
     else if (sign === '-') ArrayPrototypePush(parts, { type: 'minusSign', value: '-' });
     else if (sign === '+') ArrayPrototypePush(parts, { type: 'plusSign', value: '+' });
     if (s.style === 'currency' && s.currency !== undefined && s.currencyDisplay !== 'name') {
-      const data = currencyData(s.currency);
+      const data = currencyOf(s, s.currency);
       const raw = s.currencyDisplay === 'code' ? s.currency : s.currencyDisplay === 'narrowSymbol' ? data.narrow : data.symbol;
       const split = splitCurrencySymbol(s.currencyDisplay === 'code' ? s.currency + '\u00a0' : raw);
       // ICU puts its space only before a digit.
@@ -565,13 +589,13 @@ function formatLatinParts(s: Slots, value: unknown): NumberFormatPart[] {
     ArrayPrototypePush(parts, { type: mv.kind === 'nan' ? 'nan' : 'infinity', value: mv.kind === 'nan' ? 'NaN' : '∞' });
     if (s.style === 'percent') ArrayPrototypePush(parts, { type: 'percentSign', value: '%' });
     if (s.style === 'unit' && s.unit !== undefined) {
-      const display = unitDisplayText(UNITS[s.unit], s.unitDisplay, false);
+      const display = unitDisplayText(unitOf(s, s.unit), s.unitDisplay, false);
       if (display.space) ArrayPrototypePush(parts, { type: 'literal', value: ' ' });
       ArrayPrototypePush(parts, { type: 'unit', value: display.text });
     }
     if (s.style === 'currency' && s.currency !== undefined && s.currencyDisplay === 'name') {
       ArrayPrototypePush(parts, { type: 'literal', value: ' ' });
-      ArrayPrototypePush(parts, { type: 'currency', value: currencyData(s.currency).other });
+      ArrayPrototypePush(parts, { type: 'currency', value: currencyOf(s, s.currency).other });
     }
     if (negativeAccounting) ArrayPrototypePush(parts, { type: 'literal', value: ')' });
     return parts;
@@ -590,7 +614,7 @@ function formatLatinParts(s: Slots, value: unknown): NumberFormatPart[] {
   else if (sign === '+') ArrayPrototypePush(parts, { type: 'plusSign', value: '+' });
 
   if (s.style === 'currency' && s.currency !== undefined && s.currencyDisplay !== 'name') {
-    const data = currencyData(s.currency);
+    const data = currencyOf(s, s.currency);
     const raw = s.currencyDisplay === 'code' ? s.currency + '\u00a0' : s.currencyDisplay === 'narrowSymbol' ? data.narrow : data.symbol;
     const split = splitCurrencySymbol(raw);
     ArrayPrototypePush(parts, { type: 'currency', value: split.currency });
@@ -601,13 +625,13 @@ function formatLatinParts(s: Slots, value: unknown): NumberFormatPart[] {
 
   if (s.style === 'percent') ArrayPrototypePush(parts, { type: 'percentSign', value: '%' });
   if (s.style === 'unit' && s.unit !== undefined) {
-    const display = unitDisplayText(UNITS[s.unit], s.unitDisplay, pluralOneFromParts(built.parts));
+    const display = unitDisplayText(unitOf(s, s.unit), s.unitDisplay, pluralOneFromParts(built.parts));
     if (display.space) ArrayPrototypePush(parts, { type: 'literal', value: ' ' });
     ArrayPrototypePush(parts, { type: 'unit', value: display.text });
   }
   if (s.style === 'currency' && s.currency !== undefined && s.currencyDisplay === 'name') {
     ArrayPrototypePush(parts, { type: 'literal', value: ' ' });
-    ArrayPrototypePush(parts, { type: 'currency', value: pluralOneFromParts(built.parts) ? currencyData(s.currency).one : currencyData(s.currency).other });
+    ArrayPrototypePush(parts, { type: 'currency', value: pluralOneFromParts(built.parts) ? currencyOf(s, s.currency).one : currencyOf(s, s.currency).other });
   }
   if (negativeAccounting) ArrayPrototypePush(parts, { type: 'literal', value: ')' });
   return parts;
@@ -641,6 +665,8 @@ function unwrapFormat(thisValue: unknown): Slots {
  */
 function collapsedLength(s: Slots, left: NumberFormatPart[], right: NumberFormatPart[]): number {
   if (s.style !== 'unit' && !(s.style === 'currency' && s.currencyDisplay === 'name')) return 0;
+  // A percent sign is written at both ends.
+  if (s.style === 'unit' && s.unit === 'percent' && s.unitDisplay !== 'long') return 0;
   const type = s.style === 'unit' ? 'unit' : 'currency';
   const last = left[left.length - 1];
   const other = right[right.length - 1];
@@ -649,15 +675,60 @@ function collapsedLength(s: Slots, left: NumberFormatPart[], right: NumberFormat
   return spaced ? 2 : 1;
 }
 
-function bareNumber(parts: NumberFormatPart[], length: number): boolean {
-  for (let i = 0; i < length; i++) {
-    const type = parts[i].type;
-    if (type !== 'integer' && type !== 'group' && type !== 'decimal' && type !== 'fraction' &&
-        type !== 'nan' && type !== 'infinity') {
-      return false;
-    }
-  }
+function isNumberPart(type: string): boolean {
+  return type === 'integer' || type === 'group' || type === 'decimal' || type === 'fraction' ||
+    type === 'nan' || type === 'infinity';
+}
+
+function bareNumber(parts: NumberFormatPart[], from: number, to: number): boolean {
+  for (let i = from; i < to; i++) if (!isNumberPart(parts[i].type)) return false;
   return true;
+}
+
+function writesSymbol(s: Slots): boolean {
+  return s.style === 'percent' || (s.style === 'unit' && s.unit === 'percent' && s.unitDisplay !== 'long') ||
+    (s.style === 'currency' && s.currencyDisplay !== 'name');
+}
+
+function samePart(a: NumberFormatPart, b: NumberFormatPart): boolean {
+  return a.type === b.type && a.value === b.value;
+}
+
+/**
+ * The range with the signs and symbols both ends have written once. ICU does so when they are
+ * more than one character: "200% – 300%", but "-300–200%" and "CA$2.00–3.00".
+ */
+function collapsedAffixes(left: NumberFormatPart[], right: NumberFormatPart[]): NumberFormatPart[] | undefined {
+  let head = 0;
+  while (head < left.length && !isNumberPart(left[head].type)) head++;
+  let tail = 0;
+  while (tail < left.length - head && !isNumberPart(left[left.length - 1 - tail].type)) tail++;
+  let rightHead = 0;
+  while (rightHead < right.length && !isNumberPart(right[rightHead].type)) rightHead++;
+  let rightTail = 0;
+  while (rightTail < right.length - rightHead && !isNumberPart(right[right.length - 1 - rightTail].type)) rightTail++;
+  if (head !== rightHead || tail !== rightTail) return undefined;
+  let width = 0;
+  for (let i = 0; i < head; i++) {
+    if (!samePart(left[i], right[i])) return undefined;
+    // Accounting parentheses count, the space beside a currency code does not.
+    if (left[i].type !== 'literal' || left[i].value === '(') width += left[i].value.length;
+  }
+  for (let i = 1; i <= tail; i++) {
+    if (!samePart(left[left.length - i], right[right.length - i])) return undefined;
+    if (left[left.length - i].type !== 'literal' || left[left.length - i].value === ')') width += left[left.length - i].value.length;
+  }
+  if (width < 2) return undefined;
+  const out: NumberFormatPart[] = [];
+  const add = (part: NumberFormatPart, source: string): void => {
+    ArrayPrototypePush(out, { type: part.type, value: part.value, source });
+  };
+  for (let i = 0; i < head; i++) add(left[i], 'shared');
+  for (let i = head; i < left.length - tail; i++) add(left[i], 'startRange');
+  add({ type: 'literal', value: '–' }, 'shared');
+  for (let i = head; i < right.length - tail; i++) add(right[i], 'endRange');
+  for (let i = right.length - tail; i < right.length; i++) add(right[i], 'shared');
+  return out;
 }
 
 function markSource(parts: NumberFormatPart[], source: string): NumberFormatPart[] {
@@ -683,7 +754,9 @@ function simpleFormat(s: Slots): SimpleFormat | null {
   if (
     !styled || least === undefined || most === undefined || s.notation !== 'standard' ||
     (s.signDisplay !== 'auto' && s.signDisplay !== 'never') || s.useGrouping === 'min2' || s.roundingType !== 'fractionDigits' ||
-    s.roundingIncrement !== 1 || rounding === undefined || s.trailingZeroDisplay !== 'auto' || s.numberingSystem !== 'latn'
+    s.roundingIncrement !== 1 || rounding === undefined || s.trailingZeroDisplay !== 'auto' || s.numberingSystem !== 'latn' ||
+    // The native writer groups by thousands with a comma and writes a point.
+    (s.region !== undefined && (s.region.lakh || s.region.decimal !== '.'))
   ) return null;
   // What stands around a number, from one formatted in full (a unit's name in the plural).
   const parts = formatParts(s, 2);
@@ -743,7 +816,13 @@ export function formatNumberRange(s: Slots, start: unknown, end: unknown, partsM
   }
   const shared = collapsedLength(s, leftParts, rightParts);
   const leftLength = leftParts.length - shared;
-  const sep = bareNumber(leftParts, leftLength) && bareNumber(rightParts, rightParts.length - shared) ? '–' : ' – ';
+  if (shared === 0 && writesSymbol(s)) {
+    const collapsed = collapsedAffixes(leftParts, rightParts);
+    if (collapsed !== undefined) return partsMode ? collapsed : joinParts(collapsed);
+  }
+  // A sign before the second number needs no room.
+  const right0 = rightParts[0].type === 'minusSign' ? 1 : 0;
+  const sep = bareNumber(leftParts, 0, leftLength) && bareNumber(rightParts, right0, rightParts.length - shared) ? '–' : ' – ';
   const out: NumberFormatPart[] = [];
   for (let i = 0; i < leftLength; i++) {
     ArrayPrototypePush(out, { type: leftParts[i].type, value: leftParts[i].value, source: 'startRange' });

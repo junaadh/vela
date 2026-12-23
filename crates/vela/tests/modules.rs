@@ -71,7 +71,7 @@ fn declarations_type_javascript() {
     let add = ir
         .functions
         .iter()
-        .find(|function| function.name.ends_with(":add"))
+        .find(|function| function.name.ends_with(":add") && !built_in(&function.name))
         .unwrap();
     assert!(add.blocks.iter().any(|block| {
         matches!(

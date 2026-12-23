@@ -6,18 +6,19 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | | tests |
 |---|---|
 | total | 52505 |
-| pass | 44269 |
+| pass | 44323 |
 | skip | 1125 |
-| fail or not run | 7111 |
+| fail or not run | 7057 |
 
-## Commonest failures under test/intl402/DurationFormat (last report)
+## Commonest failures under test/intl402/PluralRules (last report)
 
 | tests | reason | e.g. |
 |---|---|---|
-| 2 | runtime TestNError: Expected a TypeError to be thrown but no exception was thrown at all | intl402/DurationFormat/constructor-locales-invalid.js |
-| 1 | runtime TestNError: Actual [] and expected [sr] should have the same contents. | intl402/DurationFormat/supportedLocalesOf/locales-specific.js |
-| 1 | runtime TestNError: Duration is {"":N,"":N,"":N,"":N} Expected SameValue(«», «») to be true | intl402/DurationFormat/prototype/format/digital-style-with-hours-display-auto-with-zero-hour.js |
-| 1 | runtime TestNError: Object with length Expected SameValue(«», «») to be true | intl402/DurationFormat/constructor-locales-valid.js |
+| 2 | runtime TypeError: Cannot convert a BigInt value to a number | intl402/PluralRules/prototype/select/bigint.js |
+| 1 | runtime TestNError: Actual [one, other] and expected [zero, one, two, few, many, other] should have the same contents. pluralCategories orde | intl402/PluralRules/prototype/resolvedOptions/plural-categories-order.js |
+| 1 | runtime TestNError: N.N as a String rounds up to N Expected SameValue(«», «») to be true | intl402/PluralRules/prototype/select/string-rounding-mode.js |
+| 1 | runtime TestNError: standard notation: N Expected SameValue(«», «») to be true | intl402/PluralRules/prototype/select/notation.js |
+| 1 | runtime TypeError: undefined is not a constructor | intl402/PluralRules/proto-from-ctor-realm.js |
 
 ## By area
 
@@ -101,8 +102,8 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | intl402/ListFormat | 53 | 0 | 81 |
 | intl402/Locale | 0 | 0 | 191 |
 | intl402/Number | 4 | 0 | 7 |
-| intl402/NumberFormat | 200 | 0 | 253 |
-| intl402/PluralRules | 2 | 0 | 58 |
+| intl402/NumberFormat | 204 | 0 | 253 |
+| intl402/PluralRules | 52 | 0 | 58 |
 | intl402/RelativeTimeFormat | 66 | 0 | 80 |
 | intl402/Segmenter | 48 | 0 | 79 |
 | intl402/String | 8 | 0 | 19 |
