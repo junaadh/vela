@@ -985,3 +985,10 @@ fn atomics_match_node() {
 fn reflect_set_lets_a_setters_error_through() {
     agree_with_file("reflect_set_errors.cjs");
 }
+
+/// What `new URL` and its kin throw, thrown by C++ in Node.
+#[cfg(feature = "node")]
+#[test]
+fn url_errors_match_node() {
+    agree_with_file("url_errors.cjs");
+}

@@ -1,0 +1,73 @@
+[
+ [
+  "TypeError: Invalid URL",
+  [
+   "code",
+   "input"
+  ],
+  "x",
+  null,
+  [
+   "TypeError: Invalid URL",
+   "at new URL",
+   "at alone"
+  ],
+  false,
+  true,
+  "TypeError: Invalid URL\n  code: 'ERR_INVALID_URL',\n  input: 'x'\n}"
+ ],
+ [
+  "TypeError: Invalid URL",
+  [
+   "code",
+   "input",
+   "base"
+  ],
+  "x",
+  "y:",
+  [
+   "TypeError: Invalid URL",
+   "at new URL",
+   "at based"
+  ],
+  false,
+  true,
+  "TypeError: Invalid URL\n  code: 'ERR_INVALID_URL',\n  input: 'x',\n  base: 'y:'\n}"
+ ],
+ [
+  "TypeError: Invalid URL",
+  [
+   "code",
+   "input",
+   "base"
+  ],
+  "http://a b",
+  "http://a/",
+  [
+   "TypeError: Invalid URL",
+   "at new URL",
+   "at onURL"
+  ],
+  false,
+  true,
+  "TypeError: Invalid URL\n  code: 'ERR_INVALID_URL',\n  input: 'http://a b',\n  base: 'http://a/'\n}"
+ ],
+ [
+  "TypeError: Invalid URL",
+  [
+   "code",
+   "input",
+   "base"
+  ],
+  "\\c",
+  "a b",
+  [
+   "TypeError: Invalid URL",
+   "at new URL",
+   "at pathToFileURL"
+  ],
+  false,
+  true,
+  "TypeError: Invalid URL\n  code: 'ERR_INVALID_URL',\n  input: '\\\\c',\n  base: 'a b'\n}"
+ ]
+]

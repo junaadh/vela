@@ -54,6 +54,7 @@ const {
   ArrayPrototypeMap,
   ArrayPrototypePush,
   Boolean,
+  ErrorCaptureStackTrace,
   Int8Array,
   IteratorPrototype,
   Number,
@@ -75,6 +76,7 @@ const {
   Symbol,
   SymbolIterator,
   SymbolToStringTag,
+  TypeError,
   TypedArrayPrototypeGetBuffer,
   TypedArrayPrototypeGetByteLength,
   TypedArrayPrototypeGetByteOffset,
@@ -201,12 +203,23 @@ function lazyPercentDecode(input: Uint8Array): Uint8Array {
 // (ada's offsets of the URL it gave) as Node's does; where Node's C++ throws
 // ERR_INVALID_URL, the host function gives undefined and the error is thrown here.
 const urlComponents = new Uint32Array(9);
+
+/** Node's ThrowInvalidURL: a plain TypeError, whose stack does not have the code. It starts at `binding`'s caller. */
+function invalidURL(input: string, base: string | undefined, binding: Function): TypeError {
+  const error: TypeError & { code?: string; input?: string; base?: string } = new TypeError('Invalid URL');
+  error.code = 'ERR_INVALID_URL';
+  error.input = input;
+  if (base !== undefined) error.base = base;
+  ErrorCaptureStackTrace(error, binding);
+  return error;
+}
+
 const bindingUrl = {
   urlComponents,
   parse(input: string, base: string | undefined, raiseException: boolean): string | undefined {
     const href = bindingParse(urlComponents, input, base);
     if (href === undefined && raiseException) {
-      throw new ERR_INVALID_URL(input, base);
+      throw invalidURL(input, base, bindingUrl.parse);
     }
     return href;
   },
@@ -219,7 +232,7 @@ const bindingUrl = {
   pathToFileURL(input: string, windows: boolean, hostname: string | undefined): string {
     const href = bindingPathToFileURL(urlComponents, input, windows, hostname);
     if (href === undefined) {
-      throw new ERR_INVALID_URL(input);
+      throw invalidURL(input, hostname, bindingUrl.pathToFileURL);
     }
     return href;
   },
