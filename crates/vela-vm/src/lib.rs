@@ -4731,21 +4731,21 @@ impl Vm {
         Ok((pc, base, top))
     }
 
-    /// Direct `Generator.prototype.next`: swaps straight into a resumable sync generator
-    /// of this program without pushing `generatorMethods.next`'s frame.
+    /// Direct `Generator.prototype.next` with the argument value already read: swaps
+    /// straight into a resumable sync generator of this program.
     #[allow(clippy::too_many_arguments)]
     #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
-    fn resume_generator_next(
+    pub(crate) fn resume_generator_next_direct(
         &mut self,
         program: &Program,
         generator: Val,
-        argc: usize,
+        value: Val,
         dst: u16,
         ret_pc: usize,
         base: usize,
         top: usize,
         limits: &Limits,
-    ) -> Result<Option<Made>, RunError> {
+    ) -> Result<Option<(usize, usize, usize)>, RunError> {
         if self.frames.len() + self.outer_depth >= limits.call_depth {
             return Err(RunError::CallLimit);
         }
@@ -4761,9 +4761,28 @@ impl Vm {
         {
             return Ok(None);
         }
+        self.resume(index, value, Val::num(0.0), dst, ret_pc, base, top).map(Some)
+    }
+
+    /// Direct `Generator.prototype.next`: swaps straight into a resumable sync generator
+    /// of this program without pushing `generatorMethods.next`'s frame.
+    #[allow(clippy::too_many_arguments)]
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    fn resume_generator_next(
+        &mut self,
+        program: &Program,
+        generator: Val,
+        argc: usize,
+        dst: u16,
+        ret_pc: usize,
+        base: usize,
+        top: usize,
+        limits: &Limits,
+    ) -> Result<Option<Made>, RunError> {
         let value = if argc > 0 { self.regs[top] } else { Val::UNDEFINED };
-        let (pc, base, top) = self.resume(index, value, Val::num(0.0), dst, ret_pc, base, top)?;
-        Ok(Some(Made::Entered { pc, base, top }))
+        Ok(self
+            .resume_generator_next_direct(program, generator, value, dst, ret_pc, base, top, limits)?
+            .map(|(pc, base, top)| Made::Entered { pc, base, top }))
     }
 
     /// Runs task `index`, which is suspended, sending `value` with `mode`.

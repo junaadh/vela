@@ -70,6 +70,8 @@ struct Pattern {
     flags: Box<[u16]>,
     regex: regress::Regex,
     unicode: bool,
+    global: bool,
+    sticky_or_indices: bool,
     starts: Option<Starts>,
     /// What matches it instead of `regex`, if it is simple enough.
     sequence: Option<Sequence>,
@@ -568,6 +570,8 @@ impl Heap {
         let pattern = Pattern {
             regex,
             unicode: text.contains(['u', 'v']),
+            global: text.contains('g'),
+            sticky_or_indices: text.contains(['y', 'd']),
             starts: Starts::of(&source, &text),
             sequence: Sequence::of(&source, &text),
             source: (*source).into(),
@@ -734,7 +738,7 @@ impl Heap {
             }
             return Ok(Some(0));
         }
-        let Some(matcher) = self.matcher(pool, pattern).filter(|matcher| matcher.global || !every) else {
+        let Some(matcher) = self.matcher(pattern).filter(|matcher| matcher.global || !every) else {
             return Ok(None);
         };
         let mut captures = 0usize;
@@ -905,7 +909,7 @@ impl Heap {
     }
 
     /// How to match with `regexp`, if it is as `regexp_plain` tells and has no `y` or `d`.
-    fn matcher(&self, pool: Pool<'_>, regexp: Val) -> Option<Matcher> {
+    fn matcher(&self, regexp: Val) -> Option<Matcher> {
         // Its structure is that of a `RegExp` just made, so it is not frozen either.
         if !self.regexp_plain(regexp, self.intrinsics[super::REGEXP_GUARD], self.intrinsics[super::PLAIN_REGEXP]) {
             return None;
@@ -914,16 +918,12 @@ impl Heap {
             return None;
         };
         let start = self.objects.get(index)?.start as usize;
-        let [last, pattern, _, flags] = self.slots.data[start..start + 4] else {
-            return None;
-        };
-        let V::Str(flags) = flags.unpack() else {
+        let [last, pattern, _, _] = self.slots.data[start..start + 4] else {
             return None;
         };
         let last = last.as_num()?;
-        let flags = super::units(pool, self, flags).wide();
-        let has = |flag: u8| flags.contains(&u16::from(flag));
-        (!has(b'y') && !has(b'd')).then(|| Matcher { start, last, pattern, global: has(b'g') })
+        let compiled = self.regexps.items.get(pattern.as_num().filter(|&n| n >= 0.0)? as usize)?;
+        (!compiled.sticky_or_indices).then(|| Matcher { start, last, pattern, global: compiled.global })
     }
 
     /// `Heap::direct_call` for `replace` and `replaceAll` with a text.
@@ -981,7 +981,7 @@ impl Heap {
         let V::Str(text) = subject.unpack() else {
             return Ok(None);
         };
-        let Some(Matcher { pattern, .. }) = self.matcher(pool, sep) else {
+        let Some(Matcher { pattern, .. }) = self.matcher(sep) else {
             return Ok(None);
         };
         if !self.plain_species(
@@ -1003,11 +1003,13 @@ impl Heap {
             return self.new_array(std::iter::once(subject)).map(Some);
         }
         let limit = limit as usize;
-        let mut ranges: Vec<Option<std::ops::Range<usize>>> = Vec::new();
+        // Reuse `replace_matches` as flat `[start, end, ...]` pairs (`usize::MAX` for missing capture).
+        let mut ranges = std::mem::take(&mut self.replace_matches);
+        ranges.clear();
         let mut last_found: Option<Found> = None;
         let mut p = 0usize;
         let mut stopped = false;
-        self.regexp_search(pool, pattern, subject, 0, |found| {
+        let searched = self.regexp_search(pool, pattern, subject, 0, |found| {
             let q = found.range.start;
             if q >= size {
                 return false;
@@ -1017,8 +1019,9 @@ impl Heap {
                 last_found = Some(found);
                 return true;
             }
-            ranges.push(Some(p..q));
-            if ranges.len() == limit {
+            ranges.push(p);
+            ranges.push(q);
+            if ranges.len() / 2 == limit {
                 last_found = Some(found);
                 stopped = true;
                 return false;
@@ -1026,8 +1029,17 @@ impl Heap {
             p = e;
             let mut hit_limit = false;
             for group in found.captures() {
-                ranges.push(group.clone());
-                if ranges.len() == limit {
+                match group {
+                    Some(range) => {
+                        ranges.push(range.start);
+                        ranges.push(range.end);
+                    }
+                    None => {
+                        ranges.push(usize::MAX);
+                        ranges.push(usize::MAX);
+                    }
+                }
+                if ranges.len() / 2 == limit {
                     hit_limit = true;
                     break;
                 }
@@ -1038,21 +1050,46 @@ impl Heap {
                 return false;
             }
             true
-        })?;
+        });
+        if let Err(error) = searched {
+            self.put_replace_matches(ranges);
+            return Err(error);
+        }
         if let Some(found) = &last_found {
             self.remember_legacy(subject, found);
         }
         if !stopped {
-            ranges.push(Some(p..size));
+            ranges.push(p);
+            ranges.push(size);
         }
-        let mut items = Vec::with_capacity(ranges.len());
-        for range in ranges {
-            items.push(match range {
-                Some(range) => self.substring(pool, text, range.start, range.end)?,
-                None => Val::UNDEFINED,
-            });
+        let count = ranges.len() / 2;
+        let out = self.new_array_reserving(std::iter::empty(), count);
+        let out = match out {
+            Ok(out) => out,
+            Err(error) => {
+                self.put_replace_matches(ranges);
+                return Err(error);
+            }
+        };
+        for pair in ranges.chunks_exact(2) {
+            let item = if pair[0] == usize::MAX {
+                Val::UNDEFINED
+            } else {
+                match self.substring(pool, text, pair[0], pair[1]) {
+                    Ok(item) => item,
+                    Err(error) => {
+                        self.put_replace_matches(ranges);
+                        return Err(error);
+                    }
+                }
+            };
+            if let Err(error) = self.push_item(out, item) {
+                self.put_replace_matches(ranges);
+                return Err(error);
+            }
         }
-        self.new_array(items.into_iter()).map(Some)
+        self.put_replace_matches(ranges);
+        Ok(Some(out))
     }
 
     /// `Heap::direct_call` for `String.prototype.search` with a plain `RegExp`.
@@ -1060,7 +1097,7 @@ impl Heap {
         if !matches!(subject.unpack(), V::Str(_)) {
             return Ok(None);
         }
-        let Some(Matcher { pattern, .. }) = self.matcher(pool, regexp) else {
+        let Some(Matcher { pattern, .. }) = self.matcher(regexp) else {
             return Ok(None);
         };
         let Some(found) = self.regexp_first(pool, pattern, subject, 0)? else {
@@ -1078,7 +1115,7 @@ impl Heap {
         let V::Str(text) = subject.unpack() else {
             return Ok(None);
         };
-        let Some(Matcher { start, last, pattern, global }) = self.matcher(pool, regexp) else {
+        let Some(Matcher { start, last, pattern, global }) = self.matcher(regexp) else {
             return Ok(None);
         };
         if global && direct == Direct::StringMatch {

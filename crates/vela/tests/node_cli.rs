@@ -1190,6 +1190,13 @@ fn temporal_reads_and_throws_in_nodes_order() {
     fixture_agrees("temporal_getters", include_str!("fixtures/temporal_getters.txt"));
 }
 
+/// Built-in getters, `next` of a generator and `split`, where the VM skips steps. The
+/// expected output is Node's.
+#[test]
+fn getters_generators_and_split_are_nodes() {
+    fixture_agrees("getters_generators_split", include_str!("fixtures/getters_generators_split.txt"));
+}
+
 /// `structuredClone` refuses `Intl` objects, iterators and async generators. The expected
 /// output is Node's.
 #[test]

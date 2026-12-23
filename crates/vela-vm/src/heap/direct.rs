@@ -169,6 +169,13 @@ pub(crate) enum Direct {
     StringSearch,
     /// `Generator.prototype.next` directly into `Vm::resume`.
     GeneratorNext,
+    /// `IteratorBase.prototype[Symbol.iterator]`: returns `this`.
+    ReturnThis,
+    /// `TypedArray.prototype.length`, `byteLength`, `byteOffset` and `ArrayBuffer.prototype.byteLength`.
+    TypedLength,
+    TypedByteLength,
+    TypedByteOffset,
+    BufferByteLength,
     /// Every function with a native body: see `Vm::call_body`.
     Body,
 }
@@ -308,7 +315,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 178] = [
+const ALL: [Direct; 183] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -487,6 +494,11 @@ const ALL: [Direct; 178] = [
     Direct::DateUtc(5),
     Direct::DateUtc(6),
     Direct::DateUtc(7),
+    Direct::ReturnThis,
+    Direct::TypedLength,
+    Direct::TypedByteLength,
+    Direct::TypedByteOffset,
+    Direct::BufferByteLength,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -527,7 +539,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125
     126 127 128 129 130 131 132 133 134 135 136 137 138 139 140
     141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169
-    170 171 172 173 174 175 176 177
+    170 171 172 173 174 175 176 177 178 179 180 181 182
 );
 
 impl Heap {
@@ -648,6 +660,16 @@ impl Heap {
                 _ => None,
             },
             Direct::DateUtc(field) => self.date_value(target).and_then(Val::as_num).map(|t| Val::num(super::date::utc_field(t, field))),
+            Direct::ReturnThis => Some(target),
+            Direct::TypedLength => self.typed_array(target).map(|(view, _)| Val::num(f64::from(view.length))),
+            Direct::TypedByteLength => self.typed_array(target).map(|(view, kind)| Val::num((view.length as usize * kind.size()) as f64)),
+            Direct::TypedByteOffset => self.typed_array(target).map(|(view, _)| {
+                Val::num(if self.view_out_of_bounds(&view) { 0.0 } else { f64::from(view.offset) })
+            }),
+            Direct::BufferByteLength => (!self.is_shared_buffer(target))
+                .then(|| self.buffer_len(target))
+                .flatten()
+                .map(|len| Val::num(len as f64)),
             Direct::NewRegExp | Direct::NewDate | Direct::NewPromise | Direct::NewMap | Direct::NewSet | Direct::NewWeakMap | Direct::NewWeakSet => None,
             // `Vm::make_call` does these.
             Direct::Call
@@ -2397,6 +2419,17 @@ impl Heap {
         let rec = self.object(index)?;
         if rec.proxy != NO_PROXY {
             return Ok(None);
+        }
+        // Fast path for plain `Map` / `Set`: `mapStore`/`setStore` is slot 0 of the template shape.
+        let template = match kind {
+            MAP_STORE => self.intrinsics[PLAIN_MAP],
+            SET_STORE => self.intrinsics[PLAIN_SET],
+            _ => Val::UNDEFINED,
+        };
+        if let V::Object(tmpl) = template.unpack()
+            && self.objects.items[tmpl as usize].shape == rec.shape
+        {
+            return Ok(Some(self.slots.data[rec.start as usize]));
         }
         let atom = self.key(pool, self.intrinsics[kind])?;
         Ok(self.shapes.property(rec.shape, atom).map(|(slot, _)| self.slots.data[(rec.start + slot) as usize]))

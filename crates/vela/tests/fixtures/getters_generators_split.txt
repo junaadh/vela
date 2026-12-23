@@ -1,0 +1,50 @@
+loop [0,1,2,0,1,2,0,1,2]
+next args [{"value":1,"done":false},{"value":2,"done":false},{"value":"u","done":true},{"value":"u","done":true}]
+running throws TypeError
+throwing 3
+wrong receiver throws TypeError
+recursion throws RangeError
+iterator self [true,1,"u","[Symbol.iterator]",0]
+size [2,1,1,0,9,8,2]
+size wrong throws TypeError
+size proxy throws TypeError
+size weak throws TypeError
+size set as map throws TypeError
+lengths [2,3,1,2,2]
+bytes [8,8,3,6,8]
+offsets [4,0,2,4]
+length wrong throws TypeError
+bytes wrong throws TypeError
+bytes shared throws TypeError
+resize [[8,2,4,2,3,6,2],[4,0,0,0,1,2,2],[1,0,0,0,0,0,0],[16,2,4,2,7,14,2]]
+detached [[8,3,2],0,0,0,0]
+patched [2,"p",2]
+borrowed getter throws TypeError
+strings 2024-01-02 ["u","M01","iso8601","u","u","u"]
+strings 2024-01-02[u-ca=japanese] ["reiwa","M01","japanese","u","u",6]
+strings 2024-05-02[u-ca=chinese] ["u","M03","chinese","u","u","u"]
+strings 2024-01-02T00:00:00 ["u","M01","iso8601","u","u","u"]
+strings 1970-01-01T00:00:00+00:00[UTC] ["u","M01","iso8601","+00:00","UTC","u"]
+strings 1970-01-01T05:30:00+05:30[Asia/Kolkata] ["u","M01","iso8601","+05:30","Asia/Kolkata","u"]
+strings 1969-12-31T20:30:00-03:30[-03:30] ["u","M12","iso8601","-03:30","-03:30","u"]
+strings 1969-12-31T23:15:30-00:45[Africa/Monrovia] ["u","M12","iso8601","-00:44:30","Africa/Monrovia","u"]
+strings 1969-12-31T21:00:00-03:00[America/Argentina/ComodRivadavia] ["u","M12","iso8601","-03:00","America/Argentina/ComodRivadavia","u"]
+strings 2024-02 ["u","M02","iso8601","u","u","u"]
+strings 02-29 ["u","M02","iso8601","u","u","u"]
+strings 2024-01-02 ["u","M01","iso8601","u","u","u"]
+strings 2024-01-02[u-ca=japanese] ["reiwa","M01","japanese","u","u",6]
+strings 2024-05-02[u-ca=chinese] ["u","M03","chinese","u","u","u"]
+strings 2024-01-02T00:00:00 ["u","M01","iso8601","u","u","u"]
+strings 1970-01-01T00:00:00+00:00[UTC] ["u","M01","iso8601","+00:00","UTC","u"]
+strings 1970-01-01T05:30:00+05:30[Asia/Kolkata] ["u","M01","iso8601","+05:30","Asia/Kolkata","u"]
+strings 1969-12-31T20:30:00-03:30[-03:30] ["u","M12","iso8601","-03:30","-03:30","u"]
+strings 1969-12-31T23:15:30-00:45[Africa/Monrovia] ["u","M12","iso8601","-00:44:30","Africa/Monrovia","u"]
+strings 1969-12-31T21:00:00-03:00[America/Argentina/ComodRivadavia] ["u","M12","iso8601","-03:00","America/Argentina/ComodRivadavia","u"]
+strings 2024-02 ["u","M02","iso8601","u","u","u"]
+strings 02-29 ["u","M02","iso8601","u","u","u"]
+one site ["iso8601M01","japaneseM01","chineseM03","iso8601M01","iso8601M01","iso8601M01","iso8601M12","iso8601M12","iso8601M12","iso8601M02","iso8601M02"]
+one site ["iso8601M01","japaneseM01","chineseM03","iso8601M01","iso8601M01","iso8601M01","iso8601M12","iso8601M12","iso8601M12","iso8601M02","iso8601M02"]
+split [["the","quick","brown","fox"],["the ","q","u","uick brown fox"],["the quick br","wn f"],[""],[],["","","",""],["a","b","c"],["a",""],[]]
+search [12,-1,12,12,-1,"o"]
+replace ["the quick brOwn fOx","the quick brown fox","the quick brown fox","1 quick brown fox","the 2uick brown fox","the quick brown fox"]
+lastIndex ["the quick brown fox",0]

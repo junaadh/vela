@@ -357,15 +357,39 @@ fn duration_property(value: &Duration, id: u32) -> Property {
     }
 }
 
-/// Fast getter function pointer for primitive properties of a hosted Temporal value.
-/// Returns `None` for string/BigInt properties, which use the JS/host path.
+/// Formats a whole-minute UTC offset in nanoseconds as `±HH:MM` on the stack.
+fn fast_offset(ns: i64) -> FastGet {
+    if ns % 60_000_000_000 != 0 {
+        return FastGet::Miss;
+    }
+    let sign = if ns < 0 { b'-' } else { b'+' };
+    let mins = (ns / 60_000_000_000).unsigned_abs();
+    let h = mins / 60;
+    let m = mins % 60;
+    if h >= 100 {
+        return FastGet::Miss;
+    }
+    let mut buf = [0u8; 16];
+    buf[0] = sign;
+    buf[1] = b'0' + (h / 10) as u8;
+    buf[2] = b'0' + (h % 10) as u8;
+    buf[3] = b':';
+    buf[4] = b'0' + (m / 10) as u8;
+    buf[5] = b'0' + (m % 10) as u8;
+    FastGet::Bytes(buf, 6)
+}
+
+/// Fast getter function pointer for primitive and short-string properties of a hosted
+/// Temporal value. Returns `None` for BigInt properties, which use the JS/host path.
 fn fast_getter(of: u32, id: u32) -> Option<FastGetter> {
     macro_rules! date_get {
         ($T:ty) => {
             match id {
+                0 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| v.era().map_or(FastGet::Undefined, |e| FastGet::bytes(e.as_bytes())))),
                 1 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| v.era_year().map_or(FastGet::Undefined, |y| FastGet::Number(y.into())))),
                 2 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.year().into()))),
                 3 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.month().into()))),
+                4 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::bytes(v.month_code().as_str().as_bytes()))),
                 5 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.day().into()))),
                 6 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.day_of_week().into()))),
                 7 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.day_of_year().into()))),
@@ -376,6 +400,7 @@ fn fast_getter(of: u32, id: u32) -> Option<FastGetter> {
                 12 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.days_in_year().into()))),
                 13 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.months_in_year().into()))),
                 14 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Bool(v.in_leap_year()))),
+                15 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::bytes(v.calendar().identifier().as_bytes()))),
                 _ => None,
             }
         };
@@ -401,8 +426,10 @@ fn fast_getter(of: u32, id: u32) -> Option<FastGetter> {
             0..=15 => date_get!(ZonedDateTime),
             16..=21 => time_get!(ZonedDateTime),
             22 => Some(|a| a.downcast_ref::<ZonedDateTime>().map_or(FastGet::Miss, |v| FastGet::Number(v.epoch_milliseconds() as f64))),
+            24 => Some(|a| a.downcast_ref::<ZonedDateTime>().map_or(FastGet::Miss, |v| fast_offset(v.offset_nanoseconds()))),
             25 => Some(|a| a.downcast_ref::<ZonedDateTime>().map_or(FastGet::Miss, |v| FastGet::Number(v.offset_nanoseconds() as f64))),
             26 => Some(|a| a.downcast_ref::<ZonedDateTime>().map_or(FastGet::Miss, |v| v.hours_in_day().map_or(FastGet::Miss, FastGet::Number))),
+            27 => Some(|a| a.downcast_ref::<ZonedDateTime>().map_or(FastGet::Miss, |v| v.time_zone().identifier().map_or(FastGet::Miss, |id| FastGet::bytes(id.as_bytes())))),
             _ => None,
         },
         DURATION => match id {
@@ -425,17 +452,22 @@ fn fast_getter(of: u32, id: u32) -> Option<FastGetter> {
             _ => None,
         },
         YEAR_MONTH => match id {
+            0 => Some(|a| a.downcast_ref::<PlainYearMonth>().map_or(FastGet::Miss, |v| v.era().map_or(FastGet::Undefined, |e| FastGet::bytes(e.as_bytes())))),
             1 => Some(|a| a.downcast_ref::<PlainYearMonth>().map_or(FastGet::Miss, |v| v.era_year().map_or(FastGet::Undefined, |y| FastGet::Number(y.into())))),
             2 => Some(|a| a.downcast_ref::<PlainYearMonth>().map_or(FastGet::Miss, |v| FastGet::Number(v.year().into()))),
             3 => Some(|a| a.downcast_ref::<PlainYearMonth>().map_or(FastGet::Miss, |v| FastGet::Number(v.month().into()))),
+            4 => Some(|a| a.downcast_ref::<PlainYearMonth>().map_or(FastGet::Miss, |v| FastGet::bytes(v.month_code().as_str().as_bytes()))),
             11 => Some(|a| a.downcast_ref::<PlainYearMonth>().map_or(FastGet::Miss, |v| FastGet::Number(v.days_in_month().into()))),
             12 => Some(|a| a.downcast_ref::<PlainYearMonth>().map_or(FastGet::Miss, |v| FastGet::Number(v.days_in_year().into()))),
             13 => Some(|a| a.downcast_ref::<PlainYearMonth>().map_or(FastGet::Miss, |v| FastGet::Number(v.months_in_year().into()))),
             14 => Some(|a| a.downcast_ref::<PlainYearMonth>().map_or(FastGet::Miss, |v| FastGet::Bool(v.in_leap_year()))),
+            15 => Some(|a| a.downcast_ref::<PlainYearMonth>().map_or(FastGet::Miss, |v| FastGet::bytes(v.calendar_id().as_bytes()))),
             _ => None,
         },
         MONTH_DAY => match id {
+            4 => Some(|a| a.downcast_ref::<PlainMonthDay>().map_or(FastGet::Miss, |v| FastGet::bytes(v.month_code().as_str().as_bytes()))),
             5 => Some(|a| a.downcast_ref::<PlainMonthDay>().map_or(FastGet::Miss, |v| FastGet::Number(v.day().into()))),
+            15 => Some(|a| a.downcast_ref::<PlainMonthDay>().map_or(FastGet::Miss, |v| FastGet::bytes(v.calendar_id().as_bytes()))),
             _ => None,
         },
         _ => None,

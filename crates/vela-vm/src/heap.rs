@@ -3112,7 +3112,7 @@ impl Heap {
         if function == Val::UNDEFINED {
             return Ok(Val::UNDEFINED);
         }
-        if let Some(value) = self.fast_getter(function, receiver) {
+        if let Some(value) = self.fast_getter(function, receiver)? {
             return Ok(value);
         }
         self.pending = Some(Pending::getter(function, receiver));

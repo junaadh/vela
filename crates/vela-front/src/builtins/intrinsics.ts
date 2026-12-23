@@ -262,5 +262,10 @@ const directFunctions: unknown[] = [
   Date.prototype.getUTCMinutes,
   Date.prototype.getUTCSeconds,
   Date.prototype.getUTCMilliseconds,
+  IteratorBase.prototype[Symbol.iterator],
+  Object.getOwnPropertyDescriptor(TypedArray.prototype, "length")?.get,
+  Object.getOwnPropertyDescriptor(TypedArray.prototype, "byteLength")?.get,
+  Object.getOwnPropertyDescriptor(TypedArray.prototype, "byteOffset")?.get,
+  Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")?.get,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

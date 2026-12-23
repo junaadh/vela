@@ -1942,12 +1942,44 @@ handler! {
             _ => slow!(op_get_prop_slow),
         };
         if cx.vm.heap.direct(func).is_some() {
-            slow!(op_get_prop_slow)
+            slow!(op_get_direct)
         }
         let Some(entry) = enter_with(cx, func, captures, &[], pc + 1, dst.into()) else { slow!(op_get_prop_slow) };
         cx.vm.this_arg = target;
         refresh!();
         next!(entry)
+    }
+}
+
+handler! {
+    /// `get.prop` whose cache finds a direct built-in getter (`Map.prototype.size`,
+    /// `TypedArray.prototype.length`, `byteLength`, ...): runs its leaf directly.
+    #[inline(never)]
+    fn op_get_direct(code, pc, cx) {
+        decode!(Insn::GetProp { dst, site });
+        check!(dst);
+        let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_get_prop_slow) };
+        let target = r!(s.obj);
+        let Some(getter) = cx.vm.heap.getter_cached(target, s.ic) else { slow!(op_get_prop_slow) };
+        let func = match getter.unpack() {
+            V::Fn(func) => func,
+            V::Closure(index) => match cx.vm.heap.closure(index) {
+                Some(rec) => rec.func,
+                None => slow!(op_get_prop_slow),
+            },
+            _ => slow!(op_get_prop_slow),
+        };
+        let Some(Entry { leaf: Some(leaf), .. }) = cx.vm.heap.direct(func) else { slow!(op_get_prop_slow) };
+        let got = leaf(&mut cx.vm.heap, cx.program.pool(), target, &[]);
+        if got != Val::UNINIT {
+            w!(dst, got);
+            safepoint!();
+            next!(pc + 1)
+        }
+        if let Some(error) = cx.vm.heap.failed.take() {
+            fail!(error)
+        }
+        slow!(op_get_prop_slow)
     }
 }
 
@@ -1962,9 +1994,14 @@ handler! {
         let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_get_prop_slow) };
         let target = r!(s.obj);
         let Some(getter) = cx.vm.heap.getter_cached(target, s.ic) else { slow!(op_get_prop_slow) };
-        if let Some(value) = cx.vm.heap.fast_getter(getter, target) {
-            w!(dst, value);
-            next!(pc + 1)
+        match cx.vm.heap.fast_getter(getter, target) {
+            Ok(Some(value)) => {
+                w!(dst, value);
+                safepoint!();
+                next!(pc + 1)
+            }
+            Ok(None) => {}
+            Err(error) => fail!(error),
         }
         let V::Closure(index) = getter.unpack() else { slow!(op_get_prop_slow) };
         let Some(rec) = cx.vm.heap.closure(index) else { slow!(op_get_prop_slow) };
@@ -2594,6 +2631,36 @@ handler! {
         cx.vm.heap.construct_call = true;
         safepoint!();
         next!(pc + 1)
+    }
+}
+
+handler! {
+    /// `gen.next(v)`: swaps straight into a resumable sync generator without `pass_args`
+    /// or `Vm::make_call`.
+    #[inline(never)]
+    fn op_call_gen_next(code, pc, cx) {
+        let Call { this, args, dst, .. } = cx.call;
+        let ops = &cx.program.operands;
+        let at = args as usize;
+        let value = match ops.get(at) {
+            Some(&argc) if argc > 0 => match ops.get(at + 1) {
+                Some(&slot) => r!(slot),
+                None => slow!(op_make_call),
+            },
+            Some(_) => Val::UNDEFINED,
+            None => slow!(op_make_call),
+        };
+        cx.vm.fault_pc = pc;
+        match cx.vm.resume_generator_next_direct(cx.program, this, value, dst, pc + 1, cx.base, cx.top, &cx.limits) {
+            Ok(Some((next_pc, next_base, next_top))) => {
+                cx.base = next_base;
+                cx.top = next_top;
+                refresh!();
+                next!(next_pc)
+            }
+            Ok(None) => slow!(op_make_call),
+            Err(error) => fail!(error),
+        }
     }
 }
 
@@ -3909,6 +3976,10 @@ handlers! {
             Some(Entry { direct: Direct::Body, .. }) => {
                 cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
                 slow!(op_call_body)
+            }
+            Some(Entry { direct: Direct::GeneratorNext, .. }) => {
+                cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
+                slow!(op_call_gen_next)
             }
             Some(_) => None,
         };

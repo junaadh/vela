@@ -34,7 +34,22 @@ pub enum FastGet {
     Number(f64),
     Bool(bool),
     Undefined,
+    /// Short ASCII bytes inline on the stack (no heap `String` allocation).
+    Bytes([u8; 16], u8),
     Miss,
+}
+
+impl FastGet {
+    /// Packs `bytes` into `FastGet::Bytes` when ASCII/Latin-1 and at most 16 bytes, else `Miss`.
+    #[inline]
+    pub fn bytes(bytes: &[u8]) -> Self {
+        if bytes.len() > 16 || !bytes.is_ascii() {
+            return Self::Miss;
+        }
+        let mut buf = [0u8; 16];
+        buf[..bytes.len()].copy_from_slice(bytes);
+        Self::Bytes(buf, bytes.len() as u8)
+    }
 }
 
 /// Reads a primitive field directly from a hosted value, with no host boundary or allocation.
@@ -125,19 +140,21 @@ impl Heap {
 
     /// Runs a fast getter attached to `getter` against hosted `receiver`, if both match.
     #[inline(always)]
-    pub(crate) fn fast_getter(&self, getter: Val, receiver: Val) -> Option<Val> {
+    pub(crate) fn fast_getter(&mut self, getter: Val, receiver: Val) -> Result<Option<Val>, crate::RunError> {
         // The receiver first: its record was just read, and most carry nothing.
-        let Slot::Value(value) = self.hosted.slots.get(self.host_slot(receiver)? as usize)? else {
-            return None;
+        let Some(Slot::Value(value)) = self.host_slot(receiver).and_then(|s| self.hosted.slots.get(s as usize)) else {
+            return Ok(None);
         };
-        let Slot::Getter(f) = *self.hosted.slots.get(self.host_slot(getter)? as usize)? else {
-            return None;
+        let Some(&Slot::Getter(f)) = self.host_slot(getter).and_then(|s| self.hosted.slots.get(s as usize)) else {
+            return Ok(None);
         };
-        match f(&**value) {
-            FastGet::Number(n) => Some(Val::num(n)),
-            FastGet::Bool(b) => Some(Val::bool(b)),
-            FastGet::Undefined => Some(Val::UNDEFINED),
-            FastGet::Miss => None,
+        let got = f(&**value);
+        match got {
+            FastGet::Number(n) => Ok(Some(Val::num(n))),
+            FastGet::Bool(b) => Ok(Some(Val::bool(b))),
+            FastGet::Undefined => Ok(Some(Val::UNDEFINED)),
+            FastGet::Bytes(buf, len) => self.alloc_bytes(&buf[..usize::from(len)]).map(Some),
+            FastGet::Miss => Ok(None),
         }
     }
 
