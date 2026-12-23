@@ -26,7 +26,7 @@ t('proxy handler', () => { const log = []; const h = new Proxy({ get: () => 5 },
 t('proxy target', () => new Proxy(new Proxy(Object.freeze({ a: 1 }), {}), { get: () => 2 }).a);
 t('proto of object', () => Object.create(new Proxy({}, { get: (o, k, r) => Object.keys(r).length })).zz);
 t('call', () => new Proxy({}, { get: () => (x) => x + 1 }).f(1));
-t('stack', () => { const p = new Proxy({}, { get: function trap() { throw new Error('in trap'); } }); function reader() { return p.a; } try { reader(); } catch (e) { return e.stack.split('\n').slice(1, 3).map((l) => l.trim().replace(/\(.*[\/](paths44[^)]*)\)/, '($1)')); } });
+t('stack', () => { const p = new Proxy({}, { get: function trap() { throw new Error('in trap'); } }); function reader() { return p.a; } try { reader(); } catch (e) { return e.stack.split('\n').slice(1, 3).map((l) => l.trim().replace(__dirname + '/', '')); } });
 t('global fixed', () => new Proxy(globalThis, { get: () => 1 }).NaN);
 t('string length', () => new Proxy(new String('ab'), { get: () => 9 }).length);
 t('arguments length', () => new Proxy((function () { return arguments; })(1), { get: () => 9 }).length);

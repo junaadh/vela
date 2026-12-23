@@ -19,5 +19,5 @@ t('set', () => show(Object.groupBy(new Set([1, 2]), () => 'k')));
 t('patched next', () => { const p = Object.getPrototypeOf([][Symbol.iterator]()); const was = p.next; let c = 0; p.next = function () { c++; return was.call(this); }; const r = Object.groupBy([1, 2], () => 'k'); p.next = was; return [show(r), c]; });
 t('patched push', () => { const was = Array.prototype.push; let c = 0; Array.prototype.push = function (...x) { c++; return was.apply(this, x); }; const r = Object.groupBy([1, 2], () => 'k'); Array.prototype.push = was; return [show(r), c]; });
 t('proto setter', () => { let c = 0; Object.defineProperty(Object.prototype, 'zz', { configurable: true, set() { c++; } }); const r = Object.groupBy([1], () => 'zz'); delete Object.prototype.zz; return [show(r), c]; });
-t('stack', () => { try { Object.groupBy([1], function cb() { throw new Error('e'); }); } catch (e) { return e.stack.split('\n').slice(1, 4).map((l) => l.trim().replace(/\(.*[\/](paths44[^)]*)\)/, '($1)')); } });
+t('stack', () => { try { Object.groupBy([1], function cb() { throw new Error('e'); }); } catch (e) { return e.stack.split('\n').slice(1, 4).map((l) => l.trim().replace(__dirname + '/', '')); } });
 console.log(out.join('\n'));
