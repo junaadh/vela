@@ -829,6 +829,218 @@ const typedTag = function (this: unknown): string | undefined {
 __vela_native("defineProperty", typedTag, "name", "get [Symbol.toStringTag]", 4);
 __vela_native("defineAccessor", TypedArray.prototype, Symbol.toStringTag, typedTag, undefined, 1, 4);
 
+// The base64 and hex methods of `Uint8Array`.
+const base64Digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const lowerHex = "0123456789abcdef";
+
+function uint8Receiver(value: unknown, method: string): Uint8Array & Elements {
+  if (__vela_native("viewKind", value) !== 1) {
+    throw new TypeError("Method Uint8Array.prototype." + method + " called on incompatible receiver " + describeReceiver(value));
+  }
+  return value as Uint8Array & Elements;
+}
+
+function uint8Attached(value: Uint8Array, method: string): void {
+  if (__vela_native("viewOutOfBounds", value)) {
+    throw new TypeError("Cannot perform Uint8Array.prototype." + method + " on a detached or out-of-bounds ArrayBuffer");
+  }
+}
+
+function base64Input(value: unknown): string {
+  if (typeof value !== "string") {
+    throw new TypeError("The input to decode must be a string");
+  }
+  return value;
+}
+
+function base64Options(options: unknown): Properties {
+  if (options === undefined) {
+    return {} as Properties;
+  }
+  if (options === null || (typeof options !== "object" && typeof options !== "function")) {
+    throw new TypeError("The options argument must be an object");
+  }
+  return options as Properties;
+}
+
+// Whether the alphabet asked for is the URL one.
+function base64Url(options: Properties): boolean {
+  const alphabet = (options as { alphabet?: unknown }).alphabet;
+  if (alphabet === undefined || alphabet === "base64") {
+    return false;
+  }
+  if (alphabet === "base64url") {
+    return true;
+  }
+  throw new TypeError('expected alphabet to be either "base64" or "base64url"');
+}
+
+function base64LastChunk(options: Properties): string {
+  const handling = (options as { lastChunkHandling?: unknown }).lastChunkHandling;
+  if (handling === undefined) {
+    return "loose";
+  }
+  if (handling === "loose" || handling === "strict" || handling === "stop-before-partial") {
+    return handling;
+  }
+  throw new TypeError('expected lastChunkHandling to be either "loose", "strict", or "stop-before-partial"');
+}
+
+// What was decoded: how much of the string, the bytes, and whether it stopped at a
+// mistake (the bytes before it are still written).
+interface Decoded {
+  read: number;
+  bytes: number[];
+  ok: boolean;
+}
+
+function skipBase64Space(text: string, index: number): number {
+  while (index < text.length) {
+    const c = text[index];
+    if (c !== " " && c !== "\t" && c !== "\n" && c !== "\f" && c !== "\r") {
+      break;
+    }
+    index++;
+  }
+  return index;
+}
+
+// The bytes of a last chunk of 2 or 3 digits, if they fit; false for bits left over
+// under "strict".
+function base64Partial(bytes: number[], bits: number, digits: number, strict: boolean, maxLength: number): boolean {
+  if (bytes.length + digits - 1 > maxLength) {
+    return !strict || (bits & (digits === 2 ? 15 : 3)) === 0;
+  }
+  const spare = digits === 2 ? 4 : 2;
+  if (strict && (bits & ((1 << spare) - 1)) !== 0) {
+    return false;
+  }
+  const value = bits >> spare;
+  if (digits === 3) {
+    bytes[bytes.length] = value >> 8;
+  }
+  bytes[bytes.length] = value & 0xff;
+  return true;
+}
+
+function decodeBase64(text: string, url: boolean, lastChunk: string, maxLength: number): Decoded {
+  const bytes: number[] = [];
+  let read = 0;
+  let bits = 0;
+  let digits = 0;
+  let index = 0;
+  if (maxLength === 0) {
+    return { read, bytes, ok: true };
+  }
+  const length = text.length;
+  while (true) {
+    index = skipBase64Space(text, index);
+    if (index === length) {
+      if (digits > 0) {
+        if (lastChunk === "stop-before-partial") {
+          return { read, bytes, ok: true };
+        }
+        if (lastChunk === "strict" || digits === 1) {
+          return { read, bytes, ok: false };
+        }
+        const before = bytes.length;
+        base64Partial(bytes, bits, digits, false, maxLength);
+        if (bytes.length === before) {
+          return { read, bytes, ok: true };
+        }
+      }
+      return { read: length, bytes, ok: true };
+    }
+    let c = text[index++];
+    if (c === "=") {
+      if (digits < 2) {
+        return { read, bytes, ok: false };
+      }
+      index = skipBase64Space(text, index);
+      if (digits === 2) {
+        if (index === length) {
+          return { read, bytes, ok: lastChunk === "stop-before-partial" };
+        }
+        if (text[index] !== "=") {
+          return { read, bytes, ok: false };
+        }
+        index = skipBase64Space(text, index + 1);
+      }
+      const before = bytes.length;
+      if (index < length || !base64Partial(bytes, bits, digits, lastChunk === "strict", maxLength)) {
+        return { read, bytes, ok: false };
+      }
+      return { read: bytes.length === before ? read : length, bytes, ok: true };
+    }
+    if (url) {
+      if (c === "+" || c === "/") {
+        return { read, bytes, ok: false };
+      }
+      c = c === "-" ? "+" : c === "_" ? "/" : c;
+    }
+    const digit = base64Digits.indexOf(c);
+    if (digit < 0) {
+      return { read, bytes, ok: false };
+    }
+    bits = (bits << 6) | digit;
+    if (++digits === 4) {
+      // A full target stops at the chunk that does not fit: V8 reads that far.
+      const n = bytes.length;
+      if (n + 3 > maxLength) {
+        return { read, bytes, ok: true };
+      }
+      bytes[n] = bits >> 16;
+      bytes[n + 1] = (bits >> 8) & 0xff;
+      bytes[n + 2] = bits & 0xff;
+      bits = 0;
+      digits = 0;
+      read = index;
+    }
+  }
+}
+
+function decodeHex(text: string, maxLength: number): Decoded {
+  const bytes: number[] = [];
+  let read = 0;
+  if (text.length % 2 !== 0) {
+    return { read, bytes, ok: false };
+  }
+  while (read < text.length && bytes.length < maxLength) {
+    const high = hexValue(text.charCodeAt(read));
+    const low = hexValue(text.charCodeAt(read + 1));
+    if (high < 0 || low < 0) {
+      return { read, bytes, ok: false };
+    }
+    bytes[bytes.length] = high * 16 + low;
+    read += 2;
+  }
+  return { read, bytes, ok: true };
+}
+
+function decodedArray(decoded: Decoded, what: string): Uint8Array {
+  if (!decoded.ok) {
+    throw new SyntaxError("Found a character that cannot be part of a valid " + what + " string.");
+  }
+  const out = new Uint8Array(decoded.bytes.length);
+  writeDecoded(out, decoded.bytes);
+  return out;
+}
+
+function writeDecoded(target: Uint8Array, bytes: number[]): void {
+  const out = target as Uint8Array & Elements;
+  for (let i = 0; i < bytes.length; i++) {
+    out[i] = bytes[i];
+  }
+}
+
+function setDecoded(target: Uint8Array, decoded: Decoded, what: string): { read: number; written: number } {
+  writeDecoded(target, decoded.bytes);
+  if (!decoded.ok) {
+    throw new SyntaxError("Found a character that cannot be part of a valid " + what + " string.");
+  }
+  return { read: decoded.read, written: decoded.bytes.length };
+}
+
 class Int8Array extends TypedArray {
   constructor(source?: unknown, byteOffset?: unknown, count?: unknown) {
     super(typedToken, 0, source, byteOffset, count);
@@ -837,6 +1049,62 @@ class Int8Array extends TypedArray {
 class Uint8Array extends TypedArray {
   constructor(source?: unknown, byteOffset?: unknown, count?: unknown) {
     super(typedToken, 1, source, byteOffset, count);
+  }
+  static fromBase64(string: string, options: unknown = undefined): Uint8Array {
+    const text = base64Input(string);
+    const given = base64Options(options);
+    const url = base64Url(given);
+    return decodedArray(decodeBase64(text, url, base64LastChunk(given), Infinity), "base64");
+  }
+  static fromHex(string: string): Uint8Array {
+    return decodedArray(decodeHex(base64Input(string), Infinity), "hex");
+  }
+  toBase64(options: unknown = undefined): string {
+    const bytes = uint8Receiver(this, "toBase64");
+    const given = base64Options(options);
+    const url = base64Url(given);
+    const padded = !(given as { omitPadding?: unknown }).omitPadding;
+    uint8Attached(bytes, "toBase64");
+    const digits = url ? base64Digits.slice(0, 62) + "-_" : base64Digits;
+    let out = "";
+    let i = 0;
+    for (; i + 2 < bytes.length; i += 3) {
+      const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+      out += digits[n >> 18] + digits[(n >> 12) & 63] + digits[(n >> 6) & 63] + digits[n & 63];
+    }
+    if (i < bytes.length) {
+      const two = i + 1 < bytes.length;
+      const n = (bytes[i] << 16) | (two ? bytes[i + 1] << 8 : 0);
+      out += digits[n >> 18] + digits[(n >> 12) & 63] + (two ? digits[(n >> 6) & 63] : "");
+      if (padded) {
+        out += two ? "=" : "==";
+      }
+    }
+    return out;
+  }
+  setFromBase64(string: string, options: unknown = undefined): { read: number; written: number } {
+    const target = uint8Receiver(this, "setFromBase64");
+    const text = base64Input(string);
+    const given = base64Options(options);
+    const url = base64Url(given);
+    const lastChunk = base64LastChunk(given);
+    uint8Attached(target, "setFromBase64");
+    return setDecoded(target, decodeBase64(text, url, lastChunk, target.length), "base64");
+  }
+  toHex(): string {
+    const bytes = uint8Receiver(this, "toHex");
+    uint8Attached(bytes, "toHex");
+    let out = "";
+    for (let i = 0; i < bytes.length; i++) {
+      out += lowerHex[bytes[i] >> 4] + lowerHex[bytes[i] & 15];
+    }
+    return out;
+  }
+  setFromHex(string: string): { read: number; written: number } {
+    const target = uint8Receiver(this, "setFromHex");
+    const text = base64Input(string);
+    uint8Attached(target, "setFromHex");
+    return setDecoded(target, decodeHex(text, target.length), "hex");
   }
 }
 class Uint8ClampedArray extends TypedArray {

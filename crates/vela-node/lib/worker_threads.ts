@@ -20,6 +20,9 @@ import {
   moveMessagePortToContext,
   receiveMessageOnPort,
   enqueueMessageOnPort,
+  createMessagePort,
+  setPortSender,
+  isPortClosed,
 } from 'node:internal/worker/io';
 import { DOMException } from 'node:internal/per_context/domexception';
 import { DefaultSerializer, deserialize } from 'node:v8';
@@ -106,23 +109,23 @@ if (!isMainThread) {
     if (bytes === undefined) return ReflectApply(rawWrite, process.stdout, [chunk, encoding, callback]) as boolean;
     return writeFrame(`O:${bytes.toString('base64')}`, done);
   } as typeof process.stdout.write;
-  const port = new MessagePort();
-  port._customSend = (value: unknown): void => {
+  const port = createMessagePort();
+  setPortSender(port, (value: unknown): void => {
     writeFrame(`M:${encode(value)}`);
-  };
+  });
   let reading = false;
   const origStart = port.start.bind(port);
   port.start = function startReading(): void {
     origStart();
-    if (reading || port._closed) return;
+    if (reading || isPortClosed(port)) return;
     reading = true;
-    readFrames(IPC_PREFIX, () => !port._closed, (body) => {
+    readFrames(IPC_PREFIX, () => !isPortClosed(port), (body) => {
       if (body.startsWith('M:')) enqueueMessageOnPort(port, decode(body.slice(2)));
     }, () => {});
   };
   const origClose = port.close.bind(port);
   port.close = function closeWithStdin(): void {
-    if (!port._closed) writeFrame('C');
+    if (!isPortClosed(port)) writeFrame('C');
     origClose();
   };
   activeParentPort = port;

@@ -1,7 +1,8 @@
+import { inspect } from 'node:util';
 import {
   codes,
 } from 'node:internal/errors';
-import { defineToStringTag, makeEnumerable } from 'node:internal/util';
+import { customInspectSymbol, defineToStringTag, makeEnumerable } from 'node:internal/util';
 import {
   EventTarget,
 } from 'node:internal/event_target';
@@ -21,6 +22,7 @@ import {
 } from 'node:internal/validators';
 
 const {
+  ArrayFrom,
   ArrayIsArray,
   ArrayPrototypeFilter,
   ArrayPrototypeIncludes,
@@ -36,6 +38,7 @@ const {
   NumberIsFinite,
   NumberIsNaN,
   ObjectAssign,
+  ObjectDefineProperties,
   ObjectDefineProperty,
   ObjectFreeze,
   ReflectApply,
@@ -43,6 +46,7 @@ const {
   SafeMap,
   SafeSet,
   SafeWeakSet,
+  Symbol,
   SymbolToStringTag,
 } = primordials;
 
@@ -66,6 +70,8 @@ function now(): number {
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
+
+const kEmptyOptions: PerformanceObserverOptions = ObjectFreeze({});
 
 const constants = ObjectFreeze({
   NODE_PERFORMANCE_GC_MAJOR: 4,
@@ -93,17 +99,40 @@ const constants = ObjectFreeze({
 // PerformanceEntry hierarchy
 // ---------------------------------------------------------------------------
 
+// `Name { ... }` of what `shown` holds, as Node's performance objects show.
+function inspectAs(value: object, shown: unknown, depth: number, options: InspectOptions): unknown {
+  if (depth < 0) return value;
+  const inner = { ...options, depth: options.depth == null ? null : options.depth - 1 };
+  return `${value.constructor.name} ${inspect(shown, inner)}`;
+}
+
+interface InspectOptions {
+  depth?: number | null;
+}
+
 class PerformanceEntry {
-  readonly name: string;
-  readonly entryType: string;
-  readonly startTime: number;
+  #name: string;
+  #entryType: string;
+  #startTime: number;
   #duration: number;
 
-  constructor(name: string, entryType: string, startTime: number, duration: number) {
-    this.name = name;
-    this.entryType = entryType;
-    this.startTime = startTime;
+  constructor(name = '', entryType = '', startTime = 0, duration = 0) {
+    this.#name = name;
+    this.#entryType = entryType;
+    this.#startTime = startTime;
     this.#duration = duration;
+  }
+
+  get name(): string {
+    return this.#name;
+  }
+
+  get entryType(): string {
+    return this.#entryType;
+  }
+
+  get startTime(): number {
+    return this.#startTime;
   }
 
   get duration(): number {
@@ -118,13 +147,11 @@ class PerformanceEntry {
       duration: this.duration,
     };
   }
-}
 
-ObjectDefineProperty(PerformanceEntry.prototype, SymbolToStringTag, {
-  __proto__: null,
-  configurable: true,
-  value: 'PerformanceEntry',
-});
+  [customInspectSymbol](depth: number, options: InspectOptions): unknown {
+    return inspectAs(this, this.toJSON(), depth, options);
+  }
+}
 
 export interface PerformanceMarkOptions {
   detail?: unknown;
@@ -132,9 +159,9 @@ export interface PerformanceMarkOptions {
 }
 
 class PerformanceMark extends PerformanceEntry {
-  readonly detail: unknown;
+  #detail: unknown;
 
-  constructor(name: string, options?: PerformanceMarkOptions) {
+  constructor(name: string, options: PerformanceMarkOptions | undefined = undefined) {
     if (arguments.length < 1) {
       throw new ERR_MISSING_ARGS('name');
     }
@@ -151,10 +178,14 @@ class PerformanceMark extends PerformanceEntry {
       startTime = opts.startTime;
     }
     super(String(name), 'mark', startTime, 0);
-    this.detail = opts.detail !== undefined ? opts.detail : null;
+    this.#detail = opts.detail !== undefined ? opts.detail : null;
   }
 
-  toJSON(): Record<string, unknown> {
+  get detail(): unknown {
+    return this.#detail;
+  }
+
+  override toJSON(): Record<string, unknown> {
     return {
       name: this.name,
       entryType: this.entryType,
@@ -172,14 +203,18 @@ ObjectDefineProperty(PerformanceMark.prototype, SymbolToStringTag, {
 });
 
 class PerformanceMeasure extends PerformanceEntry {
-  readonly detail: unknown;
+  #detail: unknown;
 
-  constructor(name: string, startTime: number, duration: number, detail: unknown = null) {
+  constructor(name = '', startTime = 0, duration = 0, detail: unknown = null) {
     super(name, 'measure', startTime, duration);
-    this.detail = detail;
+    this.#detail = detail;
   }
 
-  toJSON(): Record<string, unknown> {
+  get detail(): unknown {
+    return this.#detail;
+  }
+
+  override toJSON(): Record<string, unknown> {
     return {
       name: this.name,
       entryType: this.entryType,
@@ -196,33 +231,172 @@ ObjectDefineProperty(PerformanceMeasure.prototype, SymbolToStringTag, {
   value: 'PerformanceMeasure',
 });
 
-class PerformanceResourceTiming extends PerformanceEntry {
-  readonly workerStart = 0;
-  readonly redirectStart = 0;
-  readonly redirectEnd = 0;
-  readonly fetchStart = 0;
-  readonly domainLookupStart = 0;
-  readonly domainLookupEnd = 0;
-  readonly connectStart = 0;
-  readonly connectEnd = 0;
-  readonly secureConnectionStart = 0;
-  readonly requestStart = 0;
-  readonly responseStart = 0;
-  readonly responseEnd = 0;
-  readonly transferSize = 0;
-  readonly encodedBodySize = 0;
-  readonly decodedBodySize = 0;
+// What a fetch tells of one request.
+interface TimingInfo {
+  startTime?: number;
+  endTime?: number;
+  finalServiceWorkerStartTime?: number;
+  redirectStartTime?: number;
+  redirectEndTime?: number;
+  postRedirectStartTime?: number;
+  finalNetworkRequestStartTime?: number;
+  finalResponseHeadersStartTime?: number;
+  firstInterimNetworkResponseStartTime?: number;
+  finalNetworkResponseStartTime?: number;
+  encodedBodySize?: number;
+  decodedBodySize?: number;
+  finalConnectionTimingInfo?: {
+    domainLookupStartTime?: number;
+    domainLookupEndTime?: number;
+    connectionStartTime?: number;
+    connectionEndTime?: number;
+    secureConnectionStartTime?: number;
+    ALPNNegotiatedProtocol?: string;
+  };
+}
 
-  constructor(name: string, startTime = 0, duration = 0) {
-    super(name, 'resource', startTime, duration);
+interface BodyInfo {
+  renderBlockingStatus?: string;
+  contentType?: string;
+  contentEncoding?: string;
+}
+
+class PerformanceResourceTiming extends PerformanceEntry {
+  #timing: TimingInfo;
+  #initiatorType: string;
+  #cacheMode: string;
+  #body: BodyInfo;
+  #responseStatus: number;
+  #deliveryType: string;
+
+  constructor(name = '', timing: TimingInfo = {}, initiatorType = '', cacheMode = '',
+              body: BodyInfo = {}, responseStatus = 0, deliveryType = '') {
+    super(name, 'resource', timing.startTime ?? 0, (timing.endTime ?? 0) - (timing.startTime ?? 0));
+    this.#timing = timing;
+    this.#initiatorType = initiatorType;
+    this.#cacheMode = cacheMode;
+    this.#body = body;
+    this.#responseStatus = responseStatus;
+    this.#deliveryType = deliveryType;
   }
 
-  toJSON(): Record<string, unknown> {
+  // As Node has them: its own, and not enumerable.
+  override get name(): string {
+    return super.name;
+  }
+
+  override get startTime(): number {
+    return super.startTime;
+  }
+
+  override get duration(): number {
+    return super.duration;
+  }
+
+  get initiatorType(): string {
+    return this.#initiatorType;
+  }
+
+  get workerStart(): number | undefined {
+    return this.#timing.finalServiceWorkerStartTime;
+  }
+
+  get redirectStart(): number | undefined {
+    return this.#timing.redirectStartTime;
+  }
+
+  get redirectEnd(): number | undefined {
+    return this.#timing.redirectEndTime;
+  }
+
+  get fetchStart(): number | undefined {
+    return this.#timing.postRedirectStartTime;
+  }
+
+  get domainLookupStart(): number | undefined {
+    return this.#timing.finalConnectionTimingInfo?.domainLookupStartTime;
+  }
+
+  get domainLookupEnd(): number | undefined {
+    return this.#timing.finalConnectionTimingInfo?.domainLookupEndTime;
+  }
+
+  get connectStart(): number | undefined {
+    return this.#timing.finalConnectionTimingInfo?.connectionStartTime;
+  }
+
+  get connectEnd(): number | undefined {
+    return this.#timing.finalConnectionTimingInfo?.connectionEndTime;
+  }
+
+  get secureConnectionStart(): number | undefined {
+    return this.#timing.finalConnectionTimingInfo?.secureConnectionStartTime;
+  }
+
+  get nextHopProtocol(): string | undefined {
+    return this.#timing.finalConnectionTimingInfo?.ALPNNegotiatedProtocol;
+  }
+
+  get requestStart(): number | undefined {
+    return this.#timing.finalNetworkRequestStartTime;
+  }
+
+  get finalResponseHeadersStart(): number | undefined {
+    return this.#timing.finalResponseHeadersStartTime;
+  }
+
+  get firstInterimResponseStart(): number | undefined {
+    return this.#timing.firstInterimNetworkResponseStartTime ?? 0;
+  }
+
+  get responseStart(): number | undefined {
+    return this.#timing.finalNetworkResponseStartTime;
+  }
+
+  get responseEnd(): number | undefined {
+    return this.#timing.endTime;
+  }
+
+  get encodedBodySize(): number | undefined {
+    return this.#timing.encodedBodySize;
+  }
+
+  get decodedBodySize(): number | undefined {
+    return this.#timing.decodedBodySize;
+  }
+
+  get transferSize(): number {
+    return this.#cacheMode === 'local' ? 0 : this.#cacheMode === 'validated' ? 300 : (this.#timing.encodedBodySize ?? 0) + 300;
+  }
+
+  get deliveryType(): string {
+    return this.#deliveryType;
+  }
+
+  get responseStatus(): number {
+    return this.#responseStatus;
+  }
+
+  get renderBlockingStatus(): string {
+    return this.#body.renderBlockingStatus || 'non-blocking';
+  }
+
+  get contentType(): string {
+    return this.#body.contentType ?? '';
+  }
+
+  get contentEncoding(): string {
+    return this.#body.contentEncoding ?? '';
+  }
+
+  override toJSON(): Record<string, unknown> {
     return {
       name: this.name,
       entryType: this.entryType,
       startTime: this.startTime,
       duration: this.duration,
+      initiatorType: this.initiatorType,
+      nextHopProtocol: this.nextHopProtocol,
       workerStart: this.workerStart,
       redirectStart: this.redirectStart,
       redirectEnd: this.redirectEnd,
@@ -233,11 +407,18 @@ class PerformanceResourceTiming extends PerformanceEntry {
       connectEnd: this.connectEnd,
       secureConnectionStart: this.secureConnectionStart,
       requestStart: this.requestStart,
+      finalResponseHeadersStart: this.finalResponseHeadersStart,
+      firstInterimResponseStart: this.firstInterimResponseStart,
       responseStart: this.responseStart,
       responseEnd: this.responseEnd,
       transferSize: this.transferSize,
       encodedBodySize: this.encodedBodySize,
       decodedBodySize: this.decodedBodySize,
+      deliveryType: this.deliveryType,
+      responseStatus: this.responseStatus,
+      renderBlockingStatus: this.renderBlockingStatus,
+      contentType: this.contentType,
+      contentEncoding: this.contentEncoding,
     };
   }
 }
@@ -294,11 +475,11 @@ class PerformanceNodeTiming extends PerformanceEntry {
     });
   }
 
-  get duration(): number {
+  override get duration(): number {
     return now();
   }
 
-  toJSON(): Record<string, unknown> {
+  override toJSON(): Record<string, unknown> {
     return {
       name: this.name,
       entryType: this.entryType,
@@ -318,6 +499,9 @@ class PerformanceNodeTiming extends PerformanceEntry {
 // ---------------------------------------------------------------------------
 // Global timeline buffer & PerformanceObserver
 // ---------------------------------------------------------------------------
+
+const kMaybeBuffer: unique symbol = Symbol('kMaybeBuffer') as typeof kMaybeBuffer;
+const kDispatch: unique symbol = Symbol('kDispatch') as typeof kDispatch;
 
 const SUPPORTED_ENTRY_TYPES = ObjectFreeze([
   'dns',
@@ -342,22 +526,26 @@ function enqueueEntry(entry: PerformanceEntry, storeInBuffer = true): void {
     ArrayPrototypePush(entryBuffer, entry);
   }
   activeObservers.forEach((obs) => {
-    obs._enqueue(entry);
+    obs[kMaybeBuffer](entry);
   });
 }
 
 class PerformanceObserverEntryList {
   #entries: PerformanceEntry[];
 
-  constructor(entries: PerformanceEntry[]) {
+  constructor(entries: PerformanceEntry[] = []) {
     this.#entries = entries;
+  }
+
+  [customInspectSymbol](depth: number, options: InspectOptions): unknown {
+    return inspectAs(this, this.#entries, depth, options);
   }
 
   getEntries(): PerformanceEntry[] {
     return ArrayPrototypeSlice(this.#entries);
   }
 
-  getEntriesByName(name: string, type?: string): PerformanceEntry[] {
+  getEntriesByName(name: string, type: string | undefined = undefined): PerformanceEntry[] {
     const n = String(name);
     const t = type !== undefined ? String(type) : undefined;
     return ArrayPrototypeFilter(
@@ -398,7 +586,7 @@ class PerformanceObserver {
     this.#callback = callback;
   }
 
-  observe(options: PerformanceObserverOptions): void {
+  observe(options: PerformanceObserverOptions = kEmptyOptions): void {
     validateObject(options, 'options');
     const hasEntryTypes = options.entryTypes !== undefined;
     const hasType = options.type !== undefined;
@@ -426,7 +614,7 @@ class PerformanceObserver {
       if (options.buffered) {
         for (let i = 0; i < entryBuffer.length; i++) {
           if (entryBuffer[i].entryType === t) {
-            this._enqueue(entryBuffer[i]);
+            this[kMaybeBuffer](entryBuffer[i]);
           }
         }
       }
@@ -449,18 +637,29 @@ class PerformanceObserver {
     return out;
   }
 
-  _enqueue(entry: PerformanceEntry): void {
+  [kMaybeBuffer](entry: PerformanceEntry): void {
     if (!this.#entryTypes.has(entry.entryType)) return;
     ArrayPrototypePush(this.#buffer, entry);
     if (!this.#scheduled) {
       this.#scheduled = true;
-      queueMicrotask(() => {
-        this.#scheduled = false;
-        if (this.#buffer.length === 0) return;
-        const list = new PerformanceObserverEntryList(this.takeRecords());
-        this.#callback(list, this);
-      });
+      queueMicrotask(() => this[kDispatch]());
     }
+  }
+
+  [kDispatch](): void {
+    this.#scheduled = false;
+    if (this.#buffer.length === 0) return;
+    const list = new PerformanceObserverEntryList(this.takeRecords());
+    this.#callback(list, this);
+  }
+
+  [customInspectSymbol](depth: number, options: InspectOptions): unknown {
+    return inspectAs(this, {
+      connected: activeObservers.has(this),
+      pending: this.#scheduled,
+      entryTypes: ArrayFrom(this.#entryTypes),
+      buffer: this.#buffer,
+    }, depth, options);
   }
 }
 
@@ -712,7 +911,7 @@ const timerifiedFns = new SafeWeakSet<(...args: never[]) => unknown>();
 
 function timerify(
   fn: (...args: never[]) => unknown,
-  options?: TimerifyOptions,
+  options: TimerifyOptions | undefined = undefined,
 ): (...args: never[]) => unknown {
   validateFunction(fn, 'fn');
   if (options !== undefined) {
@@ -805,16 +1004,42 @@ function resolveTimestamp(ts: string | number): number {
   throw new ERR_INVALID_ARG_VALUE('mark', ts, `The "${str}" performance mark has not been set`);
 }
 
+function markResourceTiming(
+  timingInfo: TimingInfo, requestedUrl: string, initiatorType: string, global: unknown,
+  cacheMode: string, bodyInfo: BodyInfo, responseStatus: number, deliveryType = '',
+): PerformanceResourceTiming {
+  const entry = new PerformanceResourceTiming(
+    requestedUrl, timingInfo, initiatorType, cacheMode, bodyInfo, responseStatus, deliveryType,
+  );
+  enqueueEntry(entry, true);
+  return entry;
+}
+
+const nodeTiming = new PerformanceNodeTiming();
+let onBufferFull: unknown = null;
+
 class Performance extends EventTarget {
-  readonly timeOrigin = timeOrigin;
-  readonly nodeTiming = new PerformanceNodeTiming();
-  readonly eventLoopUtilization = eventLoopUtilization;
+  constructor() {
+    super();
+  }
+
+  get timeOrigin(): number {
+    return timeOrigin;
+  }
+
+  get onresourcetimingbufferfull(): unknown {
+    return onBufferFull;
+  }
+
+  set onresourcetimingbufferfull(listener: unknown) {
+    onBufferFull = typeof listener === 'function' ? listener : null;
+  }
 
   now(): number {
     return now();
   }
 
-  mark(name: string, options?: PerformanceMarkOptions): PerformanceMark {
+  mark(name: string, options: PerformanceMarkOptions | undefined = undefined): PerformanceMark {
     if (arguments.length < 1) {
       throw new ERR_MISSING_ARGS('name');
     }
@@ -826,8 +1051,8 @@ class Performance extends EventTarget {
 
   measure(
     name: string,
-    startOrMeasureOptions?: string | PerformanceMeasureOptions,
-    endMark?: string,
+    startOrMeasureOptions: string | PerformanceMeasureOptions | undefined = undefined,
+    endMark: string | undefined = undefined,
   ): PerformanceMeasure {
     if (arguments.length < 1) {
       throw new ERR_MISSING_ARGS('name');
@@ -877,7 +1102,7 @@ class Performance extends EventTarget {
     return measure;
   }
 
-  clearMarks(name?: string): void {
+  clearMarks(name: string | undefined = undefined): void {
     if (name === undefined) {
       markTimestamps.clear();
       entryBuffer = ArrayPrototypeFilter(entryBuffer, (e) => e.entryType !== 'mark');
@@ -888,7 +1113,7 @@ class Performance extends EventTarget {
     }
   }
 
-  clearMeasures(name?: string): void {
+  clearMeasures(name: string | undefined = undefined): void {
     if (name === undefined) {
       entryBuffer = ArrayPrototypeFilter(entryBuffer, (e) => e.entryType !== 'measure');
     } else {
@@ -897,7 +1122,7 @@ class Performance extends EventTarget {
     }
   }
 
-  clearResourceTimings(name?: string): void {
+  clearResourceTimings(name: string | undefined = undefined): void {
     if (name === undefined) {
       entryBuffer = ArrayPrototypeFilter(entryBuffer, (e) => e.entryType !== 'resource');
     } else {
@@ -915,7 +1140,7 @@ class Performance extends EventTarget {
     return ArrayPrototypeSlice(entryBuffer);
   }
 
-  getEntriesByName(name: string, type?: string): PerformanceEntry[] {
+  getEntriesByName(name: string, type: string | undefined = undefined): PerformanceEntry[] {
     const n = String(name);
     const t = type !== undefined ? String(type) : undefined;
     return ArrayPrototypeFilter(
@@ -929,16 +1154,26 @@ class Performance extends EventTarget {
     return ArrayPrototypeFilter(entryBuffer, (e) => e.entryType === t);
   }
 
-  timerify = timerify;
-
   toJSON(): Record<string, unknown> {
     return {
-      nodeTiming: this.nodeTiming.toJSON(),
-      timeOrigin: this.timeOrigin,
-      eventLoopUtilization: this.eventLoopUtilization(),
+      nodeTiming: nodeTiming.toJSON(),
+      timeOrigin,
+      eventLoopUtilization: eventLoopUtilization(),
     };
   }
+
+  [customInspectSymbol](depth: number, options: InspectOptions): unknown {
+    return inspectAs(this, { nodeTiming, timeOrigin }, depth, options);
+  }
 }
+
+// What Node adds to the class, not enumerable.
+ObjectDefineProperties(Performance.prototype, {
+  eventLoopUtilization: { __proto__: null, value: eventLoopUtilization, writable: true, configurable: true },
+  nodeTiming: { __proto__: null, value: nodeTiming, writable: true, configurable: true },
+  markResourceTiming: { __proto__: null, value: markResourceTiming, writable: true, configurable: true },
+  timerify: { __proto__: null, value: timerify, writable: true, configurable: true },
+});
 
 ObjectDefineProperty(Performance.prototype, SymbolToStringTag, {
   __proto__: null,
@@ -950,7 +1185,36 @@ makeEnumerable(Performance.prototype, [
   'clearMarks', 'clearMeasures', 'clearResourceTimings', 'getEntries', 'getEntriesByName',
   'getEntriesByType', 'mark', 'measure', 'now', 'setResourceTimingBufferSize', 'toJSON',
 ]);
-makeEnumerable(PerformanceEntry.prototype, ['duration', 'toJSON']);
+makeEnumerable(Performance.prototype, ['onresourcetimingbufferfull', 'timeOrigin']);
+makeEnumerable(PerformanceEntry.prototype, ['name', 'entryType', 'startTime', 'duration', 'toJSON']);
+makeEnumerable(PerformanceMark.prototype, ['detail']);
+makeEnumerable(PerformanceMeasure.prototype, ['detail']);
+makeEnumerable(PerformanceResourceTiming.prototype, [
+  'initiatorType',
+  'nextHopProtocol',
+  'workerStart',
+  'redirectStart',
+  'redirectEnd',
+  'fetchStart',
+  'domainLookupStart',
+  'domainLookupEnd',
+  'connectStart',
+  'connectEnd',
+  'secureConnectionStart',
+  'requestStart',
+  'finalResponseHeadersStart',
+  'firstInterimResponseStart',
+  'responseStart',
+  'responseEnd',
+  'transferSize',
+  'encodedBodySize',
+  'decodedBodySize',
+  'deliveryType',
+  'responseStatus',
+  'renderBlockingStatus',
+  'contentType',
+  'contentEncoding',
+]);
 makeEnumerable(PerformanceObserver.prototype, ['disconnect', 'observe', 'takeRecords']);
 makeEnumerable(PerformanceObserverEntryList.prototype, ['getEntries', 'getEntriesByName', 'getEntriesByType']);
 makeEnumerable(PerformanceResourceTiming.prototype, ['toJSON']);

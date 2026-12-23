@@ -1,8 +1,7 @@
 // Ported from Node.js v26.12.1, lib/internal/per_context/domexception.js (MIT: see
 // crates/vela-node/LICENSE). The code is Node's; Vela's changes are types and ES module
-// exports. Vela has no workers to clone a DOMException to, so the structured clone hooks
-// (`messaging_clone_symbol`, `messaging_deserialize_symbol`, the transfer mode) are
-// left out.
+// exports. The structured clone hooks are here as Node has them, for their shape:
+// `structuredClone` copies a DOMException itself, and the transfer mode is left out.
 
 const {
   Error,
@@ -11,14 +10,20 @@ const {
   NumberIsNaN,
   ObjectDefineProperties,
   ObjectDefineProperty,
+  ObjectPrototypeHasOwnProperty,
   ObjectSetPrototypeOf,
   RangeError,
   SafeMap,
   SafeSet,
   SafeWeakMap,
+  Symbol,
   SymbolToStringTag,
   TypeError,
 } = primordials;
+
+export const messaging_clone_symbol: unique symbol = Symbol('messaging_clone_symbol') as typeof messaging_clone_symbol;
+export const messaging_deserialize_symbol: unique symbol =
+  Symbol('messaging_deserialize_symbol') as typeof messaging_deserialize_symbol;
 
 /** What a DOMException keeps apart from the object: its message and name. */
 interface DOMExceptionInternals {
@@ -154,6 +159,33 @@ class DOMException {
     const code = nameToCodeMap.get(internals.name);
     return code === undefined ? 0 : code;
   }
+
+  [messaging_clone_symbol](): { data: DOMExceptionData; deserializeInfo: string } {
+    const internals = internalsMap.get(this);
+    if (internals === undefined) {
+      throwInvalidThisError(TypeError, 'DOMException');
+    }
+    const data: DOMExceptionData = { message: internals.message, name: internals.name, stack: this.stack };
+    if (ObjectPrototypeHasOwnProperty(this, 'cause')) data.cause = this.cause;
+    return { data, deserializeInfo: 'internal/per_context/domexception:DOMException' };
+  }
+
+  [messaging_deserialize_symbol](data: DOMExceptionData): void {
+    internalsMap.set(this, { message: data.message, name: data.name });
+    this.stack = data.stack;
+    if (ObjectPrototypeHasOwnProperty(data, 'cause')) {
+      ObjectDefineProperty(this, 'cause', {
+        __proto__: null, value: data.cause, configurable: true, writable: true, enumerable: false,
+      });
+    }
+  }
+}
+
+interface DOMExceptionData {
+  message: string;
+  name: string;
+  stack: string | undefined;
+  cause?: unknown;
 }
 
 const DOMExceptionPrototype = DOMException.prototype;

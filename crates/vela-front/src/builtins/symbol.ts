@@ -94,16 +94,18 @@ __vela_native("setIntrinsic", 26, Symbol.hasInstance);
 
 // Function.prototype[Symbol.hasInstance](value): OrdinaryHasInstance, which `instanceof`
 // uses for a class without one of its own (the VM, without calling this).
-const functionHasInstance = functionHasInstanceImpl;
-function functionHasInstanceImpl(this: unknown, value: unknown): boolean {
-  if (__vela_native("proxyRecord", this) !== undefined) {
-    if (typeof this !== "function" || !isObject(value)) return false;
-    const proto = (this as Function & Properties).prototype;
-    if (!isObject(proto)) throw new TypeError("Invalid prototype in instanceof");
-    return !!__vela_call(Object.prototype.isPrototypeOf, proto, value);
-  }
-  return __vela_native("ordinaryHasInstance", this, value);
-}
+// A method: it has no `prototype`.
+const functionHasInstance = {
+  hasInstance(this: unknown, value: unknown): boolean {
+    if (__vela_native("proxyRecord", this) !== undefined) {
+      if (typeof this !== "function" || !isObject(value)) return false;
+      const proto = (this as Function & Properties).prototype;
+      if (!isObject(proto)) throw new TypeError("Invalid prototype in instanceof");
+      return !!__vela_call(Object.prototype.isPrototypeOf, proto, value);
+    }
+    return __vela_native("ordinaryHasInstance", this, value);
+  },
+}.hasInstance;
 __vela_native("defineProperty", functionHasInstance, "name", "[Symbol.hasInstance]", 4);
 __vela_native("defineProperty", Function.prototype, Symbol.hasInstance, functionHasInstance, 0);
 __vela_native("setIntrinsic", 24, functionHasInstance);

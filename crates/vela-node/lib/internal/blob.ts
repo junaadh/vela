@@ -1,6 +1,7 @@
 // WHATWG Blob & File implementation for Vela (Node.js lib/internal/blob.js / lib/internal/file.js).
 
 import { codes } from 'node:internal/errors';
+import { messaging_clone_symbol, messaging_deserialize_symbol } from 'node:internal/per_context/domexception';
 import { customInspectSymbol, makeEnumerable } from 'node:internal/util';
 import { inspect, type InspectOptionsStylized } from 'node:internal/util/inspect';
 import { isAnyArrayBuffer, isArrayBufferView } from 'node:internal/util/types';
@@ -127,13 +128,21 @@ function requireBlob(value: unknown): asserts value is Blob {
   if (!isBlob(value)) throw new ERR_INVALID_THIS('Blob');
 }
 
+/** What a clone of a Blob or File is made from. */
+interface BlobData {
+  bytes: Uint8Array;
+  type: string;
+  name?: string;
+  lastModified?: number;
+}
+
 export class Blob {
   [kBlobData]: Uint8Array;
   [kBlobType]: string;
   [kBlobFile]: FileBlobSource | undefined;
   [kBlobParts]: Uint8Array[];
 
-  constructor(sources: Iterable<unknown> = [], options?: BlobOptions) {
+  constructor(sources: Iterable<unknown> = [], options: BlobOptions | undefined = undefined) {
     // Web IDL dictionaries accept objects and functions, and read inherited keys.
     validateDictionary(options, 'options');
     const endings = options?.endings ?? 'transparent';
@@ -206,7 +215,8 @@ export class Blob {
     }, opts)}`;
   }
 
-  slice(start?: number, end?: number, contentType?: string): Blob {
+  slice(start: number | undefined = undefined, end: number | undefined = undefined,
+    contentType: string | undefined = undefined): Blob {
     requireBlob(this);
     const file = this[kBlobFile];
     const len = file !== undefined ? file.length : this[kBlobData].byteLength;
@@ -231,6 +241,25 @@ export class Blob {
     blob[kBlobData] = this[kBlobData].slice(relStart, relStart + span);
     blob[kBlobParts] = blob[kBlobData].byteLength > 0 ? [blob[kBlobData]] : [];
     return blob;
+  }
+
+  // The structured clone hooks, as Node has them.
+  [messaging_clone_symbol](): { data: BlobData; deserializeInfo: string } {
+    requireBlob(this);
+    if (this[kBlobFile] !== undefined) {
+      throw new ERR_INVALID_STATE('File-backed Blobs are not cloneable');
+    }
+    return {
+      data: { bytes: this[kBlobData], type: this[kBlobType] },
+      deserializeInfo: 'internal/blob:TransferableBlob',
+    };
+  }
+
+  [messaging_deserialize_symbol](data: BlobData): void {
+    this[kBlobData] = data.bytes;
+    this[kBlobType] = data.type;
+    this[kBlobFile] = undefined;
+    this[kBlobParts] = [data.bytes];
   }
 
   arrayBuffer(): Promise<ArrayBuffer> {
@@ -339,7 +368,7 @@ export class File extends Blob {
   #name: string;
   #lastModified: number;
 
-  constructor(sources: Iterable<unknown>, fileName: string, options?: FileOptions) {
+  constructor(sources: Iterable<unknown>, fileName: string, options: FileOptions | undefined = undefined) {
     if (arguments.length < 2) {
       throw new ERR_MISSING_ARGS('sources', 'fileName');
     }
@@ -360,6 +389,19 @@ export class File extends Blob {
 
   get lastModified(): number {
     return this.#lastModified;
+  }
+
+  override [messaging_clone_symbol](): { data: BlobData; deserializeInfo: string } {
+    const { data } = super[messaging_clone_symbol]();
+    data.name = this.#name;
+    data.lastModified = this.#lastModified;
+    return { data, deserializeInfo: 'internal/file:TransferableFile' };
+  }
+
+  override [messaging_deserialize_symbol](data: BlobData): void {
+    super[messaging_deserialize_symbol](data);
+    this.#name = data.name as string;
+    this.#lastModified = data.lastModified as number;
   }
 
   [customInspectSymbol](depth: number | null, options: InspectOptionsStylized): string | this {

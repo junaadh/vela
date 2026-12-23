@@ -62,12 +62,6 @@ class String {
     }
     return out;
   }
-  [Symbol.iterator](): IterableIterator<string> {
-    if (this === undefined || this === null) {
-      throw new TypeError("String.prototype[Symbol.iterator] called on null or undefined");
-    }
-    return new StringIterator(stringOf(this));
-  }
   anchor(name: string): string {
     return createHTML(this, "anchor", "a", "name", name);
   }
@@ -136,6 +130,35 @@ class String {
   fixed(): string {
     return createHTML(this, "fixed", "tt", "");
   }
+  includes(searchString: string, from?: number): boolean {
+    const text = searchReceiver(this, "includes");
+    rejectRegExp(searchString, "includes");
+    return text.indexOf(templateString(searchString), position(from)) >= 0;
+  }
+  // The VM searches for a primitive itself; an object needle converts here first.
+  indexOf(searchString: string, from?: number): number {
+    const text = searchReceiver(this, "indexOf");
+    return text.indexOf(templateString(searchString), position(from));
+  }
+  isWellFormed(): boolean {
+    if (this === undefined || this === null) {
+      throw new TypeError("String.prototype.isWellFormed called on null or undefined");
+    }
+    const text = stringOf(this);
+    for (let i = 0; i < text.length; i++) {
+      const unit: number = __vela_native("charCodeAt", text, i);
+      if (unit >= 0xd800 && unit <= 0xdbff) {
+        const next: number = i + 1 < text.length ? __vela_native("charCodeAt", text, i + 1) : 0;
+        if (next < 0xdc00 || next > 0xdfff) {
+          return false;
+        }
+        i++;
+      } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+        return false;
+      }
+    }
+    return true;
+  }
   italics(): string {
     return createHTML(this, "italics", "i", "");
   }
@@ -168,6 +191,28 @@ class String {
       }
     }
     return __vela_native("collate", source, text, 0);
+  }
+  // `match`, `matchAll`, `replace`, `replaceAll`, `search` and `split` take a
+  // pattern: regexp.ts defines them over these, which hold their places among the keys.
+  match(regexp: unknown): MatchArray | null {
+    return null;
+  }
+  matchAll(regexp: unknown): IteratorBase<MatchArray> {
+    return undefined!;
+  }
+  // A rest parameter, so that `length` is 0, as the specification has it.
+  normalize(...args: unknown[]): string {
+    if (this === undefined || this === null) {
+      throw new TypeError("String.prototype.normalize called on null or undefined");
+    }
+    const form = args[0];
+    const text = stringOf(this);
+    const f = form === undefined ? "NFC" : stringOf(form);
+    const index = f === "NFC" ? 0 : f === "NFD" ? 1 : f === "NFKC" ? 2 : f === "NFKD" ? 3 : -1;
+    if (index < 0) {
+      throw new RangeError("The normalization form should be one of NFC, NFD, NFKC, NFKD.");
+    }
+    return __vela_native("normalize", text, index);
   }
   padEnd(maxLength: number, fillString?: string): string {
     const source: string = typeof this === "string" ? this : searchReceiver(this, "padEnd");
@@ -207,30 +252,14 @@ class String {
     }
     return result;
   }
-  // `match`, `matchAll`, `replace`, `replaceAll`, `search` and `split` take a
-  // pattern: regexp.ts defines them.
-  declare match: (regexp: unknown) => MatchArray | null;
-  declare matchAll: (regexp: unknown) => IteratorBase<MatchArray>;
-  declare replace: (searchValue: unknown, replaceValue: unknown) => string;
-  declare replaceAll: (searchValue: unknown, replaceValue: unknown) => string;
-  declare search: (regexp: unknown) => number;
-  declare split: (separator: unknown, limit?: number) => string[];
-  // The VM searches for a primitive itself; an object needle converts here first.
-  indexOf(searchString: string, from?: number): number {
-    const text = searchReceiver(this, "indexOf");
-    return text.indexOf(templateString(searchString), position(from));
+  replace(searchValue: unknown, replaceValue: unknown): string {
+    return "";
   }
-  includes(searchString: string, from?: number): boolean {
-    const text = searchReceiver(this, "includes");
-    rejectRegExp(searchString, "includes");
-    return text.indexOf(templateString(searchString), position(from)) >= 0;
+  replaceAll(searchValue: unknown, replaceValue: unknown): string {
+    return "";
   }
-  startsWith(searchString: string, position?: number): boolean {
-    const text = searchReceiver(this, "startsWith");
-    rejectRegExp(searchString, "startsWith");
-    const part = stringOf(searchString);
-    const start = within(toInteger(position), text.length);
-    return text.slice(start, start + part.length) === part;
+  search(regexp: unknown): number {
+    return -1;
   }
   slice(start?: number, end?: number): string {
     if (this === undefined || this === null) {
@@ -243,14 +272,20 @@ class String {
   small(): string {
     return createHTML(this, "small", "small", "");
   }
+  split(separator: unknown, limit?: number): string[] {
+    return [];
+  }
   strike(): string {
     return createHTML(this, "strike", "strike", "");
   }
   sub(): string {
     return createHTML(this, "sub", "sub", "");
   }
-  sup(): string {
-    return createHTML(this, "sup", "sup", "");
+  substr(from: number, length?: number): string {
+    const source: string = typeof this === "string" ? this : searchReceiver(this, "substr");
+    const a = relative(from, source.length, 0);
+    const n = length === undefined ? source.length - a : toInteger(length);
+    return n <= 0 ? "" : source.slice(a, a + n);
   }
   substring(start: number, end?: number): string {
     const source: string = typeof this === "string" ? this : searchReceiver(this, "substring");
@@ -261,30 +296,18 @@ class String {
     b = b < 0 ? 0 : b > len ? len : b;
     return a < b ? source.slice(a, b) : source.slice(b, a);
   }
-  substr(from: number, length?: number): string {
-    const source: string = typeof this === "string" ? this : searchReceiver(this, "substr");
-    const a = relative(from, source.length, 0);
-    const n = length === undefined ? source.length - a : toInteger(length);
-    return n <= 0 ? "" : source.slice(a, a + n);
+  sup(): string {
+    return createHTML(this, "sup", "sup", "");
   }
-  isWellFormed(): boolean {
-    if (this === undefined || this === null) {
-      throw new TypeError("String.prototype.isWellFormed called on null or undefined");
-    }
-    const text = stringOf(this);
-    for (let i = 0; i < text.length; i++) {
-      const unit: number = __vela_native("charCodeAt", text, i);
-      if (unit >= 0xd800 && unit <= 0xdbff) {
-        const next: number = i + 1 < text.length ? __vela_native("charCodeAt", text, i + 1) : 0;
-        if (next < 0xdc00 || next > 0xdfff) {
-          return false;
-        }
-        i++;
-      } else if (unit >= 0xdc00 && unit <= 0xdfff) {
-        return false;
-      }
-    }
-    return true;
+  startsWith(searchString: string, position?: number): boolean {
+    const text = searchReceiver(this, "startsWith");
+    rejectRegExp(searchString, "startsWith");
+    const part = stringOf(searchString);
+    const start = within(toInteger(position), text.length);
+    return text.slice(start, start + part.length) === part;
+  }
+  toString(): string {
+    return thisStringValue(this, "toString");
   }
   // Each lone surrogate becomes U+FFFD.
   toWellFormed(): string {
@@ -310,52 +333,51 @@ class String {
     }
     return from === 0 ? text : out + text.slice(from);
   }
-  toLowerCase(): string {
-    return __vela_native("toLowerCase", searchReceiver(this, "toLowerCase"));
-  }
-  toLocaleLowerCase(): string {
-    return __vela_native("toLowerCase", searchReceiver(this, "toLocaleLowerCase"));
-  }
-  // A rest parameter, so that `length` is 0, as the specification has it.
-  normalize(...args: unknown[]): string {
-    if (this === undefined || this === null) {
-      throw new TypeError("String.prototype.normalize called on null or undefined");
-    }
-    const form = args[0];
-    const text = stringOf(this);
-    const f = form === undefined ? "NFC" : stringOf(form);
-    const index = f === "NFC" ? 0 : f === "NFD" ? 1 : f === "NFKC" ? 2 : f === "NFKD" ? 3 : -1;
-    if (index < 0) {
-      throw new RangeError("The normalization form should be one of NFC, NFD, NFKC, NFKD.");
-    }
-    return __vela_native("normalize", text, index);
-  }
-  toUpperCase(): string {
-    return __vela_native("toUpperCase", searchReceiver(this, "toUpperCase"));
-  }
-  toLocaleUpperCase(): string {
-    return __vela_native("toUpperCase", searchReceiver(this, "toLocaleUpperCase"));
-  }
-  toString(): string {
-    return thisStringValue(this, "toString");
-  }
   trim(): string {
     return __vela_native("trim", typeof this === "string" ? this : searchReceiver(this, "trim"));
-  }
-  trimEnd(): string {
-    return __vela_native("trimEnd", typeof this === "string" ? this : searchReceiver(this, "trimRight"));
   }
   trimStart(): string {
     return __vela_native("trimStart", typeof this === "string" ? this : searchReceiver(this, "trimLeft"));
   }
+  // Annex B: `trimStart` and `trimEnd` themselves, set below.
+  trimLeft(): string {
+    return "";
+  }
+  trimEnd(): string {
+    return __vela_native("trimEnd", typeof this === "string" ? this : searchReceiver(this, "trimRight"));
+  }
+  trimRight(): string {
+    return "";
+  }
+  toLocaleLowerCase(): string {
+    return __vela_native("toLowerCase", searchReceiver(this, "toLocaleLowerCase"));
+  }
+  toLocaleUpperCase(): string {
+    return __vela_native("toUpperCase", searchReceiver(this, "toLocaleUpperCase"));
+  }
+  toLowerCase(): string {
+    return __vela_native("toLowerCase", searchReceiver(this, "toLowerCase"));
+  }
+  toUpperCase(): string {
+    return __vela_native("toUpperCase", searchReceiver(this, "toUpperCase"));
+  }
   valueOf(): string {
     return thisStringValue(this, "valueOf");
+  }
+  [Symbol.iterator](): IterableIterator<string> {
+    if (this === undefined || this === null) {
+      throw new TypeError("String.prototype[Symbol.iterator] called on null or undefined");
+    }
+    return new StringIterator(stringOf(this));
   }
 }
 
 // %String.prototype% is itself a String object, holding "", with its `length` 0.
 hide(String.prototype, primitiveSlot, "");
 __vela_native("defineProperty", String.prototype, "length", 0, 0);
+// Annex B: one function under both names.
+__vela_native("defineProperty", String.prototype, "trimLeft", String.prototype.trimStart, 5);
+__vela_native("defineProperty", String.prototype, "trimRight", String.prototype.trimEnd, 5);
 // As the specification has them: one named parameter each.
 __vela_native("defineProperty", String.fromCharCode, "length", 1, 4);
 __vela_native("defineProperty", String.fromCodePoint, "length", 1, 4);

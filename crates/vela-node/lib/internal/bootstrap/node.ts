@@ -934,26 +934,6 @@ if (getOptionValue('--experimental-global-navigator') !== false && getOptionValu
 const { setPrepareStackTraceCallback } = internalBinding('errors');
 setPrepareStackTraceCallback(prepareStackTraceCallback);
 
-// Annex B String.prototype aliases used by Node's console.table and tests.
-if (typeof (String.prototype as unknown as Record<string, unknown>).trimLeft !== 'function') {
-  ObjectDefineProperty(String.prototype, 'trimLeft', {
-    __proto__: null,
-    value: String.prototype.trimStart,
-    writable: true,
-    enumerable: false,
-    configurable: true,
-  });
-}
-if (typeof (String.prototype as unknown as Record<string, unknown>).trimRight !== 'function') {
-  ObjectDefineProperty(String.prototype, 'trimRight', {
-    __proto__: null,
-    value: String.prototype.trimEnd,
-    writable: true,
-    enumerable: false,
-    configurable: true,
-  });
-}
-
 // Captured at load. A `vm` sandbox hides this hook from `globalThis`.
 const checkStringsCodeGen = (globalThis as Record<string, unknown>).__velaCheckStringsCodeGen as
   | (() => void)

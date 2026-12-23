@@ -960,3 +960,10 @@ fn segments_lists_and_sorting_match_node() {
     agree_with_file("intl_segments.cjs");
     agree_with_file("intl_sort_replace.cjs");
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn web_classes_have_nodes_shapes() {
+    agree_with_file("web_shapes.cjs");
+    agree_with_file("uint8_base64.cjs");
+}

@@ -58,6 +58,7 @@ const {
   MathMin,
   NumberIsNaN,
   NumberIsSafeInteger,
+  ObjectDefineProperty,
   ObjectFreeze,
   ObjectSetPrototypeOf,
   RangeError,
@@ -73,6 +74,7 @@ const {
 const {
   ERR_INVALID_ARG_TYPE,
   ERR_INVALID_ARG_VALUE,
+  ERR_INVALID_THIS,
   ERR_OUT_OF_RANGE,
 } = codes;
 
@@ -1369,16 +1371,29 @@ import {
   getDiffieHellman,
 } from 'node:internal/crypto/diffiehellman';
 
+// `Crypto`'s own methods, which need what this module has.
+const fillRandomValues = getRandomValues;
+const makeRandomUUID = randomUUID;
+const cryptoMethods = [
+  function getRandomValues<T extends ArrayBufferView>(this: unknown, typedArray: T): T {
+    if (this !== webcryptoObject) throw new ERR_INVALID_THIS('Crypto');
+    return fillRandomValues(typedArray);
+  },
+  function randomUUID(this: unknown): string {
+    if (this !== webcryptoObject) throw new ERR_INVALID_THIS('Crypto');
+    return makeRandomUUID();
+  },
+];
+for (let i = 0; i < cryptoMethods.length; i++) {
+  ObjectDefineProperty(Crypto.prototype, cryptoMethods[i].name, {
+    __proto__: null, value: cryptoMethods[i], writable: true, enumerable: true, configurable: true,
+  });
+}
+
 const webcryptoObject = Object.create(Crypto.prototype) as Crypto & {
   getRandomValues: typeof getRandomValues;
   randomUUID: typeof randomUUID;
-  CryptoKey: typeof CryptoKey;
-  SubtleCrypto: typeof SubtleCrypto;
 };
-webcryptoObject.getRandomValues = getRandomValues;
-webcryptoObject.randomUUID = randomUUID;
-webcryptoObject.CryptoKey = CryptoKey;
-webcryptoObject.SubtleCrypto = SubtleCrypto;
 
 export const webcrypto = webcryptoObject;
 

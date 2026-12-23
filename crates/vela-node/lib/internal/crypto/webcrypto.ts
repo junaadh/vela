@@ -1,6 +1,8 @@
 // Ported from Node.js v26.12.1, lib/internal/crypto/webcrypto.js (MIT: see crates/vela-node/LICENSE).
 
-import { defineToStringTag, makeEnumerable } from 'node:internal/util';
+import { customInspectSymbol, defineToStringTag, makeEnumerable } from 'node:internal/util';
+import { inspect } from 'node:util';
+import { codes } from 'node:internal/errors';
 import { Buffer } from 'node:buffer';
 import {
   hash as hostHash,
@@ -26,14 +28,18 @@ const {
   ArrayPrototypeIncludes,
   ArrayPrototypePush,
   ArrayPrototypeSlice,
+  ObjectCreate,
+  ObjectDefineProperty,
   ObjectFreeze,
   PromiseReject,
   PromiseResolve,
   String,
   StringPrototypeToLowerCase,
   StringPrototypeToUpperCase,
+  Symbol,
   Uint8Array,
 } = primordials;
+const { ERR_ILLEGAL_CONSTRUCTOR, ERR_INVALID_THIS } = codes;
 
 function domError(message: string, name: string): Error {
   return new DOMException(message, name);
@@ -101,7 +107,7 @@ function importRsaOaep(
   }
   const [detailsOk, modulusLength, exponent] = hostRsaDetails(spki);
   if (!detailsOk) throw domError('Invalid key data', 'DataError');
-  return new CryptoKey(type, extractable, {
+  return createKey(type, extractable, {
     name: 'RSA-OAEP',
     modulusLength,
     publicExponent: exponentBytes(exponent),
@@ -120,7 +126,7 @@ function rsaOaepCrypt(key: CryptoKey, data: Uint8Array, encrypt: boolean): Array
     throw domError('The requested operation is not valid for the provided key', 'InvalidAccessError');
   }
   const hash = normalizeHashName(key.algorithm.hash);
-  const [ok, bytes] = hostRsaCrypt(key._raw, data, encrypt, true, hash);
+  const [ok, bytes] = hostRsaCrypt(rawKey(key), data, encrypt, true, hash);
   if (!ok) throw domError('The operation failed for an operation-specific reason', 'OperationError');
   return bytesToArrayBuffer(bytes);
 }
@@ -147,26 +153,67 @@ function normalizeHashName(alg: unknown): string {
   }
 }
 
-export class CryptoKey {
-  type: 'secret' | 'public' | 'private';
-  extractable: boolean;
-  algorithm: Record<string, unknown>;
-  usages: string[];
-  _raw: Uint8Array;
+const kConstruct: unique symbol = Symbol('kConstruct') as typeof kConstruct;
+// The key's bytes, for `node:crypto`'s `KeyObject.from`.
+export let rawKey: (key: CryptoKey) => Uint8Array;
 
-  constructor(
-    type: 'secret' | 'public' | 'private',
-    extractable: boolean,
-    algorithm: Record<string, unknown>,
-    usages: string[],
-    raw: Uint8Array,
-  ) {
-    this.type = type;
-    this.extractable = Boolean(extractable);
-    this.algorithm = ObjectFreeze({ ...algorithm });
-    this.usages = ObjectFreeze(ArrayPrototypeSlice(usages)) as unknown as string[];
-    this._raw = raw;
+export class CryptoKey {
+  #type: 'secret' | 'public' | 'private';
+  #extractable: boolean;
+  #algorithm: Record<string, unknown>;
+  #usages: string[];
+  #raw: Uint8Array;
+
+  static {
+    rawKey = (key) => key.#raw;
   }
+
+  // Made by `createKey`; a program's `createKey()` throws.
+  constructor(...args: unknown[]) {
+    if (args[0] !== kConstruct) throw new ERR_ILLEGAL_CONSTRUCTOR();
+    this.#type = args[1] as 'secret' | 'public' | 'private';
+    this.#extractable = Boolean(args[2]);
+    this.#algorithm = ObjectFreeze({ ...(args[3] as object) }) as Record<string, unknown>;
+    this.#usages = ObjectFreeze(ArrayPrototypeSlice(args[4] as string[])) as string[];
+    this.#raw = args[5] as Uint8Array;
+  }
+
+  get type(): 'secret' | 'public' | 'private' {
+    return this.#type;
+  }
+
+  get extractable(): boolean {
+    return this.#extractable;
+  }
+
+  get algorithm(): Record<string, unknown> {
+    return this.#algorithm;
+  }
+
+  get usages(): string[] {
+    return this.#usages;
+  }
+
+  [customInspectSymbol](depth: number, options: { depth?: number | null }): unknown {
+    if (depth < 0) return this;
+    const inner = { ...options, depth: options.depth == null ? null : options.depth - 1 };
+    return `CryptoKey ${inspect({
+      type: this.#type,
+      extractable: this.#extractable,
+      algorithm: this.#algorithm,
+      usages: this.#usages,
+    }, inner)}`;
+  }
+}
+
+function createKey(
+  type: 'secret' | 'public' | 'private',
+  extractable: boolean,
+  algorithm: Record<string, unknown>,
+  usages: string[],
+  raw: Uint8Array,
+): CryptoKey {
+  return new CryptoKey(kConstruct, type, extractable, algorithm, usages, raw);
 }
 
 function checkUsage(key: CryptoKey, usage: string): void {
@@ -182,7 +229,8 @@ function aesName(bits: number, mode: string): string {
   return `aes-${bits}-${mode}`;
 }
 
-export class SubtleCrypto {
+// What `SubtleCrypto`'s methods do.
+class Operations {
   async digest(algorithm: unknown, data: BufferSource): Promise<ArrayBuffer> {
     const hashAlg = normalizeHashName(algorithm);
     const [ok, errMsg, out] = hostHash(hashAlg, toBytes(data), -1);
@@ -225,20 +273,20 @@ export class SubtleCrypto {
       if (raw.length === 0) throw domError('HMAC key cannot be empty', 'DataError');
       const hashName = StringPrototypeToUpperCase(normalizeAlg(alg.hash).name);
       const length = typeof alg.length === 'number' ? alg.length : raw.length * 8;
-      return new CryptoKey('secret', extractable, { name: 'HMAC', hash: { name: hashName }, length }, keyUsages, raw);
+      return createKey('secret', extractable, { name: 'HMAC', length, hash: { name: hashName } }, keyUsages, raw);
     }
     if (upper === 'AES-GCM' || upper === 'AES-CBC' || upper === 'AES-CTR') {
       const bits = raw.length * 8;
       if (bits !== 128 && bits !== 192 && bits !== 256) {
         throw domError('Invalid AES key length', 'DataError');
       }
-      return new CryptoKey('secret', extractable, { name: upper, length: bits }, keyUsages, raw);
+      return createKey('secret', extractable, { name: upper, length: bits }, keyUsages, raw);
     }
     if (upper === 'PBKDF2' || upper === 'HKDF') {
       if (extractable) {
         throw domError(`${upper} keys must not be extractable`, 'SyntaxError');
       }
-      return new CryptoKey('secret', false, { name: upper }, keyUsages, raw);
+      return createKey('secret', false, { name: upper }, keyUsages, raw);
     }
     throw domError(`Unsupported algorithm: ${alg.name}`, 'NotSupportedError');
   }
@@ -251,10 +299,10 @@ export class SubtleCrypto {
       throw domError('Key is not extractable', 'InvalidAccessError');
     }
     if (format === 'raw') {
-      return bytesToArrayBuffer(key._raw);
+      return bytesToArrayBuffer(rawKey(key));
     }
     if (format === 'jwk') {
-      const buf = Buffer.from(key._raw);
+      const buf = Buffer.from(rawKey(key));
       return {
         kty: 'oct',
         k: buf.toString('base64url'),
@@ -279,7 +327,7 @@ export class SubtleCrypto {
       }
       const [ok, errMsg, bytes] = hostRandomBytes(length / 8);
       if (!ok) throw domError(errMsg, 'OperationError');
-      return new CryptoKey('secret', extractable, { name: upper, length }, keyUsages, bytes);
+      return createKey('secret', extractable, { name: upper, length }, keyUsages, bytes);
     }
     if (upper === 'HMAC') {
       const hashName = StringPrototypeToUpperCase(normalizeAlg(alg.hash).name);
@@ -290,7 +338,7 @@ export class SubtleCrypto {
       }
       const [ok, errMsg, bytes] = hostRandomBytes(length / 8);
       if (!ok) throw domError(errMsg, 'OperationError');
-      return new CryptoKey('secret', extractable, { name: 'HMAC', hash: { name: hashName }, length }, keyUsages, bytes);
+      return createKey('secret', extractable, { name: 'HMAC', length, hash: { name: hashName } }, keyUsages, bytes);
     }
     throw domError(`Unsupported algorithm: ${alg.name}`, 'NotSupportedError');
   }
@@ -302,7 +350,7 @@ export class SubtleCrypto {
     const upper = StringPrototypeToUpperCase(alg.name);
     if (upper === 'HMAC') {
       const hashAlg = normalizeHashName(key.algorithm.hash);
-      const [ok, errMsg, out] = hostHmac(hashAlg, key._raw, toBytes(data));
+      const [ok, errMsg, out] = hostHmac(hashAlg, rawKey(key), toBytes(data));
       if (!ok) throw domError(errMsg, 'OperationError');
       return bytesToArrayBuffer(out);
     }
@@ -321,7 +369,7 @@ export class SubtleCrypto {
     const upper = StringPrototypeToUpperCase(alg.name);
     if (upper === 'HMAC') {
       const hashAlg = normalizeHashName(key.algorithm.hash);
-      const [ok, errMsg, out] = hostHmac(hashAlg, key._raw, toBytes(data));
+      const [ok, errMsg, out] = hostHmac(hashAlg, rawKey(key), toBytes(data));
       if (!ok) throw domError(errMsg, 'OperationError');
       const sigBytes = toBytes(signature);
       if (sigBytes.length !== out.length) return false;
@@ -335,7 +383,7 @@ export class SubtleCrypto {
     checkUsage(key, 'encrypt');
     const alg = normalizeAlg(algorithm);
     const upper = StringPrototypeToUpperCase(alg.name);
-    const bits = key._raw.length * 8;
+    const bits = rawKey(key).length * 8;
     const plain = toBytes(data);
 
     if (upper === 'AES-GCM') {
@@ -344,7 +392,7 @@ export class SubtleCrypto {
       if (!ArrayPrototypeIncludes([32, 64, 96, 104, 112, 120, 128], tagBits)) {
         throw domError('Invalid tagLength', 'OperationError');
       }
-      const [ok, , errMsg, id] = hostCipherCreate(aesName(bits, 'gcm'), key._raw, iv, true, tagBits / 8);
+      const [ok, , errMsg, id] = hostCipherCreate(aesName(bits, 'gcm'), rawKey(key), iv, true, tagBits / 8);
       if (!ok) throw domError(errMsg, 'OperationError');
       if (alg.additionalData !== undefined) {
         const [aOk, aErr] = hostCipherSetAAD(id, toBytes(alg.additionalData));
@@ -360,7 +408,7 @@ export class SubtleCrypto {
     }
     if (upper === 'AES-CBC') {
       const iv = toBytes(alg.iv);
-      const [ok, , errMsg, id] = hostCipherCreate(aesName(bits, 'cbc'), key._raw, iv, true, -1);
+      const [ok, , errMsg, id] = hostCipherCreate(aesName(bits, 'cbc'), rawKey(key), iv, true, -1);
       if (!ok) throw domError(errMsg, 'OperationError');
       const [uOk, uErr, ct1] = hostCipherUpdate(id, plain);
       if (!uOk) throw domError(uErr, 'OperationError');
@@ -370,7 +418,7 @@ export class SubtleCrypto {
     }
     if (upper === 'AES-CTR') {
       const counter = toBytes(alg.counter);
-      const [ok, , errMsg, id] = hostCipherCreate(aesName(bits, 'ctr'), key._raw, counter, true, -1);
+      const [ok, , errMsg, id] = hostCipherCreate(aesName(bits, 'ctr'), rawKey(key), counter, true, -1);
       if (!ok) throw domError(errMsg, 'OperationError');
       const [uOk, uErr, ct] = hostCipherUpdate(id, plain);
       if (!uOk) throw domError(uErr, 'OperationError');
@@ -388,7 +436,7 @@ export class SubtleCrypto {
     checkUsage(key, 'decrypt');
     const alg = normalizeAlg(algorithm);
     const upper = StringPrototypeToUpperCase(alg.name);
-    const bits = key._raw.length * 8;
+    const bits = rawKey(key).length * 8;
     const input = toBytes(data);
 
     if (upper === 'AES-GCM') {
@@ -400,7 +448,7 @@ export class SubtleCrypto {
       }
       const ct = input.subarray(0, input.length - tagBytes);
       const tag = input.subarray(input.length - tagBytes);
-      const [ok, , errMsg, id] = hostCipherCreate(aesName(bits, 'gcm'), key._raw, iv, false, tagBytes);
+      const [ok, , errMsg, id] = hostCipherCreate(aesName(bits, 'gcm'), rawKey(key), iv, false, tagBytes);
       if (!ok) throw domError(errMsg, 'OperationError');
       if (alg.additionalData !== undefined) {
         const [aOk, aErr] = hostCipherSetAAD(id, toBytes(alg.additionalData));
@@ -416,7 +464,7 @@ export class SubtleCrypto {
     }
     if (upper === 'AES-CBC') {
       const iv = toBytes(alg.iv);
-      const [ok, , errMsg, id] = hostCipherCreate(aesName(bits, 'cbc'), key._raw, iv, false, -1);
+      const [ok, , errMsg, id] = hostCipherCreate(aesName(bits, 'cbc'), rawKey(key), iv, false, -1);
       if (!ok) throw domError(errMsg, 'OperationError');
       const [uOk, uErr, pt1] = hostCipherUpdate(id, input);
       if (!uOk) throw domError(uErr, 'OperationError');
@@ -426,7 +474,7 @@ export class SubtleCrypto {
     }
     if (upper === 'AES-CTR') {
       const counter = toBytes(alg.counter);
-      const [ok, , errMsg, id] = hostCipherCreate(aesName(bits, 'ctr'), key._raw, counter, false, -1);
+      const [ok, , errMsg, id] = hostCipherCreate(aesName(bits, 'ctr'), rawKey(key), counter, false, -1);
       if (!ok) throw domError(errMsg, 'OperationError');
       const [uOk, uErr, pt] = hostCipherUpdate(id, input);
       if (!uOk) throw domError(uErr, 'OperationError');
@@ -456,14 +504,14 @@ export class SubtleCrypto {
       if (!Number.isFinite(iterations) || iterations < 1) {
         throw domError('Invalid iterations', 'OperationError');
       }
-      const [ok, errMsg, out] = hostPbkdf2Sync(baseKey._raw, salt, iterations, length / 8, hashAlg);
+      const [ok, errMsg, out] = hostPbkdf2Sync(rawKey(baseKey), salt, iterations, length / 8, hashAlg);
       if (!ok) throw domError(errMsg, 'OperationError');
       return bytesToArrayBuffer(out);
     }
     if (upper === 'HKDF') {
       const salt = toBytes(alg.salt);
       const info = toBytes(alg.info);
-      const [ok, errMsg, out] = hostHkdfSync(hashAlg, baseKey._raw, salt, info, length / 8);
+      const [ok, errMsg, out] = hostHkdfSync(hashAlg, rawKey(baseKey), salt, info, length / 8);
       if (!ok) throw domError(errMsg, 'OperationError');
       return bytesToArrayBuffer(out);
     }
@@ -491,16 +539,83 @@ export class SubtleCrypto {
       throw domError(`Unsupported derived key type: ${derivedAlg.name}`, 'NotSupportedError');
     }
     // Temporarily allow deriveBits internally
-    const rawBits = await this.deriveBits(algorithm, new CryptoKey(baseKey.type, false, baseKey.algorithm, ['deriveBits'], baseKey._raw), bits);
+    const rawBits = await this.deriveBits(algorithm, createKey(baseKey.type, false, baseKey.algorithm, ['deriveBits'], rawKey(baseKey)), bits);
     return this.importKey('raw', rawBits, derivedAlg, extractable, keyUsages);
   }
 }
 
-export const subtle = new SubtleCrypto();
+const operations = new Operations();
+
+export class SubtleCrypto {
+  constructor() {
+    throw new ERR_ILLEGAL_CONSTRUCTOR();
+  }
+}
+
+function requireSubtle(value: unknown): void {
+  if (value !== subtle) throw new ERR_INVALID_THIS('SubtleCrypto');
+}
+
+// Plain functions, each with a `prototype` and the `length` Node's has.
+const subtleMethods = [
+  function encrypt(this: unknown, algorithm: unknown, key: CryptoKey, data: BufferSource) {
+    requireSubtle(this);
+    return operations.encrypt(algorithm, key, data);
+  },
+  function decrypt(this: unknown, algorithm: unknown, key: CryptoKey, data: BufferSource) {
+    requireSubtle(this);
+    return operations.decrypt(algorithm, key, data);
+  },
+  function sign(this: unknown, algorithm: unknown, key: CryptoKey, data: BufferSource) {
+    requireSubtle(this);
+    return operations.sign(algorithm, key, data);
+  },
+  function verify(this: unknown, algorithm: unknown, key: CryptoKey, signature: BufferSource, data: BufferSource) {
+    requireSubtle(this);
+    return operations.verify(algorithm, key, signature, data);
+  },
+  function digest(this: unknown, algorithm: unknown, data: BufferSource) {
+    requireSubtle(this);
+    return operations.digest(algorithm, data);
+  },
+  function generateKey(this: unknown, algorithm: unknown, extractable: boolean, keyUsages: string[]) {
+    requireSubtle(this);
+    return operations.generateKey(algorithm, extractable, keyUsages);
+  },
+  function deriveKey(
+    this: unknown, algorithm: unknown, baseKey: CryptoKey, derivedKeyType: unknown,
+    extractable: boolean, keyUsages: string[],
+  ) {
+    requireSubtle(this);
+    return operations.deriveKey(algorithm, baseKey, derivedKeyType, extractable, keyUsages);
+  },
+  function deriveBits(this: unknown, algorithm: unknown, baseKey: CryptoKey, ...rest: [number]) {
+    requireSubtle(this);
+    return operations.deriveBits(algorithm, baseKey, rest[0]);
+  },
+  function importKey(
+    this: unknown, format: string, keyData: unknown, algorithm: unknown,
+    extractable: boolean, keyUsages: string[],
+  ) {
+    requireSubtle(this);
+    return operations.importKey(format, keyData, algorithm, extractable, keyUsages);
+  },
+  function exportKey(this: unknown, format: string, key: CryptoKey) {
+    requireSubtle(this);
+    return operations.exportKey(format, key);
+  },
+];
+for (let i = 0; i < subtleMethods.length; i++) {
+  ObjectDefineProperty(SubtleCrypto.prototype, subtleMethods[i].name, {
+    __proto__: null, value: subtleMethods[i], writable: true, enumerable: true, configurable: true,
+  });
+}
+
+export const subtle = ObjectCreate(SubtleCrypto.prototype) as SubtleCrypto;
 
 export class Crypto {
   constructor() {
-    throw new TypeError('Illegal constructor');
+    throw new ERR_ILLEGAL_CONSTRUCTOR();
   }
 
   get subtle(): SubtleCrypto {
@@ -512,9 +627,7 @@ defineToStringTag(Crypto, 'Crypto');
 defineToStringTag(CryptoKey, 'CryptoKey');
 defineToStringTag(SubtleCrypto, 'SubtleCrypto');
 makeEnumerable(Crypto.prototype, ['subtle']);
-makeEnumerable(SubtleCrypto.prototype, [
-  'decrypt', 'deriveBits', 'deriveKey', 'digest', 'encrypt', 'exportKey', 'generateKey', 'importKey', 'sign', 'verify',
-]);
+makeEnumerable(CryptoKey.prototype, ['type', 'extractable', 'algorithm', 'usages']);
 
 export default {
   Crypto,

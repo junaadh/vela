@@ -3,7 +3,7 @@
 import { Buffer } from 'node:buffer';
 import { codes } from 'node:internal/errors';
 import { isAnyArrayBuffer, isArrayBufferView } from 'node:internal/util/types';
-import { CryptoKey } from 'node:internal/crypto/webcrypto';
+import { CryptoKey, rawKey } from 'node:internal/crypto/webcrypto';
 import {
   ecCurve as hostEcCurve,
   ecSec1 as hostEcSec1,
@@ -208,7 +208,7 @@ export class KeyObject {
         'DEP0204',
       );
     }
-    const raw = Buffer.from(key._raw);
+    const raw = Buffer.from(rawKey(key));
     switch (key.type) {
       case 'secret':
         return new SecretKeyObject(raw);

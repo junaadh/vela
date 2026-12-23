@@ -1,16 +1,47 @@
 // Web Fetch API globals (`Headers`, `Request`, `Response`, `FormData`, `fetch`) for Vela.
 
-import { defineToStringTag, makeEnumerable } from 'node:internal/util';
+import { customInspectSymbol, defineToStringTag, makeEnumerable } from 'node:internal/util';
 import http from 'node:http';
 import https from 'node:https';
 import { resolveObjectURL, URL } from 'node:internal/url';
 import { Blob } from 'node:internal/blob';
 import { AbortController, AbortSignal } from 'node:internal/abort_controller';
+import { inspect } from 'node:util';
+import { codes } from 'node:internal/errors';
 import { ReadableStream } from 'node:internal/webstreams/readablestream';
+
+const {
+  ArrayIsArray,
+  ArrayPrototypePush,
+  FunctionPrototypeCall,
+  IteratorPrototype,
+  ObjectCreate,
+  ObjectDefineProperties,
+  ObjectDefineProperty,
+  ObjectGetOwnPropertyDescriptor,
+  ReflectOwnKeys,
+  SafeWeakMap,
+  SymbolIterator,
+  StringPrototypeReplace,
+  SymbolToStringTag,
+} = primordials;
+const { ERR_INVALID_THIS } = codes;
+
+interface InspectOptions {
+  depth?: number | null;
+}
+
+// `Name { ... }`, as undici's classes show.
+function inspectAs(name: string, shown: object, depth: number, options: InspectOptions): string {
+  if (depth < 0) return `[${name}]`;
+  const text = inspect(shown, { ...options, depth: options.depth == null ? null : options.depth - 1 });
+  return `${name} ${StringPrototypeReplace(text, '[Object: null prototype] ', '')}`;
+}
 
 type HeadersInit = Headers | [string, string][] | Record<string, string>;
 
 let isHeaders: (value: unknown) => value is Headers;
+let headerList: (headers: Headers) => Array<[string, string]>;
 
 export class Headers {
   #entries: Array<[string, string]> = [];
@@ -18,9 +49,10 @@ export class Headers {
   static {
     isHeaders = (value: unknown): value is Headers =>
       typeof value === 'object' && value !== null && #entries in value;
+    headerList = (headers) => headers.#combined();
   }
 
-  constructor(init?: HeadersInit) {
+  constructor(init: HeadersInit | undefined = undefined) {
     if (!init) return;
     if (init instanceof Headers) {
       for (const [k, v] of init) {
@@ -130,43 +162,26 @@ export class Headers {
     return out;
   }
 
-  forEach(callback: (value: string, key: string, parent: Headers) => void, thisArg?: unknown): void {
-    const list = this.#combined();
-    for (let i = 0; i < list.length; i++) {
-      callback.call(thisArg, list[i][1], list[i][0], this);
+  [customInspectSymbol](depth: number, options: InspectOptions): string {
+    const shown = Object.create(null) as Record<string, string>;
+    for (let i = 0; i < this.#entries.length; i++) {
+      const { 0: name, 1: value } = this.#entries[i];
+      shown[name] = name in shown ? `${shown[name]}, ${value}` : value;
     }
-  }
-
-  *entries(): IterableIterator<[string, string]> {
-    const list = this.#combined();
-    for (let i = 0; i < list.length; i++) {
-      yield list[i];
-    }
-  }
-
-  *keys(): IterableIterator<string> {
-    const list = this.#combined();
-    for (let i = 0; i < list.length; i++) {
-      yield list[i][0];
-    }
-  }
-
-  *values(): IterableIterator<string> {
-    const list = this.#combined();
-    for (let i = 0; i < list.length; i++) {
-      yield list[i][1];
-    }
-  }
-
-  [Symbol.iterator](): IterableIterator<[string, string]> {
-    return this.entries();
+    return inspectAs('Headers', shown, depth, options);
   }
 }
+
+let formList: (form: FormData) => Array<[string, unknown]>;
 
 export class FormData {
   #entries: Array<[string, unknown]> = [];
 
-  append(name: string, value: unknown, _filename?: string): void {
+  static {
+    formList = (form) => form.#entries;
+  }
+
+  append(name: string, value: unknown): void {
     this.#entries.push([String(name), typeof value === 'object' && value !== null ? value : String(value)]);
   }
 
@@ -200,7 +215,7 @@ export class FormData {
     return false;
   }
 
-  set(name: string, value: unknown, _filename?: string): void {
+  set(name: string, value: unknown): void {
     const k = String(name);
     const v = typeof value === 'object' && value !== null ? value : String(value);
     let replaced = false;
@@ -219,27 +234,76 @@ export class FormData {
     this.#entries = next;
   }
 
-  forEach(callback: (value: unknown, key: string, parent: FormData) => void, thisArg?: unknown): void {
+  [customInspectSymbol](depth: number, options: InspectOptions): string {
+    const shown: Record<string, unknown> = { __proto__: null } as Record<string, unknown>;
     for (let i = 0; i < this.#entries.length; i++) {
-      callback.call(thisArg, this.#entries[i][1], this.#entries[i][0], this);
+      const { 0: name, 1: value } = this.#entries[i];
+      if (!(name in shown)) shown[name] = value;
+      else if (ArrayIsArray(shown[name])) ArrayPrototypePush(shown[name] as unknown[], value);
+      else shown[name] = [shown[name], value];
     }
+    return inspectAs('FormData', shown, depth, options);
   }
+}
 
-  *entries(): IterableIterator<[string, unknown]> {
-    for (let i = 0; i < this.#entries.length; i++) yield this.#entries[i];
-  }
-
-  *keys(): IterableIterator<string> {
-    for (let i = 0; i < this.#entries.length; i++) yield this.#entries[i][0];
-  }
-
-  *values(): IterableIterator<unknown> {
-    for (let i = 0; i < this.#entries.length; i++) yield this.#entries[i][1];
-  }
-
-  [Symbol.iterator](): IterableIterator<[string, unknown]> {
-    return this.entries();
-  }
+// `keys`, `values`, `entries`, `forEach` and `[Symbol.iterator]` of a list of pairs,
+// as undici's `iteratorMixin` makes them: plain functions and one iterator prototype.
+function iteratorMixin<T extends object, V>(
+  name: string, target: { prototype: T }, listOf: (object: T) => Array<[string, V]>,
+): void {
+  type Kind = 'key' | 'value' | 'key+value';
+  const iterators = new SafeWeakMap<object, { object: T; kind: Kind; index: number }>();
+  const prototype = ObjectCreate(IteratorPrototype) as object;
+  ObjectDefineProperties(prototype, {
+    next: {
+      __proto__: null,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+      value: {
+        next(this: object) {
+          const state = iterators.get(this);
+          if (state === undefined) throw new ERR_INVALID_THIS(`${name} Iterator`);
+          const list = listOf(state.object);
+          if (state.index >= list.length) return { value: undefined, done: true };
+          const { 0: key, 1: value } = list[state.index++];
+          return {
+            value: state.kind === 'key' ? key : state.kind === 'value' ? value : [key, value],
+            done: false,
+          };
+        },
+      }.next,
+    },
+    [SymbolToStringTag]: { __proto__: null, value: `${name} Iterator`, configurable: true },
+  });
+  const iterate = (object: T, kind: Kind): IterableIterator<unknown> => {
+    listOf(object);
+    const iterator = ObjectCreate(prototype) as IterableIterator<unknown>;
+    iterators.set(iterator, { object, kind, index: 0 });
+    return iterator;
+  };
+  // Plain functions, so that each has the `prototype` Node's has.
+  const keys = function keys(this: T) { return iterate(this, 'key'); };
+  const values = function values(this: T) { return iterate(this, 'value'); };
+  const entries = function entries(this: T) { return iterate(this, 'key+value'); };
+  const forEach = function forEach(this: T, callbackfn: Function, thisArg: unknown = globalThis) {
+    listOf(this);
+    if (typeof callbackfn !== 'function') {
+      throw new TypeError(`Failed to execute 'forEach' on '${name}': parameter 1 is not of type 'Function'.`);
+    }
+    // The list is read again at each step, as the callback may change it.
+    for (let i = 0; i < listOf(this).length; i++) {
+      const { 0: key, 1: value } = listOf(this)[i];
+      FunctionPrototypeCall(callbackfn, thisArg, value, key, this);
+    }
+  };
+  ObjectDefineProperties(target.prototype, {
+    keys: { __proto__: null, value: keys, writable: true, enumerable: true, configurable: true },
+    values: { __proto__: null, value: values, writable: true, enumerable: true, configurable: true },
+    entries: { __proto__: null, value: entries, writable: true, enumerable: true, configurable: true },
+    forEach: { __proto__: null, value: forEach, writable: true, enumerable: true, configurable: true },
+    [SymbolIterator]: { __proto__: null, value: entries, writable: true, enumerable: false, configurable: true },
+  });
 }
 
 function bodyToBytes(body: unknown): Uint8Array | null {
@@ -287,81 +351,50 @@ async function readStreamToBytes(stream: ReadableStream): Promise<Uint8Array> {
   return out;
 }
 
-class BodyBase {
-  _bodyBytes: Uint8Array | null = null;
-  _bodyStream: ReadableStream | null = null;
-  _bodyUsed = false;
+class Body {
+  _bytes: Uint8Array | null = null;
+  _stream: ReadableStream | null = null;
+  _used = false;
 
-  _initBody(body: unknown): void {
+  init(body: unknown): void {
     if (body === null || body === undefined) {
-      this._bodyBytes = null;
-      this._bodyStream = null;
+      this._bytes = null;
+      this._stream = null;
     } else if (body instanceof ReadableStream) {
-      this._bodyStream = body;
-      this._bodyBytes = null;
+      this._stream = body;
+      this._bytes = null;
     } else {
-      this._bodyBytes = bodyToBytes(body);
-      this._bodyStream = null;
+      this._bytes = bodyToBytes(body);
+      this._stream = null;
     }
   }
 
-  get body(): ReadableStream | null {
-    if (this._bodyStream) return this._bodyStream;
-    if (this._bodyBytes === null) return null;
-    const bytes = this._bodyBytes;
-    this._bodyStream = new ReadableStream<unknown>({
+  stream(): ReadableStream | null {
+    if (this._stream) return this._stream;
+    if (this._bytes === null) return null;
+    const bytes = this._bytes;
+    this._stream = new ReadableStream<unknown>({
       start(controller) {
         controller.enqueue(bytes);
         controller.close();
       },
     });
-    return this._bodyStream;
-  }
-
-  get bodyUsed(): boolean {
-    return this._bodyUsed;
+    return this._stream;
   }
 
   async bytes(): Promise<Uint8Array> {
-    if (this._bodyUsed) throw new TypeError('Body has already been consumed');
-    this._bodyUsed = true;
-    if (this._bodyStream) {
-      return readStreamToBytes(this._bodyStream);
+    if (this._used) throw new TypeError('Body has already been consumed');
+    this._used = true;
+    if (this._stream) {
+      return readStreamToBytes(this._stream);
     }
-    return this._bodyBytes ?? new Uint8Array(0);
+    return this._bytes ?? new Uint8Array(0);
   }
 
-  async arrayBuffer(): Promise<ArrayBuffer> {
-    const u8 = await this.bytes();
-    const copy = new Uint8Array(u8.byteLength);
-    copy.set(u8);
-    return copy.buffer;
-  }
-
-  async text(): Promise<string> {
-    const u8 = await this.bytes();
-    return Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength).toString('utf8');
-  }
-
-  async json(): Promise<unknown> {
-    return JSON.parse(await this.text());
-  }
-
-  async blob(): Promise<Blob> {
-    const u8 = await this.bytes();
-    return new Blob([u8]);
-  }
-
-  async formData(): Promise<FormData> {
-    const text = await this.text();
-    const fd = new FormData();
-    const params = new URLSearchParams(text);
-    for (const [k, v] of params) {
-      fd.append(k, v);
-    }
-    return fd;
-  }
 }
+
+let requestBody: (value: unknown) => Body;
+let responseBody: (value: unknown) => Body;
 
 export interface RequestInit {
   method?: string;
@@ -379,7 +412,8 @@ export interface RequestInit {
   duplex?: string;
 }
 
-export class Request extends BodyBase {
+export class Request {
+  #body = new Body();
   #url: string;
   #method: string;
   #headers: Headers;
@@ -394,8 +428,14 @@ export class Request extends BodyBase {
   #referrer: string;
   #referrerPolicy: string;
 
-  constructor(input: string | URL | Request, init?: RequestInit) {
-    super();
+  static {
+    requestBody = (value) => {
+      if (typeof value !== 'object' || value === null || !(#body in value)) throw new ERR_INVALID_THIS('Request');
+      return value.#body;
+    };
+  }
+
+  constructor(input: string | URL | Request, init: RequestInit | undefined = undefined) {
     if (input instanceof Request) {
       this.#url = input.url;
       this.#method = (init?.method ?? input.method).toUpperCase();
@@ -411,10 +451,10 @@ export class Request extends BodyBase {
       this.#referrer = init?.referrer ?? input.referrer;
       this.#referrerPolicy = init?.referrerPolicy ?? input.referrerPolicy;
       if (init && 'body' in init) {
-        this._initBody(init.body);
+        this.#body.init(init.body);
       } else {
-        this._bodyBytes = input._bodyBytes;
-        this._bodyStream = input._bodyStream;
+        this.#body._bytes = input.#body._bytes;
+        this.#body._stream = input.#body._stream;
       }
     } else {
       this.#url = input instanceof URL ? input.href : String(input);
@@ -431,7 +471,7 @@ export class Request extends BodyBase {
       this.#referrer = init?.referrer ?? 'about:client';
       this.#referrerPolicy = init?.referrerPolicy ?? '';
       if (init && 'body' in init && init.body !== undefined && init.body !== null) {
-        this._initBody(init.body);
+        this.#body.init(init.body);
       }
     }
   }
@@ -449,9 +489,32 @@ export class Request extends BodyBase {
   get redirect(): string { return this.#redirect; }
   get referrer(): string { return this.#referrer; }
   get referrerPolicy(): string { return this.#referrerPolicy; }
+  get isReloadNavigation(): boolean { this.#url; return false; }
+  get isHistoryNavigation(): boolean { this.#url; return false; }
+  get duplex(): string { this.#url; return 'half'; }
 
   clone(): Request {
     return new Request(this);
+  }
+
+  [customInspectSymbol](depth: number, options: InspectOptions): string {
+    return inspectAs('Request', {
+      method: this.#method,
+      url: this.#url,
+      headers: this.#headers,
+      destination: this.#destination,
+      referrer: this.#referrer,
+      referrerPolicy: this.#referrerPolicy,
+      mode: this.#mode,
+      credentials: this.#credentials,
+      cache: this.#cache,
+      redirect: this.#redirect,
+      integrity: this.#integrity,
+      keepalive: this.#keepalive,
+      isReloadNavigation: false,
+      isHistoryNavigation: false,
+      signal: this.#signal,
+    }, depth, options);
   }
 }
 
@@ -461,7 +524,10 @@ export interface ResponseInit {
   headers?: HeadersInit;
 }
 
-export class Response extends BodyBase {
+let setMeta: (response: Response, url: string, redirected: boolean, type: string) => void;
+
+export class Response {
+  #body = new Body();
   #status: number;
   #statusText: string;
   #headers: Headers;
@@ -469,8 +535,19 @@ export class Response extends BodyBase {
   #redirected: boolean;
   #type: string;
 
-  constructor(body?: unknown, init?: ResponseInit) {
-    super();
+  static {
+    responseBody = (value) => {
+      if (typeof value !== 'object' || value === null || !(#body in value)) throw new ERR_INVALID_THIS('Response');
+      return value.#body;
+    };
+    setMeta = (response, url, redirected, type) => {
+      response.#url = url;
+      response.#redirected = redirected;
+      response.#type = type;
+    };
+  }
+
+  constructor(body: unknown = undefined, init: ResponseInit | undefined = undefined) {
     this.#status = init?.status ?? 200;
     this.#statusText = init?.statusText ?? '';
     this.#headers = new Headers(init?.headers);
@@ -478,7 +555,7 @@ export class Response extends BodyBase {
     this.#redirected = false;
     this.#type = 'default';
     if (body !== undefined && body !== null) {
-      this._initBody(body);
+      this.#body.init(body);
     }
   }
 
@@ -490,30 +567,19 @@ export class Response extends BodyBase {
   get redirected(): boolean { return this.#redirected; }
   get type(): string { return this.#type; }
 
-  _setMeta(url: string, redirected: boolean, type: string): void {
-    this.#url = url;
-    this.#redirected = redirected;
-    this.#type = type;
-  }
-
-  override async blob(): Promise<Blob> {
-    const u8 = await this.bytes();
-    return new Blob([u8], { type: this.headers.get('content-type') ?? '' });
-  }
-
   clone(): Response {
-    const res = new Response(this._bodyBytes, {
+    const res = new Response(this.#body._bytes, {
       status: this.#status,
       statusText: this.#statusText,
       headers: this.#headers,
     });
-    res._setMeta(this.#url, this.#redirected, this.#type);
+    setMeta(res, this.#url, this.#redirected, this.#type);
     return res;
   }
 
   static error(): Response {
     const res = new Response(null, { status: 0, statusText: '' });
-    res._setMeta('', false, 'error');
+    setMeta(res, '', false, 'error');
     return res;
   }
 
@@ -522,7 +588,7 @@ export class Response extends BodyBase {
     return res;
   }
 
-  static json(data: unknown, init?: ResponseInit): Response {
+  static json(data: unknown, init: ResponseInit | undefined = undefined): Response {
     const headers = new Headers(init?.headers);
     if (!headers.has('content-type')) {
       headers.set('content-type', 'application/json');
@@ -530,9 +596,102 @@ export class Response extends BodyBase {
     return new Response(JSON.stringify(data), { ...init, headers });
   }
 
+  [customInspectSymbol](depth: number, options: InspectOptions): string {
+    return inspectAs('Response', {
+      status: this.#status,
+      statusText: this.#statusText,
+      headers: this.#headers,
+      body: this.#body.stream(),
+      bodyUsed: this.#body._used,
+      ok: this.#status >= 200 && this.#status < 300,
+      redirected: this.#redirected,
+      type: this.#type,
+      url: this.#url,
+    }, depth, options);
+  }
 }
 
-export async function fetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+// What the class declarations get from `iteratorMixin` and `mixinBody`.
+export interface Headers {
+  [Symbol.iterator](): IterableIterator<[string, string]>;
+}
+interface BodyMixin {
+  readonly body: ReadableStream | null;
+  readonly bodyUsed: boolean;
+  blob(): Promise<Blob>;
+  arrayBuffer(): Promise<ArrayBuffer>;
+  text(): Promise<string>;
+  json(): Promise<unknown>;
+  formData(): Promise<FormData>;
+  bytes(): Promise<Uint8Array>;
+  textStream(): ReadableStream;
+}
+export interface Request extends BodyMixin {}
+export interface Response extends BodyMixin {}
+
+// The body's members, which each of `Request` and `Response` has as its own, as
+// undici's `mixinBody` does.
+function mixinBody(target: { prototype: object }, bodyOf: (value: unknown) => Body, typed: boolean): void {
+  const read = (value: unknown): Promise<Uint8Array> => bodyOf(value).bytes();
+  const readText = async (value: unknown): Promise<string> => {
+    const u8 = await read(value);
+    return Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength).toString('utf8');
+  };
+  const mixin: BodyMixin & ThisType<Response> = {
+    get body(): ReadableStream | null {
+      return bodyOf(this).stream();
+    },
+    get bodyUsed(): boolean {
+      return bodyOf(this)._used;
+    },
+    async blob(): Promise<Blob> {
+      const u8 = await read(this);
+      // A response's blob has its content type.
+      return typed ? new Blob([u8], { type: this.headers.get('content-type') ?? '' }) : new Blob([u8]);
+    },
+    async arrayBuffer(): Promise<ArrayBuffer> {
+      const u8 = await read(this);
+      const copy = new Uint8Array(u8.byteLength);
+      copy.set(u8);
+      return copy.buffer;
+    },
+    text(): Promise<string> {
+      return readText(this);
+    },
+    async json(): Promise<unknown> {
+      return JSON.parse(await readText(this));
+    },
+    async formData(): Promise<FormData> {
+      const params = new URLSearchParams(await readText(this));
+      const fd = new FormData();
+      for (const [k, v] of params) {
+        fd.append(k, v);
+      }
+      return fd;
+    },
+    bytes(): Promise<Uint8Array> {
+      return read(this);
+    },
+    textStream(): ReadableStream {
+      const body = bodyOf(this);
+      const stream = body.stream() ?? new ReadableStream<unknown>({ start(controller) { controller.close(); } });
+      body._used = true;
+      const { TextDecoderStream } = require('node:stream/web') as { TextDecoderStream: new () => Parameters<ReadableStream['pipeThrough']>[0] };
+      return stream.pipeThrough(new TextDecoderStream()) as ReadableStream;
+    },
+  };
+  const names = ReflectOwnKeys(mixin) as string[];
+  for (let i = 0; i < names.length; i++) {
+    const desc = ObjectGetOwnPropertyDescriptor(mixin, names[i]) as PropertyDescriptor;
+    ObjectDefineProperty(target.prototype, names[i], desc);
+  }
+}
+
+export function fetch(input: string | URL | Request, init: RequestInit | undefined = undefined): Promise<Response> {
+  return fetchResponse(input, init);
+}
+
+async function fetchResponse(input: string | URL | Request, init: RequestInit | undefined): Promise<Response> {
   const req = input instanceof Request && !init ? input : new Request(input, init);
   const parsed = new URL(req.url);
   if (parsed.protocol === 'blob:') {
@@ -544,7 +703,7 @@ export async function fetch(input: string | URL | Request, init?: RequestInit): 
     const headers = new Headers();
     if (blob.type !== '') headers.set('content-type', blob.type);
     const response = new Response(bytes, { status: 200, headers });
-    response._setMeta(req.url, false, 'basic');
+    setMeta(response, req.url, false, 'basic');
     return response;
   }
   const transport = parsed.protocol === 'https:' ? https : http;
@@ -552,7 +711,8 @@ export async function fetch(input: string | URL | Request, init?: RequestInit): 
   for (const [k, v] of req.headers) {
     reqHeaders[k] = v;
   }
-  const bodyBytes = req._bodyBytes ?? (req._bodyStream ? await readStreamToBytes(req._bodyStream) : null);
+  const body = requestBody(req);
+  const bodyBytes = body._bytes ?? (body._stream ? await readStreamToBytes(body._stream) : null);
 
   return new Promise<Response>((resolve, reject) => {
     const clientReq = transport.request(
@@ -585,7 +745,7 @@ export async function fetch(input: string | URL | Request, init?: RequestInit): 
             statusText: res.statusMessage ?? '',
             headers: hdrs,
           });
-          response._setMeta(req.url, false, 'basic');
+          setMeta(response, req.url, false, 'basic');
           resolve(response);
         });
         res.on('error', (err: Error) => reject(new TypeError('fetch failed', { cause: err })));
@@ -599,38 +759,25 @@ export async function fetch(input: string | URL | Request, init?: RequestInit): 
   });
 }
 
-const { ObjectDefineProperty, ObjectGetOwnPropertyDescriptor, ObjectPrototypeHasOwnProperty } = primordials;
-
-// The body's members are each class's own, as Web IDL's mixins are.
-function ownBody(proto: object): void {
-  const names = ['body', 'bodyUsed', 'arrayBuffer', 'blob', 'bytes', 'formData', 'json', 'text'];
-  for (let i = 0; i < names.length; i++) {
-    if (ObjectPrototypeHasOwnProperty(proto, names[i])) continue;
-    const desc = ObjectGetOwnPropertyDescriptor(BodyBase.prototype, names[i]);
-    if (desc !== undefined) ObjectDefineProperty(proto, names[i], desc);
-  }
-}
-
-ownBody(Request.prototype);
-ownBody(Response.prototype);
+iteratorMixin('Headers', Headers, headerList);
+iteratorMixin('FormData', FormData, formList);
+mixinBody(Request, requestBody, false);
+mixinBody(Response, responseBody, true);
 
 defineToStringTag(Headers, 'Headers');
 defineToStringTag(FormData, 'FormData');
 defineToStringTag(Request, 'Request');
 defineToStringTag(Response, 'Response');
 
-makeEnumerable(Headers.prototype, ['append', 'delete', 'entries', 'forEach', 'get', 'getSetCookie', 'has', 'keys', 'set', 'values']);
-makeEnumerable(FormData.prototype, ['append', 'delete', 'entries', 'forEach', 'get', 'getAll', 'has', 'keys', 'set', 'values']);
+makeEnumerable(Headers.prototype, ['append', 'delete', 'get', 'getSetCookie', 'has', 'set']);
+makeEnumerable(FormData.prototype, ['append', 'delete', 'get', 'getAll', 'has', 'set']);
 makeEnumerable(Request.prototype, [
-  'arrayBuffer', 'blob', 'body', 'bodyUsed', 'bytes', 'cache', 'clone', 'credentials', 'destination',
-  'formData', 'headers', 'integrity', 'json', 'keepalive', 'method', 'mode', 'redirect', 'referrer',
-  'referrerPolicy', 'signal', 'text', 'url',
+  'cache', 'clone', 'credentials', 'destination', 'duplex', 'headers', 'integrity', 'isHistoryNavigation',
+  'isReloadNavigation', 'keepalive', 'method', 'mode', 'redirect', 'referrer', 'referrerPolicy', 'signal', 'url',
 ]);
+ObjectDefineProperty(Request.prototype, 'attribute', { __proto__: null, enumerable: true });
 makeEnumerable(Response, ['error', 'json', 'redirect']);
-makeEnumerable(Response.prototype, [
-  'arrayBuffer', 'blob', 'body', 'bodyUsed', 'bytes', 'clone', 'formData', 'headers', 'json', 'ok',
-  'redirected', 'status', 'statusText', 'text', 'type', 'url',
-]);
+makeEnumerable(Response.prototype, ['clone', 'headers', 'ok', 'redirected', 'status', 'statusText', 'type', 'url']);
 
 export { isHeaders };
 export default { Headers, Request, Response, FormData, fetch };

@@ -1,6 +1,7 @@
 // WHATWG Streams Standard implementation for Vela (`node:stream/web`).
 
-import { makeEnumerable } from 'node:internal/util';
+import { customInspectSymbol, makeEnumerable } from 'node:internal/util';
+import { inspect, type InspectOptionsStylized } from 'node:internal/util/inspect';
 import { Buffer } from 'node:buffer';
 import { AbortController, type AbortSignal } from 'node:internal/abort_controller';
 import { TextDecoder, TextEncoder } from 'node:internal/encoding';
@@ -22,16 +23,20 @@ const {
   ArrayBuffer,
   ArrayPrototypePush,
   ArrayPrototypeShift,
+  ArrayPrototypeUnshift,
+  AsyncIteratorPrototype,
   Error,
   MathMax,
   Number,
   NumberIsNaN,
   ObjectDefineProperty,
+  ObjectSetPrototypeOf,
   Promise,
   PromiseReject,
   PromiseResolve,
   ReflectGet,
   SymbolAsyncIterator,
+  SymbolFor,
   SymbolIterator,
   SymbolToStringTag,
   TypeError,
@@ -39,11 +44,62 @@ const {
 } = primordials;
 
 const {
+  ERR_ILLEGAL_CONSTRUCTOR,
   ERR_INVALID_ARG_TYPE,
   ERR_INVALID_ARG_VALUE,
   ERR_INVALID_STATE,
   ERR_MISSING_ARGS,
 } = codes;
+
+const kCancel: unique symbol = Symbol('kCancel');
+const kPull: unique symbol = Symbol('kPull');
+const kRelease: unique symbol = Symbol('kRelease');
+const kAbort: unique symbol = Symbol('kAbort');
+const kError: unique symbol = Symbol('kError');
+const kDisturbed: unique symbol = SymbolFor('nodejs.stream.disturbed') as typeof kDisturbed;
+const kErrored: unique symbol = SymbolFor('nodejs.stream.errored') as typeof kErrored;
+const kReadable: unique symbol = SymbolFor('nodejs.stream.readable') as typeof kReadable;
+const kWritable: unique symbol = SymbolFor('nodejs.stream.writable') as typeof kWritable;
+const kControllerError: unique symbol = SymbolFor('nodejs.webstream.controllerErrorFunction') as typeof kControllerError;
+const kClosedPromise: unique symbol = SymbolFor('nodejs.webstream.isClosedPromise') as typeof kClosedPromise;
+
+// What the streams pass to the constructors a program may not call.
+const kConstruct: unique symbol = Symbol('kConstruct') as typeof kConstruct;
+
+function inspectStream(self: object, tag: string, depth: number, options: InspectOptionsStylized, data: object): string | object {
+  if (typeof depth === 'number' && depth < 0) return self;
+  const opts = {
+    ...options,
+    depth: options.depth == null ? null : options.depth - 1,
+  };
+  return `${tag} ${inspect(data, opts)}`;
+}
+
+let readableRead: (stream: ReadableStream<unknown>) => Promise<ReadResult<unknown>>;
+let readableEnqueue: (stream: ReadableStream<unknown>, chunk: unknown) => void;
+let readableClose: (stream: ReadableStream<unknown>) => void;
+let readableError: (stream: ReadableStream<unknown>, error?: unknown) => void;
+let readableCancel: (stream: ReadableStream<unknown>, reason?: unknown) => Promise<undefined>;
+let readableDesiredSize: (stream: ReadableStream<unknown>) => number | null;
+let readableAttach: (
+  stream: ReadableStream<unknown>,
+  reader: ReadableStreamDefaultReader<unknown> | ReadableStreamBYOBReader,
+  closed: Deferred<undefined>,
+) => void;
+let readableRelease: (
+  stream: ReadableStream<unknown>,
+  reader: ReadableStreamDefaultReader<unknown> | ReadableStreamBYOBReader,
+) => void;
+let readableUnshift: (stream: ReadableStream<unknown>, chunk: unknown) => void;
+let readableIsByte: (stream: ReadableStream<unknown>) => boolean;
+let readablePull: (stream: ReadableStream<unknown>) => void;
+let writableWrite: (stream: WritableStream<unknown>, chunk: unknown) => Promise<undefined>;
+let writableClose: (stream: WritableStream<unknown>) => Promise<undefined>;
+let writableAbort: (stream: WritableStream<unknown>, reason?: unknown) => Promise<undefined>;
+let writableError: (stream: WritableStream<unknown>, error?: unknown) => void;
+let writableDesiredSize: (stream: WritableStream<unknown>) => number | null;
+let writableAttach: (stream: WritableStream<unknown>, writer: WritableStreamDefaultWriter<unknown>, closed: Deferred<undefined>) => void;
+let writableRelease: (stream: WritableStream<unknown>, writer: WritableStreamDefaultWriter<unknown>) => void;
 
 // ---------------------------------------------------------------------------
 // Queuing Strategies
@@ -74,6 +130,12 @@ export class ByteLengthQueuingStrategy {
   get size(): (chunk: ArrayBufferView) => number {
     return (chunk: ArrayBufferView): number => chunk.byteLength;
   }
+
+  [customInspectSymbol](depth: number, options: InspectOptionsStylized): string | this {
+    return inspectStream(this, 'ByteLengthQueuingStrategy', depth, options, {
+      highWaterMark: this.highWaterMark,
+    }) as string | this;
+  }
 }
 
 export class CountQueuingStrategy {
@@ -95,6 +157,12 @@ export class CountQueuingStrategy {
 
   get size(): () => number {
     return (): number => 1;
+  }
+
+  [customInspectSymbol](depth: number, options: InspectOptionsStylized): string | this {
+    return inspectStream(this, 'CountQueuingStrategy', depth, options, {
+      highWaterMark: this.highWaterMark,
+    }) as string | this;
   }
 }
 
@@ -148,12 +216,11 @@ interface QueueEntry<R> {
 }
 
 export class ReadableStreamBYOBRequest {
-  #view: ArrayBufferView | null;
-  #respondFn: (bytesWritten: number) => void;
+  #view: ArrayBufferView | null = null;
+  #respondFn: ((bytesWritten: number) => void) | null = null;
 
-  constructor(view: ArrayBufferView, respondFn: (bytesWritten: number) => void) {
-    this.#view = view;
-    this.#respondFn = respondFn;
+  constructor(token: unknown = undefined) {
+    if (token !== kConstruct) throw new ERR_ILLEGAL_CONSTRUCTOR();
   }
 
   get view(): ArrayBufferView | null {
@@ -169,7 +236,9 @@ export class ReadableStreamBYOBRequest {
       throw new RangeError('Invalid bytesWritten');
     }
     this.#view = null;
-    this.#respondFn(n);
+    const respond = this.#respondFn;
+    this.#respondFn = null;
+    if (respond !== null) respond(n);
   }
 
   respondWithNewView(view: ArrayBufferView): void {
@@ -180,55 +249,103 @@ export class ReadableStreamBYOBRequest {
       throw new TypeError('view must be an ArrayBufferView');
     }
     this.#view = null;
-    this.#respondFn(view.byteLength);
+    const respond = this.#respondFn;
+    this.#respondFn = null;
+    if (respond !== null) respond(view.byteLength);
+  }
+
+  [customInspectSymbol](depth: number, options: InspectOptionsStylized): string | this {
+    return inspectStream(this, 'ReadableStreamBYOBRequest', depth, options, {
+      view: this.#view,
+    }) as string | this;
   }
 }
 
-export class ReadableStreamDefaultController<R = unknown> {
-  #stream: ReadableStream<R>;
+let bindDefaultController: (
+  controller: ReadableStreamDefaultController<unknown>,
+  stream: ReadableStream<unknown>,
+) => void;
 
-  constructor(stream: ReadableStream<R>) {
-    this.#stream = stream;
+export class ReadableStreamDefaultController<R = unknown> {
+  #stream: ReadableStream<R> | null = null;
+
+  constructor(token: unknown = undefined) {
+    if (token !== kConstruct) throw new ERR_ILLEGAL_CONSTRUCTOR();
   }
 
   get desiredSize(): number | null {
-    return this.#stream._desiredSize();
-  }
-
-  enqueue(chunk: R): void {
-    this.#stream._enqueue(chunk);
+    if (this.#stream === null) return null;
+    return readableDesiredSize(this.#stream as ReadableStream<unknown>);
   }
 
   close(): void {
-    this.#stream._close();
+    if (this.#stream === null) throw new ERR_INVALID_STATE('Controller is already closed');
+    readableClose(this.#stream as ReadableStream<unknown>);
   }
 
-  error(e?: unknown): void {
-    this.#stream._error(e);
+  enqueue(chunk: R = undefined as R): void {
+    if (this.#stream === null) throw new ERR_INVALID_STATE('Controller is already closed or errored');
+    readableEnqueue(this.#stream as ReadableStream<unknown>, chunk);
+  }
+
+  error(e: unknown = undefined): void {
+    if (this.#stream === null) return;
+    readableError(this.#stream as ReadableStream<unknown>, e);
+  }
+
+  [kCancel](reason: unknown): Promise<undefined> {
+    if (this.#stream === null) return PromiseResolve(undefined);
+    return readableCancel(this.#stream as ReadableStream<unknown>, reason);
+  }
+
+  [kPull](_controller: ReadableStreamDefaultController<R>): Promise<undefined> {
+    if (this.#stream !== null) readablePull(this.#stream as ReadableStream<unknown>);
+    return PromiseResolve(undefined);
+  }
+
+  [kRelease](): void {
+    this.#stream = null;
+  }
+
+  [customInspectSymbol](depth: number, options: InspectOptionsStylized): string | this {
+    return inspectStream(this, 'ReadableStreamDefaultController', depth, options, {
+      desiredSize: this.desiredSize,
+    }) as string | this;
+  }
+
+  static {
+    bindDefaultController = (controller: ReadableStreamDefaultController<unknown>, stream: ReadableStream<unknown>): void => {
+      controller.#stream = stream as ReadableStream<unknown>;
+    };
   }
 }
 
+let bindByteController: (controller: ReadableByteStreamController, stream: ReadableStream<Uint8Array>) => void;
+
 export class ReadableByteStreamController {
-  #stream: ReadableStream<Uint8Array>;
+  #stream: ReadableStream<Uint8Array> | null = null;
   #byobRequest: ReadableStreamBYOBRequest | null = null;
 
-  constructor(stream: ReadableStream<Uint8Array>) {
-    this.#stream = stream;
-  }
-
-  get desiredSize(): number | null {
-    return this.#stream._desiredSize();
+  constructor(token: unknown = undefined) {
+    if (token !== kConstruct) throw new ERR_ILLEGAL_CONSTRUCTOR();
   }
 
   get byobRequest(): ReadableStreamBYOBRequest | null {
     return this.#byobRequest;
   }
 
-  _setByobRequest(req: ReadableStreamBYOBRequest | null): void {
-    this.#byobRequest = req;
+  get desiredSize(): number | null {
+    if (this.#stream === null) return null;
+    return readableDesiredSize(this.#stream as ReadableStream<unknown>);
+  }
+
+  close(): void {
+    if (this.#stream === null) throw new ERR_INVALID_STATE('Controller is already closed');
+    readableClose(this.#stream as ReadableStream<unknown>);
   }
 
   enqueue(chunk: ArrayBufferView): void {
+    if (this.#stream === null) throw new ERR_INVALID_STATE('Controller is already closed or errored');
     if (!ArrayBuffer.isView(chunk)) {
       throw new TypeError('chunk must be an ArrayBufferView');
     }
@@ -236,15 +353,40 @@ export class ReadableByteStreamController {
       throw new ERR_INVALID_ARG_VALUE('chunk', chunk, 'must not be backed by a SharedArrayBuffer');
     }
     const bytes = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-    this.#stream._enqueue(bytes);
+    readableEnqueue(this.#stream as ReadableStream<unknown>, bytes);
   }
 
-  close(): void {
-    this.#stream._close();
+  error(e: unknown = undefined): void {
+    if (this.#stream === null) return;
+    readableError(this.#stream as ReadableStream<unknown>, e);
   }
 
-  error(e?: unknown): void {
-    this.#stream._error(e);
+  [kCancel](reason: unknown): Promise<undefined> {
+    if (this.#stream === null) return PromiseResolve(undefined);
+    return readableCancel(this.#stream as ReadableStream<unknown>, reason);
+  }
+
+  [kPull](_controller: ReadableByteStreamController): Promise<undefined> {
+    if (this.#stream !== null) readablePull(this.#stream as ReadableStream<unknown>);
+    return PromiseResolve(undefined);
+  }
+
+  [kRelease](): void {
+    this.#stream = null;
+    this.#byobRequest = null;
+  }
+
+  [customInspectSymbol](depth: number, options: InspectOptionsStylized): string | this {
+    return inspectStream(this, 'ReadableByteStreamController', depth, options, {
+      byobRequest: this.#byobRequest,
+      desiredSize: this.desiredSize,
+    }) as string | this;
+  }
+
+  static {
+    bindByteController = (controller: ReadableByteStreamController, stream: ReadableStream<Uint8Array>): void => {
+      controller.#stream = stream;
+    };
   }
 }
 
@@ -261,7 +403,7 @@ export class ReadableStreamDefaultReader<R = unknown> {
     }
     this.#stream = stream;
     this.#closed = createDeferred<undefined>();
-    stream._attachReader(this, this.#closed);
+    readableAttach(stream as ReadableStream<unknown>, this as ReadableStreamDefaultReader<unknown>, this.#closed);
   }
 
   get closed(): Promise<undefined> {
@@ -272,21 +414,27 @@ export class ReadableStreamDefaultReader<R = unknown> {
     if (this.#stream === null) {
       return PromiseReject(new TypeError('Reader has been released'));
     }
-    return this.#stream._read();
+    return readableRead(this.#stream as ReadableStream<unknown>) as Promise<ReadResult<R>>;
   }
 
-  cancel(reason?: unknown): Promise<undefined> {
+  cancel(reason: unknown = undefined): Promise<undefined> {
     if (this.#stream === null) {
       return PromiseReject(new TypeError('Reader has been released'));
     }
-    return this.#stream._cancel(reason);
+    return readableCancel(this.#stream as ReadableStream<unknown>, reason);
   }
 
   releaseLock(): void {
     if (this.#stream === null) return;
     const stream = this.#stream;
     this.#stream = null;
-    stream._releaseReader(this);
+    readableRelease(stream as ReadableStream<unknown>, this as ReadableStreamDefaultReader<unknown>);
+  }
+
+  [customInspectSymbol](depth: number, options: InspectOptionsStylized): string | this {
+    return inspectStream(this, 'ReadableStreamDefaultReader', depth, options, {
+      closed: this.#closed.promise,
+    }) as string | this;
   }
 }
 
@@ -301,12 +449,12 @@ export class ReadableStreamBYOBReader {
     if (stream.locked) {
       throw new TypeError('ReadableStream is locked');
     }
-    if (!stream._isByteStream()) {
+    if (!readableIsByte(stream as ReadableStream<unknown>)) {
       throw new TypeError('Cannot use BYOB reader with non-byte ReadableStream');
     }
     this.#stream = stream;
     this.#closed = createDeferred<undefined>();
-    stream._attachReader(this, this.#closed);
+    readableAttach(stream as ReadableStream<unknown>, this, this.#closed);
   }
 
   get closed(): Promise<undefined> {
@@ -326,35 +474,41 @@ export class ReadableStreamBYOBReader {
     if (view.byteLength === 0) {
       return PromiseReject(new TypeError('view must have non-zero byteLength'));
     }
-    return this.#stream._read().then((res) => {
+    return readableRead(this.#stream as ReadableStream<unknown>).then((res) => {
       if (res.done || res.value === undefined) {
         const empty = new Uint8Array(view.buffer, view.byteOffset, 0);
-        return { value: empty as unknown as T, done: true };
+        return { done: true, value: empty as unknown as T };
       }
-      const src = res.value;
+      const src = res.value as Uint8Array;
       const dst = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
       const copyLen = src.byteLength < dst.byteLength ? src.byteLength : dst.byteLength;
       dst.set(src.subarray(0, copyLen), 0);
       if (copyLen < src.byteLength) {
-        this.#stream?._unshift(src.subarray(copyLen));
+        if (this.#stream !== null) readableUnshift(this.#stream as ReadableStream<unknown>, src.subarray(copyLen));
       }
       const out = new Uint8Array(view.buffer, view.byteOffset, copyLen);
-      return { value: out as unknown as T, done: false };
+      return { done: false, value: out as unknown as T };
     });
   }
 
-  cancel(reason?: unknown): Promise<undefined> {
+  cancel(reason: unknown = undefined): Promise<undefined> {
     if (this.#stream === null) {
       return PromiseReject(new TypeError('Reader has been released'));
     }
-    return this.#stream._cancel(reason);
+    return readableCancel(this.#stream as ReadableStream<unknown>, reason);
   }
 
   releaseLock(): void {
     if (this.#stream === null) return;
     const stream = this.#stream;
     this.#stream = null;
-    stream._releaseReader(this);
+    readableRelease(stream as ReadableStream<unknown>, this);
+  }
+
+  [customInspectSymbol](depth: number, options: InspectOptionsStylized): string | this {
+    return inspectStream(this, 'ReadableStreamBYOBReader', depth, options, {
+      closed: this.#closed.promise,
+    }) as string | this;
   }
 }
 
@@ -388,13 +542,17 @@ export class ReadableStream<R = unknown> {
       this.#isBytes = true;
       this.#highWaterMark = extractHighWaterMark(strategy, 0);
       this.#sizeFn = undefined;
-      this.#controller = new ReadableByteStreamController(this as unknown as ReadableStream<Uint8Array>);
+      const controller = new ReadableByteStreamController(kConstruct);
+      bindByteController(controller, this as unknown as ReadableStream<Uint8Array>);
+      this.#controller = controller;
     } else if (source.type !== undefined) {
       throw new RangeError(`Invalid stream type: ${String(source.type)}`);
     } else {
       this.#highWaterMark = extractHighWaterMark(strategy, 1);
       this.#sizeFn = strategy?.size;
-      this.#controller = new ReadableStreamDefaultController<R>(this);
+      const controller = new ReadableStreamDefaultController<R>(kConstruct);
+      bindDefaultController(controller as ReadableStreamDefaultController<unknown>, this as ReadableStream<unknown>);
+      this.#controller = controller;
     }
     this[kState] = { controller: this.#controller };
 
@@ -407,11 +565,11 @@ export class ReadableStream<R = unknown> {
             this.#callPullIfNeeded();
           },
           (err) => {
-            this._error(err);
+            this.#error(err);
           },
         );
       } catch (err) {
-        this._error(err);
+        this.#error(err);
       }
     } else {
       this.#started = true;
@@ -423,17 +581,17 @@ export class ReadableStream<R = unknown> {
     return this.#reader !== null;
   }
 
-  _isByteStream(): boolean {
+  #isByteStream(): boolean {
     return this.#isBytes;
   }
 
-  _desiredSize(): number | null {
+  #desiredSize(): number | null {
     if (this.#state === 'errored') return null;
     if (this.#state === 'closed') return 0;
     return this.#highWaterMark - this.#queueTotalSize;
   }
 
-  _attachReader(
+  #attachReader(
     reader: ReadableStreamDefaultReader<R> | ReadableStreamBYOBReader,
     closed: Deferred<undefined>,
   ): void {
@@ -447,7 +605,7 @@ export class ReadableStream<R = unknown> {
     }
   }
 
-  _releaseReader(reader: ReadableStreamDefaultReader<R> | ReadableStreamBYOBReader): void {
+  #releaseReader(reader: ReadableStreamDefaultReader<R> | ReadableStreamBYOBReader): void {
     if (this.#reader !== reader) return;
     while (this.#readRequests.length > 0) {
       const req = ArrayPrototypeShift(this.#readRequests)!;
@@ -457,9 +615,9 @@ export class ReadableStream<R = unknown> {
     this.#readerClosed = null;
   }
 
-  _unshift(chunk: R): void {
+  #unshift(chunk: R): void {
     const size = this.#computeSize(chunk);
-    this.#queue.unshift({ value: chunk, size });
+    ArrayPrototypeUnshift(this.#queue, { value: chunk, size });
     this.#queueTotalSize += size;
   }
 
@@ -477,28 +635,7 @@ export class ReadableStream<R = unknown> {
     return 1;
   }
 
-  _enqueue(chunk: R): void {
-    if (this.#state !== 'readable' || this.#closeRequested) {
-      throw new ERR_INVALID_STATE('Controller is already closed or errored');
-    }
-    if (this.#readRequests.length > 0) {
-      const req = ArrayPrototypeShift(this.#readRequests)!;
-      req.resolve({ value: chunk, done: false });
-    } else {
-      let size: number;
-      try {
-        size = this.#computeSize(chunk);
-      } catch (err) {
-        this._error(err);
-        throw err;
-      }
-      ArrayPrototypePush(this.#queue, { value: chunk, size });
-      this.#queueTotalSize += size;
-    }
-    this.#callPullIfNeeded();
-  }
-
-  _close(): void {
+  #close(): void {
     if (this.#state !== 'readable' || this.#closeRequested) {
       throw new ERR_INVALID_STATE('Controller is already closed');
     }
@@ -513,12 +650,12 @@ export class ReadableStream<R = unknown> {
     this.#state = 'closed';
     while (this.#readRequests.length > 0) {
       const req = ArrayPrototypeShift(this.#readRequests)!;
-      req.resolve({ value: undefined, done: true });
+      req.resolve({ done: true, value: undefined });
     }
     this.#readerClosed?.resolve(undefined);
   }
 
-  _error(e?: unknown): void {
+  #error(e?: unknown): void {
     if (this.#state !== 'readable') return;
     this.#state = 'errored';
     this.#storedError = e;
@@ -539,7 +676,7 @@ export class ReadableStream<R = unknown> {
       return false;
     }
     if (this.#readRequests.length > 0) return true;
-    const desired = this._desiredSize();
+    const desired = this.#desiredSize();
     return desired !== null && desired > 0;
   }
 
@@ -563,40 +700,16 @@ export class ReadableStream<R = unknown> {
         },
         (err) => {
           this.#pulling = false;
-          this._error(err);
+          this.#error(err);
         },
       );
     } catch (err) {
       this.#pulling = false;
-      this._error(err);
+      this.#error(err);
     }
   }
 
-  _read(): Promise<ReadResult<R>> {
-    this.#disturbed = true;
-    if (this.#queue.length > 0) {
-      const entry = ArrayPrototypeShift(this.#queue)!;
-      this.#queueTotalSize = MathMax(0, this.#queueTotalSize - entry.size);
-      if (this.#closeRequested && this.#queue.length === 0) {
-        this.#finishClose();
-      } else {
-        this.#callPullIfNeeded();
-      }
-      return PromiseResolve({ value: entry.value, done: false });
-    }
-    if (this.#state === 'closed') {
-      return PromiseResolve({ value: undefined, done: true });
-    }
-    if (this.#state === 'errored') {
-      return PromiseReject(this.#storedError);
-    }
-    const req = createDeferred<ReadResult<R>>();
-    ArrayPrototypePush(this.#readRequests, req);
-    this.#callPullIfNeeded();
-    return req.promise;
-  }
-
-  _cancel(reason?: unknown): Promise<undefined> {
+  #cancel(reason?: unknown): Promise<undefined> {
     this.#disturbed = true;
     if (this.#state === 'closed') {
       return PromiseResolve(undefined);
@@ -617,17 +730,17 @@ export class ReadableStream<R = unknown> {
     return PromiseResolve(undefined);
   }
 
-  cancel(reason?: unknown): Promise<undefined> {
+  cancel(reason: unknown = undefined): Promise<undefined> {
     if (this.locked) {
       return PromiseReject(new TypeError('Cannot cancel a locked ReadableStream'));
     }
-    return this._cancel(reason);
+    return this.#cancel(reason);
   }
 
   getReader(): ReadableStreamDefaultReader<R>;
   getReader(options: { mode: 'byob' }): ReadableStreamBYOBReader;
   getReader(options?: { mode?: 'byob' }): ReadableStreamDefaultReader<R> | ReadableStreamBYOBReader;
-  getReader(options?: { mode?: 'byob' }): ReadableStreamDefaultReader<R> | ReadableStreamBYOBReader {
+  getReader(options: { mode?: 'byob' } | undefined = undefined): ReadableStreamDefaultReader<R> | ReadableStreamBYOBReader {
     if (options !== undefined && options !== null && typeof options !== 'object') {
       throw new ERR_INVALID_ARG_TYPE('options', 'Object', options);
     }
@@ -642,13 +755,13 @@ export class ReadableStream<R = unknown> {
 
   pipeThrough<T>(
     transform: { writable: WritableStream<R>; readable: ReadableStream<T> },
-    options?: PipeOptions,
+    options: PipeOptions | undefined = undefined,
   ): ReadableStream<T> {
     if (transform === null || typeof transform !== 'object') {
       throw new ERR_INVALID_ARG_TYPE('transform', 'Object', transform);
     }
     const { writable, readable } = transform;
-    this.pipeTo(writable, options).catch(() => {});
+    this.pipeTo(writable, options ?? {}).catch(() => {});
     return readable;
   }
 
@@ -773,24 +886,9 @@ export class ReadableStream<R = unknown> {
     return [branch1, branch2];
   }
 
-  async *values(options: { preventCancel?: boolean } = {}): AsyncGenerator<R, void, unknown> {
-    const reader = this.getReader();
-    try {
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) return;
-        yield value as R;
-      }
-    } finally {
-      if (!options.preventCancel) {
-        await reader.cancel().catch(() => {});
-      }
-      reader.releaseLock();
-    }
-  }
-
-  [SymbolAsyncIterator](options?: { preventCancel?: boolean }): AsyncGenerator<R, void, unknown> {
-    return this.values(options);
+  values(options: { preventCancel?: boolean } | undefined = undefined): ReadableStreamAsyncIterator<R> {
+    const reader = this.getReader() as ReadableStreamDefaultReader<R>;
+    return new ReadableStreamAsyncIterator<R>(reader, options?.preventCancel === true);
   }
 
   static from<T>(asyncIterable: Iterable<T> | AsyncIterable<T>): ReadableStream<T> {
@@ -825,16 +923,162 @@ export class ReadableStream<R = unknown> {
     });
   }
 
-  // Track disturbed state for Node adapters
-  get _disturbed(): boolean {
+  get [kDisturbed](): boolean {
     return this.#disturbed;
   }
+
+  get [kErrored](): unknown {
+    return this.#state === 'errored' ? this.#storedError : null;
+  }
+
+  get [kReadable](): boolean {
+    return this.#state === 'readable';
+  }
+
+  get [kClosedPromise](): Promise<undefined> | undefined {
+    return this.#readerClosed?.promise;
+  }
+
+  [kControllerError](error: unknown): void {
+    this.#error(error);
+  }
+
+  [customInspectSymbol](depth: number, options: InspectOptionsStylized): string | this {
+    return inspectStream(this, 'ReadableStream', depth, options, {
+      locked: this.locked,
+      state: this.#state,
+      supportsBYOB: this.#isBytes,
+    }) as string | this;
+  }
+
+  static {
+    readableRead = (stream) => {
+      stream.#disturbed = true;
+      if (stream.#queue.length > 0) {
+        const entry = ArrayPrototypeShift(stream.#queue)!;
+        stream.#queueTotalSize = MathMax(0, stream.#queueTotalSize - entry.size);
+        if (stream.#closeRequested && stream.#queue.length === 0) {
+          stream.#finishClose();
+        } else {
+          stream.#callPullIfNeeded();
+        }
+        return PromiseResolve({ done: false, value: entry.value });
+      }
+      if (stream.#state === 'closed') {
+        return PromiseResolve({ done: true, value: undefined });
+      }
+      if (stream.#state === 'errored') {
+        return PromiseReject(stream.#storedError);
+      }
+      const req = createDeferred<ReadResult<unknown>>();
+      ArrayPrototypePush(stream.#readRequests, req);
+      stream.#callPullIfNeeded();
+      return req.promise;
+    };
+    readableEnqueue = (stream, chunk) => {
+      if (stream.#state !== 'readable' || stream.#closeRequested) {
+        throw new ERR_INVALID_STATE('Controller is already closed or errored');
+      }
+      if (stream.#readRequests.length > 0) {
+        const req = ArrayPrototypeShift(stream.#readRequests)!;
+        req.resolve({ done: false, value: chunk });
+      } else {
+        let size: number;
+        try {
+          size = stream.#computeSize(chunk);
+        } catch (err) {
+          stream.#error(err);
+          throw err;
+        }
+        ArrayPrototypePush(stream.#queue, { value: chunk, size });
+        stream.#queueTotalSize += size;
+      }
+      stream.#callPullIfNeeded();
+    };
+    readableClose = (stream) => { stream.#close(); };
+    readableError = (stream, error) => { stream.#error(error); };
+    readableCancel = (stream, reason) => stream.#cancel(reason);
+    readableDesiredSize = (stream) => stream.#desiredSize();
+    readableAttach = (stream, reader, closed) => {
+      stream.#attachReader(reader as ReadableStreamDefaultReader<unknown> | ReadableStreamBYOBReader, closed);
+    };
+    readableRelease = (stream, reader) => {
+      stream.#releaseReader(reader as ReadableStreamDefaultReader<unknown> | ReadableStreamBYOBReader);
+    };
+    readableUnshift = (stream, chunk) => { stream.#unshift(chunk); };
+    readableIsByte = (stream) => stream.#isByteStream();
+    readablePull = (stream) => { stream.#callPullIfNeeded(); };
+  }
 }
+
+// `ObjectSetPrototypeOf` and `ObjectDefineProperty` below give these.
+export interface ReadableStream<R> {
+  [Symbol.asyncIterator](): ReadableStreamAsyncIterator<R>;
+}
+interface ReadableStreamAsyncIterator<R> {
+  [Symbol.asyncIterator](): ReadableStreamAsyncIterator<R>;
+}
+
+class ReadableStreamAsyncIterator<R> {
+  #reader: ReadableStreamDefaultReader<R>;
+  #preventCancel: boolean;
+  #done = false;
+  // Made once: `next` is on the path of every chunk of a `for await`.
+  #onResult: (result: ReadResult<R>) => ReadResult<R>;
+  #onError: (error: unknown) => never;
+
+  constructor(reader: ReadableStreamDefaultReader<R>, preventCancel: boolean) {
+    this.#reader = reader;
+    this.#preventCancel = preventCancel;
+    this.#onResult = (result) => {
+      if (result.done) this.#finish();
+      return result;
+    };
+    this.#onError = (error) => {
+      this.#finish();
+      throw error;
+    };
+  }
+
+  #finish(): void {
+    this.#done = true;
+    this.#reader.releaseLock();
+  }
+
+  next(): Promise<ReadResult<R>> {
+    if (this.#done) return PromiseResolve({ done: true, value: undefined });
+    return this.#reader.read().then(this.#onResult, this.#onError);
+  }
+
+  return(value: unknown = undefined): Promise<ReadResult<unknown>> {
+    this.#done = true;
+    const reader = this.#reader;
+    const finish = (): ReadResult<unknown> => {
+      reader.releaseLock();
+      return { done: true, value };
+    };
+    if (this.#preventCancel) return PromiseResolve(finish());
+    return reader.cancel(value).then(finish, finish);
+  }
+
+  [SymbolAsyncIterator](): ReadableStreamAsyncIterator<R> {
+    return this;
+  }
+}
+
+ObjectSetPrototypeOf(ReadableStreamAsyncIterator.prototype, AsyncIteratorPrototype);
 
 ObjectDefineProperty(ReadableStream.prototype, SymbolToStringTag, {
   __proto__: null,
   value: 'ReadableStream',
   writable: false,
+  enumerable: false,
+  configurable: true,
+});
+ObjectDefineProperty(ReadableStream.prototype, SymbolAsyncIterator, {
+  __proto__: null,
+  value: ReadableStream.prototype.values,
+  writable: true,
   enumerable: false,
   configurable: true,
 });
@@ -857,27 +1101,53 @@ export interface UnderlyingSink<W = unknown> {
   abort?: (reason?: unknown) => unknown;
 }
 
-export class WritableStreamDefaultController {
-  #stream: WritableStream<unknown>;
-  #abortController: AbortController;
+let bindWritableController: (controller: WritableStreamDefaultController, stream: WritableStream<unknown>) => void;
+let abortWritableController: (controller: WritableStreamDefaultController, reason?: unknown) => void;
 
-  constructor(stream: WritableStream<unknown>) {
-    this.#stream = stream;
-    this.#abortController = new AbortController();
+export class WritableStreamDefaultController {
+  #stream: WritableStream<unknown> | null = null;
+  #abortController: AbortController = new AbortController();
+
+  constructor(token: unknown = undefined) {
+    if (token !== kConstruct) throw new ERR_ILLEGAL_CONSTRUCTOR();
   }
 
   get signal(): AbortSignal {
     return this.#abortController.signal;
   }
 
-  _abortSignal(reason?: unknown): void {
+  #abortSignal(reason?: unknown): void {
     if (!this.#abortController.signal.aborted) {
       this.#abortController.abort(reason);
     }
   }
 
-  error(e?: unknown): void {
-    this.#stream._error(e);
+  error(e: unknown = undefined): void {
+    if (this.#stream === null) return;
+    writableError(this.#stream, e);
+  }
+
+  [kAbort](reason: unknown): void {
+    this.#abortSignal(reason);
+  }
+
+  [kError](): void {
+    this.error(undefined);
+  }
+
+  [customInspectSymbol](depth: number, options: InspectOptionsStylized): string | this {
+    return inspectStream(this, 'WritableStreamDefaultController', depth, options, {
+      signal: this.signal,
+    }) as string | this;
+  }
+
+  static {
+    bindWritableController = (controller: WritableStreamDefaultController, stream: WritableStream<unknown>): void => {
+      controller.#stream = stream;
+    };
+    abortWritableController = (controller: WritableStreamDefaultController, reason?: unknown): void => {
+      controller.#abortSignal(reason);
+    };
   }
 }
 
@@ -897,50 +1167,57 @@ export class WritableStreamDefaultWriter<W = unknown> {
     this.#closed = createDeferred<undefined>();
     this.#ready = createDeferred<undefined>();
     this.#ready.resolve(undefined);
-    stream._attachWriter(this, this.#closed);
+    writableAttach(stream as WritableStream<unknown>, this as WritableStreamDefaultWriter<unknown>, this.#closed);
   }
 
   get closed(): Promise<undefined> {
     return this.#closed.promise;
   }
 
-  get ready(): Promise<undefined> {
-    return this.#ready.promise;
-  }
-
   get desiredSize(): number | null {
     if (this.#stream === null) {
       throw new TypeError('Writer has been released');
     }
-    return this.#stream._desiredSize();
+    return writableDesiredSize(this.#stream as WritableStream<unknown>);
   }
 
-  write(chunk: W): Promise<undefined> {
+  get ready(): Promise<undefined> {
+    return this.#ready.promise;
+  }
+
+  abort(reason: unknown = undefined): Promise<undefined> {
     if (this.#stream === null) {
       return PromiseReject(new TypeError('Writer has been released'));
     }
-    return this.#stream._write(chunk);
+    return writableAbort(this.#stream as WritableStream<unknown>, reason);
   }
 
   close(): Promise<undefined> {
     if (this.#stream === null) {
       return PromiseReject(new TypeError('Writer has been released'));
     }
-    return this.#stream._close();
-  }
-
-  abort(reason?: unknown): Promise<undefined> {
-    if (this.#stream === null) {
-      return PromiseReject(new TypeError('Writer has been released'));
-    }
-    return this.#stream._abort(reason);
+    return writableClose(this.#stream as WritableStream<unknown>);
   }
 
   releaseLock(): void {
     if (this.#stream === null) return;
     const stream = this.#stream;
     this.#stream = null;
-    stream._releaseWriter(this);
+    writableRelease(stream as WritableStream<unknown>, this as WritableStreamDefaultWriter<unknown>);
+  }
+
+  write(chunk: W = undefined as W): Promise<undefined> {
+    if (this.#stream === null) {
+      return PromiseReject(new TypeError('Writer has been released'));
+    }
+    return writableWrite(this.#stream as WritableStream<unknown>, chunk);
+  }
+
+  [customInspectSymbol](depth: number, options: InspectOptionsStylized): string | this {
+    return inspectStream(this, 'WritableStreamDefaultWriter', depth, options, {
+      closed: this.#closed.promise,
+      ready: this.#ready.promise,
+    }) as string | this;
   }
 }
 
@@ -962,7 +1239,9 @@ export class WritableStream<W = unknown> {
     }
     this.#sink = underlyingSink ?? {};
     this.#highWaterMark = extractHighWaterMark(strategy, 1);
-    this.#controller = new WritableStreamDefaultController(this as unknown as WritableStream<unknown>);
+    const controller = new WritableStreamDefaultController(kConstruct);
+    bindWritableController(controller, this as WritableStream<unknown>);
+    this.#controller = controller;
     this[kState] = { controller: this.#controller };
     if (typeof this.#sink.start === 'function') {
       try {
@@ -971,7 +1250,7 @@ export class WritableStream<W = unknown> {
         this.#startPromise = PromiseReject(err);
       }
       this.#startPromise.catch((err) => {
-        this._error(err);
+        this.#error(err);
       });
     } else {
       this.#startPromise = PromiseResolve(undefined);
@@ -982,13 +1261,13 @@ export class WritableStream<W = unknown> {
     return this.#writer !== null;
   }
 
-  _desiredSize(): number | null {
+  #desiredSize(): number | null {
     if (this.#state === 'errored') return null;
     if (this.#state === 'closed') return 0;
     return this.#highWaterMark;
   }
 
-  _attachWriter(writer: WritableStreamDefaultWriter<W>, closed: Deferred<undefined>): void {
+  #attachWriter(writer: WritableStreamDefaultWriter<W>, closed: Deferred<undefined>): void {
     this.#writer = writer;
     this.#writerClosed = closed;
     if (this.#state === 'closed') {
@@ -999,48 +1278,24 @@ export class WritableStream<W = unknown> {
     }
   }
 
-  _releaseWriter(writer: WritableStreamDefaultWriter<W>): void {
+  #releaseWriter(writer: WritableStreamDefaultWriter<W>): void {
     if (this.#writer !== writer) return;
     this.#writer = null;
     this.#writerClosed = null;
   }
 
-  _error(e?: unknown): void {
+  #error(e?: unknown): void {
     if (this.#state !== 'writable') return;
     this.#state = 'errored';
     this.#storedError = e;
-    this.#controller._abortSignal(e);
+    abortWritableController(this.#controller, e);
     if (this.#writerClosed) {
       this.#writerClosed.reject(e);
       this.#writerClosed.promise.catch(() => {});
     }
   }
 
-  _write(chunk: W): Promise<undefined> {
-    if (this.#state === 'errored') {
-      return PromiseReject(this.#storedError);
-    }
-    if (this.#state === 'closed') {
-      return PromiseReject(new TypeError('WritableStream is closed'));
-    }
-    const p = this.#writeChain.then(() => this.#startPromise).then(() => {
-      if (this.#state === 'errored') throw this.#storedError;
-      if (typeof this.#sink.write === 'function') {
-        return this.#sink.write(chunk, this.#controller);
-      }
-      return undefined;
-    }).then(
-      () => undefined,
-      (err) => {
-        this._error(err);
-        throw err;
-      },
-    );
-    this.#writeChain = p.catch(() => {});
-    return p;
-  }
-
-  _close(): Promise<undefined> {
+  #close(): Promise<undefined> {
     if (this.#state === 'errored') {
       return PromiseReject(this.#storedError);
     }
@@ -1060,7 +1315,7 @@ export class WritableStream<W = unknown> {
         return undefined;
       },
       (err) => {
-        this._error(err);
+        this.#error(err);
         throw err;
       },
     );
@@ -1068,7 +1323,7 @@ export class WritableStream<W = unknown> {
     return p;
   }
 
-  _abort(reason?: unknown): Promise<undefined> {
+  #abort(reason?: unknown): Promise<undefined> {
     if (this.#state === 'closed') {
       return PromiseResolve(undefined);
     }
@@ -1077,7 +1332,7 @@ export class WritableStream<W = unknown> {
     }
     this.#state = 'errored';
     this.#storedError = reason;
-    this.#controller._abortSignal(reason);
+    abortWritableController(this.#controller, reason);
     if (this.#writerClosed) {
       this.#writerClosed.reject(reason);
       this.#writerClosed.promise.catch(() => {});
@@ -1092,22 +1347,81 @@ export class WritableStream<W = unknown> {
     return PromiseResolve(undefined);
   }
 
-  abort(reason?: unknown): Promise<undefined> {
+  abort(reason: unknown = undefined): Promise<undefined> {
     if (this.locked) {
       return PromiseReject(new TypeError('Cannot abort a locked WritableStream'));
     }
-    return this._abort(reason);
+    return this.#abort(reason);
   }
 
   close(): Promise<undefined> {
     if (this.locked) {
       return PromiseReject(new TypeError('Cannot close a locked WritableStream'));
     }
-    return this._close();
+    return this.#close();
   }
 
   getWriter(): WritableStreamDefaultWriter<W> {
     return new WritableStreamDefaultWriter<W>(this);
+  }
+
+  get [kErrored](): unknown {
+    return this.#state === 'errored' ? this.#storedError : null;
+  }
+
+  get [kWritable](): boolean {
+    return this.#state === 'writable';
+  }
+
+  get [kClosedPromise](): Promise<undefined> | undefined {
+    return this.#writerClosed?.promise;
+  }
+
+  [kControllerError](error: unknown): void {
+    this.#error(error);
+  }
+
+  [customInspectSymbol](depth: number, options: InspectOptionsStylized): string | this {
+    return inspectStream(this, 'WritableStream', depth, options, {
+      locked: this.locked,
+      state: this.#state,
+    }) as string | this;
+  }
+
+  static {
+    writableWrite = (stream, chunk) => {
+      if (stream.#state === 'errored') {
+        return PromiseReject(stream.#storedError);
+      }
+      if (stream.#state === 'closed') {
+        return PromiseReject(new TypeError('WritableStream is closed'));
+      }
+      const p = stream.#writeChain.then(() => stream.#startPromise).then(() => {
+        if (stream.#state === 'errored') throw stream.#storedError;
+        if (typeof stream.#sink.write === 'function') {
+          return stream.#sink.write(chunk, stream.#controller);
+        }
+        return undefined;
+      }).then(
+        () => undefined,
+        (err) => {
+          stream.#error(err);
+          throw err;
+        },
+      );
+      stream.#writeChain = p.catch(() => {});
+      return p;
+    };
+    writableClose = (stream) => stream.#close();
+    writableAbort = (stream, reason) => stream.#abort(reason);
+    writableError = (stream, error) => { stream.#error(error); };
+    writableDesiredSize = (stream) => stream.#desiredSize();
+    writableAttach = (stream, writer, closed) => {
+      stream.#attachWriter(writer as WritableStreamDefaultWriter<unknown>, closed);
+    };
+    writableRelease = (stream, writer) => {
+      stream.#releaseWriter(writer as WritableStreamDefaultWriter<unknown>);
+    };
   }
 }
 
@@ -1130,29 +1444,52 @@ export interface Transformer<I = unknown, O = unknown> {
   cancel?: (reason?: unknown) => unknown;
 }
 
-export class TransformStreamDefaultController<O = unknown> {
-  #readableController: ReadableStreamDefaultController<O>;
-  #onError: (e?: unknown) => void;
+let bindTransformController: (
+  controller: TransformStreamDefaultController<unknown>,
+  readableController: ReadableStreamDefaultController<unknown>,
+  onError: (e?: unknown) => void,
+) => void;
 
-  constructor(readableController: ReadableStreamDefaultController<O>, onError: (e?: unknown) => void) {
-    this.#readableController = readableController;
-    this.#onError = onError;
+export class TransformStreamDefaultController<O = unknown> {
+  #readableController: ReadableStreamDefaultController<O> | null = null;
+  #onError: ((e?: unknown) => void) | null = null;
+
+  constructor(token: unknown = undefined) {
+    if (token !== kConstruct) throw new ERR_ILLEGAL_CONSTRUCTOR();
   }
 
   get desiredSize(): number | null {
-    return this.#readableController.desiredSize;
+    return this.#readableController === null ? null : this.#readableController.desiredSize;
   }
 
-  enqueue(chunk: O): void {
+  enqueue(chunk: O = undefined as O): void {
+    if (this.#readableController === null) throw new ERR_INVALID_STATE('Controller is already closed or errored');
     this.#readableController.enqueue(chunk);
   }
 
-  error(reason?: unknown): void {
-    this.#onError(reason);
+  error(reason: unknown = undefined): void {
+    if (this.#onError !== null) this.#onError(reason);
   }
 
   terminate(): void {
-    this.#readableController.close();
+    if (this.#readableController !== null) this.#readableController.close();
+  }
+
+  [customInspectSymbol](depth: number, options: InspectOptionsStylized): string | this {
+    return inspectStream(this, 'TransformStreamDefaultController', depth, options, {
+      desiredSize: this.desiredSize,
+    }) as string | this;
+  }
+
+  static {
+    bindTransformController = (
+      controller: TransformStreamDefaultController<unknown>,
+      readableController: ReadableStreamDefaultController<unknown>,
+      onError: (e?: unknown) => void,
+    ): void => {
+      controller.#readableController = readableController;
+      controller.#onError = onError;
+    };
   }
 }
 
@@ -1193,10 +1530,16 @@ export class TransformStream<I = unknown, O = unknown> {
       {
         start(c) {
           writableController = c;
-          transformController = new TransformStreamDefaultController<O>(readableController, (err) => {
-            readableController.error(err);
-            writableController.error(err);
-          });
+          const created = new TransformStreamDefaultController<O>(kConstruct);
+          bindTransformController(
+            created as TransformStreamDefaultController<unknown>,
+            readableController as ReadableStreamDefaultController<unknown>,
+            (err) => {
+              readableController.error(err);
+              writableController.error(err);
+            },
+          );
+          transformController = created;
           if (typeof tr.start === 'function') {
             return tr.start(transformController);
           }
@@ -1229,6 +1572,13 @@ export class TransformStream<I = unknown, O = unknown> {
 
   get writable(): WritableStream<I> {
     return this.#writable;
+  }
+
+  [customInspectSymbol](depth: number, options: InspectOptionsStylized): string | this {
+    return inspectStream(this, 'TransformStream', depth, options, {
+      readable: this.#readable,
+      writable: this.#writable,
+    }) as string | this;
   }
 }
 
@@ -1271,6 +1621,14 @@ export class TextEncoderStream {
 
   get writable(): WritableStream<string> {
     return this.#transform.writable;
+  }
+
+  [customInspectSymbol](depth: number, options: InspectOptionsStylized): string | this {
+    return inspectStream(this, 'TextEncoderStream', depth, options, {
+      encoding: this.encoding,
+      readable: this.readable,
+      writable: this.writable,
+    }) as string | this;
   }
 }
 
@@ -1315,6 +1673,16 @@ export class TextDecoderStream {
 
   get writable(): WritableStream<ArrayBufferView | ArrayBuffer> {
     return this.#transform.writable;
+  }
+
+  [customInspectSymbol](depth: number, options: InspectOptionsStylized): string | this {
+    return inspectStream(this, 'TextDecoderStream', depth, options, {
+      encoding: this.encoding,
+      fatal: this.fatal,
+      ignoreBOM: this.ignoreBOM,
+      readable: this.readable,
+      writable: this.writable,
+    }) as string | this;
   }
 }
 
@@ -1389,6 +1757,13 @@ export class CompressionStream {
   get writable(): WritableStream<ArrayBufferView | ArrayBuffer> {
     return this.#transform.writable;
   }
+
+  [customInspectSymbol](depth: number, options: InspectOptionsStylized): string | this {
+    return inspectStream(this, 'CompressionStream', depth, options, {
+      readable: this.readable,
+      writable: this.writable,
+    }) as string | this;
+  }
 }
 
 export class DecompressionStream {
@@ -1405,10 +1780,17 @@ export class DecompressionStream {
   get writable(): WritableStream<ArrayBufferView | ArrayBuffer> {
     return this.#transform.writable;
   }
+
+  [customInspectSymbol](depth: number, options: InspectOptionsStylized): string | this {
+    return inspectStream(this, 'DecompressionStream', depth, options, {
+      readable: this.readable,
+      writable: this.writable,
+    }) as string | this;
+  }
 }
 
-export function readableStreamCancel<R>(stream: ReadableStream<R>, reason?: unknown): Promise<undefined> {
-  return stream._cancel(reason);
+export function readableStreamCancel<R>(stream: ReadableStream<R>, reason: unknown = undefined): Promise<undefined> {
+  return readableCancel(stream as ReadableStream<unknown>, reason);
 }
 
 for (const [Ctor, tag] of [
