@@ -328,9 +328,6 @@ fn only_stores(cx: &mut Cx<'_>, entry: u32, object: Val, args: u32) -> Option<()
 #[inline(always)]
 fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
     use crate::each_reg::*;
-    if each.replaces() {
-        return None;
-    }
     let program = cx.program;
     let vm = &mut *cx.vm;
     let (at, top) = (cx.base, cx.top);
@@ -339,6 +336,7 @@ fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
     }
     let held: &[Val; FRAME] = vm.regs.get(at..top)?.try_into().ok()?;
     let &[given, result, item, target, callee, this, index, len] = held;
+    let replaces = each.replaces();
     // The steps that end the loop are the slow path's.
     let truth = match each {
         Each::Some | Each::Find | Each::FindIndex | Each::Every | Each::Filter => given.plain_truth()?,
@@ -355,18 +353,36 @@ fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
         return None;
     }
     let (index, at_next, next) = (index as u32, Val::int(next), next as u32);
-    let next_item = match each {
-        Each::From if target.as_array().is_none() => {
-            if !vm.heap.is_plain_array_like(target) {
-                return None;
-            }
-            Val::UNDEFINED
+    let mut replace_slice = (0u32, 0usize, 0usize);
+    let next_item = if replaces {
+        if !matches!(given.unpack(), V::Str(_) | V::Num(_)) {
+            return None;
         }
-        _ => {
-            let V::Array(array) = target.unpack() else {
-                return None;
-            };
-            vm.heap.array_item(array, next)?
+        let V::Array(matches) = target.unpack() else {
+            return None;
+        };
+        let total = vm.heap.array_len(matches) as usize;
+        let stride = total / len as usize;
+        let start = next as usize * stride;
+        if start + stride > total {
+            return None;
+        }
+        replace_slice = (matches, start, stride);
+        Val::UNDEFINED
+    } else {
+        match each {
+            Each::From if target.as_array().is_none() => {
+                if !vm.heap.is_plain_array_like(target) {
+                    return None;
+                }
+                Val::UNDEFINED
+            }
+            _ => {
+                let V::Array(array) = target.unpack() else {
+                    return None;
+                };
+                vm.heap.array_item(array, next)?
+            }
         }
     };
     let (func, captures) = match callee.unpack() {
@@ -383,7 +399,7 @@ fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
     let local = program.is_local_func(func)?;
     let info = program.funcs.get(local as usize)?.get();
     // A rest parameter allocates, and a callee read needs the function: `enter` does those.
-    if info.rest || info.callee || info.entry == crate::load::FuncInfo::LATER {
+    if info.rest || info.callee || info.forwarding || info.entry == crate::load::FuncInfo::LATER {
         return None;
     }
     let (params, locals) = (info.params as usize, info.locals as usize);
@@ -396,6 +412,9 @@ fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
     match each {
         // Without room it changes nothing, and the slow path grows it.
         Each::From if target.as_array().is_some() => {
+            vm.heap.push_fast(result, given)?;
+        }
+        _ if replaces => {
             vm.heap.push_fast(result, given)?;
         }
         Each::Map | Each::From => vm.heap.put_item(result, index, given),
@@ -413,15 +432,23 @@ fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
     held[ITEM] = next_item;
     held[INDEX] = at_next;
     let (callee_params, rest) = frame.split_at_mut_checked(params)?;
-    let first = usize::from(each != Each::Reduce);
-    for (i, reg) in callee_params.iter_mut().enumerate() {
-        *reg = match i + first {
-            0 => acc,
-            1 => next_item,
-            2 => at_next,
-            3 if each != Each::From => target,
-            _ => Val::UNDEFINED,
-        };
+    if replaces {
+        let (matches, start, stride) = replace_slice;
+        let elems = vm.heap.elements(matches).get(start..start + stride)?;
+        for (i, reg) in callee_params.iter_mut().enumerate() {
+            *reg = elems.get(i).copied().unwrap_or(Val::UNDEFINED);
+        }
+    } else {
+        let first = usize::from(each != Each::Reduce);
+        for (i, reg) in callee_params.iter_mut().enumerate() {
+            *reg = match i + first {
+                0 => acc,
+                1 => next_item,
+                2 => at_next,
+                3 if each != Each::From => target,
+                _ => Val::UNDEFINED,
+            };
+        }
     }
     let callee_locals = rest.get_mut(..locals)?;
     for reg in callee_locals.iter_mut() {

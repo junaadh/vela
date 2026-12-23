@@ -83,4 +83,22 @@ t("patched replace", () => { const o = String.prototype.replace; String.prototyp
 t("inside map", () => ["ab", "cd"].map((s) => s.replace(/./g, (c) => c + c)));
 function* gen() { yield "ab".replace(/./g, (c) => c + "!"); }
 t("inside generator", () => [...gen()]);
+
+// Paths: one string match without arrays, the fast step between matches, the byte builder.
+const built = ["the quick ", "brown fox ", "jumps over ", "the lazy dog"].join("");
+for (const limit of [undefined, 0, 1, 3, 100]) {
+  t("split built " + limit, () => [built.split(" ", limit), built.split("t", limit), built.split("g", limit), built.split("?", limit), built.split(A, limit)]);
+}
+t("one match", () => [built.replace("the", show), built.replace("dog", show).slice(30), built.replace(built, (m, p, s) => [m === s, p].join()), "".replace("", show), "abc".replace("", show), "abc".replace("zz", show), "ab".replace("abc", show)]);
+t("one match returns", () => ["ab".replace("b", () => 7), "ab".replace("b", () => undefined), "ab".replace("b", () => null), "ab".replace("b", () => ({ toString: () => "o" })), "ab".replace("b", () => A), (A + "b").replace("b", () => "c")]);
+t("number results", () => "aaaa".replace(/a/g, (m, i) => i * 1.5));
+t("mixed results", () => "aaaaaaa".replace(/a/g, (m, i) => ["s", 1, true, undefined, null, "t", 2][i]));
+t("widening", () => ["aaaa".replace(/a/g, (m, i) => (i === 2 ? A : "x")), "aaaa".replaceAll("a", (m, i) => (i === 3 ? FACE : i)), "aaaa".replace(/a/g, A), (A + "aa").replace(/a/g, "y"), "abab".replace(/b/g, "$&" + A + "$`")]);
+t("params", () => ["abc".replace(/./g, () => "-"), "abc".replace(/./g, (m, i, s, extra) => m + i + s + extra), "abc".replace(/./g, (m, i = "d") => m + i), "abc".replace(/./g, function (m) { const r = m + arguments.length + arguments[2]; return r; }), "abc".replace(/./g, (...r) => r.length), "abc".replace(/(.)(z)?/g, (m, a, b) => typeof b + a)]);
+t("assigned params", () => "abcd".replace(/./g, (m, i) => { const r = m + i; m = "Q"; i = 99; return r; }));
+t("captured locals", () => { const out = []; const r = "abcd".replace(/./g, (m) => { let local; out.push(() => local); local = m; return m.toUpperCase(); }); return [r, out.map((f) => f())]; });
+const patterns = "x".repeat(40) + "[$&|$1|$$|$`|$'|$9|$10]";
+t("long patterns", () => ["abab".replace(/(b)/g, patterns), "abab".replaceAll("b", patterns), "abab".replace("b", patterns), "abc".replace(/b/g, "$0 $2 $<x> $")]);
+t("many matches", () => { const s = "ab".repeat(5000); return [s.replace(/a/g, "xy").length, s.replace(/b/g, (m, i) => i).length, s.split("a").length]; });
+t("results reused", () => { const a = "abc".replace(/b/g, (m) => "xyz".replace(/y/g, (n) => m + n)); return [a, "abc".replace(/c/g, "!")]; });
 module.exports = out.join("\n");

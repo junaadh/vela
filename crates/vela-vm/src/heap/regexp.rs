@@ -269,44 +269,48 @@ struct Matcher {
     global: bool,
 }
 
-/// Adds the replacement text `with` for `found` in `text` to `out`, its `$` patterns filled
-/// in (GetSubstitution, without named groups).
-fn substitute(with: &[u16], text: Units<'_>, found: &Found, out: &mut Vec<u16>) {
-    let captures = found.captures();
+/// Adds the replacement text `with` for match `entry` (`[start, end, cap0_start, cap0_end, ...]`)
+/// in `text` to `out`, its `$` patterns filled in (GetSubstitution, without named groups).
+fn substitute(with: &[u16], text: Units<'_>, entry: &[usize], out: &mut super::TextBuf) {
+    let (m_start, m_end, caps) = (entry[0], entry[1], &entry[2..]);
+    let cap_count = caps.len() / 2;
     let digit = |at: usize| with.get(at).and_then(|&unit| char::from_u32(unit.into())?.to_digit(10)).map(|digit| digit as usize);
     let mut at = 0;
     while let Some(dollar) = with[at..].iter().position(|&unit| unit == u16::from(b'$')) {
-        out.extend_from_slice(&with[at..at + dollar]);
+        out.push_units(&with[at..at + dollar]);
         at += dollar;
         let sign = with.get(at + 1).map_or(0, |&unit| u8::try_from(unit).unwrap_or(0));
         let part = match (sign, digit(at + 1)) {
             (b'$', _) => {
-                out.push(u16::from(b'$'));
+                out.push_byte(b'$');
                 at += 2;
                 continue;
             }
-            (b'&', _) => Some((found.range.clone(), 2)),
-            (b'`', _) => Some((0..found.range.start, 2)),
-            (b'\'', _) => Some((found.range.end..text.len(), 2)),
+            (b'&', _) => Some((m_start..m_end, 2)),
+            (b'`', _) => Some((0..m_start, 2)),
+            (b'\'', _) => Some((m_end..text.len(), 2)),
             (_, Some(one)) => {
-                let two = digit(at + 2).map(|next| one * 10 + next).filter(|&two| two <= captures.len());
+                let two = digit(at + 2).map(|next| one * 10 + next).filter(|&two| two <= cap_count);
                 let (index, used) = two.map_or((one, 2), |two| (two, 3));
-                index.checked_sub(1).and_then(|index| captures.get(index)).map(|group| (group.clone().unwrap_or(0..0), used))
+                index.checked_sub(1).filter(|&i| i < cap_count).map(|i| {
+                    let (s, e) = (caps[i * 2], caps[i * 2 + 1]);
+                    (if s == usize::MAX { 0..0 } else { s..e }, used)
+                })
             }
             _ => None,
         };
         match part {
             Some((range, used)) => {
-                text.append_part(range, out);
+                out.push_part(text, range);
                 at += used;
             }
             None => {
-                out.push(u16::from(b'$'));
+                out.push_byte(b'$');
                 at += 1;
             }
         }
     }
-    out.extend_from_slice(&with[at..]);
+    out.push_units(&with[at..]);
 }
 
 /// A match: where it is, and the engine's account of its groups when it may have any.
@@ -670,45 +674,79 @@ impl Heap {
         Ok(text)
     }
 
-    /// What `subject.replace(pattern, ...)` replaces, or with `every` `replaceAll`: where it
-    /// is, in order. `None`, with nothing done, when only the prelude can tell. For a
-    /// pattern with `g`, `lastIndex` is 0 after it.
-    pub(crate) fn replaced(&mut self, pool: Pool<'_>, subject: Val, pattern: Val, every: bool) -> Result<Option<Vec<Found>>, RunError> {
+    /// What `subject.replace(pattern, ...)` replaces, or with `every` `replaceAll`: writes
+    /// each match flat into `out` as `[start, end, cap0_start, cap0_end, ...]` (`usize::MAX`
+    /// for a missing capture) and returns the capture count per match. `None`, with nothing
+    /// done, when only the prelude can tell. For a pattern with `g`, `lastIndex` is 0 after it.
+    pub(crate) fn replaced(
+        &mut self,
+        pool: Pool<'_>,
+        subject: Val,
+        pattern: Val,
+        every: bool,
+        out: &mut Vec<usize>,
+    ) -> Result<Option<usize>, RunError> {
+        out.clear();
         let V::Str(text) = subject.unpack() else {
             return Ok(None);
         };
-        let mut all = Vec::new();
         if let V::Str(part) = pattern.unpack() {
             let (text, part) = (super::units(pool, self, text), super::units(pool, self, part));
             let mut from = 0;
             while from + part.len() <= text.len()
                 && let Some(at) = text.find(part, from)
             {
-                all.push(Found { range: at..at + part.len(), groups: None, own: Box::default() });
+                out.push(at);
+                out.push(at + part.len());
                 from = at + part.len().max(1);
                 if !every {
                     break;
                 }
             }
-            return Ok(Some(all));
+            return Ok(Some(0));
         }
         let Some(matcher) = self.matcher(pool, pattern).filter(|matcher| matcher.global || !every) else {
             return Ok(None);
         };
+        let mut captures = 0usize;
+        let mut has_named = false;
+        let mut last: Option<Found> = None;
         self.regexp_search(pool, matcher.pattern, subject, 0, |found| {
-            all.push(found);
+            if last.is_none() {
+                if found.named_groups().next().is_some() {
+                    has_named = true;
+                    return false;
+                }
+                captures = found.captures().len();
+            }
+            out.push(found.range.start);
+            out.push(found.range.end);
+            for group in found.captures() {
+                match group {
+                    Some(range) => {
+                        out.push(range.start);
+                        out.push(range.end);
+                    }
+                    None => {
+                        out.push(usize::MAX);
+                        out.push(usize::MAX);
+                    }
+                }
+            }
+            last = Some(found);
             matcher.global
         })?;
-        if all.first().is_some_and(|found| found.named_groups().next().is_some()) {
+        if has_named {
+            out.clear();
             return Ok(None);
         }
         if matcher.global {
             self.slots.data[matcher.start] = Val::num(0.0);
         }
-        if let Some(found) = all.last() {
+        if let Some(found) = &last {
             self.remember_legacy(pool, text, found);
         }
-        Ok(Some(all))
+        Ok(Some(captures))
     }
 
     /// Records `found`'s groups as `RegExp.$1` .. `RegExp.$9`. A missing group is empty.
@@ -808,38 +846,46 @@ impl Heap {
         let (V::Str(text), V::Str(with)) = (subject.unpack(), with.unpack()) else {
             return Ok(None);
         };
-        let Some(all) = self.replaced(pool, subject, pattern, every)? else {
-            return Ok(None);
+        let mut all = std::mem::take(&mut self.replace_matches);
+        let captures = match self.replaced(pool, subject, pattern, every, &mut all) {
+            Ok(Some(c)) => c,
+            Ok(None) => {
+                self.put_replace_matches(all);
+                return Ok(None);
+            }
+            Err(error) => {
+                self.put_replace_matches(all);
+                return Err(error);
+            }
         };
         if all.is_empty() {
+            self.put_replace_matches(all);
             return Ok(Some(subject));
         }
-        let (text, with) = (super::units(pool, self, text), super::units(pool, self, with));
-        // Characters as they are, between one-byte ones: no need to widen any.
-        if let (View::One(text), View::One(with)) = (text.view(), with.view())
-            && !with.contains(&b'$')
+        let stride = (captures + 1) * 2;
+        let count = all.len() / stride;
+        let (text_len, with_len, has_dollar) = {
+            let (t, w) = (super::units(pool, self, text), super::units(pool, self, with));
+            (t.len(), w.len(), w.find(Units::One(b"$"), 0).is_some())
+        };
+        let mut out = self.take_text_buf(text_len + count.saturating_mul(with_len));
         {
-            let mut out = Vec::with_capacity(text.len() + all.len() * with.len());
+            let (t, w) = (super::units(pool, self, text), super::units(pool, self, with));
+            // Widened once, only for `$` patterns.
+            let patterns = has_dollar.then(|| w.wide());
             let mut next = 0;
-            for found in &all {
-                out.extend_from_slice(&text[next..found.range.start]);
-                out.extend_from_slice(with);
-                next = found.range.end;
+            for entry in all.chunks_exact(stride) {
+                out.push_part(t, next..entry[0]);
+                match &patterns {
+                    Some(patterns) => substitute(patterns, t, entry, &mut out),
+                    None => out.push_str(w),
+                }
+                next = entry[1];
             }
-            out.extend_from_slice(&text[next..]);
-            return self.alloc_bytes(&out).map(Some);
+            out.push_part(t, next..t.len());
         }
-        let with = with.wide();
-        let mut out = Vec::with_capacity(text.len() + with.len());
-        let mut next = 0;
-        for found in &all {
-            text.append_part(next..found.range.start, &mut out);
-            substitute(&with, text, found, &mut out);
-            next = found.range.end;
-        }
-        text.append_part(next..text.len(), &mut out);
-        drop(with);
-        self.alloc_str(&out).map(Some)
+        self.put_replace_matches(all);
+        out.finish(self).map(Some)
     }
 
     /// `Heap::direct_call` for `exec`, `test` and `match`.

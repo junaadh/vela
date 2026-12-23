@@ -165,3 +165,19 @@ patched Symbol.replace "patched"
 patched replace "mine aB"
 inside map ["aabb","ccdd"]
 inside generator ["a!b!"]
+split built undefined [["the","quick","brown","fox","jumps","over","the","lazy","dog"],["","he quick brown fox jumps over ","he lazy dog"],["the quick brown fox jumps over the lazy do",""],["the quick brown fox jumps over the lazy dog"],["the quick brown fox jumps over the lazy dog"]]
+split built 0 [[],[],[],[],[]]
+split built 1 [["the"],[""],["the quick brown fox jumps over the lazy do"],["the quick brown fox jumps over the lazy dog"],["the quick brown fox jumps over the lazy dog"]]
+split built 3 [["the","quick","brown"],["","he quick brown fox jumps over ","he lazy dog"],["the quick brown fox jumps over the lazy do",""],["the quick brown fox jumps over the lazy dog"],["the quick brown fox jumps over the lazy dog"]]
+split built 100 [["the","quick","brown","fox","jumps","over","the","lazy","dog"],["","he quick brown fox jumps over ","he lazy dog"],["the quick brown fox jumps over the lazy do",""],["the quick brown fox jumps over the lazy dog"],["the quick brown fox jumps over the lazy dog"]]
+one match ["<the,0,S> quick brown fox jumps over the lazy dog"," the lazy <dog,40,S>","true,0","<,0,>","<,0,abc>abc","abc","ab"]
+one match returns ["a7","aundefined","anull","ao","aĀ","Āc"]
+number results "01.534.5"
+mixed results "s1trueundefinednullt2"
+widening ["xxĀx","012😀","ĀĀĀĀ","Āyy","abĀaabĀaba"]
+params ["---","a0abcundefinedb1abcundefinedc2abcundefined","a0b1c2","a3abcb3abcc3abc","333","undefinedaundefinedbundefinedc"]
+assigned params "a0b1c2d3"
+captured locals ["ABCD",["a","b","c","d"]]
+long patterns ["axxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[b|b|$|a|ab|$9|b0]axxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[b|b|$|aba||$9|b0]","axxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[b|$1|$|a|ab|$9|$10]axxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[b|$1|$|aba||$9|$10]","axxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[b|$1|$|a|ab|$9|$10]ab","a$0 $2 $<x> $c"]
+many matches [15000,24445,5001]
+results reused ["axbyzc","ab!"]

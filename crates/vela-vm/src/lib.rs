@@ -2102,7 +2102,7 @@ impl Vm {
             Each::Visit | Each::Find => Val::UNDEFINED,
             Each::Replace | Each::ReplaceAll | Each::ReplaceMatches => return Ok(None),
         };
-        self.each_start(program, host, limits, each, target, result, callee, this, len, base, top, ret_pc, dst)
+        self.each_start(program, host, limits, each, target, result, Val::UNDEFINED, callee, this, len, base, top, ret_pc, dst)
     }
 
     /// `target.replace(pattern, fn)` (and `replaceAll` when `every`): matches up front,
@@ -2135,27 +2135,64 @@ impl Vm {
             return Err(RunError::CallLimit);
         }
         let pool = program.pool();
-        let Some(all) = self.heap.replaced(pool, target, pattern, every)? else {
-            return Ok(None);
+        // Single-match string replace needs no arrays: ARRAY = subject, ITEM = pattern, RESULT = pos.
+        if !every && let V::Str(part) = pattern.unpack() {
+            let pos = {
+                let (t, p) = (value::units(pool, &self.heap, text), value::units(pool, &self.heap, part));
+                t.find(p, 0)
+            };
+            let Some(pos) = pos else {
+                return Ok(Some(Made::Value(target)));
+            };
+            return self.each_start(
+                program,
+                host,
+                limits,
+                Each::Replace,
+                target,
+                Val::num(pos as f64),
+                pattern,
+                callee,
+                Val::UNDEFINED,
+                1,
+                base,
+                top,
+                ret_pc,
+                dst,
+            );
+        }
+        let mut all = std::mem::take(&mut self.heap.replace_matches);
+        let captures = match self.heap.replaced(pool, target, pattern, every, &mut all) {
+            Ok(Some(c)) => c,
+            Ok(None) => {
+                self.heap.put_replace_matches(all);
+                return Ok(None);
+            }
+            Err(error) => {
+                self.heap.put_replace_matches(all);
+                return Err(error);
+            }
         };
         if all.is_empty() {
+            self.heap.put_replace_matches(all);
             return Ok(Some(Made::Value(target)));
         }
-        let count = all.len();
-        let stride = all[0].captures().len() + 3;
-        let mut flat = Vec::with_capacity(count * stride);
-        for found in &all {
-            flat.push(self.heap.substring(pool, text, found.range.start, found.range.end)?);
-            for group in found.captures() {
-                flat.push(match group {
-                    Some(range) => self.heap.substring(pool, text, range.start, range.end)?,
-                    None => Val::UNDEFINED,
-                });
+        let in_stride = (captures + 1) * 2;
+        let count = all.len() / in_stride;
+        let out_stride = captures + 3;
+        // Nothing is collected before an instruction ends: the pieces need no root meanwhile.
+        let matches = self.heap.new_array_reserving(std::iter::empty(), count * out_stride)?;
+        for entry in all.chunks_exact(in_stride) {
+            let matched = self.heap.substring(pool, text, entry[0], entry[1])?;
+            self.heap.push_item(matches, matched)?;
+            for cap in entry[2..].chunks_exact(2) {
+                let group = if cap[0] == usize::MAX { Val::UNDEFINED } else { self.heap.substring(pool, text, cap[0], cap[1])? };
+                self.heap.push_item(matches, group)?;
             }
-            flat.push(Val::num(found.range.start as f64));
-            flat.push(target);
+            self.heap.push_item(matches, Val::num(entry[0] as f64))?;
+            self.heap.push_item(matches, target)?;
         }
-        let matches = self.heap.new_array(flat.into_iter())?;
+        self.heap.put_replace_matches(all);
         let result = self.heap.new_array_reserving(std::iter::empty(), count)?;
         self.each_start(
             program,
@@ -2168,6 +2205,7 @@ impl Vm {
             },
             matches,
             result,
+            Val::UNDEFINED,
             callee,
             Val::UNDEFINED,
             count as u32,
@@ -2188,6 +2226,7 @@ impl Vm {
         each: Each,
         target: Val,
         result: Val,
+        item: Val,
         callee: Val,
         this: Val,
         len: u32,
@@ -2201,7 +2240,7 @@ impl Vm {
         let regs = &mut self.regs[top..top + FRAME];
         regs[GIVEN] = Val::UNDEFINED;
         regs[RESULT] = result;
-        regs[ITEM] = Val::UNDEFINED;
+        regs[ITEM] = item;
         regs[ARRAY] = target;
         regs[CALLEE] = callee;
         regs[THIS] = this;
@@ -2306,6 +2345,14 @@ impl Vm {
                         let (func, captures) = self.function(helper).ok_or(Fault::NotFunction)?;
                         self.call_foreign_values(program, host, limits, at + FRAME, func, helper, captures, Val::UNDEFINED, &[given])?
                     };
+                    if let V::Str(subject) = reg(self, ARRAY).unpack() {
+                        let pos = result.as_num().unwrap_or(0.0) as usize;
+                        let matched_len = match reg(self, ITEM).unpack() {
+                            V::Str(part) => value::units(program.pool(), &self.heap, part).len(),
+                            _ => 0,
+                        };
+                        return self.replace_single(program.pool(), subject, pos, matched_len, text).map(EachStep::Done);
+                    }
                     self.heap.push_item(result, text)?;
                 }
                 _ => {}
@@ -2318,6 +2365,12 @@ impl Vm {
         let len = reg(self, LEN).as_num().unwrap_or(0.0) as u32;
         let mut i = (index + 1.0) as u32;
         if each.replaces() {
+            if let V::Str(_) = target.unpack() {
+                self.regs[at + INDEX] = Val::count(0);
+                let (func, captures) = self.function(callee).ok_or(Fault::NotFunction)?;
+                let argc = self.pass_values(&[reg(self, ITEM), reg(self, RESULT), target], at + FRAME);
+                return Ok(EachStep::Call { func, captures, argc });
+            }
             let V::Array(matches) = target.unpack() else {
                 return Err(RunError::Fault(Fault::NotFunction));
             };
@@ -2380,6 +2433,29 @@ impl Vm {
         Ok(EachStep::Call { func, captures, argc })
     }
 
+    /// Builds the result of a single string-pattern `replace(pattern, fn)` with `TextBuf`.
+    fn replace_single(
+        &mut self,
+        pool: Pool<'_>,
+        subject: value::S,
+        pos: usize,
+        matched_len: usize,
+        given: Val,
+    ) -> Result<Val, RunError> {
+        let subject_len = value::units(pool, &self.heap, subject).len();
+        let mut out = self.heap.take_text_buf(subject_len);
+        out.push_part(value::units(pool, &self.heap, subject), 0..pos);
+        match given.unpack() {
+            V::Str(s) => out.push_str(value::units(pool, &self.heap, s)),
+            _ => {
+                let converted = self.heap.to_units(pool, given)?;
+                out.push_units(&converted);
+            }
+        }
+        out.push_part(value::units(pool, &self.heap, subject), pos + matched_len..subject_len);
+        out.finish(&mut self.heap)
+    }
+
     /// Joins the subject pieces between matches with the collected replacement values.
     fn replace_finish(&mut self, pool: Pool<'_>, matches: u32, result: Val, len: u32) -> Result<Val, RunError> {
         let V::Array(results) = result.unpack() else {
@@ -2390,7 +2466,8 @@ impl Vm {
         let V::Str(text) = subject.unpack() else {
             return Err(RunError::Fault(Fault::ArrayRange));
         };
-        let mut out = Vec::new();
+        let text_len = value::units(pool, &self.heap, text).len();
+        let mut out = self.heap.take_text_buf(text_len);
         let mut next = 0usize;
         for i in 0..len as usize {
             let base = i * stride;
@@ -2402,16 +2479,18 @@ impl Vm {
                 V::Str(s) => value::units(pool, &self.heap, s).len(),
                 _ => 0,
             };
-            value::units(pool, &self.heap, text).append_part(next..pos, &mut out);
+            out.push_part(value::units(pool, &self.heap, text), next..pos);
             match given.unpack() {
-                V::Str(s) => value::units(pool, &self.heap, s).append_to(&mut out),
-                _ => out.extend(self.heap.to_units(pool, given)?),
+                V::Str(s) => out.push_str(value::units(pool, &self.heap, s)),
+                _ => {
+                    let converted = self.heap.to_units(pool, given)?;
+                    out.push_units(&converted);
+                }
             }
             next = pos + matched_len;
         }
-        let rest = value::units(pool, &self.heap, text);
-        rest.append_part(next..rest.len(), &mut out);
-        self.heap.alloc_str(&out)
+        out.push_part(value::units(pool, &self.heap, text), next..text_len);
+        out.finish(&mut self.heap)
     }
 
     /// The prelude's `sortItems(items, compare, byText, kind)`: sorts array `items`, which no

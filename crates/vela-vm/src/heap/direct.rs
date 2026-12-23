@@ -1984,13 +1984,11 @@ impl Heap {
                 match text.view() {
                     View::One(bytes) => {
                         if let Ok(sep_b) = u8::try_from(sep) {
-                            for (i, &b) in bytes.iter().enumerate() {
-                                if b == sep_b {
-                                    parts.push((start, i));
-                                    start = i + 1;
-                                    if parts.len() == limit {
-                                        break;
-                                    }
+                            for i in memchr::memchr_iter(sep_b, bytes) {
+                                parts.push((start, i));
+                                start = i + 1;
+                                if parts.len() == limit {
+                                    break;
                                 }
                             }
                         }

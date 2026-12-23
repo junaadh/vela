@@ -961,6 +961,10 @@ pub(crate) struct Heap {
     /// pattern engine: a loop over one string's matches widens it once. Until the next
     /// collection, which may give its block to another string.
     regexp_text: (u64, Vec<u16>),
+    /// Flat match ranges reused by `Heap::replaced`.
+    pub(crate) replace_matches: Vec<usize>,
+    /// Reusable narrow-or-wide string builder for `replace` / `replaceAll`.
+    pub(crate) text_buf: TextBuf,
     /// Cells `0..globals` are the module globals: always live.
     globals: u32,
     pub(crate) interactive_cells: Vec<Val>,
@@ -986,6 +990,94 @@ pub(crate) struct Heap {
     pub(crate) collections: u64,
 }
 
+/// Reusable output builder for string assembly (`replace`, `replaceAll`): stays in bytes
+/// while every appended unit is below 256, widening once if a unit above 255 arrives.
+#[derive(Default)]
+pub(crate) struct TextBuf {
+    bytes: Vec<u8>,
+    units: Vec<u16>,
+    wide: bool,
+}
+
+impl TextBuf {
+    pub(crate) fn clear(&mut self) {
+        self.bytes.clear();
+        self.units.clear();
+        self.wide = false;
+    }
+
+    pub(crate) fn reserve(&mut self, len: usize) {
+        if self.wide {
+            self.units.reserve(len);
+        } else {
+            self.bytes.reserve(len);
+        }
+    }
+
+    fn widen(&mut self, extra: usize) {
+        self.units.clear();
+        self.units.reserve(self.bytes.len() + extra);
+        self.units.extend(self.bytes.iter().map(|&b| u16::from(b)));
+        self.bytes.clear();
+        self.wide = true;
+    }
+
+    pub(crate) fn push_byte(&mut self, b: u8) {
+        if self.wide {
+            self.units.push(u16::from(b));
+        } else {
+            self.bytes.push(b);
+        }
+    }
+
+    pub(crate) fn push_bytes(&mut self, src: &[u8]) {
+        if self.wide {
+            self.units.extend(src.iter().map(|&b| u16::from(b)));
+        } else {
+            self.bytes.extend_from_slice(src);
+        }
+    }
+
+    pub(crate) fn push_units(&mut self, src: &[u16]) {
+        if !self.wide {
+            if is_narrow(src) {
+                let start = self.bytes.len();
+                self.bytes.resize(start + src.len(), 0);
+                narrow(src, &mut self.bytes[start..]);
+                return;
+            }
+            self.widen(src.len());
+        }
+        self.units.extend_from_slice(src);
+    }
+
+    pub(crate) fn push_str(&mut self, u: Units<'_>) {
+        match u.view() {
+            View::One(bytes) => self.push_bytes(bytes),
+            View::Two(words) => self.push_units(words),
+        }
+    }
+
+    pub(crate) fn push_part(&mut self, u: Units<'_>, range: std::ops::Range<usize>) {
+        match u.view() {
+            View::One(bytes) => self.push_bytes(&bytes[range]),
+            View::Two(words) => self.push_units(&words[range]),
+        }
+    }
+
+    pub(crate) fn finish(self, heap: &mut Heap) -> Result<Val, RunError> {
+        let out = if self.wide {
+            heap.alloc_str(&self.units)
+        } else {
+            heap.alloc_bytes(&self.bytes)
+        };
+        if self.bytes.capacity() <= 65536 && self.units.capacity() <= 32768 {
+            heap.text_buf = self;
+        }
+        out
+    }
+}
+
 impl Heap {
     /// Empties the heap for a new top-level call and creates `globals` uninitialized cells.
     pub(crate) fn reset(&mut self, globals: u32) {
@@ -997,6 +1089,8 @@ impl Heap {
         self.string_iteration = None;
         self.date_numeric = None;
         self.split_parts.clear();
+        self.replace_matches.clear();
+        self.text_buf.clear();
         self.direct.clear();
         self.stepped = (NO_SHAPE, [0; 3]);
         self.failed = None;
@@ -1053,6 +1147,19 @@ impl Heap {
         self.trigger = MIN_TRIGGER;
         self.block_limit = block_budget(0);
         self.collections = 0;
+    }
+
+    pub(crate) fn take_text_buf(&mut self, reserve: usize) -> TextBuf {
+        let mut buf = std::mem::take(&mut self.text_buf);
+        buf.clear();
+        buf.reserve(reserve);
+        buf
+    }
+
+    pub(crate) fn put_replace_matches(&mut self, buf: Vec<usize>) {
+        if buf.capacity() <= 4096 {
+            self.replace_matches = buf;
+        }
     }
 
     /// What the heap holds now: as in V8, what died since the last collection included.
