@@ -37,10 +37,13 @@ impl std::str::FromStr for Errors {
     }
 }
 
-/// `error` as a multi-line report, reading the code it points at from disk. Errors Vela
+/// `error` as a multi-line report, with the code it points at: what was compiled at
+/// runtime under that name, else the file. Errors Vela
 /// does not know render as their `Display`.
 pub fn render(error: &(dyn std::error::Error + 'static), style: Style) -> String {
-    render_with(error, style, &|path| std::fs::read_to_string(path).ok())
+    render_with(error, style, &|path| {
+        vela_vm::eval_source(path).map(|text| text.to_string()).or_else(|| std::fs::read_to_string(path).ok())
+    })
 }
 
 /// [render], with the text of each source file from `source`.
@@ -222,6 +225,10 @@ fn reported(report: &Report, thrown: &[StackFrame]) -> Vec<Shown> {
     shown.collect()
 }
 
+/// How the entry that runs `-e` code or standard input is named, after `[eval]` or
+/// `[stdin]`: Node's stacks have an `[eval]-wrapper` too.
+pub const EVAL_WRAPPER: &str = "]-wrapper.cjs";
+
 /// Whose code a frame is in.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Origin {
@@ -234,7 +241,7 @@ enum Origin {
 
 impl Origin {
     fn of(frame: &StackFrame) -> Self {
-        if frame.line == 0 || frame.file.starts_with("node:") {
+        if frame.line == 0 || frame.file.starts_with("node:") || frame.file.ends_with(EVAL_WRAPPER) {
             Origin::Internal
         } else if package_of(&frame.file).is_some() {
             Origin::Package

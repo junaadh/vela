@@ -369,9 +369,14 @@ pub fn note_eval_source(path: String, text: std::sync::Arc<str>) {
     EVAL_SOURCES.with_borrow_mut(|sources| sources.insert(path, text));
 }
 
+/// The text registered under `path` with [note_eval_source].
+pub fn eval_source(path: &str) -> Option<std::sync::Arc<str>> {
+    EVAL_SOURCES.with_borrow(|sources| sources.get(path).cloned())
+}
+
 /// Line `line` (1-based) of an `eval` source registered under `path`.
 pub fn eval_source_line(path: &str, line: usize) -> Option<String> {
-    EVAL_SOURCES.with_borrow(|sources| sources.get(path)?.lines().nth(line.checked_sub(1)?).map(str::to_string))
+    eval_source(path)?.lines().nth(line.checked_sub(1)?).map(str::to_string)
 }
 
 /// `frames` as JavaScript's `stack` shows them, a line per frame after `header`.

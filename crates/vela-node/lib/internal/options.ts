@@ -316,6 +316,8 @@ const defaults: [name: string, value: OptionValue][] = [
   ['--watch-preserve-output', false],
   ['--zero-fill-buffers', false],
   ['[has_env_file_string]', false],
+  ['--vela-eval-name', ''],
+  ['--vela-eval-script', false],
   ['[has_eval_string]', true],
   ['[has_test_random_seed]', false],
   ['[ssl_openssl_cert_store]', false],

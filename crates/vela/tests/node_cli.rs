@@ -1190,6 +1190,43 @@ fn temporal_reads_and_throws_in_nodes_order() {
     fixture_agrees("temporal_getters", include_str!("fixtures/temporal_getters.txt"));
 }
 
+/// `structuredClone` refuses `Intl` objects, iterators and async generators. The expected
+/// output is Node's.
+#[test]
+fn clones_refuse_intl_objects_and_iterators() {
+    fixture_agrees("clone_intl_iterators", include_str!("fixtures/clone_intl_iterators.txt"));
+}
+
+/// `-e`, `-p` and standard input run as a script of the global scope, named `[eval]` or
+/// `[stdin]`. The expected output is Node's.
+#[test]
+fn evaluated_code_is_a_global_script() {
+    let cases: &[(&[&str], &str)] = &[
+        (&["-e", "var a = 1; function f() {} console.log(globalThis.a, typeof globalThis.f, this === globalThis, __filename, __dirname, require.main, module.id)"], "1 function true [eval] . undefined [eval]"),
+        (&["-e", "console.log(new Error('q').stack.split('\\n').slice(0, 2).join('|'))"], "Error: q|    at [eval]:1:13"),
+        (&["-e", "console.log(process.argv.length, process.argv.slice(1), process.execArgv.length)", "a", "b"], "3 [ 'a', 'b' ] 2"),
+        (&["-e", "x = 5; console.log(delete globalThis.x, typeof x)"], "true undefined"),
+        (&["-e", "const c = 1; setTimeout(() => console.log(c, eval('c')), 1)"], "1 1"),
+        (&["-e", "console.log(Object.keys(globalThis).includes('require'), process.mainModule, typeof os.cpus)"], "true undefined function"),
+        (&["-e", "import path from 'node:path'; console.log(typeof path.join, typeof require)"], "function undefined"),
+        (&["-p", "var q = 3; q * 2"], "6"),
+        (&["-p", "({ a: 1 })"], "{ a: 1 }"),
+        (&["-p", "undefined"], "undefined"),
+    ];
+    for (args, expected) in cases {
+        let output = vela().args(*args).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout), format!("{expected}\n"), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    }
+    let output = vela().args(["-e", "let a = 1;\nnull.x"]).output().unwrap();
+    let report = String::from_utf8_lossy(&output.stderr);
+    assert!(report.contains("--> [eval]:2:6") && report.contains("null.x") && !report.contains("wrapper"), "{report}");
+    // A module's frames have its URL, where `[` is `%5B`: `assert` finds the line still.
+    let code = "import assert from 'assert'; assert.ok(1 === 2)";
+    let output = vela().args(["--input-type", "module", "-e", code]).output().unwrap();
+    let report = String::from_utf8_lossy(&output.stderr);
+    assert!(report.contains("falsy value") && report.contains("assert.ok(1 === 2)"), "{report}");
+}
+
 /// `Intl.DateTimeFormat`: ranges, the calendars and an offset of zero. The expected
 /// output is Node's.
 #[test]
@@ -1199,6 +1236,11 @@ fn date_ranges_and_calendars_are_nodes() {
         ("intl_calendar_times", include_str!("fixtures/intl_calendar_times.txt")),
         ("intl_islamic", include_str!("fixtures/intl_islamic.txt")),
         ("intl_offset_zero", include_str!("fixtures/intl_offset_zero.txt")),
+        ("intl_locale_keywords", include_str!("fixtures/intl_locale_keywords.txt")),
+        ("intl_calendar_ranges", include_str!("fixtures/intl_calendar_ranges.txt")),
+        ("intl_hebrew_months", include_str!("fixtures/intl_hebrew_months.txt")),
+        ("intl_iso8601", include_str!("fixtures/intl_iso8601.txt")),
+        ("intl_iso8601_temporal", include_str!("fixtures/intl_iso8601_temporal.txt")),
     ] {
         fixture_agrees(name, expected);
     }

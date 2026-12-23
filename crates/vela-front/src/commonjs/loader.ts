@@ -57,6 +57,14 @@ let modulePaths: string[] = [];
 const hasOwnProperty = Object.prototype.hasOwnProperty;
 export const cache: Record<string, Module> = Object.create(null);
 let mainModule: Module | undefined;
+
+/** `-e` / stdin have no main module: drop the stub entry the CLI compiled. */
+export function unsetMain(): void {
+  if (mainModule === undefined) return;
+  const filename = mainModule.filename;
+  if (filename !== null) delete cache[filename];
+  mainModule = undefined;
+}
 const parents = new WeakMap<Module, Module | null | undefined>();
 /** How a module the compiler linked finds what its code asks for. */
 const dispatchers = new WeakMap<Module, Dispatch>();
@@ -243,6 +251,14 @@ export class Module {
     return outsideVmContext(() => wrapper.call(this.exports, this.exports, makeRequire(this), this, filename, directory));
   }
 }
+// An accessor, as in Node: `util.inspect` then shows a module without its class.
+Object.defineProperty(Module.prototype, "constructor", {
+  get: function () {
+    return Module;
+  },
+  enumerable: false,
+  configurable: false,
+});
 const resolveFilename = Module._resolveFilename;
 
 function updateChildren(parent: Module | null | undefined, child: Module, scan: boolean): void {

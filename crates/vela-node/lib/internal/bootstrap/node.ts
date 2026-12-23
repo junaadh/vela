@@ -1146,4 +1146,18 @@ function startMain(): void {
   if (getOptionValue('--interactive') === true) {
     require('node:internal/main/repl');
   }
+  // `-e`, `-p` and stdin: the stub entry runs this after `--require` preloads, as Node
+  // runs `eval_string` after those preloads. The REPL, when `-i` started one, is already up.
+  if (getOptionValue('--vela-eval-script') === true) {
+    ObjectDefineProperty(globalThis, '__velaRunEval', {
+      __proto__: null,
+      configurable: true,
+      enumerable: false,
+      writable: true,
+      value: function velaRunEval(): void {
+        Reflect.deleteProperty(globalThis, '__velaRunEval');
+        require('node:internal/main/eval_string');
+      },
+    });
+  }
 }

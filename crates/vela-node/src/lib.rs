@@ -596,8 +596,12 @@ pub fn install(registry: &mut Registry) {
             if let Some(text) = vela_vm::eval_source_line(&path, line_no) {
                 return Some(text);
             }
-            let path = path.strip_prefix("file://").unwrap_or(&path);
-            if let Some(text) = vela_vm::eval_source_line(path, line_no) {
+            // A module's frames have its URL.
+            let path = match ::url::Url::parse(&path) {
+                Ok(url) if url.scheme() == "file" => url.to_file_path().ok()?,
+                _ => path.into(),
+            };
+            if let Some(text) = path.to_str().and_then(|path| vela_vm::eval_source_line(path, line_no)) {
                 return Some(text);
             }
             let text = std::fs::read_to_string(path).ok()?;

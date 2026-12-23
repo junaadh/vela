@@ -491,6 +491,24 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         if let Some(input_type) = &input_type {
             flags.extend(["--input-type".into(), input_type.clone()]);
         }
+        if print_eval {
+            flags.extend(["--print".into(), "true".into()]);
+        }
+        // CommonJS `-e` / `-p` / stdin run as Node's global script, not as a `.cjs` entry.
+        if let Some(code) = &eval_code {
+            let module = input_type.as_deref() == Some("module") && !node_repl;
+            let ext = if module { "mjs" } else { eval_extension(code, input_type.is_some()) };
+            if !module && ext == "cjs" {
+                flags.extend(["--vela-eval-script".into(), "true".into()]);
+                flags.extend([
+                    "--vela-eval-name".into(),
+                    if from_stdin { "[stdin]".into() } else { "[eval]".into() },
+                ]);
+            }
+        } else if node_repl {
+            flags.extend(["--vela-eval-script".into(), "true".into()]);
+            flags.extend(["--vela-eval-name".into(), "[eval]".into()]);
+        }
         vela_node::set_node_flags(flags);
         let opts = &raw[..own];
         let end = own - usize::from(opts.last().is_some_and(|s| s == "--"));
@@ -510,9 +528,18 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         // Node runs `-e` code as `[eval]` in the working directory: `require('./x')`
         // and `node_modules` are found from there.
         // A deleted working directory leaves the temporary one, as before.
-        let path = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir()).join(format!("[{name}].{ext}"));
+        // The script itself runs after preloads (`internal/main/eval_string`).
+        // Code that does not parse is compiled as it is, for the compiler's own report.
+        let script_eval = cfg!(feature = "node")
+            && !module
+            && ext == "cjs"
+            && vela_front::check_syntax(std::path::Path::new("[eval].cjs"), code.clone()).is_ok();
+        let file = if script_eval { format!("[{name}{}", vela::diagnostic::EVAL_WRAPPER) } else { format!("[{name}].{ext}") };
+        let path = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir()).join(file);
         let mut full_code = String::new();
-        if print_eval {
+        if script_eval {
+            full_code.push_str("void globalThis.__velaRunEval();\n");
+        } else if print_eval {
             if let Some(expr) = vela_front::print_expression(&path, &code)? {
                 full_code.push_str(&code[..expr.start]);
                 full_code.push_str("console.log((");
@@ -526,6 +553,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         } else {
             full_code.push_str(&code);
         }
+        vela_vm::note_eval_source(path.display().to_string(), full_code.as_str().into());
         eval_source = Some(full_code);
         path
     } else if let Some(file) = entry_file {
