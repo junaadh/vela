@@ -38,6 +38,13 @@ fn a_childs_streams_are_the_descriptors_given() {
     assert_eq!(output.status.code(), Some(0));
 }
 
+/// The phase a worker's loop starts in. The expected output is Node's.
+#[test]
+fn a_workers_immediates_run_before_its_timers() {
+    let output = vela().arg("tests/fixtures/worker_first_turn.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/worker_first_turn.txt"), "{output:?}");
+}
+
 /// The order of async functions' steps among other jobs, with and without promise hooks.
 /// The expected output is Node's.
 #[test]

@@ -58,6 +58,11 @@ pub(crate) fn share_loop(path: &str) {
     }
 }
 
+/// Whether this program is a worker.
+pub(crate) fn in_worker() -> bool {
+    OWN.with_borrow(Option::is_some)
+}
+
 /// `watchLoop(path)`: makes the file for a worker to share its loop's times in. 0 when it
 /// cannot, else the number to read them by.
 pub(crate) fn watch_loop(path: &str) -> u32 {

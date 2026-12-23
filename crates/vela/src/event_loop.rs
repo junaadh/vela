@@ -88,8 +88,16 @@ impl<'rt> Run<'rt> {
         rt.exit_code.set(None);
         let started = rt.vm()?.start(program, entry, &[], &rt.host, rt.limits);
         let mut run = Self::new(rt, program, false);
+        // Node runs a worker's program when its loop polls, so the check phase comes next.
+        #[cfg(feature = "node")]
+        if vela_node::in_worker() {
+            run.phase = Phase::Check;
+            vela_host::loop_turned();
+        }
         if let Err(error) = started {
             run.recover(Box::new(error))?;
+        } else if run.phase == Phase::Check && run.turns {
+            run.turn(2).or_else(|error| run.recover(error))?;
         }
         Ok(run)
     }

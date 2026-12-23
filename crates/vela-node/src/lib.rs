@@ -219,6 +219,11 @@ pub fn arch() -> &'static str {
     }
 }
 
+/// Whether this program is a worker (`node:worker_threads`).
+pub fn in_worker() -> bool {
+    worker::in_worker()
+}
+
 /// Whether this thread listens for a signal.
 pub fn has_signals() -> bool {
     signal::has_listeners()
