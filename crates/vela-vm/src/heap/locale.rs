@@ -7,6 +7,8 @@ use crate::value::{Pool, V, Val, View, units};
 use icu_collator::options::{AlternateHandling, CaseLevel, CollatorOptions, Strength};
 use icu_collator::preferences::{CollationCaseFirst, CollationNumericOrdering};
 use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences};
+use icu_segmenter::options::{SentenceBreakInvariantOptions, WordBreakInvariantOptions};
+use icu_segmenter::{GraphemeClusterSegmenter, SentenceSegmenter, WordSegmenter};
 use std::cmp::Ordering;
 
 /// How [Heap::number_format] rounds, by the numbers of internal/intl/number_format.ts.
@@ -124,6 +126,48 @@ fn compare_ascii(a: &[u8], b: &[u8], asked: Asked) -> Option<Ordering> {
 }
 
 impl Heap {
+    /// Where the segments of `text` end, for `Intl.Segmenter`: characters as people see them
+    /// (`kind` 0), words (1) or sentences (2). Each end is doubled, plus one for a word that
+    /// is letters, digits or the like.
+    pub(crate) fn segment_ends(&mut self, pool: Pool<'_>, text: Val, kind: usize) -> Result<Val, RunError> {
+        let V::Str(text) = text.unpack() else { return self.new_array(std::iter::empty()) };
+        fn plain(ends: impl Iterator<Item = usize>) -> Vec<usize> {
+            ends.map(|end| end * 2).collect()
+        }
+        let text = units(pool, self, text);
+        let ends = match (kind, text.view()) {
+            (0, View::One(text)) => plain(GraphemeClusterSegmenter::new().segment_latin1(text)),
+            (0, View::Two(text)) => plain(GraphemeClusterSegmenter::new().segment_utf16(text)),
+            (1, view) => {
+                let words = WordSegmenter::new_dictionary(WordBreakInvariantOptions::default());
+                // The library goes by a word's last character, V8 by any: a mark may end one.
+                let mut start = 0;
+                let mut end = |end: usize, like: bool, lettered: &dyn Fn(std::ops::Range<usize>) -> bool| {
+                    let like = like || lettered(start..end);
+                    start = end;
+                    end * 2 + usize::from(like)
+                };
+                let counts = |c: char| c.is_alphabetic() || c.is_ascii_digit();
+                match view {
+                    View::One(text) => {
+                        let lettered = |at: std::ops::Range<usize>| text[at].iter().any(|&unit| counts(unit.into()));
+                        words.segment_latin1(text).iter_with_word_type().map(|(at, kind)| end(at, kind.is_word_like(), &lettered)).collect()
+                    }
+                    View::Two(text) => {
+                        let lettered = |at: std::ops::Range<usize>| {
+                            char::decode_utf16(text[at].iter().copied()).any(|c| c.is_ok_and(counts))
+                        };
+                        words.segment_utf16(text).iter_with_word_type().map(|(at, kind)| end(at, kind.is_word_like(), &lettered)).collect()
+                    }
+                }
+            }
+            (_, View::One(text)) => plain(SentenceSegmenter::new(SentenceBreakInvariantOptions::default()).segment_latin1(text)),
+            (_, View::Two(text)) => plain(SentenceSegmenter::new(SentenceBreakInvariantOptions::default()).segment_utf16(text)),
+        };
+        // The first boundary is the start.
+        self.new_array(ends.into_iter().skip(1).map(|end| Val::num(end as f64)))
+    }
+
     /// `-1`, `0` or `1` as text `a` sorts before, with or after `b` in en-US. `asked` is the
     /// collator's options, 0 for the usual ones.
     pub(crate) fn collate(&mut self, pool: Pool<'_>, a: Val, b: Val, asked: usize) -> Result<Val, RunError> {

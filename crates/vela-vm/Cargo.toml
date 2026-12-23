@@ -30,3 +30,5 @@ vela-ir = { path = "../vela-ir" }
 # Reserved address space for the heap's arenas.
 vela-sys = { path = "../vela-sys" }
 icu_collator = "2"
+# `Intl.Segmenter`: Unicode's rules, and dictionaries for scripts without spaces as V8 has.
+icu_segmenter = { version = "2", default-features = false, features = ["compiled_data"] }

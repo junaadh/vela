@@ -9,14 +9,12 @@ import {
 } from 'node:internal/intl/common';
 
 const {
-  Object: ObjectCtor,
   ArrayPrototypePush,
-  FunctionPrototypeCall,
   ObjectCreate,
   ObjectDefineProperty,
   ReflectGet,
   SafeWeakMap,
-  SymbolIterator,
+  String: StringCtor,
   SymbolToStringTag,
   TypeError,
 } = primordials;
@@ -25,6 +23,9 @@ interface Slots {
   locale: string;
   type: string;
   style: string;
+  middle: string;
+  pair: string;
+  last: string;
 }
 
 interface ListPart {
@@ -44,42 +45,19 @@ function unwrap(thisValue: unknown, method: string): Slots {
   throw new TypeError(`Method Intl.ListFormat.prototype.${method} called on incompatible receiver #<Object>`);
 }
 
-function notIterable(value: unknown): TypeError {
-  if (value === null) return new TypeError('object null is not iterable (cannot read property Symbol(Symbol.iterator))');
-  if (typeof value === 'object' || typeof value === 'function') {
-    return new TypeError('object is not iterable (cannot read property Symbol(Symbol.iterator))');
-  }
-  return new TypeError(`${typeof value} ${String(value)} is not iterable (cannot read property Symbol(Symbol.iterator))`);
-}
-
 function collect(list: unknown): string[] {
   if (list === undefined) return [];
+  // Node's wording for what has no iterator at all.
   if (list === null || (typeof list !== 'object' && typeof list !== 'function' && typeof list !== 'string')) {
-    throw notIterable(list);
+    const shown = list === null ? 'object null' : typeof list + ' ' + StringCtor(list);
+    throw new TypeError(shown + ' is not iterable (cannot read property Symbol(Symbol.iterator))');
   }
-  const object = typeof list === 'string' ? ObjectCtor(list) as object : list as object;
-  const method = ReflectGet(object, SymbolIterator);
-  if (typeof method !== 'function') throw notIterable(list);
-  const iterator = FunctionPrototypeCall(method as (this: unknown) => unknown, object);
-  if (iterator === null || (typeof iterator !== 'object' && typeof iterator !== 'function')) {
-    throw new TypeError('Result of the Symbol.iterator method is not an object');
-  }
-  const next = ReflectGet(iterator as object, 'next');
-  if (typeof next !== 'function') throw new TypeError('Iterator does not have a next method');
   const values: string[] = [];
-  while (true) {
-    const step = FunctionPrototypeCall(next as (this: unknown) => unknown, iterator);
-    if (step === null || (typeof step !== 'object' && typeof step !== 'function')) {
-      throw new TypeError('Iterator result is not an object');
+  for (const item of list as Iterable<unknown>) {
+    if (typeof item !== 'string') {
+      throw new TypeError(`Iterable yielded ${StringCtor(item)} which is not a string`);
     }
-    if (ReflectGet(step as object, 'done')) break;
-    const value = ReflectGet(step as object, 'value');
-    if (typeof value !== 'string') {
-      const ret = ReflectGet(iterator as object, 'return');
-      if (typeof ret === 'function') FunctionPrototypeCall(ret as (this: unknown) => unknown, iterator);
-      throw new TypeError('Iterable yielded ' + String(value) + ' which is not a string');
-    }
-    ArrayPrototypePush(values, value);
+    ArrayPrototypePush(values, item);
   }
   return values;
 }
@@ -89,32 +67,9 @@ export function unitListSeparator(style: string): string {
   return style === 'narrow' ? ' ' : ', ';
 }
 
-function separators(s: Slots, count: number): { middle: string; last: string } {
-  if (s.type === 'unit') {
-    const middle = unitListSeparator(s.style);
-    return { middle, last: middle };
-  }
-  const middle = ', ';
-  if (s.type === 'disjunction') {
-    return { middle, last: count > 2 ? ', or ' : ' or ' };
-  }
-  if (s.style === 'narrow') return { middle, last: ', ' };
-  const word = s.style === 'short' ? '&' : 'and';
-  const oxford = s.locale !== 'en-GB' && count > 2;
-  return { middle, last: (oxford ? ', ' : ' ') + word + ' ' };
-}
-
-function partsOf(s: Slots, list: unknown): ListPart[] {
-  const values = collect(list);
-  const parts: ListPart[] = [];
-  const sep = separators(s, values.length);
-  for (let i = 0; i < values.length; i++) {
-    if (i > 0) {
-      ArrayPrototypePush(parts, { type: 'literal', value: i === values.length - 1 ? sep.last : sep.middle });
-    }
-    ArrayPrototypePush(parts, { type: 'element', value: values[i] });
-  }
-  return parts;
+function separatorAt(s: Slots, count: number, index: number): string {
+  if (index === count - 1) return count === 2 ? s.pair : s.last;
+  return s.middle;
 }
 
 export function initializeListFormat(locales: unknown, options: unknown): Slots {
@@ -126,7 +81,28 @@ export function initializeListFormat(locales: unknown, options: unknown): Slots 
   getStringOption(opts, 'localeMatcher', ['lookup', 'best fit'], 'best fit', 'ListFormat');
   const type = getStringOption(opts, 'type', ['conjunction', 'disjunction', 'unit'], 'conjunction', 'ListFormat') as string;
   const style = getStringOption(opts, 'style', ['long', 'short', 'narrow'], 'long', 'ListFormat') as string;
-  return { locale, type, style };
+  let middle: string;
+  let pair: string;
+  let last: string;
+  if (type === 'unit') {
+    middle = unitListSeparator(style);
+    pair = middle;
+    last = middle;
+  } else if (type === 'disjunction') {
+    middle = ', ';
+    pair = ' or ';
+    last = locale === 'en-GB' ? ' or ' : ', or ';
+  } else if (style === 'narrow') {
+    middle = ', ';
+    pair = ', ';
+    last = ', ';
+  } else {
+    const word = style === 'short' && locale !== 'en-GB' ? '&' : 'and';
+    middle = ', ';
+    pair = ' ' + word + ' ';
+    last = (locale !== 'en-GB' ? ', ' : ' ') + word + ' ';
+  }
+  return { locale, type, style, middle, pair, last };
 }
 
 export function createListFormat(newTarget: Function, locales: unknown, options: unknown): object {
@@ -147,13 +123,26 @@ export function installListFormatPrototype(prototype: object, ListFormat: Functi
       return { locale: s.locale, type: s.type, style: s.style };
     },
     format(this: unknown, list?: unknown): string {
-      const parts = partsOf(unwrap(this, 'format'), list);
-      let text = '';
-      for (let i = 0; i < parts.length; i++) text += parts[i].value;
+      const s = unwrap(this, 'format');
+      const values = collect(list);
+      if (values.length === 0) return '';
+      let text = values[0];
+      for (let i = 1; i < values.length; i++) {
+        text += separatorAt(s, values.length, i) + values[i];
+      }
       return text;
     },
     formatToParts(this: unknown, list?: unknown): ListPart[] {
-      return partsOf(unwrap(this, 'formatToParts'), list);
+      const s = unwrap(this, 'formatToParts');
+      const values = collect(list);
+      const parts: ListPart[] = [];
+      for (let i = 0; i < values.length; i++) {
+        if (i > 0) {
+          ArrayPrototypePush(parts, { type: 'literal', value: separatorAt(s, values.length, i) });
+        }
+        ArrayPrototypePush(parts, { type: 'element', value: values[i] });
+      }
+      return parts;
     },
   };
   ObjectDefineProperty(prototype, 'constructor', { __proto__: null, value: ListFormat, writable: true, enumerable: false, configurable: true });

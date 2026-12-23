@@ -63,6 +63,9 @@ declare function __vela_native(name: "normalize", text: unknown, form: number): 
 // Objects and properties. `flags`: writable 1, enumerable 2, configurable 4, accessor 8.
 declare function __vela_native(name: "isArray", value: unknown): value is unknown[];
 declare function __vela_native(name: "holey", value: unknown): boolean;
+declare function __vela_native(name: "sortPresent", target: unknown, len: number): unknown[] | undefined;
+declare function __vela_native(name: "sortHoles", target: unknown): number;
+declare function __vela_native(name: "sortWrite", target: unknown, present: unknown[], len: number, holes: number): boolean;
 // Replaces `count` elements from `start` with `items`; false, with nothing done, unless
 // `array` is an array with no holes, accessors or restrictions.
 declare function __vela_native(name: "spliceElements", array: unknown, start: number, count: number, items: unknown): boolean;

@@ -1,0 +1,147 @@
+"grapheme" "" []
+["<u>","<u>","<u>","<u>","<u>","<u>","<u>","<u>"]
+"grapheme" "a" [["a",0,"<u>"]]
+[["a",0,["segment","index","input"]],"<u>","<u>","<u>","<u>","<u>",["a",0,["segment","index","input"]],"<u>"]
+"grapheme" "ab c" [["a",0,"<u>"],["b",1,"<u>"],[" ",2,"<u>"],["c",3,"<u>"]]
+[["a",0,["segment","index","input"]],["b",1,["segment","index","input"]],["c",3,["segment","index","input"]],"<u>","<u>",[" ",2,["segment","index","input"]],["a",0,["segment","index","input"]],"<u>"]
+"grapheme" "a\r\nb\r" [["a",0,"<u>"],["\r\n",1,"<u>"],["b",3,"<u>"],["\r",4,"<u>"]]
+[["a",0,["segment","index","input"]],["\r\n",1,["segment","index","input"]],["b",3,["segment","index","input"]],"<u>","<u>",["\r\n",1,["segment","index","input"]],["a",0,["segment","index","input"]],["\r",4,["segment","index","input"]]]
+"grapheme" "éx" [["é",0,"<u>"],["x",2,"<u>"]]
+[["é",0,["segment","index","input"]],["é",0,["segment","index","input"]],"<u>","<u>","<u>",["x",2,["segment","index","input"]],["é",0,["segment","index","input"]],"<u>"]
+"grapheme" "don't stop. 3.14, ok! yes?no" [["d",0,"<u>"],["o",1,"<u>"],["n",2,"<u>"],["'",3,"<u>"],["t",4,"<u>"],[" ",5,"<u>"],["s",6,"<u>"],["t",7,"<u>"],["o",8,"<u>"],["p",9,"<u>"],[".",10,"<u>"],[" ",11,"<u>"],["3",12,"<u>"],[".",13,"<u>"],["1",14,"<u>"],["4",15,"<u>"],[",",16,"<u>"],[" ",17,"<u>"],["o",18,"<u>"],["k",19,"<u>"],["!",20,"<u>"],[" ",21,"<u>"],["y",22,"<u>"],["e",23,"<u>"],["s",24,"<u>"],["?",25,"<u>"],["n",26,"<u>"],["o",27,"<u>"]]
+[["d",0,["segment","index","input"]],["o",1,["segment","index","input"]],["'",3,["segment","index","input"]],"<u>","<u>",["n",2,["segment","index","input"]],["d",0,["segment","index","input"]],["t",4,["segment","index","input"]]]
+"grapheme" "  \t x_1  " [[" ",0,"<u>"],[" ",1,"<u>"],["\t",2,"<u>"],[" ",3,"<u>"],["x",4,"<u>"],["_",5,"<u>"],["1",6,"<u>"],[" ",7,"<u>"],[" ",8,"<u>"]]
+[[" ",0,["segment","index","input"]],[" ",1,["segment","index","input"]],[" ",3,["segment","index","input"]],"<u>","<u>",["\t",2,["segment","index","input"]],[" ",0,["segment","index","input"]],["x",4,["segment","index","input"]]]
+"grapheme" "中文abc" [["中",0,"<u>"],["文",1,"<u>"],["a",2,"<u>"],["b",3,"<u>"],["c",4,"<u>"]]
+[["中",0,["segment","index","input"]],["文",1,["segment","index","input"]],["b",3,["segment","index","input"]],"<u>","<u>",["a",2,["segment","index","input"]],["中",0,["segment","index","input"]],["c",4,["segment","index","input"]]]
+"grapheme" "👨‍👩‍👧 🇯🇵🇺 👍🏽!" [["👨‍👩‍👧",0,"<u>"],[" ",8,"<u>"],["🇯🇵",9,"<u>"],["🇺",13,"<u>"],[" ",15,"<u>"],["👍🏽",16,"<u>"],["!",20,"<u>"]]
+[["👨‍👩‍👧",0,["segment","index","input"]],["👨‍👩‍👧",0,["segment","index","input"]],["👨‍👩‍👧",0,["segment","index","input"]],"<u>","<u>",["👨‍👩‍👧",0,["segment","index","input"]],["👨‍👩‍👧",0,["segment","index","input"]],["👨‍👩‍👧",0,["segment","index","input"]]]
+"grapheme" "a‍" [["a‍",0,"<u>"]]
+[["a‍",0,["segment","index","input"]],["a‍",0,["segment","index","input"]],"<u>","<u>","<u>","<u>",["a‍",0,["segment","index","input"]],"<u>"]
+"grapheme" "Hi. There.  End" [["H",0,"<u>"],["i",1,"<u>"],[".",2,"<u>"],[" ",3,"<u>"],["T",4,"<u>"],["h",5,"<u>"],["e",6,"<u>"],["r",7,"<u>"],["e",8,"<u>"],[".",9,"<u>"],[" ",10,"<u>"],[" ",11,"<u>"],["E",12,"<u>"],["n",13,"<u>"],["d",14,"<u>"]]
+[["H",0,["segment","index","input"]],["i",1,["segment","index","input"]],[" ",3,["segment","index","input"]],"<u>","<u>",[".",2,["segment","index","input"]],["H",0,["segment","index","input"]],["T",4,["segment","index","input"]]]
+"word" "" []
+["<u>","<u>","<u>","<u>","<u>","<u>","<u>","<u>"]
+"word" "a" [["a",0,true]]
+[["a",0,["segment","index","input","isWordLike"]],"<u>","<u>","<u>","<u>","<u>",["a",0,["segment","index","input","isWordLike"]],"<u>"]
+"word" "ab c" [["ab",0,true],[" ",2,false],["c",3,true]]
+[["ab",0,["segment","index","input","isWordLike"]],["ab",0,["segment","index","input","isWordLike"]],["c",3,["segment","index","input","isWordLike"]],"<u>","<u>",[" ",2,["segment","index","input","isWordLike"]],["ab",0,["segment","index","input","isWordLike"]],"<u>"]
+"word" "a\r\nb\r" [["a",0,true],["\r\n",1,false],["b",3,true],["\r",4,false]]
+[["a",0,["segment","index","input","isWordLike"]],["\r\n",1,["segment","index","input","isWordLike"]],["b",3,["segment","index","input","isWordLike"]],"<u>","<u>",["\r\n",1,["segment","index","input","isWordLike"]],["a",0,["segment","index","input","isWordLike"]],["\r",4,["segment","index","input","isWordLike"]]]
+"word" "éx" [["éx",0,true]]
+[["éx",0,["segment","index","input","isWordLike"]],["éx",0,["segment","index","input","isWordLike"]],"<u>","<u>","<u>",["éx",0,["segment","index","input","isWordLike"]],["éx",0,["segment","index","input","isWordLike"]],"<u>"]
+"word" "don't stop. 3.14, ok! yes?no" [["don't",0,true],[" ",5,false],["stop",6,true],[".",10,false],[" ",11,false],["3.14",12,true],[",",16,false],[" ",17,false],["ok",18,true],["!",20,false],[" ",21,false],["yes",22,true],["?",25,false],["no",26,true]]
+[["don't",0,["segment","index","input","isWordLike"]],["don't",0,["segment","index","input","isWordLike"]],["don't",0,["segment","index","input","isWordLike"]],"<u>","<u>",["don't",0,["segment","index","input","isWordLike"]],["don't",0,["segment","index","input","isWordLike"]],["don't",0,["segment","index","input","isWordLike"]]]
+"word" "  \t x_1  " [["  ",0,false],["\t",2,false],[" ",3,false],["x_1",4,true],["  ",7,false]]
+[["  ",0,["segment","index","input","isWordLike"]],["  ",0,["segment","index","input","isWordLike"]],[" ",3,["segment","index","input","isWordLike"]],"<u>","<u>",["\t",2,["segment","index","input","isWordLike"]],["  ",0,["segment","index","input","isWordLike"]],["x_1",4,["segment","index","input","isWordLike"]]]
+"word" "中文abc" [["中文",0,true],["abc",2,true]]
+[["中文",0,["segment","index","input","isWordLike"]],["中文",0,["segment","index","input","isWordLike"]],["abc",2,["segment","index","input","isWordLike"]],"<u>","<u>",["abc",2,["segment","index","input","isWordLike"]],["中文",0,["segment","index","input","isWordLike"]],["abc",2,["segment","index","input","isWordLike"]]]
+"word" "👨‍👩‍👧 🇯🇵🇺 👍🏽!" [["👨‍👩‍👧",0,false],[" ",8,false],["🇯🇵",9,false],["🇺",13,false],[" ",15,false],["👍🏽",16,false],["!",20,false]]
+[["👨‍👩‍👧",0,["segment","index","input","isWordLike"]],["👨‍👩‍👧",0,["segment","index","input","isWordLike"]],["👨‍👩‍👧",0,["segment","index","input","isWordLike"]],"<u>","<u>",["👨‍👩‍👧",0,["segment","index","input","isWordLike"]],["👨‍👩‍👧",0,["segment","index","input","isWordLike"]],["👨‍👩‍👧",0,["segment","index","input","isWordLike"]]]
+"word" "a‍" [["a‍",0,true]]
+[["a‍",0,["segment","index","input","isWordLike"]],["a‍",0,["segment","index","input","isWordLike"]],"<u>","<u>","<u>","<u>",["a‍",0,["segment","index","input","isWordLike"]],"<u>"]
+"word" "Hi. There.  End" [["Hi",0,true],[".",2,false],[" ",3,false],["There",4,true],[".",9,false],["  ",10,false],["End",12,true]]
+[["Hi",0,["segment","index","input","isWordLike"]],["Hi",0,["segment","index","input","isWordLike"]],[" ",3,["segment","index","input","isWordLike"]],"<u>","<u>",[".",2,["segment","index","input","isWordLike"]],["Hi",0,["segment","index","input","isWordLike"]],["There",4,["segment","index","input","isWordLike"]]]
+"sentence" "" []
+["<u>","<u>","<u>","<u>","<u>","<u>","<u>","<u>"]
+"sentence" "a" [["a",0,"<u>"]]
+[["a",0,["segment","index","input"]],"<u>","<u>","<u>","<u>","<u>",["a",0,["segment","index","input"]],"<u>"]
+"sentence" "ab c" [["ab c",0,"<u>"]]
+[["ab c",0,["segment","index","input"]],["ab c",0,["segment","index","input"]],["ab c",0,["segment","index","input"]],"<u>","<u>",["ab c",0,["segment","index","input"]],["ab c",0,["segment","index","input"]],"<u>"]
+"sentence" "a\r\nb\r" [["a\r\n",0,"<u>"],["b\r",3,"<u>"]]
+[["a\r\n",0,["segment","index","input"]],["a\r\n",0,["segment","index","input"]],["b\r",3,["segment","index","input"]],"<u>","<u>",["a\r\n",0,["segment","index","input"]],["a\r\n",0,["segment","index","input"]],["b\r",3,["segment","index","input"]]]
+"sentence" "éx" [["éx",0,"<u>"]]
+[["éx",0,["segment","index","input"]],["éx",0,["segment","index","input"]],"<u>","<u>","<u>",["éx",0,["segment","index","input"]],["éx",0,["segment","index","input"]],"<u>"]
+"sentence" "don't stop. 3.14, ok! yes?no" [["don't stop. ",0,"<u>"],["3.14, ok! ",12,"<u>"],["yes?",22,"<u>"],["no",26,"<u>"]]
+[["don't stop. ",0,["segment","index","input"]],["don't stop. ",0,["segment","index","input"]],["don't stop. ",0,["segment","index","input"]],"<u>","<u>",["don't stop. ",0,["segment","index","input"]],["don't stop. ",0,["segment","index","input"]],["don't stop. ",0,["segment","index","input"]]]
+"sentence" "  \t x_1  " [["  \t x_1  ",0,"<u>"]]
+[["  \t x_1  ",0,["segment","index","input"]],["  \t x_1  ",0,["segment","index","input"]],["  \t x_1  ",0,["segment","index","input"]],"<u>","<u>",["  \t x_1  ",0,["segment","index","input"]],["  \t x_1  ",0,["segment","index","input"]],["  \t x_1  ",0,["segment","index","input"]]]
+"sentence" "中文abc" [["中文abc",0,"<u>"]]
+[["中文abc",0,["segment","index","input"]],["中文abc",0,["segment","index","input"]],["中文abc",0,["segment","index","input"]],"<u>","<u>",["中文abc",0,["segment","index","input"]],["中文abc",0,["segment","index","input"]],["中文abc",0,["segment","index","input"]]]
+"sentence" "👨‍👩‍👧 🇯🇵🇺 👍🏽!" [["👨‍👩‍👧 🇯🇵🇺 👍🏽!",0,"<u>"]]
+[["👨‍👩‍👧 🇯🇵🇺 👍🏽!",0,["segment","index","input"]],["👨‍👩‍👧 🇯🇵🇺 👍🏽!",0,["segment","index","input"]],["👨‍👩‍👧 🇯🇵🇺 👍🏽!",0,["segment","index","input"]],"<u>","<u>",["👨‍👩‍👧 🇯🇵🇺 👍🏽!",0,["segment","index","input"]],["👨‍👩‍👧 🇯🇵🇺 👍🏽!",0,["segment","index","input"]],["👨‍👩‍👧 🇯🇵🇺 👍🏽!",0,["segment","index","input"]]]
+"sentence" "a‍" [["a‍",0,"<u>"]]
+[["a‍",0,["segment","index","input"]],["a‍",0,["segment","index","input"]],"<u>","<u>","<u>","<u>",["a‍",0,["segment","index","input"]],"<u>"]
+"sentence" "Hi. There.  End" [["Hi. ",0,"<u>"],["There.  ",4,"<u>"],["End",12,"<u>"]]
+[["Hi. ",0,["segment","index","input"]],["Hi. ",0,["segment","index","input"]],["Hi. ",0,["segment","index","input"]],"<u>","<u>",["Hi. ",0,["segment","index","input"]],["Hi. ",0,["segment","index","input"]],["There.  ",4,["segment","index","input"]]]
+[] true ["containing"] "containing" "[Symbol.iterator]"
+true true true "[object Segmenter String Iterator]" "next"
+{"value":{"segment":"x","index":0,"input":"xy"},"done":false} {"value":{"segment":"y","index":1,"input":"xy"},"done":false} {"value":"<u>","done":true} {"value":"<u>","done":true} false
+"TypeError" "TypeError" "TypeError"
+"en-US" "conjunction" "long" ["","a","a and b","a, b, and c","a, b, c, and d"]
+[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", and "},{"type":"element","value":"c"}] [{"type":"element","value":"a"},{"type":"literal","value":" and "},{"type":"element","value":"b"}]
+"en-US" "conjunction" "short" ["","a","a & b","a, b, & c","a, b, c, & d"]
+[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", & "},{"type":"element","value":"c"}] [{"type":"element","value":"a"},{"type":"literal","value":" & "},{"type":"element","value":"b"}]
+"en-US" "conjunction" "narrow" ["","a","a, b","a, b, c","a, b, c, d"]
+[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", "},{"type":"element","value":"c"}] [{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"}]
+"en-US" "disjunction" "long" ["","a","a or b","a, b, or c","a, b, c, or d"]
+[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", or "},{"type":"element","value":"c"}] [{"type":"element","value":"a"},{"type":"literal","value":" or "},{"type":"element","value":"b"}]
+"en-US" "disjunction" "short" ["","a","a or b","a, b, or c","a, b, c, or d"]
+[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", or "},{"type":"element","value":"c"}] [{"type":"element","value":"a"},{"type":"literal","value":" or "},{"type":"element","value":"b"}]
+"en-US" "disjunction" "narrow" ["","a","a or b","a, b, or c","a, b, c, or d"]
+[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", or "},{"type":"element","value":"c"}] [{"type":"element","value":"a"},{"type":"literal","value":" or "},{"type":"element","value":"b"}]
+"en-US" "unit" "long" ["","a","a, b","a, b, c","a, b, c, d"]
+[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", "},{"type":"element","value":"c"}] [{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"}]
+"en-US" "unit" "short" ["","a","a, b","a, b, c","a, b, c, d"]
+[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", "},{"type":"element","value":"c"}] [{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"}]
+"en-US" "unit" "narrow" ["","a","a b","a b c","a b c d"]
+[{"type":"element","value":"a"},{"type":"literal","value":" "},{"type":"element","value":"b"},{"type":"literal","value":" "},{"type":"element","value":"c"}] [{"type":"element","value":"a"},{"type":"literal","value":" "},{"type":"element","value":"b"}]
+"en-GB" "conjunction" "long" ["","a","a and b","a, b and c","a, b, c and d"]
+[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":" and "},{"type":"element","value":"c"}] [{"type":"element","value":"a"},{"type":"literal","value":" and "},{"type":"element","value":"b"}]
+"en-GB" "conjunction" "short" ["","a","a and b","a, b and c","a, b, c and d"]
+[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":" and "},{"type":"element","value":"c"}] [{"type":"element","value":"a"},{"type":"literal","value":" and "},{"type":"element","value":"b"}]
+"en-GB" "conjunction" "narrow" ["","a","a, b","a, b, c","a, b, c, d"]
+[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", "},{"type":"element","value":"c"}] [{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"}]
+"en-GB" "disjunction" "long" ["","a","a or b","a, b or c","a, b, c or d"]
+[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":" or "},{"type":"element","value":"c"}] [{"type":"element","value":"a"},{"type":"literal","value":" or "},{"type":"element","value":"b"}]
+"en-GB" "disjunction" "short" ["","a","a or b","a, b or c","a, b, c or d"]
+[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":" or "},{"type":"element","value":"c"}] [{"type":"element","value":"a"},{"type":"literal","value":" or "},{"type":"element","value":"b"}]
+"en-GB" "disjunction" "narrow" ["","a","a or b","a, b or c","a, b, c or d"]
+[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":" or "},{"type":"element","value":"c"}] [{"type":"element","value":"a"},{"type":"literal","value":" or "},{"type":"element","value":"b"}]
+"en-GB" "unit" "long" ["","a","a, b","a, b, c","a, b, c, d"]
+[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", "},{"type":"element","value":"c"}] [{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"}]
+"en-GB" "unit" "short" ["","a","a, b","a, b, c","a, b, c, d"]
+[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", "},{"type":"element","value":"c"}] [{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"}]
+"en-GB" "unit" "narrow" ["","a","a b","a b c","a b c d"]
+[{"type":"element","value":"a"},{"type":"literal","value":" "},{"type":"element","value":"b"},{"type":"literal","value":" "},{"type":"element","value":"c"}] [{"type":"element","value":"a"},{"type":"literal","value":" "},{"type":"element","value":"b"}]
+"" "a, b, and c" "x and y"
+"TypeError"
+"TypeError"
+"TypeError"
+"TypeError"
+"TypeError"
+"TypeError"
+"TypeError"
+"TypeError" 1
+"p and q"
+"1,10,2,3,u,u,hole,hole" "1,2,3,10,u,u,hole,hole" "10,3,2,1,u,u,hole,hole"
+"u,u" "hole,hole" "1,hole" "1,u" "1,2,u"
+[[1,3],[2,3],[2,1],[10,2],[10,3]]
+"1,2,3,10,u,u" 6
+"1,2,3,10,u,u,hole,hole,99,99,99,99"
+"1,2,3,10,u,u,hole,hole"
+"TypeError" "3,hole,u,1,hole,2,u,10"
+"TypeError" "1,hole,u,1,hole,2,u,10"
+"TypeError" "1,hole,u,1,hole,2,u,10"
+"RangeError" "3,hole,u,1,hole,2,u,10"
+"TypeError" "2,u,1"
+"g,2,3,10,u,u,hole,hole" 1
+"0,1,2,3,10,u,u,hole" ["0","1","2","3","4","5","6"]
+"1,2,3,10,u,u,hole,hole"
+"1,2,3,5,10,u,u,hole"
+"1,3,u"
+[1,1]
+{"0":1,"1":2,"2":"<u>","length":4}
+"abcabc" "b" "a1cabc" "a1ca4c"
+"abc" "b" "a1c" "a1c"
+"abc" "z" "abc" "abc"
+"abc" "" "0abc" "0a1b2c3"
+"" "" "0" "0"
+"aaaa" "aa" "0aa" "02"
+"aaa" "aa" "0a" "0a"
+"x👍y👍" "👍" "x1y👍" "x1y4"
+"abab" "abab" "0" "0"
+[[["b",1,"abcabc"],false],[["b",1,"abcabc"],false],[["b",4,"abcabc"],false],[["b",1,"abc"],false],[["b",1,"abc"],false],[["",0,"abc"],false],[["",0,"abc"],false],[["",1,"abc"],false],[["",2,"abc"],false],[["",3,"abc"],false],[["",0,""],false],[["",0,""],false],[["aa",0,"aaaa"],false],[["aa",0,"aaaa"],false],[["aa",2,"aaaa"],false],[["aa",0,"aaa"],false],[["aa",0,"aaa"],false],[["👍",1,"x👍y👍"],false],[["👍",1,"x👍y👍"],false],[["👍",4,"x👍y👍"],false],[["abab",0,"abab"],false],[["abab",0,"abab"],false]]
+"aTc" "a5c" "anullc" "aundefinedc"
+"TypeError" "RangeError"
+true false

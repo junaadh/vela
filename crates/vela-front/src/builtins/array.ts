@@ -47,7 +47,9 @@ function sortArray<T>(target: T[], len: number, compare: Comparator<T> | undefin
   if (len < 2) {
     return target;
   }
-  const done = sortItems(target, compare === undefined ? defaultCompare : compare, compare === undefined, kind);
+  const cmp = compare === undefined ? defaultCompare : compare;
+  const byText = compare === undefined;
+  const done = sortItems(target, cmp, byText, kind);
   if (done === true) {
     return target;
   }
@@ -59,21 +61,32 @@ function sortArray<T>(target: T[], len: number, compare: Comparator<T> | undefin
   }
   // A copy is sorted, so what `compare` does to the array is overwritten. `undefined`s are
   // not compared: they go after the rest, and holes go last and stay holes.
-  const holey: boolean = __vela_native("holey", target);
-  const present = copyRange(target, 0, len);
-  let count = 0;
-  let absent = 0;
-  for (let i = 0; i < len; i++) {
-    const item = present[i];
-    if (item !== undefined) {
-      present[count] = item;
-      count++;
-    } else if (holey && !(i in present)) {
-      absent++;
+  let present = __vela_native("sortPresent", target, len) as T[] | undefined;
+  let count: number;
+  let absent: number;
+  if (present !== undefined) {
+    count = present.length;
+    absent = __vela_native("sortHoles", target);
+  } else {
+    const holey: boolean = __vela_native("holey", target);
+    present = copyRange(target, 0, len);
+    count = 0;
+    absent = 0;
+    for (let i = 0; i < len; i++) {
+      const item = present[i];
+      if (item !== undefined) {
+        present[count] = item;
+        count++;
+      } else if (holey && !(i in present)) {
+        absent++;
+      }
     }
+    present.length = count;
   }
-  present.length = count;
-  sortItems(present, compare === undefined ? defaultCompare : compare, compare === undefined, kind);
+  sortItems(present, cmp, byText, kind);
+  if (__vela_native("sortWrite", target, present, len, absent)) {
+    return target;
+  }
   for (let i = 0; i < count; i++) {
     target[i] = present[i];
   }

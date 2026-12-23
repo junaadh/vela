@@ -1,0 +1,525 @@
+grapheme "" []
+none
+none
+none
+none
+none
+none
+grapheme "a" [["a",0,null]]
+{"segment":"a","index":0,"input":"a"}
+none
+none
+none
+{"segment":"a","index":0,"input":"a"}
+none
+grapheme "yes?no" [["y",0,null],["e",1,null],["s",2,null],["?",3,null],["n",4,null],["o",5,null]]
+{"segment":"y","index":0,"input":"yes?no"}
+{"segment":"e","index":1,"input":"yes?no"}
+{"segment":"s","index":2,"input":"yes?no"}
+{"segment":"o","index":5,"input":"yes?no"}
+{"segment":"o","index":5,"input":"yes?no"}
+none
+grapheme "Mr. Smith went. He said \"Hi.\" Then left... ok" [["M",0,null],["r",1,null],[".",2,null],[" ",3,null],["S",4,null],["m",5,null],["i",6,null],["t",7,null],["h",8,null],[" ",9,null],["w",10,null],["e",11,null],["n",12,null],["t",13,null],[".",14,null],[" ",15,null],["H",16,null],["e",17,null],[" ",18,null],["s",19,null],["a",20,null],["i",21,null],["d",22,null],[" ",23,null],["\"",24,null],["H",25,null],["i",26,null],[".",27,null],["\"",28,null],[" ",29,null],["T",30,null],["h",31,null],["e",32,null],["n",33,null],[" ",34,null],["l",35,null],["e",36,null],["f",37,null],["t",38,null],[".",39,null],[".",40,null],[".",41,null],[" ",42,null],["o",43,null],["k",44,null]]
+{"segment":"M","index":0,"input":"Mr. Smith went. He said \"Hi.\" Then left... ok"}
+{"segment":"r","index":1,"input":"Mr. Smith went. He said \"Hi.\" Then left... ok"}
+{"segment":".","index":2,"input":"Mr. Smith went. He said \"Hi.\" Then left... ok"}
+{"segment":"m","index":5,"input":"Mr. Smith went. He said \"Hi.\" Then left... ok"}
+{"segment":"k","index":44,"input":"Mr. Smith went. He said \"Hi.\" Then left... ok"}
+none
+grapheme "can't won't rock'n'roll e.g. 3.14 1,000.5 a_b foo-bar" [["c",0,null],["a",1,null],["n",2,null],["'",3,null],["t",4,null],[" ",5,null],["w",6,null],["o",7,null],["n",8,null],["'",9,null],["t",10,null],[" ",11,null],["r",12,null],["o",13,null],["c",14,null],["k",15,null],["'",16,null],["n",17,null],["'",18,null],["r",19,null],["o",20,null],["l",21,null],["l",22,null],[" ",23,null],["e",24,null],[".",25,null],["g",26,null],[".",27,null],[" ",28,null],["3",29,null],[".",30,null],["1",31,null],["4",32,null],[" ",33,null],["1",34,null],[",",35,null],["0",36,null],["0",37,null],["0",38,null],[".",39,null],["5",40,null],[" ",41,null],["a",42,null],["_",43,null],["b",44,null],[" ",45,null],["f",46,null],["o",47,null],["o",48,null],["-",49,null],["b",50,null],["a",51,null],["r",52,null]]
+{"segment":"c","index":0,"input":"can't won't rock'n'roll e.g. 3.14 1,000.5 a_b foo-bar"}
+{"segment":"a","index":1,"input":"can't won't rock'n'roll e.g. 3.14 1,000.5 a_b foo-bar"}
+{"segment":"n","index":2,"input":"can't won't rock'n'roll e.g. 3.14 1,000.5 a_b foo-bar"}
+{"segment":" ","index":5,"input":"can't won't rock'n'roll e.g. 3.14 1,000.5 a_b foo-bar"}
+{"segment":"r","index":52,"input":"can't won't rock'n'roll e.g. 3.14 1,000.5 a_b foo-bar"}
+none
+grapheme "tab\t\tx \r\n\r\ny z" [["t",0,null],["a",1,null],["b",2,null],["\t",3,null],["\t",4,null],["x",5,null],[" ",6,null],["\r\n",7,null],["\r\n",9,null],["y",11,null],[" ",12,null],["z",13,null]]
+{"segment":"t","index":0,"input":"tab\t\tx \r\n\r\ny z"}
+{"segment":"a","index":1,"input":"tab\t\tx \r\n\r\ny z"}
+{"segment":"b","index":2,"input":"tab\t\tx \r\n\r\ny z"}
+{"segment":"x","index":5,"input":"tab\t\tx \r\n\r\ny z"}
+{"segment":"z","index":13,"input":"tab\t\tx \r\n\r\ny z"}
+none
+grapheme "今日は良い天気ですね。明日も晴れるでしょう。" [["今",0,null],["日",1,null],["は",2,null],["良",3,null],["い",4,null],["天",5,null],["気",6,null],["で",7,null],["す",8,null],["ね",9,null],["。",10,null],["明",11,null],["日",12,null],["も",13,null],["晴",14,null],["れ",15,null],["る",16,null],["で",17,null],["し",18,null],["ょ",19,null],["う",20,null],["。",21,null]]
+{"segment":"今","index":0,"input":"今日は良い天気ですね。明日も晴れるでしょう。"}
+{"segment":"日","index":1,"input":"今日は良い天気ですね。明日も晴れるでしょう。"}
+{"segment":"は","index":2,"input":"今日は良い天気ですね。明日も晴れるでしょう。"}
+{"segment":"天","index":5,"input":"今日は良い天気ですね。明日も晴れるでしょう。"}
+{"segment":"。","index":21,"input":"今日は良い天気ですね。明日も晴れるでしょう。"}
+none
+grapheme "我是中国人。你好，世界！" [["我",0,null],["是",1,null],["中",2,null],["国",3,null],["人",4,null],["。",5,null],["你",6,null],["好",7,null],["，",8,null],["世",9,null],["界",10,null],["！",11,null]]
+{"segment":"我","index":0,"input":"我是中国人。你好，世界！"}
+{"segment":"是","index":1,"input":"我是中国人。你好，世界！"}
+{"segment":"中","index":2,"input":"我是中国人。你好，世界！"}
+{"segment":"。","index":5,"input":"我是中国人。你好，世界！"}
+{"segment":"！","index":11,"input":"我是中国人。你好，世界！"}
+none
+grapheme "สวัสดีครับ ผมชื่อ" [["ส",0,null],["วั",1,null],["ส",3,null],["ดี",4,null],["ค",6,null],["รั",7,null],["บ",9,null],[" ",10,null],["ผ",11,null],["ม",12,null],["ชื่",13,null],["อ",16,null]]
+{"segment":"ส","index":0,"input":"สวัสดีครับ ผมชื่อ"}
+{"segment":"วั","index":1,"input":"สวัสดีครับ ผมชื่อ"}
+{"segment":"วั","index":1,"input":"สวัสดีครับ ผมชื่อ"}
+{"segment":"ดี","index":4,"input":"สวัสดีครับ ผมชื่อ"}
+{"segment":"อ","index":16,"input":"สวัสดีครับ ผมชื่อ"}
+none
+grapheme "ខ្ញុំស្រលាញ់ភាសាខ្មែរ" [["ខ្ញុំ",0,null],["ស្រ",5,null],["លា",8,null],["ញ់",10,null],["ភា",12,null],["សា",14,null],["ខ្មែ",16,null],["រ",20,null]]
+{"segment":"ខ្ញុំ","index":0,"input":"ខ្ញុំស្រលាញ់ភាសាខ្មែរ"}
+{"segment":"ខ្ញុំ","index":0,"input":"ខ្ញុំស្រលាញ់ភាសាខ្មែរ"}
+{"segment":"ខ្ញុំ","index":0,"input":"ខ្ញុំស្រលាញ់ភាសាខ្មែរ"}
+{"segment":"ស្រ","index":5,"input":"ខ្ញុំស្រលាញ់ភាសាខ្មែរ"}
+{"segment":"រ","index":20,"input":"ខ្ញុំស្រលាញ់ភាសាខ្មែរ"}
+none
+grapheme "ສະບາຍດີ" [["ສ",0,null],["ະ",1,null],["ບ",2,null],["າ",3,null],["ຍ",4,null],["ດີ",5,null]]
+{"segment":"ສ","index":0,"input":"ສະບາຍດີ"}
+{"segment":"ະ","index":1,"input":"ສະບາຍດີ"}
+{"segment":"ບ","index":2,"input":"ສະບາຍດີ"}
+{"segment":"ດີ","index":5,"input":"ສະບາຍດີ"}
+{"segment":"ດີ","index":5,"input":"ສະບາຍດີ"}
+none
+grapheme "မင်္ဂလာပါ" [["မ",0,null],["င်္ဂ",1,null],["လ",5,null],["ာ",6,null],["ပ",7,null],["ါ",8,null]]
+{"segment":"မ","index":0,"input":"မင်္ဂလာပါ"}
+{"segment":"င်္ဂ","index":1,"input":"မင်္ဂလာပါ"}
+{"segment":"င်္ဂ","index":1,"input":"မင်္ဂလာပါ"}
+{"segment":"လ","index":5,"input":"မင်္ဂလာပါ"}
+{"segment":"ါ","index":8,"input":"မင်္ဂလာပါ"}
+none
+grapheme "안녕하세요 세계" [["안",0,null],["녕",1,null],["하",2,null],["세",3,null],["요",4,null],[" ",5,null],["세",6,null],["계",7,null]]
+{"segment":"안","index":0,"input":"안녕하세요 세계"}
+{"segment":"녕","index":1,"input":"안녕하세요 세계"}
+{"segment":"하","index":2,"input":"안녕하세요 세계"}
+{"segment":" ","index":5,"input":"안녕하세요 세계"}
+{"segment":"계","index":7,"input":"안녕하세요 세계"}
+none
+grapheme "नमस्ते दुनिया क्षत्रिय" [["न",0,null],["म",1,null],["स्ते",2,null],[" ",6,null],["दु",7,null],["नि",9,null],["या",11,null],[" ",13,null],["क्ष",14,null],["त्रि",17,null],["य",21,null]]
+{"segment":"न","index":0,"input":"नमस्ते दुनिया क्षत्रिय"}
+{"segment":"म","index":1,"input":"नमस्ते दुनिया क्षत्रिय"}
+{"segment":"स्ते","index":2,"input":"नमस्ते दुनिया क्षत्रिय"}
+{"segment":"स्ते","index":2,"input":"नमस्ते दुनिया क्षत्रिय"}
+{"segment":"य","index":21,"input":"नमस्ते दुनिया क्षत्रिय"}
+none
+grapheme "שלום עולם צה\"ל" [["ש",0,null],["ל",1,null],["ו",2,null],["ם",3,null],[" ",4,null],["ע",5,null],["ו",6,null],["ל",7,null],["ם",8,null],[" ",9,null],["צ",10,null],["ה",11,null],["\"",12,null],["ל",13,null]]
+{"segment":"ש","index":0,"input":"שלום עולם צה\"ל"}
+{"segment":"ל","index":1,"input":"שלום עולם צה\"ל"}
+{"segment":"ו","index":2,"input":"שלום עולם צה\"ל"}
+{"segment":"ע","index":5,"input":"שלום עולם צה\"ל"}
+{"segment":"ל","index":13,"input":"שלום עולם צה\"ל"}
+none
+grapheme "مرحبا بالعالم" [["م",0,null],["ر",1,null],["ح",2,null],["ب",3,null],["ا",4,null],[" ",5,null],["ب",6,null],["ا",7,null],["ل",8,null],["ع",9,null],["ا",10,null],["ل",11,null],["م",12,null]]
+{"segment":"م","index":0,"input":"مرحبا بالعالم"}
+{"segment":"ر","index":1,"input":"مرحبا بالعالم"}
+{"segment":"ح","index":2,"input":"مرحبا بالعالم"}
+{"segment":" ","index":5,"input":"مرحبا بالعالم"}
+{"segment":"م","index":12,"input":"مرحبا بالعالم"}
+none
+grapheme "👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫" [["👩‍👩‍👧‍👦",0,null],["👍🏽",11,null],["🇺🇸",15,null],["🇬🇧",19,null],["🇫",23,null]]
+{"segment":"👩‍👩‍👧‍👦","index":0,"input":"👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫"}
+{"segment":"👩‍👩‍👧‍👦","index":0,"input":"👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫"}
+{"segment":"👩‍👩‍👧‍👦","index":0,"input":"👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫"}
+{"segment":"👩‍👩‍👧‍👦","index":0,"input":"👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫"}
+{"segment":"🇫","index":23,"input":"👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫"}
+none
+grapheme "ȩ́o" [["ȩ́",0,null],["o",3,null]]
+{"segment":"ȩ́","index":0,"input":"ȩ́o"}
+{"segment":"ȩ́","index":0,"input":"ȩ́o"}
+{"segment":"ȩ́","index":0,"input":"ȩ́o"}
+none
+{"segment":"o","index":3,"input":"ȩ́o"}
+none
+grapheme "\ud800a\udc00" [["\ud800",0,null],["a",1,null],["\udc00",2,null]]
+{"segment":"\ud800","index":0,"input":"\ud800a\udc00"}
+{"segment":"a","index":1,"input":"\ud800a\udc00"}
+{"segment":"\udc00","index":2,"input":"\ud800a\udc00"}
+none
+{"segment":"\udc00","index":2,"input":"\ud800a\udc00"}
+none
+grapheme "a‍b" [["a‍",0,null],["b",2,null]]
+{"segment":"a‍","index":0,"input":"a‍b"}
+{"segment":"a‍","index":0,"input":"a‍b"}
+{"segment":"b","index":2,"input":"a‍b"}
+none
+{"segment":"b","index":2,"input":"a‍b"}
+none
+grapheme "x‍" [["x‍",0,null]]
+{"segment":"x‍","index":0,"input":"x‍"}
+{"segment":"x‍","index":0,"input":"x‍"}
+none
+none
+{"segment":"x‍","index":0,"input":"x‍"}
+none
+grapheme "http://example.com/a?b=c&d user@mail.org #tag $5.00 50%" [["h",0,null],["t",1,null],["t",2,null],["p",3,null],[":",4,null],["/",5,null],["/",6,null],["e",7,null],["x",8,null],["a",9,null],["m",10,null],["p",11,null],["l",12,null],["e",13,null],[".",14,null],["c",15,null],["o",16,null],["m",17,null],["/",18,null],["a",19,null],["?",20,null],["b",21,null],["=",22,null],["c",23,null],["&",24,null],["d",25,null],[" ",26,null],["u",27,null],["s",28,null],["e",29,null],["r",30,null],["@",31,null],["m",32,null],["a",33,null],["i",34,null],["l",35,null],[".",36,null],["o",37,null],["r",38,null],["g",39,null],[" ",40,null],["#",41,null],["t",42,null],["a",43,null],["g",44,null],[" ",45,null],["$",46,null],["5",47,null],[".",48,null],["0",49,null],["0",50,null],[" ",51,null],["5",52,null],["0",53,null],["%",54,null]]
+{"segment":"h","index":0,"input":"http://example.com/a?b=c&d user@mail.org #tag $5.00 50%"}
+{"segment":"t","index":1,"input":"http://example.com/a?b=c&d user@mail.org #tag $5.00 50%"}
+{"segment":"t","index":2,"input":"http://example.com/a?b=c&d user@mail.org #tag $5.00 50%"}
+{"segment":"/","index":5,"input":"http://example.com/a?b=c&d user@mail.org #tag $5.00 50%"}
+{"segment":"%","index":54,"input":"http://example.com/a?b=c&d user@mail.org #tag $5.00 50%"}
+none
+grapheme "カタカナ漢字ABC123" [["カ",0,null],["タ",1,null],["カ",2,null],["ナ",3,null],["漢",4,null],["字",5,null],["A",6,null],["B",7,null],["C",8,null],["1",9,null],["2",10,null],["3",11,null]]
+{"segment":"カ","index":0,"input":"カタカナ漢字ABC123"}
+{"segment":"タ","index":1,"input":"カタカナ漢字ABC123"}
+{"segment":"カ","index":2,"input":"カタカナ漢字ABC123"}
+{"segment":"字","index":5,"input":"カタカナ漢字ABC123"}
+{"segment":"3","index":11,"input":"カタカナ漢字ABC123"}
+none
+grapheme "Straße Ångström ½ ²" [["S",0,null],["t",1,null],["r",2,null],["a",3,null],["ß",4,null],["e",5,null],[" ",6,null],["Å",7,null],["n",8,null],["g",9,null],["s",10,null],["t",11,null],["r",12,null],["ö",13,null],["m",14,null],[" ",15,null],["½",16,null],[" ",17,null],["²",18,null]]
+{"segment":"S","index":0,"input":"Straße Ångström ½ ²"}
+{"segment":"t","index":1,"input":"Straße Ångström ½ ²"}
+{"segment":"r","index":2,"input":"Straße Ångström ½ ²"}
+{"segment":"e","index":5,"input":"Straße Ångström ½ ²"}
+{"segment":"²","index":18,"input":"Straße Ångström ½ ²"}
+none
+grapheme "  　 " [[" ",0,null],[" ",1,null],["　",2,null],[" ",3,null]]
+{"segment":" ","index":0,"input":"  　 "}
+{"segment":" ","index":1,"input":"  　 "}
+{"segment":"　","index":2,"input":"  　 "}
+none
+{"segment":" ","index":3,"input":"  　 "}
+none
+word "" []
+none
+none
+none
+none
+none
+none
+word "a" [["a",0,true]]
+{"segment":"a","index":0,"input":"a","isWordLike":true}
+none
+none
+none
+{"segment":"a","index":0,"input":"a","isWordLike":true}
+none
+word "yes?no" [["yes",0,true],["?",3,false],["no",4,true]]
+{"segment":"yes","index":0,"input":"yes?no","isWordLike":true}
+{"segment":"yes","index":0,"input":"yes?no","isWordLike":true}
+{"segment":"yes","index":0,"input":"yes?no","isWordLike":true}
+{"segment":"no","index":4,"input":"yes?no","isWordLike":true}
+{"segment":"no","index":4,"input":"yes?no","isWordLike":true}
+none
+word "Mr. Smith went. He said \"Hi.\" Then left... ok" [["Mr",0,true],[".",2,false],[" ",3,false],["Smith",4,true],[" ",9,false],["went",10,true],[".",14,false],[" ",15,false],["He",16,true],[" ",18,false],["said",19,true],[" ",23,false],["\"",24,false],["Hi",25,true],[".",27,false],["\"",28,false],[" ",29,false],["Then",30,true],[" ",34,false],["left",35,true],[".",39,false],[".",40,false],[".",41,false],[" ",42,false],["ok",43,true]]
+{"segment":"Mr","index":0,"input":"Mr. Smith went. He said \"Hi.\" Then left... ok","isWordLike":true}
+{"segment":"Mr","index":0,"input":"Mr. Smith went. He said \"Hi.\" Then left... ok","isWordLike":true}
+{"segment":".","index":2,"input":"Mr. Smith went. He said \"Hi.\" Then left... ok","isWordLike":false}
+{"segment":"Smith","index":4,"input":"Mr. Smith went. He said \"Hi.\" Then left... ok","isWordLike":true}
+{"segment":"ok","index":43,"input":"Mr. Smith went. He said \"Hi.\" Then left... ok","isWordLike":true}
+none
+word "can't won't rock'n'roll e.g. 3.14 1,000.5 a_b foo-bar" [["can't",0,true],[" ",5,false],["won't",6,true],[" ",11,false],["rock'n'roll",12,true],[" ",23,false],["e.g",24,true],[".",27,false],[" ",28,false],["3.14",29,true],[" ",33,false],["1,000.5",34,true],[" ",41,false],["a_b",42,true],[" ",45,false],["foo",46,true],["-",49,false],["bar",50,true]]
+{"segment":"can't","index":0,"input":"can't won't rock'n'roll e.g. 3.14 1,000.5 a_b foo-bar","isWordLike":true}
+{"segment":"can't","index":0,"input":"can't won't rock'n'roll e.g. 3.14 1,000.5 a_b foo-bar","isWordLike":true}
+{"segment":"can't","index":0,"input":"can't won't rock'n'roll e.g. 3.14 1,000.5 a_b foo-bar","isWordLike":true}
+{"segment":" ","index":5,"input":"can't won't rock'n'roll e.g. 3.14 1,000.5 a_b foo-bar","isWordLike":false}
+{"segment":"bar","index":50,"input":"can't won't rock'n'roll e.g. 3.14 1,000.5 a_b foo-bar","isWordLike":true}
+none
+word "tab\t\tx \r\n\r\ny z" [["tab",0,true],["\t",3,false],["\t",4,false],["x",5,true],[" ",6,false],["\r\n",7,false],["\r\n",9,false],["y",11,true],[" ",12,false],["z",13,true]]
+{"segment":"tab","index":0,"input":"tab\t\tx \r\n\r\ny z","isWordLike":true}
+{"segment":"tab","index":0,"input":"tab\t\tx \r\n\r\ny z","isWordLike":true}
+{"segment":"tab","index":0,"input":"tab\t\tx \r\n\r\ny z","isWordLike":true}
+{"segment":"x","index":5,"input":"tab\t\tx \r\n\r\ny z","isWordLike":true}
+{"segment":"z","index":13,"input":"tab\t\tx \r\n\r\ny z","isWordLike":true}
+none
+word "今日は良い天気ですね。明日も晴れるでしょう。" [["今日",0,true],["は",2,true],["良い",3,true],["天気",5,true],["です",7,true],["ね",9,true],["。",10,false],["明日",11,true],["も",13,true],["晴れる",14,true],["で",17,true],["しょう",18,true],["。",21,false]]
+{"segment":"今日","index":0,"input":"今日は良い天気ですね。明日も晴れるでしょう。","isWordLike":true}
+{"segment":"今日","index":0,"input":"今日は良い天気ですね。明日も晴れるでしょう。","isWordLike":true}
+{"segment":"は","index":2,"input":"今日は良い天気ですね。明日も晴れるでしょう。","isWordLike":true}
+{"segment":"天気","index":5,"input":"今日は良い天気ですね。明日も晴れるでしょう。","isWordLike":true}
+{"segment":"。","index":21,"input":"今日は良い天気ですね。明日も晴れるでしょう。","isWordLike":false}
+none
+word "我是中国人。你好，世界！" [["我是",0,true],["中国人",2,true],["。",5,false],["你好",6,true],["，",8,false],["世界",9,true],["！",11,false]]
+{"segment":"我是","index":0,"input":"我是中国人。你好，世界！","isWordLike":true}
+{"segment":"我是","index":0,"input":"我是中国人。你好，世界！","isWordLike":true}
+{"segment":"中国人","index":2,"input":"我是中国人。你好，世界！","isWordLike":true}
+{"segment":"。","index":5,"input":"我是中国人。你好，世界！","isWordLike":false}
+{"segment":"！","index":11,"input":"我是中国人。你好，世界！","isWordLike":false}
+none
+word "สวัสดีครับ ผมชื่อ" [["สวัสดี",0,true],["ครับ",6,true],[" ",10,false],["ผม",11,true],["ชื่อ",13,true]]
+{"segment":"สวัสดี","index":0,"input":"สวัสดีครับ ผมชื่อ","isWordLike":true}
+{"segment":"สวัสดี","index":0,"input":"สวัสดีครับ ผมชื่อ","isWordLike":true}
+{"segment":"สวัสดี","index":0,"input":"สวัสดีครับ ผมชื่อ","isWordLike":true}
+{"segment":"สวัสดี","index":0,"input":"สวัสดีครับ ผมชื่อ","isWordLike":true}
+{"segment":"ชื่อ","index":13,"input":"สวัสดีครับ ผมชื่อ","isWordLike":true}
+none
+word "ខ្ញុំស្រលាញ់ភាសាខ្មែរ" [["ខ្ញុំ",0,true],["ស្រលាញ់",5,true],["ភាសាខ្មែរ",12,true]]
+{"segment":"ខ្ញុំ","index":0,"input":"ខ្ញុំស្រលាញ់ភាសាខ្មែរ","isWordLike":true}
+{"segment":"ខ្ញុំ","index":0,"input":"ខ្ញុំស្រលាញ់ភាសាខ្មែរ","isWordLike":true}
+{"segment":"ខ្ញុំ","index":0,"input":"ខ្ញុំស្រលាញ់ភាសាខ្មែរ","isWordLike":true}
+{"segment":"ស្រលាញ់","index":5,"input":"ខ្ញុំស្រលាញ់ភាសាខ្មែរ","isWordLike":true}
+{"segment":"ភាសាខ្មែរ","index":12,"input":"ខ្ញុំស្រលាញ់ភាសាខ្មែរ","isWordLike":true}
+none
+word "ສະບາຍດີ" [["ສະບາຍດີ",0,true]]
+{"segment":"ສະບາຍດີ","index":0,"input":"ສະບາຍດີ","isWordLike":true}
+{"segment":"ສະບາຍດີ","index":0,"input":"ສະບາຍດີ","isWordLike":true}
+{"segment":"ສະບາຍດີ","index":0,"input":"ສະບາຍດີ","isWordLike":true}
+{"segment":"ສະບາຍດີ","index":0,"input":"ສະບາຍດີ","isWordLike":true}
+{"segment":"ສະບາຍດີ","index":0,"input":"ສະບາຍດີ","isWordLike":true}
+none
+word "မင်္ဂလာပါ" [["မင်္ဂလာ",0,true],["ပါ",7,true]]
+{"segment":"မင်္ဂလာ","index":0,"input":"မင်္ဂလာပါ","isWordLike":true}
+{"segment":"မင်္ဂလာ","index":0,"input":"မင်္ဂလာပါ","isWordLike":true}
+{"segment":"မင်္ဂလာ","index":0,"input":"မင်္ဂလာပါ","isWordLike":true}
+{"segment":"မင်္ဂလာ","index":0,"input":"မင်္ဂလာပါ","isWordLike":true}
+{"segment":"ပါ","index":7,"input":"မင်္ဂလာပါ","isWordLike":true}
+none
+word "안녕하세요 세계" [["안녕하세요",0,true],[" ",5,false],["세계",6,true]]
+{"segment":"안녕하세요","index":0,"input":"안녕하세요 세계","isWordLike":true}
+{"segment":"안녕하세요","index":0,"input":"안녕하세요 세계","isWordLike":true}
+{"segment":"안녕하세요","index":0,"input":"안녕하세요 세계","isWordLike":true}
+{"segment":" ","index":5,"input":"안녕하세요 세계","isWordLike":false}
+{"segment":"세계","index":6,"input":"안녕하세요 세계","isWordLike":true}
+none
+word "नमस्ते दुनिया क्षत्रिय" [["नमस्ते",0,true],[" ",6,false],["दुनिया",7,true],[" ",13,false],["क्षत्रिय",14,true]]
+{"segment":"नमस्ते","index":0,"input":"नमस्ते दुनिया क्षत्रिय","isWordLike":true}
+{"segment":"नमस्ते","index":0,"input":"नमस्ते दुनिया क्षत्रिय","isWordLike":true}
+{"segment":"नमस्ते","index":0,"input":"नमस्ते दुनिया क्षत्रिय","isWordLike":true}
+{"segment":"नमस्ते","index":0,"input":"नमस्ते दुनिया क्षत्रिय","isWordLike":true}
+{"segment":"क्षत्रिय","index":14,"input":"नमस्ते दुनिया क्षत्रिय","isWordLike":true}
+none
+word "שלום עולם צה\"ל" [["שלום",0,true],[" ",4,false],["עולם",5,true],[" ",9,false],["צה\"ל",10,true]]
+{"segment":"שלום","index":0,"input":"שלום עולם צה\"ל","isWordLike":true}
+{"segment":"שלום","index":0,"input":"שלום עולם צה\"ל","isWordLike":true}
+{"segment":"שלום","index":0,"input":"שלום עולם צה\"ל","isWordLike":true}
+{"segment":"עולם","index":5,"input":"שלום עולם צה\"ל","isWordLike":true}
+{"segment":"צה\"ל","index":10,"input":"שלום עולם צה\"ל","isWordLike":true}
+none
+word "مرحبا بالعالم" [["مرحبا",0,true],[" ",5,false],["بالعالم",6,true]]
+{"segment":"مرحبا","index":0,"input":"مرحبا بالعالم","isWordLike":true}
+{"segment":"مرحبا","index":0,"input":"مرحبا بالعالم","isWordLike":true}
+{"segment":"مرحبا","index":0,"input":"مرحبا بالعالم","isWordLike":true}
+{"segment":" ","index":5,"input":"مرحبا بالعالم","isWordLike":false}
+{"segment":"بالعالم","index":6,"input":"مرحبا بالعالم","isWordLike":true}
+none
+word "👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫" [["👩‍👩‍👧‍👦",0,false],["👍🏽",11,false],["🇺🇸",15,false],["🇬🇧",19,false],["🇫",23,false]]
+{"segment":"👩‍👩‍👧‍👦","index":0,"input":"👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫","isWordLike":false}
+{"segment":"👩‍👩‍👧‍👦","index":0,"input":"👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫","isWordLike":false}
+{"segment":"👩‍👩‍👧‍👦","index":0,"input":"👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫","isWordLike":false}
+{"segment":"👩‍👩‍👧‍👦","index":0,"input":"👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫","isWordLike":false}
+{"segment":"🇫","index":23,"input":"👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫","isWordLike":false}
+none
+word "ȩ́o" [["ȩ́o",0,true]]
+{"segment":"ȩ́o","index":0,"input":"ȩ́o","isWordLike":true}
+{"segment":"ȩ́o","index":0,"input":"ȩ́o","isWordLike":true}
+{"segment":"ȩ́o","index":0,"input":"ȩ́o","isWordLike":true}
+none
+{"segment":"ȩ́o","index":0,"input":"ȩ́o","isWordLike":true}
+none
+word "\ud800a\udc00" [["\ud800",0,false],["a",1,true],["\udc00",2,false]]
+{"segment":"\ud800","index":0,"input":"\ud800a\udc00","isWordLike":false}
+{"segment":"a","index":1,"input":"\ud800a\udc00","isWordLike":true}
+{"segment":"\udc00","index":2,"input":"\ud800a\udc00","isWordLike":false}
+none
+{"segment":"\udc00","index":2,"input":"\ud800a\udc00","isWordLike":false}
+none
+word "a‍b" [["a‍b",0,true]]
+{"segment":"a‍b","index":0,"input":"a‍b","isWordLike":true}
+{"segment":"a‍b","index":0,"input":"a‍b","isWordLike":true}
+{"segment":"a‍b","index":0,"input":"a‍b","isWordLike":true}
+none
+{"segment":"a‍b","index":0,"input":"a‍b","isWordLike":true}
+none
+word "x‍" [["x‍",0,true]]
+{"segment":"x‍","index":0,"input":"x‍","isWordLike":true}
+{"segment":"x‍","index":0,"input":"x‍","isWordLike":true}
+none
+none
+{"segment":"x‍","index":0,"input":"x‍","isWordLike":true}
+none
+word "http://example.com/a?b=c&d user@mail.org #tag $5.00 50%" [["http",0,true],[":",4,false],["/",5,false],["/",6,false],["example.com",7,true],["/",18,false],["a",19,true],["?",20,false],["b",21,true],["=",22,false],["c",23,true],["&",24,false],["d",25,true],[" ",26,false],["user",27,true],["@",31,false],["mail.org",32,true],[" ",40,false],["#",41,false],["tag",42,true],[" ",45,false],["$",46,false],["5.00",47,true],[" ",51,false],["50",52,true],["%",54,false]]
+{"segment":"http","index":0,"input":"http://example.com/a?b=c&d user@mail.org #tag $5.00 50%","isWordLike":true}
+{"segment":"http","index":0,"input":"http://example.com/a?b=c&d user@mail.org #tag $5.00 50%","isWordLike":true}
+{"segment":"http","index":0,"input":"http://example.com/a?b=c&d user@mail.org #tag $5.00 50%","isWordLike":true}
+{"segment":"/","index":5,"input":"http://example.com/a?b=c&d user@mail.org #tag $5.00 50%","isWordLike":false}
+{"segment":"%","index":54,"input":"http://example.com/a?b=c&d user@mail.org #tag $5.00 50%","isWordLike":false}
+none
+word "カタカナ漢字ABC123" [["カタカナ",0,true],["漢字",4,true],["ABC123",6,true]]
+{"segment":"カタカナ","index":0,"input":"カタカナ漢字ABC123","isWordLike":true}
+{"segment":"カタカナ","index":0,"input":"カタカナ漢字ABC123","isWordLike":true}
+{"segment":"カタカナ","index":0,"input":"カタカナ漢字ABC123","isWordLike":true}
+{"segment":"漢字","index":4,"input":"カタカナ漢字ABC123","isWordLike":true}
+{"segment":"ABC123","index":6,"input":"カタカナ漢字ABC123","isWordLike":true}
+none
+word "Straße Ångström ½ ²" [["Straße",0,true],[" ",6,false],["Ångström",7,true],[" ",15,false],["½",16,false],[" ",17,false],["²",18,false]]
+{"segment":"Straße","index":0,"input":"Straße Ångström ½ ²","isWordLike":true}
+{"segment":"Straße","index":0,"input":"Straße Ångström ½ ²","isWordLike":true}
+{"segment":"Straße","index":0,"input":"Straße Ångström ½ ²","isWordLike":true}
+{"segment":"Straße","index":0,"input":"Straße Ångström ½ ²","isWordLike":true}
+{"segment":"²","index":18,"input":"Straße Ångström ½ ²","isWordLike":false}
+none
+word "  　 " [[" ",0,false],[" 　 ",1,false]]
+{"segment":" ","index":0,"input":"  　 ","isWordLike":false}
+{"segment":" 　 ","index":1,"input":"  　 ","isWordLike":false}
+{"segment":" 　 ","index":1,"input":"  　 ","isWordLike":false}
+none
+{"segment":" 　 ","index":1,"input":"  　 ","isWordLike":false}
+none
+sentence "" []
+none
+none
+none
+none
+none
+none
+sentence "a" [["a",0,null]]
+{"segment":"a","index":0,"input":"a"}
+none
+none
+none
+{"segment":"a","index":0,"input":"a"}
+none
+sentence "yes?no" [["yes?",0,null],["no",4,null]]
+{"segment":"yes?","index":0,"input":"yes?no"}
+{"segment":"yes?","index":0,"input":"yes?no"}
+{"segment":"yes?","index":0,"input":"yes?no"}
+{"segment":"no","index":4,"input":"yes?no"}
+{"segment":"no","index":4,"input":"yes?no"}
+none
+sentence "Mr. Smith went. He said \"Hi.\" Then left... ok" [["Mr. ",0,null],["Smith went. ",4,null],["He said \"Hi.\" ",16,null],["Then left... ok",30,null]]
+{"segment":"Mr. ","index":0,"input":"Mr. Smith went. He said \"Hi.\" Then left... ok"}
+{"segment":"Mr. ","index":0,"input":"Mr. Smith went. He said \"Hi.\" Then left... ok"}
+{"segment":"Mr. ","index":0,"input":"Mr. Smith went. He said \"Hi.\" Then left... ok"}
+{"segment":"Smith went. ","index":4,"input":"Mr. Smith went. He said \"Hi.\" Then left... ok"}
+{"segment":"Then left... ok","index":30,"input":"Mr. Smith went. He said \"Hi.\" Then left... ok"}
+none
+sentence "can't won't rock'n'roll e.g. 3.14 1,000.5 a_b foo-bar" [["can't won't rock'n'roll e.g. ",0,null],["3.14 1,000.5 a_b foo-bar",29,null]]
+{"segment":"can't won't rock'n'roll e.g. ","index":0,"input":"can't won't rock'n'roll e.g. 3.14 1,000.5 a_b foo-bar"}
+{"segment":"can't won't rock'n'roll e.g. ","index":0,"input":"can't won't rock'n'roll e.g. 3.14 1,000.5 a_b foo-bar"}
+{"segment":"can't won't rock'n'roll e.g. ","index":0,"input":"can't won't rock'n'roll e.g. 3.14 1,000.5 a_b foo-bar"}
+{"segment":"can't won't rock'n'roll e.g. ","index":0,"input":"can't won't rock'n'roll e.g. 3.14 1,000.5 a_b foo-bar"}
+{"segment":"3.14 1,000.5 a_b foo-bar","index":29,"input":"can't won't rock'n'roll e.g. 3.14 1,000.5 a_b foo-bar"}
+none
+sentence "tab\t\tx \r\n\r\ny z" [["tab\t\tx \r\n",0,null],["\r\n",9,null],["y ",11,null],["z",13,null]]
+{"segment":"tab\t\tx \r\n","index":0,"input":"tab\t\tx \r\n\r\ny z"}
+{"segment":"tab\t\tx \r\n","index":0,"input":"tab\t\tx \r\n\r\ny z"}
+{"segment":"tab\t\tx \r\n","index":0,"input":"tab\t\tx \r\n\r\ny z"}
+{"segment":"tab\t\tx \r\n","index":0,"input":"tab\t\tx \r\n\r\ny z"}
+{"segment":"z","index":13,"input":"tab\t\tx \r\n\r\ny z"}
+none
+sentence "今日は良い天気ですね。明日も晴れるでしょう。" [["今日は良い天気ですね。",0,null],["明日も晴れるでしょう。",11,null]]
+{"segment":"今日は良い天気ですね。","index":0,"input":"今日は良い天気ですね。明日も晴れるでしょう。"}
+{"segment":"今日は良い天気ですね。","index":0,"input":"今日は良い天気ですね。明日も晴れるでしょう。"}
+{"segment":"今日は良い天気ですね。","index":0,"input":"今日は良い天気ですね。明日も晴れるでしょう。"}
+{"segment":"今日は良い天気ですね。","index":0,"input":"今日は良い天気ですね。明日も晴れるでしょう。"}
+{"segment":"明日も晴れるでしょう。","index":11,"input":"今日は良い天気ですね。明日も晴れるでしょう。"}
+none
+sentence "我是中国人。你好，世界！" [["我是中国人。",0,null],["你好，世界！",6,null]]
+{"segment":"我是中国人。","index":0,"input":"我是中国人。你好，世界！"}
+{"segment":"我是中国人。","index":0,"input":"我是中国人。你好，世界！"}
+{"segment":"我是中国人。","index":0,"input":"我是中国人。你好，世界！"}
+{"segment":"我是中国人。","index":0,"input":"我是中国人。你好，世界！"}
+{"segment":"你好，世界！","index":6,"input":"我是中国人。你好，世界！"}
+none
+sentence "สวัสดีครับ ผมชื่อ" [["สวัสดีครับ ผมชื่อ",0,null]]
+{"segment":"สวัสดีครับ ผมชื่อ","index":0,"input":"สวัสดีครับ ผมชื่อ"}
+{"segment":"สวัสดีครับ ผมชื่อ","index":0,"input":"สวัสดีครับ ผมชื่อ"}
+{"segment":"สวัสดีครับ ผมชื่อ","index":0,"input":"สวัสดีครับ ผมชื่อ"}
+{"segment":"สวัสดีครับ ผมชื่อ","index":0,"input":"สวัสดีครับ ผมชื่อ"}
+{"segment":"สวัสดีครับ ผมชื่อ","index":0,"input":"สวัสดีครับ ผมชื่อ"}
+none
+sentence "ខ្ញុំស្រលាញ់ភាសាខ្មែរ" [["ខ្ញុំស្រលាញ់ភាសាខ្មែរ",0,null]]
+{"segment":"ខ្ញុំស្រលាញ់ភាសាខ្មែរ","index":0,"input":"ខ្ញុំស្រលាញ់ភាសាខ្មែរ"}
+{"segment":"ខ្ញុំស្រលាញ់ភាសាខ្មែរ","index":0,"input":"ខ្ញុំស្រលាញ់ភាសាខ្មែរ"}
+{"segment":"ខ្ញុំស្រលាញ់ភាសាខ្មែរ","index":0,"input":"ខ្ញុំស្រលាញ់ភាសាខ្មែរ"}
+{"segment":"ខ្ញុំស្រលាញ់ភាសាខ្មែរ","index":0,"input":"ខ្ញុំស្រលាញ់ភាសាខ្មែរ"}
+{"segment":"ខ្ញុំស្រលាញ់ភាសាខ្មែរ","index":0,"input":"ខ្ញុំស្រលាញ់ភាសាខ្មែរ"}
+none
+sentence "ສະບາຍດີ" [["ສະບາຍດີ",0,null]]
+{"segment":"ສະບາຍດີ","index":0,"input":"ສະບາຍດີ"}
+{"segment":"ສະບາຍດີ","index":0,"input":"ສະບາຍດີ"}
+{"segment":"ສະບາຍດີ","index":0,"input":"ສະບາຍດີ"}
+{"segment":"ສະບາຍດີ","index":0,"input":"ສະບາຍດີ"}
+{"segment":"ສະບາຍດີ","index":0,"input":"ສະບາຍດີ"}
+none
+sentence "မင်္ဂလာပါ" [["မင်္ဂလာပါ",0,null]]
+{"segment":"မင်္ဂလာပါ","index":0,"input":"မင်္ဂလာပါ"}
+{"segment":"မင်္ဂလာပါ","index":0,"input":"မင်္ဂလာပါ"}
+{"segment":"မင်္ဂလာပါ","index":0,"input":"မင်္ဂလာပါ"}
+{"segment":"မင်္ဂလာပါ","index":0,"input":"မင်္ဂလာပါ"}
+{"segment":"မင်္ဂလာပါ","index":0,"input":"မင်္ဂလာပါ"}
+none
+sentence "안녕하세요 세계" [["안녕하세요 세계",0,null]]
+{"segment":"안녕하세요 세계","index":0,"input":"안녕하세요 세계"}
+{"segment":"안녕하세요 세계","index":0,"input":"안녕하세요 세계"}
+{"segment":"안녕하세요 세계","index":0,"input":"안녕하세요 세계"}
+{"segment":"안녕하세요 세계","index":0,"input":"안녕하세요 세계"}
+{"segment":"안녕하세요 세계","index":0,"input":"안녕하세요 세계"}
+none
+sentence "नमस्ते दुनिया क्षत्रिय" [["नमस्ते दुनिया क्षत्रिय",0,null]]
+{"segment":"नमस्ते दुनिया क्षत्रिय","index":0,"input":"नमस्ते दुनिया क्षत्रिय"}
+{"segment":"नमस्ते दुनिया क्षत्रिय","index":0,"input":"नमस्ते दुनिया क्षत्रिय"}
+{"segment":"नमस्ते दुनिया क्षत्रिय","index":0,"input":"नमस्ते दुनिया क्षत्रिय"}
+{"segment":"नमस्ते दुनिया क्षत्रिय","index":0,"input":"नमस्ते दुनिया क्षत्रिय"}
+{"segment":"नमस्ते दुनिया क्षत्रिय","index":0,"input":"नमस्ते दुनिया क्षत्रिय"}
+none
+sentence "שלום עולם צה\"ל" [["שלום עולם צה\"ל",0,null]]
+{"segment":"שלום עולם צה\"ל","index":0,"input":"שלום עולם צה\"ל"}
+{"segment":"שלום עולם צה\"ל","index":0,"input":"שלום עולם צה\"ל"}
+{"segment":"שלום עולם צה\"ל","index":0,"input":"שלום עולם צה\"ל"}
+{"segment":"שלום עולם צה\"ל","index":0,"input":"שלום עולם צה\"ל"}
+{"segment":"שלום עולם צה\"ל","index":0,"input":"שלום עולם צה\"ל"}
+none
+sentence "مرحبا بالعالم" [["مرحبا بالعالم",0,null]]
+{"segment":"مرحبا بالعالم","index":0,"input":"مرحبا بالعالم"}
+{"segment":"مرحبا بالعالم","index":0,"input":"مرحبا بالعالم"}
+{"segment":"مرحبا بالعالم","index":0,"input":"مرحبا بالعالم"}
+{"segment":"مرحبا بالعالم","index":0,"input":"مرحبا بالعالم"}
+{"segment":"مرحبا بالعالم","index":0,"input":"مرحبا بالعالم"}
+none
+sentence "👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫" [["👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫",0,null]]
+{"segment":"👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫","index":0,"input":"👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫"}
+{"segment":"👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫","index":0,"input":"👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫"}
+{"segment":"👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫","index":0,"input":"👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫"}
+{"segment":"👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫","index":0,"input":"👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫"}
+{"segment":"👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫","index":0,"input":"👩‍👩‍👧‍👦👍🏽🇺🇸🇬🇧🇫"}
+none
+sentence "ȩ́o" [["ȩ́o",0,null]]
+{"segment":"ȩ́o","index":0,"input":"ȩ́o"}
+{"segment":"ȩ́o","index":0,"input":"ȩ́o"}
+{"segment":"ȩ́o","index":0,"input":"ȩ́o"}
+none
+{"segment":"ȩ́o","index":0,"input":"ȩ́o"}
+none
+sentence "\ud800a\udc00" [["\ud800a\udc00",0,null]]
+{"segment":"\ud800a\udc00","index":0,"input":"\ud800a\udc00"}
+{"segment":"\ud800a\udc00","index":0,"input":"\ud800a\udc00"}
+{"segment":"\ud800a\udc00","index":0,"input":"\ud800a\udc00"}
+none
+{"segment":"\ud800a\udc00","index":0,"input":"\ud800a\udc00"}
+none
+sentence "a‍b" [["a‍b",0,null]]
+{"segment":"a‍b","index":0,"input":"a‍b"}
+{"segment":"a‍b","index":0,"input":"a‍b"}
+{"segment":"a‍b","index":0,"input":"a‍b"}
+none
+{"segment":"a‍b","index":0,"input":"a‍b"}
+none
+sentence "x‍" [["x‍",0,null]]
+{"segment":"x‍","index":0,"input":"x‍"}
+{"segment":"x‍","index":0,"input":"x‍"}
+none
+none
+{"segment":"x‍","index":0,"input":"x‍"}
+none
+sentence "http://example.com/a?b=c&d user@mail.org #tag $5.00 50%" [["http://example.com/a?",0,null],["b=c&d user@mail.org #tag $5.00 50%",21,null]]
+{"segment":"http://example.com/a?","index":0,"input":"http://example.com/a?b=c&d user@mail.org #tag $5.00 50%"}
+{"segment":"http://example.com/a?","index":0,"input":"http://example.com/a?b=c&d user@mail.org #tag $5.00 50%"}
+{"segment":"http://example.com/a?","index":0,"input":"http://example.com/a?b=c&d user@mail.org #tag $5.00 50%"}
+{"segment":"http://example.com/a?","index":0,"input":"http://example.com/a?b=c&d user@mail.org #tag $5.00 50%"}
+{"segment":"b=c&d user@mail.org #tag $5.00 50%","index":21,"input":"http://example.com/a?b=c&d user@mail.org #tag $5.00 50%"}
+none
+sentence "カタカナ漢字ABC123" [["カタカナ漢字ABC123",0,null]]
+{"segment":"カタカナ漢字ABC123","index":0,"input":"カタカナ漢字ABC123"}
+{"segment":"カタカナ漢字ABC123","index":0,"input":"カタカナ漢字ABC123"}
+{"segment":"カタカナ漢字ABC123","index":0,"input":"カタカナ漢字ABC123"}
+{"segment":"カタカナ漢字ABC123","index":0,"input":"カタカナ漢字ABC123"}
+{"segment":"カタカナ漢字ABC123","index":0,"input":"カタカナ漢字ABC123"}
+none
+sentence "Straße Ångström ½ ²" [["Straße Ångström ½ ²",0,null]]
+{"segment":"Straße Ångström ½ ²","index":0,"input":"Straße Ångström ½ ²"}
+{"segment":"Straße Ångström ½ ²","index":0,"input":"Straße Ångström ½ ²"}
+{"segment":"Straße Ångström ½ ²","index":0,"input":"Straße Ångström ½ ²"}
+{"segment":"Straße Ångström ½ ²","index":0,"input":"Straße Ångström ½ ²"}
+{"segment":"Straße Ångström ½ ²","index":0,"input":"Straße Ångström ½ ²"}
+none
+sentence "  　 " [["  　 ",0,null]]
+{"segment":"  　 ","index":0,"input":"  　 "}
+{"segment":"  　 ","index":0,"input":"  　 "}
+{"segment":"  　 ","index":0,"input":"  　 "}
+none
+{"segment":"  　 ","index":0,"input":"  　 "}
+none

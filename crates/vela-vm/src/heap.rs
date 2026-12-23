@@ -4203,6 +4203,73 @@ impl Heap {
         true
     }
 
+    /// Dense array of `target`'s elements that are neither holes nor `undefined`, in order,
+    /// when `target` is a plain array of length `len`; `None` otherwise.
+    pub(crate) fn sort_present(&mut self, target: Val, len: u32) -> Result<Option<Val>, RunError> {
+        let V::Array(index) = target.unpack() else {
+            return Ok(None);
+        };
+        let rec = self.array(index)?;
+        if self.proto_indices || rec.flags & (FROZEN | INDEX_PROPS | CUSTOM_PROTO) != 0 || rec.len != len {
+            return Ok(None);
+        }
+        let items: Vec<Val> = self
+            .elements(index)
+            .iter()
+            .copied()
+            .filter(|&v| v != Val::HOLE && v != Val::UNDEFINED)
+            .collect();
+        self.new_array(items.into_iter()).map(Some)
+    }
+
+    /// Number of holes in array `target` (0 when it is not holey).
+    pub(crate) fn sort_holes(&self, target: Val) -> u32 {
+        let V::Array(index) = target.unpack() else {
+            return 0;
+        };
+        let Some(rec) = self.arrays.get(index) else {
+            return 0;
+        };
+        if rec.flags & HOLEY == 0 {
+            return 0;
+        }
+        self.elements(index).iter().filter(|&&v| v == Val::HOLE).count() as u32
+    }
+
+    /// Writes `present`'s elements at `0..`, `undefined` up to `len - holes`, and holes up
+    /// to `len` into `target`, leaving elements past `len` alone. False, writing nothing,
+    /// if `target` is no longer a plain extensible array of length at least `len`.
+    pub(crate) fn sort_write(&mut self, target: Val, present: Val, len: u32, holes: u32) -> bool {
+        let (V::Array(index), V::Array(src)) = (target.unpack(), present.unpack()) else {
+            return false;
+        };
+        let (Some(rec), Some(src_rec)) = (self.arrays.get(index).copied(), self.arrays.get(src).copied()) else {
+            return false;
+        };
+        let count = src_rec.len;
+        let defined_end = len.saturating_sub(holes);
+        if self.proto_indices
+            || rec.flags & (FROZEN | SEALED | NOT_EXTENSIBLE | INDEX_PROPS | CUSTOM_PROTO) != 0
+            || rec.len < len
+            || count > defined_end
+            || holes > len
+        {
+            return false;
+        }
+        let dst_start = rec.start as usize;
+        let src_start = src_rec.start as usize;
+        let count = count as usize;
+        let defined_end = defined_end as usize;
+        let len = len as usize;
+        self.slots.data.copy_within(src_start..src_start + count, dst_start);
+        self.slots.data[dst_start + count..dst_start + defined_end].fill(Val::UNDEFINED);
+        self.slots.data[dst_start + defined_end..dst_start + len].fill(Val::HOLE);
+        if holes > 0 {
+            self.arrays.items[index as usize].flags |= HOLEY;
+        }
+        true
+    }
+
     /// Sorts array `index` by its elements' text, stably. False, with nothing done, when one
     /// is an object, whose conversion may run code, or a symbol, which has none.
     pub(crate) fn sort_by_text(&mut self, pool: Pool<'_>, index: u32) -> Result<bool, RunError> {

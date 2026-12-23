@@ -953,3 +953,10 @@ fn wasm_exceptions_match_node() {
 fn errors_and_callback_loops_match_node() {
     agree_with_file("errors_loops.cjs");
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn segments_lists_and_sorting_match_node() {
+    agree_with_file("intl_segments.cjs");
+    agree_with_file("intl_sort_replace.cjs");
+}

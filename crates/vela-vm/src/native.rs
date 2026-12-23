@@ -139,6 +139,9 @@ natives! {
     OWN_SYMBOLS = "ownSymbols",
     // Holes
     HOLEY = "holey",
+    SORT_PRESENT = "sortPresent",
+    SORT_HOLES = "sortHoles",
+    SORT_WRITE = "sortWrite",
     PUSH_HOLE = "pushHole",
     SPLICE_ELEMENTS = "spliceElements",
     // Map and Set
@@ -181,6 +184,7 @@ natives! {
     SET_ZONE = "setZone",
     DATE_FORMAT = "dateFormat",
     COLLATE = "collate",
+    SEGMENT_ENDS = "segmentEnds",
     NUMBER_FORMAT = "numberFormat",
     DATE_PARSE = "dateParse",
     DATE_ISO = "dateIso",
@@ -698,6 +702,22 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         }
         id::NEW_SYMBOL => heap.new_symbol(pool, arg(0)),
         id::HOLEY => Ok(Val::bool(heap.holey(arg(0)))),
+        id::SORT_PRESENT => {
+            let len = arg(1).as_num().filter(|&n| n >= 0.0 && n <= f64::from(u32::MAX)).map(|n| n as u32);
+            match len {
+                Some(len) => Ok(heap.sort_present(arg(0), len)?.unwrap_or(Val::UNDEFINED)),
+                None => Ok(Val::UNDEFINED),
+            }
+        }
+        id::SORT_HOLES => Ok(Val::num(f64::from(heap.sort_holes(arg(0))))),
+        id::SORT_WRITE => {
+            let len = arg(2).as_num().filter(|&n| n >= 0.0 && n <= f64::from(u32::MAX)).map(|n| n as u32);
+            let holes = arg(3).as_num().filter(|&n| n >= 0.0 && n <= f64::from(u32::MAX)).map(|n| n as u32);
+            Ok(Val::bool(match (len, holes) {
+                (Some(len), Some(holes)) => heap.sort_write(arg(0), arg(1), len, holes),
+                _ => false,
+            }))
+        }
         id::NEW_PRIVATE_SYMBOL => heap.new_private_symbol(pool, arg(0)),
         // `privateGet(object, name)`: `object.#x`, `name` the private name's symbol.
         id::PRIVATE_GET => heap.private_get(pool, arg(0), arg(1)),
@@ -732,6 +752,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             heap.zone_info(pool, arg(0), arg(1))
         }
         id::DATE_FORMAT => heap.date_format(pool, arg(0), arg(1), arg(2), [arg(3), arg(4)]),
+        id::SEGMENT_ENDS => heap.segment_ends(pool, arg(0), num(heap, 1)? as usize),
         id::COLLATE => heap.collate(pool, arg(0), arg(1), num(heap, 2)? as usize),
         id::NUMBER_FORMAT => {
             use crate::heap::locale::Rounding;
