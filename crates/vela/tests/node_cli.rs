@@ -1063,3 +1063,10 @@ fn an_unsettled_top_level_await_exits_with_13() {
     assert_eq!(module(&format!("{ends}process.exitCode = 4;{wait}")), ("4 4\n".into(), Some(4)));
     assert_eq!(module(&format!("process.on('exit', () => {{ process.exitCode = 5; }});{wait}")).1, Some(5));
 }
+
+/// Members a built-in loads only when asked for are named exports for ES modules.
+#[test]
+fn es_modules_import_every_member_of_a_builtin_by_name() {
+    let output = vela().arg("tests/fixtures/builtin_names.mjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/builtin_names.txt"), "{output:?}");
+}

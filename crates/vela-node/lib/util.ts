@@ -858,10 +858,8 @@ defineLazyProperties(
 
 // Vela: Node's ES module facade for a built-in, written out: `module.exports` as the
 // default and `"module.exports"` export, and its members by name. The members Node loads
-// lazily (`MIMEType`, `MIMEParams`, `diff`,
-// `debounce`, `throttle`, `setTraceSigInt`, `transferableAbortSignal`,
-// `transferableAbortController`, `aborted`) are only on the default export, so loading
-// this module loads none of their modules.
+// lazily (`MIMEType`, `diff`, `aborted`...) are exports of `internal/facade/util`, which
+// an ES module gets when it asks for one, so loading this module loads none of theirs.
 export default util;
 export { util as 'module.exports' };
 export {

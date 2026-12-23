@@ -2416,6 +2416,7 @@ impl Compiler<'_> {
                 }
                 Dependency::Host(specifier.clone())
             } else if let Some(name) = self.builtin_source(index, &specifier) {
+                let name = self.builtin_facade(index, &specifier, &name)?.unwrap_or(name);
                 Dependency::Module(self.host_source(&name)?)
             } else if self.loader.host_sources.contains_key(&specifier)
                 && (!(specifier.starts_with("node:internal/") || specifier.starts_with("vela:"))
@@ -2485,6 +2486,42 @@ impl Compiler<'_> {
             return None;
         }
         self.loader.host_sources.contains_key(&name).then_some(name)
+    }
+
+    /// Node gives an ES module every member of a built-in by name. Those the built-in
+    /// loads only when asked for (`util.aborted`) are exports of a facade beside it: used
+    /// for an ES module that asks for one of them, or for the namespace.
+    fn builtin_facade(&mut self, index: usize, specifier: &str, name: &str) -> Result<Option<String>> {
+        let facade = name.replacen("node:", "node:internal/facade/", 1);
+        if !self.loader.host_sources.contains_key(&facade) {
+            return Ok(None);
+        }
+        let unit = &self.units[index];
+        if unit.host.is_some() || unit.lazy.contains(specifier) && !unit.dynamic_only.contains(specifier) {
+            return Ok(None);
+        }
+        let mut wanted = Vec::new();
+        let mut every = unit.dynamic_only.contains(specifier) || unit.stars.iter().any(|star| star == specifier);
+        for import in unit.imports.values().filter(|import| import.specifier == specifier) {
+            match &import.kind {
+                ImportKind::Name(name) => wanted.push(name.clone()),
+                ImportKind::Namespace => every = true,
+            }
+        }
+        for (export, _) in unit.exports.values() {
+            match export {
+                Export::From { specifier: from, name } if from == specifier => wanted.push(name.clone()),
+                Export::Namespace(from) if from == specifier => every = true,
+                _ => {}
+            }
+        }
+        if !every {
+            let builtin = self.host_source(name)?;
+            let mut names = Vec::new();
+            self.export_names(builtin, &mut HashSet::new(), &mut names);
+            every = wanted.iter().any(|name| !names.contains(name));
+        }
+        Ok(every.then_some(facade))
     }
 
     /// Whether host module `name` may need the prelude (async functions settle its

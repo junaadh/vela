@@ -2,6 +2,7 @@
 test/parallel/test-abort-controller-any-timeout.js
 test/parallel/test-abortcontroller-internal.js
 test/parallel/test-abortcontroller.js
+test/parallel/test-aborted-util.js
 test/parallel/test-abortsignal-any-source-gc.mjs
 test/parallel/test-abortsignal-any.mjs
 test/parallel/test-abortsignal-drop-settled-signals.mjs

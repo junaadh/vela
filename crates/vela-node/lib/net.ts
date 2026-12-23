@@ -1375,7 +1375,6 @@ CallableSocket.prototype = Socket.prototype;
 const net = {
   _createServerHandle: () => { throw new Error('not implemented'); },
   _normalizeArgs,
-  _setSimultaneousAccepts: () => {},
   BlockList,
   connect,
   createConnection: connect,
