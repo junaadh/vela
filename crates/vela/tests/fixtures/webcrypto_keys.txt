@@ -1,0 +1,64 @@
+supports generate aes-kw true
+supports wrap aes-kw true
+supports generate rsa-pss true
+supports generate ecdsa true
+supports generate ed25519 true
+supports sign pss true
+supports sign pkcs1 true
+supports sign ecdsa sha256 true
+supports sign ed25519 true
+supports getPublicKey ecdsa true
+supports getPublicKey ed25519 true
+supports import ecdsa true
+aes-kw rfc3394 true
+aes-kw unwrap true
+aes-kw generate ["AES-KW",128,16,"oct","wrapKey|unwrapKey"]
+aes-kw bad usage !SyntaxError:Unsupported key usage for AES-KW key
+aes-kw empty usage !SyntaxError:Usages cannot be empty when creating a key.
+aes-kw bad length !DataError:Invalid key length
+aes-kw wrap short !OperationError:The operation failed for an operation-specific reason
+aes-kw unwrap bad !OperationError:The operation failed for an operation-specific reason
+aes-kw jwk wrap ["ok",3,"AES-CBC"]
+rsa import ["public",2048,"010001","private","SHA-256"]
+rsa export spki true
+rsa export pkcs8 true
+rsa jwk public "RSA,,342,0,0"
+rsa jwk private "RSA,,342,1,0"
+rsa jwk roundtrip true
+rsa jwk d only !DataError:Invalid keyData
+rsa wrap jwk true
+rsa generate [true,false,"encrypt|wrapKey","decrypt|unwrapKey",2048]
+rsa generate bad usage !SyntaxError:Unsupported key usage for RSA-OAEP key
+getPublicKey rsa key:public,true,RSA-OAEP,SHA-256,encrypt
+rsassa sign verify [256,true,false,"RSASSA-PKCS1-v1_5"]
+rsassa public sign !InvalidAccessError:Unable to use this key to sign
+rsassa generate ["verify","sign",256,true]
+pss sign verify [256,true,false]
+pss missing salt !TypeError:Failed to normalize algorithm: passed algorithm cannot be converted to 'RsaPssParams' because 'saltLength' is required in 'RsaPssParams'.
+pss generate ["RSA-PSS","SHA-256"]
+rsa import raw !NotSupportedError:Unable to import RSA-OAEP using raw format
+rsa bad hash !NotSupportedError:Unrecognized algorithm name
+rsa usage !SyntaxError:Unsupported key usage for RSA-OAEP key
+ecdsa generate ["public","private",true,"P-256","verify","sign"]
+ecdsa export raw 65
+ecdsa export spki pkcs8 [true,true]
+ecdsa jwk ["EC,P-256,0,0,43","EC,P-256,0,1,43"]
+ecdsa roundtrip [64,true,false,false]
+ecdsa p256 sha384 verify false
+ecdsa p384 [96,97,true]
+ecdsa curve mismatch !DataError:Invalid keyData
+getPublicKey ecdsa key:public,true,ECDSA,P-256,verify
+getPublicKey ecdsa bad !SyntaxError:Unsupported key usage for ECDSA key
+ecdsa wrap jwk "private"
+ed25519 rfc8032 [true,true]
+ed25519 raw [true,"Ed25519"]
+ed25519 jwk ["OKP,Ed25519,0,1,43",true]
+ed25519 generate ["Ed25519",64,true,false]
+getPublicKey ed25519 true
+ed25519 bad usage !SyntaxError:Unsupported key usage for Ed25519 key
+ed25519 bad raw !DataError:Invalid keyData
+export raw private !InvalidAccessError:Key must be a public key
+export pkcs8 public !InvalidAccessError:Key must be a private key
+copy hook true
+raw of a jwk 16 ab:07070707070707070707070707070707
+raw of a jwk 32 ab:0707070707070707070707070707070707070707070707070707070707070707

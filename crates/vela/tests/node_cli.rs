@@ -105,6 +105,12 @@ fn websockets_talk_as_nodes_do() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "false\n", "{output:?}");
 }
 
+#[test]
+fn subtle_crypto_keys_are_nodes() {
+    let output = vela().args(["--no-warnings", "tests/fixtures/webcrypto_keys.cjs"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/webcrypto_keys.txt"), "{output:?}");
+}
+
 /// 8000 deflaters that nobody closes would take 2 GB if their engines were kept.
 #[test]
 fn a_forgotten_zlib_stream_is_freed() {
