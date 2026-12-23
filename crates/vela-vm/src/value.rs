@@ -47,7 +47,8 @@ pub(crate) const VALUE_OF: u32 = 16;
 pub(crate) const TO_STRING: u32 = 17;
 pub(crate) const TO_JSON: u32 = 18;
 pub(crate) const ADD: u32 = 19;
-pub(crate) const ATOM_NAMES: [&str; 20] = [
+pub(crate) const STACK: u32 = 20;
+pub(crate) const ATOM_NAMES: [&str; 21] = [
     "length",
     "push",
     "pop",
@@ -68,6 +69,7 @@ pub(crate) const ATOM_NAMES: [&str; 20] = [
     "toString",
     "toJSON",
     "add",
+    "stack",
 ];
 
 /// The largest number bits. Arithmetic on canonical NaNs only makes canonical NaNs (on

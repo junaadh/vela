@@ -63,19 +63,16 @@ class Error {
   declare stack: string;
   declare message: string;
   declare cause: unknown;
-  constructor(message?: unknown, ...rest: unknown[]) {
+  constructor(message?: unknown, options: unknown = undefined) {
     // Own, but not enumerable, and `stack` before `message`, as V8 makes them.
-    __vela_native("defineAccessor", this, "stack", stackGetter, stackSetter, 3, 4);
-    __vela_native("privateAdd", this, stackValue, undefined);
-    // Where the error was made: the frames below the constructors, up to the one `new` named.
-    __vela_native("privateAdd", this, stackFrames, __vela_native("captureFrames", new.target === Error ? undefined : new.target));
-    __vela_native("privateAdd", this, errorData, true);
+    __vela_native("errorInit", this, new.target === Error ? undefined : new.target);
     if (message !== undefined) {
       __vela_native("defineProperty", this, "message", "" + message, 5);
     }
-    // InstallErrorCause: `new Error(message, { cause })`. A rest parameter, so
-    // `Error.length` stays 1.
-    installCause(this, rest[0]);
+    // InstallErrorCause: `new Error(message, { cause })`. Default parameter keeps `Error.length` 1.
+    if (options !== undefined) {
+      installCause(this, options);
+    }
   }
   toString(): string {
     if ((typeof this !== "object" && typeof this !== "function") || this === null) {
@@ -113,21 +110,27 @@ __vela_native("defineProperty", Error.prototype, "message", "", 5);
 
 class TypeError extends Error {}
 __vela_native("defineProperty", TypeError.prototype, "name", "TypeError", 5);
+__vela_native("defineProperty", TypeError, "length", 1, 4);
 
 class RangeError extends Error {}
 __vela_native("defineProperty", RangeError.prototype, "name", "RangeError", 5);
+__vela_native("defineProperty", RangeError, "length", 1, 4);
 
 class ReferenceError extends Error {}
 __vela_native("defineProperty", ReferenceError.prototype, "name", "ReferenceError", 5);
+__vela_native("defineProperty", ReferenceError, "length", 1, 4);
 
 class SyntaxError extends Error {}
 __vela_native("defineProperty", SyntaxError.prototype, "name", "SyntaxError", 5);
+__vela_native("defineProperty", SyntaxError, "length", 1, 4);
 
 class EvalError extends Error {}
 __vela_native("defineProperty", EvalError.prototype, "name", "EvalError", 5);
+__vela_native("defineProperty", EvalError, "length", 1, 4);
 
 class URIError extends Error {}
 __vela_native("defineProperty", URIError.prototype, "name", "URIError", 5);
+__vela_native("defineProperty", URIError, "length", 1, 4);
 
 // Several errors at once, as `Promise.any` rejects with: `errors` an own, non-enumerable
 // array of what `errors` iterates, made after `message`.

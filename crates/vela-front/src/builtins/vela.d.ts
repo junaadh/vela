@@ -248,6 +248,7 @@ declare function __vela_resume(generator: unknown, value: unknown, mode: number)
 /** The JavaScript stack at the call. */
 declare function __vela_native(name: "iterated", value: unknown): string | undefined;
 declare function __vela_native(name: "captureFrames", constructorOpt?: unknown): number[] | undefined;
+declare function __vela_native(name: "errorInit", target: object, constructorOpt?: unknown): void;
 declare function __vela_native(name: "formatFrames", ids: number[]): string;
 declare function __vela_native(name: "frameParts", id: number): unknown[] | undefined;
 /** What the host reports of a throw nothing handled: see `uncaughtReport`. */

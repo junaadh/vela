@@ -321,26 +321,64 @@ fn only_stores(cx: &mut Cx<'_>, entry: u32, object: Val, args: u32) -> Option<()
     Some(())
 }
 
-/// [Insn::EachNext]'s usual step, for an array with the next element there and an `f` of
-/// this program that needs nothing [Vm::enter] alone does: what `f` gave taken and `f`
-/// entered for that element, like a call by [enter_with]. Where `f` starts. `None`, with
-/// nothing changed, for anything else, which [Vm::each_next] does. `BACK` is
-/// `each.backwards()`, so that neither direction pays for the other.
+enum EachFast {
+    Enter(usize),
+    Done { dst: u32, ret_pc: usize, value: Val },
+}
+
+/// Applies `given` from an `each` callback to `result`. Returns `None` without changing
+/// anything when the slow path must grow or flatten `result`.
 #[inline(always)]
-fn each_fast<const BACK: bool>(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
+#[allow(clippy::too_many_arguments)]
+fn take_each_given(
+    heap: &mut crate::heap::Heap,
+    each: Each,
+    target: Val,
+    result: Val,
+    item: Val,
+    index: u32,
+    given: Val,
+    truth: bool,
+) -> Option<()> {
+    match each {
+        // Without room it changes nothing, and the slow path grows it.
+        Each::From if target.as_array().is_some() => {
+            heap.push_fast(result, given)?;
+        }
+        _ if each.replaces() => {
+            heap.push_fast(result, given)?;
+        }
+        Each::Map | Each::From => heap.put_item(result, index, given),
+        Each::FlatMap => heap.push_mapped_fast(result, given)?,
+        Each::Filter if truth => {
+            heap.push_fast(result, item)?;
+        }
+        _ => {}
+    }
+    Some(())
+}
+
+/// [Insn::EachNext]'s usual step, for an array with the next element there (or running out)
+/// and an `f` of this program that needs nothing [Vm::enter] alone does: what `f` gave taken
+/// and `f` entered for that element, or the loop's frame popped when it finishes. `None`,
+/// with nothing changed, for anything else, which [Vm::each_next] does. `BACK` is
+/// `each.backwards()`, and `KIND` fixes `each` at compile time when `< Each::ALL.len()`.
+#[inline(always)]
+fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<EachFast> {
     use crate::each_reg::*;
+    let each = if KIND < Each::ALL.len() { Each::ALL[KIND] } else { each };
     let finds = if BACK { each.finds() } else { matches!(each, Each::Find | Each::FindIndex) };
     let reduces = each == if BACK { Each::ReduceRight } else { Each::Reduce };
     let program = cx.program;
     let vm = &mut *cx.vm;
     let (at, top) = (cx.base, cx.top);
-    if top != at + FRAME || vm.frames.len() >= cx.limits.call_depth || vm.frames.len() == vm.frames.capacity() {
+    if top != at + FRAME {
         return None;
     }
     let held: &[Val; FRAME] = vm.regs.get(at..top)?.try_into().ok()?;
     let &[given, result, item, target, callee, this, index, len] = held;
     let replaces = each.replaces();
-    // The steps that end the loop are the slow path's.
+    // The steps that end the loop early are the slow path's.
     let truth = match each {
         Each::Some | Each::Every | Each::Filter => given.plain_truth()?,
         _ if finds => given.plain_truth()?,
@@ -355,7 +393,25 @@ fn each_fast<const BACK: bool>(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Op
     let (index, len) = (index.as_int()?, len.as_int()?);
     // Before the first element, going back, is past every length.
     let next = if BACK { index.wrapping_sub(1) } else { index.wrapping_add(1) };
-    if ends || index < 0 || next as u32 >= len as u32 {
+    if ends || index < 0 {
+        return None;
+    }
+    if next as u32 >= len as u32 {
+        if replaces || each == Each::From || vm.frames.is_empty() {
+            return None;
+        }
+        take_each_given(&mut vm.heap, each, target, result, item, index as u32, given, truth)?;
+        let caller = vm.frames.pop()?;
+        cx.base = caller.base as usize;
+        cx.top = caller.top as usize;
+        vm.restore_realm();
+        return Some(EachFast::Done {
+            dst: caller.dst,
+            ret_pc: caller.ret_pc as usize,
+            value: if reduces { given } else { result },
+        });
+    }
+    if vm.frames.len() >= cx.limits.call_depth || vm.frames.len() == vm.frames.capacity() {
         return None;
     }
     let (index, at_next, next) = (index as u32, Val::int(next), next as u32);
@@ -415,21 +471,7 @@ fn each_fast<const BACK: bool>(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Op
         return None;
     }
     // From here on nothing fails but what changes nothing.
-    match each {
-        // Without room it changes nothing, and the slow path grows it.
-        Each::From if target.as_array().is_some() => {
-            vm.heap.push_fast(result, given)?;
-        }
-        _ if replaces => {
-            vm.heap.push_fast(result, given)?;
-        }
-        Each::Map | Each::From => vm.heap.put_item(result, index, given),
-        Each::FlatMap => vm.heap.push_mapped_fast(result, given)?,
-        Each::Filter if truth => {
-            vm.heap.push_fast(result, item)?;
-        }
-        _ => {}
-    }
+    take_each_given(&mut vm.heap, each, target, result, item, index, given, truth)?;
     let acc = if reduces { given } else { result };
     let caps = captures.and_then(|rec| vm.heap.captures(rec)).unwrap_or(&[]);
     // In range, checked above. Not `[]`: a panic is a call.
@@ -478,7 +520,7 @@ fn each_fast<const BACK: bool>(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Op
     vm.this_arg = this;
     cx.base = top;
     cx.top = new_top;
-    Some(info.entry as usize)
+    Some(EachFast::Enter(info.entry as usize))
 }
 
 /// Defines a handler. The body names the code, the pc and the context
@@ -1730,20 +1772,47 @@ handler! {
     }
 }
 
-handler! {
-    /// `op_each_next` for `reduceRight`, `findLast` and `findLastIndex`.
-    #[inline(never)]
-    fn op_each_back(code, pc, cx) {
-        decode!(Insn::EachNext { kind });
-        let each = Each::ALL[kind as usize % Each::ALL.len()];
-        if !cx.vm.heap.due()
-            && let Some(entry) = each_fast::<true>(cx, each, pc)
-        {
-            refresh!();
-            next!(entry)
+/// [each_fast] with the handler's own copy for `KIND`, so that no element asks which
+/// loop it is in.
+macro_rules! each_handlers {
+    ($($name:ident $back:literal $kind:expr;)*) => {$(
+        handler! {
+            #[inline(never)]
+            fn $name(code, pc, cx) {
+                decode!(Insn::EachNext { kind });
+                let each = Each::ALL[kind as usize % Each::ALL.len()];
+                if !cx.vm.heap.due()
+                    && let Some(step) = each_fast::<$back, { $kind }>(cx, each, pc)
+                {
+                    match step {
+                        EachFast::Enter(entry) => {
+                            refresh!();
+                            next!(entry)
+                        }
+                        EachFast::Done { dst, ret_pc, value } => {
+                            refresh!();
+                            w!(dst, value);
+                            next!(ret_pc)
+                        }
+                    }
+                }
+                slow!(op_each_next_slow)
+            }
         }
-        slow!(op_each_next_slow)
-    }
+    )*};
+}
+
+each_handlers! {
+    op_each_map false Each::Map as usize;
+    op_each_visit false Each::Visit as usize;
+    op_each_filter false Each::Filter as usize;
+    op_each_some false Each::Some as usize;
+    op_each_every false Each::Every as usize;
+    op_each_find false Each::Find as usize;
+    op_each_find_index false Each::FindIndex as usize;
+    op_each_reduce false Each::Reduce as usize;
+    op_each_other false usize::MAX;
+    op_each_back true usize::MAX;
 }
 
 handler! {
@@ -3490,17 +3559,18 @@ handlers! {
     /// `array.forEach(f)` and its kin: `f` returned into the loop's frame.
     EachNext { kind } => fn op_each_next(code, pc, cx) {
         spend!();
-        let each = Each::ALL[kind as usize % Each::ALL.len()];
-        if each.backwards() {
-            slow!(op_each_back)
+        match Each::ALL[kind as usize % Each::ALL.len()] {
+            Each::Map => slow!(op_each_map),
+            Each::Visit => slow!(op_each_visit),
+            Each::Filter => slow!(op_each_filter),
+            Each::Some => slow!(op_each_some),
+            Each::Every => slow!(op_each_every),
+            Each::Find => slow!(op_each_find),
+            Each::FindIndex => slow!(op_each_find_index),
+            Each::Reduce => slow!(op_each_reduce),
+            each if each.backwards() => slow!(op_each_back),
+            _ => slow!(op_each_other),
         }
-        if !cx.vm.heap.due()
-            && let Some(entry) = each_fast::<false>(cx, each, pc)
-        {
-            refresh!();
-            next!(entry)
-        }
-        slow!(op_each_next_slow)
     }
 
     /// `new Promise(executor)` returned or threw into its synthetic frame.

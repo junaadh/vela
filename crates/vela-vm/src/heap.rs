@@ -17,7 +17,7 @@ use vela_sys::pages::Pages;
 use crate::shape::{self, Listing, NO_PROTO, ROOT, Shapes};
 use crate::value::{
     INCLUDES, INDEX_OF, JOIN, LENGTH, NEXT, DEFAULT_STRING, OBJECT_STRING, TYPE_NAME_IDS, TYPE_NAMES, POP, PROTOTYPE, PUSH, Pool, S, SLICE,
-    TO_STRING, V, VALUE_OF, Val, View, MAX_SHORT, Short, Units, is_narrow, narrow, strict_eq,
+    STACK, TO_STRING, V, VALUE_OF, Val, View, MAX_SHORT, Short, Units, is_narrow, narrow, strict_eq,
     to_number, units, widen,
 };
 use crate::{FastMap as HashMap, FastSet as HashSet};
@@ -6289,7 +6289,8 @@ impl Heap {
         let object = if self.constructor(class).is_some() {
             let prototype = self.get(pool, class, PROTOTYPE)?;
             let object = self.new_object_proto(prototype)?;
-            self.install_stack(pool, object, &[])?;
+            let frames = self.new_array(std::iter::empty())?;
+            self.install_stack(pool, object, frames)?;
             let key = self.alloc_str(&"message".encode_utf16().collect::<Vec<_>>())?;
             let atom = self.key(pool, key)?;
             let message = self.alloc_str(&message.encode_utf16().collect::<Vec<_>>())?;
@@ -6304,23 +6305,39 @@ impl Heap {
         Ok(object)
     }
 
-    /// Gives `object` the own `stack` accessor errors have, with `frames` (interned frame
-    /// record ids) for the header to come before at the first read. False before the prelude
-    /// registered it.
-    pub(crate) fn install_stack(&mut self, pool: Pool<'_>, object: Val, frames: &[u32]) -> Result<bool, RunError> {
+    /// Gives `object` the own `stack` accessor errors have, with `frames` (an array of
+    /// interned frame record ids, or `undefined` when there is no stackTraceLimit) for the
+    /// header to come before at the first read. False before the prelude registered it.
+    pub(crate) fn install_stack(&mut self, pool: Pool<'_>, object: Val, frames: Val) -> Result<bool, RunError> {
         let getter = self.intrinsics[STACK_GETTER];
         if getter == Val::UNDEFINED {
             return Ok(false);
         }
-        let name: Vec<u16> = "stack".encode_utf16().collect();
-        let name = self.alloc_str(&name)?;
-        let atom = self.key(pool, name)?;
         let setter = self.intrinsics[STACK_SETTER];
-        self.define_accessor(pool, object, atom, getter, setter, 3, 4)?;
-        self.private_add(pool, object, self.intrinsics[STACK_VALUE], Val::UNDEFINED, false)?;
-        let frames = self.new_array(frames.iter().map(|&id| Val::num(f64::from(id))))?;
-        self.private_add(pool, object, self.intrinsics[STACK_FRAMES], frames, false)?;
+        let stack_value = self.intrinsics[STACK_VALUE];
+        let stack_frames = self.intrinsics[STACK_FRAMES];
         let error_data = self.intrinsics[ERROR_DATA];
+        if let V::Object(index) = object.unpack()
+            && let Some(rec) = self.objects.get(index).copied()
+            && rec.proxy == NO_PROXY
+            && self.shapes.len(rec.shape) == 0
+            && self.shapes.extensible(rec.shape)
+        {
+            let pair = self.new_array([getter, setter].into_iter())?;
+            self.add_property(index, STACK, pair, shape::CONFIGURABLE | shape::ACCESSOR)?;
+            let value_atom = self.key(pool, stack_value)?;
+            self.add_property(index, value_atom, Val::UNDEFINED, shape::WRITABLE)?;
+            let frames_atom = self.key(pool, stack_frames)?;
+            self.add_property(index, frames_atom, frames, shape::WRITABLE)?;
+            if error_data != Val::UNDEFINED {
+                let data_atom = self.key(pool, error_data)?;
+                self.add_property(index, data_atom, Val::TRUE, shape::WRITABLE)?;
+            }
+            return Ok(true);
+        }
+        self.define_accessor(pool, object, STACK, getter, setter, 3, shape::CONFIGURABLE)?;
+        self.private_add(pool, object, stack_value, Val::UNDEFINED, false)?;
+        self.private_add(pool, object, stack_frames, frames, false)?;
         if error_data != Val::UNDEFINED {
             self.private_add(pool, object, error_data, Val::TRUE, false)?;
         }
@@ -7175,11 +7192,11 @@ impl Heap {
         let mut found: Option<u32> = None;
         let mut ambiguous = false;
         self.walk_receiver_protos(receiver, |_, rec| {
-            for (slot, (atom, flags)) in self.shapes.properties(rec.shape).into_iter().enumerate() {
+            for (slot, atom, flags) in self.shapes.reverse(rec.shape) {
                 if flags & shape::ACCESSOR != 0 || self.is_symbol_atom(atom) {
                     continue;
                 }
-                if self.slots.data[rec.start as usize + slot] != callee {
+                if self.slots.data[rec.start as usize + slot as usize] != callee {
                     continue;
                 }
                 let name = self.atoms.name(pool, atom);

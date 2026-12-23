@@ -248,6 +248,7 @@ natives! {
     BIGINT_TO_STRING = "bigintToString",
     BIGINT_AS_N = "bigintAsN",
     CAPTURE_FRAMES = "captureFrames",
+    ERROR_INIT = "errorInit",
     FORMAT_FRAMES = "formatFrames",
     FRAME_PARTS = "frameParts",
     CURRENT_REALM = "currentRealm",
@@ -403,6 +404,11 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
     let num = |heap: &Heap, i: usize| to_number(pool, heap, arg(i));
     match id {
         id::CAPTURE_FRAMES => vm.capture_frames(program, arg(0)),
+        id::ERROR_INIT => {
+            let frames = vm.capture_frames(program, arg(1))?;
+            vm.heap.install_stack(pool, arg(0), frames)?;
+            Ok(Val::UNDEFINED)
+        }
         id::FORMAT_FRAMES => vm.heap.format_frames(arg(0)),
         id::FRAME_PARTS => vm.heap.frame_parts(arg(0)),
         id::ITERATED => match vm.iterated(program, arg(0)) {

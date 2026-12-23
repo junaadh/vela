@@ -370,7 +370,7 @@ impl Shapes {
 
     // A suffix ends before the root. Count the visible slots, including
     // when new properties have subsequently been appended to a suffix.
-    fn reverse(&self, mut id: u32) -> impl Iterator<Item = (u32, u32, u8)> + '_ {
+    pub(crate) fn reverse(&self, mut id: u32) -> impl Iterator<Item = (u32, u32, u8)> + '_ {
         (0..self.len(id)).rev().map(move |slot| {
             let s = &self.shapes[id as usize];
             id = s.parent;
