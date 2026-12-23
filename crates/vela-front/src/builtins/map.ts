@@ -15,7 +15,8 @@ function describeReceiver(value: unknown): string {
   }
   // V8's: the constructor's name, else what `Object.prototype.toString` gives.
   const ctor = (value as Properties).constructor as { name?: unknown } | undefined;
-  if (typeof ctor === "function" && typeof ctor.name === "string" && ctor.name !== "") {
+  // `Iterator.prototype.constructor` is an accessor, which V8 does not look through.
+  if (typeof ctor === "function" && ctor !== Iterator && typeof ctor.name === "string" && ctor.name !== "") {
     return "#<" + ctor.name + ">";
   }
   return Object.prototype.toString.call(value) as string;

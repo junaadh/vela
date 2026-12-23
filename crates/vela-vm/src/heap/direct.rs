@@ -143,6 +143,9 @@ pub(crate) enum Direct {
     /// `String.prototype.padStart` and `padEnd`.
     PadStart,
     PadEnd,
+    /// The array iterators' and string iterators' `next`.
+    ArrayNext,
+    StringNext,
     /// Every function with a native body: see `Vm::call_body`.
     Body,
 }
@@ -222,7 +225,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 148] = [
+const ALL: [Direct; 150] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -371,6 +374,8 @@ const ALL: [Direct; 148] = [
     Direct::JsonStringify,
     Direct::PadStart,
     Direct::PadEnd,
+    Direct::ArrayNext,
+    Direct::StringNext,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -410,7 +415,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91
     92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125
     126 127 128 129 130 131 132 133 134 135 136 137 138 139 140
-    141 142 143 144 145 146 147
+    141 142 143 144 145 146 147 148 149
 );
 
 impl Heap {
@@ -651,6 +656,8 @@ impl Heap {
             | Direct::PromiseAllSettled
             | Direct::PromiseRace
             | Direct::PromiseFinally => return self.promise_call(pool, direct, target, [arg(0), arg(1)]),
+            Direct::ArrayNext => self.array_step(target)?,
+            Direct::StringNext => self.string_step(pool, target)?,
             Direct::MapNext => self.collection_step(pool, target, 2)?,
             Direct::SetNext => self.collection_step(pool, target, 1)?,
             Direct::OfArray(atom) if matches!(target.unpack(), V::Array(_)) => return self.call_builtin(pool, target, atom, args),

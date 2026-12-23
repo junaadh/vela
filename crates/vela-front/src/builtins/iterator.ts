@@ -39,6 +39,30 @@ class IteratorBase<T> {
   }
 }
 
+// Sentinel returned by direct advance/pull helpers when an iterator is done.
+const ITERATION_END = {};
+
+// Whether `value` is an `ArrayIterator` itself: a string's has no kind.
+function isArrayIterator(value: unknown): value is object {
+  return hasSlot(value, iteratedSlot) && hasSlot(value, kindSlot);
+}
+
+// Advances an `ArrayIterator` without allocating a result object.
+function arrayAdvance(iterator: unknown): unknown {
+  const items = (iterator as Properties)[iteratedSlot] as ArrayLike<unknown> | undefined;
+  if (items === undefined) {
+    return ITERATION_END;
+  }
+  const index = (iterator as Properties)[nextIndexSlot] as number;
+  if (index >= items.length) {
+    (iterator as Properties)[iteratedSlot] = undefined;
+    return ITERATION_END;
+  }
+  (iterator as Properties)[nextIndexSlot] = index + 1;
+  const kind = (iterator as Properties)[kindSlot] as number;
+  return kind === 0 ? items[index] : kind === 1 ? index : [index, items[index]];
+}
+
 // `[].values()`, `keys()`, `entries()`: kind 0, 1 and 2.
 class ArrayIterator<T> extends IteratorBase<T | number | [number, T]> {
   declare [iteratedSlot]: ArrayLike<T> | undefined;
@@ -51,21 +75,18 @@ class ArrayIterator<T> extends IteratorBase<T | number | [number, T]> {
     hide(this, kindSlot, kind);
   }
   next(): IteratorResult<T | number | [number, T]> {
-    const items = this[iteratedSlot];
-    if (items === undefined) {
+    if (!isArrayIterator(this)) {
+      throw new TypeError("Method Array Iterator.prototype.next called on incompatible receiver " + describeReceiver(this));
+    }
+    const value = arrayAdvance(this);
+    if (value === ITERATION_END) {
       return { value: undefined, done: true };
     }
-    const index = this[nextIndexSlot];
-    if (index >= items.length) {
-      this[iteratedSlot] = undefined;
-      return { value: undefined, done: true };
-    }
-    this[nextIndexSlot] = index + 1;
-    const kind = this[kindSlot];
-    const value = kind === 0 ? items[index] : kind === 1 ? index : ([index, items[index]] as [number, T]);
-    return { value, done: false };
+    return { value: value as T | number | [number, T], done: false };
   }
 }
+
+const arrayIteratorNext: unknown = ArrayIterator.prototype.next;
 
 // A string's code points.
 class StringIterator extends IteratorBase<string> {
@@ -77,6 +98,9 @@ class StringIterator extends IteratorBase<string> {
     hide(this, nextIndexSlot, 0);
   }
   next(): IteratorResult<string> {
+    if (!hasSlot(this, iteratedSlot) || hasSlot(this, kindSlot)) {
+      throw new TypeError("Method String Iterator.prototype.next called on incompatible receiver " + describeReceiver(this));
+    }
     const text = this[iteratedSlot];
     if (text === undefined) {
       return { value: undefined, done: true };
@@ -236,6 +260,9 @@ const iterableOf = (value: unknown, count?: number): unknown[] => {
   const iterator = getIterator(value);
   const next: unknown = iterator.next;
   if (typeof next !== "function" && count !== 0) throw new TypeError(shownText(next) + " is not a function");
+  if (count === undefined && drainHelper(iterator, next, out)) {
+    return out;
+  }
   for (;;) {
     if (count !== undefined && out.length >= count) {
       closeIterator(iterator);

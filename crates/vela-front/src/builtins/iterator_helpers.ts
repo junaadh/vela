@@ -26,6 +26,8 @@ const CONCAT = 5;
 interface IterRecord {
   iterator: object;
   next: unknown;
+  pull: (source: unknown) => unknown;
+  source: unknown;
 }
 
 interface ConcatItem {
@@ -35,6 +37,7 @@ interface ConcatItem {
 
 interface HelperState {
   kind: number;
+  step: (state: HelperState) => unknown;
   phase: number;
   running: boolean;
   record: IterRecord | undefined;
@@ -101,9 +104,29 @@ function iteratorObject(value: unknown, message: string): object {
   return value;
 }
 
+// Generic pull: runs the iterator protocol and reads `value` only when not done.
+function pullGeneric(source: unknown): unknown {
+  const step = iteratorStep(source as IterRecord);
+  return step === undefined ? ITERATION_END : step.value;
+}
+
 // GetIteratorDirect: `next` is read once, and not checked until it is called.
 function iteratorDirect(iterator: object): IterRecord {
-  return { iterator, next: (iterator as Properties).next };
+  const next = (iterator as Properties).next;
+  if (next === arrayIteratorNext && isArrayIterator(iterator)) {
+    return { iterator, next, pull: arrayAdvance, source: iterator };
+  }
+  if (next === helperNext && __vela_native("privateHas", iterator, helperSlot)) {
+    return {
+      iterator,
+      next,
+      pull: pullHelper,
+      source: __vela_native("privateGet", iterator, helperSlot),
+    };
+  }
+  const record: IterRecord = { iterator, next, pull: pullGeneric, source: undefined };
+  record.source = record;
+  return record;
 }
 
 function notCallable(value: unknown, key: string, owner: object): never {
@@ -156,8 +179,13 @@ function iteratorStep(record: IterRecord): Properties | undefined {
   return (result as Properties).done ? undefined : (result as Properties);
 }
 
-function iteratorValue(step: Properties): unknown {
-  return step.value;
+// One step without reading `value` on a generic iterator (used by `drop`).
+function iteratorSkip(record: IterRecord): boolean {
+  if (record.pull === pullGeneric) {
+    return iteratorStep(record) !== undefined;
+  }
+  const pull = record.pull;
+  return pull(record.source) !== ITERATION_END;
 }
 
 function requireCallable(iterator: object, fn: unknown, flat: boolean): void {
@@ -191,9 +219,16 @@ function makeHelper(state: HelperState): object {
   return helper;
 }
 
-function freshHelper(kind: number, record: IterRecord, mapper: unknown, left: number): object {
+function freshHelper(
+  kind: number,
+  step: (state: HelperState) => unknown,
+  record: IterRecord,
+  mapper: unknown,
+  left: number,
+): object {
   return makeHelper({
     kind,
+    step,
     phase: START,
     running: false,
     record,
@@ -246,111 +281,135 @@ function openConcat(state: HelperState): boolean {
   return true;
 }
 
-function stepHelper(state: HelperState): IteratorResult<unknown> {
-  if (state.kind === CONCAT) {
-    for (;;) {
-      if (state.record === undefined && !openConcat(state)) {
-        state.phase = DONE;
-        return doneResult();
-      }
-      const step = iteratorStep(state.record as IterRecord);
-      if (step === undefined) {
-        state.record = undefined;
-        state.at++;
-        continue;
-      }
-      state.phase = YIELD;
-      return { value: iteratorValue(step), done: false };
+function stepConcat(state: HelperState): unknown {
+  for (;;) {
+    if (state.record === undefined && !openConcat(state)) {
+      state.phase = DONE;
+      return ITERATION_END;
     }
+    const record = state.record as IterRecord;
+    const pull = record.pull;
+    const value = pull(record.source);
+    if (value === ITERATION_END) {
+      state.record = undefined;
+      state.at++;
+      continue;
+    }
+    state.phase = YIELD;
+    return value;
   }
+}
+
+function stepTake(state: HelperState): unknown {
   const record = state.record as IterRecord;
-  if (state.kind === TAKE) {
-    if (state.left === 0) {
+  if (state.left === 0) {
+    state.phase = DONE;
+    closeNormal(record.iterator);
+    return ITERATION_END;
+  }
+  const pull = record.pull;
+  const value = pull(record.source);
+  if (value === ITERATION_END) {
+    state.phase = DONE;
+    return ITERATION_END;
+  }
+  state.left--;
+  state.phase = YIELD;
+  return value;
+}
+
+function stepDrop(state: HelperState): unknown {
+  const record = state.record as IterRecord;
+  while (state.left > 0) {
+    if (!iteratorSkip(record)) {
       state.phase = DONE;
-      closeNormal(record.iterator);
-      return doneResult();
-    }
-    const step = iteratorStep(record);
-    if (step === undefined) {
-      state.phase = DONE;
-      return doneResult();
+      return ITERATION_END;
     }
     state.left--;
-    state.phase = YIELD;
-    return { value: iteratorValue(step), done: false };
   }
-  if (state.kind === DROP) {
-    while (state.left > 0) {
-      if (iteratorStep(record) === undefined) {
-        state.phase = DONE;
-        return doneResult();
-      }
-      state.left--;
-    }
-    const step = iteratorStep(record);
-    if (step === undefined) {
-      state.phase = DONE;
-      return doneResult();
-    }
-    state.phase = YIELD;
-    return { value: iteratorValue(step), done: false };
+  const pull = record.pull;
+  const value = pull(record.source);
+  if (value === ITERATION_END) {
+    state.phase = DONE;
+    return ITERATION_END;
   }
-  if (state.kind === FLATMAP) {
-    for (;;) {
-      if (state.inner !== undefined) {
-        let inner: Properties | undefined;
-        try {
-          inner = iteratorStep(state.inner);
-        } catch (error) {
-          state.inner = undefined;
-          closeAbruptThen(record.iterator, error);
-        }
-        if (inner !== undefined) {
-          state.phase = YIELD;
-          return { value: iteratorValue(inner), done: false };
-        }
-        state.inner = undefined;
-      }
-      const step = iteratorStep(record);
-      if (step === undefined) {
-        state.phase = DONE;
-        return doneResult();
-      }
-      const value = iteratorValue(step);
-      let mapped: unknown;
-      try {
-        mapped = __vela_call(state.mapper, undefined, value, state.index++);
-      } catch (error) {
-        closeAbruptThen(record.iterator, error);
-      }
-      if (!isObject(mapped)) {
-        closeAbruptThen(record.iterator, new TypeError("Iterator.prototype.flatMap called on non-object"));
-      }
-      try {
-        state.inner = flattenable(mapped, false);
-      } catch (error) {
-        closeAbruptThen(record.iterator, error);
-      }
-    }
-  }
+  state.phase = YIELD;
+  return value;
+}
+
+function stepFlatMap(state: HelperState): unknown {
+  const record = state.record as IterRecord;
+  const pull = record.pull;
+  const source = record.source;
   for (;;) {
-    const step = iteratorStep(record);
-    if (step === undefined) {
-      state.phase = DONE;
-      return doneResult();
-    }
-    const value = iteratorValue(step);
-    const index = state.index++;
-    if (state.kind === MAP) {
-      let mapped: unknown;
+    if (state.inner !== undefined) {
+      const inner = state.inner;
+      const innerPull = inner.pull;
+      let innerValue: unknown;
       try {
-        mapped = __vela_call(state.mapper, undefined, value, index);
+        innerValue = innerPull(inner.source);
       } catch (error) {
+        state.inner = undefined;
         closeAbruptThen(record.iterator, error);
       }
-      state.phase = YIELD;
-      return { value: mapped, done: false };
+      if (innerValue !== ITERATION_END) {
+        state.phase = YIELD;
+        return innerValue;
+      }
+      state.inner = undefined;
     }
+    const value = pull(source);
+    if (value === ITERATION_END) {
+      state.phase = DONE;
+      return ITERATION_END;
+    }
+    let mapped: unknown;
+    try {
+      mapped = __vela_call(state.mapper, undefined, value, state.index++);
+    } catch (error) {
+      closeAbruptThen(record.iterator, error);
+    }
+    if (!isObject(mapped)) {
+      closeAbruptThen(record.iterator, new TypeError("Iterator.prototype.flatMap called on non-object"));
+    }
+    try {
+      state.inner = flattenable(mapped, false);
+    } catch (error) {
+      closeAbruptThen(record.iterator, error);
+    }
+  }
+}
+
+function stepMap(state: HelperState): unknown {
+  const record = state.record as IterRecord;
+  const pull = record.pull;
+  const value = pull(record.source);
+  if (value === ITERATION_END) {
+    state.phase = DONE;
+    return ITERATION_END;
+  }
+  const index = state.index++;
+  let mapped: unknown;
+  try {
+    mapped = __vela_call(state.mapper, undefined, value, index);
+  } catch (error) {
+    closeAbruptThen(record.iterator, error);
+  }
+  state.phase = YIELD;
+  return mapped;
+}
+
+function stepFilter(state: HelperState): unknown {
+  const record = state.record as IterRecord;
+  const pull = record.pull;
+  const source = record.source;
+  for (;;) {
+    const value = pull(source);
+    if (value === ITERATION_END) {
+      state.phase = DONE;
+      return ITERATION_END;
+    }
+    const index = state.index++;
     let kept: unknown;
     try {
       kept = __vela_call(state.mapper, undefined, value, index);
@@ -359,30 +418,56 @@ function stepHelper(state: HelperState): IteratorResult<unknown> {
     }
     if (kept) {
       state.phase = YIELD;
-      return { value, done: false };
+      return value;
     }
+  }
+}
+
+function pullHelper(source: unknown): unknown {
+  const state = source as HelperState;
+  if (state.running) {
+    throw new TypeError("Generator is already running");
+  }
+  if (state.phase === DONE) {
+    return ITERATION_END;
+  }
+  state.running = true;
+  let value: unknown;
+  try {
+    const step = state.step;
+    value = step(state);
+  } catch (error) {
+    // A throw from `next` or from reading the result does not close the underlying iterator.
+    state.phase = DONE;
+    state.running = false;
+    throw error;
+  }
+  state.running = false;
+  return value;
+}
+
+// Drain a built-in iterator helper straight into `out` for spread, avoiding result objects.
+function drainHelper(iterator: unknown, next: unknown, out: unknown[]): boolean {
+  if (next !== helperNext || !__vela_native("privateHas", iterator, helperSlot)) {
+    return false;
+  }
+  const state = __vela_native("privateGet", iterator, helperSlot) as HelperState;
+  for (;;) {
+    const value = pullHelper(state);
+    if (value === ITERATION_END) {
+      return true;
+    }
+    __vela_native("appendElement", out, value);
   }
 }
 
 const helperNext = {
   next(this: unknown): IteratorResult<unknown> {
-    const state = helperState(this, "next");
-    if (state.running) {
-      throw new TypeError("Generator is already running");
-    }
-    if (state.phase === DONE) {
+    const value = pullHelper(helperState(this, "next"));
+    if (value === ITERATION_END) {
       return doneResult();
     }
-    state.running = true;
-    try {
-      return stepHelper(state);
-    } catch (error) {
-      // A throw from `next` or from reading the result does not close the underlying iterator.
-      state.phase = DONE;
-      throw error;
-    } finally {
-      state.running = false;
-    }
+    return { value, done: false };
   },
 }.next;
 
@@ -519,6 +604,7 @@ const iteratorConcat = {
     }
     return makeHelper({
       kind: CONCAT,
+      step: stepConcat,
       phase: START,
       running: false,
       record: undefined,
@@ -539,25 +625,32 @@ function iteratorMethod(name: string, fn: unknown, length: number): void {
   __vela_native("defineProperty", IteratorBase.prototype, name, fn, 5);
 }
 
-function lazyHelper(target: unknown, mapper: unknown, kind: number, name: string, flat: boolean): object {
+function lazyHelper(
+  target: unknown,
+  mapper: unknown,
+  kind: number,
+  step: (state: HelperState) => unknown,
+  name: string,
+  flat: boolean,
+): object {
   const iterator = iteratorObject(target, "Iterator.prototype." + name + " called on non-object");
   requireCallable(iterator, mapper, flat);
-  return freshHelper(kind, iteratorDirect(iterator), mapper, 0);
+  return freshHelper(kind, step, iteratorDirect(iterator), mapper, 0);
 }
 
 const iteratorMap = {
   map(this: unknown, mapper: unknown): object {
-    return lazyHelper(this, mapper, MAP, "map", false);
+    return lazyHelper(this, mapper, MAP, stepMap, "map", false);
   },
 }.map;
 const iteratorFilter = {
   filter(this: unknown, mapper: unknown): object {
-    return lazyHelper(this, mapper, FILTER, "filter", false);
+    return lazyHelper(this, mapper, FILTER, stepFilter, "filter", false);
   },
 }.filter;
 const iteratorFlatMap = {
   flatMap(this: unknown, mapper: unknown): object {
-    return lazyHelper(this, mapper, FLATMAP, "flatMap", true);
+    return lazyHelper(this, mapper, FLATMAP, stepFlatMap, "flatMap", true);
   },
 }.flatMap;
 
@@ -565,14 +658,14 @@ const iteratorTake = {
   take(this: unknown, limit: unknown): object {
     const iterator = iteratorObject(this, "Iterator.prototype.take called on non-object");
     const left = iteratorLimit(iterator, limit);
-    return freshHelper(TAKE, iteratorDirect(iterator), undefined, left);
+    return freshHelper(TAKE, stepTake, iteratorDirect(iterator), undefined, left);
   },
 }.take;
 const iteratorDrop = {
   drop(this: unknown, limit: unknown): object {
     const iterator = iteratorObject(this, "Iterator.prototype.drop called on non-object");
     const left = iteratorLimit(iterator, limit);
-    return freshHelper(DROP, iteratorDirect(iterator), undefined, left);
+    return freshHelper(DROP, stepDrop, iteratorDirect(iterator), undefined, left);
   },
 }.drop;
 
@@ -584,13 +677,15 @@ function consume(target: unknown, name: string): { iterator: object; record: Ite
 const iteratorToArray = {
   toArray(this: unknown): unknown[] {
     const { record } = consume(this, "toArray");
+    const pull = record.pull;
+    const source = record.source;
     const out: unknown[] = [];
     for (;;) {
-      const step = iteratorStep(record);
-      if (step === undefined) {
+      const value = pull(source);
+      if (value === ITERATION_END) {
         return out;
       }
-      __vela_native("appendElement", out, iteratorValue(step));
+      __vela_native("appendElement", out, value);
     }
   },
 }.toArray;
@@ -600,12 +695,13 @@ const iteratorForEach = {
     const iterator = iteratorObject(this, "Iterator.prototype.forEach called on non-object");
     requireCallable(iterator, fn, false);
     const record = iteratorDirect(iterator);
+    const pull = record.pull;
+    const source = record.source;
     for (let index = 0; ; index++) {
-      const step = iteratorStep(record);
-      if (step === undefined) {
+      const value = pull(source);
+      if (value === ITERATION_END) {
         return;
       }
-      const value = iteratorValue(step);
       try {
         __vela_call(fn, undefined, value, index);
       } catch (error) {
@@ -629,12 +725,13 @@ function predicate(self: unknown, fn: unknown, name: string, want: boolean): boo
   const iterator = iteratorObject(self, "Iterator.prototype." + name + " called on non-object");
   requireCallable(iterator, fn, false);
   const record = iteratorDirect(iterator);
+  const pull = record.pull;
+  const source = record.source;
   for (let index = 0; ; index++) {
-    const step = iteratorStep(record);
-    if (step === undefined) {
+    const value = pull(source);
+    if (value === ITERATION_END) {
       return !want;
     }
-    const value = iteratorValue(step);
     let matched: unknown;
     try {
       matched = __vela_call(fn, undefined, value, index);
@@ -653,12 +750,13 @@ const iteratorFind = {
     const iterator = iteratorObject(this, "Iterator.prototype.find called on non-object");
     requireCallable(iterator, fn, false);
     const record = iteratorDirect(iterator);
+    const pull = record.pull;
+    const source = record.source;
     for (let index = 0; ; index++) {
-      const step = iteratorStep(record);
-      if (step === undefined) {
+      const value = pull(source);
+      if (value === ITERATION_END) {
         return undefined;
       }
-      const value = iteratorValue(step);
       let matched: unknown;
       try {
         matched = __vela_call(fn, undefined, value, index);
@@ -678,22 +776,23 @@ const iteratorReduce = {
     const iterator = iteratorObject(this, "Iterator.prototype.reduce called on non-object");
     requireCallable(iterator, reducer, false);
     const record = iteratorDirect(iterator);
+    const pull = record.pull;
+    const source = record.source;
     let index = 0;
     let acc = initial;
     if (arguments.length < 2) {
-      const first = iteratorStep(record);
-      if (first === undefined) {
+      const first = pull(source);
+      if (first === ITERATION_END) {
         throw new TypeError("Reduce of a done iterator with no initial value");
       }
-      acc = iteratorValue(first);
+      acc = first;
       index = 1;
     }
     for (;;) {
-      const step = iteratorStep(record);
-      if (step === undefined) {
+      const value = pull(source);
+      if (value === ITERATION_END) {
         return acc;
       }
-      const value = iteratorValue(step);
       try {
         acc = __vela_call(reducer, undefined, acc, value, index++);
       } catch (error) {
@@ -783,3 +882,8 @@ __vela_native("defineProperty", iteratorConcat, "name", "concat", 4);
 __vela_native("defineProperty", iteratorConcat, "length", 0, 4);
 __vela_native("defineProperty", Iterator, "from", iteratorFrom, 5);
 __vela_native("defineProperty", Iterator, "concat", iteratorConcat, 5);
+
+// The built-in iterators' classes are Vela's own: a program sees `Iterator`.
+for (const made of [ArrayIterator, StringIterator, MapIterator, SetIterator, RegExpStringIterator]) {
+  __vela_native("deleteProperty", made.prototype, "constructor");
+}

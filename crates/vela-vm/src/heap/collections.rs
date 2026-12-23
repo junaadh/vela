@@ -534,6 +534,87 @@ impl Heap {
         }
     }
 
+    /// What `iterator` goes over, its position and where its slots start, when it has just
+    /// what the prelude gives one like `sample`: what it goes over, its position and, an
+    /// array's, its kind, in the order its constructor adds them.
+    fn plain_steps(&self, iterator: Val, sample: usize) -> Option<(Val, u32, usize)> {
+        let rec = self.objects.get(iterator.as_object()?)?;
+        let made = self.objects.get(self.intrinsics[sample].as_object()?)?;
+        if rec.shape != made.shape || rec.proxy != NO_PROXY {
+            return None;
+        }
+        let start = rec.start as usize;
+        Some((self.slots.data[start], self.slots.data[start + 1].as_num()? as u32, start))
+    }
+
+    /// `next()` of `iterator`, an array's over an array. `None`, with nothing done, when
+    /// only the prelude's can tell.
+    pub(crate) fn array_step(&mut self, iterator: Val) -> Result<Option<Val>, RunError> {
+        let Some((items, at, start)) = self.plain_steps(iterator, super::PLAIN_ARRAY_ITERATOR) else {
+            return Ok(None);
+        };
+        let ended = match items.unpack() {
+            V::Undefined => true,
+            V::Array(index) => at >= self.array(index)?.len,
+            _ => return Ok(None),
+        };
+        if ended {
+            let result = self.iterator_result(Val::UNDEFINED, true);
+            if result.is_some() {
+                self.slots.data[start] = Val::UNDEFINED;
+            }
+            return Ok(result);
+        }
+        let kind = self.slots.data[start + 2].as_num().unwrap_or(0.0);
+        let index = Val::count(at);
+        let item = if kind == 1.0 {
+            index
+        } else {
+            // A hole or an accessor is the prelude's to read.
+            let Some(value) = self.array_element(items, index) else {
+                return Ok(None);
+            };
+            if kind == 0.0 { value } else { self.new_array([index, value].into_iter())? }
+        };
+        let result = self.iterator_result(item, false);
+        if result.is_some() {
+            self.slots.data[start + 1] = Val::count(at + 1);
+        }
+        Ok(result)
+    }
+
+    /// `next()` of `iterator`, a string's, likewise.
+    pub(crate) fn string_step(&mut self, pool: Pool<'_>, iterator: Val) -> Result<Option<Val>, RunError> {
+        let Some((text, at, start)) = self.plain_steps(iterator, super::PLAIN_STRING_ITERATOR) else {
+            return Ok(None);
+        };
+        let (from, mut size, mut s) = (at as usize, 0, None);
+        if let V::Str(own) = text.unpack() {
+            let units = crate::value::units(pool, self, own);
+            let half = |at: usize, first: u16| units.get(at).is_some_and(|unit| unit & 0xfc00 == first);
+            if from < units.len() {
+                size = 1 + usize::from(half(from, 0xd800) && half(from + 1, 0xdc00));
+                s = Some(own);
+            }
+        } else if text != Val::UNDEFINED {
+            return Ok(None);
+        }
+        let result = match s {
+            Some(s) => {
+                let item = self.substring(pool, s, from, from + size)?;
+                self.iterator_result(item, false)
+            }
+            None => self.iterator_result(Val::UNDEFINED, true),
+        };
+        if result.is_some() {
+            match s {
+                Some(_) => self.slots.data[start + 1] = Val::count(at + size as u32),
+                None => self.slots.data[start] = Val::UNDEFINED,
+            }
+        }
+        Ok(result)
+    }
+
     /// `next()` of `iterator`, a `Map`'s (`stride` 2) or a `Set`'s (1), as the prelude's
     /// `stepCollection` has it. `None`, with nothing done, when it is not one.
     pub(crate) fn collection_step(&mut self, pool: Pool<'_>, iterator: Val, stride: u32) -> Result<Option<Val>, RunError> {

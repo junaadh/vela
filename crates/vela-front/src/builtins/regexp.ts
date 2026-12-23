@@ -739,7 +739,7 @@ class RegExpStringIterator extends IteratorBase<unknown> {
     hide(this, matchStateSlot, isGlobal ? (unicode ? 3 : 2) : 1);
   }
   next(): IteratorResult<unknown> {
-    const state = this[matchStateSlot];
+    const state = hasSlot(this, matchStateSlot) ? this[matchStateSlot] : undefined;
     if (state === undefined) {
       throw new TypeError("Method %RegExpStringIterator%.prototype.next called on incompatible receiver " + describeReceiver(this));
     }

@@ -539,7 +539,9 @@ struct DateNumeric {
     to_primitive: Val,
 }
 
-const INTRINSICS: usize = 103;
+/// An iterator `""[Symbol.iterator]()` made, for its structure.
+const PLAIN_STRING_ITERATOR: usize = 103;
+const INTRINSICS: usize = 104;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
 /// 32-element `Default` impl).

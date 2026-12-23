@@ -311,6 +311,13 @@ fn names_nothing_declares() {
 }
 
 #[test]
+fn built_in_iterators_step_in_the_vm() {
+    agree_with_file("iterator_steps.cjs");
+    agree_with_file("iterator_receivers.cjs");
+    agree_with_file("iterator_helper_sources.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");
