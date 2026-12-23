@@ -2582,14 +2582,15 @@ impl<'a> FunctionLowering<'a> {
                 array: r(array),
                 src: r(src),
             },
-            Op::CallSpread { callee, this, args } => {
+            Op::CallSpread { callee, this, args, lead } => {
                 let start = self.out.operands.len() as u32;
                 self.out.operands.extend([
                     u32::from(r(callee)),
                     u32::from(r(this)),
                     u32::from(r(args)),
-                    0,
+                    lead.len() as u32,
                 ]);
+                self.out.operands.extend(lead.iter().map(|reg| u32::from(r(reg))));
                 Insn::CallSpread { dst, args: start }
             }
             Op::CallForward { callee, this, given } => {
@@ -2870,8 +2871,11 @@ fn operands(op: &Op, mut each: impl FnMut(Reg)) {
         | Op::CopyProps {
             target: a, src: b, ..
         } => [*a, *b].into_iter().for_each(each),
-        Op::CallSpread { callee, this, args: last } | Op::CallForward { callee, this, given: last } => {
-            [*callee, *this, *last].into_iter().for_each(each)
+        Op::CallSpread { callee, this, args, lead } => {
+            [*callee, *this, *args].into_iter().chain(lead.iter().copied()).for_each(each)
+        }
+        Op::CallForward { callee, this, given } => {
+            [*callee, *this, *given].into_iter().for_each(each)
         }
         Op::CallMethodSpread { object, args, .. } => [*object, *args].into_iter().for_each(each),
         Op::Intrinsics(regs) | Op::NewArray(regs) => regs.iter().copied().for_each(each),

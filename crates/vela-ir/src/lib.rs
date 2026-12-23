@@ -538,9 +538,9 @@ pub enum Op {
     /// Appends what `...iterable` spreads (an array's elements, a string's code units),
     /// failing on anything else. The result is the array.
     ArrayExtend(Reg, Reg),
-    /// Calls `callee` (a function, or a class's constructor) with receiver `this` and the
-    /// elements of array `args` as arguments: `f(...xs)`.
-    CallSpread { callee: Reg, this: Reg, args: Reg },
+    /// Calls `callee` (a function, or a class's constructor) with receiver `this`, `lead`
+    /// arguments first, and the elements of array `args` after: `f(a, b, ...xs)`.
+    CallSpread { callee: Reg, this: Reg, args: Reg, lead: Vec<Reg> },
     /// Before the call `super(...)` makes, its arguments read: the call initializes this
     /// object. Without it `Error`, callable without `new`, would make another.
     ArmSuper,
@@ -941,8 +941,13 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     Op::ArrayPush(a, b) | Op::ArrayExtend(a, b) => {
                         (vec![*a, *b], Some(Type::Value), Type::Value)
                     }
-                    Op::CallSpread { callee, this, args: last } | Op::CallForward { callee, this, given: last } => {
-                        (vec![*callee, *this, *last], Some(Type::Value), Type::Value)
+                    Op::CallSpread { callee, this, args, lead } => {
+                        let mut operands = vec![*callee, *this, *args];
+                        operands.extend(lead);
+                        (operands, Some(Type::Value), Type::Value)
+                    }
+                    Op::CallForward { callee, this, given } => {
+                        (vec![*callee, *this, *given], Some(Type::Value), Type::Value)
                     }
                     Op::Intrinsics(classes) => (classes.clone(), Some(Type::Value), Type::Value),
                     Op::CallMethodSpread { object, args, .. } => {

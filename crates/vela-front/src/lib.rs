@@ -4453,7 +4453,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                     params: vec![(callee, Type::Value), (this, Type::Value), (args, Type::Value)],
                     instructions: vec![Instruction {
                         dst: result,
-                        op: Op::CallSpread { callee, this, args },
+                        op: Op::CallSpread { callee, this, args, lead: Vec::new() },
                         loc: Loc::default(),
                     }],
                     terminator: Terminator::Return(result),
@@ -9962,6 +9962,7 @@ impl<'a> Builder<'a> {
                     callee: parent,
                     this,
                     args,
+                    lead: Vec::new(),
                 });
                 child.derived_ctor = true;
                 let this = child.super_result(this, result);
@@ -10039,11 +10040,33 @@ impl<'a> Builder<'a> {
             }
         }
         let op = if has_spread(args) {
-            let array = self.call_array(args)?;
-            Op::CallSpread {
-                callee,
-                this,
-                args: array,
+            if let Some((last, before)) = args.split_last()
+                && last.spread.is_some()
+                && !has_spread(before)
+            {
+                let mut lead = Vec::with_capacity(before.len());
+                for arg in before {
+                    let ExprValue { reg, ty } = self.expr(&arg.expr)?;
+                    if !self.live.iter().any(|&(live, _)| live == reg) {
+                        self.live.push((reg, ty));
+                    }
+                    lead.push(reg);
+                }
+                let array = self.expr(&last.expr)?.reg;
+                Op::CallSpread {
+                    callee,
+                    this,
+                    args: array,
+                    lead,
+                }
+            } else {
+                let array = self.call_array(args)?;
+                Op::CallSpread {
+                    callee,
+                    this,
+                    args: array,
+                    lead: Vec::new(),
+                }
             }
         } else {
             let args = self.arguments(args)?;
@@ -10081,6 +10104,7 @@ impl<'a> Builder<'a> {
                 callee,
                 this,
                 args: array,
+                lead: Vec::new(),
             }
         } else {
             let args = self.arguments(args)?;
@@ -11023,6 +11047,7 @@ impl<'a> Builder<'a> {
                         callee,
                         this: object,
                         args: regs[0],
+                        lead: Vec::new(),
                     })
                 } else {
                     self.emit(Op::CallThis {

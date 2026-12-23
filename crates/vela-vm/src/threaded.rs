@@ -3464,13 +3464,23 @@ handlers! {
             w!(dst, Val::TRUE);
             next!(pc + 1)
         }
-        // What every pass of a `for...in` asks: over an object, no delete since says yes.
-        if ops[at] == crate::native::id::FOR_IN_STILL
-            && r!(ops[at + 2]).as_array().is_none()
-            && r!(ops[at + 4]).as_num() == Some(cx.vm.heap.deletions as f64)
-        {
-            w!(dst, Val::TRUE);
+        if ops[at] == crate::native::id::DELETIONS {
+            w!(dst, Val::num(cx.vm.heap.deletions as f64));
             next!(pc + 1)
+        }
+        // What every pass of a `for...in` asks: direct call without building `native_args`.
+        if ops[at] == crate::native::id::FOR_IN_STILL && len >= 3 {
+            let target = r!(ops[at + 2]);
+            let name = r!(ops[at + 3]);
+            if let Some(deletions) = r!(ops[at + 4]).as_num() {
+                match cx.vm.heap.for_in_still(cx.program.pool(), target, name, deletions) {
+                    Ok(still) => {
+                        w!(dst, Val::bool(still));
+                        next!(pc + 1)
+                    }
+                    Err(error) => accessor_or_fail!(error, u32::from(dst)),
+                }
+            }
         }
         let mut values = core::mem::take(&mut cx.vm.native_args);
         values.clear();

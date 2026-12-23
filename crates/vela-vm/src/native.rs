@@ -1141,10 +1141,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             }
         }
         // `for...in`: own and inherited enumerable keys; nothing for `null` and `undefined`.
-        id::FOR_IN_KEYS => {
-            let keys = heap.for_in_keys(pool, arg(0))?;
-            heap.new_array(keys.into_iter())
-        }
+        id::FOR_IN_KEYS => heap.for_in_keys_array(pool, arg(0)),
         // `forInStill(object, key, deletions)`: whether the loop still visits `key`.
         id::FOR_IN_STILL => Ok(Val::bool(heap.for_in_still(pool, arg(0), arg(1), num(heap, 2)?)?)),
         id::DELETIONS => Ok(Val::num(heap.deletions as f64)),

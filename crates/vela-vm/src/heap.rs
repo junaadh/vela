@@ -5250,6 +5250,13 @@ impl Heap {
         array
     }
 
+    /// Decimal string for array or string index `i`, without allocating a temporary `Vec`.
+    fn index_string(&mut self, i: usize) -> Result<Val, RunError> {
+        let mut buf = [0u8; 32];
+        let digits = integer(i as i64, &mut buf);
+        self.alloc_bytes(digits)
+    }
+
     /// `Object.entries(value)` (`entries`) or `Object.values(value)` of an array of elements
     /// alone, or of an object whose properties are all enumerable data, in order. `None` for the library to do the rest.
     pub(crate) fn object_items(&mut self, pool: Pool<'_>, value: Val, entries: bool) -> Result<Option<Val>, RunError> {
@@ -5260,11 +5267,8 @@ impl Heap {
             }
             let mut items = self.elements(index).to_vec();
             if entries {
-                let mut name = Vec::new();
                 for (i, item) in items.iter_mut().enumerate() {
-                    name.clear();
-                    number_units(i as f64, &mut name);
-                    let key = self.alloc_str(&name)?;
+                    let key = self.index_string(i)?;
                     *item = self.new_array([key, *item].into_iter())?;
                 }
             }
@@ -5278,17 +5282,32 @@ impl Heap {
         if !plain || count != self.shapes.len(rec.shape) as usize || self.slots.data[start..start + count].contains(&Val::UNINIT) {
             return Ok(None);
         }
-        // Copied out first: a new array may move the slots.
-        let mut items = self.slots.data[start..start + count].to_vec();
+        let V::Object(index) = value.unpack() else {
+            return Ok(None);
+        };
+        let shape = rec.shape;
+        // Nothing is collected before an instruction ends, so the pairs need no root meanwhile.
+        let out = self.new_array((0..count).map(|_| Val::UNDEFINED))?;
+        let V::Array(out_index) = out.unpack() else {
+            return Ok(Some(out));
+        };
         if entries {
-            for (i, item) in items.iter_mut().enumerate() {
-                let Some(&key) = self.shapes.listing(rec.shape).as_ref().and_then(|listing| listing.keys.get(i)) else {
+            for i in 0..count {
+                let Some(&key) = self.shapes.listing(shape).as_ref().and_then(|listing| listing.keys.get(i)) else {
                     return Ok(None);
                 };
-                *item = self.new_array([key, *item].into_iter())?;
+                let src_start = self.objects.items[index as usize].start as usize;
+                let val = self.slots.data[src_start + i];
+                let pair = self.new_array([key, val].into_iter())?;
+                let dst_start = self.arrays.items[out_index as usize].start as usize;
+                self.slots.data[dst_start + i] = pair;
             }
+        } else {
+            let src_start = self.objects.items[index as usize].start as usize;
+            let dst_start = self.arrays.items[out_index as usize].start as usize;
+            self.slots.data.copy_within(src_start..src_start + count, dst_start);
         }
-        self.new_array(items.into_iter()).map(Some)
+        Ok(Some(out))
     }
 
     /// `Object.getOwnPropertyNames(value)` (`all`), or its enumerable ones
@@ -5319,21 +5338,20 @@ impl Heap {
                         (all || flags & shape::ENUMERABLE != 0) && !self.is_symbol_atom(atom)
                     })
                     .map(|&(atom, _)| atom);
+                let mut buf = Vec::new();
                 for (atom, _) in self.key_order(pool, listed) {
-                    let name = self.atoms.name(pool, atom).to_vec();
-                    keys.push(self.alloc_str(&name)?);
+                    buf.clear();
+                    buf.extend_from_slice(self.atoms.name(pool, atom));
+                    keys.push(self.alloc_str(&buf)?);
                 }
             }
             V::Str(s) => {
                 let len = units(pool, self, s).len();
                 for i in 0..len {
-                    let mut name = Vec::new();
-                    number_units(i as f64, &mut name);
-                    keys.push(self.alloc_str(&name)?);
+                    keys.push(self.index_string(i)?);
                 }
                 if all {
-                    let length: Vec<u16> = "length".encode_utf16().collect();
-                    keys.push(self.alloc_str(&length)?);
+                    keys.push(self.alloc_bytes(b"length")?);
                 }
             }
             V::Array(index) => {
@@ -5342,10 +5360,6 @@ impl Heap {
                 let start = rec.start;
                 let props = rec.props;
                 let index_props = rec.flags & INDEX_PROPS != 0;
-                let mut holes = Vec::with_capacity(len as usize);
-                for i in 0..len {
-                    holes.push(self.slots.data[(start + i) as usize] == Val::HOLE);
-                }
                 // The indexes there, in order: the element's slot is a hole.
                 let mut described = Vec::new();
                 if index_props && props != NO_OBJECT {
@@ -5364,21 +5378,16 @@ impl Heap {
                 for i in 0..len {
                     if at < described.len() && described[at] == i {
                         at += 1;
-                    } else if holes[i as usize] {
+                    } else if self.slots.data[(start + i) as usize] == Val::HOLE {
                         continue;
                     }
-                    let mut name = Vec::new();
-                    number_units(i as f64, &mut name);
-                    keys.push(self.alloc_str(&name)?);
+                    keys.push(self.index_string(i as usize)?);
                 }
                 for &i in &described[at..] {
-                    let mut name = Vec::new();
-                    number_units(i as f64, &mut name);
-                    keys.push(self.alloc_str(&name)?);
+                    keys.push(self.index_string(i as usize)?);
                 }
                 if all {
-                    let length: Vec<u16> = "length".encode_utf16().collect();
-                    keys.push(self.alloc_str(&length)?);
+                    keys.push(self.alloc_bytes(b"length")?);
                 }
                 if props != NO_OBJECT {
                     let named = self.own_names(pool, Val::object(props), all)?;
@@ -5399,6 +5408,40 @@ impl Heap {
             _ => {}
         }
         Ok(keys)
+    }
+
+    /// Array of keys for `for (k in value)`: reuses `keys_array` directly when `value` is a
+    /// non-proxy object or array whose prototypes are all plain objects with no enumerable keys.
+    pub(crate) fn for_in_keys_array(&mut self, pool: Pool<'_>, value: Val) -> Result<Val, RunError> {
+        if matches!(value.unpack(), V::Object(_) | V::Array(_)) && self.proxy_id(value).is_none() {
+            let mut current = self.prototype_of(pool, value)?;
+            let mut empty_protos = true;
+            loop {
+                match current.unpack() {
+                    V::Null | V::Undefined => break,
+                    V::Object(_) => {
+                        let Some((_, listing)) = self.listed(pool, current)? else {
+                            empty_protos = false;
+                            break;
+                        };
+                        if !listing.keys.is_empty() {
+                            empty_protos = false;
+                            break;
+                        }
+                        current = self.prototype_of(pool, current)?;
+                    }
+                    _ => {
+                        empty_protos = false;
+                        break;
+                    }
+                }
+            }
+            if empty_protos {
+                return self.keys_array(pool, value);
+            }
+        }
+        let keys = self.for_in_keys(pool, value)?;
+        self.new_array(keys.into_iter())
     }
 
     /// What `for (k in value)` visits: own enumerable keys, then each prototype's, in
@@ -7023,7 +7066,24 @@ impl Heap {
     #[inline(always)]
     pub(crate) fn element(&self, target: Val, key: Val) -> Option<Val> {
         match target.unpack() {
-            V::Array(_) => self.array_element(target, key),
+            V::Array(_) => self.array_element(target, key).or_else(|| {
+                let V::Str(S::Short(text)) = key.unpack() else {
+                    return None;
+                };
+                let bytes = text.bytes();
+                if bytes.is_empty() || (bytes.len() > 1 && bytes[0] == b'0') {
+                    return None;
+                }
+                let mut n = 0u32;
+                for &b in bytes {
+                    let d = b.checked_sub(b'0')?;
+                    if d >= 10 {
+                        return None;
+                    }
+                    n = n * 10 + u32::from(d);
+                }
+                self.array_element(target, Val::int(n as i32))
+            }),
             V::Object(_) if matches!(key.unpack(), V::Str(_) | V::Symbol(_)) => {
                 self.get_computed_cached(target, key)
             }

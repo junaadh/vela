@@ -481,11 +481,14 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
             this: reg(required(&mut parts)?)?,
             given: reg(required(&mut parts)?)?,
         },
-        "call_spread" => Op::CallSpread {
-            callee: reg(required(&mut parts)?)?,
-            this: reg(required(&mut parts)?)?,
-            args: reg(required(&mut parts)?)?,
-        },
+        "call_spread" => {
+            return Ok(Op::CallSpread {
+                callee: reg(required(&mut parts)?)?,
+                this: reg(required(&mut parts)?)?,
+                args: reg(required(&mut parts)?)?,
+                lead: parts.map(reg).collect::<Result<_, _>>()?,
+            });
+        }
         "new_object_proto" => Op::NewObjectProto(reg(required(&mut parts)?)?),
         "new_instance" => Op::NewInstance(reg(required(&mut parts)?)?, reg(required(&mut parts)?)?),
         "make_class" => Op::MakeClass(reg(required(&mut parts)?)?),
@@ -824,8 +827,9 @@ fn write_op(out: &mut String, op: &Op) {
                 Op::CallForward { callee, this, given } => {
                     write!(out, "call_forward %{} %{} %{}", callee.0, this.0, given.0).unwrap()
                 }
-                Op::CallSpread { callee, this, args } => {
-                    write!(out, "call_spread %{} %{} %{}", callee.0, this.0, args.0).unwrap()
+                Op::CallSpread { callee, this, args, lead } => {
+                    write!(out, "call_spread %{} %{} %{}", callee.0, this.0, args.0).unwrap();
+                    write_regs(out, lead);
                 }
                 Op::NewObjectProto(proto) => write!(out, "new_object_proto %{}", proto.0).unwrap(),
                 Op::NewInstance(callee, proto) => {

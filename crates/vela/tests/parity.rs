@@ -972,6 +972,7 @@ fn web_classes_have_nodes_shapes() {
 fn deletes_and_for_in_match_node() {
     agree_with_file("deletes_and_for_in.cjs");
     agree_with_file("objects_spread.cjs");
+    agree_with_file("spread_lead_and_keys.cjs");
 }
 
 /// Every operation on every kind of array, and what each refuses.

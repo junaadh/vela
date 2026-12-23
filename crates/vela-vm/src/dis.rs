@@ -261,7 +261,12 @@ impl Line<'_> {
                 let callee = self.r(p.operands[args as usize]);
                 let this = self.r(p.operands[args as usize + 1]);
                 let array = self.r(p.operands[args as usize + 2]);
-                op("call.spread", format!("r{dst}, {callee} this {this} (...{array})"))
+                if p.operands[args as usize + 3] == 0 {
+                    op("call.spread", format!("r{dst}, {callee} this {this} (...{array})"))
+                } else {
+                    let lead = self.list(args + 3, "r");
+                    op("call.spread", format!("r{dst}, {callee} this {this} {lead} (...{array})"))
+                }
             }
             NewObjectProto { dst, proto, callee, .. } if callee == crate::load::NO_CALLEE => {
                 op("new.object", format!("r{dst}, proto r{proto}"))

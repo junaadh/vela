@@ -3663,7 +3663,7 @@ impl Vm {
         Ok(Made::Entered { pc, base, top })
     }
 
-    /// `call.spread`, whose operands at `args` are `[callee, this, array, 0]`.
+    /// `call.spread`, whose operands at `args` are `[callee, this, array, lead_count, lead...]`.
     #[allow(clippy::too_many_arguments)]
     fn call_spread(
         &mut self,
@@ -3676,8 +3676,15 @@ impl Vm {
         top: usize,
         ret_pc: usize,
     ) -> Result<Made, RunError> {
-        let operand = |at: usize| self.regs[base + program.operands[args as usize + at] as usize];
-        let (callee, this, array) = (operand(0), operand(1), operand(2));
+        let ops = &program.operands;
+        let at = args as usize;
+        let (callee, this, array) = (
+            self.regs[base + ops[at] as usize],
+            self.regs[base + ops[at + 1] as usize],
+            self.regs[base + ops[at + 2] as usize],
+        );
+        let lead_len = ops[at + 3] as usize;
+        let lead = &ops[at + 4..at + 4 + lead_len];
         if self.heap.needs_new(callee) {
             return Err(RunError::Fault(Fault::NeedsNew));
         }
@@ -3690,7 +3697,12 @@ impl Vm {
         }
         let constructs = !armed && self.heap.class_call(callee) == Some(ClassCall::Construct);
         if !armed && !constructs {
-            let argc = self.pass_spread(program, array, top)?;
+            let spread = self.pass_spread(program, array, top + lead_len)?;
+            self.reserve(top + lead_len);
+            for (i, &slot) in lead.iter().enumerate() {
+                self.regs[top + i] = self.regs[base + slot as usize];
+            }
+            let argc = lead_len + spread;
             // `Date.call(x)` is `Date()`.
             let this = if self.heap.class_call(callee).is_some() { Val::UNDEFINED } else { this };
             let callee = self.heap.constructor(callee).unwrap_or(callee);
@@ -3701,6 +3713,7 @@ impl Vm {
         values.clear();
         // `construct(class, ...args)`.
         values.extend(constructs.then_some(callee));
+        values.extend(lead.iter().map(|&slot| self.regs[base + slot as usize]));
         let spread = self.heap.spread_values(program.pool(), array, &mut values);
         let (callee, this) =
             if constructs { (self.heap.intrinsics[heap::CONSTRUCT], Val::UNDEFINED) } else { (callee, this) };
