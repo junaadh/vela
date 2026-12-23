@@ -14,6 +14,7 @@ mod jsdoc;
 mod late;
 mod packages;
 mod desugar;
+mod with;
 mod modules;
 mod names;
 mod sources;
@@ -621,6 +622,7 @@ impl Sources {
         if source.name.starts_with("host:") {
             desugar::lazy_primordials(&mut body);
         }
+        source.wants_prelude |= with::lower(&mut body, !source.sloppy);
         let desugared = desugar::patterns(&mut body, iteration, !source.sloppy)
             .map_err(|(span, message)| source.error(Some(span), message))?;
         source.lengths = desugared.lengths;
@@ -660,6 +662,7 @@ impl Source {
         let mut module = ast::Module { span: script.span, body, shebang: None };
         jsdoc::apply(&mut module, &comments);
         let mut body = module.body;
+        with::lower(&mut body, !self.sloppy);
         desugar::patterns(&mut body, true, !self.sloppy).map_err(|(span, message)| self.error(Some(span), message))?;
         // What linking rewrites in a file read this way: direct `eval` of a literal.
         if self.dynamic {
@@ -1229,6 +1232,8 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%sync_script", "syncScript"),
     ("%template_object", "templateObjectGlobal"),
     ("%super_set", "superSetGlobal"),
+    ("%with_object", "withObject"),
+    ("%with_target", "withTarget"),
 ];
 
 fn mentions_prelude(text: &str) -> bool {
@@ -8100,12 +8105,12 @@ impl<'a> Builder<'a> {
         };
         let place = self.place(&assignment.left, assignment)?;
         let outer = self.loc;
+        let right = self.expr(&assignment.right)?;
         if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) = &assignment.left {
             self.loc = self.context.source.locate(member.prop.span()).unwrap_or(outer);
         }
         let current = self.load(&place)?;
         self.loc = outer;
-        let right = self.expr(&assignment.right)?;
         // Where V8 places it: at the right operand's position.
         self.loc = self.context.source.position(&assignment.right).unwrap_or(outer);
         let (op, ty) = self.binary(op, current, right, assignment)?;
@@ -10016,6 +10021,17 @@ impl<'a> Builder<'a> {
                 let this = self.expr(&this.expr)?.reg;
                 self.call_with_this(callee, this, rest)
             }
+            "%with_has" => {
+                let [object, text] = args else {
+                    return Err(self.error(name, "%with_has needs an object and a name"));
+                };
+                let ast::Expr::Lit(ast::Lit::Str(text)) = &*text.expr else {
+                    return Err(self.error(name, "%with_has needs a literal name"));
+                };
+                let text = text.value.to_string_lossy().encode_utf16().collect();
+                let object = self.expr(&object.expr)?.reg;
+                Ok(self.value(Op::WithHas(object, text), Type::Boolean))
+            }
             "%is_array" => {
                 let value = self.expr(&args[0].expr)?.reg;
                 let op = Op::Native {
@@ -10033,7 +10049,8 @@ impl<'a> Builder<'a> {
                 Ok(self.value(op, Type::Value))
             }
             // The prelude's iterator helpers, called with `this` undefined.
-            "%iterable" | "%get_iterator" | "%arguments_object" | "%mapped_arguments" | "%arguments_view" | "%sync_parameter" => {
+            "%iterable" | "%get_iterator" | "%arguments_object" | "%mapped_arguments" | "%arguments_view" | "%sync_parameter" | "%with_object"
+            | "%with_target" => {
                 let (op, _) = self.read(name)?;
                 let callee = self.value(op, Type::Value).reg;
                 let this = self.value(Op::Undefined, Type::Value).reg;
@@ -10106,7 +10123,7 @@ impl<'a> Builder<'a> {
                 Ok(self.value(Op::Resume(generator, value, mode), Type::Value))
             }
             // `__vela_call(f, thisArg, ...args)`: `f` called with `this` = `thisArg`.
-            "__vela_call" => {
+            "__vela_call" | "%with_call" => {
                 let [callee, this, rest @ ..] = args else {
                     return Err(self.error(name, "__vela_call needs a function and a receiver"));
                 };

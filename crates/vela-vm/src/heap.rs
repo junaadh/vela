@@ -493,6 +493,9 @@ pub(crate) const TO_PRIMITIVE_REST: usize = 99;
 /// The private symbols a wrapper object and a regular expression keep what they are under.
 const PRIMITIVE_SLOT: usize = 108;
 const REGEXP_MATCHER: usize = 109;
+/// The prelude's `withHas` and `Symbol.unscopables`, for `with`.
+const WITH_HAS: usize = 110;
+const UNSCOPABLES_SYMBOL: usize = 111;
 /// `Date.prototype`'s guard and private time slot, for `Heap::json_plain`.
 const DATE_GUARD: usize = 100;
 const DATE_VALUE: usize = 101;
@@ -580,7 +583,9 @@ const BOUND_CTOR_TEMPLATE: usize = 105;
 const BOUND_ARROW_TEMPLATE: usize = 106;
 /// The prelude's `setArrayLength`.
 const SET_ARRAY_LENGTH: usize = 107;
-const INTRINSICS: usize = 110;
+const INTRINSICS: usize = 112;
+/// The most bytes `concat_few` joins on the stack.
+const FEW: usize = 96;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
 /// 32-element `Default` impl).
@@ -1645,12 +1650,12 @@ impl Heap {
         }
         let mut texts = [empty; MOST];
         let texts = &mut texts[..parts.len()];
+            let (mut digits, mut scratch) = (ryu_js::Buffer::new(), [0; 32]);
         let mut total = 0;
         let mut wide = false;
         let mut first_len = 0;
         for (at, (text, &part)) in texts.iter_mut().zip(parts).enumerate() {
             *text = if matches!(part.unpack(), V::Str(_)) { part } else { self.concat(pool, empty, part)? };
-            let (mut digits, mut scratch) = (ryu_js::Buffer::new(), [0; 32]);
             let piece = Piece::of(self, *text, &mut digits, &mut scratch);
             total += piece.len(pool);
             wide |= !piece.narrow(self, pool);
@@ -1666,12 +1671,12 @@ impl Heap {
                 text = self.concat(pool, text, part)?;
             }
             return Ok(text);
+            let (mut digits, mut scratch) = (ryu_js::Buffer::new(), [0; 32]);
         }
         let block = self.new_block(total, wide)?;
         self.blocks.items[block as usize].used = total as u32;
         let mut at = self.blocks.items[block as usize].start as usize;
         for &text in &*texts {
-            let (mut digits, mut scratch) = (ryu_js::Buffer::new(), [0; 32]);
             let piece = Piece::of(self, text, &mut digits, &mut scratch);
             piece.copy_to(self, pool, wide, at);
             at += piece.len(pool);
@@ -3845,6 +3850,37 @@ impl Heap {
                 }
             }
         }
+    }
+
+    /// Whether `target`, a `with`'s object, is asked for `atom`. Answered here for plain
+    /// objects without `[Symbol.unscopables]`; the prelude's `withHas` does the rest.
+    pub(crate) fn with_has(&mut self, pool: Pool<'_>, target: Val, atom: u32) -> Result<bool, RunError> {
+        if let Some(found) = self.plain_with_has(pool, target, atom)? {
+            return Ok(found);
+        }
+        let name = self.atom_to_val(pool, atom)?;
+        self.pending = Some(Pending::call(self.intrinsics[WITH_HAS], Val::UNDEFINED, &[target, name]));
+        Err(RunError::Fault(Fault::AccessorCall))
+    }
+
+    fn plain_with_has(&mut self, pool: Pool<'_>, target: Val, atom: u32) -> Result<Option<bool>, RunError> {
+        let V::Object(index) = target.unpack() else { return Ok(None) };
+        let unscopables = self.key(pool, self.intrinsics[UNSCOPABLES_SYMBOL])?;
+        let first = self.object(index)?.shape;
+        if self.chain_has_array(first) || self.typed_index(pool, target, atom).is_some() {
+            return Ok(None);
+        }
+        let (mut found, mut hides, mut holder) = (false, false, index);
+        while holder != NO_PROTO {
+            let rec = self.object(holder)?;
+            if rec.proxy != NO_PROXY {
+                return Ok(None);
+            }
+            found |= self.shapes.slot(rec.shape, atom).is_some();
+            hides |= self.shapes.slot(rec.shape, unscopables).is_some();
+            holder = self.shapes.proto(rec.shape);
+        }
+        Ok(if found && hides { None } else { Some(found) })
     }
 
     /// Whether `proxy` has `atom`: its trap says, which the instruction then calls.

@@ -2112,6 +2112,21 @@ handler! {
 
 handler! {
     #[inline(never)]
+    fn op_with_has_slow(code, pc, cx) {
+        decode!(Insn::WithHas { dst, site });
+        check!(dst);
+        let pool = cx.program.pool();
+        let s = cx.vm.sites[site as usize];
+        match cx.vm.heap.with_has(pool, r!(s.obj), s.atom) {
+            Ok(found) => w!(dst, Val::bool(found)),
+            Err(error) => fail!(error),
+        }
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    #[inline(never)]
     fn op_has_prop_slow(code, pc, cx) {
         decode!(Insn::HasProp { dst, key, obj });
         check!(dst, key, obj);
@@ -2514,6 +2529,11 @@ handlers! {
     HasProp { dst, key, obj } => fn op_has_prop(code, pc, cx) {
         let _ = (dst, key, obj);
         slow!(op_has_prop_slow)
+    }
+
+    WithHas { dst, site } => fn op_with_has(code, pc, cx) {
+        let _ = (dst, site);
+        slow!(op_with_has_slow)
     }
 
     Undef { dst } => fn op_undef(code, pc, cx) {

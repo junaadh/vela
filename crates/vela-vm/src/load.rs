@@ -192,6 +192,8 @@ pub(crate) enum Insn {
     PrivateAdd { obj: u16, key: u16, src: u16 },
     /// `key in obj`.
     HasProp { dst: u16, key: u16, obj: u16 },
+    /// Whether a `with`'s object is asked for the site's name.
+    WithHas { dst: u16, site: u32 },
     /// `items`: `[len, slots...]`.
     NewArray { dst: u16, items: u32 },
     /// `args`: `[site, len, slots...]`; the site names the object and the method.
@@ -365,6 +367,7 @@ impl Insn {
             | GetIndex { dst, .. }
             | PrivateGet { dst, .. }
             | HasProp { dst, .. }
+            | WithHas { dst, .. }
             | NewArray { dst, .. }
             | CallMethod { dst, .. }
             | GetFree { dst, .. }
@@ -1511,6 +1514,7 @@ impl Shift {
                 | SetGlobal { cell: _, .. }
                 | GetGlobal { cell: _, .. }
                 | GetProp { site: _, .. }
+                | WithHas { site: _, .. }
                 | SetProp { site: _, .. }
                 | DefineProp { site: _, .. } => {}
                 Undef { .. } | Null { .. } | Bool { .. } | ShortStr { .. } | Move { .. } | Add { .. } | AddNum { .. } | AddStr { .. }
@@ -2425,6 +2429,11 @@ impl<'a> FunctionLowering<'a> {
                 let site = self.out.site(obj, name);
                 Insn::GetProp { dst, site }
             }
+            Op::WithHas(object, name) => {
+                let obj = r(object);
+                let site = self.out.site(obj, name);
+                Insn::WithHas { dst, site }
+            }
             Op::DefineProp(object, name, value) => {
                 let (obj, src) = (r(object), r(value));
                 let site = self.out.site(obj, name);
@@ -2845,6 +2854,7 @@ fn operands(op: &Op, mut each: impl FnMut(Reg)) {
         | Op::SetProp(a, _, b)
         | Op::DefineProp(a, _, b) => [*a, *b].into_iter().for_each(each),
         Op::GetProp(a, _)
+        | Op::WithHas(a, _)
         | Op::NewPrototype(a)
         | Op::IterLen(a)
         | Op::NewObjectProto(a)
@@ -3474,6 +3484,7 @@ fn foldable(op: &Op) -> Option<Fold> {
         | Op::LooseEq(..)
         | Op::InstanceOf(..)
         | Op::HasProp(..)
+        | Op::WithHas(..)
         | Op::GetProp(..)
         | Op::GetIndex(..)
         | Op::NewArray(..)

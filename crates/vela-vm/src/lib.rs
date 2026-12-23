@@ -5067,6 +5067,7 @@ impl Vm {
                 | Insn::GetIndex { dst, .. }
                 | Insn::PrivateGet { dst, .. }
                 | Insn::HasProp { dst, .. }
+                | Insn::WithHas { dst, .. }
                 | Insn::Native { dst, .. }
                 | Insn::InstanceOf { dst, .. },
             ) => (u32::from(dst), here + 1),
@@ -6989,6 +6990,10 @@ impl Vm {
                 Insn::PrivateGet { dst, obj, key } => r!(dst) = self.heap.private_get(pool, r!(obj), r!(key))?,
                 Insn::PrivateSet { obj, key, src } => self.heap.private_set(pool, r!(obj), r!(key), r!(src))?,
                 Insn::PrivateAdd { obj, key, src } => self.heap.private_add(pool, r!(obj), r!(key), r!(src), false)?,
+                Insn::WithHas { dst, site } => {
+                    let site = self.sites[site as usize];
+                    r!(dst) = Val::bool(self.heap.with_has(pool, r!(site.obj), site.atom)?);
+                }
                 Insn::HasProp { dst, key, obj } => {
                     let (target, key) = (r!(obj), r!(key));
                     let key = if target.converts() { self.index_key(program.pool(), here, base, top, key)? } else { key };

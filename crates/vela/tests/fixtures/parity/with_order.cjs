@@ -1,0 +1,34 @@
+// When a `with` object is asked for a name, as V8 orders it.
+const lines = [];
+const mk = (o, log) => new Proxy(o, { has(t, k) { if (k !== 'log') log.push('has ' + String(k)); return k in t && k !== 'log'; }, get(t, k) { log.push('get ' + String(k)); return t[k]; }, set(t, k, v, r) { log.push('set ' + String(k)); t[k] = v; return true; }, deleteProperty(t, k) { log.push('del ' + k); return delete t[k]; }, getOwnPropertyDescriptor(t,k){ log.push('gopd '+String(k)); return Reflect.getOwnPropertyDescriptor(t,k);}, defineProperty(t,k,d){ log.push('def '+String(k)); return Reflect.defineProperty(t,k,d);} });
+const run = (name, f) => { const log = []; const p = mk({ a: 1, f() {}, u: undefined }, log); let r; try { r = f(p, log); } catch (e) { r = e.name + ': ' + e.message; } lines.push([name, log.join(', '), r]); };
+run('read', (p, log) => { with (p) a; });
+run('typeof', (p, log) => { with (p) return typeof a; });
+run('typeof none', (p, log) => { with (p) return typeof nn; });
+run('assign', (p, log) => { with (p) a = (log.push('rhs'), 2); });
+run('compound', (p, log) => { with (p) a += (log.push('rhs'), 2); });
+run('logical', (p, log) => { with (p) u ??= (log.push('rhs'), 2); });
+run('logical no', (p, log) => { with (p) a ??= (log.push('rhs'), 2); });
+run('update', (p, log) => { with (p) a++; });
+run('call', (p, log) => { with (p) f((log.push('arg'), 1)); });
+run('delete', (p, log) => { with (p) return delete a; });
+run('tag', (p, log) => { with (p) f`x${log.push('arg')}`; });
+run('array pat', (p, log) => { with (p) [a, u] = [(log.push('rhs'), 1), 2]; });
+run('array default', (p, log) => { with (p) [a = (log.push('def'), 3)] = []; });
+run('object pat', (p, log) => { with (p) ({ q: a = (log.push('def'), 3) } = { get q() { log.push('q'); } }); });
+run('for of', (p, log) => { with (p) for (a of [(log.push('rhs'), 1), 2]) log.push('body'); });
+run('for in', (p, log) => { with (p) for (a in { x: 1 }) log.push('body'); });
+run('var', (p, log) => { with (p) { var a = (log.push('rhs'), 2); } });
+run('deleted in rhs', (p, log) => { let o = { x: 1 }; with (o) { x = (delete o.x, 2); } const g = globalThis.x; delete globalThis.x; return JSON.stringify([o, g]); });
+run('added in rhs', (p, log) => { let o = {}, x = 0; with (o) { x = (o.x = 1, 2); } return JSON.stringify([o, x]); });
+run('added in rhs +=', (p, log) => { let o = {}, x = 5; with (o) { x += (o.x = 1, 2); } return JSON.stringify([o, x]); });
+run('strict inner', (p, log) => { with (p) return (function () { 'use strict'; a = 4; return a; })(); });
+run('strict gone', (p, log) => { const o = { x: 1 }; with (o) return (function () { 'use strict'; x = (delete o.x, 2); })(); });
+run('strict frozen', (p, log) => { const o = Object.freeze({ x: 1 }); with (o) return (function () { 'use strict'; x = 2; })(); });
+run('call missing2', (p, log) => { with ({ }) nn(); });
+run('eval own', (p, log) => { const o = { eval: (s) => 'own ' + s }; with (o) return eval('z'); });
+run('async', (p, log) => { with (p) { (async () => { a; })(); } });
+run('new', (p, log) => { with ({ K: class { constructor() { this.v = 1; } } }) return new K().v; });
+run('fn in with', (p, log) => { with ({ a: 1, g: 5 }) { function g() { return a; } } return typeof g; });
+
+module.exports = JSON.stringify(lines, (key, value) => (value === undefined ? 'undefined' : value));

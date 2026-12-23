@@ -209,6 +209,10 @@ impl Line<'_> {
             PrivateGet { dst, obj, key } => op("private.get", format!("r{dst}, r{obj}.#[r{key}]")),
             PrivateSet { obj, key, src } => op("private.set", format!("r{obj}.#[r{key}], r{src}")),
             PrivateAdd { obj, key, src } => op("private.add", format!("r{obj}.#[r{key}], r{src}")),
+            WithHas { dst, site } => {
+                let site = p.sites[site as usize];
+                op("with.has", format!("r{dst}, r{}.{}", site.obj, p.atom(site.atom)))
+            }
             HasProp { dst, key, obj } => op("in", format!("r{dst}, r{key}, r{obj}")),
             NewArray { dst, items } => op("new.array", format!("r{dst}, {}", self.list(items, "r"))),
             IterLen { dst, src } => op("iter.len", format!("r{dst}, r{src}")),

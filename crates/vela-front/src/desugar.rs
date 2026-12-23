@@ -870,7 +870,7 @@ fn stepwise(array: &ast::ArrayPat, src: &ast::Expr) -> bool {
 }
 
 /// `test ? cons : alt`.
-fn cond(test: Box<ast::Expr>, cons: Box<ast::Expr>, alt: Box<ast::Expr>) -> Box<ast::Expr> {
+pub(crate) fn cond(test: Box<ast::Expr>, cons: Box<ast::Expr>, alt: Box<ast::Expr>) -> Box<ast::Expr> {
     Box::new(ast::Expr::Cond(ast::CondExpr {
         span: DUMMY_SP,
         test,
@@ -879,14 +879,14 @@ fn cond(test: Box<ast::Expr>, cons: Box<ast::Expr>, alt: Box<ast::Expr>) -> Box<
     }))
 }
 
-fn ident(name: &str) -> Box<ast::Expr> {
+pub(crate) fn ident(name: &str) -> Box<ast::Expr> {
     Box::new(ast::Expr::Ident(ast::Ident::new_no_ctxt(
         name.into(),
         DUMMY_SP,
     )))
 }
 
-fn binding(name: &str) -> ast::Pat {
+pub(crate) fn binding(name: &str) -> ast::Pat {
     ast::Pat::Ident(ast::Ident::new_no_ctxt(name.into(), DUMMY_SP).into())
 }
 
@@ -1174,7 +1174,7 @@ fn computed_key(key: ast::Expr) -> ast::MemberProp {
     })
 }
 
-fn arg(expr: Box<ast::Expr>) -> ast::ExprOrSpread {
+pub(crate) fn arg(expr: Box<ast::Expr>) -> ast::ExprOrSpread {
     ast::ExprOrSpread { spread: None, expr }
 }
 
@@ -1186,11 +1186,11 @@ fn read_at(value: &ast::Expr) -> Span {
     }
 }
 
-fn call(callee: &str, args: impl IntoIterator<Item = Box<ast::Expr>>) -> Box<ast::Expr> {
+pub(crate) fn call(callee: &str, args: impl IntoIterator<Item = Box<ast::Expr>>) -> Box<ast::Expr> {
     call_at(DUMMY_SP, callee, args)
 }
 
-fn call_at(span: Span, callee: &str, args: impl IntoIterator<Item = Box<ast::Expr>>) -> Box<ast::Expr> {
+pub(crate) fn call_at(span: Span, callee: &str, args: impl IntoIterator<Item = Box<ast::Expr>>) -> Box<ast::Expr> {
     Box::new(ast::Expr::Call(ast::CallExpr {
         span,
         ctxt: SyntaxContext::empty(),
@@ -1200,7 +1200,7 @@ fn call_at(span: Span, callee: &str, args: impl IntoIterator<Item = Box<ast::Exp
     }))
 }
 
-fn declarator(name: ast::Pat, init: Option<Box<ast::Expr>>, span: Span) -> ast::VarDeclarator {
+pub(crate) fn declarator(name: ast::Pat, init: Option<Box<ast::Expr>>, span: Span) -> ast::VarDeclarator {
     ast::VarDeclarator {
         span,
         name,
@@ -1209,7 +1209,7 @@ fn declarator(name: ast::Pat, init: Option<Box<ast::Expr>>, span: Span) -> ast::
     }
 }
 
-fn declaration(kind: ast::VarDeclKind, decls: Vec<ast::VarDeclarator>) -> ast::Stmt {
+pub(crate) fn declaration(kind: ast::VarDeclKind, decls: Vec<ast::VarDeclarator>) -> ast::Stmt {
     ast::Stmt::Decl(ast::Decl::Var(Box::new(ast::VarDecl {
         span: DUMMY_SP,
         ctxt: SyntaxContext::empty(),
@@ -1246,7 +1246,7 @@ pub(crate) fn is_start_marker(expr: &ast::Expr) -> bool {
 }
 
 /// `var %d0, %d1;` for an assignment pattern's temporaries.
-fn var_temps(temps: Vec<String>) -> ast::Stmt {
+pub(crate) fn var_temps(temps: Vec<String>) -> ast::Stmt {
     declaration(
         ast::VarDeclKind::Var,
         temps
@@ -1257,7 +1257,7 @@ fn var_temps(temps: Vec<String>) -> ast::Stmt {
 }
 
 /// An arrow's body as a block, converting `=> e` to `=> { return e; }`.
-fn block_body(arrow: &mut ast::ArrowExpr) -> &mut Vec<ast::Stmt> {
+pub(crate) fn block_body(arrow: &mut ast::ArrowExpr) -> &mut Vec<ast::Stmt> {
     if let ast::ArrowFunctionBody::Expr(expr) = &mut *arrow.body {
         let expr = std::mem::replace(expr, ident("undefined"));
         let span = expr.span();
@@ -1498,7 +1498,7 @@ fn redeclares(statements: &[ast::Stmt], names: &[String]) -> bool {
 /// The names a scope's own declarations bind: `var`s throughout it (not in nested
 /// functions) when `vars`, and the `let`, `const`, `class` and function declarations
 /// directly in `statements`.
-fn declared_names(statements: &[ast::Stmt], vars: bool) -> Vec<String> {
+pub(crate) fn declared_names(statements: &[ast::Stmt], vars: bool) -> Vec<String> {
     struct Vars(Vec<String>);
     impl Visit for Vars {
         fn visit_var_decl(&mut self, declaration: &ast::VarDecl) {
@@ -1596,7 +1596,7 @@ impl AliasParams<'_> {
 }
 
 /// The names `params` bind.
-fn param_names<'p>(params: impl IntoIterator<Item = &'p ast::Pat>) -> Vec<String> {
+pub(crate) fn param_names<'p>(params: impl IntoIterator<Item = &'p ast::Pat>) -> Vec<String> {
     params.into_iter().flat_map(|param| crate::lint::pattern_names(param).into_iter().map(|ident| ident.sym.to_string())).collect()
 }
 
@@ -1744,7 +1744,7 @@ impl VisitMut for AliasParams<'_> {
 }
 
 /// The names a `for...in` or `for...of` head declares with `let`, `const` or `using`.
-fn lexical_head(head: &ast::ForHead) -> Vec<String> {
+pub(crate) fn lexical_head(head: &ast::ForHead) -> Vec<String> {
     match head {
         ast::ForHead::VarDecl(declaration) if declaration.kind != ast::VarDeclKind::Var => {
             param_names(declaration.decls.iter().map(|declarator| &declarator.name))

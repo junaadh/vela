@@ -573,3 +573,29 @@ const sloppyAssign = (object: unknown, key: unknown, value: unknown): void => {
   if (!sloppyWriteAllowed(object, key as PropertyKey)) return;
   (object as Record<string, unknown>)[key as string] = value;
 };
+
+// `with (value)` (see with.rs): the object its names are looked up on.
+const withObject = (value: unknown): object => {
+  if (value === null || value === undefined) {
+    throw new TypeError("Cannot convert undefined or null to object");
+  }
+  return Object(value) as object;
+};
+
+// Whether a name is the object's: it has it, and does not hide it from `with`.
+const withHas = (object: Record<PropertyKey, unknown>, name: string): boolean => {
+  if (!(name in object)) return false;
+  const hidden = object[Symbol.unscopables];
+  if (hidden === null || (typeof hidden !== "object" && typeof hidden !== "function")) return true;
+  return !(hidden as Record<string, unknown>)[name];
+};
+
+__vela_native("setIntrinsic", 110, withHas);
+__vela_native("setIntrinsic", 111, Symbol.unscopables);
+
+// A name a pattern or a loop's head writes, as a property.
+const withTarget = (write: (value: unknown) => void): object => ({
+  set value(value: unknown) {
+    write(value);
+  },
+});

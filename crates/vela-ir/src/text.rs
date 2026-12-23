@@ -426,6 +426,7 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
             reg(required(&mut parts)?)?,
         ),
         "has_prop" => Op::HasProp(reg(required(&mut parts)?)?, reg(required(&mut parts)?)?),
+        "with_has" => Op::WithHas(reg(required(&mut parts)?)?, string(required(&mut parts)?)?),
         "iter_len" => Op::IterLen(reg(required(&mut parts)?)?),
         "this" => Op::This,
         "callee" => Op::Callee,
@@ -772,6 +773,9 @@ fn write_op(out: &mut String, op: &Op) {
                 }
                 Op::SetIndex(object, key, value) => {
                     write!(out, "set_index %{} %{} %{}", object.0, key.0, value.0).unwrap()
+                }
+                Op::WithHas(object, name) => {
+                    write!(out, "with_has %{} {}", object.0, quote(name.iter().copied())).unwrap()
                 }
                 Op::HasProp(key, object) => write!(out, "has_prop %{} %{}", key.0, object.0).unwrap(),
                 Op::IterLen(iterable) => write!(out, "iter_len %{}", iterable.0).unwrap(),

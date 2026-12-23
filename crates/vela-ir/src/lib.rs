@@ -472,6 +472,9 @@ pub enum Op {
     SetIndex(Reg, Reg, Reg),
     /// `key in object`. Fails unless `object` is an object.
     HasProp(Reg, Reg),
+    /// Whether `object`, a `with`'s, is asked for `name`: it has it, and its
+    /// `[Symbol.unscopables]` does not hide it.
+    WithHas(Reg, Vec<u16>),
     /// `[a, b, ...]`: a new array of these elements.
     NewArray(Vec<Reg>),
     /// `object.name(args...)`. Arrays and strings have built-in methods; on anything else
@@ -904,6 +907,7 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                         (vec![*object, *key, *value], Some(Type::Value), Type::Value)
                     }
                     Op::HasProp(key, object) => (vec![*key, *object], Some(Type::Value), Type::Boolean),
+                    Op::WithHas(object, _) => (vec![*object], Some(Type::Value), Type::Boolean),
                     Op::NewArray(items) => (items.clone(), Some(Type::Value), Type::Value),
                     Op::CallMethod { object, args, .. } => {
                         let mut operands = vec![*object];

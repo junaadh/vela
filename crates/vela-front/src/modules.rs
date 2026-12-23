@@ -1301,6 +1301,17 @@ impl swc_ecma_visit::Visit for EarlyErrors {
         }
         statement.visit_children_with(self);
     }
+    fn visit_with_stmt(&mut self, statement: &ast::WithStmt) {
+        use swc_ecma_visit::VisitWith;
+        if self.strict {
+            self.fail(statement.span, "Strict mode code may not include a with statement");
+        }
+        if let ast::Stmt::Decl(ast::Decl::Fn(function)) = &*statement.body {
+            self.fail(function.ident.span, "In sloppy mode code, functions can only be declared at top level, inside a block, or as the body of an if statement.");
+        }
+        self.body(&statement.body);
+        statement.visit_children_with(self);
+    }
     fn visit_while_stmt(&mut self, statement: &ast::WhileStmt) {
         use swc_ecma_visit::VisitWith;
         self.body(&statement.body);

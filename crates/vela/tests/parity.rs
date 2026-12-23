@@ -387,6 +387,12 @@ fn locale_text_and_native_functions() {
 }
 
 #[test]
+fn with_statement_matches_node() {
+    agree_with_file("with_statement.cjs");
+    agree_with_file("with_order.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");
