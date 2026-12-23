@@ -1,0 +1,23 @@
+[
+ "TypeError: own 1",
+ "RangeError: own 1",
+ false,
+ "TypeError: own 1",
+ "TypeError: own 2",
+ "TypeError",
+ true,
+ 1,
+ false,
+ false,
+ false,
+ "TypeError: key",
+ "TypeError: key",
+ true,
+ false,
+ 2,
+ true,
+ false,
+ "RangeError: Invalid array length",
+ "TypeError: Invalid URL",
+ "TypeError: Reflect.set called on non-object"
+]

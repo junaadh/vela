@@ -43,6 +43,19 @@ function reflectGet(target: object, key: PropertyKey, receiver: unknown): unknow
   return undefined;
 }
 
+// Whether writing `key` of `object` runs a setter, whose errors are the program's own.
+function hasSetter(object: object, key: PropertyKey): boolean {
+  let at: object | null = object;
+  while (at !== null && proxyPair(at) === undefined) {
+    const found: PropertyDescriptor | undefined = ownDescriptor(at, key);
+    if (found !== undefined) {
+      return found.set !== undefined;
+    }
+    at = objectPrototype(at);
+  }
+  return false;
+}
+
 // OrdinarySet with a receiver: a setter up the chain runs on `receiver`; a data property
 // is written on `receiver` (made there when it has none).
 function reflectSet(target: object, key: PropertyKey, value: unknown, receiver: unknown): boolean {
@@ -274,11 +287,12 @@ const Reflect = {
       return reflectSet(object, toPropertyKey(key), value, arguments.length < 4 ? object : receiver);
     }
     if (arguments.length < 4 || receiver === target) {
+      const name = typeof key === "object" || typeof key === "function" ? toPropertyKey(key) : key;
       try {
-        (object as Record<PropertyKey, unknown>)[key] = value;
+        (object as Record<PropertyKey, unknown>)[name] = value;
         return true;
       } catch (error) {
-        if (error instanceof TypeError) {
+        if (error instanceof TypeError && !hasSetter(object, name)) {
           return false;
         }
         throw error;

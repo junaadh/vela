@@ -980,3 +980,8 @@ fn deletes_and_for_in_match_node() {
 fn atomics_match_node() {
     agree_with_file("atomics.cjs");
 }
+
+#[test]
+fn reflect_set_lets_a_setters_error_through() {
+    agree_with_file("reflect_set_errors.cjs");
+}
