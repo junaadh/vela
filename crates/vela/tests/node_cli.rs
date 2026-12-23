@@ -1073,6 +1073,20 @@ fn scripts_check_what_is_declared() {
 }
 
 /// 'destroy' hooks run in the check phase, also for resources that were collected.
+/// The names a program sees of `node:async_hooks` are Node's, and none of the library's own.
+#[test]
+fn async_hooks_exports_only_what_node_does() {
+    let source = "import * as hooks from 'node:async_hooks'; console.log(Object.keys(hooks.default).join()); \
+        console.log(Object.keys(hooks).filter((name) => name !== 'module.exports').join())";
+    let output = vela().args(["--input-type=module", "-e", source]).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "AsyncLocalStorage,createHook,executionAsyncId,triggerAsyncId,executionAsyncResource,asyncWrapProviders,AsyncResource\n\
+         AsyncLocalStorage,AsyncResource,asyncWrapProviders,createHook,default,executionAsyncId,executionAsyncResource,triggerAsyncId\n",
+        "{output:?}"
+    );
+}
+
 #[test]
 fn async_hooks_hear_of_destroyed_resources() {
     let output = vela().args(["--expose-gc", "tests/fixtures/async_destroy.cjs"]).output().unwrap();

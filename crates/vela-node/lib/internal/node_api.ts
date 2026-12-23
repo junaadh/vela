@@ -1,6 +1,6 @@
 // What vela-napi has the library do: Node's src/node_api.cc through src/async_wrap.cc.
 
-import { destroyNativeResource, enterNativeScope, leaveNativeScope, newNativeResource } from 'node:async_hooks';
+import { destroyNativeResource, enterNativeScope, leaveNativeScope, newNativeResource } from 'node:internal/async_hooks';
 import { getOptionValue } from 'node:internal/options';
 
 /**

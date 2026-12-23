@@ -1,7 +1,7 @@
 // Ported from Node.js v26.12.1, lib/net.js (MIT: see crates/vela-node/LICENSE).
 
 import { Buffer } from 'node:buffer';
-import { asyncIdSymbol, newAsyncId } from 'node:async_hooks';
+import { asyncIdSymbol, newAsyncId } from 'node:internal/async_hooks';
 import { getAsyncContext, setAsyncContext } from 'vela:node/process';
 import EventEmitter from 'node:events';
 import { Duplex } from 'node:stream';
