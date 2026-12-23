@@ -8,12 +8,14 @@ use std::process::Command;
 use vela::{Options, Rt, Value};
 
 /// The directory holding `node_api.h`: `$VELA_NODE_INCLUDE`, else the `include/node` of
-/// the Node on `PATH`.
+/// Homebrew's Node, or of the one on the `PATH` where there is none.
 fn node_headers() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("VELA_NODE_INCLUDE") {
         return Some(PathBuf::from(dir));
     }
-    let out = Command::new("node").args(["-p", "process.execPath"]).output().ok()?;
+    let homebrew = "/opt/homebrew/bin/node";
+    let node = if std::path::Path::new(homebrew).exists() { homebrew } else { "node" };
+    let out = Command::new(node).args(["-p", "process.execPath"]).output().ok()?;
     let exec = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim());
     let exec = exec.canonicalize().unwrap_or(exec);
     // `<prefix>/bin/node` and `<prefix>/include/node`, following a Homebrew cellar too.

@@ -181,8 +181,14 @@ fn run_quickjs(workload: &Workload) -> Result<Measured, Error> {
     })
 }
 
+/// Homebrew's Node where there is one: the one on the `PATH` may be an older one.
+fn node() -> &'static str {
+    let installed = "/opt/homebrew/bin/node";
+    if Path::new(installed).exists() { installed } else { "node" }
+}
+
 fn node_version() -> Option<String> {
-    let output = Command::new("node").arg("--version").output().ok()?;
+    let output = Command::new(node()).arg("--version").output().ok()?;
     output
         .status
         .success()
@@ -197,7 +203,7 @@ fn run_node(workload: &Workload, dir: &Path) -> Result<Measured, Error> {
     );
     let path = dir.join(format!("{}.node.js", workload.name));
     std::fs::write(&path, script)?;
-    let output = Command::new("node").arg("--jitless").arg(&path).output()?;
+    let output = Command::new(node()).arg("--jitless").arg(&path).output()?;
     if !output.status.success() {
         return Err(format!("node: {}", String::from_utf8_lossy(&output.stderr)).into());
     }
