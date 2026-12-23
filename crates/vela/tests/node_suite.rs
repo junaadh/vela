@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
-const MARK: &str = "// vela: patched by crates/vela/tests/node_suite.rs, 3\n";
+const MARK: &str = "// vela: patched by crates/vela/tests/node_suite.rs, 4\n";
 /// How [MARK] starts in every version of the patch.
 const ANY_MARK: &str = "// vela: patched by crates/vela/tests/node_suite.rs";
 
@@ -41,7 +41,8 @@ enum Outcome {
 /// Gives each of test/common's files the shim's `require`, once.
 fn patch_common(suite: &Path, shim: &str) {
     let common = suite.join("test/common");
-    let index = std::fs::read_to_string(common.join("index.js")).expect("test/common/index.js");
+    let index_path = common.join("index.js");
+    let index = std::fs::read_to_string(&index_path).expect("test/common/index.js");
     if index.starts_with(ANY_MARK) && !index.starts_with(MARK) {
         let restored = Command::new("git").arg("-C").arg(suite).args(["checkout", "--", "test/common"]).status();
         assert!(restored.is_ok_and(|status| status.success()), "restoring test/common");
@@ -61,7 +62,13 @@ fn patch_common(suite: &Path, shim: &str) {
             if text.starts_with(MARK) {
                 continue;
             }
-            let body = guard_builtin_requires(&text);
+            let mut body = guard_builtin_requires(&text);
+            if path == index_path {
+                // Node has web storage only in a build with SQLite; Vela has it without.
+                let asked = "if (hasSQLite) {\n  knownGlobals.add(globalThis.sessionStorage);";
+                assert!(body.contains(asked), "test/common/index.js no longer lists sessionStorage");
+                body = body.replace(asked, "if (globalThis.sessionStorage) {\n  knownGlobals.add(globalThis.sessionStorage);");
+            }
             // Keep 'use strict' first, so it still applies.
             let (head, rest) = body.split_at(directive_end(&body));
             let patched = format!("{MARK}{head}{shim}\n{rest}");

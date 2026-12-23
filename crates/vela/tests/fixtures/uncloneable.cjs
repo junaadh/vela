@@ -89,6 +89,11 @@ say('keys after mark', () => Reflect.ownKeys(inner).length);
 say('v8.serialize', () => show(v8.deserialize(v8.serialize({ inner }))));
 say('primitive', () => String(markAsUncloneable(1)));
 const { createSecretKey } = require('node:crypto');
+say('key object', () => {
+  const key = createSecretKey(Buffer.from('k'));
+  markAsUncloneable(key);
+  return show(structuredClone({ key }));
+});
 say('marked port transferred', () => {
   const { port1, port2 } = new MessageChannel();
   markAsUncloneable(port2);

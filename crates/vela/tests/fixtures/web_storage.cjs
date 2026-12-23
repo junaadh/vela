@@ -1,0 +1,52 @@
+'use strict';
+const lines = [];
+const say = (label, fn) => {
+  try {
+    lines.push(label + ' ' + JSON.stringify(fn()));
+  } catch (e) {
+    lines.push(label + ' !' + e.name + '|' + e.code + '|' + e.message + '|' + (e.quota === undefined ? '-' : e.quota + ',' + e.requested));
+  }
+};
+const s = sessionStorage;
+const proto = Storage.prototype;
+const desc = (o, k) => { const d = Object.getOwnPropertyDescriptor(o, k); return d && [typeof d.value, d.get?.name, d.set?.name, d.writable, d.enumerable, d.configurable]; };
+say('globals', () => ['Storage', 'sessionStorage', 'localStorage'].map((k) => desc(globalThis, k)));
+say('keys', () => Reflect.ownKeys(proto).map(String));
+for (const k of Reflect.ownKeys(proto)) say('proto ' + String(k), () => [desc(proto, k), typeof proto[k] === 'function' ? proto[k].length + proto[k].name : null].slice(0, k === 'length' ? 1 : 2));
+say('ctor', () => [Storage.length, Storage.name, desc(Storage, 'prototype')]);
+say('new', () => new Storage());
+say('call', () => Storage());
+say('foreign', () => proto.getItem.call({}, 'a'));
+say('foreign length', () => Object.getOwnPropertyDescriptor(proto, 'length').get.call({}));
+say('set', () => { s.setItem('b', 1); s.a = 'x'; s[5] = 2; s[10] = 3; s['é'] = 'e'; s.A = 'A'; return [s.length, Object.keys(s), JSON.stringify(s)]; });
+say('read', () => [s.getItem('a'), s.a, s.b, s['5'], s.zz, s.getItem('zz'), 'a' in s, 'zz' in s, 'setItem' in s]);
+say('key', () => [s.key(0), s.key(1), s.key(-1), s.key('2'), s.key(1.5), s.key(NaN), s.key(99)]);
+say('entries', () => Object.entries(s));
+say('spread', () => ({ ...s }));
+say('for in', () => { const out = []; for (const k in s) out.push(k); return out; });
+say('descriptor', () => [Object.getOwnPropertyDescriptor(s, 'a'), Object.getOwnPropertyDescriptor(s, 'zz') === undefined, s.hasOwnProperty('a'), s.propertyIsEnumerable('a')]);
+for (const m of ['getItem', 'setItem', 'removeItem', 'key']) say('no args ' + m, () => s[m]());
+say('one arg setItem', () => s.setItem('a'));
+say('delete', () => [delete s.a, delete s.nothing, s.a, s.getItem('a'), s.removeItem('b'), s.b, s.length]);
+say('clear', () => [s.clear(), s.length, Object.keys(s)]);
+say('values', () => { s.u = undefined; s.n = null; s.o = {}; return [s.u, s.n, s.o, s.getItem(undefined)]; });
+say('symbol value', () => { s.a = Symbol(); });
+say('symbol value setItem', () => s.setItem('a', Symbol()));
+say('symbol key', () => { const y = Symbol('y'); s[y] = 1; return [s[y], y in s, s.length, Reflect.ownKeys(s).length, delete s[y], s[y]]; });
+say('define value', () => { s.clear(); Object.defineProperty(s, 'd', { value: 1 }); return [s.getItem('d'), Object.getOwnPropertyDescriptor(s, 'd'), s.length]; });
+say('define getter', () => { Object.defineProperty(s, 'g', { get() { return 7; } }); return [s.g, s.getItem('g'), s.length]; });
+say('shadow', () => { s.clear(); s.getItem = 'own'; s.toString = 't'; return [typeof s.getItem, typeof s.toString, s.getItem('getItem'), s.length, Object.keys(s), Object.getOwnPropertyDescriptor(s, 'getItem'), delete s.getItem, s.length]; });
+say('proto item', () => { s.clear(); s.setItem('__proto__', 'p'); return [s.getItem('__proto__'), s.length, Object.keys(s), s.key(0)]; });
+say('prototype prop', () => { s.clear(); Storage.prototype.zz = 1; s.zz = 2; const r = [s.zz, s.getItem('zz'), s.length, Object.keys(s)]; delete Storage.prototype.zz; r.push(s.zz, Object.keys(s)); return r; });
+say('length item', () => { s.clear(); s.setItem('length', 'L'); return [s.length, s.getItem('length'), Object.keys(s)]; });
+say('inherit', () => { s.clear(); s.z = 1; const c = Object.create(s); const before = c.z; c.q = 2; c.z = 3; return [before, c.z, s.z, Object.keys(c), s.length]; });
+say('prevent', () => Object.preventExtensions(s));
+say('reflect prevent', () => [Reflect.preventExtensions(s), Object.isExtensible(s)]);
+say('identity', () => [s === sessionStorage, s instanceof Storage, Object.getPrototypeOf(s) === proto, Object.prototype.toString.call(s), String(s)]);
+for (const n of [5242879, 5242880, 5242881]) say('quota ' + n, () => { s.clear(); s.setItem('', 'x'.repeat(n)); return [s.length, s.getItem('').length]; });
+say('quota property', () => { s.clear(); s.big = 'x'.repeat(6e6); });
+say('quota replace', () => { s.clear(); s.k = 'x'.repeat(5e6); s.k = 'y'.repeat(5e6); s.removeItem('k'); s.j = 'z'.repeat(5e6); return Object.keys(s); });
+say('quota type', () => { try { s.setItem('q', 'x'.repeat(6e6)); } catch (e) { return [e.constructor.name, e instanceof DOMException, e.code]; } });
+say('clone', () => structuredClone(s));
+say('replace global', () => { sessionStorage = 5; return [sessionStorage, desc(globalThis, 'sessionStorage')]; });
+console.log(lines.join('\n'));

@@ -2221,7 +2221,6 @@ test/parallel/test-webcrypto-parameter-species.js
 test/parallel/test-webcrypto-random-backing-buffer.js
 test/parallel/test-webcrypto-random.js
 test/parallel/test-webcrypto-util.js
-test/parallel/test-webstorage-without-sqlite.js
 test/parallel/test-webstream-string-tag.js
 test/parallel/test-webstreams-adapters-sync-write-error.js
 test/parallel/test-webstreams-compression-buffer-source.js

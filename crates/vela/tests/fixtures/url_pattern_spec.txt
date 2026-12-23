@@ -1,0 +1,54 @@
+"https://user:pass@example.com:8080/p/a?q=1#h" https ; user:pass ; * ; example.com ; 8080 ; /p/a ; q=1 ; h ; false
+"https://{:sub.}?example.com/x" https ; * ; * ; {:sub.}?example.com ;  ; /x ; * ; * ; false
+"http{s}?://*.example.com/*" http{s}? ; * ; * ; *.example.com ;  ; /* ; * ; * ; false
+"https://[::1]:80/" !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+"https://example.com:443/a" https ; * ; * ; example.com ;  ; /a ; * ; * ; false
+"data\\:text/*" data ; * ; * ;  ;  ; text/* ; * ; * ; false
+"about:blank" !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+"file:///tmp/*" file ; * ; * ;  ;  ; /tmp/* ; * ; * ; false
+"custom+x://h/:p" !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+"https://example.com/a/{b/}*c" https ; * ; * ; example.com ;  ; /a/{b/}*c ; * ; * ; false
+"https://example.com/:a.:b" https ; * ; * ; example.com ;  ; /:a.:b ; * ; * ; false
+"https://example.com/(a|b)/(.*)" https ; * ; * ; example.com ;  ; /(a|b)/* ; * ; * ; true
+"https://example.com/*?*#*" https ; * ; * ; example.com ;  ; /*?* ;  ; * ; false
+"https://example.com/:été" https ; * ; * ; example.com ;  ; /:été ; * ; * ; false
+"https://exämple.com/ü ü?ü#ü" https ; * ; * ; xn--exmple-cua.com ;  ; /%C3%BC%20%C3%BC ; %C3%BC ; %C3%BC ; false
+"*://*:*/*" * ; * ; * ; * ; * ; /* ; * ; * ; false
+"https://example.com/a/./b/../c" https ; * ; * ; example.com ;  ; /a/c ; * ; * ; false
+{"pathname":"/:x{:y}?"} * ; * ; * ; * ; * ; /:x:y? ; * ; * ; false
+{"pathname":"{/:x}+"} * ; * ; * ; * ; * ; /:x+ ; * ; * ; false
+{"pathname":"/foo{bar}*"} * ; * ; * ; * ; * ; /foo{bar}* ; * ; * ; false
+{"pathname":"{:x}a"} * ; * ; * ; * ; * ; {:x}a ; * ; * ; false
+{"pathname":":x(.*)"} * ; * ; * ; * ; * ; :x(.*) ; * ; * ; false
+{"pathname":"/(.*)(.*)"} * ; * ; * ; * ; * ; /*(.*) ; * ; * ; false
+{"pathname":"/:a\\b"} * ; * ; * ; * ; * ; {/:a}b ; * ; * ; false
+{"pathname":"/{:a}b"} * ; * ; * ; * ; * ; /{:a}b ; * ; * ; false
+{"pathname":"**"} * ; * ; * ; * ; * ; ** ; * ; * ; false
+{"pathname":"/a*?"} * ; * ; * ; * ; * ; /a*? ; * ; * ; false
+{"pathname":"b","baseURL":"https://h.example/x/y?z#w"} https ; * ; * ; h.example ;  ; /x/b ; * ; * ; false
+{"search":"s","baseURL":"https://h.example/x/(y)?z#w"} https ; * ; * ; h.example ;  ; /x/\(y\) ; s ; * ; false
+{"pathname":"/a","baseURL":"https://u:p@h.example:9/"} https ; * ; * ; h.example ; 9 ; /a ; * ; * ; false
+{"hostname":"[\\:\\:AB]"} * ; * ; * ; [\:\:ab] ; * ; * ; * ; * ; false
+{"port":"8x"} * ; * ; * ; * ; 8 ; * ; * ; * ; false
+{"port":"65536"} !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+{"hostname":"a b"} !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+{"hostname":"a#b"} * ; * ; * ; a ; * ; * ; * ; * ; false
+{"protocol":"HTTPS:"} https ; * ; * ; * ; * ; * ; * ; * ; false
+{"protocol":"a b"} !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+{"pathname":"("} !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+{"pathname":"/:"} !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+{"pathname":"/:a/:a"} !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+{"pathname":"/(?<n>x)"} !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+{"pathname":"/(a(b))"} !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+{"pathname":"{a{b}}"} !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+{"pathname":"/a)"} * ; * ; * ; * ; * ; /a\) ; * ; * ; false
+{"pathname":"/x","search":"?a=1","hash":"#b"} * ; * ; * ; * ; * ; /x ; a=1 ; b ; false
+{"protocol":"data","pathname":"a b/../c"} data ; * ; * ; * ; * ; a b/../c ; * ; * ; false
+exec repeat "https"0=https ""0= ""0= "h"0=h ""0= "/a/b/c/z"p=a/b/c ""0= ""0=
+exec star "https"0=https ""0= ""0= "h"0=h ""0= "/a.b.js"0=a.b,ext=js ""0= ""0=
+exec group "https"0=https ""0= ""0= "h"0=h ""0= "/x/y" ""0= ""0=
+exec base "https" ""0= ""0= "h.example" "" "/a/1"b=1 ""0= ""0=
+exec relative "https"0=https ""0= ""0= "h"0=h ""0= "/a/c"b=c ""0= ""0=
+exec bad ""0= ""0= ""0= ""0= ""0= "/not%20a%20url"0=/not%20a%20url ""0= ""0=
+exec default port "https" ""0= ""0= "h"0=h "" "/"0=/ ""0= ""0=
+case true false

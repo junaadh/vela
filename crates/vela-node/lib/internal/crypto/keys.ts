@@ -5,6 +5,7 @@ import { ownedBuffer } from 'node:internal/crypto/util';
 import { codes } from 'node:internal/errors';
 import { isAnyArrayBuffer, isArrayBufferView } from 'node:internal/util/types';
 import { CryptoKey, rawKey } from 'node:internal/crypto/webcrypto';
+import { messaging_copy_symbol } from 'node:internal/per_context/domexception';
 import {
   ecCurve as hostEcCurve,
   ecSec1 as hostEcSec1,
@@ -23,6 +24,7 @@ import {
 const {
   Error,
   JSONParse,
+  ObjectDefineProperties,
   ObjectSetPrototypeOf,
   Uint8Array,
 } = primordials;
@@ -107,10 +109,11 @@ function inputToBytes(input: unknown, name: string): Buffer {
 }
 
 export class KeyObject {
-  _keyData: Buffer;
-  _spkiDer: Buffer | null;
-  type: 'secret' | 'public' | 'private';
-  asymmetricKeyType?: string;
+  // Not enumerable: Node's key shows none of what it holds.
+  declare _keyData: Buffer;
+  declare _spkiDer: Buffer | null;
+  declare readonly type: 'secret' | 'public' | 'private';
+  declare asymmetricKeyType?: string;
 
   constructor(
     type: 'secret' | 'public' | 'private',
@@ -118,12 +121,23 @@ export class KeyObject {
     spkiDer: Buffer | null = null,
     asymmetricKeyType?: string,
   ) {
-    this.type = type;
-    this._keyData = keyData;
-    this._spkiDer = spkiDer;
-    if (asymmetricKeyType !== undefined) {
-      this.asymmetricKeyType = asymmetricKeyType;
-    }
+    ObjectDefineProperties(this, {
+      _keyData: { __proto__: null, value: keyData },
+      _spkiDer: { __proto__: null, value: spkiDer },
+      type: { __proto__: null, value: type },
+      asymmetricKeyType: { __proto__: null, value: asymmetricKeyType, writable: true },
+    });
+  }
+
+  // The structured clone of a key: its own copy of all it holds. Node clones a key
+  // marked uncloneable, which its copying comes before.
+  [messaging_copy_symbol](): KeyObject | undefined {
+    if (this._keyData === undefined) return undefined;
+    const data = ownedBuffer(this._keyData);
+    if (this.type === 'secret') return new SecretKeyObject(data);
+    if (this.type === 'public') return new PublicKeyObject(data, this.asymmetricKeyType);
+    const spki = this._spkiDer === null ? data : ownedBuffer(this._spkiDer);
+    return new PrivateKeyObject(data, spki, this.asymmetricKeyType);
   }
 
   get symmetricKeySize(): number | undefined {

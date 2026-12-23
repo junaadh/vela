@@ -675,8 +675,8 @@ fn numbers_format_with_digits() {
 
 #[test]
 fn global_this_holds_the_built_ins_and_undeclared_names() {
-    // These come with Node's library. Node has `sessionStorage` too, which Vela does not.
-    let web = if cfg!(feature = "node") { "structuredClone+atob+btoa+performance+fetch+crypto+navigator+" } else { "" };
+    // These come with Node's library.
+    let web = if cfg!(feature = "node") { "structuredClone+atob+btoa+performance+fetch+crypto+navigator+sessionStorage+" } else { "" };
     agree(
         "global_this.mjs",
         &format!("object | true | function | true | 42 | number | undefined | 43 | ReferenceError: nope is not defined | ReferenceError | global+clearImmediate+setImmediate+clearInterval+clearTimeout+setInterval+setTimeout+queueMicrotask+{web}answer | false | undefined | function"),

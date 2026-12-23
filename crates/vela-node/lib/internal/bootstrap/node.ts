@@ -740,8 +740,7 @@ ObjectDefineProperty(globalThis, 'console', {
 initializeGlobalConsole(globalConsole);
 
 // Node's exposed-wildcard.js (`exposeInterface`): `URL` and `URLSearchParams`, and
-// exposed-window-or-worker.js's `installObjectURLMethods`. (`URLPattern`, which it also
-// exposes, is not ported yet.)
+// exposed-window-or-worker.js's `installObjectURLMethods`.
 {
   const { URL, URLSearchParams, installObjectURLMethods } = require('node:internal/url');
   installObjectURLMethods();
@@ -797,6 +796,7 @@ defineLazyProperties(
   false,
 );
 defineLazyProperties(globalThis, () => require('node:internal/structured_clone') as object, ['structuredClone']);
+defineLazyProperties(globalThis, () => require('node:internal/url_pattern') as object, ['URLPattern'], false);
 defineLazyProperties(
   globalThis,
   () => require('node:internal/worker/io') as object,
@@ -944,6 +944,55 @@ if (getOptionValue('--experimental-global-navigator') !== false && getOptionValu
     __proto__: null,
     get: getter,
     enumerable: true,
+    configurable: true,
+  });
+}
+
+// Web Storage. There is no file for `localStorage` (`--localstorage-file`), so it is
+// Node's without one: `undefined`, after a warning.
+if (getOptionValue('--experimental-webstorage') !== false && getOptionValue('--no-experimental-webstorage') !== true) {
+  defineLazyProperties(globalThis, () => require('node:internal/webstorage') as object, ['Storage'], false);
+  let replaced = false;
+  let session: unknown;
+  const accessors = {
+    get(): unknown {
+      if (replaced) return session;
+      return (require('node:internal/webstorage') as { sessionStorage: () => object }).sessionStorage();
+    },
+    set(value: unknown): void {
+      session = value;
+      replaced = true;
+    },
+  };
+  ObjectDefineProperty(accessors.get, 'name', { __proto__: null, value: 'get sessionStorage' });
+  ObjectDefineProperty(accessors.set, 'name', { __proto__: null, value: 'set sessionStorage' });
+  ObjectDefineProperty(globalThis, 'sessionStorage', {
+    __proto__: null,
+    get: accessors.get,
+    set: accessors.set,
+    enumerable: true,
+    configurable: true,
+  });
+  let warned = false;
+  let local: unknown;
+  const localAccessors = {
+    get(): unknown {
+      if (!warned) {
+        warned = true;
+        process.emitWarning('localStorage is not available because --localstorage-file was not provided.', 'ExperimentalWarning');
+      }
+      return local;
+    },
+    set(value: unknown): void {
+      local = value;
+      warned = true;
+    },
+  };
+  ObjectDefineProperty(globalThis, 'localStorage', {
+    __proto__: null,
+    get: localAccessors.get,
+    set: localAccessors.set,
+    enumerable: false,
     configurable: true,
   });
 }

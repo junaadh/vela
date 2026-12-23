@@ -55,9 +55,9 @@ import {
 } from 'node:internal/constants';
 import { encodeStr, hexTable } from 'node:internal/querystring';
 // WHATWG URL implementation provided by internal/url
+import { URLPattern } from 'node:internal/url_pattern';
 import {
   URL,
-  URLPattern,
   URLSearchParams,
   domainToASCII,
   domainToUnicode,

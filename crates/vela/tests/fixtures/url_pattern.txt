@@ -1,0 +1,78 @@
+same true
+typeof function 0 URLPattern
+global { value: [Function: URLPattern], writable: true, enumerable: false, configurable: true }
+proto keys ["protocol","username","password","hostname","port","pathname","search","hash","hasRegExpGroups","exec","test","constructor","Symbol(Symbol.toStringTag)"]
+statics ["length","name","prototype"]
+descriptor protocol [true,false,null,"",null,null]
+descriptor username [true,false,null,"",null,null]
+descriptor password [true,false,null,"",null,null]
+descriptor hostname [true,false,null,"",null,null]
+descriptor port [true,false,null,"",null,null]
+descriptor pathname [true,false,null,"",null,null]
+descriptor search [true,false,null,"",null,null]
+descriptor hash [true,false,null,"",null,null]
+descriptor hasRegExpGroups [true,false,null,"",null,null]
+descriptor exec [true,true,true,null,null,"exec/0"]
+descriptor test [true,true,true,null,null,"test/0"]
+descriptor constructor [false,true,true,null,null,"URLPattern/0"]
+descriptor Symbol(Symbol.toStringTag) [false,true,false,null,null,"URLPattern"]
+no args * ; * ; * ; * ; * ; * ; * ; * ; false
+empty object * ; * ; * ; * ; * ; * ; * ; * ; false
+object * ; * ; * ; * ; * ; /users/:id ; * ; * ; false
+object all http{s}? ; u ; p ; *.example.com ; 80 ; /a/* ; q=:q ; h ; false
+string https ; * ; * ; example.com ;  ; /books/:id ; * ; * ; false
+string query https ; * ; * ; *.example.com ; 8080 ; /a ; b=:c ; d ; false
+relative with base https ; * ; * ; example.com ;  ; /a/:b ; * ; * ; false
+relative path base https ; * ; * ; example.com ;  ; /x/c ; * ; * ; false
+object with baseURL https ; * ; * ; example.com ;  ; /a/b ; * ; * ; false
+default port https ; * ; * ; example.com ;  ; / ; * ; * ; false
+ipv6 http ; * ; * ; [\:\:1] ;  ; / ; * ; * ; false
+regexp group * ; * ; * ; * ; * ; /(\d+) ; * ; * ; true
+named regexp * ; * ; * ; * ; * ; /:id(\d+)? ; * ; * ; true
+modifiers * ; * ; * ; * ; * ; /:a*/:b+/{c}? ; * ; * ; false
+unicode * ; * ; * ; * ; * ; /caf%C3%A9%20x ; * ; * ; false
+non special !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+ignoreCase second * ; * ; * ; * ; * ; /A ; * ; * ; false
+string options https ; * ; * ; a.com ;  ; / ; * ; * ; false
+string base options https ; * ; * ; a.com ;  ; /A ; * ; * ; false
+relative without base !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+empty string !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+number !TypeError ERR_INVALID_ARG_TYPE Input must be an object or a string
+null * ; * ; * ; * ; * ; * ; * ; * ; false
+boolean options !TypeError ERR_INVALID_ARG_TYPE second argument must be a string or object
+null options * ; * ; * ; * ; * ; * ; * ; * ; false
+object and base !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+bad base !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+bad pattern !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+duplicate name !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+bad hostname !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+bad port !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+no new !TypeError ERR_CONSTRUCT_CALL_REQUIRED Cannot call constructor without `new`
+foreign this !TypeError undefined Illegal invocation
+foreign getter !TypeError undefined Illegal invocation
+test yes true
+test no false
+test object true
+test base true
+test invalid false
+test nothing false
+test number !TypeError ERR_INVALID_ARG_TYPE URLPattern input needs to be a string or an object
+test object and base !TypeError ERR_OPERATION_FAILED Failed to test URLPattern
+exec {"hash":{"groups":{"0":"b"},"input":"b"},"hostname":{"groups":{},"input":"example.com"},"inputs":["https://u:p@example.com/books/12?a#b"],"password":{"groups":{"0":"p"},"input":"p"},"pathname":{"groups":{"id":"12"},"input":"/books/12"},"port":{"groups":{},"input":""},"protocol":{"groups":{},"input":"https"},"search":{"groups":{"0":"a"},"input":"a"},"username":{"groups":{"0":"u"},"input":"u"}}
+exec no null
+exec base {"hash":{"groups":{"0":""},"input":""},"hostname":{"groups":{},"input":"example.com"},"inputs":["12","https://example.com/books/"],"password":{"groups":{"0":""},"input":""},"pathname":{"groups":{"id":"12"},"input":"/books/12"},"port":{"groups":{},"input":""},"protocol":{"groups":{},"input":"https"},"search":{"groups":{"0":""},"input":""},"username":{"groups":{"0":""},"input":""}}
+exec object {"hash":{"groups":{"0":""},"input":""},"hostname":{"groups":{"0":""},"input":""},"inputs":[{"pathname":"/x/y/z"}],"password":{"groups":{"0":""},"input":""},"pathname":{"groups":{"0":"y/z","a":"x"},"input":"/x/y/z"},"port":{"groups":{"0":""},"input":""},"protocol":{"groups":{"0":""},"input":""},"search":{"groups":{"0":""},"input":""},"username":{"groups":{"0":""},"input":""}}
+exec optional {"hash":{"groups":{"0":""},"input":""},"hostname":{"groups":{"0":""},"input":""},"inputs":[{"pathname":"/a"}],"password":{"groups":{"0":""},"input":""},"pathname":{"groups":{},"input":"/a"},"port":{"groups":{"0":""},"input":""},"protocol":{"groups":{"0":""},"input":""},"search":{"groups":{"0":""},"input":""},"username":{"groups":{"0":""},"input":""}}
+exec repeat {"hash":{"groups":{"0":""},"input":""},"hostname":{"groups":{"0":""},"input":""},"inputs":[{"pathname":"/a/c"}],"password":{"groups":{"0":""},"input":""},"pathname":{"groups":{"b":"a/c"},"input":"/a/c"},"port":{"groups":{"0":""},"input":""},"protocol":{"groups":{"0":""},"input":""},"search":{"groups":{"0":""},"input":""},"username":{"groups":{"0":""},"input":""}}
+exec ignore case true
+exec empty {"hash":{"groups":{"0":""},"input":""},"hostname":{"groups":{"0":""},"input":""},"inputs":[{}],"password":{"groups":{"0":""},"input":""},"pathname":{"groups":{"0":""},"input":""},"port":{"groups":{"0":""},"input":""},"protocol":{"groups":{"0":""},"input":""},"search":{"groups":{"0":""},"input":""},"username":{"groups":{"0":""},"input":""}}
+inspect URLPattern {}
+inspect depth { a: { b: { c: URLPattern {} } } }
+inspect compact URLPattern {}
+toString [object URLPattern]
+tag [object URLPattern]
+json {}
+keys []
+subclass P [URLPattern] {}
+clone !DOMException 25 Cannot clone object of unsupported type.
+getter order ["baseURL","hash","hostname","password","pathname","port","protocol","search","username","ignoreCase"]

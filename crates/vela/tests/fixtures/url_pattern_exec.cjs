@@ -1,0 +1,2 @@
+const p=new URLPattern();const show=(r)=>r&&JSON.stringify(Object.fromEntries(Object.entries(r).filter(([k])=>k!=='inputs').map(([k,v])=>[k,v.input])));
+for(const [a,b] of [['not a url'],['abc'],[''],['/x?y#z'],['//h/p'],['a:b'],['http://'],['http://[bad'],['?q'],['#f'],['x','bad base'],['x','data:abc'],['é ü'],['../a/b'],['1:2'],[' x ']]) console.log(JSON.stringify([a,b]), b===undefined?show(p.exec(a)):show(p.exec(a,b)));

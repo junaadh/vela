@@ -76,5 +76,6 @@ marked frozen !DataCloneError: Cannot clone object of unsupported type.
 keys after mark 1
 v8.serialize {"inner":{"a":1}}
 primitive undefined
+key object {"key":{}}
 marked port transferred moved
 marked arguments !DataCloneError: #<Object> could not be cloned.

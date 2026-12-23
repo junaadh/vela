@@ -4,8 +4,7 @@
 // parser of the `url` crate) where Node calls ada through `internalBinding('url')`.
 // Node's binding writes each parsed URL's offsets into its `urlComponents`; here the array
 // is made below and handed to the host functions, which fill it in the same way.
-// Not yet in Vela: `URLPattern` (`internalBinding('url_pattern')`), which throws
-// ERR_METHOD_NOT_IMPLEMENTED.
+// `URLPattern` lives in `internal/url_pattern`.
 
 import { Blob, isBlob } from 'node:internal/blob';
 import { codes } from 'node:internal/errors';
@@ -96,7 +95,6 @@ const {
   ERR_INVALID_TUPLE,
   ERR_INVALID_URL,
   ERR_INVALID_URL_SCHEME,
-  ERR_METHOD_NOT_IMPLEMENTED,
   ERR_MISSING_ARGS,
 } = codes;
 
@@ -246,13 +244,6 @@ const bindingUrl = {
     return bindingGetOrigin(input);
   },
 };
-
-// Vela: Node's `internalBinding('url_pattern')` is not ported yet.
-class URLPattern {
-  constructor() {
-    throw new ERR_METHOD_NOT_IMPLEMENTED('URLPattern');
-  }
-}
 
 const FORWARD_SLASH = /\//g;
 
@@ -1946,7 +1937,6 @@ export {
   installObjectURLMethods,
   resolveObjectURL,
   URL,
-  URLPattern,
   URLSearchParams,
   URLParse,
   domainToASCII,

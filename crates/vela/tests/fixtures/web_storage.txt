@@ -1,0 +1,50 @@
+globals [["function",null,null,true,false,true],["undefined","get sessionStorage","set sessionStorage",null,true,true],["undefined","get","set",null,false,true]]
+keys ["length","clear","getItem","key","removeItem","setItem","constructor"]
+proto length !TypeError|undefined|Illegal invocation|-
+proto clear [["function",null,null,true,true,true],"0clear"]
+proto getItem [["function",null,null,true,true,true],"0getItem"]
+proto key [["function",null,null,true,true,true],"0key"]
+proto removeItem [["function",null,null,true,true,true],"0removeItem"]
+proto setItem [["function",null,null,true,true,true],"0setItem"]
+proto constructor [["function",null,null,true,false,true],"0Storage"]
+ctor [0,"Storage",["object",null,null,true,false,false]]
+new !Error|ERR_ILLEGAL_CONSTRUCTOR|Illegal constructor|-
+call !Error|ERR_ILLEGAL_CONSTRUCTOR|Illegal constructor|-
+foreign !TypeError|undefined|Illegal invocation|-
+foreign length !TypeError|undefined|Illegal invocation|-
+set [6,["10","5","A","a","b","é"],"{\"10\":\"3\",\"5\":\"2\",\"A\":\"A\",\"a\":\"x\",\"b\":\"1\",\"é\":\"e\"}"]
+read ["x","x","1","2",null,null,true,false,true]
+key ["10","5",null,"A","5","10",null]
+entries [["10","3"],["5","2"],["A","A"],["a","x"],["b","1"],["é","e"]]
+spread {"5":"2","10":"3","A":"A","a":"x","b":"1","é":"e"}
+for in ["10","5","A","a","b","é","length","clear","getItem","key","removeItem","setItem"]
+descriptor [{"value":"x","writable":true,"enumerable":true,"configurable":true},true,true,true]
+no args getItem !TypeError|ERR_MISSING_ARGS|Failed to execute 'getItem' on 'Storage': 1 argument required|-
+no args setItem !TypeError|ERR_MISSING_ARGS|Failed to execute 'setItem' on 'Storage': 2 arguments required|-
+no args removeItem !TypeError|ERR_MISSING_ARGS|Failed to execute 'removeItem' on 'Storage': 1 argument required|-
+no args key !TypeError|ERR_MISSING_ARGS|Failed to execute 'key' on 'Storage': 1 argument required|-
+one arg setItem !TypeError|ERR_MISSING_ARGS|Failed to execute 'setItem' on 'Storage': 2 arguments required|-
+delete [true,true,null,null,null,null,4]
+clear [null,0,[]]
+values ["undefined","null","[object Object]",null]
+symbol value !TypeError|undefined|Cannot convert a Symbol value to a string|-
+symbol value setItem !TypeError|undefined|Cannot convert a Symbol value to a string|-
+symbol key [1,true,3,3,true,null]
+define value ["1",{"value":"1","writable":true,"enumerable":true,"configurable":true},1]
+define getter [null,null,1]
+shadow ["function","function","own",2,[],null,true,1]
+proto item ["p",1,[],"__proto__"]
+prototype prop [1,"2",1,[],"2",["zz"]]
+length item [1,"L",[]]
+inherit ["1",3,"1",["q","z"],1]
+prevent !TypeError|undefined|Cannot prevent extensions|-
+reflect prevent [false,true]
+identity [true,true,true,"[object Object]","[object Object]"]
+quota 5242879 [1,5242879]
+quota 5242880 [1,5242880]
+quota 5242881 !QuotaExceededError|22|Setting the value exceeded the quota|null,null
+quota property !QuotaExceededError|22|Setting the value exceeded the quota|null,null
+quota replace ["j"]
+quota type ["QuotaExceededError",true,22]
+clone !DataCloneError|25|Cannot clone object of unsupported type.|-
+replace global [5,["undefined","get sessionStorage","set sessionStorage",null,true,true]]

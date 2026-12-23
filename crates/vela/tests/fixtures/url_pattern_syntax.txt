@@ -1,0 +1,56 @@
+group hostname https ; * ; * ; {sub.}?example.com ;  ; /foo ; * ; * ; false
+optional host group * ; * ; * ; {sub.}?example.com ; * ; * ; * ; * ; false
+escaped colon path * ; * ; * ; * ; * ; /foo\:bar ; * ; * ; false
+escaped star * ; * ; * ; * ; * ; /foo\* ; * ; * ; false
+escaped question https ; * ; * ; example.com ;  ; /:name ; foo ; * ; false
+bare question modifier https ; * ; * ; example.com ;  ; /:name?foo ; * ; * ; false
+custom regexp * ; * ; * ; * ; * ; /foo/(\d+) ; * ; * ; true
+named custom * ; * ; * ; * ; * ; /:id([a-z]+) ; * ; * ; true
+dotstar becomes star * ; * ; * ; * ; * ; /foo/* ; * ; * ; false
+full wildcard * ; * ; * ; * ; * ; /foo/* ; * ; * ; false
+star modifier * ; * ; * ; * ; * ; /foo/** ; * ; * ; false
+plus wildcard * ; * ; * ; * ; * ; /:seg+ ; * ; * ; false
+data escaped data ; * ; * ;  ;  ; text/plain,hello ; * ; * ; false
+data bare !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+data only data ; * ; * ;  ;  ;  ; * ; * ; false
+about escaped about ; * ; * ;  ;  ; blank ; * ; * ; false
+non special host foo ; * ; * ; bar ;  ; /baz ; * ; * ; false
+protocol default http http ; * ; * ; * ;  ; * ; * ; * ; false
+protocol default https https ; * ; * ; example.com ;  ; / ; * ; * ; false
+port without protocol * ; * ; * ; * ; 80 ; * ; * ; * ; false
+file empty host file ; * ; * ;  ;  ; /tmp/:name ; * ; * ; false
+ipv6 brackets !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+ipv6 pattern http ; * ; * ; [\:\:1] ;  ; / ; * ; * ; false
+ipv6 port http ; * ; * ; [\:\:1] ; 8080 ; / ; * ; * ; false
+ipv6 group * ; * ; * ; [\:\:ab\::num] ; * ; * ; * ; * ; false
+encode pathname !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+encode search * ; * ; * ; * ; * ; * ; a%20b&c=d ; * ; false
+encode hash * ; * ; * ; * ; * ; * ; * ; a%20b ; false
+encode user * ; a%20b ; c%20d ; * ; * ; * ; * ; * ; false
+encode host * ; * ; * ; example.com ; * ; * ; * ; * ; false
+unicode host * ; * ; * ; xn--caf-dma.example ; * ; * ; * ; * ; false
+protocol case https ; * ; * ; * ; * ; * ; * ; * ; false
+relative query base https ; * ; * ; example.com ;  ; /foo ; bar ; * ; false
+relative hash base https ; * ; * ; example.com ;  ; /foo ; bar ; baz ; false
+hash keeps search https ; * ; * ; example.com ;  ; /foo ; y ; x ; false
+three args https ; * ; * ; a.com ;  ; /A ; * ; * ; false
+null base three !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+undefined base three !TypeError ERR_INVALID_URL_PATTERN Failed to construct URLPattern
+bad third !TypeError ERR_INVALID_ARG_TYPE options must be an object
+number member * ; * ; * ; * ; * ; * ; * ; * ; false
+ignoreCase string * ; * ; * ; * ; * ; /a ; * ; * ; false
+optional hit {"hash":{"groups":{"0":""},"input":""},"hostname":{"groups":{"0":""},"input":""},"inputs":[{"pathname":"/foo/9"}],"password":{"groups":{"0":""},"input":""},"pathname":{"groups":{"id":"9"},"input":"/foo/9"},"port":{"groups":{"0":""},"input":""},"protocol":{"groups":{"0":""},"input":""},"search":{"groups":{"0":""},"input":""},"username":{"groups":{"0":""},"input":""}}
+optional miss group {"hash":{"groups":{"0":""},"input":""},"hostname":{"groups":{"0":""},"input":""},"inputs":[{"pathname":"/foo"}],"password":{"groups":{"0":""},"input":""},"pathname":{"groups":{},"input":"/foo"},"port":{"groups":{"0":""},"input":""},"protocol":{"groups":{"0":""},"input":""},"search":{"groups":{"0":""},"input":""},"username":{"groups":{"0":""},"input":""}}
+wildcard empty {"hash":{"groups":{"0":""},"input":""},"hostname":{"groups":{"0":""},"input":""},"inputs":[{"pathname":"/foo/"}],"password":{"groups":{"0":""},"input":""},"pathname":{"groups":{"0":""},"input":"/foo/"},"port":{"groups":{"0":""},"input":""},"protocol":{"groups":{"0":""},"input":""},"search":{"groups":{"0":""},"input":""},"username":{"groups":{"0":""},"input":""}}
+wildcard rest {"hash":{"groups":{"0":""},"input":""},"hostname":{"groups":{"0":""},"input":""},"inputs":[{"pathname":"/foo/a/b"}],"password":{"groups":{"0":""},"input":""},"pathname":{"groups":{"0":"a/b"},"input":"/foo/a/b"},"port":{"groups":{"0":""},"input":""},"protocol":{"groups":{"0":""},"input":""},"search":{"groups":{"0":""},"input":""},"username":{"groups":{"0":""},"input":""}}
+repeat group {"hash":{"groups":{"0":""},"input":""},"hostname":{"groups":{"0":""},"input":""},"inputs":[{"pathname":"/foo/bar/bar"}],"password":{"groups":{"0":""},"input":""},"pathname":{"groups":{},"input":"/foo/bar/bar"},"port":{"groups":{"0":""},"input":""},"protocol":{"groups":{"0":""},"input":""},"search":{"groups":{"0":""},"input":""},"username":{"groups":{"0":""},"input":""}}
+hostname star {"hash":{"groups":{"0":""},"input":""},"hostname":{"groups":{"0":"a"},"input":"a.example.com"},"inputs":[{"hostname":"a.example.com"}],"password":{"groups":{"0":""},"input":""},"pathname":{"groups":{"0":""},"input":""},"port":{"groups":{"0":""},"input":""},"protocol":{"groups":{"0":""},"input":""},"search":{"groups":{"0":""},"input":""},"username":{"groups":{"0":""},"input":""}}
+ignore host true
+data match {"hash":{"groups":{"0":""},"input":""},"hostname":{"groups":{},"input":""},"inputs":["data:text/plain,hi"],"password":{"groups":{"0":""},"input":""},"pathname":{"groups":{"x":"hi"},"input":"text/plain,hi"},"port":{"groups":{},"input":""},"protocol":{"groups":{},"input":"data"},"search":{"groups":{"0":""},"input":""},"username":{"groups":{"0":""},"input":""}}
+ipv6 match true
+encode match {"hash":{"groups":{"0":""},"input":""},"hostname":{"groups":{"0":""},"input":""},"inputs":[{"pathname":"/a b"}],"password":{"groups":{"0":""},"input":""},"pathname":{"groups":{},"input":"/a%20b"},"port":{"groups":{"0":""},"input":""},"protocol":{"groups":{"0":""},"input":""},"search":{"groups":{"0":""},"input":""},"username":{"groups":{"0":""},"input":""}}
+inputs order ["pathname","protocol"]
+exec object base !TypeError ERR_OPERATION_FAILED Failed to exec URLPattern
+test bad base type !TypeError ERR_INVALID_ARG_TYPE baseURL must be a string
+default port match true
+port star match false

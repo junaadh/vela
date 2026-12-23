@@ -1115,6 +1115,22 @@ fn fixture_agrees(name: &str, expected: &str) {
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{output:?}");
 }
 
+/// `URLPattern`: construction, members, matching and errors. The expected output is Node's.
+#[test]
+fn url_pattern_does_what_nodes_does() {
+    fixture_agrees("url_pattern", include_str!("fixtures/url_pattern.txt"));
+    fixture_agrees("url_pattern_exec", include_str!("fixtures/url_pattern_exec.txt"));
+    fixture_agrees("url_pattern_syntax", include_str!("fixtures/url_pattern_syntax.txt"));
+    fixture_agrees("url_pattern_spec", include_str!("fixtures/url_pattern_spec.txt"));
+}
+
+/// `Storage` and `sessionStorage`. The expected output is Node's.
+#[test]
+fn web_storage_does_what_nodes_does() {
+    fixture_agrees("web_storage", include_str!("fixtures/web_storage.txt"));
+    fixture_agrees("web_storage_inspect", include_str!("fixtures/web_storage_inspect.txt"));
+}
+
 /// `structuredClone` of instances, arrays with properties, expressions and buffers; the
 /// `RegExp` statics; `next()` of a generator. The expected output is Node's.
 #[test]

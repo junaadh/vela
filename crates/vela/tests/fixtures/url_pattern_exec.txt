@@ -1,0 +1,16 @@
+["not a url",null] {"hash":"","hostname":"","password":"","pathname":"/not%20a%20url","port":"","protocol":"","search":"","username":""}
+["abc",null] {"hash":"","hostname":"","password":"","pathname":"/abc","port":"","protocol":"","search":"","username":""}
+["",null] {"hash":"","hostname":"","password":"","pathname":"","port":"","protocol":"","search":"","username":""}
+["/x?y#z",null] {"hash":"z","hostname":"","password":"","pathname":"/x","port":"","protocol":"","search":"y","username":""}
+["//h/p",null] {"hash":"","hostname":"h","password":"","pathname":"/p","port":"","protocol":"","search":"","username":""}
+["a:b",null] {"hash":"","hostname":"","password":"","pathname":"b","port":"","protocol":"a","search":"","username":""}
+["http://",null] null
+["http://[bad",null] null
+["?q",null] {"hash":"","hostname":"","password":"","pathname":"","port":"","protocol":"","search":"q","username":""}
+["#f",null] {"hash":"f","hostname":"","password":"","pathname":"","port":"","protocol":"","search":"","username":""}
+["x","bad base"] null
+["x","data:abc"] null
+["é ü",null] {"hash":"","hostname":"","password":"","pathname":"/%C3%A9%20%C3%BC","port":"","protocol":"","search":"","username":""}
+["../a/b",null] {"hash":"","hostname":"","password":"","pathname":"/a/b","port":"","protocol":"","search":"","username":""}
+["1:2",null] {"hash":"","hostname":"","password":"","pathname":"/1:2","port":"","protocol":"","search":"","username":""}
+[" x ",null] {"hash":"","hostname":"","password":"","pathname":"/x","port":"","protocol":"","search":"","username":""}
