@@ -1,7 +1,8 @@
 // Ported from Node.js v26.12.1, lib/internal/worker/io.js (MIT: see crates/vela-node/LICENSE).
 
 import { defineToStringTag, makeEnumerable } from 'node:internal/util';
-import { Event, EventTarget } from 'node:internal/event_target';
+import { EventTarget } from 'node:internal/event_target';
+import { createMessageEvent, type MessageEvent } from 'node:internal/events/websocket';
 import { structuredClone } from 'node:internal/structured_clone';
 import { codes } from 'node:internal/errors';
 import { validateFunction, validateString } from 'node:internal/validators';
@@ -10,7 +11,6 @@ import { setImmediate, clearImmediate } from 'node:timers';
 const {
   ArrayIsArray,
   ArrayPrototypePush,
-  ArrayPrototypeSlice,
   SafeMap,
   SafeSet,
   SafeWeakSet,
@@ -56,53 +56,6 @@ export function isMarkedAsUntransferable(value: unknown): boolean {
 export function markAsUncloneable(value: unknown): void {
   if ((typeof value === 'object' && value !== null) || typeof value === 'function') {
     uncloneableObjects.add(value as object);
-  }
-}
-
-export interface MessageEventInit {
-  data?: unknown;
-  origin?: string;
-  lastEventId?: string;
-  source?: unknown;
-  ports?: MessagePort[];
-  bubbles?: boolean;
-  cancelable?: boolean;
-  composed?: boolean;
-}
-
-export class MessageEvent extends Event {
-  data: unknown;
-  origin: string;
-  lastEventId: string;
-  source: unknown;
-  ports: MessagePort[];
-
-  constructor(type: string, eventInitDict?: MessageEventInit) {
-    if (arguments.length === 0) {
-      throw new ERR_MISSING_ARGS('type');
-    }
-    if (eventInitDict !== undefined && eventInitDict !== null && typeof eventInitDict !== 'object') {
-      throw new ERR_INVALID_ARG_TYPE('eventInitDict', 'Object', eventInitDict);
-    }
-    const init = eventInitDict ?? {};
-    super(String(type), init);
-    this.data = init.data !== undefined ? init.data : null;
-    this.origin = init.origin !== undefined ? String(init.origin) : '';
-    this.lastEventId = init.lastEventId !== undefined ? String(init.lastEventId) : '';
-    this.source = init.source !== undefined ? init.source : null;
-    if (init.ports !== undefined) {
-      if (!ArrayIsArray(init.ports)) {
-        throw new ERR_INVALID_ARG_TYPE('eventInitDict.ports', 'Array', init.ports);
-      }
-      for (let i = 0; i < init.ports.length; i++) {
-        if (!(init.ports[i] instanceof MessagePort)) {
-          throw new ERR_INVALID_ARG_TYPE(`eventInitDict.ports[${i}]`, 'MessagePort', init.ports[i]);
-        }
-      }
-      this.ports = ArrayPrototypeSlice(init.ports);
-    } else {
-      this.ports = [];
-    }
   }
 }
 
@@ -213,39 +166,11 @@ export class MessagePort extends EventTarget {
     return true;
   }
 
-  _enqueue(message: unknown): void {
-    if (this._closed) return;
-    ArrayPrototypePush(this._queue, { message });
-    if (this._started) {
-      this._scheduleDrain();
-    }
-  }
-
-  _scheduleDrain(): void {
-    if (this._drainTimer !== null || this._closed || !this._started) return;
-    this._drainTimer = setImmediate(() => {
-      this._drainTimer = null;
-      this._drain();
-    });
-  }
-
-  _drain(): void {
-    while (this._started && !this._closed && this._queue.length > 0) {
-      const item = this._queue.shift()!;
-      const ev = new MessageEvent('message', { data: item.message });
-      if (this._onmessage) {
-        this._onmessage.call(this, ev);
-      }
-      this.dispatchEvent(ev);
-      this.emit('message', item.message);
-    }
-  }
-
   start(): void {
     if (this._closed) return;
     this._started = true;
     if (this._queue.length > 0) {
-      this._scheduleDrain();
+      scheduleDrain(this);
     }
   }
 
@@ -294,7 +219,7 @@ export class MessagePort extends EventTarget {
       return;
     }
     if (this._peer && !this._peer._closed) {
-      this._peer._enqueue(cloned);
+      enqueueMessageOnPort(this._peer, cloned);
     }
   }
 
@@ -425,7 +350,7 @@ export class BroadcastChannel extends EventTarget {
       const cloned = structuredClone(message);
       setImmediate(() => {
         if (target._closed) return;
-        const ev = new MessageEvent('message', { data: cloned });
+        const ev = createMessageEvent(cloned);
         if (typeof target.#onmessage === 'function') {
           target.#onmessage.call(target, ev);
         }
@@ -466,9 +391,37 @@ export function moveMessagePortToContext(port: MessagePort): MessagePort {
   return port;
 }
 
+/** Puts `message` on `port`'s queue. Node's `MessagePort` keeps this off the prototype. */
+export function enqueueMessageOnPort(port: MessagePort, message: unknown): void {
+  if (port._closed) return;
+  ArrayPrototypePush(port._queue, { message });
+  if (port._started) {
+    scheduleDrain(port);
+  }
+}
+
+function scheduleDrain(port: MessagePort): void {
+  if (port._drainTimer !== null || port._closed || !port._started) return;
+  port._drainTimer = setImmediate(() => {
+    port._drainTimer = null;
+    drainPort(port);
+  });
+}
+
+function drainPort(port: MessagePort): void {
+  while (port._started && !port._closed && port._queue.length > 0) {
+    const item = port._queue.shift()!;
+    const ev = createMessageEvent(item.message);
+    if (port._onmessage) {
+      port._onmessage.call(port, ev);
+    }
+    port.dispatchEvent(ev);
+    port.emit('message', item.message);
+  }
+}
+
 defineToStringTag(MessageChannel, 'MessageChannel');
 defineToStringTag(MessagePort, 'MessagePort');
-defineToStringTag(MessageEvent, 'MessageEvent');
 defineToStringTag(BroadcastChannel, 'BroadcastChannel');
 makeEnumerable(MessagePort.prototype, ['close', 'hasRef', 'onmessage', 'onmessageerror', 'postMessage', 'ref', 'start', 'unref']);
 makeEnumerable(BroadcastChannel.prototype, ['close', 'name', 'onmessage', 'onmessageerror', 'postMessage']);
@@ -476,7 +429,6 @@ makeEnumerable(BroadcastChannel.prototype, ['close', 'name', 'onmessage', 'onmes
 export default {
   MessageChannel,
   MessagePort,
-  MessageEvent,
   BroadcastChannel,
   receiveMessageOnPort,
   markAsUntransferable,

@@ -5,6 +5,7 @@ import { cloneBlob, isBlob } from 'node:internal/blob';
 import { cloneX509Certificate, isX509Certificate } from 'node:internal/crypto/x509';
 import { isURLInstance, isURLSearchParamsInstance } from 'node:internal/url';
 import { isHeaders } from 'node:internal/fetch';
+import { isWebSocketEvent } from 'node:internal/events/websocket';
 import { codes } from 'node:internal/errors';
 import {
   isArgumentsObject,
@@ -455,7 +456,7 @@ function cloneValue(val: unknown, seen: Map<object, unknown>): unknown {
   if (isUncloneable(obj, kind)) {
     fail(obj);
   }
-  if (isURLInstance(obj) || isURLSearchParamsInstance(obj) || isHeaders(obj)) {
+  if (isURLInstance(obj) || isURLSearchParamsInstance(obj) || isHeaders(obj) || isWebSocketEvent(obj)) {
     throw dataCloneError('Cannot clone object of unsupported type.');
   }
 

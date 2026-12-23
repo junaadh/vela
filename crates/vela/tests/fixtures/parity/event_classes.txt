@@ -1,0 +1,151 @@
+CloseEvent global "w-c"
+CloseEvent shape ["CloseEvent",1,true,true]
+CloseEvent.length "--c"
+CloseEvent.name "--c"
+CloseEvent.prototype "---"
+CloseEvent.prototype.constructor ["w-c",null,["CloseEvent",1]]
+CloseEvent.prototype.wasClean ["g:ec","get wasClean","undefined"]
+CloseEvent.wasClean wrong this ! TypeError TypeError ERR_INVALID_THIS Illegal invocation
+CloseEvent.prototype.code ["g:ec","get code","undefined"]
+CloseEvent.code wrong this ! TypeError TypeError ERR_INVALID_THIS Illegal invocation
+CloseEvent.prototype.reason ["g:ec","get reason","undefined"]
+CloseEvent.reason wrong this ! TypeError TypeError ERR_INVALID_THIS Illegal invocation
+CloseEvent.prototype.Symbol(Symbol.toStringTag) ["--c",null,"string"]
+CloseEvent no new "TypeError"
+CloseEvent no args ! TypeError TypeError undefined CloseEvent constructor: 1 argument required, but 0 found.
+CloseEvent symbol type ! TypeError TypeError undefined CloseEvent constructor: type is a symbol, which cannot be converted to a DOMString.
+CloseEvent number type "1"
+CloseEvent init undefined false
+CloseEvent init null false
+CloseEvent init number ! TypeError TypeError undefined undefined: Expected 1 to be one of: Null, Undefined, Object.
+CloseEvent init string ! TypeError TypeError undefined undefined: Expected s to be one of: Null, Undefined, Object.
+CloseEvent init array false
+CloseEvent init function false
+CloseEvent flags [true,true,true,false]
+CloseEvent own keys []
+CloseEvent tag "[object CloseEvent]"
+CloseEvent clone ! DOMException DataCloneError 25 Cannot clone object of unsupported type.
+CloseEvent dispatch ["CloseEvent",true]
+CloseEvent subclass [true,"a"]
+ErrorEvent global "w-c"
+ErrorEvent shape ["ErrorEvent",2,true,true]
+ErrorEvent.length "--c"
+ErrorEvent.name "--c"
+ErrorEvent.prototype "---"
+ErrorEvent.prototype.constructor ["w-c",null,["ErrorEvent",2]]
+ErrorEvent.prototype.message ["g:ec","get message","undefined"]
+ErrorEvent.message wrong this ! TypeError TypeError ERR_INVALID_THIS Illegal invocation
+ErrorEvent.prototype.filename ["g:ec","get filename","undefined"]
+ErrorEvent.filename wrong this ! TypeError TypeError ERR_INVALID_THIS Illegal invocation
+ErrorEvent.prototype.lineno ["g:ec","get lineno","undefined"]
+ErrorEvent.lineno wrong this ! TypeError TypeError ERR_INVALID_THIS Illegal invocation
+ErrorEvent.prototype.colno ["g:ec","get colno","undefined"]
+ErrorEvent.colno wrong this ! TypeError TypeError ERR_INVALID_THIS Illegal invocation
+ErrorEvent.prototype.error ["g:ec","get error","undefined"]
+ErrorEvent.error wrong this ! TypeError TypeError ERR_INVALID_THIS Illegal invocation
+ErrorEvent.prototype.Symbol(Symbol.toStringTag) ["--c",null,"string"]
+ErrorEvent no new "TypeError"
+ErrorEvent no args ! TypeError TypeError undefined ErrorEvent constructor: 1 argument required, but 0 found.
+ErrorEvent symbol type ! TypeError TypeError undefined Cannot convert a Symbol value to a string
+ErrorEvent number type "1"
+ErrorEvent init undefined false
+ErrorEvent init null false
+ErrorEvent init number ! TypeError TypeError ERR_INVALID_ARG_TYPE The "options" argument must be of type object. Received type number (1)
+ErrorEvent init string ! TypeError TypeError ERR_INVALID_ARG_TYPE The "options" argument must be of type object. Received type string ('s')
+ErrorEvent init array ! TypeError TypeError ERR_INVALID_ARG_TYPE The "options" argument must be of type object. Received an instance of Array
+ErrorEvent init function ! TypeError TypeError ERR_INVALID_ARG_TYPE The "options" argument must be of type object. Received function 
+ErrorEvent flags [true,true,true,false]
+ErrorEvent own keys []
+ErrorEvent tag "[object ErrorEvent]"
+ErrorEvent clone ! DOMException DataCloneError 25 Cannot clone object of unsupported type.
+ErrorEvent dispatch ["ErrorEvent",true]
+ErrorEvent subclass [true,"a"]
+MessageEvent global "w-c"
+MessageEvent shape ["MessageEvent",1,true,true]
+MessageEvent.length "--c"
+MessageEvent.name "--c"
+MessageEvent.prototype "---"
+MessageEvent.prototype.constructor ["w-c",null,["MessageEvent",1]]
+MessageEvent.prototype.data ["g:ec","get data","undefined"]
+MessageEvent.data wrong this ! TypeError TypeError ERR_INVALID_THIS Illegal invocation
+MessageEvent.prototype.origin ["g:ec","get origin","undefined"]
+MessageEvent.origin wrong this ! TypeError TypeError ERR_INVALID_THIS Illegal invocation
+MessageEvent.prototype.lastEventId ["g:ec","get lastEventId","undefined"]
+MessageEvent.lastEventId wrong this ! TypeError TypeError ERR_INVALID_THIS Illegal invocation
+MessageEvent.prototype.source ["g:ec","get source","undefined"]
+MessageEvent.source wrong this ! TypeError TypeError ERR_INVALID_THIS Illegal invocation
+MessageEvent.prototype.ports ["g:ec","get ports","undefined"]
+MessageEvent.ports wrong this ! TypeError TypeError ERR_INVALID_THIS Illegal invocation
+MessageEvent.prototype.initMessageEvent ["wec",null,["initMessageEvent",1]]
+MessageEvent.prototype.Symbol(Symbol.toStringTag) ["--c",null,"string"]
+MessageEvent no new "TypeError"
+MessageEvent no args ! TypeError TypeError undefined MessageEvent constructor: 1 argument required, but 0 found.
+MessageEvent symbol type ! TypeError TypeError undefined MessageEvent constructor: type is a symbol, which cannot be converted to a DOMString.
+MessageEvent number type "1"
+MessageEvent init undefined false
+MessageEvent init null false
+MessageEvent init number ! TypeError TypeError undefined MessageEvent constructor: Expected 1 to be one of: Null, Undefined, Object.
+MessageEvent init string ! TypeError TypeError undefined MessageEvent constructor: Expected s to be one of: Null, Undefined, Object.
+MessageEvent init array false
+MessageEvent init function false
+MessageEvent flags [true,true,true,false]
+MessageEvent own keys []
+MessageEvent tag "[object MessageEvent]"
+MessageEvent clone ! DOMException DataCloneError 25 Cannot clone object of unsupported type.
+MessageEvent dispatch ["MessageEvent",true]
+MessageEvent subclass [true,"a"]
+close defaults [false,0,""]
+close code 1000 1000
+close code -1 -1
+close code 65536 0
+close code 65537.9 1
+close code NaN 0
+close code Infinity 0
+close code 1001 1001
+close code x 0
+close code null 0
+close code undefined 0
+close reason 65533
+close reason null ["null",false]
+close reason symbol ! TypeError TypeError undefined Cannot convert a Symbol value to a string
+close code symbol ! TypeError TypeError undefined Cannot convert a Symbol value to a number
+close code bigint 1
+error defaults ["","",0,0,null]
+error values ["1",65533,-1,5,null]
+error nulls ["null","null",0,null]
+error message symbol ! TypeError TypeError undefined undefined: undefined.message is a symbol, which cannot be converted to a DOMString.
+error order ["bubbles","cancelable","composed","Symbol(kTrustEvent)","bubbles","cancelable","colno","composed","error","filename","lineno","message"]
+close order ["bubbles","cancelable","code","composed","reason","wasClean"]
+message order ["bubbles","cancelable","composed","data","lastEventId","origin","ports","source"]
+message defaults [null,"","",null,[],true,true]
+message values [0,"1","null"]
+message origin lone 65533
+message origin symbol ! TypeError TypeError undefined Cannot convert a Symbol value to a string
+message lastEventId symbol ! TypeError TypeError undefined MessageEvent constructor: eventInitDict.lastEventId is a symbol, which cannot be converted to a DOMString.
+ports number ! TypeError TypeError undefined MessageEvent constructor: eventInitDict.ports (1) is not iterable.
+ports null ! TypeError TypeError undefined MessageEvent constructor: eventInitDict.ports (null) is not iterable.
+ports string ! TypeError TypeError undefined MessageEvent constructor: eventInitDict.ports ("s") is not iterable.
+ports object ! TypeError TypeError undefined MessageEvent constructor: eventInitDict.ports is not iterable.
+ports bad element ! TypeError TypeError undefined MessageEvent constructor: Expected eventInitDict.ports[0] ("1") to be an instance of MessagePort.
+ports second bad ! TypeError TypeError undefined MessageEvent constructor: Expected eventInitDict.ports[1] ("{}") to be an instance of MessagePort.
+ports set 1
+ports good 2
+ports bad iterator "TypeError"
+ports string ! TypeError TypeError undefined MessageEvent constructor: eventInitDict.ports ("s") is not iterable.
+ports symbol ! TypeError TypeError undefined MessageEvent constructor: eventInitDict.ports (Symbol(d)) is not iterable.
+ports bigint ! TypeError TypeError undefined MessageEvent constructor: eventInitDict.ports (2n) is not iterable.
+ports boolean ! TypeError TypeError undefined MessageEvent constructor: eventInitDict.ports (true) is not iterable.
+source string ! TypeError TypeError undefined MessageEvent constructor: Expected eventInitDict.source (""s"") to be an instance of MessagePort.
+source bigint ! TypeError TypeError undefined MessageEvent constructor: Expected eventInitDict.source ("3n") to be an instance of MessagePort.
+close reason object "r"
+ports copied [true,false,true]
+source port true
+source null true
+source number ! TypeError TypeError undefined MessageEvent constructor: Expected eventInitDict.source ("1") to be an instance of MessagePort.
+source object ! TypeError TypeError undefined MessageEvent constructor: Expected eventInitDict.source ("{}") to be an instance of MessagePort.
+init none ! TypeError TypeError undefined MessageEvent.initMessageEvent: 1 argument required, but 0 found.
+init wrong this ! TypeError TypeError ERR_INVALID_THIS Illegal invocation
+init returns [false,"m",1,["z",true,true,5,"o","l",true,1]]
+init defaults [null,"",0,null]
+MessagePort.prototype []
+port clone event data ! DOMException DataCloneError 25 Cannot clone object of unsupported type.

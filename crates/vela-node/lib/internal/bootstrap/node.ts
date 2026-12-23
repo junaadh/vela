@@ -761,7 +761,13 @@ defineLazyProperties(globalThis, () => require('node:internal/structured_clone')
 defineLazyProperties(
   globalThis,
   () => require('node:internal/worker/io') as object,
-  ['MessageChannel', 'MessagePort', 'MessageEvent', 'BroadcastChannel'],
+  ['MessageChannel', 'MessagePort', 'BroadcastChannel'],
+  false,
+);
+defineLazyProperties(
+  globalThis,
+  () => require('node:internal/events/websocket') as object,
+  ['CloseEvent', 'ErrorEvent', 'MessageEvent'],
   false,
 );
 defineLazyProperties(globalThis, () => require('node:crypto') as object, ['Crypto', 'CryptoKey', 'SubtleCrypto'], false);

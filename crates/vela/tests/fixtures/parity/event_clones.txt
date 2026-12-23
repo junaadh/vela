@@ -1,0 +1,10 @@
+Event [object Object] Object []
+Custom [object Object] Object []
+Close DataCloneError Cannot clone object of unsupported type.
+Err DataCloneError Cannot clone object of unsupported type.
+Msg DataCloneError Cannot clone object of unsupported type.
+sub [object Object] Object []
+target [object Object] Object []
+ac [object Object] Object []
+sig [object Object] Object []
+own [object Object] Object ["a"]

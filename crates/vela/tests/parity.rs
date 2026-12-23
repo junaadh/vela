@@ -822,3 +822,10 @@ fn global_descriptors_match_node() {
     agree_with_file("global_descriptors.mjs");
     agree_with_file("fetch_body_members.cjs");
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn event_classes_match_node() {
+    agree_with_file("event_classes.mjs");
+    agree_with_file("event_clones.cjs");
+}

@@ -19,6 +19,7 @@ import {
   markAsUntransferable,
   moveMessagePortToContext,
   receiveMessageOnPort,
+  enqueueMessageOnPort,
 } from 'node:internal/worker/io';
 import { DOMException } from 'node:internal/per_context/domexception';
 import { DefaultSerializer, deserialize } from 'node:v8';
@@ -116,7 +117,7 @@ if (!isMainThread) {
     if (reading || port._closed) return;
     reading = true;
     readFrames(IPC_PREFIX, () => !port._closed, (body) => {
-      if (body.startsWith('M:')) port._enqueue(decode(body.slice(2)));
+      if (body.startsWith('M:')) enqueueMessageOnPort(port, decode(body.slice(2)));
     }, () => {});
   };
   const origClose = port.close.bind(port);
