@@ -980,6 +980,9 @@ pub(crate) fn less(
         let order = units(pool, heap, x).order(units(pool, heap, y));
         return Ok(if or_equal { order.is_le() } else { order.is_lt() });
     }
+    if let (Some(x), Some(y)) = (heap.wide(a), heap.wide(b)) {
+        return Ok(if or_equal { x <= y } else { x < y });
+    }
     Ok(match (prim(pool, heap, a)?, prim(pool, heap, b)?) {
         (Prim::Str(x), Prim::Str(y)) => {
             if or_equal {

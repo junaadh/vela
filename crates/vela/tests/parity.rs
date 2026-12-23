@@ -351,6 +351,11 @@ fn functions_are_new_each_time() {
 }
 
 #[test]
+fn bigints_of_every_size() {
+    agree_with_file("bigint_operations.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");

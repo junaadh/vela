@@ -135,6 +135,10 @@ pub(crate) enum Direct {
     /// `String(x)`, `Number(x)`, `Boolean(x)` and `Object(x)` called without `new`.
     StringCall,
     NumberCall,
+    BigIntCall,
+    BigIntToString,
+    /// `BigInt.asIntN`, or `asUintN`.
+    BigIntAsN { signed: bool },
     BooleanCall,
     ObjectCall,
     ParseInt,
@@ -232,7 +236,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 153] = [
+const ALL: [Direct; 157] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -386,6 +390,10 @@ const ALL: [Direct; 153] = [
     Direct::ArrayFlat,
     Direct::Each(Each::FlatMap),
     Direct::Bind,
+    Direct::BigIntCall,
+    Direct::BigIntAsN { signed: true },
+    Direct::BigIntAsN { signed: false },
+    Direct::BigIntToString,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -425,7 +433,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91
     92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125
     126 127 128 129 130 131 132 133 134 135 136 137 138 139 140
-    141 142 143 144 145 146 147 148 149 150 151 152
+    141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156
 );
 
 impl Heap {
@@ -582,6 +590,14 @@ impl Heap {
                 V::Object(_) => self.plain_date_number(pool, args[0]),
                 _ => None,
             },
+            Direct::BigIntCall if self.construct_call => None,
+            Direct::BigIntCall => self.bigint_from(pool, arg(0), true),
+            Direct::BigIntAsN { signed } => match (arg(0).as_num(), arg(1).unpack()) {
+                (Some(bits), V::BigInt(_)) if (0.0..=9007199254740991.0).contains(&bits) => {
+                    Some(self.bigint_as_n(bits as u64, arg(1), signed)?)
+                }
+                _ => None,
+            },
             Direct::BooleanCall if self.construct_call => None,
             Direct::BooleanCall => Some(Val::bool(arg(0).truthy())),
             Direct::ObjectCall if self.construct_call => None,
@@ -620,6 +636,13 @@ impl Heap {
                 (V::Num(n), V::Num(radix)) if (2.0..37.0).contains(&radix) => {
                     Some(self.alloc_bytes(native::radix_string(n, radix as u32).as_bytes())?)
                 }
+                _ => None,
+            },
+            Direct::BigIntToString => match (target.unpack(), arg(0).unpack()) {
+                (V::BigInt(_), V::Undefined) => match self.wide(target) {
+                    Some(n) => Some(self.alloc_bytes(n.to_string().as_bytes())?),
+                    None => None,
+                },
                 _ => None,
             },
             Direct::NumberToFixed => match (target.unpack(), arg(0).unpack()) {

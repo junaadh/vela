@@ -235,5 +235,9 @@ const directFunctions: unknown[] = [
   Array.prototype.flat,
   Array.prototype.flatMap,
   Function.prototype.bind,
+  BigInt,
+  BigInt.asIntN,
+  BigInt.asUintN,
+  BigInt.prototype.toString,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

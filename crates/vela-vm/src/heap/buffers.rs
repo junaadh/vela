@@ -873,7 +873,7 @@ impl Heap {
 
     /// A 64-bit BigInt element as a value.
     fn word_value(&mut self, kind: ElementKind, word: u64) -> Val {
-        self.bigint(num_bigint::BigInt::from(word_integer(kind, word)))
+        self.bigint_wide(word_integer(kind, word).into())
     }
 
     /// Converts primitive `value` for an element of `kind`: ToNumber, or for the BigInt
