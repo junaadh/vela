@@ -60,6 +60,8 @@ pub use load::StackFrame;
 /// An arbitrary-precision integer: what a JavaScript BigInt crosses as.
 pub use num_bigint::BigInt;
 pub use value::{Wide, run_while, utf8_text};
+/// `std::time::Instant`, or on WebAssembly the host's clock.
+pub use vela_sys::clock::Instant;
 use heap::{ClassCall, ClosureRec, Conversion, ErrorKind, Heap, Hint, number_units};
 
 pub mod api;
@@ -841,7 +843,9 @@ impl Program {
     /// will not set so much aside).
     fn runtime(main: *const Program, func_base: u32, import_base: u32, first: &Added) -> Result<Self, RunError> {
         let sized = |roomy: bool| {
-            let room = |usual: usize, needed: usize| if roomy { usual.max(needed) } else { needed };
+            // Address space costs nothing until it is used, but on WebAssembly.
+            let usual = |usual: usize| if cfg!(target_family = "wasm") { usual >> 10 } else { usual };
+            let room = |most: usize, needed: usize| if roomy { usual(most).max(needed) } else { needed };
             Some(Self {
                 code: table::blank_code(room(1 << 24, first.code.len() + TRAMPOLINE_CODE))?,
                 operands: Table::with_room(room(1 << 24, first.operands.len()))?,
@@ -1603,6 +1607,11 @@ impl Vm {
         Ok(())
     }
 
+    /// Gives the run in progress `steps` more or fewer: what its next calls may use, together.
+    pub fn set_steps(&mut self, steps: u64) {
+        self.budget = steps;
+    }
+
     /// Calls `name` in the heap the last [Vm::start] made, as an event loop's turns do.
     pub fn call_in_run(
         &mut self,
@@ -1654,6 +1663,11 @@ impl Vm {
         program.has_function(vela_ir::ASYNC_ENTRY) && self.heap.settled(self.heap.held()).is_none()
     }
 
+    /// The error that ended the entry, once it is not [unsettled](Vm::entry_unsettled).
+    pub fn ended(&self, program: &Program) -> Result<(), RunError> {
+        self.completion(program).map(drop)
+    }
+
     fn completion(&self, program: &Program) -> Result<Val, RunError> {
         let held = self.heap.held();
         if !program.has_function(vela_ir::ASYNC_ENTRY) {
@@ -1702,7 +1716,7 @@ impl Vm {
     }
 
     /// When the next timer is due, if one is scheduled.
-    pub fn next_timer(&mut self) -> Option<std::time::Instant> {
+    pub fn next_timer(&mut self) -> Option<Instant> {
         self.heap.next_timer()
     }
 
@@ -1744,6 +1758,7 @@ impl Vm {
                     }),
             );
             self.budget = limits.steps;
+            self.heap.buffers.most = limits.heap_bytes;
             self.run = self.run.wrapping_add(1);
             self.dynamic_programs.clear();
             self.late = late::Late::default();
@@ -1867,7 +1882,7 @@ impl Vm {
     /// Runs `func` in the loop this run needs.
     #[inline(always)]
     fn run_loop<H: Host>(&mut self, program: &Program, func: u32, host: &H, limits: Limits, base: usize) -> Result<Val, RunError> {
-        if self.counting {
+        if cfg!(not(target_family = "wasm")) && self.counting {
             return self.run::<_, true>(program, func, host, limits, base);
         }
         #[cfg(feature = "threaded")]
@@ -1958,7 +1973,7 @@ impl Vm {
         this: Val,
         argc: usize,
     ) -> Result<Val, RunError> {
-        if stacker::remaining_stack().is_some_and(|left| left < NEST_STACK) {
+        if vela_sys::stack::remaining().is_some_and(|left| left < NEST_STACK) {
             return Err(RunError::CallLimit);
         }
         let result = self.call_apart(current, host, limits, top, global_func, callee, captures, this, argc);
@@ -2676,7 +2691,7 @@ impl Vm {
         let Some((func, captures)) = self.function(compare) else {
             return Ok(None);
         };
-        if stacker::remaining_stack().is_some_and(|left| left < NEST_STACK) {
+        if vela_sys::stack::remaining().is_some_and(|left| left < NEST_STACK) {
             return Err(RunError::CallLimit);
         }
         let (program, func) = self.foreign(current, func)?;
@@ -3254,7 +3269,7 @@ impl Vm {
         this: Val,
         argc: usize,
     ) -> Result<Result<Val, Val>, RunError> {
-        if stacker::remaining_stack().is_some_and(|left| left < NEST_STACK) {
+        if vela_sys::stack::remaining().is_some_and(|left| left < NEST_STACK) {
             let error = self.heap.error_value(program.pool(), ErrorKind::RangeError, "Maximum call stack size exceeded")?;
             return Ok(Err(error));
         }
@@ -6768,8 +6783,28 @@ impl Vm {
                     program.read_function_at(here)?;
                     pc = here;
                 }
-                // Only the threaded handlers make calls that return here.
-                Insn::EachNext { .. } => return Err(RunError::Fault(Fault::JumpRange)),
+                // What `array.map(f)` and its kin called has returned.
+                Insn::EachNext { kind } => {
+                    tick!();
+                    let each = Each::ALL[kind as usize % Each::ALL.len()];
+                    let given = r!(each_reg::GIVEN);
+                    match self.each_next(program, host, limits, each, base, Some(given))? {
+                        EachStep::Call { func, captures, argc } => {
+                            (base, top, pc) = self.each_enter(program, &limits, each, base, func, captures, argc)?;
+                        }
+                        // Returns from the loop's frame, as `return` does.
+                        EachStep::Done(value) => match self.frames.pop().or_else(|| self.leave_task()) {
+                            None => return Ok(Exit::Return(value)),
+                            Some(caller) => {
+                                pc = caller.ret_pc as usize;
+                                base = caller.base as usize;
+                                top = caller.top as usize;
+                                r!(caller.dst) = value;
+                                self.restore_realm();
+                            }
+                        },
+                    }
+                }
                 Insn::PromiseDone { caught } => match self.promise_done(base, caught) {
                     Some((ret_pc, new_base, new_top)) => (pc, base, top) = (ret_pc, new_base, new_top),
                     None => return Ok(Exit::Return(Val::UNDEFINED)),

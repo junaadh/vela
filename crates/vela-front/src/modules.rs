@@ -347,13 +347,24 @@ impl Paths {
     }
 }
 
+/// The file a `file:` URL names: on WebAssembly there are none.
+fn file_path(url: &str) -> Option<PathBuf> {
+    #[cfg(not(target_family = "wasm"))]
+    return url::Url::parse(url).ok()?.to_file_path().ok();
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = url;
+        None
+    }
+}
+
 /// Resolves a relative specifier from `dir` as TypeScript (`moduleResolution: bundler`)
 /// does: the file itself; `./a.js` written for `a.ts` (and `.mjs` for `.mts`, `.cjs`
 /// for `.cts`); without an extension, `a.ts`, `a.tsx`, `a.mts`, `a.js`, `a.jsx`, `a.mjs`,
 /// then `a/index.ts` and `a/index.js` (and `.tsx`, `.jsx`); failing those, `a.d.ts` (types only).
 pub(crate) fn resolve(dir: &Path, specifier: &str) -> Option<Found> {
     if specifier.starts_with("file:") {
-        let path = url::Url::parse(specifier).ok()?.to_file_path().ok()?;
+        let path = file_path(specifier)?;
         return path.is_file().then_some(Found::Code(path));
     }
     // `.`, `..` and `x/`: a directory (Node's LOAD_AS_DIRECTORY), so its index file.

@@ -913,8 +913,7 @@ impl Visit for Risks {
     }
 }
 
-// `compile_eval` is there with the feature, which testing the workspace turns on.
-#[cfg(all(test, feature = "clap"))]
+#[cfg(test)]
 mod tests {
     use crate::Options;
     use crate::lint::repl::{EvalLoader, compile_eval};

@@ -3144,6 +3144,7 @@ dependencies = [
  "compu-brotli-sys",
  "libc",
  "libz-rs-sys",
+ "stacker",
  "zstd-sys",
 ]
 
@@ -3155,6 +3156,7 @@ dependencies = [
  "foldhash",
  "icu_collator",
  "icu_normalizer",
+ "icu_provider",
  "icu_segmenter",
  "jiff",
  "memchr",
@@ -3162,9 +3164,18 @@ dependencies = [
  "num-traits",
  "regress",
  "ryu-js",
- "stacker",
  "vela-ir",
  "vela-sys",
+]
+
+[[package]]
+name = "vela-wasm"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "vela",
+ "vela-ir",
 ]
 
 [[package]]

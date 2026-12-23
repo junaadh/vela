@@ -8,10 +8,9 @@
 //! [Run::run_until_idle], each with its own channel that it drains the same way.
 
 use crate::{Completion, Cx, Error, FromJs, IntoArgs, IntoJs, Registry, Resolver, Rt, Task, Value};
-use std::time::Instant;
 #[cfg(feature = "napi")]
 use vela_napi::uv;
-use vela_vm::{Program, RunError};
+use vela_vm::{Instant, Program, RunError};
 
 /// What [Run::poll] leaves to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,6 +157,22 @@ impl<'rt> Run<'rt> {
                 Err(error)
             }
         }
+    }
+
+    /// Runs the job queues, without going on to the loop's phases: for a host that calls
+    /// into the program ([Run::call]) and otherwise leaves it as it is.
+    pub fn run_jobs(&mut self) -> Result<(), Error> {
+        self.turn(2)
+    }
+
+    /// Whether a top-level `await` of the program still waits.
+    pub fn unsettled(&self) -> Result<bool, Error> {
+        Ok(self.rt.vm()?.entry_unsettled(self.program))
+    }
+
+    /// The error that ended the program, once it is not [Run::unsettled].
+    pub fn ended(&self) -> Result<(), Error> {
+        Ok(self.rt.vm()?.ended(self.program)?)
     }
 
     /// What the program's entry returned (with what the loop did to it since).

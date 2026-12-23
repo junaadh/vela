@@ -526,9 +526,6 @@ impl Heap {
 
     /// `Date.now()`: milliseconds since 1970 by the system clock.
     pub(crate) fn date_now(&self) -> Val {
-        let since = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |elapsed| elapsed.as_millis() as f64);
-        Val::num(since)
+        Val::num(vela_sys::clock::since_epoch().as_millis() as f64)
     }
 }

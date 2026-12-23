@@ -494,6 +494,14 @@ impl Rt {
         Run::start(self, program, vela_front::ENTRY)
     }
 
+    /// Goes on with `program`, which [Rt::start] started last on this runtime, after its [Run]
+    /// was dropped: a host that keeps a program to call back into need not keep the [Run].
+    /// What it calls has all of [Limits::steps] again.
+    pub fn resume<'rt>(&'rt self, program: &'rt Program) -> Result<Run<'rt>, Error> {
+        self.vm()?.set_steps(self.limits.steps);
+        Ok(Run::new(self, program, true))
+    }
+
     /// A handle that stops the run in progress from another thread (a scoped one, as it
     /// borrows the runtime): see [Interrupter::interrupt].
     pub fn interrupter(&self) -> Interrupter<'_> {

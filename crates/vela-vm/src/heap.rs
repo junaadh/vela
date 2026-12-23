@@ -130,17 +130,21 @@ impl<T: AnyBitPattern> Slab<T> {
     }
 
     fn alloc(&mut self, value: T) -> u32 {
-        if self.items.is_empty() {
-            self.reserve();
+        if self.full() {
+            self.make_room();
         }
         self.try_alloc(value).expect("more records than there is address space for")
     }
 
     /// Like a `Vec` that cannot grow, this ends the process when there is no memory.
     #[cold]
-    fn reserve(&mut self) {
-        self.items = Pages::reserve(1 << 28, 1 << 16).expect("address space for the heap");
-        self.state = Pages::reserve(self.items.len(), self.items.len()).expect("address space for the heap");
+    fn make_room(&mut self) {
+        if self.items.is_empty() {
+            self.items = Pages::reserve(1 << 28, 1 << 16).expect("address space for the heap");
+            self.state = Pages::reserve(self.items.len(), self.items.len()).expect("address space for the heap");
+        }
+        let room = self.items.grow(self.len + 1) && self.state.grow(self.items.len());
+        assert!(room, "more records than there is address space for");
     }
 
     /// Whether `try_alloc` would fail.
@@ -6586,13 +6590,10 @@ impl Heap {
     }
 
     /// A number in [0, 1), as `Math.random`: a generator seeded unpredictably the first
-    /// time a heap needs one (from the standard library's random hash keys).
+    /// time a heap needs one.
     pub(crate) fn random(&mut self) -> f64 {
         if self.rng == 0 {
-            use std::hash::{BuildHasher, Hasher};
-            let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-            hasher.write_usize(std::ptr::from_ref(self) as usize);
-            self.rng = hasher.finish() | 1;
+            self.rng = vela_sys::clock::seed() | 1;
         }
         // SplitMix64.
         self.rng = self.rng.wrapping_add(0x9e37_79b9_7f4a_7c15);

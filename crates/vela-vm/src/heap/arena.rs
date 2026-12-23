@@ -13,7 +13,7 @@
 use crate::{Fault, RunError};
 use bytemuck::Pod;
 use std::ops::Range;
-use vela_sys::pages::Pages;
+use vela_sys::pages::{MOST, Pages};
 
 /// At least the system's page size on every target (16 KiB on Apple's).
 const PAGE_BYTES: usize = 16 << 10;
@@ -144,10 +144,10 @@ impl<T: Pod> Chunks<T> {
             None => {
                 if self.data.is_empty() {
                     // An index is a `u32`.
-                    self.data = Pages::reserve(1 << 32, 1 << 20).map_err(|_| FULL)?;
+                    self.data = Pages::reserve(MOST, 1 << 20).map_err(|_| FULL)?;
                 }
                 let first = self.pages.len();
-                if (first + count) * Self::PAGE > self.data.len() {
+                if !self.data.grow((first + count) * Self::PAGE) {
                     return Err(FULL);
                 }
                 self.pages.resize(first + count, FREE);

@@ -37,8 +37,8 @@ pub struct LoopMetrics {
     /// ...and those of them already there when it came to look.
     pub waiting: u64,
     /// When its first iteration began and when it ran out of work, if they did.
-    pub started: Option<std::time::Instant>,
-    pub ended: Option<std::time::Instant>,
+    pub started: Option<vela_vm::Instant>,
+    pub ended: Option<vela_vm::Instant>,
     /// How long it slept (`uv_metrics_idle_time`).
     pub idle: std::time::Duration,
 }
@@ -87,7 +87,7 @@ pub fn loop_turned() {
     count_loop(|metrics| {
         metrics.loops += 1;
         started = metrics.started.is_none();
-        metrics.started.get_or_insert_with(std::time::Instant::now);
+        metrics.started.get_or_insert_with(vela_vm::Instant::now);
     });
     if started {
         tell_loop(LoopEvent::Started);
@@ -97,13 +97,13 @@ pub fn loop_turned() {
 /// What stops the script running on this thread, besides an [Interrupter].
 #[derive(Clone, Copy)]
 struct Watch {
-    deadline: Option<std::time::Instant>,
+    deadline: Option<vela_vm::Instant>,
     signal: Option<fn() -> bool>,
 }
 
 impl Watch {
     fn stops(self) -> bool {
-        self.deadline.is_some_and(|at| at <= std::time::Instant::now()) || self.signal.is_some_and(|came| came())
+        self.deadline.is_some_and(|at| at <= vela_vm::Instant::now()) || self.signal.is_some_and(|came| came())
     }
 }
 
@@ -123,7 +123,7 @@ pub fn watched<R>(
     f: impl FnOnce() -> Result<R, Throw>,
 ) -> (Result<R, Throw>, Option<Stop>) {
     let outer = WATCH.get();
-    let own = timeout.map(|timeout| std::time::Instant::now() + timeout);
+    let own = timeout.map(|timeout| vela_vm::Instant::now() + timeout);
     let deadline = match (own, outer.deadline) {
         (Some(own), Some(outer)) => Some(own.min(outer)),
         (own, outer) => own.or(outer),
@@ -137,7 +137,7 @@ pub fn watched<R>(
         None
     } else if signal.is_some_and(|came| came()) {
         Some(Stop::Signal)
-    } else if own.is_some_and(|own| own <= std::time::Instant::now() && outer.deadline.is_none_or(|outer| own < outer)) {
+    } else if own.is_some_and(|own| own <= vela_vm::Instant::now() && outer.deadline.is_none_or(|outer| own < outer)) {
         Some(Stop::Timeout)
     } else {
         None
@@ -147,8 +147,8 @@ pub fn watched<R>(
 
 /// Sleeps until `deadline` (`None`: for as long as it takes) or until something unparks
 /// this thread, and counts the time as the loop's idle time.
-pub fn sleep_until(deadline: Option<std::time::Instant>) {
-    let from = std::time::Instant::now();
+pub fn sleep_until(deadline: Option<vela_vm::Instant>) {
+    let from = vela_vm::Instant::now();
     if deadline.is_some_and(|at| at <= from) {
         return;
     }

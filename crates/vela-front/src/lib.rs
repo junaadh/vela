@@ -330,7 +330,7 @@ impl Sources {
             })),
         };
         let typescript = matches!(syntax, Syntax::Typescript(_));
-        let jsx = shape == Shape::File && matches!(path.extension().and_then(|ext| ext.to_str()), Some("jsx" | "tsx"));
+        let jsx = matches!(shape, Shape::File | Shape::Host) && matches!(path.extension().and_then(|ext| ext.to_str()), Some("jsx" | "tsx"));
         let project = shape == Shape::File && iteration && !json && !addon;
         let text = sources::unmarked(content);
         let file = self.add(path, text.clone(), project);
@@ -1557,6 +1557,9 @@ const LOADED_ENTRY: usize = 1 << 15;
 /// The host source that sets up `process` and the rest before a program runs.
 const BOOTSTRAP: &str = "node:internal/bootstrap/node";
 
+#[cfg(target_family = "wasm")]
+const PRELUDE_SOURCE: &str = ""; // Compiled when Vela is built, and always there.
+#[cfg(not(target_family = "wasm"))]
 const PRELUDE_SOURCE: &str = concat!(
     include_str!("builtins/object.ts"),
     include_str!("builtins/function.ts"),
@@ -2438,7 +2441,7 @@ impl Compiler<'_> {
                 let name = self.builtin_facade(index, &specifier, &name)?.unwrap_or(name);
                 Dependency::Module(self.host_source(&name)?)
             } else if self.loader.host_sources.contains_key(&specifier)
-                && (!(specifier.starts_with("node:internal/") || specifier.starts_with("vela:"))
+                && (!(specifier.starts_with("node:internal/") || specifier.starts_with("vela:node/"))
                     || self.units[index].host.is_some())
             {
                 Dependency::Module(self.host_source(&specifier)?)
@@ -2480,6 +2483,18 @@ impl Compiler<'_> {
             } else if packages::is_builtin(&specifier) || self.units[index].base.is_none() {
                 if self.host_needs_prelude(&specifier) {
                     self.units[index].source.wants_prelude = true;
+                }
+                // A program without a file has no packages: only what the host registered.
+                if self.units[index].base.is_none()
+                    && self.loader.hosts.is_some()
+                    && !self.is_host(&specifier)
+                    && !packages::is_builtin(&specifier)
+                    && !self.units[index].lazy.contains(&specifier)
+                    // A built-in's binding may be one this host leaves out.
+                    && !(self.units[index].host.is_some() && specifier.starts_with("vela:"))
+                {
+                    let unit = &self.units[index];
+                    return Err(unit.source.error(Some(span), format!("cannot find module '{specifier}'")));
                 }
                 Dependency::Host(specifier.clone())
             } else {
@@ -2601,7 +2616,9 @@ impl Compiler<'_> {
             return self.library_unit(unit);
         }
         let content = Arc::from(&*self.loader.host_sources[name]);
-        let source = self.sources.parse_as(Shape::Host, Path::new(&format!("host:{name}.ts")), content, None, true)?;
+        // TypeScript, with JSX where its name says so.
+        let extension = if name.ends_with(".tsx") { "" } else { ".ts" };
+        let source = self.sources.parse_as(Shape::Host, Path::new(&format!("host:{name}{extension}")), content, None, true)?;
         self.adding_host = Some(name.to_string());
         let index = self.add(None, source, None)?;
         self.by_host.insert(name.to_string(), index);

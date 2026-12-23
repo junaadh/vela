@@ -6,7 +6,8 @@
 
 use super::Heap;
 use crate::value::Val;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use vela_sys::clock::Instant;
 
 #[derive(Clone, Copy)]
 struct Entry {
@@ -237,7 +238,8 @@ impl Heap {
 impl Timers {
     fn sleep_until(&self, expiry: f64) {
         let now = self.now();
-        if expiry > now {
+        // On WebAssembly nothing can sleep.
+        if expiry > now && !cfg!(target_family = "wasm") {
             std::thread::sleep(Duration::from_secs_f64((expiry - now) / 1000.0));
         }
     }

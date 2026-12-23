@@ -6,7 +6,13 @@ use crate::RunError;
 use crate::value::{Pool, V, Val, View, units};
 use icu_collator::options::{AlternateHandling, CaseLevel, CollatorOptions, Strength};
 use icu_collator::preferences::{CollationCaseFirst, CollationNumericOrdering};
-use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences};
+use icu_collator::provider::{
+    Baked, CollationDiacriticsV1, CollationJamoV1, CollationMetadataV1, CollationReorderingV1, CollationRootV1,
+    CollationSpecialPrimariesV1, CollationTailoringV1,
+};
+use icu_collator::{Collator, CollatorPreferences};
+use icu_normalizer::provider::{Baked as BakedForms, NormalizerNfdDataV1, NormalizerNfdTablesV1};
+use icu_provider::{DataError, DataErrorKind, DataMarker, DataProvider, DataRequest, DataResponse};
 use icu_segmenter::options::{SentenceBreakInvariantOptions, WordBreakInvariantOptions};
 use icu_segmenter::{GraphemeClusterSegmenter, SentenceSegmenter, WordSegmenter};
 use std::cmp::Ordering;
@@ -24,7 +30,32 @@ pub(crate) enum Rounding {
 
 /// The collators made so far, by what they are asked with (see [Asked]).
 #[derive(Default)]
-pub(crate) struct Collators(Vec<Option<CollatorBorrowed<'static>>>);
+pub(crate) struct Collators(Vec<Option<Collator>>);
+
+/// Unicode's own order, the one en-US has: what other languages change of it, megabytes for
+/// the Chinese ones, is not linked in.
+struct RootOrder;
+
+macro_rules! provide {
+    ($($from:ident: $($marker:ident)*;)*) => {$($(
+        impl DataProvider<$marker> for RootOrder {
+            fn load(&self, request: DataRequest) -> Result<DataResponse<$marker>, DataError> {
+                $from.load(request)
+            }
+        }
+    )*)*};
+}
+
+provide! {
+    Baked: CollationSpecialPrimariesV1 CollationRootV1 CollationDiacriticsV1 CollationJamoV1 CollationMetadataV1 CollationReorderingV1;
+    BakedForms: NormalizerNfdDataV1 NormalizerNfdTablesV1;
+}
+
+impl DataProvider<CollationTailoringV1> for RootOrder {
+    fn load(&self, request: DataRequest) -> Result<DataResponse<CollationTailoringV1>, DataError> {
+        Err(DataErrorKind::IdentifierNotFound.with_req(CollationTailoringV1::INFO, request))
+    }
+}
 
 /// A collator's options as the one number internal/intl/collator.ts makes of them.
 #[derive(Clone, Copy)]
@@ -51,7 +82,7 @@ impl Asked {
         self.0 / 24 == 1
     }
 
-    fn collator(self) -> Option<CollatorBorrowed<'static>> {
+    fn collator(self) -> Option<Collator> {
         let mut preferences = CollatorPreferences::default();
         preferences.case_first = match self.case_first() {
             0 => None,
@@ -67,7 +98,7 @@ impl Asked {
         });
         options.case_level = (self.sensitivity() == 2).then_some(CaseLevel::On);
         options.alternate_handling = self.ignore_punctuation().then_some(AlternateHandling::Shifted);
-        Collator::try_new(preferences, options).ok()
+        Collator::try_new_unstable(&RootOrder, preferences, options).ok()
     }
 }
 
@@ -139,7 +170,11 @@ impl Heap {
             (0, View::One(text)) => plain(GraphemeClusterSegmenter::new().segment_latin1(text)),
             (0, View::Two(text)) => plain(GraphemeClusterSegmenter::new().segment_utf16(text)),
             (1, view) => {
+                #[cfg(not(target_family = "wasm"))]
                 let words = WordSegmenter::new_dictionary(WordBreakInvariantOptions::default());
+                // The dictionaries (Chinese, Japanese, Thai, ...) are two megabytes.
+                #[cfg(target_family = "wasm")]
+                let words = WordSegmenter::new_for_non_complex_scripts(WordBreakInvariantOptions::default());
                 // The library goes by a word's last character, V8 by any: a mark may end one.
                 let mut start = 0;
                 let mut end = |end: usize, like: bool, lettered: &dyn Fn(std::ops::Range<usize>) -> bool| {
@@ -192,7 +227,7 @@ impl Heap {
             made[asked.0] = asked.collator();
         }
         let order = match &made[asked.0] {
-            Some(collator) => collator.compare_utf16(&x, &y),
+            Some(collator) => collator.as_borrowed().compare_utf16(&x, &y),
             None => x.cmp(&y),
         };
         Ok(Val::int(order as i32))

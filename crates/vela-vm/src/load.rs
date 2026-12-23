@@ -513,7 +513,9 @@ pub(crate) struct Lowered {
 
 /// Instructions a program lowered onto a base read from bytes has room for without moving
 /// the base's code (which would make all its pages used).
-const CODE_ROOM: usize = 1 << 22;
+///
+/// WebAssembly takes all of what is set aside: a little, and a large program moves the code.
+const CODE_ROOM: usize = if cfg!(target_family = "wasm") { 1 << 14 } else { 1 << 22 };
 
 /// What a base read from bytes ([crate::Base::from_bytes]) reads only when it is needed:
 /// a function's code when the function first runs, the debug tables when a trace or an

@@ -392,9 +392,17 @@ pub(crate) struct Buffers {
     bytes: usize,
     /// Bytes of addons that live buffers keep.
     outside: usize,
+    /// The most bytes one buffer may have: what the run's heap may ([crate::Limits]). More
+    /// is refused before it is taken, not found by the next collection.
+    pub(crate) most: usize,
 }
 
 impl Buffers {
+    /// Ends the program for a buffer of `len` bytes that alone passes its limit.
+    fn allow(&self, len: usize) -> Result<(), RunError> {
+        if len > self.most { Err(RunError::HeapLimit) } else { Ok(()) }
+    }
+
     pub(crate) fn clear(&mut self) {
         self.buffers.clear();
         self.free_buffers.clear();
@@ -527,6 +535,7 @@ impl Heap {
             });
         }
         let len = len as usize;
+        self.buffers.allow(len)?;
         let mut words = Vec::new();
         if words.try_reserve_exact(len.div_ceil(8)).is_err() {
             return Err(RunError::Thrown {
@@ -564,6 +573,7 @@ impl Heap {
             return Err(RunError::Fault(Fault::NotArrayBuffer));
         };
         let len = len as usize;
+        self.buffers.allow(len)?;
         let words_len = len.div_ceil(8);
         {
             let Some(Some(buffer)) = self.buffers.buffers.get_mut(index as usize) else {
@@ -808,6 +818,13 @@ impl Heap {
     /// when the time was up. The prelude looked at the element first.
     pub(crate) fn atomics_wait(&mut self, pool: Pool<'_>, array: Val, index: f64, value: Val, ms: f64) -> Result<f64, RunError> {
         let (view, _) = self.typed_array(array).ok_or(Fault::NotArrayBuffer)?;
+        if cfg!(target_family = "wasm") {
+            // As on a browser's main thread, which must not block either.
+            return Err(RunError::Thrown {
+                kind: crate::api::ErrorKind::TypeError,
+                message: "Atomics.wait cannot be called in this context".into(),
+            });
+        }
         let timeout = Duration::try_from_secs_f64(ms / 1000.0).ok();
         let Some(shared) = self.buffer_shared(view.buffer) else {
             // No other thread has it: nothing wakes this one, nor changes the element.

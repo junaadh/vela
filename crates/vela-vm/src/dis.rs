@@ -18,9 +18,20 @@ use crate::{
 impl Program {
     /// The bytecode as text: each function's instructions, numbered by pc.
     pub fn disassemble(&self) -> String {
+        self.disassemble_functions(&|_| true)
+    }
+
+    /// How many functions there are: the prelude's first, then the program's in the order
+    /// of its module.
+    pub fn function_count(&self) -> usize {
+        self.funcs.len()
+    }
+
+    /// [Program::disassemble], of the functions whose index is `wanted`.
+    pub fn disassemble_functions(&self, wanted: &dyn Fn(usize) -> bool) -> String {
         self.read_all();
         let mut out = String::new();
-        for (i, info) in self.funcs.iter().map(std::cell::Cell::get).enumerate() {
+        for (i, info) in self.funcs.iter().map(std::cell::Cell::get).enumerate().filter(|&(i, _)| wanted(i)) {
             let start = info.entry as usize;
             let end = self
                 .funcs

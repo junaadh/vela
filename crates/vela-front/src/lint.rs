@@ -2401,5 +2401,4 @@ impl Checker<'_> {
     }
 }
 
-#[cfg(feature = "clap")]
 pub mod repl;

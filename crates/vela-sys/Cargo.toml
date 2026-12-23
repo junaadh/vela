@@ -9,7 +9,12 @@ license = "MIT"
 
 [dependencies]
 bytemuck = "1"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 libc = "0.2"
+# How much native stack is left, so that host calls into JavaScript nested too deep are a
+# RangeError rather than an overflow.
+stacker = "0.1"
 # node:zlib. zlib in Rust, with zlib's interface; brotli and zstd (in C) at Node 26's versions,
 # so that what they write is what Node writes: pinned.
 libz-rs-sys = "0.6.10"

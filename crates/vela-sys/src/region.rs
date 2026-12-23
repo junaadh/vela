@@ -2,10 +2,8 @@
 //! memory an addon keeps.
 
 use std::any::Any;
-use std::io;
 use std::ptr::NonNull;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A view of bytes that `owner` keeps in place.
 pub struct Region {
@@ -53,85 +51,97 @@ impl Region {
     }
 }
 
-/// Address space for bytes that grow in place. What is past the length cannot be touched,
-/// so code that checks no bounds faults there.
-pub struct Growable {
-    start: NonNull<u8>,
-    reserved: usize,
-    most: usize,
-    len: AtomicUsize,
-}
+#[cfg(not(target_family = "wasm"))]
+pub use growable::Growable;
 
-// SAFETY: it owns its mapping, and only hands out its address.
-unsafe impl Send for Growable {}
-// SAFETY: as above; the length is atomic, and growing twice at once is harmless.
-unsafe impl Sync for Growable {}
+#[cfg(not(target_family = "wasm"))]
+mod growable {
+    use super::Region;
+    use std::io;
+    use std::ptr::NonNull;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
-impl Growable {
-    /// `len` zero bytes that can grow to `most`, then `guard` bytes that never can be used.
-    pub fn new(len: usize, most: usize, guard: usize) -> io::Result<Self> {
-        let most = most.max(len);
-        let reserved = most.checked_add(guard).filter(|&all| all != 0).ok_or(io::ErrorKind::InvalidInput)?;
-        let flags = libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_NORESERVE;
-        // SAFETY: a new private mapping, which replaces none.
-        let start = unsafe { libc::mmap(std::ptr::null_mut(), reserved, libc::PROT_NONE, flags, -1, 0) };
-        if start == libc::MAP_FAILED {
-            return Err(io::Error::last_os_error());
-        }
-        let start = NonNull::new(start.cast()).ok_or(io::ErrorKind::OutOfMemory)?;
-        let bytes = Self { start, reserved, most, len: AtomicUsize::new(0) };
-        bytes.grow(len)?;
-        Ok(bytes)
+    /// Address space for bytes that grow in place. What is past the length cannot be touched,
+    /// so code that checks no bounds faults there.
+    pub struct Growable {
+        start: NonNull<u8>,
+        reserved: usize,
+        most: usize,
+        len: AtomicUsize,
     }
 
-    /// Makes the first `len` bytes usable; the new ones are zero. It never shrinks.
-    pub fn grow(&self, len: usize) -> io::Result<()> {
-        if len > self.most {
-            return Err(io::ErrorKind::OutOfMemory.into());
-        }
-        if len > self.len() {
-            // SAFETY: within this mapping. The system rounds the end up to a page.
-            let done = unsafe { libc::mprotect(self.start.as_ptr().cast(), len, libc::PROT_READ | libc::PROT_WRITE) };
-            if done != 0 {
+    // SAFETY: it owns its mapping, and only hands out its address.
+    unsafe impl Send for Growable {}
+    // SAFETY: as above; the length is atomic, and growing twice at once is harmless.
+    unsafe impl Sync for Growable {}
+
+    impl Growable {
+        /// `len` zero bytes that can grow to `most`, then `guard` bytes that never can be used.
+        pub fn new(len: usize, most: usize, guard: usize) -> io::Result<Self> {
+            let most = most.max(len);
+            let reserved = most.checked_add(guard).filter(|&all| all != 0).ok_or(io::ErrorKind::InvalidInput)?;
+            let flags = libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_NORESERVE;
+            // SAFETY: a new private mapping, which replaces none.
+            let start = unsafe { libc::mmap(std::ptr::null_mut(), reserved, libc::PROT_NONE, flags, -1, 0) };
+            if start == libc::MAP_FAILED {
                 return Err(io::Error::last_os_error());
             }
-            self.len.fetch_max(len, Ordering::AcqRel);
+            let start = NonNull::new(start.cast()).ok_or(io::ErrorKind::OutOfMemory)?;
+            let bytes = Self { start, reserved, most, len: AtomicUsize::new(0) };
+            bytes.grow(len)?;
+            Ok(bytes)
         }
-        Ok(())
+
+        /// Makes the first `len` bytes usable; the new ones are zero. It never shrinks.
+        pub fn grow(&self, len: usize) -> io::Result<()> {
+            if len > self.most {
+                return Err(io::ErrorKind::OutOfMemory.into());
+            }
+            if len > self.len() {
+                // SAFETY: within this mapping. The system rounds the end up to a page.
+                let done = unsafe { libc::mprotect(self.start.as_ptr().cast(), len, libc::PROT_READ | libc::PROT_WRITE) };
+                if done != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                self.len.fetch_max(len, Ordering::AcqRel);
+            }
+            Ok(())
+        }
+
+        pub fn len(&self) -> usize {
+            self.len.load(Ordering::Acquire)
+        }
+
+        pub fn is_empty(&self) -> bool {
+            self.len() == 0
+        }
+
+        /// The most bytes it can grow to.
+        pub fn most(&self) -> usize {
+            self.most
+        }
+
+        pub fn as_ptr(&self) -> *mut u8 {
+            self.start.as_ptr()
+        }
+
+        /// The bytes usable now, as a region that keeps the mapping.
+        ///
+        /// # Safety
+        ///
+        /// As for [Region::new]: the region's holder and everyone else take turns.
+        pub unsafe fn region(self: &Arc<Self>) -> Option<Region> {
+            // SAFETY: the mapping holds `len` bytes, which `self` keeps; the rest is the caller's.
+            unsafe { Region::new(self.as_ptr(), self.len(), self.clone()) }
+        }
     }
 
-    pub fn len(&self) -> usize {
-        self.len.load(Ordering::Acquire)
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    /// The most bytes it can grow to.
-    pub fn most(&self) -> usize {
-        self.most
-    }
-
-    pub fn as_ptr(&self) -> *mut u8 {
-        self.start.as_ptr()
-    }
-
-    /// The bytes usable now, as a region that keeps the mapping.
-    ///
-    /// # Safety
-    ///
-    /// As for [Region::new]: the region's holder and everyone else take turns.
-    pub unsafe fn region(self: &Arc<Self>) -> Option<Region> {
-        // SAFETY: the mapping holds `len` bytes, which `self` keeps; the rest is the caller's.
-        unsafe { Region::new(self.as_ptr(), self.len(), self.clone()) }
-    }
-}
-
-impl Drop for Growable {
-    fn drop(&mut self) {
-        // SAFETY: the mapping `new` made, unmapped once.
-        unsafe { libc::munmap(self.start.as_ptr().cast(), self.reserved) };
+    impl Drop for Growable {
+        fn drop(&mut self) {
+            // SAFETY: the mapping `new` made, unmapped once.
+            unsafe { libc::munmap(self.start.as_ptr().cast(), self.reserved) };
+        }
     }
 }
 
