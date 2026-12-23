@@ -32,10 +32,11 @@ class Number {
     return typeof value === "number" && value !== value;
   }
   static isFinite(value: unknown): boolean {
-    return typeof value === "number" && isFinite(value);
+    // Not a number less itself is not a number, and so is an infinity less itself.
+    return typeof value === "number" && value - value === 0;
   }
   static isInteger(value: unknown): boolean {
-    return typeof value === "number" && isFinite(value) && __vela_native("trunc", value) === value;
+    return typeof value === "number" && value - value === 0 && __vela_native("trunc", value) === value;
   }
   static isSafeInteger(value: unknown): boolean {
     return Number.isInteger(value) && __vela_native("abs", value) <= 9007199254740991;

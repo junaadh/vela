@@ -382,6 +382,12 @@ class RegExp {
   }
   test(string: unknown): boolean {
     const R = regexpReceiver(this, "test");
+    // Without `g` or `y` only whether there is a match matters.
+    if (isPlainRegExp(R) && (R[regexpFlags] === "" || R[regexpFlags] === "i" || R[regexpFlags] === "u")) {
+      const S = stringOf(string);
+      toLength(R.lastIndex);
+      return __vela_native("regexpExec", R[regexpMatcher], S, 0) !== null;
+    }
     return regexpExec(R, stringOf(string)) !== null;
   }
   // Annex B: makes this RegExp another one.

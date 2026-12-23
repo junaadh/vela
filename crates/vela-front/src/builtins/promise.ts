@@ -104,6 +104,16 @@ const tickCheckpoint = {
       const triggerAsyncId = ticks[at + 4] as number;
       ticks[at] = ticks[at + 1] = ticks[at + 2] = ticks[at + 3] = ticks[at + 4] = undefined;
       jobQueues.tickHead = at + 5;
+      if (asyncId === 0 && timerAsyncHooks.run === undefined) {
+        if (args.length === 0) {
+          callback();
+        } else if (args.length === 1) {
+          callback(args[0]);
+        } else {
+          callback(...args);
+        }
+        continue;
+      }
       const run = (): void => {
         if (args.length === 0) {
           callback();
