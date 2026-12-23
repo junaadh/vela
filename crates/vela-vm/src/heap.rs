@@ -3149,6 +3149,10 @@ impl Heap {
             return Err(RunError::Fault(Fault::NotExtensible));
         }
         let extensible = self.shapes.extensible(rec.shape);
+        // Whatever comes between it and `Object.prototype` may have elements, now or later.
+        if self.intrinsics[ARRAY_PROTO] == Val::object(index) && self.intrinsics[OBJECT_PROTO] != Val::object(proto) {
+            self.proto_indices = true;
+        }
         self.reshape_onto(index, proto, extensible, |_, flags| Some(flags))
     }
 
@@ -3704,9 +3708,7 @@ impl Heap {
             return Err(RunError::Fault(Fault::InNeedsObject));
         };
         if self.object(index)?.proxy != NO_PROXY {
-            let prop = self.atom_to_val(pool, atom)?;
-            self.pending = Some(Pending::call(self.intrinsics[PROXY_HAS], target, &[prop]));
-            return Err(RunError::Fault(Fault::AccessorCall));
+            return self.proxy_has(pool, target, atom);
         }
         if let Some(n) = self.typed_index(pool, target, atom) {
             return Ok(self.typed_has(target, n));
@@ -3721,9 +3723,22 @@ impl Heap {
             }
             match self.shapes.proto(shape) {
                 NO_PROTO => return Ok(false),
-                proto => shape = self.object(proto)?.shape,
+                proto => {
+                    let rec = self.object(proto)?;
+                    if rec.proxy != NO_PROXY {
+                        return self.proxy_has(pool, Val::object(proto), atom);
+                    }
+                    shape = rec.shape;
+                }
             }
         }
+    }
+
+    /// Whether `proxy` has `atom`: its trap says, which the instruction then calls.
+    fn proxy_has(&mut self, pool: Pool<'_>, proxy: Val, atom: u32) -> Result<bool, RunError> {
+        let prop = self.atom_to_val(pool, atom)?;
+        self.pending = Some(Pending::call(self.intrinsics[PROXY_HAS], proxy, &[prop]));
+        Err(RunError::Fault(Fault::AccessorCall))
     }
 
     /// [`has`](Self::has) when an array is on the prototype chain.
@@ -3734,6 +3749,9 @@ impl Heap {
         let mut holder = self.shapes.proto(self.object(index)?.shape);
         while holder != NO_PROTO {
             let proto = self.object(holder)?;
+            if proto.proxy != NO_PROXY {
+                return self.proxy_has(pool, Val::object(holder), atom);
+            }
             if let Some(array) = self.array_of_proto(holder) {
                 if self.array_proto_has(pool, array, atom)? {
                     return Ok(true);

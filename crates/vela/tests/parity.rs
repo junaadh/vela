@@ -377,6 +377,11 @@ fn objects_convert_as_operators_and_keys_ask() {
 }
 
 #[test]
+fn arrays_see_elements_of_reparented_prototypes() {
+    agree_with_file("array_prototype_chain.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");

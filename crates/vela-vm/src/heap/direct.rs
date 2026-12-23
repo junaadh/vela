@@ -1000,6 +1000,12 @@ impl Heap {
         Ok(Some(self.elements(index).to_vec()))
     }
 
+    /// Whether array `value` may have an element beyond its length: a prototype's. Its
+    /// iterator stops before that.
+    pub(crate) fn reads_past_its_end(&self, value: Val) -> bool {
+        self.proto_indices || value.as_array().and_then(|index| self.arrays.get(index)).is_some_and(|rec| rec.flags & CUSTOM_PROTO != 0)
+    }
+
     /// Whether `value` is an array whose iterator is the one the prelude defines, with its
     /// `next` and no `return`: iterating it is reading it by index.
     pub(crate) fn iterates_plainly(&mut self, pool: Pool<'_>, value: Val) -> Result<bool, RunError> {
@@ -1691,14 +1697,6 @@ impl Heap {
                 top.1 = pos + 1;
             }
             if item == Val::HOLE {
-                // A reparented `Array.prototype` may give the index; `proto_indices` misses that.
-                let V::Object(proto) = array_proto.unpack() else {
-                    return Ok(None);
-                };
-                let inherits = |rec: &super::ObjectRec| Val::object(self.shapes.proto(rec.shape)) != self.intrinsics[OBJECT_PROTO];
-                if self.objects.get(proto).is_none_or(inherits) {
-                    return Ok(None);
-                }
                 continue;
             }
             if stack.len() <= max_depth {

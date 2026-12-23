@@ -874,7 +874,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::ARRAY_ITSELF => Ok(Val::bool(arg(0).is_array())),
         // `arrayIterates(value)`: whether `value` is an array, which iterating reads by index:
         // the program's check. `arrayItself` is the library's (see `array_check` in vela-front).
-        id::ARRAY_ITERATES => Ok(Val::bool(heap.iterates_plainly(pool, arg(0))?)),
+        id::ARRAY_ITERATES => Ok(Val::bool(!heap.reads_past_its_end(arg(0)) && heap.iterates_plainly(pool, arg(0))?)),
         // `arraySpreads(value)`: a spread may copy this array by index.
         id::ARRAY_SPREADS => Ok(Val::bool(heap.spreads_plainly(pool, arg(0))?)),
         // `plainSetStore(value)`: the store of a `Set` whose iterator is the prelude's, or `undefined`.
