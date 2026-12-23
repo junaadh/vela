@@ -3464,6 +3464,14 @@ handlers! {
             w!(dst, Val::TRUE);
             next!(pc + 1)
         }
+        // What every pass of a `for...in` asks: over an object, no delete since says yes.
+        if ops[at] == crate::native::id::FOR_IN_STILL
+            && r!(ops[at + 2]).as_array().is_none()
+            && r!(ops[at + 4]).as_num() == Some(cx.vm.heap.deletions as f64)
+        {
+            w!(dst, Val::TRUE);
+            next!(pc + 1)
+        }
         let mut values = core::mem::take(&mut cx.vm.native_args);
         values.clear();
         for &slot in &ops[at + 2..at + 2 + len] {
@@ -3476,6 +3484,23 @@ handlers! {
             Err(error) => accessor_or_fail!(error, u32::from(dst)),
         };
         w!(dst, value);
+        safepoint!();
+        next!(pc + 1)
+    }
+
+    /// Object spread and rest (`{ ...src }`): copies `src`'s enumerable own properties onto
+    /// `target`, except the listed excluded atoms.
+    CopyProps { dst, args } => fn op_copy_props(code, pc, cx) {
+        check!(dst);
+        let ops = &cx.program.operands[..];
+        let at = args as usize;
+        let (target, src) = (r!(ops[at]), r!(ops[at + 1]));
+        let excluded = &ops[at + 3..at + 3 + ops[at + 2] as usize];
+        cx.vm.fault_pc = pc;
+        if let Err(error) = cx.vm.heap.copy_props(cx.program.pool(), target, src, excluded) {
+            fail!(error)
+        }
+        w!(dst, target);
         safepoint!();
         next!(pc + 1)
     }

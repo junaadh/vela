@@ -377,13 +377,25 @@ function deleteKey(value: unknown, key: PropertyKey): boolean {
   return true;
 }
 
+// How V8 writes an object whose property stays (its NoSideEffectsToString).
+function shownOwner(value: unknown): string {
+  if (typeof value === "function") return shownText(value);
+  if (hasSlot(value, errorData)) return __vela_call(Error.prototype.toString, value) as string;
+  const plain = isObject(value) && (value as Properties).toString === Object.prototype.toString;
+  return plain ? describeReceiver(value) : __vela_call(Object.prototype.toString, value) as string;
+}
+
 const deleteStrict = (value: unknown, key: unknown): boolean => {
-  if (!deleteKey(value, toPropertyKey(key))) throw new TypeError("Cannot delete property '" + shownText(key) + "' of " + describeReceiver(value));
+  if (typeof key === "string" && __vela_native("deletePlain", value, key)) return true;
+  if (!deleteKey(value, toPropertyKey(key))) throw new TypeError("Cannot delete property '" + shownText(key) + "' of " + shownOwner(value));
   return true;
 };
 
 /** Sloppy code's `delete`: `false` for what cannot be deleted. */
-const deleteSloppy = (value: unknown, key: unknown): boolean => deleteKey(value, toPropertyKey(key));
+const deleteSloppy = (value: unknown, key: unknown): boolean => {
+  if (typeof key === "string" && __vela_native("deletePlain", value, key)) return true;
+  return deleteKey(value, toPropertyKey(key));
+};
 
 function allOwnKeys(value: unknown): (string | symbol)[] {
   const pair = proxyPair(value);

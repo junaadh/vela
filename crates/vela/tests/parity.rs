@@ -968,6 +968,12 @@ fn web_classes_have_nodes_shapes() {
     agree_with_file("uint8_base64.cjs");
 }
 
+#[test]
+fn deletes_and_for_in_match_node() {
+    agree_with_file("deletes_and_for_in.cjs");
+    agree_with_file("objects_spread.cjs");
+}
+
 /// Every operation on every kind of array, and what each refuses.
 #[cfg(feature = "node")]
 #[test]

@@ -88,8 +88,11 @@ natives! {
     IS_ARRAY = "isArray",
     KEYS = "keys",
     FOR_IN_KEYS = "forInKeys",
+    FOR_IN_STILL = "forInStill",
+    DELETIONS = "deletions",
     ARGUMENTS_OBJECT = "argumentsObject",
     DELETE_PROPERTY = "deleteProperty",
+    DELETE_PLAIN = "deletePlain",
     // Names
     NOT_DEFINED = "notDefined",
     ASSIGN_CONST = "assignConst",
@@ -1087,11 +1090,26 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
                 Err(error) => Err(error),
             }
         }
+        id::DELETE_PLAIN => {
+            let (target, key) = (arg(0), arg(1));
+            if matches!((target.unpack(), key.unpack()), (V::Object(_), V::Str(_))) && heap.proxy_id(target).is_none() {
+                match heap.delete(pool, target, key) {
+                    Ok(()) => Ok(Val::TRUE),
+                    Err(RunError::Fault(Fault::Undeletable)) => Ok(Val::FALSE),
+                    Err(error) => Err(error),
+                }
+            } else {
+                Ok(Val::FALSE)
+            }
+        }
         // `for...in`: own and inherited enumerable keys; nothing for `null` and `undefined`.
         id::FOR_IN_KEYS => {
             let keys = heap.for_in_keys(pool, arg(0))?;
             heap.new_array(keys.into_iter())
         }
+        // `forInStill(object, key, deletions)`: whether the loop still visits `key`.
+        id::FOR_IN_STILL => Ok(Val::bool(heap.for_in_still(pool, arg(0), arg(1), num(heap, 2)?)?)),
+        id::DELETIONS => Ok(Val::num(heap.deletions as f64)),
         // `argumentsObject(made, values)`: `made`, the one for no arguments, with `values`.
         id::ARGUMENTS_OBJECT => heap.arguments_object(pool, arg(0), arg(1)),
         _ => Err(RunError::Fault(Fault::UnknownNativeId)),

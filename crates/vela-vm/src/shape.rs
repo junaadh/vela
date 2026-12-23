@@ -345,6 +345,13 @@ impl Shapes {
         child
     }
 
+    /// The structure without its last property, when it is not a suffix and has one.
+    #[inline]
+    pub(crate) fn without_last(&self, shape: u32) -> Option<u32> {
+        let s = self.shapes.get(shape as usize)?;
+        (s.suffix_of == NONE && s.parent != NONE).then_some(s.parent)
+    }
+
     /// Deleting keys in insertion order would otherwise rebuild every
     /// remaining prefix at each step. Share the chain and its lookup table.
     pub(crate) fn without_first(&mut self, shape: u32) -> u32 {

@@ -7281,17 +7281,31 @@ impl<'a> Builder<'a> {
         }
         self.scopes.push(Scope::default());
         self.live.clear();
-        let iterable = self.expr(&statement.right)?.reg;
+        // The keys of a `for...in` are an array no program sees. Its object is kept, to ask
+        // before each pass whether the key is still there.
+        let object = match &*statement.right {
+            ast::Expr::Call(ast::CallExpr { callee: ast::Callee::Expr(callee), args, .. })
+                if matches!(&**callee, ast::Expr::Ident(name) if &*name.sym == "%for_in_keys") => args.first(),
+            _ => None,
+        };
+        let (iterable, each_in) = match object {
+            None => (self.expr(&statement.right)?.reg, None),
+            Some(object) => {
+                let object = self.expr(&object.expr)?.reg;
+                let object = self.hidden_local(object);
+                let target = self.emit(Op::LocalGet(object));
+                let keys = self.emit(Op::Native { name: "forInKeys".into(), args: vec![target] });
+                let deletions = self.emit(Op::Native { name: "deletions".into(), args: Vec::new() });
+                (keys, Some((object, self.hidden_local(deletions))))
+            }
+        };
         let iterable = self.hidden_local(iterable);
         // Outside the prelude, anything but an array or a plain `Set` goes through the
         // iterator protocol (`getIterator`, then `next()` until `done`), with one copy of
         // the body: the header picks the array, plain-`Set` or iterator path each time.
         let outer = self.loc;
         self.loc = self.context.source.position(&statement.right).unwrap_or(outer);
-        // The keys of a `for...in` are an array no program sees.
-        let keys = matches!(&*statement.right, ast::Expr::Call(call)
-            if matches!(&call.callee, ast::Callee::Expr(callee) if matches!(&**callee, ast::Expr::Ident(name) if &*name.sym == "%for_in_keys")));
-        let protocol = (!self.context.prelude && !keys).then(|| self.iterator_setup(iterable));
+        let protocol = (!self.context.prelude && each_in.is_none()).then(|| self.iterator_setup(iterable));
         self.loc = outer;
         // The index is always a number: a typed local, so the loop test and increment
         // are numeric instructions in both copies.
@@ -7409,6 +7423,26 @@ impl<'a> Builder<'a> {
             self.live = vec![(element, Type::Value)];
         } else {
             self.open(body);
+        }
+        let mut element = element;
+        if let Some((object, deletions)) = each_in {
+            let object = self.emit(Op::LocalGet(object));
+            let keys = self.emit(Op::LocalGet(iterable));
+            let i = self.emit(Op::TypedGet(index, Type::Number));
+            let key = self.emit(Op::GetIndex(keys, i));
+            let deletions = self.emit(Op::LocalGet(deletions));
+            let still = self.emit(Op::Native { name: "forInStill".into(), args: vec![object, key, deletions] });
+            let still = self.emit(Op::Truthy(still));
+            let visit = self.block();
+            self.seal(Terminator::Branch {
+                condition: still,
+                on_true: Target { block: visit, args: vec![key] },
+                on_false: Target { block: next, args: Vec::new() },
+            });
+            let key = self.reg();
+            self.open_with(visit, vec![(key, Type::Value)]);
+            self.live = vec![(key, Type::Value)];
+            element = Some(key);
         }
         self.scopes.push(Scope::default());
         // Leaving the body by `break` or `return` closes the iterator.
@@ -10172,14 +10206,6 @@ impl<'a> Builder<'a> {
                 let callee = self.value(op, Type::Value).reg;
                 let this = self.value(Op::Undefined, Type::Value).reg;
                 self.call_with_this(callee, this, args)
-            }
-            "%for_in_keys" => {
-                let value = self.expr(&args[0].expr)?.reg;
-                let op = Op::Native {
-                    name: "forInKeys".into(),
-                    args: vec![value],
-                };
-                Ok(self.value(op, Type::Value))
             }
             "%property_key" => {
                 let key = self.property_key(&args[0].expr)?;

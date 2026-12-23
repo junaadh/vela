@@ -1004,6 +1004,8 @@ pub(crate) struct Heap {
     zone: Option<jiff::tz::TimeZone>,
     /// The zone was set, and the prelude still has the names of the one before.
     pub(crate) zone_renamed: bool,
+    /// How many deletes there were, so that a `for...in` knows when to look for its keys.
+    pub(crate) deletions: u64,
     collators: locale::Collators,
     /// What the prelude registered (see [`ARRAY_PROTO`]); `undefined` before. Roots.
     pub(crate) intrinsics: Intrinsics,
@@ -2377,7 +2379,7 @@ impl Heap {
         Ok(false)
     }
 
-    fn proxy_id(&self, value: Val) -> Option<u32> {
+    pub(crate) fn proxy_id(&self, value: Val) -> Option<u32> {
         let index = match value.unpack() {
             V::Object(index) => index,
             V::Closure(index) => self.closure(index)?.props,
@@ -4541,6 +4543,7 @@ impl Heap {
     pub(crate) fn delete(&mut self, pool: Pool<'_>, target: Val, key: Val) -> Result<(), RunError> {
         let target = self.as_object(pool, target)?;
         let undeletable = || RunError::Fault(Fault::Undeletable);
+        self.deletions += 1;
         match target.unpack() {
             V::Object(index) => {
                 let atom = self.key(pool, key)?;
@@ -4554,21 +4557,27 @@ impl Heap {
                 match self.shapes.property(rec.shape, atom) {
                     None => Ok(()),
                     Some((_, flags)) if flags & shape::CONFIGURABLE == 0 => Err(undeletable()),
-                    Some((0, _)) if self.shapes.len(rec.shape) > shape::WALK => {
+                    Some((slot, _)) => {
                         self.unmap_argument(pool, index, atom)?;
                         let rec = self.object(index)?;
-                        let start = rec.start as usize;
-                        let end = start + self.shapes.len(rec.shape) as usize;
-                        self.slots.data.copy_within(start + 1..end, start);
-                        self.slots.data[end - 1] = Val::UNDEFINED;
-                        let shape = self.shapes.without_first(rec.shape);
-                        self.restructure(index, shape);
-                        Ok(())
-                    }
-                    Some(_) => {
-                        self.unmap_argument(pool, index, atom)?;
-                        let extensible = self.shapes.extensible(rec.shape);
-                        self.reshape(index, extensible, |name, flags| (name != atom).then_some(flags))
+                        if slot + 1 == self.shapes.len(rec.shape)
+                            && let Some(parent) = self.shapes.without_last(rec.shape)
+                        {
+                            self.slots.data[(rec.start + slot) as usize] = Val::UNDEFINED;
+                            self.restructure(index, parent);
+                            Ok(())
+                        } else if slot == 0 && self.shapes.len(rec.shape) > shape::WALK {
+                            let start = rec.start as usize;
+                            let end = start + self.shapes.len(rec.shape) as usize;
+                            self.slots.data.copy_within(start + 1..end, start);
+                            self.slots.data[end - 1] = Val::UNDEFINED;
+                            let shape = self.shapes.without_first(rec.shape);
+                            self.restructure(index, shape);
+                            Ok(())
+                        } else {
+                            let extensible = self.shapes.extensible(rec.shape);
+                            self.reshape(index, extensible, |name, flags| (name != atom).then_some(flags))
+                        }
                     }
                 }
             }
@@ -5429,6 +5438,36 @@ impl Heap {
         Ok(keys)
     }
 
+    /// Whether `for...in` over `value` still visits `name`, one of [Heap::for_in_keys]:
+    /// not when it was deleted since, which only an array or a later delete can have done.
+    pub(crate) fn for_in_still(&mut self, pool: Pool<'_>, value: Val, name: Val, deletions: f64) -> Result<bool, RunError> {
+        if let (V::Array(index), V::Str(text)) = (value.unpack(), name.unpack()) {
+            // Its indexes come first, so a name of digits is one.
+            let text = units(pool, self, text);
+            let digit = |unit: &u8| unit.checked_sub(b'0').filter(|&digit| digit < 10);
+            let at = match text.view() {
+                View::One(text) => text.iter().try_fold(0u32, |at, unit| at.checked_mul(10)?.checked_add(digit(unit)?.into())),
+                View::Two(_) => None,
+            };
+            let rec = self.array(index)?;
+            if let Some(at) = at && at < rec.len && self.slots.data[(rec.start + at) as usize] != Val::HOLE {
+                return Ok(true);
+            }
+        } else if self.deletions as f64 == deletions {
+            return Ok(true);
+        }
+        let atom = self.key(pool, name)?;
+        let mut current = value;
+        // What a primitive or a proxy has is as it was.
+        while matches!(current.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)) && self.proxy_id(current).is_none() {
+            if let Some(flags) = self.own_flags(pool, current, atom)? {
+                return Ok(flags & shape::ENUMERABLE != 0);
+            }
+            current = self.prototype_of(pool, current)?;
+        }
+        Ok(!matches!(current.unpack(), V::Null | V::Undefined))
+    }
+
     /// `atoms` in JavaScript's key order: integer-like names (array indices) first,
     /// ascending, then the rest as they come (insertion order). Each with its position
     /// in `atoms`.
@@ -6256,10 +6295,23 @@ impl Heap {
     ) -> Result<(), RunError> {
         let src = self.as_object(pool, src)?;
         if let V::Object(index) = target.unpack()
-            && self.fillable(index)?
             && let Some((rec, Listing { plain: true, .. })) = self.listed(pool, src)?
         {
-            return self.copy_whole(index, rec, excluded);
+            if self.fillable(index)? {
+                return self.copy_whole(index, rec, excluded);
+            }
+            let V::Object(src_index) = src.unpack() else {
+                unreachable!("listed only returns Some for V::Object");
+            };
+            let names = self.shapes.names(rec.shape);
+            for (slot, atom) in names.into_iter().enumerate() {
+                if !excluded.contains(&atom) {
+                    let start = self.object(src_index)?.start as usize;
+                    let value = self.slots.data[start + slot];
+                    self.define(pool, target, atom, value, 7)?;
+                }
+            }
+            return Ok(());
         }
         // Those with names beside the elements are the prelude's too.
         let mixed = match src.unpack() {

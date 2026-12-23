@@ -96,6 +96,7 @@ declare function __vela_native(name: "functionSource", value: unknown): string |
 // The VM's own array method `name` on `array` (`push`, `pop`, `slice`, `indexOf`, `includes`).
 declare function __vela_native(name: "arrayBuiltin", array: unknown, method: string, args: unknown[]): any;
 declare function __vela_native(name: "deleteProperty", target: unknown, key: PropertyKey): boolean;
+declare function __vela_native(name: "deletePlain", target: unknown, key: string): boolean;
 declare function __vela_native(name: "keys", value: unknown): string[];
 declare function __vela_native(name: "ownNames", value: unknown): string[];
 declare function __vela_native(name: "ownSymbols", value: unknown): symbol[];
