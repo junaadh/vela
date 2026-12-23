@@ -992,3 +992,9 @@ fn reflect_set_lets_a_setters_error_through() {
 fn url_errors_match_node() {
     agree_with_file("url_errors.cjs");
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn quota_exceeded_errors_clone_as_nodes() {
+    agree_with_file("quota_exceeded_clone.cjs");
+}

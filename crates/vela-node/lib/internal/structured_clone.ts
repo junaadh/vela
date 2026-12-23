@@ -1,6 +1,6 @@
 // WHATWG HTML structuredClone() for Vela, after V8 ValueSerializer.
 
-import { DOMException, isDOMException } from 'node:internal/per_context/domexception';
+import { DOMException, cloneDOMException, isDOMException } from 'node:internal/per_context/domexception';
 import { cloneBlob, isBlob } from 'node:internal/blob';
 import { cloneX509Certificate, isX509Certificate } from 'node:internal/crypto/x509';
 import { isURLInstance, isURLSearchParamsInstance } from 'node:internal/url';
@@ -242,7 +242,7 @@ function errorClass(name: string): new (message?: string) => Error {
 
 function cloneError(err: object, seen: Map<object, unknown>): object {
   if (isDOMException(err)) {
-    const out = new DOMException(String(ReflectGet(err, 'message')), String(ReflectGet(err, 'name')));
+    const out = cloneDOMException(err);
     seen.set(err, out);
     const stack = ReflectGet(err, 'stack');
     define(out, 'stack', typeof stack === 'string' ? stack : undefined, false);

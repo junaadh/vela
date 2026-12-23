@@ -304,6 +304,17 @@ ObjectDefineProperties(QuotaExceededError.prototype, {
   requested: { __proto__: null, enumerable: true, configurable: true },
 });
 
+/** A copy of `error`, as `structuredClone` makes. */
+export function cloneDOMException(error: DOMException): DOMException {
+  if (!(error instanceof QuotaExceededError)) return new DOMException(error.message, error.name);
+  const { quota, requested } = error;
+  return new QuotaExceededError(error.message, {
+    __proto__: null,
+    ...(quota === null ? {} : { quota }),
+    ...(requested === null ? {} : { requested }),
+  });
+}
+
 export function isDOMException(value: unknown): value is DOMException {
   return typeof value === 'object' && value !== null && internalsMap.has(value);
 }

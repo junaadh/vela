@@ -1,0 +1,86 @@
+[
+ [
+  "QuotaExceededError",
+  "[object QuotaExceededError]",
+  "QuotaExceededError",
+  "m",
+  22,
+  1,
+  2,
+  true,
+  true,
+  "string"
+ ],
+ [
+  "QuotaExceededError",
+  "[object QuotaExceededError]",
+  "QuotaExceededError",
+  "m",
+  22,
+  1,
+  null,
+  true,
+  true,
+  "string"
+ ],
+ [
+  "QuotaExceededError",
+  "[object QuotaExceededError]",
+  "QuotaExceededError",
+  "",
+  22,
+  null,
+  null,
+  true,
+  true,
+  "string"
+ ],
+ [
+  "QuotaExceededError",
+  "[object QuotaExceededError]",
+  "QuotaExceededError",
+  "in",
+  22,
+  null,
+  null,
+  true,
+  true,
+  "string"
+ ],
+ [
+  "DOMException",
+  "[object DOMException]",
+  "AbortError",
+  "a",
+  20,
+  null,
+  null,
+  false,
+  true,
+  "string"
+ ],
+ [
+  "DOMException",
+  "[object DOMException]",
+  "QuotaExceededError",
+  "a",
+  22,
+  null,
+  null,
+  false,
+  true,
+  "string"
+ ],
+ [
+  "QuotaExceededError",
+  "[object QuotaExceededError]",
+  "QuotaExceededError",
+  "The requested length exceeds 65,536 bytes",
+  22,
+  null,
+  null,
+  true,
+  true,
+  "string"
+ ]
+]
