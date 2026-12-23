@@ -1,6 +1,7 @@
 // Ported from Node.js v26.12.1, lib/internal/crypto/diffiehellman.js (MIT: see crates/vela-node/LICENSE).
 
 import { Buffer } from 'node:buffer';
+import { ownedBuffer } from 'node:internal/crypto/util';
 import { randomBytes as hostRandomBytes } from 'vela:node/crypto';
 import { codes } from 'node:internal/errors';
 import { isAnyArrayBuffer, isArrayBufferView } from 'node:internal/util/types';
@@ -133,7 +134,7 @@ function toBuf(val: unknown, name: string, encoding?: string): Buffer {
 }
 
 function encodeOut(buf: Buffer, encoding?: string): Buffer | string {
-  if (encoding === undefined || encoding === 'buffer') return buf;
+  if (encoding === undefined || encoding === 'buffer') return ownedBuffer(buf);
   return buf.toString(encoding);
 }
 

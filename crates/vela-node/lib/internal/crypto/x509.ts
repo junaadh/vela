@@ -1,6 +1,7 @@
 // Ported from Node.js v26.12.1, lib/internal/crypto/x509.js (MIT: see crates/vela-node/LICENSE).
 
 import { Buffer } from 'node:buffer';
+import { ownedBuffer } from 'node:internal/crypto/util';
 import { codes } from 'node:internal/errors';
 import { customInspectSymbol as kInspect, kEmptyObject } from 'node:internal/util';
 import { inspect } from 'node:internal/util/inspect';
@@ -168,11 +169,11 @@ export function normalizeLegacyCert(rawObj: Record<string, unknown>): Record<str
     cert.infoAccess = toNullProtoObject(cert.infoAccess as Record<string, unknown>);
   }
   if (typeof cert.rawBase64 === 'string') {
-    cert.raw = Buffer.from(cert.rawBase64, 'base64');
+    cert.raw = ownedBuffer(Buffer.from(cert.rawBase64, 'base64'));
     delete cert.rawBase64;
   }
   if (typeof cert.pubkeyBase64 === 'string') {
-    cert.pubkey = Buffer.from(cert.pubkeyBase64, 'base64');
+    cert.pubkey = ownedBuffer(Buffer.from(cert.pubkeyBase64, 'base64'));
     delete cert.pubkeyBase64;
   }
   return cert;
@@ -309,7 +310,7 @@ export class X509Certificate {
   }
 
   get raw(): Buffer {
-    return Buffer.from(getState(this).der);
+    return ownedBuffer(getState(this).der);
   }
 
   get publicKey(): PublicKeyObject {

@@ -1,6 +1,7 @@
 // Ported from Node.js v26.12.1, lib/internal/crypto/keys.js (MIT: see crates/vela-node/LICENSE).
 
 import { Buffer } from 'node:buffer';
+import { ownedBuffer } from 'node:internal/crypto/util';
 import { codes } from 'node:internal/errors';
 import { isAnyArrayBuffer, isArrayBufferView } from 'node:internal/util/types';
 import { CryptoKey, rawKey } from 'node:internal/crypto/webcrypto';
@@ -44,10 +45,10 @@ function rawEd25519(der: Buffer, privateKey: boolean): Buffer {
   // with BIT STRING payload: 0x00 plus the 32-byte public key.
   if (privateKey) {
     if (der.length >= 34 && der[der.length - 34] === 0x04 && der[der.length - 33] === 0x20) {
-      return Buffer.from(der.subarray(der.length - 32));
+      return ownedBuffer(der.subarray(der.length - 32));
     }
   } else if (der.length >= 32) {
-    return Buffer.from(der.subarray(der.length - 32));
+    return ownedBuffer(der.subarray(der.length - 32));
   }
   throw new Error('Key export failed');
 }
@@ -151,7 +152,7 @@ export class KeyObject {
       if (options?.format === 'jwk') {
         return { kty: 'oct', k: this._keyData.toString('base64url') };
       }
-      return Buffer.from(this._keyData);
+      return ownedBuffer(this._keyData);
     }
     const format = options?.format ?? 'pem';
     const type = options?.type ?? (this.type === 'public' ? 'spki' : 'pkcs8');
@@ -179,7 +180,7 @@ export class KeyObject {
       return rawEd25519(der, true);
     }
     if (format === 'der') {
-      return Buffer.from(der);
+      return ownedBuffer(der);
     }
     if (format === 'pem') {
       return hostKeyExportPem(bufToNums(der), label);

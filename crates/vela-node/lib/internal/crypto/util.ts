@@ -2,14 +2,27 @@
 // Shared symbols and the pure helpers the crypto tests require. The host binding
 // stays in the modules that perform the operation.
 
+import { Buffer } from 'node:buffer';
+
 const {
   ArrayIsArray,
   ObjectCreate,
   ObjectKeys,
   String,
+  TypedArrayPrototypeSet,
 } = primordials;
 
 const kHandle: unique symbol = Symbol('kHandle') as typeof kHandle;
+
+/**
+ * `bytes` in a Buffer whose `.buffer` holds nothing else, as Node's native code
+ * returns: `Buffer.from` would put a small one in the shared pool.
+ */
+function ownedBuffer(bytes: Uint8Array): Buffer {
+  const out = Buffer.allocUnsafeSlow(bytes.length);
+  TypedArrayPrototypeSet(out, bytes);
+  return out;
+}
 
 const DIGESTS = ['SHA-1', 'SHA-256', 'SHA-384', 'SHA-512'];
 const AES = ['AES-CBC', 'AES-CTR', 'AES-GCM', 'AES-KW'];
@@ -107,6 +120,7 @@ const util = {
 };
 
 export {
+  ownedBuffer,
   kHandle,
   kSupportedAlgorithms,
   getOpenSSLSecLevel,

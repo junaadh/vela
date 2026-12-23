@@ -202,7 +202,8 @@ function createKey(
   usages: string[],
   raw: Uint8Array,
 ): CryptoKey {
-  return new CryptoKey(kConstruct, type, extractable, algorithm, usages, raw);
+  // The key has its own bytes, not a view of what it was made from.
+  return new CryptoKey(kConstruct, type, extractable, algorithm, usages, new Uint8Array(raw));
 }
 
 function checkUsage(key: CryptoKey, usage: string): void {
@@ -301,7 +302,7 @@ function exportKeyBytes(format: string, key: CryptoKey): Uint8Array {
   }
   const name = algorithmName(key);
   if (format === 'raw') {
-    if (key.type === 'secret') return rawKey(key);
+    if (key.type === 'secret') return new Uint8Array(rawKey(key));
     if (name === 'ECDSA' || name === 'ED25519') {
       if (key.type !== 'public') throw domError('Key must be a public key', 'InvalidAccessError');
       return publicRaw(key);
@@ -314,12 +315,12 @@ function exportKeyBytes(format: string, key: CryptoKey): Uint8Array {
   if (format === 'spki') {
     if (!isAsymmetric(name)) throw domError('Unsupported export format: spki', 'NotSupportedError');
     if (key.type !== 'public') throw domError('Key must be a public key', 'InvalidAccessError');
-    return rawKey(key);
+    return new Uint8Array(rawKey(key));
   }
   if (format === 'pkcs8') {
     if (!isAsymmetric(name)) throw domError('Unsupported export format: pkcs8', 'NotSupportedError');
     if (key.type !== 'private') throw domError('Key must be a private key', 'InvalidAccessError');
-    return rawKey(key);
+    return new Uint8Array(rawKey(key));
   }
   throw domError(`Unsupported key format: ${format}`, 'NotSupportedError');
 }
