@@ -1,0 +1,56 @@
+true,
+true,61
+true,e9
+true,20ac
+false,fffd
+false,fffd
+true,d83d de00
+false,fffd fffd
+false,fffd d83d de00
+false,d83d de00 fffd
+false,61 fffd
+false,fffd 61
+false,fffd 20ac fffd
+false,e9 fffd e9 fffd
+0,true,72,-1,true,true
+0,false,71,0,false,true
+0,false,71,0,false,true
+0,false,73,2,false,true
+1,true,73,-1,true,true
+1,false,72,1,false,true
+1,false,72,1,false,true
+1,false,74,3,false,true
+62,true,134,-1,true,true
+62,false,133,62,false,true
+62,false,133,62,false,true
+62,false,135,64,false,true
+63,true,135,-1,true,true
+63,false,134,63,false,true
+63,false,134,63,false,true
+63,false,136,65,false,true
+64,true,136,-1,true,true
+64,false,135,64,false,true
+64,false,135,64,false,true
+64,false,137,66,false,true
+65,true,137,-1,true,true
+65,false,136,65,false,true
+65,false,136,65,false,true
+65,false,138,67,false,true
+127,true,199,-1,true,true
+127,false,198,127,false,true
+127,false,198,127,false,true
+127,false,200,129,false,true
+128,true,200,-1,true,true
+128,false,199,128,false,true
+128,false,199,128,false,true
+128,false,201,130,false,true
+129,true,201,-1,true,true
+129,false,200,129,false,true
+129,false,200,129,false,true
+129,false,202,131,false,true
+TypeError: String.prototype.isWellFormed called on null or undefined
+TypeError: String.prototype.toWellFormed called on null or undefined
+12
+false
+TypeError: Cannot convert a Symbol value to a string
+€é

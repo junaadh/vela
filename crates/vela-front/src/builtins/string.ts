@@ -144,20 +144,7 @@ class String {
     if (this === undefined || this === null) {
       throw new TypeError("String.prototype.isWellFormed called on null or undefined");
     }
-    const text = stringOf(this);
-    for (let i = 0; i < text.length; i++) {
-      const unit: number = __vela_native("charCodeAt", text, i);
-      if (unit >= 0xd800 && unit <= 0xdbff) {
-        const next: number = i + 1 < text.length ? __vela_native("charCodeAt", text, i + 1) : 0;
-        if (next < 0xdc00 || next > 0xdfff) {
-          return false;
-        }
-        i++;
-      } else if (unit >= 0xdc00 && unit <= 0xdfff) {
-        return false;
-      }
-    }
-    return true;
+    return __vela_native("loneSurrogate", stringOf(this), 0) < 0;
   }
   italics(): string {
     return createHTML(this, "italics", "i", "");
@@ -317,21 +304,12 @@ class String {
     const text = stringOf(this);
     let out = "";
     let from = 0;
-    for (let i = 0; i < text.length; i++) {
-      const unit: number = __vela_native("charCodeAt", text, i);
-      if (unit >= 0xd800 && unit <= 0xdbff) {
-        const next: number = i + 1 < text.length ? __vela_native("charCodeAt", text, i + 1) : 0;
-        if (next >= 0xdc00 && next <= 0xdfff) {
-          i++;
-          continue;
-        }
-      } else if (unit < 0xdc00 || unit > 0xdfff) {
-        continue;
-      }
-      out += text.slice(from, i) + __vela_native("fromCharCode", 0xfffd);
-      from = i + 1;
+    for (;;) {
+      const lone: number = __vela_native("loneSurrogate", text, from);
+      if (lone < 0) return from === 0 ? text : out + text.slice(from);
+      out += text.slice(from, lone) + __vela_native("fromCharCode", 0xfffd);
+      from = lone + 1;
     }
-    return from === 0 ? text : out + text.slice(from);
   }
   trim(): string {
     return __vela_native("trim", typeof this === "string" ? this : searchReceiver(this, "trim"));

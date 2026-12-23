@@ -56,6 +56,8 @@ declare function __vela_native(name: "toLowerCase", text: unknown): string;
 declare function __vela_native(name: "toUpperCase", text: unknown): string;
 declare function __vela_native(name: "trim", text: unknown): string;
 declare function __vela_native(name: "trimEnd", text: unknown): string;
+/** The first surrogate at or after `from` that is no half of a pair, or -1. */
+declare function __vela_native(name: "loneSurrogate", text: unknown, from: number): number;
 declare function __vela_native(name: "trimStart", text: unknown): string;
 declare function __vela_native(name: "collate", a: string, b: string, options: number): number;
 declare function __vela_native(name: "normalize", text: unknown, form: number): string;

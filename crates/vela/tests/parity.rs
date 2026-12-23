@@ -998,3 +998,8 @@ fn url_errors_match_node() {
 fn quota_exceeded_errors_clone_as_nodes() {
     agree_with_file("quota_exceeded_clone.cjs");
 }
+
+#[test]
+fn well_formed_strings_match_node() {
+    agree_with_file("well_formed.cjs");
+}

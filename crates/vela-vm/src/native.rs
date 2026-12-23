@@ -5,7 +5,7 @@
 
 use crate::{Fault, RunError, ieee754};
 use crate::heap::{Heap, number_units};
-use crate::value::{Pool, S, Units, V, Val, to_number};
+use crate::value::{Pool, S, Units, V, Val, View, to_number};
 
 /// Every native, by the name the prelude calls it with, and the id the loader turns that
 /// name into: its index in `NATIVES`.
@@ -83,6 +83,7 @@ natives! {
     TRIM = "trim",
     TRIM_START = "trimStart",
     TRIM_END = "trimEnd",
+    LONE_SURROGATE = "loneSurrogate",
     SPLIT = "split",
     // Objects and arrays
     IS_ARRAY = "isArray",
@@ -546,6 +547,14 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
                 .into_owned()
             });
             heap.alloc_str(&out)
+        }
+        id::LONE_SURROGATE => {
+            let s = string(heap, pool, arg(0))?;
+            let from = num(heap, 1)? as usize;
+            Ok(Val::num(match crate::value::units(pool, heap, s).view() {
+                View::One(_) => -1.0,
+                View::Two(text) => lone_surrogate(text, from).map_or(-1.0, |at| at as f64),
+            }))
         }
         id::TRIM | id::TRIM_START | id::TRIM_END => {
             let s = string(heap, pool, arg(0))?;
@@ -1143,6 +1152,27 @@ fn is_space(unit: u16) -> bool {
         0x09 | 0x0a | 0x0b | 0x0c | 0x0d | 0x20 | 0xa0 | 0x1680 | 0x2000..=0x200a
             | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000 | 0xfeff
     )
+}
+
+/// Where the first surrogate at or after `from` is that is no half of a pair.
+fn lone_surrogate(text: &[u16], from: usize) -> Option<usize> {
+    let surrogate = |unit: u16| unit & 0xf800 == 0xd800;
+    let mut at = from;
+    while at < text.len() {
+        // Most text has none: a block at a time, without a branch per unit.
+        let block = &text[at..text.len().min(at + 64)];
+        if !block.iter().fold(false, |any, &unit| any | surrogate(unit)) {
+            at += block.len();
+            continue;
+        }
+        at += block.iter().position(|&unit| surrogate(unit))?;
+        let leads = text[at] < 0xdc00;
+        if !leads || text.get(at + 1).is_none_or(|next| next & 0xfc00 != 0xdc00) {
+            return Some(at);
+        }
+        at += 2;
+    }
+    None
 }
 
 /// `text` with `change` applied to the runs between lone surrogates, which stay as they
