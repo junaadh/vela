@@ -373,13 +373,13 @@ function toPlain(kind: number, item: unknown, options?: unknown, method = ''): o
       const cal = bag.calendar;
       if (cal === undefined) {
         const d = bag.day;
-        const day = d === undefined ? NaN : toPositive(d);
+        const day = typeof d === 'number' && (d | 0) === d && d > 0 ? d : d === undefined ? NaN : toPositive(d);
         const m = bag.month;
-        const month = m === undefined ? NaN : toPositive(m);
+        const month = typeof m === 'number' && (m | 0) === m && m > 0 ? m : m === undefined ? NaN : toPositive(m);
         const mc = bag.monthCode;
         const monthCode = mc === undefined ? undefined : toMonthCode(mc);
         const y = bag.year;
-        const year = y === undefined ? NaN : toInteger(y);
+        const year = typeof y === 'number' && (y | 0) === y ? y : y === undefined ? NaN : toInteger(y);
         const over = method === '' || options === undefined ? 0 : overflowOf(options, method);
         return host.fromDate(year, month, day, monthCode, over);
       }

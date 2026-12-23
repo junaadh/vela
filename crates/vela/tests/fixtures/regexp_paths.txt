@@ -1,0 +1,36 @@
+false,0,Z,g
+g,i,,-A-,-Aa
+{"first":"a","second":"b"}-{"first":"a","second":"b"}
+a3
+a3
+a[b]
+b
+b
+héllO wÖrld
+éé€é
+4
+hasIndices bb true
+ignoreCase bb true
+multiline bb true
+dotAll bb true
+unicodeSets bb true
+sticky bb true
+global bb true
+unicode bb true
+2024-01-02
+0000-01-02
+2024-01-02
+RangeError
+RangeError
+2024-01-02[u-ca=gregory]
+2024-01-02
+RangeError
+RangeError
+2024-01-02
+2024-01-02
+RangeError
+3,1,2,1,2
+3,1,2
+x,1,3
+TypeError
+TypeError

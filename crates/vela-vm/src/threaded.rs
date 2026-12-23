@@ -3599,9 +3599,16 @@ handlers! {
         let at = args as usize;
         let len = ops[at + 1] as usize;
         // What every spread, array pattern and `for...of` asks, of an ordinary array.
-        if matches!(ops[at], crate::native::id::ARRAY_SPREADS | crate::native::id::ARRAY_ITERATES) && cx.vm.heap.surely_spreads_plainly(r!(ops[at + 2])) {
-            w!(dst, Val::TRUE);
-            next!(pc + 1)
+        if matches!(ops[at], crate::native::id::ARRAY_SPREADS | crate::native::id::ARRAY_ITERATES) {
+            let target = r!(ops[at + 2]);
+            if cx.vm.heap.surely_spreads_plainly(target) {
+                w!(dst, Val::TRUE);
+                next!(pc + 1)
+            }
+            if !target.is_array() {
+                w!(dst, Val::FALSE);
+                next!(pc + 1)
+            }
         }
         if ops[at] == crate::native::id::DELETIONS {
             w!(dst, Val::num(cx.vm.heap.deletions as f64));

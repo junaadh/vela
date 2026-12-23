@@ -1326,6 +1326,7 @@ impl Heap {
         self.map_iteration = None;
         self.string_iteration = None;
         self.date_numeric = None;
+        self.regexps.clear_literals();
         self.clone_meta = None;
         self.cached_zone = None;
         self.split_parts.clear();

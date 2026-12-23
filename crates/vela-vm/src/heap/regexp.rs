@@ -40,6 +40,9 @@ impl Default for RegExpLegacy {
     }
 }
 
+/// Direct-mapped cache size for constant RegExp literal `(source, flags) -> pattern index`.
+const LITERAL_CACHE: usize = 64;
+
 /// Every pattern compiled so far, by source and flags. A compiled pattern is a pure
 /// function of those, so it is kept for the VM's life and shared by every `RegExp`
 /// made from the same source.
@@ -48,9 +51,23 @@ pub(crate) struct Regexps {
     items: Vec<Pattern>,
     /// By the hash of the source and flags, or the first free number after it.
     by_hash: FastMap<u64, u32>,
+    /// Direct-mapped `(source_bits, flags_bits, pattern_index)` for non-heap string literals.
+    literals: Vec<(u64, u64, u32)>,
 }
 
 impl Regexps {
+    /// Clears cached `(source, flags)` literal bits on heap reset (const ids depend on the program).
+    pub(crate) fn clear_literals(&mut self) {
+        for entry in &mut self.literals {
+            entry.2 = u32::MAX;
+        }
+    }
+
+    #[inline(always)]
+    fn literal_slot(sb: u64, fb: u64) -> usize {
+        ((sb ^ fb.rotate_left(17)) as usize) & (LITERAL_CACHE - 1)
+    }
+
     /// The pattern compiled from `source` and `flags`, or the hash to keep it under.
     fn find(&self, source: &[u16], flags: &[u16]) -> Result<u32, u64> {
         let mut hash = self.by_hash.hasher().hash_one((source, flags));
@@ -72,6 +89,8 @@ struct Pattern {
     unicode: bool,
     global: bool,
     sticky_or_indices: bool,
+    /// Conservative flag: false when `source` cannot contain a named capture group `(?<name>...)`.
+    has_named: bool,
     starts: Option<Starts>,
     /// What matches it instead of `regex`, if it is simple enough.
     sequence: Option<Sequence>,
@@ -298,6 +317,7 @@ struct Matcher {
     last: f64,
     pattern: Val,
     global: bool,
+    has_named: bool,
 }
 
 /// Adds the replacement text `with` for match `entry` (`[start, end, cap0_start, cap0_end, ...]`)
@@ -554,32 +574,56 @@ impl Heap {
 
     /// The compiled pattern for strings `source` and `flags`, or why it is not one.
     fn pattern(&mut self, pool: Pool<'_>, source: Val, flags: Val) -> Result<Result<u32, String>, RunError> {
-        let (V::Str(source), V::Str(flags)) = (source.unpack(), flags.unpack()) else {
+        let (V::Str(s), V::Str(f)) = (source.unpack(), flags.unpack()) else {
             return Err(RunError::Fault(Fault::RegExpPattern));
         };
-        let (source, flags) = (super::units(pool, self, source).wide(), super::units(pool, self, flags).wide());
-        let hash = match self.regexps.find(&source, &flags) {
-            Ok(index) => return Ok(Ok(index)),
-            Err(hash) => hash,
+        let literal = !matches!(s, S::Heap { .. }) && !matches!(f, S::Heap { .. });
+        let (sb, fb) = (source.raw_bits(), flags.raw_bits());
+        if literal && !self.regexps.literals.is_empty() {
+            let entry = self.regexps.literals[Regexps::literal_slot(sb, fb)];
+            if entry.0 == sb && entry.1 == fb && entry.2 != u32::MAX {
+                return Ok(Ok(entry.2));
+            }
+        }
+        let (source, flags) = (super::units(pool, self, s).wide(), super::units(pool, self, f).wide());
+        let index = match self.regexps.find(&source, &flags) {
+            Ok(index) => index,
+            Err(hash) => {
+                let text = String::from_utf16_lossy(&flags);
+                let regex = match compile(&source, &text) {
+                    Ok(regex) => regex,
+                    Err(message) => return Ok(Err(message)),
+                };
+                let has_named = source.windows(4).any(|w| {
+                    w[0] == u16::from(b'(')
+                        && w[1] == u16::from(b'?')
+                        && w[2] == u16::from(b'<')
+                        && w[3] != u16::from(b'=')
+                        && w[3] != u16::from(b'!')
+                });
+                let pattern = Pattern {
+                    regex,
+                    unicode: text.contains(['u', 'v']),
+                    global: text.contains('g'),
+                    sticky_or_indices: text.contains(['y', 'd']),
+                    has_named,
+                    starts: Starts::of(&source, &text),
+                    sequence: Sequence::of(&source, &text),
+                    source: (*source).into(),
+                    flags: (*flags).into(),
+                };
+                let index = self.regexps.items.len() as u32;
+                self.regexps.items.push(pattern);
+                self.regexps.by_hash.insert(hash, index);
+                index
+            }
         };
-        let text = String::from_utf16_lossy(&flags);
-        let regex = match compile(&source, &text) {
-            Ok(regex) => regex,
-            Err(message) => return Ok(Err(message)),
-        };
-        let pattern = Pattern {
-            regex,
-            unicode: text.contains(['u', 'v']),
-            global: text.contains('g'),
-            sticky_or_indices: text.contains(['y', 'd']),
-            starts: Starts::of(&source, &text),
-            sequence: Sequence::of(&source, &text),
-            source: (*source).into(),
-            flags: (*flags).into(),
-        };
-        let index = self.regexps.items.len() as u32;
-        self.regexps.items.push(pattern);
-        self.regexps.by_hash.insert(hash, index);
+        if literal {
+            if self.regexps.literals.is_empty() {
+                self.regexps.literals.resize(LITERAL_CACHE, (0, 0, u32::MAX));
+            }
+            self.regexps.literals[Regexps::literal_slot(sb, fb)] = (sb, fb, index);
+        }
         Ok(Ok(index))
     }
 
@@ -592,6 +636,17 @@ impl Heap {
             return Ok(compiled);
         }
         let slots = [Val::num(0.0), compiled, source, flags];
+        if let V::Object(made_index) = made.unpack()
+            && let Some(made_rec) = self.objects.get(made_index).copied()
+            && made_rec.proxy == super::NO_PROXY
+            && self.shapes.len(made_rec.shape) == 4
+            && let Some(object) = self.try_new_object_with(made_rec.shape, 4, super::NO_MADE_FUNC)
+            && let V::Object(obj_index) = object.unpack()
+        {
+            let start = self.objects.items[obj_index as usize].start as usize;
+            self.slots.data[start..start + 4].copy_from_slice(&slots);
+            return Ok(object);
+        }
         let object = self.new_object(slots.len())?;
         if !self.fill(object, made, &slots)? {
             return Err(RunError::Fault(Fault::ObjectRange));
@@ -746,7 +801,7 @@ impl Heap {
         let mut last: Option<Found> = None;
         self.regexp_search(pool, matcher.pattern, subject, 0, |found| {
             if last.is_none() {
-                if found.named_groups().next().is_some() {
+                if matcher.has_named && found.named_groups().next().is_some() {
                     has_named = true;
                     return false;
                 }
@@ -923,7 +978,13 @@ impl Heap {
         };
         let last = last.as_num()?;
         let compiled = self.regexps.items.get(pattern.as_num().filter(|&n| n >= 0.0)? as usize)?;
-        (!compiled.sticky_or_indices).then(|| Matcher { start, last, pattern, global: compiled.global })
+        (!compiled.sticky_or_indices).then(|| Matcher {
+            start,
+            last,
+            pattern,
+            global: compiled.global,
+            has_named: compiled.has_named,
+        })
     }
 
     /// `Heap::direct_call` for `replace` and `replaceAll` with a text.
@@ -1115,7 +1176,7 @@ impl Heap {
         let V::Str(text) = subject.unpack() else {
             return Ok(None);
         };
-        let Some(Matcher { start, last, pattern, global }) = self.matcher(regexp) else {
+        let Some(Matcher { start, last, pattern, global, has_named }) = self.matcher(regexp) else {
             return Ok(None);
         };
         if global && direct == Direct::StringMatch {
@@ -1152,7 +1213,7 @@ impl Heap {
             }
             return Ok(Some(if test { Val::bool(false) } else { Val::NULL }));
         };
-        if !test && found.named_groups().next().is_some() {
+        if !test && has_named && found.named_groups().next().is_some() {
             return Ok(None);
         }
         self.remember_legacy(subject, &found);

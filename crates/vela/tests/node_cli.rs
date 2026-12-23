@@ -1246,6 +1246,17 @@ fn evaluated_code_is_a_global_script() {
     assert!(report.contains("falsy value") && report.contains("assert.ok(1 === 2)"), "{report}");
 }
 
+/// What the VM does itself for typed arrays, Buffers and regular expressions, and what it
+/// leaves to the library. The expected output is Node's.
+#[test]
+fn direct_buffers_and_regexps_are_nodes() {
+    for (name, expected) in [
+        ("regexp_paths", include_str!("fixtures/regexp_paths.txt")),
+    ] {
+        fixture_agrees(name, expected);
+    }
+}
+
 /// `Intl.DateTimeFormat`: ranges, the calendars and an offset of zero. The expected
 /// output is Node's.
 #[test]
