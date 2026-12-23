@@ -200,7 +200,149 @@ fn normalized(key: Val) -> Val {
     }
 }
 
+/// One of the seven ES2025 `Set.prototype` set-algebra methods.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SetOp {
+    Union,
+    Intersection,
+    Difference,
+    SymmetricDifference,
+    IsSubsetOf,
+    IsSupersetOf,
+    IsDisjointFrom,
+}
+
 impl Heap {
+    /// Runs `op` on two plain `Set` stores (`this_store`, `other_store`), returning the
+    /// result store (`Ok(val)`) for set-returning ops or a boolean (`Err(bool)`) for
+    /// predicates.
+    pub(crate) fn set_store_op(
+        &mut self,
+        pool: Pool<'_>,
+        op: SetOp,
+        this_store: Val,
+        other_store: Val,
+    ) -> Result<Result<Val, bool>, RunError> {
+        let same = this_store == other_store;
+        if same {
+            return Ok(match op {
+                SetOp::Union | SetOp::Intersection => Ok(self.collection_copy(pool, this_store, 1)?),
+                SetOp::Difference | SetOp::SymmetricDifference => Ok(self.collection_new(1)?),
+                SetOp::IsSubsetOf | SetOp::IsSupersetOf => Err(true),
+                SetOp::IsDisjointFrom => Err(self.collection_size(this_store)? == 0),
+            });
+        }
+        let (this_index, _) = self.store(this_store)?;
+        let (other_index, _) = self.store(other_store)?;
+        let this_size = self.collection_size(this_store)?;
+        let other_size = self.collection_size(other_store)?;
+        let this_len = self.arrays.items[this_index as usize].len;
+        let other_len = self.arrays.items[other_index as usize].len;
+        Ok(match op {
+            SetOp::Union => {
+                let out = self.collection_copy(pool, this_store, 1)?;
+                for at in 0..other_len {
+                    let key = self.element_at(other_index, at);
+                    if key != Val::HOLE {
+                        self.collection_set(pool, out, key, key)?;
+                    }
+                }
+                Ok(out)
+            }
+            SetOp::Intersection => {
+                let out = self.collection_new_with(1, this_size.min(other_size) as usize)?;
+                if this_size <= other_size {
+                    for at in 0..this_len {
+                        let key = self.element_at(this_index, at);
+                        if key != Val::HOLE && self.collection_has(pool, other_store, key)? {
+                            self.collection_set(pool, out, key, key)?;
+                        }
+                    }
+                } else {
+                    for at in 0..other_len {
+                        let key = self.element_at(other_index, at);
+                        if key != Val::HOLE && self.collection_has(pool, this_store, key)? {
+                            self.collection_set(pool, out, key, key)?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+            SetOp::Difference => {
+                let out = self.collection_copy(pool, this_store, 1)?;
+                if this_size <= other_size {
+                    for at in 0..this_len {
+                        let key = self.element_at(this_index, at);
+                        if key != Val::HOLE && self.collection_has(pool, other_store, key)? {
+                            self.collection_delete(pool, out, key)?;
+                        }
+                    }
+                } else {
+                    for at in 0..other_len {
+                        let key = self.element_at(other_index, at);
+                        if key != Val::HOLE {
+                            self.collection_delete(pool, out, key)?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+            SetOp::SymmetricDifference => {
+                let out = self.collection_copy(pool, this_store, 1)?;
+                for at in 0..other_len {
+                    let key = self.element_at(other_index, at);
+                    if key == Val::HOLE {
+                        continue;
+                    }
+                    if self.collection_has(pool, this_store, key)? {
+                        self.collection_delete(pool, out, key)?;
+                    } else {
+                        self.collection_set(pool, out, key, key)?;
+                    }
+                }
+                Ok(out)
+            }
+            SetOp::IsSubsetOf => {
+                if this_size > other_size {
+                    return Ok(Err(false));
+                }
+                for at in 0..this_len {
+                    let key = self.element_at(this_index, at);
+                    if key != Val::HOLE && !self.collection_has(pool, other_store, key)? {
+                        return Ok(Err(false));
+                    }
+                }
+                Err(true)
+            }
+            SetOp::IsSupersetOf => {
+                if this_size < other_size {
+                    return Ok(Err(false));
+                }
+                for at in 0..other_len {
+                    let key = self.element_at(other_index, at);
+                    if key != Val::HOLE && !self.collection_has(pool, this_store, key)? {
+                        return Ok(Err(false));
+                    }
+                }
+                Err(true)
+            }
+            SetOp::IsDisjointFrom => {
+                let (walk_index, walk_len, probe_store) = if this_size <= other_size {
+                    (this_index, this_len, other_store)
+                } else {
+                    (other_index, other_len, this_store)
+                };
+                for at in 0..walk_len {
+                    let key = self.element_at(walk_index, at);
+                    if key != Val::HOLE && self.collection_has(pool, probe_store, key)? {
+                        return Ok(Err(false));
+                    }
+                }
+                Err(true)
+            }
+        })
+    }
+
     /// A new, empty store with `stride` elements per entry.
     pub(crate) fn collection_new(&mut self, stride: u32) -> Result<Val, RunError> {
         self.collection_new_with(stride, 0)

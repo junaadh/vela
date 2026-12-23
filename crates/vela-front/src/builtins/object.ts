@@ -36,27 +36,31 @@ function hideOwnFunctions(owner: object): void {
 
 // The VM exposes the pair only to the prelude. Keep trap calls here so their
 // getters, results and exceptions follow the usual JavaScript call path.
-function proxyPair(value: unknown): [object, Properties] | undefined {
+function proxyPair(value: unknown, operation: string): [object, Properties] | undefined {
   const pair = __vela_native("proxyRecord", value);
   if (pair === undefined) return undefined;
-  if (pair[1] === null) throw new TypeError("Cannot perform operation on a revoked proxy");
+  if (pair[1] === null) throw new TypeError("Cannot perform '" + operation + "' on a proxy that has been revoked");
   return pair as [object, Properties];
 }
 
+function trapRefused(trap: unknown, handler: unknown, name: string): never {
+  throw new TypeError("'" + shownReceiver(trap) + "' returned for property '" + name + "' of object '" + shownReceiver(handler) + "' is not a function");
+}
+
 function extensible(value: unknown): boolean {
-  const pair = proxyPair(value);
+  const pair = proxyPair(value, "isExtensible");
   if (pair === undefined) return !__vela_native("restricted", value, 1);
   const [target, handler] = pair;
   const trap = handler.isExtensible;
   if (trap === undefined || trap === null) return extensible(target);
-  if (typeof trap !== "function") throw new TypeError("isExtensible is not callable");
+  if (typeof trap !== "function") trapRefused(trap, handler, "isExtensible");
   const result = !!__vela_call(trap, handler, target);
   if (result !== extensible(target)) throw new TypeError("Inconsistent proxy extensibility");
   return result;
 }
 
 function preventExtensions(value: unknown): boolean {
-  const pair = proxyPair(value);
+  const pair = proxyPair(value, "preventExtensions");
   if (pair === undefined) {
     __vela_native("restrict", value, 1);
     return true;
@@ -64,7 +68,7 @@ function preventExtensions(value: unknown): boolean {
   const [target, handler] = pair;
   const trap = handler.preventExtensions;
   if (trap === undefined || trap === null) return preventExtensions(target);
-  if (typeof trap !== "function") throw new TypeError("preventExtensions is not callable");
+  if (typeof trap !== "function") trapRefused(trap, handler, "preventExtensions");
   if (!__vela_call(trap, handler, target)) return false;
   if (extensible(target)) throw new TypeError("Proxy target is still extensible");
   return true;
@@ -72,7 +76,7 @@ function preventExtensions(value: unknown): boolean {
 
 function changePrototype(value: object, proto: object | null): boolean {
   if (proto !== null && !isObject(proto)) throw new TypeError("Object prototype may only be an Object or null: " + shownText(proto));
-  const pair = proxyPair(value);
+  const pair = proxyPair(value, "setPrototypeOf");
   if (pair === undefined) {
     if (objectPrototype(value) === proto) return true;
     try {
@@ -86,7 +90,7 @@ function changePrototype(value: object, proto: object | null): boolean {
   const [target, handler] = pair;
   const trap = handler.setPrototypeOf;
   if (trap === undefined || trap === null) return changePrototype(target, proto);
-  if (typeof trap !== "function") throw new TypeError("setPrototypeOf is not callable");
+  if (typeof trap !== "function") trapRefused(trap, handler, "setPrototypeOf");
   if (!__vela_call(trap, handler, target, proto)) return false;
   if (!extensible(target) && proto !== objectPrototype(target)) throw new TypeError("Inconsistent proxy prototype");
   return true;
@@ -149,12 +153,12 @@ function checkDescriptor(old: PropertyDescriptor | undefined, desc: PropertyDesc
 }
 
 function ownDescriptor(value: unknown, key: PropertyKey): PropertyDescriptor | undefined {
-  const pair = proxyPair(value);
+  const pair = proxyPair(value, "getOwnPropertyDescriptor");
   if (pair === undefined) return ordinaryDescriptor(value, key);
   const [target, handler] = pair;
   const trap = handler.getOwnPropertyDescriptor;
   if (trap === undefined || trap === null) return ownDescriptor(target, key);
-  if (typeof trap !== "function") throw new TypeError("getOwnPropertyDescriptor is not callable");
+  if (typeof trap !== "function") trapRefused(trap, handler, "getOwnPropertyDescriptor");
   const result = __vela_call(trap, handler, target, key);
   if (result !== undefined && !isObject(result)) throw new TypeError("Invalid proxy descriptor");
   const old = ownDescriptor(target, key);
@@ -184,7 +188,7 @@ function ownFlags(value: unknown, key: PropertyKey): number {
 }
 
 function defineOwn(value: object, key: PropertyKey, desc: PropertyDescriptor): boolean {
-  const pair = proxyPair(value);
+  const pair = proxyPair(value, "defineProperty");
   if (pair === undefined) {
     try {
       ordinaryDefine(value, key, desc);
@@ -197,7 +201,7 @@ function defineOwn(value: object, key: PropertyKey, desc: PropertyDescriptor): b
   const [target, handler] = pair;
   const trap = handler.defineProperty;
   if (trap === undefined || trap === null) return defineOwn(target, key, desc);
-  if (typeof trap !== "function") throw new TypeError("defineProperty is not callable");
+  if (typeof trap !== "function") trapRefused(trap, handler, "defineProperty");
   // Mutating the trap's argument cannot change the request we validate.
   const copy: PropertyDescriptor = {};
   // FromPropertyDescriptor emits the data or accessor fields first.
@@ -352,12 +356,12 @@ function ordinaryDescriptor(target: unknown, key: PropertyKey): PropertyDescript
 }
 
 function objectPrototype(value: unknown): object | null {
-  const pair = proxyPair(value);
+  const pair = proxyPair(value, "getPrototypeOf");
   if (pair === undefined) return __vela_native("prototypeOf", value);
   const [target, handler] = pair;
   const trap = handler.getPrototypeOf;
   if (trap === undefined || trap === null) return objectPrototype(target);
-  if (typeof trap !== "function") throw new TypeError("getPrototypeOf is not callable");
+  if (typeof trap !== "function") trapRefused(trap, handler, "getPrototypeOf");
   const proto = __vela_call(trap, handler, target);
   if (typeof proto !== "object" && typeof proto !== "function") throw new TypeError("Invalid proxy prototype");
   if (!extensible(target) && proto !== objectPrototype(target)) throw new TypeError("Inconsistent proxy prototype");
@@ -365,12 +369,12 @@ function objectPrototype(value: unknown): object | null {
 }
 
 function deleteKey(value: unknown, key: PropertyKey): boolean {
-  const pair = proxyPair(value);
+  const pair = proxyPair(value, "deleteProperty");
   if (pair === undefined) return __vela_native("deleteProperty", value, key);
   const [target, handler] = pair;
   const trap = handler.deleteProperty;
   if (trap === undefined || trap === null) return deleteKey(target, key);
-  if (typeof trap !== "function") throw new TypeError("deleteProperty is not callable");
+  if (typeof trap !== "function") trapRefused(trap, handler, "deleteProperty");
   if (!__vela_call(trap, handler, target, key)) return false;
   const flags = ownFlags(target, key);
   if (flags >= 0 && (!(flags & 4) || !extensible(target))) throw new TypeError("Invalid proxy deletion");
@@ -398,7 +402,7 @@ const deleteSloppy = (value: unknown, key: unknown): boolean => {
 };
 
 function allOwnKeys(value: unknown): (string | symbol)[] {
-  const pair = proxyPair(value);
+  const pair = proxyPair(value, "ownKeys");
   if (pair === undefined) {
     const out: (string | symbol)[] = __vela_native("ownNames", value);
     for (const key of __vela_native("ownSymbols", value)) out.push(key);
@@ -407,7 +411,7 @@ function allOwnKeys(value: unknown): (string | symbol)[] {
   const [target, handler] = pair;
   const trap = handler.ownKeys;
   if (trap === undefined || trap === null) return allOwnKeys(target);
-  if (typeof trap !== "function") throw new TypeError("ownKeys is not callable");
+  if (typeof trap !== "function") trapRefused(trap, handler, "ownKeys");
   const list = __vela_call(trap, handler, target) as ArrayLike<unknown>;
   if (list === null || (typeof list !== "object" && typeof list !== "function")) throw new TypeError("Invalid ownKeys result");
   const keys: (string | symbol)[] = [];
@@ -773,7 +777,7 @@ class Object {
   }
   // `Object.groupBy`: groups by the key `keyOf` gives, in a prototype-less object.
   static groupBy(items: unknown, keyOf: unknown): Record<PropertyKey, unknown[]> {
-    callback(keyOf);
+    groupArguments(items, keyOf, "Object");
     const groups = __vela_native("createObject", null) as Record<PropertyKey, unknown[]>;
     eachOf(items, (item, i) => {
       const key = toPropertyKey(keyOf(item, i));

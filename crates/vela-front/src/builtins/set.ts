@@ -19,21 +19,24 @@ interface SetRecord<T> {
 }
 
 // What the set methods (`union`, ...) read from their argument: GetSetRecord.
-function setRecord<T>(other: SetLike<T>): SetRecord<T> {
+function setRecord<T>(other: SetLike<T>, method: string): SetRecord<T> {
   if (other === null || (typeof other !== "object" && typeof other !== "function")) {
-    throw new TypeError("The other argument must be an object");
+    throw new TypeError("Set.prototype." + method + " argument must be an object");
   }
   const size = toNumber(other.size);
   if (size !== size) {
-    throw new TypeError("The 'size' property must be a number");
+    throw new TypeError("The .size property is NaN");
+  }
+  if (integerPart(size) < 0) {
+    throw new RangeError("'" + integerPart(size) + "' is an invalid size");
   }
   const has = other.has;
   if (typeof has !== "function") {
-    throw new TypeError("The 'has' property must be a function");
+    throw new TypeError('string "has" is not a function');
   }
   const keys = other.keys;
   if (typeof keys !== "function") {
-    throw new TypeError("The 'keys' property must be a function");
+    throw new TypeError('string "keys" is not a function');
   }
   return { other, size, has, keys };
 }
@@ -43,10 +46,13 @@ function setRecord<T>(other: SetLike<T>): SetRecord<T> {
 function eachOtherKey<T>(record: SetRecord<T>, visit: (key: T) => boolean | void): void {
   const made = __vela_call(record.keys, record.other);
   if (made === null || (typeof made !== "object" && typeof made !== "function")) {
-    throw new TypeError("The 'keys' method must return an object");
+    throw new TypeError("Result of the keys method is not an object");
   }
   const iterator = made as Iterator<T> & { return?: unknown };
-  const next = iterator.next;
+  const next = iterator.next as unknown;
+  if (typeof next !== "function") {
+    throw new TypeError('string "next" is not a function');
+  }
   for (;;) {
     const result = __vela_call(next, iterator);
     if (result === null || (typeof result !== "object" && typeof result !== "function")) {
@@ -106,7 +112,7 @@ class Set<T> {
   }
   union<U>(other: SetLike<U>): Set<T | U> {
     const store = storeOf(this, setStore, "Set", "union");
-    const record = setRecord(other);
+    const record = setRecord(other, "union");
     const out = copySet<T | U>(store);
     eachOtherKey(record, (key) => {
       out.add(key);
@@ -115,7 +121,7 @@ class Set<T> {
   }
   intersection<U>(other: SetLike<U>): Set<T & U> {
     const store = storeOf(this, setStore, "Set", "intersection");
-    const record = setRecord(other);
+    const record = setRecord(other, "intersection");
     const out = new Set<T & U>();
     if (__vela_native("collectionSize", store) <= record.size) {
       eachEntry(store, (at) => {
@@ -135,7 +141,7 @@ class Set<T> {
   }
   difference<U>(other: SetLike<U>): Set<T> {
     const store = storeOf(this, setStore, "Set", "difference");
-    const record = setRecord(other);
+    const record = setRecord(other, "difference");
     const out = copySet<T>(store);
     if (__vela_native("collectionSize", store) <= record.size) {
       eachEntry(store, (at) => {
@@ -153,7 +159,7 @@ class Set<T> {
   }
   symmetricDifference<U>(other: SetLike<U>): Set<T | U> {
     const store = storeOf(this, setStore, "Set", "symmetricDifference");
-    const record = setRecord(other);
+    const record = setRecord(other, "symmetricDifference");
     const out = copySet<T | U>(store);
     eachOtherKey(record, (key) => {
       if (__vela_native("collectionHas", store, key)) {
@@ -166,7 +172,7 @@ class Set<T> {
   }
   isSubsetOf(other: SetLike<unknown>): boolean {
     const store = storeOf(this, setStore, "Set", "isSubsetOf");
-    const record = setRecord(other);
+    const record = setRecord(other, "isSubsetOf");
     if (__vela_native("collectionSize", store) > record.size) {
       return false;
     }
@@ -180,7 +186,7 @@ class Set<T> {
   }
   isSupersetOf(other: SetLike<unknown>): boolean {
     const store = storeOf(this, setStore, "Set", "isSupersetOf");
-    const record = setRecord(other);
+    const record = setRecord(other, "isSupersetOf");
     if (__vela_native("collectionSize", store) < record.size) {
       return false;
     }
@@ -196,7 +202,7 @@ class Set<T> {
   }
   isDisjointFrom(other: SetLike<unknown>): boolean {
     const store = storeOf(this, setStore, "Set", "isDisjointFrom");
-    const record = setRecord(other);
+    const record = setRecord(other, "isDisjointFrom");
     let result = true;
     if (__vela_native("collectionSize", store) <= record.size) {
       eachEntry(store, (at) => {

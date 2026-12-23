@@ -13,6 +13,16 @@ function describeReceiver(value: unknown): string {
   if (value === null || (typeof value !== "object" && typeof value !== "function")) {
     return shownText(value);
   }
+  if (typeof value === "function") {
+    return shownText(value);
+  }
+  const toText = (value as Properties).toString as unknown;
+  if (value instanceof Error || toText === Error.prototype.toString) {
+    return describe(value as ErrorLike);
+  }
+  if (toText !== Object.prototype.toString) {
+    return Object.prototype.toString.call(value) as string;
+  }
   // V8's: the constructor's name, else what `Object.prototype.toString` gives.
   const ctor = (value as Properties).constructor as { name?: unknown } | undefined;
   // `Iterator.prototype.constructor` is an accessor, which V8 does not look through.
@@ -84,7 +94,7 @@ class Map<K, V> {
     return this;
   }
   static groupBy<T, G>(items: Iterable<T>, keyOf: (item: T, index: number) => G): Map<G, T[]> {
-    callback(keyOf);
+    groupArguments(items, keyOf, "Map");
     const groups = new Map<G, T[]>();
     eachOf(items, (value, i) => {
       const item = value as T;

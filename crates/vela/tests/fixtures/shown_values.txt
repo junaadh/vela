@@ -1,0 +1,185 @@
+encodeURI f is not a constructor false
+parseInt f is not a constructor false
+parseFloat f is not a constructor false
+isNaN f is not a constructor false
+escape f is not a constructor false
+unescape f is not a constructor false
+decodeURIComponent f is not a constructor false
+eval f is not a constructor false
+isFinite f is not a constructor false
+string "has" is not a function
+string "keys" is not a function
+Result of the keys method is not an object
+string "next" is not a function
+Iterator result 5 is not an object
+RangeError '-1' is an invalid size
+RangeError '-Infinity' is an invalid size
+1
+RangeError '-3' is an invalid size
+r get TypeError: Cannot perform 'get' on a proxy that has been revoked
+r set TypeError: Cannot perform 'set' on a proxy that has been revoked
+r has TypeError: Cannot perform 'has' on a proxy that has been revoked
+r del TypeError: Cannot perform 'deleteProperty' on a proxy that has been revoked
+r keys TypeError: Cannot perform 'ownKeys' on a proxy that has been revoked
+r gopd TypeError: Cannot perform 'getOwnPropertyDescriptor' on a proxy that has been revoked
+r def TypeError: Cannot perform 'defineProperty' on a proxy that has been revoked
+r gpo TypeError: Cannot perform 'getPrototypeOf' on a proxy that has been revoked
+r spo TypeError: Cannot perform 'setPrototypeOf' on a proxy that has been revoked
+r ext TypeError: Cannot perform 'isExtensible' on a proxy that has been revoked
+r pe TypeError: Cannot perform 'preventExtensions' on a proxy that has been revoked
+trap TypeError: '1' returned for property 'get' of object '#<Object>' is not a function
+trap set TypeError: 'x' returned for property 'set' of object '#<Object>' is not a function
+trap has TypeError: '#<Object>' returned for property 'has' of object '#<Object>' is not a function
+trap keys TypeError: '[object Array]' returned for property 'ownKeys' of object '#<Object>' is not a function
+g TypeError: Object.groupBy called on null or undefined
+g TypeError: 1 is not a function
+g TypeError: #<Object> is not a function
+g TypeError: Object.groupBy called on null or undefined
+m TypeError: Map.groupBy called on null or undefined
+m TypeError: x is not a function
+g TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator))
+g TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))
+dv TypeError: Method DataView.prototype.getInt8 called on incompatible receiver [object Array]
+dv TypeError: Method DataView.prototype.getInt8 called on incompatible receiver #<Object>
+dv TypeError: Method DataView.prototype.getInt8 called on incompatible receiver #<Map>
+dv TypeError: Method DataView.prototype.getInt8 called on incompatible receiver 5
+dv TypeError: Method DataView.prototype.getInt8 called on incompatible receiver [object Date]
+size RangeError: '-1' is an invalid size
+size 1
+size RangeError: '-1e+30' is an invalid size
+size RangeError: '-2' is an invalid size
+union TypeError: The .size property is NaN
+isSubsetOf TypeError: The .size property is NaN
+union TypeError: The .size property is NaN
+isSubsetOf TypeError: The .size property is NaN
+union TypeError: The .size property is NaN
+isSubsetOf TypeError: The .size property is NaN
+union Set(1) { 1 }
+isSubsetOf true
+no has TypeError: string "has" is not a function
+null keys TypeError: string "keys" is not a function
+next TypeError: string "next" is not a function
+next big false
+result TypeError: Iterator result 7 is not an object
+str TypeError: Set.prototype.union argument must be an object
+undef TypeError: Set.prototype.isDisjointFrom argument must be an object
+recv TypeError: Method Set.prototype.union called on incompatible receiver [object Array]
+arr TypeError: Method Map.prototype.get called on incompatible receiver [object Array]
+arr cb TypeError: [object Array] is not a function
+arr trap TypeError: '[object Array]' returned for property 'get' of object '#<Object>' is not a function
+date TypeError: Method Map.prototype.get called on incompatible receiver [object Date]
+date cb TypeError: [object Date] is not a function
+date trap TypeError: '[object Date]' returned for property 'get' of object '#<Object>' is not a function
+re TypeError: Method Map.prototype.get called on incompatible receiver [object RegExp]
+re cb TypeError: [object RegExp] is not a function
+re trap TypeError: '[object RegExp]' returned for property 'get' of object '#<Object>' is not a function
+map undefined
+map cb TypeError: #<Map> is not a function
+map trap TypeError: '#<Map>' returned for property 'get' of object '#<Object>' is not a function
+p TypeError: Method Map.prototype.get called on incompatible receiver #<P>
+p cb TypeError: #<P> is not a function
+p trap TypeError: '#<P>' returned for property 'get' of object '#<Object>' is not a function
+nul TypeError: Method Map.prototype.get called on incompatible receiver [object Object]
+nul cb TypeError: [object Object] is not a function
+nul trap TypeError: '[object Object]' returned for property 'get' of object '#<Object>' is not a function
+t TypeError: Method Map.prototype.get called on incompatible receiver #<T>
+t cb TypeError: #<T> is not a function
+t trap TypeError: '#<T>' returned for property 'get' of object '#<Object>' is not a function
+U TypeError: Method Map.prototype.get called on incompatible receiver #<Object>
+U cb TypeError: #<Object> is not a function
+U trap TypeError: '#<Object>' returned for property 'get' of object '#<Object>' is not a function
+v TypeError: Method Map.prototype.get called on incompatible receiver [object Object]
+v cb TypeError: [object Object] is not a function
+v trap TypeError: '[object Object]' returned for property 'get' of object '#<Object>' is not a function
+err TypeError: Method Map.prototype.get called on incompatible receiver RangeError: boo
+err cb TypeError: RangeError: boo is not a function
+err trap TypeError: 'RangeError: boo' returned for property 'get' of object '#<Object>' is not a function
+fn TypeError: Method Map.prototype.get called on incompatible receiver function q() {}
+fn cb [Object: null prototype] {}
+fn trap undefined
+cls TypeError: Method Map.prototype.get called on incompatible receiver class P {}
+cls cb [Object: null prototype] {}
+cls trap TypeError: Class constructor P cannot be invoked without 'new'
+ta TypeError: Method Map.prototype.get called on incompatible receiver [object Uint8Array]
+ta cb TypeError: [object Uint8Array] is not a function
+ta trap TypeError: '[object Uint8Array]' returned for property 'get' of object '#<Object>' is not a function
+dv TypeError: Method Map.prototype.get called on incompatible receiver #<DataView>
+dv cb TypeError: #<DataView> is not a function
+dv trap TypeError: '#<DataView>' returned for property 'get' of object '#<Object>' is not a function
+prom TypeError: Method Map.prototype.get called on incompatible receiver #<Promise>
+prom cb TypeError: #<Promise> is not a function
+prom trap TypeError: '#<Promise>' returned for property 'get' of object '#<Object>' is not a function
+args TypeError: Method Map.prototype.get called on incompatible receiver #<Object>
+args cb TypeError: #<Object> is not a function
+args trap TypeError: '#<Object>' returned for property 'get' of object '#<Object>' is not a function
+num TypeError: Method Map.prototype.get called on incompatible receiver [object Number]
+num cb TypeError: [object Number] is not a function
+num trap TypeError: '[object Number]' returned for property 'get' of object '#<Object>' is not a function
+str TypeError: Method Map.prototype.get called on incompatible receiver [object String]
+str cb TypeError: [object String] is not a function
+str trap TypeError: '[object String]' returned for property 'get' of object '#<Object>' is not a function
+sym TypeError: Method Map.prototype.get called on incompatible receiver Symbol(d)
+sym cb TypeError: Symbol(d) is not a function
+sym trap TypeError: 'Symbol(d)' returned for property 'get' of object '#<Object>' is not a function
+big TypeError: Method Map.prototype.get called on incompatible receiver 3
+big cb TypeError: 3 is not a function
+big trap TypeError: '3' returned for property 'get' of object '#<Object>' is not a function
+s TypeError: Method Map.prototype.get called on incompatible receiver txt
+s cb TypeError: txt is not a function
+s trap TypeError: 'txt' returned for property 'get' of object '#<Object>' is not a function
+und TypeError: Method Map.prototype.get called on incompatible receiver undefined
+und cb TypeError: undefined is not a function
+und trap undefined
+gen TypeError: Method Map.prototype.get called on incompatible receiver [object Generator]
+gen cb TypeError: [object Generator] is not a function
+gen trap TypeError: '[object Generator]' returned for property 'get' of object '#<Object>' is not a function
+px TypeError: Method Map.prototype.get called on incompatible receiver #<Object>
+px cb TypeError: #<Object> is not a function
+px trap TypeError: '#<Object>' returned for property 'get' of object '#<Object>' is not a function
+pxa TypeError: Method Map.prototype.get called on incompatible receiver [object Array]
+pxa cb TypeError: [object Array] is not a function
+pxa trap TypeError: '[object Array]' returned for property 'get' of object '#<Object>' is not a function
+ob TypeError: Method Map.prototype.get called on incompatible receiver [object Object]
+ob cb TypeError: [object Object] is not a function
+ob trap TypeError: '[object Object]' returned for property 'get' of object '#<Object>' is not a function
+json TypeError: Method Map.prototype.get called on incompatible receiver #<Object>
+json cb TypeError: #<Object> is not a function
+json trap TypeError: '#<Object>' returned for property 'get' of object '#<Object>' is not a function
+math TypeError: Method Map.prototype.get called on incompatible receiver #<Object>
+math cb TypeError: #<Object> is not a function
+math trap TypeError: '#<Object>' returned for property 'get' of object '#<Object>' is not a function
+g TypeError: Method Map.prototype.get called on incompatible receiver #<Object>
+g cb TypeError: #<Object> is not a function
+g trap TypeError: '#<Object>' returned for property 'get' of object '#<Object>' is not a function
+own TypeError: Method Map.prototype.get called on incompatible receiver [object Object]
+own cb TypeError: [object Object] is not a function
+own trap TypeError: '[object Object]' returned for property 'get' of object '#<Object>' is not a function
+errP TypeError: Method Map.prototype.get called on incompatible receiver Error: in
+errP cb TypeError: Error: in is not a function
+errP trap TypeError: 'Error: in' returned for property 'get' of object '#<Object>' is not a function
+h TypeError: '1' returned for property 'get' of object '#<Object>' is not a function
+h TypeError: '1' returned for property 'get' of object '#<H>' is not a function
+h TypeError: '1' returned for property 'get' of object '[object Array]' is not a function
+a TypeError: 'get' on proxy: property 'a' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '1' but got 'other')
+r TypeError: 'get' on proxy: property 'a' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '1' but got '[object Array]')
+s TypeError: 'get' on proxy: property 's' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected 'q' but got 'other')
+r TypeError: 'get' on proxy: property 's' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected 'q' but got '[object Array]')
+o TypeError: 'get' on proxy: property 'o' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '#<Object>' but got 'other')
+r TypeError: 'get' on proxy: property 'o' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '#<Object>' but got '[object Array]')
+l TypeError: 'get' on proxy: property 'l' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '[object Array]' but got 'other')
+r TypeError: 'get' on proxy: property 'l' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '[object Array]' but got '[object Array]')
+n TypeError: 'get' on proxy: property 'n' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected 'null' but got 'other')
+r TypeError: 'get' on proxy: property 'n' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected 'null' but got '[object Array]')
+y TypeError: 'get' on proxy: property 'y' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected 'Symbol(k)' but got 'other')
+r TypeError: 'get' on proxy: property 'y' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected 'Symbol(k)' but got '[object Array]')
+Symbol(z) TypeError: 'get' on proxy: property 'Symbol(z)' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '1' but got 'other')
+r TypeError: 'get' on proxy: property 'Symbol(z)' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '1' but got '[object Array]')
+acc TypeError: 'get' on proxy: property 'a' is a non-configurable accessor property on the proxy target and does not have a getter function, but the trap did not return 'undefined' (got '2')
+acc ok undefined
+eval [
+  'eval',
+  1,
+  [ 'length', 'name' ],
+  [ 'length', 'name' ],
+  'function parseInt() { [native code] }'
+]

@@ -1,0 +1,19 @@
+basic [null,[["odd",[1]],["even",[2]],["oddx",[3]],["evenx",[4]]]]
+keys [null,[["0",["-0"]],["1",[1]],["2",[2]],["10",["10"]],["2.5",[2.5]],["null",[null]],["undefined",[null]],["true",[true]],["b",["b"]],["__proto__",["__proto__"]]]]
+symbol [null,[["Symbol(s)",[1]]]]
+key object [[null,[["k",[1,2]]]],[1,2]]
+holes [null,[["number",[1,3]],["undefined",[null]]]]
+growing [null,[["k",[1,2,11,12]]]]
+shrinking [null,[["k",[1]]]]
+throw RangeError: boom
+return on bad key true
+not fn TypeError: 1 is not a function
+nullish TypeError: Object.groupBy called on null or undefined
+nullish both TypeError: Object.groupBy called on null or undefined
+not iterable TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator))
+string [null,[["a",["a","a"]],["😀",["😀"]]]]
+set [null,[["k",[1,2]]]]
+patched next [[null,[["k",[1,2]]]],3]
+patched push [[null,[["k",[1,2]]]],0]
+proto setter [[null,[["zz",[1]]]],0]
+stack ["at cb (/Users/moosa.junad/Developer/rust/vela/target/my-tree/crates/vela/tests/fixtures/direct_groupby.cjs:22:68)","at Object.groupBy (<anonymous>)","at /Users/moosa.junad/Developer/rust/vela/target/my-tree/crates/vela/tests/fixtures/direct_groupby.cjs:22:33"]

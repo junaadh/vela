@@ -486,7 +486,9 @@ const ITERATED_SLOT: usize = 92;
 const ARRAY_JOIN: usize = 93;
 const ARRAY_TO_STRING: usize = 94;
 /// The prelude's `toPropertyKey`.
-const TO_PROPERTY_KEY: usize = 95;
+pub(crate) const TO_PROPERTY_KEY: usize = 95;
+/// The prelude's `proxyGetRefused`.
+pub(crate) const PROXY_GET_REFUSED: usize = 120;
 /// `Object.prototype.valueOf` and `Symbol.toPrimitive`, for plain array-to-string conversion.
 const OBJECT_VALUE_OF: usize = 96;
 const TO_PRIMITIVE_SYMBOL: usize = 97;
@@ -591,7 +593,7 @@ pub(super) const REGEXP_CLASS: usize = 115;
 pub(super) const REGEXP_SPECIES_GETTER: usize = 116;
 /// `bufferMaxBytes` (WeakMap), for `structuredClonePlain`.
 pub(super) const BUFFER_MAX_BYTES: usize = 117;
-const INTRINSICS: usize = 120;
+const INTRINSICS: usize = 121;
 /// The most bytes `concat_few` joins on the stack.
 const FEW: usize = 96;
 
@@ -2453,7 +2455,7 @@ impl Heap {
         Ok(())
     }
 
-    fn atom_to_val(&mut self, pool: Pool<'_>, atom: u32) -> Result<Val, RunError> {
+    pub(crate) fn atom_to_val(&mut self, pool: Pool<'_>, atom: u32) -> Result<Val, RunError> {
         if let Some(sym) = self.atom_symbol(atom) {
             return Ok(sym);
         }
@@ -2542,6 +2544,10 @@ impl Heap {
     /// The atom of property name `name`.
     pub(crate) fn atom(&mut self, pool: Pool<'_>, name: &[u16]) -> u32 {
         self.atoms.intern(pool, name)
+    }
+
+    pub(crate) fn is_private_atom(&self, atom: u32) -> bool {
+        self.private_atoms.contains(&atom)
     }
 
     pub(crate) fn is_symbol_atom(&self, atom: u32) -> bool {
@@ -3561,8 +3567,50 @@ impl Heap {
     }
 
     /// Whether `method` is a function a call enters as it is.
-    fn enterable(&self, method: Val) -> bool {
+    pub(crate) fn enterable(&self, method: Val) -> bool {
         method.is_function() && !self.needs_new(method) && self.proxy_id(method).is_none()
+    }
+
+    /// Post-trap `[[Get]]` invariant check (ECMAScript 10.5.8 steps 9-10) on an ordinary
+    /// non-proxy, non-host target object: what the property holds, and whether it is data,
+    /// when `result` may not stand for it.
+    pub(crate) fn check_proxy_get_invariant(
+        &mut self,
+        pool: Pool<'_>,
+        target: Val,
+        atom: u32,
+        result: Val,
+    ) -> Result<Option<(Val, bool)>, RunError> {
+        let V::Object(index) = target.unpack() else {
+            return Ok(None);
+        };
+        let rec = self.object(index)?;
+        let Some((slot, flags)) = self.shapes.property(rec.shape, atom) else {
+            return Ok(None);
+        };
+        if flags & shape::CONFIGURABLE != 0 || flags & shape::EXPORT != 0 {
+            return Ok(None);
+        }
+        let stored = self.slots.data[(rec.start + slot) as usize];
+        let bad = if flags & shape::ACCESSOR != 0 {
+            let getter = match stored.unpack() {
+                V::Array(arr) => self.elements(arr).first().copied().unwrap_or(Val::UNDEFINED),
+                _ => Val::UNDEFINED,
+            };
+            getter == Val::UNDEFINED && result != Val::UNDEFINED
+        } else if flags & shape::WRITABLE == 0 {
+            let same = match (result.as_num(), stored.as_num()) {
+                (Some(a), Some(b)) => {
+                    (a.is_nan() && b.is_nan()) || (a == b && (a != 0.0 || a.is_sign_negative() == b.is_sign_negative()))
+                }
+                _ => strict_eq(pool, self, result, stored),
+            };
+            !same
+        } else {
+            false
+        };
+        let data = flags & shape::ACCESSOR == 0;
+        Ok(bad.then_some((if data { stored } else { Val::UNDEFINED }, data)))
     }
 
     /// `Object.prototype.toString` of a plain object or array. `None` when only the prelude

@@ -369,8 +369,8 @@ function typedInit(target: object, kind: number, source: unknown, byteOffset: un
   }
   const iterator = (source as Properties)[Symbol.iterator];
   let items = source as ArrayLike<unknown>;
-  if (iterator !== undefined && iterator !== null && !__vela_native("isArray", source)) {
-    items = iterableOf(source);
+  if (iterator !== undefined && iterator !== null) {
+    items = iterableOf(source, undefined, false, iterator);
   }
   const len = items === source ? toLength(items.length) : items.length;
   typedAllocate(target, kind, len);
@@ -451,7 +451,7 @@ class TypedArray {
       throw new TypeError(describeReceiver(C) + " is not a constructor");
     }
     const iterator = source === undefined || source === null ? undefined : (source as Properties)[Symbol.iterator];
-    const items = (iterator === undefined || iterator === null ? toObjectLike(source) : iterableOf(source)) as ArrayLike<unknown>;
+    const items = (iterator === undefined || iterator === null ? toObjectLike(source) : iterableOf(source, undefined, false, iterator)) as ArrayLike<unknown>;
     const len = toLength(items.length);
     const out = new C(len);
     const elements = out as unknown as Elements;

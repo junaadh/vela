@@ -364,6 +364,7 @@ fn take_each_given(
         Each::Filter if truth => {
             heap.push_fast(result, item)?;
         }
+        Each::GroupBy => return None,
         _ => {}
     }
     Some(())
@@ -2058,10 +2059,30 @@ handler! {
         }
         let value = match value {
             Some(value) => value,
-            None => match cx.vm.heap.get_site(pool, target, s) {
-                Ok(value) => value,
-                Err(error) => accessor_or_fail!(error, u32::from(dst)),
-            },
+            None => {
+                if !s.new_prototype {
+                    match cx.vm.step_proxy_get(cx.program, target, s.atom, pc, cx.base, cx.top, &cx.limits) {
+                        Ok(crate::ProxyGetStep::None) => {}
+                        Ok(crate::ProxyGetStep::Value(got)) => {
+                            w!(dst, got);
+                            safepoint!();
+                            next!(pc + 1)
+                        }
+                        Ok(crate::ProxyGetStep::Entered { base, top, pc: entry }) => {
+                            spend_here!();
+                            cx.base = base;
+                            cx.top = top;
+                            refresh!();
+                            next!(entry)
+                        }
+                        Err(error) => fail!(error),
+                    }
+                }
+                match cx.vm.heap.get_site(pool, target, s) {
+                    Ok(value) => value,
+                    Err(error) => accessor_or_fail!(error, u32::from(dst)),
+                }
+            }
         };
         w!(dst, value);
         next!(pc + 1)
@@ -3749,6 +3770,7 @@ handlers! {
             Each::Find => slow!(op_each_find),
             Each::FindIndex => slow!(op_each_find_index),
             Each::Reduce => slow!(op_each_reduce),
+            Each::GroupBy => slow!(op_each_next_slow),
             each if each.replaces() => slow!(op_each_replace),
             each if each.backwards() => slow!(op_each_back),
             _ => slow!(op_each_other),

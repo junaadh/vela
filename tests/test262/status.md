@@ -6,20 +6,21 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | | tests |
 |---|---|
 | total | 52505 |
-| pass | 44460 |
+| pass | 44655 |
 | skip | 1125 |
-| fail or not run | 6920 |
+| fail or not run | 6725 |
 
-## Commonest failures under test/intl402/Date (last report)
+## Commonest failures under test/annexB/built-ins (last report)
 
 | tests | reason | e.g. |
 |---|---|---|
+| 2 | runtime TestNError: Code unit: dN Expected SameValue(«», «») to be true | annexB/built-ins/RegExp/RegExp-leading-escape-BMP.js |
 
 ## By area
 
 | area | pass | skip | of |
 |---|---|---|---|
-| annexB/built-ins | 84 | 35 | 229 |
+| annexB/built-ins | 192 | 35 | 229 |
 | annexB/language | 524 | 26 | 845 |
 | built-ins/AbstractModuleSource | 0 | 8 | 8 |
 | built-ins/AggregateError | 21 | 0 | 25 |
@@ -46,19 +47,19 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | built-ins/Infinity | 6 | 0 | 6 |
 | built-ins/Iterator | 12 | 226 | 723 |
 | built-ins/JSON | 162 | 0 | 166 |
-| built-ins/Map | 173 | 0 | 207 |
+| built-ins/Map | 204 | 0 | 207 |
 | built-ins/MapIteratorPrototype | 5 | 0 | 11 |
 | built-ins/Math | 305 | 10 | 327 |
 | built-ins/NaN | 6 | 0 | 6 |
 | built-ins/NativeErrors | 70 | 0 | 94 |
 | built-ins/Number | 334 | 0 | 340 |
-| built-ins/Object | 3145 | 0 | 3415 |
+| built-ins/Object | 3147 | 0 | 3415 |
 | built-ins/Promise | 638 | 89 | 736 |
-| built-ins/Proxy | 245 | 1 | 311 |
+| built-ins/Proxy | 272 | 1 | 311 |
 | built-ins/Reflect | 134 | 0 | 153 |
 | built-ins/RegExp | 1865 | 0 | 1897 |
 | built-ins/RegExpStringIteratorPrototype | 16 | 0 | 17 |
-| built-ins/Set | 376 | 0 | 384 |
+| built-ins/Set | 381 | 0 | 384 |
 | built-ins/SetIteratorPrototype | 5 | 0 | 11 |
 | built-ins/ShadowRealm | 0 | 64 | 64 |
 | built-ins/SharedArrayBuffer | 100 | 0 | 105 |
@@ -69,21 +70,21 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | built-ins/Temporal | 4603 | 0 | 4628 |
 | built-ins/ThrowTypeError | 11 | 0 | 14 |
 | built-ins/TypedArray | 1378 | 8 | 1453 |
-| built-ins/TypedArrayConstructors | 637 | 8 | 744 |
+| built-ins/TypedArrayConstructors | 639 | 8 | 744 |
 | built-ins/Uint8Array | 8 | 2 | 70 |
 | built-ins/WeakMap | 111 | 0 | 141 |
 | built-ins/WeakRef | 24 | 0 | 29 |
 | built-ins/WeakSet | 82 | 0 | 85 |
 | built-ins/decodeURI | 52 | 0 | 55 |
-| built-ins/decodeURIComponent | 53 | 0 | 56 |
-| built-ins/encodeURI | 28 | 0 | 31 |
+| built-ins/decodeURIComponent | 56 | 0 | 56 |
+| built-ins/encodeURI | 31 | 0 | 31 |
 | built-ins/encodeURIComponent | 28 | 0 | 31 |
-| built-ins/eval | 7 | 0 | 10 |
-| built-ins/global | 27 | 0 | 29 |
+| built-ins/eval | 10 | 0 | 10 |
+| built-ins/global | 29 | 0 | 29 |
 | built-ins/isFinite | 12 | 0 | 15 |
-| built-ins/isNaN | 12 | 0 | 15 |
+| built-ins/isNaN | 15 | 0 | 15 |
 | built-ins/parseFloat | 51 | 0 | 54 |
-| built-ins/parseInt | 49 | 0 | 55 |
+| built-ins/parseInt | 55 | 0 | 55 |
 | built-ins/undefined | 8 | 0 | 8 |
 | intl402/Array | 1 | 0 | 2 |
 | intl402/BigInt | 7 | 0 | 11 |

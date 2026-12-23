@@ -8,11 +8,23 @@ function reflectTarget(target: unknown, method: string): object {
   return target as object;
 }
 
+// A `get` trap gave `result` for a property that can only be `value`, or without a getter `undefined`.
+function proxyGetRefused(result: unknown, key: PropertyKey, value: unknown, data: boolean): never {
+  throw new TypeError(
+    "'get' on proxy: property '" + shownText(key) + (data
+      ? "' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '" +
+        shownReceiver(value) + "' but got '" + shownReceiver(result) + "')"
+      : "' is a non-configurable accessor property on the proxy target and does not have a getter function, but the trap did not return 'undefined' (got '" +
+        shownReceiver(result) + "')"),
+  );
+}
+__vela_native("setIntrinsic", 120, proxyGetRefused);
+
 // OrdinaryGet with a receiver: the getter found up the chain runs on `receiver`.
 function reflectGet(target: object, key: PropertyKey, receiver: unknown): unknown {
   let at: object | null = target;
   while (at !== null) {
-    const pair = proxyPair(at);
+    const pair = proxyPair(at, "get");
     if (pair !== undefined) {
       const [inner, handler] = pair;
       const trap = handler.get;
@@ -20,13 +32,13 @@ function reflectGet(target: object, key: PropertyKey, receiver: unknown): unknow
         at = inner;
         continue;
       }
-      if (typeof trap !== "function") throw new TypeError("get is not callable");
+      if (typeof trap !== "function") trapRefused(trap, handler, "get");
       const result = __vela_call(trap, handler, inner, key, receiver);
       const fixed = ownDescriptor(inner, key);
       if (fixed && !fixed.configurable) {
         if ("value" in fixed ? !fixed.writable && !Object.is(result, fixed.value)
             : fixed.get === undefined && result !== undefined) {
-          throw new TypeError("Invalid proxy read of a fixed property");
+          proxyGetRefused(result, key, fixed.value, "value" in fixed);
         }
       }
       return result;
@@ -46,7 +58,7 @@ function reflectGet(target: object, key: PropertyKey, receiver: unknown): unknow
 // Whether writing `key` of `object` runs a setter, whose errors are the program's own.
 function hasSetter(object: object, key: PropertyKey): boolean {
   let at: object | null = object;
-  while (at !== null && proxyPair(at) === undefined) {
+  while (at !== null && proxyPair(at, "set") === undefined) {
     const found: PropertyDescriptor | undefined = ownDescriptor(at, key);
     if (found !== undefined) {
       return found.set !== undefined;
@@ -62,7 +74,7 @@ function reflectSet(target: object, key: PropertyKey, value: unknown, receiver: 
   let at: object | null = target;
   let found: PropertyDescriptor | undefined;
   while (at !== null) {
-    const pair = proxyPair(at);
+    const pair = proxyPair(at, "set");
     if (pair !== undefined) {
       const [inner, handler] = pair;
       const trap = handler.set;
@@ -70,7 +82,7 @@ function reflectSet(target: object, key: PropertyKey, value: unknown, receiver: 
         at = inner;
         continue;
       }
-      if (typeof trap !== "function") throw new TypeError("set is not callable");
+      if (typeof trap !== "function") trapRefused(trap, handler, "set");
       if (!__vela_call(trap, handler, inner, key, value, receiver)) return false;
       const fixed = ownDescriptor(inner, key);
       if (fixed && !fixed.configurable) {
@@ -126,7 +138,7 @@ function superSetFailed(home: object, name: PropertyKey, receiver: unknown): nev
   const shown = shownText(name);
   let at: object | null = home;
   while (at !== null) {
-    const pair = proxyPair(at);
+    const pair = proxyPair(at, "set");
     if (pair !== undefined) {
       const [inner, handler] = pair;
       const trap = handler.set;
@@ -197,12 +209,12 @@ function proxyGet(this: object, key: PropertyKey, receiver: unknown): unknown {
 __vela_native("setIntrinsic", 38, proxyGet);
 
 function proxyHas(this: object, key: PropertyKey): boolean {
-  const pair = proxyPair(this);
+  const pair = proxyPair(this, "has");
   if (pair === undefined) throw new TypeError("Invalid proxy");
   const [target, handler] = pair;
   const trap = handler.has;
   if (trap === undefined || trap === null) return key in target;
-  if (typeof trap !== "function") throw new TypeError("has is not callable");
+  if (typeof trap !== "function") trapRefused(trap, handler, "has");
   if (__vela_call(trap, handler, target, key)) return true;
   const old = ownDescriptor(target, key);
   if (old && (!old.configurable || !extensible(target))) throw new TypeError("Missing required proxy property");
@@ -310,18 +322,18 @@ __vela_native("defineProperty", Reflect, Symbol.toStringTag, "Reflect", 4);
 // A callable proxy has the target's constructibility. The closure holds only
 // the proxy, so revocation releases both the target and handler.
 function invokeProxy(proxy: object, receiver: unknown, args: unknown[], ctor?: object): unknown {
-  const pair = proxyPair(proxy);
+  const pair = proxyPair(proxy, ctor === undefined ? "apply" : "construct");
   if (pair === undefined) throw new TypeError("Invalid proxy");
   const [target, handler] = pair;
   if (ctor === undefined) {
     const trap = handler.apply;
     if (trap === undefined || trap === null) return __vela_call(target, receiver, ...args);
-    if (typeof trap !== "function") throw new TypeError("apply is not callable");
+    if (typeof trap !== "function") trapRefused(trap, handler, "apply");
     return __vela_call(trap, handler, target, receiver, args);
   }
   const trap = handler.construct;
   if (trap === undefined || trap === null) return Reflect.construct(target, args, ctor);
-  if (typeof trap !== "function") throw new TypeError("construct is not callable");
+  if (typeof trap !== "function") trapRefused(trap, handler, "construct");
   const result = __vela_call(trap, handler, target, args, ctor);
   if (!isObject(result)) throw new TypeError("Proxy construct trap must return an object");
   return result;

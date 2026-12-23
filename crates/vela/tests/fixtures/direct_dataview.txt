@@ -1,0 +1,155 @@
+Int8 roundtrip [-2,-2,-2,[0,0,254,0,0,0,0,0,0,254,0,0,0,0,0,0]]
+Int8 index [0,0,0,0,0]
+Int8 get -1 RangeError: Offset is outside the bounds of the DataView
+Int8 get 16 RangeError: Offset is outside the bounds of the DataView
+Int8 get 100000000000000000000 RangeError: Offset is outside the bounds of the DataView
+Int8 get Infinity RangeError: Offset is outside the bounds of the DataView
+Int8 set range RangeError: Offset is outside the bounds of the DataView
+Int8 wrong value TypeError: Cannot convert a BigInt value to a number
+Int8 receiver TypeError: Method DataView.prototype.getInt8 called on incompatible receiver [object Uint8Array]
+Int8 order ["i","v"]
+Int8 detached TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer
+Int8 detach in value TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer
+Int8 resized TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer
+Int8 tracking RangeError: Offset is outside the bounds of the DataView
+Uint8 roundtrip [254,254,254,[0,0,254,0,0,0,0,0,0,254,0,0,0,0,0,0]]
+Uint8 index [0,0,0,0,0]
+Uint8 get -1 RangeError: Offset is outside the bounds of the DataView
+Uint8 get 16 RangeError: Offset is outside the bounds of the DataView
+Uint8 get 100000000000000000000 RangeError: Offset is outside the bounds of the DataView
+Uint8 get Infinity RangeError: Offset is outside the bounds of the DataView
+Uint8 set range RangeError: Offset is outside the bounds of the DataView
+Uint8 wrong value TypeError: Cannot convert a BigInt value to a number
+Uint8 receiver TypeError: Method DataView.prototype.getUint8 called on incompatible receiver [object Uint8Array]
+Uint8 order ["i","v"]
+Uint8 detached TypeError: Cannot perform DataView.prototype.getUint8 on a detached or out-of-bounds ArrayBuffer
+Uint8 detach in value TypeError: Cannot perform DataView.prototype.setUint8 on a detached or out-of-bounds ArrayBuffer
+Uint8 resized TypeError: Cannot perform DataView.prototype.getUint8 on a detached or out-of-bounds ArrayBuffer
+Uint8 tracking RangeError: Offset is outside the bounds of the DataView
+Int16 roundtrip [-2,-2,-257,[0,0,255,254,0,0,0,0,0,254,255,0,0,0,0,0]]
+Int16 index [0,0,0,0,0]
+Int16 get -1 RangeError: Offset is outside the bounds of the DataView
+Int16 get 16 RangeError: Offset is outside the bounds of the DataView
+Int16 get 100000000000000000000 RangeError: Offset is outside the bounds of the DataView
+Int16 get Infinity RangeError: Offset is outside the bounds of the DataView
+Int16 set range RangeError: Offset is outside the bounds of the DataView
+Int16 wrong value TypeError: Cannot convert a BigInt value to a number
+Int16 receiver TypeError: Method DataView.prototype.getInt16 called on incompatible receiver [object Uint8Array]
+Int16 order ["i","v"]
+Int16 detached TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer
+Int16 detach in value TypeError: Cannot perform DataView.prototype.setInt16 on a detached or out-of-bounds ArrayBuffer
+Int16 resized TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer
+Int16 tracking RangeError: Offset is outside the bounds of the DataView
+Uint16 roundtrip [65534,65534,65279,[0,0,255,254,0,0,0,0,0,254,255,0,0,0,0,0]]
+Uint16 index [0,0,0,0,0]
+Uint16 get -1 RangeError: Offset is outside the bounds of the DataView
+Uint16 get 16 RangeError: Offset is outside the bounds of the DataView
+Uint16 get 100000000000000000000 RangeError: Offset is outside the bounds of the DataView
+Uint16 get Infinity RangeError: Offset is outside the bounds of the DataView
+Uint16 set range RangeError: Offset is outside the bounds of the DataView
+Uint16 wrong value TypeError: Cannot convert a BigInt value to a number
+Uint16 receiver TypeError: Method DataView.prototype.getUint16 called on incompatible receiver [object Uint8Array]
+Uint16 order ["i","v"]
+Uint16 detached TypeError: Cannot perform DataView.prototype.getUint16 on a detached or out-of-bounds ArrayBuffer
+Uint16 detach in value TypeError: Cannot perform DataView.prototype.setUint16 on a detached or out-of-bounds ArrayBuffer
+Uint16 resized TypeError: Cannot perform DataView.prototype.getUint16 on a detached or out-of-bounds ArrayBuffer
+Uint16 tracking RangeError: Offset is outside the bounds of the DataView
+Int32 roundtrip [-2,-2,-16777217,[0,0,255,255,255,254,0,0,0,254,255,255,255,0,0,0]]
+Int32 index [0,0,0,0,0]
+Int32 get -1 RangeError: Offset is outside the bounds of the DataView
+Int32 get 16 RangeError: Offset is outside the bounds of the DataView
+Int32 get 100000000000000000000 RangeError: Offset is outside the bounds of the DataView
+Int32 get Infinity RangeError: Offset is outside the bounds of the DataView
+Int32 set range RangeError: Offset is outside the bounds of the DataView
+Int32 wrong value TypeError: Cannot convert a BigInt value to a number
+Int32 receiver TypeError: Method DataView.prototype.getInt32 called on incompatible receiver [object Uint8Array]
+Int32 order ["i","v"]
+Int32 detached TypeError: Cannot perform DataView.prototype.getInt32 on a detached or out-of-bounds ArrayBuffer
+Int32 detach in value TypeError: Cannot perform DataView.prototype.setInt32 on a detached or out-of-bounds ArrayBuffer
+Int32 resized TypeError: Cannot perform DataView.prototype.getInt32 on a detached or out-of-bounds ArrayBuffer
+Int32 tracking RangeError: Offset is outside the bounds of the DataView
+Uint32 roundtrip [4294967294,4294967294,4278190079,[0,0,255,255,255,254,0,0,0,254,255,255,255,0,0,0]]
+Uint32 index [0,0,0,0,0]
+Uint32 get -1 RangeError: Offset is outside the bounds of the DataView
+Uint32 get 16 RangeError: Offset is outside the bounds of the DataView
+Uint32 get 100000000000000000000 RangeError: Offset is outside the bounds of the DataView
+Uint32 get Infinity RangeError: Offset is outside the bounds of the DataView
+Uint32 set range RangeError: Offset is outside the bounds of the DataView
+Uint32 wrong value TypeError: Cannot convert a BigInt value to a number
+Uint32 receiver TypeError: Method DataView.prototype.getUint32 called on incompatible receiver [object Uint8Array]
+Uint32 order ["i","v"]
+Uint32 detached TypeError: Cannot perform DataView.prototype.getUint32 on a detached or out-of-bounds ArrayBuffer
+Uint32 detach in value TypeError: Cannot perform DataView.prototype.setUint32 on a detached or out-of-bounds ArrayBuffer
+Uint32 resized TypeError: Cannot perform DataView.prototype.getUint32 on a detached or out-of-bounds ArrayBuffer
+Uint32 tracking RangeError: Offset is outside the bounds of the DataView
+Float16 roundtrip [-2.5,-2.5,0.00001150369644165039,[0,0,193,0,0,0,0,0,0,0,193,0,0,0,0,0]]
+Float16 index [0,0,0,0,0]
+Float16 get -1 RangeError: Offset is outside the bounds of the DataView
+Float16 get 16 RangeError: Offset is outside the bounds of the DataView
+Float16 get 100000000000000000000 RangeError: Offset is outside the bounds of the DataView
+Float16 get Infinity RangeError: Offset is outside the bounds of the DataView
+Float16 set range RangeError: Offset is outside the bounds of the DataView
+Float16 wrong value TypeError: Cannot convert a BigInt value to a number
+Float16 receiver TypeError: Method DataView.prototype.getFloat16 called on incompatible receiver [object Uint8Array]
+Float16 order ["i","v"]
+Float16 detached TypeError: Cannot perform DataView.prototype.getFloat16 on a detached or out-of-bounds ArrayBuffer
+Float16 detach in value TypeError: Cannot perform DataView.prototype.setFloat16 on a detached or out-of-bounds ArrayBuffer
+Float16 resized TypeError: Cannot perform DataView.prototype.getFloat16 on a detached or out-of-bounds ArrayBuffer
+Float16 tracking RangeError: Offset is outside the bounds of the DataView
+Float32 roundtrip [-2.5,-2.5,1.1748486324899266e-41,[0,0,192,32,0,0,0,0,0,0,0,32,192,0,0,0]]
+Float32 index [0,0,0,0,0]
+Float32 get -1 RangeError: Offset is outside the bounds of the DataView
+Float32 get 16 RangeError: Offset is outside the bounds of the DataView
+Float32 get 100000000000000000000 RangeError: Offset is outside the bounds of the DataView
+Float32 get Infinity RangeError: Offset is outside the bounds of the DataView
+Float32 set range RangeError: Offset is outside the bounds of the DataView
+Float32 wrong value TypeError: Cannot convert a BigInt value to a number
+Float32 receiver TypeError: Method DataView.prototype.getFloat32 called on incompatible receiver [object Uint8Array]
+Float32 order ["i","v"]
+Float32 detached TypeError: Cannot perform DataView.prototype.getFloat32 on a detached or out-of-bounds ArrayBuffer
+Float32 detach in value TypeError: Cannot perform DataView.prototype.setFloat32 on a detached or out-of-bounds ArrayBuffer
+Float32 resized TypeError: Cannot perform DataView.prototype.getFloat32 on a detached or out-of-bounds ArrayBuffer
+Float32 tracking RangeError: Offset is outside the bounds of the DataView
+Float64 roundtrip RangeError: Offset is outside the bounds of the DataView
+Float64 index [0,0,0,0,0]
+Float64 get -1 RangeError: Offset is outside the bounds of the DataView
+Float64 get 16 RangeError: Offset is outside the bounds of the DataView
+Float64 get 100000000000000000000 RangeError: Offset is outside the bounds of the DataView
+Float64 get Infinity RangeError: Offset is outside the bounds of the DataView
+Float64 set range RangeError: Offset is outside the bounds of the DataView
+Float64 wrong value TypeError: Cannot convert a BigInt value to a number
+Float64 receiver TypeError: Method DataView.prototype.getFloat64 called on incompatible receiver [object Uint8Array]
+Float64 order ["i","v"]
+Float64 detached TypeError: Cannot perform DataView.prototype.getFloat64 on a detached or out-of-bounds ArrayBuffer
+Float64 detach in value TypeError: Cannot perform DataView.prototype.setFloat64 on a detached or out-of-bounds ArrayBuffer
+Float64 resized TypeError: Cannot perform DataView.prototype.getFloat64 on a detached or out-of-bounds ArrayBuffer
+Float64 tracking RangeError: Offset is outside the bounds of the DataView
+BigInt64 roundtrip RangeError: Offset is outside the bounds of the DataView
+BigInt64 index ["0n","0n","0n","0n","0n"]
+BigInt64 get -1 RangeError: Offset is outside the bounds of the DataView
+BigInt64 get 16 RangeError: Offset is outside the bounds of the DataView
+BigInt64 get 100000000000000000000 RangeError: Offset is outside the bounds of the DataView
+BigInt64 get Infinity RangeError: Offset is outside the bounds of the DataView
+BigInt64 set range RangeError: Offset is outside the bounds of the DataView
+BigInt64 wrong value TypeError: Cannot convert 1 to a BigInt
+BigInt64 receiver TypeError: Method DataView.prototype.getBigInt64 called on incompatible receiver [object Uint8Array]
+BigInt64 order ["i","v"]
+BigInt64 detached TypeError: Cannot perform DataView.prototype.getBigInt64 on a detached or out-of-bounds ArrayBuffer
+BigInt64 detach in value TypeError: Cannot perform DataView.prototype.setBigInt64 on a detached or out-of-bounds ArrayBuffer
+BigInt64 resized TypeError: Cannot perform DataView.prototype.getBigInt64 on a detached or out-of-bounds ArrayBuffer
+BigInt64 tracking RangeError: Offset is outside the bounds of the DataView
+BigUint64 roundtrip RangeError: Offset is outside the bounds of the DataView
+BigUint64 index ["0n","0n","0n","0n","0n"]
+BigUint64 get -1 RangeError: Offset is outside the bounds of the DataView
+BigUint64 get 16 RangeError: Offset is outside the bounds of the DataView
+BigUint64 get 100000000000000000000 RangeError: Offset is outside the bounds of the DataView
+BigUint64 get Infinity RangeError: Offset is outside the bounds of the DataView
+BigUint64 set range RangeError: Offset is outside the bounds of the DataView
+BigUint64 wrong value TypeError: Cannot convert 1 to a BigInt
+BigUint64 receiver TypeError: Method DataView.prototype.getBigUint64 called on incompatible receiver [object Uint8Array]
+BigUint64 order ["i","v"]
+BigUint64 detached TypeError: Cannot perform DataView.prototype.getBigUint64 on a detached or out-of-bounds ArrayBuffer
+BigUint64 detach in value TypeError: Cannot perform DataView.prototype.setBigUint64 on a detached or out-of-bounds ArrayBuffer
+BigUint64 resized TypeError: Cannot perform DataView.prototype.getBigUint64 on a detached or out-of-bounds ArrayBuffer
+BigUint64 tracking RangeError: Offset is outside the bounds of the DataView
+shared 5

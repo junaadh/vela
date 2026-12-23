@@ -1326,6 +1326,8 @@ enum AwaitingStage {
     Second { a: Option<u64>, second: bool },
     /// Converting the argument of `String(x)` / `stringOf(x)` / `templatePart(x)`.
     Text { second: bool },
+    /// Direct Proxy `[[Get]]` trap call; `target` is the captured `[[ProxyTarget]]`.
+    ProxyGet { target: Val, handler: Val, trap: Val },
 }
 
 /// What operator `code` (`operator_operands`) wants of an object.
@@ -1356,6 +1358,16 @@ pub(crate) enum OpStep {
     Done,
     /// Applied a fused compare-and-branch (`JumpIfNotLess`/`JumpIfNotGreater`) in Rust.
     Branch(bool),
+}
+
+/// Outcome of [`Vm::step_proxy_get`] for a `GetProp` on a Proxy with a `get` trap function.
+pub(crate) enum ProxyGetStep {
+    /// Not eligible for the direct path; fall through to `get_site` / `proxy_get`.
+    None,
+    /// Entered the `get` trap directly; continue at `(pc, base, top)`.
+    Entered { base: usize, top: usize, pc: usize },
+    /// Trap returned and passed the `[[Get]]` invariant check.
+    Value(Val),
 }
 
 /// Host, base and main-program state saved across a dynamic-host run (`enter_dyn` / `leave_dyn`).
@@ -1788,8 +1800,18 @@ impl Vm {
         roots.push(self.current_realm);
         roots.push(self.run_realm);
         roots.extend(self.frames.iter().map(|frame| frame.realm));
+        for entry in &self.awaiting {
+            if let AwaitingStage::ProxyGet { target, handler, trap } = entry.stage {
+                roots.extend([target, handler, trap]);
+            }
+        }
         for stack in &self.saved_call_stacks {
             roots.extend(stack.frames.iter().map(|frame| frame.realm));
+            for entry in &stack.awaiting {
+                if let AwaitingStage::ProxyGet { target, handler, trap } = entry.stage {
+                    roots.extend([target, handler, trap]);
+                }
+            }
             roots.push(stack.this);
             roots.push(stack.callee_val);
         }
@@ -2142,10 +2164,12 @@ impl Vm {
         let mut taken = 0;
         let (target, mut callee, mut second) = if each == Each::From {
             (arg(0), arg(1), arg(2))
+        } else if each == Each::GroupBy {
+            (arg(0), arg(1), Val::UNDEFINED)
         } else {
             (target, arg(0), arg(1))
         };
-        let mut this = if each.reduces() { Val::UNDEFINED } else { second };
+        let mut this = if each.reduces() || each == Each::GroupBy { Val::UNDEFINED } else { second };
         if self.function(callee).is_none() {
             let Some(ctor) = self.heap.constructor(callee).filter(|_| {
                 self.heap.class_call(callee) == Some(ClassCall::Constructor)
@@ -2169,6 +2193,14 @@ impl Vm {
                 self.heap.array_len(array)
             } else if let Some(len) = self.heap.plain_array_like_len(program.pool(), target)? {
                 len
+            } else {
+                return Ok(None);
+            }
+        } else if each == Each::GroupBy {
+            if self.heap.spreads_plainly(program.pool(), target)?
+                && let V::Array(array) = target.unpack()
+            {
+                self.heap.array_len(array)
             } else {
                 return Ok(None);
             }
@@ -2200,6 +2232,7 @@ impl Vm {
             Each::From if target.as_array().is_some() => self.heap.new_array_reserving(std::iter::empty(), len as usize)?,
             Each::Map | Each::From => self.heap.new_array((0..len).map(|_| Val::UNDEFINED))?,
             Each::Filter | Each::FlatMap => self.heap.new_array(std::iter::empty())?,
+            Each::GroupBy => self.heap.new_object_proto(Val::NULL)?,
             Each::Reduce | Each::ReduceRight => second,
             Each::Some => Val::bool(false),
             Each::Every => Val::bool(true),
@@ -2447,6 +2480,16 @@ impl Vm {
                     return Ok(EachStep::Done(Val::num(index as f64)));
                 }
                 Each::Every if !given.truthy() => return Ok(EachStep::Done(Val::bool(false))),
+                Each::GroupBy => {
+                    let key = if given.converts() {
+                        let helper = self.heap.intrinsics[heap::TO_PROPERTY_KEY];
+                        let (func, captures) = self.function(helper).ok_or(Fault::NotFunction)?;
+                        self.call_foreign_values(program, host, limits, at + FRAME, func, helper, captures, Val::UNDEFINED, &[given])?
+                    } else {
+                        given
+                    };
+                    self.heap.group_add(program.pool(), result, key, reg(self, ITEM))?;
+                }
                 _ if each.replaces() => {
                     let text = if matches!(given.unpack(), V::Str(_) | V::Num(_) | V::Bool(_) | V::Undefined | V::Null) {
                         given
@@ -2469,7 +2512,7 @@ impl Vm {
             }
         }
         let (target, callee) = (reg(self, ARRAY), reg(self, CALLEE));
-        if each == Each::From && let V::Array(array) = target.unpack() {
+        if matches!(each, Each::From | Each::GroupBy) && let V::Array(array) = target.unpack() {
             self.regs[at + LEN] = Val::count(self.heap.array_len(array));
         }
         let len = reg(self, LEN).as_num().unwrap_or(0.0) as u32;
@@ -2498,10 +2541,10 @@ impl Vm {
         let Some(mut i) = each.after(index, len) else {
             return Ok(EachStep::Done(reg(self, RESULT)));
         };
-        let item = if each == Each::From {
+        let item = if matches!(each, Each::From | Each::GroupBy) {
             if let V::Array(array) = target.unpack() && let Some(item) = self.heap.array_item(array, i) {
                 item
-            } else if self.heap.is_plain_array_like(target) {
+            } else if each == Each::From && self.heap.is_plain_array_like(target) {
                 Val::UNDEFINED
             } else {
                 let at_i = Val::num(f64::from(i));
@@ -2535,7 +2578,7 @@ impl Vm {
         let args = at + FRAME;
         let argc = if each.reduces() {
             self.pass_values(&[reg(self, RESULT), item, index, target], args)
-        } else if each == Each::From {
+        } else if matches!(each, Each::From | Each::GroupBy) {
             self.pass_values(&[item, index], args)
         } else {
             self.pass_values(&[item, index, target], args)
@@ -4912,7 +4955,9 @@ impl Vm {
                     };
                     return self.apply_operator(program.pool(), insn, a_prim, result, base, dst);
                 }
-                AwaitingStage::Result | AwaitingStage::Text { .. } => unreachable!("filtered above"),
+                AwaitingStage::Result | AwaitingStage::Text { .. } | AwaitingStage::ProxyGet { .. } => {
+                    unreachable!("filtered above")
+                }
             }
         }
 
@@ -5221,6 +5266,79 @@ impl Vm {
             self.regs[base + dst as usize] = value;
         }
         Ok(OpStep::Done)
+    }
+
+    /// Direct `[[Get]]` on a `Proxy` with a plain data `get` trap function and an ordinary
+    /// non-proxy, non-host target object: enters the trap directly, then checks the `[[Get]]`
+    /// invariant on return without entering `proxyGet`/`reflectGet`.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn step_proxy_get(
+        &mut self,
+        program: &Program,
+        proxy: Val,
+        atom: u32,
+        here: usize,
+        base: usize,
+        top: usize,
+        limits: &Limits,
+    ) -> Result<ProxyGetStep, RunError> {
+        let task = self.heap.tasks.running.len();
+        if let Some(Awaiting { stage: AwaitingStage::ProxyGet { target, .. }, .. }) = self.awaiting.pop_if(|last| {
+            last.task == task
+                && last.base == base
+                && last.pc == here
+                && matches!(last.stage, AwaitingStage::ProxyGet { .. })
+        }) {
+            let result = self.regs.get(top - 1).copied().unwrap_or(Val::UNDEFINED);
+            let Some((held, data)) = self.heap.check_proxy_get_invariant(program.pool(), target, atom, result)? else {
+                return Ok(ProxyGetStep::Value(result));
+            };
+            // The prelude says why, and throws.
+            let refuse = self.heap.intrinsics[heap::PROXY_GET_REFUSED];
+            let key = self.heap.atom_to_val(program.pool(), atom)?;
+            let scratch = (top - base - 1) as u32;
+            let args = [result, key, held, Val::bool(data)];
+            let (base, top, pc) = self.enter_spread(program, refuse, Val::UNDEFINED, &args, base, top, here, scratch, limits)?;
+            return Ok(ProxyGetStep::Entered { base, top, pc });
+        }
+        let Some((target, handler)) = self.heap.proxy_record(proxy) else {
+            return Ok(ProxyGetStep::None);
+        };
+        if handler == Val::NULL || self.heap.is_private_atom(atom) {
+            return Ok(ProxyGetStep::None);
+        }
+        let V::Object(target_idx) = target.unpack() else {
+            return Ok(ProxyGetStep::None);
+        };
+        let Some(target_rec) = self.heap.objects.get(target_idx) else {
+            return Ok(ProxyGetStep::None);
+        };
+        // The global object's properties are not all in its structure.
+        if target_rec.proxy != heap::NO_PROXY || target_rec.host != heap::NO_HOST || self.heap.is_global_object(target) {
+            return Ok(ProxyGetStep::None);
+        }
+        if self.heap.proxy_id(handler).is_some() {
+            return Ok(ProxyGetStep::None);
+        }
+        let Some(trap) = self.heap.data_get_readonly(handler, value::GET) else {
+            return Ok(ProxyGetStep::None);
+        };
+        if !self.heap.enterable(trap) {
+            return Ok(ProxyGetStep::None);
+        }
+        let prop = self.heap.atom_to_val(program.pool(), atom)?;
+        self.fault_pc = here;
+        let scratch = (top - base - 1) as u32;
+        let (new_base, new_top, entry) =
+            self.enter_spread(program, trap, handler, &[target, prop, proxy], base, top, here, scratch, limits)?;
+        self.awaiting.push(Awaiting {
+            task,
+            base,
+            pc: here,
+            stage: AwaitingStage::ProxyGet { target, handler, trap },
+        });
+        Ok(ProxyGetStep::Entered { base: new_base, top: new_top, pc: entry })
     }
 
     /// The getter or setter call a failed property access needs, when that is why it
@@ -6065,6 +6183,11 @@ impl Vm {
                 let caller_base = caller.base as usize;
                 let insn = program.code.get(call_pc)?.get();
                 let ops = &program.operands;
+                // A proxy's `get` trap, called on its handler.
+                let trapped = awaiting.iter().rev().find(|at| at.task == task && at.base == caller_base && at.pc == call_pc);
+                if let Some(Awaiting { stage: AwaitingStage::ProxyGet { handler, trap, .. }, .. }) = trapped {
+                    return self.callee_matches_pc(frame_prog, *trap, frame_pc).then_some((*handler, *trap));
+                }
                 match insn {
                     Insn::CallThis { args, .. } | Insn::CallSpread { args, .. } => {
                         let at = args as usize;
@@ -7162,6 +7285,20 @@ impl Vm {
                     r!(dst) = match self.heap.value_cached(target, site.ic) {
                         Some(value) => value,
                         None => {
+                            if !site.new_prototype {
+                                match self.step_proxy_get(program, target, site.atom, here, base, top, &limits)? {
+                                    ProxyGetStep::None => {}
+                                    ProxyGetStep::Value(got) => {
+                                        r!(dst) = got;
+                                        continue;
+                                    }
+                                    ProxyGetStep::Entered { base: b, top: t, pc: entry } => {
+                                        tick!();
+                                        (base, top, pc) = (b, t, entry);
+                                        continue;
+                                    }
+                                }
+                            }
                             if let Some(ic) = self.heap.site_ic(pool, target, site.atom) {
                                 self.cache(index as usize, ic);
                             }

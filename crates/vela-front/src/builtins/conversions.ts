@@ -70,6 +70,14 @@ function typedCallback(fn: unknown): asserts fn is Callable {
   }
 }
 
+// What `Object.groupBy` and `Map.groupBy` refuse.
+function groupArguments(items: unknown, keyOf: unknown, owner: string): asserts keyOf is Callable {
+  if (items === null || items === undefined) {
+    throw new TypeError(owner + ".groupBy called on null or undefined");
+  }
+  typedCallback(keyOf);
+}
+
 // `Number(value)` and the conversions built on it.
 function toNumber(value: unknown): number {
   if (typeof value === "number") return value;
@@ -93,7 +101,7 @@ function shownValue(value: unknown): string {
 
 // How V8 shows a value it names nothing of: `5`, `#<Point>`, a function's source.
 function shownReceiver(value: unknown): string {
-  return typeof value === "function" ? shownText(value) : describeReceiver(value);
+  return describeReceiver(value);
 }
 
 // Whether `value` is a primitive: what a conversion method must return.

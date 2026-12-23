@@ -7,6 +7,7 @@ use super::{
     SPREADABLE_SYMBOL, STRING_ITERATOR, STRING_ITERATOR_NEXT, STRING_ITERATOR_PROTO, STRING_PROTO,
 };
 use super::buffers::ElementKind;
+use super::collections::SetOp;
 use crate::shape;
 use crate::value::{
     ADD, CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, POP, NEXT, PUSH, Pool, RETURN, S, SET, Short, SLICE, Units, V, VALUE, VALUE_OF, Val,
@@ -82,8 +83,10 @@ pub(crate) enum Direct {
     ObjectFreeze,
     ArrayConcat,
     ArrayFlat,
-    /// `decodeURI` and `decodeURIComponent` of a text with nothing to decode.
-    DecodeUri,
+    /// `decodeURI` and `decodeURIComponent`.
+    DecodeUri { component: bool },
+    /// `encodeURI` and `encodeURIComponent`.
+    EncodeUri { component: bool },
     /// The prelude's `argumentsObject` and `sortItems`.
     ArgumentsObject,
     SortItems,
@@ -183,6 +186,11 @@ pub(crate) enum Direct {
     TypedByteLength,
     TypedByteOffset,
     BufferByteLength,
+    /// `Set.prototype.union` and the other six ES2025 set methods.
+    SetOp(SetOp),
+    /// `DataView.prototype.get*` and `set*`, by element kind code.
+    DataViewGet(u8),
+    DataViewSet(u8),
     /// Every function with a native body: see `Vm::call_body`.
     Body,
 }
@@ -237,10 +245,11 @@ pub(crate) enum Each {
     ReduceRight,
     FindLast,
     FindLastIndex,
+    GroupBy,
 }
 
 impl Each {
-    pub(crate) const ALL: [Each; 18] = [
+    pub(crate) const ALL: [Each; 19] = [
         Each::Map,
         Each::Visit,
         Each::Filter,
@@ -259,6 +268,7 @@ impl Each {
         Each::ReduceRight,
         Each::FindLast,
         Each::FindLastIndex,
+        Each::GroupBy,
     ];
 
     /// Whether it joins what the callback gives into a string.
@@ -317,12 +327,13 @@ impl Each {
             Each::ReduceRight => "Array.reduceRight",
             Each::FindLast => "Array.findLast",
             Each::FindLastIndex => "Array.findLastIndex",
+            Each::GroupBy => "Object.groupBy",
         }
     }
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 205] = [
+const ALL: [Direct; 237] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -373,8 +384,8 @@ const ALL: [Direct; 205] = [
     Direct::DefineProperty,
     Direct::ObjectFreeze,
     Direct::ArrayConcat,
-    Direct::DecodeUri,
-    Direct::DecodeUri,
+    Direct::DecodeUri { component: false },
+    Direct::DecodeUri { component: true },
     Direct::Apply,
     Direct::ReflectApply,
     Direct::Bound,
@@ -528,6 +539,38 @@ const ALL: [Direct; 205] = [
     Direct::DateLocal(7),
     Direct::DateLocal(8),
     Direct::DateUtcOf,
+    Direct::SetOp(SetOp::Union),
+    Direct::SetOp(SetOp::Intersection),
+    Direct::SetOp(SetOp::Difference),
+    Direct::SetOp(SetOp::SymmetricDifference),
+    Direct::SetOp(SetOp::IsSubsetOf),
+    Direct::SetOp(SetOp::IsSupersetOf),
+    Direct::SetOp(SetOp::IsDisjointFrom),
+    Direct::EncodeUri { component: false },
+    Direct::EncodeUri { component: true },
+    Direct::DataViewGet(0),
+    Direct::DataViewSet(0),
+    Direct::DataViewGet(1),
+    Direct::DataViewSet(1),
+    Direct::DataViewGet(3),
+    Direct::DataViewSet(3),
+    Direct::DataViewGet(4),
+    Direct::DataViewSet(4),
+    Direct::DataViewGet(5),
+    Direct::DataViewSet(5),
+    Direct::DataViewGet(6),
+    Direct::DataViewSet(6),
+    Direct::DataViewGet(7),
+    Direct::DataViewSet(7),
+    Direct::DataViewGet(8),
+    Direct::DataViewSet(8),
+    Direct::DataViewGet(9),
+    Direct::DataViewSet(9),
+    Direct::DataViewGet(10),
+    Direct::DataViewSet(10),
+    Direct::DataViewGet(11),
+    Direct::DataViewSet(11),
+    Direct::Each(Each::GroupBy),
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -569,7 +612,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     126 127 128 129 130 131 132 133 134 135 136 137 138 139 140
     141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169
     170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194
-    195 196 197 198 199 200 201 202 203 204
+    195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236
 );
 
 /// `args` as the fields of a `Date`, when they are all numbers.
@@ -971,10 +1014,11 @@ impl Heap {
                 _ => None,
             },
             Direct::Bind => self.bind_function(pool, target, args)?,
-            Direct::DecodeUri => match arg(0).unpack() {
-                V::Str(text) if units(pool, self, text).find(Units::One(b"%"), 0).is_none() => Some(arg(0)),
-                _ => None,
-            },
+            Direct::EncodeUri { component } => self.uri_encode(pool, arg(0), component)?,
+            Direct::DecodeUri { component } => self.uri_decode(pool, arg(0), component)?,
+            Direct::SetOp(op) => self.direct_set_op(pool, op, target, arg(0))?,
+            Direct::DataViewGet(kind) => self.direct_data_view_get(target, kind, arg(0), arg(1)),
+            Direct::DataViewSet(kind) => self.direct_data_view_set(target, kind, arg(0), arg(1), arg(2)),
             Direct::StartsWith | Direct::EndsWith => match (target.unpack(), arg(0).unpack(), arg(1).unpack()) {
                 (V::Str(text), V::Str(part), V::Undefined) => {
                     let (text, part) = (units(pool, self, text), units(pool, self, part));
@@ -1586,34 +1630,45 @@ impl Heap {
             self.view_make(this, kind, buffer, 0.0, count as f64, false)?;
             return Ok(true);
         }
-        let (Some(total), Some(false)) = (self.buffer_len(source), self.buffer_detached(source)) else {
-            return Ok(false);
-        };
-        let Some(offset) = (if arg(1) == Val::UNDEFINED { Some(0) } else { index(arg(1)) }) else {
-            return Ok(false);
-        };
-        if offset % size != 0 || offset > total {
-            return Ok(false);
-        }
-        let count = if arg(2) == Val::UNDEFINED {
-            // A view of a resizable buffer follows the buffer's length.
-            let resizable = match self.intrinsic_weak_store(pool, BUFFER_MAX_BYTES, WEAK_MAP_STORE)? {
-                Some(store) => self.collection_has(pool, store, source)?,
-                None => true,
-            };
-            if resizable || total % size != 0 {
+        if let Some(total) = self.buffer_len(source) {
+            if self.buffer_detached(source) != Some(false) {
                 return Ok(false);
             }
-            (total - offset) / size
-        } else {
-            match index(arg(2)) {
-                Some(count) if count <= (total - offset) / size => count,
-                _ => return Ok(false),
+            let Some(offset) = (if arg(1) == Val::UNDEFINED { Some(0) } else { index(arg(1)) }) else {
+                return Ok(false);
+            };
+            if offset % size != 0 || offset > total {
+                return Ok(false);
             }
-        };
-        self.view_make(this, kind, source, offset as f64, count as f64, false)?;
-        self.view_show(this);
-        Ok(true)
+            let count = if arg(2) == Val::UNDEFINED {
+                // A view of a resizable buffer follows the buffer's length.
+                let resizable = match self.intrinsic_weak_store(pool, BUFFER_MAX_BYTES, WEAK_MAP_STORE)? {
+                    Some(store) => self.collection_has(pool, store, source)?,
+                    None => true,
+                };
+                if resizable || total % size != 0 {
+                    return Ok(false);
+                }
+                (total - offset) / size
+            } else {
+                match index(arg(2)) {
+                    Some(count) if count <= (total - offset) / size => count,
+                    _ => return Ok(false),
+                }
+            };
+            self.view_make(this, kind, source, offset as f64, count as f64, false)?;
+            self.view_show(this);
+            return Ok(true);
+        }
+        if self.spreads_plainly(pool, source)?
+            && let V::Array(src) = source.unpack()
+        {
+            return self.construct_typed_from_array(pool, this, kind, element, src);
+        }
+        if self.typed_array(source).is_some() {
+            return self.construct_typed_from_typed(this, kind, element, source);
+        }
+        Ok(false)
     }
 
     /// `new Map()`, `new Set()`, `new WeakMap()` or `new WeakSet()` with no entries,
@@ -2738,6 +2793,334 @@ impl Heap {
             self.set(pool, target, atom, value)?;
         }
         Ok(Some(target))
+    }
+
+    /// Whether `value` is a direct built-in registered as `want`.
+    fn is_direct(&self, value: Val, want: Direct) -> bool {
+        let func = match value.unpack() {
+            V::Fn(func) => func,
+            V::Closure(index) => match self.closure(index) {
+                Some(rec) => rec.func,
+                None => return false,
+            },
+            _ => return false,
+        };
+        self.direct(func).is_some_and(|entry| entry.direct == want)
+    }
+
+    /// Whether `Set.prototype`'s `size`, `has`, `keys` and iterator chain are unpatched.
+    fn set_proto_plain(&mut self, pool: Pool<'_>) -> Result<bool, RunError> {
+        if !matches!(self.intrinsics[PLAIN_SET].unpack(), V::Object(_)) {
+            return Ok(false);
+        }
+        let V::Object(proto_idx) = self.intrinsics[SET_PROTO].unpack() else {
+            return Ok(false);
+        };
+        if !self.set_iteration_holds() && !self.check_collection_iteration(pool, false)? {
+            return Ok(false);
+        }
+        let proto_rec = self.object(proto_idx)?;
+        if proto_rec.proxy != NO_PROXY {
+            return Ok(false);
+        }
+        const SIZE_UNITS: [u16; 4] = [b's' as u16, b'i' as u16, b'z' as u16, b'e' as u16];
+        const HAS_UNITS: [u16; 3] = [b'h' as u16, b'a' as u16, b's' as u16];
+        const KEYS_UNITS: [u16; 4] = [b'k' as u16, b'e' as u16, b'y' as u16, b's' as u16];
+        let size_atom = self.atom(pool, &SIZE_UNITS);
+        let Some((slot, flags)) = self.shapes.property(proto_rec.shape, size_atom) else {
+            return Ok(false);
+        };
+        if flags & shape::ACCESSOR == 0 {
+            return Ok(false);
+        }
+        let getter = match self.slots.data[(proto_rec.start + slot) as usize].unpack() {
+            V::Array(arr) => self.elements(arr).first().copied().unwrap_or(Val::UNDEFINED),
+            _ => Val::UNDEFINED,
+        };
+        if !self.is_direct(getter, Direct::SetSize) {
+            return Ok(false);
+        }
+        let has_atom = self.atom(pool, &HAS_UNITS);
+        let Some((slot, flags)) = self.shapes.property(proto_rec.shape, has_atom) else {
+            return Ok(false);
+        };
+        if flags & shape::ACCESSOR != 0 || !self.is_direct(self.slots.data[(proto_rec.start + slot) as usize], Direct::SetHas) {
+            return Ok(false);
+        }
+        let keys_atom = self.atom(pool, &KEYS_UNITS);
+        let Some((slot, flags)) = self.shapes.property(proto_rec.shape, keys_atom) else {
+            return Ok(false);
+        };
+        if flags & shape::ACCESSOR != 0 || self.slots.data[(proto_rec.start + slot) as usize] != self.intrinsics[SET_VALUES] {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// `Set.prototype.union` and the other six ES2025 set methods when `this` is a `Set`
+    /// and `other` is a plain `Set` with unpatched `size`, `has`, `keys` and iterator.
+    fn direct_set_op(&mut self, pool: Pool<'_>, op: SetOp, target: Val, other: Val) -> Result<Option<Val>, RunError> {
+        let Some(this_store) = self.store_of(pool, target, SET_STORE)? else {
+            return Ok(None);
+        };
+        if !self.inherits(other, SET_PROTO) {
+            return Ok(None);
+        }
+        let Some(other_store) = self.store_of(pool, other, SET_STORE)? else {
+            return Ok(None);
+        };
+        let V::Object(other_idx) = other.unpack() else {
+            return Ok(None);
+        };
+        let other_shape = self.object(other_idx)?.shape;
+        let plain_shape = self.intrinsics[PLAIN_SET]
+            .as_object()
+            .and_then(|i| self.objects.get(i))
+            .map(|rec| rec.shape);
+        if Some(other_shape) != plain_shape {
+            const SIZE_UNITS: [u16; 4] = [b's' as u16, b'i' as u16, b'z' as u16, b'e' as u16];
+            const HAS_UNITS: [u16; 3] = [b'h' as u16, b'a' as u16, b's' as u16];
+            const KEYS_UNITS: [u16; 4] = [b'k' as u16, b'e' as u16, b'y' as u16, b's' as u16];
+            for name in [&SIZE_UNITS[..], &HAS_UNITS[..], &KEYS_UNITS[..]] {
+                let atom = self.atom(pool, name);
+                if self.shapes.property(other_shape, atom).is_some() {
+                    return Ok(None);
+                }
+            }
+        }
+        if !self.set_proto_plain(pool)? {
+            return Ok(None);
+        }
+        match self.set_store_op(pool, op, this_store, other_store)? {
+            Err(flag) => Ok(Some(Val::bool(flag))),
+            Ok(out_store) => {
+                let out = self.new_object(1)?;
+                if !self.fill(out, self.intrinsics[PLAIN_SET], &[out_store])? {
+                    return Ok(None);
+                }
+                Ok(Some(out))
+            }
+        }
+    }
+
+    /// `encodeURI` (`component` false) and `encodeURIComponent` (`component` true) on a
+    /// primitive string. Returns `Ok(None)` on non-strings, lone surrogates, or overflow.
+    fn uri_encode(&mut self, pool: Pool<'_>, value: Val, component: bool) -> Result<Option<Val>, RunError> {
+        let V::Str(text) = value.unpack() else {
+            return Ok(None);
+        };
+        let out = {
+            let u = units(pool, self, text);
+            match u.view() {
+                View::One(bytes) => {
+                    if bytes.iter().all(|&b| uri_unescaped(b, component)) {
+                        return Ok(Some(value));
+                    }
+                    let mut out = Vec::with_capacity(bytes.len() + 16);
+                    for &b in bytes {
+                        if uri_unescaped(b, component) {
+                            out.push(b);
+                        } else if b < 0x80 {
+                            push_pct(&mut out, b);
+                        } else {
+                            push_pct(&mut out, 0xC0 | (b >> 6));
+                            push_pct(&mut out, 0x80 | (b & 0x3F));
+                        }
+                    }
+                    out
+                }
+                View::Two(words) => {
+                    if words.iter().all(|&w| w < 0x80 && uri_unescaped(w as u8, component)) {
+                        return Ok(Some(value));
+                    }
+                    let mut out = Vec::with_capacity(words.len() + 16);
+                    let mut k = 0;
+                    while k < words.len() {
+                        let unit = words[k];
+                        if unit < 0x80 && uri_unescaped(unit as u8, component) {
+                            out.push(unit as u8);
+                            k += 1;
+                            continue;
+                        }
+                        if (0xDC00..=0xDFFF).contains(&unit) {
+                            return Ok(None);
+                        }
+                        let cp: u32 = if (0xD800..=0xDBFF).contains(&unit) {
+                            let Some(&next) = words.get(k + 1) else {
+                                return Ok(None);
+                            };
+                            if !(0xDC00..=0xDFFF).contains(&next) {
+                                return Ok(None);
+                            }
+                            k += 2;
+                            ((u32::from(unit) - 0xD800) << 10) + (u32::from(next) - 0xDC00) + 0x10000
+                        } else {
+                            k += 1;
+                            u32::from(unit)
+                        };
+                        if cp < 0x80 {
+                            push_pct(&mut out, cp as u8);
+                        } else if cp < 0x800 {
+                            push_pct(&mut out, 0xC0 | (cp >> 6) as u8);
+                            push_pct(&mut out, 0x80 | (cp & 0x3F) as u8);
+                        } else if cp < 0x10000 {
+                            push_pct(&mut out, 0xE0 | (cp >> 12) as u8);
+                            push_pct(&mut out, 0x80 | ((cp >> 6) & 0x3F) as u8);
+                            push_pct(&mut out, 0x80 | (cp & 0x3F) as u8);
+                        } else {
+                            push_pct(&mut out, 0xF0 | (cp >> 18) as u8);
+                            push_pct(&mut out, 0x80 | ((cp >> 12) & 0x3F) as u8);
+                            push_pct(&mut out, 0x80 | ((cp >> 6) & 0x3F) as u8);
+                            push_pct(&mut out, 0x80 | (cp & 0x3F) as u8);
+                        }
+                    }
+                    out
+                }
+            }
+        };
+        if out.len() > super::MAX_STR_LEN {
+            return Ok(None);
+        }
+        self.alloc_bytes(&out).map(Some)
+    }
+
+    /// `decodeURI` (`component` false) and `decodeURIComponent` (`component` true) on a
+    /// primitive string. Returns `Ok(None)` on non-strings or malformed `%` sequences.
+    fn uri_decode(&mut self, pool: Pool<'_>, value: Val, component: bool) -> Result<Option<Val>, RunError> {
+        let V::Str(text) = value.unpack() else {
+            return Ok(None);
+        };
+        let len = {
+            let src = units(pool, self, text);
+            if src.find(Units::One(b"%"), 0).is_none() {
+                return Ok(Some(value));
+            }
+            src.len()
+        };
+        let mut out = self.take_text_buf(len);
+        let ok = {
+            let src = units(pool, self, text);
+            let pct_byte = |at: usize| -> Option<u8> {
+                if src.get(at) != Some(u16::from(b'%')) {
+                    return None;
+                }
+                let hi = hex_nibble(src.get(at + 1)?)?;
+                let lo = hex_nibble(src.get(at + 2)?)?;
+                Some((hi << 4) | lo)
+            };
+            let mut k = 0;
+            let mut ok = true;
+            while k < len {
+                let u = src.get(k).unwrap_or(0);
+                if u != u16::from(b'%') {
+                    if u < 256 {
+                        out.push_byte(u as u8);
+                    } else {
+                        out.push_units(&[u]);
+                    }
+                    k += 1;
+                    continue;
+                }
+                let Some(first) = pct_byte(k) else {
+                    ok = false;
+                    break;
+                };
+                if first < 0x80 {
+                    if !component && uri_reserved_or_hash(first) {
+                        out.push_part(src, k..k + 3);
+                    } else {
+                        out.push_byte(first);
+                    }
+                    k += 3;
+                    continue;
+                }
+                let (count, mut cp, min_cp) = if first & 0xE0 == 0xC0 {
+                    (2usize, u32::from(first & 0x1F), 0x80u32)
+                } else if first & 0xF0 == 0xE0 {
+                    (3usize, u32::from(first & 0x0F), 0x800u32)
+                } else if first & 0xF8 == 0xF0 {
+                    (4usize, u32::from(first & 0x07), 0x10000u32)
+                } else {
+                    ok = false;
+                    break;
+                };
+                if k + 3 * count > len {
+                    ok = false;
+                    break;
+                }
+                for j in 1..count {
+                    let Some(octet) = pct_byte(k + 3 * j) else {
+                        ok = false;
+                        break;
+                    };
+                    if octet & 0xC0 != 0x80 {
+                        ok = false;
+                        break;
+                    }
+                    cp = (cp << 6) | u32::from(octet & 0x3F);
+                }
+                if !ok || cp < min_cp || cp > 0x10FFFF || (0xD800..=0xDFFF).contains(&cp) {
+                    ok = false;
+                    break;
+                }
+                if cp < 0x100 {
+                    out.push_byte(cp as u8);
+                } else if cp < 0x10000 {
+                    out.push_units(&[cp as u16]);
+                } else {
+                    let v = cp - 0x10000;
+                    out.push_units(&[(0xD800 + (v >> 10)) as u16, (0xDC00 + (v & 0x3FF)) as u16]);
+                }
+                k += 3 * count;
+            }
+            ok
+        };
+        if !ok {
+            self.text_buf = out;
+            return Ok(None);
+        }
+        out.finish(self).map(Some)
+    }
+
+    /// Appends `item` to group `key` of the null-prototype object `groups` (`Object.groupBy`).
+    pub(crate) fn group_add(&mut self, pool: Pool<'_>, groups: Val, key: Val, item: Val) -> Result<(), RunError> {
+        let atom = self.key(pool, key)?;
+        let V::Object(index) = groups.unpack() else {
+            return Err(RunError::Fault(Fault::NotObject));
+        };
+        let rec = self.object(index)?;
+        if let Some((slot, _)) = self.shapes.property(rec.shape, atom) {
+            let arr = self.slots.data[(rec.start + slot) as usize];
+            return self.push_item(arr, item);
+        }
+        let arr = self.new_array(std::iter::once(item))?;
+        self.define(pool, groups, atom, arr, shape::DATA)
+    }
+}
+
+fn uri_reserved_or_hash(b: u8) -> bool {
+    matches!(b, b';' | b'/' | b'?' | b':' | b'@' | b'&' | b'=' | b'+' | b'$' | b',' | b'#')
+}
+
+fn uri_unescaped(b: u8, component: bool) -> bool {
+    b.is_ascii_alphanumeric()
+        || matches!(b, b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')')
+        || (!component && uri_reserved_or_hash(b))
+}
+
+fn push_pct(out: &mut Vec<u8>, byte: u8) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    out.push(b'%');
+    out.push(HEX[(byte >> 4) as usize]);
+    out.push(HEX[(byte & 0xF) as usize]);
+}
+
+fn hex_nibble(unit: u16) -> Option<u8> {
+    match unit {
+        0x30..=0x39 => Some((unit - 0x30) as u8),
+        0x41..=0x46 => Some((unit - 0x37) as u8),
+        0x61..=0x66 => Some((unit - 0x57) as u8),
+        _ => None,
     }
 }
 

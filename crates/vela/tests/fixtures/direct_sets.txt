@@ -1,0 +1,110 @@
+union set [1,2,3,0,"NaN","x",4]
+union empty [1,2,3,0,"NaN","x"]
+union map [1,2,3,0,"NaN","x",9]
+union like [1,2,3,0,"NaN","x",5]
+intersection set [3,0,"NaN"]
+intersection empty []
+intersection map [2]
+intersection like [1]
+difference set [1,2,"x"]
+difference empty [1,2,3,0,"NaN","x"]
+difference map [1,3,0,"NaN","x"]
+difference like [2,3,0,"NaN","x"]
+symmetricDifference set [1,2,"x",4]
+symmetricDifference empty [1,2,3,0,"NaN","x"]
+symmetricDifference map [1,3,0,"NaN","x",9]
+symmetricDifference like [2,3,0,"NaN","x",5]
+isSubsetOf set false
+isSubsetOf empty false
+isSubsetOf map false
+isSubsetOf like false
+isSupersetOf set false
+isSupersetOf empty true
+isSupersetOf map false
+isSupersetOf like false
+isDisjointFrom set false
+isDisjointFrom empty true
+isDisjointFrom map false
+isDisjointFrom like false
+union receiver TypeError: Method Set.prototype.union called on incompatible receiver #<Object>
+union arg TypeError: Set.prototype.union argument must be an object
+union array TypeError: The .size property is NaN
+union nan size TypeError: The .size property is NaN
+union negative size RangeError: '-1' is an invalid size
+union order ["size","has","keys"]
+union own has [[1,2,3,0,"NaN","x"],0]
+union own size [1,2,3,0,"NaN","x"]
+union subclass [1,2,3,0,"NaN","x",42]
+union subclass this [[1],false]
+union mutate [[1,2,3,0,"NaN","x"],[1,2,3,0,"NaN","x"]]
+intersection receiver TypeError: Method Set.prototype.intersection called on incompatible receiver #<Object>
+intersection arg TypeError: Set.prototype.intersection argument must be an object
+intersection array TypeError: The .size property is NaN
+intersection nan size TypeError: The .size property is NaN
+intersection negative size RangeError: '-1' is an invalid size
+intersection order ["size","has","keys"]
+intersection own has [[1],0]
+intersection own size [1]
+intersection subclass []
+intersection subclass this [[],false]
+intersection mutate [[1],[1,3,0,"NaN","x","new"]]
+difference receiver TypeError: Method Set.prototype.difference called on incompatible receiver #<Object>
+difference arg TypeError: Set.prototype.difference argument must be an object
+difference array TypeError: The .size property is NaN
+difference nan size TypeError: The .size property is NaN
+difference negative size RangeError: '-1' is an invalid size
+difference order ["size","has","keys"]
+difference own has [[2,3,0,"NaN","x"],0]
+difference own size [2,3,0,"NaN","x"]
+difference subclass [1,2,3,0,"NaN","x"]
+difference subclass this [[],false]
+difference mutate [[2,3,0,"NaN","x"],[1,3,0,"NaN","x","new"]]
+symmetricDifference receiver TypeError: Method Set.prototype.symmetricDifference called on incompatible receiver #<Object>
+symmetricDifference arg TypeError: Set.prototype.symmetricDifference argument must be an object
+symmetricDifference array TypeError: The .size property is NaN
+symmetricDifference nan size TypeError: The .size property is NaN
+symmetricDifference negative size RangeError: '-1' is an invalid size
+symmetricDifference order ["size","has","keys"]
+symmetricDifference own has [[2,3,0,"NaN","x"],0]
+symmetricDifference own size [2,3,0,"NaN","x"]
+symmetricDifference subclass [1,2,3,0,"NaN","x",42]
+symmetricDifference subclass this [[1],false]
+symmetricDifference mutate [[2,3,0,"NaN","x"],[1,2,3,0,"NaN","x"]]
+isSubsetOf receiver TypeError: Method Set.prototype.isSubsetOf called on incompatible receiver #<Object>
+isSubsetOf arg TypeError: Set.prototype.isSubsetOf argument must be an object
+isSubsetOf array TypeError: The .size property is NaN
+isSubsetOf nan size TypeError: The .size property is NaN
+isSubsetOf negative size RangeError: '-1' is an invalid size
+isSubsetOf order ["size","has","keys"]
+isSubsetOf own has [false,0]
+isSubsetOf own size false
+isSubsetOf subclass false
+isSubsetOf subclass this [true,false]
+isSubsetOf mutate [false,[1,3,0,"NaN","x","new"]]
+isSupersetOf receiver TypeError: Method Set.prototype.isSupersetOf called on incompatible receiver #<Object>
+isSupersetOf arg TypeError: Set.prototype.isSupersetOf argument must be an object
+isSupersetOf array TypeError: The .size property is NaN
+isSupersetOf nan size TypeError: The .size property is NaN
+isSupersetOf negative size RangeError: '-1' is an invalid size
+isSupersetOf order ["size","has","keys"]
+isSupersetOf own has [true,0]
+isSupersetOf own size false
+isSupersetOf subclass false
+isSupersetOf subclass this [false,false]
+isSupersetOf mutate [false,[1,2,3,0,"NaN","x"]]
+isDisjointFrom receiver TypeError: Method Set.prototype.isDisjointFrom called on incompatible receiver #<Object>
+isDisjointFrom arg TypeError: Set.prototype.isDisjointFrom argument must be an object
+isDisjointFrom array TypeError: The .size property is NaN
+isDisjointFrom nan size TypeError: The .size property is NaN
+isDisjointFrom negative size RangeError: '-1' is an invalid size
+isDisjointFrom order ["size","has","keys"]
+isDisjointFrom own has [false,0]
+isDisjointFrom own size false
+isDisjointFrom subclass true
+isDisjointFrom subclass this [true,false]
+isDisjointFrom mutate [false,[1,3,0,"NaN","x","new"]]
+patched has [["union",0,[1,2,3,0,"NaN","x"]],["intersection",0,[3]],["difference",0,[1,2,0,"NaN","x"]],["symmetricDifference",0,[1,2,0,"NaN","x"]],["isSubsetOf",0,false],["isSupersetOf",0,true],["isDisjointFrom",0,false]]
+patched add [["union",7,[1,2,3,0,"NaN","x"]],["intersection",7,[3]],["difference",7,[1,2,0,"NaN","x"]],["symmetricDifference",7,[1,2,0,"NaN","x"]],["isSubsetOf",7,false],["isSupersetOf",7,true],["isDisjointFrom",7,false]]
+patched values [["union",0,[1,2,3,0,"NaN","x"]],["intersection",0,[3]],["difference",0,[1,2,0,"NaN","x"]],["symmetricDifference",0,[1,2,0,"NaN","x"]],["isSubsetOf",0,false],["isSupersetOf",0,true],["isDisjointFrom",0,false]]
+patched Symbol(Symbol.iterator) [["union",0,[1,2,3,0,"NaN","x"]],["intersection",0,[3]],["difference",0,[1,2,0,"NaN","x"]],["symmetricDifference",0,[1,2,0,"NaN","x"]],["isSubsetOf",0,false],["isSupersetOf",0,true],["isDisjointFrom",0,false]]
+patched next [["union",2,[1,2,3,0,"NaN","x"]],["intersection",2,[3]],["difference",2,[1,2,0,"NaN","x"]],["symmetricDifference",2,[1,2,0,"NaN","x"]],["isSubsetOf",0,false],["isSupersetOf",2,true],["isDisjointFrom",1,false]]

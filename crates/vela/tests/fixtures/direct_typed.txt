@@ -1,0 +1,61 @@
+Int8Array numbers [0,0,1,2,-1,-1,0,0,0,3,0,0,0,0]
+Int8Array bigints TypeError: Cannot convert a BigInt value to a number
+Int8Array mixed [1,0,0,7,16,0]
+Int8Array holes [1,0,3]
+Uint8Array numbers [0,0,1,2,255,255,0,0,0,3,0,0,0,0]
+Uint8Array bigints TypeError: Cannot convert a BigInt value to a number
+Uint8Array mixed [1,0,0,7,16,0]
+Uint8Array holes [1,0,3]
+Uint8ClampedArray numbers [0,0,2,2,0,255,255,255,255,255,0,255,0,255]
+Uint8ClampedArray bigints TypeError: Cannot convert a BigInt value to a number
+Uint8ClampedArray mixed [1,0,0,7,16,0]
+Uint8ClampedArray holes [1,0,3]
+Int16Array numbers [0,0,1,2,-1,255,256,0,0,3,0,0,0,0]
+Int16Array bigints TypeError: Cannot convert a BigInt value to a number
+Int16Array mixed [1,0,0,7,16,0]
+Int16Array holes [1,0,3]
+Uint16Array numbers [0,0,1,2,65535,255,256,0,0,3,0,0,0,0]
+Uint16Array bigints TypeError: Cannot convert a BigInt value to a number
+Uint16Array mixed [1,0,0,7,16,0]
+Uint16Array holes [1,0,3]
+Int32Array numbers [0,0,1,2,-1,255,256,65536,-2147483648,3,0,0,0,0]
+Int32Array bigints TypeError: Cannot convert a BigInt value to a number
+Int32Array mixed [1,0,0,7,16,0]
+Int32Array holes [1,0,3]
+Uint32Array numbers [0,0,1,2,4294967295,255,256,65536,2147483648,3,0,0,0,0]
+Uint32Array bigints TypeError: Cannot convert a BigInt value to a number
+Uint32Array mixed [1,0,0,7,16,0]
+Uint32Array holes [1,0,3]
+Float16Array numbers [0,"-0",1.5,2.5,-1,255,256,"Infinity","Infinity","Infinity","NaN","Infinity","-Infinity","Infinity"]
+Float16Array bigints TypeError: Cannot convert a BigInt value to a number
+Float16Array mixed [1,0,"NaN",7,16,0]
+Float16Array holes [1,"NaN",3]
+Float32Array numbers [0,"-0",1.5,2.5,-1,255,256,65536,2147483648,4294967296,"NaN","Infinity","-Infinity","Infinity"]
+Float32Array bigints TypeError: Cannot convert a BigInt value to a number
+Float32Array mixed [1,0,"NaN",7,16,0]
+Float32Array holes [1,"NaN",3]
+Float64Array numbers [0,"-0",1.5,2.5,-1,255,256,65536,2147483648,4294967299,"NaN","Infinity","-Infinity",1e+300]
+Float64Array bigints TypeError: Cannot convert a BigInt value to a number
+Float64Array mixed [1,0,"NaN",7,16,0]
+Float64Array holes [1,"NaN",3]
+BigInt64Array numbers TypeError: Cannot convert 0 to a BigInt
+BigInt64Array bigints ["1n","-1n","5n"]
+BigInt64Array mixed TypeError: Cannot convert null to a BigInt
+BigInt64Array holes TypeError: Cannot convert 1 to a BigInt
+BigUint64Array numbers TypeError: Cannot convert 0 to a BigInt
+BigUint64Array bigints ["1n","18446744073709551615n","5n"]
+BigUint64Array mixed TypeError: Cannot convert null to a BigInt
+BigUint64Array holes TypeError: Cannot convert 1 to a BigInt
+empty [0,0]
+valueOf order [[1,2,3],4]
+getter [[1,5],1]
+symbol TypeError: Cannot convert a Symbol value to a number
+proto hole [1,77,3]
+own iterator [8]
+patched values [6]
+patched next [[1,2],6]
+subclass array [1,2]
+subclass typed ["t",2,true]
+proxy [[1,2],["Symbol(Symbol.iterator)","length","0","length","1","length"]]
+newTarget proto ["prototype"]
+large 499500

@@ -124,8 +124,9 @@ class StringIterator extends IteratorBase<string> {
 }
 
 // GetIterator: what `for...of`, spread and array patterns call on what is not an array.
-const getIterator = (value: unknown, lastSpread?: boolean): Iterator<unknown> => {
-  const method = value === undefined || value === null ? undefined : (value as Properties)[Symbol.iterator];
+// `known` is the method, for a caller that has read it.
+const getIterator = (value: unknown, lastSpread?: boolean, known?: unknown): Iterator<unknown> => {
+  const method = known !== undefined ? known : value === undefined || value === null ? undefined : (value as Properties)[Symbol.iterator];
   if (typeof method !== "function") {
     if (lastSpread) {
       if (value === undefined || value === null) {
@@ -249,7 +250,7 @@ function eachOf(iterable: unknown, visit: (item: unknown, index: number) => void
 // What `value`'s iterator gives, in an array: everything for spread and an array pattern
 // with a rest element, else the first `count` (an array pattern's length), the iterator
 // then closed through its `return` if it is not done.
-const iterableOf = (value: unknown, count?: number, lastSpread?: boolean): unknown[] => {
+const iterableOf = (value: unknown, count?: number, lastSpread?: boolean, known?: unknown): unknown[] => {
   const plain = __vela_native("plainIterable", value, count);
   if (plain !== undefined) {
     return plain as unknown[];
@@ -265,7 +266,7 @@ const iterableOf = (value: unknown, count?: number, lastSpread?: boolean): unkno
       __vela_native("drainInto", value, out);
     }
   }
-  const iterator = getIterator(value, lastSpread);
+  const iterator = getIterator(value, lastSpread, known);
   const next: unknown = iterator.next;
   if (typeof next !== "function" && count !== 0) throw new TypeError(shownText(next) + " is not a function");
   if (count === undefined && drainHelper(iterator, next, out)) {

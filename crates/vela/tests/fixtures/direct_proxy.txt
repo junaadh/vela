@@ -1,0 +1,29 @@
+basic [[true,"a",true],[true,"1",true],false]
+this true
+no trap 1
+undefined trap 1
+null trap 1
+bad trap TypeError: '1' returned for property 'get' of object '#<Object>' is not a function
+revoked TypeError: Cannot perform 'get' on a proxy that has been revoked
+revoke in trap 1
+frozen ok "-0"
+frozen -0 TypeError: 'get' on proxy: property 'a' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '0' but got '0')
+frozen NaN "NaN"
+frozen differ TypeError: 'get' on proxy: property 'a' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '1' but got '2')
+frozen string xxxxxxxxxx
+frozen array length TypeError: 'get' on proxy: property 'length' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '1' but got '2')
+frozen index TypeError: 'get' on proxy: property '0' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '1' but got '2')
+no getter TypeError: 'get' on proxy: property 'a' is a non-configurable accessor property on the proxy target and does not have a getter function, but the trap did not return 'undefined' (got '2')
+function prototype 2
+class prototype TypeError: 'get' on proxy: property 'prototype' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '[object Object]' but got '2')
+trap added [1,2,1]
+handler proto 3
+handler getter [4,4,2]
+proxy handler [5,["get"]]
+proxy target TypeError: 'get' on proxy: property 'a' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '1' but got '2')
+proto of object 0
+call 2
+stack ["at Object.trap [as get] (/Users/moosa.junad/Developer/rust/vela/target/my-tree/crates/vela/tests/fixtures/direct_proxy.cjs:29:75)","at reader (/Users/moosa.junad/Developer/rust/vela/target/my-tree/crates/vela/tests/fixtures/direct_proxy.cjs:29:132)"]
+global fixed TypeError: 'get' on proxy: property 'NaN' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected 'NaN' but got '1')
+string length TypeError: 'get' on proxy: property 'length' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '2' but got '9')
+arguments length 9

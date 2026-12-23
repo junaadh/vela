@@ -1244,6 +1244,194 @@ impl Heap {
         Ok(Val::num(kind.decode(bytes, Some(little))))
     }
 
+    /// Direct `DataView.prototype.get*` when receiver, offset, bounds and buffer state are
+    /// plain. `None`, with nothing done, when only the prelude can tell or throw.
+    pub(crate) fn direct_data_view_get(
+        &mut self,
+        target: Val,
+        kind: u8,
+        offset: Val,
+        little: Val,
+    ) -> Option<Val> {
+        let view = self.view(target).filter(|v| v.kind == DATA_VIEW)?;
+        let element = ElementKind::from_code(kind)?;
+        let at = data_view_offset(offset)?;
+        let little = little.truthy();
+        if self.view_out_of_bounds(&view) {
+            return None;
+        }
+        let size = element.size();
+        let end = at.checked_add(size)?;
+        if end > view.length as usize {
+            return None;
+        }
+        let bytes = self.view_bytes(&view).get(at..end)?;
+        if element.is_bigint() {
+            let word = ElementKind::word(bytes, Some(little));
+            return Some(self.word_value(element, word));
+        }
+        Some(Val::num(element.decode(bytes, Some(little))))
+    }
+
+    /// Direct `DataView.prototype.set*` when receiver, offset, value, bounds and buffer
+    /// state are plain. `None`, with nothing done, when only the prelude can tell or throw.
+    pub(crate) fn direct_data_view_set(
+        &mut self,
+        target: Val,
+        kind: u8,
+        offset: Val,
+        value: Val,
+        little: Val,
+    ) -> Option<Val> {
+        let view = self.view(target).filter(|v| v.kind == DATA_VIEW)?;
+        let element = ElementKind::from_code(kind)?;
+        let at = data_view_offset(offset)?;
+        let elem = if element.is_bigint() {
+            match value.unpack() {
+                V::BigInt(_) => Elem::Word(self.bigint_word(value)?),
+                V::Bool(b) => Elem::Word(u64::from(b)),
+                _ => return None,
+            }
+        } else {
+            match value.unpack() {
+                V::Num(n) => Elem::Num(n),
+                V::Bool(b) => Elem::Num(if b { 1.0 } else { 0.0 }),
+                V::Null => Elem::Num(0.0),
+                V::Undefined => Elem::Num(f64::NAN),
+                _ => return None,
+            }
+        };
+        let little = little.truthy();
+        if self.view_out_of_bounds(&view) {
+            return None;
+        }
+        let size = element.size();
+        let end = at.checked_add(size)?;
+        if end > view.length as usize {
+            return None;
+        }
+        let bytes = self.view_bytes_mut(&view).get_mut(at..end)?;
+        element.store(elem, bytes, Some(little));
+        Some(Val::UNDEFINED)
+    }
+
+    /// Constructs typed array `this` of `kind`/`element` from plain array `src` (already
+    /// verified to spread plainly). Returns `Ok(false)` with nothing done if any element
+    /// requires JS conversion or throws, or if the length exceeds the fast limit.
+    pub(crate) fn construct_typed_from_array(
+        &mut self,
+        pool: Pool<'_>,
+        this: Val,
+        kind: u8,
+        element: ElementKind,
+        src: u32,
+    ) -> Result<bool, RunError> {
+        if self.host_of(this).is_some() {
+            return Ok(false);
+        }
+        let size = element.size();
+        let src_rec = self.array(src)?;
+        let count = src_rec.len as usize;
+        if count > (1 << 30) / size {
+            return Ok(false);
+        }
+        let src_start = src_rec.start as usize;
+        let mut all_nums = true;
+        if element.is_bigint() {
+            for &item in &self.slots.data[src_start..src_start + count] {
+                if !matches!(item.unpack(), V::BigInt(_) | V::Bool(_)) {
+                    return Ok(false);
+                }
+            }
+        } else {
+            for &item in &self.slots.data[src_start..src_start + count] {
+                match item.unpack() {
+                    V::Num(_) => {}
+                    V::Bool(_) | V::Null | V::Undefined | V::Str(_) => all_nums = false,
+                    _ => return Ok(false),
+                }
+            }
+        }
+        let Some(buffer) = self.host_buffer(count * size, false)? else {
+            return Ok(false);
+        };
+        self.view_make(this, kind, buffer, 0.0, count as f64, false)?;
+        if count == 0 {
+            return Ok(true);
+        }
+        let Some(buf_index) = self.buffer_index(buffer) else {
+            return Ok(true);
+        };
+        if element.is_bigint() {
+            for i in 0..count {
+                let item = self.slots.data[src_start + i];
+                let word = match item.unpack() {
+                    V::Bool(b) => u64::from(b),
+                    _ => self.bigint_word(item).unwrap_or(0),
+                };
+                if let Some(Some(buf)) = self.buffers.buffers.get_mut(buf_index as usize) {
+                    ElementKind::put_word(word, &mut buf.bytes_mut()[i * 8..(i + 1) * 8], None);
+                }
+            }
+        } else if all_nums {
+            if let Some(Some(buf)) = self.buffers.buffers.get_mut(buf_index as usize) {
+                let items = &self.slots.data[src_start..src_start + count];
+                let bytes = buf.bytes_mut();
+                for (chunk, &item) in bytes.chunks_exact_mut(size).zip(items) {
+                    element.encode(item.as_num().unwrap_or(f64::NAN), chunk, None);
+                }
+            }
+        } else {
+            for i in 0..count {
+                let item = self.slots.data[src_start + i];
+                let n = match item.unpack() {
+                    V::Num(n) => n,
+                    V::Bool(b) => if b { 1.0 } else { 0.0 },
+                    V::Null => 0.0,
+                    V::Undefined => f64::NAN,
+                    _ => to_number(pool, self, item)?,
+                };
+                if let Some(Some(buf)) = self.buffers.buffers.get_mut(buf_index as usize) {
+                    element.encode(n, &mut buf.bytes_mut()[i * size..(i + 1) * size], None);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Constructs typed array `this` of `kind`/`element` from another typed array `source`.
+    /// Returns `Ok(false)` with nothing done on out-of-bounds, BigInt mismatch, or overflow.
+    pub(crate) fn construct_typed_from_typed(
+        &mut self,
+        this: Val,
+        kind: u8,
+        element: ElementKind,
+        source: Val,
+    ) -> Result<bool, RunError> {
+        if self.host_of(this).is_some() {
+            return Ok(false);
+        }
+        let Some((sv, sk)) = self.typed_array(source) else {
+            return Ok(false);
+        };
+        if self.view_out_of_bounds(&sv) || sk.is_bigint() != element.is_bigint() {
+            return Ok(false);
+        }
+        let size = element.size();
+        let count = sv.length as usize;
+        if count > (1 << 30) / size {
+            return Ok(false);
+        }
+        let Some(buffer) = self.host_buffer(count * size, false)? else {
+            return Ok(false);
+        };
+        self.view_make(this, kind, buffer, 0.0, f64::from(sv.length), false)?;
+        if sv.length > 0 {
+            self.typed_copy(source, 0, this, 0, sv.length)?;
+        }
+        Ok(true)
+    }
+
     /// `DataView` set of `element`, which the prelude converted for the kind.
     pub(crate) fn data_view_set(
         &mut self,
@@ -1377,6 +1565,20 @@ impl Heap {
 /// A 64-bit element's integer: signed for `BigInt64`.
 fn word_integer(kind: ElementKind, word: u64) -> i128 {
     if kind == ElementKind::BigInt64 { i128::from(word as i64) } else { i128::from(word) }
+}
+
+/// `ToIndex` of a plain `DataView` byte offset: `undefined` and `NaN` are `0`, finite
+/// numbers whose truncation is in `0..=u32::MAX` are that index, everything else is `None`.
+fn data_view_offset(value: Val) -> Option<usize> {
+    match value.unpack() {
+        V::Undefined => Some(0),
+        V::Num(n) if n.is_nan() => Some(0),
+        V::Num(n) if n.is_finite() => {
+            let t = n.trunc();
+            (0.0..=f64::from(u32::MAX)).contains(&t).then_some(t as usize)
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
