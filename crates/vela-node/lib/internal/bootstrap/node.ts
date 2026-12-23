@@ -14,7 +14,6 @@ import { ownEnvironment, readFrames, told } from 'node:internal/channel';
 import { prepareStackTraceCallback } from 'node:internal/errors';
 import { UVException } from 'node:internal/errors';
 import { defineLazyProperties, isError } from 'node:internal/util';
-import { hideOwnFunctions } from 'node:internal/namespace';
 import { cpuUsage, exit, hrtime, hrtimeBigInt, kill, kNoFailure, memoryUsage, reallyExit, resourceUsage, threadCpuUsage } from 'node:internal/process/per_thread';
 import { startListeningIfSignal, stopListeningIfSignal } from 'node:internal/process/signal';
 import { StdioWriteStream } from 'node:internal/process/stdio';
@@ -53,14 +52,17 @@ import {
 } from 'vela:node/process';
 
 const {
+  BigIntPrototypeValueOf,
   FunctionPrototypeCall,
   NumberIsNaN,
+  NumberPrototypeValueOf,
   ObjectCreate,
   ObjectDefineProperty,
   ObjectFreeze,
   ObjectSetPrototypeOf,
   ReflectApply,
   SymbolToStringTag,
+  TypeError,
 } = primordials;
 
 function defineValue(name: string, value: unknown): void {
@@ -786,286 +788,10 @@ defineLazyProperties(
   false,
 );
 
-if (typeof (globalThis as Record<string, unknown>).Intl === 'undefined') {
-  // English list patterns for the bootstrap's English-only Intl fallback.
-  interface ListPart { type: 'literal' | 'element'; value: string }
-  class ListFormat {
-    #locale: string;
-    #style: string;
-    #type: string;
-    constructor(locales?: string | string[], options: { type?: string; style?: string } = {}) {
-      const locale = primordials.ArrayIsArray(locales) ? locales[0] : locales;
-      this.#locale = locale === 'en' || locale === 'en-GB' ? locale : 'en-US';
-      const { type = 'conjunction', style = 'long' } = options;
-      if (type !== 'conjunction' && type !== 'disjunction' && type !== 'unit') {
-        throw new primordials.RangeError('Invalid list type');
-      }
-      if (style !== 'long' && style !== 'short' && style !== 'narrow') {
-        throw new primordials.RangeError('Invalid list style');
-      }
-      this.#type = type;
-      this.#style = style;
-    }
-    resolvedOptions() {
-      return { locale: this.#locale, type: this.#type, style: this.#style };
-    }
-    formatToParts(list: Iterable<string> = []): ListPart[] {
-      const values: string[] = [];
-      for (const item of list) {
-        if (typeof item !== 'string') throw new primordials.TypeError('List items must be strings');
-        primordials.ArrayPrototypePush(values, item);
-      }
-      const parts: ListPart[] = [];
-      const separator = this.#type === 'unit' && this.#style === 'narrow' ? ' ' : ', ';
-      let last = separator;
-      if (this.#type === 'disjunction' || (this.#type === 'conjunction' && this.#style !== 'narrow')) {
-        const word = this.#type === 'disjunction' ? 'or' : this.#style === 'short' ? '&' : 'and';
-        last = (values.length > 2 && this.#locale !== 'en-GB' ? ', ' : ' ') + word + ' ';
-      }
-      for (let i = 0; i < values.length; i++) {
-        if (i > 0) {
-          primordials.ArrayPrototypePush(parts, { type: 'literal', value: i === values.length - 1 ? last : separator });
-        }
-        primordials.ArrayPrototypePush(parts, { type: 'element', value: values[i] });
-      }
-      return parts;
-    }
-    format(list?: Iterable<string>): string {
-      const parts = this.formatToParts(list);
-      let text = '';
-      for (let i = 0; i < parts.length; i++) text += parts[i].value;
-      return text;
-    }
-    get [SymbolToStringTag]() { return 'Intl.ListFormat'; }
-  }
-  interface NumberOptions {
-    minimumFractionDigits?: number;
-    maximumFractionDigits?: number;
-    useGrouping?: boolean;
-    style?: string;
-    currency?: string;
-  }
-  class NumberFormatter {
-    #minFrac: number;
-    #maxFrac: number;
-    #group: boolean;
-    #currency?: string;
-    constructor(options: NumberOptions = {}) {
-      if (options.style === 'currency') {
-        if (options.currency === undefined) throw new primordials.TypeError('Currency code is required');
-        if (!primordials.RegExpPrototypeExec(/^[a-z]{3}$/i, options.currency)) {
-          throw new primordials.RangeError('Invalid currency code');
-        }
-        this.#currency = primordials.StringPrototypeToUpperCase(options.currency);
-      }
-      const digits = this.#currency === 'JPY' ? 0 : 2;
-      const min = this.#currency ? digits : 0;
-      this.#minFrac = options.minimumFractionDigits ?? primordials.MathMin(min, options.maximumFractionDigits ?? min);
-      this.#maxFrac = options.maximumFractionDigits ?? primordials.MathMax(this.#minFrac, this.#currency ? digits : 3);
-      if (this.#minFrac < 0 || this.#maxFrac > 100 || this.#minFrac > this.#maxFrac) {
-        throw new primordials.RangeError('Invalid fraction digits');
-      }
-      this.#group = options.useGrouping !== false;
-    }
-    format = (value: number): string => {
-      const n = primordials.Number(value);
-      const sign = n < 0 || primordials.ObjectIs(n, -0) ? '-' : '';
-      const code = this.#currency;
-      const prefix = code === 'USD' ? '$' : code === 'EUR' ? '€' : code === 'GBP' ? '£' :
-        code === 'JPY' ? '¥' : code ? code + '\u00a0' : '';
-      if (!primordials.NumberIsFinite(n)) return sign + prefix + (NumberIsNaN(n) ? 'NaN' : '∞');
-      const s = primordials.NumberPrototypeToFixed(primordials.MathAbs(n), this.#maxFrac);
-      const parts = primordials.StringPrototypeSplit(s, '.');
-      let whole = parts[0];
-      if (this.#group) {
-        for (let i = whole.length - 3; i > 0; i -= 3) {
-          whole = primordials.StringPrototypeSlice(whole, 0, i) + ',' + primordials.StringPrototypeSlice(whole, i);
-        }
-      }
-      let frac = parts[1] ?? '';
-      while (frac.length > this.#minFrac && primordials.StringPrototypeEndsWith(frac, '0')) {
-        frac = primordials.StringPrototypeSlice(frac, 0, -1);
-      }
-      return sign + prefix + whole + (frac.length > 0 ? '.' + frac : '');
-    };
-    resolvedOptions(): Record<string, unknown> {
-      return { locale: 'en-US', style: this.#currency ? 'currency' : 'decimal', currency: this.#currency,
-        minimumFractionDigits: this.#minFrac, maximumFractionDigits: this.#maxFrac };
-    }
-    get [SymbolToStringTag]() { return 'Intl.NumberFormat'; }
-  }
-  // ECMA-402 NumberFormat supports calls both with and without new.
-  function NumberFormat(_locales?: unknown, options?: NumberOptions): NumberFormatter {
-    return new NumberFormatter(options);
-  }
-  NumberFormat.prototype = NumberFormatter.prototype;
-  ObjectDefineProperty(NumberFormatter.prototype, 'constructor', { value: NumberFormat, configurable: true, writable: true });
-  class DateTimeFormat {
-    format(date?: Date | number): string {
-      const d = date instanceof Date ? date : new Date(date ?? Date.now());
-      return d.toISOString();
-    }
-    resolvedOptions(): Record<string, unknown> {
-      return { locale: 'en-US', timeZone: 'UTC' };
-    }
-  }
-  class Collator {
-    compare(a: string, b: string): number {
-      return a < b ? -1 : a > b ? 1 : 0;
-    }
-    resolvedOptions(): Record<string, unknown> {
-      return { locale: 'en-US' };
-    }
-  }
-  interface SegmentData {
-    segment: string;
-    index: number;
-    input: string;
-    isWordLike?: boolean;
-  }
-  function splitSegments(input: string, granularity: string): SegmentData[] {
-    const out: SegmentData[] = [];
-    const len = input.length;
-    if (len === 0) return out;
-    if (granularity === 'word') {
-      let i = 0;
-      while (i < len) {
-        const start = i;
-        const cp = input.codePointAt(i) ?? 0;
-        const step = cp > 0xffff ? 2 : 1;
-        const ch = input.slice(i, i + step);
-        if (/[A-Za-z0-9_]/.test(ch) || cp >= 0x00c0) {
-          i += step;
-          while (i < len) {
-            const c2 = input.codePointAt(i) ?? 0;
-            const s2 = c2 > 0xffff ? 2 : 1;
-            const ch2 = input.slice(i, i + s2);
-            if (!(/[A-Za-z0-9_]/.test(ch2) || c2 >= 0x00c0)) break;
-            i += s2;
-          }
-          out.push({ segment: input.slice(start, i), index: start, input, isWordLike: true });
-        } else if (/\s/.test(ch)) {
-          i += step;
-          while (i < len && /\s/.test(input[i])) i++;
-          out.push({ segment: input.slice(start, i), index: start, input, isWordLike: false });
-        } else {
-          i += step;
-          out.push({ segment: input.slice(start, i), index: start, input, isWordLike: false });
-        }
-      }
-      return out;
-    }
-    if (granularity === 'sentence') {
-      let start = 0;
-      for (let i = 0; i < len; i++) {
-        const ch = input[i];
-        if ((ch === '.' || ch === '!' || ch === '?') && (i + 1 === len || /\s/.test(input[i + 1]))) {
-          let end = i + 1;
-          while (end < len && /\s/.test(input[end])) end++;
-          out.push({ segment: input.slice(start, end), index: start, input });
-          start = end;
-          i = end - 1;
-        }
-      }
-      if (start < len) {
-        out.push({ segment: input.slice(start), index: start, input });
-      }
-      return out;
-    }
-    // grapheme
-    let i = 0;
-    while (i < len) {
-      const start = i;
-      const cp = input.codePointAt(i) ?? 0;
-      i += cp > 0xffff ? 2 : 1;
-      while (i < len) {
-        const next = input.codePointAt(i) ?? 0;
-        const step = next > 0xffff ? 2 : 1;
-        // Combining marks, variation selectors, skin-tone modifiers, ZWJ sequences.
-        if (
-          (next >= 0x0300 && next <= 0x036f) ||
-          next === 0xfe0e ||
-          next === 0xfe0f ||
-          (next >= 0x1f3fb && next <= 0x1f3ff)
-        ) {
-          i += step;
-        } else if (next === 0x200d && i + step < len) {
-          i += step;
-          const after = input.codePointAt(i) ?? 0;
-          i += after > 0xffff ? 2 : 1;
-        } else {
-          break;
-        }
-      }
-      out.push({ segment: input.slice(start, i), index: start, input });
-    }
-    return out;
-  }
-  class Segmenter {
-    #locale: string;
-    #granularity: string;
-    constructor(locales?: string | string[], options?: { granularity?: string }) {
-      const loc = Array.isArray(locales) ? locales[0] : locales;
-      this.#locale = typeof loc === 'string' && loc.length > 0 ? loc : 'en-US';
-      const g = options?.granularity ?? 'grapheme';
-      if (g !== 'grapheme' && g !== 'word' && g !== 'sentence') {
-        throw new RangeError(`Value ${g} out of range for Intl.Segmenter options property granularity`);
-      }
-      this.#granularity = g;
-    }
-    segment(input: string): {
-      containing(index?: number): SegmentData | undefined;
-      [Symbol.iterator](): IterableIterator<SegmentData>;
-    } {
-      const str = String(input);
-      const list = splitSegments(str, this.#granularity);
-      return {
-        containing(index = 0): SegmentData | undefined {
-          const idx = Math.trunc(Number(index));
-          if (idx < 0 || idx >= str.length) return undefined;
-          for (let i = 0; i < list.length; i++) {
-            const item = list[i];
-            if (idx >= item.index && idx < item.index + item.segment.length) {
-              return item;
-            }
-          }
-          return undefined;
-        },
-        [Symbol.iterator](): IterableIterator<SegmentData> {
-          let pos = 0;
-          const iter: IterableIterator<SegmentData> = {
-            next(): IteratorResult<SegmentData> {
-              if (pos < list.length) {
-                return { value: list[pos++], done: false };
-              }
-              return { value: undefined, done: true };
-            },
-            [Symbol.iterator]() {
-              return iter;
-            },
-          };
-          return iter;
-        },
-      };
-    }
-    resolvedOptions(): { locale: string; granularity: string } {
-      return { locale: this.#locale, granularity: this.#granularity };
-    }
-    static supportedLocalesOf(locales?: string | string[]): string[] {
-      if (locales === undefined) return [];
-      return Array.isArray(locales) ? locales.map(String) : [String(locales)];
-    }
-  }
-  const intl = { NumberFormat, DateTimeFormat, Collator, Segmenter, ListFormat };
-  hideOwnFunctions(intl);
-  ObjectDefineProperty(globalThis, 'Intl', {
-    __proto__: null,
-    value: intl,
-    writable: true,
-    enumerable: false,
-    configurable: true,
-  });
-}
+// Intl loads on first read. Start-up does not touch the module.
+defineLazyProperties(globalThis, () => require('node:internal/intl') as object, ['Intl'], false);
+
+require('node:internal/intl/locale_string');
 defineLazyProperties(
   globalThis,
   () => require('node:perf_hooks') as object,

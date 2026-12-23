@@ -414,18 +414,24 @@ function instantiate(
 }
 
 export const WebAssembly = {
+  compile,
+  validate,
+  instantiate,
   Module: WasmModule,
   Instance: WasmInstance,
+  Table: WasmTable,
   Memory: WasmMemory,
   Global: WasmGlobal,
-  Table: WasmTable,
   CompileError,
   LinkError,
   RuntimeError,
-  validate,
-  compile,
-  instantiate,
 };
+for (const name of ['Module', 'Instance', 'Table', 'Memory', 'Global'] as const) {
+  ObjectDefineProperty(WebAssembly[name], 'name', { __proto__: null, value: name, configurable: true });
+}
+for (const made of [WasmInstance, WasmGlobal, instantiate]) {
+  ObjectDefineProperty(made, 'length', { __proto__: null, value: 1, configurable: true });
+}
 hideOwnFunctions(WebAssembly, (name) => name === 'validate' || name === 'compile' || name === 'instantiate');
 makeEnumerable(WebAssembly, ['compile', 'instantiate', 'validate']);
 

@@ -382,6 +382,11 @@ fn arrays_see_elements_of_reparented_prototypes() {
 }
 
 #[test]
+fn locale_text_and_native_functions() {
+    agree_with_file("locale_text.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");
@@ -871,4 +876,10 @@ fn global_descriptors_match_node() {
 fn event_classes_match_node() {
     agree_with_file("event_classes.mjs");
     agree_with_file("event_clones.cjs");
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn intl_number_matches_node() {
+    agree_with_file("intl_number.mjs");
 }

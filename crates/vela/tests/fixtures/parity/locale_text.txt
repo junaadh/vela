@@ -1,0 +1,24 @@
+number 1,234,567.5
+bigint 12,345,678,901,234,567,890
+receiver TypeError Number.prototype.toLocaleString requires that 'this' be a Number
+array 1,234.50,,,12,345.00,a
+typed 12,345.0,6.0
+typed big -12,345
+typed receiver TypeError
+lengths 0,0,0,0
+patched <12>,<22><32>
+source nf function NumberFormat() { [native code] }
+source options function resolvedOptions() { [native code] }
+source list function ListFormat() { [native code] }
+source module function Module() { [native code] }
+source supported function supportedLocalesOf() { [native code] }
+source number function toLocaleString() { [native code] }
+source bigint function toLocaleString() { [native code] }
+wasm Module Module,1,false
+wasm Instance Instance,1,false
+wasm Table Table,1,false
+wasm Memory Memory,1,false
+wasm Global Global,1,false
+wasm compile compile,1,true
+wasm instantiate instantiate,1,true
+wasm validate validate,1,true

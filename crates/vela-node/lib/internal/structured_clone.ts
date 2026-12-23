@@ -129,6 +129,7 @@ declare function __vela_native(name: 'viewBuffer', view: object): ArrayBuffer;
 declare function __vela_native(name: 'viewOffset', view: object): number;
 declare function __vela_native(name: 'viewLength', view: object): number;
 declare function __vela_native(name: 'viewTracks', view: object): boolean;
+declare function __vela_native(name: 'propertyFlags', target: unknown, key: unknown): number;
 
 function dataCloneError(message: string): DOMException {
   return new DOMException(message, 'DataCloneError');
@@ -184,6 +185,10 @@ function isDisposable(value: unknown): boolean {
 }
 
 function isIntl(value: unknown, name: 'Collator' | 'Segmenter'): boolean {
+  // A lazy Intl is still an EXPORT accessor. Reading it would load the module;
+  // no Collator or Segmenter exists until something has already loaded Intl.
+  const flags = __vela_native('propertyFlags', globalThis, 'Intl');
+  if (flags < 0 || (flags & 16) !== 0) return false;
   const intl = ReflectGet(globalThis, 'Intl') as Record<string, { prototype: object }> | undefined;
   if (intl === undefined || value === null || typeof value !== 'object') return false;
   const ctor = intl[name];

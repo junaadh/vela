@@ -207,6 +207,14 @@ struct Source {
     evaluated: bool,
     /// A built-in module: whoever calls it, its globals are the program's own.
     host: bool,
+    /// A built-in module for what V8 has in C++: its functions show `[native code]`.
+    native: bool,
+}
+
+/// Whether the built-in module parsed as `name` has what V8 brings, not Node's JavaScript.
+fn native_module(name: &str) -> bool {
+    let name = name.strip_prefix("host:node:internal/").and_then(|name| name.strip_suffix(".ts"));
+    name.is_some_and(|name| matches!(name, "intl" | "wasm") || name.starts_with("intl/"))
 }
 
 /// Parse a single file without resolving imports or executing the program.
@@ -332,6 +340,7 @@ impl Sources {
             script: false,
             evaluated: matches!(shape, Shape::Eval | Shape::Script),
             host: shape == Shape::Host,
+            native: shape == Shape::Host && native_module(&path.to_string_lossy()),
         };
         let config = self.config(source.file);
         let kind = if json || addon {
@@ -4604,7 +4613,7 @@ impl Context<'_> {
     }
 
     fn text_of(&self, meta: &Meta) -> Option<SourceText> {
-        meta.source.filter(|_| !self.prelude).and_then(|span| self.source.text_of(span))
+        meta.source.filter(|_| !self.prelude && !self.source.native).and_then(|span| self.source.text_of(span))
     }
 }
 

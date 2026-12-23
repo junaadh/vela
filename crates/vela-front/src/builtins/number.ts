@@ -70,6 +70,10 @@ class Number {
   valueOf(): number {
     return thisNumberValue(this, "valueOf");
   }
+  // Without a locale it writes what toString does; Node's bootstrap replaces it with Intl's.
+  toLocaleString(): string {
+    return __vela_native("numberToString", thisNumberValue(this, "toLocaleString"), undefined);
+  }
 }
 
 // %Number.prototype% is itself a Number object, holding +0.

@@ -277,6 +277,36 @@ function fromAsyncArray(C: unknown, length: number | undefined): unknown[] {
   return [];
 }
 
+// The first `len` elements of `source` by their own `toLocaleString`, for arrays
+// and typed arrays.
+function localeText(source: ArrayLike<unknown>, len: number, locales: unknown, options: unknown): string {
+  for (let i = 0; i < joiningArrays.length; i++) {
+    if (joiningArrays[i] === source) {
+      return "";
+    }
+  }
+  __vela_native("appendElement", joiningArrays, source);
+  try {
+    let out = "";
+    for (let i = 0; i < len; i++) {
+      if (i > 0) {
+        out += ",";
+      }
+      const item = source[i];
+      if (item !== undefined && item !== null) {
+        const method = (item as Properties).toLocaleString;
+        if (typeof method !== "function") {
+          throw new TypeError(shownValue(method) + " is not a function");
+        }
+        out += stringOf(__vela_call(method, item, locales, options));
+      }
+    }
+    return out;
+  } finally {
+    joiningArrays.pop();
+  }
+}
+
 class Array<T> {
   // `Array(n)` is `n` holes; `Array(a, b)` is `[a, b]`.
   constructor(...items: T[]) {
@@ -771,32 +801,7 @@ class Array<T> {
   }
   toLocaleString(...args: unknown[]): string {
     const source = toObject(this) as ArrayLike<T>;
-    const len = toLength(source.length);
-    for (let i = 0; i < joiningArrays.length; i++) {
-      if (joiningArrays[i] === source) {
-        return "";
-      }
-    }
-    __vela_native("appendElement", joiningArrays, source);
-    try {
-      let out = "";
-      for (let i = 0; i < len; i++) {
-        if (i > 0) {
-          out += ",";
-        }
-        const item = source[i];
-        if (item !== undefined && item !== null) {
-          const method = (item as Properties).toLocaleString;
-          if (typeof method !== "function") {
-            throw new TypeError(shownValue(method) + " is not a function");
-          }
-          out += stringOf(__vela_call(method, item, ...args));
-        }
-      }
-      return out;
-    } finally {
-      joiningArrays.pop();
-    }
+    return localeText(source, toLength(source.length), args[0], args[1]);
   }
   lastIndexOf(searchElement: T, ...fromIndex: number[]): number {
     const source = toObject(this) as T[];
