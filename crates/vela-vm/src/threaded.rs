@@ -328,6 +328,9 @@ fn only_stores(cx: &mut Cx<'_>, entry: u32, object: Val, args: u32) -> Option<()
 #[inline(always)]
 fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
     use crate::each_reg::*;
+    if each.replaces() {
+        return None;
+    }
     let program = cx.program;
     let vm = &mut *cx.vm;
     let (at, top) = (cx.base, cx.top);

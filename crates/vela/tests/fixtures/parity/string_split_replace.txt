@@ -1,0 +1,167 @@
+split fox space ["the","quick","brown","fox","jumps","over","the","lazy","dog"]
+split fox empty ["t","h","e"," ","q","u","i","c","k"," ","b","r","o","w","n"," ","f","o","x"," ","j","u","m","p","s"," ","o","v","e","r"," ","t","h","e"," ","l","a","z","y"," ","d","o","g"]
+split fox two ["the quick brown fox jumps over the lazy dog"]
+split fox a ["the quick brown fox jumps over the l","zy dog"]
+split fox ox ["the quick brown f"," jumps over the lazy dog"]
+split fox longer ["the quick brown fox jumps over the lazy dog"]
+split fox same ["",""]
+split fox wideA ["the quick brown fox jumps over the lazy dog"]
+split fox high ["the quick brown fox jumps over the lazy dog"]
+split fox low ["the quick brown fox jumps over the lazy dog"]
+split fox face ["the quick brown fox jumps over the lazy dog"]
+split fox j ["the quick brown fox ","umps over the lazy dog"]
+split empty space [""]
+split empty empty []
+split empty two [""]
+split empty a [""]
+split empty ox [""]
+split empty longer [""]
+split empty same [""]
+split empty wideA [""]
+split empty high [""]
+split empty low [""]
+split empty face [""]
+split empty j [""]
+split one space ["a"]
+split one empty ["a"]
+split one two ["a"]
+split one a ["",""]
+split one ox ["a"]
+split one longer ["a"]
+split one same ["a"]
+split one wideA ["a"]
+split one high ["a"]
+split one low ["a"]
+split one face ["a"]
+split one j ["a"]
+split seps space ["","","a","","b","",""]
+split seps empty [" "," ","a"," "," ","b"," "," "]
+split seps two ["","a","b",""]
+split seps a ["  ","  b  "]
+split seps ox ["  a  b  "]
+split seps longer ["  a  b  "]
+split seps same ["  a  b  "]
+split seps wideA ["  a  b  "]
+split seps high ["  a  b  "]
+split seps low ["  a  b  "]
+split seps face ["  a  b  "]
+split seps j ["  a  b  "]
+split long space ["abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij"]
+split long empty ["a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j","a","b","c","d","e","f","g","h","i","j"]
+split long two ["abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij"]
+split long a ["","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij","bcdefghij"]
+split long ox ["abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij"]
+split long longer ["abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij"]
+split long same ["abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij"]
+split long wideA ["abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij"]
+split long high ["abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij"]
+split long low ["abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij"]
+split long face ["abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij"]
+split long j ["abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi","abcdefghi",""]
+split wide space ["Āx😀","y","Ā","z"]
+split wide empty ["Ā","x","\ud83d","\ude00"," ","y"," ","Ā"," ","z"]
+split wide two ["Āx😀 y Ā z"]
+split wide a ["Āx😀 y Ā z"]
+split wide ox ["Āx😀 y Ā z"]
+split wide longer ["Āx😀 y Ā z"]
+split wide same ["Āx😀 y Ā z"]
+split wide wideA ["","x😀 y "," z"]
+split wide high ["Āx😀 y Ā z"]
+split wide low ["Āx😀 y Ā z"]
+split wide face ["Āx"," y Ā z"]
+split wide j ["Āx😀 y Ā z"]
+split lone space ["a\ud800b\udc00c\ud83d"]
+split lone empty ["a","\ud800","b","\udc00","c","\ud83d"]
+split lone two ["a\ud800b\udc00c\ud83d"]
+split lone a ["","\ud800b\udc00c\ud83d"]
+split lone ox ["a\ud800b\udc00c\ud83d"]
+split lone longer ["a\ud800b\udc00c\ud83d"]
+split lone same ["a\ud800b\udc00c\ud83d"]
+split lone wideA ["a\ud800b\udc00c\ud83d"]
+split lone high ["a","b\udc00c\ud83d"]
+split lone low ["a\ud800b","c\ud83d"]
+split lone face ["a\ud800b\udc00c\ud83d"]
+split lone j ["a\ud800b\udc00c\ud83d"]
+limit undef [["the","quick","brown","fox","jumps","over","the","lazy","dog"],["t","h","e"," ","q","u","i","c","k"," ","b","r","o","w","n"," ","f","o","x"," ","j","u","m","p","s"," ","o","v","e","r"," ","t","h","e"," ","l","a","z","y"," ","d","o","g"],[""," quick brown fox jumps over "," lazy dog"],["the quick brown fox jumps over the lazy dog"]]
+limit 0 [[],[],[],[]]
+limit 1 [["the"],["t"],[""],["the quick brown fox jumps over the lazy dog"]]
+limit 3 [["the","quick","brown"],["t","h","e"],[""," quick brown fox jumps over "," lazy dog"],["the quick brown fox jumps over the lazy dog"]]
+limit -1 [["the","quick","brown","fox","jumps","over","the","lazy","dog"],["t","h","e"," ","q","u","i","c","k"," ","b","r","o","w","n"," ","f","o","x"," ","j","u","m","p","s"," ","o","v","e","r"," ","t","h","e"," ","l","a","z","y"," ","d","o","g"],[""," quick brown fox jumps over "," lazy dog"],["the quick brown fox jumps over the lazy dog"]]
+limit 2^32 [[],[],[],[]]
+limit 2^32+2 [["the","quick"],["t","h"],[""," quick brown fox jumps over "],["the quick brown fox jumps over the lazy dog"]]
+limit 2.9 [["the","quick"],["t","h"],[""," quick brown fox jumps over "],["the quick brown fox jumps over the lazy dog"]]
+limit nan [[],[],[],[]]
+limit inf [[],[],[],[]]
+limit string [["the","quick"],["t","h"],[""," quick brown fox jumps over "],["the quick brown fox jumps over the lazy dog"]]
+limit null [[],[],[],[]]
+limit true [["the"],["t"],[""],["the quick brown fox jumps over the lazy dog"]]
+limit object [["the","quick"],["limit","sep"]]
+sep number [["a","b","c"],["a","b"],["xundefinedy"]]
+split result fresh ["the",9,10]
+split built strings [1,1,300]
+Symbol.split on object ["abc",true]
+Symbol.split on String.prototype [["a","b"],["patched"]]
+patched split ["mine","the","quick"]
+regexp split [["the quick br","wn f","x jumps ","ver the lazy d","g"],["the quick br","o","wn f","o"],[""],["a","b"]]
+split null this threw TypeError String.prototype.split called on null or undefined
+split number this ["1","3","1"]
+stack replace regexp ["at cb @","at String.replace (<anonymous>)"]
+stack replace string ["at cb @","at String.replace (<anonymous>)"]
+stack replaceAll string ["at cb @","at String.replaceAll (<anonymous>)"]
+stack replaceAll regexp ["at cb @","at [Symbol.replace] (<anonymous>)"]
+replace o "the quick br<o,12,S>wn f<o,17,S>x jumps <o,26,S>ver the lazy d<o,41,S>g"
+replaceAll o "the quick br<o,12,S>wn f<o,17,S>x jumps <o,26,S>ver the lazy d<o,41,S>g"
+replace o1 "the quick br<o,12,S>wn fox jumps over the lazy dog"
+replaceAll o1 threw TypeError String.prototype.replaceAll called with a non-global RegExp argument
+replace groups "the <qu,qu,u,4,S>ick brown fox jumps over the lazy dog"
+replaceAll groups "the <qu,qu,u,4,S>ick brown fox jumps over the lazy dog"
+replace str "the quick br<o,12,S>wn fox jumps over the lazy dog"
+replaceAll str "the quick br<o,12,S>wn f<o,17,S>x jumps <o,26,S>ver the lazy d<o,41,S>g"
+replace strmiss "the quick brown fox jumps over the lazy dog"
+replaceAll strmiss "the quick brown fox jumps over the lazy dog"
+replace empty "<,0,S>the quick brown fox jumps over the lazy dog"
+replaceAll empty "<,0,S>t<,1,S>h<,2,S>e<,3,S> <,4,S>q<,5,S>u<,6,S>i<,7,S>c<,8,S>k<,9,S> <,10,S>b<,11,S>r<,12,S>o<,13,S>w<,14,S>n<,15,S> <,16,S>f<,17,S>o<,18,S>x<,19,S> <,20,S>j<,21,S>u<,22,S>m<,23,S>p<,24,S>s<,25,S> <,26,S>o<,27,S>v<,28,S>e<,29,S>r<,30,S> <,31,S>t<,32,S>h<,33,S>e<,34,S> <,35,S>l<,36,S>a<,37,S>z<,38,S>y<,39,S> <,40,S>d<,41,S>o<,42,S>g<,43,S>"
+replace emptyre "<,0,S>t<,1,S>h<,2,S>e<,3,S> <,4,S>q<,5,S>u<,6,S>i<,7,S>c<,8,S>k<,9,S> <,10,S>b<,11,S>r<,12,S>o<,13,S>w<,14,S>n<,15,S> <,16,S>f<,17,S>o<,18,S>x<,19,S> <,20,S>j<,21,S>u<,22,S>m<,23,S>p<,24,S>s<,25,S> <,26,S>o<,27,S>v<,28,S>e<,29,S>r<,30,S> <,31,S>t<,32,S>h<,33,S>e<,34,S> <,35,S>l<,36,S>a<,37,S>z<,38,S>y<,39,S> <,40,S>d<,41,S>o<,42,S>g<,43,S>"
+replaceAll emptyre "<,0,S>t<,1,S>h<,2,S>e<,3,S> <,4,S>q<,5,S>u<,6,S>i<,7,S>c<,8,S>k<,9,S> <,10,S>b<,11,S>r<,12,S>o<,13,S>w<,14,S>n<,15,S> <,16,S>f<,17,S>o<,18,S>x<,19,S> <,20,S>j<,21,S>u<,22,S>m<,23,S>p<,24,S>s<,25,S> <,26,S>o<,27,S>v<,28,S>e<,29,S>r<,30,S> <,31,S>t<,32,S>h<,33,S>e<,34,S> <,35,S>l<,36,S>a<,37,S>z<,38,S>y<,39,S> <,40,S>d<,41,S>o<,42,S>g<,43,S>"
+replace y "the quick brown fox jumps over the lazy dog"
+replaceAll y threw TypeError String.prototype.replaceAll called with a non-global RegExp argument
+replace gy "<t,0,S>he quick brown fox jumps over the lazy dog"
+replaceAll gy "<t,0,S>he quick brown fox jumps over the lazy dog"
+replace u "<t,0,S><h,1,S><e,2,S>< ,3,S><q,4,S><u,5,S><i,6,S><c,7,S><k,8,S>< ,9,S><b,10,S><r,11,S><o,12,S><w,13,S><n,14,S>< ,15,S><f,16,S><o,17,S><x,18,S>< ,19,S><j,20,S><u,21,S><m,22,S><p,23,S><s,24,S>< ,25,S><o,26,S><v,27,S><e,28,S><r,29,S>< ,30,S><t,31,S><h,32,S><e,33,S>< ,34,S><l,35,S><a,36,S><z,37,S><y,38,S>< ,39,S><d,40,S><o,41,S><g,42,S>"
+replaceAll u "<t,0,S><h,1,S><e,2,S>< ,3,S><q,4,S><u,5,S><i,6,S><c,7,S><k,8,S>< ,9,S><b,10,S><r,11,S><o,12,S><w,13,S><n,14,S>< ,15,S><f,16,S><o,17,S><x,18,S>< ,19,S><j,20,S><u,21,S><m,22,S><p,23,S><s,24,S>< ,25,S><o,26,S><v,27,S><e,28,S><r,29,S>< ,30,S><t,31,S><h,32,S><e,33,S>< ,34,S><l,35,S><a,36,S><z,37,S><y,38,S>< ,39,S><d,40,S><o,41,S><g,42,S>"
+replace d "the quick br<o,o,12,S>wn f<o,o,17,S>x jumps <o,o,26,S>ver the lazy d<o,o,41,S>g"
+replaceAll d "the quick br<o,o,12,S>wn f<o,o,17,S>x jumps <o,o,26,S>ver the lazy d<o,o,41,S>g"
+replace i "<the,0,S> quick brown fox jumps over <the,31,S> lazy dog"
+replaceAll i "<the,0,S> quick brown fox jumps over <the,31,S> lazy dog"
+replace named "the <quick brown,quick,brown,4,S,{\"adj\":\"quick\",\"color\":\"brown\"}> fox jumps over the lazy dog"
+replaceAll named "the <quick brown,quick,brown,4,S,{\"adj\":\"quick\",\"color\":\"brown\"}> fox jumps over the lazy dog"
+replace many "the quick brown fox ju<m,u,u,u,u,u,u,u,u,u,u,u,u,m,22,S>ps over the lazy dog"
+replaceAll many "the quick brown fox ju<m,u,u,u,u,u,u,u,u,u,u,u,u,m,22,S>ps over the lazy dog"
+wide ["Āx😀 y Ā z","Āx<😀,2,Āx😀 y Ā z> y Ā z","a.\ud800.b.\udc00.c.\ud83d.",300]
+returns "undefinednulltrue001.51e+21NaN12obj1,2function f() {}"
+return symbol threw TypeError Cannot convert a Symbol value to a string
+toString order ["ABC",["call a","toString a","call b","toString b","call c","toString c"]]
+toString throws ["ts",1]
+throws ["cb",2,0]
+after throw "aBc"
+lastIndex ["the quick br0wn f0x jumps 0ver the lazy d0g",[0,12,7,17,7,26,7,41],7]
+lastIndex non-global ["the quick br0wn fox jumps over the lazy dog",30]
+nested "axaaya-bxbbyb-cxccyc"
+same regexp nested "zzb"
+deep recursion ["RangeError","Maximum call stack size exceeded"]
+recursion ok ["end",500]
+allocating 6000
+long groups "ijabcdefghijabcdefghijabcdefgh"
+this ["[object global]","undefined"]
+arguments "a3"
+callable kinds ["ab","aNaN","aPb","a[object Promise]","a[object Generator]"]
+class callback threw TypeError Class constructors cannot be invoked without 'new'
+proxy callback "abb"
+eval callback "aBaBaabaab"
+non-global replaceAll threw TypeError String.prototype.replaceAll called with a non-global RegExp argument
+legacy ["b","b"]
+patched exec "the quick brown fox jumps over the lazy dog"
+patched Symbol.replace "patched"
+patched replace "mine aB"
+inside map ["aabb","ccdd"]
+inside generator ["a!b!"]

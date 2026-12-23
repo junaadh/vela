@@ -356,6 +356,12 @@ fn bigints_of_every_size() {
 }
 
 #[test]
+fn replace_with_functions() {
+    agree_with_file("string_split_replace.cjs");
+    agree_with_file("loop_frames.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");

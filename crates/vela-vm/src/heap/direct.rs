@@ -197,10 +197,14 @@ pub(crate) enum Each {
     Reduce,
     From,
     FlatMap,
+    Replace,
+    ReplaceAll,
+    /// `replaceAll` with a regular expression, which hands it to `RegExp.prototype`.
+    ReplaceMatches,
 }
 
 impl Each {
-    pub(crate) const ALL: [Each; 10] = [
+    pub(crate) const ALL: [Each; 13] = [
         Each::Map,
         Each::Visit,
         Each::Filter,
@@ -211,26 +215,37 @@ impl Each {
         Each::Reduce,
         Each::From,
         Each::FlatMap,
+        Each::Replace,
+        Each::ReplaceAll,
+        Each::ReplaceMatches,
     ];
+
+    /// Whether it joins what the callback gives into a string.
+    pub(crate) fn replaces(self) -> bool {
+        matches!(self, Each::Replace | Each::ReplaceAll | Each::ReplaceMatches)
+    }
 
     /// Its place in [Each::ALL]: which of a program's [crate::load::Insn::EachNext] it returns to.
     pub(crate) fn index(self) -> u16 {
         Each::ALL.iter().position(|&each| each == self).unwrap_or(0) as u16
     }
 
-    /// The method's name, as a trace shows it: `Array.forEach`.
+    /// The method's name, as a trace shows it: `Array.forEach`, `String.replace`.
     pub(crate) fn name(self) -> &'static str {
         match self {
-            Each::Map => "map",
-            Each::Visit => "forEach",
-            Each::Filter => "filter",
-            Each::Some => "some",
-            Each::Every => "every",
-            Each::Find => "find",
-            Each::FindIndex => "findIndex",
-            Each::Reduce => "reduce",
-            Each::From => "from",
-            Each::FlatMap => "flatMap",
+            Each::Map => "Array.map",
+            Each::Visit => "Array.forEach",
+            Each::Filter => "Array.filter",
+            Each::Some => "Array.some",
+            Each::Every => "Array.every",
+            Each::Find => "Array.find",
+            Each::FindIndex => "Array.findIndex",
+            Each::Reduce => "Array.reduce",
+            Each::From => "Array.from",
+            Each::FlatMap => "Array.flatMap",
+            Each::Replace => "String.replace",
+            Each::ReplaceAll => "String.replaceAll",
+            Each::ReplaceMatches => "[Symbol.replace]",
         }
     }
 }

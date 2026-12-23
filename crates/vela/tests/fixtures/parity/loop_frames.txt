@@ -1,0 +1,1 @@
+Array.map | Array.forEach | Array.filter | String.replace | String.replaceAll | [object global] | [object global] | [object global] | [object global] | {"value":"global","writable":false,"enumerable":false,"configurable":true}

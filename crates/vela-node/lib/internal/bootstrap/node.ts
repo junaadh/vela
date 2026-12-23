@@ -82,6 +82,13 @@ function defineValue(name: string, value: unknown): void {
 const processPrototype: object = ObjectCreate(EventEmitter.prototype);
 ObjectSetPrototypeOf(process, processPrototype);
 FunctionPrototypeCall(EventEmitter, process);
+ObjectDefineProperty(globalThis, SymbolToStringTag, {
+  __proto__: null,
+  configurable: true,
+  enumerable: false,
+  value: 'global',
+  writable: false,
+});
 ObjectDefineProperty(process, SymbolToStringTag, {
   __proto__: null,
   enumerable: false,

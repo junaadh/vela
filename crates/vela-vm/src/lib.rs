@@ -745,7 +745,7 @@ impl Program {
     fn frame(&self, pc: usize) -> Option<StackFrame> {
         if let Some(each) = self.each_at_pc(pc) {
             return Some(StackFrame {
-                function: format!("Array.{}", each.name()),
+                function: each.name().into(),
                 file: "<anonymous>".into(),
                 line: 0,
                 column: 0,
@@ -2043,7 +2043,6 @@ impl Vm {
         ret_pc: usize,
         dst: u16,
     ) -> Result<Option<Made>, RunError> {
-        use each_reg::*;
         let arg = |i: usize| if i < argc { self.regs[top + i] } else { Val::UNDEFINED };
         let (target, mut callee, second) = if each == Each::From {
             (arg(0), arg(1), arg(2))
@@ -2101,7 +2100,103 @@ impl Vm {
             Each::Every => Val::bool(true),
             Each::FindIndex => Val::num(-1.0),
             Each::Visit | Each::Find => Val::UNDEFINED,
+            Each::Replace | Each::ReplaceAll | Each::ReplaceMatches => return Ok(None),
         };
+        self.each_start(program, host, limits, each, target, result, callee, this, len, base, top, ret_pc, dst)
+    }
+
+    /// `target.replace(pattern, fn)` (and `replaceAll` when `every`): matches up front,
+    /// packs each match's callback arguments into one array, and drives the callbacks
+    /// through [Each::Replace] or [Each::ReplaceAll], which differ in the name traces show.
+    #[allow(clippy::too_many_arguments)]
+    fn replace_begin(
+        &mut self,
+        program: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        every: bool,
+        target: Val,
+        argc: usize,
+        base: usize,
+        top: usize,
+        ret_pc: usize,
+        dst: u16,
+    ) -> Result<Option<Made>, RunError> {
+        let &[pattern, callee, ..] = &self.regs[top..top + argc] else {
+            return Ok(None);
+        };
+        if self.function(callee).is_none() {
+            return Ok(None);
+        }
+        let V::Str(text) = target.unpack() else {
+            return Ok(None);
+        };
+        if self.frames.len() >= limits.call_depth {
+            return Err(RunError::CallLimit);
+        }
+        let pool = program.pool();
+        let Some(all) = self.heap.replaced(pool, target, pattern, every)? else {
+            return Ok(None);
+        };
+        if all.is_empty() {
+            return Ok(Some(Made::Value(target)));
+        }
+        let count = all.len();
+        let stride = all[0].captures().len() + 3;
+        let mut flat = Vec::with_capacity(count * stride);
+        for found in &all {
+            flat.push(self.heap.substring(pool, text, found.range.start, found.range.end)?);
+            for group in found.captures() {
+                flat.push(match group {
+                    Some(range) => self.heap.substring(pool, text, range.start, range.end)?,
+                    None => Val::UNDEFINED,
+                });
+            }
+            flat.push(Val::num(found.range.start as f64));
+            flat.push(target);
+        }
+        let matches = self.heap.new_array(flat.into_iter())?;
+        let result = self.heap.new_array_reserving(std::iter::empty(), count)?;
+        self.each_start(
+            program,
+            host,
+            limits,
+            match pattern.unpack() {
+                _ if !every => Each::Replace,
+                V::Str(_) => Each::ReplaceAll,
+                _ => Each::ReplaceMatches,
+            },
+            matches,
+            result,
+            callee,
+            Val::UNDEFINED,
+            count as u32,
+            base,
+            top,
+            ret_pc,
+            dst,
+        )
+    }
+
+    /// Pushes the synthetic frame for `each` and runs its first step.
+    #[allow(clippy::too_many_arguments)]
+    fn each_start(
+        &mut self,
+        program: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        each: Each,
+        target: Val,
+        result: Val,
+        callee: Val,
+        this: Val,
+        len: u32,
+        base: usize,
+        top: usize,
+        ret_pc: usize,
+        dst: u16,
+    ) -> Result<Option<Made>, RunError> {
+        use each_reg::*;
         self.reserve(top + FRAME);
         let regs = &mut self.regs[top..top + FRAME];
         regs[GIVEN] = Val::UNDEFINED;
@@ -2160,7 +2255,13 @@ impl Vm {
                 return Err(error);
             }
         }
-        self.enter_passed(program, func, callee, captures, this, argc, at, at + FRAME, ret_pc, GIVEN as u32, limits, false)
+        // A function of another program is called from here, not from what called the method:
+        // a trace shows the loop.
+        let here = std::mem::replace(&mut self.fault_pc, ret_pc - 1);
+        let entered =
+            self.enter_passed(program, func, callee, captures, this, argc, at, at + FRAME, ret_pc, GIVEN as u32, limits, false);
+        self.fault_pc = here;
+        entered
     }
 
     /// The loop of `array.map(f)` and its kin, its frame at `at`, once `f` returned
@@ -2197,6 +2298,16 @@ impl Vm {
                 Each::Find if given.truthy() => return Ok(EachStep::Done(reg(self, ITEM))),
                 Each::FindIndex if given.truthy() => return Ok(EachStep::Done(Val::num(index))),
                 Each::Every if !given.truthy() => return Ok(EachStep::Done(Val::bool(false))),
+                _ if each.replaces() => {
+                    let text = if matches!(given.unpack(), V::Str(_) | V::Num(_) | V::Bool(_) | V::Undefined | V::Null) {
+                        given
+                    } else {
+                        let helper = self.heap.intrinsics[heap::STRING_OF];
+                        let (func, captures) = self.function(helper).ok_or(Fault::NotFunction)?;
+                        self.call_foreign_values(program, host, limits, at + FRAME, func, helper, captures, Val::UNDEFINED, &[given])?
+                    };
+                    self.heap.push_item(result, text)?;
+                }
                 _ => {}
             }
         }
@@ -2206,6 +2317,22 @@ impl Vm {
         }
         let len = reg(self, LEN).as_num().unwrap_or(0.0) as u32;
         let mut i = (index + 1.0) as u32;
+        if each.replaces() {
+            let V::Array(matches) = target.unpack() else {
+                return Err(RunError::Fault(Fault::NotFunction));
+            };
+            if i >= len {
+                return self.replace_finish(program.pool(), matches, reg(self, RESULT), len).map(EachStep::Done);
+            }
+            let stride = (self.heap.array_len(matches) / len) as usize;
+            let start = i as usize * stride;
+            self.regs[at + INDEX] = Val::count(i);
+            let (func, captures) = self.function(callee).ok_or(Fault::NotFunction)?;
+            let args = at + FRAME;
+            self.reserve(args + stride);
+            self.regs[args..args + stride].copy_from_slice(&self.heap.elements(matches)[start..start + stride]);
+            return Ok(EachStep::Call { func, captures, argc: stride });
+        }
         let item = if each == Each::From {
             if i >= len {
                 return Ok(EachStep::Done(reg(self, RESULT)));
@@ -2251,6 +2378,40 @@ impl Vm {
             _ => self.pass_values(&[item, index, target], args),
         };
         Ok(EachStep::Call { func, captures, argc })
+    }
+
+    /// Joins the subject pieces between matches with the collected replacement values.
+    fn replace_finish(&mut self, pool: Pool<'_>, matches: u32, result: Val, len: u32) -> Result<Val, RunError> {
+        let V::Array(results) = result.unpack() else {
+            return Err(RunError::Fault(Fault::ArrayRange));
+        };
+        let stride = (self.heap.array_len(matches) / len) as usize;
+        let subject = self.heap.elements(matches)[stride - 1];
+        let V::Str(text) = subject.unpack() else {
+            return Err(RunError::Fault(Fault::ArrayRange));
+        };
+        let mut out = Vec::new();
+        let mut next = 0usize;
+        for i in 0..len as usize {
+            let base = i * stride;
+            let (matched, pos, given) = {
+                let elems = self.heap.elements(matches);
+                (elems[base], elems[base + stride - 2].as_num().unwrap_or(0.0) as usize, self.heap.elements(results)[i])
+            };
+            let matched_len = match matched.unpack() {
+                V::Str(s) => value::units(pool, &self.heap, s).len(),
+                _ => 0,
+            };
+            value::units(pool, &self.heap, text).append_part(next..pos, &mut out);
+            match given.unpack() {
+                V::Str(s) => value::units(pool, &self.heap, s).append_to(&mut out),
+                _ => out.extend(self.heap.to_units(pool, given)?),
+            }
+            next = pos + matched_len;
+        }
+        let rest = value::units(pool, &self.heap, text);
+        rest.append_part(next..rest.len(), &mut out);
+        self.heap.alloc_str(&out)
     }
 
     /// The prelude's `sortItems(items, compare, byText, kind)`: sorts array `items`, which no
@@ -2589,71 +2750,6 @@ impl Vm {
             V::Closure(index) => self.heap.closure(index).map(|rec| (rec.func, Some(rec))),
             _ => None,
         }
-    }
-
-    /// `target.replace(pattern, f)`, or `replaceAll` with `every`, `values` the arguments.
-    /// `None`, with nothing done, for what only the prelude's function does.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn replace_each(
-        &mut self,
-        current: &Program,
-        host: &dyn Host,
-        limits: Limits,
-        top: usize,
-        every: bool,
-        target: Val,
-        argc: usize,
-    ) -> Result<Option<Val>, RunError> {
-        let &[pattern, callee, ..] = &self.regs[top..top + argc] else {
-            return Ok(None);
-        };
-        let (Some((func, captures)), V::Str(text)) = (self.function(callee), target.unpack()) else {
-            return Ok(None);
-        };
-        if stacker::remaining_stack().is_some_and(|left| left < NEST_STACK) {
-            return Err(RunError::CallLimit);
-        }
-        let (program, func) = self.foreign(current, func)?;
-        let pool = current.pool();
-        let Some(all) = self.heap.replaced(pool, target, pattern, every)? else {
-            return Ok(None);
-        };
-        if all.is_empty() {
-            return Ok(Some(target));
-        }
-        let saved = self.interrupt(current, captures);
-        let (mut out, mut next) = (Vec::new(), 0);
-        let mut args = Vec::new();
-        let mut replace = |vm: &mut Vm, found: &heap::regexp::Found| -> Result<(), RunError> {
-            args.clear();
-            args.push(vm.heap.substring(pool, text, found.range.start, found.range.end)?);
-            for group in found.captures() {
-                args.push(match group {
-                    Some(range) => vm.heap.substring(pool, text, range.start, range.end)?,
-                    None => Val::UNDEFINED,
-                });
-            }
-            args.extend([Val::num(found.range.start as f64), target]);
-            let mut given = vm.run_call(program, func, host, limits, top, callee, captures, Val::UNDEFINED, &args)?;
-            if !matches!(given.unpack(), V::Str(_) | V::Num(_) | V::Bool(_) | V::Undefined | V::Null) {
-                let helper = vm.heap.intrinsics[heap::STRING_OF];
-                let (func, captures) = vm.function(helper).ok_or(Fault::NotFunction)?;
-                given = vm.call_foreign_values(current, host, limits, top, func, helper, captures, Val::UNDEFINED, &[given])?;
-            }
-            value::units(pool, &vm.heap, text).append_part(next..found.range.start, &mut out);
-            match given.unpack() {
-                V::Str(given) => value::units(pool, &vm.heap, given).append_to(&mut out),
-                _ => out.extend(vm.heap.to_units(pool, given)?),
-            }
-            next = found.range.end;
-            Ok(())
-        };
-        let result = all.iter().try_for_each(|found| replace(self, found));
-        self.restore(saved);
-        result?;
-        let rest = value::units(pool, &self.heap, text);
-        rest.append_part(next..rest.len(), &mut out);
-        self.heap.alloc_str(&out).map(Some)
     }
 
     /// Calls host export `id` with the `argc` arguments at `top`: its result, or for an async export a new
@@ -3316,6 +3412,25 @@ impl Vm {
                     break (func, captures);
                 }
             }
+            if matches!(entry.direct, Direct::StringReplace | Direct::StringReplaceAll) {
+                if let Some(made) = self.replace_begin(
+                    program,
+                    host,
+                    limits,
+                    entry.direct == Direct::StringReplaceAll,
+                    this,
+                    argc,
+                    base,
+                    top,
+                    ret_pc,
+                    dst,
+                )? {
+                    return Ok(made);
+                }
+                if left {
+                    break (func, captures);
+                }
+            }
             if matches!(entry.direct, Direct::StringOf | Direct::TemplatePart | Direct::StringCall) {
                 if let Some(made) = self.step_string_call(program, argc, base, top, ret_pc, &limits)? {
                     return Ok(made);
@@ -3617,11 +3732,7 @@ impl Vm {
                 return Err(error);
             }
         }
-        match entry.direct {
-            Direct::StringReplace => self.replace_each(program, host, limits, top, false, this, argc),
-            Direct::StringReplaceAll => self.replace_each(program, host, limits, top, true, this, argc),
-            _ => Ok(None),
-        }
+        Ok(None)
     }
 
     /// `new Promise(executor)` when no hook is on and `executor` is a plain function or
