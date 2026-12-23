@@ -913,6 +913,17 @@ fn intl_rest_matches_node() {
     agree_with_file("intl_rest.mjs");
 }
 
+#[test]
+fn string_html_methods_match_node() {
+    agree_with_file("string_html.cjs");
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn intl_duration_matches_node() {
+    agree_with_file("intl_duration.cjs");
+}
+
 #[cfg(feature = "node")]
 #[test]
 fn intl_collation_and_numbers_match_node() {

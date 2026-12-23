@@ -579,7 +579,7 @@ const withObject = (value: unknown): object => {
   if (value === null || value === undefined) {
     throw new TypeError("Cannot convert undefined or null to object");
   }
-  return Object(value) as object;
+  return toObject(value);
 };
 
 // Whether a name is the object's: it has it, and does not hide it from `with`.

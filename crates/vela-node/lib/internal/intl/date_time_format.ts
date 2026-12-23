@@ -738,31 +738,25 @@ function formatPartsOf(s: Slots, epochMs: number): DateTimeFormatPart[] {
 
 function partsOfCivil(s: Slots, c: Civil): DateTimeFormatPart[] {
   const parts: DateTimeFormatPart[] = [];
-  const dateParts: DateTimeFormatPart[] = [];
-  const timeParts: DateTimeFormatPart[] = [];
   const dated = s.hiddenDay ? { ...s, day: undefined } : s;
-  if (hasDateField(dated) || s.era !== undefined) emitDate(dateParts, dated, c);
-  if (s.era !== undefined && dateParts.length > 0) {
+  if (hasDateField(dated) || s.era !== undefined) emitDate(parts, dated, c);
+  if (s.era !== undefined && parts.length > 0) {
     let hasEra = false;
-    for (let i = 0; i < dateParts.length; i++) if (dateParts[i].type === 'era') hasEra = true;
+    for (let i = 0; i < parts.length; i++) if (parts[i].type === 'era') hasEra = true;
     if (!hasEra) {
-      push(dateParts, 'literal', ' ');
-      push(dateParts, 'era', eraText(c, s.era));
+      push(parts, 'literal', ' ');
+      push(parts, 'era', eraText(c, s.era));
     }
   }
-  if (hasTimeField(s)) emitTime(timeParts, s, c);
-  if (dateParts.length > 0 && timeParts.length > 0) {
-    for (let i = 0; i < dateParts.length; i++) ArrayPrototypePush(parts, dateParts[i]);
-    push(parts, 'literal', dateTimeGlue(s));
-    for (let i = 0; i < timeParts.length; i++) ArrayPrototypePush(parts, timeParts[i]);
-  } else if (dateParts.length > 0) {
-    for (let i = 0; i < dateParts.length; i++) ArrayPrototypePush(parts, dateParts[i]);
-  } else {
-    for (let i = 0; i < timeParts.length; i++) ArrayPrototypePush(parts, timeParts[i]);
+  const dateLength = parts.length;
+  const timed = hasTimeField(s);
+  if (timed) {
+    if (dateLength > 0) push(parts, 'literal', dateTimeGlue(s));
+    emitTime(parts, s, c);
   }
   // An hour and second without a minute have the zone inside.
   if (s.timeZoneName !== undefined && !secondAside(s)) {
-    push(parts, 'literal', timeParts.length > 0 || dateParts.length === 0 ? ' ' : dateTimeGlue(s));
+    push(parts, 'literal', timed || dateLength === 0 ? ' ' : dateTimeGlue(s));
     push(parts, 'timeZoneName', zoneDisplay(s, c));
   }
   return parts;

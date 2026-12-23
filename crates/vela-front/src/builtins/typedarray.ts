@@ -810,7 +810,7 @@ class TypedArray {
     return out;
   }
   toLocaleString(...args: unknown[]): string {
-    return localeText(this, typedLength(this, "toLocaleString"), args[0], args[1]);
+    return localeText(this as unknown as ArrayLike<unknown>, typedLength(this, "toLocaleString"), args[0], args[1]);
   }
 }
 __vela_native("defineProperty", TypedArray.prototype, "toString", Array.prototype.toString, 5);

@@ -728,8 +728,12 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::DATE_FORMAT => heap.date_format(pool, arg(0), arg(1), arg(2), [arg(3), arg(4)]),
         id::COLLATE => heap.collate(pool, arg(0), arg(1), num(heap, 2)? as usize),
         id::NUMBER_FORMAT => {
-            let places = [num(heap, 1)? as usize, num(heap, 2)? as usize, num(heap, 3)? as usize];
-            heap.number_format(pool, num(heap, 0)?, places, arg(4) == Val::TRUE, arg(7) == Val::TRUE, [arg(5), arg(6)])
+            use crate::heap::locale::Rounding;
+            let rounding = [Rounding::HalfUp, Rounding::HalfEven, Rounding::Down];
+            let rounding = rounding.get(arg(7).as_num().unwrap_or(0.0) as usize).copied().unwrap_or(Rounding::HalfUp);
+            let digits = arg(8).as_num().unwrap_or(1.0) as usize;
+            let places = [num(heap, 1)? as usize, num(heap, 2)? as usize, num(heap, 3)? as usize, digits.clamp(1, 21)];
+            heap.number_format(pool, num(heap, 0)?, places, arg(4) == Val::TRUE, rounding, [arg(5), arg(6)])
         }
         id::SET_ZONE => heap.set_zone(pool, arg(0)).map(|()| Val::UNDEFINED),
         id::DATE_PARSE => heap.date_parse(pool, arg(0)),

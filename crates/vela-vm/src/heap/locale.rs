@@ -9,6 +9,17 @@ use icu_collator::preferences::{CollationCaseFirst, CollationNumericOrdering};
 use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences};
 use std::cmp::Ordering;
 
+/// How [Heap::number_format] rounds, by the numbers of internal/intl/number_format.ts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rounding {
+    /// Halves away from zero.
+    HalfUp,
+    /// Halves to the even digit.
+    HalfEven,
+    /// Towards zero.
+    Down,
+}
+
 /// The collators made so far, by what they are asked with (see [Asked]).
 #[derive(Default)]
 pub(crate) struct Collators(Vec<Option<CollatorBorrowed<'static>>>);
@@ -144,9 +155,9 @@ impl Heap {
     }
 
     /// `n` rounded to at most `most` places after the point and written with at least `least`,
-    /// halves away from zero or, if `even`, to the even digit, thousands apart by commas if `grouped`, between the texts `around`, a minus before both.
+    /// of at least `whole_digits` before the point, thousands apart by commas if `grouped`, between the texts `around`, a minus before both.
     /// As a percentage it is `percent` places further on. `undefined` for NaN and infinities.
-    pub(crate) fn number_format(&mut self, pool: Pool<'_>, n: f64, [least, most, percent]: [usize; 3], grouped: bool, even: bool, around: [Val; 2]) -> Result<Val, RunError> {
+    pub(crate) fn number_format(&mut self, pool: Pool<'_>, n: f64, [least, most, percent, whole_digits]: [usize; 4], grouped: bool, rounding: Rounding, around: [Val; 2]) -> Result<Val, RunError> {
         if !n.is_finite() {
             return Ok(Val::UNDEFINED);
         }
@@ -175,7 +186,11 @@ impl Heap {
         if digits.len() > point + most {
             let half = digits[point + most] == 5 && digits[point + most + 1..].iter().all(|&digit| digit == 0);
             let odd = (point + most).checked_sub(1).is_some_and(|last| digits[last] % 2 == 1);
-            let up = if half && even { odd } else { digits[point + most] >= 5 };
+            let up = match rounding {
+                Rounding::Down => false,
+                Rounding::HalfEven if half => odd,
+                _ => digits[point + most] >= 5,
+            };
             digits.truncate(point + most);
             if up {
                 let mut at = digits.len();
@@ -200,7 +215,11 @@ impl Heap {
         if digits.len() < point + least {
             digits.resize(point + least, 0);
         }
-        let zeros = digits[..point].iter().take_while(|&&digit| digit == 0).count();
+        if point < whole_digits {
+            digits.splice(0..0, std::iter::repeat_n(0, whole_digits - point));
+            point = whole_digits;
+        }
+        let zeros = digits[..point - whole_digits].iter().take_while(|&&digit| digit == 0).count();
         let (before, after) = (&digits[zeros..point], &digits[point..]);
         let [prefix, suffix] = around;
         let mut out: Vec<u16> = Vec::with_capacity(digits.len() * 2 + 4);
@@ -211,9 +230,6 @@ impl Heap {
             out.extend_from_slice(&self.to_units(pool, prefix)?);
         }
         let digit = |&digit: &u8| u16::from(b'0' + digit);
-        if before.is_empty() {
-            out.push(u16::from(b'0'));
-        }
         for (at, value) in before.iter().enumerate() {
             if grouped && at > 0 && (before.len() - at) % 3 == 0 {
                 out.push(u16::from(b','));

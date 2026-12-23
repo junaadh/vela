@@ -47,6 +47,11 @@ import {
   installSegmenterPrototype,
   supportedSegmenterLocalesOf,
 } from 'node:internal/intl/segmenter';
+import {
+  createDurationFormat,
+  installDurationFormatPrototype,
+  supportedDurationLocalesOf,
+} from 'node:internal/intl/duration_format';
 import { supportedValuesOf as supportedValuesOfImpl } from 'node:internal/intl/supported_values';
 
 const { ObjectDefineProperty, SymbolToStringTag, TypeError } = primordials;
@@ -94,6 +99,11 @@ function DisplayNames(this: unknown, locales?: unknown, options?: unknown): obje
 function Segmenter(this: unknown, locales?: unknown, options?: unknown): object {
   if (new.target === undefined) throw new TypeError("Constructor Intl.Segmenter requires 'new'");
   return createSegmenter(new.target, locales, options);
+}
+
+function DurationFormat(this: unknown, locales?: unknown, options?: unknown): object {
+  if (new.target === undefined) throw new TypeError("Constructor Intl.DurationFormat requires 'new'");
+  return createDurationFormat(new.target, locales, options);
 }
 
 function installSupported(ctor: Function, fn: (locales?: unknown, options?: unknown) => string[]): void {
@@ -144,6 +154,10 @@ installDisplayNamesPrototype(DisplayNames.prototype as object, DisplayNames);
 ObjectDefineProperty(Segmenter, 'length', { __proto__: null, value: 0 });
 ObjectDefineProperty(Segmenter, 'prototype', { __proto__: null, writable: false });
 installSegmenterPrototype(Segmenter.prototype as object, Segmenter);
+
+ObjectDefineProperty(DurationFormat, 'length', { __proto__: null, value: 0 });
+ObjectDefineProperty(DurationFormat, 'prototype', { __proto__: null, writable: false });
+installDurationFormatPrototype(DurationFormat.prototype as object, DurationFormat);
 
 const numberSupported = {
   supportedLocalesOf(locales?: unknown, options?: unknown): string[] {
@@ -201,6 +215,13 @@ const segmenterSupported = {
 };
 installSupported(Segmenter, segmenterSupported.supportedLocalesOf);
 
+const durationSupported = {
+  supportedLocalesOf(locales?: unknown, options?: unknown): string[] {
+    return supportedDurationLocalesOf(locales, options);
+  },
+};
+installSupported(DurationFormat, durationSupported.supportedLocalesOf);
+
 function getCanonicalLocales(locales?: unknown): string[] {
   return canonicalizeLocaleList(locales);
 }
@@ -224,6 +245,7 @@ export const Intl: {
   Locale: typeof Locale;
   DisplayNames: typeof DisplayNames;
   Segmenter: typeof Segmenter;
+  DurationFormat: typeof DurationFormat;
 } = {
   getCanonicalLocales,
   supportedValuesOf,
@@ -236,6 +258,7 @@ export const Intl: {
   Locale,
   DisplayNames,
   Segmenter,
+  DurationFormat,
 };
 
 hideOwnFunctions(Intl);

@@ -1204,6 +1204,274 @@ undefined -589568 -589,568 true
 {"roundingMode":"halfEven","maximumFractionDigits":0} -71027.20000000001 -71,027 true
 {"roundingMode":"halfEven","maximumFractionDigits":0} -3090500 -3,090,500 true
 {"roundingMode":"halfEven","maximumFractionDigits":0} -589568 -589,568 true
+{"roundingMode":"trunc"} 0 0 true
+{"roundingMode":"trunc"} 0 -0 true
+{"roundingMode":"trunc"} 1 1 true
+{"roundingMode":"trunc"} -1 -1 true
+{"roundingMode":"trunc"} 0.5 0.5 true
+{"roundingMode":"trunc"} -0.5 -0.5 true
+{"roundingMode":"trunc"} 1.5 1.5 true
+{"roundingMode":"trunc"} 2.5 2.5 true
+{"roundingMode":"trunc"} 0.0005 0 true
+{"roundingMode":"trunc"} 0.0004999 0 true
+{"roundingMode":"trunc"} -0.0001 -0 true
+{"roundingMode":"trunc"} 1e+21 1,000,000,000,000,000,000,000 true
+{"roundingMode":"trunc"} 1.23e+25 12,300,000,000,000,000,000,000,000 true
+{"roundingMode":"trunc"} 5e-324 0 true
+{"roundingMode":"trunc"} 1.7976931348623157e+308 179,769,313,486,231,570,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000 true
+{"roundingMode":"trunc"} NaN NaN true
+{"roundingMode":"trunc"} Infinity ∞ true
+{"roundingMode":"trunc"} -Infinity -∞ true
+{"roundingMode":"trunc"} 999.9995 999.999 true
+{"roundingMode":"trunc"} 999999.9999 999,999.999 true
+{"roundingMode":"trunc"} 1.005 1.005 true
+{"roundingMode":"trunc"} 8.345 8.345 true
+{"roundingMode":"trunc"} 1e-7 0 true
+{"roundingMode":"trunc"} 123456789.12345 123,456,789.123 true
+{"roundingMode":"trunc"} 1000 1,000 true
+{"roundingMode":"trunc"} 999 999 true
+{"roundingMode":"trunc"} 0.30000000000000004 0.3 true
+{"roundingMode":"trunc"} -82.3232 -82.323 true
+{"roundingMode":"trunc"} -0.540416 -0.54 true
+{"roundingMode":"trunc"} -793408 -793,408 true
+{"roundingMode":"trunc"} -2551.6800000000003 -2,551.68 true
+{"roundingMode":"trunc"} -34009.6 -34,009.6 true
+{"roundingMode":"trunc"} -300.992 -300.992 true
+{"roundingMode":"trunc"} -84620.8 -84,620.8 true
+{"roundingMode":"trunc"} -814400 -814,400 true
+{"roundingMode":"trunc"} -1.2536 -1.253 true
+{"roundingMode":"trunc"} -6263.68 -6,263.68 true
+{"roundingMode":"trunc"} -782464 -782,464 true
+{"roundingMode":"trunc"} -3987.2 -3,987.2 true
+{"roundingMode":"trunc"} -678.4000000000001 -678.4 true
+{"roundingMode":"trunc"} -3337.6 -3,337.6 true
+{"roundingMode":"trunc"} -971.52 -971.52 true
+{"roundingMode":"trunc"} -3.44128 -3.441 true
+{"roundingMode":"trunc"} -87.23839999999998 -87.238 true
+{"roundingMode":"trunc"} -44729.6 -44,729.6 true
+{"roundingMode":"trunc"} -123.776 -123.776 true
+{"roundingMode":"trunc"} -5.63904 -5.639 true
+{"roundingMode":"trunc"} -4714240 -4,714,240 true
+{"roundingMode":"trunc"} -178.048 -178.048 true
+{"roundingMode":"trunc"} -93337.6 -93,337.6 true
+{"roundingMode":"trunc"} -6564.4800000000005 -6,564.48 true
+{"roundingMode":"trunc"} -852.096 -852.096 true
+{"roundingMode":"trunc"} -81395.2 -81,395.2 true
+{"roundingMode":"trunc"} -45760 -45,760 true
+{"roundingMode":"trunc"} -92.192 -92.192 true
+{"roundingMode":"trunc"} -92274400 -92,274,400 true
+{"roundingMode":"trunc"} -94790.4 -94,790.4 true
+{"roundingMode":"trunc"} -859.52 -859.52 true
+{"roundingMode":"trunc"} -34630.4 -34,630.4 true
+{"roundingMode":"trunc"} -4.6624 -4.662 true
+{"roundingMode":"trunc"} -50.4704 -50.47 true
+{"roundingMode":"trunc"} -47.5776 -47.577 true
+{"roundingMode":"trunc"} -59.424 -59.424 true
+{"roundingMode":"trunc"} -4088.96 -4,088.96 true
+{"roundingMode":"trunc"} -71027.20000000001 -71,027.2 true
+{"roundingMode":"trunc"} -3090500 -3,090,500 true
+{"roundingMode":"trunc"} -589568 -589,568 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} 0 00,000 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} 0 -00,000 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} 1 00,001 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -1 -00,001 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} 0.5 00,000 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -0.5 -00,000 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} 1.5 00,001 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} 2.5 00,002 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} 0.0005 00,000 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} 0.0004999 00,000 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -0.0001 -00,000 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} 1e+21 1,000,000,000,000,000,000,000 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} 1.23e+25 12,300,000,000,000,000,000,000,000 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} 5e-324 00,000 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} 1.7976931348623157e+308 179,769,313,486,231,570,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} NaN NaN true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} Infinity ∞ true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -Infinity -∞ true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} 999.9995 00,999 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} 999999.9999 999,999 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} 1.005 00,001 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} 8.345 00,008 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} 1e-7 00,000 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} 123456789.12345 123,456,789 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} 1000 01,000 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} 999 00,999 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} 0.30000000000000004 00,000 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -82.3232 -00,082 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -0.540416 -00,000 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -793408 -793,408 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -2551.6800000000003 -02,551 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -34009.6 -34,009 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -300.992 -00,300 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -84620.8 -84,620 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -814400 -814,400 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -1.2536 -00,001 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -6263.68 -06,263 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -782464 -782,464 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -3987.2 -03,987 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -678.4000000000001 -00,678 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -3337.6 -03,337 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -971.52 -00,971 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -3.44128 -00,003 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -87.23839999999998 -00,087 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -44729.6 -44,729 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -123.776 -00,123 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -5.63904 -00,005 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -4714240 -4,714,240 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -178.048 -00,178 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -93337.6 -93,337 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -6564.4800000000005 -06,564 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -852.096 -00,852 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -81395.2 -81,395 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -45760 -45,760 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -92.192 -00,092 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -92274400 -92,274,400 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -94790.4 -94,790 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -859.52 -00,859 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -34630.4 -34,630 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -4.6624 -00,004 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -50.4704 -00,050 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -47.5776 -00,047 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -59.424 -00,059 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -4088.96 -04,088 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -71027.20000000001 -71,027 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -3090500 -3,090,500 true
+{"roundingMode":"trunc","maximumFractionDigits":0,"minimumIntegerDigits":5} -589568 -589,568 true
+{"style":"unit","unit":"hour","unitDisplay":"long"} 0 0 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} 0 -0 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} 1 1 hour true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -1 -1 hour true
+{"style":"unit","unit":"hour","unitDisplay":"long"} 0.5 0.5 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -0.5 -0.5 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} 1.5 1.5 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} 2.5 2.5 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} 0.0005 0.001 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} 0.0004999 0 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -0.0001 -0 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} 1e+21 1,000,000,000,000,000,000,000 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} 1.23e+25 12,300,000,000,000,000,000,000,000 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} 5e-324 0 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} 1.7976931348623157e+308 179,769,313,486,231,570,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} NaN NaN hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} Infinity ∞ hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -Infinity -∞ hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} 999.9995 1,000 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} 999999.9999 1,000,000 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} 1.005 1.005 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} 8.345 8.345 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} 1e-7 0 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} 123456789.12345 123,456,789.123 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} 1000 1,000 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} 999 999 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} 0.30000000000000004 0.3 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -82.3232 -82.323 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -0.540416 -0.54 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -793408 -793,408 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -2551.6800000000003 -2,551.68 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -34009.6 -34,009.6 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -300.992 -300.992 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -84620.8 -84,620.8 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -814400 -814,400 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -1.2536 -1.254 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -6263.68 -6,263.68 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -782464 -782,464 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -3987.2 -3,987.2 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -678.4000000000001 -678.4 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -3337.6 -3,337.6 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -971.52 -971.52 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -3.44128 -3.441 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -87.23839999999998 -87.238 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -44729.6 -44,729.6 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -123.776 -123.776 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -5.63904 -5.639 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -4714240 -4,714,240 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -178.048 -178.048 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -93337.6 -93,337.6 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -6564.4800000000005 -6,564.48 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -852.096 -852.096 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -81395.2 -81,395.2 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -45760 -45,760 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -92.192 -92.192 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -92274400 -92,274,400 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -94790.4 -94,790.4 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -859.52 -859.52 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -34630.4 -34,630.4 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -4.6624 -4.662 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -50.4704 -50.47 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -47.5776 -47.578 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -59.424 -59.424 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -4088.96 -4,088.96 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -71027.20000000001 -71,027.2 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -3090500 -3,090,500 hours true
+{"style":"unit","unit":"hour","unitDisplay":"long"} -589568 -589,568 hours true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} 0 0 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} 0 0 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} 1 1 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -1 1 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} 0.5 1 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -0.5 1 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} 1.5 2 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} 2.5 3 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} 0.0005 0 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} 0.0004999 0 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -0.0001 0 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} 1e+21 1,000,000,000,000,000,000,000 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} 1.23e+25 12,300,000,000,000,000,000,000,000 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} 5e-324 0 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} 1.7976931348623157e+308 179,769,313,486,231,570,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} NaN NaN byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} Infinity ∞ byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -Infinity ∞ byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} 999.9995 1,000 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} 999999.9999 1,000,000 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} 1.005 1 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} 8.345 8 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} 1e-7 0 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} 123456789.12345 123,456,789 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} 1000 1,000 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} 999 999 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} 0.30000000000000004 0 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -82.3232 82 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -0.540416 1 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -793408 793,408 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -2551.6800000000003 2,552 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -34009.6 34,010 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -300.992 301 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -84620.8 84,621 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -814400 814,400 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -1.2536 1 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -6263.68 6,264 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -782464 782,464 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -3987.2 3,987 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -678.4000000000001 678 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -3337.6 3,338 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -971.52 972 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -3.44128 3 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -87.23839999999998 87 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -44729.6 44,730 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -123.776 124 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -5.63904 6 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -4714240 4,714,240 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -178.048 178 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -93337.6 93,338 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -6564.4800000000005 6,564 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -852.096 852 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -81395.2 81,395 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -45760 45,760 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -92.192 92 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -92274400 92,274,400 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -94790.4 94,790 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -859.52 860 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -34630.4 34,630 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -4.6624 5 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -50.4704 50 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -47.5776 48 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -59.424 59 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -4088.96 4,089 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -71027.20000000001 71,027 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -3090500 3,090,500 byte true
+{"style":"unit","unit":"byte","signDisplay":"never","maximumFractionDigits":0} -589568 589,568 byte true
 0 0 0%
 0 -0 -0%
 1 1 100%

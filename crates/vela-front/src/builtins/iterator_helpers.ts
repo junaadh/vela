@@ -824,7 +824,7 @@ function setterThatIgnores(key: PropertyKey, callLabel: string, assignLabel: str
       throw new TypeError("Cannot assign to read only property '" + assignLabel + "' of object '[object Object]'");
     }
     if (iteratorOwnDescriptor(this, key) === undefined) {
-      iteratorDefineOwn(this, key, { __proto__: null, value, writable: true, enumerable: true, configurable: true });
+      iteratorDefineOwn(this, key, { __proto__: null, value, writable: true, enumerable: true, configurable: true } as PropertyDescriptor);
     } else {
       (this as Properties)[key] = value;
     }

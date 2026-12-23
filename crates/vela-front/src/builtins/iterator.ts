@@ -98,7 +98,7 @@ class StringIterator extends IteratorBase<string> {
     hide(this, nextIndexSlot, 0);
   }
   next(): IteratorResult<string> {
-    if (!hasSlot(this, iteratedSlot) || hasSlot(this, kindSlot)) {
+    if (!hasSlot(this, iteratedSlot) || hasSlot(this as unknown, kindSlot)) {
       throw new TypeError("Method String Iterator.prototype.next called on incompatible receiver " + describeReceiver(this));
     }
     const text = this[iteratedSlot];

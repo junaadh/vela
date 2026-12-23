@@ -84,9 +84,14 @@ function collect(list: unknown): string[] {
   return values;
 }
 
+/** Separator Intl.ListFormat uses between unit-style items. Duration lists use the same one. */
+export function unitListSeparator(style: string): string {
+  return style === 'narrow' ? ' ' : ', ';
+}
+
 function separators(s: Slots, count: number): { middle: string; last: string } {
   if (s.type === 'unit') {
-    const middle = s.style === 'narrow' ? ' ' : ', ';
+    const middle = unitListSeparator(s.style);
     return { middle, last: middle };
   }
   const middle = ', ';

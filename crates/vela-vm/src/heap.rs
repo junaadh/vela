@@ -33,7 +33,7 @@ mod mark;
 mod promise;
 pub(crate) mod date;
 pub(crate) mod json;
-mod locale;
+pub(crate) mod locale;
 pub(crate) mod regexp;
 mod timers;
 

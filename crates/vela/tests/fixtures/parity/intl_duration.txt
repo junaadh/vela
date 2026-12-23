@@ -1,0 +1,26 @@
+keys ["getCanonicalLocales","supportedValuesOf","DateTimeFormat","NumberFormat","Collator","PluralRules","RelativeTimeFormat","ListFormat","Locale","DisplayNames","Segmenter","DurationFormat","Symbol(Symbol.toStringTag)"]
+locale "en-US"
+resolved {"locale":"en-US","numberingSystem":"latn","style":"short","years":"short","yearsDisplay":"auto","months":"short","monthsDisplay":"auto","weeks":"short","weeksDisplay":"auto","days":"short","daysDisplay":"auto","hours":"short","hoursDisplay":"auto","minutes":"short","minutesDisplay":"auto","seconds":"short","secondsDisplay":"auto","milliseconds":"short","millisecondsDisplay":"auto","microseconds":"short","microsecondsDisplay":"auto","nanoseconds":"short","nanosecondsDisplay":"auto"}
+digital resolved {"locale":"en-US","numberingSystem":"latn","style":"digital","years":"short","yearsDisplay":"auto","months":"short","monthsDisplay":"auto","weeks":"short","weeksDisplay":"auto","days":"short","daysDisplay":"auto","hours":"numeric","hoursDisplay":"always","minutes":"2-digit","minutesDisplay":"always","seconds":"2-digit","secondsDisplay":"always","milliseconds":"numeric","millisecondsDisplay":"auto","microseconds":"numeric","microsecondsDisplay":"auto","nanoseconds":"numeric","nanosecondsDisplay":"auto"}
+long "1 hour, 2 minutes, 3 seconds"
+short "1 hr, 2 min, 3 sec"
+narrow "1h 2m 3s"
+digital "1:02:03"
+digital zero "0:00:00"
+digital ms "1:02:03.004"
+all units "1 yr, 2 mths, 3 wks, 4 days, 5 hr, 6 min, 7 sec, 8 ms, 9 μs, 10 ns"
+negative "-1 hr, 2 min, 3 sec"
+parts [{"type":"integer","value":"1","unit":"hour"},{"type":"literal","value":" ","unit":"hour"},{"type":"unit","value":"hr","unit":"hour"},{"type":"literal","value":", "},{"type":"integer","value":"2","unit":"minute"},{"type":"literal","value":" ","unit":"minute"},{"type":"unit","value":"min","unit":"minute"}]
+parts digital [{"type":"integer","value":"0","unit":"hour"},{"type":"literal","value":":"},{"type":"integer","value":"01","unit":"minute"},{"type":"literal","value":":"},{"type":"integer","value":"02","unit":"second"},{"type":"decimal","value":".","unit":"second"},{"type":"fraction","value":"003","unit":"second"}]
+always "0 hr, 2 min"
+hours numeric "01:02:00"
+ms numeric "0.001 sec"
+string "1 yr, 2 mths, 3 wks, 4 days, 5 hr, 6 min, 7 sec, 8 ms, 9 μs, 10 ns"
+string digital "1:02:03"
+supported ["en","en-US"]
+empty ! TypeError Temporal error: Did not provide any valid Duration fields.
+mixed ! RangeError Temporal error: Duration was not valid.
+fraction field ! RangeError Temporal error: Expected finite integer.
+bad style ! RangeError Invalid object : #<Object>
+no new ! TypeError Constructor Intl.DurationFormat requires 'new'
+tag "[object Intl.DurationFormat]"

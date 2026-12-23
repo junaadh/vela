@@ -54,6 +54,7 @@ const {
   SymbolToStringTag,
   TypeError,
   RangeError,
+  MathAbs,
 } = primordials;
 
 export interface NumberFormatPart {
@@ -97,7 +98,9 @@ interface SimpleFormat {
   grouped: boolean;
   prefix: string;
   suffix: string;
-  halfEven: boolean;
+  /** 0 halves away from zero, 1 halves to even, 2 towards zero. */
+  rounding: number;
+  digits: number;
 }
 
 const slots = new SafeWeakMap<object, Slots>();
@@ -668,32 +671,33 @@ function markSource(parts: NumberFormatPart[], source: string): NumberFormatPart
 
 declare function __vela_native(
   name: 'numberFormat', value: number, least: number, most: number, percent: number, grouped: boolean, prefix: string, suffix: string,
-  halfEven: boolean,
+  rounding: number, digits: number,
 ): string | undefined;
 
 // Most formatters only round to the nearest, group thousands and put a sign or symbol around.
 function simpleFormat(s: Slots): SimpleFormat | null {
   const least = s.minimumFractionDigits;
   const most = s.maximumFractionDigits;
+  const rounding = s.roundingMode === 'halfExpand' ? 0 : s.roundingMode === 'halfEven' ? 1 : s.roundingMode === 'trunc' ? 2 : undefined;
   const styled = s.style === 'decimal' || s.style === 'percent' ||
-    (s.style === 'currency' && s.currencyDisplay !== 'name' && s.currencySign === 'standard');
+    (s.style === 'currency' && s.currencyDisplay !== 'name' && s.currencySign === 'standard') || s.style === 'unit';
   if (
-    !styled || least === undefined || most === undefined || s.notation !== 'standard' || s.signDisplay !== 'auto' ||
-    s.useGrouping === 'min2' || s.minimumIntegerDigits !== 1 || s.roundingType !== 'fractionDigits' ||
-    s.roundingIncrement !== 1 || (s.roundingMode !== 'halfExpand' && s.roundingMode !== 'halfEven') || s.trailingZeroDisplay !== 'auto'
+    !styled || least === undefined || most === undefined || s.notation !== 'standard' ||
+    (s.signDisplay !== 'auto' && s.signDisplay !== 'never') || s.useGrouping === 'min2' || s.roundingType !== 'fractionDigits' ||
+    s.roundingIncrement !== 1 || rounding === undefined || s.trailingZeroDisplay !== 'auto'
   ) return null;
-  // What stands around a number, from one formatted in full.
-  const parts = formatParts(s, 1);
+  // What stands around a number, from one formatted in full (a unit's name in the plural).
+  const parts = formatParts(s, 2);
   let prefix = '';
   let suffix = '';
   let seen = false;
   for (let i = 0; i < parts.length; i++) {
     const { type, value } = parts[i];
-    if (type === 'integer' || type === 'decimal' || type === 'fraction') seen = true;
+    if (type === 'integer' || type === 'group' || type === 'decimal' || type === 'fraction') seen = true;
     else if (seen) suffix += value;
     else prefix += value;
   }
-  return { least, most, percent: s.style === 'percent' ? 2 : 0, grouped: s.useGrouping !== false, prefix, suffix, halfEven: s.roundingMode === 'halfEven' };
+  return { least, most, percent: s.style === 'percent' ? 2 : 0, grouped: s.useGrouping !== false, prefix, suffix, rounding, digits: s.minimumIntegerDigits };
 }
 
 export function formatNumber(s: Slots, value: unknown): string {
@@ -703,9 +707,11 @@ export function formatNumber(s: Slots, value: unknown): string {
       simple = simpleFormat(s);
       s.simple = simple;
     }
-    if (simple !== null) {
+    const size = value < 0 ? -value : value;
+    // What may round to one names its unit in the singular.
+    if (simple !== null && !(s.style === 'unit' && size >= 0.5 && size < 1.5)) {
       const text = __vela_native(
-        'numberFormat', value, simple.least, simple.most, simple.percent, simple.grouped, simple.prefix, simple.suffix, simple.halfEven,
+        'numberFormat', s.signDisplay === 'never' ? MathAbs(value) : value, simple.least, simple.most, simple.percent, simple.grouped, simple.prefix, simple.suffix, simple.rounding, simple.digits,
       );
       if (text !== undefined) return text;
     }

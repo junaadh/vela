@@ -1,0 +1,131 @@
+anchor shape [["length","name"],"anchor",1,true,false,true]
+anchor plain "<a name=\"a&quot;b&quot;<c>&d\">x<y>&\"</a>"
+anchor missing "<a name=\"undefined\">x</a>"
+anchor number "<a name=\"7\">12.5</a>"
+anchor null TypeError
+anchor undefined TypeError
+anchor symbol this TypeError
+anchor symbol argument TypeError
+anchor order ["<a name=\"a\">t</a>",["this","argument"]]
+anchor new TypeError
+big shape [["length","name"],"big",0,true,false,true]
+big plain "<big>x<y>&\"</big>"
+big missing "<big>x</big>"
+big number "<big>12.5</big>"
+big null TypeError
+big undefined TypeError
+big symbol this TypeError
+big symbol argument "<big>x</big>"
+big order ["<big>t</big>",["this"]]
+big new TypeError
+blink shape [["length","name"],"blink",0,true,false,true]
+blink plain "<blink>x<y>&\"</blink>"
+blink missing "<blink>x</blink>"
+blink number "<blink>12.5</blink>"
+blink null TypeError
+blink undefined TypeError
+blink symbol this TypeError
+blink symbol argument "<blink>x</blink>"
+blink order ["<blink>t</blink>",["this"]]
+blink new TypeError
+bold shape [["length","name"],"bold",0,true,false,true]
+bold plain "<b>x<y>&\"</b>"
+bold missing "<b>x</b>"
+bold number "<b>12.5</b>"
+bold null TypeError
+bold undefined TypeError
+bold symbol this TypeError
+bold symbol argument "<b>x</b>"
+bold order ["<b>t</b>",["this"]]
+bold new TypeError
+fixed shape [["length","name"],"fixed",0,true,false,true]
+fixed plain "<tt>x<y>&\"</tt>"
+fixed missing "<tt>x</tt>"
+fixed number "<tt>12.5</tt>"
+fixed null TypeError
+fixed undefined TypeError
+fixed symbol this TypeError
+fixed symbol argument "<tt>x</tt>"
+fixed order ["<tt>t</tt>",["this"]]
+fixed new TypeError
+fontcolor shape [["length","name"],"fontcolor",1,true,false,true]
+fontcolor plain "<font color=\"a&quot;b&quot;<c>&d\">x<y>&\"</font>"
+fontcolor missing "<font color=\"undefined\">x</font>"
+fontcolor number "<font color=\"7\">12.5</font>"
+fontcolor null TypeError
+fontcolor undefined TypeError
+fontcolor symbol this TypeError
+fontcolor symbol argument TypeError
+fontcolor order ["<font color=\"a\">t</font>",["this","argument"]]
+fontcolor new TypeError
+fontsize shape [["length","name"],"fontsize",1,true,false,true]
+fontsize plain "<font size=\"a&quot;b&quot;<c>&d\">x<y>&\"</font>"
+fontsize missing "<font size=\"undefined\">x</font>"
+fontsize number "<font size=\"7\">12.5</font>"
+fontsize null TypeError
+fontsize undefined TypeError
+fontsize symbol this TypeError
+fontsize symbol argument TypeError
+fontsize order ["<font size=\"a\">t</font>",["this","argument"]]
+fontsize new TypeError
+italics shape [["length","name"],"italics",0,true,false,true]
+italics plain "<i>x<y>&\"</i>"
+italics missing "<i>x</i>"
+italics number "<i>12.5</i>"
+italics null TypeError
+italics undefined TypeError
+italics symbol this TypeError
+italics symbol argument "<i>x</i>"
+italics order ["<i>t</i>",["this"]]
+italics new TypeError
+link shape [["length","name"],"link",1,true,false,true]
+link plain "<a href=\"a&quot;b&quot;<c>&d\">x<y>&\"</a>"
+link missing "<a href=\"undefined\">x</a>"
+link number "<a href=\"7\">12.5</a>"
+link null TypeError
+link undefined TypeError
+link symbol this TypeError
+link symbol argument TypeError
+link order ["<a href=\"a\">t</a>",["this","argument"]]
+link new TypeError
+small shape [["length","name"],"small",0,true,false,true]
+small plain "<small>x<y>&\"</small>"
+small missing "<small>x</small>"
+small number "<small>12.5</small>"
+small null TypeError
+small undefined TypeError
+small symbol this TypeError
+small symbol argument "<small>x</small>"
+small order ["<small>t</small>",["this"]]
+small new TypeError
+strike shape [["length","name"],"strike",0,true,false,true]
+strike plain "<strike>x<y>&\"</strike>"
+strike missing "<strike>x</strike>"
+strike number "<strike>12.5</strike>"
+strike null TypeError
+strike undefined TypeError
+strike symbol this TypeError
+strike symbol argument "<strike>x</strike>"
+strike order ["<strike>t</strike>",["this"]]
+strike new TypeError
+sub shape [["length","name"],"sub",0,true,false,true]
+sub plain "<sub>x<y>&\"</sub>"
+sub missing "<sub>x</sub>"
+sub number "<sub>12.5</sub>"
+sub null TypeError
+sub undefined TypeError
+sub symbol this TypeError
+sub symbol argument "<sub>x</sub>"
+sub order ["<sub>t</sub>",["this"]]
+sub new TypeError
+sup shape [["length","name"],"sup",0,true,false,true]
+sup plain "<sup>x<y>&\"</sup>"
+sup missing "<sup>x</sup>"
+sup number "<sup>12.5</sup>"
+sup null TypeError
+sup undefined TypeError
+sup symbol this TypeError
+sup symbol argument "<sup>x</sup>"
+sup order ["<sup>t</sup>",["this"]]
+sup new TypeError
+order ["anchor","big","blink","bold","fontcolor","fontsize","fixed","italics","link","small","strike","sub","sup"]

@@ -68,6 +68,9 @@ class String {
     }
     return new StringIterator(stringOf(this));
   }
+  anchor(name: string): string {
+    return createHTML(this, "anchor", "a", "name", name);
+  }
   at(index: number): string | undefined {
     const source: string = typeof this === "string" ? this : searchReceiver(this, "at");
     const len = source.length;
@@ -76,6 +79,15 @@ class String {
       i += len;
     }
     return i < 0 || i >= len ? undefined : source[i];
+  }
+  big(): string {
+    return createHTML(this, "big", "big", "");
+  }
+  blink(): string {
+    return createHTML(this, "blink", "blink", "");
+  }
+  bold(): string {
+    return createHTML(this, "bold", "b", "");
   }
   charAt(pos: number): string {
     const text = searchReceiver(this, "charAt");
@@ -115,6 +127,18 @@ class String {
     const start = end - part.length;
     return start >= 0 && text.slice(start, end) === part;
   }
+  fontcolor(color: string): string {
+    return createHTML(this, "fontcolor", "font", "color", color);
+  }
+  fontsize(size: string): string {
+    return createHTML(this, "fontsize", "font", "size", size);
+  }
+  fixed(): string {
+    return createHTML(this, "fixed", "tt", "");
+  }
+  italics(): string {
+    return createHTML(this, "italics", "i", "");
+  }
   lastIndexOf(searchString: string, position?: number): number {
     const source: string = typeof this === "string" ? this : searchReceiver(this, "lastIndexOf");
     const text = typeof searchString === "string" ? searchString : stringOf(searchString);
@@ -130,6 +154,9 @@ class String {
       }
     }
     return -1;
+  }
+  link(url: string): string {
+    return createHTML(this, "link", "a", "href", url);
   }
   localeCompare(that: string): number {
     const source: string = typeof this === "string" ? this : searchReceiver(this, "localeCompare");
@@ -212,6 +239,18 @@ class String {
     const text: string = typeof this === "string" ? this : stringOf(this);
     const from = toInteger(start);
     return end === undefined ? text.slice(from) : text.slice(from, toInteger(end));
+  }
+  small(): string {
+    return createHTML(this, "small", "small", "");
+  }
+  strike(): string {
+    return createHTML(this, "strike", "strike", "");
+  }
+  sub(): string {
+    return createHTML(this, "sub", "sub", "");
+  }
+  sup(): string {
+    return createHTML(this, "sup", "sup", "");
   }
   substring(start: number, end?: number): string {
     const source: string = typeof this === "string" ? this : searchReceiver(this, "substring");
@@ -327,6 +366,20 @@ function searchReceiver(value: unknown, method: string): string {
     throw new TypeError("String.prototype." + method + " called on null or undefined");
   }
   return templateString(value);
+}
+
+// Annex B's CreateHTML, for `anchor`, `big` and the rest: the text in a tag, with
+// the one attribute some of them take.
+function createHTML(receiver: unknown, method: string, tag: string, attribute: string, value?: unknown): string {
+  const text = searchReceiver(receiver, method);
+  let open = "<" + tag;
+  if (attribute !== "") {
+    const given = templateString(value);
+    let quoted = "";
+    for (let i = 0; i < given.length; i++) quoted += given[i] === '"' ? "&quot;" : given[i];
+    open += " " + attribute + '="' + quoted + '"';
+  }
+  return open + ">" + text + "</" + tag + ">";
 }
 
 // thisStringValue: a string, or the one a `String` wrapper holds.
