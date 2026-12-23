@@ -2584,9 +2584,10 @@ impl Vm {
         out.finish(&mut self.heap)
     }
 
-    /// The prelude's `sortItems(items, compare, byText, kind)`: sorts array `items`, which no
-    /// program sees, by what `compare` gives, or with `byText`, when no code can tell, by
-    /// their text. `None`, with nothing done, when `compare` is no plain function.
+    /// The prelude's `sortItems(items, compare, byText, kind)`: sorts `items` in place when
+    /// it can (`true`), returns `false` with nothing done when `items` needs a compacted copy,
+    /// returns a private array of the sorted items if `items` could no longer take them
+    /// directly, or `None` when `compare` is no plain function.
     fn sort_items(
         &mut self,
         current: &Program,
@@ -2602,10 +2603,13 @@ impl Vm {
             return Ok(None);
         };
         let V::Array(index) = array.unpack() else {
-            return Ok(None);
+            return Ok(Some(Val::FALSE));
         };
+        if !self.heap.sorts_as_is(index) {
+            return Ok(Some(Val::FALSE));
+        }
         if by_text == Val::TRUE && self.heap.sort_by_text(current.pool(), index)? {
-            return Ok(Some(Val::UNDEFINED));
+            return Ok(Some(Val::TRUE));
         }
         let Some((func, captures)) = self.function(compare) else {
             return Ok(None);
@@ -2614,13 +2618,21 @@ impl Vm {
             return Err(RunError::CallLimit);
         }
         let (program, func) = self.foreign(current, func)?;
-        // The array stays as it is until the end, so a collection sees all the items there.
         let mut items = self.heap.elements(index).to_vec();
         if self.sort_numeric(program, func, compare, host, kind, &mut items)? {
             self.heap.put_elements(index, &items);
-            return Ok(Some(Val::UNDEFINED));
+            return Ok(Some(Val::TRUE));
         }
-        let base = top + argc;
+        // Root `items` in a private array for `Kind::Array` so GC keeps them alive even if
+        // the comparator removes them from `array`; `Copy` and `Typed` are already private.
+        let (private, base) = if kind == sort::Kind::Array {
+            let private = self.heap.new_array(items.iter().copied())?;
+            self.reserve(top + argc + 1);
+            self.regs[top + argc] = private;
+            (Some(private), top + argc + 1)
+        } else {
+            (None, top + argc)
+        };
         let saved = self.interrupt(current, captures, Val::UNDEFINED, Val::UNDEFINED);
         // Show `Array.sort` / `Array.toSorted` under a throwing comparator at zero per-compare cost.
         if let Some(each) = match kind {
@@ -2670,8 +2682,17 @@ impl Vm {
         });
         self.restore(saved);
         sorted?;
+        if let Some(private) = private {
+            if self.heap.write_sorted(index, &items) {
+                return Ok(Some(Val::TRUE));
+            }
+            if let V::Array(priv_index) = private.unpack() {
+                self.heap.put_elements(priv_index, &items);
+            }
+            return Ok(Some(private));
+        }
         self.heap.put_elements(index, &items);
-        Ok(Some(Val::UNDEFINED))
+        Ok(Some(Val::TRUE))
     }
 
     /// Sorts `items` without calling `compare` when it is `(a, b) => a - b` or `b - a`

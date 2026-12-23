@@ -22,11 +22,13 @@ function defaultCompare(a: unknown, b: unknown): number {
   return x > y ? 1 : 0;
 }
 
-// Sorts `items`, an array no program sees, in place: by what `compare` gives, or with
-// `byText` by their text when no conversion runs code; `kind` is `sort::Kind`. The VM does it (`Vm::sort_items`):
-// this only runs for a `compare` that is a class or a proxy.
-const sortItems = <T>(items: T[], compare: Comparator<T>, byText: boolean, kind: number): void => {
-  sortItems(items, (a: T, b: T): number => compare(a, b), byText, kind);
+// Sorts `items` in place when it is a plain array the VM can sort as it is (`true`),
+// returns `false` with nothing done when the caller must prepare a compacted copy, or
+// returns a private array of the sorted items when `items` could no longer take them
+// directly. `kind` is `sort::Kind`. The VM does it (`Vm::sort_items`): this only runs
+// for a `compare` that is a class or a proxy.
+const sortItems = <T>(items: T[], compare: Comparator<T>, byText: boolean, kind: number): boolean | T[] => {
+  return sortItems(items, (a: T, b: T): number => compare(a, b), byText, kind);
 };
 const ARRAY_SORT = 0;
 const COPY_SORT = 1;
@@ -43,6 +45,16 @@ function checkComparator(compare: unknown): void {
 // `sort` of `target`, its comparison function checked.
 function sortArray<T>(target: T[], len: number, compare: Comparator<T> | undefined, kind: number): T[] {
   if (len < 2) {
+    return target;
+  }
+  const done = sortItems(target, compare === undefined ? defaultCompare : compare, compare === undefined, kind);
+  if (done === true) {
+    return target;
+  }
+  if (done !== false) {
+    for (let i = 0; i < done.length; i++) {
+      target[i] = done[i];
+    }
     return target;
   }
   // A copy is sorted, so what `compare` does to the array is overwritten. `undefined`s are
@@ -1044,7 +1056,13 @@ class Array<T> {
     return out;
   }
   toSorted(compare?: Comparator<T>): T[] {
-    checkComparator(compare);
+    if (compare !== undefined && typeof compare !== "function") {
+      checkComparator(compare);
+    }
+    if (__vela_native("arrayDirect", this) && !__vela_native("holey", this)) {
+      const length = this.length;
+      return sortArray(copyRange(this, 0, length), length, compare, COPY_SORT);
+    }
     const source = toObject(this) as ArrayLike<T>;
     const len = toLength(source.length);
     return sortArray(denseCopy(source, len), len, compare, COPY_SORT);

@@ -95,6 +95,13 @@ fn stack_traces_name_frames_as_node_does() {
 
 /// The expected output is Node's.
 #[test]
+fn sort_sees_what_its_comparator_changes() {
+    let output = vela().arg("tests/fixtures/sort_edges.js").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/sort_edges.txt"), "{output:?}");
+}
+
+/// The expected output is Node's.
+#[test]
 fn loops_from_the_end_match_node() {
     let output = vela().arg("tests/fixtures/loops_back.js").output().unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/loops_back.txt"), "{output:?}");

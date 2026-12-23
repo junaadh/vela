@@ -4100,6 +4100,38 @@ impl Heap {
         }
     }
 
+    /// Whether array `index` can be sorted as it is: not frozen, no index descriptors,
+    /// and no holes or `undefined` elements.
+    pub(crate) fn sorts_as_is(&self, index: u32) -> bool {
+        let Some(rec) = self.arrays.get(index) else {
+            return false;
+        };
+        if rec.flags & (FROZEN | INDEX_PROPS) != 0 {
+            return false;
+        }
+        self.elements(index)
+            .iter()
+            .all(|&v| v != Val::HOLE && v != Val::UNDEFINED)
+    }
+
+    /// Writes `items` over the first `items.len()` elements of array `index`; false,
+    /// writing nothing, if it is now frozen, descriptor-backed, shorter, or holey there.
+    pub(crate) fn write_sorted(&mut self, index: u32, items: &[Val]) -> bool {
+        let Some(rec) = self.arrays.get(index).copied() else {
+            return false;
+        };
+        let n = items.len();
+        if rec.flags & (FROZEN | INDEX_PROPS) != 0 || (rec.len as usize) < n {
+            return false;
+        }
+        let start = rec.start as usize;
+        if rec.flags & HOLEY != 0 && self.slots.data[start..start + n].contains(&Val::HOLE) {
+            return false;
+        }
+        self.slots.data[start..start + n].copy_from_slice(items);
+        true
+    }
+
     /// Sorts array `index` by its elements' text, stably. False, with nothing done, when one
     /// is an object, whose conversion may run code, or a symbol, which has none.
     pub(crate) fn sort_by_text(&mut self, pool: Pool<'_>, index: u32) -> Result<bool, RunError> {
