@@ -23,7 +23,11 @@ typed arrays, data views and buffers. With the Node library, addon buffers inher
 
 Thread-safe functions queue calls for the owning event loop. A referenced function
 keeps the loop running until its last release and queued callbacks have drained.
-Async work still runs synchronously.
+Async work (2026-12-23) executes on a pool of its own, of libuv's size (4 threads, or
+`UV_THREADPOOL_SIZE`), and completes on the event loop, with the jobs and ticks run after
+each `complete`. Work that waits can be cancelled; work queued keeps the loop running. A
+`napi_async_work` is an id in a table of the loop's thread (`vela-napi/src/work.rs`): the
+pool sees only the addon's function and data.
 
 Remaining limitations include `napi_get_uv_event_loop`, `napi_run_script`, memory
 the addon owns (`napi_create_external_arraybuffer` and `napi_create_external_buffer`

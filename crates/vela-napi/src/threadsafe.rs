@@ -1,7 +1,6 @@
 //! Workers only enqueue opaque pointers. The owning loop calls JavaScript and
 //! runs finalizers with a live addon environment, outside the queue lock.
 use crate::*;
-use std::collections::VecDeque;
 use std::sync::{
     Arc, Condvar, LazyLock, Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -36,7 +35,7 @@ fn lookup(handle: *mut c_void) -> Option<Arc<Queue>> {
     QUEUES.lock().unwrap().get(&(handle as usize)).cloned()
 }
 
-pub fn alive(cx: &mut Cx<'_>) -> bool {
+pub(crate) fn alive(cx: &mut Cx<'_>) -> bool {
     LOCAL.with_borrow(|list| {
         list.iter().any(|(_, root, q)| {
             if cx.rooted(*root).is_err() {
@@ -48,7 +47,7 @@ pub fn alive(cx: &mut Cx<'_>) -> bool {
     })
 }
 
-pub fn ready(cx: &mut Cx<'_>) -> Option<JsValue> {
+pub(crate) fn ready(cx: &mut Cx<'_>) -> Option<JsValue> {
     LOCAL.with_borrow_mut(|list| {
         for _ in 0..list.len() {
             let (id, root, q) = list.pop_front()?;

@@ -8,5 +8,6 @@ edition.workspace = true
 
 [dependencies]
 vela-vm = { path = "../vela-vm", default-features = false }
+vela-host = { path = "../vela-host" }
 num-bigint = "0.4"
 num-traits = "0.2"

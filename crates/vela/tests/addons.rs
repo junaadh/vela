@@ -116,3 +116,25 @@ fn worker_delivers_buffers_in_order_and_releases_the_loop() {
     let got = Rt::new().run(dir.join("worker.cjs")).unwrap();
     assert_eq!(got, Value::Array(vec![Value::from("first"), Value::from("second")]));
 }
+
+/// Runs `fixtures/addons/<name>.cjs`, with the addon beside it, in the `vela` command: it
+/// prints what Node 26 does, `<name>.txt`.
+#[cfg(feature = "node")]
+fn prints_as_node(name: &str) {
+    let Some(dir) = build(name) else { return };
+    let output = Command::new(env!("CARGO_BIN_EXE_vela"))
+        .args(["--no-warnings", "--expose-gc"])
+        .arg(dir.join(format!("{name}.cjs")))
+        .output()
+        .unwrap();
+    let expected = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/addons/{name}.txt"));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), std::fs::read_to_string(expected).unwrap(), "{output:?}");
+    assert_eq!(output.status.code(), Some(0));
+}
+
+/// `napi_async_work`: threads, order, how many at once, cancelling, errors, and the loop kept.
+#[cfg(feature = "node")]
+#[test]
+fn async_work_runs_on_a_pool() {
+    prints_as_node("work");
+}

@@ -8,9 +8,7 @@
 //! [Run::run_until_idle], each with its own channel that it drains the same way.
 
 use crate::{Completion, Cx, Error, FromJs, IntoArgs, IntoJs, Registry, Resolver, Rt, Task, Value};
-use std::collections::VecDeque;
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use vela_vm::{Program, RunError};
 
 /// What [Run::poll] leaves to do.
@@ -31,6 +29,12 @@ enum Phase {
     Poll,
     Check,
 }
+
+/// The most threads host functions block at once (`accept`, `read`, `wait`, ...).
+pub(crate) const MAX_WORKERS: usize = 64;
+/// The most calls an addon's callbacks take before the loop goes on, as Node's.
+#[cfg(feature = "napi")]
+const MAX_ADDON_CALLS: usize = 1000;
 
 /// What the prelude's `loopTurn` returns: immediates are queued...
 const IMMEDIATES: u32 = 1;
@@ -62,6 +66,11 @@ pub struct Job<'rt> {
 }
 
 impl Job<'_> {
+    /// The task as work for a pool that may outlive the run.
+    pub(crate) fn detach(self) -> vela_host::Work {
+        Box::new(self.resolver.background_task(self.task))
+    }
+
     /// Runs the task, on any thread, and settles its promise.
     pub fn run(self) {
         let settle = (self.task)();
@@ -148,7 +157,7 @@ impl<'rt> Run<'rt> {
     /// a detached worker pool for [Resolver::spawn_blocking] so early exits (`process.exit`
     /// or uncaught exceptions) return immediately without waiting on blocked syscalls.
     pub fn run_until_idle(&mut self) -> Result<(), Error> {
-        let pool = Background::default();
+        let pool = vela_host::Pool::new(MAX_WORKERS);
         loop {
             let state = match self.poll() {
                 Ok(state) => state,
@@ -159,7 +168,7 @@ impl<'rt> Run<'rt> {
             };
             let jobs = std::mem::take(&mut self.jobs);
             if !jobs.is_empty() {
-                pool.dispatch(jobs);
+                pool.submit(jobs.into_iter().map(Job::detach));
             }
             if let Poll::Wait(_) = state {
                 self.rt.save_code(false);
@@ -260,11 +269,18 @@ impl<'rt> Run<'rt> {
                 }
                 Phase::Poll => {
                     #[cfg(feature = "napi")]
-                    if let Some(callback) = self.enter(|cx| vela_napi::threadsafe::ready(cx))? {
-                        self.call::<crate::JsValue>(callback, ())?;
-                        self.phase = Phase::Check;
-                        continue;
-                    }
+                    let called = {
+                        let mut called = 0;
+                        while called < MAX_ADDON_CALLS
+                            && let Some(callback) = self.enter(|cx| vela_napi::ready(cx))?
+                        {
+                            self.call::<crate::JsValue>(callback, ())?;
+                            called += 1;
+                        }
+                        called > 0
+                    };
+                    #[cfg(not(feature = "napi"))]
+                    let called = false;
                     // Node reads the signal pipe in the poll phase, and only while the
                     // loop would poll: a signal with nothing else pending waits. The
                     // prompt is still a live process, so the REPL hears them too.
@@ -276,7 +292,7 @@ impl<'rt> Run<'rt> {
                     if settled {
                         self.turn(2)?;
                     }
-                    if settled || self.left & IMMEDIATES != 0 || !self.alive()? {
+                    if settled || called || self.left & IMMEDIATES != 0 || !self.alive()? {
                         self.phase = Phase::Check;
                         continue;
                     }
@@ -308,7 +324,7 @@ impl<'rt> Run<'rt> {
         // The prompt itself keeps the process alive, so unref'ed callbacks
         // can still run while the reader is waiting for the next line.
         #[cfg(feature = "napi")]
-        if vela_napi::threadsafe::alive(&mut vm.cx(self.program)) {
+        if vela_napi::alive(&mut vm.cx(self.program)) {
             return Ok(true);
         }
         if self.interactive && (self.left & IMMEDIATES != 0 || vm.next_timer().is_some()) {
@@ -391,93 +407,5 @@ fn free_dropped(vm: &mut vela_vm::Vm, program: &Program) {
         for root in dropped {
             cx.unroot(root);
         }
-    }
-}
-
-/// Detached warm worker pool for blocking host tasks (`accept`, `read`, `wait`, etc.).
-/// Workers stay alive briefly between tasks to avoid OS thread spawn/teardown churn,
-/// and tasks can safely outlive the `Run` that dispatched them on early exit or REPL reset.
-#[derive(Default)]
-pub(crate) struct Background(Arc<BackgroundShared>);
-
-#[derive(Default)]
-struct BackgroundShared {
-    queue: Mutex<BackgroundQueue>,
-    wake: Condvar,
-}
-
-#[derive(Default)]
-struct BackgroundQueue {
-    pending: VecDeque<Box<dyn FnOnce() + Send>>,
-    running: usize,
-    idle: usize,
-    closed: bool,
-}
-
-const MAX_WORKERS: usize = 64;
-const WORKER_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
-
-impl Background {
-    pub(crate) fn dispatch(&self, jobs: Vec<Job<'_>>) {
-        let mut queue = self.0.queue.lock().unwrap();
-        let mut to_spawn = 0usize;
-        for job in jobs {
-            queue.pending.push_back(Box::new(job.resolver.background_task(job.task)));
-        }
-        let needed = queue.pending.len().saturating_sub(queue.idle);
-        if needed > 0 && queue.running < MAX_WORKERS {
-            to_spawn = needed.min(MAX_WORKERS - queue.running);
-            queue.running += to_spawn;
-        }
-        let wake_count = queue.pending.len().min(queue.idle);
-        drop(queue);
-
-        if wake_count == 1 {
-            self.0.wake.notify_one();
-        } else if wake_count > 1 {
-            self.0.wake.notify_all();
-        }
-
-        for _ in 0..to_spawn {
-            let shared = Arc::clone(&self.0);
-            std::thread::spawn(move || loop {
-                let task = {
-                    let mut queue = shared.queue.lock().unwrap();
-                    loop {
-                        if let Some(task) = queue.pending.pop_front() {
-                            break Some(task);
-                        }
-                        if queue.closed {
-                            queue.running -= 1;
-                            break None;
-                        }
-                        queue.idle += 1;
-                        let (guard, timeout) =
-                            shared.wake.wait_timeout(queue, WORKER_IDLE_TIMEOUT).unwrap();
-                        queue = guard;
-                        queue.idle -= 1;
-                        if queue.pending.is_empty() && (queue.closed || timeout.timed_out()) {
-                            queue.running -= 1;
-                            break None;
-                        }
-                    }
-                };
-                let Some(task) = task else {
-                    break;
-                };
-                task();
-            });
-        }
-    }
-}
-
-impl Drop for Background {
-    fn drop(&mut self) {
-        // A finished run or cleared session has no consumer for queued work.
-        let mut queue = self.0.queue.lock().unwrap();
-        queue.closed = true;
-        queue.pending.clear();
-        drop(queue);
-        self.0.wake.notify_all();
     }
 }

@@ -1,0 +1,22 @@
+statuses 1,1,1,1,1,1,1,1,0,0
+queued
+tick
+first [ 0, 42, true ]
+complete 1 0 2
+tick of 1
+job of 1
+complete 2 0 4
+tick of 2
+job of 2
+complete 3 0 6
+tick of 3
+job of 3
+at once 4
+again [ 0, 20, true ]
+cancel running 9
+cancel waiting 0 and again 0
+cancelled [ 11, 0, false ]
+held [[0,2,true],[0,4,true],[0,6,true],[0,8,true]]
+uncaught thrown by complete E_DONE uncaughtException
+uncaught thrown by the callback undefined uncaughtException
+exit, silent work done: true

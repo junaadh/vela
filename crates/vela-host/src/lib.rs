@@ -2150,7 +2150,9 @@ pub trait Methods: HostClass {
 }
 
 mod classes;
+mod pool;
 pub use classes::{Member, MemberKind};
+pub use pool::{Pool, Work};
 use classes::ClassInfo;
 
 /// Support for the code `#[vela::class]` and `#[vela::methods]` generate.

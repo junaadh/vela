@@ -18,15 +18,18 @@
 #![allow(non_camel_case_types, clippy::missing_safety_doc)] // Node-API's names; its contract.
 
 mod napi;
-pub mod threadsafe;
+mod threadsafe;
+mod work;
 
 use std::cell::{Cell, RefCell, UnsafeCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::{CString, c_char, c_int, c_void};
 use vela_vm::api::ErrorKind;
 use vela_vm::{Cx, Handle, Invocation, JsValue, Kind, Root, Throw};
 
 pub use napi::*;
+pub use threadsafe::*;
+pub use work::*;
 
 pub type napi_status = c_int;
 pub type napi_env = *mut Env;
@@ -36,6 +39,7 @@ pub type napi_handle_scope = *mut c_void;
 pub type napi_escapable_handle_scope = *mut c_void;
 pub type napi_callback_info = *const CallbackInfo;
 pub type napi_deferred = *mut c_void;
+pub type napi_async_work = *mut c_void;
 pub type napi_callback = Option<unsafe extern "C" fn(napi_env, napi_callback_info) -> napi_value>;
 pub type napi_finalize = Option<unsafe extern "C" fn(napi_env, *mut c_void, *mut c_void)>;
 pub type napi_addon_register_func = Option<unsafe extern "C" fn(napi_env, napi_value) -> napi_value>;
@@ -51,6 +55,7 @@ pub const NAPI_BOOLEAN_EXPECTED: napi_status = 7;
 pub const NAPI_ARRAY_EXPECTED: napi_status = 8;
 pub const NAPI_GENERIC_FAILURE: napi_status = 9;
 pub const NAPI_PENDING_EXCEPTION: napi_status = 10;
+pub const NAPI_CANCELLED: napi_status = 11;
 pub const NAPI_ESCAPE_CALLED_TWICE: napi_status = 12;
 pub const NAPI_HANDLE_SCOPE_MISMATCH: napi_status = 13;
 pub const NAPI_BIGINT_EXPECTED: napi_status = 17;
@@ -229,6 +234,8 @@ pub struct Env {
     /// The escapable scopes' slots that `napi_escape_handle` filled.
     pub(crate) escaped: RefCell<HashSet<u32>>,
     pub(crate) external_memory: Cell<i64>,
+    /// The function that completes this addon's async work, once it made some.
+    pub(crate) completer: Cell<Option<Root>>,
     pub(crate) cleanup_hooks: RefCell<Vec<(unsafe extern "C" fn(*mut c_void), *mut c_void)>>,
 }
 
@@ -301,6 +308,19 @@ impl Env {
         value.map(Some)
     }
 
+    /// Calls the addon with `body`, in a handle scope of its own: what it returned, or the
+    /// exception it left pending, handed back.
+    pub(crate) fn call_into(&self, cx: &mut Cx<'_>, body: impl FnOnce(napi_env) -> napi_value) -> std::result::Result<JsValue, Throw> {
+        let scope = cx.handles_len();
+        let previous = self.enter(cx);
+        let returned = body(self.ptr());
+        self.leave(previous);
+        self.run_finalizers(cx);
+        let result = finish(self, cx, returned);
+        cx.truncate_handles(scope);
+        result
+    }
+
     /// Runs the finalizers queued since the last safe point, with `cx` as their context.
     pub(crate) fn run_finalizers(&self, cx: &mut Cx<'_>) {
         loop {
@@ -320,6 +340,17 @@ impl Env {
             }
         }
     }
+}
+
+/// Whether an addon keeps the loop going: async work queued, or a referenced thread-safe
+/// function.
+pub fn alive(cx: &mut Cx<'_>) -> bool {
+    work::alive(cx) || threadsafe::alive(cx)
+}
+
+/// The next function the loop has to call for an addon, if there is one.
+pub fn ready(cx: &mut Cx<'_>) -> Option<JsValue> {
+    work::ready(cx).or_else(|| threadsafe::ready(cx))
 }
 
 /// `value` on the handle stack, as a `napi_value`.
@@ -595,6 +626,7 @@ pub fn load(cx: &mut Cx<'_>, path: &str, global: JsValue, node: u32) -> std::res
         finalizers: RefCell::default(),
         escaped: RefCell::default(),
         external_memory: Cell::new(0),
+        completer: Cell::new(None),
         cleanup_hooks: RefCell::default(),
     }));
     let scope = cx.handles_len();
