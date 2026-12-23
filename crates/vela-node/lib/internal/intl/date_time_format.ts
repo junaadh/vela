@@ -8,7 +8,6 @@ import {
   getStringOption,
   supportedLocalesOf as supportedLocalesOfShared,
   toObject,
-  toPrimitive,
   toStringOption,
   unicodeTypeOk,
 } from 'node:internal/intl/common';
@@ -462,7 +461,7 @@ function toTimeValue(value: unknown): number {
   else if (value === null) n = 0;
   else if (typeof value === 'bigint') throw new TypeError('Cannot convert a BigInt value to a number');
   else if (typeof value === 'symbol') throw new TypeError('Cannot convert a Symbol value to a number');
-  else n = Number(toPrimitive(value as object, true));
+  else n = +(value as number);
   const clipped = timeClip(n);
   if (clipped !== clipped) throw new RangeError('Invalid time value');
   return clipped;

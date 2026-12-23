@@ -11,7 +11,7 @@
 //! Reads run no JavaScript: a getter met on the way is an error, as is a proxy would be.
 
 pub use crate::heap::buffers::ElementKind;
-pub use crate::heap::hosted::Unhosted;
+pub use crate::heap::hosted::{FastGet, FastGetter, Unhosted};
 use crate::heap::buffers::Moves;
 use crate::heap::{self, Heap};
 use std::any::{Any, TypeId};
@@ -739,6 +739,17 @@ impl<'a> Cx<'a> {
         let object = self.val(object)?;
         self.vm.heap.function_object(self.program.pool(), object)?;
         if self.vm.heap.attach(object, Box::new(value)) {
+            Ok(())
+        } else {
+            Err(Throw::type_error("Illegal invocation"))
+        }
+    }
+
+    /// Attaches a fast Rust getter to a JS getter function; on `FastGet::Miss` the JS body runs.
+    pub fn attach_getter(&mut self, object: impl Into<JsValue>, getter: FastGetter) -> Result<(), Throw> {
+        let object = self.val(object)?;
+        self.vm.heap.function_object(self.program.pool(), object)?;
+        if self.vm.heap.attach_getter(object, getter) {
             Ok(())
         } else {
             Err(Throw::type_error("Illegal invocation"))

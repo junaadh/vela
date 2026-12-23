@@ -24,7 +24,21 @@ enum Slot {
     Value(Box<dyn Any>),
     /// The body of a native function.
     Body(NativeFn),
+    /// Fast getter reading a primitive field from a hosted receiver without entering JS.
+    Getter(FastGetter),
 }
+
+/// Result of a [FastGetter]: a primitive value, or `Miss` to run the JS getter body.
+#[derive(Clone, Copy, Debug)]
+pub enum FastGet {
+    Number(f64),
+    Bool(bool),
+    Undefined,
+    Miss,
+}
+
+/// Reads a primitive field directly from a hosted value, with no host boundary or allocation.
+pub type FastGetter = fn(&dyn Any) -> FastGet;
 
 /// Why a host value could not be taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +118,29 @@ impl Heap {
         self.attach_slot(object, Slot::Body(body), size)
     }
 
+    /// Attaches a fast getter to a JS getter function, bypassing the JS body on hit.
+    pub(crate) fn attach_getter(&mut self, object: Val, getter: FastGetter) -> bool {
+        self.attach_slot(object, Slot::Getter(getter), 0)
+    }
+
+    /// Runs a fast getter attached to `getter` against hosted `receiver`, if both match.
+    #[inline(always)]
+    pub(crate) fn fast_getter(&self, getter: Val, receiver: Val) -> Option<Val> {
+        // The receiver first: its record was just read, and most carry nothing.
+        let Slot::Value(value) = self.hosted.slots.get(self.host_slot(receiver)? as usize)? else {
+            return None;
+        };
+        let Slot::Getter(f) = *self.hosted.slots.get(self.host_slot(getter)? as usize)? else {
+            return None;
+        };
+        match f(&**value) {
+            FastGet::Number(n) => Some(Val::num(n)),
+            FastGet::Bool(b) => Some(Val::bool(b)),
+            FastGet::Undefined => Some(Val::UNDEFINED),
+            FastGet::Miss => None,
+        }
+    }
+
     fn attach_slot(&mut self, object: Val, slot: Slot, size: usize) -> bool {
         let Some(index) = self.host_object(object) else {
             return false;
@@ -165,7 +202,7 @@ impl Heap {
         self.host_slot(object).is_some_and(|slot| match &self.hosted.slots[slot as usize] {
             Slot::Value(value) => value.is::<T>(),
             Slot::Taken(id) => *id == TypeId::of::<T>(),
-            Slot::Free | Slot::Body(_) => false,
+            Slot::Free | Slot::Body(_) | Slot::Getter(_) => false,
         })
     }
 
@@ -175,7 +212,7 @@ impl Heap {
         match &self.hosted.slots[slot as usize] {
             Slot::Value(value) => Some((**value).type_id()),
             Slot::Taken(id) => Some(*id),
-            Slot::Free | Slot::Body(_) => None,
+            Slot::Free | Slot::Body(_) | Slot::Getter(_) => None,
         }
     }
 

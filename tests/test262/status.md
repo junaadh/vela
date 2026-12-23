@@ -6,22 +6,26 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | | tests |
 |---|---|
 | total | 52505 |
-| pass | 44080 |
+| pass | 44082 |
 | skip | 1125 |
-| fail or not run | 7300 |
+| fail or not run | 7298 |
 
-## Commonest failures under test/intl402/Temporal (last report)
+## Commonest failures under test/built-ins/Temporal (last report)
 
 | tests | reason | e.g. |
 |---|---|---|
-| 4 | runtime TestNError: output for hourN: false should include N:N:N Expected SameValue(«», «») to be true | intl402/Temporal/Instant/prototype/toLocaleString/hourcycle.js |
-| 3 | runtime TestNError: de-AT locale has a N-hour format | intl402/Temporal/Instant/prototype/toLocaleString/basic.js |
-| 1 | runtime TestNError: Expected SameValue(«», «») to be true | intl402/Temporal/Instant/prototype/toLocaleString/respect-timezone-after-formatting-plaindatetime.js |
-| 1 | runtime TestNError: toLocaleString on a PlainDate with era option should work | intl402/Temporal/PlainDate/prototype/toLocaleString/era.js |
-| 1 | runtime TestNError: toLocaleString on a PlainDateTime with era option should work | intl402/Temporal/PlainDateTime/prototype/toLocaleString/era.js |
-| 1 | runtime TestNError: toLocaleString on a PlainYearMonth with era option should work | intl402/Temporal/PlainYearMonth/prototype/toLocaleString/era.js |
-| 1 | runtime TestNError: toLocaleString on a ZonedDateTime with era option should work | intl402/Temporal/ZonedDateTime/prototype/toLocaleString/era.js |
-| 1 | runtime TestNError: toLocaleString on an Instant with era option should return the same results as toLocaleString on the same Date with the  | intl402/Temporal/Instant/prototype/toLocaleString/era.js |
+| 9 | runtime RangeError: Temporal error: Time is ambiguous with MonthDay | built-ins/Temporal/PlainDate/prototype/toPlainDateTime/argument-string-time-designator-required-for-disambiguation.js |
+| 3 | runtime TestNError: "" is not a valid PlainYearMonth string Expected a RangeError to be thrown but no exception was thrown at all | built-ins/Temporal/PlainYearMonth/prototype/equals/argument-string-invalid.js |
+| 3 | runtime TestNError: Missing month throws TypeError before out-of-range year throws RangeError Expected a TypeError but got a RangeError | built-ins/Temporal/PlainDateTime/from/calendarresolvefields-error-ordering.js |
+| 2 | runtime TestNError: Expected a RangeError to be thrown but no exception was thrown at all | built-ins/Temporal/Duration/from/argument-string-invalid.js |
+| 1 | runtime TestNError: "" is invalid (first argument) Expected a RangeError to be thrown but no exception was thrown at all | built-ins/Temporal/PlainYearMonth/compare/argument-string-invalid.js |
+| 1 | runtime TestNError: "" is not a valid PlainMonthDay string Expected a RangeError to be thrown but no exception was thrown at all | built-ins/Temporal/PlainMonthDay/prototype/equals/argument-string-invalid.js |
+| 1 | runtime TestNError: "" not a valid PlainMonthDay string Expected a RangeError to be thrown but no exception was thrown at all | built-ins/Temporal/PlainMonthDay/from/fields-string.js |
+| 1 | runtime TestNError: "" should not be a valid ISO string for a PlainDate Expected a RangeError to be thrown but no exception was thrown at al | built-ins/Temporal/PlainDate/from/argument-string-invalid.js |
+| 1 | runtime TestNError: "" should not be a valid ISO string for a PlainTime Expected a RangeError to be thrown but no exception was thrown at al | built-ins/Temporal/PlainTime/from/argument-string-invalid.js |
+| 1 | runtime TestNError: "" should not be a valid ISO string for an Instant Expected a RangeError to be thrown but no exception was thrown at all | built-ins/Temporal/Instant/from/argument-string-invalid.js |
+| 1 | runtime TestNError: ISO year N is used to check leap year status: day result: Expected SameValue(«», «») to be true | built-ins/Temporal/PlainMonthDay/from/iso-year-used-only-for-overflow.js |
+| 1 | runtime TestNError: invalid date-time string (N-N-N[Bad/IANA/N]) Expected a RangeError to be thrown but no exception was thrown at all | built-ins/Temporal/PlainDateTime/from/argument-string-invalid.js |
 
 ## By area
 
@@ -74,7 +78,7 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | built-ins/StringIteratorPrototype | 6 | 0 | 7 |
 | built-ins/SuppressedError | 18 | 0 | 22 |
 | built-ins/Symbol | 78 | 0 | 98 |
-| built-ins/Temporal | 4601 | 0 | 4628 |
+| built-ins/Temporal | 4603 | 0 | 4628 |
 | built-ins/ThrowTypeError | 11 | 0 | 14 |
 | built-ins/TypedArray | 1306 | 8 | 1453 |
 | built-ins/TypedArrayConstructors | 633 | 8 | 744 |

@@ -915,10 +915,12 @@ declare module 'vela:node/temporal' {
   export function setClasses(protos: object[]): void;
   export function kind(value: unknown): number;
   export function get(value: unknown, kind: number, property: number): unknown;
+  export function attachGetter(getter: Function, kind: number, property: number): void;
   export function init(object: object, kind: number, numbers: number[], calendar?: string): void;
   export function initDate(object: object, year: number, month: number, day: number, calendar?: string): void;
   export function initEpoch(object: object, epoch: bigint, timeZone?: string, calendar?: string): void;
   export function parse(kind: number, text: string, disambiguation: number, offset: number): object;
+  export function fromDate(year: number, month: number, day: number, monthCode: string | undefined, overflow: number): object;
   /** Years to nanoseconds of a duration in text, without a Temporal.Duration. */
   export function durationFields(text: string): number[];
   export function fromFields(

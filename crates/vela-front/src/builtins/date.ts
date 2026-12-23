@@ -488,6 +488,16 @@ class Date {
     return dateLocaleText(this, "toLocaleTimeString", TIME_PATTERN, arguments[0], arguments[1]);
   }
   toTemporalInstant(): unknown {
+    if (isDateObject(this)) {
+      const tv = this[dateValue];
+      if (tv !== tv) {
+        throw new RangeError("The number NaN cannot be converted to a BigInt because it is not an integer");
+      }
+      const make = __vela_native("getIntrinsic", 119);
+      if (make !== undefined) {
+        return __vela_call(make, undefined, tv);
+      }
+    }
     return __vela_call(__vela_native("getIntrinsic", 118), undefined, this);
   }
 }

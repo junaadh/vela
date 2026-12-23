@@ -1930,9 +1930,12 @@ handler! {
         decode!(Insn::GetProp { dst, site });
         let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_get_prop_slow) };
         let target = r!(s.obj);
-        let (func, captures) = match cx.vm.heap.getter_cached(target, s.ic).map(Val::unpack) {
-            Some(V::Fn(func)) => (func, None),
-            Some(V::Closure(index)) => match cx.vm.heap.closure(index) {
+        let Some(getter) = cx.vm.heap.getter_cached(target, s.ic) else { slow!(op_get_prop_slow) };
+        let (func, captures) = match getter.unpack() {
+            V::Fn(func) => (func, None),
+            V::Closure(index) => match cx.vm.heap.closure(index) {
+                // Only a getter with properties of its own can carry a Rust function.
+                Some(rec) if rec.props != crate::heap::NO_OBJECT => slow!(op_get_hosted),
                 Some(rec) => (rec.func, Some(rec)),
                 None => slow!(op_get_prop_slow),
             },
@@ -1942,6 +1945,34 @@ handler! {
             slow!(op_get_prop_slow)
         }
         let Some(entry) = enter_with(cx, func, captures, &[], pc + 1, dst.into()) else { slow!(op_get_prop_slow) };
+        cx.vm.this_arg = target;
+        refresh!();
+        next!(entry)
+    }
+}
+
+handler! {
+    /// `get.prop` whose cache finds a getter with properties of its own: its Rust function
+    /// reads the value, if it has one, else it is entered. Its own handler, as the call of
+    /// that function would make every getter save registers.
+    #[inline(never)]
+    fn op_get_hosted(code, pc, cx) {
+        decode!(Insn::GetProp { dst, site });
+        check!(dst);
+        let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_get_prop_slow) };
+        let target = r!(s.obj);
+        let Some(getter) = cx.vm.heap.getter_cached(target, s.ic) else { slow!(op_get_prop_slow) };
+        if let Some(value) = cx.vm.heap.fast_getter(getter, target) {
+            w!(dst, value);
+            next!(pc + 1)
+        }
+        let V::Closure(index) = getter.unpack() else { slow!(op_get_prop_slow) };
+        let Some(rec) = cx.vm.heap.closure(index) else { slow!(op_get_prop_slow) };
+        let func = rec.func;
+        if cx.vm.heap.direct(func).is_some() {
+            slow!(op_get_prop_slow)
+        }
+        let Some(entry) = enter_with(cx, func, Some(rec), &[], pc + 1, dst.into()) else { slow!(op_get_prop_slow) };
         cx.vm.this_arg = target;
         refresh!();
         next!(entry)

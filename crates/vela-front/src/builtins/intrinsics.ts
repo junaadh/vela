@@ -254,5 +254,13 @@ const directFunctions: unknown[] = [
   String.prototype.localeCompare,
   String.prototype.search,
   generatorMethods.next,
+  Date.prototype.getUTCFullYear,
+  Date.prototype.getUTCMonth,
+  Date.prototype.getUTCDate,
+  Date.prototype.getUTCDay,
+  Date.prototype.getUTCHours,
+  Date.prototype.getUTCMinutes,
+  Date.prototype.getUTCSeconds,
+  Date.prototype.getUTCMilliseconds,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

@@ -1187,6 +1187,7 @@ fn clones_regexp_statics_and_generators_are_nodes() {
 #[test]
 fn temporal_reads_and_throws_in_nodes_order() {
     fixture_agrees("temporal_fast", include_str!("fixtures/temporal_fast.txt"));
+    fixture_agrees("temporal_getters", include_str!("fixtures/temporal_getters.txt"));
 }
 
 /// `Intl.DateTimeFormat`: ranges, the calendars and an offset of zero. The expected

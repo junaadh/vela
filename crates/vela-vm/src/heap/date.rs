@@ -6,7 +6,7 @@ mod parse;
 
 use super::Heap;
 use crate::RunError;
-use crate::value::{Pool, Val};
+use crate::value::{Pool, V, Val, View, units};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
@@ -39,6 +39,31 @@ fn civil(days: i64) -> (i64, i64, i64) {
     let date = day - (153 * month + 2) / 5 + 1;
     let month = if month < 10 { month + 3 } else { month - 9 };
     (year + days.div_euclid(ERA) * 400 + i64::from(month <= 2), month, date)
+}
+
+/// UTC field `field` (0=FullYear, 1=Month, 2=Date, 3=Day, 4=Hours, 5=Minutes, 6=Seconds,
+/// 7=Milliseconds) of a Date time value.
+pub(crate) fn utc_field(time: f64, field: u8) -> f64 {
+    if !time.is_finite() {
+        return f64::NAN;
+    }
+    let t = time as i64;
+    let days = t.div_euclid(MS_PER_DAY as i64);
+    match field {
+        0 => civil(days).0 as f64,
+        1 => (civil(days).1 - 1) as f64,
+        2 => civil(days).2 as f64,
+        3 => (days + 4).rem_euclid(7) as f64,
+        _ => {
+            let ms = t.rem_euclid(MS_PER_DAY as i64);
+            match field {
+                4 => (ms / 3_600_000) as f64,
+                5 => (ms / 60_000 % 60) as f64,
+                6 => (ms / 1000 % 60) as f64,
+                _ => (ms % 1000) as f64,
+            }
+        }
+    }
 }
 
 /// `toISOString`'s text for a finite time value.
@@ -78,17 +103,68 @@ const ZONE_LONG: u16 = 30;
 /// The offset alone, `+0530`.
 const ZONE_OFFSET: u16 = 31;
 
+/// Output sink shared by the stack Latin-1 buffer and the `Vec<u16>` fallback.
+trait FormatOut {
+    fn push_byte(&mut self, b: u8) -> bool;
+    fn push_bytes(&mut self, bytes: &[u8]) -> bool;
+}
+
+impl FormatOut for Vec<u16> {
+    #[inline(always)]
+    fn push_byte(&mut self, b: u8) -> bool {
+        self.push(u16::from(b));
+        true
+    }
+    #[inline(always)]
+    fn push_bytes(&mut self, bytes: &[u8]) -> bool {
+        self.extend(bytes.iter().map(|&b| u16::from(b)));
+        true
+    }
+}
+
+struct StackBytes {
+    buf: [u8; 128],
+    len: usize,
+}
+
+impl FormatOut for StackBytes {
+    #[inline(always)]
+    fn push_byte(&mut self, b: u8) -> bool {
+        if self.len < self.buf.len() {
+            self.buf[self.len] = b;
+            self.len += 1;
+            true
+        } else {
+            false
+        }
+    }
+    #[inline(always)]
+    fn push_bytes(&mut self, bytes: &[u8]) -> bool {
+        let end = self.len + bytes.len();
+        if end <= self.buf.len() {
+            self.buf[self.len..end].copy_from_slice(bytes);
+            self.len = end;
+            true
+        } else {
+            false
+        }
+    }
+}
+
 impl Fields {
     /// Writes the field `unit` asks for. The numbers are those of `FIELD` in
     /// internal/intl/date_pattern.ts.
-    fn write(&self, unit: u16, out: &mut Vec<u16>) {
+    fn write<O: FormatOut>(&self, unit: u16, out: &mut O) -> bool {
         const MONTHS: [&str; 12] = [
             "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
         ];
         const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
         let hour = self.ms / 3_600_000;
         let (minute, second, ms) = (self.ms / 60_000 % 60, self.ms / 1000 % 60, self.ms % 1000);
-        let name = |out: &mut Vec<u16>, name: &str, len: usize| out.extend(name.bytes().take(len).map(u16::from));
+        let name = |out: &mut O, name: &str, len: usize| {
+            let bytes = name.as_bytes();
+            out.push_bytes(&bytes[..bytes.len().min(len)])
+        };
         match unit {
             1 => digits(out, self.year, 1),
             2 => digits(out, self.year % 100, 2),
@@ -118,32 +194,41 @@ impl Fields {
             26 => digits(out, ms / 10, 2),
             27 => digits(out, ms, 3),
             28 => name(out, if hour < 12 { "AM" } else { "PM" }, 2),
-            _ => {}
+            _ => true,
         }
     }
 }
 
 /// `n` in at least `width` digits.
-fn digits(out: &mut Vec<u16>, n: i64, width: u32) {
+fn digits<O: FormatOut>(out: &mut O, n: i64, width: u32) -> bool {
     let mut place = 10_i64.pow(width - 1);
     while n / place >= 10 {
         place *= 10;
     }
     while place > 0 {
-        out.push(b'0' as u16 + (n / place % 10) as u16);
+        if !out.push_byte(b'0' + (n / place % 10) as u8) {
+            return false;
+        }
         place /= 10;
     }
+    true
 }
 
 /// `GMT+5:30`, or with `long` `GMT+05:30`, for `minutes` ahead of UTC.
-fn offset_text(out: &mut Vec<u16>, minutes: i64, long: bool) {
-    out.extend(if minutes < 0 { "GMT-" } else { "GMT+" }.bytes().map(u16::from));
-    let minutes = minutes.abs();
-    digits(out, minutes / 60, if long { 2 } else { 1 });
-    if long || minutes % 60 != 0 {
-        out.push(u16::from(b':'));
-        digits(out, minutes % 60, 2);
+fn offset_text<O: FormatOut>(out: &mut O, minutes: i64, long: bool) -> bool {
+    if !out.push_bytes(if minutes < 0 { b"GMT-" } else { b"GMT+" }) {
+        return false;
     }
+    let minutes = minutes.abs();
+    if !digits(out, minutes / 60, if long { 2 } else { 1 }) {
+        return false;
+    }
+    if long || minutes % 60 != 0 {
+        if !out.push_byte(b':') || !digits(out, minutes % 60, 2) {
+            return false;
+        }
+    }
+    true
 }
 
 impl Heap {
@@ -199,6 +284,43 @@ impl Heap {
         self.new_array([name, offset, daylight].into_iter())
     }
 
+    /// Resolves `id` to a `TimeZone`, caching the last named zone to avoid repeated lookups.
+    fn named_zone(&mut self, pool: Pool<'_>, id: Val) -> Result<Option<TimeZone>, RunError> {
+        if id == Val::UNDEFINED {
+            return Ok(Some(self.zone().clone()));
+        }
+        if let V::Str(s) = id.unpack() {
+            let found = match units(pool, self, s).ascii() {
+                Some(ascii) => {
+                    if let Some((cached_name, cached_tz)) = &self.cached_zone
+                        && cached_name == ascii
+                    {
+                        return Ok(Some(cached_tz.clone()));
+                    }
+                    Some((ascii.to_owned(), TimeZone::get(ascii).ok()))
+                }
+                None => None,
+            };
+            if let Some((owned, resolved)) = found {
+                return match resolved {
+                    Some(zone) => {
+                        self.cached_zone = Some((owned, zone.clone()));
+                        Ok(Some(zone))
+                    }
+                    None => Ok(None),
+                };
+            }
+        }
+        let name = String::from_utf16_lossy(&self.to_units(pool, id)?);
+        match TimeZone::get(&name) {
+            Ok(zone) => {
+                self.cached_zone = Some((name, zone.clone()));
+                Ok(Some(zone))
+            }
+            Err(_) => Ok(None),
+        }
+    }
+
     /// `pattern` with its fields for UTC time `time` in the zone `id` names, or the local one:
     /// what a date reads as in en-US. Units below 32 are fields (see [Fields::write]), the others
     /// themselves; `names` is the zone's in standard and in daylight time, empty where that is
@@ -209,13 +331,8 @@ impl Heap {
         if !(time.abs() <= 8.64e15) {
             return Ok(Val::UNDEFINED);
         }
-        let zone = if id == Val::UNDEFINED {
-            self.zone().clone()
-        } else {
-            match TimeZone::get(&String::from_utf16_lossy(&self.to_units(pool, id)?)) {
-                Ok(zone) => zone,
-                Err(_) => return Ok(Val::UNDEFINED),
-            }
+        let Some(zone) = self.named_zone(pool, id)? else {
+            return Ok(Val::UNDEFINED);
         };
         let info = zone.to_offset_info(instant(time));
         let (offset, daylight) = (i64::from(info.offset().seconds()), info.dst().is_dst());
@@ -225,6 +342,53 @@ impl Heap {
         // A year before 1 is written as its year of the era.
         let year = if year < 1 { 1 - year } else { year };
         let at = Fields { year, month, day, weekday: (days + 4).rem_euclid(7), ms };
+
+        // Fast stack path for 1-byte patterns and zone names fitting in 128 bytes.
+        let mut stack = StackBytes { buf: [0u8; 128], len: 0 };
+        let fast = if let V::Str(pat_s) = pattern.unpack()
+            && let View::One(pat_bytes) = units(pool, self, pat_s).view()
+        {
+            if self.zone_renamed && id == Val::UNDEFINED && pat_bytes.contains(&(ZONE_LONG as u8)) {
+                return Ok(Val::UNDEFINED);
+            }
+            let mut ok = true;
+            for &unit in pat_bytes {
+                let u = u16::from(unit);
+                let long = u == ZONE_LONG;
+                if unit >= 32 {
+                    ok = stack.push_byte(unit);
+                } else if u == ZONE_OFFSET {
+                    let minutes = (offset / 60).abs();
+                    ok = stack.push_byte(if offset < 0 { b'-' } else { b'+' })
+                        && digits(&mut stack, minutes / 60 * 100 + minutes % 60, 4);
+                } else if u == ZONE_SHORT || long {
+                    let zone_val = names[usize::from(daylight)];
+                    if let V::Str(ns) = zone_val.unpack()
+                        && let View::One(nbytes) = units(pool, self, ns).view()
+                    {
+                        ok = if nbytes.is_empty() {
+                            offset_text(&mut stack, offset / 60, long)
+                        } else {
+                            stack.push_bytes(nbytes)
+                        };
+                    } else {
+                        ok = false;
+                    }
+                } else {
+                    ok = at.write(u, &mut stack);
+                }
+                if !ok {
+                    break;
+                }
+            }
+            ok
+        } else {
+            false
+        };
+        if fast {
+            return self.alloc_bytes(&stack.buf[..stack.len]);
+        }
+
         let pattern = self.to_units(pool, pattern)?;
         if self.zone_renamed && id == Val::UNDEFINED && pattern.contains(&ZONE_LONG) {
             return Ok(Val::UNDEFINED);
@@ -240,7 +404,7 @@ impl Heap {
                 digits(&mut out, minutes / 60 * 100 + minutes % 60, 4);
             } else if unit == ZONE_SHORT || long {
                 let name = self.to_units(pool, names[usize::from(daylight)])?;
-                if name.is_empty() { offset_text(&mut out, offset / 60, long) } else { out.extend(name) }
+                if name.is_empty() { offset_text(&mut out, offset / 60, long); } else { out.extend(name); }
             } else {
                 at.write(unit, &mut out);
             }

@@ -17420,6 +17420,7 @@ built-ins/Temporal/PlainMonthDay/prototype/toLocaleString/length.js
 built-ins/Temporal/PlainMonthDay/prototype/toLocaleString/name.js
 built-ins/Temporal/PlainMonthDay/prototype/toLocaleString/not-a-constructor.js
 built-ins/Temporal/PlainMonthDay/prototype/toLocaleString/prop-desc.js
+built-ins/Temporal/PlainMonthDay/prototype/toLocaleString/return-string.js
 built-ins/Temporal/PlainMonthDay/prototype/toPlainDate/argument-not-object.js
 built-ins/Temporal/PlainMonthDay/prototype/toPlainDate/basic.js
 built-ins/Temporal/PlainMonthDay/prototype/toPlainDate/branding.js
@@ -18327,6 +18328,7 @@ built-ins/Temporal/PlainYearMonth/prototype/toLocaleString/length.js
 built-ins/Temporal/PlainYearMonth/prototype/toLocaleString/name.js
 built-ins/Temporal/PlainYearMonth/prototype/toLocaleString/not-a-constructor.js
 built-ins/Temporal/PlainYearMonth/prototype/toLocaleString/prop-desc.js
+built-ins/Temporal/PlainYearMonth/prototype/toLocaleString/return-string.js
 built-ins/Temporal/PlainYearMonth/prototype/toPlainDate/argument-not-object.js
 built-ins/Temporal/PlainYearMonth/prototype/toPlainDate/basic.js
 built-ins/Temporal/PlainYearMonth/prototype/toPlainDate/branding.js

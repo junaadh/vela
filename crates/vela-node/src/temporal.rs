@@ -18,7 +18,7 @@ use temporal::{
     TemporalResult, TimeZone, UtcOffset, ZonedDateTime,
 };
 use vela_host::{ErrorKind, Registry};
-use vela_vm::{Array, BigInt, Cx, JsString, JsValue, Throw};
+use vela_vm::{Array, BigInt, Cx, FastGet, FastGetter, JsString, JsValue, Throw};
 
 /// The classes, by the number JavaScript has for each.
 const DATE: u32 = 1;
@@ -357,6 +357,91 @@ fn duration_property(value: &Duration, id: u32) -> Property {
     }
 }
 
+/// Fast getter function pointer for primitive properties of a hosted Temporal value.
+/// Returns `None` for string/BigInt properties, which use the JS/host path.
+fn fast_getter(of: u32, id: u32) -> Option<FastGetter> {
+    macro_rules! date_get {
+        ($T:ty) => {
+            match id {
+                1 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| v.era_year().map_or(FastGet::Undefined, |y| FastGet::Number(y.into())))),
+                2 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.year().into()))),
+                3 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.month().into()))),
+                5 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.day().into()))),
+                6 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.day_of_week().into()))),
+                7 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.day_of_year().into()))),
+                8 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| v.week_of_year().map_or(FastGet::Undefined, |w| FastGet::Number(w.into())))),
+                9 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| v.year_of_week().map_or(FastGet::Undefined, |y| FastGet::Number(y.into())))),
+                10 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.days_in_week().into()))),
+                11 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.days_in_month().into()))),
+                12 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.days_in_year().into()))),
+                13 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.months_in_year().into()))),
+                14 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Bool(v.in_leap_year()))),
+                _ => None,
+            }
+        };
+    }
+    macro_rules! time_get {
+        ($T:ty) => {
+            match id {
+                16 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.hour().into()))),
+                17 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.minute().into()))),
+                18 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.second().into()))),
+                19 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.millisecond().into()))),
+                20 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.microsecond().into()))),
+                21 => Some(|a| a.downcast_ref::<$T>().map_or(FastGet::Miss, |v| FastGet::Number(v.nanosecond().into()))),
+                _ => None,
+            }
+        };
+    }
+    match of {
+        DATE => date_get!(PlainDate),
+        TIME => time_get!(PlainTime),
+        DATE_TIME => if id < 16 { date_get!(PlainDateTime) } else { time_get!(PlainDateTime) },
+        ZONED => match id {
+            0..=15 => date_get!(ZonedDateTime),
+            16..=21 => time_get!(ZonedDateTime),
+            22 => Some(|a| a.downcast_ref::<ZonedDateTime>().map_or(FastGet::Miss, |v| FastGet::Number(v.epoch_milliseconds() as f64))),
+            25 => Some(|a| a.downcast_ref::<ZonedDateTime>().map_or(FastGet::Miss, |v| FastGet::Number(v.offset_nanoseconds() as f64))),
+            26 => Some(|a| a.downcast_ref::<ZonedDateTime>().map_or(FastGet::Miss, |v| v.hours_in_day().map_or(FastGet::Miss, FastGet::Number))),
+            _ => None,
+        },
+        DURATION => match id {
+            0 => Some(|a| a.downcast_ref::<Duration>().map_or(FastGet::Miss, |v| FastGet::Number(v.years() as f64))),
+            1 => Some(|a| a.downcast_ref::<Duration>().map_or(FastGet::Miss, |v| FastGet::Number(v.months() as f64))),
+            2 => Some(|a| a.downcast_ref::<Duration>().map_or(FastGet::Miss, |v| FastGet::Number(v.weeks() as f64))),
+            3 => Some(|a| a.downcast_ref::<Duration>().map_or(FastGet::Miss, |v| FastGet::Number(v.days() as f64))),
+            4 => Some(|a| a.downcast_ref::<Duration>().map_or(FastGet::Miss, |v| FastGet::Number(v.hours() as f64))),
+            5 => Some(|a| a.downcast_ref::<Duration>().map_or(FastGet::Miss, |v| FastGet::Number(v.minutes() as f64))),
+            6 => Some(|a| a.downcast_ref::<Duration>().map_or(FastGet::Miss, |v| FastGet::Number(v.seconds() as f64))),
+            7 => Some(|a| a.downcast_ref::<Duration>().map_or(FastGet::Miss, |v| FastGet::Number(v.milliseconds() as f64))),
+            8 => Some(|a| a.downcast_ref::<Duration>().map_or(FastGet::Miss, |v| FastGet::Number(v.microseconds() as f64))),
+            9 => Some(|a| a.downcast_ref::<Duration>().map_or(FastGet::Miss, |v| FastGet::Number(v.nanoseconds() as f64))),
+            10 => Some(|a| a.downcast_ref::<Duration>().map_or(FastGet::Miss, |v| FastGet::Number(f64::from(v.sign() as i8)))),
+            11 => Some(|a| a.downcast_ref::<Duration>().map_or(FastGet::Miss, |v| FastGet::Bool(v.is_zero()))),
+            _ => None,
+        },
+        INSTANT => match id {
+            22 => Some(|a| a.downcast_ref::<Instant>().map_or(FastGet::Miss, |v| FastGet::Number(v.epoch_milliseconds() as f64))),
+            _ => None,
+        },
+        YEAR_MONTH => match id {
+            1 => Some(|a| a.downcast_ref::<PlainYearMonth>().map_or(FastGet::Miss, |v| v.era_year().map_or(FastGet::Undefined, |y| FastGet::Number(y.into())))),
+            2 => Some(|a| a.downcast_ref::<PlainYearMonth>().map_or(FastGet::Miss, |v| FastGet::Number(v.year().into()))),
+            3 => Some(|a| a.downcast_ref::<PlainYearMonth>().map_or(FastGet::Miss, |v| FastGet::Number(v.month().into()))),
+            11 => Some(|a| a.downcast_ref::<PlainYearMonth>().map_or(FastGet::Miss, |v| FastGet::Number(v.days_in_month().into()))),
+            12 => Some(|a| a.downcast_ref::<PlainYearMonth>().map_or(FastGet::Miss, |v| FastGet::Number(v.days_in_year().into()))),
+            13 => Some(|a| a.downcast_ref::<PlainYearMonth>().map_or(FastGet::Miss, |v| FastGet::Number(v.months_in_year().into()))),
+            14 => Some(|a| a.downcast_ref::<PlainYearMonth>().map_or(FastGet::Miss, |v| FastGet::Bool(v.in_leap_year()))),
+            _ => None,
+        },
+        MONTH_DAY => match id {
+            5 => Some(|a| a.downcast_ref::<PlainMonthDay>().map_or(FastGet::Miss, |v| FastGet::Number(v.day().into()))),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Property `id` of `value`, which is of class `of`: null when it is not.
 fn get(cx: &mut Cx, value: JsValue, of: u32, id: u32) -> Result<JsValue, Throw> {
     let found = match of {
@@ -523,6 +608,18 @@ fn parse(cx: &mut Cx, of: u32, text: JsString, ambiguous: f64, offset: f64) -> R
         Parsed::YearMonth(v) => made(cx, Ok(v)),
         Parsed::MonthDay(v) => made(cx, Ok(v)),
     }
+}
+
+/// Direct `PlainDate.from` from ISO calendar fields without a numbers array.
+fn from_date(cx: &mut Cx, year: f64, month: f64, day: f64, month_code: Option<String>, over: f64) -> Result<JsValue, Throw> {
+    let over = overflow(over);
+    let mut fields = CalendarFields::new();
+    fields.year = whole(year);
+    fields.month = byte(month, over)?;
+    fields.month_code = month_code.map(|code| MonthCode::try_from_utf8(code.as_bytes())).transpose().map_err(refused)?;
+    fields.day = byte(day, over)?;
+    let partial = PartialDate { calendar_fields: fields, calendar: Calendar::default() };
+    made(cx, PlainDate::from_partial(partial, Some(over)))
 }
 
 /// A value of class `of` from a property bag.
@@ -828,16 +925,69 @@ fn difference(cx: &mut Cx, value: JsValue, other: JsValue, since: bool, largest:
     made_duration(cx, result)
 }
 
-/// Fast `until`/`since` when both operands are of class `of` and no options are given.
-/// Returns `null` if either type does not match so JS handles conversions/errors.
+/// Fast `until`/`since` when `value` is of class `of`, `other` is of class `of` or a string,
+/// and no options are given. Returns `null` on mismatch so JS handles conversions/errors.
 fn difference_same(cx: &mut Cx, of: u32, value: JsValue, other: JsValue, since: bool) -> Result<JsValue, Throw> {
-    if kind(cx, value) != of || kind(cx, other) != of {
+    if kind(cx, value) != of {
         return Ok(cx.null());
     }
-    if !matches!(of, TIME | INSTANT) && !same_calendars(cx, value, other)? {
-        return Err(Throw::range_error("Mismatched calendars."));
+    if kind(cx, other) == of {
+        if !matches!(of, TIME | INSTANT) && !same_calendars(cx, value, other)? {
+            return Err(Throw::range_error("Mismatched calendars."));
+        }
+        return difference(cx, value, other, since, -1.0, -1.0, 1.0, 3.0);
     }
-    difference(cx, value, other, since, -1.0, -1.0, 1.0, 3.0)
+    let Some(text) = cx.as_string(other)? else {
+        return Ok(cx.null());
+    };
+    let parsed = match cx.with_str(text, |s| parse_bytes(of, s.as_bytes(), 0.0, 3.0))? {
+        Some(result) => result.map_err(refused)?,
+        None => {
+            let owned = cx.to_rust_string(text)?;
+            parse_bytes(of, owned.as_bytes(), 0.0, 3.0).map_err(refused)?
+        }
+    };
+    let settings = DifferenceSettings::default();
+    let result = match parsed {
+        Parsed::Date(b) => {
+            let a = carried::<PlainDate>(cx, value)?;
+            if a.calendar() != b.calendar() {
+                return Err(Throw::range_error("Mismatched calendars."));
+            }
+            if since { a.since(&b, settings) } else { a.until(&b, settings) }
+        }
+        Parsed::Time(b) => {
+            let a = carried::<PlainTime>(cx, value)?;
+            if since { a.since(&b, settings) } else { a.until(&b, settings) }
+        }
+        Parsed::DateTime(b) => {
+            let a = carried::<PlainDateTime>(cx, value)?;
+            if a.calendar() != b.calendar() {
+                return Err(Throw::range_error("Mismatched calendars."));
+            }
+            if since { a.since(&b, settings) } else { a.until(&b, settings) }
+        }
+        Parsed::Zoned(b) => {
+            let a = carried::<ZonedDateTime>(cx, value)?;
+            if a.calendar() != b.calendar() {
+                return Err(Throw::range_error("Mismatched calendars."));
+            }
+            if since { a.since(&b, settings) } else { a.until(&b, settings) }
+        }
+        Parsed::Instant(b) => {
+            let a = carried::<Instant>(cx, value)?;
+            if since { a.since(&b, settings) } else { a.until(&b, settings) }
+        }
+        Parsed::YearMonth(b) => {
+            let a = carried::<PlainYearMonth>(cx, value)?;
+            if a.calendar() != b.calendar() {
+                return Err(Throw::range_error("Mismatched calendars."));
+            }
+            if since { a.since(&b, settings) } else { a.until(&b, settings) }
+        }
+        Parsed::Duration(_) | Parsed::MonthDay(_) => return Ok(cx.null()),
+    };
+    made_duration(cx, result)
 }
 
 fn round(cx: &mut Cx, value: JsValue, smallest: f64, step: f64, mode: f64) -> Result<JsValue, Throw> {
@@ -992,10 +1142,19 @@ pub fn install(registry: &mut Registry) {
         })
         .and_then(|module| module.function("kind", |cx: &mut Cx, value: JsValue| -> u32 { kind(cx, value) }))
         .and_then(|module| module.function("get", get))
+        .and_then(|module| {
+            module.function("attachGetter", |cx: &mut Cx, getter: JsValue, of: u32, id: u32| -> Result<(), Throw> {
+                if let Some(fast) = fast_getter(of, id) {
+                    cx.attach_getter(getter, fast)?;
+                }
+                Ok(())
+            })
+        })
         .and_then(|module| module.function("init", init))
         .and_then(|module| module.function("initDate", init_date))
         .and_then(|module| module.function("initEpoch", init_epoch))
         .and_then(|module| module.function("parse", parse))
+        .and_then(|module| module.function("fromDate", from_date))
         .and_then(|module| module.function("fromFields", from_fields))
         .and_then(|module| module.function("with", with))
         .and_then(|module| module.function("convert", convert))

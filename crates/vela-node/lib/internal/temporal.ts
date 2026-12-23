@@ -325,12 +325,12 @@ class Bag {
   }
 }
 
-function bagOf(source: object, kind: number, of: number): Bag {
+function bagOf(source: object, kind: number, of: number, calendarRead?: unknown): Bag {
   const bag = new Bag();
   const own = calendarOf(source, of);
   if (own !== undefined) bag.calendar = own;
   else {
-    const calendar = (source as PropBag).calendar;
+    const calendar = calendarRead !== undefined ? calendarRead : (source as PropBag).calendar;
     if (calendar !== undefined) bag.calendar = toCalendar(calendar);
   }
   bag.read(source, kind, false);
@@ -367,6 +367,25 @@ function toPlain(kind: number, item: unknown, options?: unknown, method = ''): o
       if (method === '') return of === kind ? item : host.convert(item, kind);
       overflowOf(options, method);
       return host.convert(item, kind);
+    }
+    if (of === 0 && kind === DATE) {
+      const bag = item as PropBag;
+      const cal = bag.calendar;
+      if (cal === undefined) {
+        const d = bag.day;
+        const day = d === undefined ? NaN : toPositive(d);
+        const m = bag.month;
+        const month = m === undefined ? NaN : toPositive(m);
+        const mc = bag.monthCode;
+        const monthCode = mc === undefined ? undefined : toMonthCode(mc);
+        const y = bag.year;
+        const year = y === undefined ? NaN : toInteger(y);
+        const over = method === '' || options === undefined ? 0 : overflowOf(options, method);
+        return host.fromDate(year, month, day, monthCode, over);
+      }
+      const bagObj = bagOf(item, kind, of, cal);
+      if (method !== '') bagObj.numbers[OVERFLOW] = overflowOf(options, method);
+      return bagObj.make(kind);
     }
     const bag = bagOf(item, kind, of);
     if (method !== '') bag.numbers[OVERFLOW] = overflowOf(options, method);
@@ -697,6 +716,7 @@ function PlainMonthDay(this: object, isoMonth: unknown, isoDay: unknown, calenda
 
 class DateMethods {
   static from(item: unknown, options: unknown = undefined): object {
+    if (typeof item === 'string' && options === undefined) return host.parse(DATE, item, 0, REJECT);
     return toPlain(DATE, item, options, 'PlainDate.from');
   }
   static compare(one: unknown, two: unknown): number {
@@ -729,7 +749,7 @@ class DateMethods {
     return host.withCalendar(own(this, DATE, 'withCalendar'), toCalendar(calendar));
   }
   until(other: unknown, options: unknown = undefined): object {
-    if (options === undefined && isObject(other)) {
+    if (options === undefined && (isObject(other) || typeof other === 'string')) {
       const fast = host.differenceSame(DATE, this, other, false);
       if (fast !== null) return fast as object;
     }
@@ -737,7 +757,7 @@ class DateMethods {
     return difference(value, sameCalendar(value, toPlain(DATE, other)), options, false, 'PlainDate.prototype.until');
   }
   since(other: unknown, options: unknown = undefined): object {
-    if (options === undefined && isObject(other)) {
+    if (options === undefined && (isObject(other) || typeof other === 'string')) {
       const fast = host.differenceSame(DATE, this, other, true);
       if (fast !== null) return fast as object;
     }
@@ -783,6 +803,7 @@ class DateMethods {
 
 class TimeMethods {
   static from(item: unknown, options: unknown = undefined): object {
+    if (typeof item === 'string' && options === undefined) return host.parse(TIME, item, 0, REJECT);
     return toTime(item, options, 'PlainTime.from');
   }
   static compare(one: unknown, two: unknown): number {
@@ -806,14 +827,14 @@ class TimeMethods {
     return bag.change(value);
   }
   until(other: unknown, options: unknown = undefined): object {
-    if (options === undefined && isObject(other)) {
+    if (options === undefined && (isObject(other) || typeof other === 'string')) {
       const fast = host.differenceSame(TIME, this, other, false);
       if (fast !== null) return fast as object;
     }
     return difference(own(this, TIME, 'until'), toTime(other), options, false, 'PlainTime.prototype.until');
   }
   since(other: unknown, options: unknown = undefined): object {
-    if (options === undefined && isObject(other)) {
+    if (options === undefined && (isObject(other) || typeof other === 'string')) {
       const fast = host.differenceSame(TIME, this, other, true);
       if (fast !== null) return fast as object;
     }
@@ -843,6 +864,7 @@ class TimeMethods {
 
 class DateTimeMethods {
   static from(item: unknown, options: unknown = undefined): object {
+    if (typeof item === 'string' && options === undefined) return host.parse(DATE_TIME, item, 0, REJECT);
     return toPlain(DATE_TIME, item, options, 'PlainDateTime.from');
   }
   static compare(one: unknown, two: unknown): number {
@@ -873,7 +895,7 @@ class DateTimeMethods {
     return addDuration(this, DATE_TIME, duration, options, true, 'PlainDateTime.prototype.subtract');
   }
   until(other: unknown, options: unknown = undefined): object {
-    if (options === undefined && isObject(other)) {
+    if (options === undefined && (isObject(other) || typeof other === 'string')) {
       const fast = host.differenceSame(DATE_TIME, this, other, false);
       if (fast !== null) return fast as object;
     }
@@ -881,7 +903,7 @@ class DateTimeMethods {
     return difference(value, sameCalendar(value, toPlain(DATE_TIME, other)), options, false, 'PlainDateTime.prototype.until');
   }
   since(other: unknown, options: unknown = undefined): object {
-    if (options === undefined && isObject(other)) {
+    if (options === undefined && (isObject(other) || typeof other === 'string')) {
       const fast = host.differenceSame(DATE_TIME, this, other, true);
       if (fast !== null) return fast as object;
     }
@@ -925,6 +947,7 @@ class DateTimeMethods {
 
 class ZonedMethods {
   static from(item: unknown, options: unknown = undefined): object {
+    if (typeof item === 'string' && options === undefined) return host.parse(ZONED, item, 0, REJECT);
     return toZoned(item, options, 'ZonedDateTime.from');
   }
   static compare(one: unknown, two: unknown): number {
@@ -958,7 +981,7 @@ class ZonedMethods {
     return addDuration(this, ZONED, duration, options, true, 'ZonedDateTime.prototype.subtract');
   }
   until(other: unknown, options: unknown = undefined): object {
-    if (options === undefined && isObject(other)) {
+    if (options === undefined && (isObject(other) || typeof other === 'string')) {
       const fast = host.differenceSame(ZONED, this, other, false);
       if (fast !== null) return fast as object;
     }
@@ -967,7 +990,7 @@ class ZonedMethods {
     return difference(value, sameCalendar(value, toZoned(other)), options, false, 'ZonedDateTime.prototype.since');
   }
   since(other: unknown, options: unknown = undefined): object {
-    if (options === undefined && isObject(other)) {
+    if (options === undefined && (isObject(other) || typeof other === 'string')) {
       const fast = host.differenceSame(ZONED, this, other, true);
       if (fast !== null) return fast as object;
     }
@@ -1030,6 +1053,7 @@ class ZonedMethods {
 
 class DurationMethods {
   static from(item: unknown): object {
+    if (typeof item === 'string') return host.parse(DURATION, item, 0, REJECT);
     const value = toDuration(item);
     return value === item ? host.convert(value, DURATION) : value;
   }
@@ -1090,6 +1114,7 @@ class DurationMethods {
 
 class InstantMethods {
   static from(item: unknown): object {
+    if (typeof item === 'string') return host.parse(INSTANT, item, 0, REJECT);
     const value = toInstant(item);
     return value === item ? host.convert(value, INSTANT) : value;
   }
@@ -1115,14 +1140,14 @@ class InstantMethods {
     return addDuration(this, INSTANT, duration, undefined, true, '');
   }
   until(other: unknown, options: unknown = undefined): object {
-    if (options === undefined && isObject(other)) {
+    if (options === undefined && (isObject(other) || typeof other === 'string')) {
       const fast = host.differenceSame(INSTANT, this, other, false);
       if (fast !== null) return fast as object;
     }
     return difference(own(this, INSTANT, 'until'), toInstant(other), options, false, 'Instant.prototype.until');
   }
   since(other: unknown, options: unknown = undefined): object {
-    if (options === undefined && isObject(other)) {
+    if (options === undefined && (isObject(other) || typeof other === 'string')) {
       const fast = host.differenceSame(INSTANT, this, other, true);
       if (fast !== null) return fast as object;
     }
@@ -1177,6 +1202,7 @@ function complete(value: object, kind: number, item: unknown): object {
 
 class YearMonthMethods {
   static from(item: unknown, options: unknown = undefined): object {
+    if (typeof item === 'string' && options === undefined) return host.parse(YEAR_MONTH, item, 0, REJECT);
     return toPlain(YEAR_MONTH, item, options, 'PlainYearMonth.from');
   }
   static compare(one: unknown, two: unknown): number {
@@ -1200,7 +1226,7 @@ class YearMonthMethods {
     return addDuration(this, YEAR_MONTH, duration, options, true, 'PlainYearMonth.prototype.subtract');
   }
   until(other: unknown, options: unknown = undefined): object {
-    if (options === undefined && isObject(other)) {
+    if (options === undefined && (isObject(other) || typeof other === 'string')) {
       const fast = host.differenceSame(YEAR_MONTH, this, other, false);
       if (fast !== null) return fast as object;
     }
@@ -1208,7 +1234,7 @@ class YearMonthMethods {
     return difference(value, sameCalendar(value, toPlain(YEAR_MONTH, other)), options, false, 'PlainYearMonth.prototype.until');
   }
   since(other: unknown, options: unknown = undefined): object {
-    if (options === undefined && isObject(other)) {
+    if (options === undefined && (isObject(other) || typeof other === 'string')) {
       const fast = host.differenceSame(YEAR_MONTH, this, other, true);
       if (fast !== null) return fast as object;
     }
@@ -1238,6 +1264,7 @@ class YearMonthMethods {
 
 class MonthDayMethods {
   static from(item: unknown, options: unknown = undefined): object {
+    if (typeof item === 'string' && options === undefined) return host.parse(MONTH_DAY, item, 0, REJECT);
     return toPlain(MONTH_DAY, item, options, 'PlainMonthDay.from');
   }
   with(fields: unknown, options: unknown = undefined): object {
@@ -1268,9 +1295,6 @@ class MonthDayMethods {
 }
 
 class NowMethods {
-  static instant(): object {
-    return host.now();
-  }
   static timeZoneId(): string {
     return systemZone();
   }
@@ -1310,6 +1334,7 @@ function defineGetter(proto: object, kind: number, name: string, id: number): vo
     },
   };
   ObjectDefineProperty(get, 'name', { __proto__: null, value: 'get ' + name });
+  host.attachGetter(get, kind, id);
   ObjectDefineProperty(proto, name, { __proto__: null, get, set: undefined, enumerable: false, configurable: true });
 }
 
@@ -1349,8 +1374,13 @@ host.setClasses([
 ]);
 
 const Now = {};
+ObjectDefineProperty(host.now, 'name', { __proto__: null, value: 'instant', configurable: true });
+ObjectDefineProperty(Now, 'instant', { __proto__: null, value: host.now, writable: true, enumerable: false, configurable: true });
 move(NowMethods, Now);
 defineTag(Now, 'Temporal.Now');
+
+declare function __vela_native(name: 'setIntrinsic', index: number, value: unknown): void;
+__vela_native('setIntrinsic', 119, host.instant);
 
 export const Temporal = {};
 const members: [string, unknown][] = [

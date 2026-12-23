@@ -591,7 +591,7 @@ pub(super) const REGEXP_CLASS: usize = 115;
 pub(super) const REGEXP_SPECIES_GETTER: usize = 116;
 /// `bufferMaxBytes` (WeakMap), for `structuredClonePlain`.
 pub(super) const BUFFER_MAX_BYTES: usize = 117;
-const INTRINSICS: usize = 119;
+const INTRINSICS: usize = 120;
 /// The most bytes `concat_few` joins on the stack.
 const FEW: usize = 96;
 
@@ -1009,6 +1009,8 @@ pub(crate) struct Heap {
     regexp_legacy: regexp::RegExpLegacy,
     /// The local time zone `Date` uses, read from the system the first time it needs it.
     zone: Option<jiff::tz::TimeZone>,
+    /// Last named time zone resolved by `date_format`, avoiding repeated database lookups.
+    cached_zone: Option<(String, jiff::tz::TimeZone)>,
     /// The zone was set, and the prelude still has the names of the one before.
     pub(crate) zone_renamed: bool,
     /// How many deletes there were, so that a `for...in` knows when to look for its keys.
@@ -1325,6 +1327,7 @@ impl Heap {
         self.string_iteration = None;
         self.date_numeric = None;
         self.clone_meta = None;
+        self.cached_zone = None;
         self.split_parts.clear();
         self.split_cache.clear();
         self.replace_matches.clear();
@@ -3108,6 +3111,9 @@ impl Heap {
         };
         if function == Val::UNDEFINED {
             return Ok(Val::UNDEFINED);
+        }
+        if let Some(value) = self.fast_getter(function, receiver) {
+            return Ok(value);
         }
         self.pending = Some(Pending::getter(function, receiver));
         Err(RunError::Fault(Fault::AccessorCall))
