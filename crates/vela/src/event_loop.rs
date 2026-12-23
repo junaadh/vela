@@ -40,6 +40,8 @@ const MAX_ADDON_CALLS: usize = 1000;
 const IMMEDIATES: u32 = 1;
 /// ...and one of them keeps the loop alive.
 const REFED_IMMEDIATES: u32 = 2;
+/// Native ones are queued.
+const NATIVE_IMMEDIATES: u32 = 4;
 
 /// A program started by [Rt::start], with its event loop to run.
 pub struct Run<'rt> {
@@ -244,6 +246,10 @@ impl<'rt> Run<'rt> {
                     // An unref'ed callback alone must not start the first turn.
                     if self.first && self.turns {
                         self.turn(2)?;
+                        // Node's native immediates run once even if nothing keeps the loop.
+                        if self.left & NATIVE_IMMEDIATES != 0 {
+                            self.turn(7)?;
+                        }
                     }
                     if !self.alive()? {
                         if self.turns && !self.exited {

@@ -541,6 +541,9 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         if (!promiseHooksOn()) asyncEnterStack.length = 0;
       },
       activeTimers,
+      setNativeImmediate: (callback: () => void): void => {
+        timerState.native.push(callback);
+      },
       runMicrotasks,
       asyncDepth: (): number => asyncEnterStack.length,
       leaveAsync: (depth: number): void => {

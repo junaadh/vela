@@ -63,6 +63,8 @@ const timerState = {
   // Immediates not run yet, in order, and how many of them keep the loop running.
   immediates: [] as Immediate[],
   refedImmediates: 0,
+  // Node's native immediates: run before the others of a check phase, keeping nothing alive.
+  native: [] as (() => void)[],
   // The timeout whose callback runs: it is off the schedule, but still active.
   running: undefined as Timeout | undefined,
 };
@@ -460,13 +462,21 @@ const runFinalizers = (): void => {
   }
 };
 
+const runNativeImmediates = (): void => {
+  const native = timerState.native;
+  if (native.length === 0) return;
+  timerState.native = [];
+  for (let i = 0; i < native.length; i++) native[i]();
+  runJobs(false);
+};
+
 // One phase of an event loop turn, which the host's loop (`Run::poll` in Rust) calls
 // in Node's order: 0 runs the timers due (on the first turn waiting for a timer due within
 // a millisecond, so that a zero timeout from the main module runs before an immediate),
 // 1 the check phase (the immediates queued before it began), 2 only the job queues, after
 // the host settled promises in the poll phase. The `nextTick` queue and the microtasks
 // run after each callback. Returns what is left: 1 when immediates are queued, plus 2
-// when one of them keeps the loop alive. When nothing is left, the host calls phase 3
+// when one of them keeps the loop alive, plus 4 when native ones are (phase 7 runs those alone). When nothing is left, the host calls phase 3
 // ('beforeExit', whose listeners may queue more work: the loop goes on if they did), then
 // phase 4 ('exit'; `thrown` says whether the main module still awaits at its top level),
 // which returns the exit code instead. Phase 6, in the poll phase, calls
@@ -484,6 +494,7 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
       runJobs(false);
     }
   } else if (phase === 1) {
+    runNativeImmediates();
     const queue = timerState.immediates;
     if (queue.length > 0) {
       timerState.immediates = [];
@@ -549,7 +560,9 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
     return code;
   } else {
     if (phase === 6) runFinalizers();
+    else if (phase === 7) runNativeImmediates();
     runJobs(false);
   }
-  return (timerState.immediates.length > 0 ? 1 : 0) + (timerState.refedImmediates > 0 ? 2 : 0);
+  const native = timerState.native.length > 0;
+  return (native || timerState.immediates.length > 0 ? 1 : 0) + (timerState.refedImmediates > 0 ? 2 : 0) + (native ? 4 : 0);
 };

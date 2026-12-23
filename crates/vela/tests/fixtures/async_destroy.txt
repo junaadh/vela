@@ -1,0 +1,21 @@
+true
+sync
+twice ok
+res true true
+28 true 
+this true
+tick
+micro
+destroy R1
+destroy R1
+immediate
+destroy Immediate2
+destroy Timeout4
+later
+destroy R6
+destroy Timeout5
+destroy Timeout7
+collected true 0 100
+destroy Timeout8
+beforeExit
+exit

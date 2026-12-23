@@ -234,6 +234,7 @@ interface VelaInternalBindings {
     /** Timeout/Immediate init for `async_hooks`. Returns the async id. */
     setResourceInitHook(init: ((resource: object, type: string) => number) | undefined): void;
     /** `TickObject` destroy after `process.nextTick`, for `async_hooks`. */
+    setNativeImmediate(callback: () => void): void;
     setResourceDestroyHook(destroy: ((asyncId: number) => void) | undefined): void;
   };
 }

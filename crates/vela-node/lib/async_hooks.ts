@@ -14,15 +14,16 @@ import {
 } from 'node:internal/validators';
 
 const {
-  ArrayPrototypePop,
   ArrayPrototypePush,
   ArrayPrototypeSlice,
   ObjectDefineProperties,
   ReflectApply,
+  SafeFinalizationRegistry,
   SafeMap,
   ArrayPrototypeIndexOf,
   ArrayPrototypeSplice,
   NumberIsSafeInteger,
+  ObjectFreeze,
   SafeWeakMap,
   SymbolDispose,
 } = primordials;
@@ -37,32 +38,56 @@ interface HookCallbacks {
   promiseResolve?: (asyncId: number) => void;
 }
 
+// On the hook itself, as Node has them: each is called with the hook as `this`.
+const initSymbol: unique symbol = Symbol('init') as typeof initSymbol;
+const beforeSymbol: unique symbol = Symbol('before') as typeof beforeSymbol;
+const afterSymbol: unique symbol = Symbol('after') as typeof afterSymbol;
+const destroySymbol: unique symbol = Symbol('destroy') as typeof destroySymbol;
+const promiseResolveSymbol: unique symbol = Symbol('promiseResolve') as typeof promiseResolveSymbol;
+
 let nextAsyncId = 2;
 const asyncIdStack: number[] = [1];
 const triggerIdStack: number[] = [0];
+// Node's `execution_async_resources`: the resource of each entry of the stacks.
+const topLevelResource = {};
+const resourceStack: object[] = [topLevelResource];
+// Where the top entry is; what is above it is left from before.
+let depth = 0;
 // A callback can enable or disable hooks. Keep each dispatch on its original snapshot.
 let activeHooks: AsyncHook[] = [];
+// The timers, immediates and ticks not destroyed yet: their hooks know them by id.
 const resourceById: Map<number, object> = new SafeMap();
 
 function executionAsyncId(): number {
-  return asyncIdStack[asyncIdStack.length - 1];
+  return asyncIdStack[depth];
 }
 
 function triggerAsyncId(): number {
-  return triggerIdStack[triggerIdStack.length - 1];
+  return triggerIdStack[depth];
 }
 
 function executionAsyncResource(): object {
-  const id = executionAsyncId();
-  return resourceById.get(id) ?? globalThis;
+  return resourceStack[depth];
+}
+
+function pushAsyncContext(asyncId: number, triggerId: number, resource: object): void {
+  depth++;
+  asyncIdStack[depth] = asyncId;
+  triggerIdStack[depth] = triggerId;
+  resourceStack[depth] = resource;
+}
+
+function popAsyncContext(): void {
+  resourceStack[depth] = topLevelResource;
+  depth--;
 }
 
 function emitInit(asyncId: number, type: string, triggerId: number, resource: object): void {
   const hooks = activeHooks;
   for (let i = 0; i < hooks.length; i++) {
     const hook = hooks[i];
-    if (hook._callbacks.init !== undefined) {
-      hook._callbacks.init(asyncId, type, triggerId, resource);
+    if (hook[initSymbol] !== undefined) {
+      hook[initSymbol](asyncId, type, triggerId, resource);
     }
   }
 }
@@ -71,8 +96,8 @@ function emitBefore(asyncId: number): void {
   const hooks = activeHooks;
   for (let i = 0; i < hooks.length; i++) {
     const hook = hooks[i];
-    if (hook._callbacks.before !== undefined) {
-      hook._callbacks.before(asyncId);
+    if (hook[beforeSymbol] !== undefined) {
+      hook[beforeSymbol](asyncId);
     }
   }
 }
@@ -81,28 +106,64 @@ function emitAfter(asyncId: number): void {
   const hooks = activeHooks;
   for (let i = 0; i < hooks.length; i++) {
     const hook = hooks[i];
-    if (hook._callbacks.after !== undefined) {
-      hook._callbacks.after(asyncId);
+    if (hook[afterSymbol] !== undefined) {
+      hook[afterSymbol](asyncId);
+    }
+  }
+}
+
+function destroyHooksExist(): boolean {
+  for (let i = 0; i < activeHooks.length; i++) {
+    if (activeHooks[i][destroySymbol] !== undefined) return true;
+  }
+  return false;
+}
+
+// Node's `AsyncWrap::EmitDestroy` (src/async_wrap.cc): the hooks hear of it in the next
+// check phase, or in a microtask once very many wait.
+let destroyed: number[] = [];
+
+function runDestroyHooks(): void {
+  while (destroyed.length > 0) {
+    const ids = destroyed;
+    destroyed = [];
+    for (let at = 0; at < ids.length; at++) {
+      const hooks = activeHooks;
+      for (let i = 0; i < hooks.length; i++) {
+        hooks[i][destroySymbol]?.(ids[at]);
+      }
     }
   }
 }
 
 function emitDestroy(asyncId: number): void {
-  const hooks = activeHooks;
-  for (let i = 0; i < hooks.length; i++) {
-    const hook = hooks[i];
-    if (hook._callbacks.destroy !== undefined) {
-      hook._callbacks.destroy(asyncId);
-    }
-  }
+  if (!destroyHooksExist()) return;
+  if (destroyed.length === 0) internalBinding('vela_loop').setNativeImmediate(runDestroyHooks);
+  if (destroyed.length === 16384) queueMicrotask(runDestroyHooks);
+  ArrayPrototypePush(destroyed, asyncId);
+}
+
+/** A resource whose collection destroys it, unless its owner did. */
+interface Destroyable {
+  asyncId: number;
+  destroyed: boolean;
+}
+
+let collected: FinalizationRegistry<Destroyable> | undefined;
+
+function registerDestroyHook(target: object, resource: Destroyable): void {
+  collected ??= new SafeFinalizationRegistry<Destroyable>((held) => {
+    if (!held.destroyed) emitDestroy(held.asyncId);
+  });
+  collected.register(target, resource);
 }
 
 function emitPromiseResolve(asyncId: number): void {
   const hooks = activeHooks;
   for (let i = 0; i < hooks.length; i++) {
     const hook = hooks[i];
-    if (hook._callbacks.promiseResolve !== undefined) {
-      hook._callbacks.promiseResolve(asyncId);
+    if (hook[promiseResolveSymbol] !== undefined) {
+      hook[promiseResolveSymbol](asyncId);
     }
   }
 }
@@ -120,8 +181,8 @@ function onPromiseInit(promise: object, parent?: object): void {
   }
   promiseIds.set(promise, id);
   promiseTriggers.set(promise, triggerId);
-  resourceById.set(id, promise);
   emitInit(id, 'PROMISE', triggerId, promise);
+  if (destroyHooksExist()) registerDestroyHook(promise, { asyncId: id, destroyed: false });
 }
 
 function onPromiseResolve(promise: object): void {
@@ -162,8 +223,7 @@ function onPromiseBefore(promise: object): void {
   const id = promiseIds.get(promise);
   if (id === undefined) return;
   const triggerId = promiseTriggers.get(promise) ?? id;
-  ArrayPrototypePush(asyncIdStack, id);
-  ArrayPrototypePush(triggerIdStack, triggerId);
+  pushAsyncContext(id, triggerId, promise);
   emitBefore(id);
 }
 
@@ -171,8 +231,7 @@ function onPromiseAfter(promise: object): void {
   const id = promiseIds.get(promise);
   if (id === undefined) return;
   emitAfter(id);
-  ArrayPrototypePop(asyncIdStack);
-  ArrayPrototypePop(triggerIdStack);
+  popAsyncContext();
 }
 
 let stopPromiseHook: (() => void) | undefined;
@@ -215,8 +274,7 @@ function syncTimerAsyncHooks(): void {
         const hasHooks = activeHooks.length > 0 && asyncId !== 0;
         if (domain !== null) domain.enter();
         if (hasHooks) {
-          ArrayPrototypePush(asyncIdStack, asyncId);
-          ArrayPrototypePush(triggerIdStack, triggerAsyncId);
+          pushAsyncContext(asyncId, triggerAsyncId, resourceById.get(asyncId) ?? topLevelResource);
           emitBefore(asyncId);
         }
         // As Node's InternalCallbackScope: an error that escapes the callback reaches the
@@ -235,8 +293,7 @@ function syncTimerAsyncHooks(): void {
           if (!escaped) setAsyncContext(prevCtx);
           if (hasHooks) {
             emitAfter(asyncId);
-            ArrayPrototypePop(asyncIdStack);
-            ArrayPrototypePop(triggerIdStack);
+            popAsyncContext();
           }
         }
       },
@@ -247,7 +304,11 @@ function syncTimerAsyncHooks(): void {
 }
 
 class AsyncHook {
-  _callbacks: HookCallbacks;
+  [initSymbol]: HookCallbacks['init'];
+  [beforeSymbol]: HookCallbacks['before'];
+  [afterSymbol]: HookCallbacks['after'];
+  [destroySymbol]: HookCallbacks['destroy'];
+  [promiseResolveSymbol]: HookCallbacks['promiseResolve'];
 
   constructor(callbacks: HookCallbacks) {
     validateObject(callbacks, 'callbacks');
@@ -267,7 +328,11 @@ class AsyncHook {
     if (promiseResolve !== undefined && typeof promiseResolve !== 'function') {
       throw new ERR_ASYNC_CALLBACK('hook.promiseResolve');
     }
-    this._callbacks = { init, before, after, destroy, promiseResolve };
+    this[initSymbol] = init;
+    this[beforeSymbol] = before;
+    this[afterSymbol] = after;
+    this[destroySymbol] = destroy;
+    this[promiseResolveSymbol] = promiseResolve;
   }
 
   enable(): this {
@@ -312,7 +377,7 @@ interface AsyncResourceOptions {
 class AsyncResource {
   #asyncId: number;
   #triggerAsyncId: number;
-  #destroyed: boolean;
+  #destroyable: Destroyable | undefined = undefined;
   #asyncContext: unknown;
 
   constructor(type: string, opts: number | AsyncResourceOptions = {}) {
@@ -322,6 +387,7 @@ class AsyncResource {
     }
 
     let triggerId: number;
+    let requireManualDestroy: boolean | undefined = false;
     if (typeof opts === 'number') {
       triggerId = opts;
     } else {
@@ -332,8 +398,9 @@ class AsyncResource {
       } else {
         triggerId = executionAsyncId();
       }
-      if (opts.requireManualDestroy !== undefined) {
-        validateBoolean(opts.requireManualDestroy, 'options.requireManualDestroy');
+      requireManualDestroy = opts.requireManualDestroy;
+      if (requireManualDestroy !== undefined) {
+        validateBoolean(requireManualDestroy, 'options.requireManualDestroy');
       }
     }
 
@@ -345,10 +412,12 @@ class AsyncResource {
     const id = nextAsyncId++;
     this.#asyncId = id;
     this.#triggerAsyncId = triggerId;
-    this.#destroyed = false;
     this.#asyncContext = getAsyncContext();
-    resourceById.set(id, this);
     emitInit(id, type, triggerId, this);
+    if (!requireManualDestroy && destroyHooksExist()) {
+      this.#destroyable = { asyncId: id, destroyed: false };
+      registerDestroyHook(this, this.#destroyable);
+    }
   }
 
   runInAsyncScope<This, Result, Args extends unknown[]>(
@@ -358,8 +427,7 @@ class AsyncResource {
   ): Result {
     const id = this.#asyncId;
     const triggerId = this.#triggerAsyncId;
-    ArrayPrototypePush(asyncIdStack, id);
-    ArrayPrototypePush(triggerIdStack, triggerId);
+    pushAsyncContext(id, triggerId, this);
     emitBefore(id);
     const prevContext = setAsyncContext(this.#asyncContext);
     try {
@@ -367,8 +435,7 @@ class AsyncResource {
     } finally {
       setAsyncContext(prevContext);
       emitAfter(id);
-      ArrayPrototypePop(asyncIdStack);
-      ArrayPrototypePop(triggerIdStack);
+      popAsyncContext();
     }
   }
 
@@ -399,12 +466,8 @@ class AsyncResource {
   }
 
   emitDestroy(): this {
-    if (!this.#destroyed) {
-      this.#destroyed = true;
-      const id = this.#asyncId;
-      resourceById.delete(id);
-      emitDestroy(id);
-    }
+    if (this.#destroyable !== undefined) this.#destroyable.destroyed = true;
+    emitDestroy(this.#asyncId);
     return this;
   }
 
@@ -557,6 +620,80 @@ class AsyncLocalStorage<T = unknown> {
   }
 }
 
+// Of Node 26.12.1, by name and number.
+const asyncWrapProviders = ObjectFreeze({
+  __proto__: null,
+  NONE: 0,
+  DIRHANDLE: 1,
+  DNSCHANNEL: 2,
+  ELDHISTOGRAM: 3,
+  FILEHANDLE: 4,
+  FILEHANDLECLOSEREQ: 5,
+  BLOBREADER: 6,
+  FSEVENTWRAP: 7,
+  FSREQCALLBACK: 8,
+  FSREQPROMISE: 9,
+  GETADDRINFOREQWRAP: 10,
+  GETNAMEINFOREQWRAP: 11,
+  HEAPSNAPSHOT: 12,
+  HTTP2SESSION: 13,
+  HTTP2STREAM: 14,
+  HTTP2PING: 15,
+  HTTP2SETTINGS: 16,
+  HTTPINCOMINGMESSAGE: 17,
+  HTTPCLIENTREQUEST: 18,
+  LOCKS: 19,
+  DTLS_ENDPOINT: 20,
+  DTLS_SESSION: 21,
+  JSSTREAM: 22,
+  MESSAGEPORT: 23,
+  PIPECONNECTWRAP: 24,
+  PIPESERVERWRAP: 25,
+  PIPEWRAP: 26,
+  PROCESSWRAP: 27,
+  PROMISE: 28,
+  QUERYWRAP: 29,
+  QUIC_ENDPOINT: 30,
+  QUIC_LOGSTREAM: 31,
+  QUIC_SESSION: 32,
+  QUIC_STREAM: 33,
+  QUIC_UDP: 34,
+  SHUTDOWNWRAP: 35,
+  SIGNALWRAP: 36,
+  STATWATCHER: 37,
+  STREAMPIPE: 38,
+  TCPCONNECTWRAP: 39,
+  TCPSERVERWRAP: 40,
+  TCPWRAP: 41,
+  TTYWRAP: 42,
+  UDPSENDWRAP: 43,
+  UDPWRAP: 44,
+  SIGINTWATCHDOG: 45,
+  WORKER: 46,
+  WORKERCPUPROFILE: 47,
+  WORKERCPUUSAGE: 48,
+  WORKERHEAPPROFILE: 49,
+  WORKERHEAPSNAPSHOT: 50,
+  WORKERHEAPSTATISTICS: 51,
+  WRITEWRAP: 52,
+  ZLIB: 53,
+  CHECKPRIMEREQUEST: 54,
+  PBKDF2REQUEST: 55,
+  KEYPAIRGENREQUEST: 56,
+  KEYGENREQUEST: 57,
+  KEYEXPORTREQUEST: 58,
+  ARGON2REQUEST: 59,
+  CIPHERREQUEST: 60,
+  DERIVEBITSREQUEST: 61,
+  HASHREQUEST: 62,
+  RANDOMBYTESREQUEST: 63,
+  RANDOMPRIMEREQUEST: 64,
+  SCRYPTREQUEST: 65,
+  SIGNREQUEST: 66,
+  TLSWRAP: 67,
+  VERIFYREQUEST: 68,
+});
+
 const asyncHooks = {
   AsyncLocalStorage,
   AsyncResource,
@@ -564,6 +701,7 @@ const asyncHooks = {
   executionAsyncId,
   executionAsyncResource,
   triggerAsyncId,
+  asyncWrapProviders,
 };
 
 export default asyncHooks;
@@ -575,6 +713,7 @@ export {
   executionAsyncId,
   executionAsyncResource,
   triggerAsyncId,
+  asyncWrapProviders,
   enabledHooksExist,
   newAsyncId,
   asyncIdSymbol,

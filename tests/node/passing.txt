@@ -1,6 +1,10 @@
 # Passing tests from Node 26.12.1's suite (written by node_suite.rs in report mode)
 test/parallel/test-abort-controller-any-timeout.js
+test/parallel/test-abortcontroller-internal.js
+test/parallel/test-abortcontroller.js
+test/parallel/test-abortsignal-any-source-gc.mjs
 test/parallel/test-abortsignal-any.mjs
+test/parallel/test-abortsignal-drop-settled-signals.mjs
 test/parallel/test-arm-math-illegal-instruction.js
 test/parallel/test-assert-async.js
 test/parallel/test-assert-checktag.js
@@ -18,6 +22,7 @@ test/parallel/test-async-hooks-asyncresource-constructor.js
 test/parallel/test-async-hooks-close-during-destroy.js
 test/parallel/test-async-hooks-constructor.js
 test/parallel/test-async-hooks-correctly-switch-promise-hook.js
+test/parallel/test-async-hooks-destroy-on-gc.js
 test/parallel/test-async-hooks-disable-during-promise.js
 test/parallel/test-async-hooks-disable-gc-tracking.js
 test/parallel/test-async-hooks-enable-disable.js
@@ -49,6 +54,7 @@ test/parallel/test-async-local-storage-enter-with.js
 test/parallel/test-async-local-storage-exit-does-not-leak.js
 test/parallel/test-async-local-storage-http-agent.js
 test/parallel/test-async-local-storage-http-multiclients.js
+test/parallel/test-async-local-storage-http-parser-leak.js
 test/parallel/test-async-local-storage-isolation.js
 test/parallel/test-async-local-storage-run-scope.js
 test/parallel/test-async-local-storage-snapshot.js
@@ -239,6 +245,7 @@ test/parallel/test-cluster-worker-no-exit.js
 test/parallel/test-cluster-worker-wait-server-close.js
 test/parallel/test-common-countdown.js
 test/parallel/test-common-expect-warning.js
+test/parallel/test-common-gc.js
 test/parallel/test-common-must-not-call.js
 test/parallel/test-common-must-not-mutate-object-deep.mjs
 test/parallel/test-common.js
@@ -485,6 +492,7 @@ test/parallel/test-eventsource-disabled.js
 test/parallel/test-eventtarget-brandcheck.js
 test/parallel/test-eventtarget-custom-inspect-does-not-throw.js
 test/parallel/test-eventtarget-once-twice.js
+test/parallel/test-eventtarget.js
 test/parallel/test-exception-handler.js
 test/parallel/test-exception-handler2.js
 test/parallel/test-fastutf8stream-destroy.js
@@ -830,6 +838,8 @@ test/parallel/test-fs-writesync-crash.js
 test/parallel/test-fs-writev-promises.js
 test/parallel/test-fs-writev-sync.js
 test/parallel/test-fs-writev.js
+test/parallel/test-gc-http-client-connaborted.js
+test/parallel/test-gc-net-timeout.js
 test/parallel/test-global-console-exists.js
 test/parallel/test-global-customevent.js
 test/parallel/test-global-domexception.js
@@ -1024,6 +1034,7 @@ test/parallel/test-http-outgoing-properties.js
 test/parallel/test-http-outgoing-renderHeaders.js
 test/parallel/test-http-outgoing-write-types.js
 test/parallel/test-http-parser-bad-ref.js
+test/parallel/test-http-parser-cached-callbacks.js
 test/parallel/test-http-parser-finish-error.js
 test/parallel/test-http-parser-free.js
 test/parallel/test-http-parser-freed-before-upgrade.js
@@ -1078,6 +1089,7 @@ test/parallel/test-http-server-close-destroy-timeout.js
 test/parallel/test-http-server-close-idle-connections-pre-request.js
 test/parallel/test-http-server-close-idle-wait-response.js
 test/parallel/test-http-server-close-idle.js
+test/parallel/test-http-server-connections-checking-leak.js
 test/parallel/test-http-server-consumed-timeout.js
 test/parallel/test-http-server-delete-parser.js
 test/parallel/test-http-server-destroy-socket-on-client-error.js
@@ -1088,6 +1100,7 @@ test/parallel/test-http-server-headers-timeout-pipelining.js
 test/parallel/test-http-server-invalid-headers-timeout-no-abort.js
 test/parallel/test-http-server-keep-alive-defaults.js
 test/parallel/test-http-server-keep-alive-max-requests-null.js
+test/parallel/test-http-server-keepalive-req-gc.js
 test/parallel/test-http-server-method.query.js
 test/parallel/test-http-server-multiheaders.js
 test/parallel/test-http-server-multiheaders2.js
@@ -1265,6 +1278,7 @@ test/parallel/test-https-pfx.js
 test/parallel/test-https-request-arguments.js
 test/parallel/test-https-selfsigned-no-keycertsign-no-crash.js
 test/parallel/test-https-server-close-all.js
+test/parallel/test-https-server-connections-checking-leak.js
 test/parallel/test-https-server-headers-timeout.js
 test/parallel/test-https-server-options-incoming-message.js
 test/parallel/test-https-server-options-server-response.js
@@ -1289,6 +1303,7 @@ test/parallel/test-internal-process-binding.js
 test/parallel/test-internal-util-getCIDR.js
 test/parallel/test-internal-util-normalizeencoding.js
 test/parallel/test-internal-util-objects.js
+test/parallel/test-internal-util-weakreference.js
 test/parallel/test-internal-validators-validateoneof.js
 test/parallel/test-internal-validators-validateport.js
 test/parallel/test-internal-webidl-converttoint.js
@@ -1341,6 +1356,7 @@ test/parallel/test-net-connect-call-socket-connect.js
 test/parallel/test-net-connect-destroy.js
 test/parallel/test-net-connect-immediate-destroy.js
 test/parallel/test-net-connect-keepalive.js
+test/parallel/test-net-connect-memleak.js
 test/parallel/test-net-connect-no-arg.js
 test/parallel/test-net-connect-nodelay.js
 test/parallel/test-net-connect-options-allowhalfopen.js
@@ -1479,6 +1495,7 @@ test/parallel/test-pipe-unref.js
 test/parallel/test-pipe-writev.js
 test/parallel/test-preload-print-process-argv.js
 test/parallel/test-preload-self-referential.js
+test/parallel/test-primitive-timer-leak.js
 test/parallel/test-primordials-promise.js
 test/parallel/test-process-argv-0.js
 test/parallel/test-process-available-memory.js
@@ -2013,6 +2030,7 @@ test/parallel/test-tls-connect-abort-controller.js
 test/parallel/test-tls-connect-address-family.js
 test/parallel/test-tls-connect-given-socket.js
 test/parallel/test-tls-connect-hwm-option.js
+test/parallel/test-tls-connect-memleak.js
 test/parallel/test-tls-connect-no-host.js
 test/parallel/test-tls-connect-secure-context.js
 test/parallel/test-tls-connect-simple.js
@@ -2130,6 +2148,7 @@ test/parallel/test-v8-collect-gc-profile-in-worker.js
 test/parallel/test-v8-deserialize-buffer.js
 test/parallel/test-v8-flag-type-check.js
 test/parallel/test-v8-global-setter.js
+test/parallel/test-v8-serialize-leak.js
 test/parallel/test-validators.js
 test/parallel/test-vm-access-process-env.js
 test/parallel/test-vm-api-handles-getter-errors.js
@@ -2192,6 +2211,7 @@ test/parallel/test-vm-symbols.js
 test/parallel/test-vm-syntax-error-message.js
 test/parallel/test-vm-util-lazy-properties.js
 test/parallel/test-watch-mode-kill-signal-default.mjs
+test/parallel/test-weakref.js
 test/parallel/test-webapi-sharedarraybuffer-rejection.js
 test/parallel/test-webcrypto-aes-gcm-iv-length.js
 test/parallel/test-webcrypto-cryptokey-workers.js
@@ -2259,6 +2279,7 @@ test/parallel/test-worker-init-failure.js
 test/parallel/test-worker-invalid-workerdata.js
 test/parallel/test-worker-load-file-with-extension-other-than-js.js
 test/parallel/test-worker-memory.js
+test/parallel/test-worker-message-channel-sharedarraybuffer.js
 test/parallel/test-worker-message-port-drain.js
 test/parallel/test-worker-message-port-terminate-transfer-list.js
 test/parallel/test-worker-message-port-transfer-terminate.js
@@ -2281,6 +2302,7 @@ test/parallel/test-worker-unref-from-message-during-exit.js
 test/parallel/test-worker-vm-context-terminate.js
 test/parallel/test-worker-voluntarily-exit-followed-by-addition.js
 test/parallel/test-worker-voluntarily-exit-followed-by-throw.js
+test/parallel/test-worker-workerdata-sharedarraybuffer.js
 test/parallel/test-worker.js
 test/parallel/test-worker.mjs
 test/parallel/test-wrap-js-stream-destroy.js
@@ -2329,6 +2351,9 @@ test/sequential/test-dgram-pingpong.js
 test/sequential/test-fs-opendir-recursive.js
 test/sequential/test-fs-readdir-recursive.js
 test/sequential/test-fs-stat-sync-overflow.js
+test/sequential/test-gc-http-client-onerror.js
+test/sequential/test-gc-http-client-timeout.js
+test/sequential/test-gc-http-client.js
 test/sequential/test-http-econnrefused.js
 test/sequential/test-http-keepalive-maxsockets.js
 test/sequential/test-http-server-keep-alive-timeout-slow-server.js

@@ -1019,6 +1019,13 @@ fn what_is_held_weakly_dies() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/weak_references.txt"), "{output:?}");
 }
 
+/// 'destroy' hooks run in the check phase, also for resources that were collected.
+#[test]
+fn async_hooks_hear_of_destroyed_resources() {
+    let output = vela().args(["--expose-gc", "tests/fixtures/async_destroy.cjs"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/async_destroy.txt"), "{output:?}");
+}
+
 /// Runs `code` from stdin: what it prints and its exit code.
 fn from_stdin(args: &[&str], code: &str) -> (String, Option<i32>) {
     use std::io::Write;
