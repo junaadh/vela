@@ -48,11 +48,17 @@ removed, from any thread.
 libuv's, and a loop that nobody runs would only hang the addon. An addon can expect async
 work, thread-safe functions and cleanup hooks to work instead.
 
-Remaining limitations include memory
-the addon owns (`napi_create_external_arraybuffer` and `napi_create_external_buffer`
-return `napi_no_external_buffers_allowed`, which Node-API allows, and addons fall back
-to copying), detaching array buffers, shared array buffers, and freeing the functions an
-addon made (the host keeps their bodies).
+Buffers and array buffers can be on
+the addon's own memory (`napi_create_external_buffer` and the rest): nothing is copied,
+the collector counts the bytes, and the finalizer runs in the check phase after the last
+buffer on them is collected or detached, or as the program ends. As in Node, `transfer()`
+moves such a buffer and a message does not. A `SharedArrayBuffer` on an addon's memory
+cannot go to a worker, which is another process. A function an addon made is freed, with
+its body, when nothing uses it.
+
+Remaining limitations: async context (`napi_async_init`, callback scopes and
+`napi_make_callback` carry none), and libuv: `napi_get_uv_event_loop` fails, and there are
+no `uv_*` functions.
 
 ## What an addon expects
 
@@ -113,13 +119,13 @@ return `napi_generic_failure` with a last-error message saying so.
   256 KiB of native stack left, `stacker`) is a `RangeError`, as in V8.
 - **Host functions (done 2026-12-13: `Cx::new_function`).** Closures of one trampoline,
   `@native`, that vela-front adds to every program: constructible, a rest parameter,
-  one captured cell holding the body's id, no source (so `[native code]`). Its body is
+  a captured cell each for the body and for what it keeps, no source (so `[native code]`). Its body is
   `This`, `Callee`, `newTarget(this)` and a `HostCall` of `vela:native`, an import
-  the VM links itself: no new instruction. The host keeps the bodies
-  (`Host::add_native`, `Host::native`; `Registry` holds `Rc`s), and the VM calls
-  one with an `Invocation` (callee, `this`, `new.target`, arguments). Calls, `new`,
-  `bind`, `typeof`, `name` and `length` work through the existing paths. Bodies are
-  never freed yet: that comes with finalizers.
+  the VM links itself: no new instruction. The body is
+  the host value of an object that only the function's cell names, so it goes when the
+  function does. The VM calls it with an `Invocation` (callee, `this`, `new.target`,
+  what `Cx::new_function_with` was given to keep, arguments). Calls, `new`,
+  `bind`, `typeof`, `name` and `length` work through the existing paths.
 - **Roots (done 2026-12-13).** The collector's roots are `regs[..top]`; a nested run's
   frames sit above the outer ones, so they are covered. Values native code holds go on
   the heap's handle stack (`Cx::push_handle`, `handle_at`, `truncate_handles`), a
@@ -180,5 +186,5 @@ frameless fast paths, and the checks go on slow paths only.
    compares with what Node 26 prints.
 2. With async/await and an event loop: promises, `napi_async_work`, thread-safe
    functions.
-3. Buffers: copies done in stage 1; memory the addon owns, detaching, `Buffer` itself.
+3. (Done 2026-12-23.) Buffers: memory the addon owns, detaching, shared array buffers.
 4. A real napi-rs package from npm.

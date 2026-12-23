@@ -160,6 +160,13 @@ fn what_an_addon_holds_lives_as_in_node() {
     }
 }
 
+/// Array buffers on an addon's memory, shared ones, detaching, and views made and described.
+#[cfg(feature = "node")]
+#[test]
+fn buffers_are_on_the_addons_memory_as_in_node() {
+    prints_as_node("buffers");
+}
+
 /// `napi_run_script`, objects made with their properties, and cleanup hooks that end later.
 #[cfg(feature = "node")]
 #[test]

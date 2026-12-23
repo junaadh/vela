@@ -1,0 +1,107 @@
+-- memory
+<Buffer 01 02 03 04> true 0 4 01020304
+200 77 arraybuffer 1 0 -1, typedarray 0 1 4 0 1 1, dataview 1 0 0 -1 0, buffer 0 4 1
+ArrayBuffer {
+  [Uint8Contents]: <01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10>,
+  [byteLength]: 16
+} arraybuffer  arraybuffer 0 16 1, typedarray 1 0 0 0 -1 0, dataview 1 0 0 -1 0, buffer 1 0 -1
+63 1.5 258
+Uint32Array(4) [ 67305985, 16909060, 202050057, 269422093 ] 4 2 67305986,16909061,202050058,269422094 16909060
+<Buffer 09 08 07 06 05 04 03 02>
+<Buffer 01 c8 4d 04 01 c8 4d 04> false 01c84d04
+-- collects
+freed four bytes
+freed sixteen bytes
+freed an odd address
+freed not equal
+freed dropped buffer
+freed dropped array buffer
+Uint8Array(2) [ 3, 4 ]
+freed kept by its view
+freed dropped shared
+<Buffer > true arraybuffer detached 
+freed nothing: nothing
+-- moves
+true false
+DOMException|DataCloneError|25|Cannot transfer object of unsupported type.
+DOMException|DataCloneError|25|Cannot transfer object of unsupported type.
+ArrayBuffer { [Uint8Contents]: <01 02 03 04>, [byteLength]: 4 }
+true DOMException|DataCloneError|25|Cannot transfer object of unsupported type.
+true 0 ArrayBuffer { [Uint8Contents]: <01 02 03 04>, [byteLength]: 4 } false
+9
+ArrayBuffer { [Uint8Contents]: <09 02>, [byteLength]: 2 } true
+freed moved
+-- detaches
+arraybuffer 1 0 -1, typedarray 0 4 2 2 3 1, dataview 1 0 0 -1 0, buffer 0 4 3
+arraybuffer 1 0 -1, typedarray 1 0 0 0 -1 0, dataview 0 4 4 5 1, buffer 0 4 5
+arraybuffer  0 arraybuffer detached  0 0
+arraybuffer 0 0 -1, typedarray 1 0 0 0 -1 0, dataview 1 0 0 -1 0, buffer 1 0 -1
+arraybuffer 1 0 -1, typedarray 0 4 0 0 -1 1, dataview 1 0 0 -1 0, buffer 0 0 -1
+arraybuffer 1 0 -1, typedarray 1 0 0 0 -1 0, dataview 0 0 0 -1 1, buffer 0 0 -1
+again 0
+freed detached
+0 true arraybuffer 
+19 19 19 19
+20 65536
+RangeError|RangeError|ERR_NAPI_INVALID_TYPEDARRAY_LENGTH|Invalid typed array length
+DataView {
+  [byteLength]: 0,
+  [byteOffset]: undefined,
+  [buffer]: ArrayBuffer { (detached), [byteLength]: 0 }
+}
+-- shares
+SharedArrayBuffer {
+  [Uint8Contents]: <00 00 00 00 00 00 00 00>,
+  [byteLength]: 8
+} true [object SharedArrayBuffer] shared  arraybuffer 0 8 0, typedarray 1 0 0 0 -1 0, dataview 1 0 0 -1 0, buffer 1 0 -1
+5 7 0 not-equal
+SharedArrayBuffer {
+  [Uint8Contents]: <01 02 03 04 05 06 07 08>,
+  [byteLength]: 8
+} shared  false 2
+99 Uint8Array(2) [ 7, 8 ] 8 1
+shared  | arraybuffer  | typedarray buffer  | typedarray buffer  | dataview buffer  |  | 
+TypeError|TypeError||Method get ArrayBuffer.prototype.byteLength called on incompatible receiver #<SharedArrayBuffer>
+-- views
+0 'Int8Array'
+1 'Uint8Array'
+2 'Uint8ClampedArray'
+3 'Int16Array'
+4 'Uint16Array'
+5 'Int32Array'
+6 'Uint32Array'
+7 'Float32Array'
+8 'Float64Array'
+9 'BigInt64Array'
+10 'BigUint64Array'
+11 'Float16Array'
+RangeError|RangeError|ERR_NAPI_INVALID_TYPEDARRAY_ALIGNMENT|start offset of Int32Array should be a multiple of 4
+RangeError|RangeError|ERR_NAPI_INVALID_TYPEDARRAY_LENGTH|Invalid typed array length
+RangeError|RangeError|ERR_NAPI_INVALID_TYPEDARRAY_LENGTH|Invalid typed array length
+RangeError|RangeError|ERR_NAPI_INVALID_TYPEDARRAY_LENGTH|Invalid typed array length
+1
+1
+RangeError|RangeError|ERR_NAPI_INVALID_DATAVIEW_ARGS|byte_offset + byte_length should be less than or equal to the size in bytes of the array passed in
+DataView {
+  [byteLength]: 8,
+  [byteOffset]: 1,
+  [buffer]: ArrayBuffer {
+    [Uint8Contents]: <01 02 03 04 05 06 07 08 09>,
+    [byteLength]: 9
+  }
+}
+1
+<Buffer 02 03 04>
+RangeError|RangeError|ERR_OUT_OF_RANGE|The byte offset + length is out of range
+1
+arraybuffer 1 0 -1, typedarray 1 0 0 0 -1 0, dataview 1 0 0 -1 0, buffer 1 0 -1
+arraybuffer 1 0 -1, typedarray 0 1 2 offset 8 1, dataview 1 0 0 -1 0, buffer 0 2 8
+arraybuffer 1 0 -1, typedarray 0 4 1 2 3 1, dataview 1 0 0 -1 0, buffer 0 2 3
+ArrayBuffer { [Uint8Contents]: <00 00 00>, [byteLength]: 3 } undefined
+-- end
+exit
+freed kept two
+freed kept one
+hook of the environment
+freed shared of the addon
+freed kept shared

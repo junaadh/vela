@@ -5,6 +5,8 @@ use crate::*;
 use num_bigint::{BigInt, Sign};
 use std::borrow::Cow;
 use std::ffi::{CStr, c_char, c_void};
+use vela_sys::region::Region;
+use vela_vm::{ArrayBuffer, ElementKind, ViewInfo};
 
 /// `NAPI_AUTO_LENGTH`: a NUL-terminated string.
 const AUTO_LENGTH: usize = usize::MAX;
@@ -1294,7 +1296,7 @@ fn define_on(
     cx: &mut Cx<'_>,
     target: Handle,
     descriptors: &[napi_property_descriptor],
-    class: Option<Root>,
+    class: Option<Handle>,
 ) -> Result<()> {
     for property in descriptors {
         let key = if property.utf8name.is_null() {
@@ -1521,12 +1523,7 @@ pub unsafe extern "C" fn napi_define_class(
                 .map(|property| napi_property_descriptor { ..*property })
                 .collect()
         };
-        let root = {
-            let class = cx.handle_at(class)?;
-            cx.root(class)?
-        };
-        // The class's root lives as long as its methods might be called: the run.
-        define_on(env, cx, proto, &copy(members), Some(root))?;
+        define_on(env, cx, proto, &copy(members), Some(class))?;
         define(env, cx, class, &copy(statics))?;
         write_handle(result, class)
     })
@@ -1629,10 +1626,10 @@ pub unsafe extern "C" fn napi_is_promise(env: napi_env, value: napi_value, is_pr
 
 // Array buffers, typed arrays, data views and buffers.
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_create_arraybuffer(env: napi_env, byte_length: usize, data: *mut *mut c_void, result: *mut napi_value) -> napi_status {
-    run(env, |_, cx| {
-        let buffer = cx.new_array_buffer(&vec![0; byte_length])?;
+/// Makes an `ArrayBuffer` or a `SharedArrayBuffer`, and says where its bytes are.
+fn create_buffer(env: napi_env, byte_length: usize, shared: bool, data: *mut *mut c_void, result: *mut napi_value) -> napi_status {
+    run_js(env, |_, cx| {
+        let buffer = cx.new_buffer(byte_length, shared)?;
         if !data.is_null() {
             write(data, cx.bytes_mut(buffer)?.as_mut_ptr().cast())?;
         }
@@ -1641,21 +1638,117 @@ pub unsafe extern "C" fn napi_create_arraybuffer(env: napi_env, byte_length: usi
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_create_external_arraybuffer(env: napi_env) -> napi_status {
-    // Node-API allows a runtime to refuse memory it does not own.
-    run(env, |_, _| Err(status(NAPI_NO_EXTERNAL_BUFFERS_ALLOWED)))
+pub unsafe extern "C" fn napi_create_arraybuffer(env: napi_env, byte_length: usize, data: *mut *mut c_void, result: *mut napi_value) -> napi_status {
+    create_buffer(env, byte_length, false, data, result)
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_create_external_buffer(env: napi_env) -> napi_status {
-    run(env, |_, _| Err(status(NAPI_NO_EXTERNAL_BUFFERS_ALLOWED)))
+pub unsafe extern "C" fn node_api_create_sharedarraybuffer(env: napi_env, byte_length: usize, data: *mut *mut c_void, result: *mut napi_value) -> napi_status {
+    create_buffer(env, byte_length, true, data, result)
+}
+
+/// An `ArrayBuffer` on memory of the addon, which `finalize_cb` lets go once nothing uses it.
+fn external_buffer(
+    env: &Env,
+    cx: &mut Cx<'_>,
+    data: *mut c_void,
+    length: usize,
+    finalize_cb: napi_finalize,
+    finalize_hint: *mut c_void,
+) -> Result<ArrayBuffer> {
+    if data.is_null() && length > 0 {
+        return Err(status(NAPI_INVALID_ARG));
+    }
+    let owner = env.outside(finalize_cb, data, finalize_hint);
+    // SAFETY: the addon's memory, which it keeps in place until the finalizer, and uses in
+    // its own turns.
+    match unsafe { Region::new(data.cast(), length, owner) } {
+        Some(region) => Ok(cx.new_outside_buffer(region, false)?),
+        // As in Node, no memory is a detached buffer, finalized next.
+        None => {
+            let buffer = cx.new_buffer(0, false)?;
+            cx.detach_buffer(buffer)?;
+            Ok(buffer)
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn napi_create_external_arraybuffer(
+    env: napi_env,
+    external_data: *mut c_void,
+    byte_length: usize,
+    finalize_cb: napi_finalize,
+    finalize_hint: *mut c_void,
+    result: *mut napi_value,
+) -> napi_status {
+    run_js(env, |env, cx| {
+        let buffer = external_buffer(env, cx, external_data, byte_length, finalize_cb, finalize_hint)?;
+        write(result, to_napi(cx, buffer)?)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn napi_create_external_buffer(
+    env: napi_env,
+    length: usize,
+    data: *mut c_void,
+    finalize_cb: napi_finalize,
+    finalize_hint: *mut c_void,
+    result: *mut napi_value,
+) -> napi_status {
+    run_js(env, |env, cx| {
+        let proto = buffer_proto(env, cx)?;
+        let buffer = external_buffer(env, cx, data, length, finalize_cb, finalize_hint)?;
+        let view = buffer_over(cx, proto, buffer, 0, length)?;
+        write(result, to_napi(cx, view)?)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn node_api_create_external_sharedarraybuffer(
+    env: napi_env,
+    external_data: *mut c_void,
+    byte_length: usize,
+    finalize_cb: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
+    finalize_hint: *mut c_void,
+    result: *mut napi_value,
+) -> napi_status {
+    run_js(env, |env, cx| {
+        let buffer = if external_data.is_null() {
+            // As V8, which forgets the finalizer then.
+            if byte_length > 0 {
+                return Err(status(NAPI_INVALID_ARG));
+            }
+            cx.new_buffer(0, true)?
+        } else {
+            let owner = env.outside_shared(finalize_cb, external_data, finalize_hint);
+            // SAFETY: as in [external_buffer].
+            let region = unsafe { Region::new(external_data.cast(), byte_length, owner) };
+            cx.new_outside_buffer(region.ok_or(status(NAPI_INVALID_ARG))?, true)?
+        };
+        write(result, to_napi(cx, buffer)?)
+    })
+}
+
+/// `value` as an `ArrayBuffer` or a `SharedArrayBuffer`.
+fn any_buffer(cx: &Cx<'_>, value: napi_value) -> Result<Option<ArrayBuffer>> {
+    let value = from_napi(cx, value)?;
+    Ok(cx.as_array_buffer(value)?)
+}
+
+/// `value` as an `ArrayBuffer` that is not shared.
+fn own_buffer(cx: &Cx<'_>, value: napi_value) -> Result<Option<ArrayBuffer>> {
+    Ok(match any_buffer(cx, value)? {
+        Some(buffer) if !cx.is_shared(buffer)? => Some(buffer),
+        _ => None,
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_get_arraybuffer_info(env: napi_env, arraybuffer: napi_value, data: *mut *mut c_void, byte_length: *mut usize) -> napi_status {
     run(env, |_, cx| {
-        let value = from_napi(cx, arraybuffer)?;
-        let buffer = cx.as_array_buffer(value)?.ok_or(status(NAPI_ARRAYBUFFER_EXPECTED))?;
+        let buffer = any_buffer(cx, arraybuffer)?.ok_or(status(NAPI_INVALID_ARG))?;
         let bytes = cx.bytes_mut(buffer)?;
         let (pointer, len) = (bytes.as_mut_ptr(), bytes.len());
         if !data.is_null() {
@@ -1670,70 +1763,52 @@ pub unsafe extern "C" fn napi_get_arraybuffer_info(env: napi_env, arraybuffer: n
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_is_arraybuffer(env: napi_env, value: napi_value, result: *mut bool) -> napi_status {
+    run(env, |_, cx| write(result, own_buffer(cx, value)?.is_some()))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn node_api_is_sharedarraybuffer(env: napi_env, value: napi_value, result: *mut bool) -> napi_status {
     run(env, |_, cx| {
-        let value = from_napi(cx, value)?;
-        write(result, cx.as_array_buffer(value)?.is_some())
+        let shared = match any_buffer(cx, value)? {
+            Some(buffer) => cx.is_shared(buffer)?,
+            None => false,
+        };
+        write(result, shared)
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_is_detached_arraybuffer(env: napi_env, value: napi_value, result: *mut bool) -> napi_status {
-    // Vela's buffers do not detach yet.
     run(env, |_, cx| {
-        from_napi(cx, value)?;
-        write(result, false)
+        let detached = match own_buffer(cx, value)? {
+            Some(buffer) => cx.is_detached(buffer)?,
+            None => false,
+        };
+        write(result, detached)
     })
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_detach_arraybuffer(env: napi_env, _arraybuffer: napi_value) -> napi_status {
-    run(env, |_, _| Err(status(NAPI_DETACHABLE_ARRAYBUFFER_EXPECTED)))
+pub unsafe extern "C" fn napi_detach_arraybuffer(env: napi_env, arraybuffer: napi_value) -> napi_status {
+    run(env, |_, cx| {
+        let buffer = own_buffer(cx, arraybuffer)?.ok_or(status(NAPI_ARRAYBUFFER_EXPECTED))?;
+        if !cx.is_detachable(buffer)? {
+            return Err(status(NAPI_DETACHABLE_ARRAYBUFFER_EXPECTED));
+        }
+        Ok(cx.detach_buffer(buffer)?)
+    })
 }
 
-/// Node-API's typed array types, in its order, by the global class.
-const TYPED_ARRAYS: [&str; 12] = [
-    "Int8Array",
-    "Uint8Array",
-    "Uint8ClampedArray",
-    "Int16Array",
-    "Uint16Array",
-    "Int32Array",
-    "Uint32Array",
-    "Float32Array",
-    "Float64Array",
-    "BigInt64Array",
-    "BigUint64Array",
-    "Float16Array",
-];
+/// Node-API's typed array types, in its order.
+const TYPED_ARRAYS: [ElementKind; 12] = {
+    use ElementKind::*;
+    [Int8, Uint8, Uint8Clamped, Int16, Uint16, Int32, Uint32, Float32, Float64, BigInt64, BigUint64, Float16]
+};
 
-fn typed_type(kind: vela_vm::ElementKind) -> c_int {
-    use vela_vm::ElementKind::*;
-    match kind {
-        Int8 => 0,
-        Uint8 => 1,
-        Uint8Clamped => 2,
-        Int16 => 3,
-        Uint16 => 4,
-        Int32 => 5,
-        Uint32 => 6,
-        Float32 => 7,
-        Float64 => 8,
-        BigInt64 => 9,
-        BigUint64 => 10,
-        Float16 => 11,
-    }
-}
-
-/// `new class(arraybuffer, byte_offset, length)`.
-fn new_view(env: &Env, cx: &mut Cx<'_>, class: &str, buffer: napi_value, byte_offset: usize, length: usize) -> Result<Handle> {
-    let value = from_napi(cx, buffer)?;
-    if cx.as_array_buffer(value)?.is_none() {
-        return Err(status(NAPI_INVALID_ARG));
-    }
-    let class = builtin(env, cx, &[class])?;
-    let args = cx.array_of(&[value, cx.number(byte_offset as f64), cx.number(length as f64)])?;
-    let args = cx.push_handle(args)?;
-    call_builtin(env, cx, &["Reflect", "construct"], &[class, args])
+/// Leaves a `RangeError` with `code` pending.
+fn throw_range(env: &Env, cx: &mut Cx<'_>, code: &str, message: &str) {
+    let error = coded_error(cx, ErrorKind::RangeError, message, code);
+    env.throw(cx, error);
 }
 
 #[unsafe(no_mangle)]
@@ -1746,70 +1821,19 @@ pub unsafe extern "C" fn napi_create_typedarray(
     result: *mut napi_value,
 ) -> napi_status {
     run_js(env, |env, cx| {
-        let class = TYPED_ARRAYS.get(kind as usize).ok_or(status(NAPI_INVALID_ARG))?;
-        let view = new_view(env, cx, class, arraybuffer, byte_offset, length)?;
-        write_handle(result, view)
-    })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_is_typedarray(env: napi_env, value: napi_value, result: *mut bool) -> napi_status {
-    run(env, |_, cx| {
-        let value = from_napi(cx, value)?;
-        write(result, cx.typed_kind(value)?.is_some())
-    })
-}
-
-/// A view's buffer, byte offset and length (`length_key`), and its data pointer.
-fn view_info(cx: &mut Cx<'_>, view: JsValue, length_key: &str) -> Result<(JsValue, usize, usize, *mut c_void)> {
-    let view = cx.push_handle(view)?;
-    let field = |cx: &mut Cx<'_>, name: &str| -> Result<JsValue> {
-        let view = cx.handle_at(view)?;
-        let key = cx.string(name)?;
-        Ok(cx.get_value(view, key)?)
-    };
-    let buffer = field(cx, "buffer")?;
-    let buffer = cx.push_handle(buffer)?;
-    let offset = field(cx, "byteOffset")?;
-    let offset = cx.as_number(offset)?.unwrap_or(0.0) as usize;
-    let length = field(cx, length_key)?;
-    let length = cx.as_number(length)?.unwrap_or(0.0) as usize;
-    let buffer = cx.handle_at(buffer)?;
-    let bytes = cx.as_array_buffer(buffer)?.ok_or(status(NAPI_GENERIC_FAILURE))?;
-    let data = cx.bytes_mut(bytes)?.as_mut_ptr().wrapping_add(offset);
-    Ok((buffer, offset, length, data.cast()))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_get_typedarray_info(
-    env: napi_env,
-    typedarray: napi_value,
-    kind: *mut c_int,
-    length: *mut usize,
-    data: *mut *mut c_void,
-    arraybuffer: *mut napi_value,
-    byte_offset: *mut usize,
-) -> napi_status {
-    run_js(env, |_, cx| {
-        let view = from_napi(cx, typedarray)?;
-        let element = cx.typed_kind(view)?.ok_or(status(NAPI_INVALID_ARG))?;
-        let (buffer, offset, count, pointer) = view_info(cx, view, "length")?;
-        if !kind.is_null() {
-            write(kind, typed_type(element))?;
+        let kind = *TYPED_ARRAYS.get(kind as usize).ok_or(status(NAPI_INVALID_ARG))?;
+        let buffer = any_buffer(cx, arraybuffer)?.ok_or(status(NAPI_INVALID_ARG))?;
+        if byte_offset % kind.size() != 0 {
+            let message = format!("start offset of {} should be a multiple of {}", kind.name(), kind.size());
+            throw_range(env, cx, "ERR_NAPI_INVALID_TYPEDARRAY_ALIGNMENT", &message);
+            return Err(status(NAPI_INVALID_ARG));
         }
-        if !length.is_null() {
-            write(length, count)?;
+        if length.saturating_mul(kind.size()).saturating_add(byte_offset) > cx.bytes(buffer)?.len() {
+            throw_range(env, cx, "ERR_NAPI_INVALID_TYPEDARRAY_LENGTH", "Invalid typed array length");
+            return Err(status(NAPI_INVALID_ARG));
         }
-        if !data.is_null() {
-            write(data, pointer)?;
-        }
-        if !arraybuffer.is_null() {
-            write(arraybuffer, to_napi(cx, buffer)?)?;
-        }
-        if !byte_offset.is_null() {
-            write(byte_offset, offset)?;
-        }
-        Ok(())
+        let view = cx.new_view(ViewInfo { kind: Some(kind), buffer, offset: byte_offset, length }, None)?;
+        write(result, to_napi(cx, view)?)
     })
 }
 
@@ -1822,16 +1846,75 @@ pub unsafe extern "C" fn napi_create_dataview(
     result: *mut napi_value,
 ) -> napi_status {
     run_js(env, |env, cx| {
-        let view = new_view(env, cx, "DataView", arraybuffer, byte_offset, length)?;
-        write_handle(result, view)
+        let buffer = any_buffer(cx, arraybuffer)?.ok_or(status(NAPI_INVALID_ARG))?;
+        if length.saturating_add(byte_offset) > cx.bytes(buffer)?.len() {
+            let message = "byte_offset + byte_length should be less than or equal to the size in bytes of the array passed in";
+            throw_range(env, cx, "ERR_NAPI_INVALID_DATAVIEW_ARGS", message);
+            return Err(status(NAPI_PENDING_EXCEPTION));
+        }
+        let view = cx.new_view(ViewInfo { kind: None, buffer, offset: byte_offset, length }, None)?;
+        write(result, to_napi(cx, view)?)
     })
+}
+
+/// `value` as a typed array or a `DataView`.
+fn view_of(cx: &Cx<'_>, value: napi_value) -> Result<Option<ViewInfo>> {
+    let value = from_napi(cx, value)?;
+    Ok(cx.as_view(value)?)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn napi_is_typedarray(env: napi_env, value: napi_value, result: *mut bool) -> napi_status {
+    run(env, |_, cx| write(result, view_of(cx, value)?.is_some_and(|view| view.kind.is_some())))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_is_dataview(env: napi_env, value: napi_value, result: *mut bool) -> napi_status {
-    run(env, |env, cx| {
-        let is = instance_of_builtin(env, cx, value, &["DataView"])?;
-        write(result, is)
+    run(env, |_, cx| write(result, view_of(cx, value)?.is_some_and(|view| view.kind.is_none())))
+}
+
+/// Writes what is asked for of a view, and gives where its bytes are.
+fn write_view(
+    cx: &mut Cx<'_>,
+    view: ViewInfo,
+    length: *mut usize,
+    data: *mut *mut c_void,
+    arraybuffer: *mut napi_value,
+    byte_offset: *mut usize,
+) -> Result<()> {
+    if !length.is_null() {
+        write(length, view.length)?;
+    }
+    if !data.is_null() {
+        write(data, cx.bytes_mut(view.buffer)?.as_mut_ptr().wrapping_add(view.offset).cast())?;
+    }
+    if !arraybuffer.is_null() {
+        write(arraybuffer, to_napi(cx, view.buffer)?)?;
+    }
+    if !byte_offset.is_null() {
+        write(byte_offset, view.offset)?;
+    }
+    Ok(())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn napi_get_typedarray_info(
+    env: napi_env,
+    typedarray: napi_value,
+    kind: *mut c_int,
+    length: *mut usize,
+    data: *mut *mut c_void,
+    arraybuffer: *mut napi_value,
+    byte_offset: *mut usize,
+) -> napi_status {
+    run(env, |_, cx| {
+        let view = view_of(cx, typedarray)?.ok_or(status(NAPI_INVALID_ARG))?;
+        let element = view.kind.ok_or(status(NAPI_INVALID_ARG))?;
+        if !kind.is_null() {
+            let at = TYPED_ARRAYS.iter().position(|&kind| kind == element);
+            write(kind, at.ok_or(status(NAPI_GENERIC_FAILURE))? as c_int)?;
+        }
+        write_view(cx, view, length, data, arraybuffer, byte_offset)
     })
 }
 
@@ -1844,57 +1927,49 @@ pub unsafe extern "C" fn napi_get_dataview_info(
     arraybuffer: *mut napi_value,
     byte_offset: *mut usize,
 ) -> napi_status {
-    run_js(env, |env, cx| {
-        if !instance_of_builtin(env, cx, dataview, &["DataView"])? {
-            return Err(status(NAPI_INVALID_ARG));
-        }
-        let view = from_napi(cx, dataview)?;
-        let (buffer, offset, count, pointer) = view_info(cx, view, "byteLength")?;
-        if !bytelength.is_null() {
-            write(bytelength, count)?;
-        }
-        if !data.is_null() {
-            write(data, pointer)?;
-        }
-        if !arraybuffer.is_null() {
-            write(arraybuffer, to_napi(cx, buffer)?)?;
-        }
-        if !byte_offset.is_null() {
-            write(byte_offset, offset)?;
-        }
-        Ok(())
+    run(env, |_, cx| {
+        let view = view_of(cx, dataview)?.filter(|view| view.kind.is_none()).ok_or(status(NAPI_INVALID_ARG))?;
+        write_view(cx, view, bytelength, data, arraybuffer, byte_offset)
     })
 }
 
-/// Node's Buffer methods (notably toString) distinguish buffers from ordinary
-/// Uint8Arrays. Embedders without the Node library keep the plain view.
-fn as_buffer(env: &Env, cx: &mut Cx<'_>, view: Handle) -> Result<Handle> {
-    let class = builtin(env, cx, &["Buffer"])?;
-    if cx.kind(cx.handle_at(class)?)? == Kind::Function {
-        let prototype = builtin(env, cx, &["Buffer", "prototype"])?;
-        call_builtin(env, cx, &["Object", "setPrototypeOf"], &[view, prototype])?;
+/// `Buffer.prototype`; nothing for an embedder without the Node library, whose buffers are
+/// plain `Uint8Array`s. What was at hand before this has to be on the handle stack.
+fn buffer_proto(env: &Env, cx: &mut Cx<'_>) -> Result<Option<JsValue>> {
+    if let Some(root) = env.buffer_proto.get() {
+        return Ok(Some(cx.rooted(root)?));
     }
-    Ok(view)
+    let class = builtin(env, cx, &["Buffer"])?;
+    if cx.kind(cx.handle_at(class)?)? != Kind::Function {
+        return Ok(None);
+    }
+    let proto = builtin(env, cx, &["Buffer", "prototype"])?;
+    let proto = cx.handle_at(proto)?;
+    env.buffer_proto.set(Some(cx.root(proto)?));
+    Ok(Some(proto))
 }
 
-fn new_buffer(env: &Env, cx: &mut Cx<'_>, bytes: &[u8]) -> Result<(JsValue, *mut c_void)> {
-    let array = cx.new_typed_array::<u8>(bytes)?;
-    let buffer = cx.buffer_of(array)?;
-    let data = cx.bytes_mut(buffer)?.as_mut_ptr();
-    let handle = cx.push_handle(array.value())?;
-    let view = as_buffer(env, cx, handle)?;
-    Ok((cx.handle_at(view)?, data.cast()))
+/// A Buffer over `length` bytes of `buffer`, given [buffer_proto].
+fn buffer_over(cx: &mut Cx<'_>, proto: Option<JsValue>, buffer: ArrayBuffer, offset: usize, length: usize) -> Result<JsValue> {
+    Ok(cx.new_view(ViewInfo { kind: Some(ElementKind::Uint8), buffer, offset, length }, proto)?)
+}
+
+/// Makes a Buffer of `length` zero bytes, or a copy of `bytes`.
+fn new_buffer(env: &Env, cx: &mut Cx<'_>, length: usize, bytes: &[u8], data: *mut *mut c_void, result: *mut napi_value) -> Result<()> {
+    let proto = buffer_proto(env, cx)?;
+    let buffer = cx.new_buffer(length, false)?;
+    let place = cx.bytes_mut(buffer)?;
+    place[..bytes.len()].copy_from_slice(bytes);
+    if !data.is_null() {
+        write(data, place.as_mut_ptr().cast())?;
+    }
+    let view = buffer_over(cx, proto, buffer, 0, length)?;
+    write(result, to_napi(cx, view)?)
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_create_buffer(env: napi_env, size: usize, data: *mut *mut c_void, result: *mut napi_value) -> napi_status {
-    run_js(env, |env, cx| {
-        let (buffer, pointer) = new_buffer(env, cx, &vec![0; size])?;
-        if !data.is_null() {
-            write(data, pointer)?;
-        }
-        write(result, to_napi(cx, buffer)?)
-    })
+    run_js(env, |env, cx| new_buffer(env, cx, size, &[], data, result))
 }
 
 #[unsafe(no_mangle)]
@@ -1914,11 +1989,7 @@ pub unsafe extern "C" fn napi_create_buffer_copy(
             // SAFETY: the addon passes `length` readable bytes.
             unsafe { std::slice::from_raw_parts(data.cast::<u8>(), length) }
         };
-        let (buffer, pointer) = new_buffer(env, cx, bytes)?;
-        if !result_data.is_null() {
-            write(result_data, pointer)?;
-        }
-        write(result, to_napi(cx, buffer)?)
+        new_buffer(env, cx, length, bytes, result_data, result)
     })
 }
 
@@ -1931,30 +2002,30 @@ pub unsafe extern "C" fn node_api_create_buffer_from_arraybuffer(
     result: *mut napi_value,
 ) -> napi_status {
     run_js(env, |env, cx| {
-        let view = new_view(env, cx, "Uint8Array", arraybuffer, byte_offset, byte_length)?;
-        write_handle(result, as_buffer(env, cx, view)?)
+        let proto = buffer_proto(env, cx)?;
+        let buffer = own_buffer(cx, arraybuffer)?.ok_or(status(NAPI_INVALID_ARG))?;
+        if byte_offset.saturating_add(byte_length) > cx.bytes(buffer)?.len() {
+            // Node's status is that of the throw.
+            throw_range(env, cx, "ERR_OUT_OF_RANGE", "The byte offset + length is out of range");
+            return Ok(());
+        }
+        let view = buffer_over(cx, proto, buffer, byte_offset, byte_length)?;
+        write(result, to_napi(cx, view)?)
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_is_buffer(env: napi_env, value: napi_value, result: *mut bool) -> napi_status {
-    run(env, |_, cx| {
-        let value = from_napi(cx, value)?;
-        write(result, cx.typed_kind(value)?.is_some())
-    })
+    run(env, |_, cx| write(result, view_of(cx, value)?.is_some()))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_get_buffer_info(env: napi_env, value: napi_value, data: *mut *mut c_void, length: *mut usize) -> napi_status {
-    run_js(env, |_, cx| {
-        let view = from_napi(cx, value)?;
-        let element = cx.typed_kind(view)?.ok_or(status(NAPI_INVALID_ARG))?;
-        let (_, _, count, pointer) = view_info(cx, view, "length")?;
-        if !data.is_null() {
-            write(data, pointer)?;
-        }
+    run(env, |_, cx| {
+        let view = view_of(cx, value)?.ok_or(status(NAPI_INVALID_ARG))?;
+        write_view(cx, view, std::ptr::null_mut(), data, std::ptr::null_mut(), std::ptr::null_mut())?;
         if !length.is_null() {
-            write(length, count * element.size())?;
+            write(length, view.length * view.kind.map_or(1, ElementKind::size))?;
         }
         Ok(())
     })
@@ -2052,26 +2123,9 @@ pub unsafe extern "C" fn napi_make_callback(
     unsafe { napi_call_function(env, recv, func, argc, argv, result) }
 }
 
-/// Functions Vela does not provide yet: each fails with `napi_generic_failure`.
-macro_rules! not_yet {
-    ($($name:ident),* $(,)?) => {$(
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name(env: napi_env) -> napi_status {
-            run(env, |_, _| Err(status(NAPI_GENERIC_FAILURE)))
-        }
-    )*};
-}
-
 /// Vela's loop is not libuv's, and nothing here could stand in for a `uv_loop_t`, so this
 /// always fails. An addon that wants the loop can use async work and thread-safe functions.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_get_uv_event_loop(env: napi_env, uv_loop: *mut *mut c_void) -> napi_status {
     basic(env, |_| Err(status(if uv_loop.is_null() { NAPI_INVALID_ARG } else { NAPI_GENERIC_FAILURE })))
 }
-
-// Shared array buffers are not there yet.
-not_yet!(
-    node_api_create_external_sharedarraybuffer,
-    node_api_is_sharedarraybuffer,
-    node_api_create_sharedarraybuffer,
-);

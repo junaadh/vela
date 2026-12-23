@@ -12,6 +12,7 @@
 
 pub use crate::heap::buffers::ElementKind;
 pub use crate::heap::hosted::Unhosted;
+use crate::heap::buffers::Moves;
 use crate::heap::{self, Heap};
 use std::any::{Any, TypeId};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -249,17 +250,28 @@ pub(crate) struct Inside<'a> {
     pub(crate) top: usize,
 }
 
+/// What a typed array, or with no kind a `DataView`, shows of its buffer: `length` elements
+/// (of a `DataView`, bytes) from byte `offset`.
+#[derive(Clone, Copy)]
+pub struct ViewInfo {
+    pub kind: Option<ElementKind>,
+    pub buffer: ArrayBuffer,
+    pub offset: usize,
+    pub length: usize,
+}
+
 /// A call of a function whose body is native code ([Cx::new_function]): the function,
-/// its receiver, `new.target` (`undefined` for a plain call) and its arguments.
+/// its receiver, `new.target` (`undefined` for a plain call), what it was made to keep
+/// ([Cx::new_function_with]) and its arguments.
 pub struct Invocation<'a> {
     pub callee: JsValue,
     pub this: JsValue,
     pub new_target: JsValue,
+    pub held: JsValue,
     pub args: &'a [JsValue],
 }
 
-/// The body of a function made with [Cx::new_function], kept by the host
-/// ([Host::add_native]).
+/// The body of a function made with [Cx::new_function], which goes when the function does.
 pub type NativeFn = std::rc::Rc<dyn Fn(&mut Cx<'_>, Invocation<'_>) -> Result<JsValue, Throw>>;
 
 /// A place on the handle stack ([Cx::push_handle]).
@@ -353,15 +365,27 @@ impl<'a> Cx<'a> {
 
     /// A new function whose body is `body`, native code: callable, constructible (`new`
     /// gives it a new object as `this`, and its result unless that is not an object), with
-    /// `name` and `length` as given and `[native code]` as its source. The host keeps the
-    /// body ([Host::add_native]); only inside a host call.
+    /// `name` and `length` as given and `[native code]` as its source.
     pub fn new_function(
         &mut self,
         name: &str,
         length: u32,
         body: impl Fn(&mut Cx<'_>, Invocation<'_>) -> Result<JsValue, Throw> + 'static,
     ) -> Result<Function, Throw> {
-        self.native_function(crate::NATIVE, name, length, std::rc::Rc::new(body))
+        let nothing = self.undefined();
+        self.native_function(crate::NATIVE, name, length, nothing, std::rc::Rc::new(body))
+    }
+
+    /// [Cx::new_function] that keeps `held`, for its body to find in [Invocation::held]. A
+    /// body that kept a [Root] would keep the value for the whole run.
+    pub fn new_function_with(
+        &mut self,
+        name: &str,
+        length: u32,
+        held: JsValue,
+        body: impl Fn(&mut Cx<'_>, Invocation<'_>) -> Result<JsValue, Throw> + 'static,
+    ) -> Result<Function, Throw> {
+        self.native_function(crate::NATIVE, name, length, held, std::rc::Rc::new(body))
     }
 
     /// [Cx::new_function], but `new` refuses it, as it does a method: it has no `prototype`.
@@ -371,7 +395,8 @@ impl<'a> Cx<'a> {
         length: u32,
         body: impl Fn(&mut Cx<'_>, Invocation<'_>) -> Result<JsValue, Throw> + 'static,
     ) -> Result<Function, Throw> {
-        self.native_function(crate::NATIVE_METHOD, name, length, std::rc::Rc::new(body))
+        let nothing = self.undefined();
+        self.native_function(crate::NATIVE_METHOD, name, length, nothing, std::rc::Rc::new(body))
     }
 
     fn native_function(
@@ -379,15 +404,10 @@ impl<'a> Cx<'a> {
         template: &str,
         name: &str,
         length: u32,
+        held: JsValue,
         body: crate::NativeFn,
     ) -> Result<Function, Throw> {
-        let Some(inside) = self.inside else {
-            return Err(Throw::Vm(RunError::Fault(Fault::NativeOutsideHost)));
-        };
-        let id = inside
-            .host
-            .add_native(body)
-            .ok_or(Throw::Vm(RunError::Fault(Fault::HostWithoutNatives)))?;
+        let held = self.val(held)?;
         let pool = self.program.pool();
         let func = *self
             .vm
@@ -396,16 +416,20 @@ impl<'a> Cx<'a> {
             .get(template)
             .ok_or(Throw::Vm(RunError::Fault(Fault::NativeWithoutFunction)))?;
         let heap = &mut self.vm.heap;
-        let body = crate::heap::direct::Entry { direct: crate::heap::direct::Direct::Body, leaf: None };
-        heap.make_direct(func, body);
-        let cell = heap.new_cell();
-        let crate::value::V::Cell(cell) = cell.unpack() else {
-            unreachable!("new_cell makes a cell")
-        };
-        if let Some(slot) = heap.cell_mut(cell) {
-            *slot = Val::num(f64::from(id));
-        }
-        let function = heap.new_closure(func, &[cell])?;
+        let entry = crate::heap::direct::Entry { direct: crate::heap::direct::Direct::Body, leaf: None };
+        heap.make_direct(func, entry);
+        let carrier = heap.new_object(0)?;
+        heap.attach(carrier, Box::new(body));
+        let cells = [carrier, held].map(|value| {
+            let V::Cell(cell) = heap.new_cell().unpack() else {
+                unreachable!("new_cell makes a cell")
+            };
+            if let Some(slot) = heap.cell_mut(cell) {
+                *slot = value;
+            }
+            cell
+        });
+        let function = heap.new_closure(func, &cells)?;
         heap.function_object(pool, function)?;
         let length_atom = crate::value::LENGTH;
         heap.define(pool, function, length_atom, Val::num(f64::from(length)), crate::shape::CONFIGURABLE)?;
@@ -746,10 +770,48 @@ impl<'a> Cx<'a> {
         Ok(matches!(self.val(value)?.unpack(), V::Array(_)).then_some(Array(value)))
     }
 
-    /// `value` as an `ArrayBuffer`, if it is one.
+    /// `value` as an `ArrayBuffer` or a `SharedArrayBuffer`, if it is one.
     pub fn as_array_buffer(&self, value: JsValue) -> Result<Option<ArrayBuffer>, Throw> {
         let val = self.val(value)?;
         Ok(self.vm.heap.buffer_len(val).map(|_| ArrayBuffer(value)))
+    }
+
+    /// Whether `buffer` is a `SharedArrayBuffer`.
+    pub fn is_shared(&self, buffer: ArrayBuffer) -> Result<bool, Throw> {
+        Ok(self.vm.heap.is_shared_buffer(self.val(buffer)?))
+    }
+
+    /// Whether `buffer` was detached.
+    pub fn is_detached(&self, buffer: ArrayBuffer) -> Result<bool, Throw> {
+        Ok(self.vm.heap.buffer_detached(self.val(buffer)?) == Some(true))
+    }
+
+    /// Whether `buffer` can be detached: not a `SharedArrayBuffer`, nor a
+    /// `WebAssembly.Memory`'s.
+    pub fn is_detachable(&self, buffer: ArrayBuffer) -> Result<bool, Throw> {
+        let val = self.val(buffer)?;
+        Ok(!self.vm.heap.is_shared_buffer(val) && self.vm.heap.buffer_moves(val) != Some(Moves::Nowhere))
+    }
+
+    /// What `value` shows of its buffer, if it is a typed array or a `DataView`.
+    pub fn as_view(&self, value: JsValue) -> Result<Option<ViewInfo>, Throw> {
+        let Some(view) = self.vm.heap.view(self.val(value)?) else { return Ok(None) };
+        let gone = self.vm.heap.view_out_of_bounds(&view);
+        Ok(Some(ViewInfo {
+            kind: ElementKind::from_code(view.kind),
+            buffer: ArrayBuffer(self.handle(view.buffer)),
+            offset: if gone { 0 } else { view.offset as usize },
+            length: if gone { 0 } else { view.length as usize },
+        }))
+    }
+
+    /// A new view as `view` says: a typed array, or with no kind a `DataView`. It inherits
+    /// from `proto`, or as its class says. The buffer has to hold it.
+    pub fn new_view(&mut self, view: ViewInfo, proto: Option<JsValue>) -> Result<JsValue, Throw> {
+        let buffer = self.val(view.buffer)?;
+        let proto = proto.map(|proto| self.val(proto)).transpose()?;
+        let made = self.vm.heap.host_view(view.kind, buffer, view.offset, view.length, proto)?;
+        Ok(self.handle(made.ok_or_else(no_prelude)?))
     }
 
     /// `value` as a typed array of `T`s, if it is one: a `Float32Array` for `f32`.
@@ -763,24 +825,28 @@ impl<'a> Cx<'a> {
         Ok(self.vm.heap.typed_array(val).map(|(_, kind)| kind))
     }
 
+    /// A new `ArrayBuffer`, or `SharedArrayBuffer`, of `len` zero bytes.
+    pub fn new_buffer(&mut self, len: usize, shared: bool) -> Result<ArrayBuffer, Throw> {
+        let buffer = self.vm.heap.host_buffer(len, shared)?.ok_or_else(no_prelude)?;
+        Ok(ArrayBuffer(self.handle(buffer)))
+    }
+
     /// A new `ArrayBuffer` holding a copy of `bytes`.
     pub fn new_array_buffer(&mut self, bytes: &[u8]) -> Result<ArrayBuffer, Throw> {
-        let buffer = self.vm.heap.host_buffer(bytes.len())?.ok_or_else(no_prelude)?;
-        if let Some(out) = self.vm.heap.buffer_bytes_mut(buffer) {
-            out.copy_from_slice(bytes);
-        }
-        Ok(ArrayBuffer(self.handle(buffer)))
+        let buffer = self.new_buffer(bytes.len(), false)?;
+        self.bytes_mut(buffer)?.copy_from_slice(bytes);
+        Ok(buffer)
     }
 
     /// A new typed array of `T`s (a `Float32Array` for `f32`) holding a copy of `items`,
     /// over a new buffer of its own.
     pub fn new_typed_array<T: Element>(&mut self, items: &[T]) -> Result<TypedArray<T>, Throw> {
         let bytes: &[u8] = bytemuck::cast_slice(items);
-        let buffer = self.vm.heap.host_buffer(bytes.len())?.ok_or_else(no_prelude)?;
+        let buffer = self.vm.heap.host_buffer(bytes.len(), false)?.ok_or_else(no_prelude)?;
         if let Some(out) = self.vm.heap.buffer_bytes_mut(buffer) {
             out.copy_from_slice(bytes);
         }
-        let array = self.vm.heap.host_view(T::KIND, buffer, items.len())?.ok_or_else(no_prelude)?;
+        let array = self.vm.heap.host_view(Some(T::KIND), buffer, 0, items.len(), None)?.ok_or_else(no_prelude)?;
         Ok(TypedArray::new(self.handle(array)))
     }
 
@@ -791,9 +857,19 @@ impl<'a> Cx<'a> {
 
     /// A new `ArrayBuffer` on `region`, which it does not copy.
     pub fn new_region_buffer(&mut self, region: vela_sys::region::Region) -> Result<ArrayBuffer, Throw> {
-        let buffer = self.vm.heap.host_buffer(0)?.ok_or_else(no_prelude)?;
-        self.vm.heap.buffer_place(buffer, region)?;
-        Ok(ArrayBuffer(self.handle(buffer)))
+        let buffer = self.new_buffer(0, false)?;
+        self.move_buffer(buffer, region)?;
+        Ok(buffer)
+    }
+
+    /// A new `ArrayBuffer`, or `SharedArrayBuffer`, on `region`, memory of an addon that goes
+    /// when the buffer does: the collector counts it, and no message moves it.
+    pub fn new_outside_buffer(&mut self, region: vela_sys::region::Region, shared: bool) -> Result<ArrayBuffer, Throw> {
+        let buffer = self.new_buffer(0, shared)?;
+        self.move_buffer(buffer, region)?;
+        let val = self.val(buffer)?;
+        self.vm.heap.buffer_outside(val);
+        Ok(buffer)
     }
 
     /// Puts `buffer` on `region`: a resizable one whose memory grew. Its views follow.

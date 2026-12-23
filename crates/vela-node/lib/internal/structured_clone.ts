@@ -9,6 +9,7 @@ import {
 } from 'node:internal/per_context/domexception';
 import type { MessagePort, PortTransfer } from 'node:internal/worker/io';
 import { cloneBlob, isBlob } from 'node:internal/blob';
+import { isMarkedAsUntransferable } from 'node:internal/buffer';
 import { cloneX509Certificate, isX509Certificate } from 'node:internal/crypto/x509';
 import { isURLInstance, isURLSearchParamsInstance } from 'node:internal/url';
 import { isHeaders } from 'node:internal/fetch';
@@ -127,7 +128,7 @@ export interface StructuredSerializeOptions {
 
 declare function __vela_native(name: 'bufferDetach', buffer: ArrayBuffer): void;
 declare function __vela_native(name: 'bufferDetached', buffer: ArrayBuffer): number;
-declare function __vela_native(name: 'bufferPinned', buffer: ArrayBuffer): number;
+declare function __vela_native(name: 'bufferMoves', buffer: ArrayBuffer): number;
 declare function __vela_native(name: 'bufferCopy', source: ArrayBuffer, from: number, target: ArrayBuffer, to: number, count: number): void;
 declare function __vela_native(name: 'bufferShare', source: SharedArrayBuffer, target: SharedArrayBuffer): void;
 declare function __vela_native(name: 'viewKind', view: object): number;
@@ -561,6 +562,7 @@ function readTransfer(options: object): Transfer {
         `Failed to execute 'structuredClone': transfer in Options[${i}] is not an object.`,
       );
     }
+    if (isMarkedAsUntransferable(item)) throw dataCloneError('Cannot transfer object of unsupported type.');
     const move = (item as Partial<HostObject>)[messaging_transfer_symbol] !== undefined
       ? (item as HostObject)[messaging_transfer_symbol]()
       : undefined;
@@ -573,7 +575,7 @@ function readTransfer(options: object): Transfer {
       continue;
     }
     if (!isArrayBuffer(item)) throw dataCloneError('Found invalid value in transferList.');
-    if (__vela_native('bufferDetached', item) === 1 || __vela_native('bufferPinned', item) === 1) {
+    if (__vela_native('bufferDetached', item) === 1 || __vela_native('bufferMoves', item) !== 0) {
       throw dataCloneError('Cannot transfer object of unsupported type.');
     }
     if (seen.has(item)) throw dataCloneError('Transfer list contains duplicate ArrayBuffer');

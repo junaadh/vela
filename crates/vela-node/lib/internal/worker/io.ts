@@ -11,6 +11,7 @@ import {
   kNewListener,
   kRemoveListener,
 } from 'node:internal/event_target';
+import { isMarkedAsUntransferable, markAsUntransferable } from 'node:internal/buffer';
 import { inspect } from 'node:internal/util/inspect';
 import { adjustKeepAlive } from 'vela:node/process';
 import { createMessageEvent, type MessageEvent } from 'node:internal/events/websocket';
@@ -54,21 +55,9 @@ function iterableList(value: unknown, message: string): unknown[] {
   }
 }
 
-const untransferableObjects = new SafeWeakSet<object>();
 const uncloneableObjects = new SafeWeakSet<object>();
 
-export function markAsUntransferable(value: unknown): void {
-  if ((typeof value === 'object' && value !== null) || typeof value === 'function') {
-    untransferableObjects.add(value as object);
-  }
-}
-
-export function isMarkedAsUntransferable(value: unknown): boolean {
-  if ((typeof value === 'object' && value !== null) || typeof value === 'function') {
-    return untransferableObjects.has(value as object);
-  }
-  return false;
-}
+export { isMarkedAsUntransferable, markAsUntransferable };
 
 export function markAsUncloneable(value: unknown): void {
   if ((typeof value === 'object' && value !== null) || typeof value === 'function') {
@@ -227,15 +216,6 @@ export class MessagePort extends NodeEventTarget {
         }
       } else {
         throw transferTypeError('Optional transferList argument must be an iterable');
-      }
-    }
-    if (transferList) {
-      for (let i = 0; i < transferList.length; i++) {
-        if (isMarkedAsUntransferable(transferList[i])) {
-          const err = new Error('Cannot transfer object of unsupported type.') as Error & { code?: string };
-          err.code = 'ERR_TRANSFERRING_EXTERNALIZED_SHAREDARRAYBUFFER';
-          throw err;
-        }
       }
     }
     // Sent to its own other end: the channel is gone, and the message with it.

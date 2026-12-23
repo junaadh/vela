@@ -20,6 +20,8 @@ use vela_sys::shared::{SharedBytes, Ticket, Update, update as atomics};
 
 /// `ObjectRec::host` of an `ArrayBuffer`: its index in [Buffers::buffers].
 pub(crate) const BUFFER_TAG: u32 = 0x4000_0000;
+/// Of a `SharedArrayBuffer`: an index there too.
+const SHARED_TAG: u32 = 0xC000_0000;
 /// `ObjectRec::host` of a view: its index in [Buffers::views].
 pub(crate) const VIEW_TAG: u32 = 0x8000_0000;
 /// The bits that tell what `ObjectRec::host` names; host values have none set.
@@ -27,6 +29,11 @@ pub(crate) const TAG_MASK: u32 = 0xC000_0000;
 
 /// The kind of a view that is a `DataView`: it has no elements.
 pub(crate) const DATA_VIEW: u8 = 255;
+
+/// Prototypes in [super::TYPED_PROTOS], where a typed array's is at its kind.
+const BUFFER_PROTO: u8 = 12;
+const SHARED_PROTO: u8 = 13;
+const DATA_VIEW_PROTO: u8 = 14;
 
 /// The largest buffer, in bytes.
 const MAX_BYTES: usize = 1 << 31;
@@ -303,6 +310,17 @@ pub(crate) fn f16_to_f64(half: u16) -> f64 {
     }
 }
 
+/// Where a program may move a buffer's bytes: `bufferMoves` gives the prelude the number.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Moves {
+    #[default]
+    Anywhere,
+    /// Memory of an addon: `transfer()` moves it, but no message does.
+    Here,
+    /// A `WebAssembly.Memory`'s, which only its owner detaches.
+    Nowhere,
+}
+
 /// One buffer's bytes.
 #[derive(Default)]
 struct Buffer {
@@ -312,10 +330,13 @@ struct Buffer {
     len: usize,
     /// Set by `buffer_detach`. A zero-length buffer that was never detached is not detached.
     detached: bool,
-    /// A `WebAssembly.Memory` buffer: a program cannot transfer it. `buffer_detach` still can.
-    undetachable: bool,
+    moves: Moves,
+    /// How much of an addon's memory it holds, which the collector should know of.
+    outside: usize,
     /// How many `ArrayBuffer`/`SharedArrayBuffer` objects name this storage.
     refs: u32,
+    /// How many views there are of it: what changes them looks for no more.
+    views: u32,
 }
 
 impl Buffer {
@@ -348,9 +369,16 @@ pub(crate) struct View {
     /// Its elements (a `DataView`'s bytes). A length-tracking view recomputes this
     /// when its buffer is resized.
     pub length: u32,
-    /// The length it was made with, or `None` when it follows a resizable buffer's length.
-    pub fixed: Option<u32>,
+    /// Which of [Buffers::buffers] its buffer names.
+    store: u32,
+    /// The length it was made with.
+    made: u32,
+    /// Whether it follows a resizable buffer's length instead.
+    tracks: bool,
 }
+
+// It is looked up for each element that is read.
+const _: () = assert!(size_of::<Option<View>>() == 32);
 
 #[derive(Default)]
 pub(crate) struct Buffers {
@@ -360,6 +388,8 @@ pub(crate) struct Buffers {
     free_views: Vec<u32>,
     /// Bytes held by live buffers.
     bytes: usize,
+    /// Bytes of addons that live buffers keep.
+    outside: usize,
 }
 
 impl Buffers {
@@ -369,6 +399,7 @@ impl Buffers {
         self.views.clear();
         self.free_views.clear();
         self.bytes = 0;
+        self.outside = 0;
     }
 
     /// Frees what `host` (an object's `ObjectRec::host`) names, if it is a buffer or a
@@ -376,7 +407,7 @@ impl Buffers {
     pub(crate) fn release(&mut self, host: u32) {
         let index = host & !TAG_MASK;
         match host & TAG_MASK {
-            BUFFER_TAG => {
+            BUFFER_TAG | SHARED_TAG => {
                 let Some(slot) = self.buffers.get_mut(index as usize) else {
                     return;
                 };
@@ -391,13 +422,15 @@ impl Buffers {
                     return;
                 };
                 self.bytes -= buffer.words.len() * 8;
+                self.outside -= buffer.outside;
                 self.free_buffers.push(index);
             }
             VIEW_TAG => {
-                if let Some(slot) = self.views.get_mut(index as usize)
-                    && slot.take().is_some()
-                {
+                if let Some(view) = self.views.get_mut(index as usize).and_then(Option::take) {
                     self.free_views.push(index);
+                    if let Some(Some(buffer)) = self.buffers.get_mut(view.store as usize) {
+                        buffer.views -= 1;
+                    }
                 }
             }
             _ => {}
@@ -419,7 +452,7 @@ impl Buffers {
     }
 
     pub(crate) fn bytes(&self) -> usize {
-        self.bytes + self.views.len() * size_of::<View>()
+        self.bytes + self.outside + self.views.len() * size_of::<View>()
     }
 }
 
@@ -446,7 +479,12 @@ impl Heap {
 
     fn buffer_index(&self, value: Val) -> Option<u32> {
         let host = self.host_of(value)?;
-        (host & TAG_MASK == BUFFER_TAG).then_some(host & !TAG_MASK)
+        matches!(host & TAG_MASK, BUFFER_TAG | SHARED_TAG).then_some(host & !TAG_MASK)
+    }
+
+    /// Whether `value` is a `SharedArrayBuffer`.
+    pub(crate) fn is_shared_buffer(&self, value: Val) -> bool {
+        self.host_of(value).is_some_and(|host| host & TAG_MASK == SHARED_TAG)
     }
 
     pub(crate) fn view(&self, value: Val) -> Option<View> {
@@ -478,8 +516,8 @@ impl Heap {
         Ok(())
     }
 
-    /// Makes `target` an `ArrayBuffer` of `len` zero bytes.
-    pub(crate) fn buffer_new(&mut self, target: Val, len: f64) -> Result<(), RunError> {
+    /// Makes `target` an `ArrayBuffer`, or a `SharedArrayBuffer`, of `len` zero bytes.
+    pub(crate) fn buffer_new(&mut self, target: Val, len: f64, shared: bool) -> Result<(), RunError> {
         if !(0.0..=MAX_BYTES as f64).contains(&len) {
             return Err(RunError::Thrown {
                 kind: crate::api::ErrorKind::RangeError,
@@ -497,7 +535,7 @@ impl Heap {
         words.resize(len.div_ceil(8), 0);
         self.buffers.bytes += words.len() * 8;
         self.allocated += words.len() * 8;
-        let buffer = Buffer { words, region: None, len, detached: false, undetachable: false, refs: 1 };
+        let buffer = Buffer { words, len, refs: 1, ..Buffer::default() };
         let index = match self.buffers.free_buffers.pop() {
             Some(index) => {
                 self.buffers.buffers[index as usize] = Some(buffer);
@@ -508,7 +546,7 @@ impl Heap {
                 (self.buffers.buffers.len() - 1) as u32
             }
         };
-        self.attach_host(target, BUFFER_TAG | index)
+        self.attach_host(target, if shared { SHARED_TAG } else { BUFFER_TAG } | index)
     }
 
     /// Resize a resizable `ArrayBuffer`. Length-tracking views follow the new length.
@@ -571,24 +609,25 @@ impl Heap {
         Ok(())
     }
 
+    /// Runs `f` on each view of buffer `index`.
+    fn views_of(&mut self, index: u32, mut f: impl FnMut(&mut View)) {
+        let Some(Some(buffer)) = self.buffers.buffers.get(index as usize) else { return };
+        // The newest come last.
+        let views = self.buffers.views.iter_mut().rev().flatten().filter(|view| view.store == index);
+        views.take(buffer.views as usize).for_each(&mut f);
+    }
+
     /// The views of buffer `index`, which now has `len` bytes, get the length that fits.
     fn views_fit(&mut self, index: u32, len: usize) {
-        for i in 0..self.buffers.views.len() {
-            let Some(view) = self.buffers.views[i] else { continue };
-            if self.buffer_index(view.buffer) != Some(index) {
-                continue;
-            }
+        self.views_of(index, |view| {
             let size = ElementKind::from_code(view.kind).map_or(1, ElementKind::size);
             let room = len.checked_sub(view.offset as usize).map(|bytes| bytes / size);
-            let length = match (view.fixed, room) {
-                (Some(fixed), Some(room)) if fixed as usize <= room => fixed,
-                (None, Some(room)) => room as u32,
+            view.length = match (view.tracks, room) {
+                (false, Some(room)) if view.made as usize <= room => view.made,
+                (true, Some(room)) => room as u32,
                 _ => 0,
             };
-            if let Some(slot) = self.buffers.views[i].as_mut() {
-                slot.length = length;
-            }
-        }
+        });
     }
 
     /// Puts `ArrayBuffer` `value` on `region` in place of the bytes it has; its views follow.
@@ -611,6 +650,19 @@ impl Heap {
         Ok(())
     }
 
+    /// Says that the region `value` was placed on is an addon's memory, which goes when
+    /// the buffer does.
+    pub(crate) fn buffer_outside(&mut self, value: Val) {
+        let shared = self.is_shared_buffer(value);
+        let buffer = self.buffer_index(value).and_then(|index| self.buffers.buffers.get_mut(index as usize)?.as_mut());
+        if let Some(buffer) = buffer {
+            buffer.outside = buffer.len;
+            buffer.moves = if shared { Moves::Anywhere } else { Moves::Here };
+            self.buffers.outside += buffer.len;
+            self.allocated += buffer.len;
+        }
+    }
+
     /// Detach `ArrayBuffer` `value`: its length becomes 0 and every view of it is empty.
     /// `structuredClone`'s transfer list does this after the copy is made. Not a buffer: nothing.
     pub(crate) fn buffer_detach(&mut self, value: Val) {
@@ -622,6 +674,7 @@ impl Heap {
                 let words = buffer.words.len() * 8;
                 buffer.words.clear();
                 buffer.region = None;
+                self.buffers.outside -= std::mem::take(&mut buffer.outside);
                 buffer.len = 0;
                 buffer.detached = true;
                 words
@@ -629,15 +682,7 @@ impl Heap {
             _ => 0,
         };
         self.buffers.bytes = self.buffers.bytes.saturating_sub(freed);
-        for i in 0..self.buffers.views.len() {
-            let Some(view) = self.buffers.views[i] else { continue };
-            if self.buffer_index(view.buffer) != Some(index) {
-                continue;
-            }
-            if let Some(slot) = self.buffers.views[i].as_mut() {
-                slot.length = 0;
-            }
-        }
+        self.views_of(index, |view| view.length = 0);
     }
 
     /// Makes `target` name the same bytes as `source`. `structuredClone` of a
@@ -654,12 +699,24 @@ impl Heap {
             };
             buffer.refs = buffer.refs.saturating_add(1);
         }
+        let mut views = 0;
+        self.views_of(target_index, |view| {
+            if view.buffer == target {
+                view.store = source_index;
+                views += 1;
+            }
+        });
+        for (index, delta) in [(target_index, -views), (source_index, views)] {
+            if let Some(Some(buffer)) = self.buffers.buffers.get_mut(index as usize) {
+                buffer.views = buffer.views.saturating_add_signed(delta);
+            }
+        }
         self.buffers.release(BUFFER_TAG | target_index);
         let V::Object(object) = target.unpack() else {
             return Err(RunError::Fault(Fault::NotObject));
         };
         let rec = self.objects.get_mut(object).ok_or(Fault::NotObject)?;
-        rec.host = BUFFER_TAG | source_index;
+        rec.host = rec.host & TAG_MASK | source_index;
         Ok(())
     }
 
@@ -777,7 +834,7 @@ impl Heap {
 
     /// Whether view `value` follows its buffer's length.
     pub(crate) fn view_tracks(&self, value: Val) -> bool {
-        self.view(value).is_some_and(|view| view.fixed.is_none())
+        self.view(value).is_some_and(|view| view.tracks)
     }
 
     /// The byte length of `ArrayBuffer` `value`.
@@ -792,20 +849,20 @@ impl Heap {
         Some(self.buffers.buffers.get(index as usize)?.as_ref()?.detached)
     }
 
-    /// Marks `ArrayBuffer` `value` so a program cannot transfer it. Not a buffer: nothing.
+    /// Marks `ArrayBuffer` `value` so a program cannot detach it. Not a buffer: nothing.
     pub(crate) fn buffer_pin(&mut self, value: Val) {
         let Some(index) = self.buffer_index(value) else {
             return;
         };
         if let Some(Some(buffer)) = self.buffers.buffers.get_mut(index as usize) {
-            buffer.undetachable = true;
+            buffer.moves = Moves::Nowhere;
         }
     }
 
-    /// Whether `ArrayBuffer` `value` is a `WebAssembly.Memory` buffer.
-    pub(crate) fn buffer_pinned(&self, value: Val) -> Option<bool> {
+    /// Where a program may move `ArrayBuffer` `value`.
+    pub(crate) fn buffer_moves(&self, value: Val) -> Option<Moves> {
         let index = self.buffer_index(value)?;
-        Some(self.buffers.buffers.get(index as usize)?.as_ref()?.undetachable)
+        Some(self.buffers.buffers.get(index as usize)?.as_ref()?.moves)
     }
 
     /// The bytes of `ArrayBuffer` `value`.
@@ -879,13 +936,13 @@ impl Heap {
                 let Some(Some(src)) = self.buffers.buffers.get_mut(source_index as usize) else {
                     return Err(bad());
                 };
-                (std::mem::take(&mut src.words), src.region.take())
+                (std::mem::take(&mut src.words), src.region.take(), std::mem::take(&mut src.outside))
             };
             let Some(Some(dst)) = self.buffers.buffers.get_mut(target_index as usize) else {
                 return Err(bad());
             };
             let dropped = dst.words.len() * 8;
-            (dst.words, dst.region) = moved;
+            (dst.words, dst.region, dst.outside) = moved;
             dst.len = new_len;
             self.buffers.bytes = self.buffers.bytes.saturating_sub(dropped);
         } else if source_index != target_index {
@@ -903,25 +960,14 @@ impl Heap {
         if self.buffer_detached(view.buffer) == Some(true) {
             return true;
         }
-        match view.fixed {
-            Some(fixed) => view.length != fixed,
-            None => self.buffer_len(view.buffer).is_none_or(|len| view.offset as usize > len),
+        if view.tracks {
+            return self.buffer_len(view.buffer).is_none_or(|len| view.offset as usize > len);
         }
+        view.length != view.made
     }
 
-    /// Makes `target` a view of `kind` over `buffer`, checked by the prelude.
-    pub(crate) fn view_new(
-        &mut self,
-        target: Val,
-        kind: u8,
-        buffer: Val,
-        offset: f64,
-        length: f64,
-    ) -> Result<(), RunError> {
-        self.view_make(target, kind, buffer, offset, length, false)
-    }
-
-    /// [Self::view_new]; with `track`, the view follows its buffer's length.
+    /// Makes `target` a view of `kind` over `buffer`, checked by the prelude; with `track`,
+    /// it follows its buffer's length.
     pub(crate) fn view_make(
         &mut self,
         target: Val,
@@ -931,25 +977,34 @@ impl Heap {
         length: f64,
         track: bool,
     ) -> Result<(), RunError> {
-        let size = ElementKind::from_code(kind).map_or(1, ElementKind::size);
-        let total = self
-            .buffer_len(buffer)
-            .ok_or(Fault::NotArrayBuffer)?;
         if self.buffer_detached(buffer) == Some(true) {
             return Err(RunError::Thrown {
                 kind: crate::api::ErrorKind::TypeError,
                 message: "Cannot perform Construct on a detached ArrayBuffer".into(),
             });
         }
+        self.view_place(target, kind, buffer, offset, length, track)
+    }
+
+    /// [Self::view_make], on a detached buffer too, as only a host does.
+    fn view_place(&mut self, target: Val, kind: u8, buffer: Val, offset: f64, length: f64, track: bool) -> Result<(), RunError> {
+        let size = ElementKind::from_code(kind).map_or(1, ElementKind::size);
+        let total = self.buffer_len(buffer).ok_or(Fault::NotArrayBuffer)?;
         if offset < 0.0 || length < 0.0 || offset as usize + length as usize * size > total {
             return Err(RunError::Fault(Fault::ViewRange));
         }
+        let store = self.buffer_index(buffer).ok_or(Fault::NotArrayBuffer)?;
+        if let Some(Some(buffer)) = self.buffers.buffers.get_mut(store as usize) {
+            buffer.views += 1;
+        }
         let view = View {
             buffer,
+            store,
             kind,
             offset: offset as u32,
             length: length as u32,
-            fixed: (!track).then_some(length as u32),
+            made: length as u32,
+            tracks: track,
         };
         let index = match self.buffers.free_views.pop() {
             Some(index) => {
@@ -985,36 +1040,39 @@ impl Heap {
         }
     }
 
-    /// Prototype `at` of [super::TYPED_PROTOS]: 0 for `ArrayBuffer`, then by kind.
+    /// Prototype `at` of [super::TYPED_PROTOS].
     fn typed_proto(&self, at: u8) -> Option<Val> {
         let protos = self.intrinsics[super::TYPED_PROTOS];
         self.element(protos, Val::num(f64::from(at)))
             .filter(|proto| matches!(proto.unpack(), V::Object(_)))
     }
 
-    /// A new `ArrayBuffer` of `len` zero bytes, for the host; `None` before the prelude
-    /// has registered the classes.
-    pub(crate) fn host_buffer(&mut self, len: usize) -> Result<Option<Val>, RunError> {
-        let Some(proto) = self.typed_proto(0) else {
+    /// A new `ArrayBuffer`, or `SharedArrayBuffer`, of `len` zero bytes, for the host;
+    /// `None` before the prelude has registered the classes.
+    pub(crate) fn host_buffer(&mut self, len: usize, shared: bool) -> Result<Option<Val>, RunError> {
+        let Some(proto) = self.typed_proto(if shared { SHARED_PROTO } else { BUFFER_PROTO }) else {
             return Ok(None);
         };
         let buffer = self.new_object_proto(proto)?;
-        self.buffer_new(buffer, len as f64)?;
+        self.buffer_new(buffer, len as f64, shared)?;
         Ok(Some(buffer))
     }
 
-    /// A new typed array of `kind` over all of `buffer` (`len` elements), for the host.
+    /// A new typed array of `kind`, or `DataView`, of `length` elements at `offset` in
+    /// `buffer`, for the host. It inherits from `proto`, or as its class says.
     pub(crate) fn host_view(
         &mut self,
-        kind: ElementKind,
+        kind: Option<ElementKind>,
         buffer: Val,
-        len: usize,
+        offset: usize,
+        length: usize,
+        proto: Option<Val>,
     ) -> Result<Option<Val>, RunError> {
-        let Some(proto) = self.typed_proto(1 + kind.code()) else {
+        let Some(proto) = proto.or_else(|| self.typed_proto(kind.map_or(DATA_VIEW_PROTO, ElementKind::code))) else {
             return Ok(None);
         };
         let view = self.new_object_proto(proto)?;
-        self.view_new(view, kind.code(), buffer, 0.0, len as f64)?;
+        self.view_place(view, kind.map_or(DATA_VIEW, ElementKind::code), buffer, offset as f64, length as f64, false)?;
         Ok(Some(view))
     }
 

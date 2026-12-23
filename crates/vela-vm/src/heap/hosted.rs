@@ -119,6 +119,14 @@ impl Heap {
         Ok(value.downcast().expect("checked above"))
     }
 
+    /// The `T` `object` carries, in place, unless a call in progress took it out.
+    pub(crate) fn hosted<T: Any>(&self, object: Val) -> Option<&T> {
+        match self.hosted.slots.get(self.host_slot(object)? as usize)? {
+            Slot::Value(value) => value.downcast_ref(),
+            _ => None,
+        }
+    }
+
     /// Puts back what [Heap::take_hosted] took from `object`.
     pub(crate) fn put_back<T: Any>(&mut self, object: Val, value: Box<T>) {
         if let Some(slot) = self.host_slot(object)

@@ -48,8 +48,10 @@ const {
 } = codes;
 
 // Vela: Node marks an untransferable object with a private symbol
-// (`untransferable_object_private_symbol`); a weak set keeps the mark as invisibly.
+// (`untransferable_object_private_symbol`); a weak set keeps the mark as invisibly. The
+// VM knows the buffers that are on an addon's memory: `bufferMoves` gives 1 for them.
 const untransferableObjects: WeakSet<object> = new SafeWeakSet();
+declare function __vela_native(name: 'bufferMoves', buffer: unknown): number;
 
 /** Any value, as `+ ''` takes it (TypeScript's `unknown`, spelt so it can be added to). */
 export type AnyValue = {} | null | undefined;
@@ -1242,7 +1244,8 @@ function isMarkedAsUntransferable(obj: unknown): boolean {
   if (obj == null)
     return false;
   // Private symbols are not inherited.
-  return (typeof obj === 'object' || typeof obj === 'function') && untransferableObjects.has(obj);
+  return (typeof obj === 'object' || typeof obj === 'function') &&
+    (untransferableObjects.has(obj) || __vela_native('bufferMoves', obj) === 1);
 }
 
 function createUnsafeBuffer(size: number): FastBuffer {

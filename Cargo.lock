@@ -2990,6 +2990,7 @@ dependencies = [
  "num-bigint",
  "num-traits",
  "vela-host",
+ "vela-sys",
  "vela-vm",
 ]
 

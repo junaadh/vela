@@ -1209,8 +1209,6 @@ pub struct Registry {
     futures: RefCell<Futures>,
     /// Counts runs, so that a completion from an earlier one is told apart.
     run: std::cell::Cell<u32>,
-    /// The bodies of functions made with `Cx::new_function`, by id.
-    natives: RefCell<Vec<vela_vm::NativeFn>>,
     /// Modules given as source text ([Registry::add_source]), by name.
     texts: BTreeMap<String, Cow<'static, str>>,
     /// Those of `texts` that name `ArrayBuffer` or a typed array (see
@@ -1235,7 +1233,6 @@ impl Default for Registry {
             receiver,
             futures: RefCell::default(),
             run: std::cell::Cell::new(0),
-            natives: RefCell::default(),
             texts: BTreeMap::new(),
             buffer_texts: BTreeSet::new(),
         }
@@ -2262,18 +2259,6 @@ impl Host for Registry {
 
     fn interrupted(&self) -> bool {
         self.interrupt_requested() || WATCH.get().stops() || self.interrupt_check.as_ref().is_some_and(|check| check())
-    }
-
-    fn add_native(&self, body: vela_vm::NativeFn) -> Option<u32> {
-        let mut natives = self.natives.borrow_mut();
-        let id = u32::try_from(natives.len()).ok()?;
-        natives.push(body);
-        Some(id)
-    }
-
-    fn native(&self, id: u32) -> Option<vela_vm::NativeFn> {
-        // A clone of the `Rc`: the body may make functions itself while it runs.
-        self.natives.borrow().get(id as usize).cloned()
     }
 }
 

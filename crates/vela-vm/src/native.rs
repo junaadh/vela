@@ -240,7 +240,8 @@ natives! {
     BUFFER_DETACH = "bufferDetach",
     BUFFER_DETACHED = "bufferDetached",
     BUFFER_PIN = "bufferPin",
-    BUFFER_PINNED = "bufferPinned",
+    BUFFER_MOVES = "bufferMoves",
+    BUFFER_SHARED = "bufferShared",
     BUFFER_RESIZE = "bufferResize",
     BUFFER_COPY = "bufferCopy",
     BUFFER_SHARE = "bufferShare",
@@ -795,7 +796,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             heap.end_task(arg(0));
             Ok(Val::UNDEFINED)
         }
-        id::BUFFER_NEW => heap.buffer_new(arg(0), num(heap, 1)?).map(|()| arg(0)),
+        id::BUFFER_NEW => heap.buffer_new(arg(0), num(heap, 1)?, arg(2) == Val::TRUE).map(|()| arg(0)),
         id::BUFFER_LENGTH => Ok(Val::num(heap.buffer_len(arg(0)).map_or(-1.0, |len| len as f64))),
         id::BUFFER_DETACH => {
             heap.buffer_detach(arg(0));
@@ -810,11 +811,8 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             heap.buffer_pin(arg(0));
             Ok(Val::UNDEFINED)
         }
-        id::BUFFER_PINNED => Ok(Val::num(match heap.buffer_pinned(arg(0)) {
-            Some(true) => 1.0,
-            Some(false) => 0.0,
-            None => -1.0,
-        })),
+        id::BUFFER_MOVES => Ok(Val::num(f64::from(heap.buffer_moves(arg(0)).unwrap_or_default() as u8))),
+        id::BUFFER_SHARED => Ok(Val::bool(heap.is_shared_buffer(arg(0)))),
         id::BUFFER_RESIZE => heap.buffer_resize(arg(0), num(heap, 1)?).map(|()| Val::UNDEFINED),
         id::BUFFER_COPY => {
             let [from, to, count] = [num(heap, 1)?, num(heap, 3)?, num(heap, 4)?].map(|n| n as usize);

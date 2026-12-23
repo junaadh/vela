@@ -86,9 +86,9 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       isMapIterator: (value: unknown): boolean => hasSlot(value, storeSlot) && ((value as Properties)[kindSlot] as number) % 2 === 1,
       isSetIterator: (value: unknown): boolean => hasSlot(value, storeSlot) && ((value as Properties)[kindSlot] as number) % 2 === 0,
       isArrayBuffer: (value: unknown): boolean =>
-        __vela_native("bufferLength", value) >= 0 && !isSharedBuffer(value),
+        __vela_native("bufferLength", value) >= 0 && !__vela_native("bufferShared", value),
       isAnyArrayBuffer: (value: unknown): boolean => __vela_native("bufferLength", value) >= 0,
-      isSharedArrayBuffer: (value: unknown): boolean => isSharedBuffer(value),
+      isSharedArrayBuffer: (value: unknown): boolean => __vela_native("bufferShared", value),
       isProxy: (value: unknown): boolean => proxyParts(value) !== undefined,
       isExternal: (value: unknown): boolean =>
         value !== null && typeof value === "object" && externalValues.has(value as object),

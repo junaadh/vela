@@ -215,8 +215,9 @@ pub struct Env {
     pub(crate) references: RefCell<Slab<Reference>>,
     pub(crate) instance_data: Cell<(*mut c_void, Option<Key>)>,
     pub(crate) finalizers: RefCell<Finalizers>,
-    /// The function that runs the finalizers that wait. Made with the environment: the
-    /// loop, which calls it, cannot make functions.
+    /// `Buffer.prototype`, once it was needed.
+    pub(crate) buffer_proto: Cell<Option<Root>>,
+    /// The function that runs the finalizers that wait.
     pub(crate) finisher: Root,
     /// The program ended: JavaScript is not called any more.
     pub(crate) closing: Cell<bool>,
@@ -438,23 +439,27 @@ pub(crate) fn native_function(
 }
 
 /// [native_function] for a class's prototype: called on anything but an instance of
-/// `class` (rooted), it throws a TypeError before the addon sees the call, as V8's
-/// signature check does.
+/// `class`, it throws a TypeError before the addon sees the call, as V8's signature check
+/// does.
 pub(crate) fn method(
     env: &Env,
     cx: &mut Cx<'_>,
     name: &str,
     cb: napi_callback,
     data: *mut c_void,
-    class: Option<Root>,
+    class: Option<Handle>,
 ) -> Result<JsValue> {
     let cb = cb.ok_or(Fail::Status(NAPI_INVALID_ARG))?;
     let (env, data) = (env as *const Env as usize, data as usize);
-    let function = cx.new_function(name, 0, move |cx, call| {
-        if let Some(class) = class {
-            let class = cx.rooted(class)?;
+    let checked = class.is_some();
+    let held = match class {
+        Some(class) => cx.handle_at(class)?,
+        None => cx.undefined(),
+    };
+    let function = cx.new_function_with(name, 0, held, move |cx, call| {
+        if checked {
             let object = matches!(cx.kind(call.this)?, Kind::Object | Kind::Array | Kind::Function);
-            if !object || !cx.instance_of(call.this, class)? {
+            if !object || !cx.instance_of(call.this, call.held)? {
                 return Err(Throw::type_error("Illegal invocation"));
             }
         }
@@ -537,8 +542,8 @@ thread_local! {
 }
 
 /// An Error with `code`, thrown.
-fn coded_error(cx: &mut Cx<'_>, message: &str, code: &str) -> Throw {
-    let error = match cx.new_error(ErrorKind::Error, message) {
+fn coded_error(cx: &mut Cx<'_>, kind: ErrorKind, message: &str, code: &str) -> Throw {
+    let error = match cx.new_error(kind, message) {
         Ok(error) => error,
         Err(thrown) => return thrown,
     };
@@ -553,7 +558,7 @@ fn coded_error(cx: &mut Cx<'_>, message: &str, code: &str) -> Throw {
 /// [Env::script] for `napi_run_script`.
 pub fn load(cx: &mut Cx<'_>, path: &str, global: JsValue, node: u32, script: Script) -> std::result::Result<JsValue, Throw> {
     let Ok(c_path) = CString::new(path) else {
-        return Err(coded_error(cx, &format!("invalid path: {path}"), "ERR_DLOPEN_FAILED"));
+        return Err(coded_error(cx, ErrorKind::Error, &format!("invalid path: {path}"), "ERR_DLOPEN_FAILED"));
     };
     // SAFETY: a NUL-terminated path; what loading runs is the addon's.
     let library = unsafe { dlopen(c_path.as_ptr(), RTLD_LAZY) };
@@ -567,7 +572,7 @@ pub fn load(cx: &mut Cx<'_>, path: &str, global: JsValue, node: u32, script: Scr
                 std::ffi::CStr::from_ptr(message).to_string_lossy().into_owned()
             }
         };
-        return Err(coded_error(cx, &why, "ERR_DLOPEN_FAILED"));
+        return Err(coded_error(cx, ErrorKind::Error, &why, "ERR_DLOPEN_FAILED"));
     }
     let registered = REGISTERING.with(|cell| cell.replace(std::ptr::null_mut()));
     if !registered.is_null() {
@@ -624,6 +629,7 @@ pub fn load(cx: &mut Cx<'_>, path: &str, global: JsValue, node: u32, script: Scr
         escaped: RefCell::default(),
         external_memory: Cell::new(0),
         completer: Cell::new(None),
+        buffer_proto: Cell::new(None),
         finisher,
         closing: Cell::new(false),
     }));

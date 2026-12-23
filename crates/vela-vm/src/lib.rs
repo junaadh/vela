@@ -72,7 +72,7 @@ pub fn number_text(n: f64) -> String {
 }
 pub use api::{
     Array, ArrayBuffer, Cx, Element, ElementKind, Function, Handle, Invocation, JsString, JsValue, Key, Kind, NativeFn,
-    Object, Root, Throw, TypedArray, Unhosted, WeakRoot, with_utf8,
+    Object, Root, Throw, TypedArray, Unhosted, ViewInfo, WeakRoot, with_utf8,
 };
 use heap::bigint::Arith;
 use table::Table;
@@ -172,15 +172,6 @@ pub trait Host {
     fn interrupted(&self) -> bool {
         false
     }
-    /// Keeps `body`, a function's native code ([Cx::new_function]): the id [Host::native]
-    /// gives it back by, or `None` when this host keeps none.
-    fn add_native(&self, _body: NativeFn) -> Option<u32> {
-        None
-    }
-    /// The body [Host::add_native] kept as `id`.
-    fn native(&self, _id: u32) -> Option<NativeFn> {
-        None
-    }
 }
 
 /// A host behind a reference is a host: what lets the threaded interpreter, which holds
@@ -200,12 +191,6 @@ impl<T: Host + ?Sized> Host for &T {
     }
     fn interrupted(&self) -> bool {
         (**self).interrupted()
-    }
-    fn add_native(&self, body: NativeFn) -> Option<u32> {
-        (**self).add_native(body)
-    }
-    fn native(&self, id: u32) -> Option<NativeFn> {
-        (**self).native(id)
     }
 }
 
@@ -1882,8 +1867,6 @@ impl Vm {
                     fn is_async(&self, id: u32) -> bool { self.0.is_async(id) }
                     fn call_async(&self, id: u32, cx: &mut Cx, args: &[JsValue], slot: u32) -> Result<(), Throw> { self.0.call_async(id, cx, args, slot) }
                     fn interrupted(&self) -> bool { self.0.interrupted() }
-                    fn add_native(&self, body: NativeFn) -> Option<u32> { self.0.add_native(body) }
-                    fn native(&self, id: u32) -> Option<NativeFn> { self.0.native(id) }
                 }
                 self.run::<_, false>(program, func, &DynHost(host), limits, base)
             }
@@ -3020,7 +3003,7 @@ impl Vm {
     }
 
     /// A call of a function with a native body: `vals` is `[callee, this, new.target,
-    /// arguments]`, from `NATIVE`; the callee's one captured cell holds its body's id.
+    /// arguments]`, from `NATIVE`.
     fn native_call<H: Host>(
         &mut self,
         program: &Program,
@@ -3046,7 +3029,8 @@ impl Vm {
         self.run_body(program, host, limits, top, callee, rec, this, new_target, &args)
     }
 
-    /// The native body of `callee`, a closure of `NATIVE`, called.
+    /// The native body of `callee`, a closure of `NATIVE`, called. Its first captured cell
+    /// holds the object that carries the body, its second what the body keeps.
     #[allow(clippy::too_many_arguments)]
     fn run_body(
         &mut self,
@@ -3061,15 +3045,20 @@ impl Vm {
         args: &[JsValue],
     ) -> Result<Val, Throw> {
         let broken = || Throw::Vm(RunError::Fault(Fault::NativeWithoutBody));
-        let cell = *self.heap.captures(rec).and_then(|cells| cells.first()).ok_or_else(broken)?;
-        let id = self.heap.cell_mut(cell).and_then(|value| value.as_num()).ok_or_else(broken)? as u32;
-        let body = host.native(id).ok_or_else(broken)?;
+        let &[carrier, held] = self.heap.captures(rec).ok_or_else(broken)? else {
+            return Err(broken());
+        };
+        let carrier = *self.heap.cell_mut(carrier).ok_or_else(broken)?;
+        let held = *self.heap.cell_mut(held).ok_or_else(broken)?;
+        // A clone of the `Rc`: the function may be collected while its body runs.
+        let body = self.heap.hosted::<NativeFn>(carrier).ok_or_else(broken)?.clone();
         let epoch = self.epoch;
         let handle = |val| JsValue { val, epoch };
         let call = Invocation {
             callee: handle(callee),
             this: handle(this),
             new_target: handle(new_target),
+            held: handle(held),
             args,
         };
         let mut cx = Cx {

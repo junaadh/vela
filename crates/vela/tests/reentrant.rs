@@ -203,3 +203,33 @@ fn nesting_too_deep_is_a_range_error() {
     "#;
     assert_eq!(run(source).unwrap(), Value::from("RangeError: Maximum call stack size exceeded"));
 }
+
+/// The body of a native function goes when the function does, and what the function was
+/// made to keep stays as long as it.
+#[test]
+fn native_bodies_are_collected() {
+    use std::rc::Rc;
+    let kept = Rc::new(());
+    let body = kept.clone();
+    let mut rt = Rt::new();
+    rt.module("host")
+        .function("make", move |cx: &mut Cx, held: JsValue| -> Result<JsValue, Throw> {
+            let counted = body.clone();
+            let function = cx.new_function_with("held", 0, held, move |_, call| {
+                let _ = &counted;
+                Ok(call.held)
+            })?;
+            Ok(function.value())
+        })
+        .unwrap()
+        .function("alive", move |_: &mut Cx| -> Result<f64, Throw> { Ok(Rc::strong_count(&kept) as f64) })
+        .unwrap();
+    rt.set_gc_stress(true);
+    let source = r#"
+        import { make, alive } from "host";
+        let last: any = null;
+        for (let i = 0; i < 50; i++) last = make({ i });
+        [last().i, last() === last(), alive() < 10].join(" ");
+    "#;
+    assert_eq!(rt.run_source("main.ts", source).unwrap(), Value::from("49 true true"));
+}

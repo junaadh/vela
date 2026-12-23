@@ -7,6 +7,7 @@
 //! JavaScript is not called any more. After `process.exit`, or an exception nothing
 //! caught, none of it runs.
 use crate::*;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::{self, Thread};
@@ -55,6 +56,8 @@ struct Finalizer {
     cb: unsafe extern "C" fn(napi_env, *mut c_void, *mut c_void),
     data: *mut c_void,
     hint: *mut c_void,
+    /// It lets go of memory that a buffer is on: the first to run as the program ends.
+    outside: bool,
 }
 
 /// Names a [Finalizer] of an environment, which may have run or been removed since.
@@ -82,6 +85,51 @@ impl Drop for OnDrop {
         // The queue is gone when the thread ends, and nothing would run it.
         let _ = QUEUE.try_with(|queue| queue.borrow_mut().push_back((self.env, self.key)));
     }
+}
+
+/// What an `ArrayBuffer` on memory of an addon keeps of it.
+pub(crate) struct Outside(#[expect(dead_code, reason = "dropped")] Option<OnDrop>);
+
+// SAFETY: it is in a heap, which stays on its thread, so it is dropped there.
+unsafe impl Send for Outside {}
+// SAFETY: it has nothing to call.
+unsafe impl Sync for Outside {}
+
+/// `node_api_noenv_finalize`: it may run at any time, on any thread.
+type NoEnvFinalize = Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>;
+
+/// What a `SharedArrayBuffer` on memory of an addon keeps of it: its number in [SHARED].
+pub(crate) struct OutsideShared(u64);
+
+struct SharedMemory {
+    env: *const Env,
+    cb: unsafe extern "C" fn(*mut c_void, *mut c_void),
+    data: *mut c_void,
+    hint: *mut c_void,
+}
+
+impl SharedMemory {
+    fn let_go(self) {
+        // SAFETY: the addon's finalizer, with the data and hint it gave.
+        unsafe { (self.cb)(self.data, self.hint) };
+    }
+}
+
+impl Drop for OutsideShared {
+    fn drop(&mut self) {
+        // As above, the table may be gone.
+        let memory = SHARED.try_with(|shared| shared.borrow_mut().left.remove(&self.0));
+        if let Ok(Some(memory)) = memory {
+            memory.let_go();
+        }
+    }
+}
+
+/// The memory of addons that `SharedArrayBuffer`s are on, by number.
+#[derive(Default)]
+struct Shared {
+    made: u64,
+    left: BTreeMap<u64, SharedMemory>,
 }
 
 /// What runs as the program ends: Node's cleanup queue.
@@ -129,6 +177,7 @@ thread_local! {
     /// Finalizers to run in the next check phase.
     static QUEUE: RefCell<VecDeque<(*const Env, Key)>> = RefCell::default();
     static CLEANUP: RefCell<Vec<Cleanup>> = RefCell::default();
+    static SHARED: RefCell<Shared> = RefCell::default();
 }
 
 impl Env {
@@ -137,12 +186,12 @@ impl Env {
         cx.rooted(self.global).is_ok()
     }
 
-    fn add_finalizer(&self, cb: napi_finalize, data: *mut c_void, hint: *mut c_void) -> Option<Key> {
+    fn add_finalizer(&self, cb: napi_finalize, data: *mut c_void, hint: *mut c_void, outside: bool) -> Option<Key> {
         let cb = cb?;
         let mut finalizers = self.finalizers.borrow_mut();
         finalizers.made += 1;
         let number = finalizers.made;
-        let at = finalizers.waiting.insert(Finalizer { number, cb, data, hint });
+        let at = finalizers.waiting.insert(Finalizer { number, cb, data, hint, outside });
         Some(Key { at, number })
     }
 
@@ -156,7 +205,24 @@ impl Env {
 
     /// [Env::add_finalizer], to run when what is given is dropped.
     pub(crate) fn on_drop(&self, cb: napi_finalize, data: *mut c_void, hint: *mut c_void) -> Option<OnDrop> {
-        self.add_finalizer(cb, data, hint).map(|key| OnDrop { env: self, key })
+        self.add_finalizer(cb, data, hint, false).map(|key| OnDrop { env: self, key })
+    }
+
+    /// The owner of memory that a buffer is on: `cb` runs once nothing uses it.
+    pub(crate) fn outside(&self, cb: napi_finalize, data: *mut c_void, hint: *mut c_void) -> Arc<Outside> {
+        let key = self.add_finalizer(cb, data, hint, true);
+        Arc::new(Outside(key.map(|key| OnDrop { env: self, key })))
+    }
+
+    /// [Env::outside] for memory that is shared: `cb` runs at once when nothing uses it.
+    pub(crate) fn outside_shared(&self, cb: NoEnvFinalize, data: *mut c_void, hint: *mut c_void) -> Arc<OutsideShared> {
+        SHARED.with_borrow_mut(|shared| {
+            shared.made += 1;
+            if let Some(cb) = cb {
+                shared.left.insert(shared.made, SharedMemory { env: self, cb, data, hint });
+            }
+            Arc::new(OutsideShared(shared.made))
+        })
     }
 
     /// Calls the finalizer `key` names, if it is still to run: what it threw.
@@ -172,12 +238,16 @@ impl Env {
         .map(drop)
     }
 
-    /// Runs all that are left, newest first, as the environment ends.
-    fn finalize_all(&self, cx: &mut Cx<'_>) {
+    /// Runs all that are left, newest first, as the environment ends; or only those of
+    /// memory that buffers are on.
+    fn finalize_all(&self, cx: &mut Cx<'_>, outside: bool) {
         loop {
             let mut left: Vec<Key> = (0..)
                 .zip(&self.finalizers.borrow().waiting.items)
-                .filter_map(|(at, item)| item.as_ref().map(|finalizer| Key { at, number: finalizer.number }))
+                .filter_map(|(at, item)| {
+                    let finalizer = item.as_ref().filter(|finalizer| finalizer.outside || !outside)?;
+                    Some(Key { at, number: finalizer.number })
+                })
                 .collect();
             if left.is_empty() {
                 return;
@@ -217,6 +287,8 @@ pub fn finalizing(cx: &mut Cx<'_>) -> Option<JsValue> {
 
 /// What [Env::finisher] does.
 pub(crate) fn finish_waiting(cx: &mut Cx<'_>) -> std::result::Result<JsValue, Throw> {
+    // In the order they were made: a collection finds what died in any order.
+    QUEUE.with_borrow_mut(|queue| queue.make_contiguous().sort_by_key(|(_, key)| key.number));
     while let Some((env, key)) = QUEUE.with_borrow_mut(VecDeque::pop_front) {
         // SAFETY: environments are never freed.
         let env = unsafe { &*env };
@@ -240,6 +312,13 @@ pub fn close(cx: &mut Cx<'_>) {
             item.env().closing.set(true);
         }
     });
+    let envs = CLEANUP.with_borrow(|cleanup| {
+        let envs = cleanup.iter().rev().filter(|item| matches!(item, Cleanup::Env(_)));
+        envs.map(Cleanup::env).collect::<Vec<_>>()
+    });
+    for env in envs {
+        env.finalize_all(cx, true);
+    }
     let unfinished = Arc::new(Unfinished { count: AtomicUsize::new(0), waiting: thread::current() });
     while let Some(next) = CLEANUP.with_borrow_mut(Vec::pop) {
         let env = next.env();
@@ -265,12 +344,20 @@ pub fn close(cx: &mut Cx<'_>) {
                     std::ptr::null_mut()
                 });
             }
-            Cleanup::Env(_) => env.finalize_all(cx),
+            Cleanup::Env(_) => env.finalize_all(cx, false),
         }
     }
     // As in Node, one that never ends keeps the process.
     while unfinished.count.load(Ordering::Acquire) > 0 {
         thread::park();
+    }
+    // What the heap takes with it.
+    let left = SHARED.with_borrow_mut(|shared| {
+        // SAFETY: environments are never freed.
+        shared.left.extract_if(.., |_, memory| unsafe { &*memory.env }.is_current(cx)).collect::<Vec<_>>()
+    });
+    for (_, memory) in left {
+        memory.let_go();
     }
 }
 
@@ -341,7 +428,7 @@ pub unsafe extern "C" fn napi_remove_async_cleanup_hook(remove_handle: napi_asyn
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_set_instance_data(env: napi_env, data: *mut c_void, finalize_cb: napi_finalize, finalize_hint: *mut c_void) -> napi_status {
     basic(env, |env| {
-        let finalizer = env.add_finalizer(finalize_cb, data, finalize_hint);
+        let finalizer = env.add_finalizer(finalize_cb, data, finalize_hint, false);
         // What it replaces is not finalized.
         if let (_, Some(old)) = env.instance_data.replace((data, finalizer)) {
             env.take_finalizer(old);

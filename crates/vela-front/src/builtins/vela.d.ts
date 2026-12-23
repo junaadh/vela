@@ -229,11 +229,12 @@ declare function __vela_native(name: "collectionPin", store: unknown[], delta: n
 declare function __vela_native(name: "currentRealm"): unknown;
 declare function __vela_native(name: "timersRefed"): number;
 declare function __vela_native(name: "setRealm", context: unknown): void;
-declare function __vela_native(name: "bufferNew", target: object, byteLength: number): object;
+declare function __vela_native(name: "bufferNew", target: object, byteLength: number, shared?: boolean): object;
 declare function __vela_native(name: "bufferLength", value: unknown): number;
 declare function __vela_native(name: "bufferDetached", value: unknown): number;
 declare function __vela_native(name: "bufferPin", buffer: unknown): void;
-declare function __vela_native(name: "bufferPinned", value: unknown): number;
+declare function __vela_native(name: "bufferMoves", value: unknown): number;
+declare function __vela_native(name: "bufferShared", value: unknown): boolean;
 declare function __vela_native(name: "bufferResize", buffer: unknown, byteLength: number): void;
 declare function __vela_native(name: "bufferCopy", source: unknown, from: number, target: unknown, to: number, count: number): void;
 declare function __vela_native(name: "bufferTransfer", source: unknown, target: unknown, byteLength: number): void;

@@ -106,8 +106,6 @@ faults! {
         HandleOutside = "a handle outside its scope",
         StaleRoot = "a rooted value from an earlier run or another runtime",
         CallOutsideHost = "JavaScript is called from a host call, or between runs through Run::call",
-        NativeOutsideHost = "native functions are made inside a host call",
-        HostWithoutNatives = "this host keeps no native functions",
         NativeWithoutFunction = "a program without its native function",
         NativeWithoutBody = "a native function without its body",
         WithoutApply = "a program without its apply function",

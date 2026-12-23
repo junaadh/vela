@@ -14,6 +14,8 @@ const BIGINT_KIND = 10;
 const typedClasses: (new (count: number) => TypedArray)[] = [];
 // The view kind of a `DataView`.
 const DATA_VIEW_KIND = 255;
+// What `bufferMoves` gives for a buffer that no program detaches.
+const MOVES_NOWHERE = 2;
 // The largest buffer, in bytes, as the VM allows.
 const MAX_BUFFER_BYTES = 2147483648;
 
@@ -34,9 +36,6 @@ function toIndex(value: unknown, message: string): number {
   return n;
 }
 
-// Buffers made by `SharedArrayBuffer`. ArrayBuffer methods reject them, and
-// `util.types.isSharedArrayBuffer` reads this set.
-const sharedBuffers = new WeakSet<object>();
 // `maxByteLength` of a resizable ArrayBuffer or growable SharedArrayBuffer.
 // A buffer that is not in this map has a fixed length.
 const bufferMaxBytes = new WeakMap<object, number>();
@@ -57,21 +56,17 @@ function maxByteLengthOption(options: unknown, byteLength: number): number | und
   return n;
 }
 
-function isSharedBuffer(value: unknown): boolean {
-  return value !== null && typeof value === "object" && sharedBuffers.has(value as object);
-}
-
 // The byte length of ArrayBuffer `value`, for `method`'s receiver check.
 function bufferLengthOf(value: unknown, method: string): number {
   const len: number = __vela_native("bufferLength", value);
-  if (len < 0 || isSharedBuffer(value)) {
+  if (len < 0 || __vela_native("bufferShared", value)) {
     throw new TypeError("Method " + method + " called on incompatible receiver " + describeReceiver(value));
   }
   return len;
 }
 
 function sharedLengthOf(value: unknown, method: string): number {
-  if (!isSharedBuffer(value)) {
+  if (!__vela_native("bufferShared", value)) {
     throw new TypeError("Method " + method + " called on incompatible receiver " + describeReceiver(value));
   }
   return __vela_native("bufferLength", value);
@@ -96,7 +91,7 @@ class ArrayBuffer {
     return __vela_native("viewKind", value) >= 0;
   }
   get byteLength(): number {
-    return bufferLengthOf(this, "ArrayBuffer.prototype.byteLength");
+    return bufferLengthOf(this, "get ArrayBuffer.prototype.byteLength");
   }
   slice(start: unknown, end: unknown): ArrayBuffer {
     const len = bufferLengthOf(this, "ArrayBuffer.prototype.slice");
@@ -119,12 +114,12 @@ class ArrayBuffer {
     return out;
   }
   get maxByteLength(): number {
-    const len = bufferLengthOf(this, "ArrayBuffer.prototype.maxByteLength");
+    const len = bufferLengthOf(this, "get ArrayBuffer.prototype.maxByteLength");
     // A detached buffer stays resizable, with nothing left to grow to.
     return __vela_native("bufferDetached", this) === 1 ? 0 : (bufferMaxBytes.get(this) ?? len);
   }
   get resizable(): boolean {
-    bufferLengthOf(this, "ArrayBuffer.prototype.resizable");
+    bufferLengthOf(this, "get ArrayBuffer.prototype.resizable");
     return bufferMaxBytes.has(this);
   }
   resize(newLength: unknown): void {
@@ -171,7 +166,7 @@ function transferBuffer(buffer: ArrayBuffer, newLength: unknown, keepMax: boolea
   if (__vela_native("bufferDetached", buffer) === 1) {
     throw new TypeError("Cannot perform ArrayBuffer.prototype." + method + " on a detached ArrayBuffer");
   }
-  if (__vela_native("bufferPinned", buffer) === 1) {
+  if (__vela_native("bufferMoves", buffer) === MOVES_NOWHERE) {
     throw new TypeError("ArrayBuffer is not detachable and could not be cloned.");
   }
   const max = bufferMaxBytes.get(buffer);
@@ -191,16 +186,15 @@ __vela_native("defineProperty", ArrayBuffer.prototype.transfer, "length", 0, 4);
 __vela_native("defineProperty", ArrayBuffer.prototype.transferToFixedLength, "length", 0, 4);
 __vela_native("classCall", ArrayBuffer, 1);
 
-// SharedArrayBuffer uses the same byte storage as ArrayBuffer. The brand is the
-// WeakSet above, so views and `Buffer` can read the bytes through `bufferLength`.
+// SharedArrayBuffer uses the same byte storage as ArrayBuffer, so views and `Buffer` can
+// read the bytes through `bufferLength`; `bufferShared` tells them apart.
 class SharedArrayBuffer {
   constructor(byteLength?: unknown, options?: unknown) {
     if (this === undefined) {
       throw new TypeError("Constructor SharedArrayBuffer requires 'new'");
     }
     const len = toIndex(byteLength, "Invalid array buffer length");
-    __vela_native("bufferNew", this, len);
-    sharedBuffers.add(this);
+    __vela_native("bufferNew", this, len, true);
     const max = maxByteLengthOption(options, len);
     if (max !== undefined) {
       bufferMaxBytes.set(this, max);
@@ -210,14 +204,14 @@ class SharedArrayBuffer {
     return this;
   }
   get byteLength(): number {
-    return sharedLengthOf(this, "SharedArrayBuffer.prototype.byteLength");
+    return sharedLengthOf(this, "get SharedArrayBuffer.prototype.byteLength");
   }
   get maxByteLength(): number {
-    const len = sharedLengthOf(this, "SharedArrayBuffer.prototype.maxByteLength");
+    const len = sharedLengthOf(this, "get SharedArrayBuffer.prototype.maxByteLength");
     return bufferMaxBytes.get(this) ?? len;
   }
   get growable(): boolean {
-    sharedLengthOf(this, "SharedArrayBuffer.prototype.growable");
+    sharedLengthOf(this, "get SharedArrayBuffer.prototype.growable");
     return bufferMaxBytes.has(this);
   }
   grow(newLength: unknown): void {
@@ -1158,12 +1152,14 @@ class BigUint64Array extends TypedArray {
   }
 }
 typedClasses.push(Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float16Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array);
-// What objects the host makes inherit from: `ArrayBuffer.prototype`, then by kind.
+// What objects the host makes inherit from: by kind, then the other three classes below.
 // (A loop: array methods are not callable until intrinsics.ts registers them.)
-const typedProtos: object[] = [ArrayBuffer.prototype];
+const typedProtos: object[] = [];
 for (let kind = 0; kind < typedClasses.length; kind++) {
-  typedProtos[kind + 1] = (typedClasses[kind] as unknown as { prototype: object }).prototype;
+  typedProtos[kind] = (typedClasses[kind] as unknown as { prototype: object }).prototype;
 }
+typedProtos[12] = ArrayBuffer.prototype;
+typedProtos[13] = SharedArrayBuffer.prototype;
 __vela_native("setIntrinsic", 19, typedProtos);
 for (let kind = 0; kind < typedClasses.length; kind++) {
   const C = typedClasses[kind] as unknown as { prototype: object };
@@ -1322,6 +1318,7 @@ class DataView {
 }
 __vela_native("defineProperty", DataView.prototype, Symbol.toStringTag, "DataView", 4);
 __vela_native("classCall", DataView, 1);
+typedProtos[14] = DataView.prototype;
 
 // Atomics. Other threads are other processes; the VM's natives do each step on memory they
 // share. The numbers of what `atomicsUpdate` does:
@@ -1392,7 +1389,7 @@ function atomicsWaiting(
   typedArray: unknown, index: unknown, value: unknown, timeout: unknown, method: string,
 ): { index: number; value: AtomicsValue; ms: number } | "not-equal" | "timed-out" {
   const kind = atomicsKind(typedArray, true);
-  if (!isSharedBuffer(__vela_native("viewBuffer", typedArray))) {
+  if (!__vela_native("bufferShared", __vela_native("viewBuffer", typedArray))) {
     throw new TypeError(atomicsShown(typedArray) + " is not a shared typed array.");
   }
   const i = atomicsIndex(typedArray, index, method);

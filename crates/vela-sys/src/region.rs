@@ -7,9 +7,6 @@ use std::ptr::NonNull;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Where [Region] starts: as aligned as any typed array needs.
-const ALIGN: usize = 8;
-
 /// A view of bytes that `owner` keeps in place.
 pub struct Region {
     start: NonNull<u8>,
@@ -18,7 +15,7 @@ pub struct Region {
 }
 
 impl Region {
-    /// `None` when `start` is null or not aligned to 8 bytes.
+    /// `None` when `start` is null. It may have any alignment, as what an addon gives.
     ///
     /// # Safety
     ///
@@ -26,7 +23,7 @@ impl Region {
     /// `owner` lives. Whoever else uses them does so only while no slice of this region
     /// is borrowed: a program and the WebAssembly code or addon it calls take turns.
     pub unsafe fn new(start: *mut u8, len: usize, owner: Arc<dyn Any + Send + Sync>) -> Option<Self> {
-        let start = NonNull::new(start).filter(|start| start.addr().get().is_multiple_of(ALIGN))?;
+        let start = NonNull::new(start)?;
         Some(Self { start, len, owner })
     }
 
@@ -168,12 +165,12 @@ mod tests {
     }
 
     #[test]
-    fn a_region_has_to_be_aligned() {
+    fn a_region_is_somewhere() {
         let words = Arc::new([0u64; 2]);
         let start = words.as_ptr().cast::<u8>().cast_mut();
         // SAFETY: the bytes are never read.
         unsafe {
-            assert!(Region::new(start.wrapping_add(1), 1, words.clone()).is_none());
+            assert_eq!(Region::new(start.wrapping_add(1), 1, words.clone()).map(|region| region.len()), Some(1));
             assert!(Region::new(std::ptr::null_mut(), 0, words).is_none());
         }
     }
