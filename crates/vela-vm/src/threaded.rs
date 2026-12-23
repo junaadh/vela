@@ -3529,6 +3529,8 @@ handlers! {
         let Some(id) = cx.vm.links[import as usize] else {
             fail!(host_error("unknown host export".into()))
         };
+        // A stack taken by what the host calls names this place, not the last call before it.
+        cx.vm.fault_pc = pc;
         let value = match cx.vm.host_call(cx.program, &cx.host, id, top, argc, cx.limits) {
             Ok(value) => value,
             Err(error) => fail!(error),

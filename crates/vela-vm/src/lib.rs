@@ -1236,7 +1236,8 @@ pub struct Vm {
     host_values: Vec<JsValue>,
     /// A value a host function threw, on its way to the `catch` (see `Fault::HostThrow`).
     thrown: Option<Val>,
-    /// A value on its way through `finally` blocks, and where it was thrown first.
+    /// A value on its way through `finally` blocks or out of a host's call, and where it
+    /// was thrown first.
     passing: Option<(Val, Option<StackFrame>)>,
     /// The host's field keys, by id (see `api::Key`).
     keys: Vec<api::KeyCache>,
@@ -4273,6 +4274,7 @@ impl Vm {
                 .set_named(program.pool(), value, "stack", &stack_text(&header, &frames))?;
         }
         let Some(handler) = handler else {
+            self.passing = Some((value, frames.into_iter().next()));
             self.nested_thrown = Some(value);
             return Err(RunError::Fault(Fault::NestedThrow));
         };
@@ -4389,6 +4391,7 @@ impl Vm {
             if self.leave_task().is_none() {
                 // Out of a host's call into JavaScript: back to the host, as it is.
                 if self.nesting > 0 {
+                    self.passing = place.map(|place| (value, place));
                     self.nested_thrown = Some(value);
                     return Err(RunError::Fault(Fault::NestedThrow));
                 }

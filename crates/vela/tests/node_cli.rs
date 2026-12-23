@@ -1234,6 +1234,11 @@ fn evaluated_code_is_a_global_script() {
     let output = vela().args(["-e", "let a = 1;\nnull.x"]).output().unwrap();
     let report = String::from_utf8_lossy(&output.stderr);
     assert!(report.contains("--> [eval]:2:6") && report.contains("null.x") && !report.contains("wrapper"), "{report}");
+    // As Node prints it: the line that threw first, not where the library ran the code.
+    let output = vela().args(["--errors", "node", "-e", "let a = 1;\nnull.x"]).output().unwrap();
+    let report = String::from_utf8_lossy(&output.stderr);
+    let expected = "[eval]:2\nnull.x\n     ^\n\nTypeError: Cannot read properties of null (reading 'x')\n    at [eval]:2:6\n    at node:internal/main/eval_string:";
+    assert!(report.trim_start().starts_with(expected), "{report}");
     // A module's frames have its URL, where `[` is `%5B`: `assert` finds the line still.
     let code = "import assert from 'assert'; assert.ok(1 === 2)";
     let output = vela().args(["--input-type", "module", "-e", code]).output().unwrap();
