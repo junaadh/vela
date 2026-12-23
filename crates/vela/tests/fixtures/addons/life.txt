@@ -1,0 +1,43 @@
+-- counts
+2 1 0 -9 1 0
+{"name":"kept"} true 0
+1 -1 -1
+text -1 -1
+true -1 -1
+null -1 -1
+undefined -1 -1
+5 -1 -1
+true 0
+-- weak
+dead gone 0 -9 gone
+{"strong":1}
+alive true true
+let go gone
+taken up true
+-- finalizers
+unwrapped by GC: plain
+finalize added
+external: ext
+unwrapped by GC: with a reference
+gone 0
+removed -1
+0 -1 -1
+unwrapped by GC: one
+-- when
+collected
+earlier microtask
+unwrapped by GC: calls JavaScript
+called with calls JavaScript
+tick
+microtask
+immediate
+unwrapped by GC: throws
+uncaught from throws
+-- end
+exit 0
+cleanup hook second
+cleanup hook first
+external: kept three
+finalize kept two
+instance data: state
+unwrapped by GC: kept one

@@ -289,109 +289,6 @@ pub unsafe extern "C" fn napi_escape_handle(
     })
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_create_reference(env: napi_env, value: napi_value, initial_refcount: u32, result: *mut napi_ref) -> napi_status {
-    run(env, |env, cx| {
-        let value = from_napi(cx, value)?;
-        let root = cx.root(value)?;
-        let mut references = env.references.borrow_mut();
-        let reference = Reference {
-            root,
-            count: initial_refcount,
-        };
-        let index = match references.iter().position(Option::is_none) {
-            Some(index) => {
-                references[index] = Some(reference);
-                index
-            }
-            None => {
-                references.push(Some(reference));
-                references.len() - 1
-            }
-        };
-        write(result, (index + 1) as napi_ref)
-    })
-}
-
-/// The reference `reference` names.
-fn with_reference<T>(env: &Env, reference: napi_ref, f: impl FnOnce(&mut Reference) -> Result<T>) -> Result<T> {
-    let index = (reference as usize).checked_sub(1).ok_or(status(NAPI_INVALID_ARG))?;
-    let mut references = env.references.borrow_mut();
-    let reference = references.get_mut(index).and_then(Option::as_mut).ok_or(status(NAPI_INVALID_ARG))?;
-    f(reference)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_delete_reference(env: napi_env, reference: napi_ref) -> napi_status {
-    run(env, |env, cx| {
-        let index = (reference as usize).checked_sub(1).ok_or(status(NAPI_INVALID_ARG))?;
-        let removed = env.references.borrow_mut().get_mut(index).and_then(Option::take);
-        let removed = removed.ok_or(status(NAPI_INVALID_ARG))?;
-        cx.unroot(removed.root);
-        Ok(())
-    })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_reference_ref(env: napi_env, reference: napi_ref, result: *mut u32) -> napi_status {
-    run(env, |env, _| {
-        let count = with_reference(env, reference, |reference| {
-            reference.count += 1;
-            Ok(reference.count)
-        })?;
-        if !result.is_null() {
-            write(result, count)?;
-        }
-        Ok(())
-    })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_reference_unref(env: napi_env, reference: napi_ref, result: *mut u32) -> napi_status {
-    run(env, |env, _| {
-        let count = with_reference(env, reference, |reference| {
-            if reference.count == 0 {
-                return Err(status(NAPI_GENERIC_FAILURE));
-            }
-            reference.count -= 1;
-            Ok(reference.count)
-        })?;
-        if !result.is_null() {
-            write(result, count)?;
-        }
-        Ok(())
-    })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_get_reference_value(env: napi_env, reference: napi_ref, result: *mut napi_value) -> napi_status {
-    run(env, |env, cx| {
-        let root = with_reference(env, reference, |reference| Ok(reference.root))?;
-        let value = cx.rooted(root)?;
-        write(result, to_napi(cx, value)?)
-    })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_add_env_cleanup_hook(env: napi_env, fun: Option<unsafe extern "C" fn(*mut c_void)>, arg: *mut c_void) -> napi_status {
-    run(env, |env, _| {
-        let fun = fun.ok_or(status(NAPI_INVALID_ARG))?;
-        env.cleanup_hooks.borrow_mut().push((fun, arg));
-        Ok(())
-    })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_remove_env_cleanup_hook(env: napi_env, fun: Option<unsafe extern "C" fn(*mut c_void)>, arg: *mut c_void) -> napi_status {
-    run(env, |env, _| {
-        let fun = fun.ok_or(status(NAPI_INVALID_ARG))?;
-        env.cleanup_hooks
-            .borrow_mut()
-            .retain(|&(hook, hook_arg)| !(std::ptr::fn_addr_eq(hook, fun) && hook_arg == arg));
-        Ok(())
-    })
-}
-
 // Values.
 
 #[unsafe(no_mangle)]
@@ -669,16 +566,11 @@ pub unsafe extern "C" fn napi_create_external(
 ) -> napi_status {
     run(env, |env, cx| {
         let object = cx.new_object()?;
-        let finalizer = finalize.map(|cb| Finalizer {
-            env,
-            cb,
-            data,
-            hint,
-        });
+        let finalizer = env.on_drop(finalize, data, hint);
         cx.attach(
             object,
             Native {
-                external: Some((data, OnDrop(finalizer))),
+                external: Some((data, finalizer)),
                 ..Native::default()
             },
         )?;
@@ -1609,132 +1501,6 @@ pub unsafe extern "C" fn napi_define_class(
 
 // Object wrap and native data.
 
-/// Runs `f` on what Node-API keeps on `object` (nothing yet: an empty record).
-fn with_native<T>(cx: &mut Cx<'_>, object: JsValue, f: impl FnOnce(&mut Native) -> T) -> Result<T> {
-    match cx.take_hosted::<Native>(object) {
-        Ok(mut native) => {
-            let result = f(&mut native);
-            cx.put_hosted(object, native);
-            Ok(result)
-        }
-        Err(vela_vm::Unhosted::InUse) => Err(status(NAPI_GENERIC_FAILURE)),
-        Err(vela_vm::Unhosted::Missing) => {
-            let mut native = Native::default();
-            let result = f(&mut native);
-            if native.wrap.is_some() || native.external.is_some() || native.tag.is_some() || !native.finalizers.is_empty() {
-                cx.attach(object, native).map_err(|_| status(NAPI_INVALID_ARG))?;
-            }
-            Ok(result)
-        }
-    }
-}
-
-fn finalizer(env: &Env, cb: napi_finalize, data: *mut c_void, hint: *mut c_void) -> Option<Finalizer> {
-    cb.map(|cb| Finalizer { env, cb, data, hint })
-}
-
-/// A reference to `object`, count 0, for `result` when it is asked for.
-fn weak_reference(env: napi_env, object: napi_value, result: *mut napi_ref) -> napi_status {
-    if result.is_null() {
-        return NAPI_OK;
-    }
-    // SAFETY: forwards the addon's own arguments.
-    unsafe { napi_create_reference(env, object, 0, result) }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_wrap(
-    env: napi_env,
-    js_object: napi_value,
-    native_object: *mut c_void,
-    finalize_cb: napi_finalize,
-    finalize_hint: *mut c_void,
-    result: *mut napi_ref,
-) -> napi_status {
-    let wrapped = run(env, |env, cx| {
-        let object = object_of(cx, js_object)?;
-        let finalize = finalizer(env, finalize_cb, native_object, finalize_hint);
-        let fresh = with_native(cx, object, |native| {
-            if native.wrap.is_some() {
-                return false;
-            }
-            native.wrap = Some((native_object, OnDrop(finalize)));
-            true
-        })?;
-        if fresh { Ok(()) } else { Err(status(NAPI_INVALID_ARG)) }
-    });
-    if wrapped != NAPI_OK {
-        return wrapped;
-    }
-    weak_reference(env, js_object, result)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_unwrap(env: napi_env, js_object: napi_value, result: *mut *mut c_void) -> napi_status {
-    run(env, |_, cx| {
-        let object = object_of(cx, js_object)?;
-        let data = with_native(cx, object, |native| native.wrap.as_ref().map(|(data, _)| *data))?;
-        write(result, data.ok_or(status(NAPI_INVALID_ARG))?)
-    })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_remove_wrap(env: napi_env, js_object: napi_value, result: *mut *mut c_void) -> napi_status {
-    run(env, |_, cx| {
-        let object = object_of(cx, js_object)?;
-        let removed = with_native(cx, object, |native| {
-            native.wrap.take().map(|(data, mut on_drop)| {
-                // Removed, so its finalizer no longer runs.
-                on_drop.0 = None;
-                data
-            })
-        })?;
-        let data = removed.ok_or(status(NAPI_INVALID_ARG))?;
-        if !result.is_null() {
-            write(result, data)?;
-        }
-        Ok(())
-    })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_add_finalizer(
-    env: napi_env,
-    js_object: napi_value,
-    finalize_data: *mut c_void,
-    finalize_cb: napi_finalize,
-    finalize_hint: *mut c_void,
-    result: *mut napi_ref,
-) -> napi_status {
-    let added = run(env, |env, cx| {
-        let object = object_of(cx, js_object)?;
-        if finalize_cb.is_none() {
-            return Err(status(NAPI_INVALID_ARG));
-        }
-        let finalize = finalizer(env, finalize_cb, finalize_data, finalize_hint);
-        with_native(cx, object, |native| native.finalizers.push(OnDrop(finalize)))
-    });
-    if added != NAPI_OK {
-        return added;
-    }
-    weak_reference(env, js_object, result)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn node_api_post_finalizer(env: napi_env, finalize_cb: napi_finalize, finalize_data: *mut c_void, finalize_hint: *mut c_void) -> napi_status {
-    // SAFETY: a `napi_env` is an `Env` this crate made.
-    let Some(env) = (unsafe { env.as_ref() }) else {
-        return NAPI_INVALID_ARG;
-    };
-    match finalizer(env, finalize_cb, finalize_data, finalize_hint) {
-        Some(finalizer) => {
-            env.finalizers.borrow_mut().push(finalizer);
-            env.status(NAPI_OK)
-        }
-        None => env.status(NAPI_INVALID_ARG),
-    }
-}
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_type_tag_object(env: napi_env, value: napi_value, type_tag: *const napi_type_tag) -> napi_status {
     run(env, |_, cx| {
@@ -2193,19 +1959,6 @@ pub unsafe extern "C" fn napi_adjust_external_memory(env: napi_env, change_in_by
         env.external_memory.set(total);
         write(adjusted_value, total)
     })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_set_instance_data(env: napi_env, data: *mut c_void, finalize_cb: napi_finalize, finalize_hint: *mut c_void) -> napi_status {
-    run(env, |env, _| {
-        env.instance_data.set((data, finalizer(env, finalize_cb, data, finalize_hint)));
-        Ok(())
-    })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_get_instance_data(env: napi_env, data: *mut *mut c_void) -> napi_status {
-    run(env, |env, _| write(data, env.instance_data.get().0))
 }
 
 #[unsafe(no_mangle)]

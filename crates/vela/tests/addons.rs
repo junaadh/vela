@@ -117,16 +117,23 @@ fn worker_delivers_buffers_in_order_and_releases_the_loop() {
     assert_eq!(got, Value::Array(vec![Value::from("first"), Value::from("second")]));
 }
 
-/// Runs `fixtures/addons/<name>.cjs`, with the addon beside it, in the `vela` command: it
-/// prints what Node 26 does, `<name>.txt`.
+/// Runs `fixtures/addons/<name>.cjs` with `args`, the addon beside it, in the `vela`
+/// command.
+#[cfg(feature = "node")]
+fn run(dir: &Path, name: &str, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_vela"))
+        .args(["--no-warnings", "--expose-gc"])
+        .arg(dir.join(format!("{name}.cjs")))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+/// [run] prints what Node 26 does, `<name>.txt`.
 #[cfg(feature = "node")]
 fn prints_as_node(name: &str) {
     let Some(dir) = build(name) else { return };
-    let output = Command::new(env!("CARGO_BIN_EXE_vela"))
-        .args(["--no-warnings", "--expose-gc"])
-        .arg(dir.join(format!("{name}.cjs")))
-        .output()
-        .unwrap();
+    let output = run(&dir, name, &[]);
     let expected = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/addons/{name}.txt"));
     assert_eq!(String::from_utf8_lossy(&output.stdout), std::fs::read_to_string(expected).unwrap(), "{output:?}");
     assert_eq!(output.status.code(), Some(0));
@@ -137,4 +144,18 @@ fn prints_as_node(name: &str) {
 #[test]
 fn async_work_runs_on_a_pool() {
     prints_as_node("work");
+}
+
+/// Weak references, finalizers, instance data and cleanup hooks: when each runs, and that
+/// an exit the program or an exception forced runs none of them.
+#[cfg(feature = "node")]
+#[test]
+fn what_an_addon_holds_lives_as_in_node() {
+    prints_as_node("life");
+    let Some(dir) = build("life") else { return };
+    for (how, code) in [("exit", 3), ("throw", 1)] {
+        let output = run(&dir, "life", &[how]);
+        assert_eq!(String::from_utf8_lossy(&output.stdout), format!("-- end\nexit {code}\n"), "{output:?}");
+        assert_eq!(output.status.code(), Some(code));
+    }
 }

@@ -286,6 +286,9 @@ impl<'rt> Run<'rt> {
                         }
                         called > 0
                     };
+                    // Finalizers run in the check phase.
+                    #[cfg(feature = "napi")]
+                    let called = called || self.enter(|cx| vela_napi::finalizing(cx))?.is_some();
                     #[cfg(not(feature = "napi"))]
                     let called = false;
                     // V8 posts these to the platform's queue, which wakes the loop.
@@ -317,6 +320,10 @@ impl<'rt> Run<'rt> {
                     }
                 }
                 Phase::Check => {
+                    #[cfg(feature = "napi")]
+                    while let Some(finalize) = self.enter(|cx| vela_napi::finalizing(cx))? {
+                        self.call::<crate::JsValue>(finalize, ())?;
+                    }
                     if self.left & IMMEDIATES != 0 {
                         self.turn(1)?;
                     }

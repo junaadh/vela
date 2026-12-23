@@ -72,7 +72,7 @@ pub fn number_text(n: f64) -> String {
 }
 pub use api::{
     Array, ArrayBuffer, Cx, Element, ElementKind, Function, Handle, Invocation, JsString, JsValue, Key, Kind, NativeFn,
-    Object, Root, Throw, TypedArray, Unhosted, with_utf8,
+    Object, Root, Throw, TypedArray, Unhosted, WeakRoot, with_utf8,
 };
 use heap::bigint::Arith;
 use table::Table;

@@ -29,12 +29,22 @@ each `complete`. Work that waits can be cancelled; work queued keeps the loop ru
 `napi_async_work` is an id in a table of the loop's thread (`vela-napi/src/work.rs`): the
 pool sees only the addon's function and data.
 
+References and finalizers (2026-12-23, `vela-napi/src/life.rs`). A reference at count 0 is
+weak: its value may be collected, and `napi_get_reference_value` then gives `NULL`. A
+finalizer never runs inside the collector: it runs in the loop's next check phase, ahead
+of the immediates, keeps the loop going until then, and one that throws is an uncaught
+exception. Deleting the reference that `napi_wrap` or `napi_add_finalizer` gave takes its
+finalizer back. When the program ends by itself, the cleanup hooks run, newest first,
+then the finalizers that are left and the instance data's; after `process.exit` or an
+uncaught exception none of them do. An addon's Node-API version
+(`node_api_module_get_api_version_v1`) is read: one above 10 is refused, and before 10
+only objects, functions and symbols can be referenced.
+
 Remaining limitations include `napi_get_uv_event_loop`, `napi_run_script`, memory
 the addon owns (`napi_create_external_arraybuffer` and `napi_create_external_buffer`
 return `napi_no_external_buffers_allowed`, which Node-API allows, and addons fall back
-to copying), detaching array buffers, shared array buffers, weak references (a
-reference at count 0 stays strong), and freeing the functions an addon made (the host
-keeps their bodies).
+to copying), detaching array buffers, shared array buffers, and freeing the functions an
+addon made (the host keeps their bodies).
 
 ## What an addon expects
 
@@ -110,8 +120,7 @@ return `napi_generic_failure` with a last-error message saying so.
 - **Wrap and finalizers (done 2026-12-13).** An object's host value (`Cx::attach`, one
   per object, dropped when the object is collected) is `vela-napi`'s record of what
   Node-API keeps on it: the wrapped pointer, an external's data, its type tag, the
-  finalizers. Dropping it queues each finalizer on its environment; they run at the
-  next safe point (when the addon's callback returns), never inside the collector.
+  finalizers. Dropping it queues each finalizer for the loop's check phase.
 - **Operations JavaScript defines** (done 2026-12-13): `Cx::get_value` and
   `Cx::set_value` (any key, getters and setters called), `Cx::instance_of`
   (`Symbol.hasInstance` called), `Cx::strict_equals`, `Cx::catch` (what a `catch`
@@ -132,8 +141,8 @@ frameless fast paths, and the checks go on slow paths only.
 - `napi_value` is a place on the VM's handle stack, plus one (so `NULL` is none). Each
   call of a native function opens a scope there for its arguments and what it makes;
   `napi_open_handle_scope` is the stack's length, an escapable scope reserves its first
-  slot for the escaping value. `napi_ref` is an index into the reference table (a
-  rooted value and a count).
+  slot for the escaping value. `napi_ref` is an index into the reference table (a count
+  and a value: rooted, or in a weak slot of the heap, `Cx::weak_root`, at count 0).
 - Native functions are `Cx::new_function` closures: they push the arguments, call the
   addon's callback, then hand back what it returned, or throw the exception it left
   pending (`napi_throw`, or a JavaScript exception a call it made did not clear). A

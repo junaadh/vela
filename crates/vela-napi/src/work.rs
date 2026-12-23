@@ -65,16 +65,11 @@ thread_local! {
     });
 }
 
-/// Whether `env` was made in the run `cx` is of: one of an earlier run has no loop.
-fn is_current(cx: &Cx<'_>, env: *const Env) -> bool {
-    // SAFETY: environments are never freed.
-    cx.rooted(unsafe { &*env }.global).is_ok()
-}
-
 /// Whether work keeps the loop going.
 pub(crate) fn alive(cx: &Cx<'_>) -> bool {
     WORKS.with_borrow(|works| {
-        works.queued > 0 && works.made.values().any(|work| work.ticket.is_some() && is_current(cx, work.env))
+        // SAFETY: environments are never freed.
+        works.queued > 0 && works.made.values().any(|work| work.ticket.is_some() && unsafe { &*work.env }.is_current(cx))
     })
 }
 

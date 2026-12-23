@@ -45,6 +45,9 @@ pub(crate) struct Weak {
     turn: u32,
     /// Registries with dead cells, in the order to call them.
     finalizing: Vec<Val>,
+    /// What a host holds weakly, by slot ([Heap::weak_root]): a hole once it died, or free.
+    hosts: Vec<Val>,
+    free: Vec<u32>,
 }
 
 impl Weak {
@@ -151,6 +154,31 @@ impl Heap {
             }
         }
         self.weak.found = found;
+        for at in 0..self.weak.hosts.len() {
+            if !self.is_marked(self.weak.hosts[at]) {
+                self.weak.hosts[at] = Val::HOLE;
+            }
+        }
+    }
+
+    /// A slot that holds `value` for a host until it dies.
+    pub(crate) fn weak_root(&mut self, value: Val) -> u32 {
+        if let Some(slot) = self.weak.free.pop() {
+            self.weak.hosts[slot as usize] = value;
+            return slot;
+        }
+        self.weak.hosts.push(value);
+        self.weak.hosts.len() as u32 - 1
+    }
+
+    /// What [Heap::weak_root]'s `slot` holds, if it still lives.
+    pub(crate) fn weak_rooted(&self, slot: u32) -> Option<Val> {
+        self.weak.hosts.get(slot as usize).copied().filter(|&value| value != Val::HOLE)
+    }
+
+    pub(crate) fn weak_unroot(&mut self, slot: u32) {
+        self.weak.hosts[slot as usize] = Val::HOLE;
+        self.weak.free.push(slot);
     }
 
     fn drop_dead_targets(&mut self, index: u32) {

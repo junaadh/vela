@@ -516,7 +516,10 @@ impl Rt {
     pub fn run_program(&self, program: &Program, entry: &str) -> Result<Value, Error> {
         let result = Run::start(self, program, entry).and_then(|mut run| {
             run.run_until_idle()?;
-            run.result()
+            let result = run.result();
+            #[cfg(feature = "napi")]
+            run.enter(|cx| vela_napi::close(cx))?;
+            result
         });
         self.save_code(true);
         result

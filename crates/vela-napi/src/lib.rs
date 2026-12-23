@@ -10,13 +10,14 @@
 //!   addon's environment for the life of the process).
 //! - A `napi_value` is a place on the VM's handle stack, plus one (`NULL` is none). Each
 //!   call of a native function opens a scope there, closed when it returns.
-//! - A `napi_ref` is a rooted value with a count.
+//! - A `napi_ref` is a value with a count: rooted, or held weakly while that is 0.
 //! - Only while the VM is calling the addon (its module initializer, a native function,
 //!   a finalizer) is there a JavaScript context: the [Cx] of that call, which [Env]
 //!   holds as a pointer for its length.
 
 #![allow(non_camel_case_types, clippy::missing_safety_doc)] // Node-API's names; its contract.
 
+mod life;
 mod napi;
 mod threadsafe;
 mod work;
@@ -25,8 +26,10 @@ use std::cell::{Cell, RefCell, UnsafeCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::{CString, c_char, c_int, c_void};
 use vela_vm::api::ErrorKind;
-use vela_vm::{Cx, Handle, Invocation, JsValue, Kind, Root, Throw};
+use vela_vm::{Cx, Handle, Invocation, JsValue, Kind, Root, Throw, WeakRoot};
 
+use life::{Finalizers, Key, OnDrop, Reference, Slab, with_native};
+pub use life::*;
 pub use napi::*;
 pub use threadsafe::*;
 pub use work::*;
@@ -147,6 +150,10 @@ pub(crate) const STATIC: c_int = 1 << 10;
 
 /// The Node-API version Vela implements, as Node 26 reports it.
 pub const NAPI_VERSION: u32 = 10;
+/// The version of an addon that names none.
+const DEFAULT_VERSION: i32 = 8;
+/// `NAPI_VERSION_EXPERIMENTAL`.
+const EXPERIMENTAL: i32 = i32::MAX;
 
 /// What a call of a native function gives `napi_get_cb_info`: its handles.
 pub struct CallbackInfo {
@@ -156,45 +163,15 @@ pub struct CallbackInfo {
     data: *mut c_void,
 }
 
-/// A finalizer to run: `cb(env, data, hint)`.
-#[derive(Clone, Copy)]
-pub(crate) struct Finalizer {
-    pub(crate) env: *const Env,
-    pub(crate) cb: unsafe extern "C" fn(napi_env, *mut c_void, *mut c_void),
-    pub(crate) data: *mut c_void,
-    pub(crate) hint: *mut c_void,
-}
-
-/// A finalizer that runs when what holds it is dropped (its object collected): queued on
-/// its environment, which runs it at the next safe point (never inside the collector).
-pub(crate) struct OnDrop(pub(crate) Option<Finalizer>);
-
-impl Drop for OnDrop {
-    fn drop(&mut self) {
-        if let Some(finalizer) = self.0.take() {
-            // SAFETY: environments are never freed.
-            let env = unsafe { &*finalizer.env };
-            env.finalizers.borrow_mut().push(finalizer);
-        }
-    }
-}
-
 /// What Node-API keeps on an object: what `napi_wrap` gave it, an external's data,
 /// its type tag and the finalizers `napi_add_finalizer` added. Carried as the object's
 /// host value, dropped with it.
 #[derive(Default)]
 pub(crate) struct Native {
-    pub(crate) wrap: Option<(*mut c_void, OnDrop)>,
-    pub(crate) external: Option<(*mut c_void, OnDrop)>,
+    pub(crate) wrap: Option<(*mut c_void, Option<OnDrop>)>,
+    pub(crate) external: Option<(*mut c_void, Option<OnDrop>)>,
     pub(crate) tag: Option<napi_type_tag>,
     pub(crate) finalizers: Vec<OnDrop>,
-}
-
-/// A reference: a rooted value and its count. Weak references (count 0) stay strong
-/// for now: the value is never collected under one.
-pub(crate) struct Reference {
-    pub(crate) root: Root,
-    pub(crate) count: u32,
 }
 
 /// Why a Node-API function failed: a status, or something thrown that becomes the
@@ -228,15 +205,21 @@ pub struct Env {
     /// An error JavaScript cannot catch (a limit reached), which ends the run when the
     /// addon returns.
     pub(crate) fatal: RefCell<Option<Throw>>,
-    pub(crate) references: RefCell<Vec<Option<Reference>>>,
-    pub(crate) instance_data: Cell<(*mut c_void, Option<Finalizer>)>,
-    pub(crate) finalizers: RefCell<Vec<Finalizer>>,
+    /// The Node-API version the addon asks for.
+    pub(crate) version: i32,
+    pub(crate) references: RefCell<Slab<Reference>>,
+    pub(crate) instance_data: Cell<(*mut c_void, Option<Key>)>,
+    pub(crate) finalizers: RefCell<Finalizers>,
+    /// The function that runs the finalizers that wait. Made with the environment: the
+    /// loop, which calls it, cannot make functions.
+    pub(crate) finisher: Root,
+    /// The program ended: JavaScript is not called any more.
+    pub(crate) closing: Cell<bool>,
     /// The escapable scopes' slots that `napi_escape_handle` filled.
     pub(crate) escaped: RefCell<HashSet<u32>>,
     pub(crate) external_memory: Cell<i64>,
     /// The function that completes this addon's async work, once it made some.
     pub(crate) completer: Cell<Option<Root>>,
-    pub(crate) cleanup_hooks: RefCell<Vec<(unsafe extern "C" fn(*mut c_void), *mut c_void)>>,
 }
 
 impl Env {
@@ -315,37 +298,16 @@ impl Env {
         let previous = self.enter(cx);
         let returned = body(self.ptr());
         self.leave(previous);
-        self.run_finalizers(cx);
         let result = finish(self, cx, returned);
         cx.truncate_handles(scope);
         result
     }
-
-    /// Runs the finalizers queued since the last safe point, with `cx` as their context.
-    pub(crate) fn run_finalizers(&self, cx: &mut Cx<'_>) {
-        loop {
-            let queued = std::mem::take(&mut *self.finalizers.borrow_mut());
-            if queued.is_empty() {
-                return;
-            }
-            for finalizer in queued {
-                // SAFETY: environments are never freed.
-                let env = unsafe { &*finalizer.env };
-                let previous = env.enter(cx);
-                let scope = cx.handles_len();
-                // SAFETY: the addon's finalizer, with the data and hint it gave.
-                unsafe { (finalizer.cb)(env.ptr(), finalizer.data, finalizer.hint) };
-                cx.truncate_handles(scope);
-                env.leave(previous);
-            }
-        }
-    }
 }
 
-/// Whether an addon keeps the loop going: async work queued, or a referenced thread-safe
-/// function.
+/// Whether an addon keeps the loop going: async work queued, a referenced thread-safe
+/// function, or finalizers to run.
 pub fn alive(cx: &mut Cx<'_>) -> bool {
-    work::alive(cx) || threadsafe::alive(cx)
+    work::alive(cx) || threadsafe::alive(cx) || life::alive(cx)
 }
 
 /// The next function the loop has to call for an addon, if there is one.
@@ -401,13 +363,28 @@ pub(crate) fn run(env: napi_env, body: impl FnOnce(&Env, &mut Cx<'static>) -> Re
     }
 }
 
+/// [run] for a function that needs no JavaScript context: an addon may call it at any time
+/// on its thread.
+pub(crate) fn basic(env: napi_env, body: impl FnOnce(&Env) -> Result<()>) -> napi_status {
+    // SAFETY: as in [run].
+    let Some(env) = (unsafe { env.as_ref() }) else {
+        return NAPI_INVALID_ARG;
+    };
+    env.status(match body(env) {
+        Ok(()) => NAPI_OK,
+        Err(Fail::Status(status)) => status,
+        Err(Fail::Thrown(_)) => NAPI_GENERIC_FAILURE,
+    })
+}
+
 /// [run] for a function that may run JavaScript: refused while an exception is pending.
 pub(crate) fn run_js(env: napi_env, body: impl FnOnce(&Env, &mut Cx<'static>) -> Result<()>) -> napi_status {
     // SAFETY: as in [run].
     if let Some(env) = unsafe { env.as_ref() }
-        && env.has_pending()
+        && (env.has_pending() || env.closing.get())
     {
-        return env.status(NAPI_PENDING_EXCEPTION);
+        let closing = !env.has_pending() && env.version >= 10;
+        return env.status(if closing { NAPI_CANNOT_RUN_JS } else { NAPI_PENDING_EXCEPTION });
     }
     run(env, body)
 }
@@ -515,7 +492,6 @@ unsafe fn invoke(
     // SAFETY: the addon's callback, with its environment and this call's information.
     let returned = unsafe { cb(env.ptr(), &info) };
     env.leave(previous);
-    env.run_finalizers(cx);
     let result = finish(env, cx, returned);
     cx.truncate_handles(scope);
     result
@@ -607,7 +583,20 @@ pub fn load(cx: &mut Cx<'_>, path: &str, global: JsValue, node: u32) -> std::res
     let Some(init) = init else {
         return Err(Throw::error(format!("Module did not self-register: '{path}'.")));
     };
+    // SAFETY: the symbol has this signature in every addon that has it.
+    let version = unsafe {
+        let symbol = dlsym(library, c"node_api_module_get_api_version_v1".as_ptr());
+        if symbol.is_null() { 0 } else { std::mem::transmute::<*mut c_void, unsafe extern "C" fn() -> i32>(symbol)() }
+    };
+    let version = version.max(DEFAULT_VERSION);
+    if version > NAPI_VERSION as i32 && version != EXPERIMENTAL {
+        return Err(Throw::error(format!(
+            "file://{path} requires Node-API version {version}, but this version of Node.js only supports version {NAPI_VERSION} add-ons."
+        )));
+    }
     let global = cx.root(global)?;
+    let finisher = cx.new_function("", 0, |cx, _| life::finish_waiting(cx))?;
+    let finisher = cx.root(finisher)?;
     let env: &'static Env = Box::leak(Box::new(Env {
         cx: Cell::new(std::ptr::null_mut()),
         global,
@@ -621,14 +610,17 @@ pub fn load(cx: &mut Cx<'_>, path: &str, global: JsValue, node: u32) -> std::res
         }),
         pending: RefCell::new(None),
         fatal: RefCell::new(None),
+        version,
         references: RefCell::default(),
         instance_data: Cell::new((std::ptr::null_mut(), None)),
         finalizers: RefCell::default(),
         escaped: RefCell::default(),
         external_memory: Cell::new(0),
         completer: Cell::new(None),
-        cleanup_hooks: RefCell::default(),
+        finisher,
+        closing: Cell::new(false),
     }));
+    life::opened(env);
     let scope = cx.handles_len();
     let exports = cx.new_object()?;
     let exports = cx.push_handle(exports)?;
@@ -636,7 +628,6 @@ pub fn load(cx: &mut Cx<'_>, path: &str, global: JsValue, node: u32) -> std::res
     // SAFETY: the addon's initializer, with its new environment and exports object.
     let returned = unsafe { init(env.ptr(), (exports.0 as usize + 1) as napi_value) };
     env.leave(previous);
-    env.run_finalizers(cx);
     let result = if returned.is_null() {
         finish(env, cx, std::ptr::null_mut()).and_then(|_| cx.handle_at(exports))
     } else {

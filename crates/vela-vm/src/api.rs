@@ -1093,6 +1093,33 @@ impl<'a> Cx<'a> {
             self.vm.heap.unroot(root.slot);
         }
     }
+
+    /// Holds `value` past this scope for as long as something else keeps it alive, until
+    /// [Cx::weak_unroot].
+    pub fn weak_root(&mut self, value: impl Into<JsValue>) -> Result<WeakRoot, Throw> {
+        let val = self.val(value)?;
+        Ok(WeakRoot(Root {
+            slot: self.vm.heap.weak_root(val),
+            run: self.vm.run,
+            vm: self.vm.id,
+        }))
+    }
+
+    /// A handle for this scope to a weakly rooted value: none once it was collected, or for
+    /// a root from an earlier run.
+    pub fn weak_rooted(&self, WeakRoot(root): WeakRoot) -> Option<JsValue> {
+        if root.run != self.vm.run || root.vm != self.vm.id {
+            return None;
+        }
+        self.vm.heap.weak_rooted(root.slot).map(|val| self.handle(val))
+    }
+
+    /// Frees a weak root's slot, as [Cx::unroot] does.
+    pub fn weak_unroot(&mut self, WeakRoot(root): WeakRoot) {
+        if root.run == self.vm.run && root.vm == self.vm.id {
+            self.vm.heap.weak_unroot(root.slot);
+        }
+    }
 }
 
 /// A property name known when the host is compiled (a field of a `#[derive(Js)]` type),
@@ -1261,6 +1288,10 @@ pub struct Root {
     run: u32,
     vm: u32,
 }
+
+/// A root that does not keep its value alive: see [Cx::weak_root].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WeakRoot(Root);
 
 impl Root {
     /// The VM it belongs to ([Vm::id]).
