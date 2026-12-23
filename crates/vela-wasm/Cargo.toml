@@ -1,0 +1,15 @@
+[package]
+name = "vela-wasm"
+version = "0.1.0"
+edition.workspace = true
+license = "MIT"
+description = "Vela for web pages and workers: one WebAssembly module with a C interface and no JavaScript glue"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+vela = { path = "../vela", default-features = false }
+vela-ir = { path = "../vela-ir" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

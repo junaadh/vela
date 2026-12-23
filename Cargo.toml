@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/vela-ir", "crates/vela-front", "crates/vela-vm", "crates/vela-host", "crates/vela-macros", "crates/vela", "crates/vela-bench", "crates/vela-napi", "crates/vela-node", "crates/vela-sys"]
+members = ["crates/vela-ir", "crates/vela-front", "crates/vela-vm", "crates/vela-host", "crates/vela-macros", "crates/vela", "crates/vela-bench", "crates/vela-napi", "crates/vela-node", "crates/vela-sys", "crates/vela-wasm"]
 resolver = "3"
 
 [workspace.package]
