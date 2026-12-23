@@ -687,14 +687,16 @@ class TypedArray {
     return acc;
   }
   set(source: unknown, offset: unknown = undefined): void {
-    const len = typedLength(this, "set");
+    typedLength(this, "set");
     const at = toInteger(offset);
     if (at < 0) {
       throw new RangeError("offset is out of bounds");
     }
+    // Converting `offset` may have detached or resized the buffer.
+    const len = typedLength(this, "set");
     const sourceKind: number = __vela_native("viewKind", source);
     if (sourceKind >= 0 && sourceKind !== DATA_VIEW_KIND) {
-      const count: number = __vela_native("viewLength", source);
+      const count = typedLength(source, "set");
       if (count + at > len) {
         throw new RangeError("offset is out of bounds");
       }

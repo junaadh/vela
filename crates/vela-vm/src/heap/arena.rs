@@ -99,11 +99,18 @@ impl<T: Pod> Chunks<T> {
         Some((start, capacity as u32))
     }
 
-    /// Frees a chunk. Of one longer than a page, `start` may be anywhere in its first page,
-    /// and `capacity` what follows, if that is more than half.
+    /// How far `start` is into its chunk, of which `capacity`, more than half, follows:
+    /// a chunk lies at a multiple of its size, or of a page's.
+    pub(crate) fn trimmed(start: u32, capacity: u32) -> u32 {
+        let (_, capacity) = size_class(capacity as usize);
+        start & (capacity.min(Self::PAGE) - 1) as u32
+    }
+
+    /// Frees a chunk. `start` may be anywhere in its first half and first page, and
+    /// `capacity` what follows, if that is more than half.
     pub(crate) fn release(&mut self, start: u32, capacity: u32) {
+        let before = Self::trimmed(start, capacity);
         let (class, capacity) = size_class(capacity as usize);
-        let before = if capacity > Self::PAGE { start % Self::PAGE as u32 } else { 0 };
         self.free_list(class).push(start - before);
         self.freed += capacity;
     }

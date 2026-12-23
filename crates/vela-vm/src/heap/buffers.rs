@@ -1315,53 +1315,48 @@ impl Heap {
         Some(Val::UNDEFINED)
     }
 
-    /// Constructs typed array `this` of `kind`/`element` from plain array `src` (already
-    /// verified to spread plainly). Returns `Ok(false)` with nothing done if any element
-    /// requires JS conversion or throws, or if the length exceeds the fast limit.
-    pub(crate) fn construct_typed_from_array(
+    /// Checks whether all elements of array `src` can be stored into `element` without
+    /// running JS or throwing. Returns `Some(all_nums)` on success (`all_nums` is true when
+    /// `!element.is_bigint()` and every element is already a number).
+    fn array_elements_plain(&self, src: u32, element: ElementKind) -> Option<bool> {
+        let src_rec = self.arrays.get(src)?;
+        let src_start = src_rec.start as usize;
+        let count = src_rec.len as usize;
+        let items = &self.slots.data[src_start..src_start + count];
+        if element.is_bigint() {
+            for &item in items {
+                if !matches!(item.unpack(), V::BigInt(_) | V::Bool(_)) {
+                    return None;
+                }
+            }
+            return Some(false);
+        }
+        let mut all_nums = true;
+        for &item in items {
+            match item.unpack() {
+                V::Num(_) => {}
+                V::Bool(_) | V::Null | V::Undefined | V::Str(_) => all_nums = false,
+                _ => return None,
+            }
+        }
+        Some(all_nums)
+    }
+
+    /// Writes `src`'s elements (already verified by `array_elements_plain`) into buffer
+    /// `buf_index` starting at `byte_offset`.
+    fn write_array_to_buffer(
         &mut self,
         pool: Pool<'_>,
-        this: Val,
-        kind: u8,
-        element: ElementKind,
         src: u32,
-    ) -> Result<bool, RunError> {
-        if self.host_of(this).is_some() {
-            return Ok(false);
-        }
-        let size = element.size();
+        buf_index: u32,
+        byte_offset: usize,
+        element: ElementKind,
+        all_nums: bool,
+    ) -> Result<(), RunError> {
         let src_rec = self.array(src)?;
-        let count = src_rec.len as usize;
-        if count > (1 << 30) / size {
-            return Ok(false);
-        }
         let src_start = src_rec.start as usize;
-        let mut all_nums = true;
-        if element.is_bigint() {
-            for &item in &self.slots.data[src_start..src_start + count] {
-                if !matches!(item.unpack(), V::BigInt(_) | V::Bool(_)) {
-                    return Ok(false);
-                }
-            }
-        } else {
-            for &item in &self.slots.data[src_start..src_start + count] {
-                match item.unpack() {
-                    V::Num(_) => {}
-                    V::Bool(_) | V::Null | V::Undefined | V::Str(_) => all_nums = false,
-                    _ => return Ok(false),
-                }
-            }
-        }
-        let Some(buffer) = self.host_buffer(count * size, false)? else {
-            return Ok(false);
-        };
-        self.view_make(this, kind, buffer, 0.0, count as f64, false)?;
-        if count == 0 {
-            return Ok(true);
-        }
-        let Some(buf_index) = self.buffer_index(buffer) else {
-            return Ok(true);
-        };
+        let count = src_rec.len as usize;
+        let size = element.size();
         if element.is_bigint() {
             for i in 0..count {
                 let item = self.slots.data[src_start + i];
@@ -1370,13 +1365,14 @@ impl Heap {
                     _ => self.bigint_word(item).unwrap_or(0),
                 };
                 if let Some(Some(buf)) = self.buffers.buffers.get_mut(buf_index as usize) {
-                    ElementKind::put_word(word, &mut buf.bytes_mut()[i * 8..(i + 1) * 8], None);
+                    let at = byte_offset + i * 8;
+                    ElementKind::put_word(word, &mut buf.bytes_mut()[at..at + 8], None);
                 }
             }
         } else if all_nums {
             if let Some(Some(buf)) = self.buffers.buffers.get_mut(buf_index as usize) {
                 let items = &self.slots.data[src_start..src_start + count];
-                let bytes = buf.bytes_mut();
+                let bytes = &mut buf.bytes_mut()[byte_offset..byte_offset + count * size];
                 for (chunk, &item) in bytes.chunks_exact_mut(size).zip(items) {
                     element.encode(item.as_num().unwrap_or(f64::NAN), chunk, None);
                 }
@@ -1392,9 +1388,98 @@ impl Heap {
                     _ => to_number(pool, self, item)?,
                 };
                 if let Some(Some(buf)) = self.buffers.buffers.get_mut(buf_index as usize) {
-                    element.encode(n, &mut buf.bytes_mut()[i * size..(i + 1) * size], None);
+                    let at = byte_offset + i * size;
+                    element.encode(n, &mut buf.bytes_mut()[at..at + size], None);
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Direct `TypedArray.prototype.set(source, offset)` when `target` is a live typed
+    /// array, `offset` is a non-negative integer (or `undefined`/`NaN`), and `source` is
+    /// either a live typed array of compatible kind or a packed plain array of plain values.
+    pub(crate) fn direct_typed_set(
+        &mut self,
+        pool: Pool<'_>,
+        target: Val,
+        source: Val,
+        offset: Val,
+    ) -> Result<Option<Val>, RunError> {
+        let Some((tv, tk)) = self.typed_array(target) else {
+            return Ok(None);
+        };
+        if self.view_out_of_bounds(&tv) {
+            return Ok(None);
+        }
+        let Some(at) = data_view_offset(offset) else {
+            return Ok(None);
+        };
+        if let Some((sv, sk)) = self.typed_array(source) {
+            if self.view_out_of_bounds(&sv) || sk.is_bigint() != tk.is_bigint() {
+                return Ok(None);
+            }
+            let count = sv.length as usize;
+            if at.checked_add(count).is_none_or(|end| end > tv.length as usize) {
+                return Ok(None);
+            }
+            if count > 0 {
+                self.typed_copy(source, 0, target, at as u32, sv.length)?;
+            }
+            return Ok(Some(Val::UNDEFINED));
+        }
+        let V::Array(src) = source.unpack() else {
+            return Ok(None);
+        };
+        let src_rec = self.array(src)?;
+        if src_rec.flags & (super::HOLEY | super::INDEX_PROPS) != 0 {
+            return Ok(None);
+        }
+        let count = src_rec.len as usize;
+        if at.checked_add(count).is_none_or(|end| end > tv.length as usize) {
+            return Ok(None);
+        }
+        let Some(all_nums) = self.array_elements_plain(src, tk) else {
+            return Ok(None);
+        };
+        if count > 0 {
+            let byte_offset = tv.offset as usize + at * tk.size();
+            self.write_array_to_buffer(pool, src, tv.store, byte_offset, tk, all_nums)?;
+        }
+        Ok(Some(Val::UNDEFINED))
+    }
+
+    /// Constructs typed array `this` of `kind`/`element` from plain array `src` (already
+    /// verified to spread plainly). Returns `Ok(false)` with nothing done if any element
+    /// requires JS conversion or throws, or if the length exceeds the fast limit.
+    pub(crate) fn construct_typed_from_array(
+        &mut self,
+        pool: Pool<'_>,
+        this: Val,
+        kind: u8,
+        element: ElementKind,
+        src: u32,
+    ) -> Result<bool, RunError> {
+        if self.host_of(this).is_some() {
+            return Ok(false);
+        }
+        let size = element.size();
+        let count = self.array(src)?.len as usize;
+        if count > (1 << 30) / size {
+            return Ok(false);
+        }
+        let Some(all_nums) = self.array_elements_plain(src, element) else {
+            return Ok(false);
+        };
+        let Some(buffer) = self.host_buffer(count * size, false)? else {
+            return Ok(false);
+        };
+        self.view_make(this, kind, buffer, 0.0, count as f64, false)?;
+        if count == 0 {
+            return Ok(true);
+        }
+        if let Some(buf_index) = self.buffer_index(buffer) {
+            self.write_array_to_buffer(pool, src, buf_index, 0, element, all_nums)?;
         }
         Ok(true)
     }

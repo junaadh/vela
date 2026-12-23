@@ -2,7 +2,7 @@
 //! prelude's function, which does the same and the rest, is not entered.
 
 use super::{
-    ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, BUFFER_MAX_BYTES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, GLOBAL_OBJECT, HOLEY, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NO_HOST, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_SET, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_SET_STORE,
+    ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, BUFFER_MAX_BYTES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, GLOBAL_OBJECT, HOLEY, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NO_HOST, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_ACCESSOR_DESC, PLAIN_DATA_DESC, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_REF, PLAIN_WEAK_SET, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_REF_TARGET, WEAK_SET_STORE,
     BOUND_ARROW_TEMPLATE, BOUND_CTOR_TEMPLATE, FUNCTION_PROTO,
     SPREADABLE_SYMBOL, STRING_ITERATOR, STRING_ITERATOR_NEXT, STRING_ITERATOR_PROTO, STRING_PROTO,
 };
@@ -196,6 +196,22 @@ pub(crate) enum Direct {
     /// `DataView.prototype.get*` and `set*`, by element kind code.
     DataViewGet(u8),
     DataViewSet(u8),
+    /// `TypedArray.prototype.set`.
+    TypedSet,
+    /// `Array.prototype.lastIndexOf`.
+    ArrayLastIndexOf,
+    /// `Object.getOwnPropertyDescriptor`.
+    GetOwnPropertyDescriptor,
+    /// `String.prototype.lastIndexOf`.
+    StringLastIndexOf,
+    /// `WeakRef` constructor and `WeakRef.prototype.deref`.
+    NewWeakRef,
+    WeakRefDeref,
+    /// `Symbol(description)` called without `new`.
+    SymbolCall,
+    /// `Array.prototype.unshift` and `shift`.
+    ArrayUnshift,
+    ArrayShift,
     /// Every function with a native body: see `Vm::call_body`.
     Body,
 }
@@ -338,7 +354,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 240] = [
+const ALL: [Direct; 249] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -579,6 +595,15 @@ const ALL: [Direct; 240] = [
     Direct::MatchAll,
     Direct::MatchAllNext,
     Direct::Uncurried,
+    Direct::TypedSet,
+    Direct::ArrayLastIndexOf,
+    Direct::GetOwnPropertyDescriptor,
+    Direct::StringLastIndexOf,
+    Direct::NewWeakRef,
+    Direct::WeakRefDeref,
+    Direct::SymbolCall,
+    Direct::ArrayUnshift,
+    Direct::ArrayShift,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -621,6 +646,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169
     170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194
     195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239
+    240 241 242 243 244 245 246 247 248
 );
 
 /// `args` as the fields of a `Date`, when they are all numbers.
@@ -781,7 +807,7 @@ impl Heap {
                 .then(|| self.buffer_len(target))
                 .flatten()
                 .map(|len| Val::num(len as f64)),
-            Direct::NewRegExp | Direct::NewDate | Direct::NewPromise | Direct::NewMap | Direct::NewSet | Direct::NewWeakMap | Direct::NewWeakSet | Direct::NewTyped(_) => None,
+            Direct::NewRegExp | Direct::NewDate | Direct::NewPromise | Direct::NewMap | Direct::NewSet | Direct::NewWeakMap | Direct::NewWeakSet | Direct::NewWeakRef | Direct::NewTyped(_) => None,
             // `Vm::make_call` does these.
             Direct::Call
             | Direct::Uncurried
@@ -1041,6 +1067,32 @@ impl Heap {
             Direct::SetOp(op) => self.direct_set_op(pool, op, target, arg(0))?,
             Direct::DataViewGet(kind) => self.direct_data_view_get(target, kind, arg(0), arg(1)),
             Direct::DataViewSet(kind) => self.direct_data_view_set(target, kind, arg(0), arg(1), arg(2)),
+            Direct::TypedSet => return self.direct_typed_set(pool, target, arg(0), arg(1)),
+            Direct::ArrayLastIndexOf => return self.array_search(pool, target, args, 2),
+            Direct::GetOwnPropertyDescriptor => self.direct_own_descriptor(pool, arg(0), arg(1))?,
+            Direct::StringLastIndexOf => self.string_last_index_of(pool, target, args)?,
+            Direct::WeakRefDeref => match self.store_of(pool, target, WEAK_REF_TARGET)? {
+                Some(store) => Some(self.weak_get(store)?),
+                None => None,
+            },
+            Direct::SymbolCall if self.construct_call => None,
+            Direct::SymbolCall => {
+                let desc = match arg(0).unpack() {
+                    V::Undefined => Val::UNDEFINED,
+                    V::Str(_) => arg(0),
+                    V::BigInt(_) => {
+                        let text = self.bigint_units(arg(0), 10).unwrap_or_default();
+                        self.alloc_str(&text)?
+                    }
+                    _ => match self.primitive_text(pool, arg(0))? {
+                        Some(text) => text,
+                        None => return Ok(None),
+                    },
+                };
+                Some(self.new_symbol(pool, desc)?)
+            }
+            Direct::ArrayUnshift => self.array_unshift(target, args)?,
+            Direct::ArrayShift => self.array_shift(target)?,
             Direct::StartsWith | Direct::EndsWith => match (target.unpack(), arg(0).unpack(), arg(1).unpack()) {
                 (V::Str(text), V::Str(part), V::Undefined) => {
                     let (text, part) = (units(pool, self, text), units(pool, self, part));
@@ -1626,6 +1678,7 @@ impl Heap {
             Direct::NewSet => self.construct_collection(pool, this, args, PLAIN_SET, 1, Some(SET_ADD)),
             Direct::NewWeakMap => self.construct_collection(pool, this, args, PLAIN_WEAK_MAP, 2, None),
             Direct::NewWeakSet => self.construct_collection(pool, this, args, PLAIN_WEAK_SET, 1, None),
+            Direct::NewWeakRef => self.construct_weak_ref(this, args),
             Direct::NewTyped(kind) => self.construct_typed(pool, this, args, kind),
             _ => Ok(false),
         }
@@ -2599,10 +2652,11 @@ impl Heap {
         if rec.proxy != NO_PROXY {
             return Ok(None);
         }
-        // Fast path for plain `Map` / `Set`: `mapStore`/`setStore` is slot 0 of the template shape.
+        // Fast path for plain `Map` / `Set` / `WeakRef`: store is slot 0 of the template shape.
         let template = match kind {
             MAP_STORE => self.intrinsics[PLAIN_MAP],
             SET_STORE => self.intrinsics[PLAIN_SET],
+            WEAK_REF_TARGET => self.intrinsics[PLAIN_WEAK_REF],
             _ => Val::UNDEFINED,
         };
         if let V::Object(tmpl) = template.unpack()
@@ -3117,6 +3171,173 @@ impl Heap {
         }
         let arr = self.new_array(std::iter::once(item))?;
         self.define(pool, groups, atom, arr, shape::DATA)
+    }
+
+    /// `Object.getOwnPropertyDescriptor(target, key)` for an ordinary, non-proxy,
+    /// non-typed-array object and a primitive key, when the property is not an `EXPORT`.
+    fn direct_own_descriptor(&mut self, pool: Pool<'_>, target: Val, key: Val) -> Result<Option<Val>, RunError> {
+        let V::Object(index) = target.unpack() else {
+            return Ok(None);
+        };
+        let rec = self.object(index)?;
+        // The global object's and host objects' properties are left to the prelude's reads.
+        if rec.proxy != NO_PROXY || rec.host != NO_HOST || self.is_global_object(target) {
+            return Ok(None);
+        }
+        if matches!(key.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)) {
+            return Ok(None);
+        }
+        // Some of a sloppy function's `arguments` are its parameters.
+        if self.arguments_map(index)?.is_some() {
+            return Ok(None);
+        }
+        let atom = self.key(pool, key)?;
+        let Some((slot, flags)) = self.shapes.property(rec.shape, atom) else {
+            return Ok(Some(Val::UNDEFINED));
+        };
+        if flags & shape::EXPORT != 0 {
+            return Ok(None);
+        }
+        let value = self.slots.data[(rec.start + slot) as usize];
+        if value == Val::UNINIT {
+            return Ok(None);
+        }
+        let (template, slots) = if flags & shape::ACCESSOR != 0 {
+            let V::Array(pair) = value.unpack() else {
+                return Ok(None);
+            };
+            let elems = self.elements(pair);
+            let get = elems.first().copied().unwrap_or(Val::UNDEFINED);
+            let set = elems.get(1).copied().unwrap_or(Val::UNDEFINED);
+            (
+                self.intrinsics[PLAIN_ACCESSOR_DESC],
+                [
+                    get,
+                    set,
+                    Val::bool(flags & shape::ENUMERABLE != 0),
+                    Val::bool(flags & shape::CONFIGURABLE != 0),
+                ],
+            )
+        } else {
+            (
+                self.intrinsics[PLAIN_DATA_DESC],
+                [
+                    value,
+                    Val::bool(flags & shape::WRITABLE != 0),
+                    Val::bool(flags & shape::ENUMERABLE != 0),
+                    Val::bool(flags & shape::CONFIGURABLE != 0),
+                ],
+            )
+        };
+        let out = self.new_object(4)?;
+        if !self.fill(out, template, &slots)? {
+            return Ok(None);
+        }
+        Ok(Some(out))
+    }
+
+    /// `String.prototype.lastIndexOf(searchString, position)` on a primitive string.
+    fn string_last_index_of(&self, pool: Pool<'_>, target: Val, args: &[Val]) -> Result<Option<Val>, RunError> {
+        let V::Str(s) = target.unpack() else {
+            return Ok(None);
+        };
+        let arg = |i: usize| args.get(i).copied().unwrap_or(Val::UNDEFINED);
+        let search = arg(0);
+        if matches!(search.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_) | V::Symbol(_)) {
+            return Ok(None);
+        }
+        let pos_arg = arg(1);
+        let pos = if args.len() <= 1 || pos_arg == Val::UNDEFINED {
+            f64::INFINITY
+        } else {
+            let n = match pos_arg.unpack() {
+                V::Num(n) => n,
+                V::Bool(_) | V::Null | V::Str(_) => to_number(pool, self, pos_arg)?,
+                _ => return Ok(None),
+            };
+            if n.is_nan() { f64::INFINITY } else { n.trunc() }
+        };
+        let converted;
+        let needle = match search.unpack() {
+            V::Str(needle) => units(pool, self, needle),
+            _ => {
+                converted = self.to_units(pool, search)?;
+                Units::Two(&converted)
+            }
+        };
+        let text = units(pool, self, s);
+        let len = text.len();
+        let max_at = if pos <= 0.0 {
+            0
+        } else if pos >= len as f64 {
+            len
+        } else {
+            pos as usize
+        };
+        Ok(Some(match text.rfind(needle, max_at) {
+            Some(at) => Val::num(at as f64),
+            None => Val::num(-1.0),
+        }))
+    }
+
+    /// `new WeakRef(target)` for an object, array or function target on a plain `WeakRef`
+    /// instance. False, with nothing done, for symbols, invalid targets, or subclasses.
+    fn construct_weak_ref(&mut self, this: Val, args: &[Val]) -> Result<bool, RunError> {
+        let made = self.intrinsics[PLAIN_WEAK_REF];
+        if !self.made_like(this, made) {
+            return Ok(false);
+        }
+        let V::Object(index) = this.unpack() else {
+            return Ok(false);
+        };
+        if (self.object(index)?.capacity as usize) < 1 {
+            return Ok(false);
+        }
+        let target = args.first().copied().unwrap_or(Val::UNDEFINED);
+        if !matches!(target.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)) {
+            return Ok(false);
+        }
+        let store = self.weak_new(target)?;
+        self.fill(this, made, &[store])
+    }
+
+    /// `target.unshift(...items)` on a plain, unrestricted, packed array.
+    fn array_unshift(&mut self, target: Val, args: &[Val]) -> Result<Option<Val>, RunError> {
+        let V::Array(index) = target.unpack() else {
+            return Ok(None);
+        };
+        let rec = self.array(index)?;
+        if args.is_empty() {
+            if rec.flags & !CUSTOM_PROTO != 0 {
+                return Ok(None);
+            }
+            return Ok(Some(Val::count(rec.len)));
+        }
+        if self.proto_indices || rec.flags & !HOLEY != 0 {
+            return Ok(None);
+        }
+        let Some(total) = (rec.len as usize).checked_add(args.len()).filter(|&total| total <= MAX_ARRAY as usize) else {
+            return Ok(None);
+        };
+        if !self.splice_elements(target, 0, 0, args)? {
+            return Ok(None);
+        }
+        Ok(Some(Val::count(total as u32)))
+    }
+
+    /// `target.shift()` on a plain, unrestricted, packed array.
+    fn array_shift(&mut self, target: Val) -> Result<Option<Val>, RunError> {
+        let V::Array(index) = target.unpack() else {
+            return Ok(None);
+        };
+        let rec = self.array(index)?;
+        if !self.moves_whole(rec) {
+            return Ok(None);
+        }
+        if rec.len == 0 {
+            return Ok(Some(Val::UNDEFINED));
+        }
+        self.shift_element(index).map(Some)
     }
 }
 

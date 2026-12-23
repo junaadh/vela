@@ -595,7 +595,13 @@ pub(super) const REGEXP_CLASS: usize = 115;
 pub(super) const REGEXP_SPECIES_GETTER: usize = 116;
 /// `bufferMaxBytes` (WeakMap), for `structuredClonePlain`.
 pub(super) const BUFFER_MAX_BYTES: usize = 117;
-const INTRINSICS: usize = 122;
+/// Template descriptor objects for `Object.getOwnPropertyDescriptor`.
+pub(super) const PLAIN_DATA_DESC: usize = 122;
+pub(super) const PLAIN_ACCESSOR_DESC: usize = 123;
+/// A `WeakRef` as `new WeakRef({})` makes it, and its private target slot.
+pub(super) const PLAIN_WEAK_REF: usize = 124;
+pub(super) const WEAK_REF_TARGET: usize = 125;
+const INTRINSICS: usize = 126;
 /// The most bytes `concat_few` joins on the stack.
 const FEW: usize = 96;
 
@@ -2485,13 +2491,41 @@ impl Heap {
         pool: Pool<'_>,
         description: Val,
     ) -> Result<Val, RunError> {
+        const PREFIX: [u16; 7] = [b'S' as u16, b'y' as u16, b'm' as u16, b'b' as u16, b'o' as u16, b'l' as u16, b'(' as u16];
+        const EMPTY_SYM: [u16; 8] = [b'S' as u16, b'y' as u16, b'm' as u16, b'b' as u16, b'o' as u16, b'l' as u16, b'(' as u16, b')' as u16];
         let id = self.symbols.len() as u32;
-        let mut text: Vec<u16> = "Symbol(".encode_utf16().collect();
-        if description != Val::UNDEFINED {
+        let atom = if description == Val::UNDEFINED {
+            self.atoms.unique(pool, &EMPTY_SYM)
+        } else if let V::Str(s) = description.unpack() {
+            let u = units(pool, self, s);
+            let len = u.len();
+            if len <= 56 {
+                let mut buf = [0u16; 64];
+                buf[..7].copy_from_slice(&PREFIX);
+                match u.view() {
+                    View::One(bytes) => {
+                        for (dst, &b) in buf[7..7 + len].iter_mut().zip(bytes) {
+                            *dst = u16::from(b);
+                        }
+                    }
+                    View::Two(words) => buf[7..7 + len].copy_from_slice(words),
+                }
+                buf[7 + len] = u16::from(b')');
+                self.atoms.unique(pool, &buf[..8 + len])
+            } else {
+                let mut text = Vec::with_capacity(8 + len);
+                text.extend_from_slice(&PREFIX);
+                u.append_to(&mut text);
+                text.push(u16::from(b')'));
+                self.atoms.unique(pool, &text)
+            }
+        } else {
+            let mut text = Vec::with_capacity(16);
+            text.extend_from_slice(&PREFIX);
             text.extend(self.to_units(pool, description)?);
-        }
-        text.push(u16::from(b')'));
-        let atom = self.atoms.unique(pool, &text);
+            text.push(u16::from(b')'));
+            self.atoms.unique(pool, &text)
+        };
         self.symbols.push((description, atom));
         self.symbol_atoms.insert(atom, id);
         Ok(Val::symbol(id))
@@ -4447,6 +4481,14 @@ impl Heap {
         if len > MAX_ARRAY {
             return Err(RunError::Fault(Fault::ArrayTooLong));
         }
+        // Room `shift` left in front, when it is worth moving everything for.
+        let before = if len > rec.capacity { Chunks::<Val>::trimmed(rec.start, rec.capacity) } else { 0 };
+        if before > 0 && before >= rec.capacity / 3 && len <= rec.capacity + before {
+            let old = rec.start as usize;
+            rec.start -= before;
+            rec.capacity += before;
+            self.slots.data.copy_within(old..old + rec.len as usize, rec.start as usize);
+        }
         if len > rec.capacity {
             let want = (rec.capacity as usize * 2).max(len as usize).max(4);
             let (start, capacity) = self.slots.alloc(want)?;
@@ -4507,7 +4549,7 @@ impl Heap {
         };
         let rec = self.array(index)?;
         let len = rec.len as usize;
-        if rec.flags & !CUSTOM_PROTO != 0 || start > len || count > len - start {
+        if !self.moves_whole(rec) || start > len || count > len - start {
             return Ok(false);
         }
         let total = len - count + items.len();
@@ -4525,6 +4567,37 @@ impl Heap {
         self.slots.data[at + start..at + end].copy_from_slice(items);
         self.arrays.items[index as usize].len = total as u32;
         Ok(true)
+    }
+
+    /// Whether moving an array's elements, holes and all, is what moving them one by one
+    /// would do: no attributes, and nothing a hole could show from a prototype.
+    pub(crate) fn moves_whole(&self, rec: ArrayRec) -> bool {
+        rec.flags & !CUSTOM_PROTO == 0 || (rec.flags == HOLEY && !self.proto_indices)
+    }
+
+    /// Takes the first element of array `index`, which has one and moves whole. A long array's elements stay where they are and it starts one later, until that
+    /// leaves half its room, or a page, in front.
+    pub(crate) fn shift_element(&mut self, index: u32) -> Result<Val, RunError> {
+        const SHORT: u32 = 16;
+        let mut rec = self.array(index)?;
+        let at = rec.start as usize;
+        let first = self.slots.data[at];
+        if rec.len <= SHORT {
+            self.slots.data.copy_within(at + 1..at + rec.len as usize, at);
+        } else {
+            let before = Chunks::<Val>::trimmed(rec.start, rec.capacity);
+            if before + 1 < ((before + rec.capacity) / 2).min(Chunks::<Val>::PAGE as u32) {
+                rec.start += 1;
+                rec.capacity -= 1;
+            } else {
+                rec.start -= before;
+                rec.capacity += before;
+                self.slots.data.copy_within(at + 1..at + rec.len as usize, rec.start as usize);
+            }
+        }
+        rec.len -= 1;
+        self.arrays.items[index as usize] = rec;
+        Ok(first.unhole())
     }
 
     /// Marks `target` as having holes when `source` has.
@@ -5071,21 +5144,7 @@ impl Heap {
                         self.alloc_str(&out)?
                     }
                     INDEX_OF | INCLUDES => {
-                        let from = if args.len() > 1 { self.relative(pool, arg(1), len)? } else { 0 };
-                        let needle = arg(0);
-                        let nan = needle.as_num().is_some_and(f64::is_nan);
-                        let found = self.elements(index)[from..].iter().position(|&value| {
-                            strict_eq(pool, self, value, needle)
-                                // `includes` uses SameValueZero: NaN finds NaN; and it
-                                // reads holes as `undefined`, where `indexOf` skips them.
-                                || (atom == INCLUDES && nan && value.as_num().is_some_and(f64::is_nan))
-                                || (atom == INCLUDES && value == Val::HOLE && needle == Val::UNDEFINED)
-                        });
-                        match (atom, found) {
-                            (INCLUDES, found) => Val::bool(found.is_some()),
-                            (_, Some(i)) => Val::num((from + i) as f64),
-                            (_, None) => Val::num(-1.0),
-                        }
+                        return self.array_search(pool, target, args, if atom == INCLUDES { 1 } else { 0 });
                     }
                     SLICE => {
                         let start = self.relative(pool, arg(0), len)?;
@@ -5143,6 +5202,129 @@ impl Heap {
             }
             _ => Ok(None),
         }
+    }
+
+    /// `Array.prototype.indexOf` (`mode == 0`), `includes` (`mode == 1`), or `lastIndexOf`
+    /// (`mode == 2`) on plain array `target`. `None`, with nothing done, when only the
+    /// prelude can tell.
+    pub(super) fn array_search(
+        &self,
+        pool: Pool<'_>,
+        target: Val,
+        args: &[Val],
+        mode: u8,
+    ) -> Result<Option<Val>, RunError> {
+        let V::Array(index) = target.unpack() else {
+            return Ok(None);
+        };
+        let rec = self.array(index)?;
+        // A hole on a custom-prototype array may read through that prototype. Only
+        // `lastIndexOf` says so: the prelude's `indexOf` and `includes` take this answer.
+        if !self.array_is_direct(target) || (mode == 2 && rec.flags & (HOLEY | CUSTOM_PROTO) == (HOLEY | CUSTOM_PROTO)) {
+            return Ok(None);
+        }
+        let len = rec.len as usize;
+        let not_found = if mode == 1 { Val::FALSE } else { Val::num(-1.0) };
+        if len == 0 {
+            return Ok(Some(not_found));
+        }
+        let arg = |i: usize| args.get(i).copied().unwrap_or(Val::UNDEFINED);
+        let from_arg = arg(1);
+        let (slice, offset, reverse) = if mode == 2 {
+            let start = if args.len() <= 1 {
+                len - 1
+            } else {
+                let n = match from_arg.unpack() {
+                    V::Undefined => 0.0,
+                    V::Num(n) => if n.is_nan() { 0.0 } else { n.trunc() },
+                    V::Bool(_) | V::Null | V::Str(_) => {
+                        let n = to_number(pool, self, from_arg)?;
+                        if n.is_nan() { 0.0 } else { n.trunc() }
+                    }
+                    _ => return Ok(None),
+                };
+                if n >= 0.0 {
+                    n.min((len - 1) as f64) as usize
+                } else {
+                    let k = len as f64 + n;
+                    if k < 0.0 {
+                        return Ok(Some(not_found));
+                    }
+                    k as usize
+                }
+            };
+            (&self.elements(index)[..=start], 0usize, true)
+        } else {
+            let from = if args.len() <= 1 || from_arg == Val::UNDEFINED {
+                0
+            } else {
+                match from_arg.unpack() {
+                    V::Num(n) => {
+                        let t = if n.is_nan() { 0.0 } else { n.trunc() };
+                        if t >= len as f64 {
+                            return Ok(Some(not_found));
+                        }
+                        if t < 0.0 { (len as f64 + t).max(0.0) as usize } else { t as usize }
+                    }
+                    // A symbol or a BigInt throws.
+                    V::Bool(_) | V::Null | V::Str(_) | V::Symbol(_) | V::BigInt(_) => self.relative(pool, from_arg, len)?,
+                    _ => return Ok(None),
+                }
+            };
+            (&self.elements(index)[from..], from, false)
+        };
+        let needle = arg(0);
+        let found = match needle.unpack() {
+            V::Num(n) if n.is_nan() => {
+                if mode != 1 {
+                    None
+                } else {
+                    slice.iter().position(|&v| v.as_num().is_some_and(f64::is_nan))
+                }
+            }
+            V::Num(0.0) => {
+                let (i0, p0, n0) = (Val::int(0), Val::num(0.0), Val::num(-0.0));
+                let matches = |&v: &Val| v == i0 || v == p0 || v == n0;
+                if reverse { slice.iter().rposition(matches) } else { slice.iter().position(matches) }
+            }
+            V::Num(n) => {
+                let i = n as i32;
+                let as_f64 = Val::num(n);
+                if f64::from(i) == n {
+                    let as_int = Val::int(i);
+                    let matches = |&v: &Val| v == as_int || v == as_f64;
+                    if reverse { slice.iter().rposition(matches) } else { slice.iter().position(matches) }
+                } else {
+                    let matches = |&v: &Val| v == as_f64;
+                    if reverse { slice.iter().rposition(matches) } else { slice.iter().position(matches) }
+                }
+            }
+            V::Undefined if mode == 1 => slice.iter().position(|&v| v == Val::UNDEFINED || v == Val::HOLE),
+            V::Str(ns) => {
+                let target = units(pool, self, ns);
+                let matches = |&v: &Val| {
+                    v == needle
+                        || match v.unpack() {
+                            V::Str(vs) => crate::value::quick_eq(v, needle).unwrap_or_else(|| units(pool, self, vs) == target),
+                            _ => false,
+                        }
+                };
+                if reverse { slice.iter().rposition(matches) } else { slice.iter().position(matches) }
+            }
+            V::BigInt(_) => {
+                let matches = |&v: &Val| strict_eq(pool, self, v, needle);
+                if reverse { slice.iter().rposition(matches) } else { slice.iter().position(matches) }
+            }
+            _ => {
+                let matches = |&v: &Val| v == needle;
+                if reverse { slice.iter().rposition(matches) } else { slice.iter().position(matches) }
+            }
+        };
+        Ok(Some(match (mode, found) {
+            (1, found) => Val::bool(found.is_some()),
+            (_, Some(i)) => Val::num((offset + i) as f64),
+            (_, None) => Val::num(-1.0),
+        }))
     }
 
     /// An object whose prototype is `proto`: an object, or `null` for none.
@@ -5676,10 +5858,9 @@ impl Heap {
         let target = self.descriptor_target(pool, target)?;
         Ok(match target.unpack() {
             V::Object(index) => {
-                // A typed array's indexes are own data properties: writable and
-                // enumerable, not configurable. They are not stored on the shape.
+                // A typed array's indexes are own data properties, not stored on the shape.
                 if let Some(n) = self.typed_index(pool, target, atom) {
-                    return Ok(self.typed_has(target, n).then_some(shape::WRITABLE | shape::ENUMERABLE));
+                    return Ok(self.typed_has(target, n).then_some(shape::WRITABLE | shape::ENUMERABLE | shape::CONFIGURABLE));
                 }
                 let rec = self.object(index)?;
                 self.shapes.property(rec.shape, atom).map(|(_, flags)| flags)

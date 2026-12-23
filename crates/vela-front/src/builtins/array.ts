@@ -769,7 +769,8 @@ class Array<T> {
     if (len === 0) {
       return -1;
     }
-    for (let i = relative(fromIndex, len, 0); i < len; i++) {
+    // Adding 0 makes -0 a 0: the index a match returns.
+    for (let i = relative(fromIndex, len, 0) + 0; i < len; i++) {
       if (i in source && source[i] === needle) {
         return i;
       }
@@ -842,7 +843,8 @@ class Array<T> {
     if (i >= len) {
       i = len - 1;
     }
-    const holey: boolean = __vela_native("holey", source);
+    // Converting `fromIndex` may have cut the array short.
+    const holey: boolean = __vela_native("holey", source) || source.length < len;
     for (; i >= 0; i--) {
       if (holey ? i in source && source[i] === searchElement : source[i] === searchElement) {
         return i;

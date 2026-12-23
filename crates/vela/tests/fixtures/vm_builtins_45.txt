@@ -1,0 +1,404 @@
+queue 3 0 51 16 a 13 true
+16 [null,1,8,["v",null]] 7 0,1,2,4,5
+[15,null,null,1,2,3,4,5,6,7,8,9]
+queue 17 0 300 9 a 6 true
+9 [null,1,22,["v",null]] 21 0,1,2,4,5,7,8,9,10,11,12,13,14,15,16,17,18,19,20
+[58,null,null,1,2,3,4,5,6,7,8,9]
+queue 40 0 1344 27 a 24 true
+27 [null,1,45,["v",null]] 44 0,1,2,4,5,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43
+[145,null,null,1,2,3,4,5,6,7,8,9]
+queue 200 0 48853 129 a 126 true
+129 [null,1,5,["v",null]] 4 0,1,2
+[722,null,null,1,2,3,4,5,6,7,8,9]
+queue 1500 0 2679411 924 a 921 true
+924 [null,1,5,["v",null]] 4 0,1,2
+[5423,null,null,1,2,3,4,5,6,7,8,9]
+queue 5000 0 29121387 3069 a 3066 true
+3069 [null,1,5,["v",null]] 4 0,1,2
+[18097,null,null,1,2,3,4,5,6,7,8,9]
+Int8Array typed ["undef",[0,0,1,-1,0,0,0,0]]
+Int8Array array [1,-1,0,0,0,7,1,0]
+Uint8Array typed ["undef",[0,0,1,255,0,0,0,0]]
+Uint8Array array [1,255,0,0,0,7,1,0]
+Uint8ClampedArray typed ["undef",[0,0,2,0,255,0,0,0]]
+Uint8ClampedArray array [2,0,255,0,0,7,1,0]
+Int16Array typed ["undef",[0,0,1,-1,256,0,0,0]]
+Int16Array array [1,-1,256,0,0,7,1,0]
+Uint32Array typed ["undef",[0,0,1,4294967295,256,0,0,0]]
+Uint32Array array [1,4294967295,256,0,0,7,1,0]
+Float32Array typed ["undef",[0,0,1.5,-1,256,"NaN","-0",0]]
+Float32Array array [1.5,-1,256,"NaN","-0",7,1,0]
+Float64Array typed ["undef",[0,0,1.5,-1,256,"NaN","-0",0]]
+Float64Array array [1.5,-1,256,"NaN","-0",7,1,0]
+Float16Array typed ["undef",[0,0,1.5,-1,256,"NaN","-0",0]]
+Float16Array array [1.5,-1,256,"NaN","-0",7,1,0]
+bigint ["1n","1n","5n"]
+bigint mix TypeError: Cannot convert 2 to a BigInt
+bigint mix partial ["1n","0n","0n"]
+number mix partial [1,2,0,0]
+typed mix TypeError: Cannot mix BigInt and other types, use explicit conversions
+symbol partial [1,0,0,0]
+overlap [1,1,2,3,5]
+overlap kinds [1,0,2,0,3,0,4,0,0,0,0,0,0,0,0,0]
+offset -1 RangeError: offset is out of bounds
+offset -0.5 [9,8,0,0]
+offset 1.7 [0,9,8,0]
+offset 2 [0,0,9,8]
+offset NaN [9,8,0,0]
+offset Infinity RangeError: offset is out of bounds
+offset 100 RangeError: offset is out of bounds
+offset undefined [9,8,0,0]
+too long RangeError: offset is out of bounds
+typed too long RangeError: offset is out of bounds
+order [["offset","length","0"],[0,5,0,0]]
+detached TypeError: Cannot perform %TypedArray%.prototype.set on a detached or out-of-bounds ArrayBuffer
+detach in offset TypeError: Cannot perform %TypedArray%.prototype.set on a detached or out-of-bounds ArrayBuffer
+source detached TypeError: Cannot perform %TypedArray%.prototype.set on a detached or out-of-bounds ArrayBuffer
+holes [1,"NaN",3]
+proto hole [1,7,3]
+resized [1,2,3,4,5,6,0,0]
+string source [1,2,3]
+number source [0,0,0]
+nullish TypeError: Cannot convert undefined or null to object
+receiver TypeError: this is not a typed array.
+includes 1 true
+includes 0 true
+includes 0 true
+includes NaN true
+includes abcdefgh true
+includes null true
+includes undefined true
+includes 1 true
+includes 9 false
+includes from undefined [true,true]
+includes from 0 [true,true]
+includes from 0 [true,true]
+includes from 1 [true,false]
+includes from -1 [true,false]
+includes from -100 [true,true]
+includes from 100 [false,false]
+includes from 1.9 [true,false]
+includes from -1.9 [true,false]
+includes from NaN [true,true]
+includes from Infinity [false,false]
+includes from -Infinity [true,true]
+includes from 2 [true,false]
+includes from null [true,true]
+includes holes [true,true]
+includes proto hole true
+includes empty from [false,0]
+includes shrink in from true
+includes from bigint TypeError: Cannot convert a BigInt value to a number
+includes no args [true,true]
+includes getter [true,1]
+includes array-like true
+lastIndexOf 1 0
+lastIndexOf 0 1
+lastIndexOf 0 1
+lastIndexOf NaN -1
+lastIndexOf abcdefgh 3
+lastIndexOf null 4
+lastIndexOf undefined 5
+lastIndexOf 1 6
+lastIndexOf 9 -1
+lastIndexOf from undefined [-1,0]
+lastIndexOf from 0 [-1,0]
+lastIndexOf from 0 [-1,0]
+lastIndexOf from 1 [-1,0]
+lastIndexOf from -1 [7,0]
+lastIndexOf from -100 [-1,-1]
+lastIndexOf from 100 [7,0]
+lastIndexOf from 1.9 [-1,0]
+lastIndexOf from -1.9 [7,0]
+lastIndexOf from NaN [-1,0]
+lastIndexOf from Infinity [7,0]
+lastIndexOf from -Infinity [-1,-1]
+lastIndexOf from 2 [-1,0]
+lastIndexOf from null [-1,0]
+lastIndexOf holes [-1,-1]
+lastIndexOf proto hole 1
+lastIndexOf empty from [-1,0]
+lastIndexOf shrink in from -1
+lastIndexOf from bigint TypeError: Cannot convert a BigInt value to a number
+lastIndexOf no args [5,0]
+lastIndexOf getter [0,1]
+lastIndexOf array-like 1
+indexOf 1 0
+indexOf 0 1
+indexOf 0 1
+indexOf NaN -1
+indexOf abcdefgh 3
+indexOf null 4
+indexOf undefined 5
+indexOf 1 6
+indexOf 9 -1
+indexOf from undefined [7,0]
+indexOf from 0 [7,0]
+indexOf from 0 [7,0]
+indexOf from 1 [7,-1]
+indexOf from -1 [7,-1]
+indexOf from -100 [7,0]
+indexOf from 100 [-1,-1]
+indexOf from 1.9 [7,-1]
+indexOf from -1.9 [7,-1]
+indexOf from NaN [7,0]
+indexOf from Infinity [-1,-1]
+indexOf from -Infinity [7,0]
+indexOf from 2 [7,-1]
+indexOf from null [7,0]
+indexOf holes [-1,-1]
+indexOf proto hole 1
+indexOf empty from [-1,0]
+indexOf shrink in from -1
+indexOf from bigint TypeError: Cannot convert a BigInt value to a number
+indexOf no args [5,0]
+indexOf getter [0,1]
+indexOf array-like 1
+includes holey subclass [true,true,false]
+indexOf holey subclass [2,-1,-1]
+lastIndexOf holey subclass [2,-1,-1]
+big bigint [1,1,true]
+float ints [0,1,true]
+a [true,["value","writable","enumerable","configurable"],1,true,true,true,"undefined","undefined"]
+2 [true,["value","writable","enumerable","configurable"],"two",true,true,true,"undefined","undefined"]
+2 [true,["value","writable","enumerable","configurable"],"two",true,true,true,"undefined","undefined"]
+Symbol(s) [true,["value","writable","enumerable","configurable"],3,true,true,true,"undefined","undefined"]
+ro [true,["value","writable","enumerable","configurable"],4,false,false,false,"undefined","undefined"]
+acc [true,["get","set","enumerable","configurable"],"undef","undef",true,false,"function","undefined"]
+no none
+toString none
+__proto__ none
+fresh [true,1,1]
+array [[true,["value","writable","enumerable","configurable"],1,true,true,true,"undefined","undefined"],[true,["value","writable","enumerable","configurable"],1,true,false,false,"undefined","undefined"],"none"]
+frozen [true,["value","writable","enumerable","configurable"],1,false,true,false,"undefined","undefined"]
+function [[true,["value","writable","enumerable","configurable"],1,false,false,true,"undefined","undefined"],[true,["value","writable","enumerable","configurable"],{},false,false,false,"undefined","undefined"]]
+string [[true,["value","writable","enumerable","configurable"],"b",false,true,false,"undefined","undefined"],[true,["value","writable","enumerable","configurable"],2,false,false,false,"undefined","undefined"]]
+global [[true,["value","writable","enumerable","configurable"],"NaN",false,false,false,"undefined","undefined"],[true,["value","writable","enumerable","configurable"],{},true,false,true,"undefined","undefined"]]
+global set [true,["value","writable","enumerable","configurable"],5,true,true,true,"undefined","undefined"]
+arguments [true,["value","writable","enumerable","configurable"],2,true,true,true,"undefined","undefined"]
+typed [true,["value","writable","enumerable","configurable"],0,true,true,true,"undefined","undefined"]
+proxy [[true,["value","writable","enumerable","configurable"],1,true,true,true,"undefined","undefined"],["a"]]
+key object [[true,["value","writable","enumerable","configurable"],1,true,true,true,"undefined","undefined"],1]
+null TypeError: Cannot convert undefined or null to object
+setter on proto [[true,["value","writable","enumerable","configurable"],1,true,true,true,"undefined","undefined"],0]
+indexOf "" 0
+indexOf "a" 0
+indexOf "abc" 0
+indexOf "c a" -1
+indexOf "é" 7
+indexOf "中" 8
+indexOf "😀" 9
+indexOf "\ude00" 10
+indexOf "zzz" -1
+indexOf "abcabc é中😀 abc" 0
+indexOf "abcabc é中😀 abcx" -1
+indexOf from undefined [0,0]
+indexOf from 0 [0,0]
+indexOf from 0 [0,0]
+indexOf from 1 [3,1]
+indexOf from -1 [0,0]
+indexOf from 3 [3,3]
+indexOf from 100 [-1,15]
+indexOf from -100 [0,0]
+indexOf from 2.9 [3,2]
+indexOf from NaN [0,0]
+indexOf from Infinity [-1,15]
+indexOf from -Infinity [0,0]
+indexOf from 3 [3,3]
+indexOf from null [0,0]
+indexOf undefined [1,1]
+indexOf coerce [2,["this","q","from"]]
+indexOf number 2
+indexOf regexp 1
+indexOf regexp match false 1
+indexOf symbol TypeError: Cannot convert a Symbol value to a string
+lastIndexOf "" 15
+lastIndexOf "a" 12
+lastIndexOf "abc" 12
+lastIndexOf "c a" -1
+lastIndexOf "é" 7
+lastIndexOf "中" 8
+lastIndexOf "😀" 9
+lastIndexOf "\ude00" 10
+lastIndexOf "zzz" -1
+lastIndexOf "abcabc é中😀 abc" 0
+lastIndexOf "abcabc é中😀 abcx" -1
+lastIndexOf from undefined [12,15]
+lastIndexOf from 0 [0,0]
+lastIndexOf from 0 [0,0]
+lastIndexOf from 1 [0,1]
+lastIndexOf from -1 [0,0]
+lastIndexOf from 3 [3,3]
+lastIndexOf from 100 [12,15]
+lastIndexOf from -100 [0,0]
+lastIndexOf from 2.9 [0,2]
+lastIndexOf from NaN [12,15]
+lastIndexOf from Infinity [12,15]
+lastIndexOf from -Infinity [0,0]
+lastIndexOf from 3 [3,3]
+lastIndexOf from null [0,0]
+lastIndexOf undefined [1,1]
+lastIndexOf coerce [-1,["this","q","from"]]
+lastIndexOf number 2
+lastIndexOf regexp 1
+lastIndexOf regexp match false 1
+lastIndexOf symbol TypeError: Cannot convert a Symbol value to a string
+includes "" true
+includes "a" true
+includes "abc" true
+includes "c a" false
+includes "é" true
+includes "中" true
+includes "😀" true
+includes "\ude00" true
+includes "zzz" false
+includes "abcabc é中😀 abc" true
+includes "abcabc é中😀 abcx" false
+includes from undefined [true,true]
+includes from 0 [true,true]
+includes from 0 [true,true]
+includes from 1 [true,true]
+includes from -1 [true,true]
+includes from 3 [true,true]
+includes from 100 [false,true]
+includes from -100 [true,true]
+includes from 2.9 [true,true]
+includes from NaN [true,true]
+includes from Infinity [false,true]
+includes from -Infinity [true,true]
+includes from 3 [true,true]
+includes from null [true,true]
+includes undefined [true,true]
+includes coerce [true,["this","q","from"]]
+includes number true
+includes regexp TypeError: First argument to String.prototype.includes must not be a regular expression
+includes regexp match false true
+includes symbol TypeError: Cannot convert a Symbol value to a string
+basic [true,"[object WeakRef]",true,[],0]
+bad 1 TypeError: WeakRef: invalid target
+bad a TypeError: WeakRef: invalid target
+bad null TypeError: WeakRef: invalid target
+bad undefined TypeError: WeakRef: invalid target
+bad Symbol(r) TypeError: WeakRef: invalid target
+bad true TypeError: WeakRef: invalid target
+bad 1 TypeError: WeakRef: invalid target
+symbol true
+well known symbol
+function and array ["function",[1]]
+call TypeError: Constructor WeakRef requires 'new'
+subclass [1,true,true]
+newTarget [["prototype"],true]
+receiver TypeError: Method WeakRef.prototype.deref called on incompatible receiver #<Object>
+receiver proxy TypeError: Method WeakRef.prototype.deref called on incompatible receiver #<WeakRef>
+many 1000
+basic ["undef","a",true,"Symbol()","Symbol(a)","symbol"]
+desc undefined ["Symbol()","undefined"]
+desc null ["Symbol(null)","string"]
+desc 0 ["Symbol(0)","string"]
+desc 0 ["Symbol(0)","string"]
+desc 1.5 ["Symbol(1.5)","string"]
+desc true ["Symbol(true)","string"]
+desc  ["Symbol()","string"]
+desc é中 ["Symbol(é中)","string"]
+desc xxxxxxxxxx ["Symbol(xxxxxxxxxxxxx","string"]
+desc 1 ["Symbol(1)","string"]
+desc 1,2 ["Symbol(1,2)","string"]
+desc [object Ob ["Symbol([object Objec","string"]
+order ["k",1]
+symbol arg TypeError: Cannot convert a Symbol value to a string
+new TypeError: Symbol is not a constructor
+registry ["undef","z"]
+keys [1,["Symbol(p)"]]
+many 1000
+shift [1,[2,[2,3],["0","1"]]]
+shift empty ["undef",[0,[],[]]]
+unshift [3,[3,[1,2,3],["0","1","2"]]]
+unshift none [1,[1,[3],["0"]]]
+shift holes [1,[2,["undef",3],["1"]],false]
+unshift holes [[3,[0,"undef",2],["0","2"]],false]
+proto hole [1,["p",3],["0","1"]]
+frozen shift TypeError: Cannot delete property '0' of [object Array]
+frozen unshift TypeError: Cannot add property 1, object is not extensible
+frozen empty TypeError: Cannot assign to read only property 'length' of object '[object Array]'
+frozen empty unshift TypeError: Cannot assign to read only property 'length' of object '[object Array]'
+sealed ["TypeError",[2,2]]
+non extensible TypeError: Cannot add property 1, object is not extensible
+ro length ["TypeError",[2,"undef"]]
+getter [["g"],[5]]
+big queue 12497500
+during iteration [[1,3],[3,4]]
+array-like ["a",{"0":"b","length":1}]
+construct {"a":1,"b":2,"nt":"K"}
+construct newTarget [{"a":1,"b":"undef","nt":"L"},true]
+construct function [{"x":1},{"x":2}]
+construct builtins [3,0,0]
+construct returns {"z":1}
+construct bound {"a":7,"b":8,"nt":"K"}
+construct arrow TypeError: () => {} is not a constructor
+construct bad newTarget TypeError: () => {} is not a constructor
+construct bad args TypeError: CreateListFromArrayLike called on non-object
+construct undefined newTarget TypeError: undefined is not a constructor
+construct few TypeError: undefined is not a constructor
+construct holes {"a":"undef","b":2,"nt":"K"}
+get [1,1,9,"undef",4,1,1]
+get bad TypeError: Reflect.get called on non-object
+get proxy ["q","number"]
+get key order TypeError: Reflect.get called on non-object
+has [true,true,true,false,false]
+has bad TypeError: Reflect.has called on non-object
+has proxy true
+ownKeys ["2","10","b","a","h","Symbol(s)"]
+ownKeys global true
+ownKeys bad TypeError: Reflect.ownKeys called on non-object
+ownKeys proxy ["z"]
+0 5 ["n","proto",2,null,4] 0,1,2,4
+1 [2,"sub",4] 0,1,2
+TypeError: Cannot set property 1 of [object Array] which has only a getter
+TypeError: Cannot set property k1 of #<Object> which has only a getter
+TypeError: Cannot set property k1 of #<Object> which has only a getter
+TypeError: Cannot set property k1 of [object Array] which has only a getter
+0 TypeError: undefined is not a constructor
+5 TypeError: 5 is not a constructor
+K TypeError: undefined is not a constructor
+K,u TypeError: CreateListFromArrayLike called on non-object
+{} TypeError: #<Object> is not a constructor
+5,[] TypeError: 5 is not a constructor
+K,1 TypeError: CreateListFromArrayLike called on non-object
+K,[],5 TypeError: 5 is not a constructor
+5,1,5 TypeError: 5 is not a constructor
+K,1,5 TypeError: 5 is not a constructor
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+-1
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+-1
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+-1
+RangeError: own
+RangeError: own
+RangeError: own
+RangeError: own
+RangeError: own
+RangeError: own
+-1

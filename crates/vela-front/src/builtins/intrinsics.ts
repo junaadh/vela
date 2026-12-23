@@ -79,6 +79,10 @@ __vela_native("setIntrinsic", 106, boundArrowTemplate);
 __vela_native("setIntrinsic", 107, setArrayLength);
 __vela_native("setIntrinsic", 108, primitiveSlot);
 __vela_native("setIntrinsic", 109, regexpMatcher);
+__vela_native("setIntrinsic", 122, { value: undefined, writable: true, enumerable: true, configurable: true });
+__vela_native("setIntrinsic", 123, { get: undefined, set: undefined, enumerable: true, configurable: true });
+__vela_native("setIntrinsic", 124, new WeakRef({}));
+__vela_native("setIntrinsic", 125, weakRefTarget);
 
 // The functions the VM can do itself, in the order of `ALL` in heap/direct.rs.
 const sampleResolving = resolvingFunctions(undefined);
@@ -323,5 +327,14 @@ const directFunctions: unknown[] = [
   String.prototype.matchAll,
   RegExpStringIterator.prototype.next,
   uncurry(Function.prototype.call),
+  TypedArray.prototype.set,
+  Array.prototype.lastIndexOf,
+  Object.getOwnPropertyDescriptor,
+  String.prototype.lastIndexOf,
+  WeakRef,
+  WeakRef.prototype.deref,
+  Symbol,
+  Array.prototype.unshift,
+  Array.prototype.shift,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

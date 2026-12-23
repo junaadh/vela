@@ -5718,6 +5718,10 @@ impl Vm {
                 let object = self.object_text(program, reg(site.obj.into()));
                 format!("Cannot set property {} of {object} which has only a getter", name(site))
             }
+            (Fault::GetterOnly, Insn::SetIndex { obj, key, .. }) => {
+                let (object, key) = (self.object_text(program, reg(obj.into())), self.property_name(program, reg(key.into())));
+                format!("Cannot set property {key} of {object} which has only a getter")
+            }
             (Fault::SetOnPrimitive, Insn::SetProp { site: at, .. }) => {
                 let site = site(at)?;
                 format!("Cannot create property '{}' on {}", name(site), self.assign_target(program, reg(site.obj.into())))
@@ -5830,6 +5834,7 @@ impl Vm {
             V::Bool(_) => Some("Boolean"),
             V::Symbol(_) => Some("Symbol"),
             V::BigInt(_) => Some("BigInt"),
+            V::Array(_) => Some("Array"),
             _ => None,
         };
         if let Some(wrapper) = wrapper {

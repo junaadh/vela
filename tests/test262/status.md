@@ -6,14 +6,27 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | | tests |
 |---|---|
 | total | 52505 |
-| pass | 44778 |
+| pass | 45238 |
 | skip | 1125 |
-| fail or not run | 6602 |
+| fail or not run | 6142 |
 
-## Commonest failures under test/built-ins/RegExpStringIteratorPrototype (last report)
+## Commonest failures under test/built-ins/String (last report)
 
 | tests | reason | e.g. |
 |---|---|---|
+| 2 | runtime TypeError: Cannot read properties of undefined (reading '') | built-ins/String/prototype/toString/non-generic-realm.js |
+| 1 | runtime TestNError: #N: String.fromCharCode(new Boolean(true)).charCodeAt(N) === N. Actual: N | built-ins/String/fromCharCode/S9.7_A3.1_T1.js |
+| 1 | runtime TestNError: #N: String.fromCharCode(new Number(N)).charCodeAt(N) === N. Actual: N | built-ins/String/fromCharCode/S9.7_A3.1_T2.js |
+| 1 | runtime TestNError: #N: String.fromCharCode(new String(N)).charCodeAt(N) === N. Actual: N | built-ins/String/fromCharCode/S9.7_A3.1_T3.js |
+| 1 | runtime TestNError: #N: var object = {valueOf: function() {return N}}; String.fromCharCode(object).charCodeAt(N) === N. Actual: N | built-ins/String/fromCharCode/S9.7_A3.1_T4.js |
+| 1 | runtime TestNError: Actual [] and expected [𠮷, 𠮷, 𠮷, N, N, N] should have the same contents. | built-ins/String/prototype/matchAll/regexp-prototype-matchAll-v-u-flag.js |
+| 1 | runtime TestNError: Actual argument [null] shouldn' | built-ins/String/prototype/match/regexp-prototype-match-v-u-flag.js |
+| 1 | runtime TestNError: Basic replace with g flag Expected SameValue(«», «») to be true | built-ins/String/prototype/replace/regexp-prototype-replace-v-u-flag.js |
+| 1 | runtime TestNError: Literal characters Expected SameValue(«», «») to be true | built-ins/String/raw/special-characters.js |
+| 1 | runtime TestNError: Search for surrogate pair without flags Expected SameValue(«», «») to be true | built-ins/String/prototype/search/regexp-prototype-search-v-u-flag.js |
+| 1 | runtime TestNError: Search for surrogate pair without v flag Expected SameValue(«», «») to be true | built-ins/String/prototype/search/regexp-prototype-search-v-flag.js |
+| 1 | runtime TestNError: ToNumber throws when its argument' | built-ins/String/fromCharCode/touint16-tonumber-throws-valueof.js |
+| 1 | runtime TypeError: undefined is not a constructor | built-ins/String/proto-from-ctor-realm.js |
 
 ## By area
 
@@ -23,7 +36,7 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | annexB/language | 524 | 26 | 845 |
 | built-ins/AbstractModuleSource | 0 | 8 | 8 |
 | built-ins/AggregateError | 21 | 0 | 25 |
-| built-ins/Array | 2861 | 0 | 3094 |
+| built-ins/Array | 3054 | 0 | 3094 |
 | built-ins/ArrayBuffer | 188 | 29 | 222 |
 | built-ins/ArrayIteratorPrototype | 26 | 0 | 28 |
 | built-ins/AsyncDisposableStack | 99 | 0 | 104 |
@@ -52,10 +65,10 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | built-ins/NaN | 6 | 0 | 6 |
 | built-ins/NativeErrors | 70 | 0 | 94 |
 | built-ins/Number | 334 | 0 | 340 |
-| built-ins/Object | 3147 | 0 | 3415 |
+| built-ins/Object | 3383 | 0 | 3415 |
 | built-ins/Promise | 638 | 89 | 736 |
 | built-ins/Proxy | 272 | 1 | 311 |
-| built-ins/Reflect | 134 | 0 | 153 |
+| built-ins/Reflect | 150 | 0 | 153 |
 | built-ins/RegExp | 1865 | 0 | 1897 |
 | built-ins/RegExpStringIteratorPrototype | 17 | 0 | 17 |
 | built-ins/Set | 381 | 0 | 384 |
@@ -65,14 +78,14 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | built-ins/String | 1224 | 0 | 1238 |
 | built-ins/StringIteratorPrototype | 6 | 0 | 7 |
 | built-ins/SuppressedError | 18 | 0 | 22 |
-| built-ins/Symbol | 78 | 0 | 98 |
+| built-ins/Symbol | 80 | 0 | 98 |
 | built-ins/Temporal | 4603 | 0 | 4628 |
 | built-ins/ThrowTypeError | 11 | 0 | 14 |
-| built-ins/TypedArray | 1378 | 8 | 1453 |
-| built-ins/TypedArrayConstructors | 639 | 8 | 744 |
+| built-ins/TypedArray | 1385 | 8 | 1453 |
+| built-ins/TypedArrayConstructors | 641 | 8 | 744 |
 | built-ins/Uint8Array | 8 | 2 | 70 |
 | built-ins/WeakMap | 111 | 0 | 141 |
-| built-ins/WeakRef | 24 | 0 | 29 |
+| built-ins/WeakRef | 28 | 0 | 29 |
 | built-ins/WeakSet | 82 | 0 | 85 |
 | built-ins/decodeURI | 52 | 0 | 55 |
 | built-ins/decodeURIComponent | 56 | 0 | 56 |

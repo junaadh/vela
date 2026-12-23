@@ -896,16 +896,90 @@ impl<'a> Units<'a> {
     /// Where `needle` first is, at or after `from` (at most the length).
     pub(crate) fn find(&self, needle: Units<'_>, from: usize) -> Option<usize> {
         match (self.view(), needle.view()) {
-            (View::One(text), View::One(needle)) => find_in(text, needle, from),
-            (View::One(text), View::Two(needle)) => find_in(text, needle, from),
+            (View::One(text), View::One(needle)) => find_bytes(text, needle, from),
+            (View::One(text), View::Two(needle)) => find_one_two(text, needle, from),
             (View::Two(text), View::One(needle)) => find_in(text, needle, from),
             (View::Two(text), View::Two(needle)) => find_in(text, needle, from),
+        }
+    }
+
+    /// Largest index `<= max_at` where `needle` starts, within `self`.
+    pub(crate) fn rfind(&self, needle: Units<'_>, max_at: usize) -> Option<usize> {
+        match (self.view(), needle.view()) {
+            (View::One(text), View::One(needle)) => rfind_bytes(text, needle, max_at),
+            (View::One(text), View::Two(needle)) => rfind_one_two(text, needle, max_at),
+            (View::Two(text), View::One(needle)) => rfind_in(text, needle, max_at),
+            (View::Two(text), View::Two(needle)) => rfind_in(text, needle, max_at),
         }
     }
 }
 
 fn same<A: Copy + Into<u16>, B: Copy + Into<u16>>(a: &[A], b: &[B]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(&a, &b)| a.into() == b.into())
+}
+
+fn find_bytes(text: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    if from > text.len() {
+        return None;
+    }
+    if needle.is_empty() {
+        return Some(from);
+    }
+    memchr::memmem::find(&text[from..], needle).map(|at| from + at)
+}
+
+fn find_one_two(text: &[u8], needle: &[u16], from: usize) -> Option<usize> {
+    if from > text.len() {
+        return None;
+    }
+    if needle.is_empty() {
+        return Some(from);
+    }
+    if needle.len() <= 64 {
+        let mut buf = [0u8; 64];
+        for (dst, &u) in buf.iter_mut().zip(needle) {
+            if u > 0xFF {
+                return None;
+            }
+            *dst = u as u8;
+        }
+        return memchr::memmem::find(&text[from..], &buf[..needle.len()]).map(|at| from + at);
+    }
+    if needle.iter().any(|&u| u > 0xFF) {
+        return None;
+    }
+    find_in(text, needle, from)
+}
+
+fn rfind_bytes(text: &[u8], needle: &[u8], max_at: usize) -> Option<usize> {
+    let last = text.len().checked_sub(needle.len())?;
+    let limit = max_at.min(last);
+    if needle.is_empty() {
+        return Some(limit);
+    }
+    memchr::memmem::rfind(&text[..limit + needle.len()], needle)
+}
+
+fn rfind_one_two(text: &[u8], needle: &[u16], max_at: usize) -> Option<usize> {
+    let last = text.len().checked_sub(needle.len())?;
+    let limit = max_at.min(last);
+    if needle.is_empty() {
+        return Some(limit);
+    }
+    if needle.len() <= 64 {
+        let mut buf = [0u8; 64];
+        for (dst, &u) in buf.iter_mut().zip(needle) {
+            if u > 0xFF {
+                return None;
+            }
+            *dst = u as u8;
+        }
+        return memchr::memmem::rfind(&text[..limit + needle.len()], &buf[..needle.len()]);
+    }
+    if needle.iter().any(|&u| u > 0xFF) {
+        return None;
+    }
+    rfind_in(text, needle, limit)
 }
 
 fn find_in<A: Copy + Into<u16>, B: Copy + Into<u16>>(text: &[A], needle: &[B], from: usize) -> Option<usize> {
@@ -921,6 +995,24 @@ fn find_in<A: Copy + Into<u16>, B: Copy + Into<u16>>(text: &[A], needle: &[B], f
             return Some(at);
         }
         at += 1;
+    }
+    None
+}
+
+fn rfind_in<A: Copy + Into<u16>, B: Copy + Into<u16>>(text: &[A], needle: &[B], max_at: usize) -> Option<usize> {
+    let last = text.len().checked_sub(needle.len())?;
+    let limit = max_at.min(last);
+    let Some((&first, rest)) = needle.split_first() else {
+        return Some(limit);
+    };
+    let first = first.into();
+    let mut end = limit + 1;
+    while end > 0 {
+        let at = text[..end].iter().rposition(|&unit| unit.into() == first)?;
+        if same(&text[at + 1..at + needle.len()], rest) {
+            return Some(at);
+        }
+        end = at;
     }
     None
 }

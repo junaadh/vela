@@ -235,7 +235,8 @@ const Reflect = {
   // `new target(...args)`, the object made from `newTarget.prototype`, which is also
   // the constructor's `new.target`.
   construct(target: unknown, args: ArrayLike<unknown>, newTarget?: unknown): object {
-    const made = newTarget === undefined ? target : newTarget;
+    // Called with the target alone, V8 has no `newTarget` either.
+    const made = arguments.length === 2 ? target : newTarget;
     if (!__vela_native("isConstructor", target)) {
       throw new TypeError(shownReceiver(target) + " is not a constructor");
     }
@@ -254,7 +255,14 @@ const Reflect = {
     }
     let proto: unknown = (made as { prototype?: unknown }).prototype;
     if ((typeof proto !== "object" && typeof proto !== "function") || proto === null) {
-      proto = Object.prototype;
+      // The prototype a built-in constructor's own objects have, a program's class's being
+      // that of the built-in it extends.
+      let base: unknown = target;
+      for (let up = objectPrototype(base); typeof up === "function" && up !== Function.prototype; up = objectPrototype(up)) {
+        base = up;
+      }
+      proto = __vela_native("functionSource", base) === null ? (base as { prototype?: unknown }).prototype : Object.prototype;
+      if (!isObject(proto)) proto = Object.prototype;
     }
     const object: object = Object.create(proto as object);
     __vela_native("noteConstructor", object, made);
