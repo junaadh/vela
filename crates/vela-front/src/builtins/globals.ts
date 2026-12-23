@@ -4,24 +4,25 @@
 const NaN: number = 0 / 0;
 const Infinity: number = 1 / 0;
 
-const isNaN = function (number: number): boolean {
+// Methods, since none of them is a constructor.
+const isNaN = { isNaN(number: number): boolean {
   const n = toNumber(number);
   return n !== n;
-};
+} }.isNaN;
 
-const isFinite = function (number: number): boolean {
+const isFinite = { isFinite(number: number): boolean {
   const n = toNumber(number);
   return n === n && n !== Infinity && n !== -Infinity;
-};
+} }.isFinite;
 
-const parseInt = function (string: string, radix?: number): number {
+const parseInt = { parseInt(string: string, radix?: number): number {
   const text = stringOf(string);
   return __vela_native("parseInt", text, radix === undefined ? undefined : toNumber(radix));
-};
+} }.parseInt;
 
-const parseFloat = function (string: string): number {
+const parseFloat = { parseFloat(string: string): number {
   return __vela_native("parseFloat", stringOf(string));
-};
+} }.parseFloat;
 
 const hexDigits = "0123456789ABCDEF";
 
@@ -164,24 +165,24 @@ function uriDecode(text: string, preserve: string): string {
   return out;
 }
 
-const encodeURI = function encodeURI(uri: string): string {
+const encodeURI = { encodeURI(uri: string): string {
   return uriEncode(stringOf(uri), uriReservedAndHash);
-};
+} }.encodeURI;
 
-const encodeURIComponent = function encodeURIComponent(uriComponent: string | number | boolean): string {
+const encodeURIComponent = { encodeURIComponent(uriComponent: string | number | boolean): string {
   return uriEncode(stringOf(uriComponent), "");
-};
+} }.encodeURIComponent;
 
-const decodeURI = function decodeURI(encodedURI: string): string {
+const decodeURI = { decodeURI(encodedURI: string): string {
   return uriDecode(stringOf(encodedURI), uriReservedAndHash);
-};
+} }.decodeURI;
 
-const decodeURIComponent = function decodeURIComponent(encodedURIComponent: string): string {
+const decodeURIComponent = { decodeURIComponent(encodedURIComponent: string): string {
   return uriDecode(stringOf(encodedURIComponent), "");
-};
+} }.decodeURIComponent;
 
 // Annex B's `escape`: what is not a letter, digit or `@*_+-./` as `%XX` or `%uXXXX`.
-const escape = function escape(string: string): string {
+const escape = { escape(string: string): string {
   const text = stringOf(string);
   let out = "";
   for (let k = 0; k < text.length; k++) {
@@ -198,10 +199,10 @@ const escape = function escape(string: string): string {
     }
   }
   return out;
-};
+} }.escape;
 
 // Annex B's `unescape`: `%uXXXX` and `%XX` back to their code units.
-const unescape = function unescape(string: string): string {
+const unescape = { unescape(string: string): string {
   const text = stringOf(string);
   const length = text.length;
   let out = "";
@@ -229,4 +230,4 @@ const unescape = function unescape(string: string): string {
     out += c;
   }
   return out;
-};
+} }.unescape;

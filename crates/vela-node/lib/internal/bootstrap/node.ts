@@ -1039,7 +1039,7 @@ ObjectDefineProperty(globalThis, '__velaEvalFunction', {
 });
 ObjectDefineProperty(globalThis, 'eval', {
   __proto__: null,
-  value: function globalEval(code: unknown): unknown {
+  value: { eval(code: unknown): unknown {
     if (typeof code !== 'string') return code;
     // `eval` runs in the global scope here, not the caller's. Bundlers write
     // `eval("require")` to get the module's own `require` past their static analysis
@@ -1056,7 +1056,7 @@ ObjectDefineProperty(globalThis, 'eval', {
     // Global code, as a classic script: sloppy unless it says "use strict", its `var`s
     // and functions are the global object's, and the result is its completion value.
     return hostEvalGlobal(code);
-  },
+  } }.eval,
   writable: true,
   enumerable: false,
   configurable: true,
