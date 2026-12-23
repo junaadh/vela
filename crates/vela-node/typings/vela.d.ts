@@ -915,29 +915,35 @@ declare module 'vela:node/temporal' {
   export function setClasses(protos: object[]): void;
   export function kind(value: unknown): number;
   export function get(value: unknown, kind: number, property: number): unknown;
-  export function init(object: object, kind: number, numbers: Float64Array, calendar?: string): void;
+  export function init(object: object, kind: number, numbers: number[], calendar?: string): void;
+  export function initDate(object: object, year: number, month: number, day: number, calendar?: string): void;
   export function initEpoch(object: object, epoch: bigint, timeZone?: string, calendar?: string): void;
   export function parse(kind: number, text: string, disambiguation: number, offset: number): object;
   /** Years to nanoseconds of a duration in text, without a Temporal.Duration. */
   export function durationFields(text: string): number[];
   export function fromFields(
-    kind: number, numbers: Float64Array, monthCode?: string, era?: string, calendar?: string, offset?: string, timeZone?: string,
+    kind: number, numbers: number[], monthCode?: string, era?: string, calendar?: string, offset?: string, timeZone?: string,
   ): object;
-  function change(value: object, numbers: Float64Array, monthCode?: string, era?: string, offset?: string): object;
+  function change(value: object, numbers: number[], monthCode?: string, era?: string, offset?: string): object;
   export { change as with };
   export function convert(value: object, kind: number): object;
   export function withCalendar(value: object, calendar: string): object;
   export function withTime(value: object, time: object | undefined): object;
   export function toZoned(value: object, timeZone: string, time: object | undefined, disambiguation: number): object;
-  export function complete(value: object, numbers: Float64Array, era?: string): object;
+  export function complete(value: object, numbers: number[], era?: string): object;
   export function add(value: object, duration: object, negate: boolean, overflow: number): object;
+  export function addSame(kind: number, value: unknown, duration: unknown, negate: boolean): object | null | undefined;
+  export function addFields(kind: number, value: object, negate: boolean, overflow: number, numbers: number[]): object;
   export function difference(
     value: object, other: object, since: boolean, largest: number, smallest: number, increment: number, mode: number,
   ): object;
+  export function differenceSame(kind: number, value: unknown, other: unknown, since: boolean): object | null;
   export function round(value: object, smallest: number, increment: number, mode: number): object;
   export function compare(a: object, b: object): number;
+  export function compareSame(kind: number, a: unknown, b: unknown): number;
   export function equals(a: object, b: object): boolean;
   export function text(value: object, shown: number, digits: number, smallest: number, mode: number, timeZone?: string): string;
+  export function textPlain(kind: number, value: unknown): string | null;
   export function instant(milliseconds: number): object;
   export function instantOf(epoch: bigint): object;
   export function now(): object;

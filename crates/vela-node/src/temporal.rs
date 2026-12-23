@@ -2,7 +2,7 @@
 //! objects of the classes in lib/internal/temporal.ts. That reads arguments and options;
 //! the functions here do the work and say why they refuse, in V8's words.
 
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::cmp::Ordering;
 use temporal::error::ErrorKind as Refusal;
 use temporal::fields::{CalendarFields, DateTimeFields, YearMonthCalendarFields, ZonedDateTimeFields};
@@ -18,7 +18,7 @@ use temporal::{
     TemporalResult, TimeZone, UtcOffset, ZonedDateTime,
 };
 use vela_host::{ErrorKind, Registry};
-use vela_vm::{BigInt, Cx, JsValue, Throw, TypedArray};
+use vela_vm::{Array, BigInt, Cx, JsString, JsValue, Throw};
 
 /// The classes, by the number JavaScript has for each.
 const DATE: u32 = 1;
@@ -41,7 +41,7 @@ const DISAMBIGUATION: usize = 11;
 const OFFSET: usize = 12;
 const FIELDS: usize = 13;
 
-type Numbers = TypedArray<f64>;
+type Numbers = Array;
 
 fn refused(error: TemporalError) -> Throw {
     let kind = match error.kind() {
@@ -90,21 +90,24 @@ fn made_duration(cx: &mut Cx, value: TemporalResult<Duration>) -> Result<JsValue
 }
 
 fn kind(cx: &Cx, value: JsValue) -> u32 {
-    if cx.hosts::<PlainDate>(value) {
+    let Some(id) = cx.host_type(value) else {
+        return 0;
+    };
+    if id == TypeId::of::<PlainDate>() {
         DATE
-    } else if cx.hosts::<PlainTime>(value) {
+    } else if id == TypeId::of::<PlainTime>() {
         TIME
-    } else if cx.hosts::<PlainDateTime>(value) {
+    } else if id == TypeId::of::<PlainDateTime>() {
         DATE_TIME
-    } else if cx.hosts::<ZonedDateTime>(value) {
+    } else if id == TypeId::of::<ZonedDateTime>() {
         ZONED
-    } else if cx.hosts::<Duration>(value) {
+    } else if id == TypeId::of::<Duration>() {
         DURATION
-    } else if cx.hosts::<Instant>(value) {
+    } else if id == TypeId::of::<Instant>() {
         INSTANT
-    } else if cx.hosts::<PlainYearMonth>(value) {
+    } else if id == TypeId::of::<PlainYearMonth>() {
         YEAR_MONTH
-    } else if cx.hosts::<PlainMonthDay>(value) {
+    } else if id == TypeId::of::<PlainMonthDay>() {
         MONTH_DAY
     } else {
         0
@@ -113,8 +116,9 @@ fn kind(cx: &Cx, value: JsValue) -> u32 {
 
 fn numbers(cx: &Cx, array: Numbers) -> Result<[f64; FIELDS], Throw> {
     let mut out = [f64::NAN; FIELDS];
-    for (to, from) in out.iter_mut().zip(cx.slice(array)?) {
-        *to = *from;
+    let len = cx.len(array)?.min(FIELDS);
+    for (i, to) in out[..len].iter_mut().enumerate() {
+        *to = cx.as_number(cx.index(array, i)?)?.unwrap_or(f64::NAN);
     }
     Ok(out)
 }
@@ -456,6 +460,15 @@ fn init(cx: &mut Cx, object: JsValue, of: u32, array: Numbers, calendar_id: Opti
     }
 }
 
+/// Direct `new PlainDate(year, month, day, calendar)` without allocating a numbers array.
+fn init_date(cx: &mut Cx, object: JsValue, year: f64, month: f64, day: f64, calendar_id: Option<String>) -> Result<(), Throw> {
+    if !(0.0..=255.0).contains(&month) || !(0.0..=255.0).contains(&day) || !real_day(year as i64, month as u8, day as u8) {
+        return Err(out_of_range(WRONG_DATE));
+    }
+    let value = PlainDate::try_new(year as i32, month as u8, day as u8, calendar(calendar_id)?).map_err(refused)?;
+    cx.attach(object, value)
+}
+
 /// [init] for an Instant, or with a time zone a ZonedDateTime.
 fn init_epoch(cx: &mut Cx, object: JsValue, epoch: BigInt, zone: Option<String>, calendar_id: Option<String>) -> Result<(), Throw> {
     let epoch = nanoseconds(&epoch)?;
@@ -468,17 +481,47 @@ fn init_epoch(cx: &mut Cx, object: JsValue, epoch: BigInt, zone: Option<String>,
     }
 }
 
-fn parse(cx: &mut Cx, of: u32, text: String, ambiguous: f64, offset: f64) -> Result<JsValue, Throw> {
-    let text = text.as_bytes();
+enum Parsed {
+    Date(PlainDate),
+    Time(PlainTime),
+    DateTime(PlainDateTime),
+    Zoned(ZonedDateTime),
+    Duration(Duration),
+    Instant(Instant),
+    YearMonth(PlainYearMonth),
+    MonthDay(PlainMonthDay),
+}
+
+fn parse_bytes(of: u32, text: &[u8], ambiguous: f64, offset: f64) -> TemporalResult<Parsed> {
     match of {
-        DATE => made(cx, PlainDate::from_utf8(text)),
-        TIME => made(cx, PlainTime::from_utf8(text)),
-        DATE_TIME => made(cx, PlainDateTime::from_utf8(text)),
-        ZONED => made(cx, ZonedDateTime::from_utf8(text, disambiguation(ambiguous), offset_option(offset))),
-        DURATION => made(cx, Duration::from_utf8(text)),
-        INSTANT => made(cx, Instant::from_utf8(text)),
-        YEAR_MONTH => made(cx, PlainYearMonth::from_utf8(text)),
-        _ => made(cx, PlainMonthDay::from_utf8(text)),
+        DATE => PlainDate::from_utf8(text).map(Parsed::Date),
+        TIME => PlainTime::from_utf8(text).map(Parsed::Time),
+        DATE_TIME => PlainDateTime::from_utf8(text).map(Parsed::DateTime),
+        ZONED => ZonedDateTime::from_utf8(text, disambiguation(ambiguous), offset_option(offset)).map(Parsed::Zoned),
+        DURATION => Duration::from_utf8(text).map(Parsed::Duration),
+        INSTANT => Instant::from_utf8(text).map(Parsed::Instant),
+        YEAR_MONTH => PlainYearMonth::from_utf8(text).map(Parsed::YearMonth),
+        _ => PlainMonthDay::from_utf8(text).map(Parsed::MonthDay),
+    }
+}
+
+fn parse(cx: &mut Cx, of: u32, text: JsString, ambiguous: f64, offset: f64) -> Result<JsValue, Throw> {
+    let parsed = match cx.with_str(text, |s| parse_bytes(of, s.as_bytes(), ambiguous, offset))? {
+        Some(result) => result.map_err(refused)?,
+        None => {
+            let owned = cx.to_rust_string(text)?;
+            parse_bytes(of, owned.as_bytes(), ambiguous, offset).map_err(refused)?
+        }
+    };
+    match parsed {
+        Parsed::Date(v) => made(cx, Ok(v)),
+        Parsed::Time(v) => made(cx, Ok(v)),
+        Parsed::DateTime(v) => made(cx, Ok(v)),
+        Parsed::Zoned(v) => made(cx, Ok(v)),
+        Parsed::Duration(v) => made(cx, Ok(v)),
+        Parsed::Instant(v) => made(cx, Ok(v)),
+        Parsed::YearMonth(v) => made(cx, Ok(v)),
+        Parsed::MonthDay(v) => made(cx, Ok(v)),
     }
 }
 
@@ -690,12 +733,10 @@ fn complete(cx: &mut Cx, value: JsValue, array: Numbers, era: Option<String>) ->
     }
 }
 
-/// `value` plus, or when `negate` minus, a duration.
-fn add(cx: &mut Cx, value: JsValue, amount: JsValue, negate: bool, over: f64) -> Result<JsValue, Throw> {
-    let amount = carried::<Duration>(cx, amount)?;
+fn add_with(cx: &mut Cx, of: u32, value: JsValue, amount: Duration, negate: bool, over: f64) -> Result<JsValue, Throw> {
     let amount = if negate { amount.negated() } else { amount };
     let over = overflow(over);
-    match kind(cx, value) {
+    match of {
         DATE => {
             let value = carried::<PlainDate>(cx, value)?.add(&amount, Some(over));
             made(cx, value)
@@ -727,6 +768,41 @@ fn add(cx: &mut Cx, value: JsValue, amount: JsValue, negate: bool, over: f64) ->
     }
 }
 
+/// `value` plus, or when `negate` minus, a duration.
+fn add(cx: &mut Cx, value: JsValue, amount: JsValue, negate: bool, over: f64) -> Result<JsValue, Throw> {
+    let amount = carried::<Duration>(cx, amount)?;
+    let of = kind(cx, value);
+    add_with(cx, of, value, amount, negate, over)
+}
+
+/// Fast `add`/`subtract` when `value` is of class `of`, `amount` is a `Duration`, and no options exist.
+/// Returns `null` if `value` is not of class `of`, or `undefined` if `value` matches but `amount` is not a `Duration`.
+fn add_same(cx: &mut Cx, of: u32, value: JsValue, amount: JsValue, negate: bool) -> Result<JsValue, Throw> {
+    if kind(cx, value) != of {
+        return Ok(cx.null());
+    }
+    let Some(amount) = cx.hosted::<Duration>(amount).cloned() else {
+        return Ok(cx.undefined());
+    };
+    add_with(cx, of, value, amount, negate, 0.0)
+}
+
+/// `add`/`subtract` from a duration property bag without allocating a JS `Duration` object.
+fn add_fields(cx: &mut Cx, of: u32, value: JsValue, negate: bool, over: f64, array: Numbers) -> Result<JsValue, Throw> {
+    let amount = duration(&numbers(cx, array)?)?;
+    add_with(cx, of, value, amount, negate, over)
+}
+
+/// Whether two dated values of one class have the same calendar.
+fn same_calendars(cx: &mut Cx, a: JsValue, b: JsValue) -> Result<bool, Throw> {
+    Ok(match kind(cx, a) {
+        DATE => carried::<PlainDate>(cx, a)?.calendar() == carried::<PlainDate>(cx, b)?.calendar(),
+        DATE_TIME => carried::<PlainDateTime>(cx, a)?.calendar() == carried::<PlainDateTime>(cx, b)?.calendar(),
+        ZONED => carried::<ZonedDateTime>(cx, a)?.calendar() == carried::<ZonedDateTime>(cx, b)?.calendar(),
+        _ => carried::<PlainYearMonth>(cx, a)?.calendar() == carried::<PlainYearMonth>(cx, b)?.calendar(),
+    })
+}
+
 /// From `value` until `other`, of its class, or since it.
 #[allow(clippy::too_many_arguments)]
 fn difference(cx: &mut Cx, value: JsValue, other: JsValue, since: bool, largest: f64, smallest: f64, step: f64, mode: f64) -> Result<JsValue, Throw> {
@@ -750,6 +826,18 @@ fn difference(cx: &mut Cx, value: JsValue, other: JsValue, since: bool, largest:
         _ => between!(PlainYearMonth),
     };
     made_duration(cx, result)
+}
+
+/// Fast `until`/`since` when both operands are of class `of` and no options are given.
+/// Returns `null` if either type does not match so JS handles conversions/errors.
+fn difference_same(cx: &mut Cx, of: u32, value: JsValue, other: JsValue, since: bool) -> Result<JsValue, Throw> {
+    if kind(cx, value) != of || kind(cx, other) != of {
+        return Ok(cx.null());
+    }
+    if !matches!(of, TIME | INSTANT) && !same_calendars(cx, value, other)? {
+        return Err(Throw::range_error("Mismatched calendars."));
+    }
+    difference(cx, value, other, since, -1.0, -1.0, 1.0, 3.0)
 }
 
 fn round(cx: &mut Cx, value: JsValue, smallest: f64, step: f64, mode: f64) -> Result<JsValue, Throw> {
@@ -782,8 +870,8 @@ fn order(ordering: Ordering) -> f64 {
     f64::from(ordering as i8)
 }
 
-fn compare(cx: &mut Cx, a: JsValue, b: JsValue) -> Result<f64, Throw> {
-    Ok(order(match kind(cx, a) {
+fn compare_of(cx: &mut Cx, of: u32, a: JsValue, b: JsValue) -> Result<f64, Throw> {
+    Ok(order(match of {
         DATE => carried::<PlainDate>(cx, a)?.compare_iso(&carried(cx, b)?),
         TIME => carried::<PlainTime>(cx, a)?.cmp(&carried(cx, b)?),
         DATE_TIME => carried::<PlainDateTime>(cx, a)?.compare_iso(&carried(cx, b)?),
@@ -791,6 +879,19 @@ fn compare(cx: &mut Cx, a: JsValue, b: JsValue) -> Result<f64, Throw> {
         INSTANT => carried::<Instant>(cx, a)?.cmp(&carried(cx, b)?),
         _ => carried::<PlainYearMonth>(cx, a)?.compare_iso(&carried(cx, b)?),
     }))
+}
+
+fn compare(cx: &mut Cx, a: JsValue, b: JsValue) -> Result<f64, Throw> {
+    let of = kind(cx, a);
+    compare_of(cx, of, a, b)
+}
+
+/// Fast `compare` when both operands are already of class `of`; returns `NaN` otherwise.
+fn compare_same(cx: &mut Cx, of: u32, a: JsValue, b: JsValue) -> Result<f64, Throw> {
+    if kind(cx, a) != of || kind(cx, b) != of {
+        return Ok(f64::NAN);
+    }
+    compare_of(cx, of, a, b)
 }
 
 fn equals(cx: &mut Cx, a: JsValue, b: JsValue) -> Result<bool, Throw> {
@@ -805,9 +906,7 @@ fn equals(cx: &mut Cx, a: JsValue, b: JsValue) -> Result<bool, Throw> {
     })
 }
 
-/// `value` as text. `digits` of a second are -1 for as many as there are; `shown` packs how
-/// the calendar, the offset and the time zone are shown, two bits each.
-fn text(cx: &mut Cx, value: JsValue, shown: u32, digits: f64, smallest: f64, mode: f64, zone: Option<String>) -> Result<String, Throw> {
+fn text_of(cx: &mut Cx, of: u32, value: JsValue, shown: u32, digits: f64, smallest: f64, mode: f64, zone: Option<String>) -> Result<String, Throw> {
     let calendar = match shown & 3 {
         0 => DisplayCalendar::Auto,
         1 => DisplayCalendar::Always,
@@ -819,7 +918,7 @@ fn text(cx: &mut Cx, value: JsValue, shown: u32, digits: f64, smallest: f64, mod
         smallest_unit: unit(smallest),
         rounding_mode: rounding_mode(mode),
     };
-    match kind(cx, value) {
+    match of {
         DATE => Ok(carried::<PlainDate>(cx, value)?.to_ixdtf_string(calendar)),
         YEAR_MONTH => Ok(carried::<PlainYearMonth>(cx, value)?.to_ixdtf_string(calendar)),
         MONTH_DAY => Ok(carried::<PlainMonthDay>(cx, value)?.to_ixdtf_string(calendar)),
@@ -840,6 +939,23 @@ fn text(cx: &mut Cx, value: JsValue, shown: u32, digits: f64, smallest: f64, mod
             carried::<ZonedDateTime>(cx, value)?.to_ixdtf_string(offset, zone, calendar, options).map_err(refused)
         }
     }
+}
+
+/// `value` as text. `digits` of a second are -1 for as many as there are; `shown` packs how
+/// the calendar, the offset and the time zone are shown, two bits each.
+fn text(cx: &mut Cx, value: JsValue, shown: u32, digits: f64, smallest: f64, mode: f64, zone: Option<String>) -> Result<String, Throw> {
+    let of = kind(cx, value);
+    text_of(cx, of, value, shown, digits, smallest, mode, zone)
+}
+
+/// Fast `toString`/`toJSON` with default options: verifies `value` is of class `of` in one
+/// host call and returns `null` on mismatch so JS throws the incompatible-receiver TypeError.
+fn text_plain(cx: &mut Cx, of: u32, value: JsValue) -> Result<JsValue, Throw> {
+    if kind(cx, value) != of {
+        return Ok(cx.null());
+    }
+    let out = text_of(cx, of, value, 0, -1.0, -1.0, 3.0, None)?;
+    Ok(cx.string(&out)?.value())
 }
 
 /// What a duration's years, months and days are counted from.
@@ -877,6 +993,7 @@ pub fn install(registry: &mut Registry) {
         .and_then(|module| module.function("kind", |cx: &mut Cx, value: JsValue| -> u32 { kind(cx, value) }))
         .and_then(|module| module.function("get", get))
         .and_then(|module| module.function("init", init))
+        .and_then(|module| module.function("initDate", init_date))
         .and_then(|module| module.function("initEpoch", init_epoch))
         .and_then(|module| module.function("parse", parse))
         .and_then(|module| module.function("fromFields", from_fields))
@@ -887,11 +1004,16 @@ pub fn install(registry: &mut Registry) {
         .and_then(|module| module.function("toZoned", to_zoned))
         .and_then(|module| module.function("complete", complete))
         .and_then(|module| module.function("add", add))
+        .and_then(|module| module.function("addSame", add_same))
+        .and_then(|module| module.function("addFields", add_fields))
         .and_then(|module| module.function("difference", difference))
+        .and_then(|module| module.function("differenceSame", difference_same))
         .and_then(|module| module.function("round", round))
         .and_then(|module| module.function("compare", compare))
+        .and_then(|module| module.function("compareSame", compare_same))
         .and_then(|module| module.function("equals", equals))
         .and_then(|module| module.function("text", text))
+        .and_then(|module| module.function("textPlain", text_plain))
         .and_then(|module| {
             module.function("instant", |cx: &mut Cx, milliseconds: f64| -> Result<JsValue, Throw> {
                 made(cx, Instant::from_epoch_milliseconds(milliseconds as i64))
@@ -941,14 +1063,7 @@ pub fn install(registry: &mut Registry) {
             })
         })
         .and_then(|module| {
-            module.function("sameCalendars", |cx: &mut Cx, a: JsValue, b: JsValue| -> Result<bool, Throw> {
-                Ok(match kind(cx, a) {
-                    DATE => carried::<PlainDate>(cx, a)?.calendar() == carried::<PlainDate>(cx, b)?.calendar(),
-                    DATE_TIME => carried::<PlainDateTime>(cx, a)?.calendar() == carried::<PlainDateTime>(cx, b)?.calendar(),
-                    ZONED => carried::<ZonedDateTime>(cx, a)?.calendar() == carried::<ZonedDateTime>(cx, b)?.calendar(),
-                    _ => carried::<PlainYearMonth>(cx, a)?.calendar() == carried::<PlainYearMonth>(cx, b)?.calendar(),
-                })
-            })
+            module.function("sameCalendars", same_calendars)
         })
         .and_then(|module| {
             // The id of the calendar `text` names; not `strict`, a date with one annotated will do.

@@ -1028,6 +1028,8 @@ pub(crate) struct Heap {
     string_iteration: Option<CollectionIteration>,
     /// See [Heap::plain_date_number].
     date_numeric: Option<DateNumeric>,
+    /// Immutable VM-lifetime metadata for `Heap::structured_clone_plain`.
+    clone_meta: Option<clone::CloneMeta>,
     /// Reusable piece ranges for `Heap::split`.
     split_parts: Vec<(usize, usize)>,
     /// Direct-mapped cache for `String.prototype.split` on literal or short strings.
@@ -1322,6 +1324,7 @@ impl Heap {
         self.map_iteration = None;
         self.string_iteration = None;
         self.date_numeric = None;
+        self.clone_meta = None;
         self.split_parts.clear();
         self.split_cache.clear();
         self.replace_matches.clear();

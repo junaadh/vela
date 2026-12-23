@@ -1,0 +1,100 @@
+d ["2020-01-31","2020-01-31","2020-01-31"]
+dt ["2020-01-31T01:02:03.004005006","2020-01-31T01:02:03.004005006","2020-01-31T01:02:03.004005006"]
+tm ["01:02:00","01:02:00","01:02:00"]
+z ["2020-03-07T12:00:00-05:00[America/New_York]","2020-03-07T12:00:00-05:00[America/New_York]","2020-03-07T12:00:00-05:00[America/New_York]"]
+i ["1970-01-01T00:00:00Z","1970-01-01T00:00:00Z","1970-01-01T00:00:00Z"]
+ym ["2020-01","2020-01","2020-01"]
+md ["02-29","02-29","02-29"]
+du ["PT5H","PT5H","PT5H"]
+lengths ["3","0","3","2","0","1","2","2"]
+ctor time ["00:00:00","01:00:03","2020-01-02T00:05:00"]
+ctor duration ["PT0S","P1M2D"]
+ctor refs ["2020-02-05[u-ca=iso8601]","2001-02-03[u-ca=iso8601]"]
+ctor bad month throws RangeError
+ctor bad day throws RangeError
+ctor big throws RangeError
+ctor infinite throws RangeError
+ctor calendar throws TypeError
+ctor order ["y","m","d","h","mi","s","a","b"]
+d add reads 2020-02-01 days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+d add time reads 2020-01-31 days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+d subtract reads 2019-12-31 days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+d add duration 2020-01-31
+d add empty throws TypeError
+d add mixed signs throws RangeError
+d add huge throws RangeError
+dt add reads 2020-02-01T01:02:03.004005006 days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+dt add time reads 2020-01-31T02:02:03.004005006 days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+dt subtract reads 2019-12-31T01:02:03.004005006 days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+dt add duration 2020-01-31T06:02:03.004005006
+dt add empty throws TypeError
+dt add mixed signs throws RangeError
+dt add huge throws RangeError
+z add reads 2020-03-08T12:00:00-04:00[America/New_York] days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+z add time reads 2020-03-07T13:00:00-05:00[America/New_York] days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+z subtract reads 2020-02-07T12:00:00-05:00[America/New_York] days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+z add duration 2020-03-07T17:00:00-05:00[America/New_York]
+z add empty throws TypeError
+z add mixed signs throws RangeError
+z add huge throws RangeError
+i add reads RangeError days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+i add time reads 1970-01-01T01:00:00Z days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+i subtract reads RangeError days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+i add duration 1970-01-01T05:00:00Z
+i add empty throws TypeError
+i add mixed signs throws RangeError
+i add huge throws RangeError
+ym add reads RangeError days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+ym add time reads RangeError days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+ym subtract reads 2019-12 days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+ym add duration throws RangeError
+ym add empty throws TypeError
+ym add mixed signs throws RangeError
+ym add huge throws RangeError
+tm add reads 01:02:00 days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+tm add time reads 02:02:00 days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+tm subtract reads 01:02:00 days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+tm add duration 06:02:00
+tm add empty throws TypeError
+tm add mixed signs throws RangeError
+tm add huge throws RangeError
+du add reads P1DT5H days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+du add time reads PT6H days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+du subtract reads RangeError days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+du add duration PT10H
+du add empty throws TypeError
+du add mixed signs throws RangeError
+du add huge throws RangeError
+add wrong receiver throws TypeError
+add wrong receiver reads TypeError 
+add options order 2020-02-01 days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years,overflow
+d until ["P100D","-P100D","P100D","-P100D","PT0S"]
+d compare ["-1","1","0","-1"]
+dt until ["P2DT2H","-P2DT2H","P2DT2H","-P2DT2H","PT0S"]
+dt compare ["-1","1","0","-1"]
+z until ["PT50H","-PT50H","PT50H","-PT50H","PT0S"]
+z compare ["-1","1","0","-1"]
+i until ["PT180000S","-PT180000S","PT180000S","-PT180000S","PT0S"]
+i compare ["-1","1","0","-1"]
+ym until ["P1Y2M","-P1Y2M","P1Y2M","-P1Y2M","PT0S"]
+ym compare ["-1","1","0","-1"]
+tm until ["PT2H","-PT2H","PT2H","-PT2H","PT0S"]
+tm compare ["-1","1","0","-1"]
+until calendars throws RangeError
+since calendars throws RangeError
+compare calendars 0
+until wrong receiver throws TypeError
+compare wrong throws TypeError
+toString wrong throws TypeError
+toJSON wrong throws TypeError
+from reads 2020-01-31 calendar,day,month,monthCode,year
+dt from reads 2020-01-31T01:00:00 calendar,day,hour,microsecond,millisecond,minute,month,monthCode,nanosecond,second,year,overflow
+zoned from reads 2020-01-31T00:00:00+00:00[UTC] calendar,day,hour,microsecond,millisecond,minute,month,monthCode,nanosecond,offset,second,timeZone,year,disambiguation,offset,overflow
+with reads 2020-01-02 calendar,timeZone,day,month,monthCode,year
+duration from reads P1YT0.000000002S days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+duration with reads P2DT5H days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years
+round reads PT5H largestUnit,relativeTo,calendar,day,hour,microsecond,millisecond,minute,month,monthCode,nanosecond,offset,second,timeZone,year,roundingIncrement,roundingMode,smallestUnit
+parse surrogate throws RangeError
+parse unicode throws RangeError
+parse minus sign throws RangeError
+reentrant 2020-02-04

@@ -14,7 +14,11 @@ use crate::shape::{self, NO_PROTO};
 use crate::value::{Pool, V, Val};
 use crate::{FastMap, RunError};
 
-struct CloneCx {
+/// Immutable VM-lifetime metadata for `structured_clone_plain`, computed once per heap and
+/// cleared by `Heap::reset`.
+#[derive(Clone, Copy)]
+pub(super) struct CloneMeta {
+    marks_bits: u64,
     msg_atoms: [u32; 3],
     x509_proto: Option<u32>,
     object_proto: Option<u32>,
@@ -29,8 +33,15 @@ struct CloneCx {
     plain_map_shape: Option<u32>,
     plain_set_shape: Option<u32>,
     plain_regexp_shape: Option<u32>,
-    max_bytes_store: Option<Val>,
-    array_proto_ok: bool,
+}
+
+/// Per-call state: caches prototype checks only for the duration of one clone call so
+/// prototype patches between calls are always observed.
+struct CloneCx {
+    meta: CloneMeta,
+    /// What is being cloned: nothing refers back to it if it holds only primitives.
+    root: Val,
+    array_proto_ok: Option<bool>,
     /// Last prototype index that passed the chain check, and whether it also passed the
     /// stricter unbranded check (no `Symbol.toStringTag` outside `Object.prototype`, no
     /// `X509Certificate.prototype`).
@@ -56,15 +67,22 @@ enum Brand {
     },
 }
 
+#[inline(always)]
+fn is_cloneable_primitive(value: Val) -> bool {
+    matches!(
+        value.unpack(),
+        V::Undefined | V::Null | V::Bool(_) | V::Num(_) | V::Str(_) | V::BigInt(_)
+    )
+}
+
 impl Heap {
-    /// Clones `root` if every reachable node is covered by the fast path, else returns
-    /// `Val::UNDEFINED` with no observable side effects.
-    pub(crate) fn structured_clone_plain(&mut self, pool: Pool<'_>, root: Val, marks: Val) -> Result<Val, RunError> {
+    #[cold]
+    fn init_clone_meta(&mut self, pool: Pool<'_>, marks: Val) -> Result<Option<CloneMeta>, RunError> {
         let V::Array(marks_idx) = marks.unpack() else {
-            return Ok(Val::UNDEFINED);
+            return Ok(None);
         };
         if self.array(marks_idx)?.len < 4 {
-            return Ok(Val::UNDEFINED);
+            return Ok(None);
         }
         let mark_vals = {
             let elems = self.elements(marks_idx);
@@ -73,7 +91,7 @@ impl Heap {
         let mut msg_atoms = [0u32; 3];
         for i in 0..3 {
             if !matches!(mark_vals[i].unpack(), V::Symbol(_)) {
-                return Ok(Val::UNDEFINED);
+                return Ok(None);
             }
             msg_atoms[i] = self.key(pool, mark_vals[i])?;
         }
@@ -108,9 +126,8 @@ impl Heap {
             _ => (None, None),
         };
 
-        let max_bytes_store = self.intrinsic_weak_store(pool, BUFFER_MAX_BYTES, WEAK_MAP_STORE)?;
-
-        let mut cx = CloneCx {
+        let meta = CloneMeta {
+            marks_bits: marks.raw_bits(),
             msg_atoms,
             x509_proto,
             object_proto,
@@ -125,13 +142,26 @@ impl Heap {
             plain_map_shape,
             plain_set_shape,
             plain_regexp_shape,
-            max_bytes_store,
-            array_proto_ok: false,
-            last_proto: None,
         };
-        cx.array_proto_ok = match self.intrinsics[ARRAY_PROTO].unpack() {
-            V::Object(proto) => self.check_proto_chain(proto, false, &cx),
-            _ => false,
+        self.clone_meta = Some(meta);
+        Ok(Some(meta))
+    }
+
+    /// Clones `root` if every reachable node is covered by the fast path, else returns
+    /// `Val::UNDEFINED` with no observable side effects.
+    pub(crate) fn structured_clone_plain(&mut self, pool: Pool<'_>, root: Val, marks: Val) -> Result<Val, RunError> {
+        let meta = match self.clone_meta {
+            Some(meta) if meta.marks_bits == marks.raw_bits() => meta,
+            _ => match self.init_clone_meta(pool, marks)? {
+                Some(meta) => meta,
+                None => return Ok(Val::UNDEFINED),
+            },
+        };
+        let mut cx = CloneCx {
+            meta,
+            root,
+            array_proto_ok: None,
+            last_proto: None,
         };
 
         let mut seen: FastMap<u64, Val> = FastMap::default();
@@ -230,7 +260,7 @@ impl Heap {
 
     /// Walks prototypes starting at `proto`: rejects proxies, messaging symbols, and (when
     /// `unbranded`) `X509Certificate.prototype` or `Symbol.toStringTag` outside `Object.prototype`.
-    fn check_proto_chain(&mut self, proto: u32, unbranded: bool, cx: &CloneCx) -> bool {
+    fn check_proto_chain(&mut self, proto: u32, unbranded: bool, meta: &CloneMeta) -> bool {
         let mut at = proto;
         while at != NO_PROTO {
             let Some(rec) = self.objects.get(at).copied() else {
@@ -239,17 +269,17 @@ impl Heap {
             if rec.proxy != NO_PROXY {
                 return false;
             }
-            for &atom in &cx.msg_atoms {
+            for &atom in &meta.msg_atoms {
                 if self.shapes.property(rec.shape, atom).is_some() {
                     return false;
                 }
             }
             if unbranded {
-                if cx.x509_proto == Some(at) {
+                if meta.x509_proto == Some(at) {
                     return false;
                 }
-                if cx.object_proto != Some(at)
-                    && let Some(tag) = cx.to_string_tag
+                if meta.object_proto != Some(at)
+                    && let Some(tag) = meta.to_string_tag
                     && self.shapes.property(rec.shape, tag).is_some()
                 {
                     return false;
@@ -272,13 +302,26 @@ impl Heap {
         {
             return true;
         }
-        if !self.check_proto_chain(proto, unbranded, cx) {
+        if !self.check_proto_chain(proto, unbranded, &cx.meta) {
             return false;
         }
         if unbranded || cx.last_proto.map(|(p, _)| p) != Some(proto) {
             cx.last_proto = Some((proto, unbranded));
         }
         true
+    }
+
+    /// Lazy per-call check of `Array.prototype` (computed only when an array is met).
+    fn array_proto_ok(&mut self, cx: &mut CloneCx) -> bool {
+        if let Some(ok) = cx.array_proto_ok {
+            return ok;
+        }
+        let ok = match self.intrinsics[ARRAY_PROTO].unpack() {
+            V::Object(proto) => self.check_proto_chain(proto, false, &cx.meta),
+            _ => false,
+        };
+        cx.array_proto_ok = Some(ok);
+        ok
     }
 
     fn clone_node(
@@ -289,14 +332,11 @@ impl Heap {
         work: &mut Vec<Work>,
         cx: &mut CloneCx,
     ) -> Result<Option<Val>, RunError> {
-        match value.unpack() {
-            V::Undefined | V::Null | V::Bool(_) | V::Num(_) | V::Str(_) | V::BigInt(_) => {
-                return Ok(Some(value));
-            }
-            V::Fn(_) | V::Closure(_) | V::Symbol(_) | V::Uninit | V::Cell(_) => {
-                return Ok(None);
-            }
-            V::Object(_) | V::Array(_) => {}
+        if is_cloneable_primitive(value) {
+            return Ok(Some(value));
+        }
+        if !matches!(value.unpack(), V::Object(_) | V::Array(_)) {
+            return Ok(None);
         }
         let bits = value.raw_bits();
         if let Some(&existing) = seen.get(&bits) {
@@ -316,10 +356,10 @@ impl Heap {
         bits: u64,
         seen: &mut FastMap<u64, Val>,
         work: &mut Vec<Work>,
-        cx: &CloneCx,
+        cx: &mut CloneCx,
     ) -> Result<Option<Val>, RunError> {
         let rec = self.array(index)?;
-        if !cx.array_proto_ok || rec.flags & (CUSTOM_PROTO | INDEX_PROPS | COLLECTION) != 0 {
+        if !self.array_proto_ok(cx) || rec.flags & (CUSTOM_PROTO | INDEX_PROPS | COLLECTION) != 0 {
             return Ok(None);
         }
         let len = rec.len as usize;
@@ -332,7 +372,7 @@ impl Heap {
             let props = self.shapes.properties(prec.shape);
             let mut kept = Vec::new();
             for (slot, &(atom, flags)) in props.iter().enumerate() {
-                if cx.msg_atoms.contains(&atom) || self.private_atoms.contains(&atom) {
+                if cx.meta.msg_atoms.contains(&atom) || self.private_atoms.contains(&atom) {
                     return Ok(None);
                 }
                 if flags & shape::ENUMERABLE == 0 || self.is_symbol_atom(atom) {
@@ -392,7 +432,7 @@ impl Heap {
 
         // ArrayBuffer and typed array views.
         if rec.host != NO_HOST {
-            for &atom in &cx.msg_atoms {
+            for &atom in &cx.meta.msg_atoms {
                 if self.shapes.property(rec.shape, atom).is_some() {
                     return Ok(None);
                 }
@@ -401,7 +441,7 @@ impl Heap {
                 return Ok(None);
             }
             return match rec.host & TAG_MASK {
-                BUFFER_TAG => self.clone_buffer(pool, value, bits, seen, cx),
+                BUFFER_TAG => self.clone_buffer(pool, value, bits, seen),
                 VIEW_TAG => self.clone_view(pool, value, bits, seen, work, cx),
                 _ => Ok(None),
             };
@@ -429,8 +469,12 @@ impl Heap {
                     let src_start = self.objects.items[index as usize].start as usize;
                     self.slots.data.copy_within(src_start..src_start + len, out_start);
                     self.restructure(out_index, shape);
-                    seen.insert(bits, out);
-                    if len > 0 {
+                    // A root of primitives needs neither `seen` nor `work`, so neither allocates.
+                    let leaf = self.slots.data[out_start..out_start + len].iter().all(|&v| is_cloneable_primitive(v));
+                    if !leaf || value != cx.root {
+                        seen.insert(bits, out);
+                    }
+                    if !leaf {
                         work.push(Work::Object { dst: out_index, len });
                     }
                     return Ok(Some(out));
@@ -441,45 +485,46 @@ impl Heap {
         let props = self.shapes.properties(rec.shape);
         let mut brand = Brand::None;
         let mut has_tag = false;
+        let meta = cx.meta;
         for (slot, &(atom, flags)) in props.iter().enumerate() {
-            if cx.msg_atoms.contains(&atom) {
+            if meta.msg_atoms.contains(&atom) {
                 return Ok(None);
             }
-            if cx.to_string_tag == Some(atom) {
+            if meta.to_string_tag == Some(atom) {
                 has_tag = true;
             }
             if self.private_atoms.contains(&atom) {
                 if flags & shape::ACCESSOR != 0 {
                     return Ok(None);
                 }
-                if cx.date_atom == Some(atom) {
+                if meta.date_atom == Some(atom) {
                     if !matches!(brand, Brand::None) {
                         return Ok(None);
                     }
                     brand = Brand::Date(slot);
-                } else if cx.map_atom == Some(atom) {
+                } else if meta.map_atom == Some(atom) {
                     if !matches!(brand, Brand::None) {
                         return Ok(None);
                     }
                     brand = Brand::Map(slot);
-                } else if cx.set_atom == Some(atom) {
+                } else if meta.set_atom == Some(atom) {
                     if !matches!(brand, Brand::None) {
                         return Ok(None);
                     }
                     brand = Brand::Set(slot);
-                } else if cx.regexp_matcher_atom == Some(atom) {
+                } else if meta.regexp_matcher_atom == Some(atom) {
                     match &mut brand {
                         Brand::None => brand = Brand::RegExp { matcher: Some(slot), source: None, flags: None },
                         Brand::RegExp { matcher, .. } if matcher.is_none() => *matcher = Some(slot),
                         _ => return Ok(None),
                     }
-                } else if cx.regexp_source_atom == Some(atom) {
+                } else if meta.regexp_source_atom == Some(atom) {
                     match &mut brand {
                         Brand::None => brand = Brand::RegExp { matcher: None, source: Some(slot), flags: None },
                         Brand::RegExp { source, .. } if source.is_none() => *source = Some(slot),
                         _ => return Ok(None),
                     }
-                } else if cx.regexp_flags_atom == Some(atom) {
+                } else if meta.regexp_flags_atom == Some(atom) {
                     match &mut brand {
                         Brand::None => brand = Brand::RegExp { matcher: None, source: None, flags: Some(slot) },
                         Brand::RegExp { flags: rf, .. } if rf.is_none() => *rf = Some(slot),
@@ -497,7 +542,7 @@ impl Heap {
                 if !self.check_proto(rec.shape, false, cx) {
                     return Ok(None);
                 }
-                let Some(shape) = cx.plain_date_shape else {
+                let Some(shape) = meta.plain_date_shape else {
                     return Ok(None);
                 };
                 let time = self.slots.data[start + slot];
@@ -516,8 +561,8 @@ impl Heap {
                     return Ok(None);
                 }
                 let (stride, shape) = match brand {
-                    Brand::Map(_) => (2, cx.plain_map_shape),
-                    _ => (1, cx.plain_set_shape),
+                    Brand::Map(_) => (2, meta.plain_map_shape),
+                    _ => (1, meta.plain_set_shape),
                 };
                 let Some(shape) = shape else {
                     return Ok(None);
@@ -545,7 +590,7 @@ impl Heap {
                 if !self.check_proto(rec.shape, false, cx) {
                     return Ok(None);
                 }
-                let Some(shape) = cx.plain_regexp_shape else {
+                let Some(shape) = meta.plain_regexp_shape else {
                     return Ok(None);
                 };
                 let matcher = self.slots.data[start + m];
@@ -612,12 +657,11 @@ impl Heap {
         value: Val,
         bits: u64,
         seen: &mut FastMap<u64, Val>,
-        cx: &CloneCx,
     ) -> Result<Option<Val>, RunError> {
         if self.buffer_detached(value) != Some(false) {
             return Ok(None);
         }
-        let Some(max_store) = cx.max_bytes_store else {
+        let Some(max_store) = self.intrinsic_weak_store(pool, BUFFER_MAX_BYTES, WEAK_MAP_STORE)? else {
             return Ok(None);
         };
         if self.is_shared_buffer(value) || self.collection_has(pool, max_store, value)? {

@@ -782,6 +782,11 @@ impl<'a> Cx<'a> {
         self.val(value).is_ok_and(|value| self.vm.heap.hosts::<T>(value))
     }
 
+    /// The `TypeId` of the host value `value` carries, if any.
+    pub fn host_type(&self, value: impl Into<JsValue>) -> Option<TypeId> {
+        self.vm.heap.host_type(self.val(value).ok()?)
+    }
+
     /// Records `proto` as the prototype of new objects carrying a `T` ([Cx::new_hosted]),
     /// for the rest of the run.
     pub fn set_class<T: Any>(&mut self, proto: impl Into<JsValue>) -> Result<(), Throw> {

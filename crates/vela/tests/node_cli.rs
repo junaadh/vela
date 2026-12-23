@@ -1182,6 +1182,13 @@ fn clones_regexp_statics_and_generators_are_nodes() {
     }
 }
 
+/// The paths of Temporal that skip steps: values, errors and the order of reads. The
+/// expected output is Node's.
+#[test]
+fn temporal_reads_and_throws_in_nodes_order() {
+    fixture_agrees("temporal_fast", include_str!("fixtures/temporal_fast.txt"));
+}
+
 /// A response body comes off the socket as it is read. The expected output is Node's.
 #[test]
 fn a_fetch_body_waits_for_its_reader() {

@@ -169,6 +169,16 @@ impl Heap {
         })
     }
 
+    /// The `TypeId` of the host value `object` carries, in use or not.
+    pub(crate) fn host_type(&self, object: Val) -> Option<TypeId> {
+        let slot = self.host_slot(object)?;
+        match &self.hosted.slots[slot as usize] {
+            Slot::Value(value) => Some((**value).type_id()),
+            Slot::Taken(id) => Some(*id),
+            Slot::Free | Slot::Body(_) => None,
+        }
+    }
+
     pub(crate) fn set_class(&mut self, id: TypeId, object: Val, template: bool) {
         let binding = (id, object, template);
         match self.hosted.classes.iter_mut().find(|(class, ..)| *class == id) {

@@ -8,14 +8,12 @@ import { receiverText, toNumberOption, toPrimitive, toStringOption } from 'node:
 const {
   BigInt,
   DatePrototypeGetTime,
-  Float64Array,
   MathFloor,
   MathTrunc,
   ObjectCreate,
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
   RangeError,
-  ReflectGet,
   ReflectOwnKeys,
   String,
   SymbolToStringTag,
@@ -33,6 +31,7 @@ const YEAR_MONTH = 7;
 const MONTH_DAY = 8;
 
 type Table = Record<string, number | null | undefined>;
+type PropBag = Record<string, unknown>;
 
 // Those of a value's properties.
 const PROPERTIES: Table = {
@@ -180,7 +179,7 @@ function optionsOf(options: unknown): object {
 
 /** The number in `table` of option `name`; `absent` is what it is when not given, which with none it must be. */
 function choose(options: object, name: string, table: Table, absent: number | undefined, method: string): number {
-  const raw = ReflectGet(options, name);
+  const raw = (options as PropBag)[name];
   if (raw === undefined && absent !== undefined) return absent;
   const text = toStringOption(raw);
   const found = table[text];
@@ -205,7 +204,7 @@ function overflowOf(options: unknown, method: string): number {
 }
 
 function incrementOf(options: object): number {
-  const raw = ReflectGet(options, 'roundingIncrement');
+  const raw = (options as PropBag).roundingIncrement;
   if (raw === undefined) return 1;
   const value = toInteger(raw);
   if (value < 1 || value > 1e9) throw refuseRange('Integer out of range.');
@@ -214,7 +213,7 @@ function incrementOf(options: object): number {
 
 /** How many digits of a second to write: -1 is as many as there are. */
 function digitsOf(options: object): number {
-  const raw = ReflectGet(options, 'fractionalSecondDigits');
+  const raw = (options as PropBag).fractionalSecondDigits;
   if (raw === undefined) return -1;
   if (typeof raw !== 'number') {
     if (toStringOption(raw) !== 'auto') throw new RangeError('fractionalSecondDigits value is out of range.');
@@ -237,7 +236,7 @@ function unitOptions(value: unknown, name: string): object {
 // Property bags.
 
 class Bag {
-  numbers: Float64Array = new Float64Array(FIELDS);
+  numbers: number[] = [NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, 0, 0, 0];
   monthCode: string | undefined = undefined;
   era: string | undefined = undefined;
   offset: string | undefined = undefined;
@@ -246,12 +245,7 @@ class Bag {
   /** Whether a field was given. */
   any = false;
 
-  constructor() {
-    for (let i = 0; i < OVERFLOW; i++) this.numbers[i] = NaN;
-  }
-
-  number(source: object, name: string, at: number, convert: (value: unknown) => number): void {
-    const value = ReflectGet(source, name);
+  field(value: unknown, at: number, convert: (value: unknown) => number): void {
     if (value === undefined) return;
     this.numbers[at] = convert(value);
     this.any = true;
@@ -259,64 +253,66 @@ class Bag {
 
   // Those of a date, a time and a zoned time are read as one, by name.
 
-  dayAndEra(source: object, day: boolean): void {
-    if (day) this.number(source, 'day', DAY, toPositive);
+  dayAndEra(source: PropBag, day: boolean): void {
+    if (day) this.field(source.day, DAY, toPositive);
     const calendar = this.calendar;
     if (calendar === undefined || calendar === 'iso8601' || calendar === 'chinese' || calendar === 'dangi') return;
-    const era = ReflectGet(source, 'era');
+    const era = source.era;
     if (era !== undefined) {
       this.era = toStringOption(era);
       this.any = true;
     }
-    this.number(source, 'eraYear', ERA_YEAR, toInteger);
+    this.field(source.eraYear, ERA_YEAR, toInteger);
   }
 
-  hourToMinute(source: object): void {
-    this.number(source, 'hour', HOUR, toInteger);
-    this.number(source, 'microsecond', MICROSECOND, toInteger);
-    this.number(source, 'millisecond', MILLISECOND, toInteger);
-    this.number(source, 'minute', MINUTE, toInteger);
+  hourToMinute(source: PropBag): void {
+    this.field(source.hour, HOUR, toInteger);
+    this.field(source.microsecond, MICROSECOND, toInteger);
+    this.field(source.millisecond, MILLISECOND, toInteger);
+    this.field(source.minute, MINUTE, toInteger);
   }
 
-  months(source: object): void {
-    this.number(source, 'month', MONTH, toPositive);
-    const code = ReflectGet(source, 'monthCode');
+  months(source: PropBag): void {
+    this.field(source.month, MONTH, toPositive);
+    const code = source.monthCode;
     if (code !== undefined) {
       this.monthCode = toMonthCode(code);
       this.any = true;
     }
   }
 
-  offsetOf(source: object): void {
-    const offset = ReflectGet(source, 'offset');
+  offsetOf(source: PropBag): void {
+    const offset = source.offset;
     if (offset !== undefined) {
       this.offset = toOffset(offset);
       this.any = true;
     }
   }
 
-  zone(source: object): void {
-    const zone = ReflectGet(source, 'timeZone');
+  zone(source: PropBag): void {
+    const zone = source.timeZone;
     if (zone !== undefined) this.timeZone = toTimeZone(zone);
   }
 
   /** The fields of a value of class `kind`, or for a partial one all but its time zone. */
   read(source: object, kind: number, partial: boolean): void {
+    const bag = source as PropBag;
     const timed = kind === DATE_TIME || kind === ZONED;
-    this.dayAndEra(source, kind !== YEAR_MONTH);
-    if (timed) this.hourToMinute(source);
-    this.months(source);
-    if (timed) this.number(source, 'nanosecond', NANOSECOND, toInteger);
-    if (kind === ZONED) this.offsetOf(source);
-    if (timed) this.number(source, 'second', SECOND, toInteger);
-    if (kind === ZONED && !partial) this.zone(source);
-    this.number(source, 'year', YEAR, toInteger);
+    this.dayAndEra(bag, kind !== YEAR_MONTH);
+    if (timed) this.hourToMinute(bag);
+    this.months(bag);
+    if (timed) this.field(bag.nanosecond, NANOSECOND, toInteger);
+    if (kind === ZONED) this.offsetOf(bag);
+    if (timed) this.field(bag.second, SECOND, toInteger);
+    if (kind === ZONED && !partial) this.zone(bag);
+    this.field(bag.year, YEAR, toInteger);
   }
 
   time(source: object): void {
-    this.hourToMinute(source);
-    this.number(source, 'nanosecond', NANOSECOND, toInteger);
-    this.number(source, 'second', SECOND, toInteger);
+    const bag = source as PropBag;
+    this.hourToMinute(bag);
+    this.field(bag.nanosecond, NANOSECOND, toInteger);
+    this.field(bag.second, SECOND, toInteger);
     if (!this.any) throw refuseType('Must specify at least one time field.');
   }
 
@@ -329,12 +325,12 @@ class Bag {
   }
 }
 
-function bagOf(source: object, kind: number): Bag {
+function bagOf(source: object, kind: number, of: number): Bag {
   const bag = new Bag();
-  const own = calendarOf(source, host.kind(source));
+  const own = calendarOf(source, of);
   if (own !== undefined) bag.calendar = own;
   else {
-    const calendar = ReflectGet(source, 'calendar');
+    const calendar = (source as PropBag).calendar;
     if (calendar !== undefined) bag.calendar = toCalendar(calendar);
   }
   bag.read(source, kind, false);
@@ -346,7 +342,7 @@ function changes(value: object, kind: number, fields: unknown): Bag {
   if (!isObject(fields)) throw refuseType('Argument to with() must contain some date/time fields.');
   const other = host.kind(fields);
   if ((other !== 0 && other !== DURATION && other !== INSTANT) ||
-      ReflectGet(fields, 'calendar') !== undefined || ReflectGet(fields, 'timeZone') !== undefined) {
+      (fields as PropBag).calendar !== undefined || (fields as PropBag).timeZone !== undefined) {
     throw refuseType('Argument to with() must contain some date/time fields.');
   }
   const bag = new Bag();
@@ -372,7 +368,7 @@ function toPlain(kind: number, item: unknown, options?: unknown, method = ''): o
       overflowOf(options, method);
       return host.convert(item, kind);
     }
-    const bag = bagOf(item, kind);
+    const bag = bagOf(item, kind, of);
     if (method !== '') bag.numbers[OVERFLOW] = overflowOf(options, method);
     return bag.make(kind);
   }
@@ -403,12 +399,13 @@ function toTime(item: unknown, options?: unknown, method = ''): object {
 
 function toZoned(item: unknown, options?: unknown, method = ''): object {
   if (isObject(item)) {
-    if (host.kind(item) === ZONED) {
+    const of = host.kind(item);
+    if (of === ZONED) {
       if (method === '') return item;
       zonedOptions(options, REJECT, method);
       return host.convert(item, ZONED);
     }
-    const bag = bagOf(item, ZONED);
+    const bag = bagOf(item, ZONED, of);
     if (bag.timeZone === undefined) throw refuseType('Must specify time zone.');
     zonedOptions(method === '' ? undefined : options, REJECT, method, bag.numbers);
     return bag.make(ZONED);
@@ -421,7 +418,12 @@ function toZoned(item: unknown, options?: unknown, method = ''): object {
   return host.parse(ZONED, item, chosen[DISAMBIGUATION], chosen[OFFSET]);
 }
 
-function zonedOptions(options: unknown, offset: number, method: string, into: Float64Array = new Float64Array(FIELDS)): Float64Array {
+function zonedOptions(
+  options: unknown,
+  offset: number,
+  method: string,
+  into: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+): number[] {
   if (options === undefined) {
     into[OFFSET] = offset;
     return into;
@@ -445,26 +447,34 @@ function toInstant(item: unknown): object {
   return host.parse(INSTANT, text, 0, REJECT);
 }
 
-// A duration's fields, in the order they are read, and their places in its numbers.
-const DURATION_FIELDS = [
-  'days', 'hours', 'microseconds', 'milliseconds', 'minutes', 'months', 'nanoseconds', 'seconds', 'weeks', 'years',
-];
-const DURATION_PLACES = [3, 4, 8, 7, 5, 1, 9, 6, 2, 0];
-
 /** The numbers of a duration, those not given being what they are in `base`, or 0. */
-function durationNumbers(item: object, base: object | undefined): Float64Array {
-  const numbers = new Float64Array(FIELDS);
+function durationNumbers(item: object, base: object | undefined): number[] {
+  const bag = item as PropBag;
   let any = false;
-  for (let i = 0; i < DURATION_FIELDS.length; i++) {
-    const place = DURATION_PLACES[i];
-    const value = ReflectGet(item, DURATION_FIELDS[i]);
-    if (value !== undefined) {
-      numbers[place] = toWhole(value);
-      any = true;
-    } else if (base !== undefined) numbers[place] = host.get(base, DURATION, place) as number;
-  }
+  let v: unknown;
+  // Exact ToTemporalPartialDurationRecord alphabetical property read order.
+  v = bag.days;
+  const days = v !== undefined ? (any = true, toWhole(v)) : base !== undefined ? host.get(base, DURATION, 3) as number : 0;
+  v = bag.hours;
+  const hours = v !== undefined ? (any = true, toWhole(v)) : base !== undefined ? host.get(base, DURATION, 4) as number : 0;
+  v = bag.microseconds;
+  const microseconds = v !== undefined ? (any = true, toWhole(v)) : base !== undefined ? host.get(base, DURATION, 8) as number : 0;
+  v = bag.milliseconds;
+  const milliseconds = v !== undefined ? (any = true, toWhole(v)) : base !== undefined ? host.get(base, DURATION, 7) as number : 0;
+  v = bag.minutes;
+  const minutes = v !== undefined ? (any = true, toWhole(v)) : base !== undefined ? host.get(base, DURATION, 5) as number : 0;
+  v = bag.months;
+  const months = v !== undefined ? (any = true, toWhole(v)) : base !== undefined ? host.get(base, DURATION, 1) as number : 0;
+  v = bag.nanoseconds;
+  const nanoseconds = v !== undefined ? (any = true, toWhole(v)) : base !== undefined ? host.get(base, DURATION, 9) as number : 0;
+  v = bag.seconds;
+  const seconds = v !== undefined ? (any = true, toWhole(v)) : base !== undefined ? host.get(base, DURATION, 6) as number : 0;
+  v = bag.weeks;
+  const weeks = v !== undefined ? (any = true, toWhole(v)) : base !== undefined ? host.get(base, DURATION, 2) as number : 0;
+  v = bag.years;
+  const years = v !== undefined ? (any = true, toWhole(v)) : base !== undefined ? host.get(base, DURATION, 0) as number : 0;
   if (!any) throw refuseType('Did not provide any valid Duration fields.');
-  return numbers;
+  return [years, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds];
 }
 
 function toDuration(item: unknown): object {
@@ -477,13 +487,13 @@ function toDuration(item: unknown): object {
 }
 
 function relativeTo(options: object): object | undefined {
-  const value = ReflectGet(options, 'relativeTo');
+  const value = (options as PropBag).relativeTo;
   if (value === undefined) return undefined;
   if (isObject(value)) {
     const of = host.kind(value);
     if (of === DATE || of === ZONED) return value;
     if (of === DATE_TIME) return host.convert(value, DATE);
-    const bag = bagOf(value, ZONED);
+    const bag = bagOf(value, ZONED, of);
     bag.numbers[OFFSET] = REJECT;
     return bag.make(bag.timeZone === undefined ? DATE : ZONED);
   }
@@ -513,6 +523,25 @@ function round(value: object, to: unknown, method: string): object {
   const increment = incrementOf(options);
   const mode = choose(options, 'roundingMode', ROUNDING_MODES, HALF_EXPAND, method);
   return host.round(value, unitOf(options, 'smallestUnit', undefined, method), increment, mode);
+}
+
+function addDuration(receiver: unknown, kind: number, duration: unknown, options: unknown, negate: boolean, method: string): object {
+  if (options === undefined && isObject(duration)) {
+    const fast = host.addSame(kind, receiver, duration, negate);
+    if (fast === undefined) return host.addFields(kind, receiver as object, negate, 0, durationNumbers(duration, undefined));
+    if (fast !== null) return fast as object;
+    own(receiver, kind, negate ? 'subtract' : 'add');
+  }
+  const value = own(receiver, kind, negate ? 'subtract' : 'add');
+  const amount = toDuration(duration);
+  return host.add(value, amount, negate, method === '' ? 0 : overflowOf(options, method));
+}
+
+function plainText(receiver: unknown, kind: number, method: string): string {
+  const out = host.textPlain(kind, receiver);
+  if (out !== null) return out as string;
+  own(receiver, kind, method);
+  return '';
 }
 
 function dateText(value: object, options: unknown, method: string): string {
@@ -571,54 +600,75 @@ function notConstructed(kind: number): TypeError {
 // The constructors are functions, for V8's say so when they are called. What the classes
 // below have is moved to them.
 
-function PlainDate(this: object, isoYear: unknown, isoMonth: unknown, isoDay: unknown): void {
+function PlainDate(this: object, isoYear: unknown, isoMonth: unknown, isoDay: unknown, calendar?: unknown): void {
   if (new.target === undefined) throw notConstructed(DATE);
-  const numbers = new Float64Array(FIELDS);
-  numbers[YEAR] = toInteger(isoYear);
-  numbers[MONTH] = toInteger(isoMonth);
-  numbers[DAY] = toInteger(isoDay);
-  host.init(this, DATE, numbers, calendarArgument(arguments[3]));
+  host.initDate(this, toInteger(isoYear), toInteger(isoMonth), toInteger(isoDay), calendarArgument(calendar));
 }
 
-function PlainTime(this: object): void {
+function PlainTime(
+  this: object,
+  hour?: unknown, minute?: unknown, second?: unknown, millisecond?: unknown, microsecond?: unknown, nanosecond?: unknown,
+): void {
   if (new.target === undefined) throw notConstructed(TIME);
-  const numbers = new Float64Array(FIELDS);
-  timeArguments(numbers, arguments, 0);
+  const numbers = [
+    0, 0, 0, 0,
+    hour === undefined ? 0 : toInteger(hour),
+    minute === undefined ? 0 : toInteger(minute),
+    second === undefined ? 0 : toInteger(second),
+    millisecond === undefined ? 0 : toInteger(millisecond),
+    microsecond === undefined ? 0 : toInteger(microsecond),
+    nanosecond === undefined ? 0 : toInteger(nanosecond),
+  ];
   host.init(this, TIME, numbers);
 }
 
-/** Hours to nanoseconds, from argument `from` on. */
-function timeArguments(numbers: Float64Array, args: IArguments, from: number): void {
-  for (let i = 0; i < 6; i++) {
-    const value: unknown = args[from + i];
-    if (value !== undefined) numbers[HOUR + i] = toInteger(value);
-  }
-}
-
-function PlainDateTime(this: object, isoYear: unknown, isoMonth: unknown, isoDay: unknown): void {
+function PlainDateTime(
+  this: object,
+  isoYear: unknown, isoMonth: unknown, isoDay: unknown,
+  hour?: unknown, minute?: unknown, second?: unknown, millisecond?: unknown, microsecond?: unknown, nanosecond?: unknown,
+  calendar?: unknown,
+): void {
   if (new.target === undefined) throw notConstructed(DATE_TIME);
-  const numbers = new Float64Array(FIELDS);
-  numbers[YEAR] = toInteger(isoYear);
-  numbers[MONTH] = toInteger(isoMonth);
-  numbers[DAY] = toInteger(isoDay);
-  timeArguments(numbers, arguments, 3);
-  host.init(this, DATE_TIME, numbers, calendarArgument(arguments[9]));
+  const numbers = [
+    toInteger(isoYear),
+    toInteger(isoMonth),
+    toInteger(isoDay),
+    0,
+    hour === undefined ? 0 : toInteger(hour),
+    minute === undefined ? 0 : toInteger(minute),
+    second === undefined ? 0 : toInteger(second),
+    millisecond === undefined ? 0 : toInteger(millisecond),
+    microsecond === undefined ? 0 : toInteger(microsecond),
+    nanosecond === undefined ? 0 : toInteger(nanosecond),
+  ];
+  host.init(this, DATE_TIME, numbers, calendarArgument(calendar));
 }
 
-function ZonedDateTime(this: object, epochNanoseconds: unknown, timeZone: unknown): void {
+function ZonedDateTime(this: object, epochNanoseconds: unknown, timeZone: unknown, calendar?: unknown): void {
   if (new.target === undefined) throw notConstructed(ZONED);
   const epoch = epochOf(epochNanoseconds);
   if (typeof timeZone !== 'string') throw refuseType('Time zone must be string');
-  host.initEpoch(this, epoch, host.timeZone(timeZone, true), calendarArgument(arguments[2]));
+  host.initEpoch(this, epoch, host.timeZone(timeZone, true), calendarArgument(calendar));
 }
 
-function Duration(this: object): void {
+function Duration(
+  this: object,
+  years?: unknown, months?: unknown, weeks?: unknown, days?: unknown, hours?: unknown,
+  minutes?: unknown, seconds?: unknown, milliseconds?: unknown, microseconds?: unknown, nanoseconds?: unknown,
+): void {
   if (new.target === undefined) throw notConstructed(DURATION);
-  const numbers = new Float64Array(FIELDS);
-  for (let i = 0; i < 10; i++) {
-    const value: unknown = arguments[i];
-    if (value !== undefined) numbers[i] = toWhole(value);
-  }
+  const numbers = [
+    years === undefined ? 0 : toWhole(years),
+    months === undefined ? 0 : toWhole(months),
+    weeks === undefined ? 0 : toWhole(weeks),
+    days === undefined ? 0 : toWhole(days),
+    hours === undefined ? 0 : toWhole(hours),
+    minutes === undefined ? 0 : toWhole(minutes),
+    seconds === undefined ? 0 : toWhole(seconds),
+    milliseconds === undefined ? 0 : toWhole(milliseconds),
+    microseconds === undefined ? 0 : toWhole(microseconds),
+    nanoseconds === undefined ? 0 : toWhole(nanoseconds),
+  ];
   host.init(this, DURATION, numbers);
 }
 
@@ -627,24 +677,22 @@ function Instant(this: object, epochNanoseconds: unknown): void {
   host.initEpoch(this, epochOf(epochNanoseconds));
 }
 
-function PlainYearMonth(this: object, isoYear: unknown, isoMonth: unknown): void {
+function PlainYearMonth(this: object, isoYear: unknown, isoMonth: unknown, calendar?: unknown, referenceISODay?: unknown): void {
   if (new.target === undefined) throw notConstructed(YEAR_MONTH);
-  const numbers = new Float64Array(FIELDS);
-  numbers[YEAR] = toInteger(isoYear);
-  numbers[MONTH] = toInteger(isoMonth);
-  const calendar = calendarArgument(arguments[2]);
-  numbers[DAY] = arguments[3] === undefined ? 1 : toInteger(arguments[3]);
-  host.init(this, YEAR_MONTH, numbers, calendar);
+  const year = toInteger(isoYear);
+  const month = toInteger(isoMonth);
+  const cal = calendarArgument(calendar);
+  const day = referenceISODay === undefined ? 1 : toInteger(referenceISODay);
+  host.init(this, YEAR_MONTH, [year, month, day], cal);
 }
 
-function PlainMonthDay(this: object, isoMonth: unknown, isoDay: unknown): void {
+function PlainMonthDay(this: object, isoMonth: unknown, isoDay: unknown, calendar?: unknown, referenceISOYear?: unknown): void {
   if (new.target === undefined) throw notConstructed(MONTH_DAY);
-  const numbers = new Float64Array(FIELDS);
-  numbers[MONTH] = toInteger(isoMonth);
-  numbers[DAY] = toInteger(isoDay);
-  const calendar = calendarArgument(arguments[2]);
-  numbers[YEAR] = arguments[3] === undefined ? 1972 : toInteger(arguments[3]);
-  host.init(this, MONTH_DAY, numbers, calendar);
+  const month = toInteger(isoMonth);
+  const day = toInteger(isoDay);
+  const cal = calendarArgument(calendar);
+  const year = referenceISOYear === undefined ? 1972 : toInteger(referenceISOYear);
+  host.init(this, MONTH_DAY, [year, month, day], cal);
 }
 
 class DateMethods {
@@ -652,6 +700,10 @@ class DateMethods {
     return toPlain(DATE, item, options, 'PlainDate.from');
   }
   static compare(one: unknown, two: unknown): number {
+    if (isObject(one) && isObject(two)) {
+      const order = host.compareSame(DATE, one, two);
+      if (order === order) return order;
+    }
     const first = toPlain(DATE, one);
     return host.compare(first, toPlain(DATE, two));
   }
@@ -662,14 +714,10 @@ class DateMethods {
     return host.convert(own(this, DATE, 'toPlainMonthDay'), MONTH_DAY);
   }
   add(duration: unknown, options: unknown = undefined): object {
-    const value = own(this, DATE, 'add');
-    const amount = toDuration(duration);
-    return host.add(value, amount, false, overflowOf(options, 'PlainDate.prototype.add'));
+    return addDuration(this, DATE, duration, options, false, 'PlainDate.prototype.add');
   }
   subtract(duration: unknown, options: unknown = undefined): object {
-    const value = own(this, DATE, 'subtract');
-    const amount = toDuration(duration);
-    return host.add(value, amount, true, overflowOf(options, 'PlainDate.prototype.subtract'));
+    return addDuration(this, DATE, duration, options, true, 'PlainDate.prototype.subtract');
   }
   with(fields: unknown, options: unknown = undefined): object {
     const value = own(this, DATE, 'with');
@@ -681,10 +729,18 @@ class DateMethods {
     return host.withCalendar(own(this, DATE, 'withCalendar'), toCalendar(calendar));
   }
   until(other: unknown, options: unknown = undefined): object {
+    if (options === undefined && isObject(other)) {
+      const fast = host.differenceSame(DATE, this, other, false);
+      if (fast !== null) return fast as object;
+    }
     const value = own(this, DATE, 'until');
     return difference(value, sameCalendar(value, toPlain(DATE, other)), options, false, 'PlainDate.prototype.until');
   }
   since(other: unknown, options: unknown = undefined): object {
+    if (options === undefined && isObject(other)) {
+      const fast = host.differenceSame(DATE, this, other, true);
+      if (fast !== null) return fast as object;
+    }
     const value = own(this, DATE, 'since');
     return difference(value, sameCalendar(value, toPlain(DATE, other)), options, true, 'PlainDate.prototype.since');
   }
@@ -700,23 +756,25 @@ class DateMethods {
     let zone = item;
     let time: unknown;
     if (isObject(item) && host.kind(item) !== ZONED) {
-      const given = ReflectGet(item, 'timeZone');
+      const bag = item as PropBag;
+      const given = bag.timeZone;
       if (given !== undefined) {
         zone = toTimeZone(given);
-        time = ReflectGet(item, 'plainTime');
+        time = bag.plainTime;
       }
     }
     const id = toTimeZone(zone);
     return host.toZoned(value, id, time === undefined ? undefined : toTime(time), 0);
   }
   toString(options: unknown = undefined): string {
+    if (options === undefined) return plainText(this, DATE, 'toString');
     return dateText(own(this, DATE, 'toString'), options, 'PlainDate.prototype.toString');
   }
   toLocaleString(locales: unknown = undefined, options: unknown = undefined): string {
     return localeText(own(this, DATE, 'toLocaleString'), locales, options);
   }
   toJSON(): string {
-    return dateText(own(this, DATE, 'toJSON'), undefined, '');
+    return plainText(this, DATE, 'toJSON');
   }
   valueOf(): never {
     throw noValue('PlainDate');
@@ -728,14 +786,18 @@ class TimeMethods {
     return toTime(item, options, 'PlainTime.from');
   }
   static compare(one: unknown, two: unknown): number {
+    if (isObject(one) && isObject(two)) {
+      const order = host.compareSame(TIME, one, two);
+      if (order === order) return order;
+    }
     const first = toTime(one);
     return host.compare(first, toTime(two));
   }
   add(duration: unknown): object {
-    return host.add(own(this, TIME, 'add'), toDuration(duration), false, 0);
+    return addDuration(this, TIME, duration, undefined, false, '');
   }
   subtract(duration: unknown): object {
-    return host.add(own(this, TIME, 'subtract'), toDuration(duration), true, 0);
+    return addDuration(this, TIME, duration, undefined, true, '');
   }
   with(fields: unknown, options: unknown = undefined): object {
     const value = own(this, TIME, 'with');
@@ -744,9 +806,17 @@ class TimeMethods {
     return bag.change(value);
   }
   until(other: unknown, options: unknown = undefined): object {
+    if (options === undefined && isObject(other)) {
+      const fast = host.differenceSame(TIME, this, other, false);
+      if (fast !== null) return fast as object;
+    }
     return difference(own(this, TIME, 'until'), toTime(other), options, false, 'PlainTime.prototype.until');
   }
   since(other: unknown, options: unknown = undefined): object {
+    if (options === undefined && isObject(other)) {
+      const fast = host.differenceSame(TIME, this, other, true);
+      if (fast !== null) return fast as object;
+    }
     return difference(own(this, TIME, 'since'), toTime(other), options, true, 'PlainTime.prototype.since');
   }
   round(roundTo: unknown): object {
@@ -760,10 +830,11 @@ class TimeMethods {
     return localeText(own(this, TIME, 'toLocaleString'), locales, options);
   }
   toString(options: unknown = undefined): string {
+    if (options === undefined) return plainText(this, TIME, 'toString');
     return timeText(own(this, TIME, 'toString'), options, 'PlainTime.prototype.toString', false);
   }
   toJSON(): string {
-    return timeText(own(this, TIME, 'toJSON'), undefined, '', false);
+    return plainText(this, TIME, 'toJSON');
   }
   valueOf(): never {
     throw noValue('PlainTime');
@@ -775,6 +846,10 @@ class DateTimeMethods {
     return toPlain(DATE_TIME, item, options, 'PlainDateTime.from');
   }
   static compare(one: unknown, two: unknown): number {
+    if (isObject(one) && isObject(two)) {
+      const order = host.compareSame(DATE_TIME, one, two);
+      if (order === order) return order;
+    }
     const first = toPlain(DATE_TIME, one);
     return host.compare(first, toPlain(DATE_TIME, two));
   }
@@ -792,20 +867,24 @@ class DateTimeMethods {
     return host.withTime(value, time === undefined ? undefined : toTime(time));
   }
   add(duration: unknown, options: unknown = undefined): object {
-    const value = own(this, DATE_TIME, 'add');
-    const amount = toDuration(duration);
-    return host.add(value, amount, false, overflowOf(options, 'PlainDateTime.prototype.add'));
+    return addDuration(this, DATE_TIME, duration, options, false, 'PlainDateTime.prototype.add');
   }
   subtract(duration: unknown, options: unknown = undefined): object {
-    const value = own(this, DATE_TIME, 'subtract');
-    const amount = toDuration(duration);
-    return host.add(value, amount, true, overflowOf(options, 'PlainDateTime.prototype.subtract'));
+    return addDuration(this, DATE_TIME, duration, options, true, 'PlainDateTime.prototype.subtract');
   }
   until(other: unknown, options: unknown = undefined): object {
+    if (options === undefined && isObject(other)) {
+      const fast = host.differenceSame(DATE_TIME, this, other, false);
+      if (fast !== null) return fast as object;
+    }
     const value = own(this, DATE_TIME, 'until');
     return difference(value, sameCalendar(value, toPlain(DATE_TIME, other)), options, false, 'PlainDateTime.prototype.until');
   }
   since(other: unknown, options: unknown = undefined): object {
+    if (options === undefined && isObject(other)) {
+      const fast = host.differenceSame(DATE_TIME, this, other, true);
+      if (fast !== null) return fast as object;
+    }
     const value = own(this, DATE_TIME, 'since');
     return difference(value, sameCalendar(value, toPlain(DATE_TIME, other)), options, true, 'PlainDateTime.prototype.since');
   }
@@ -819,9 +898,10 @@ class DateTimeMethods {
     return localeText(own(this, DATE_TIME, 'toLocaleString'), locales, options);
   }
   toJSON(): string {
-    return timeText(own(this, DATE_TIME, 'toJSON'), undefined, '', true);
+    return plainText(this, DATE_TIME, 'toJSON');
   }
   toString(options: unknown = undefined): string {
+    if (options === undefined) return plainText(this, DATE_TIME, 'toString');
     return timeText(own(this, DATE_TIME, 'toString'), options, 'DateTime.prototype.toString', true);
   }
   valueOf(): never {
@@ -848,6 +928,10 @@ class ZonedMethods {
     return toZoned(item, options, 'ZonedDateTime.from');
   }
   static compare(one: unknown, two: unknown): number {
+    if (isObject(one) && isObject(two)) {
+      const order = host.compareSame(ZONED, one, two);
+      if (order === order) return order;
+    }
     const first = toZoned(one);
     return host.compare(first, toZoned(two));
   }
@@ -868,21 +952,25 @@ class ZonedMethods {
     return host.toZoned(own(this, ZONED, 'withTimeZone'), toTimeZone(timeZone), undefined, 0);
   }
   add(duration: unknown, options: unknown = undefined): object {
-    const value = own(this, ZONED, 'add');
-    const amount = toDuration(duration);
-    return host.add(value, amount, false, overflowOf(options, 'ZonedDateTime.prototype.add'));
+    return addDuration(this, ZONED, duration, options, false, 'ZonedDateTime.prototype.add');
   }
   subtract(duration: unknown, options: unknown = undefined): object {
-    const value = own(this, ZONED, 'subtract');
-    const amount = toDuration(duration);
-    return host.add(value, amount, true, overflowOf(options, 'ZonedDateTime.prototype.subtract'));
+    return addDuration(this, ZONED, duration, options, true, 'ZonedDateTime.prototype.subtract');
   }
   until(other: unknown, options: unknown = undefined): object {
+    if (options === undefined && isObject(other)) {
+      const fast = host.differenceSame(ZONED, this, other, false);
+      if (fast !== null) return fast as object;
+    }
     const value = own(this, ZONED, 'until');
     // V8 names the other method.
     return difference(value, sameCalendar(value, toZoned(other)), options, false, 'ZonedDateTime.prototype.since');
   }
   since(other: unknown, options: unknown = undefined): object {
+    if (options === undefined && isObject(other)) {
+      const fast = host.differenceSame(ZONED, this, other, true);
+      if (fast !== null) return fast as object;
+    }
     const value = own(this, ZONED, 'since');
     return difference(value, sameCalendar(value, toZoned(other)), options, true, 'ZonedDateTime.prototype.since');
   }
@@ -896,8 +984,8 @@ class ZonedMethods {
     return localeText(own(this, ZONED, 'toLocaleString'), locales, options);
   }
   toString(options: unknown = undefined): string {
+    if (options === undefined) return plainText(this, ZONED, 'toString');
     const value = own(this, ZONED, 'toString');
-    if (options === undefined) return host.text(value, 0, -1, NONE, TRUNC);
     const method = 'ZonedDateTime.prototype.toString';
     const read = optionsOf(options);
     let shown = choose(read, 'calendarName', CALENDAR_NAMES, 0, method);
@@ -911,7 +999,7 @@ class ZonedMethods {
     return host.text(value, shown, digits, smallest, mode);
   }
   toJSON(): string {
-    return host.text(own(this, ZONED, 'toJSON'), 0, -1, NONE, TRUNC);
+    return plainText(this, ZONED, 'toJSON');
   }
   valueOf(): never {
     throw noValue('ZonedDateTime');
@@ -962,10 +1050,10 @@ class DurationMethods {
     return host.abs(own(this, DURATION, 'abs'));
   }
   add(other: unknown): object {
-    return host.add(own(this, DURATION, 'add'), toDuration(other), false, 0);
+    return addDuration(this, DURATION, other, undefined, false, '');
   }
   subtract(other: unknown): object {
-    return host.add(own(this, DURATION, 'subtract'), toDuration(other), true, 0);
+    return addDuration(this, DURATION, other, undefined, true, '');
   }
   round(roundTo: unknown): object {
     const value = own(this, DURATION, 'round');
@@ -989,10 +1077,11 @@ class DurationMethods {
     return durationToLocaleString(value, locales, options);
   }
   toString(options: unknown = undefined): string {
+    if (options === undefined) return plainText(this, DURATION, 'toString');
     return timeText(own(this, DURATION, 'toString'), options, 'Duration.prototype.toString', false);
   }
   toJSON(): string {
-    return timeText(own(this, DURATION, 'toJSON'), undefined, '', false);
+    return plainText(this, DURATION, 'toJSON');
   }
   valueOf(): never {
     throw noValue('Duration');
@@ -1012,19 +1101,31 @@ class InstantMethods {
     return host.instantOf(epochOf(epochNanoseconds));
   }
   static compare(one: unknown, two: unknown): number {
+    if (isObject(one) && isObject(two)) {
+      const order = host.compareSame(INSTANT, one, two);
+      if (order === order) return order;
+    }
     const first = toInstant(one);
     return host.compare(first, toInstant(two));
   }
   add(duration: unknown): object {
-    return host.add(own(this, INSTANT, 'add'), toDuration(duration), false, 0);
+    return addDuration(this, INSTANT, duration, undefined, false, '');
   }
   subtract(duration: unknown): object {
-    return host.add(own(this, INSTANT, 'subtract'), toDuration(duration), true, 0);
+    return addDuration(this, INSTANT, duration, undefined, true, '');
   }
   until(other: unknown, options: unknown = undefined): object {
+    if (options === undefined && isObject(other)) {
+      const fast = host.differenceSame(INSTANT, this, other, false);
+      if (fast !== null) return fast as object;
+    }
     return difference(own(this, INSTANT, 'until'), toInstant(other), options, false, 'Instant.prototype.until');
   }
   since(other: unknown, options: unknown = undefined): object {
+    if (options === undefined && isObject(other)) {
+      const fast = host.differenceSame(INSTANT, this, other, true);
+      if (fast !== null) return fast as object;
+    }
     return difference(own(this, INSTANT, 'since'), toInstant(other), options, true, 'Instant.prototype.since');
   }
   round(roundTo: unknown): object {
@@ -1037,20 +1138,20 @@ class InstantMethods {
     return localeText(own(this, INSTANT, 'toLocaleString'), locales, options);
   }
   toString(options: unknown = undefined): string {
+    if (options === undefined) return plainText(this, INSTANT, 'toString');
     const value = own(this, INSTANT, 'toString');
-    if (options === undefined) return host.text(value, 0, -1, NONE, TRUNC);
     const method = 'Instant.prototype.toString';
     const read = optionsOf(options);
     const digits = digitsOf(read);
     const mode = choose(read, 'roundingMode', ROUNDING_MODES, TRUNC, method);
     const smallest = unitOf(read, 'smallestUnit', NONE, method);
-    const zone = ReflectGet(read, 'timeZone');
+    const zone = (read as PropBag).timeZone;
     checkTextUnit(smallest);
     if (smallest === HOURS) throw new RangeError('smallestUnit value is out of range.');
     return host.text(value, 0, digits, smallest, mode, zone === undefined ? undefined : toTimeZone(zone));
   }
   toJSON(): string {
-    return host.text(own(this, INSTANT, 'toJSON'), 0, -1, NONE, TRUNC);
+    return plainText(this, INSTANT, 'toJSON');
   }
   valueOf(): never {
     throw noValue('Instant');
@@ -1064,11 +1165,12 @@ class InstantMethods {
 function complete(value: object, kind: number, item: unknown): object {
   if (!isObject(item)) throw refuseType('year argument must be an object.');
   const bag = new Bag();
-  if (kind === YEAR_MONTH) bag.number(item, 'day', DAY, toPositive);
+  const source = item as PropBag;
+  if (kind === YEAR_MONTH) bag.field(source.day, DAY, toPositive);
   else {
     bag.calendar = calendarOf(value, kind);
-    bag.dayAndEra(item, false);
-    bag.number(item, 'year', YEAR, toInteger);
+    bag.dayAndEra(source, false);
+    bag.field(source.year, YEAR, toInteger);
   }
   return host.complete(value, bag.numbers, bag.era);
 }
@@ -1078,6 +1180,10 @@ class YearMonthMethods {
     return toPlain(YEAR_MONTH, item, options, 'PlainYearMonth.from');
   }
   static compare(one: unknown, two: unknown): number {
+    if (isObject(one) && isObject(two)) {
+      const order = host.compareSame(YEAR_MONTH, one, two);
+      if (order === order) return order;
+    }
     const first = toPlain(YEAR_MONTH, one);
     return host.compare(first, toPlain(YEAR_MONTH, two));
   }
@@ -1088,20 +1194,24 @@ class YearMonthMethods {
     return bag.change(value);
   }
   add(duration: unknown, options: unknown = undefined): object {
-    const value = own(this, YEAR_MONTH, 'add');
-    const amount = toDuration(duration);
-    return host.add(value, amount, false, overflowOf(options, 'PlainYearMonth.prototype.add'));
+    return addDuration(this, YEAR_MONTH, duration, options, false, 'PlainYearMonth.prototype.add');
   }
   subtract(duration: unknown, options: unknown = undefined): object {
-    const value = own(this, YEAR_MONTH, 'subtract');
-    const amount = toDuration(duration);
-    return host.add(value, amount, true, overflowOf(options, 'PlainYearMonth.prototype.subtract'));
+    return addDuration(this, YEAR_MONTH, duration, options, true, 'PlainYearMonth.prototype.subtract');
   }
   until(other: unknown, options: unknown = undefined): object {
+    if (options === undefined && isObject(other)) {
+      const fast = host.differenceSame(YEAR_MONTH, this, other, false);
+      if (fast !== null) return fast as object;
+    }
     const value = own(this, YEAR_MONTH, 'until');
     return difference(value, sameCalendar(value, toPlain(YEAR_MONTH, other)), options, false, 'PlainYearMonth.prototype.until');
   }
   since(other: unknown, options: unknown = undefined): object {
+    if (options === undefined && isObject(other)) {
+      const fast = host.differenceSame(YEAR_MONTH, this, other, true);
+      if (fast !== null) return fast as object;
+    }
     const value = own(this, YEAR_MONTH, 'since');
     return difference(value, sameCalendar(value, toPlain(YEAR_MONTH, other)), options, true, 'PlainYearMonth.prototype.since');
   }
@@ -1112,10 +1222,11 @@ class YearMonthMethods {
     return localeText(own(this, YEAR_MONTH, 'toLocaleString'), locales, options);
   }
   toString(options: unknown = undefined): string {
+    if (options === undefined) return plainText(this, YEAR_MONTH, 'toString');
     return dateText(own(this, YEAR_MONTH, 'toString'), options, 'PlainYearMonth.prototype.toString');
   }
   toJSON(): string {
-    return dateText(own(this, YEAR_MONTH, 'toJSON'), undefined, '');
+    return plainText(this, YEAR_MONTH, 'toJSON');
   }
   valueOf(): never {
     throw noValue('PlainYearMonth');
@@ -1142,10 +1253,11 @@ class MonthDayMethods {
     return localeText(own(this, MONTH_DAY, 'toLocaleString'), locales, options);
   }
   toString(options: unknown = undefined): string {
+    if (options === undefined) return plainText(this, MONTH_DAY, 'toString');
     return dateText(own(this, MONTH_DAY, 'toString'), options, 'PlainMonthDay.prototype.toString');
   }
   toJSON(): string {
-    return dateText(own(this, MONTH_DAY, 'toJSON'), undefined, '');
+    return plainText(this, MONTH_DAY, 'toJSON');
   }
   valueOf(): never {
     throw noValue('PlainMonthDay');
