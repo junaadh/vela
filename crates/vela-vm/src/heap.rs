@@ -3858,7 +3858,7 @@ impl Heap {
     /// Replaces `count` elements of `target` from `start` with those of array `items`, moving
     /// the rest at once: what `splice`, `shift` and `unshift` do. `false`, with nothing
     /// done, for anything but a packed, unrestricted array: the prelude's loops do those.
-    pub(crate) fn splice_elements(&mut self, target: Val, start: usize, count: usize, items: Val) -> Result<bool, RunError> {
+    pub(crate) fn splice_elements(&mut self, target: Val, start: usize, count: usize, items: &[Val]) -> Result<bool, RunError> {
         let V::Array(index) = target.unpack() else {
             return Ok(false);
         };
@@ -3867,10 +3867,6 @@ impl Heap {
         if rec.flags & !CUSTOM_PROTO != 0 || start > len || count > len - start {
             return Ok(false);
         }
-        let items = match items.unpack() {
-            V::Array(list) => self.elements(list).to_vec(),
-            _ => Vec::new(),
-        };
         let total = len - count + items.len();
         if total > MAX_ARRAY as usize || items.contains(&Val::HOLE) {
             return Ok(false);
@@ -3883,7 +3879,7 @@ impl Heap {
         let at = self.array(index)?.start as usize;
         let end = start + items.len();
         self.slots.data.copy_within(at + start + count..at + len, at + end);
-        self.slots.data[at + start..at + end].copy_from_slice(&items);
+        self.slots.data[at + start..at + end].copy_from_slice(items);
         self.arrays.items[index as usize].len = total as u32;
         Ok(true)
     }
@@ -4387,10 +4383,11 @@ impl Heap {
                         if rec.len == 0 {
                             return Ok(Some(Val::UNDEFINED));
                         }
-                        if rec.flags & (SEALED | FROZEN) != 0 {
+                        let value = self.slots.data[(rec.start + rec.len - 1) as usize];
+                        // A sealed one's last hole is not there to be kept.
+                        if rec.flags & FROZEN != 0 || rec.flags & SEALED != 0 && value != Val::HOLE {
                             return Err(RunError::Fault(Fault::Undeletable));
                         }
-                        let value = self.slots.data[(rec.start + rec.len - 1) as usize];
                         self.arrays.items[index as usize].len -= 1;
                         value.unhole()
                     }

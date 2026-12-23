@@ -41,8 +41,7 @@ function checkComparator(compare: unknown): void {
 }
 
 // `sort` of `target`, its comparison function checked.
-function sortArray<T>(target: T[], compare: Comparator<T> | undefined, kind: number): T[] {
-  const len = target.length;
+function sortArray<T>(target: T[], len: number, compare: Comparator<T> | undefined, kind: number): T[] {
   if (len < 2) {
     return target;
   }
@@ -95,7 +94,19 @@ function arraySpecies<U>(source: unknown, length: number): U[] | undefined {
   if (!isConstructor(C)) {
     throw new TypeError("object.constructor[Symbol.species] is not a constructor");
   }
-  return new (C as new (length: number) => U[])(length);
+  return new (C as new (length: number) => U[])(length === 0 ? 0 : length);
+}
+
+// ArrayCreate: a plain array cannot be longer than 2^32 - 1.
+function arrayCreate(length: number): void {
+  if (length > 4294967295) {
+    throw new RangeError("Invalid array length");
+  }
+}
+
+// The V8 message of a callback method called on `null` or `undefined`.
+function calledOnNullish(method: string): never {
+  throw new TypeError("Array.prototype." + method + " called on null or undefined");
 }
 
 // `array.length = value` for an object `value`, which the VM leaves to the library.
@@ -128,12 +139,39 @@ function speciesResult<U>(made: U[] | undefined, out: U[], sized: boolean): U[] 
   }
   for (let i = 0; i < out.length; i++) {
     if (i in out) {
-      __vela_native("defineProperty", made, i, out[i], 7);
+      defineItem(made, i, out[i]);
     }
   }
   if (sized) {
     made.length = out.length;
   }
+  return made;
+}
+
+// CreateDataPropertyOrThrow on what a species constructor made, which may be a proxy.
+function defineItem<U>(made: U[], index: number, value: U): void {
+  if (__vela_native("proxyRecord", made) === undefined) {
+    __vela_native("defineProperty", made, index, value, 7);
+  } else {
+    Object.defineProperty(made, index, { value, writable: true, enumerable: true, configurable: true });
+  }
+}
+
+// The elements of `source` from `from` to `to`, as `slice` and `splice` take them:
+// defined on `made` one by one, or a plain array.
+function takeRange<T>(source: ArrayLike<T>, from: number, to: number, made: T[] | undefined): T[] {
+  if (made === undefined) {
+    if (to - from > 4294967295) {
+      arrayCreate(to - from);
+    }
+    return copyRange(source, from, to);
+  }
+  for (let i = from; i < to; i++) {
+    if (i in source) {
+      defineItem(made, i - from, source[i]);
+    }
+  }
+  made.length = to > from ? to - from : 0;
   return made;
 }
 
@@ -154,9 +192,10 @@ function copyRange<T>(source: ArrayLike<T>, from: number, to: number): T[] {
 }
 
 // `array.flat(depth)` into `out`. Holes are skipped at every level.
-function flatten(items: ArrayLike<unknown>, depth: number, out: unknown[]): unknown[] {
+// `sourceLen` is the length already read, when the caller has it.
+function flatten(items: ArrayLike<unknown>, depth: number, out: unknown[], sourceLen: number | undefined = undefined): unknown[] {
   const holey: boolean = __vela_native("holey", items);
-  const len = items.length;
+  const len = sourceLen === undefined ? items.length : sourceLen;
   for (let i = 0; i < len; i++) {
     if (holey && !(i in items)) {
       continue;
@@ -200,13 +239,42 @@ function appendAll<T>(out: T[], source: ArrayLike<T>, keepHoles: boolean): void 
   }
 }
 
-// A copy with holes read as `undefined`, as the `to*` methods and `with` make.
-function dense<T>(items: ArrayLike<T>): T[] {
+// A copy of `len` elements of `source`, holes read as `undefined`.
+function denseCopy<T>(source: ArrayLike<T>, len: number): T[] {
+  if (__vela_native("arrayDirect", source) && !__vela_native("holey", source)) {
+    return copyRange(source, 0, len);
+  }
+  arrayCreate(len);
   const out: T[] = [];
-  for (let i = 0; i < items.length; i++) {
-    createDataProperty(out, out.length, items[i]);
+  for (let i = 0; i < len; i++) {
+    createDataProperty(out, i, source[i]);
   }
   return out;
+}
+
+// IteratorClose after a throw in `Array.fromAsync` of an async iterable: `return()`
+// is awaited, and whatever it does is ignored so the first throw wins.
+const closeAsyncIteratorThrowing = async (iterator: unknown): Promise<void> => {
+  try {
+    const close = (iterator as Properties).return;
+    if (close !== undefined && close !== null) {
+      await __vela_call(close, iterator);
+    }
+  } catch (ignored) {
+    // The loop's own throw wins.
+  }
+};
+
+// What `Array.fromAsync` fills: `C` constructed, with `length` for an array-like.
+function fromAsyncArray(C: unknown, length: number | undefined): unknown[] {
+  if (isConstructor(C)) {
+    return length === undefined ? new (C as new () => unknown[])() : new (C as new (count: number) => unknown[])(length);
+  }
+  if (length !== undefined) {
+    arrayCreate(length);
+    return new Array<unknown>(length);
+  }
+  return [];
 }
 
 class Array<T> {
@@ -294,24 +362,26 @@ class Array<T> {
           throw new TypeError("Array.fromAsync needs an iterable or array-like");
         }
         const C = this as unknown;
-        const construct = C !== Array && isConstructor(C);
-        const out: unknown[] = construct ? new (C as new () => unknown[])() : [];
-        const mapValue = async (item: unknown, index: number): Promise<unknown> => {
-          const mapped = mapper === undefined ? item : __vela_call(mapper, thisArg, item, index);
-          return await mapped;
-        };
+        const mapping = mapper !== undefined;
         const asyncMethod = (source as Properties)[Symbol.asyncIterator];
         if (asyncMethod !== undefined && asyncMethod !== null) {
           if (typeof asyncMethod !== "function") throw new TypeError("Symbol.asyncIterator is not a function");
           const iterator = __vela_call(asyncMethod, source) as { next: () => unknown };
           if (!isObject(iterator)) throw new TypeError("Iterator is not an object");
+          const out = fromAsyncArray(C, undefined);
           let index = 0;
           for (;;) {
             const step = await iterator.next() as { done?: unknown; value?: unknown };
             if (!isObject(step)) throw new TypeError("Iterator result is not an object");
             if (step.done) break;
-            const value = await mapValue(step.value, index);
-            __vela_native("defineProperty", out, index, value, 7);
+            try {
+              // Async-iterable values are not awaited; only the mapper's result is.
+              const value = mapping ? await __vela_call(mapper, thisArg, step.value, index) : step.value;
+              defineItem(out, index, value);
+            } catch (error) {
+              await closeAsyncIteratorThrowing(iterator);
+              throw error;
+            }
             index++;
           }
           out.length = index;
@@ -323,14 +393,16 @@ class Array<T> {
           const iterator = __vela_call(syncMethod, source) as Iterator<unknown>;
           if (!isObject(iterator)) throw new TypeError("Iterator is not an object");
           const next = iterator.next;
+          const out = fromAsyncArray(C, undefined);
           let index = 0;
           for (;;) {
             const step = __vela_call(next, iterator) as IteratorResult<unknown>;
             if (!isObject(step)) throw new TypeError("Iterator result is not an object");
             if (step.done) break;
             try {
-              const value = await mapValue(step.value, index);
-              __vela_native("defineProperty", out, index, value, 7);
+              const item = await step.value;
+              const value = mapping ? await __vela_call(mapper, thisArg, item, index) : item;
+              defineItem(out, index, value);
             } catch (error) {
               closeIteratorThrowing(iterator);
               throw error;
@@ -340,11 +412,13 @@ class Array<T> {
           out.length = index;
           return out;
         }
-        const like = source as ArrayLike<unknown>;
+        const like = toObject(source) as ArrayLike<unknown>;
         const len = toLength(like.length);
+        const out = fromAsyncArray(C, len);
         for (let i = 0; i < len; i++) {
-          const value = await mapValue(await like[i], i);
-          __vela_native("defineProperty", out, i, value, 7);
+          const item = await like[i];
+          const value = mapping ? await __vela_call(mapper, thisArg, item, i) : item;
+          defineItem(out, i, value);
         }
         out.length = len;
         return out;
@@ -373,6 +447,29 @@ class Array<T> {
     // `this` first, as one more item: an array as the VM copies it, when it spreads.
     const self = toObject(this) as T[];
     const made = arraySpecies<T>(self, 0);
+    if (made !== undefined) {
+      let n = 0;
+      for (const part of [self, ...items]) {
+        if (!isConcatSpreadable(part)) {
+          defineItem(made, n, part as T);
+          n++;
+          continue;
+        }
+        const source = part as ArrayLike<T>;
+        const length = toLength(source.length);
+        if (n + length > 9007199254740991) {
+          throw new TypeError("Invalid array length");
+        }
+        for (let i = 0; i < length; i++) {
+          if (i in source) {
+            defineItem(made, n + i, source[i]);
+          }
+        }
+        n += length;
+      }
+      made.length = n;
+      return made;
+    }
     const native = __vela_native("arrayDirect", self) && isConcatSpreadable(self);
     const out: T[] = native ? copyRange(self, 0, self.length) : [];
     for (const part of native ? items : [self, ...items]) {
@@ -393,7 +490,7 @@ class Array<T> {
         out.length = start + length;
       }
     }
-    return speciesResult(made, out, true);
+    return out;
   }
   copyWithin(target: number, start: number, end: number | undefined = undefined): this {
     const source = toObject(this) as T[];
@@ -414,10 +511,10 @@ class Array<T> {
     return source as this;
   }
   every(predicate: ArrayCallback<T, unknown>, thisArg: unknown = undefined): boolean {
-    const source = toObject(this) as T[];
+    const source = toObject(this ?? calledOnNullish("every")) as T[];
+    const len = toLength(source.length);
     callback(predicate);
     const holey: boolean = __vela_native("holey", source);
-    const len = toLength(source.length);
     for (let i = 0; i < len; i++) {
       if (holey && !(i in source)) {
         continue;
@@ -433,20 +530,22 @@ class Array<T> {
     return true;
   }
   fill(value: T, start: number | undefined = undefined, end: number | undefined = undefined): this {
-    const len = this.length;
+    const source = toObject(this) as T[];
+    const len = toLength(source.length);
     const last = relative(end, len, len);
     for (let i = relative(start, len, 0); i < last; i++) {
-      this[i] = value;
+      source[i] = value;
     }
-    return this;
+    return source as this;
   }
   filter(predicate: ArrayCallback<T, unknown>, thisArg: unknown = undefined): T[] {
-    const source = toObject(this) as T[];
+    const source = toObject(this ?? calledOnNullish("filter")) as T[];
+    const len = toLength(source.length);
     callback(predicate);
     const made = arraySpecies<T>(source, 0);
     const out: T[] = [];
+    let kept = 0;
     const holey: boolean = __vela_native("holey", source);
-    const len = toLength(source.length);
     for (let i = 0; i < len; i++) {
       if (holey && !(i in source)) {
         continue;
@@ -456,15 +555,20 @@ class Array<T> {
         continue;
       }
       if (__vela_call(predicate, thisArg, item, i, source)) {
-        createDataProperty(out, out.length, item);
+        if (made === undefined) {
+          createDataProperty(out, out.length, item);
+        } else {
+          defineItem(made, kept, item);
+          kept++;
+        }
       }
     }
-    return speciesResult(made, out, false);
+    return made ?? out;
   }
   find(predicate: ArrayCallback<T, unknown>, thisArg: unknown = undefined): T | undefined {
-    const source = toObject(this) as T[];
-    callback(predicate);
+    const source = toObject(this ?? calledOnNullish("find")) as T[];
     const len = toLength(source.length);
+    callback(predicate);
     for (let i = 0; i < len; i++) {
       const item = source[i];
       if (__vela_call(predicate, thisArg, item, i, source)) {
@@ -474,9 +578,9 @@ class Array<T> {
     return undefined;
   }
   findIndex(predicate: ArrayCallback<T, unknown>, thisArg: unknown = undefined): number {
-    const source = toObject(this) as T[];
-    callback(predicate);
+    const source = toObject(this ?? calledOnNullish("findIndex")) as T[];
     const len = toLength(source.length);
+    callback(predicate);
     for (let i = 0; i < len; i++) {
       if (__vela_call(predicate, thisArg, source[i], i, source)) {
         return i;
@@ -485,9 +589,10 @@ class Array<T> {
     return -1;
   }
   findLast(predicate: ArrayCallback<T, unknown>, thisArg: unknown = undefined): T | undefined {
-    const source = toObject(this) as T[];
+    const source = toObject(this ?? calledOnNullish("findLast")) as T[];
+    const len = toLength(source.length);
     callback(predicate);
-    for (let i = toLength(source.length) - 1; i >= 0; i--) {
+    for (let i = len - 1; i >= 0; i--) {
       const item = source[i];
       if (__vela_call(predicate, thisArg, item, i, source)) {
         return item;
@@ -496,9 +601,10 @@ class Array<T> {
     return undefined;
   }
   findLastIndex(predicate: ArrayCallback<T, unknown>, thisArg: unknown = undefined): number {
-    const source = toObject(this) as T[];
+    const source = toObject(this ?? calledOnNullish("findLastIndex")) as T[];
+    const len = toLength(source.length);
     callback(predicate);
-    for (let i = toLength(source.length) - 1; i >= 0; i--) {
+    for (let i = len - 1; i >= 0; i--) {
       if (__vela_call(predicate, thisArg, source[i], i, source)) {
         return i;
       }
@@ -507,17 +613,18 @@ class Array<T> {
   }
   flat(depth: number | undefined = undefined): unknown[] {
     const source = toObject(this) as ArrayLike<unknown>;
+    const len = toLength(source.length);
     const levels = depth === undefined ? 1 : toInteger(depth);
     const made = arraySpecies<unknown>(source, 0);
-    return speciesResult(made, flatten(source, levels, []), false);
+    return speciesResult(made, flatten(source, levels, [], len), false);
   }
   flatMap<U>(mapper: ArrayCallback<T, U | readonly U[]>, thisArg: unknown = undefined): U[] {
     const source = toObject(this) as T[];
+    const len = toLength(source.length);
     callback(mapper);
     const made = arraySpecies<U>(source, 0);
     const out: unknown[] = [];
     const holey: boolean = __vela_native("holey", source);
-    const len = toLength(source.length);
     for (let i = 0; i < len; i++) {
       if (holey && !(i in source)) {
         continue;
@@ -536,10 +643,10 @@ class Array<T> {
     return speciesResult(made, out as U[], false);
   }
   forEach(visit: ArrayCallback<T, void>, thisArg: unknown = undefined): void {
-    const source = toObject(this) as T[];
+    const source = toObject(this ?? calledOnNullish("forEach")) as T[];
+    const len = toLength(source.length);
     callback(visit);
     const holey: boolean = __vela_native("holey", source);
-    const len = toLength(source.length);
     for (let i = 0; i < len; i++) {
       if (holey && !(i in source)) {
         continue;
@@ -590,17 +697,23 @@ class Array<T> {
     const len = toLength(source.length);
     const from = relative(start, len, 0);
     const to = relative(end, len, len);
-    const made = arraySpecies<T>(this, to > from ? to - from : 0);
-    return speciesResult(made, copyRange(source, from, to), true);
+    const count = to > from ? to - from : 0;
+    return takeRange(source, from, to, arraySpecies<T>(source, count));
   }
   indexOf(needle: T, fromIndex: number | undefined = undefined): number {
     if (__vela_native("arrayDirect", this)) {
+      // An empty array returns before `fromIndex` is converted.
       return fromIndex === undefined
         ? __vela_native("arrayBuiltin", this, "indexOf", [needle])
-        : __vela_native("arrayBuiltin", this, "indexOf", [needle, position(fromIndex)]);
+        : (this as ArrayLike<unknown>).length === 0
+          ? -1
+          : __vela_native("arrayBuiltin", this, "indexOf", [needle, position(fromIndex)]);
     }
     const source = toObject(this) as ArrayLike<T>;
     const len = toLength(source.length);
+    if (len === 0) {
+      return -1;
+    }
     for (let i = relative(fromIndex, len, 0); i < len; i++) {
       if (i in source && source[i] === needle) {
         return i;
@@ -610,12 +723,18 @@ class Array<T> {
   }
   includes(needle: T, fromIndex: number | undefined = undefined): boolean {
     if (__vela_native("arrayDirect", this)) {
+      // An empty array returns before `fromIndex` is converted.
       return fromIndex === undefined
         ? __vela_native("arrayBuiltin", this, "includes", [needle])
-        : __vela_native("arrayBuiltin", this, "includes", [needle, position(fromIndex)]);
+        : (this as ArrayLike<unknown>).length === 0
+          ? false
+          : __vela_native("arrayBuiltin", this, "includes", [needle, position(fromIndex)]);
     }
     const source = toObject(this) as ArrayLike<T>;
     const len = toLength(source.length);
+    if (len === 0) {
+      return false;
+    }
     for (let i = relative(fromIndex, len, 0); i < len; i++) {
       const item = source[i];
       if (item === needle || (item !== item && needle !== needle)) {
@@ -650,6 +769,35 @@ class Array<T> {
       joiningArrays.pop();
     }
   }
+  toLocaleString(...args: unknown[]): string {
+    const source = toObject(this) as ArrayLike<T>;
+    const len = toLength(source.length);
+    for (let i = 0; i < joiningArrays.length; i++) {
+      if (joiningArrays[i] === source) {
+        return "";
+      }
+    }
+    __vela_native("appendElement", joiningArrays, source);
+    try {
+      let out = "";
+      for (let i = 0; i < len; i++) {
+        if (i > 0) {
+          out += ",";
+        }
+        const item = source[i];
+        if (item !== undefined && item !== null) {
+          const method = (item as Properties).toLocaleString;
+          if (typeof method !== "function") {
+            throw new TypeError(shownValue(method) + " is not a function");
+          }
+          out += stringOf(__vela_call(method, item, ...args));
+        }
+      }
+      return out;
+    } finally {
+      joiningArrays.pop();
+    }
+  }
   lastIndexOf(searchElement: T, ...fromIndex: number[]): number {
     const source = toObject(this) as T[];
     const len = toLength(source.length);
@@ -664,18 +812,22 @@ class Array<T> {
     if (i >= len) {
       i = len - 1;
     }
+    const holey: boolean = __vela_native("holey", source);
     for (; i >= 0; i--) {
-      if (source[i] === searchElement && i in source) {
+      if (holey ? i in source && source[i] === searchElement : source[i] === searchElement) {
         return i;
       }
     }
     return -1;
   }
   map<U>(mapper: ArrayCallback<T, U>, thisArg: unknown = undefined): U[] {
-    const source = toObject(this) as T[];
-    callback(mapper);
+    const source = toObject(this ?? calledOnNullish("map")) as T[];
     const len = toLength(source.length);
+    callback(mapper);
     const made = arraySpecies<U>(source, len);
+    if (made === undefined && len > 4294967295) {
+      arrayCreate(len);
+    }
     const out: U[] = [];
     const holey: boolean = __vela_native("holey", source);
     for (let i = 0; i < len; i++) {
@@ -689,17 +841,22 @@ class Array<T> {
         out.length = i + 1;
         continue;
       }
-      createDataProperty(out, out.length, __vela_call(mapper, thisArg, item, i, source) as U);
+      const mapped = __vela_call(mapper, thisArg, item, i, source) as U;
+      if (made === undefined) {
+        createDataProperty(out, out.length, mapped);
+      } else {
+        defineItem(made, i, mapped);
+      }
     }
-    return speciesResult(made, out, false);
+    return made ?? out;
   }
   reduce(reducer: (previous: T, current: T, index: number, array: T[]) => T): T;
   reduce<U>(reducer: (previous: U, current: T, index: number, array: T[]) => U, initialValue: U): U;
   reduce<U>(reducer: (previous: U, current: T, index: number, array: T[]) => U, ...initial: U[]): U {
-    const source = toObject(this) as T[];
+    const source = toObject(this ?? calledOnNullish("reduce")) as T[];
+    const len = toLength(source.length);
     callback(reducer);
     const holey: boolean = __vela_native("holey", source);
-    const len = toLength(source.length);
     let i = 0;
     let acc: U;
     if (initial.length > 0) {
@@ -729,10 +886,11 @@ class Array<T> {
   reduceRight(reducer: (previous: T, current: T, index: number, array: T[]) => T): T;
   reduceRight<U>(reducer: (previous: U, current: T, index: number, array: T[]) => U, initialValue: U): U;
   reduceRight<U>(reducer: (previous: U, current: T, index: number, array: T[]) => U, ...initial: U[]): U {
-    const source = toObject(this) as T[];
+    const source = toObject(this ?? calledOnNullish("reduceRight")) as T[];
+    const len = toLength(source.length);
     callback(reducer);
     const holey: boolean = __vela_native("holey", source);
-    let i = toLength(source.length) - 1;
+    let i = len - 1;
     let acc: U;
     if (initial.length > 0) {
       acc = initial[0];
@@ -806,10 +964,10 @@ class Array<T> {
     return first;
   }
   some(predicate: ArrayCallback<T, unknown>, thisArg: unknown = undefined): boolean {
-    const source = toObject(this) as T[];
+    const source = toObject(this ?? calledOnNullish("some")) as T[];
+    const len = toLength(source.length);
     callback(predicate);
     const holey: boolean = __vela_native("holey", source);
-    const len = toLength(source.length);
     for (let i = 0; i < len; i++) {
       if (holey && !(i in source)) {
         continue;
@@ -826,8 +984,13 @@ class Array<T> {
   }
   sort(compare?: Comparator<T>): this {
     checkComparator(compare);
-    sortArray(this, compare, ARRAY_SORT);
-    return this;
+    if (__vela_native("arrayDirect", this)) {
+      sortArray(this, this.length, compare, ARRAY_SORT);
+      return this;
+    }
+    const source = toObject(this) as T[];
+    sortArray(source, toLength(source.length), compare, ARRAY_SORT);
+    return source as this;
   }
   splice(...args: unknown[]): T[] {
     const source = toObject(this) as T[];
@@ -843,8 +1006,7 @@ class Array<T> {
     const items = copyRange(args, 2, args.length) as T[];
     const added = items.length;
     const total = grownLength(len - count, added);
-    const made = arraySpecies<T>(source, count);
-    const removed = speciesResult(made, copyRange(source, from, from + count), true);
+    const removed = takeRange(source, from, from + count, arraySpecies<T>(source, count));
     if (__vela_native("spliceElements", source, from, count, items)) {
       return removed;
     }
@@ -867,16 +1029,52 @@ class Array<T> {
     return removed;
   }
   toReversed(): T[] {
-    return dense(this).reverse();
+    const source = toObject(this) as ArrayLike<T>;
+    const len = toLength(source.length);
+    arrayCreate(len);
+    const out: T[] = [];
+    for (let i = 0; i < len; i++) {
+      createDataProperty(out, i, source[len - i - 1]);
+    }
+    return out;
   }
   toSorted(compare?: Comparator<T>): T[] {
     checkComparator(compare);
-    return sortArray(dense(this), compare, COPY_SORT);
+    const source = toObject(this) as ArrayLike<T>;
+    const len = toLength(source.length);
+    return sortArray(denseCopy(source, len), len, compare, COPY_SORT);
   }
   toSpliced(...args: unknown[]): T[] {
-    const copy = dense(this);
-    __vela_call(Array.prototype.splice, copy, ...args);
-    return copy;
+    const source = toObject(this) as ArrayLike<T>;
+    const len = toLength(source.length);
+    const from = relative(args[0], len, 0);
+    let count = 0;
+    if (args.length === 1) {
+      count = len - from;
+    } else if (args.length > 1) {
+      count = toInteger(args[1]);
+      count = count < 0 ? 0 : count > len - from ? len - from : count;
+    }
+    const added = args.length > 2 ? args.length - 2 : 0;
+    const newLen = len - count + added;
+    if (newLen > 9007199254740991) {
+      throw new TypeError("Invalid array length");
+    }
+    arrayCreate(newLen);
+    const out: T[] = [];
+    let i = 0;
+    for (; i < from; i++) {
+      createDataProperty(out, i, source[i]);
+    }
+    for (let j = 0; j < added; j++) {
+      createDataProperty(out, i, args[j + 2] as T);
+      i++;
+    }
+    for (let r = from + count; r < len; r++) {
+      createDataProperty(out, i, source[r]);
+      i++;
+    }
+    return out;
   }
   toString(): string {
     const source = toObject(this) as Properties;
@@ -902,7 +1100,8 @@ class Array<T> {
     return total;
   }
   with(index: number, value: T): T[] {
-    const len = this.length;
+    const source = toObject(this) as ArrayLike<T>;
+    const len = toLength(source.length);
     let i = toInteger(index);
     if (i < 0) {
       i += len;
@@ -910,9 +1109,12 @@ class Array<T> {
     if (i < 0 || i >= len) {
       throw new RangeError("Invalid index : " + index);
     }
-    const copy = dense(this);
-    copy[i] = value;
-    return copy;
+    arrayCreate(len);
+    const out: T[] = [];
+    for (let k = 0; k < len; k++) {
+      createDataProperty(out, k, k === i ? value : source[k]);
+    }
+    return out;
   }
 }
 

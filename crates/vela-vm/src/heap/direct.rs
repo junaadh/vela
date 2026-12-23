@@ -28,6 +28,12 @@ pub(crate) enum Direct {
     Bound,
     /// `Function.prototype.bind`.
     Bind,
+    ArrayFill,
+    ArrayReverse,
+    ArrayToReversed,
+    ArrayWith,
+    ArrayToSpliced,
+    ArraySplice,
     ArrayIsArray,
     HasOwnProperty,
     ObjectHasOwn,
@@ -251,7 +257,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 157] = [
+const ALL: [Direct; 163] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -409,6 +415,12 @@ const ALL: [Direct; 157] = [
     Direct::BigIntAsN { signed: true },
     Direct::BigIntAsN { signed: false },
     Direct::BigIntToString,
+    Direct::ArrayFill,
+    Direct::ArrayReverse,
+    Direct::ArrayToReversed,
+    Direct::ArrayWith,
+    Direct::ArrayToSpliced,
+    Direct::ArraySplice,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -448,7 +460,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91
     92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125
     126 127 128 129 130 131 132 133 134 135 136 137 138 139 140
-    141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156
+    141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162
 );
 
 impl Heap {
@@ -772,6 +784,26 @@ impl Heap {
             },
             Direct::ArrayConcat => self.joined_parts(pool, target, args)?,
             Direct::ArrayFlat => self.array_flat(target, arg(0))?,
+            Direct::ArrayFill => self.array_fill(pool, target, args)?,
+            Direct::ArrayReverse => match self.plain_items(target) {
+                Some(index) => {
+                    let rec = self.array(index)?;
+                    self.slots.data[rec.start as usize..][..rec.len as usize].reverse();
+                    Some(target)
+                }
+                None => None,
+            },
+            Direct::ArrayToReversed => match self.plain_items(target) {
+                Some(index) => {
+                    let mut items = self.elements(index).to_vec();
+                    items.reverse();
+                    Some(self.new_array(items.into_iter())?)
+                }
+                None => None,
+            },
+            Direct::ArrayWith => self.array_with(target, arg(0), arg(1))?,
+            Direct::ArraySplice => self.array_splice(pool, target, args)?,
+            Direct::ArrayToSpliced => self.array_to_spliced(pool, target, args)?,
             Direct::Bind => self.bind_function(pool, target, args)?,
             Direct::DecodeUri => match arg(0).unpack() {
                 V::Str(text) if units(pool, self, text).find(Units::One(b"%"), 0).is_none() => Some(arg(0)),
@@ -1689,6 +1721,91 @@ impl Heap {
             out.push(item);
         }
         self.new_array(out.into_iter()).map(Some)
+    }
+
+    /// `value`, when it is an array with nothing set on its elements and no holes.
+    fn plain_items(&self, value: Val) -> Option<u32> {
+        let index = value.as_array()?;
+        (self.array(index).ok()?.flags & !CUSTOM_PROTO == 0).then_some(index)
+    }
+
+    /// `position` in an array of `len`; `undefined` is `missing`. `None` for anything but
+    /// a number, which the prelude converts.
+    fn place(&self, pool: Pool<'_>, position: Val, len: usize, missing: usize) -> Result<Option<usize>, RunError> {
+        match position.unpack() {
+            V::Undefined => Ok(Some(missing)),
+            V::Num(_) => self.relative(pool, position, len).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    /// `target.fill(value, start, end)`.
+    fn array_fill(&mut self, pool: Pool<'_>, target: Val, args: &[Val]) -> Result<Option<Val>, RunError> {
+        let arg = |i: usize| args.get(i).copied().unwrap_or(Val::UNDEFINED);
+        let Some(index) = self.plain_items(target) else { return Ok(None) };
+        let rec = self.array(index)?;
+        let len = rec.len as usize;
+        let (Some(from), Some(to)) = (self.place(pool, arg(1), len, 0)?, self.place(pool, arg(2), len, len)?) else {
+            return Ok(None);
+        };
+        if from < to {
+            self.slots.data[rec.start as usize..][from..to].fill(arg(0));
+        }
+        Ok(Some(target))
+    }
+
+    /// `target.with(at, value)`. The prelude throws for a position outside.
+    fn array_with(&mut self, target: Val, at: Val, value: Val) -> Result<Option<Val>, RunError> {
+        let Some(index) = self.plain_items(target) else { return Ok(None) };
+        let Some(at) = at.as_num().map(f64::trunc) else { return Ok(None) };
+        let mut items = self.elements(index).to_vec();
+        let at = if at < 0.0 { at + items.len() as f64 } else { at };
+        if !(0.0..items.len() as f64).contains(&at) {
+            return Ok(None);
+        }
+        items[at as usize] = value;
+        self.new_array(items.into_iter()).map(Some)
+    }
+
+    /// Where `splice(start, count)` cuts an array of `len`, and how much: `place`'s `None`.
+    fn cut(&self, pool: Pool<'_>, len: usize, args: &[Val]) -> Result<Option<(usize, usize)>, RunError> {
+        let Some(&start) = args.first() else { return Ok(Some((len, 0))) };
+        let Some(from) = self.place(pool, start, len, 0)? else { return Ok(None) };
+        Ok(match args.get(1).map(|count| (*count == Val::UNDEFINED, count.as_num())) {
+            None => Some((from, len - from)),
+            Some((true, _)) => Some((from, 0)),
+            Some((_, Some(n))) => Some((from, n.max(0.0).min((len - from) as f64) as usize)),
+            Some((_, None)) => None,
+        })
+    }
+
+    /// `target.splice(start, count, ...items)`.
+    fn array_splice(&mut self, pool: Pool<'_>, target: Val, args: &[Val]) -> Result<Option<Val>, RunError> {
+        let Some(index) = self.plain_items(target) else { return Ok(None) };
+        let len = self.array(index)?.len as usize;
+        let Some((from, count)) = self.cut(pool, len, args)? else { return Ok(None) };
+        if !self.plain_array_species(target) {
+            return Ok(None);
+        }
+        let removed = self.elements(index)[from..from + count].to_vec();
+        if !self.splice_elements(target, from, count, args.get(2..).unwrap_or_default())? {
+            return Ok(None);
+        }
+        self.new_array(removed.into_iter()).map(Some)
+    }
+
+    /// `target.toSpliced(start, count, ...items)`.
+    fn array_to_spliced(&mut self, pool: Pool<'_>, target: Val, args: &[Val]) -> Result<Option<Val>, RunError> {
+        let Some(index) = self.plain_items(target) else { return Ok(None) };
+        let len = self.array(index)?.len as usize;
+        let Some((from, count)) = self.cut(pool, len, args)? else { return Ok(None) };
+        let added = args.get(2..).unwrap_or_default();
+        let mut items = Vec::with_capacity(len - count + added.len());
+        let old = self.elements(index);
+        items.extend_from_slice(&old[..from]);
+        items.extend_from_slice(added);
+        items.extend_from_slice(&old[from + count..]);
+        self.new_array(items.into_iter()).map(Some)
     }
 
     /// `target.bind(thisArg, ...args)` for a plain function or closure with own data

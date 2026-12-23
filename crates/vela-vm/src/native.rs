@@ -818,7 +818,11 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::COLLECTION_PIN => heap.collection_pin(arg(0), arg(1)).map(|()| Val::UNDEFINED),
         id::SPLICE_ELEMENTS => {
             let (start, count) = (num(heap, 1)? as usize, num(heap, 2)? as usize);
-            heap.splice_elements(arg(0), start, count, arg(3)).map(Val::bool)
+            let items = match arg(3).unpack() {
+                V::Array(list) => heap.elements(list).to_vec(),
+                _ => Vec::new(),
+            };
+            heap.splice_elements(arg(0), start, count, &items).map(Val::bool)
         }
         id::PUSH_HOLE => heap.push_hole(arg(0)).map(|()| arg(0)),
         id::SYMBOL_DESCRIPTION => Ok(heap.symbol_description(arg(0))),

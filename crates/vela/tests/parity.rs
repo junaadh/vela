@@ -44,6 +44,11 @@ fn array_methods_on_changing_arrays_and_proxies() {
 }
 
 #[test]
+fn array_methods_follow_the_specification_steps() {
+    agree_with_file("array_steps.mjs");
+}
+
+#[test]
 fn calls_between_programs() {
     agree_with_file("program_calls.mjs");
 }
@@ -359,6 +364,11 @@ fn bigints_of_every_size() {
 fn replace_with_functions() {
     agree_with_file("string_split_replace.cjs");
     agree_with_file("loop_frames.cjs");
+}
+
+#[test]
+fn array_positions_and_kinds() {
+    agree_with_file("array_positions.cjs");
 }
 
 #[test]

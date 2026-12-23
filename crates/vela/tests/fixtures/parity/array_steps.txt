@@ -1,0 +1,70 @@
+len
+val
+every order => TypeError: number 5 is not a function
+len
+val
+some order => TypeError: number 5 is not a function
+len
+val
+filter order => TypeError: number 5 is not a function
+len
+val
+map order => TypeError: number 5 is not a function
+len
+val
+forEach order => TypeError: number 5 is not a function
+len
+val
+reduce order => TypeError: number 5 is not a function
+len
+val
+reduceRight order => TypeError: number 5 is not a function
+len
+val
+find order => TypeError: number 5 is not a function
+len
+val
+findIndex order => TypeError: number 5 is not a function
+len
+val
+findLast order => TypeError: number 5 is not a function
+len
+val
+findLastIndex order => TypeError: number 5 is not a function
+len
+val
+flatMap order => TypeError: number 5 is not a function
+reduceRight 9-9 => 3
+toReversed order => [2,1,0]
+toReversed holes => [2,null,3]
+toSorted holes => [2,3,null]
+toSpliced skip => ["a","b","c"]
+toSpliced none => [1,2,3]
+toSpliced 2^53 => TypeError: Invalid array length
+toSpliced 2^32 => RangeError: Invalid array length
+with skip => [0,1,6,3]
+with boolean => RangeError: Invalid index : 0
+with range => RangeError: Invalid index : 2
+map too long => RangeError: Invalid array length
+map bad too long => TypeError: number 1 is not a function
+slice too long => RangeError: Invalid array length
+splice too long => RangeError: Invalid array length
+splice -0 => 0
+flat order => ["length","constructor","0","1"]
+flatMap order => ["length","constructor","0","1"]
+indexOf empty => -1
+includes empty => false
+lastIndexOf empty => -1
+fill boolean => "[object Boolean]"
+sort primitive => "[object Boolean]"
+toLocaleString prop => ["function",true,false,true,0,"toLocaleString"]
+toLocaleString holes => "1,,,,a"
+toLocaleString args => "[\"de-DE\",{\"style\":\"decimal\"}]"
+toLocaleString cycle => "1,,,2"
+toLocaleString shrink => "0,2,,"
+typed toLocaleString => "function"
+async throws => thrown next,return
+async rejects => rejected next,return
+sync throws => thrown next,return
+sync rejects => rejected next,return
+this constructor => construct 0,construct 1 true 2 2

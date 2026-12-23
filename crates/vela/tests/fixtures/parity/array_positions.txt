@@ -1,0 +1,1369 @@
+plain with undefined ["x",2,3] 0,1,2
+plain fill undefined ["x","x","x"] 0,1,2
+plain fill to undefined ["x","x","x"] 0,1,2
+plain toSpliced undefined ["x","y",2,3] 0,1,2,3
+plain toSpliced n undefined [1,2,3] 0,1,2
+plain splice undefined [[1],["x","y",2,3],"Array"] 0,1,2
+plain splice n undefined [[],[1,2,3],3] 0,1,2
+plain lastIndexOf undefined -1 
+plain toSpliced one undefined [] 
+plain with 0 ["x",2,3] 0,1,2
+plain fill 0 ["x","x","x"] 0,1,2
+plain fill to 0 [1,2,3] 0,1,2
+plain toSpliced 0 ["x","y",2,3] 0,1,2,3
+plain toSpliced n 0 [1,2,3] 0,1,2
+plain splice 0 [[1],["x","y",2,3],"Array"] 0,1,2
+plain splice n 0 [[],[1,2,3],3] 0,1,2
+plain lastIndexOf 0 -1 
+plain toSpliced one 0 [] 
+plain with 1 [1,"x",3] 0,1,2
+plain fill 1 [1,"x","x"] 0,1,2
+plain fill to 1 ["x",2,3] 0,1,2
+plain toSpliced 1 [1,"x","y",3] 0,1,2,3
+plain toSpliced n 1 [1,3] 0,1
+plain splice 1 [[2],[1,"x","y",3],"Array"] 0,1,2
+plain splice n 1 [[2],[1,3],2] 0,1,2
+plain lastIndexOf 1 -1 
+plain toSpliced one 1 [1] 0
+plain with -1 [1,2,"x"] 0,1,2
+plain fill -1 [1,2,"x"] 0,1,2
+plain fill to -1 ["x","x",3] 0,1,2
+plain toSpliced -1 [1,2,"x","y"] 0,1,2,3
+plain toSpliced n -1 [1,2,3] 0,1,2
+plain splice -1 [[3],[1,2,"x","y"],"Array"] 0,1,2
+plain splice n -1 [[],[1,2,3],3] 0,1,2
+plain lastIndexOf -1 2 
+plain toSpliced one -1 [1,2] 0,1
+plain with 2 [1,2,"x"] 0,1,2
+plain fill 2 [1,2,"x"] 0,1,2
+plain fill to 2 ["x","x",3] 0,1,2
+plain toSpliced 2 [1,2,"x","y"] 0,1,2,3
+plain toSpliced n 2 [1] 0
+plain splice 2 [[3],[1,2,"x","y"],"Array"] 0,1,2
+plain splice n 2 [[2,3],[1],1] 0,1,2
+plain lastIndexOf 2 2 
+plain toSpliced one 2 [1,2] 0,1
+plain with 5 RangeError
+plain fill 5 [1,2,3] 0,1,2
+plain fill to 5 ["x","x","x"] 0,1,2
+plain toSpliced 5 [1,2,3,"x","y"] 0,1,2,3,4
+plain toSpliced n 5 [1] 0
+plain splice 5 [[],[1,2,3,"x","y"],"Array"] 0,1,2
+plain splice n 5 [[2,3],[1],1] 0,1,2
+plain lastIndexOf 5 2 
+plain toSpliced one 5 [1,2,3] 0,1,2
+plain with -5 RangeError
+plain fill -5 ["x","x","x"] 0,1,2
+plain fill to -5 [1,2,3] 0,1,2
+plain toSpliced -5 ["x","y",2,3] 0,1,2,3
+plain toSpliced n -5 [1,2,3] 0,1,2
+plain splice -5 [[1],["x","y",2,3],"Array"] 0,1,2
+plain splice n -5 [[],[1,2,3],3] 0,1,2
+plain lastIndexOf -5 -1 
+plain toSpliced one -5 [] 
+plain with 1.7 [1,"x",3] 0,1,2
+plain fill 1.7 [1,"x","x"] 0,1,2
+plain fill to 1.7 ["x",2,3] 0,1,2
+plain toSpliced 1.7 [1,"x","y",3] 0,1,2,3
+plain toSpliced n 1.7 [1,3] 0,1
+plain splice 1.7 [[2],[1,"x","y",3],"Array"] 0,1,2
+plain splice n 1.7 [[2],[1,3],2] 0,1,2
+plain lastIndexOf 1.7 -1 
+plain toSpliced one 1.7 [1] 0
+plain with -1.7 [1,2,"x"] 0,1,2
+plain fill -1.7 [1,2,"x"] 0,1,2
+plain fill to -1.7 ["x","x",3] 0,1,2
+plain toSpliced -1.7 [1,2,"x","y"] 0,1,2,3
+plain toSpliced n -1.7 [1,2,3] 0,1,2
+plain splice -1.7 [[3],[1,2,"x","y"],"Array"] 0,1,2
+plain splice n -1.7 [[],[1,2,3],3] 0,1,2
+plain lastIndexOf -1.7 2 
+plain toSpliced one -1.7 [1,2] 0,1
+plain with NaN ["x",2,3] 0,1,2
+plain fill NaN ["x","x","x"] 0,1,2
+plain fill to NaN [1,2,3] 0,1,2
+plain toSpliced NaN ["x","y",2,3] 0,1,2,3
+plain toSpliced n NaN [1,2,3] 0,1,2
+plain splice NaN [[1],["x","y",2,3],"Array"] 0,1,2
+plain splice n NaN [[],[1,2,3],3] 0,1,2
+plain lastIndexOf NaN -1 
+plain toSpliced one NaN [] 
+plain with Infinity RangeError
+plain fill Infinity [1,2,3] 0,1,2
+plain fill to Infinity ["x","x","x"] 0,1,2
+plain toSpliced Infinity [1,2,3,"x","y"] 0,1,2,3,4
+plain toSpliced n Infinity [1] 0
+plain splice Infinity [[],[1,2,3,"x","y"],"Array"] 0,1,2
+plain splice n Infinity [[2,3],[1],1] 0,1,2
+plain lastIndexOf Infinity 2 
+plain toSpliced one Infinity [1,2,3] 0,1,2
+plain with -Infinity RangeError
+plain fill -Infinity ["x","x","x"] 0,1,2
+plain fill to -Infinity [1,2,3] 0,1,2
+plain toSpliced -Infinity ["x","y",2,3] 0,1,2,3
+plain toSpliced n -Infinity [1,2,3] 0,1,2
+plain splice -Infinity [[1],["x","y",2,3],"Array"] 0,1,2
+plain splice n -Infinity [[],[1,2,3],3] 0,1,2
+plain lastIndexOf -Infinity -1 
+plain toSpliced one -Infinity [] 
+plain with 1 [1,"x",3] 0,1,2
+plain fill 1 [1,"x","x"] 0,1,2
+plain fill to 1 ["x",2,3] 0,1,2
+plain toSpliced 1 [1,"x","y",3] 0,1,2,3
+plain toSpliced n 1 [1,3] 0,1
+plain splice 1 [[2],[1,"x","y",3],"Array"] 0,1,2
+plain splice n 1 [[2],[1,3],2] 0,1,2
+plain lastIndexOf 1 -1 
+plain toSpliced one 1 [1] 0
+plain with null ["x",2,3] 0,1,2
+plain fill null ["x","x","x"] 0,1,2
+plain fill to null [1,2,3] 0,1,2
+plain toSpliced null ["x","y",2,3] 0,1,2,3
+plain toSpliced n null [1,2,3] 0,1,2
+plain splice null [[1],["x","y",2,3],"Array"] 0,1,2
+plain splice n null [[],[1,2,3],3] 0,1,2
+plain lastIndexOf null -1 
+plain toSpliced one null [] 
+plain with [object Object] [1,"x",3] 0,1,2
+plain fill [object Object] [1,"x","x"] 0,1,2
+plain fill to [object Object] ["x",2,3] 0,1,2
+plain toSpliced [object Object] [1,"x","y",3] 0,1,2,3
+plain toSpliced n [object Object] [1,3] 0,1
+plain splice [object Object] [[2],[1,"x","y",3],"Array"] 0,1,2
+plain splice n [object Object] [[2],[1,3],2] 0,1,2
+plain lastIndexOf [object Object] -1 
+plain toSpliced one [object Object] [1] 0
+plain with 0 ["x",2,3] 0,1,2
+plain fill 0 ["x","x","x"] 0,1,2
+plain fill to 0 [1,2,3] 0,1,2
+plain toSpliced 0 ["x","y",2,3] 0,1,2,3
+plain toSpliced n 0 [1,2,3] 0,1,2
+plain splice 0 [[1],["x","y",2,3],"Array"] 0,1,2
+plain splice n 0 [[],[1,2,3],3] 0,1,2
+plain lastIndexOf 0 -1 
+plain toSpliced one 0 [] 
+plain toSpliced [1,2,3] 0,1,2
+plain splice [[],[2,3],[1]] 0,1,2
+plain pop [3,2] 0,1
+plain reverse [3,2,1] 0,1,2
+plain toReversed [3,2,1] 0,1,2
+plain toSorted [3,2,1] 0,1,2
+plain kind ["Array","Array"] 0,1
+plain same [true,false,true] 0,1,2
+empty with undefined RangeError
+empty fill undefined [] 
+empty fill to undefined [] 
+empty toSpliced undefined ["x","y"] 0,1
+empty toSpliced n undefined [] 
+empty splice undefined [[],["x","y"],"Array"] 0,1,2
+empty splice n undefined [[],[],0] 0,1,2
+empty lastIndexOf undefined -1 
+empty toSpliced one undefined [] 
+empty with 0 RangeError
+empty fill 0 [] 
+empty fill to 0 [] 
+empty toSpliced 0 ["x","y"] 0,1
+empty toSpliced n 0 [] 
+empty splice 0 [[],["x","y"],"Array"] 0,1,2
+empty splice n 0 [[],[],0] 0,1,2
+empty lastIndexOf 0 -1 
+empty toSpliced one 0 [] 
+empty with 1 RangeError
+empty fill 1 [] 
+empty fill to 1 [] 
+empty toSpliced 1 ["x","y"] 0,1
+empty toSpliced n 1 [] 
+empty splice 1 [[],["x","y"],"Array"] 0,1,2
+empty splice n 1 [[],[],0] 0,1,2
+empty lastIndexOf 1 -1 
+empty toSpliced one 1 [] 
+empty with -1 RangeError
+empty fill -1 [] 
+empty fill to -1 [] 
+empty toSpliced -1 ["x","y"] 0,1
+empty toSpliced n -1 [] 
+empty splice -1 [[],["x","y"],"Array"] 0,1,2
+empty splice n -1 [[],[],0] 0,1,2
+empty lastIndexOf -1 -1 
+empty toSpliced one -1 [] 
+empty with 2 RangeError
+empty fill 2 [] 
+empty fill to 2 [] 
+empty toSpliced 2 ["x","y"] 0,1
+empty toSpliced n 2 [] 
+empty splice 2 [[],["x","y"],"Array"] 0,1,2
+empty splice n 2 [[],[],0] 0,1,2
+empty lastIndexOf 2 -1 
+empty toSpliced one 2 [] 
+empty with 5 RangeError
+empty fill 5 [] 
+empty fill to 5 [] 
+empty toSpliced 5 ["x","y"] 0,1
+empty toSpliced n 5 [] 
+empty splice 5 [[],["x","y"],"Array"] 0,1,2
+empty splice n 5 [[],[],0] 0,1,2
+empty lastIndexOf 5 -1 
+empty toSpliced one 5 [] 
+empty with -5 RangeError
+empty fill -5 [] 
+empty fill to -5 [] 
+empty toSpliced -5 ["x","y"] 0,1
+empty toSpliced n -5 [] 
+empty splice -5 [[],["x","y"],"Array"] 0,1,2
+empty splice n -5 [[],[],0] 0,1,2
+empty lastIndexOf -5 -1 
+empty toSpliced one -5 [] 
+empty with 1.7 RangeError
+empty fill 1.7 [] 
+empty fill to 1.7 [] 
+empty toSpliced 1.7 ["x","y"] 0,1
+empty toSpliced n 1.7 [] 
+empty splice 1.7 [[],["x","y"],"Array"] 0,1,2
+empty splice n 1.7 [[],[],0] 0,1,2
+empty lastIndexOf 1.7 -1 
+empty toSpliced one 1.7 [] 
+empty with -1.7 RangeError
+empty fill -1.7 [] 
+empty fill to -1.7 [] 
+empty toSpliced -1.7 ["x","y"] 0,1
+empty toSpliced n -1.7 [] 
+empty splice -1.7 [[],["x","y"],"Array"] 0,1,2
+empty splice n -1.7 [[],[],0] 0,1,2
+empty lastIndexOf -1.7 -1 
+empty toSpliced one -1.7 [] 
+empty with NaN RangeError
+empty fill NaN [] 
+empty fill to NaN [] 
+empty toSpliced NaN ["x","y"] 0,1
+empty toSpliced n NaN [] 
+empty splice NaN [[],["x","y"],"Array"] 0,1,2
+empty splice n NaN [[],[],0] 0,1,2
+empty lastIndexOf NaN -1 
+empty toSpliced one NaN [] 
+empty with Infinity RangeError
+empty fill Infinity [] 
+empty fill to Infinity [] 
+empty toSpliced Infinity ["x","y"] 0,1
+empty toSpliced n Infinity [] 
+empty splice Infinity [[],["x","y"],"Array"] 0,1,2
+empty splice n Infinity [[],[],0] 0,1,2
+empty lastIndexOf Infinity -1 
+empty toSpliced one Infinity [] 
+empty with -Infinity RangeError
+empty fill -Infinity [] 
+empty fill to -Infinity [] 
+empty toSpliced -Infinity ["x","y"] 0,1
+empty toSpliced n -Infinity [] 
+empty splice -Infinity [[],["x","y"],"Array"] 0,1,2
+empty splice n -Infinity [[],[],0] 0,1,2
+empty lastIndexOf -Infinity -1 
+empty toSpliced one -Infinity [] 
+empty with 1 RangeError
+empty fill 1 [] 
+empty fill to 1 [] 
+empty toSpliced 1 ["x","y"] 0,1
+empty toSpliced n 1 [] 
+empty splice 1 [[],["x","y"],"Array"] 0,1,2
+empty splice n 1 [[],[],0] 0,1,2
+empty lastIndexOf 1 -1 
+empty toSpliced one 1 [] 
+empty with null RangeError
+empty fill null [] 
+empty fill to null [] 
+empty toSpliced null ["x","y"] 0,1
+empty toSpliced n null [] 
+empty splice null [[],["x","y"],"Array"] 0,1,2
+empty splice n null [[],[],0] 0,1,2
+empty lastIndexOf null -1 
+empty toSpliced one null [] 
+empty with [object Object] RangeError
+empty fill [object Object] [] 
+empty fill to [object Object] [] 
+empty toSpliced [object Object] ["x","y"] 0,1
+empty toSpliced n [object Object] [] 
+empty splice [object Object] [[],["x","y"],"Array"] 0,1,2
+empty splice n [object Object] [[],[],0] 0,1,2
+empty lastIndexOf [object Object] -1 
+empty toSpliced one [object Object] [] 
+empty with 0 RangeError
+empty fill 0 [] 
+empty fill to 0 [] 
+empty toSpliced 0 ["x","y"] 0,1
+empty toSpliced n 0 [] 
+empty splice 0 [[],["x","y"],"Array"] 0,1,2
+empty splice n 0 [[],[],0] 0,1,2
+empty lastIndexOf 0 -1 
+empty toSpliced one 0 [] 
+empty toSpliced [] 
+empty splice [[],[],[]] 0,1,2
+empty pop [null,0] 0,1
+empty reverse [] 
+empty toReversed [] 
+empty toSorted [] 
+empty kind RangeError
+empty same [true,false,true] 0,1,2
+holes with undefined ["x",null,3] 0,1,2
+holes fill undefined ["x","x","x"] 0,1,2
+holes fill to undefined ["x","x","x"] 0,1,2
+holes toSpliced undefined ["x","y",null,3] 0,1,2,3
+holes toSpliced n undefined [1,null,3] 0,1,2
+holes splice undefined [[1],["x","y",null,3],"Array"] 0,1,2
+holes splice n undefined [[],[1,null,3],3] 0,1,2
+holes lastIndexOf undefined -1 
+holes toSpliced one undefined [] 
+holes with 0 ["x",null,3] 0,1,2
+holes fill 0 ["x","x","x"] 0,1,2
+holes fill to 0 [1,null,3] 0,2
+holes toSpliced 0 ["x","y",null,3] 0,1,2,3
+holes toSpliced n 0 [1,null,3] 0,1,2
+holes splice 0 [[1],["x","y",null,3],"Array"] 0,1,2
+holes splice n 0 [[],[1,null,3],3] 0,1,2
+holes lastIndexOf 0 -1 
+holes toSpliced one 0 [] 
+holes with 1 [1,"x",3] 0,1,2
+holes fill 1 [1,"x","x"] 0,1,2
+holes fill to 1 ["x",null,3] 0,2
+holes toSpliced 1 [1,"x","y",3] 0,1,2,3
+holes toSpliced n 1 [1,3] 0,1
+holes splice 1 [[null],[1,"x","y",3],"Array"] 0,1,2
+holes splice n 1 [[null],[1,3],2] 0,1,2
+holes lastIndexOf 1 -1 
+holes toSpliced one 1 [1] 0
+holes with -1 [1,null,"x"] 0,1,2
+holes fill -1 [1,null,"x"] 0,2
+holes fill to -1 ["x","x",3] 0,1,2
+holes toSpliced -1 [1,null,"x","y"] 0,1,2,3
+holes toSpliced n -1 [1,null,3] 0,1,2
+holes splice -1 [[3],[1,null,"x","y"],"Array"] 0,1,2
+holes splice n -1 [[],[1,null,3],3] 0,1,2
+holes lastIndexOf -1 2 
+holes toSpliced one -1 [1,null] 0,1
+holes with 2 [1,null,"x"] 0,1,2
+holes fill 2 [1,null,"x"] 0,2
+holes fill to 2 ["x","x",3] 0,1,2
+holes toSpliced 2 [1,null,"x","y"] 0,1,2,3
+holes toSpliced n 2 [1] 0
+holes splice 2 [[3],[1,null,"x","y"],"Array"] 0,1,2
+holes splice n 2 [[null,3],[1],1] 0,1,2
+holes lastIndexOf 2 2 
+holes toSpliced one 2 [1,null] 0,1
+holes with 5 RangeError
+holes fill 5 [1,null,3] 0,2
+holes fill to 5 ["x","x","x"] 0,1,2
+holes toSpliced 5 [1,null,3,"x","y"] 0,1,2,3,4
+holes toSpliced n 5 [1] 0
+holes splice 5 [[],[1,null,3,"x","y"],"Array"] 0,1,2
+holes splice n 5 [[null,3],[1],1] 0,1,2
+holes lastIndexOf 5 2 
+holes toSpliced one 5 [1,null,3] 0,1,2
+holes with -5 RangeError
+holes fill -5 ["x","x","x"] 0,1,2
+holes fill to -5 [1,null,3] 0,2
+holes toSpliced -5 ["x","y",null,3] 0,1,2,3
+holes toSpliced n -5 [1,null,3] 0,1,2
+holes splice -5 [[1],["x","y",null,3],"Array"] 0,1,2
+holes splice n -5 [[],[1,null,3],3] 0,1,2
+holes lastIndexOf -5 -1 
+holes toSpliced one -5 [] 
+holes with 1.7 [1,"x",3] 0,1,2
+holes fill 1.7 [1,"x","x"] 0,1,2
+holes fill to 1.7 ["x",null,3] 0,2
+holes toSpliced 1.7 [1,"x","y",3] 0,1,2,3
+holes toSpliced n 1.7 [1,3] 0,1
+holes splice 1.7 [[null],[1,"x","y",3],"Array"] 0,1,2
+holes splice n 1.7 [[null],[1,3],2] 0,1,2
+holes lastIndexOf 1.7 -1 
+holes toSpliced one 1.7 [1] 0
+holes with -1.7 [1,null,"x"] 0,1,2
+holes fill -1.7 [1,null,"x"] 0,2
+holes fill to -1.7 ["x","x",3] 0,1,2
+holes toSpliced -1.7 [1,null,"x","y"] 0,1,2,3
+holes toSpliced n -1.7 [1,null,3] 0,1,2
+holes splice -1.7 [[3],[1,null,"x","y"],"Array"] 0,1,2
+holes splice n -1.7 [[],[1,null,3],3] 0,1,2
+holes lastIndexOf -1.7 2 
+holes toSpliced one -1.7 [1,null] 0,1
+holes with NaN ["x",null,3] 0,1,2
+holes fill NaN ["x","x","x"] 0,1,2
+holes fill to NaN [1,null,3] 0,2
+holes toSpliced NaN ["x","y",null,3] 0,1,2,3
+holes toSpliced n NaN [1,null,3] 0,1,2
+holes splice NaN [[1],["x","y",null,3],"Array"] 0,1,2
+holes splice n NaN [[],[1,null,3],3] 0,1,2
+holes lastIndexOf NaN -1 
+holes toSpliced one NaN [] 
+holes with Infinity RangeError
+holes fill Infinity [1,null,3] 0,2
+holes fill to Infinity ["x","x","x"] 0,1,2
+holes toSpliced Infinity [1,null,3,"x","y"] 0,1,2,3,4
+holes toSpliced n Infinity [1] 0
+holes splice Infinity [[],[1,null,3,"x","y"],"Array"] 0,1,2
+holes splice n Infinity [[null,3],[1],1] 0,1,2
+holes lastIndexOf Infinity 2 
+holes toSpliced one Infinity [1,null,3] 0,1,2
+holes with -Infinity RangeError
+holes fill -Infinity ["x","x","x"] 0,1,2
+holes fill to -Infinity [1,null,3] 0,2
+holes toSpliced -Infinity ["x","y",null,3] 0,1,2,3
+holes toSpliced n -Infinity [1,null,3] 0,1,2
+holes splice -Infinity [[1],["x","y",null,3],"Array"] 0,1,2
+holes splice n -Infinity [[],[1,null,3],3] 0,1,2
+holes lastIndexOf -Infinity -1 
+holes toSpliced one -Infinity [] 
+holes with 1 [1,"x",3] 0,1,2
+holes fill 1 [1,"x","x"] 0,1,2
+holes fill to 1 ["x",null,3] 0,2
+holes toSpliced 1 [1,"x","y",3] 0,1,2,3
+holes toSpliced n 1 [1,3] 0,1
+holes splice 1 [[null],[1,"x","y",3],"Array"] 0,1,2
+holes splice n 1 [[null],[1,3],2] 0,1,2
+holes lastIndexOf 1 -1 
+holes toSpliced one 1 [1] 0
+holes with null ["x",null,3] 0,1,2
+holes fill null ["x","x","x"] 0,1,2
+holes fill to null [1,null,3] 0,2
+holes toSpliced null ["x","y",null,3] 0,1,2,3
+holes toSpliced n null [1,null,3] 0,1,2
+holes splice null [[1],["x","y",null,3],"Array"] 0,1,2
+holes splice n null [[],[1,null,3],3] 0,1,2
+holes lastIndexOf null -1 
+holes toSpliced one null [] 
+holes with [object Object] [1,"x",3] 0,1,2
+holes fill [object Object] [1,"x","x"] 0,1,2
+holes fill to [object Object] ["x",null,3] 0,2
+holes toSpliced [object Object] [1,"x","y",3] 0,1,2,3
+holes toSpliced n [object Object] [1,3] 0,1
+holes splice [object Object] [[null],[1,"x","y",3],"Array"] 0,1,2
+holes splice n [object Object] [[null],[1,3],2] 0,1,2
+holes lastIndexOf [object Object] -1 
+holes toSpliced one [object Object] [1] 0
+holes with 0 ["x",null,3] 0,1,2
+holes fill 0 ["x","x","x"] 0,1,2
+holes fill to 0 [1,null,3] 0,2
+holes toSpliced 0 ["x","y",null,3] 0,1,2,3
+holes toSpliced n 0 [1,null,3] 0,1,2
+holes splice 0 [[1],["x","y",null,3],"Array"] 0,1,2
+holes splice n 0 [[],[1,null,3],3] 0,1,2
+holes lastIndexOf 0 -1 
+holes toSpliced one 0 [] 
+holes toSpliced [1,null,3] 0,1,2
+holes splice [[],[null,3],[1]] 0,1,2
+holes pop [3,2] 0,1
+holes reverse [3,null,1] 0,2
+holes toReversed [3,null,1] 0,1,2
+holes toSorted [3,1,null] 0,1,2
+holes kind ["Array","Array"] 0,1
+holes same [true,false,true] 0,1,2
+frozen with undefined ["x",2,3] 0,1,2
+frozen fill undefined TypeError
+frozen fill to undefined TypeError
+frozen toSpliced undefined ["x","y",2,3] 0,1,2,3
+frozen toSpliced n undefined [1,2,3] 0,1,2
+frozen splice undefined TypeError
+frozen splice n undefined TypeError
+frozen lastIndexOf undefined -1 
+frozen toSpliced one undefined [] 
+frozen with 0 ["x",2,3] 0,1,2
+frozen fill 0 TypeError
+frozen fill to 0 [1,2,3] 0,1,2
+frozen toSpliced 0 ["x","y",2,3] 0,1,2,3
+frozen toSpliced n 0 [1,2,3] 0,1,2
+frozen splice 0 TypeError
+frozen splice n 0 TypeError
+frozen lastIndexOf 0 -1 
+frozen toSpliced one 0 [] 
+frozen with 1 [1,"x",3] 0,1,2
+frozen fill 1 TypeError
+frozen fill to 1 TypeError
+frozen toSpliced 1 [1,"x","y",3] 0,1,2,3
+frozen toSpliced n 1 [1,3] 0,1
+frozen splice 1 TypeError
+frozen splice n 1 TypeError
+frozen lastIndexOf 1 -1 
+frozen toSpliced one 1 [1] 0
+frozen with -1 [1,2,"x"] 0,1,2
+frozen fill -1 TypeError
+frozen fill to -1 TypeError
+frozen toSpliced -1 [1,2,"x","y"] 0,1,2,3
+frozen toSpliced n -1 [1,2,3] 0,1,2
+frozen splice -1 TypeError
+frozen splice n -1 TypeError
+frozen lastIndexOf -1 2 
+frozen toSpliced one -1 [1,2] 0,1
+frozen with 2 [1,2,"x"] 0,1,2
+frozen fill 2 TypeError
+frozen fill to 2 TypeError
+frozen toSpliced 2 [1,2,"x","y"] 0,1,2,3
+frozen toSpliced n 2 [1] 0
+frozen splice 2 TypeError
+frozen splice n 2 TypeError
+frozen lastIndexOf 2 2 
+frozen toSpliced one 2 [1,2] 0,1
+frozen with 5 RangeError
+frozen fill 5 [1,2,3] 0,1,2
+frozen fill to 5 TypeError
+frozen toSpliced 5 [1,2,3,"x","y"] 0,1,2,3,4
+frozen toSpliced n 5 [1] 0
+frozen splice 5 TypeError
+frozen splice n 5 TypeError
+frozen lastIndexOf 5 2 
+frozen toSpliced one 5 [1,2,3] 0,1,2
+frozen with -5 RangeError
+frozen fill -5 TypeError
+frozen fill to -5 [1,2,3] 0,1,2
+frozen toSpliced -5 ["x","y",2,3] 0,1,2,3
+frozen toSpliced n -5 [1,2,3] 0,1,2
+frozen splice -5 TypeError
+frozen splice n -5 TypeError
+frozen lastIndexOf -5 -1 
+frozen toSpliced one -5 [] 
+frozen with 1.7 [1,"x",3] 0,1,2
+frozen fill 1.7 TypeError
+frozen fill to 1.7 TypeError
+frozen toSpliced 1.7 [1,"x","y",3] 0,1,2,3
+frozen toSpliced n 1.7 [1,3] 0,1
+frozen splice 1.7 TypeError
+frozen splice n 1.7 TypeError
+frozen lastIndexOf 1.7 -1 
+frozen toSpliced one 1.7 [1] 0
+frozen with -1.7 [1,2,"x"] 0,1,2
+frozen fill -1.7 TypeError
+frozen fill to -1.7 TypeError
+frozen toSpliced -1.7 [1,2,"x","y"] 0,1,2,3
+frozen toSpliced n -1.7 [1,2,3] 0,1,2
+frozen splice -1.7 TypeError
+frozen splice n -1.7 TypeError
+frozen lastIndexOf -1.7 2 
+frozen toSpliced one -1.7 [1,2] 0,1
+frozen with NaN ["x",2,3] 0,1,2
+frozen fill NaN TypeError
+frozen fill to NaN [1,2,3] 0,1,2
+frozen toSpliced NaN ["x","y",2,3] 0,1,2,3
+frozen toSpliced n NaN [1,2,3] 0,1,2
+frozen splice NaN TypeError
+frozen splice n NaN TypeError
+frozen lastIndexOf NaN -1 
+frozen toSpliced one NaN [] 
+frozen with Infinity RangeError
+frozen fill Infinity [1,2,3] 0,1,2
+frozen fill to Infinity TypeError
+frozen toSpliced Infinity [1,2,3,"x","y"] 0,1,2,3,4
+frozen toSpliced n Infinity [1] 0
+frozen splice Infinity TypeError
+frozen splice n Infinity TypeError
+frozen lastIndexOf Infinity 2 
+frozen toSpliced one Infinity [1,2,3] 0,1,2
+frozen with -Infinity RangeError
+frozen fill -Infinity TypeError
+frozen fill to -Infinity [1,2,3] 0,1,2
+frozen toSpliced -Infinity ["x","y",2,3] 0,1,2,3
+frozen toSpliced n -Infinity [1,2,3] 0,1,2
+frozen splice -Infinity TypeError
+frozen splice n -Infinity TypeError
+frozen lastIndexOf -Infinity -1 
+frozen toSpliced one -Infinity [] 
+frozen with 1 [1,"x",3] 0,1,2
+frozen fill 1 TypeError
+frozen fill to 1 TypeError
+frozen toSpliced 1 [1,"x","y",3] 0,1,2,3
+frozen toSpliced n 1 [1,3] 0,1
+frozen splice 1 TypeError
+frozen splice n 1 TypeError
+frozen lastIndexOf 1 -1 
+frozen toSpliced one 1 [1] 0
+frozen with null ["x",2,3] 0,1,2
+frozen fill null TypeError
+frozen fill to null [1,2,3] 0,1,2
+frozen toSpliced null ["x","y",2,3] 0,1,2,3
+frozen toSpliced n null [1,2,3] 0,1,2
+frozen splice null TypeError
+frozen splice n null TypeError
+frozen lastIndexOf null -1 
+frozen toSpliced one null [] 
+frozen with [object Object] [1,"x",3] 0,1,2
+frozen fill [object Object] TypeError
+frozen fill to [object Object] TypeError
+frozen toSpliced [object Object] [1,"x","y",3] 0,1,2,3
+frozen toSpliced n [object Object] [1,3] 0,1
+frozen splice [object Object] TypeError
+frozen splice n [object Object] TypeError
+frozen lastIndexOf [object Object] -1 
+frozen toSpliced one [object Object] [1] 0
+frozen with 0 ["x",2,3] 0,1,2
+frozen fill 0 TypeError
+frozen fill to 0 [1,2,3] 0,1,2
+frozen toSpliced 0 ["x","y",2,3] 0,1,2,3
+frozen toSpliced n 0 [1,2,3] 0,1,2
+frozen splice 0 TypeError
+frozen splice n 0 TypeError
+frozen lastIndexOf 0 -1 
+frozen toSpliced one 0 [] 
+frozen toSpliced [1,2,3] 0,1,2
+frozen splice TypeError
+frozen pop TypeError
+frozen reverse TypeError
+frozen toReversed [3,2,1] 0,1,2
+frozen toSorted [3,2,1] 0,1,2
+frozen kind ["Array","Array"] 0,1
+frozen same TypeError
+sealed with undefined ["x",2,3] 0,1,2
+sealed fill undefined ["x","x","x"] 0,1,2
+sealed fill to undefined ["x","x","x"] 0,1,2
+sealed toSpliced undefined ["x","y",2,3] 0,1,2,3
+sealed toSpliced n undefined [1,2,3] 0,1,2
+sealed splice undefined TypeError
+sealed splice n undefined [[],[1,2,3],3] 0,1,2
+sealed lastIndexOf undefined -1 
+sealed toSpliced one undefined [] 
+sealed with 0 ["x",2,3] 0,1,2
+sealed fill 0 ["x","x","x"] 0,1,2
+sealed fill to 0 [1,2,3] 0,1,2
+sealed toSpliced 0 ["x","y",2,3] 0,1,2,3
+sealed toSpliced n 0 [1,2,3] 0,1,2
+sealed splice 0 TypeError
+sealed splice n 0 [[],[1,2,3],3] 0,1,2
+sealed lastIndexOf 0 -1 
+sealed toSpliced one 0 [] 
+sealed with 1 [1,"x",3] 0,1,2
+sealed fill 1 [1,"x","x"] 0,1,2
+sealed fill to 1 ["x",2,3] 0,1,2
+sealed toSpliced 1 [1,"x","y",3] 0,1,2,3
+sealed toSpliced n 1 [1,3] 0,1
+sealed splice 1 TypeError
+sealed splice n 1 TypeError
+sealed lastIndexOf 1 -1 
+sealed toSpliced one 1 [1] 0
+sealed with -1 [1,2,"x"] 0,1,2
+sealed fill -1 [1,2,"x"] 0,1,2
+sealed fill to -1 ["x","x",3] 0,1,2
+sealed toSpliced -1 [1,2,"x","y"] 0,1,2,3
+sealed toSpliced n -1 [1,2,3] 0,1,2
+sealed splice -1 TypeError
+sealed splice n -1 [[],[1,2,3],3] 0,1,2
+sealed lastIndexOf -1 2 
+sealed toSpliced one -1 [1,2] 0,1
+sealed with 2 [1,2,"x"] 0,1,2
+sealed fill 2 [1,2,"x"] 0,1,2
+sealed fill to 2 ["x","x",3] 0,1,2
+sealed toSpliced 2 [1,2,"x","y"] 0,1,2,3
+sealed toSpliced n 2 [1] 0
+sealed splice 2 TypeError
+sealed splice n 2 TypeError
+sealed lastIndexOf 2 2 
+sealed toSpliced one 2 [1,2] 0,1
+sealed with 5 RangeError
+sealed fill 5 [1,2,3] 0,1,2
+sealed fill to 5 ["x","x","x"] 0,1,2
+sealed toSpliced 5 [1,2,3,"x","y"] 0,1,2,3,4
+sealed toSpliced n 5 [1] 0
+sealed splice 5 TypeError
+sealed splice n 5 TypeError
+sealed lastIndexOf 5 2 
+sealed toSpliced one 5 [1,2,3] 0,1,2
+sealed with -5 RangeError
+sealed fill -5 ["x","x","x"] 0,1,2
+sealed fill to -5 [1,2,3] 0,1,2
+sealed toSpliced -5 ["x","y",2,3] 0,1,2,3
+sealed toSpliced n -5 [1,2,3] 0,1,2
+sealed splice -5 TypeError
+sealed splice n -5 [[],[1,2,3],3] 0,1,2
+sealed lastIndexOf -5 -1 
+sealed toSpliced one -5 [] 
+sealed with 1.7 [1,"x",3] 0,1,2
+sealed fill 1.7 [1,"x","x"] 0,1,2
+sealed fill to 1.7 ["x",2,3] 0,1,2
+sealed toSpliced 1.7 [1,"x","y",3] 0,1,2,3
+sealed toSpliced n 1.7 [1,3] 0,1
+sealed splice 1.7 TypeError
+sealed splice n 1.7 TypeError
+sealed lastIndexOf 1.7 -1 
+sealed toSpliced one 1.7 [1] 0
+sealed with -1.7 [1,2,"x"] 0,1,2
+sealed fill -1.7 [1,2,"x"] 0,1,2
+sealed fill to -1.7 ["x","x",3] 0,1,2
+sealed toSpliced -1.7 [1,2,"x","y"] 0,1,2,3
+sealed toSpliced n -1.7 [1,2,3] 0,1,2
+sealed splice -1.7 TypeError
+sealed splice n -1.7 [[],[1,2,3],3] 0,1,2
+sealed lastIndexOf -1.7 2 
+sealed toSpliced one -1.7 [1,2] 0,1
+sealed with NaN ["x",2,3] 0,1,2
+sealed fill NaN ["x","x","x"] 0,1,2
+sealed fill to NaN [1,2,3] 0,1,2
+sealed toSpliced NaN ["x","y",2,3] 0,1,2,3
+sealed toSpliced n NaN [1,2,3] 0,1,2
+sealed splice NaN TypeError
+sealed splice n NaN [[],[1,2,3],3] 0,1,2
+sealed lastIndexOf NaN -1 
+sealed toSpliced one NaN [] 
+sealed with Infinity RangeError
+sealed fill Infinity [1,2,3] 0,1,2
+sealed fill to Infinity ["x","x","x"] 0,1,2
+sealed toSpliced Infinity [1,2,3,"x","y"] 0,1,2,3,4
+sealed toSpliced n Infinity [1] 0
+sealed splice Infinity TypeError
+sealed splice n Infinity TypeError
+sealed lastIndexOf Infinity 2 
+sealed toSpliced one Infinity [1,2,3] 0,1,2
+sealed with -Infinity RangeError
+sealed fill -Infinity ["x","x","x"] 0,1,2
+sealed fill to -Infinity [1,2,3] 0,1,2
+sealed toSpliced -Infinity ["x","y",2,3] 0,1,2,3
+sealed toSpliced n -Infinity [1,2,3] 0,1,2
+sealed splice -Infinity TypeError
+sealed splice n -Infinity [[],[1,2,3],3] 0,1,2
+sealed lastIndexOf -Infinity -1 
+sealed toSpliced one -Infinity [] 
+sealed with 1 [1,"x",3] 0,1,2
+sealed fill 1 [1,"x","x"] 0,1,2
+sealed fill to 1 ["x",2,3] 0,1,2
+sealed toSpliced 1 [1,"x","y",3] 0,1,2,3
+sealed toSpliced n 1 [1,3] 0,1
+sealed splice 1 TypeError
+sealed splice n 1 TypeError
+sealed lastIndexOf 1 -1 
+sealed toSpliced one 1 [1] 0
+sealed with null ["x",2,3] 0,1,2
+sealed fill null ["x","x","x"] 0,1,2
+sealed fill to null [1,2,3] 0,1,2
+sealed toSpliced null ["x","y",2,3] 0,1,2,3
+sealed toSpliced n null [1,2,3] 0,1,2
+sealed splice null TypeError
+sealed splice n null [[],[1,2,3],3] 0,1,2
+sealed lastIndexOf null -1 
+sealed toSpliced one null [] 
+sealed with [object Object] [1,"x",3] 0,1,2
+sealed fill [object Object] [1,"x","x"] 0,1,2
+sealed fill to [object Object] ["x",2,3] 0,1,2
+sealed toSpliced [object Object] [1,"x","y",3] 0,1,2,3
+sealed toSpliced n [object Object] [1,3] 0,1
+sealed splice [object Object] TypeError
+sealed splice n [object Object] TypeError
+sealed lastIndexOf [object Object] -1 
+sealed toSpliced one [object Object] [1] 0
+sealed with 0 ["x",2,3] 0,1,2
+sealed fill 0 ["x","x","x"] 0,1,2
+sealed fill to 0 [1,2,3] 0,1,2
+sealed toSpliced 0 ["x","y",2,3] 0,1,2,3
+sealed toSpliced n 0 [1,2,3] 0,1,2
+sealed splice 0 TypeError
+sealed splice n 0 [[],[1,2,3],3] 0,1,2
+sealed lastIndexOf 0 -1 
+sealed toSpliced one 0 [] 
+sealed toSpliced [1,2,3] 0,1,2
+sealed splice TypeError
+sealed pop TypeError
+sealed reverse [3,2,1] 0,1,2
+sealed toReversed [3,2,1] 0,1,2
+sealed toSorted [3,2,1] 0,1,2
+sealed kind ["Array","Array"] 0,1
+sealed same [true,false,true] 0,1,2
+acc with undefined ["x","g",3] 0,1,2
+acc fill undefined TypeError
+acc fill to undefined TypeError
+acc toSpliced undefined ["x","y","g",3] 0,1,2,3
+acc toSpliced n undefined [1,"g",3] 0,1,2
+acc splice undefined TypeError
+acc splice n undefined [[],[1,"g",3],3] 0,1,2
+acc lastIndexOf undefined -1 
+acc toSpliced one undefined [] 
+acc with 0 ["x","g",3] 0,1,2
+acc fill 0 TypeError
+acc fill to 0 [1,"g",3] 0,1,2
+acc toSpliced 0 ["x","y","g",3] 0,1,2,3
+acc toSpliced n 0 [1,"g",3] 0,1,2
+acc splice 0 TypeError
+acc splice n 0 [[],[1,"g",3],3] 0,1,2
+acc lastIndexOf 0 -1 
+acc toSpliced one 0 [] 
+acc with 1 [1,"x",3] 0,1,2
+acc fill 1 TypeError
+acc fill to 1 ["x","g",3] 0,1,2
+acc toSpliced 1 [1,"x","y",3] 0,1,2,3
+acc toSpliced n 1 [1,3] 0,1
+acc splice 1 TypeError
+acc splice n 1 TypeError
+acc lastIndexOf 1 -1 
+acc toSpliced one 1 [1] 0
+acc with -1 [1,"g","x"] 0,1,2
+acc fill -1 [1,"g","x"] 0,1,2
+acc fill to -1 TypeError
+acc toSpliced -1 [1,"g","x","y"] 0,1,2,3
+acc toSpliced n -1 [1,"g",3] 0,1,2
+acc splice -1 [[3],[1,"g","x","y"],"Array"] 0,1,2
+acc splice n -1 [[],[1,"g",3],3] 0,1,2
+acc lastIndexOf -1 2 
+acc toSpliced one -1 [1,"g"] 0,1
+acc with 2 [1,"g","x"] 0,1,2
+acc fill 2 [1,"g","x"] 0,1,2
+acc fill to 2 TypeError
+acc toSpliced 2 [1,"g","x","y"] 0,1,2,3
+acc toSpliced n 2 [1] 0
+acc splice 2 [[3],[1,"g","x","y"],"Array"] 0,1,2
+acc splice n 2 [["g",3],[1],1] 0,1,2
+acc lastIndexOf 2 2 
+acc toSpliced one 2 [1,"g"] 0,1
+acc with 5 RangeError
+acc fill 5 [1,"g",3] 0,1,2
+acc fill to 5 TypeError
+acc toSpliced 5 [1,"g",3,"x","y"] 0,1,2,3,4
+acc toSpliced n 5 [1] 0
+acc splice 5 [[],[1,"g",3,"x","y"],"Array"] 0,1,2
+acc splice n 5 [["g",3],[1],1] 0,1,2
+acc lastIndexOf 5 2 
+acc toSpliced one 5 [1,"g",3] 0,1,2
+acc with -5 RangeError
+acc fill -5 TypeError
+acc fill to -5 [1,"g",3] 0,1,2
+acc toSpliced -5 ["x","y","g",3] 0,1,2,3
+acc toSpliced n -5 [1,"g",3] 0,1,2
+acc splice -5 TypeError
+acc splice n -5 [[],[1,"g",3],3] 0,1,2
+acc lastIndexOf -5 -1 
+acc toSpliced one -5 [] 
+acc with 1.7 [1,"x",3] 0,1,2
+acc fill 1.7 TypeError
+acc fill to 1.7 ["x","g",3] 0,1,2
+acc toSpliced 1.7 [1,"x","y",3] 0,1,2,3
+acc toSpliced n 1.7 [1,3] 0,1
+acc splice 1.7 TypeError
+acc splice n 1.7 TypeError
+acc lastIndexOf 1.7 -1 
+acc toSpliced one 1.7 [1] 0
+acc with -1.7 [1,"g","x"] 0,1,2
+acc fill -1.7 [1,"g","x"] 0,1,2
+acc fill to -1.7 TypeError
+acc toSpliced -1.7 [1,"g","x","y"] 0,1,2,3
+acc toSpliced n -1.7 [1,"g",3] 0,1,2
+acc splice -1.7 [[3],[1,"g","x","y"],"Array"] 0,1,2
+acc splice n -1.7 [[],[1,"g",3],3] 0,1,2
+acc lastIndexOf -1.7 2 
+acc toSpliced one -1.7 [1,"g"] 0,1
+acc with NaN ["x","g",3] 0,1,2
+acc fill NaN TypeError
+acc fill to NaN [1,"g",3] 0,1,2
+acc toSpliced NaN ["x","y","g",3] 0,1,2,3
+acc toSpliced n NaN [1,"g",3] 0,1,2
+acc splice NaN TypeError
+acc splice n NaN [[],[1,"g",3],3] 0,1,2
+acc lastIndexOf NaN -1 
+acc toSpliced one NaN [] 
+acc with Infinity RangeError
+acc fill Infinity [1,"g",3] 0,1,2
+acc fill to Infinity TypeError
+acc toSpliced Infinity [1,"g",3,"x","y"] 0,1,2,3,4
+acc toSpliced n Infinity [1] 0
+acc splice Infinity [[],[1,"g",3,"x","y"],"Array"] 0,1,2
+acc splice n Infinity [["g",3],[1],1] 0,1,2
+acc lastIndexOf Infinity 2 
+acc toSpliced one Infinity [1,"g",3] 0,1,2
+acc with -Infinity RangeError
+acc fill -Infinity TypeError
+acc fill to -Infinity [1,"g",3] 0,1,2
+acc toSpliced -Infinity ["x","y","g",3] 0,1,2,3
+acc toSpliced n -Infinity [1,"g",3] 0,1,2
+acc splice -Infinity TypeError
+acc splice n -Infinity [[],[1,"g",3],3] 0,1,2
+acc lastIndexOf -Infinity -1 
+acc toSpliced one -Infinity [] 
+acc with 1 [1,"x",3] 0,1,2
+acc fill 1 TypeError
+acc fill to 1 ["x","g",3] 0,1,2
+acc toSpliced 1 [1,"x","y",3] 0,1,2,3
+acc toSpliced n 1 [1,3] 0,1
+acc splice 1 TypeError
+acc splice n 1 TypeError
+acc lastIndexOf 1 -1 
+acc toSpliced one 1 [1] 0
+acc with null ["x","g",3] 0,1,2
+acc fill null TypeError
+acc fill to null [1,"g",3] 0,1,2
+acc toSpliced null ["x","y","g",3] 0,1,2,3
+acc toSpliced n null [1,"g",3] 0,1,2
+acc splice null TypeError
+acc splice n null [[],[1,"g",3],3] 0,1,2
+acc lastIndexOf null -1 
+acc toSpliced one null [] 
+acc with [object Object] [1,"x",3] 0,1,2
+acc fill [object Object] TypeError
+acc fill to [object Object] ["x","g",3] 0,1,2
+acc toSpliced [object Object] [1,"x","y",3] 0,1,2,3
+acc toSpliced n [object Object] [1,3] 0,1
+acc splice [object Object] TypeError
+acc splice n [object Object] TypeError
+acc lastIndexOf [object Object] -1 
+acc toSpliced one [object Object] [1] 0
+acc with 0 ["x","g",3] 0,1,2
+acc fill 0 TypeError
+acc fill to 0 [1,"g",3] 0,1,2
+acc toSpliced 0 ["x","y","g",3] 0,1,2,3
+acc toSpliced n 0 [1,"g",3] 0,1,2
+acc splice 0 TypeError
+acc splice n 0 [[],[1,"g",3],3] 0,1,2
+acc lastIndexOf 0 -1 
+acc toSpliced one 0 [] 
+acc toSpliced [1,"g",3] 0,1,2
+acc splice [[],["g",3],[1]] 0,1,2
+acc pop [3,2] 0,1
+acc reverse [3,"g",1] 0,1,2
+acc toReversed [3,"g",1] 0,1,2
+acc toSorted [1,"g",3] 0,1,2
+acc kind ["Array","Array"] 0,1
+acc same TypeError
+sub with undefined ["x",2,3] 0,1,2
+sub fill undefined ["x","x","x"] 0,1,2
+sub fill to undefined ["x","x","x"] 0,1,2
+sub toSpliced undefined ["x","y",2,3] 0,1,2,3
+sub toSpliced n undefined [1,2,3] 0,1,2
+sub splice undefined [[1],["x","y",2,3],"S"] 0,1,2
+sub splice n undefined [[],[1,2,3],3] 0,1,2
+sub lastIndexOf undefined -1 
+sub toSpliced one undefined [] 
+sub with 0 ["x",2,3] 0,1,2
+sub fill 0 ["x","x","x"] 0,1,2
+sub fill to 0 [1,2,3] 0,1,2
+sub toSpliced 0 ["x","y",2,3] 0,1,2,3
+sub toSpliced n 0 [1,2,3] 0,1,2
+sub splice 0 [[1],["x","y",2,3],"S"] 0,1,2
+sub splice n 0 [[],[1,2,3],3] 0,1,2
+sub lastIndexOf 0 -1 
+sub toSpliced one 0 [] 
+sub with 1 [1,"x",3] 0,1,2
+sub fill 1 [1,"x","x"] 0,1,2
+sub fill to 1 ["x",2,3] 0,1,2
+sub toSpliced 1 [1,"x","y",3] 0,1,2,3
+sub toSpliced n 1 [1,3] 0,1
+sub splice 1 [[2],[1,"x","y",3],"S"] 0,1,2
+sub splice n 1 [[2],[1,3],2] 0,1,2
+sub lastIndexOf 1 -1 
+sub toSpliced one 1 [1] 0
+sub with -1 [1,2,"x"] 0,1,2
+sub fill -1 [1,2,"x"] 0,1,2
+sub fill to -1 ["x","x",3] 0,1,2
+sub toSpliced -1 [1,2,"x","y"] 0,1,2,3
+sub toSpliced n -1 [1,2,3] 0,1,2
+sub splice -1 [[3],[1,2,"x","y"],"S"] 0,1,2
+sub splice n -1 [[],[1,2,3],3] 0,1,2
+sub lastIndexOf -1 2 
+sub toSpliced one -1 [1,2] 0,1
+sub with 2 [1,2,"x"] 0,1,2
+sub fill 2 [1,2,"x"] 0,1,2
+sub fill to 2 ["x","x",3] 0,1,2
+sub toSpliced 2 [1,2,"x","y"] 0,1,2,3
+sub toSpliced n 2 [1] 0
+sub splice 2 [[3],[1,2,"x","y"],"S"] 0,1,2
+sub splice n 2 [[2,3],[1],1] 0,1,2
+sub lastIndexOf 2 2 
+sub toSpliced one 2 [1,2] 0,1
+sub with 5 RangeError
+sub fill 5 [1,2,3] 0,1,2
+sub fill to 5 ["x","x","x"] 0,1,2
+sub toSpliced 5 [1,2,3,"x","y"] 0,1,2,3,4
+sub toSpliced n 5 [1] 0
+sub splice 5 [[],[1,2,3,"x","y"],"S"] 0,1,2
+sub splice n 5 [[2,3],[1],1] 0,1,2
+sub lastIndexOf 5 2 
+sub toSpliced one 5 [1,2,3] 0,1,2
+sub with -5 RangeError
+sub fill -5 ["x","x","x"] 0,1,2
+sub fill to -5 [1,2,3] 0,1,2
+sub toSpliced -5 ["x","y",2,3] 0,1,2,3
+sub toSpliced n -5 [1,2,3] 0,1,2
+sub splice -5 [[1],["x","y",2,3],"S"] 0,1,2
+sub splice n -5 [[],[1,2,3],3] 0,1,2
+sub lastIndexOf -5 -1 
+sub toSpliced one -5 [] 
+sub with 1.7 [1,"x",3] 0,1,2
+sub fill 1.7 [1,"x","x"] 0,1,2
+sub fill to 1.7 ["x",2,3] 0,1,2
+sub toSpliced 1.7 [1,"x","y",3] 0,1,2,3
+sub toSpliced n 1.7 [1,3] 0,1
+sub splice 1.7 [[2],[1,"x","y",3],"S"] 0,1,2
+sub splice n 1.7 [[2],[1,3],2] 0,1,2
+sub lastIndexOf 1.7 -1 
+sub toSpliced one 1.7 [1] 0
+sub with -1.7 [1,2,"x"] 0,1,2
+sub fill -1.7 [1,2,"x"] 0,1,2
+sub fill to -1.7 ["x","x",3] 0,1,2
+sub toSpliced -1.7 [1,2,"x","y"] 0,1,2,3
+sub toSpliced n -1.7 [1,2,3] 0,1,2
+sub splice -1.7 [[3],[1,2,"x","y"],"S"] 0,1,2
+sub splice n -1.7 [[],[1,2,3],3] 0,1,2
+sub lastIndexOf -1.7 2 
+sub toSpliced one -1.7 [1,2] 0,1
+sub with NaN ["x",2,3] 0,1,2
+sub fill NaN ["x","x","x"] 0,1,2
+sub fill to NaN [1,2,3] 0,1,2
+sub toSpliced NaN ["x","y",2,3] 0,1,2,3
+sub toSpliced n NaN [1,2,3] 0,1,2
+sub splice NaN [[1],["x","y",2,3],"S"] 0,1,2
+sub splice n NaN [[],[1,2,3],3] 0,1,2
+sub lastIndexOf NaN -1 
+sub toSpliced one NaN [] 
+sub with Infinity RangeError
+sub fill Infinity [1,2,3] 0,1,2
+sub fill to Infinity ["x","x","x"] 0,1,2
+sub toSpliced Infinity [1,2,3,"x","y"] 0,1,2,3,4
+sub toSpliced n Infinity [1] 0
+sub splice Infinity [[],[1,2,3,"x","y"],"S"] 0,1,2
+sub splice n Infinity [[2,3],[1],1] 0,1,2
+sub lastIndexOf Infinity 2 
+sub toSpliced one Infinity [1,2,3] 0,1,2
+sub with -Infinity RangeError
+sub fill -Infinity ["x","x","x"] 0,1,2
+sub fill to -Infinity [1,2,3] 0,1,2
+sub toSpliced -Infinity ["x","y",2,3] 0,1,2,3
+sub toSpliced n -Infinity [1,2,3] 0,1,2
+sub splice -Infinity [[1],["x","y",2,3],"S"] 0,1,2
+sub splice n -Infinity [[],[1,2,3],3] 0,1,2
+sub lastIndexOf -Infinity -1 
+sub toSpliced one -Infinity [] 
+sub with 1 [1,"x",3] 0,1,2
+sub fill 1 [1,"x","x"] 0,1,2
+sub fill to 1 ["x",2,3] 0,1,2
+sub toSpliced 1 [1,"x","y",3] 0,1,2,3
+sub toSpliced n 1 [1,3] 0,1
+sub splice 1 [[2],[1,"x","y",3],"S"] 0,1,2
+sub splice n 1 [[2],[1,3],2] 0,1,2
+sub lastIndexOf 1 -1 
+sub toSpliced one 1 [1] 0
+sub with null ["x",2,3] 0,1,2
+sub fill null ["x","x","x"] 0,1,2
+sub fill to null [1,2,3] 0,1,2
+sub toSpliced null ["x","y",2,3] 0,1,2,3
+sub toSpliced n null [1,2,3] 0,1,2
+sub splice null [[1],["x","y",2,3],"S"] 0,1,2
+sub splice n null [[],[1,2,3],3] 0,1,2
+sub lastIndexOf null -1 
+sub toSpliced one null [] 
+sub with [object Object] [1,"x",3] 0,1,2
+sub fill [object Object] [1,"x","x"] 0,1,2
+sub fill to [object Object] ["x",2,3] 0,1,2
+sub toSpliced [object Object] [1,"x","y",3] 0,1,2,3
+sub toSpliced n [object Object] [1,3] 0,1
+sub splice [object Object] [[2],[1,"x","y",3],"S"] 0,1,2
+sub splice n [object Object] [[2],[1,3],2] 0,1,2
+sub lastIndexOf [object Object] -1 
+sub toSpliced one [object Object] [1] 0
+sub with 0 ["x",2,3] 0,1,2
+sub fill 0 ["x","x","x"] 0,1,2
+sub fill to 0 [1,2,3] 0,1,2
+sub toSpliced 0 ["x","y",2,3] 0,1,2,3
+sub toSpliced n 0 [1,2,3] 0,1,2
+sub splice 0 [[1],["x","y",2,3],"S"] 0,1,2
+sub splice n 0 [[],[1,2,3],3] 0,1,2
+sub lastIndexOf 0 -1 
+sub toSpliced one 0 [] 
+sub toSpliced [1,2,3] 0,1,2
+sub splice [[],[2,3],[1]] 0,1,2
+sub pop [3,2] 0,1
+sub reverse [3,2,1] 0,1,2
+sub toReversed [3,2,1] 0,1,2
+sub toSorted [3,2,1] 0,1,2
+sub kind ["Array","Array"] 0,1
+sub same [true,false,true] 0,1,2
+fixed with undefined ["x",2,3] 0,1,2
+fixed fill undefined ["x","x","x"] 0,1,2
+fixed fill to undefined ["x","x","x"] 0,1,2
+fixed toSpliced undefined ["x","y",2,3] 0,1,2,3
+fixed toSpliced n undefined [1,2,3] 0,1,2
+fixed splice undefined TypeError
+fixed splice n undefined TypeError
+fixed lastIndexOf undefined -1 
+fixed toSpliced one undefined [] 
+fixed with 0 ["x",2,3] 0,1,2
+fixed fill 0 ["x","x","x"] 0,1,2
+fixed fill to 0 [1,2,3] 0,1,2
+fixed toSpliced 0 ["x","y",2,3] 0,1,2,3
+fixed toSpliced n 0 [1,2,3] 0,1,2
+fixed splice 0 TypeError
+fixed splice n 0 TypeError
+fixed lastIndexOf 0 -1 
+fixed toSpliced one 0 [] 
+fixed with 1 [1,"x",3] 0,1,2
+fixed fill 1 [1,"x","x"] 0,1,2
+fixed fill to 1 ["x",2,3] 0,1,2
+fixed toSpliced 1 [1,"x","y",3] 0,1,2,3
+fixed toSpliced n 1 [1,3] 0,1
+fixed splice 1 TypeError
+fixed splice n 1 TypeError
+fixed lastIndexOf 1 -1 
+fixed toSpliced one 1 [1] 0
+fixed with -1 [1,2,"x"] 0,1,2
+fixed fill -1 [1,2,"x"] 0,1,2
+fixed fill to -1 ["x","x",3] 0,1,2
+fixed toSpliced -1 [1,2,"x","y"] 0,1,2,3
+fixed toSpliced n -1 [1,2,3] 0,1,2
+fixed splice -1 TypeError
+fixed splice n -1 TypeError
+fixed lastIndexOf -1 2 
+fixed toSpliced one -1 [1,2] 0,1
+fixed with 2 [1,2,"x"] 0,1,2
+fixed fill 2 [1,2,"x"] 0,1,2
+fixed fill to 2 ["x","x",3] 0,1,2
+fixed toSpliced 2 [1,2,"x","y"] 0,1,2,3
+fixed toSpliced n 2 [1] 0
+fixed splice 2 TypeError
+fixed splice n 2 TypeError
+fixed lastIndexOf 2 2 
+fixed toSpliced one 2 [1,2] 0,1
+fixed with 5 RangeError
+fixed fill 5 [1,2,3] 0,1,2
+fixed fill to 5 ["x","x","x"] 0,1,2
+fixed toSpliced 5 [1,2,3,"x","y"] 0,1,2,3,4
+fixed toSpliced n 5 [1] 0
+fixed splice 5 TypeError
+fixed splice n 5 TypeError
+fixed lastIndexOf 5 2 
+fixed toSpliced one 5 [1,2,3] 0,1,2
+fixed with -5 RangeError
+fixed fill -5 ["x","x","x"] 0,1,2
+fixed fill to -5 [1,2,3] 0,1,2
+fixed toSpliced -5 ["x","y",2,3] 0,1,2,3
+fixed toSpliced n -5 [1,2,3] 0,1,2
+fixed splice -5 TypeError
+fixed splice n -5 TypeError
+fixed lastIndexOf -5 -1 
+fixed toSpliced one -5 [] 
+fixed with 1.7 [1,"x",3] 0,1,2
+fixed fill 1.7 [1,"x","x"] 0,1,2
+fixed fill to 1.7 ["x",2,3] 0,1,2
+fixed toSpliced 1.7 [1,"x","y",3] 0,1,2,3
+fixed toSpliced n 1.7 [1,3] 0,1
+fixed splice 1.7 TypeError
+fixed splice n 1.7 TypeError
+fixed lastIndexOf 1.7 -1 
+fixed toSpliced one 1.7 [1] 0
+fixed with -1.7 [1,2,"x"] 0,1,2
+fixed fill -1.7 [1,2,"x"] 0,1,2
+fixed fill to -1.7 ["x","x",3] 0,1,2
+fixed toSpliced -1.7 [1,2,"x","y"] 0,1,2,3
+fixed toSpliced n -1.7 [1,2,3] 0,1,2
+fixed splice -1.7 TypeError
+fixed splice n -1.7 TypeError
+fixed lastIndexOf -1.7 2 
+fixed toSpliced one -1.7 [1,2] 0,1
+fixed with NaN ["x",2,3] 0,1,2
+fixed fill NaN ["x","x","x"] 0,1,2
+fixed fill to NaN [1,2,3] 0,1,2
+fixed toSpliced NaN ["x","y",2,3] 0,1,2,3
+fixed toSpliced n NaN [1,2,3] 0,1,2
+fixed splice NaN TypeError
+fixed splice n NaN TypeError
+fixed lastIndexOf NaN -1 
+fixed toSpliced one NaN [] 
+fixed with Infinity RangeError
+fixed fill Infinity [1,2,3] 0,1,2
+fixed fill to Infinity ["x","x","x"] 0,1,2
+fixed toSpliced Infinity [1,2,3,"x","y"] 0,1,2,3,4
+fixed toSpliced n Infinity [1] 0
+fixed splice Infinity TypeError
+fixed splice n Infinity TypeError
+fixed lastIndexOf Infinity 2 
+fixed toSpliced one Infinity [1,2,3] 0,1,2
+fixed with -Infinity RangeError
+fixed fill -Infinity ["x","x","x"] 0,1,2
+fixed fill to -Infinity [1,2,3] 0,1,2
+fixed toSpliced -Infinity ["x","y",2,3] 0,1,2,3
+fixed toSpliced n -Infinity [1,2,3] 0,1,2
+fixed splice -Infinity TypeError
+fixed splice n -Infinity TypeError
+fixed lastIndexOf -Infinity -1 
+fixed toSpliced one -Infinity [] 
+fixed with 1 [1,"x",3] 0,1,2
+fixed fill 1 [1,"x","x"] 0,1,2
+fixed fill to 1 ["x",2,3] 0,1,2
+fixed toSpliced 1 [1,"x","y",3] 0,1,2,3
+fixed toSpliced n 1 [1,3] 0,1
+fixed splice 1 TypeError
+fixed splice n 1 TypeError
+fixed lastIndexOf 1 -1 
+fixed toSpliced one 1 [1] 0
+fixed with null ["x",2,3] 0,1,2
+fixed fill null ["x","x","x"] 0,1,2
+fixed fill to null [1,2,3] 0,1,2
+fixed toSpliced null ["x","y",2,3] 0,1,2,3
+fixed toSpliced n null [1,2,3] 0,1,2
+fixed splice null TypeError
+fixed splice n null TypeError
+fixed lastIndexOf null -1 
+fixed toSpliced one null [] 
+fixed with [object Object] [1,"x",3] 0,1,2
+fixed fill [object Object] [1,"x","x"] 0,1,2
+fixed fill to [object Object] ["x",2,3] 0,1,2
+fixed toSpliced [object Object] [1,"x","y",3] 0,1,2,3
+fixed toSpliced n [object Object] [1,3] 0,1
+fixed splice [object Object] TypeError
+fixed splice n [object Object] TypeError
+fixed lastIndexOf [object Object] -1 
+fixed toSpliced one [object Object] [1] 0
+fixed with 0 ["x",2,3] 0,1,2
+fixed fill 0 ["x","x","x"] 0,1,2
+fixed fill to 0 [1,2,3] 0,1,2
+fixed toSpliced 0 ["x","y",2,3] 0,1,2,3
+fixed toSpliced n 0 [1,2,3] 0,1,2
+fixed splice 0 TypeError
+fixed splice n 0 TypeError
+fixed lastIndexOf 0 -1 
+fixed toSpliced one 0 [] 
+fixed toSpliced [1,2,3] 0,1,2
+fixed splice TypeError
+fixed pop TypeError
+fixed reverse [3,2,1] 0,1,2
+fixed toReversed [3,2,1] 0,1,2
+fixed toSorted [3,2,1] 0,1,2
+fixed kind ["Array","Array"] 0,1
+fixed same [true,false,true] 0,1,2
+noext with undefined ["x",2,3] 0,1,2
+noext fill undefined ["x","x","x"] 0,1,2
+noext fill to undefined ["x","x","x"] 0,1,2
+noext toSpliced undefined ["x","y",2,3] 0,1,2,3
+noext toSpliced n undefined [1,2,3] 0,1,2
+noext splice undefined TypeError
+noext splice n undefined [[],[1,2,3],3] 0,1,2
+noext lastIndexOf undefined -1 
+noext toSpliced one undefined [] 
+noext with 0 ["x",2,3] 0,1,2
+noext fill 0 ["x","x","x"] 0,1,2
+noext fill to 0 [1,2,3] 0,1,2
+noext toSpliced 0 ["x","y",2,3] 0,1,2,3
+noext toSpliced n 0 [1,2,3] 0,1,2
+noext splice 0 TypeError
+noext splice n 0 [[],[1,2,3],3] 0,1,2
+noext lastIndexOf 0 -1 
+noext toSpliced one 0 [] 
+noext with 1 [1,"x",3] 0,1,2
+noext fill 1 [1,"x","x"] 0,1,2
+noext fill to 1 ["x",2,3] 0,1,2
+noext toSpliced 1 [1,"x","y",3] 0,1,2,3
+noext toSpliced n 1 [1,3] 0,1
+noext splice 1 TypeError
+noext splice n 1 [[2],[1,3],2] 0,1,2
+noext lastIndexOf 1 -1 
+noext toSpliced one 1 [1] 0
+noext with -1 [1,2,"x"] 0,1,2
+noext fill -1 [1,2,"x"] 0,1,2
+noext fill to -1 ["x","x",3] 0,1,2
+noext toSpliced -1 [1,2,"x","y"] 0,1,2,3
+noext toSpliced n -1 [1,2,3] 0,1,2
+noext splice -1 TypeError
+noext splice n -1 [[],[1,2,3],3] 0,1,2
+noext lastIndexOf -1 2 
+noext toSpliced one -1 [1,2] 0,1
+noext with 2 [1,2,"x"] 0,1,2
+noext fill 2 [1,2,"x"] 0,1,2
+noext fill to 2 ["x","x",3] 0,1,2
+noext toSpliced 2 [1,2,"x","y"] 0,1,2,3
+noext toSpliced n 2 [1] 0
+noext splice 2 TypeError
+noext splice n 2 [[2,3],[1],1] 0,1,2
+noext lastIndexOf 2 2 
+noext toSpliced one 2 [1,2] 0,1
+noext with 5 RangeError
+noext fill 5 [1,2,3] 0,1,2
+noext fill to 5 ["x","x","x"] 0,1,2
+noext toSpliced 5 [1,2,3,"x","y"] 0,1,2,3,4
+noext toSpliced n 5 [1] 0
+noext splice 5 TypeError
+noext splice n 5 [[2,3],[1],1] 0,1,2
+noext lastIndexOf 5 2 
+noext toSpliced one 5 [1,2,3] 0,1,2
+noext with -5 RangeError
+noext fill -5 ["x","x","x"] 0,1,2
+noext fill to -5 [1,2,3] 0,1,2
+noext toSpliced -5 ["x","y",2,3] 0,1,2,3
+noext toSpliced n -5 [1,2,3] 0,1,2
+noext splice -5 TypeError
+noext splice n -5 [[],[1,2,3],3] 0,1,2
+noext lastIndexOf -5 -1 
+noext toSpliced one -5 [] 
+noext with 1.7 [1,"x",3] 0,1,2
+noext fill 1.7 [1,"x","x"] 0,1,2
+noext fill to 1.7 ["x",2,3] 0,1,2
+noext toSpliced 1.7 [1,"x","y",3] 0,1,2,3
+noext toSpliced n 1.7 [1,3] 0,1
+noext splice 1.7 TypeError
+noext splice n 1.7 [[2],[1,3],2] 0,1,2
+noext lastIndexOf 1.7 -1 
+noext toSpliced one 1.7 [1] 0
+noext with -1.7 [1,2,"x"] 0,1,2
+noext fill -1.7 [1,2,"x"] 0,1,2
+noext fill to -1.7 ["x","x",3] 0,1,2
+noext toSpliced -1.7 [1,2,"x","y"] 0,1,2,3
+noext toSpliced n -1.7 [1,2,3] 0,1,2
+noext splice -1.7 TypeError
+noext splice n -1.7 [[],[1,2,3],3] 0,1,2
+noext lastIndexOf -1.7 2 
+noext toSpliced one -1.7 [1,2] 0,1
+noext with NaN ["x",2,3] 0,1,2
+noext fill NaN ["x","x","x"] 0,1,2
+noext fill to NaN [1,2,3] 0,1,2
+noext toSpliced NaN ["x","y",2,3] 0,1,2,3
+noext toSpliced n NaN [1,2,3] 0,1,2
+noext splice NaN TypeError
+noext splice n NaN [[],[1,2,3],3] 0,1,2
+noext lastIndexOf NaN -1 
+noext toSpliced one NaN [] 
+noext with Infinity RangeError
+noext fill Infinity [1,2,3] 0,1,2
+noext fill to Infinity ["x","x","x"] 0,1,2
+noext toSpliced Infinity [1,2,3,"x","y"] 0,1,2,3,4
+noext toSpliced n Infinity [1] 0
+noext splice Infinity TypeError
+noext splice n Infinity [[2,3],[1],1] 0,1,2
+noext lastIndexOf Infinity 2 
+noext toSpliced one Infinity [1,2,3] 0,1,2
+noext with -Infinity RangeError
+noext fill -Infinity ["x","x","x"] 0,1,2
+noext fill to -Infinity [1,2,3] 0,1,2
+noext toSpliced -Infinity ["x","y",2,3] 0,1,2,3
+noext toSpliced n -Infinity [1,2,3] 0,1,2
+noext splice -Infinity TypeError
+noext splice n -Infinity [[],[1,2,3],3] 0,1,2
+noext lastIndexOf -Infinity -1 
+noext toSpliced one -Infinity [] 
+noext with 1 [1,"x",3] 0,1,2
+noext fill 1 [1,"x","x"] 0,1,2
+noext fill to 1 ["x",2,3] 0,1,2
+noext toSpliced 1 [1,"x","y",3] 0,1,2,3
+noext toSpliced n 1 [1,3] 0,1
+noext splice 1 TypeError
+noext splice n 1 [[2],[1,3],2] 0,1,2
+noext lastIndexOf 1 -1 
+noext toSpliced one 1 [1] 0
+noext with null ["x",2,3] 0,1,2
+noext fill null ["x","x","x"] 0,1,2
+noext fill to null [1,2,3] 0,1,2
+noext toSpliced null ["x","y",2,3] 0,1,2,3
+noext toSpliced n null [1,2,3] 0,1,2
+noext splice null TypeError
+noext splice n null [[],[1,2,3],3] 0,1,2
+noext lastIndexOf null -1 
+noext toSpliced one null [] 
+noext with [object Object] [1,"x",3] 0,1,2
+noext fill [object Object] [1,"x","x"] 0,1,2
+noext fill to [object Object] ["x",2,3] 0,1,2
+noext toSpliced [object Object] [1,"x","y",3] 0,1,2,3
+noext toSpliced n [object Object] [1,3] 0,1
+noext splice [object Object] TypeError
+noext splice n [object Object] [[2],[1,3],2] 0,1,2
+noext lastIndexOf [object Object] -1 
+noext toSpliced one [object Object] [1] 0
+noext with 0 ["x",2,3] 0,1,2
+noext fill 0 ["x","x","x"] 0,1,2
+noext fill to 0 [1,2,3] 0,1,2
+noext toSpliced 0 ["x","y",2,3] 0,1,2,3
+noext toSpliced n 0 [1,2,3] 0,1,2
+noext splice 0 TypeError
+noext splice n 0 [[],[1,2,3],3] 0,1,2
+noext lastIndexOf 0 -1 
+noext toSpliced one 0 [] 
+noext toSpliced [1,2,3] 0,1,2
+noext splice [[],[2,3],[1]] 0,1,2
+noext pop [3,2] 0,1
+noext reverse [3,2,1] 0,1,2
+noext toReversed [3,2,1] 0,1,2
+noext toSorted [3,2,1] 0,1,2
+noext kind ["Array","Array"] 0,1
+noext same [true,false,true] 0,1,2
+args [2,[null],[null,2],[7,3,2]] 0,1,2,3
