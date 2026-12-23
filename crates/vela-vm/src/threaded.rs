@@ -220,7 +220,7 @@ fn enter_with(
     };
     let (base, top) = (cx.base, cx.top);
     let new_top = top + info.frame as usize;
-    let (locals, params) = (info.locals as usize, info.params as usize);
+    let (locals, params) = (info.cleared as usize, info.params as usize);
     // The caller's frame and the callee's, side by side. Not there: `enter` grows `regs`.
     let (caller, callee) = vm.regs.get_mut(base..new_top)?.split_at_mut_checked(top - base)?;
     let (callee_params, rest) = callee.split_at_mut_checked(params)?;
@@ -464,7 +464,7 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
     if info.rest || info.callee || info.forwarding || info.entry == crate::load::FuncInfo::LATER {
         return None;
     }
-    let (params, locals) = (info.params as usize, info.locals as usize);
+    let (params, locals) = (info.params as usize, info.cleared as usize);
     let new_top = top + info.frame as usize;
     let caps = captures.map_or(Some(0), |rec| vm.heap.captures(rec).map(<[u32]>::len))?;
     if !vm.main_realm(captures) || new_top > vm.regs.len() || params + locals > info.frame as usize || caps > locals {

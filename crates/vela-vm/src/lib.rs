@@ -3423,7 +3423,7 @@ impl Vm {
             let rest = self.regs[base + fixed..base + argc.max(fixed)].iter().copied();
             self.regs[base + fixed] = self.heap.new_array(rest)?;
         }
-        let locals = &mut self.regs[base + params..][..info.locals as usize];
+        let locals = &mut self.regs[base + params..][..info.cleared as usize];
         locals.fill(Val::UNINIT);
         if let Some(rec) = captures {
             let caps = self.heap.captures(rec).ok_or(Fault::ClosureRange)?;

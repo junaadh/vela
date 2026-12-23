@@ -446,6 +446,9 @@ pub(crate) struct Site {
 pub(crate) struct FuncInfo {
     pub entry: u32,
     pub locals: u32,
+    /// Slots after the parameters a call clears: the locals, and all of a frame that can be
+    /// suspended, which would keep what earlier calls left there as long as it waits.
+    pub cleared: u32,
     pub captures: u32,
     pub params: u32,
     /// The last parameter collects the remaining arguments into an array.
@@ -469,7 +472,7 @@ impl FuncInfo {
 
     /// One left for later. Its `callee` has calls take the path that looks for that.
     fn later(function: &Function) -> Self {
-        Self { entry: Self::LATER, locals: 0, captures: function.captures, params: 0, rest: false, frame: 0, callee: true, parent_cell: function.parent_cell, forwarding: function.forwarding }
+        Self { entry: Self::LATER, locals: 0, cleared: 0, captures: function.captures, params: 0, rest: false, frame: 0, callee: true, parent_cell: function.parent_cell, forwarding: function.forwarding }
     }
 }
 
@@ -1131,7 +1134,7 @@ impl Lowered {
         }
         out.len(self.funcs.len());
         for f in &self.funcs {
-            for value in [f.entry, f.locals, f.captures, f.params, f.frame] {
+            for value in [f.entry, f.locals, f.cleared, f.captures, f.params, f.frame] {
                 out.u32(value);
             }
             out.bool(f.rest);
@@ -1225,12 +1228,12 @@ impl Lowered {
         let bigints = input.list(|input| num_bigint::BigInt::parse_bytes(input.string()?.as_bytes(), 16))?;
         let strs = input.list(|input| Some(Str { start: input.u32()?, len: input.u32()? }))?;
         let funcs = input.list(|input| {
-            let [entry, locals, captures, params, frame] =
-                [input.u32()?, input.u32()?, input.u32()?, input.u32()?, input.u32()?];
+            let [entry, locals, cleared, captures, params, frame] =
+                [input.u32()?, input.u32()?, input.u32()?, input.u32()?, input.u32()?, input.u32()?];
             let (rest, callee) = (input.bool()?, input.bool()?);
             let parent_cell = Some(input.u32()?).filter(|&cell| cell != u32::MAX);
             let forwarding = input.bool()?;
-            Some(FuncInfo { entry, locals, captures, params, frame, rest, callee, parent_cell, forwarding })
+            Some(FuncInfo { entry, locals, cleared, captures, params, frame, rest, callee, parent_cell, forwarding })
         })?;
         // Borrowed: read as text only where a function's source is asked for.
         let texts: Vec<&'static [u8]> = input.list(|input| {
@@ -1828,6 +1831,7 @@ impl<'a> FunctionLowering<'a> {
         Ok(FuncInfo {
             entry,
             locals: self.function.locals,
+            cleared: if self.function.generator || self.function.is_async { self.temp + 1 - self.function.blocks[0].params.len() as u32 } else { self.function.locals },
             captures: self.function.captures,
             params: self.function.blocks[0].params.len() as u32,
             rest: self.function.rest,

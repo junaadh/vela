@@ -1031,6 +1031,12 @@ fn what_is_held_weakly_dies() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/weak_references.txt"), "{output:?}");
 }
 
+#[test]
+fn a_frame_that_waits_holds_nothing_of_earlier_calls() {
+    let output = vela().args(["--expose-gc", "tests/fixtures/suspended_frames.cjs"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/suspended_frames.txt"), "{output:?}");
+}
+
 /// Names that classic scripts of one global, and eval code, declare twice: Node's output.
 #[test]
 fn scripts_check_what_is_declared() {
