@@ -51,6 +51,7 @@ t("extends bound with prototype", () => { const B = K.bind(null, 1); B.prototype
 t("not constructors", () => [arrow, method, af, gen, Math.max].map((f) => { try { new (f.bind())(); return "made"; } catch (e) { return e.constructor.name; } }));
 t("new builtins", () => [new (Array.bind(null, 3))().length, new (Date.bind(null, 0))().getTime()]);
 t("hasInstance", () => { const B = plain.bind(); return [new plain() instanceof B, ({}) instanceof B, B[Symbol.hasInstance](new plain())]; });
+t("hasInstance not bound", () => { function F() {} const has = Function.prototype[Symbol.hasInstance]; const made = new F(); const bare = [has.call(F, made), has.call(Object, made)]; F.own = 1; return [...bare, has.call(F, made), has.call(F, {}), made instanceof F]; });
 
 // name and length that are not the plain ones.
 const named = (name, length) => { function f() {} if (name !== undefined) Object.defineProperty(f, "name", name); if (length !== undefined) Object.defineProperty(f, "length", length); return f; };

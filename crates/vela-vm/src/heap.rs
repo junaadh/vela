@@ -7519,7 +7519,10 @@ impl Heap {
         {
             parts
         } else {
-            self.private_get(pool, value, name).ok()?
+            // Not `private_get`: for every function that is not bound it would word a
+            // `TypeError` to be dropped here.
+            let (holder, slot, _) = self.private_own(pool, value, name).ok()??;
+            self.slots.data[(self.object(holder).ok()?.start + slot) as usize]
         };
         match found.unpack() {
             V::Array(parts) => Some(parts),
