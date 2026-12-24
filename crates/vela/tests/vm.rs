@@ -152,12 +152,12 @@ fn programs_past_the_encoding_limits_fail_to_load() {
         ir.push_str(&format!("        return %{}\n    block ^2 %{} value\n        return %{}\nend\n", adds + 2, adds + 3, adds + 3));
         vela::Program::new(vela_ir::text::parse(&ir).unwrap())
     };
-    let error = far(33_000).err().expect("too far to branch").to_string();
-    assert!(error.contains("too large for a branch offset"), "{error}");
-    // Just under the limit still loads and runs: 1 + 1 + 1 + ...
-    let program = far(30_000).unwrap();
-    let result = Rt::new().call(&program, "far", &[Value::Number(1.0)]).unwrap();
-    assert_eq!(result, Value::Number(30_001.0));
+    // Past what a branch reaches, and under it: 1 + 1 + 1 + ...
+    for adds in [33_000, 30_000] {
+        let program = far(adds).unwrap();
+        let result = Rt::new().call(&program, "far", &[Value::Number(1.0)]).unwrap();
+        assert_eq!(result, Value::Number(adds as f64 + 1.0));
+    }
 
     // A frame of more than 65,536 registers.
     let wide = "vela-ir 2\nfn \"wide\" locals 70000 captures 0\n    block ^0\n        %0 = undefined\n        return %0\nend\n";

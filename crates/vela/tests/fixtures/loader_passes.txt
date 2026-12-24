@@ -1,0 +1,48 @@
+returned null [ 'yes', 'yes', null, null ]
+returned plain [ undefined, true, false, null, undefined ]
+returned through finally null
+asked twice [ 'botha', 'aonly', '' ]
+holes [ 1, undefined, 3 ]
+hole on the prototype [ 1, 'p', 3 ]
+getter in a hole 1got31twice
+grows [ 1, 2, 10, 20, 100 ]
+shrinks [ 1, 2 ]
+becomes another [ 1, 2 ]
+outer variable [ 'before', 2 ]
+outer after a throw 2
+captured each pass [ 1, 2, 3 ]
+captured and changed [ 2, 4, 6 ]
+nested [ 1, 2, 2, 3, 6 ]
+labels [ 2, 3 ]
+map, set and string [
+  3, 7,   1,    2,
+  3, 'a', '😀', 'b'
+]
+iterator closes [ 'closed', 1, 'closed', 'out' ]
+array then iterator [ [ 1, 2 ], [ 1, 2 ], [ 1, 2 ], [ 1 ], [] ]
+no iterator TypeError: 5 is not iterable
+too early ReferenceError: Cannot access 'y' before initialization
+too early in a loop [
+  "Cannot access 'z' before initialization",
+  0,
+  "Cannot access 'z' before initialization",
+  1
+]
+too early by one way [ 'one', "Cannot access 'v' before initialization" ]
+set twice [ 3, 2 ]
+kept for a handler [ 'third', 'second', 'first' ]
+kept for a finally [ 'd', 'b', 'c,b' ]
+constant used after [ 'another one -1', 'a constant -1', 'another one -1' ]
+constant in a loop never entered xonce more
+jump into a loop [ 'step 1', 'step 2' ]
+assigned in the condition [ [ 'a', 'b', 'c' ], null ]
+generator [ 1, 'got hi', 2, [ 3 ] ]
+names in messages TypeError: unset is not a function
+names of constructors TypeError: Made is not a constructor
+arguments [ 2, 2, 3 ]
+super once [
+  true,
+  "Must call super constructor in derived class before accessing 'this' or returning from derived constructor",
+  'Super constructor may only be called once'
+]
+async [ 1, 2, 3 ] null

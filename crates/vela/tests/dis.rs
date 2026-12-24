@@ -52,10 +52,8 @@ fn disassembly_shows_typed_ops_constants_and_loops() {
     assert!(text.contains("fn \"0:run\""), "{text}");
     assert!(text.contains("guard      Number"), "{text}");
     assert!(text.contains("mul.imm"), "a small constant is the instruction's own:\n{text}");
-    assert!(
-        text.contains("= 70000"),
-        "constant operands are annotated:\n{text}"
-    );
+    let constant = bytecode("function run(n) { let s = 0; for (let i = 0; i < n; i++) s = s + 70000; return s; }");
+    assert!(constant.contains("= 70000"), "constant operands are annotated:\n{constant}");
     assert!(text.contains("loop       r"), "the latch is one instruction:\n{text}");
     assert!(
         text.contains("back to @"),

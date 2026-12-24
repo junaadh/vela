@@ -7469,7 +7469,7 @@ impl<'a> Builder<'a> {
                     self.emit(Op::TryExit(1));
                 }
             }
-            if let Some((finally, scopes)) = &region.finally {
+            if let Some((finally, scopes, loops)) = &region.finally {
                 self.live.clear();
                 // Not the bindings and loops of the code that leaves.
                 let inner = self.scopes.split_off(*scopes);
@@ -7969,10 +7969,12 @@ impl<'a> Builder<'a> {
         let handler = protocol.map(|_| self.block());
         self.jump_if_reachable(header);
         self.open(header);
+        let mut array_pass = header;
         let element = match protocol {
             None => None,
             Some(heads) => {
                 let array_head = self.block();
+                array_pass = array_head;
                 let other_head = self.block();
                 let iterator_head = self.block();
                 let set_head = self.block();
@@ -8066,6 +8068,12 @@ impl<'a> Builder<'a> {
             let target = self.emit(Op::LocalGet(iterable));
             let i = self.emit(Op::TypedGet(index, Type::Number));
             let value = self.emit(Op::GetIndex(target, i));
+            // Counted before the body, which cannot see it: the loader makes this block and
+            // the test one instruction.
+            let i = self.emit(Op::TypedGet(index, Type::Number));
+            let one = self.emit(Op::ConstNumber(1.0));
+            let i = self.emit(Op::NumberAdd(i, one));
+            self.emit(Op::TypedSet(index, i));
             self.seal(Terminator::Jump(Target {
                 block: body,
                 args: vec![value],
@@ -8116,18 +8124,16 @@ impl<'a> Builder<'a> {
         // ends here.
         if let Some(heads) = protocol {
             let leave = self.block();
-            let step = self.block();
             let array = self.emit(Op::TypedGet(heads.is_array, Type::Boolean));
-            self.branch(array, step, leave);
+            self.branch(array, array_pass, leave);
             self.open(leave);
             self.emit(Op::TryExit(1));
-            self.jump_if_reachable(header);
-            self.open(step);
+        } else {
+            let i = self.emit(Op::TypedGet(index, Type::Number));
+            let one = self.emit(Op::ConstNumber(1.0));
+            let i = self.emit(Op::NumberAdd(i, one));
+            self.emit(Op::TypedSet(index, i));
         }
-        let i = self.emit(Op::TypedGet(index, Type::Number));
-        let one = self.emit(Op::ConstNumber(1.0));
-        let i = self.emit(Op::NumberAdd(i, one));
-        self.emit(Op::TypedSet(index, i));
         self.jump_if_reachable(header);
         // A throw out of the body (or its binding): the iterator closes, whatever its
         // `return` does ignored, and the throw goes on (IteratorClose). A plain `Set`
@@ -8175,6 +8181,13 @@ impl<'a> Builder<'a> {
         self.locals += 1;
         self.emit(Op::LocalDeclare(is_array));
         self.emit(Op::TypedSet(is_array, array));
+        let set_check = self.block();
+        let set_start = self.block();
+        let make = self.block();
+        let start = self.block();
+        self.branch(array, start, set_check);
+        self.open(set_check);
+        // Only here: a loop over an array asks for none of these.
         let no = self.emit(Op::ConstBoolean(false));
         let is_set = self.locals;
         self.locals += 1;
@@ -8189,12 +8202,6 @@ impl<'a> Builder<'a> {
         self.locals += 1;
         self.emit(Op::LocalDeclare(at));
         self.emit(Op::TypedSet(at, zero));
-        let set_check = self.block();
-        let set_start = self.block();
-        let make = self.block();
-        let start = self.block();
-        self.branch(array, start, set_check);
-        self.open(set_check);
         let target = self.emit(Op::LocalGet(iterable));
         let walked = self.emit(Op::Native {
             name: "plainSetStore".into(),

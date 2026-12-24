@@ -219,6 +219,16 @@ impl Field for bool {
     }
 }
 
+impl Field for crate::load::Plain {
+    fn put(self, out: &mut Writer) {
+        out.u8(self as u8);
+    }
+    fn get(input: &mut Reader<'_>) -> Option<Self> {
+        let value = input.u8()?;
+        [Self::Undefined, Self::Null, Self::False, Self::True].into_iter().find(|&plain| plain as u8 == value)
+    }
+}
+
 impl Field for Type {
     fn put(self, out: &mut Writer) {
         out.u8(match self {

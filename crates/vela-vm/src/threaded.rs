@@ -1013,6 +1013,9 @@ impl Zero for [u8; crate::value::MAX_SHORT] {
 impl Zero for bool {
     const ZERO: Self = false;
 }
+impl Zero for crate::load::Plain {
+    const ZERO: Self = Self::Undefined;
+}
 impl Zero for Type {
     const ZERO: Self = Type::Value;
 }
@@ -1818,8 +1821,12 @@ handler! {
     /// resumed it, or the outermost function's, and the run is over.
     #[inline(never)]
     fn op_return_last(code, pc, cx) {
-        decode!(Insn::Return { src });
-        let value = r!(src);
+        // SAFETY: as in `decode!`.
+        let value = match unsafe { code.get_unchecked(pc) }.get() {
+            Insn::ReturnIs { value } => value.val(),
+            Insn::Return { src } => r!(src),
+            _ => Val::UNDEFINED,
+        };
         let resumer = if cx.vm.in_task() { cx.vm.return_from_task(cx.program.func_base, value) } else { None };
         let (pc, base, top) = match resumer {
             Some(Ok(next)) => next,
@@ -3870,6 +3877,16 @@ handlers! {
         next!(caller.ret_pc as usize)
     }
 
+    ReturnIs { value } => fn op_return_is(code, pc, cx) {
+        let Some(caller) = cx.vm.frames.pop() else { slow!(op_return_last) };
+        cx.base = caller.base as usize;
+        cx.top = caller.top as usize;
+        cx.vm.restore_realm();
+        refresh!();
+        w!(caller.dst, value.val());
+        next!(caller.ret_pc as usize)
+    }
+
     /// `array.forEach(f)` and its kin: `f` returned into the loop's frame.
     EachNext { kind } => fn op_each_next(code, pc, cx) {
         spend!();
@@ -3905,6 +3922,19 @@ handlers! {
         refresh!();
         safepoint!();
         next!(ret_pc)
+    }
+
+    ArrayNext { dst, obj, key } => fn op_array_next(code, pc, cx) {
+        check!(dst, obj, key);
+        match cx.vm.heap.array_pass(r!(obj), r!(key)) {
+            Ok(Some((value, next))) => {
+                w!(key, next);
+                w!(dst, value);
+                next!(pc + 3)
+            }
+            Ok(None) => next!(pc + 1),
+            Err(()) => next!(pc + 2),
+        }
     }
 
     IterLen { dst, src } => fn op_iter_len(code, pc, cx) {

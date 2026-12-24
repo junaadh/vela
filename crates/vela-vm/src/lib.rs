@@ -9098,6 +9098,15 @@ impl Vm {
                         .heap
                         .new_array(slots.iter().map(|&slot| regs[base + slot as usize]))?;
                 }
+                Insn::ArrayNext { dst, obj, key } => match self.heap.array_pass(r!(obj), r!(key)) {
+                    Ok(Some((value, next))) => {
+                        r!(key) = next;
+                        r!(dst) = value;
+                        pc += 2;
+                    }
+                    Ok(None) => {}
+                    Err(()) => pc += 1,
+                },
                 Insn::IterLen { dst, src } => {
                     r!(dst) = Val::num(self.heap.iter_len(pool, r!(src))?);
                 }
@@ -9464,8 +9473,12 @@ impl Vm {
                     let value = r!(src);
                     (pc, base, top) = self.throw_value(program, value, limits)?;
                 }
-                Insn::Return { src } => {
-                    let value = r!(src);
+                Insn::Return { .. } | Insn::ReturnIs { .. } => {
+                    let value = match insn {
+                        Insn::ReturnIs { value } => value.val(),
+                        Insn::Return { src } => r!(src),
+                        _ => unreachable!("matched above"),
+                    };
                     // At the bottom of a generator's stack: back to the one that resumed it.
                     match self.frames.pop() {
                         None => match self.return_from_task(program.func_base, value) {

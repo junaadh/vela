@@ -66,7 +66,7 @@ impl Program {
     }
 
     /// Registers that hold one constant for the whole function, as printable text:
-    /// written exactly once, by a constant load, and not a local or parameter (those
+    /// written by nothing but loads of that constant, and not a local or parameter (those
     /// are written by declarations and by the call itself, which no instruction shows).
     fn constants(&self, info: &FuncInfo, range: Range<usize>) -> HashMap<u32, String> {
         let mut writes: HashMap<u32, u32> = HashMap::new();
@@ -76,7 +76,8 @@ impl Program {
             }
         }
         let first_free = info.locals + info.params;
-        let mut constants = HashMap::new();
+        let mut constants: HashMap<u32, String> = HashMap::new();
+        let mut loads: HashMap<u32, u32> = HashMap::new();
         for insn in self.code[range].iter().map(std::cell::Cell::get) {
             let (dst, text) = match insn {
                 Insn::Undef { dst } => (dst, "undefined".to_owned()),
@@ -90,10 +91,11 @@ impl Program {
                 _ => continue,
             };
             let dst = u32::from(dst);
-            if dst >= first_free && writes[&dst] == 1 {
-                constants.insert(dst, text);
+            if dst >= first_free && *constants.entry(dst).or_insert_with(|| text.clone()) == text {
+                *loads.entry(dst).or_default() += 1;
             }
         }
+        constants.retain(|dst, _| loads.get(dst) == writes.get(dst));
         constants
     }
 
@@ -119,8 +121,6 @@ impl Program {
 }
 
 /// One instruction being printed, collecting notes for its `;` comment.
-struct Line<'p> {
-    program: &'p Program,
 #[cfg(all(feature = "pairs", feature = "threaded"))]
 impl Program {
     pub(crate) fn line(&self, constants: &HashMap<u32, String>, pc: usize) -> String {
@@ -133,6 +133,8 @@ impl Program {
     }
 }
 
+struct Line<'p> {
+    program: &'p Program,
     constants: &'p HashMap<u32, String>,
     pc: usize,
     notes: Vec<String>,
@@ -240,6 +242,7 @@ impl Line<'_> {
             }
             HasProp { dst, key, obj } => op("in", format!("r{dst}, r{key}, r{obj}")),
             NewArray { dst, items } => op("new.array", format!("r{dst}, {}", self.list(items, "r"))),
+            ArrayNext { dst, obj, key } => op("array.next", format!("r{dst}, r{obj}[r{key}++]")),
             IterLen { dst, src } => op("iter.len", format!("r{dst}, r{src}")),
             This { dst, .. } => op("this", format!("r{dst}")),
             Callee { dst } => op("callee", format!("r{dst}")),
@@ -433,6 +436,7 @@ impl Line<'_> {
                 let (m, o) = (self.at(on_match), self.at(on_other));
                 op("guard", format!("{ty:?} {val} ? {m} : {o}"))
             }
+            ReturnIs { value } => op("return", format!("{value:?}")),
             Return { src } => {
                 let src = self.r(u32::from(src));
                 op("return", src)

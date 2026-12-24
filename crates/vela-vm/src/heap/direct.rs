@@ -803,7 +803,7 @@ impl Heap {
     /// Whether `callee` is `Array.prototype.push`.
     #[inline(always)]
     pub(crate) fn is_push(&self, callee: Val) -> bool {
-        matches!(callee.unpack(), V::Fn(func) if self.direct(func).is_some_and(|entry| entry.direct == Direct::OfArray(PUSH)))
+        matches!(callee.unpack(), V::Fn(func) if self.direct(func).is_some_and(|entry| matches!(entry.direct, Direct::OfArray(PUSH))))
     }
 
     /// The direct way function `func` has. The prelude's functions come first, so for a

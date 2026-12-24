@@ -7524,6 +7524,21 @@ impl Heap {
         (value != Val::HOLE).then_some(value)
     }
 
+    /// What a `for...of` over the array `target` finds at `key`: the element, or `None` past
+    /// the end. An error for whatever takes more than that.
+    #[inline(always)]
+    pub(crate) fn array_pass(&self, target: Val, key: Val) -> Result<Option<(Val, Val)>, ()> {
+        let index = target.as_array().ok_or(())?;
+        let i = array_index(key).ok_or(())?;
+        let rec = self.arrays.get(index).ok_or(())?;
+        if i >= rec.len {
+            return Ok(None);
+        }
+        let value = *self.slots.data.get((rec.start + i) as usize).ok_or(())?;
+        let next = i32::try_from(i + 1).map_err(drop)?;
+        if value == Val::HOLE { Err(()) } else { Ok(Some((value, Val::int(next)))) }
+    }
+
     /// Cached read of `target[key]` for a plain object with a known symbol or string key.
     #[inline(always)]
     fn get_computed_cached(&self, target: Val, key: Val) -> Option<Val> {

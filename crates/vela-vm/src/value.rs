@@ -539,6 +539,16 @@ impl Val {
 
     #[inline]
     pub(crate) fn truthy(self) -> bool {
+        // What most conditions are, before the kinds `unpack` tries first.
+        if self == Val::TRUE {
+            return true;
+        }
+        if self == Val::FALSE || self == Val::UNDEFINED {
+            return false;
+        }
+        if self.as_object().is_some() {
+            return true;
+        }
         match self.unpack() {
             V::Bool(b) => b,
             V::Num(n) => n != 0.0 && !n.is_nan(),

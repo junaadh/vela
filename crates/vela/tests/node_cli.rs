@@ -1413,3 +1413,31 @@ fn a_clusters_workers_share_a_port_and_end() {
 fn calls_between_files_are_like_calls_within_one() {
     fixture_agrees("between_files", include_str!("fixtures/between_files.txt"));
 }
+
+/// What the loader moves, skips and joins: constants made before a loop, stores nothing
+/// reads, conditions asked twice, returned constants, passes over an array, uncleared
+/// variables. The expected output is Node's.
+#[test]
+fn what_the_loader_leaves_out_does_not_show() {
+    fixture_agrees("loader_passes", include_str!("fixtures/loader_passes.txt"));
+}
+
+/// The expected output is Node's.
+#[test]
+fn a_finally_breaks_the_loops_around_it() {
+    fixture_agrees("finally_leaves", include_str!("fixtures/finally_leaves.txt"));
+}
+
+/// Branches in a function too long for them to reach each other: `if`s, loops and a `switch`
+/// around thousands of statements.
+#[test]
+fn branches_reach_across_a_long_function() {
+    let filler = "n = n + 1; if (n % 7 === 3) n += 2; ".repeat(6000);
+    let source = format!("function f(a) {{ let n = 0; for (let i = 0; i < 2; i++) {{ if (a) {{ {filler} }} else {{ n -= 1; }} }} return n; }} console.log(f(1), f(0));");
+    let short = "function f(a) { let n = 0; for (let i = 0; i < 2; i++) { if (a) { for (let k = 0; k < 6000; k++) { n = n + 1; if (n % 7 === 3) n += 2; } } else { n -= 1; } } return n; } console.log(f(1), f(0));";
+    let run = |source: &str| {
+        let output = vela().args(["-e", source]).output().unwrap();
+        String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr)
+    };
+    assert_eq!(run(&source), run(short));
+}
