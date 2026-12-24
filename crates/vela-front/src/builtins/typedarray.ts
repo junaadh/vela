@@ -284,7 +284,7 @@ function typedKindFor(value: unknown, getter: string): number {
   const kind: number = __vela_native("viewKind", value);
   if (kind < 0 || kind === DATA_VIEW_KIND) {
     throw new TypeError(
-      "Method get TypedArray.prototype." + getter + " called on incompatible receiver " + describeReceiver(value),
+      "Method get " + (getter === "buffer" ? "%TypedArray%" : "TypedArray") + ".prototype." + getter + " called on incompatible receiver " + describeReceiver(value),
     );
   }
   return kind;

@@ -335,9 +335,12 @@ struct Buffer {
     outside: usize,
     /// How many `ArrayBuffer`/`SharedArrayBuffer` objects name this storage.
     refs: u32,
-    /// How many views there are of it: what changes them looks for no more.
-    views: u32,
+    /// The newest view of it, from which [Buffers::links] leads to the others.
+    newest: Link,
 }
+
+/// A view by its place in [Buffers::views], counted from 1; 0 is none.
+type Link = u32;
 
 impl Buffer {
     #[inline]
@@ -387,6 +390,8 @@ pub(crate) struct Buffers {
     buffers: Vec<Option<Buffer>>,
     free_buffers: Vec<u32>,
     views: Vec<Option<View>>,
+    /// For each of `views`, the next newer and the next older one of the same buffer.
+    links: Vec<[Link; 2]>,
     free_views: Vec<u32>,
     /// Bytes held by live buffers.
     bytes: usize,
@@ -407,6 +412,7 @@ impl Buffers {
         self.buffers.clear();
         self.free_buffers.clear();
         self.views.clear();
+        self.links.clear();
         self.free_views.clear();
         self.bytes = 0;
         self.outside = 0;
@@ -438,12 +444,33 @@ impl Buffers {
             VIEW_TAG => {
                 if let Some(view) = self.views.get_mut(index as usize).and_then(Option::take) {
                     self.free_views.push(index);
-                    if let Some(Some(buffer)) = self.buffers.get_mut(view.store as usize) {
-                        buffer.views -= 1;
-                    }
+                    self.unlink(index, view.store);
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Makes view `index` the newest of buffer `store`.
+    fn link(&mut self, index: u32, store: u32) {
+        let Some(Some(buffer)) = self.buffers.get_mut(store as usize) else { return };
+        let older = std::mem::replace(&mut buffer.newest, index + 1);
+        self.links[index as usize] = [0, older];
+        if older != 0 {
+            self.links[older as usize - 1][0] = index + 1;
+        }
+    }
+
+    /// Takes view `index` out of those of buffer `store`.
+    fn unlink(&mut self, index: u32, store: u32) {
+        let [newer, older] = self.links[index as usize];
+        if older != 0 {
+            self.links[older as usize - 1][0] = newer;
+        }
+        if newer != 0 {
+            self.links[newer as usize - 1][1] = older;
+        } else if let Some(Some(buffer)) = self.buffers.get_mut(store as usize) {
+            buffer.newest = older;
         }
     }
 
@@ -462,7 +489,7 @@ impl Buffers {
     }
 
     pub(crate) fn bytes(&self) -> usize {
-        self.bytes + self.outside + self.views.len() * size_of::<View>()
+        self.bytes + self.outside + self.views.len() * (size_of::<View>() + size_of::<[Link; 2]>())
     }
 }
 
@@ -624,9 +651,14 @@ impl Heap {
     /// Runs `f` on each view of buffer `index`.
     fn views_of(&mut self, index: u32, mut f: impl FnMut(&mut View)) {
         let Some(Some(buffer)) = self.buffers.buffers.get(index as usize) else { return };
-        // The newest come last.
-        let views = self.buffers.views.iter_mut().rev().flatten().filter(|view| view.store == index);
-        views.take(buffer.views as usize).for_each(&mut f);
+        let mut at = buffer.newest;
+        while at != 0 {
+            let place = at as usize - 1;
+            if let Some(view) = &mut self.buffers.views[place] {
+                f(view);
+            }
+            at = self.buffers.links[place][1];
+        }
     }
 
     /// The views of buffer `index`, which now has `len` bytes, get the length that fits.
@@ -711,16 +743,16 @@ impl Heap {
             };
             buffer.refs = buffer.refs.saturating_add(1);
         }
-        let mut views = 0;
-        self.views_of(target_index, |view| {
-            if view.buffer == target {
+        let mut at = self.buffers.buffers.get(target_index as usize).and_then(Option::as_ref).map_or(0, |buffer| buffer.newest);
+        while at != 0 {
+            let index = at - 1;
+            at = self.buffers.links[index as usize][1];
+            if let Some(view) = &mut self.buffers.views[index as usize]
+                && view.buffer == target
+            {
                 view.store = source_index;
-                views += 1;
-            }
-        });
-        for (index, delta) in [(target_index, -views), (source_index, views)] {
-            if let Some(Some(buffer)) = self.buffers.buffers.get_mut(index as usize) {
-                buffer.views = buffer.views.saturating_add_signed(delta);
+                self.buffers.unlink(index, target_index);
+                self.buffers.link(index, source_index);
             }
         }
         self.buffers.release(BUFFER_TAG | target_index);
@@ -992,6 +1024,25 @@ impl Heap {
         Ok(())
     }
 
+    /// `source.transfer()`: a new `ArrayBuffer` with its bytes, `source` then detached. `None`,
+    /// with nothing done, for one that is not to be moved, may be resized, or is no plain buffer.
+    pub(crate) fn buffer_move(&mut self, pool: Pool<'_>, source: Val) -> Result<Option<Val>, RunError> {
+        if self.buffer_detached(source) != Some(false) || self.is_shared_buffer(source) || self.buffer_moves(source) == Some(Moves::Nowhere) {
+            return Ok(None);
+        }
+        let Some(resizable) = self.intrinsic_weak_store(super::BUFFER_MAX_BYTES, super::WEAK_MAP_STORE)? else {
+            return Ok(None);
+        };
+        if self.collection_has(pool, resizable, source)? {
+            return Ok(None);
+        }
+        let (Some(len), Some(target)) = (self.buffer_len(source), self.host_buffer(0, false)?) else {
+            return Ok(None);
+        };
+        self.buffer_transfer(source, target, len as f64)?;
+        Ok(Some(target))
+    }
+
     /// Whether a resize left `view` outside its buffer.
     pub(crate) fn view_out_of_bounds(&self, view: &View) -> bool {
         if self.buffer_detached(view.buffer) == Some(true) {
@@ -1031,9 +1082,6 @@ impl Heap {
             return Err(RunError::Fault(Fault::ViewRange));
         }
         let store = self.buffer_index(buffer).ok_or(Fault::NotArrayBuffer)?;
-        if let Some(Some(buffer)) = self.buffers.buffers.get_mut(store as usize) {
-            buffer.views += 1;
-        }
         let view = View {
             buffer,
             store,
@@ -1051,9 +1099,11 @@ impl Heap {
             }
             None => {
                 self.buffers.views.push(Some(view));
+                self.buffers.links.push([0; 2]);
                 (self.buffers.views.len() - 1) as u32
             }
         };
+        self.buffers.link(index, store);
         self.allocated += size_of::<View>();
         self.attach_host(target, VIEW_TAG | index)
     }

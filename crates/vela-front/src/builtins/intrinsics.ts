@@ -369,5 +369,7 @@ const directFunctions: unknown[] = [
   functionHasInstance,
   Map.groupBy,
   Object.create,
+  Object.getOwnPropertyDescriptor(TypedArray.prototype, "buffer")?.get,
+  ArrayBuffer.prototype.transfer,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

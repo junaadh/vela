@@ -192,6 +192,9 @@ pub(crate) enum Direct {
     TypedByteLength,
     TypedByteOffset,
     BufferByteLength,
+    TypedBuffer,
+    /// `ArrayBuffer.prototype.transfer`.
+    BufferTransfer,
     /// `Set.prototype.union` and the other six ES2025 set methods.
     SetOp(SetOp),
     /// `DataView.prototype.get*` and `set*`, by element kind code.
@@ -424,7 +427,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 275] = [
+const ALL: [Direct; 277] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -694,6 +697,8 @@ const ALL: [Direct; 275] = [
     Direct::FunctionHasInstance,
     Direct::Each(Each::MapGroupBy),
     Direct::ObjectCreate,
+    Direct::TypedBuffer,
+    Direct::BufferTransfer,
     Direct::GetProxyDetails,
     Direct::GetOwnNonIndexProperties,
     Direct::IsArgumentsObject,
@@ -744,7 +749,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239
     240 241 242 243 244 245 246 247 248 249 250 251 252 253 254
     255 256 257 258 259 260 261
-    262 263 264 265 266 267 268 269 270 271 272 273 274
+    262 263 264 265 266 267 268 269 270 271 272 273 274 275 276
 );
 
 /// `args` as the fields of a `Date`, when they are all numbers.
@@ -902,6 +907,13 @@ impl Heap {
             Direct::TypedByteOffset => self.typed_array(target).map(|(view, _)| {
                 Val::num(if self.view_out_of_bounds(&view) { 0.0 } else { f64::from(view.offset) })
             }),
+            Direct::TypedBuffer => {
+                let view = self.typed_array(target).map(|(view, _)| view.buffer);
+                self.view_show(target);
+                view
+            }
+            Direct::BufferTransfer if arg(0) == Val::UNDEFINED => self.buffer_move(pool, target)?,
+            Direct::BufferTransfer => None,
             Direct::BufferByteLength => (!self.is_shared_buffer(target))
                 .then(|| self.buffer_len(target))
                 .flatten()

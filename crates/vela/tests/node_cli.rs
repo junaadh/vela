@@ -1421,6 +1421,12 @@ fn import_settles_on_the_microtask_node_does() {
     assert_eq!(found, include_str!("fixtures/import_ticks.txt"));
 }
 
+/// The expected output is Node's.
+#[test]
+fn views_follow_their_buffer() {
+    fixture_agrees("buffer_views", include_str!("fixtures/buffer_views.txt"));
+}
+
 /// Views compare by their bytes, whatever their size. The expected output is Node's.
 #[test]
 fn views_are_equal_by_their_bytes() {

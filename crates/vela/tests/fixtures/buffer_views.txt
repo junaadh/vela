@@ -1,0 +1,14 @@
+moved 0 true 16 0,0,0,0 16,12,4,16 0,0,0,0,0,1,2,3,0,0,0,0,0,0,0,0
+again TypeError: Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer TypeError: Cannot perform Construct on a detached ArrayBuffer
+sizes 4 16 0,0,0,0 5
+fixed 16 false
+class ArrayBuffer TypeError: Method ArrayBuffer.prototype.transfer called on incompatible receiver #<SharedArrayBuffer> TypeError: Method ArrayBuffer.prototype.transfer called on incompatible receiver #<Object>
+empty 0 0 transfer
+grown 16,4,8
+shrunk 6,0,8
+back 8,4,8
+buffer true 3 1,2,3 true
+getter true TypeError: Method get %TypedArray%.prototype.buffer called on incompatible receiver #<Object> TypeError: Method get %TypedArray%.prototype.buffer called on incompatible receiver #<DataView>
+shared 0,0,0,7,0,0,0,0 8,8
+many 2547408 8,4,0,0,8,4,8,4,0,0,8,4,8,4,0,0,8,4,8,4,0,0,8,4
+some moved 0,0,0,0,0,0,8,4,0,0,8,4,0,0,0,0,0,0,8,4,0,0,8,4
