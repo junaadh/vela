@@ -61,5 +61,5 @@ Modules are found by their exact name in `modules`. One whose name ends in `.tsx
 
 - **Memory** never shrinks in WebAssembly. An instance starts at 9 MB; a program that fills its heap can take about five times `heapBytes`.
 - **An exception from a call** (code nested hundreds deep, past the host's own stack; no memory left) leaves the instance unusable: make a new one from the same `WebAssembly.Module`, some 10 ms.
-- **A regular expression** that backtracks without end is not stopped by `steps`. Run untrusted programs where they can be ended from outside: a Web Worker, or a Worker with a CPU limit.
+- **A regular expression** spends `steps` as it matches, one for each part of the pattern tried and each character a repeat runs over, so one that backtracks without end is a "fault" like an endless loop. What it needs to backtrack with counts against `heapBytes`.
 - **Not there:** timers, `Intl` (so `toLocaleString` is `toString`), `eval` and `new Function`, time zones but UTC, the word dictionaries of Chinese, Japanese, Thai and the like.

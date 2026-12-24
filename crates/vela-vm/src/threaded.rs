@@ -106,7 +106,7 @@ impl Cx<'_> {
     /// [Drop] for a run that ended, whose outcome was taken: nothing else is left to drop.
     #[inline(always)]
     fn close(self) {
-        self.vm.budget += self.steps;
+        self.vm.heap.steps += self.steps;
         core::mem::forget(self);
     }
 }
@@ -114,7 +114,7 @@ impl Cx<'_> {
 impl Drop for Cx<'_> {
     fn drop(&mut self) {
         // What the run took from the budget and did not spend goes back.
-        self.vm.budget += self.steps;
+        self.vm.heap.steps += self.steps;
     }
 }
 

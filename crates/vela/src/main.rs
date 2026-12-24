@@ -213,7 +213,8 @@ struct Compile {
     /// Ignore type annotations and inference: run only the generic code.
     #[arg(long)]
     no_types: bool,
-    /// Stop after this many steps (calls and loop iterations); no limit unless given.
+    /// Stop after this many steps (calls, loop iterations and what regular expressions
+    /// try); no limit unless given.
     #[arg(long, value_name = "STEPS")]
     max_steps: Option<u64>,
     /// Follow this Node release's semantics, the newest the range allows (`22`,

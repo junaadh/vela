@@ -1227,8 +1227,6 @@ pub struct Vm {
     /// The instructions that called JavaScript for something they need, the innermost
     /// last (see `Awaiting`).
     awaiting: Vec<Awaiting>,
-    /// Steps left of the run's budget, beyond those the running interpreter took.
-    budget: u64,
     /// The host's handles are good while this stays the same: it moves on whenever
     /// JavaScript runs and whenever a host call returns (see [api]).
     epoch: u32,
@@ -1435,10 +1433,10 @@ impl<'a> CallSession<'a> {
         self.cx.vm.nested_result(result)
     }
 
-    /// Returns buffered fuel to `vm.budget` before a nested call outside this session.
+    /// Returns buffered fuel to `vm.heap.steps` before a nested call outside this session.
     #[cold]
     fn flush_steps(&mut self) {
-        self.cx.vm.budget += std::mem::take(&mut self.cx.steps);
+        self.cx.vm.heap.steps += std::mem::take(&mut self.cx.steps);
     }
 
     fn vm(&mut self) -> &mut Vm {
@@ -1609,7 +1607,7 @@ impl Vm {
 
     /// Gives the run in progress `steps` more or fewer: what its next calls may use, together.
     pub fn set_steps(&mut self, steps: u64) {
-        self.budget = steps;
+        self.heap.steps = steps;
     }
 
     /// Calls `name` in the heap the last [Vm::start] made, as an event loop's turns do.
@@ -1757,7 +1755,7 @@ impl Vm {
                         }
                     }),
             );
-            self.budget = limits.steps;
+            self.heap.steps = limits.steps;
             self.heap.buffers.most = limits.heap_bytes;
             self.run = self.run.wrapping_add(1);
             self.dynamic_programs.clear();
@@ -2856,7 +2854,7 @@ impl Vm {
             };
             Ok(if desc { y - x } else { x - y })
         });
-        self.budget += steps;
+        self.heap.steps += steps;
         sorted?;
         Ok(true)
     }
@@ -3403,14 +3401,15 @@ impl Vm {
         if host.interrupted() {
             return Err(RunError::Interrupted);
         }
-        if self.budget == 0 {
+        if self.heap.steps == 0 {
             return Err(RunError::StepLimit);
         }
         // Nested interpreters reserve fuel until they return. A deep chain of
         // host callbacks must not tie up a whole FUEL block at each level.
         let block = if self.nesting == 0 { FUEL } else { 64 };
-        let fuel = self.budget.min(block);
-        self.budget -= fuel;
+        // Never the last ones, which a regular expression may need.
+        let fuel = self.heap.steps.div_ceil(2).min(block);
+        self.heap.steps -= fuel;
         Ok(fuel - 1)
     }
 
@@ -4224,7 +4223,7 @@ impl Vm {
             }
         };
         // What the run took from the budget and did not spend goes back.
-        self.budget += steps;
+        self.heap.steps += steps;
         result
     }
 

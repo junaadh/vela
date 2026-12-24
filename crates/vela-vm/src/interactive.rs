@@ -139,7 +139,7 @@ impl Interactive {
                 }
                 // Even with getters disabled, inspecting a tag or constructor
                 // can request a user callback. Stop at that boundary.
-                let budget = std::mem::replace(&mut vm.budget, limits.steps.min(100_000));
+                let budget = std::mem::replace(&mut vm.heap.steps, limits.steps.min(100_000));
                 vm.preview_functions = Some(self.bootstrap_functions);
                 let result = vm.invoke(
                     program,
@@ -150,7 +150,7 @@ impl Interactive {
                     false,
                 );
                 vm.preview_functions = None;
-                vm.budget = budget;
+                vm.heap.steps = budget;
                 return vm.export(program, result.ok()?, 0).ok();
             }
             Inspection::Keys => {}
@@ -327,7 +327,7 @@ impl Vm {
                     host.resolve(m, e)
                 }
             }));
-        self.budget = limits.steps;
+        self.heap.steps = limits.steps;
         // Distinguish an explicit throw of undefined from no throw.
         self.begin_interactive_turn();
         let result = self.invoke(program, name, Params::Values(&[]), host, limits, false)?;

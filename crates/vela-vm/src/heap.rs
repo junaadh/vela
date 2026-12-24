@@ -1146,6 +1146,9 @@ pub(crate) struct Heap {
     /// pattern engine: a loop over one string's matches widens it once. Until the next
     /// collection, which may give its block to another string.
     regexp_text: (u64, Vec<u16>),
+    /// Steps left of the run's budget ([crate::Limits]), beyond those the running
+    /// interpreter took. Matching a regular expression spends them too.
+    pub(crate) steps: u64,
     /// The last structure found to have none of the slots built-in classes tell their objects
     /// by (see `object_tag`).
     untagged: u32,

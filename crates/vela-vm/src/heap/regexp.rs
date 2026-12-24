@@ -142,25 +142,28 @@ const LONG: usize = 64;
 
 impl Pattern {
     /// The match of `sequence`, this pattern's, at or after `from`.
-    fn next<T: Copy + Into<u16>>(&self, sequence: &Sequence, text: &[T], mut from: usize, ends: &mut Ends) -> Option<std::ops::Range<usize>> {
+    fn next<T: Copy + Into<u16>>(&self, sequence: &Sequence, text: &[T], mut from: usize, ends: &mut Ends, steps: &mut u64) -> Option<std::ops::Range<usize>> {
         let Some(starts) = self.starts.as_ref().filter(|starts| !starts.anchored && text.len() >= from + LONG) else {
-            return sequence.find(text, from, ends);
+            return sequence.find(text, from, ends, steps);
         };
         loop {
             let at = starts.find(text, from)?;
-            if let Some(found) = sequence.match_at(text, at, ends) {
+            if let Some(found) = sequence.match_at(text, at, ends, steps) {
                 return Some(found);
+            }
+            if *steps == 0 {
+                return None;
             }
             from = at + 1;
         }
     }
 
     /// Passes `each` the matches of `sequence`, this pattern's, at or after `from`, until it
-    /// returns false.
-    fn each<T: Copy + Into<u16>>(&self, sequence: &Sequence, text: &[T], mut from: usize, mut each: impl FnMut(Found) -> bool) {
+    /// returns false or no step is left.
+    fn each<T: Copy + Into<u16>>(&self, sequence: &Sequence, text: &[T], mut from: usize, steps: &mut u64, mut each: impl FnMut(Found) -> bool) {
         let mut ends = NO_ENDS;
         while from <= text.len()
-            && let Some(range) = self.next(sequence, text, from, &mut ends)
+            && let Some(range) = self.next(sequence, text, from, &mut ends, steps)
         {
             from = range.end + usize::from(range.is_empty());
             if !each(Found { range, groups: None, own: sequence.captures(&ends) }) {
@@ -763,7 +766,7 @@ impl Heap {
     }
 
     /// Passes `each` the matches in string `subject` at or after `from`, in order, until
-    /// it returns false. `widened` is from `Heap::widened`. Returns the text.
+    /// it returns false, spending `steps`. `widened` is from `Heap::widened`. Returns the text.
     fn regexp_each<'a>(
         &'a self,
         pool: Pool<'a>,
@@ -771,6 +774,7 @@ impl Heap {
         subject: Val,
         from: usize,
         widened: &'a [u16],
+        steps: &mut u64,
         mut each: impl FnMut(&[u16], Found) -> bool,
     ) -> Result<&'a [u16], RunError> {
         let index = pattern.as_num().filter(|&index| index >= 0.0);
@@ -787,15 +791,32 @@ impl Heap {
         if from > text.len() {
             return Ok(text);
         }
+        let (most, steps_now) = (self.buffers.most, *steps);
+        // What the search left of the steps, or how it ran out.
+        let mut spent = |left: u64, full: bool| {
+            *steps = left;
+            match left {
+                0 if full => Err(RunError::HeapLimit),
+                0 => Err(RunError::StepLimit),
+                _ => Ok(()),
+            }
+        };
         if let Some(starts) = &pattern.starts {
+            let mut left = steps_now;
             let mut from = from;
             while let Some(at) = starts.find(text, from) {
                 let found = match starts.whole {
                     true => Found { range: at..at + 1, groups: None, own: Box::default() },
-                    false => match pattern.regex.find_from_ucs2(text, at).next() {
-                        Some(found) => found.into(),
-                        None => break,
-                    },
+                    false => {
+                        let mut search = pattern.regex.find_from_ucs2(text, at).limited(left, most);
+                        let found = search.next();
+                        left = search.steps_left();
+                        spent(left, search.out_of_room())?;
+                        match found {
+                            Some(found) => found.into(),
+                            None => break,
+                        }
+                    }
                 };
                 // Past it: a match is never empty, having one of `starts`.
                 from = found.range.end;
@@ -804,9 +825,13 @@ impl Heap {
                 }
             }
         } else if pattern.unicode {
-            pattern.regex.find_from_utf16(text, from).all(|found| each(text, found.into()));
+            let mut search = pattern.regex.find_from_utf16(text, from).limited(steps_now, most);
+            search.all(|found| each(text, found.into()));
+            spent(search.steps_left(), search.out_of_room())?;
         } else {
-            pattern.regex.find_from_ucs2(text, from).all(|found| each(text, found.into()));
+            let mut search = pattern.regex.find_from_ucs2(text, from).limited(steps_now, most);
+            search.all(|found| each(text, found.into()));
+            spent(search.steps_left(), search.out_of_room())?;
         }
         Ok(text)
     }
@@ -986,14 +1011,18 @@ impl Heap {
             && let Some(pattern) = self.regexps.items.get(index as usize)
             && let Some(sequence) = &pattern.sequence
         {
+            let mut steps = self.steps;
             match super::units(pool, self, s).view() {
-                View::One(text) => pattern.each(sequence, text, from, each),
-                View::Two(text) => pattern.each(sequence, text, from, each),
+                View::One(text) => pattern.each(sequence, text, from, &mut steps, each),
+                View::Two(text) => pattern.each(sequence, text, from, &mut steps, each),
             }
-            return Ok(());
+            self.steps = steps;
+            return if steps == 0 { Err(RunError::StepLimit) } else { Ok(()) };
         }
         let cache = self.widened(pool, subject);
-        let searched = self.regexp_each(pool, pattern, subject, from, &cache.1, |_, found| each(found)).map(|_| ());
+        let mut steps = self.steps;
+        let searched = self.regexp_each(pool, pattern, subject, from, &cache.1, &mut steps, |_, found| each(found)).map(|_| ());
+        self.steps = steps;
         self.regexp_text = cache;
         searched
     }

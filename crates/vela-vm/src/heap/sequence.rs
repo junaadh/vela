@@ -163,10 +163,11 @@ impl Sequence {
         open.is_empty().then_some(out)
     }
 
-    /// Where the first match at or after `from` is. `ends` is for `captures`.
-    pub(super) fn find<T: Copy + Into<u16>>(&self, text: &[T], from: usize, ends: &mut Ends) -> Option<Range<usize>> {
+    /// Where the first match at or after `from` is. `ends` is for `captures`. Spends `steps`,
+    /// and finds nothing once none is left.
+    pub(super) fn find<T: Copy + Into<u16>>(&self, text: &[T], from: usize, ends: &mut Ends, steps: &mut u64) -> Option<Range<usize>> {
         if self.from_start {
-            return if from == 0 { self.match_at(text, 0, ends) } else { None };
+            return if from == 0 { self.match_at(text, 0, ends, steps) } else { None };
         }
         let first = self.places.first().filter(|place| !place.absent);
         let mut start = from;
@@ -174,8 +175,11 @@ impl Sequence {
             if let Some(place) = first {
                 start += text[start..].iter().position(|&unit| place.set.has(unit.into()))?;
             }
-            if let Some(found) = self.match_at(text, start, ends) {
+            if let Some(found) = self.match_at(text, start, ends, steps) {
                 return Some(found);
+            }
+            if *steps == 0 {
+                return None;
             }
             start += 1;
         }
@@ -185,15 +189,19 @@ impl Sequence {
     /// The match that starts at `start`, if one does: each place takes as much as it can,
     /// and gives back one at a time when what follows does not match.
     #[inline]
-    pub(super) fn match_at<T: Copy + Into<u16>>(&self, text: &[T], start: usize, ends: &mut Ends) -> Option<Range<usize>> {
+    pub(super) fn match_at<T: Copy + Into<u16>>(&self, text: &[T], start: usize, ends: &mut Ends, steps: &mut u64) -> Option<Range<usize>> {
         ends[0] = start;
         let mut at = 0;
         loop {
+            if *steps == 0 {
+                return None;
+            }
             let mut fits = true;
             while let Some(place) = self.places.get(at) {
                 let from = ends[at];
                 let room = if place.many { text.len() } else { text.len().min(from + 1) };
                 let taken = text[from..room].iter().take_while(|&&unit| place.set.has(unit.into())).count();
+                *steps = steps.saturating_sub(taken as u64 + 1);
                 if taken == 0 && !place.absent {
                     fits = false;
                     break;
@@ -282,7 +290,7 @@ mod tests {
     /// The first match from each place on, with its groups.
     fn all<T: Copy + Into<u16>>(sequence: &Sequence, text: &[T]) -> Vec<Matched> {
         let mut ends = NO_ENDS;
-        (0..=text.len()).map(|from| sequence.find(text, from, &mut ends).map(|range| (range, sequence.captures(&ends).into_vec()))).collect()
+        (0..=text.len()).map(|from| sequence.find(text, from, &mut ends, &mut u64::MAX).map(|range| (range, sequence.captures(&ends).into_vec()))).collect()
     }
 
     #[test]
