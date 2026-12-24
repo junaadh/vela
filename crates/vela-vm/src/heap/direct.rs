@@ -178,6 +178,8 @@ pub(crate) enum Direct {
     /// `String.prototype.padStart` and `padEnd`.
     PadStart,
     PadEnd,
+    /// `String.prototype.repeat`.
+    StringRepeat,
     /// The array iterators' and string iterators' `next`.
     ArrayNext,
     StringNext,
@@ -450,7 +452,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 278] = [
+const ALL: [Direct; 279] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -723,6 +725,7 @@ const ALL: [Direct; 278] = [
     Direct::TypedBuffer,
     Direct::BufferTransfer,
     Direct::PromiseWithResolvers,
+    Direct::StringRepeat,
     Direct::GetProxyDetails,
     Direct::GetOwnNonIndexProperties,
     Direct::IsArgumentsObject,
@@ -773,7 +776,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239
     240 241 242 243 244 245 246 247 248 249 250 251 252 253 254
     255 256 257 258 259 260 261
-    262 263 264 265 266 267 268 269 270 271 272 273 274 275 276 277
+    262 263 264 265 266 267 268 269 270 271 272 273 274 275 276 277 278
 );
 
 /// `args` as the fields of a `Date`, when they are all numbers.
@@ -914,6 +917,7 @@ impl Heap {
             Direct::StringSearch => self.search_regexp(pool, target, arg(0))?,
             Direct::PadStart => return self.pad_string(pool, target, arg(0), arg(1), true),
             Direct::PadEnd => return self.pad_string(pool, target, arg(0), arg(1), false),
+            Direct::StringRepeat => return self.repeat_string(pool, target, arg(0)),
             Direct::DateNow => Some(self.date_now()),
             Direct::DateGetTime => self.date_value(target),
             Direct::DateToISOString => match self.date_value(target).and_then(Val::as_num) {
@@ -2670,6 +2674,57 @@ impl Heap {
 
     /// `String.prototype.padStart` (`start` true) and `padEnd` on a primitive string with
     /// number/undefined `max_len` and string/undefined `fill`.
+    fn repeat_string(&mut self, pool: Pool<'_>, target: Val, count: Val) -> Result<Option<Val>, RunError> {
+        // A receiver or a count that would be converted, and a count that throws, are the
+        // prelude's.
+        let V::Str(text) = target.unpack() else {
+            return Ok(None);
+        };
+        let count = match count.unpack() {
+            V::Undefined => 0.0,
+            V::Num(n) if n.is_nan() => 0.0,
+            V::Num(n) => n.trunc(),
+            _ => return Ok(None),
+        };
+        if count < 0.0 || count == f64::INFINITY {
+            return Ok(None);
+        }
+        let text_u = units(pool, self, text);
+        let len = text_u.len();
+        if count == 0.0 || len == 0 {
+            return Ok(Some(Val::str(crate::value::EMPTY)));
+        }
+        if count == 1.0 {
+            return Ok(Some(target));
+        }
+        if count > (super::MAX_STR_LEN / len) as f64 {
+            return Ok(None);
+        }
+        let total = len * count as usize;
+        let wide = match text_u.view() {
+            View::One(_) => false,
+            View::Two(w) => !crate::value::is_narrow(w),
+        };
+        if !wide && total <= crate::value::MAX_SHORT {
+            let mut buf = [0u8; crate::value::MAX_SHORT];
+            Self::write_narrow_units(text_u, &mut buf[..len]);
+            Self::tile(&mut buf[..total], len);
+            if let Some(short) = crate::value::Short::new(&buf[..total]) {
+                return Ok(Some(Val::short(short)));
+            }
+        }
+        let block = self.new_block(total, wide)?;
+        let base = self.blocks.items[block as usize].start as usize;
+        if wide {
+            self.copy_str_into_units(pool, text, len, base);
+            Self::tile(&mut self.units.data[base..base + total], len);
+        } else {
+            self.copy_str_into_bytes(pool, text, len, base);
+            Self::tile(&mut self.bytes.data[base..base + total], len);
+        }
+        self.string_prefix(block, total).map(Some)
+    }
+
     fn pad_string(
         &mut self,
         pool: Pool<'_>,

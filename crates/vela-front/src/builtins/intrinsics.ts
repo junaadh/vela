@@ -373,5 +373,6 @@ const directFunctions: unknown[] = [
   Object.getOwnPropertyDescriptor(TypedArray.prototype, "buffer")?.get,
   ArrayBuffer.prototype.transfer,
   Promise.withResolvers,
+  String.prototype.repeat,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

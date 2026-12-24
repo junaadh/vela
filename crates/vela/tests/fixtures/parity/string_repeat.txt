@@ -1,0 +1,218 @@
+text 0 x 0 0:0:""
+text 0 x 1 0:0:""
+text 0 x 2 0:0:""
+text 0 x 3 0:0:""
+text 0 x 5 0:0:""
+text 0 x 7 0:0:""
+text 0 x 16 0:0:""
+text 0 x 33 0:0:""
+text 0 x 1000 0:0:""
+text 0 x 0 0:0:""
+text 0 x -0.5 0:0:""
+text 0 x 0.9 0:0:""
+text 0 x 2.9 0:0:""
+text 0 x NaN 0:0:""
+text 0 x undefined 0:0:""
+text 1 x 0 0:0:""
+text 1 x 1 1:97:"a"
+text 1 x 2 2:3104:"aa"
+text 1 x 3 3:96321:"aaa"
+text 1 x 5 5:92567585:"aaaaa"
+text 1 x 7 7:957451673:"aaaaaaa"
+text 1 x 16 16:812748867:"aaaaaaaaaaaaaaaa"
+text 1 x 33 33:718765260
+text 1 x 1000 1000:291176886
+text 1 x 0 0:0:""
+text 1 x -0.5 0:0:""
+text 1 x 0.9 0:0:""
+text 1 x 2.9 2:3104:"aa"
+text 1 x NaN 0:0:""
+text 1 x undefined 0:0:""
+text 2 x 0 0:0:""
+text 2 x 1 2:3105:"ab"
+text 2 x 2 4:2987010:"abab"
+text 2 x 3 6:870519701:"ababab"
+text 2 x 5 10:222146630:"ababababab"
+text 2 x 7 14:79435141:"ababababababab"
+text 2 x 16 32:269649630
+text 2 x 33 66:946143305
+text 2 x 1000 2000:758764970
+text 2 x 0 0:0:""
+text 2 x -0.5 0:0:""
+text 2 x 0.9 0:0:""
+text 2 x 2.9 4:2987010:"abab"
+text 2 x NaN 0:0:""
+text 2 x undefined 0:0:""
+text 3 x 0 0:0:""
+text 3 x 1 1:233:"é"
+text 3 x 2 2:7456:"éé"
+text 3 x 3 3:231369:"ééé"
+text 3 x 5 5:222353065:"ééééé"
+text 3 x 7 7:681301430:"ééééééé"
+text 3 x 16 16:106912214:"éééééééééééééééé"
+text 3 x 33 33:623425823
+text 3 x 1000 1000:647878499
+text 3 x 0 0:0:""
+text 3 x -0.5 0:0:""
+text 3 x 0.9 0:0:""
+text 3 x 2.9 2:7456:"éé"
+text 3 x NaN 0:0:""
+text 3 x undefined 0:0:""
+text 4 x 0 0:0:""
+text 4 x 1 2:8027:"ÿz"
+text 4 x 2 4:7721974:"ÿzÿz"
+text 4 x 3 6:420824992:"ÿzÿzÿz"
+text 4 x 5 10:722438326:"ÿzÿzÿzÿzÿz"
+text 4 x 7 14:968317518:"ÿzÿzÿzÿzÿzÿzÿz"
+text 4 x 16 32:363760893
+text 4 x 33 66:927437126
+text 4 x 1000 2000:776362766
+text 4 x 0 0:0:""
+text 4 x -0.5 0:0:""
+text 4 x 0.9 0:0:""
+text 4 x 2.9 4:7721974:"ÿzÿz"
+text 4 x NaN 0:0:""
+text 4 x undefined 0:0:""
+text 5 x 0 0:0:""
+text 5 x 1 1:9731:"☃"
+text 5 x 2 2:311392:"☃☃"
+text 5 x 3 3:9662883:"☃☃☃"
+text 5 x 5 5:286341892:"☃☃☃☃☃"
+text 5 x 7 7:174867679:"☃☃☃☃☃☃☃"
+text 5 x 16 16:503702781:"☃☃☃☃☃☃☃☃☃☃☃☃☃☃☃☃"
+text 5 x 33 33:126852538
+text 5 x 1000 1000:221054206
+text 5 x 0 0:0:""
+text 5 x -0.5 0:0:""
+text 5 x 0.9 0:0:""
+text 5 x 2.9 2:311392:"☃☃"
+text 5 x NaN 0:0:""
+text 5 x undefined 0:0:""
+text 6 x 0 0:0:""
+text 6 x 1 2:1772899:"😀"
+text 6 x 2 4:705528831:"😀😀"
+text 6 x 3 6:14974744:"😀😀😀"
+text 6 x 5 10:195985645:"😀😀😀😀😀"
+text 6 x 7 14:563117897:"😀😀😀😀😀😀😀"
+text 6 x 16 32:167972958
+text 6 x 33 66:164736732
+text 6 x 1000 2000:450449965
+text 6 x 0 0:0:""
+text 6 x -0.5 0:0:""
+text 6 x 0.9 0:0:""
+text 6 x 2.9 4:705528831:"😀😀"
+text 6 x NaN 0:0:""
+text 6 x undefined 0:0:""
+text 7 x 0 0:0:""
+text 7 x 1 1:55296:"\ud800"
+text 7 x 2 2:1769472:"\ud800\ud800"
+text 7 x 3 3:54908928:"\ud800\ud800\ud800"
+text 7 x 5 5:769248916:"\ud800\ud800\ud800\ud800\ud800"
+text 7 x 7 7:249972575:"\ud800\ud800\ud800\ud800\ud800\ud800\ud800"
+text 7 x 16 16:956299337:"\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800"
+text 7 x 33 33:647871538
+text 7 x 1000 1000:442443050
+text 7 x 0 0:0:""
+text 7 x -0.5 0:0:""
+text 7 x 0.9 0:0:""
+text 7 x 2.9 2:1769472:"\ud800\ud800"
+text 7 x NaN 0:0:""
+text 7 x undefined 0:0:""
+text 8 x 0 0:0:""
+text 8 x 1 3:96354:"abc"
+text 8 x 2 6:870578354:"abcabc"
+text 8 x 3 9:399658823:"abcabcabc"
+text 8 x 5 15:944315099:"abcabcabcabcabc"
+text 8 x 7 21:390375926:"abcabcabcabcabcabcabc"
+text 8 x 16 48:627617954
+text 8 x 33 99:100943271
+text 8 x 1000 3000:220028093
+text 8 x 0 0:0:""
+text 8 x -0.5 0:0:""
+text 8 x 0.9 0:0:""
+text 8 x 2.9 6:870578354:"abcabc"
+text 8 x NaN 0:0:""
+text 8 x undefined 0:0:""
+text 9 x 0 0:0:""
+text 9 x 1 40:201820650
+text 9 x 2 80:269222684
+text 9 x 3 120:566476838
+text 9 x 5 200:652990681
+text 9 x 7 280:871465368
+text 9 x 16 640:593539769
+text 9 x 33 1320:935435890
+text 9 x 1000 40000:953341419
+text 9 x 0 0:0:""
+text 9 x -0.5 0:0:""
+text 9 x 0.9 0:0:""
+text 9 x 2.9 80:269222684
+text 9 x NaN 0:0:""
+text 9 x undefined 0:0:""
+text 10 x 0 0:0:""
+text 10 x 1 80:670248419
+text 10 x 2 160:726362139
+text 10 x 3 240:292542040
+text 10 x 5 400:434041191
+text 10 x 7 560:118836982
+text 10 x 16 1280:69877140
+text 10 x 33 2640:831293538
+text 10 x 1000 80000:130087764
+text 10 x 0 0:0:""
+text 10 x -0.5 0:0:""
+text 10 x 0.9 0:0:""
+text 10 x 2.9 160:726362139
+text 10 x NaN 0:0:""
+text 10 x undefined 0:0:""
+text 11 x 0 0:0:""
+text 11 x 1 87:553122405
+text 11 x 2 174:785097686
+text 11 x 3 261:49080167
+text 11 x 5 435:702888055
+text 11 x 7 609:909809768
+text 11 x 16 1392:596150690
+text 11 x 33 2871:890010861
+text 11 x 1000 87000:697202389
+text 11 x 0 0:0:""
+text 11 x -0.5 0:0:""
+text 11 x 0.9 0:0:""
+text 11 x 2.9 174:785097686
+text 11 x NaN 0:0:""
+text 11 x undefined 0:0:""
+no argument 0:0:""
+more arguments 2:3104:"aa"
+a x -1 RangeError Invalid count value: -1
+empty x -1 RangeError Invalid count value: -1
+a x -1.5 RangeError Invalid count value: -1.5
+empty x -1.5 RangeError Invalid count value: -1.5
+a x -Infinity RangeError Invalid count value: -Infinity
+empty x -Infinity RangeError Invalid count value: -Infinity
+a x Infinity RangeError Invalid count value: Infinity
+empty x Infinity RangeError Invalid count value: Infinity
+a x 536870912 RangeError Invalid string length
+empty x 536870912 0:0:""
+a x 2147483648 RangeError Invalid string length
+empty x 2147483648 0:0:""
+a x 9007199254740992 RangeError Invalid string length
+empty x 9007199254740992 0:0:""
+too long RangeError Invalid string length
+count string 6:870519701:"ababab"
+count word 0:0:""
+count null 0:0:""
+count true 2:3105:"ab"
+count array 4:2987010:"abab"
+count object 0:0:""
+count valueOf 4:2987010:"abab"
+count symbol TypeError Cannot convert a Symbol value to a number
+count bigint TypeError Cannot convert a BigInt value to a number
+order 4:2987010:"abab"
+order throws Error text first
+text,count
+receiver null TypeError String.prototype.repeat called on null or undefined
+receiver undefined TypeError String.prototype.repeat called on null or undefined
+receiver number 6:450513820:"121212"
+receiver boxed 4:2987010:"abab"
+receiver symbol TypeError Cannot convert a Symbol value to a string
+result grows 80:405330226
+shape 8:378600981:"repeat,1"
+patched 7:287620125:"patched"
+patched pad 75:962918821

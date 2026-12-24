@@ -1008,3 +1008,8 @@ fn clones_splits_and_last_spreads_match_node() {
     agree_with_file("clone_and_split.cjs");
     agree_with_file("clone_split_spread.cjs");
 }
+
+#[test]
+fn string_repeat() {
+    agree_with_file("string_repeat.cjs");
+}
