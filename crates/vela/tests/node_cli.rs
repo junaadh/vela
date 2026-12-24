@@ -1575,6 +1575,12 @@ fn collections_are_made_as_nodes() {
     fixture_agrees("collection_construct", include_str!("fixtures/collection_construct.txt"));
 }
 
+/// Arrays of rest parameters count towards a collection, and one there keeps the call.
+#[test]
+fn rest_arrays_are_collected() {
+    fixture_agrees("rest_collected", include_str!("fixtures/rest_collected.txt"));
+}
+
 /// A bound function's own properties are made when they are first used. The expected output is
 /// Node's.
 #[test]

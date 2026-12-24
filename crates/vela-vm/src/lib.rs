@@ -1597,6 +1597,7 @@ impl<'a> CallSession<'a> {
             self.callee,
             self.this,
             self.realm,
+            &self.cx.limits,
         )?;
         let result = self.cx.run(self.info.entry as usize, self.base, top);
         self.cx.vm.nested_result(result)
@@ -2365,7 +2366,7 @@ impl Vm {
             }
             Params::Vals(vals) => self.pass_values(vals, 0),
         };
-        self.open_frame(info, None, 0, argc)?;
+        self.open_frame(info, None, 0, argc, [Val::UNDEFINED; 3], &limits)?;
         self.run_any(program, func, host, limits, 0)
     }
 
@@ -2391,7 +2392,15 @@ impl Vm {
 
     /// Collects, keeping realm objects named by the running frames and by closures.
     pub(crate) fn collect_heap(&mut self, top: usize, limit: usize) -> Result<(), RunError> {
+        self.collect_heap_keeping(top, limit, &[])
+    }
+
+    /// `collect_heap` where `keep` is in use too, in no register.
+    #[cold]
+    #[inline(never)]
+    fn collect_heap_keeping(&mut self, top: usize, limit: usize, keep: &[Val]) -> Result<(), RunError> {
         let mut roots = self.regs[..top].to_vec();
+        roots.extend(keep);
         roots.push(self.current_realm);
         roots.push(self.run_realm);
         roots.extend(self.frames.iter().map(|frame| frame.realm));
@@ -2682,8 +2691,9 @@ impl Vm {
         callee: Val,
         this: Val,
         realm: Val,
+        limits: &Limits,
     ) -> Result<usize, RunError> {
-        let top = self.open_frame(info, captures, base, argc)?;
+        let top = self.open_frame(info, captures, base, argc, [callee, this, realm], limits)?;
         self.this_arg = this;
         if info.callee {
             self.callee = callee;
@@ -2724,7 +2734,7 @@ impl Vm {
         let info = target.funcs[func as usize].get();
         self.enter_realm(target, func + target.func_base, captures, false);
         let realm = self.current_realm;
-        self.prepare_call(info, captures, base, argc, callee, this, realm)?;
+        self.prepare_call(info, captures, base, argc, callee, this, realm, &limits)?;
         self.run_any_dyn(target, func, host, limits, base)
     }
 
@@ -4856,6 +4866,8 @@ impl Vm {
         captures: Option<ClosureRec>,
         base: usize,
         argc: usize,
+        keep: [Val; 3],
+        limits: &Limits,
     ) -> Result<usize, RunError> {
         let top = base + info.frame as usize;
         self.reserve(top);
@@ -4870,6 +4882,10 @@ impl Vm {
             self.regs.copy_within(base..base + argc, top);
             self.regs[base] = Val::num_compact(argc as f64);
         } else if info.rest {
+            // The function may make nothing else, and then never collect.
+            if self.heap.due() {
+                self.collect_heap_keeping(base + argc.max(fixed), limits.heap_bytes, &keep)?;
+            }
             let rest = self.regs[base + fixed..base + argc.max(fixed)].iter().copied();
             self.regs[base + fixed] = self.heap.new_array(rest)?;
         }
@@ -4951,7 +4967,7 @@ impl Vm {
         if info.callee {
             self.callee = function;
         }
-        let new_top = self.open_frame(info, captures, top, argc)?;
+        let new_top = self.open_frame(info, captures, top, argc, [function, this, Val::UNDEFINED], limits)?;
         self.enter_realm(program, callee, captures, own);
         self.frames.push(Frame {
             closure: captures.map_or(0, |rec| rec.identity),
