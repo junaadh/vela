@@ -318,7 +318,7 @@ fn enter_target(cx: &mut Cx<'_>, target: Target, argv: &[u32], ret_pc: usize, ds
 }
 
 /// The `CallThis` after a fused `new` at `pc` (see `load::fused_news`), done without a
-/// frame when its constructor `ctor` is `this.a = p; this.b = q; ...` and nothing more:
+/// frame when its constructor `ctor` is `this.a = p; this.b = 0; ...` and nothing more:
 /// each store adds a property through the constructor's own cache, as running it would.
 /// Gives the call's result register; `None` to run the call. A store that misses (a setter
 /// on the chain, say) leaves the ones before it done: the call then stores the same values
@@ -343,7 +343,8 @@ fn frameless_init(cx: &mut Cx<'_>, pc: usize, object: Val, ctor: crate::heap::Ct
 }
 
 /// The call of a `CallThis` whose operands are at `args`, when the function at `entry` is
-/// `this.a = p; this.b = q; ...`: its stores into `object`. See [frameless_init].
+/// `this.a = p; this.b = 0; this.c = []; ...`: its stores into `object`, or none when it does
+/// nothing. See [frameless_init].
 #[inline(always)]
 fn only_stores(cx: &mut Cx<'_>, entry: u32, object: Val, args: u32) -> Option<()> {
     let program = cx.program;
@@ -351,23 +352,44 @@ fn only_stores(cx: &mut Cx<'_>, entry: u32, object: Val, args: u32) -> Option<()
     // `this`, the stores, then `return undefined` (see `load::initializer`). A function
     // left for later has no code there.
     let entry = entry as usize;
-    let Insn::This { stores, .. } = program.code.get(entry)?.get() else {
+    let Insn::This { stores, skip, .. } = program.code.get(entry)?.get() else {
         return None;
     };
-    let stores = usize::try_from(stores).ok().filter(|&n| n > 0)?;
+    let stores = usize::try_from(stores).ok()?;
+    let start = entry + 1 + usize::from(skip);
     // `[callee, this, count, slots...]`
     let ops = program.operands.get(args as usize + 2..)?;
     let (&count, slots) = ops.split_first()?;
     let slots = slots.get(..count as usize)?;
-    let body = program.code.get(entry + 1..entry + 1 + stores)?;
+    let body = program.code.get(start..start + stores)?;
     let frame = vm.regs.get(cx.base..cx.top)?;
     let sites = &vm.sites;
     // A loop, not an iterator with a closure: LLVM leaves the closure a call.
-    for insn in body {
-        let Insn::SetProp { src, site } = insn.get() else { return None };
-        let value = match slots.get(src as usize) {
-            Some(&slot) => *frame.get(slot as usize)?,
-            None => Val::UNDEFINED,
+    let mut body = body.iter();
+    while let Some(insn) = body.next() {
+        let mut insn = insn.get();
+        let mut made = None;
+        // The usual one, a parameter's, first.
+        if !matches!(insn, Insn::SetProp { .. }) {
+            made = Some(match insn {
+                Insn::Int { value, .. } => Val::int(value),
+                Insn::Num { value, .. } => Val::num(*program.nums.get(value as usize)?),
+                Insn::Str { value, .. } => program.string_constant(value)?,
+                Insn::ShortStr { units, .. } => Val::short(crate::value::Short::from_padded(units)),
+                Insn::Bool { value, .. } => Val::bool(value),
+                Insn::Null { .. } => Val::NULL,
+                Insn::Undef { .. } => Val::UNDEFINED,
+                Insn::NewObject { .. } => vm.heap.try_new_object()?,
+                Insn::NewArray { .. } => vm.heap.try_new_array(0)?.0,
+                _ => return None,
+            });
+            insn = body.next()?.get();
+        }
+        let Insn::SetProp { src, site } = insn else { return None };
+        let value = match (made, slots.get(src as usize)) {
+            (Some(made), _) => made,
+            (None, Some(&slot)) => *frame.get(slot as usize)?,
+            (None, None) => Val::UNDEFINED,
         };
         vm.heap.set_cached(object, sites.get(site as usize)?.ic, value)?;
     }
@@ -4353,12 +4375,22 @@ handlers! {
     }
 
     NewArray { dst, items } => fn op_new_array(code, pc, cx) {
-        let _ = (dst, items);
-        slow!(op_new_array_slow)
+        check!(dst);
+        // `[len, slots...]`
+        let Some(slots) = arguments(cx.program, items) else { slow!(op_new_array_slow) };
+        let Some((array, start)) = cx.vm.heap.try_new_array(slots.len()) else { slow!(op_new_array_slow) };
+        for (at, &slot) in slots.iter().enumerate() {
+            cx.vm.heap.slots.data[start + at] = r!(slot);
+        }
+        w!(dst, array);
+        if cx.vm.heap.due() {
+            slow!(op_collect_slow)
+        }
+        next!(pc + 1)
     }
 
-    This { stores, dst } => fn op_this(code, pc, cx) {
-        let _ = stores;
+    This { stores, dst, skip } => fn op_this(code, pc, cx) {
+        let _ = (stores, skip);
         check!(dst);
         w!(dst, cx.vm.this_arg);
         next!(pc + 1)

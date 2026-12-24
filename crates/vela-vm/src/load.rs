@@ -219,10 +219,11 @@ pub(crate) enum Insn {
     /// the loop, when `key` is past the end. The one after does the pass in steps, for
     /// everything else.
     ArrayNext { dst: u16, obj: u16, key: u16 },
-    /// `stores`: at a function's entry, how many `SetProp`s of a parameter to `dst` follow
-    /// before `return undefined`, when that is all the function does (see `initializer`);
-    /// 0 otherwise. A fused `new` runs such a constructor without a frame.
-    This { stores: i8, dst: u16 },
+    /// `stores`: at a function's entry, how many instructions store parameters and new values
+    /// into `dst` before `return undefined`, when that is all the function does (see
+    /// `initializer`); `NO_INIT` otherwise. They start after `skip` others, which only make
+    /// an object of `this`. A fused `new` runs such a constructor without a frame.
+    This { stores: i8, dst: u16, skip: u16 },
     /// The function being called (see `Op::Callee`).
     Callee { dst: u16 },
     /// Suspends the running generator, handing over `src`; `dst` gets the value sent
@@ -1972,7 +1973,7 @@ impl<'a> FunctionLowering<'a> {
         latches(&mut self.out.code, entry as usize);
         fused_news(&mut self.out.code, &self.out.operands, entry as usize);
         fused_gets(&mut self.out.code, entry as usize);
-        initializer(&mut self.out.code, &self.out.sites, entry as usize, self.function.blocks[0].params.len());
+        initializer(self.out, entry as usize, self.function.blocks[0].params.len());
         let info = FuncInfo {
             entry,
             locals: self.function.locals,
@@ -2767,7 +2768,7 @@ impl<'a> FunctionLowering<'a> {
                 dst,
                 src: r(iterable),
             },
-            Op::This => Insn::This { stores: 0, dst },
+            Op::This => Insn::This { stores: NO_INIT, dst, skip: 0 },
             Op::Callee => Insn::Callee { dst },
             Op::ResumeMode => Insn::ResumeMode { dst },
             Op::Suspend(value) => Insn::Suspend { dst, src: r(value) },
@@ -3034,27 +3035,49 @@ fn fused_gets(code: &mut [Insn], entry: usize) {
     }
 }
 
-/// Counts, in `This::stores`, the stores of a function that is `this.a = p; this.b = q;
-/// ...; return undefined` for parameters `p`, `q`: a constructor a fused `new` may run
-/// without a frame.
-fn initializer(code: &mut [Insn], sites: &[Site], entry: usize, params: usize) {
-    let Some(&Insn::This { dst: this, .. }) = code.get(entry) else { return };
-    let mut end = entry + 1;
-    loop {
-        match code.get(end) {
-            Some(&Insn::SetProp { src, site })
-                if usize::from(src) < params && sites.get(site as usize).is_some_and(|s| s.obj == this) =>
-            {
-                end += 1
-            }
-            Some(&Insn::ReturnIs { value: Plain::Undefined }) => break,
-            _ => return,
-        }
-    }
-    if let Ok(stores) = i8::try_from(end - entry - 1)
-        && stores > 0
+/// `This::stores` of a function that is no initializer.
+pub(crate) const NO_INIT: i8 = -1;
+
+/// Counts, in `This::stores`, the instructions of a function that is `this.a = p; this.b = 0;
+/// this.c = []; ...; return undefined` for parameters, constants, `{}` and `[]`: a constructor
+/// a fused `new` may run without a frame. A value that is not a parameter is made right
+/// before the `SetProp` that stores it.
+fn initializer(out: &mut Lowered, entry: usize, params: usize) {
+    let Some(&Insn::This { dst: this, .. }) = out.code.get(entry) else { return };
+    let mut start = entry + 1;
+    if let Some(&Insn::JumpIfNotIs { value, test: immediate::PRIMITIVE, target }) = out.code.get(start)
+        && value == this
     {
-        code[entry] = Insn::This { stores, dst: this };
+        start = target_of(start, target);
+    }
+    let mut end = start;
+    let mut made = None;
+    loop {
+        let Some(&insn) = out.code.get(end) else { return };
+        made = match insn {
+            Insn::SetProp { src, site } if out.sites.get(site as usize).is_some_and(|s| s.obj == this) => {
+                if made.map_or(usize::from(src) >= params, |made| made != src) {
+                    return;
+                }
+                None
+            }
+            Insn::ReturnIs { value: Plain::Undefined } if made.is_none() => break,
+            _ if made.is_some() => return,
+            Insn::NewArray { dst, items } if out.operands.get(items as usize) == Some(&0) => Some(dst),
+            Insn::Int { dst, .. }
+            | Insn::Num { dst, .. }
+            | Insn::Str { dst, .. }
+            | Insn::ShortStr { dst, .. }
+            | Insn::Bool { dst, .. }
+            | Insn::Null { dst }
+            | Insn::Undef { dst }
+            | Insn::NewObject { dst } => Some(dst),
+            _ => return,
+        };
+        end += 1;
+    }
+    if let (Ok(stores), Ok(skip)) = (i8::try_from(end - start), u16::try_from(start - entry - 1)) {
+        out.code[entry] = Insn::This { stores, dst: this, skip };
     }
 }
 

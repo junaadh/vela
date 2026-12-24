@@ -752,7 +752,7 @@ pub(crate) const NOT_EXTENSIBLE: u8 = 1;
 pub(crate) const SEALED: u8 = 2;
 pub(crate) const FROZEN: u8 = 4;
 /// The array has or had a hole: the prelude checks `i in a` where it must skip them.
-/// Never cleared. Fast writes leave such arrays to the slow paths.
+/// Only `fill` of the whole array clears it. Fast writes leave such arrays to the slow paths.
 pub(crate) const HOLEY: u8 = 8;
 /// The array is a `Map`'s or `Set`'s store (see `collections`).
 pub(crate) const COLLECTION: u8 = 16;
@@ -2876,6 +2876,20 @@ impl Heap {
     #[inline(always)]
     pub(crate) fn try_new_object(&mut self) -> Option<Val> {
         self.try_new_object_with(self.object_root, 0, NO_MADE_FUNC)
+    }
+
+    /// An array of `len` elements and where they are in `slots`, for the caller to write,
+    /// without growing anything (for the threaded fast paths).
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn try_new_array(&mut self, len: usize) -> Option<(Val, usize)> {
+        if self.arrays.full() {
+            return None;
+        }
+        let (start, capacity) = self.slots.try_alloc(len)?;
+        let index = self.arrays.try_alloc(ArrayRec { start, len: len as u32, capacity, flags: 0, props: NO_OBJECT })?;
+        self.allocated += size_of::<ArrayRec>() + capacity as usize * size_of::<Val>();
+        Some((Val::array(index), start as usize))
     }
 
     /// An empty object with structure `shape` and room for `capacity` properties,

@@ -1582,6 +1582,13 @@ fn a_worker_is_online_whatever_it_loads() {
     fixture_agrees("worker_online", include_str!("fixtures/worker_online.txt"));
 }
 
+/// Constructors that only store values, which run without a frame, and array literals. The
+/// expected output is Node's.
+#[test]
+fn constructors_that_only_store_values() {
+    fixture_agrees("new_initializers", include_str!("fixtures/new_initializers.txt"));
+}
+
 /// The expected output is Node's.
 #[test]
 fn fill_sets_what_was_a_hole() {
