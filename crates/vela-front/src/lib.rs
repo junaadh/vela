@@ -5834,12 +5834,83 @@ struct Loop {
 
 /// An open `try` region, or a `for...of` loop's iterator that `break` and `return` close.
 struct TryRegion {
-    /// Lowered again on every path that leaves the region.
-    /// With how many scopes and loops were open outside the `try`: what its names mean, and
-    /// where its `break` goes.
-    finally: Option<(ast::BlockStmt, usize, usize)>,
+    finally: Option<Finally>,
     /// The loop's iterator, which leaving the region closes.
     close: Option<Close>,
+}
+
+/// A `finally`. It is lowered once: every path that leaves its region says how it goes on and
+/// jumps there, and a switch after it takes each on. A small one is faster lowered again where
+/// a path leaves, so that is done for the first few (see [`is_small`]).
+struct Finally {
+    block: ast::BlockStmt,
+    /// How many scopes and loops were open outside the `try`: what the block's names mean, and
+    /// where its `break` goes.
+    scopes: usize,
+    loops: usize,
+    /// How many more paths out may have a copy.
+    copies: usize,
+    entry: BlockId,
+    /// The local that says how: `Finally::DONE`, `Finally::THROWN`, or from `Finally::EXITS` an
+    /// index into `exits`.
+    kind: u32,
+    /// The local with what was thrown or is returned.
+    value: u32,
+    exits: Vec<Exit>,
+}
+
+impl Finally {
+    const DONE: usize = 0;
+    const THROWN: usize = 1;
+    const EXITS: usize = 2;
+    /// The most copies for `return`, `break` and `continue`.
+    const COPIES: usize = 8;
+}
+
+/// Whether `finally` is a few plain expressions: copies of it stay small, and, with no `try`
+/// in it, do not multiply.
+fn is_small(finally: &ast::BlockStmt) -> bool {
+    use swc_ecma_visit::{Visit, VisitWith};
+    struct Size(usize);
+    impl Size {
+        const MOST: usize = 24;
+    }
+    impl Visit for Size {
+        fn visit_expr(&mut self, expr: &ast::Expr) {
+            self.0 += 1;
+            if self.0 <= Self::MOST {
+                expr.visit_children_with(self);
+            }
+        }
+        fn visit_stmt(&mut self, statement: &ast::Stmt) {
+            use ast::Stmt::*;
+            match statement {
+                Try(_) | While(_) | DoWhile(_) | For(_) | ForIn(_) | ForOf(_) | Switch(_) | Decl(_) => self.0 = usize::MAX / 2,
+                _ => statement.visit_children_with(self),
+            }
+        }
+        fn visit_function(&mut self, _: &ast::Function) {
+            self.0 = usize::MAX / 2;
+        }
+        fn visit_arrow_expr(&mut self, _: &ast::ArrowExpr) {
+            self.0 = usize::MAX / 2;
+        }
+        fn visit_class(&mut self, _: &ast::Class) {
+            self.0 = usize::MAX / 2;
+        }
+    }
+    let mut size = Size(0);
+    finally.visit_with(&mut size);
+    size.0 <= Size::MOST
+}
+
+/// Where `return`, `break` and `continue` go, through the regions they leave.
+#[derive(Clone, PartialEq)]
+enum Exit {
+    /// Out of the function. A derived constructor may refuse the value, at the place given.
+    Return(Option<Loc>),
+    /// To `block`, with the first `keep` regions still open.
+    Jump { block: BlockId, keep: usize },
 }
 
 type Body<'s, 'a> = &'s dyn Fn(&mut Builder<'a>) -> Result<()>;
@@ -7154,8 +7225,7 @@ impl<'a> Builder<'a> {
                 let Some((exit, tries)) = target.map(|target| (target.exit, target.exit_tries)) else {
                     return Err(self.error(statement, "break outside a loop or label"));
                 };
-                self.leave_tries(tries)?;
-                self.jump_if_reachable(exit);
+                self.leave(Exit::Jump { block: exit, keep: tries }, None)?;
             }
             ast::Stmt::Continue(statement) => {
                 let next = match &statement.label {
@@ -7174,8 +7244,7 @@ impl<'a> Builder<'a> {
                 let Some((next, tries)) = next else {
                     return Err(self.error(statement, "continue outside a loop"));
                 };
-                self.leave_tries(tries)?;
-                self.jump_if_reachable(next);
+                self.leave(Exit::Jump { block: next, keep: tries }, None)?;
             }
             ast::Stmt::Labeled(statement) => self.labeled_statement(statement)?,
             // Without a debugger attached, as Node runs: nothing.
@@ -7427,60 +7496,142 @@ impl<'a> Builder<'a> {
         body: impl FnOnce(&mut Self) -> Result<()>,
         finally: &ast::BlockStmt,
     ) -> Result<()> {
+        let small = is_small(finally);
         let handler = self.block();
+        let entry = self.block();
         let after = self.block();
+        let [kind, value] = [(); 2].map(|()| {
+            let slot = self.locals;
+            self.locals += 1;
+            self.emit(Op::LocalDeclare(slot));
+            slot
+        });
         self.emit(Op::TryEnter(handler, true));
         self.tries.push(TryRegion {
-            finally: Some((finally.clone(), self.scopes.len(), self.loops.len())),
+            finally: Some(Finally {
+                block: finally.clone(),
+                scopes: self.scopes.len(),
+                loops: self.loops.len(),
+                copies: if small { Finally::COPIES } else { 0 },
+                entry,
+                kind,
+                value,
+                exits: vec![],
+            }),
             close: None,
         });
         let result = body(self);
-        self.tries.pop();
+        let region = self.tries.pop();
         result?;
+        let exits = region.and_then(|region| region.finally).expect("the region opened above").exits;
+        // How the shared one can go on.
+        let mut ways = Vec::new();
         if self.reachable {
             self.emit(Op::TryExit(1));
-            self.finally_statements(finally)?;
-            self.jump_if_reachable(after);
+            if small {
+                self.finally_statements(finally)?;
+                self.jump_if_reachable(after);
+            } else {
+                self.enter_finally(entry, kind, Finally::DONE);
+                ways.push((Finally::DONE, after));
+            }
         }
         let thrown = self.reg();
         self.open_with(handler, vec![(thrown, Type::Value)]);
         self.live.clear();
-        let slot = self.hidden_local(thrown);
-        self.finally_statements(finally)?;
-        if self.reachable {
-            let value = self.emit(Op::LocalGet(slot));
-            self.seal(Terminator::Throw(value));
+        self.emit(Op::LocalInit(value, thrown));
+        let throw = if small {
+            self.finally_statements(finally)?;
+            let throw = self.block();
+            self.jump_if_reachable(throw).then_some(throw)
+        } else {
+            self.enter_finally(entry, kind, Finally::THROWN);
+            let throw = self.block();
+            ways.push((Finally::THROWN, throw));
+            Some(throw)
+        };
+        if let Some(throw) = throw {
+            self.open(throw);
+            let thrown = self.emit(Op::LocalGet(value));
+            self.seal(Terminator::Throw(thrown));
+        }
+        let first = ways.len();
+        for at in 0..exits.len() {
+            ways.push((Finally::EXITS + at, self.block()));
+        }
+        if !ways.is_empty() {
+            self.open(entry);
+            self.finally_statements(finally)?;
+            let exits = exits.into_iter().zip(ways[first..].iter().map(|way| way.1).collect::<Vec<_>>());
+            if self.reachable {
+                let how = self.emit(Op::TypedGet(kind, Type::Number));
+                let target = |block| Target { block, args: vec![] };
+                let default = target(ways.pop().expect("not empty").1);
+                let cases = ways.into_iter().map(|(way, block)| (Case::Number(way as f64), target(block))).collect();
+                self.seal(Terminator::Switch { value: how, cases, default });
+                for (exit, way) in exits {
+                    self.open(way);
+                    self.leave(exit, Some(value))?;
+                }
+            }
         }
         self.completion = None;
         self.open(after);
         Ok(())
     }
 
-    /// Leaves the `try` regions above the first `keep`, innermost first, running each
-    /// one's `finally`. Stops early if a `finally` never completes.
-    fn leave_tries(&mut self, keep: usize) -> Result<()> {
+    /// Jumps to the `finally` at `entry`, to go on after it as `how` says.
+    fn enter_finally(&mut self, entry: BlockId, kind: u32, how: usize) {
+        let how = self.emit(Op::ConstNumber(how as f64));
+        self.emit(Op::TypedSet(kind, how));
+        self.jump_if_reachable(entry);
+    }
+
+    /// Goes to `exit`, out of the `try` regions on the way, innermost first. The first with
+    /// a `finally` runs that, and goes on from there. A returned value is in local `value`.
+    fn leave(&mut self, exit: Exit, value: Option<u32>) -> Result<()> {
+        let keep = match exit {
+            Exit::Return(_) => 0,
+            Exit::Jump { keep, .. } => keep,
+        };
         let mut left = Vec::new();
         let mut result = Ok(());
         while self.tries.len() > keep && self.reachable {
-            let region = self.tries.pop().expect("a region above keep");
+            let mut region = self.tries.pop().expect("a region above keep");
             match region.close {
                 Some(Close::Sync(heads)) => self.close_iterator(heads),
                 Some(Close::Async(iterator)) => {
                     self.emit(Op::TryExit(1));
-                    self.async_close(iterator)?;
+                    result = self.async_close(iterator);
                 }
                 None => {
                     self.emit(Op::TryExit(1));
                 }
             }
-            if let Some((finally, scopes, loops)) = &region.finally {
+            if let Some(finally) = &mut region.finally
+                && finally.copies > 0
+            {
+                finally.copies -= 1;
                 self.live.clear();
                 // Not the bindings and loops of the code that leaves.
-                let inner = self.scopes.split_off(*scopes);
-                let left = self.loops.split_off(*loops);
-                result = self.finally_statements(finally);
-                self.scopes.extend(inner);
-                self.loops.extend(left);
+                let scopes = self.scopes.split_off(finally.scopes);
+                let loops = self.loops.split_off(finally.loops);
+                result = self.finally_statements(&finally.block);
+                self.scopes.extend(scopes);
+                self.loops.extend(loops);
+            } else if let Some(finally) = &mut region.finally {
+                if let Some(value) = value
+                    && value != finally.value
+                    && matches!(exit, Exit::Return(_))
+                {
+                    let value = self.emit(Op::LocalGet(value));
+                    self.emit(Op::LocalInit(finally.value, value));
+                }
+                let at = finally.exits.iter().position(|known| *known == exit).unwrap_or_else(|| {
+                    finally.exits.push(exit.clone());
+                    finally.exits.len() - 1
+                });
+                self.enter_finally(finally.entry, finally.kind, Finally::EXITS + at);
             }
             left.push(region);
             if result.is_err() {
@@ -7489,7 +7640,22 @@ impl<'a> Builder<'a> {
         }
         // The regions are still open on the paths that don't take this exit.
         self.tries.extend(left.into_iter().rev());
-        result
+        result?;
+        if !self.reachable {
+            return Ok(());
+        }
+        match (exit, value) {
+            (Exit::Jump { block, .. }, _) => {
+                self.jump_if_reachable(block);
+            }
+            (Exit::Return(at), Some(value)) => {
+                self.loc = at.unwrap_or(self.loc);
+                let value = self.emit(Op::LocalGet(value));
+                self.finish_return(value)?;
+            }
+            (Exit::Return(_), None) => unreachable!("a return has a value"),
+        }
+        Ok(())
     }
 
     /// Closes a `for...of` loop's iterator, unless it loops over an array. A plain `Set`
@@ -9214,37 +9380,32 @@ impl<'a> Builder<'a> {
     /// `return value`, from where the lowering is: through every `finally` on the way out.
     /// A generator's frame returns its last iterator result, `done` true.
     fn return_value(&mut self, reg: Reg) -> Result<()> {
-        if let Some(promise) = self.async_promise {
-            // Out through every `finally` and the body's own `try`: then the promise
-            // resolves with the value, and the frame returns it (to the caller, or to
-            // whoever resumed it, which ignores it). An async generator completes its
-            // request instead.
-            let slot = self.hidden_local(reg);
-            self.leave_tries(0)?;
-            if self.reachable {
-                let value = self.emit(Op::LocalGet(slot));
-                self.async_settle(AsyncOp::Resolve, promise, value);
+        if self.tries.is_empty() {
+            return self.finish_return(reg);
+        }
+        // What is on the way out runs first, and may split blocks: the value waits in a local.
+        let slot = match self.tries.last() {
+            Some(TryRegion { finally: Some(finally), close: None }) => {
+                let slot = finally.value;
+                self.emit(Op::LocalInit(slot, reg));
+                slot
             }
+            _ => self.hidden_local(reg),
+        };
+        self.leave(Exit::Return(self.derived_ctor.then_some(self.loc)), Some(slot))
+    }
+
+    /// Returns `reg`, with every `try` region left. An async function's promise resolves with
+    /// it, and the frame returns it (to the caller, or to whoever resumed it, which ignores
+    /// it); an async generator completes its request instead.
+    fn finish_return(&mut self, reg: Reg) -> Result<()> {
+        if let Some(promise) = self.async_promise {
+            self.async_settle(AsyncOp::Resolve, promise, reg);
             return Ok(());
         }
-        let at = self.loc;
-        if self.tries.is_empty() {
-            let reg = if self.derived_ctor { self.derived_result(reg)? } else { reg };
-            let reg = if self.meta.generator { self.iterator_result(reg, true) } else { reg };
-            self.seal(Terminator::Return(reg));
-        } else {
-            // Every `finally` on the way out runs first, and may split blocks: the value
-            // waits in a local.
-            let slot = self.hidden_local(reg);
-            self.leave_tries(0)?;
-            if self.reachable {
-                self.loc = at;
-                let value = self.emit(Op::LocalGet(slot));
-                let value = if self.derived_ctor { self.derived_result(value)? } else { value };
-                let value = if self.meta.generator { self.iterator_result(value, true) } else { value };
-                self.seal(Terminator::Return(value));
-            }
-        }
+        let reg = if self.derived_ctor { self.derived_result(reg)? } else { reg };
+        let reg = if self.meta.generator { self.iterator_result(reg, true) } else { reg };
+        self.seal(Terminator::Return(reg));
         Ok(())
     }
 

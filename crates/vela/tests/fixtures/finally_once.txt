@@ -1,0 +1,111 @@
+fall1 rounds 1x,in,f5,1,f4,t,f,f3,f2,f1,next,1y,in,f5,1,f4,t,f,f3,f2,f1,next,round,1x,in,f5,1,f4,t,f,f3,f2,f1,next,1y,in,f5,1,f4,t,f,f3,f2,f1,next,round
+fall2 rounds 1x,in,f5,1,f4,t,f,f3,f2,f1,next,1y,in,f5,1,f4,t,f,f3,f2,f1,next,round,1x,in,f5,1,f4,t,f,f3,f2,f1,next,1y,in,f5,1,f4,t,f,f3,f2,f1,next,round
+fall3 rounds 1x,in,f5,1,f4,t,f,f3,f2,f1,next,1y,in,f5,1,f4,t,f,f3,f2,f1,next,round,1x,in,f5,1,f4,t,f,f3,f2,f1,next,1y,in,f5,1,f4,t,f,f3,f2,f1,next,round
+fall4 rounds 1x,in,f5,1,f4,t,f,f3,f2,f1,next,1y,in,f5,1,f4,t,f,f3,f2,f1,next,round,1x,in,f5,1,f4,t,f,f3,f2,f1,next,1y,in,f5,1,f4,t,f,f3,f2,f1,next,round
+fall5 rounds 1x,in,f5,1,f4,t,f,f3,f2,f1,next,1y,in,f5,1,f4,t,f,f3,f2,f1,next,round,1x,in,f5,1,f4,t,f,f3,f2,f1,next,1y,in,f5,1,f4,t,f,f3,f2,f1,next,round
+return1 r1 1x,f1
+return2 r2 1x,f2,f1
+return3 r3 1x,f3,f2,f1
+return4 r4 1x,f4,t,f,f3,f2,f1
+return5 r5 1x,f5,1,f4,t,f,f3,f2,f1
+break1 out 1x,f1
+break2 out 1x,f2,f1
+break3 rounds 1x,f3,f2,f1,round,1x,f3,f2,f1,round
+break4 out 1x,f4,t,f,f3,f2,f1
+break5 rounds 1x,f5,1,f4,t,f,f3,f2,f1,round,1x,f5,1,f4,t,f,f3,f2,f1,round
+next1 rounds 1x,f1,1y,f1,round,1x,f1,1y,f1,round
+next2 rounds 1x,f2,f1,1x,f2,f1
+next3 rounds 1x,f3,f2,f1,1y,f3,f2,f1,round,1x,f3,f2,f1,1y,f3,f2,f1,round
+next4 rounds 1x,f4,t,f,f3,f2,f1,1x,f4,t,f,f3,f2,f1
+next5 rounds 1x,f5,1,f4,t,f,f3,f2,f1,1y,f5,1,f4,t,f,f3,f2,f1,round,1x,f5,1,f4,t,f,f3,f2,f1,1y,f5,1,f4,t,f,f3,f2,f1,round
+throw1 threw t1 1x,f1
+throw2 caught 1x,c2 t2,f2,f1
+throw3 caught 1x,f3,c2 t3,f2,f1
+throw4 caught 1x,c4 t4,f4,t,f,f3,f2,f1,next,1y,c4 t4,f4,t,f,f3,c2 again,f2,f1
+throw5 caught 1x,f5,1,c4 t5,f4,t,f,f3,f2,f1,next,1y,f5,1,c4 t5,f4,t,f,f3,c2 again,f2,f1
+returnOver 2
+returnOverThrow 2
+givenUp first
+throwGivenUp threw first
+throwOver threw second
+valueFirst 1
+object { n: 2 }
+closures [ 0, 0, 10, 2, 20 ]
+loop 25
+labelled [ 'f', 'after' ]
+undefinedValue undefined
+inSwitch [ 'f' ]
+many [
+  'f', 'a',
+  'f', 'b',
+  'f', 'caught c',
+  'f', 'd',
+  'f', 'end',
+  'f', 'e5',
+  'f', 'e6'
+]
+crowded 0 a one0,two0
+crowded 1 b one0,two0
+crowded 2 c one0,two0
+crowded 3 d one0,two0
+crowded 4 e one0,two0
+crowded 5 f one0,two0
+crowded 6 g one0,two0
+crowded 7 h one0,two0
+crowded 8 i one0,two0
+crowded 9 j one0,two0
+crowded 10 end one0,two0
+crowded 11 end one0,two0,one1,two1
+crowded 12 k one0,two0
+crowded 13 threw l one0,two0
+crowded 14 end one0,two0
+crowded 15 end in,one0,two0,after,in,one1,two1,after
+iterators return ab inner,close b,outer,close a
+iterators break done inner,close b,outer,close a
+iterators throw threw ab inner,close b,outer,close a
+iterators fall later inner,close b,outer,close a
+generator next [{"value":1,"done":false},{"value":2,"done":false},{"value":"held","done":false},{"value":"end","done":true},{"done":true}] start,got a,f1,sent c,f2
+generator return [{"value":1,"done":false},{"value":"held","done":false},{"value":"a","done":true},{"done":true},{"done":true}] start,f1,sent b,f2
+generator throw [{"value":1,"done":false},{"value":"held","done":false},"threw a",{"done":true},{"done":true}] start,f1,sent b,f2
+overrides [{"value":"mine","done":true},{"done":true}]
+delegates [{"value":"held","done":false},{"done":true},{"done":true}] start,f1,sent s,f2,outside
+derived [ true, 1 ]
+derived refuses TypeError true
+through 1
+through 2
+through [
+  '    at thrower finally_once.cjs:163:28)',
+  '    at through finally_once.cjs:164:34)',
+  '    at Object.<anonymous> finally_once.cjs:166:44)'
+]
+inside 1
+inside [
+  '    at inside finally_once.cjs:165:60)',
+  '    at Object.<anonymous> finally_once.cjs:166:44)'
+]
+1; try { 2; } finally { 3; } 2
+1; try { 2; throw 4; } catch { 5; } finally { 6; } 5
+for (var i = 0; i < 2; i++) { try { 7; continue; } finally { 8; } } 7
+a: { 1; try { 9; break a; } finally { 10; } } 9
+do { 1; try { 2; } finally { 3; break; } } while (false) 3
+in a finally [ 11, 6, 0, 13 ]
+in a finally threw 11
+in a finally threw 6
+in a finally threw 0
+deep [
+  0,      0,
+  0,      37,
+  'over', 'over',
+  'over'
+]
+deep threw 0
+deep threw 0
+deep threw 0
+async fall gave end t1,f1,f2,after,t2,f1,f2,after
+async return gave value t1,f1,f2
+async throw threw thrown t1,f1,f2
+async break gave end t1,f1,f2
+async next gave end t1,f1,f2,t2,f1,f2
+async generator [{"value":1,"done":false},{"value":"held","done":false},{"value":"r","done":true},{"done":true}] f1,f2
+for await 1,f1
+ticks 0,f,1,r,g,2,h,3,4,5
