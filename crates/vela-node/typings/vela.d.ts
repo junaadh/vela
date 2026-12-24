@@ -579,6 +579,19 @@ declare module 'vela:node/fs' {
   export function rmSync(path: string, maxRetries: number, recursive: boolean, retryDelay: number): number;
 }
 
+declare module 'vela:node/encoding' {
+  // The decoders under `TextDecoder` but UTF-8's (Node's `internalBinding('icu')` and its
+  // single-byte decoder). `undefined` is an error of the data.
+  /** The bytes in the single-byte encoding `table` (`SingleByte` in internal/encoding). */
+  export function decodeSingleByte(table: number, view: Uint8Array, fatal: boolean): string | undefined;
+  /** A whole input in another encoding (`Legacy` in internal/encoding). */
+  export function decodeAll(encoding: number, view: Uint8Array, fatal: boolean, ignoreBom: boolean): string | undefined;
+  /** A decoder for a stream in `encoding`, never 0; a `decodeChunk` with `flush` lets it go. */
+  export function openDecoder(encoding: number, fatal: boolean, ignoreBom: boolean): number;
+  /** The next chunk of the stream `handle` decodes. */
+  export function decodeChunk(handle: number, view: Uint8Array, flush: boolean): string | undefined;
+}
+
 declare module 'vela:node/buffer' {
   // Node's `internalBinding('buffer')` (src/node_buffer.cc, src/string_bytes.cc): the
   // byte work, in place on a Uint8Array. `encoding` is Node's number for it

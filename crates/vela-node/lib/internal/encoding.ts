@@ -3,6 +3,7 @@
 
 import { decodeUtf8, encodeUtf8, isUtf8, stringLengthUtf8, write } from 'vela:node/buffer';
 import { nativeError, utf8Slice } from 'vela:node/buffer_binding';
+import { decodeAll, decodeChunk, decodeSingleByte, openDecoder } from 'vela:node/encoding';
 import { FastBuffer } from 'node:internal/buffer';
 import { codes } from 'node:internal/errors';
 import {
@@ -31,7 +32,6 @@ const {
   ObjectSetPrototypeOf,
   ObjectValues,
   SafeMap,
-  StringFromCharCode,
   TypedArrayPrototypeGetLength,
   TypedArrayPrototypeGetBuffer,
   TypedArrayPrototypeGetByteOffset,
@@ -53,14 +53,7 @@ const CONVERTER_FLAGS_IGNORE_BOM = 0x4;
 
 const empty = new FastBuffer();
 
-// WHATWG windows-1252 mapping for 0x80..0x9F (all other bytes 0x00..0xFF map 1:1).
-const WINDOWS_1252_80_9F = [
-  0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
-  0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
-  0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
-  0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
-];
-
+// The labels of the Encoding Standard, as Node's table has them.
 const encodings: Map<string, string> = new SafeMap([
   ['unicode-1-1-utf-8', 'utf-8'],
   ['unicode11utf8', 'utf-8'],
@@ -68,6 +61,128 @@ const encodings: Map<string, string> = new SafeMap([
   ['utf8', 'utf-8'],
   ['utf-8', 'utf-8'],
   ['x-unicode20utf8', 'utf-8'],
+  ['866', 'ibm866'],
+  ['cp866', 'ibm866'],
+  ['csibm866', 'ibm866'],
+  ['ibm866', 'ibm866'],
+  ['csisolatin2', 'iso-8859-2'],
+  ['iso-8859-2', 'iso-8859-2'],
+  ['iso-ir-101', 'iso-8859-2'],
+  ['iso8859-2', 'iso-8859-2'],
+  ['iso88592', 'iso-8859-2'],
+  ['iso_8859-2', 'iso-8859-2'],
+  ['iso_8859-2:1987', 'iso-8859-2'],
+  ['l2', 'iso-8859-2'],
+  ['latin2', 'iso-8859-2'],
+  ['csisolatin3', 'iso-8859-3'],
+  ['iso-8859-3', 'iso-8859-3'],
+  ['iso-ir-109', 'iso-8859-3'],
+  ['iso8859-3', 'iso-8859-3'],
+  ['iso88593', 'iso-8859-3'],
+  ['iso_8859-3', 'iso-8859-3'],
+  ['iso_8859-3:1988', 'iso-8859-3'],
+  ['l3', 'iso-8859-3'],
+  ['latin3', 'iso-8859-3'],
+  ['csisolatin4', 'iso-8859-4'],
+  ['iso-8859-4', 'iso-8859-4'],
+  ['iso-ir-110', 'iso-8859-4'],
+  ['iso8859-4', 'iso-8859-4'],
+  ['iso88594', 'iso-8859-4'],
+  ['iso_8859-4', 'iso-8859-4'],
+  ['iso_8859-4:1988', 'iso-8859-4'],
+  ['l4', 'iso-8859-4'],
+  ['latin4', 'iso-8859-4'],
+  ['csisolatincyrillic', 'iso-8859-5'],
+  ['cyrillic', 'iso-8859-5'],
+  ['iso-8859-5', 'iso-8859-5'],
+  ['iso-ir-144', 'iso-8859-5'],
+  ['iso8859-5', 'iso-8859-5'],
+  ['iso88595', 'iso-8859-5'],
+  ['iso_8859-5', 'iso-8859-5'],
+  ['iso_8859-5:1988', 'iso-8859-5'],
+  ['arabic', 'iso-8859-6'],
+  ['asmo-708', 'iso-8859-6'],
+  ['csiso88596e', 'iso-8859-6'],
+  ['csiso88596i', 'iso-8859-6'],
+  ['csisolatinarabic', 'iso-8859-6'],
+  ['ecma-114', 'iso-8859-6'],
+  ['iso-8859-6', 'iso-8859-6'],
+  ['iso-8859-6-e', 'iso-8859-6'],
+  ['iso-8859-6-i', 'iso-8859-6'],
+  ['iso-ir-127', 'iso-8859-6'],
+  ['iso8859-6', 'iso-8859-6'],
+  ['iso88596', 'iso-8859-6'],
+  ['iso_8859-6', 'iso-8859-6'],
+  ['iso_8859-6:1987', 'iso-8859-6'],
+  ['csisolatingreek', 'iso-8859-7'],
+  ['ecma-118', 'iso-8859-7'],
+  ['elot_928', 'iso-8859-7'],
+  ['greek', 'iso-8859-7'],
+  ['greek8', 'iso-8859-7'],
+  ['iso-8859-7', 'iso-8859-7'],
+  ['iso-ir-126', 'iso-8859-7'],
+  ['iso8859-7', 'iso-8859-7'],
+  ['iso88597', 'iso-8859-7'],
+  ['iso_8859-7', 'iso-8859-7'],
+  ['iso_8859-7:1987', 'iso-8859-7'],
+  ['sun_eu_greek', 'iso-8859-7'],
+  ['csiso88598e', 'iso-8859-8'],
+  ['csisolatinhebrew', 'iso-8859-8'],
+  ['hebrew', 'iso-8859-8'],
+  ['iso-8859-8', 'iso-8859-8'],
+  ['iso-8859-8-e', 'iso-8859-8'],
+  ['iso-ir-138', 'iso-8859-8'],
+  ['iso8859-8', 'iso-8859-8'],
+  ['iso88598', 'iso-8859-8'],
+  ['iso_8859-8', 'iso-8859-8'],
+  ['iso_8859-8:1988', 'iso-8859-8'],
+  ['visual', 'iso-8859-8'],
+  ['csiso88598i', 'iso-8859-8-i'],
+  ['iso-8859-8-i', 'iso-8859-8-i'],
+  ['logical', 'iso-8859-8-i'],
+  ['csisolatin6', 'iso-8859-10'],
+  ['iso-8859-10', 'iso-8859-10'],
+  ['iso-ir-157', 'iso-8859-10'],
+  ['iso8859-10', 'iso-8859-10'],
+  ['iso885910', 'iso-8859-10'],
+  ['l6', 'iso-8859-10'],
+  ['latin6', 'iso-8859-10'],
+  ['iso-8859-13', 'iso-8859-13'],
+  ['iso8859-13', 'iso-8859-13'],
+  ['iso885913', 'iso-8859-13'],
+  ['iso-8859-14', 'iso-8859-14'],
+  ['iso8859-14', 'iso-8859-14'],
+  ['iso885914', 'iso-8859-14'],
+  ['csisolatin9', 'iso-8859-15'],
+  ['iso-8859-15', 'iso-8859-15'],
+  ['iso8859-15', 'iso-8859-15'],
+  ['iso885915', 'iso-8859-15'],
+  ['iso_8859-15', 'iso-8859-15'],
+  ['l9', 'iso-8859-15'],
+  ['iso-8859-16', 'iso-8859-16'],
+  ['cskoi8r', 'koi8-r'],
+  ['koi', 'koi8-r'],
+  ['koi8', 'koi8-r'],
+  ['koi8-r', 'koi8-r'],
+  ['koi8_r', 'koi8-r'],
+  ['koi8-ru', 'koi8-u'],
+  ['koi8-u', 'koi8-u'],
+  ['csmacintosh', 'macintosh'],
+  ['mac', 'macintosh'],
+  ['macintosh', 'macintosh'],
+  ['x-mac-roman', 'macintosh'],
+  ['dos-874', 'windows-874'],
+  ['iso-8859-11', 'windows-874'],
+  ['iso8859-11', 'windows-874'],
+  ['iso885911', 'windows-874'],
+  ['tis-620', 'windows-874'],
+  ['windows-874', 'windows-874'],
+  ['cp1250', 'windows-1250'],
+  ['windows-1250', 'windows-1250'],
+  ['x-cp1250', 'windows-1250'],
+  ['cp1251', 'windows-1251'],
+  ['windows-1251', 'windows-1251'],
+  ['x-cp1251', 'windows-1251'],
   ['ansi_x3.4-1968', 'windows-1252'],
   ['ascii', 'windows-1252'],
   ['cp1252', 'windows-1252'],
@@ -85,6 +200,79 @@ const encodings: Map<string, string> = new SafeMap([
   ['us-ascii', 'windows-1252'],
   ['windows-1252', 'windows-1252'],
   ['x-cp1252', 'windows-1252'],
+  ['cp1253', 'windows-1253'],
+  ['windows-1253', 'windows-1253'],
+  ['x-cp1253', 'windows-1253'],
+  ['cp1254', 'windows-1254'],
+  ['csisolatin5', 'windows-1254'],
+  ['iso-8859-9', 'windows-1254'],
+  ['iso-ir-148', 'windows-1254'],
+  ['iso8859-9', 'windows-1254'],
+  ['iso88599', 'windows-1254'],
+  ['iso_8859-9', 'windows-1254'],
+  ['iso_8859-9:1989', 'windows-1254'],
+  ['l5', 'windows-1254'],
+  ['latin5', 'windows-1254'],
+  ['windows-1254', 'windows-1254'],
+  ['x-cp1254', 'windows-1254'],
+  ['cp1255', 'windows-1255'],
+  ['windows-1255', 'windows-1255'],
+  ['x-cp1255', 'windows-1255'],
+  ['cp1256', 'windows-1256'],
+  ['windows-1256', 'windows-1256'],
+  ['x-cp1256', 'windows-1256'],
+  ['cp1257', 'windows-1257'],
+  ['windows-1257', 'windows-1257'],
+  ['x-cp1257', 'windows-1257'],
+  ['cp1258', 'windows-1258'],
+  ['windows-1258', 'windows-1258'],
+  ['x-cp1258', 'windows-1258'],
+  ['x-mac-cyrillic', 'x-mac-cyrillic'],
+  ['x-mac-ukrainian', 'x-mac-cyrillic'],
+  ['chinese', 'gbk'],
+  ['csgb2312', 'gbk'],
+  ['csiso58gb231280', 'gbk'],
+  ['gb2312', 'gbk'],
+  ['gb_2312', 'gbk'],
+  ['gb_2312-80', 'gbk'],
+  ['gbk', 'gbk'],
+  ['iso-ir-58', 'gbk'],
+  ['x-gbk', 'gbk'],
+  ['gb18030', 'gb18030'],
+  ['big5', 'big5'],
+  ['big5-hkscs', 'big5'],
+  ['cn-big5', 'big5'],
+  ['csbig5', 'big5'],
+  ['x-x-big5', 'big5'],
+  ['cseucpkdfmtjapanese', 'euc-jp'],
+  ['euc-jp', 'euc-jp'],
+  ['x-euc-jp', 'euc-jp'],
+  ['csiso2022jp', 'iso-2022-jp'],
+  ['iso-2022-jp', 'iso-2022-jp'],
+  ['csshiftjis', 'shift_jis'],
+  ['ms932', 'shift_jis'],
+  ['ms_kanji', 'shift_jis'],
+  ['shift-jis', 'shift_jis'],
+  ['shift_jis', 'shift_jis'],
+  ['sjis', 'shift_jis'],
+  ['windows-31j', 'shift_jis'],
+  ['x-sjis', 'shift_jis'],
+  ['cseuckr', 'euc-kr'],
+  ['csksc56011987', 'euc-kr'],
+  ['euc-kr', 'euc-kr'],
+  ['iso-ir-149', 'euc-kr'],
+  ['korean', 'euc-kr'],
+  ['ks_c_5601-1987', 'euc-kr'],
+  ['ks_c_5601-1989', 'euc-kr'],
+  ['ksc5601', 'euc-kr'],
+  ['ksc_5601', 'euc-kr'],
+  ['windows-949', 'euc-kr'],
+  ['csiso2022kr', 'replacement'],
+  ['hz-gb-2312', 'replacement'],
+  ['iso-2022-cn', 'replacement'],
+  ['iso-2022-cn-ext', 'replacement'],
+  ['iso-2022-kr', 'replacement'],
+  ['replacement', 'replacement'],
   ['unicodefffe', 'utf-16be'],
   ['utf-16be', 'utf-16be'],
   ['csunicode', 'utf-16le'],
@@ -94,7 +282,30 @@ const encodings: Map<string, string> = new SafeMap([
   ['unicodefeff', 'utf-16le'],
   ['utf-16le', 'utf-16le'],
   ['utf-16', 'utf-16le'],
+  ['x-user-defined', 'x-user-defined'],
 ]);
+
+// The host's numbers (src/encoding.rs). `SingleByte`: the order of the tables that
+// tools/encoding-tables.cjs writes.
+const SingleByte: Map<string, number> = new SafeMap([
+  ['ibm866', 0], ['iso-8859-2', 1], ['iso-8859-3', 2], ['iso-8859-4', 3], ['iso-8859-5', 4],
+  ['iso-8859-6', 5], ['iso-8859-7', 6], ['iso-8859-8', 7], ['iso-8859-8-i', 7], ['iso-8859-10', 8],
+  ['iso-8859-13', 9], ['iso-8859-14', 10], ['iso-8859-15', 11], ['iso-8859-16', 12], ['koi8-r', 13],
+  ['koi8-u', 14], ['macintosh', 15], ['windows-874', 16], ['windows-1250', 17], ['windows-1251', 18],
+  ['windows-1252', 19], ['windows-1253', 20], ['windows-1254', 21], ['windows-1255', 22],
+  ['windows-1256', 23], ['windows-1257', 24], ['windows-1258', 25], ['x-mac-cyrillic', 26],
+  ['x-user-defined', 27],
+]);
+
+// The other encodings but UTF-8; GBK's decoder is gb18030's.
+const Legacy: Map<string, number> = new SafeMap([
+  ['gbk', 0], ['gb18030', 0], ['big5', 1], ['euc-jp', 2], ['iso-2022-jp', 3], ['shift_jis', 4],
+  ['euc-kr', 5], ['utf-16le', 6], ['utf-16be', 7],
+]);
+
+// Node makes one fatal decoder for `iso-8859-8` and `iso-8859-8-i`, whose error names the
+// encoding that asked for it first.
+let fatalHebrew: string | undefined;
 
 function trimAsciiWhitespace(label: string): string {
   let s = 0;
@@ -124,77 +335,20 @@ function getEncodingFromLabel(label: string): string | undefined {
   return encodings.get(trimAsciiWhitespace(StringPrototypeToLowerCase(label)));
 }
 
+/** Node's converters throw this in C++. */
+function invalidData(encoding: string): Error {
+  return nativeError(TypeError, 'ERR_ENCODING_INVALID_ENCODED_DATA',
+                     `The encoded data was not valid for encoding ${encoding}`);
+}
+
 function decodeUTF8(bytes: Uint8Array, ignoreBom: boolean, fatal: boolean): string {
   const len = bytes.length;
   let i = 0;
   if (!ignoreBom && len >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
     i = 3;
   }
-  if (fatal && !isUtf8(bytes)) throw new ERR_ENCODING_INVALID_ENCODED_DATA('utf-8', 0);
+  if (fatal && !isUtf8(bytes)) throw invalidData('utf-8');
   return utf8Slice(bytes, i, len);
-}
-
-function decodeWindows1252(bytes: Uint8Array): string {
-  let result = '';
-  for (let i = 0; i < bytes.length; i++) {
-    const b = bytes[i];
-    if (b >= 0x80 && b <= 0x9f) {
-      result += StringFromCharCode(WINDOWS_1252_80_9F[b - 0x80]);
-    } else {
-      result += StringFromCharCode(b);
-    }
-  }
-  return result;
-}
-
-function decodeUTF16(
-  bytes: Uint8Array,
-  bigEndian: boolean,
-  ignoreBom: boolean,
-  fatal: boolean,
-  encodingName: string,
-): string {
-  const len = bytes.length;
-  let i = 0;
-  let result = '';
-  let seenFirst = ignoreBom;
-
-  while (i + 1 < len) {
-    const unit = bigEndian
-      ? (bytes[i] << 8) | bytes[i + 1]
-      : bytes[i] | (bytes[i + 1] << 8);
-    i += 2;
-    if (!seenFirst) {
-      seenFirst = true;
-      if (unit === 0xfeff) continue;
-    }
-    if (unit >= 0xd800 && unit <= 0xdbff) {
-      if (i + 1 < len) {
-        const next = bigEndian
-          ? (bytes[i] << 8) | bytes[i + 1]
-          : bytes[i] | (bytes[i + 1] << 8);
-        if (next >= 0xdc00 && next <= 0xdfff) {
-          i += 2;
-          result += StringFromCharCode(unit, next);
-          continue;
-        }
-      }
-      if (fatal) throw new ERR_ENCODING_INVALID_ENCODED_DATA(encodingName, 0);
-      result += '\ufffd';
-      continue;
-    }
-    if (unit >= 0xdc00 && unit <= 0xdfff) {
-      if (fatal) throw new ERR_ENCODING_INVALID_ENCODED_DATA(encodingName, 0);
-      result += '\ufffd';
-      continue;
-    }
-    result += StringFromCharCode(unit);
-  }
-  if (i < len) {
-    if (fatal) throw new ERR_ENCODING_INVALID_ENCODED_DATA(encodingName, 0);
-    result += '\ufffd';
-  }
-  return result;
 }
 
 type InspectFn = (obj: unknown, opts?: Record<string, unknown>) => string;
@@ -277,6 +431,11 @@ class TextDecoder {
   #ignoreBOM: boolean;
   #bomSeen = false;
   #chunk: Uint8Array | null = null;
+  // Which decoder, if not UTF-8's: a number of `SingleByte` or of `Legacy`, else -1.
+  #singleByte = -1;
+  #legacy = -1;
+  // The host's decoder of the stream under way, or 0.
+  #stream = 0;
 
   constructor(encoding = 'utf-8', options: TextDecoderOptions | null = kEmptyObject as TextDecoderOptions) {
     const label = `${encoding}`;
@@ -297,6 +456,19 @@ class TextDecoder {
     this.#flags = flags;
     this.#fatal = Boolean(options?.fatal);
     this.#ignoreBOM = Boolean(options?.ignoreBOM);
+
+    if (enc !== 'utf-8') {
+      const table = SingleByte.get(enc);
+      if (table !== undefined) {
+        this.#singleByte = table;
+        if (this.#fatal && table === 7) fatalHebrew ??= enc;
+      } else {
+        const legacy = Legacy.get(enc);
+        // `replacement`: a label of the standard with no decoder.
+        if (legacy === undefined) throw new ERR_ENCODING_NOT_SUPPORTED(enc);
+        this.#legacy = legacy;
+      }
+    }
   }
 
   get encoding(): string {
@@ -325,104 +497,86 @@ class TextDecoder {
     }
     validateObject(options, 'options', kValidateObjectAllowObjectsAndNull);
 
+    // A single byte is a character: nothing is kept, and there is no byte order mark.
+    if (this.#singleByte >= 0) return this.#decodeSingleByte(parseInput(input));
+
     const stream = Boolean(options?.stream);
     // Node's C++ words this its own way where that gets the input first.
-    if (this.#encoding !== 'windows-1252' && !(this.#encoding === 'utf-8' && stream) &&
-        !isAnyArrayBuffer(input) && !isArrayBufferView(input)) {
+    if (!(this.#legacy < 0 && stream) && !isAnyArrayBuffer(input) && !isArrayBufferView(input)) {
       throw nativeError(TypeError, 'ERR_INVALID_ARG_TYPE',
-                        `The "${this.#encoding === 'utf-8' ? 'list' : 'input'}" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.`);
+                        `The "${this.#legacy < 0 ? 'list' : 'input'}" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.`);
     }
     const u0 = parseInput(input);
 
-    if (this.#encoding === 'windows-1252') {
-      return decodeWindows1252(u0);
+    if (this.#legacy >= 0) return this.#decodeLegacy(u0, stream);
+
+    const chunk = this.#chunk;
+    const ignoreBom = this.#ignoreBOM || this.#bomSeen;
+    if (!stream) {
+      this.#bomSeen = false;
+      if (!chunk) return decodeUTF8(u0, ignoreBom, this.#fatal);
     }
 
-    if (this.#encoding === 'utf-8') {
-      const chunk = this.#chunk;
-      const ignoreBom = this.#ignoreBOM || this.#bomSeen;
-      if (!stream) {
-        this.#bomSeen = false;
-        if (!chunk) return decodeUTF8(u0, ignoreBom, this.#fatal);
+    let u = u0;
+    if (u.length === 0 && stream) return '';
+    let prefix: Uint8Array | undefined;
+    if (chunk) {
+      const merged = mergePrefixUtf8(u, chunk);
+      if (u.length < 3) {
+        u = merged;
+      } else {
+        prefix = merged;
+        const add = prefix.length - chunk.length;
+        if (add > 0) u = u.subarray(add);
       }
-
-      let u = u0;
-      if (u.length === 0 && stream) return '';
-      let prefix: Uint8Array | undefined;
-      if (chunk) {
-        const merged = mergePrefixUtf8(u, chunk);
-        if (u.length < 3) {
-          u = merged;
-        } else {
-          prefix = merged;
-          const add = prefix.length - chunk.length;
-          if (add > 0) u = u.subarray(add);
-        }
-        this.#chunk = null;
-      }
-
-      if (stream) {
-        const trail = unfinishedBytesUtf8(u, u.length);
-        if (trail > 0) {
-          this.#chunk = new FastBuffer(u.subarray(u.length - trail));
-          if (!prefix && trail === u.length) return '';
-          u = u.subarray(0, u.length - trail);
-        }
-      }
-
-      try {
-        const res = (prefix ? decodeUTF8(prefix, ignoreBom, this.#fatal) : '') +
-          decodeUTF8(u, ignoreBom || Boolean(prefix), this.#fatal);
-        if (stream) this.#bomSeen = true;
-        return res;
-      } catch (e) {
-        this.#chunk = null;
-        throw e;
-      }
-    }
-
-    // utf-16le / utf-16be
-    const bigEndian = this.#encoding === 'utf-16be';
-    let bytes = u0;
-    if (this.#chunk) {
-      const combined = new Uint8Array(this.#chunk.length + bytes.length);
-      combined.set(this.#chunk);
-      combined.set(bytes, this.#chunk.length);
-      bytes = combined;
       this.#chunk = null;
     }
 
     if (stream) {
-      let hold = bytes.length % 2;
-      const evenLen = bytes.length - hold;
-      if (evenLen >= 2) {
-        const lastIdx = evenLen - 2;
-        const lastUnit = bigEndian
-          ? (bytes[lastIdx] << 8) | bytes[lastIdx + 1]
-          : bytes[lastIdx] | (bytes[lastIdx + 1] << 8);
-        if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) {
-          hold += 2;
-        }
-      }
-      if (hold > 0) {
-        this.#chunk = new Uint8Array(bytes.subarray(bytes.length - hold));
-        bytes = bytes.subarray(0, bytes.length - hold);
+      const trail = unfinishedBytesUtf8(u, u.length);
+      if (trail > 0) {
+        this.#chunk = new FastBuffer(u.subarray(u.length - trail));
+        if (!prefix && trail === u.length) return '';
+        u = u.subarray(0, u.length - trail);
       }
     }
 
-    const ignoreBom = this.#ignoreBOM || this.#bomSeen;
     try {
-      const res = decodeUTF16(bytes, bigEndian, ignoreBom, this.#fatal, this.#encoding);
-      if (stream) {
-        if (bytes.length >= 2) this.#bomSeen = true;
-      } else {
-        this.#bomSeen = false;
-      }
+      const res = (prefix ? decodeUTF8(prefix, ignoreBom, this.#fatal) : '') +
+        decodeUTF8(u, ignoreBom || Boolean(prefix), this.#fatal);
+      if (stream) this.#bomSeen = true;
       return res;
     } catch (e) {
       this.#chunk = null;
       throw e;
     }
+  }
+
+  #decodeSingleByte(bytes: Uint8Array): string {
+    if (TypedArrayPrototypeGetLength(bytes) === 0) return '';
+    const text = decodeSingleByte(this.#singleByte, bytes, this.#fatal);
+    if (text === undefined) {
+      const name = this.#singleByte === 7 ? fatalHebrew as string : this.#encoding;
+      throw new ERR_ENCODING_INVALID_ENCODED_DATA(name, undefined);
+    }
+    return text;
+  }
+
+  #decodeLegacy(bytes: Uint8Array, stream: boolean): string {
+    let handle = this.#stream;
+    let text: string | undefined;
+    if (handle === 0 && !stream) {
+      text = decodeAll(this.#legacy, bytes, this.#fatal, this.#ignoreBOM);
+    } else {
+      if (handle === 0) handle = openDecoder(this.#legacy, this.#fatal, this.#ignoreBOM);
+      // The host lets the decoder go as it ends the stream, whatever it gives.
+      this.#stream = stream ? handle : 0;
+      text = decodeChunk(handle, bytes, !stream);
+    }
+    if (text === undefined) {
+      throw invalidData(this.#encoding);
+    }
+    return text;
   }
 
   [inspect](depth: number, opts: Record<string, unknown>): unknown {

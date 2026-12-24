@@ -13,6 +13,7 @@ mod crypto_cipher;
 mod crypto_x509;
 mod dgram;
 mod dns;
+mod encoding;
 mod fs;
 mod fs_watch;
 mod handles;
@@ -549,6 +550,7 @@ pub fn install(registry: &mut Registry) {
     path::install(registry);
     process_wrap::install(registry);
     crypto::install(registry);
+    encoding::install(registry);
     dgram::install(registry);
     dns::install(registry);
     fs::install(registry);

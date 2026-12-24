@@ -1270,6 +1270,13 @@ fn fixture_agrees(name: &str, expected: &str) {
     assert!(output.status.code().is_some(), "it was killed: {output:?}");
 }
 
+/// `TextDecoder`'s encodings but UTF-8: what every pair of bytes decodes to, the longer codes,
+/// and streams with their errors and what is kept after them. The expected output is Node's.
+#[test]
+fn text_decoder_decodes_what_nodes_does() {
+    fixture_agrees("text_decoder_legacy", include_str!("fixtures/text_decoder_legacy.txt"));
+}
+
 /// `URLPattern`: construction, members, matching and errors. The expected output is Node's.
 #[test]
 fn url_pattern_does_what_nodes_does() {

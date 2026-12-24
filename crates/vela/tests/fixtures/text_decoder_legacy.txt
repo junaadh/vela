@@ -1,0 +1,167 @@
+ibm866 32fc3e4f 
+iso-8859-2 b0a99cb4 
+iso-8859-3 bf6e0f48 !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding iso-8859-3 [code,errno] a5 ae be c3 d0 e3 f0
+iso-8859-4 e84a6083 
+iso-8859-5 d1a66b27 
+iso-8859-6 1573c09d !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding iso-8859-6 [code,errno] a1 a2 a3 a5 a6 a7 a8 a9 aa ab ae af b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 ba bc bd be c0 db dc dd de df f3 f4 f5 f6 f7 f8 f9 fa fb fc fd fe ff
+iso-8859-7 85cfebb9 !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding iso-8859-7 [code,errno] ae d2 ff
+iso-8859-8 6bbcf63e !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding iso-8859-8 [code,errno] a1 bf c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 ca cb cc cd ce cf d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 da db dc dd de fb fc ff
+iso-8859-8-i 6bbcf63e !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding iso-8859-8 [code,errno] a1 bf c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 ca cb cc cd ce cf d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 da db dc dd de fb fc ff
+iso-8859-10 99325234 
+iso-8859-13 8be2a286 
+iso-8859-14 91f0d920 
+iso-8859-15 91065cd9 
+iso-8859-16 a7f179b9 
+koi8-r 53877a25 
+koi8-u 2047f605 
+macintosh 98df1da8 
+windows-874 0b4a0d81 !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding windows-874 [code,errno] db dc dd de fc fd fe ff
+windows-1250 73df78af 
+windows-1251 64949279 
+windows-1252 6b8112dd 
+windows-1253 a2381f6d !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding windows-1253 [code,errno] aa d2 ff
+windows-1254 06e548fb 
+windows-1255 24641d0d !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding windows-1255 [code,errno] d9 da db dc dd de df fb fc ff
+windows-1256 0ed184ee 
+windows-1257 a3d04be4 !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding windows-1257 [code,errno] a1 a5
+windows-1258 19cad94c 
+x-mac-cyrillic 01dbae16 
+x-user-defined eb8b661f 
+gbk pairs 0d4aeeae 25082 1568
+gb18030 pairs 0d4aeeae 25082 1568
+big5 pairs 40a1274a 29042 1816
+euc-jp pairs 9ad729c7 33268 2080
+iso-2022-jp pairs 9c49e8c6 50042 3128
+shift_jis pairs 929a7a64 19516 1220
+euc-kr pairs 82a5d263 32258 2017
+utf-16le pairs 27d4fc3f 2305 145
+utf-16be pairs f3567f1b 2305 144
+euc-jp JIS X 0212 fcd819a0 3128 196
+iso-2022-jp JIS X 0208 3719573b 1500 94
+iso-2022-jp escapes dc0f9a56 2553 160
+gb18030 four bytes d6fa1413 4015 250
+gbk  ["81","30","41","$"] - / - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gbk [code] / -
+gbk  ["81 30","41","","42","$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gbk [code] / - / 42 / -
+gbk  ["81 30","30","41$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gbk [code] / 41
+gbk  ["81 30","41 42 43","$"] - / fffd 30 41 42 43 / -
+gbk  ["81 30 81","41","","42 43","$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gbk [code] / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gbk [code] / 4e05 43 / -
+gbk  ["81 30 81","41 41","$"] - / fffd 30 4e04 41 / -
+gbk  ["81 30 81","20 20 20$"] - / fffd 30 fffd 20 20 20
+gbk  ["81 30 a4","69","","$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gbk [code] / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gbk [code] / fffd
+gb18030  ["90 30","81","30","84 31","a4 37$"] - / - / 10000 / - / fffd
+gb18030  ["70 e3","","37 84","0a e3","$"] 70 / - / - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gb18030 [code] / -
+big5  ["81","20 41","87","40$"] - / fffd 20 41 / - / f266
+euc-jp  ["8f a1","20","41","$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding euc-jp [code] / 41 / -
+euc-jp  ["8f","a2","af","8e","a1$"] - / - / 2d8 / - / ff61
+euc-jp  ["8f a1","8e","$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding euc-jp [code] / -
+shift_jis  ["82","20 1a","80","88","9f$"] - / fffd 20 1c / fffd / - / 4e9c
+euc-kr  ["b0","a1 81","b0$"] - / ac00 81 / fffd
+iso-2022-jp  ["1b","24","42","30","21","1b 28 42 41$"] - / - / - / - / 4e9c / 41
+iso-2022-jp  ["1b 24","20","","41","$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding iso-2022-jp [code] / - / 41 / -
+iso-2022-jp  ["1b 24 28","20","","","41$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding iso-2022-jp [code] / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding iso-2022-jp [code] / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding iso-2022-jp [code] / 28 41
+iso-2022-jp  ["1b 24 42","1b 28 42","30 21","$"] - / fffd / 30 21 / -
+iso-2022-jp  ["1b 28 42 1b 28 4a 1b 28 49 21","21$"] fffd ff61 / ff61
+iso-2022-jp  ["1b 28 42 1b 28 42 1b 28 42 1b 28 42$"] fffd fffd
+iso-2022-jp  ["1b 28 4a 5c 7e 0a 5c","1b 28 49 21 0a 21","1b 24 40 0d 30$"] a5 203e a a5 / ff61 a 21 / d 30
+iso-2022-jp  ["0f 44 1b","1b 26","1b","$"] fffd 44 / fffd / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding iso-2022-jp [code] / -
+utf-16le  ["3d d8","41 00","42 00","$"] - / fffd 41 / 42 / -
+utf-16le  ["3d","d8 41 00","42","$"] - / fffd 41 / - / fffd
+utf-16le  ["3d d8 41 00","42","$"] fffd 41 / - / fffd
+utf-16le  ["3d d8","3d d8","42","00","$"] - / fffd / - / fffd 42 / -
+utf-16le  ["3d d8 41","00 43 00","","$"] - / fffd 41 43 / - / -
+utf-16le  ["00 dc 01$"] fffd fffd
+utf-16be  ["d8 3d","00 41","00 42","$"] - / fffd 41 / 42 / -
+gbk fatal ["81","30","41","$"] - / - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gbk [code] / 30
+gbk fatal ["81 30","41","","42","$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gbk [code] / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gbk [code] / 30 42 / -
+gbk fatal ["81 30","30","41$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gbk [code] / 30 41
+gbk fatal ["81 30","41 42 43","$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gbk [code] / 30
+gbk fatal ["81 30 81","41","","42 43","$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gbk [code] / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gbk [code] / 30 4e05 43 / -
+gbk fatal ["81 30 81","41 41","$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gbk [code] / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gbk [code]
+gbk fatal ["81 30 81","20 20 20$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gbk [code]
+gbk fatal ["81 30 a4","69","","$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gbk [code] / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gbk [code] / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gbk [code]
+gb18030 fatal ["90 30","81","30","84 31","a4 37$"] - / - / 10000 / - / fffd
+gb18030 fatal ["70 e3","","37 84","0a e3","$"] 70 / - / - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gb18030 [code] / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding gb18030 [code]
+big5 fatal ["81","20 41","87","40$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding big5 [code] / - / f266
+euc-jp fatal ["8f a1","20","41","$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding euc-jp [code] / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding euc-jp [code] / -
+euc-jp fatal ["8f","a2","af","8e","a1$"] - / - / 2d8 / - / ff61
+euc-jp fatal ["8f a1","8e","$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding euc-jp [code] / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding euc-jp [code]
+shift_jis fatal ["82","20 1a","80","88","9f$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding shift_jis [code] / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding shift_jis [code] / - / 4e9c
+euc-kr fatal ["b0","a1 81","b0$"] - / ac00 81 / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding euc-kr [code]
+iso-2022-jp fatal ["1b","24","42","30","21","1b 28 42 41$"] - / - / - / - / 4e9c / 41
+iso-2022-jp fatal ["1b 24","20","","41","$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding iso-2022-jp [code] / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding iso-2022-jp [code] / 24 41 / -
+iso-2022-jp fatal ["1b 24 28","20","","","41$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding iso-2022-jp [code] / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding iso-2022-jp [code] / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding iso-2022-jp [code] / 24 28 41
+iso-2022-jp fatal ["1b 24 42","1b 28 42","30 21","$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding iso-2022-jp [code] / 30 21 / -
+iso-2022-jp fatal ["1b 28 42 1b 28 4a 1b 28 49 21","21$"] !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding iso-2022-jp [code] / 21
+iso-2022-jp fatal ["1b 28 42 1b 28 42 1b 28 42 1b 28 42$"] !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding iso-2022-jp [code]
+iso-2022-jp fatal ["1b 28 4a 5c 7e 0a 5c","1b 28 49 21 0a 21","1b 24 40 0d 30$"] a5 203e a a5 / ff61 a 21 / d 30
+iso-2022-jp fatal ["0f 44 1b","1b 26","1b","$"] !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding iso-2022-jp [code] / - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding iso-2022-jp [code] / 26
+utf-16le fatal ["3d d8","41 00","42 00","$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding utf-16le [code] / 4241 / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding utf-16le [code]
+utf-16le fatal ["3d","d8 41 00","42","$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding utf-16le [code] / 4241 / -
+utf-16le fatal ["3d d8 41 00","42","$"] !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding utf-16le [code] / - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding utf-16le [code]
+utf-16le fatal ["3d d8","3d d8","42","00","$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding utf-16le [code] / 423d / - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding utf-16le [code]
+utf-16le fatal ["3d d8 41","00 43 00","","$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding utf-16le [code] / - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding utf-16le [code]
+utf-16le fatal ["00 dc 01$"] !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding utf-16le [code]
+utf-16be fatal ["d8 3d","00 41","00 42","$"] - / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding utf-16be [code] / 0 / !TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding utf-16be [code]
+utf-16le  ["ff","fe 41 00","ff fe$","ff fe ff fe$"] - / 41 / feff / feff
+utf-16le  ["ff fe","41","ff fe 41 00","$"] feff / - / ff41 41fe / fffd
+utf-16be  ["","fe ff fe ff$"] - / feff
+gb18030  ["84 31 95 33$"] feff
+windows-1252  ["81 30","80$"] 81 30 / 20ac
+gbk random 7001125d 282
+gb18030 random 7001125d 282
+big5 random d467ecc9 332
+euc-jp random 3ef80da8 352
+iso-2022-jp random 238cbd2d 408
+shift_jis random ad8d3b23 329
+euc-kr random 648dca53 350
+utf-16le random 47682874 298
+utf-16be random 6e0020cf 289
+gbk long 80000 0da0cf1f true
+gb18030 long 80000 0da0cf1f true
+big5 long 80000 e44f429f true
+euc-jp long 80000 adffc01f true
+iso-2022-jp long 100000 b95b519f true
+shift_jis long 100000 55c6daff true
+euc-kr long 80000 cd0db59f true
+utf-16le long 50000 e51d8b8f true
+utf-16be long 50000 a8dacb0f true
+"GBK" gbk
+" Latin1\t" windows-1252
+"x-sjis" shift_jis
+"ISO-8859-8-I" iso-8859-8-i
+"unicodefffe" utf-16be
+"Koi8-r" koi8-r
+"replacement" RangeError ERR_ENCODING_NOT_SUPPORTED The "replacement" encoding is not supported
+"iso-2022-kr" RangeError ERR_ENCODING_NOT_SUPPORTED The "replacement" encoding is not supported
+"utf-32" RangeError ERR_ENCODING_NOT_SUPPORTED The "utf-32" encoding is not supported
+"latin1\u000b" RangeError ERR_ENCODING_NOT_SUPPORTED The "latin1" encoding is not supported
+TextDecoder { encoding: 'windows-1252', fatal: true, ignoreBOM: false }
+windows-1252 ""
+windows-1252 "ABCD"
+windows-1252 "\u0000\u0000"
+windows-1252 "BC"
+windows-1252 "ABCD"
+windows-1252 TypeError ERR_INVALID_ARG_TYPE The "input" argument must be an instance of ArrayBuffer or ArrayBufferView. Received null
+windows-1252 TypeError ERR_INVALID_ARG_TYPE The "input" argument must be an instance of ArrayBuffer or ArrayBufferView. Received type string ('A')
+windows-1252 TypeError ERR_INVALID_ARG_TYPE The "input" argument must be an instance of ArrayBuffer or ArrayBufferView. Received an instance of Array
+windows-1252 TypeError ERR_INVALID_ARG_TYPE
+TextDecoder { encoding: 'gbk', fatal: true, ignoreBOM: false }
+gbk ""
+gbk "ABCD"
+gbk "\u0000\u0000"
+gbk "BC"
+gbk "ABCD"
+gbk TypeError ERR_INVALID_ARG_TYPE The "input" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.
+gbk TypeError ERR_INVALID_ARG_TYPE The "input" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.
+gbk TypeError ERR_INVALID_ARG_TYPE The "input" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.
+gbk TypeError ERR_INVALID_ARG_TYPE
+TextDecoder { encoding: 'utf-16le', fatal: true, ignoreBOM: false }
+utf-16le ""
+utf-16le "䉁䑃"
+utf-16le "\u0000"
+utf-16le "䍂"
+utf-16le "䉁䑃"
+utf-16le TypeError ERR_INVALID_ARG_TYPE The "input" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.
+utf-16le TypeError ERR_INVALID_ARG_TYPE The "input" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.
+utf-16le TypeError ERR_INVALID_ARG_TYPE The "input" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.
+utf-16le TypeError ERR_INVALID_ARG_TYPE
