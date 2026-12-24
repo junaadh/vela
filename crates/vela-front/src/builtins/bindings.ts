@@ -101,10 +101,8 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         (typeof value === "object" || typeof value === "function") &&
         value !== null &&
         __vela_native("privateHas", value, errorData),
-      // The arguments object carries an own `Symbol.toStringTag` of `"Arguments"`
-      // (Vela has no separate arguments brand). That is what `util.inspect` keys on.
-      isArgumentsObject: (value: unknown): boolean =>
-        value !== null && typeof value === "object" && (value as Properties)[Symbol.toStringTag] === "Arguments",
+      // Private mark placed on plain and mapped arguments objects.
+      isArgumentsObject: (value: unknown): boolean => hasSlot(value, argumentsTag),
       // A module namespace: null prototype, not extensible, tagged "Module".
       isModuleNamespaceObject: (value: unknown): boolean =>
         value !== null &&

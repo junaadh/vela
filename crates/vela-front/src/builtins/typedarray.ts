@@ -111,7 +111,14 @@ class ArrayBuffer {
     if (made < count) {
       throw new TypeError("Derived ArrayBuffer constructor created a buffer which was too small");
     }
-    __vela_native("bufferCopy", this, first, out, 0, count);
+    // A conversion or the species constructor may have detached or shrunk this one.
+    if (__vela_native("bufferDetached", this) === 1) {
+      throw new TypeError("Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer");
+    }
+    const left = bufferLengthOf(this, "ArrayBuffer.prototype.slice") - first;
+    if (left > 0) {
+      __vela_native("bufferCopy", this, first, out, 0, left < count ? left : count);
+    }
     return out;
   }
   get maxByteLength(): number {
@@ -288,10 +295,12 @@ function typedKindFor(value: unknown, getter: string): number {
 function typedSpeciesOf(like: unknown): (new (...args: unknown[]) => TypedArray) | undefined {
   const fallback = typedClasses[__vela_native("viewKind", like)];
   const C = (like as Properties).constructor;
-  if (C === fallback || C === undefined) {
+  if (C === undefined) {
     return undefined;
   }
-  return speciesOf(C, undefined) as (new (...args: unknown[]) => TypedArray) | undefined;
+  // The class's own `Symbol.species` may have been changed.
+  const S = speciesOf(C, undefined);
+  return S === fallback ? undefined : (S as (new (...args: unknown[]) => TypedArray) | undefined);
 }
 
 // TypedArraySpeciesCreate: a new typed array of `count` zeros, made by `like`'s
@@ -500,9 +509,12 @@ class TypedArray {
     const to = relative(target, len, 0);
     const from = relative(start, len, 0);
     const last = relative(end, len, len);
-    const count = last - from < len - to ? last - from : len - to;
+    let count = last - from < len - to ? last - from : len - to;
     if (count > 0) {
-      __vela_native("typedCopy", this, from, this, to, count);
+      // A conversion may have detached or shrunk the buffer.
+      const left = typedLength(this, "copyWithin") - (from > to ? from : to);
+      if (left < count) count = left;
+      if (count > 0) __vela_native("typedCopy", this, from, this, to, count);
     }
     return this;
   }
@@ -521,7 +533,9 @@ class TypedArray {
     const n = elementOf(__vela_native("viewKind", this), value);
     const first = relative(start, len, 0);
     const last = relative(end, len, len);
-    __vela_native("typedFill", this, n, first, last);
+    // A conversion may have detached or shrunk the buffer.
+    const left = typedLength(this, "fill");
+    __vela_native("typedFill", this, n, first, last < left ? last : left);
     return this;
   }
   filter(predicate: unknown, thisArg: unknown = undefined): TypedArray {
@@ -719,7 +733,11 @@ class TypedArray {
     const count = last > first ? last - first : 0;
     const out = typedCreate(this, count);
     if (count > 0) {
-      __vela_native("typedCopy", this, first, out, 0, count);
+      // A conversion or the species constructor may have detached or shrunk the buffer.
+      const left = typedLength(this, "slice") - first;
+      if (left > 0) {
+        __vela_native("typedCopy", this, first, out, 0, left < count ? left : count);
+      }
     }
     return out;
   }

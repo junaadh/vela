@@ -1891,6 +1891,18 @@ handler! {
     #[inline(never)]
     fn op_each_next_slow(code, pc, cx) {
         decode!(Insn::EachNext { kind });
+        if kind == u16::MAX {
+            cx.vm.fault_pc = pc;
+            match cx.vm.iter_catch(cx.program, cx.host, cx.limits, cx.base) {
+                Ok((pc, base, top)) => {
+                    cx.base = base;
+                    cx.top = top;
+                    refresh!();
+                    next!(pc)
+                }
+                Err(error) => fail!(error),
+            }
+        }
         safepoint!();
         let each = Each::ALL[kind as usize % Each::ALL.len()];
         let given = r!(crate::each_reg::GIVEN);
@@ -1908,6 +1920,9 @@ handler! {
                 }
             }
             Ok(crate::EachStep::Done(value)) => {
+                if each.is_iter() {
+                    cx.vm.handlers.pop();
+                }
                 // Returns from the loop's frame, as `return` does.
                 let Some(caller) = cx.vm.frames.pop().or_else(|| cx.vm.leave_task()) else {
                     core::mem::forget(cx.outcome.replace(Ok(value)));
@@ -1920,7 +1935,13 @@ handler! {
                 w!(caller.dst, value);
                 next!(caller.ret_pc as usize)
             }
-            Err(error) => fail!(error),
+            Err(error) => {
+                // The loop's own handler is not for what the loop throws itself.
+                if each.is_iter() {
+                    cx.vm.handlers.pop();
+                }
+                fail!(error)
+            }
         }
     }
 }
@@ -3799,6 +3820,9 @@ handlers! {
     /// `array.forEach(f)` and its kin: `f` returned into the loop's frame.
     EachNext { kind } => fn op_each_next(code, pc, cx) {
         spend!();
+        if kind == u16::MAX {
+            slow!(op_each_next_slow)
+        }
         match Each::ALL[kind as usize % Each::ALL.len()] {
             Each::Map => slow!(op_each_map),
             Each::Visit => slow!(op_each_visit),
@@ -3809,6 +3833,7 @@ handlers! {
             Each::FindIndex => slow!(op_each_find_index),
             Each::Reduce => slow!(op_each_reduce),
             Each::GroupBy => slow!(op_each_next_slow),
+            each if each.is_iter() => slow!(op_each_next_slow),
             each if each.replaces() => slow!(op_each_replace),
             each if each.backwards() => slow!(op_each_back),
             _ => slow!(op_each_other),

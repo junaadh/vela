@@ -54,7 +54,7 @@ pub(crate) type FastSet<K> = std::collections::HashSet<K, foldhash::fast::Random
 use std::fmt;
 use vela_ir::{Module, Type, VerifyError, verify};
 
-use heap::direct::{Direct, Each, Entry};
+use heap::direct::{ArrayIterPull, Direct, Each, Entry, helper_slot};
 use load::{FuncInfo, Insn, target};
 pub use load::StackFrame;
 /// An arbitrary-precision integer: what a JavaScript BigInt crosses as.
@@ -503,7 +503,15 @@ const EACH_CODE: usize = Each::ALL.len() * 2;
 /// Three cells for `new Promise(executor)`: two normal-return cells (call site + return),
 /// then the catch cell a throwing executor unwinds to.
 const PROMISE_CODE: usize = 3;
-const TRAMPOLINE_CODE: usize = EACH_CODE + PROMISE_CODE;
+/// One catch cell for iterator helper chains (`Each::Iter*`).
+const ITER_CATCH_CODE: usize = 1;
+const TRAMPOLINE_CODE: usize = EACH_CODE + PROMISE_CODE + ITER_CATCH_CODE;
+
+/// What the callback of the loop `kind` is called on, from its frame's `THIS`: iterator
+/// loops keep the terminal's function there and call on `undefined`.
+fn each_receiver(kind: u16, this: Val) -> Val {
+    if Each::ALL[kind as usize % Each::ALL.len()].is_iter() { Val::UNDEFINED } else { this }
+}
 
 /// The registers of the synthetic frame for `new Promise(executor)`.
 mod promise_reg {
@@ -558,6 +566,7 @@ fn put_trampoline_code(code: &[Cell<Insn>], at: usize) {
     code[at + EACH_CODE].set(Insn::PromiseDone { caught: false });
     code[at + EACH_CODE + 1].set(Insn::PromiseDone { caught: false });
     code[at + EACH_CODE + 2].set(Insn::PromiseDone { caught: true });
+    code[at + EACH_CODE + PROMISE_CODE].set(Insn::EachNext { kind: u16::MAX });
 }
 
 /// Functions lowered once and shared by programs lowered after them ([Program::link]):
@@ -811,6 +820,14 @@ impl Program {
         pc >= start && pc < start + PROMISE_CODE
     }
 
+    pub(crate) fn iter_catch_pc(&self) -> usize {
+        self.each_at as usize + EACH_CODE + PROMISE_CODE
+    }
+
+    pub(crate) fn is_iter_catch_pc(&self, pc: usize) -> bool {
+        pc == self.iter_catch_pc()
+    }
+
     /// The source name of local `slot` in the function holding `pc`.
     fn local_name(&self, pc: usize, slot: u16) -> Option<String> {
         self.with_debug(pc, |debug, pc| debug.local_name(pc, slot).map(str::to_owned))
@@ -928,7 +945,7 @@ impl Program {
     /// The function holding `pc`, by its place in `funcs`. Functions compiled late are out of
     /// order there, so this looks at each: for paths that rarely run.
     fn func_at(&self, pc: usize) -> Option<u32> {
-        if self.each_at_pc(pc).is_some() || self.is_promise_pc(pc) {
+        if self.each_at_pc(pc).is_some() || self.is_promise_pc(pc) || self.is_iter_catch_pc(pc) {
             return None;
         }
         (0u32..)
@@ -949,7 +966,7 @@ impl Program {
 
     /// The frame size of the function holding `pc`.
     fn frame_at(&self, pc: usize) -> Option<u32> {
-        if self.each_at_pc(pc).is_some() {
+        if self.each_at_pc(pc).is_some() || self.is_iter_catch_pc(pc) {
             return Some(each_reg::FRAME as u32);
         }
         if self.is_promise_pc(pc) {
@@ -2172,6 +2189,9 @@ impl Vm {
         ret_pc: usize,
         dst: u16,
     ) -> Result<Option<Made>, RunError> {
+        if each.is_iter() {
+            return self.iter_begin(program, host, limits, each, target, argc, base, top, ret_pc, dst);
+        }
         let arg = |i: usize| if i < argc { self.regs[top + i] } else { Val::UNDEFINED };
         // How many elements the loop starts past.
         let mut taken = 0;
@@ -2251,7 +2271,17 @@ impl Vm {
             Each::Every => Val::bool(true),
             Each::FindIndex | Each::FindLastIndex => Val::num(-1.0),
             Each::Visit | Each::Find | Each::FindLast => Val::UNDEFINED,
-            Each::Replace | Each::ReplaceAll | Each::ReplaceMatches | Each::Sort | Each::ToSorted => return Ok(None),
+            Each::Replace
+            | Each::ReplaceAll
+            | Each::ReplaceMatches
+            | Each::Sort
+            | Each::ToSorted
+            | Each::IterToArray
+            | Each::IterForEach
+            | Each::IterReduce
+            | Each::IterSome
+            | Each::IterEvery
+            | Each::IterFind => return Ok(None),
         };
         self.each_start(program, host, limits, each, target, result, Val::UNDEFINED, callee, this, len, taken, base, top, ret_pc, dst)
     }
@@ -2435,7 +2465,8 @@ impl Vm {
         argc: usize,
     ) -> Result<(usize, usize, usize), RunError> {
         use each_reg::*;
-        let (callee, this) = (self.regs[at + CALLEE], self.regs[at + THIS]);
+        let callee = self.regs[at + CALLEE];
+        let this = if each.is_iter() { Val::UNDEFINED } else { self.regs[at + THIS] };
         let ret_pc = program.each_pc(each);
         if let Some(leaf) = self.heap.direct(func).and_then(|entry| entry.leaf) {
             let args = at + FRAME;
@@ -2469,6 +2500,9 @@ impl Vm {
         at: usize,
         given: Option<Val>,
     ) -> Result<EachStep, RunError> {
+        if each.is_iter() {
+            return self.iter_next(program, host, limits, each, at, given);
+        }
         use each_reg::*;
         let reg = |vm: &Self, i: usize| vm.regs[at + i];
         let index = reg(self, INDEX).as_num().unwrap_or(0.0) as i64;
@@ -2597,6 +2631,472 @@ impl Vm {
             self.pass_values(&[item, index, target], args)
         };
         Ok(EachStep::Call { func, captures, argc })
+    }
+
+    /// Walks an iterator helper chain (`map`/`filter`/`take`/`drop` over an `ArrayIterator`
+    /// backed by a real array) in one VM loop for `toArray`/`forEach`/`reduce`/`some`/`every`/`find`.
+    /// Returns `Ok(None)` with nothing done if anything outside that fast set is met.
+    #[allow(clippy::too_many_arguments)]
+    fn iter_begin(
+        &mut self,
+        program: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        each: Each,
+        target: Val,
+        argc: usize,
+        base: usize,
+        top: usize,
+        ret_pc: usize,
+        dst: u16,
+    ) -> Result<Option<Made>, RunError> {
+        use each_reg::*;
+        let term_fn = if each == Each::IterToArray {
+            Val::UNDEFINED
+        } else {
+            let fn_val = if argc > 0 { self.regs[top] } else { Val::UNDEFINED };
+            if !self.iter_callback(program, fn_val)? {
+                return Ok(None);
+            }
+            fn_val
+        };
+        let Some((source, stages)) = self.heap.iter_chain_inspect(program.pool(), target)? else {
+            return Ok(None);
+        };
+        for &(_, state) in &stages {
+            let kind = self.heap.helper_slot_get(state, helper_slot::KIND).and_then(Val::as_int);
+            if matches!(kind, Some(helper_slot::KIND_MAP | helper_slot::KIND_FILTER)) {
+                let mapper = self.heap.helper_slot_get(state, helper_slot::MAPPER).unwrap_or(Val::UNDEFINED);
+                if !self.iter_callback(program, mapper)? {
+                    return Ok(None);
+                }
+            }
+        }
+        if self.frames.len() >= limits.call_depth {
+            return Err(RunError::CallLimit);
+        }
+        let n = stages.len();
+        let array_reg = if n == 0 {
+            source
+        } else {
+            let mut flat = Vec::with_capacity(1 + n * 2);
+            flat.push(source);
+            for &(h, s) in &stages {
+                flat.push(h);
+                flat.push(s);
+            }
+            self.heap.new_array(flat.into_iter())?
+        };
+        let result = match each {
+            Each::IterToArray => self.heap.new_array(std::iter::empty())?,
+            Each::IterReduce => {
+                if argc >= 2 {
+                    self.regs[top + 1]
+                } else {
+                    Val::UNINIT
+                }
+            }
+            Each::IterSome => Val::FALSE,
+            Each::IterEvery => Val::TRUE,
+            Each::IterForEach | Each::IterFind => Val::UNDEFINED,
+            _ => return Ok(None),
+        };
+        self.reserve(top + FRAME);
+        let regs = &mut self.regs[top..top + FRAME];
+        regs[GIVEN] = Val::UNDEFINED;
+        regs[RESULT] = result;
+        regs[ITEM] = Val::UNDEFINED;
+        regs[ARRAY] = array_reg;
+        regs[CALLEE] = Val::UNDEFINED;
+        regs[THIS] = term_fn;
+        regs[INDEX] = Val::count(0);
+        regs[LEN] = Val::int(n as i32);
+        self.frames.push(Frame {
+            closure: 0,
+            ret_pc: ret_pc as u32,
+            base: base as u32,
+            top: top as u32,
+            dst: dst.into(),
+            realm: self.current_realm,
+        });
+        self.handlers.push(Catch {
+            frames: self.frames.len() as u32,
+            base: top as u32,
+            top: (top + FRAME) as u32,
+            pc: program.iter_catch_pc() as u32,
+            slot: GIVEN as u16,
+            passes: true,
+        });
+        match self.iter_next(program, host, limits, each, top, None) {
+            Ok(EachStep::Done(value)) => {
+                self.handlers.pop();
+                self.frames.pop();
+                Ok(Some(Made::Value(value)))
+            }
+            Err(error) => {
+                self.handlers.pop();
+                self.frames.pop();
+                Err(error)
+            }
+            Ok(EachStep::Call { func, captures, argc }) => match self.each_enter(program, &limits, each, top, func, captures, argc) {
+                Ok((base, top, pc)) => Ok(Some(Made::Entered { pc, base, top })),
+                Err(error) => {
+                    self.handlers.pop();
+                    self.frames.pop();
+                    self.iter_finish_stages(top, 0, n);
+                    Err(error)
+                }
+            },
+        }
+    }
+
+    /// Whether an iterator loop may call `f` itself: a function of this program that runs
+    /// in a frame, so its throw reaches the loop's handler and the source is closed.
+    fn iter_callback(&mut self, program: &Program, f: Val) -> Result<bool, RunError> {
+        if !self.heap.enterable(f) || self.heap.class_call(f).is_some() {
+            return Ok(false);
+        }
+        let Some((func, _)) = self.function(f) else {
+            return Ok(false);
+        };
+        if self.heap.direct(func).is_some_and(|entry| entry.leaf.is_some()) {
+            return Ok(false);
+        }
+        let func = self.compiled(program, func)?;
+        Ok(program.is_local_func(func).is_some())
+    }
+
+    #[inline(always)]
+    fn iter_stages(&self, at: usize) -> usize {
+        match self.regs[at + each_reg::ARRAY].unpack() {
+            V::Array(chain) => (self.heap.array_len(chain) as usize).saturating_sub(1) / 2,
+            _ => 0,
+        }
+    }
+
+    #[inline(always)]
+    fn iter_source(&self, at: usize) -> Val {
+        let reg = self.regs[at + each_reg::ARRAY];
+        match reg.unpack() {
+            V::Array(chain) => self.heap.elements(chain)[0],
+            _ => reg,
+        }
+    }
+
+    #[inline(always)]
+    fn iter_helper(&self, at: usize, k: usize) -> Val {
+        let V::Array(chain) = self.regs[at + each_reg::ARRAY].unpack() else {
+            unreachable!("stage index requires chain array");
+        };
+        self.heap.elements(chain)[1 + 2 * k]
+    }
+
+    #[inline(always)]
+    fn iter_state(&self, at: usize, k: usize) -> Val {
+        let V::Array(chain) = self.regs[at + each_reg::ARRAY].unpack() else {
+            unreachable!("stage index requires chain array");
+        };
+        self.heap.elements(chain)[2 + 2 * k]
+    }
+
+    fn iter_finish_stages(&mut self, at: usize, from: usize, to: usize) {
+        for s in from..to {
+            let st = self.iter_state(at, s);
+            self.heap.helper_slot_set(st, helper_slot::PHASE, Val::int(helper_slot::PHASE_DONE));
+            self.heap.helper_slot_set(st, helper_slot::RUNNING, Val::FALSE);
+        }
+    }
+
+    /// Closes the chain starting below stage `close_from` (`0` = source, `k > 0` = `helper[k - 1]`).
+    /// Fast path marks helpers done in Rust when every `return` is unpatched and the source has none;
+    /// otherwise calls the prelude's `closeNormal` or `closeAbrupt`.
+    fn iter_close(
+        &mut self,
+        program: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        at: usize,
+        close_from: usize,
+        abrupt: bool,
+    ) -> Result<(), RunError> {
+        let mut fast = true;
+        let mut stop = 0usize;
+        for j in (0..close_from).rev() {
+            let h = self.iter_helper(at, j);
+            if !self.heap.helper_return_is_default(h) {
+                fast = false;
+                break;
+            }
+            let st = self.iter_state(at, j);
+            if self.heap.helper_slot_get(st, helper_slot::PHASE).and_then(Val::as_int) == Some(helper_slot::PHASE_DONE) {
+                stop = j + 1;
+                break;
+            }
+        }
+        if fast && stop == 0 {
+            let source = self.iter_source(at);
+            if !self.heap.source_return_is_absent(source) {
+                fast = false;
+            }
+        }
+        if fast {
+            for j in stop..close_from {
+                let st = self.iter_state(at, j);
+                self.heap.helper_slot_set(st, helper_slot::PHASE, Val::int(helper_slot::PHASE_DONE));
+            }
+            return Ok(());
+        }
+        let target = if close_from == 0 {
+            self.iter_source(at)
+        } else {
+            self.iter_helper(at, close_from - 1)
+        };
+        let closer = self.heap.intrinsics[if abrupt { heap::HELPER_CLOSE_ABRUPT } else { heap::HELPER_CLOSE_NORMAL }];
+        let (func, captures) = self.function(closer).ok_or(Fault::NotFunction)?;
+        self.call_foreign_values(program, host, limits, at + each_reg::FRAME, func, closer, captures, Val::UNDEFINED, &[target])?;
+        Ok(())
+    }
+
+    fn iter_pull_array(
+        &mut self,
+        program: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        at: usize,
+    ) -> Result<Option<Val>, RunError> {
+        let source = self.iter_source(at);
+        match self.heap.array_iter_pull(program.pool(), source)? {
+            ArrayIterPull::Done => Ok(None),
+            ArrayIterPull::Item(val) => Ok(Some(val)),
+            ArrayIterPull::Missing { items, index, kind } => {
+                let val = self
+                    .missing_item(program, host, limits, at + each_reg::FRAME, items, Val::count(index), true)?
+                    .unwrap_or(Val::UNDEFINED);
+                if kind == 0 {
+                    Ok(Some(val))
+                } else {
+                    Ok(Some(self.heap.new_array([Val::count(index), val].into_iter())?))
+                }
+            }
+        }
+    }
+
+    /// One step of the iterator helper chain state machine, after a callback returned `given`
+    /// (`None` on entry from `iter_begin`).
+    fn iter_next(
+        &mut self,
+        program: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        each: Each,
+        at: usize,
+        given: Option<Val>,
+    ) -> Result<EachStep, RunError> {
+        use each_reg::{INDEX, *};
+        use helper_slot::*;
+        enum Cursor {
+            Pull(usize),
+            Push(usize, Val),
+            End(usize),
+        }
+        let n = self.iter_stages(at);
+        let mut cursor = match given {
+            None => Cursor::Pull(n),
+            Some(given_val) => {
+                let active = self.regs[at + LEN].as_int().unwrap_or(0) as usize;
+                if active < n {
+                    let st = self.iter_state(at, active);
+                    let kind = self.heap.helper_slot_get(st, KIND).and_then(Val::as_int).unwrap_or(0);
+                    if kind == KIND_MAP {
+                        self.heap.helper_slot_set(st, PHASE, Val::int(PHASE_YIELD));
+                        self.heap.helper_slot_set(st, RUNNING, Val::FALSE);
+                        Cursor::Push(active + 1, given_val)
+                    } else if given_val.truthy() {
+                        self.heap.helper_slot_set(st, PHASE, Val::int(PHASE_YIELD));
+                        self.heap.helper_slot_set(st, RUNNING, Val::FALSE);
+                        Cursor::Push(active + 1, self.regs[at + ITEM])
+                    } else {
+                        Cursor::Pull(active)
+                    }
+                } else {
+                    match each {
+                        Each::IterForEach => Cursor::Pull(n),
+                        Each::IterReduce => {
+                            self.regs[at + RESULT] = given_val;
+                            Cursor::Pull(n)
+                        }
+                        Each::IterSome => {
+                            if given_val.truthy() {
+                                self.iter_close(program, host, limits, at, n, false)?;
+                                return Ok(EachStep::Done(Val::TRUE));
+                            }
+                            Cursor::Pull(n)
+                        }
+                        Each::IterEvery => {
+                            if !given_val.truthy() {
+                                self.iter_close(program, host, limits, at, n, false)?;
+                                return Ok(EachStep::Done(Val::FALSE));
+                            }
+                            Cursor::Pull(n)
+                        }
+                        Each::IterFind => {
+                            if given_val.truthy() {
+                                let found = self.regs[at + ITEM];
+                                self.iter_close(program, host, limits, at, n, false)?;
+                                return Ok(EachStep::Done(found));
+                            }
+                            Cursor::Pull(n)
+                        }
+                        _ => Cursor::Pull(n),
+                    }
+                }
+            }
+        };
+        loop {
+            match cursor {
+                Cursor::Pull(mut s) => {
+                    let mut ended_at = None;
+                    while s > 0 {
+                        let k = s - 1;
+                        let st = self.iter_state(at, k);
+                        if self.heap.helper_slot_get(st, PHASE).and_then(Val::as_int) == Some(PHASE_DONE) {
+                            ended_at = Some(k + 1);
+                            break;
+                        }
+                        self.heap.helper_slot_set(st, RUNNING, Val::TRUE);
+                        let kind = self.heap.helper_slot_get(st, KIND).and_then(Val::as_int).unwrap_or(0);
+                        if kind == KIND_TAKE && self.heap.helper_slot_get(st, LEFT).and_then(Val::as_num) == Some(0.0) {
+                            self.heap.helper_slot_set(st, PHASE, Val::int(PHASE_DONE));
+                            if let Err(error) = self.iter_close(program, host, limits, at, k, false) {
+                                self.iter_finish_stages(at, k, n);
+                                return Err(error);
+                            }
+                            let st = self.iter_state(at, k);
+                            self.heap.helper_slot_set(st, RUNNING, Val::FALSE);
+                            ended_at = Some(k + 1);
+                            break;
+                        }
+                        s = k;
+                    }
+                    if let Some(up) = ended_at {
+                        cursor = Cursor::End(up);
+                        continue;
+                    }
+                    match self.iter_pull_array(program, host, limits, at) {
+                        Ok(Some(val)) => cursor = Cursor::Push(0, val),
+                        Ok(None) => cursor = Cursor::End(0),
+                        Err(error) => {
+                            self.iter_finish_stages(at, 0, n);
+                            return Err(error);
+                        }
+                    }
+                }
+                Cursor::End(s) => {
+                    self.iter_finish_stages(at, s, n);
+                    if each == Each::IterReduce && self.regs[at + RESULT] == Val::UNINIT {
+                        return Err(RunError::Fault(Fault::ReduceEmpty));
+                    }
+                    return Ok(EachStep::Done(self.regs[at + RESULT]));
+                }
+                Cursor::Push(s, val) => {
+                    if s < n {
+                        let st = self.iter_state(at, s);
+                        let kind = self.heap.helper_slot_get(st, KIND).and_then(Val::as_int).unwrap_or(0);
+                        match kind {
+                            KIND_TAKE => {
+                                let left = self.heap.helper_slot_get(st, LEFT).and_then(Val::as_num).unwrap_or(0.0);
+                                self.heap.helper_slot_set(st, LEFT, Val::num(left - 1.0));
+                                self.heap.helper_slot_set(st, PHASE, Val::int(PHASE_YIELD));
+                                self.heap.helper_slot_set(st, RUNNING, Val::FALSE);
+                                cursor = Cursor::Push(s + 1, val);
+                            }
+                            KIND_DROP => {
+                                let left = self.heap.helper_slot_get(st, LEFT).and_then(Val::as_num).unwrap_or(0.0);
+                                if left > 0.0 {
+                                    self.heap.helper_slot_set(st, LEFT, Val::num(left - 1.0));
+                                    cursor = Cursor::Pull(s);
+                                } else {
+                                    self.heap.helper_slot_set(st, PHASE, Val::int(PHASE_YIELD));
+                                    self.heap.helper_slot_set(st, RUNNING, Val::FALSE);
+                                    cursor = Cursor::Push(s + 1, val);
+                                }
+                            }
+                            KIND_MAP | KIND_FILTER => {
+                                let idx = self.heap.helper_slot_get(st, helper_slot::INDEX).and_then(Val::as_num).unwrap_or(0.0);
+                                self.heap.helper_slot_set(st, helper_slot::INDEX, Val::num(idx + 1.0));
+                                let mapper = self.heap.helper_slot_get(st, MAPPER).unwrap_or(Val::UNDEFINED);
+                                self.regs[at + CALLEE] = mapper;
+                                self.regs[at + ITEM] = val;
+                                self.regs[at + LEN] = Val::int(s as i32);
+                                let (func, captures) = self.function(mapper).ok_or(Fault::NotFunction)?;
+                                let argc = self.pass_values(&[val, Val::num(idx)], at + FRAME);
+                                return Ok(EachStep::Call { func, captures, argc });
+                            }
+                            _ => return Err(RunError::Fault(Fault::ObjectRange)),
+                        }
+                    } else {
+                        match each {
+                            Each::IterToArray => {
+                                let result = self.regs[at + RESULT];
+                                self.heap.push_item(result, val)?;
+                                cursor = Cursor::Pull(n);
+                            }
+                            Each::IterReduce => {
+                                let acc = self.regs[at + RESULT];
+                                if acc == Val::UNINIT {
+                                    self.regs[at + RESULT] = val;
+                                    self.regs[at + INDEX] = Val::count(1);
+                                    cursor = Cursor::Pull(n);
+                                } else {
+                                    let idx = self.regs[at + INDEX].as_num().unwrap_or(0.0);
+                                    self.regs[at + INDEX] = Val::num(idx + 1.0);
+                                    let reducer = self.regs[at + THIS];
+                                    self.regs[at + CALLEE] = reducer;
+                                    self.regs[at + ITEM] = val;
+                                    self.regs[at + LEN] = Val::int(n as i32);
+                                    let (func, captures) = self.function(reducer).ok_or(Fault::NotFunction)?;
+                                    let argc = self.pass_values(&[acc, val, Val::num(idx)], at + FRAME);
+                                    return Ok(EachStep::Call { func, captures, argc });
+                                }
+                            }
+                            Each::IterForEach | Each::IterSome | Each::IterEvery | Each::IterFind => {
+                                let idx = self.regs[at + INDEX].as_num().unwrap_or(0.0);
+                                self.regs[at + INDEX] = Val::num(idx + 1.0);
+                                let callee = self.regs[at + THIS];
+                                self.regs[at + CALLEE] = callee;
+                                self.regs[at + ITEM] = val;
+                                self.regs[at + LEN] = Val::int(n as i32);
+                                let (func, captures) = self.function(callee).ok_or(Fault::NotFunction)?;
+                                let argc = self.pass_values(&[val, Val::num(idx)], at + FRAME);
+                                return Ok(EachStep::Call { func, captures, argc });
+                            }
+                            _ => return Err(RunError::Fault(Fault::ObjectRange)),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Handles a throw from a callback inside an iterator helper chain: closes the throwing
+    /// stage's underlying iterator, marks outer stages done, pops the synthetic frame, and
+    /// rethrows the original value.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    pub(crate) fn iter_catch(
+        &mut self,
+        program: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        at: usize,
+    ) -> Result<(usize, usize, usize), RunError> {
+        let err = self.regs[at + each_reg::GIVEN];
+        let n = self.iter_stages(at);
+        let active = (self.regs[at + each_reg::LEN].as_int().unwrap_or(0) as usize).min(n);
+        self.iter_close(program, host, limits, at, active, true)?;
+        self.iter_finish_stages(at, active, n);
+        self.frames.pop();
+        self.restore_realm();
+        self.throw_value(program, err, limits)
     }
 
     /// Builds the result of a single string-pattern `replace(pattern, fn)` with `TextBuf`.
@@ -5721,6 +6221,16 @@ impl Vm {
                 let length = self.heap.array_length(reg(site(op(args))?.obj.into()), value::LENGTH)?;
                 format!("Cannot add property {}, object is not extensible", show(length))
             }
+            (Fault::Undeletable, Insn::CallMethod { args, .. }) if site(op(args))?.atom == value::POP => {
+                let target = reg(site(op(args))?.obj.into());
+                let index = self.heap.array_length(target, value::LENGTH)?.as_num()? as usize;
+                let key = index.checked_sub(1)?;
+                format!("Cannot delete property '{key}' of {}", self.object_text(program, target))
+            }
+            (Fault::ReadOnly, Insn::CallMethod { args, .. }) if site(op(args))?.atom == value::POP => {
+                let target = reg(site(op(args))?.obj.into());
+                format!("Cannot assign to read only property 'length' of {}", self.assign_target(program, target))
+            }
             (Fault::NotExtensible, Insn::SetProp { site: at, .. }) => {
                 format!("Cannot add property {}, object is not extensible", name(site(at)?))
             }
@@ -5826,38 +6336,107 @@ impl Vm {
 
 
     /// What an assignment that failed was to, as V8 says it: `object '#<Point>'`,
-    /// `string 'abc'`.
+    /// `function 'function f() {}'`, `string 'abc'`.
     fn assign_target(&self, program: &Program, value: Val) -> String {
         let kind = match value.unpack() {
-            V::Array(_) => return "object '[object Array]'".into(),
             V::Str(_) => "string",
             V::Num(_) => "number",
             V::Bool(_) => "boolean",
             V::Symbol(_) => "symbol",
             V::BigInt(_) => "bigint",
+            V::Fn(_) | V::Closure(_) => return format!("function '{}'", self.object_text(program, value)),
+            V::Object(_) if self.heap.constructor(value).is_some() => {
+                return format!("function '{}'", self.object_text(program, value));
+            }
             _ => return format!("object '{}'", self.object_text(program, value)),
         };
         format!("{kind} '{}'", self.property_name(program, value))
     }
 
-    /// An object as V8 shows it: `#<Point>`, by the constructor that made it.
+    /// `"Name: message"` of an error, from its data properties that are strings, as V8
+    /// reads them: an accessor or anything else counts as empty.
+    fn error_text_readonly(&self, program: &Program, value: Val) -> String {
+        let pool = program.pool();
+        let text = |name: &str| {
+            let name: Vec<u16> = name.encode_utf16().collect();
+            let prop = self.heap.lookup_atom(pool, &name).map(|atom| self.heap.readonly_prop(value, atom));
+            match prop {
+                Some(heap::ReadonlyProp::Value(v)) => match v.unpack() {
+                    V::Str(s) => units(pool, &self.heap, s).lossy(),
+                    _ => String::new(),
+                },
+                _ => String::new(),
+            }
+        };
+        let (name, message) = (text("name"), text("message"));
+        match (name.is_empty(), message.is_empty()) {
+            (true, _) => message,
+            (_, true) => name,
+            _ => format!("{name}: {message}"),
+        }
+    }
+
+    /// An object as V8's `NoSideEffectToString` shows it, without running JS:
+    /// function source text, error `"Name: message"`, `#<Name>` only while `toString`
+    /// is `Object.prototype.toString`, else `[object Tag]`.
     fn object_text(&self, program: &Program, value: Val) -> String {
+        let pool = program.pool();
         let wrapper = match value.unpack() {
             V::Str(_) => Some("String"),
             V::Num(_) => Some("Number"),
             V::Bool(_) => Some("Boolean"),
             V::Symbol(_) => Some("Symbol"),
             V::BigInt(_) => Some("BigInt"),
-            V::Array(_) => Some("Array"),
             _ => None,
         };
         if let Some(wrapper) = wrapper {
             return format!("[object {wrapper}]");
         }
-        let made = value.as_object().and_then(|index| self.heap.objects.get(index)).map(|rec| rec.made_func);
-        let made = made.filter(|&func| func != heap::NO_MADE_FUNC);
-        let name = made.and_then(|func| self.heap.fn_meta(program.pool(), func)).map(|meta| String::from_utf16_lossy(&meta.name));
-        format!("#<{}>", name.filter(|name| !name.is_empty() && name != "<anonymous>").as_deref().unwrap_or("Object"))
+        // V8 shows a proxy as its target, without asking the handler.
+        let mut value = value;
+        while let Some((target, _)) = self.heap.proxy_record(value) {
+            if target == Val::NULL {
+                return "#<Object>".into();
+            }
+            value = target;
+        }
+        if value.is_function() || self.heap.constructor(value).is_some() {
+            return self.heap.function_display_text(pool, value);
+        }
+        if !self.heap.has_object_to_string() {
+            // Bare VM without the prelude.
+            if value.is_array() {
+                return "[object Array]".into();
+            }
+            let made = value.as_object().and_then(|index| self.heap.objects.get(index)).map(|rec| rec.made_func);
+            let made = made.filter(|&func| func != heap::NO_MADE_FUNC);
+            let name = made.and_then(|func| self.heap.fn_meta(pool, func)).map(|meta| String::from_utf16_lossy(&meta.name));
+            return format!("#<{}>", name.filter(|name| !name.is_empty() && name != "<anonymous>").as_deref().unwrap_or("Object"));
+        }
+        let to_string = match self.heap.readonly_prop(value, value::TO_STRING) {
+            heap::ReadonlyProp::Value(to_string) => to_string,
+            _ => Val::UNDEFINED,
+        };
+        if self.heap.is_error_object(value) || self.heap.is_error_to_string(to_string) {
+            return self.error_text_readonly(program, value);
+        }
+        if self.heap.is_object_to_string(to_string)
+        {
+            const CONSTRUCTOR_U16: &[u16] = &[
+                b'c' as u16, b'o' as u16, b'n' as u16, b's' as u16, b't' as u16, b'r' as u16,
+                b'u' as u16, b'c' as u16, b't' as u16, b'o' as u16, b'r' as u16,
+            ];
+            if let Some(ctor_atom) = self.heap.lookup_atom(pool, CONSTRUCTOR_U16)
+                && let heap::ReadonlyProp::Value(ctor) = self.heap.readonly_prop(value, ctor_atom)
+                && (ctor.is_function() || self.heap.constructor(ctor).is_some())
+                && self.heap.proxy_id(ctor).is_none()
+                && let Some(name) = self.heap.function_own_name_readonly(pool, ctor)
+                && !name.is_empty()
+            {
+                return format!("#<{name}>");
+            }
+        }
+        self.heap.object_proto_tag(pool, value)
     }
 
     fn needs_new_message(&self, program: &Program, class: Val) -> String {
@@ -6032,13 +6611,14 @@ impl Vm {
                 };
                 task::TaskReceiver::Direct { this, callee }
             }
-            Insn::EachNext { .. } => {
+            Insn::EachNext { kind } => {
                 let (Some(&callee), Some(&this)) = (
                     self.regs.get(caller_base + each_reg::CALLEE),
                     self.regs.get(caller_base + each_reg::THIS),
                 ) else {
                     return task::TaskReceiver::None;
                 };
+                let this = each_receiver(kind, this);
                 task::TaskReceiver::Direct { this, callee }
             }
             Insn::CallMethod { args, .. } => {
@@ -6220,9 +6800,9 @@ impl Vm {
                         let this = *regs.get(caller_base + *ops.get(at + 1)? as usize)?;
                         self.callee_matches_pc(frame_prog, callee, frame_pc).then_some((this, callee))
                     }
-                    Insn::EachNext { .. } => {
+                    Insn::EachNext { kind } => {
                         let callee = *regs.get(caller_base + each_reg::CALLEE)?;
-                        let this = *regs.get(caller_base + each_reg::THIS)?;
+                        let this = each_receiver(kind, *regs.get(caller_base + each_reg::THIS)?);
                         self.callee_matches_pc(frame_prog, callee, frame_pc).then_some((this, callee))
                     }
                     Insn::CallMethod { args, .. } => {
@@ -6783,11 +7363,17 @@ impl Vm {
                     pc = here;
                 }
                 // What `array.map(f)` and its kin called has returned.
+                Insn::EachNext { kind: u16::MAX } => (pc, base, top) = self.iter_catch(program, host, limits, base)?,
                 Insn::EachNext { kind } => {
                     tick!();
                     let each = Each::ALL[kind as usize % Each::ALL.len()];
                     let given = r!(each_reg::GIVEN);
-                    match self.each_next(program, host, limits, each, base, Some(given))? {
+                    let step = self.each_next(program, host, limits, each, base, Some(given));
+                    // An iterator's loop is over, or threw: its own handler is not for that.
+                    if each.is_iter() && !matches!(step, Ok(EachStep::Call { .. })) {
+                        self.handlers.pop();
+                    }
+                    match step? {
                         EachStep::Call { func, captures, argc } => {
                             (base, top, pc) = self.each_enter(program, &limits, each, base, func, captures, argc)?;
                         }

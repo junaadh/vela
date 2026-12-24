@@ -47,6 +47,10 @@ function trapRefused(trap: unknown, handler: unknown, name: string): never {
   throw new TypeError("'" + shownReceiver(trap) + "' returned for property '" + name + "' of object '" + shownReceiver(handler) + "' is not a function");
 }
 
+function trapFalsish(name: string, key: PropertyKey): never {
+  throw new TypeError("'" + name + "' on proxy: trap returned falsish for property '" + shownText(key) + "'");
+}
+
 function extensible(value: unknown): boolean {
   const pair = proxyPair(value, "isExtensible");
   if (pair === undefined) return !__vela_native("restricted", value, 1);
@@ -74,11 +78,21 @@ function preventExtensions(value: unknown): boolean {
   return true;
 }
 
-function changePrototype(value: object, proto: object | null): boolean {
+// [[SetPrototypeOf]]: whether it was allowed. With `falsish` a refusal throws what says
+// why; it is the end of V8's message for a trap that refused.
+function changePrototype(value: object, proto: object | null, falsish?: string): boolean {
   if (proto !== null && !isObject(proto)) throw new TypeError("Object prototype may only be an Object or null: " + shownText(proto));
   const pair = proxyPair(value, "setPrototypeOf");
   if (pair === undefined) {
     if (objectPrototype(value) === proto) return true;
+    if (falsish !== undefined) {
+      if (value === Object.prototype) {
+        throw new TypeError("Immutable prototype object 'Object.prototype' cannot have their prototype set");
+      }
+      if (!extensible(value)) throw new TypeError(describeReceiver(value) + " is not extensible");
+      __vela_native("setPrototype", value, proto);
+      return true;
+    }
     try {
       __vela_native("setPrototype", value, proto);
       return true;
@@ -89,10 +103,15 @@ function changePrototype(value: object, proto: object | null): boolean {
   }
   const [target, handler] = pair;
   const trap = handler.setPrototypeOf;
-  if (trap === undefined || trap === null) return changePrototype(target, proto);
+  if (trap === undefined || trap === null) return changePrototype(target, proto, falsish);
   if (typeof trap !== "function") trapRefused(trap, handler, "setPrototypeOf");
-  if (!__vela_call(trap, handler, target, proto)) return false;
-  if (!extensible(target) && proto !== objectPrototype(target)) throw new TypeError("Inconsistent proxy prototype");
+  if (!__vela_call(trap, handler, target, proto)) {
+    if (falsish === undefined) return false;
+    throw new TypeError("'setPrototypeOf' on proxy: trap returned falsish" + falsish);
+  }
+  if (!extensible(target) && proto !== objectPrototype(target)) {
+    throw new TypeError("'setPrototypeOf' on proxy: trap returned truish for setting a new prototype on the non-extensible proxy target");
+  }
   return true;
 }
 
@@ -187,9 +206,14 @@ function ownFlags(value: unknown, key: PropertyKey): number {
   return (desc.writable ? 1 : 0) | (desc.enumerable ? 2 : 0) | (desc.configurable ? 4 : 0) | ("get" in desc ? 8 : 0);
 }
 
-function defineOwn(value: object, key: PropertyKey, desc: PropertyDescriptor): boolean {
+// [[DefineOwnProperty]]: whether it was allowed, or with `strict` the error that says why not.
+function defineOwn(value: object, key: PropertyKey, desc: PropertyDescriptor, strict = false): boolean {
   const pair = proxyPair(value, "defineProperty");
   if (pair === undefined) {
+    if (strict) {
+      ordinaryDefine(value, key, desc);
+      return true;
+    }
     try {
       ordinaryDefine(value, key, desc);
       return true;
@@ -200,7 +224,7 @@ function defineOwn(value: object, key: PropertyKey, desc: PropertyDescriptor): b
   }
   const [target, handler] = pair;
   const trap = handler.defineProperty;
-  if (trap === undefined || trap === null) return defineOwn(target, key, desc);
+  if (trap === undefined || trap === null) return defineOwn(target, key, desc, strict);
   if (typeof trap !== "function") trapRefused(trap, handler, "defineProperty");
   // Mutating the trap's argument cannot change the request we validate.
   const copy: PropertyDescriptor = {};
@@ -211,7 +235,7 @@ function defineOwn(value: object, key: PropertyKey, desc: PropertyDescriptor): b
   if ("set" in desc) copy.set = desc.set;
   if ("enumerable" in desc) copy.enumerable = desc.enumerable;
   if ("configurable" in desc) copy.configurable = desc.configurable;
-  if (!__vela_call(trap, handler, target, key, copy)) return false;
+  if (!__vela_call(trap, handler, target, key, copy)) return strict ? trapFalsish("defineProperty", key) : false;
   checkDescriptor(ownDescriptor(target, key), desc, extensible(target), key);
   return true;
 }
@@ -235,7 +259,7 @@ function setIntegrity<T>(value: T, frozen: boolean): T {
       if (!old) continue;
       if ("value" in old) desc.writable = false;
     }
-    if (!defineOwn(value as object, key, desc)) throw new TypeError("Cannot restrict proxy property");
+    defineOwn(value as object, key, desc, true);
   }
   return value;
 }
@@ -256,7 +280,7 @@ function testIntegrity(value: unknown, frozen: boolean): boolean {
 // DefinePropertyOrThrow, for a key and a descriptor already read.
 function defineOrThrow<T extends object>(target: T, key: PropertyKey, desc: PropertyDescriptor): T {
   if (__vela_native("proxyRecord", target) === undefined) return ordinaryDefine(target, key, desc);
-  if (!defineOwn(target, key, desc)) throw new TypeError("Cannot define proxy property");
+  defineOwn(target, key, desc, true);
   return target;
 }
 
@@ -368,31 +392,27 @@ function objectPrototype(value: unknown): object | null {
   return proto;
 }
 
-function deleteKey(value: unknown, key: PropertyKey): boolean {
+// [[Delete]]: whether the property is gone, or with `strict` the error that says why not.
+function deleteKey(value: unknown, key: PropertyKey, strict = false): boolean {
   const pair = proxyPair(value, "deleteProperty");
-  if (pair === undefined) return __vela_native("deleteProperty", value, key);
+  if (pair === undefined) {
+    if (__vela_native("deleteProperty", value, key)) return true;
+    if (!strict) return false;
+    throw new TypeError("Cannot delete property '" + shownText(key) + "' of " + __vela_native("objectText", value));
+  }
   const [target, handler] = pair;
   const trap = handler.deleteProperty;
-  if (trap === undefined || trap === null) return deleteKey(target, key);
+  if (trap === undefined || trap === null) return deleteKey(target, key, strict);
   if (typeof trap !== "function") trapRefused(trap, handler, "deleteProperty");
-  if (!__vela_call(trap, handler, target, key)) return false;
+  if (!__vela_call(trap, handler, target, key)) return strict ? trapFalsish("deleteProperty", key) : false;
   const flags = ownFlags(target, key);
   if (flags >= 0 && (!(flags & 4) || !extensible(target))) throw new TypeError("Invalid proxy deletion");
   return true;
 }
 
-// How V8 writes an object whose property stays (its NoSideEffectsToString).
-function shownOwner(value: unknown): string {
-  if (typeof value === "function") return shownText(value);
-  if (hasSlot(value, errorData)) return __vela_call(Error.prototype.toString, value) as string;
-  const plain = isObject(value) && (value as Properties).toString === Object.prototype.toString;
-  return plain ? describeReceiver(value) : __vela_call(Object.prototype.toString, value) as string;
-}
-
 const deleteStrict = (value: unknown, key: unknown): boolean => {
   if (typeof key === "string" && __vela_native("deletePlain", value, key)) return true;
-  if (!deleteKey(value, toPropertyKey(key))) throw new TypeError("Cannot delete property '" + shownText(key) + "' of " + shownOwner(value));
-  return true;
+  return deleteKey(value, toPropertyKey(key), true);
 };
 
 /** Sloppy code's `delete`: `false` for what cannot be deleted. */
@@ -542,7 +562,7 @@ class Object {
     if (typeof this !== "object" && typeof this !== "function") {
       return;
     }
-    if (!changePrototype(this, proto)) throw new TypeError("Cannot set prototype");
+    changePrototype(this, proto, "");
   }
   hasOwnProperty(key: PropertyKey): boolean {
     const property = toPropertyKey(key);
@@ -628,6 +648,8 @@ class Object {
       builtin = "RegExp";
     } else if (isDateObject(this)) {
       builtin = "Date";
+    } else if (hasSlot(this, argumentsTag)) {
+      builtin = "Arguments";
     }
     // `Symbol.toStringTag` wins (`"[object Map]"`, `"[object GeneratorFunction]"`).
     const tag = (this as Properties)[Symbol.toStringTag];
@@ -750,10 +772,7 @@ class Object {
       throw new TypeError("Object.setPrototypeOf called on null or undefined");
     }
     if (proto !== null && !isObject(proto)) throw new TypeError("Object prototype may only be an Object or null: " + shownText(proto));
-    if (isObject(target)) {
-      if (__vela_native("proxyRecord", target) === undefined) return __vela_native("setPrototype", target, proto);
-      if (!changePrototype(target, proto)) throw new TypeError("Cannot set prototype");
-    }
+    if (isObject(target)) changePrototype(target, proto, " for property 'undefined'");
     return target;
   }
   static create(proto: object | null, descriptors?: Record<string, PropertyDescriptor>): object {

@@ -542,6 +542,13 @@ pub(crate) enum Conversion {
     Text(Val),
 }
 
+/// Result of a side-effect-free property lookup on a prototype chain.
+pub(crate) enum ReadonlyProp {
+    Missing,
+    Value(Val),
+    SideEffect,
+}
+
 /// What turning a plain array to text does, while `Array.prototype` and `Object.prototype`
 /// keep their shapes and original `join`, `toString` and `valueOf`.
 struct ArrayText {
@@ -605,7 +612,20 @@ pub(super) const PLAIN_ACCESSOR_DESC: usize = 123;
 /// A `WeakRef` as `new WeakRef({})` makes it, and its private target slot.
 pub(super) const PLAIN_WEAK_REF: usize = 124;
 pub(super) const WEAK_REF_TARGET: usize = 125;
-const INTRINSICS: usize = 126;
+/// Iterator helper internals, for `Vm::iter_begin`.
+pub(super) const HELPER_SLOT: usize = 126;
+pub(super) const HELPER_NEXT: usize = 127;
+pub(super) const HELPER_RETURN: usize = 128;
+pub(crate) const HELPER_CLOSE_NORMAL: usize = 129;
+pub(crate) const HELPER_CLOSE_ABRUPT: usize = 130;
+pub(super) const PLAIN_HELPER_STATE: usize = 131;
+pub(super) const PLAIN_ITER_RECORD: usize = 132;
+const ERROR_TO_STRING: usize = 133;
+/// Private mark on `arguments` objects (both plain and mapped).
+const ARGUMENTS_TAG: usize = 134;
+/// `TypedArray[Symbol.species]` getter, for `TypedArray.prototype.slice`.
+pub(super) const TYPED_SPECIES_GETTER: usize = 135;
+const INTRINSICS: usize = 136;
 /// The most bytes `concat_few` joins on the stack.
 const FEW: usize = 96;
 
@@ -3667,7 +3687,7 @@ impl Heap {
         if let V::Object(index) = value.unpack() {
             let shape = self.object(index)?.shape;
             if self.untagged != shape {
-                for slot in [PRIMITIVE_SLOT, ERROR_DATA, REGEXP_MATCHER, DATE_VALUE] {
+                for slot in [PRIMITIVE_SLOT, ERROR_DATA, REGEXP_MATCHER, DATE_VALUE, ARGUMENTS_TAG] {
                     let slot = self.key(pool, self.intrinsics[slot])?;
                     if self.shapes.property(shape, slot).is_some() {
                         return Ok(None);
@@ -7516,6 +7536,15 @@ impl Heap {
     fn walk_receiver_protos<R>(
         &self,
         receiver: Val,
+        visit: impl FnMut(u32, ObjectRec) -> Option<R>,
+    ) -> Option<R> {
+        self.walk_receiver_protos_checked(receiver, &mut false, visit)
+    }
+
+    fn walk_receiver_protos_checked<R>(
+        &self,
+        receiver: Val,
+        saw_proxy: &mut bool,
         mut visit: impl FnMut(u32, ObjectRec) -> Option<R>,
     ) -> Option<R> {
         let intrinsic = |which: usize| match self.intrinsics[which].unpack() {
@@ -7553,6 +7582,7 @@ impl Heap {
         for _ in 0..64 {
             let rec = *self.objects.get(holder)?;
             if rec.proxy != NO_PROXY {
+                *saw_proxy = true;
                 return None;
             }
             if let Some(done) = visit(holder, rec) {
@@ -7571,17 +7601,174 @@ impl Heap {
         None
     }
 
+    /// Read-only property lookup on `receiver` and its prototype chain (no getters, no
+    /// proxy traps, no allocation).
+    pub(crate) fn readonly_prop(&self, receiver: Val, atom: u32) -> ReadonlyProp {
+        let mut saw_proxy = false;
+        let found = self.walk_receiver_protos_checked(receiver, &mut saw_proxy, |_, rec| {
+            let (slot, flags) = self.shapes.peek(rec.shape, atom)?;
+            if flags & (shape::ACCESSOR | shape::EXPORT) != 0 {
+                return Some(ReadonlyProp::SideEffect);
+            }
+            let val = self.slots.data[(rec.start + slot) as usize];
+            if val == Val::UNINIT {
+                return Some(ReadonlyProp::SideEffect);
+            }
+            Some(ReadonlyProp::Value(val))
+        });
+        match found {
+            Some(res) => res,
+            None if saw_proxy => ReadonlyProp::SideEffect,
+            None => ReadonlyProp::Missing,
+        }
+    }
+
     /// Read-only data property lookup on `receiver` and its prototype chain (no getters, no
     /// proxy traps, no allocation).
     pub(crate) fn data_get_readonly(&self, receiver: Val, atom: u32) -> Option<Val> {
-        self.walk_receiver_protos(receiver, |_, rec| {
-            let (slot, flags) = self.shapes.peek(rec.shape, atom)?;
-            if flags & shape::ACCESSOR != 0 {
-                return Some(None);
+        match self.readonly_prop(receiver, atom) {
+            ReadonlyProp::Value(val) => Some(val),
+            _ => None,
+        }
+    }
+
+    fn intrinsic_symbol_atom(&self, which: usize) -> Option<u32> {
+        match self.intrinsics[which].unpack() {
+            V::Symbol(id) => self.symbols.get(id as usize).map(|&(_, atom)| atom),
+            _ => None,
+        }
+    }
+
+    fn own_slot_val(&self, value: Val, atom: u32) -> Option<Val> {
+        let index = value.as_object()?;
+        let rec = self.objects.get(index)?;
+        if rec.proxy != NO_PROXY {
+            return None;
+        }
+        let (slot, flags) = self.shapes.peek(rec.shape, atom)?;
+        if flags & (shape::ACCESSOR | shape::EXPORT) != 0 {
+            return None;
+        }
+        Some(self.slots.data[(rec.start + slot) as usize])
+    }
+
+    /// Whether `value` has the `[[ErrorData]]` brand.
+    pub(crate) fn is_error_object(&self, value: Val) -> bool {
+        self.intrinsic_symbol_atom(ERROR_DATA)
+            .and_then(|atom| self.own_slot_val(value, atom))
+            .is_some()
+    }
+
+    /// Whether `value` is the intrinsic `Object.prototype.toString`.
+    pub(crate) fn is_object_to_string(&self, value: Val) -> bool {
+        let orig = self.intrinsics[OBJECT_TO_STRING];
+        orig != Val::UNDEFINED && value == orig
+    }
+
+    /// Whether `value` is the intrinsic `Error.prototype.toString`.
+    pub(crate) fn is_error_to_string(&self, value: Val) -> bool {
+        let orig = self.intrinsics[ERROR_TO_STRING];
+        orig != Val::UNDEFINED && value == orig
+    }
+
+    /// Whether the prelude has registered `Object.prototype.toString`.
+    pub(crate) fn has_object_to_string(&self) -> bool {
+        self.intrinsics[OBJECT_TO_STRING] != Val::UNDEFINED
+    }
+
+    /// A function or class's `name` property as a string, without running JS or allocating.
+    pub(crate) fn function_own_name_readonly(&self, pool: Pool<'_>, value: Val) -> Option<String> {
+        const NAME_U16: &[u16] = &[b'n' as u16, b'a' as u16, b'm' as u16, b'e' as u16];
+        let has_props = matches!(value.unpack(), V::Object(_)) || self.function_props(value).is_some();
+        if has_props {
+            let name_atom = self.lookup_atom(pool, NAME_U16)?;
+            return match self.readonly_prop(value, name_atom) {
+                ReadonlyProp::Value(v) => match v.unpack() {
+                    V::Str(s) => Some(units(pool, self, s).lossy()),
+                    _ => None,
+                },
+                _ => None,
+            };
+        }
+        let func = self.ctor_func(value)?;
+        let meta = self.fn_meta(pool, func)?;
+        let name = String::from_utf16_lossy(&meta.name);
+        if name == "<anonymous>" { Some(String::new()) } else { Some(name) }
+    }
+
+    /// Function source text, or `function <name>() { [native code] }` for built-ins and
+    /// bound functions (without running JS).
+    pub(crate) fn function_display_text(&self, pool: Pool<'_>, value: Val) -> String {
+        if let Some(Some(source)) = self.function_source(pool, value) {
+            return String::from_utf16_lossy(&source);
+        }
+        let name = self.function_own_name_readonly(pool, value).unwrap_or_default();
+        let shown = if name.starts_with("bound ") { "" } else { name.as_str() };
+        format!("function {shown}() {{ [native code] }}")
+    }
+
+    /// `[object Tag]` as `Object.prototype.toString` computes it, without running JS.
+    pub(crate) fn object_proto_tag(&self, pool: Pool<'_>, value: Val) -> String {
+        if let Some(tag_atom) = self.intrinsic_symbol_atom(TO_STRING_TAG)
+            && let ReadonlyProp::Value(tag_val) = self.readonly_prop(value, tag_atom)
+            && let V::Str(s) = tag_val.unpack()
+        {
+            return format!("[object {}]", units(pool, self, s).lossy());
+        }
+        let builtin = match value.unpack() {
+            V::Undefined | V::Uninit => "Undefined",
+            V::Null => "Null",
+            V::Array(_) => "Array",
+            V::Str(_) => "String",
+            V::Num(_) => "Number",
+            V::Bool(_) => "Boolean",
+            V::Symbol(_) => "Symbol",
+            V::BigInt(_) => "BigInt",
+            V::Fn(_) | V::Closure(_) => "Function",
+            V::Object(_) if value == self.intrinsics[ARRAY_PROTO] => "Array",
+            V::Object(_) if self.constructor(value).is_some() => "Function",
+            V::Object(_) => {
+                if let Some(prim) = self
+                    .intrinsic_symbol_atom(PRIMITIVE_SLOT)
+                    .and_then(|atom| self.own_slot_val(value, atom))
+                {
+                    match prim.unpack() {
+                        V::Str(_) => "String",
+                        V::Num(_) => "Number",
+                        V::Bool(_) => "Boolean",
+                        V::BigInt(_) => "BigInt",
+                        V::Symbol(_) => "Symbol",
+                        _ => "Object",
+                    }
+                } else if let Some((_, kind)) = self.typed_array(value) {
+                    kind.name()
+                } else if self.is_error_object(value) {
+                    "Error"
+                } else if self
+                    .intrinsic_symbol_atom(REGEXP_MATCHER)
+                    .and_then(|atom| self.own_slot_val(value, atom))
+                    .is_some()
+                {
+                    "RegExp"
+                } else if self
+                    .intrinsic_symbol_atom(DATE_VALUE)
+                    .and_then(|atom| self.own_slot_val(value, atom))
+                    .is_some()
+                {
+                    "Date"
+                } else if self
+                    .intrinsic_symbol_atom(ARGUMENTS_TAG)
+                    .and_then(|atom| self.own_slot_val(value, atom))
+                    .is_some()
+                {
+                    "Arguments"
+                } else {
+                    "Object"
+                }
             }
-            Some(Some(self.slots.data[(rec.start + slot) as usize]))
-        })
-        .flatten()
+            V::Cell(_) => "Object",
+        };
+        format!("[object {builtin}]")
     }
 
     /// Lightweight receiver type key (no allocation, no user code). Returns `Ok(key)` when

@@ -1466,6 +1466,216 @@ impl Heap {
         Ok(Some(Val::UNDEFINED))
     }
 
+    /// Relative index `arg` clamped to `0..=len` (`missing` when `arg` is `undefined`).
+    /// `None` when converting `arg` could run JS or throw.
+    fn typed_relative(&self, pool: Pool<'_>, arg: Val, len: usize, missing: usize) -> Result<Option<usize>, RunError> {
+        let n = match arg.unpack() {
+            V::Undefined => return Ok(Some(missing)),
+            V::Num(n) => n,
+            V::Bool(_) | V::Null | V::Str(_) => to_number(pool, self, arg)?,
+            _ => return Ok(None),
+        };
+        let n = if n.is_nan() { 0.0 } else { n.trunc() };
+        Ok(Some(if n < 0.0 {
+            (len as f64 + n).max(0.0) as usize
+        } else {
+            n.min(len as f64) as usize
+        }))
+    }
+
+    /// Whether `TypedArraySpeciesCreate(target, count)` makes a plain typed array of
+    /// `kind` without running user code (`constructor` and `Symbol.species` untouched).
+    fn plain_typed_species(&self, target: Val, kind: ElementKind) -> bool {
+        let Some((ctor_atom, species_atom)) = self.promises.species_atoms() else {
+            return false;
+        };
+        let V::Object(index) = target.unpack() else {
+            return false;
+        };
+        let Some(rec) = self.objects.get(index) else {
+            return false;
+        };
+        if rec.proxy != super::NO_PROXY {
+            return false;
+        }
+        let Some(proto) = self.typed_proto(kind.code()) else {
+            return false;
+        };
+        let V::Object(proto_idx) = proto.unpack() else {
+            return false;
+        };
+        if self.shapes.proto(rec.shape) != proto_idx || self.shapes.peek(rec.shape, ctor_atom).is_some() {
+            return false;
+        }
+        let Some(proto_rec) = self.objects.get(proto_idx) else {
+            return false;
+        };
+        if proto_rec.proxy != super::NO_PROXY {
+            return false;
+        }
+        let Some((slot, flags)) = self.shapes.peek(proto_rec.shape, ctor_atom) else {
+            return false;
+        };
+        if flags & (crate::shape::ACCESSOR | crate::shape::EXPORT) != 0 {
+            return false;
+        }
+        let ctor = self.slots.data[(proto_rec.start + slot) as usize];
+        if !self
+            .ctor_func(ctor)
+            .and_then(|func| self.direct(func))
+            .is_some_and(|entry| entry.direct == super::direct::Direct::NewTyped(kind.code()))
+        {
+            return false;
+        }
+        let V::Object(ctor_idx) = ctor.unpack() else {
+            return false;
+        };
+        let Some(ctor_rec) = self.objects.get(ctor_idx) else {
+            return false;
+        };
+        if ctor_rec.proxy != super::NO_PROXY || self.shapes.peek(ctor_rec.shape, species_atom).is_some() {
+            return false;
+        }
+        let parent_idx = self.shapes.proto(ctor_rec.shape);
+        if parent_idx == crate::shape::NO_PROTO {
+            return false;
+        }
+        let Some(parent_rec) = self.objects.get(parent_idx) else {
+            return false;
+        };
+        if parent_rec.proxy != super::NO_PROXY {
+            return false;
+        }
+        let Some((s_slot, s_flags)) = self.shapes.peek(parent_rec.shape, species_atom) else {
+            return false;
+        };
+        if s_flags & crate::shape::ACCESSOR == 0 {
+            return false;
+        }
+        let V::Array(pair) = self.slots.data[(parent_rec.start + s_slot) as usize].unpack() else {
+            return false;
+        };
+        let expected = self.intrinsics[super::TYPED_SPECIES_GETTER];
+        expected != Val::UNDEFINED && self.elements(pair).first() == Some(&expected)
+    }
+
+    /// Direct `TypedArray.prototype.fill(value, start, end)` when `target` is a live typed
+    /// array and `value`, `start` and `end` convert without running JS or throwing.
+    pub(crate) fn direct_typed_fill(
+        &mut self,
+        pool: Pool<'_>,
+        target: Val,
+        args: &[Val],
+    ) -> Result<Option<Val>, RunError> {
+        let Some((view, kind)) = self.typed_array(target) else {
+            return Ok(None);
+        };
+        if self.view_out_of_bounds(&view) {
+            return Ok(None);
+        }
+        let arg = |i: usize| args.get(i).copied().unwrap_or(Val::UNDEFINED);
+        let value = arg(0);
+        // Spec order: convert `value` before `start` and `end`.
+        let elem = if kind.is_bigint() {
+            match value.unpack() {
+                V::BigInt(_) => match self.bigint_word(value) {
+                    Some(word) => Elem::Word(word),
+                    None => return Ok(None),
+                },
+                V::Bool(b) => Elem::Word(u64::from(b)),
+                _ => return Ok(None),
+            }
+        } else {
+            match value.unpack() {
+                V::Num(n) => Elem::Num(n),
+                V::Bool(b) => Elem::Num(if b { 1.0 } else { 0.0 }),
+                V::Null => Elem::Num(0.0),
+                V::Undefined => Elem::Num(f64::NAN),
+                V::Str(_) => Elem::Num(to_number(pool, self, value)?),
+                _ => return Ok(None),
+            }
+        };
+        let len = view.length as usize;
+        let Some(first) = self.typed_relative(pool, arg(1), len, 0)? else {
+            return Ok(None);
+        };
+        let Some(last) = self.typed_relative(pool, arg(2), len, len)? else {
+            return Ok(None);
+        };
+        if first < last {
+            let size = kind.size();
+            let mut one = [0u8; 8];
+            kind.store(elem, &mut one[..size], None);
+            let bytes = self.view_bytes_mut(&view);
+            if size == 1 {
+                bytes[first..last].fill(one[0]);
+            } else {
+                for chunk in bytes[first * size..last * size].chunks_exact_mut(size) {
+                    chunk.copy_from_slice(&one[..size]);
+                }
+            }
+        }
+        Ok(Some(target))
+    }
+
+    /// Direct `TypedArray.prototype.slice(start, end)` when `target` is a live typed array
+    /// with untouched `constructor` and `Symbol.species`, and `start`/`end` are plain.
+    pub(crate) fn direct_typed_slice(
+        &mut self,
+        pool: Pool<'_>,
+        target: Val,
+        args: &[Val],
+    ) -> Result<Option<Val>, RunError> {
+        let Some((view, kind)) = self.typed_array(target) else {
+            return Ok(None);
+        };
+        if self.view_out_of_bounds(&view) {
+            return Ok(None);
+        }
+        let arg = |i: usize| args.get(i).copied().unwrap_or(Val::UNDEFINED);
+        let len = view.length as usize;
+        let Some(first) = self.typed_relative(pool, arg(0), len, 0)? else {
+            return Ok(None);
+        };
+        let Some(last) = self.typed_relative(pool, arg(1), len, len)? else {
+            return Ok(None);
+        };
+        if !self.plain_typed_species(target, kind) {
+            return Ok(None);
+        }
+        let count = last.saturating_sub(first);
+        let size = kind.size();
+        if count > (1 << 30) / size {
+            return Ok(None);
+        }
+        let bytes_len = count * size;
+        let Some(buffer) = self.host_buffer(bytes_len, false)? else {
+            return Ok(None);
+        };
+        let Some(out) = self.host_view(Some(kind), buffer, 0, count, None)? else {
+            return Ok(None);
+        };
+        if bytes_len > 0
+            && let Some(dst_idx) = self.buffer_index(buffer)
+        {
+            let src_idx = view.store as usize;
+            let dst_idx = dst_idx as usize;
+            let from = view.offset as usize + first * size;
+            if src_idx < dst_idx {
+                let (left, right) = self.buffers.buffers.split_at_mut(dst_idx);
+                if let (Some(src), Some(dst)) = (left[src_idx].as_ref(), right[0].as_mut()) {
+                    dst.bytes_mut()[..bytes_len].copy_from_slice(&src.bytes()[from..from + bytes_len]);
+                }
+            } else if dst_idx < src_idx {
+                let (left, right) = self.buffers.buffers.split_at_mut(src_idx);
+                if let (Some(dst), Some(src)) = (left[dst_idx].as_mut(), right[0].as_ref()) {
+                    dst.bytes_mut()[..bytes_len].copy_from_slice(&src.bytes()[from..from + bytes_len]);
+                }
+            }
+        }
+        Ok(Some(out))
+    }
+
     /// Constructs typed array `this` of `kind`/`element` from plain array `src` (already
     /// verified to spread plainly). Returns `Ok(false)` with nothing done if any element
     /// requires JS conversion or throws, or if the length exceeds the fast limit.

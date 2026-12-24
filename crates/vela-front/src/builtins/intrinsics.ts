@@ -83,6 +83,16 @@ __vela_native("setIntrinsic", 122, { value: undefined, writable: true, enumerabl
 __vela_native("setIntrinsic", 123, { get: undefined, set: undefined, enumerable: true, configurable: true });
 __vela_native("setIntrinsic", 124, new WeakRef({}));
 __vela_native("setIntrinsic", 125, weakRefTarget);
+const sampleHelperState = __vela_native("privateGet", iteratorTake.call([].values(), 0), helperSlot) as HelperState;
+__vela_native("setIntrinsic", 126, helperSlot);
+__vela_native("setIntrinsic", 127, helperNext);
+__vela_native("setIntrinsic", 128, helperReturn);
+__vela_native("setIntrinsic", 129, closeNormal);
+__vela_native("setIntrinsic", 130, closeAbrupt);
+__vela_native("setIntrinsic", 131, sampleHelperState);
+__vela_native("setIntrinsic", 132, sampleHelperState.record);
+__vela_native("setIntrinsic", 133, Error.prototype.toString);
+__vela_native("setIntrinsic", 135, typedSpecies);
 
 // The functions the VM can do itself, in the order of `ALL` in heap/direct.rs.
 const sampleResolving = resolvingFunctions(undefined);
@@ -336,5 +346,18 @@ const directFunctions: unknown[] = [
   Symbol,
   Array.prototype.unshift,
   Array.prototype.shift,
+  iteratorToArray,
+  iteratorForEach,
+  iteratorReduce,
+  iteratorSome,
+  iteratorEvery,
+  iteratorFind,
+  Reflect.get,
+  Reflect.set,
+  Reflect.has,
+  Reflect.ownKeys,
+  Reflect.getPrototypeOf,
+  TypedArray.prototype.fill,
+  TypedArray.prototype.slice,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

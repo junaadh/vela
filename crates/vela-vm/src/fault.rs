@@ -70,6 +70,7 @@ faults! {
         BigIntToNumber = "Cannot convert a BigInt value to a number",
         BigIntUnsignedShift = "BigInts have no unsigned right shift, use >> instead",
         ToBigInt = "Cannot convert to a BigInt",
+        ReduceEmpty = "Reduce of a done iterator with no initial value",
     }
     /// A `RangeError` a `catch` sees.
     Some(ErrorKind::RangeError) => {

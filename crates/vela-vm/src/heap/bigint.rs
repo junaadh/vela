@@ -296,10 +296,13 @@ impl Heap {
         a: Val,
         b: Val,
     ) -> Result<Val, RunError> {
-        if let (V::BigInt(Big::Small(x)), V::BigInt(Big::Small(y))) = (a.unpack(), b.unpack())
-            && let Some(n) = small(op, x, y)
-        {
-            return Ok(self.bigint_i64(n));
+        if let (V::BigInt(Big::Small(x)), V::BigInt(Big::Small(y))) = (a.unpack(), b.unpack()) {
+            if let Some(n) = small(op, x, y) {
+                return Ok(self.bigint_i64(n));
+            }
+            if op == Arith::Mul {
+                return Ok(self.bigint_wide(i128::from(x) * i128::from(y)));
+            }
         }
         if let V::BigInt(Big::Small(x)) = a.unpack()
             && let Some(n) = small_unary(op, x)

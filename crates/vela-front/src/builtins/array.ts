@@ -1171,18 +1171,21 @@ const arrayValues = Array.prototype.values;
 __vela_native("defineProperty", Array.prototype, Symbol.iterator, arrayValues, 5);
 
 // The `arguments` object: indexed and `length` like the parameter list, not an array.
-// The tag is what `Object.prototype.toString` reports (`[object Arguments]`).
+// A private mark tells it apart for `Object.prototype.toString` and `util.types`, without
+// adding an observable own `Symbol.toStringTag`.
 // The VM copies the one for no arguments: an unmapped one's `callee` throws, a mapped
 // one's is the function.
+const argumentsTag: unique symbol = __vela_native("newPrivateSymbol", "Arguments");
+__vela_native("setIntrinsic", 134, argumentsTag);
 const noArguments = {};
 __vela_native("defineProperty", noArguments, "length", 0, 5);
 __vela_native("defineAccessor", noArguments, "callee", throwTypeError, throwTypeError, 3, 0);
-__vela_native("defineProperty", noArguments, Symbol.toStringTag, "Arguments", 4);
+__vela_native("defineProperty", noArguments, argumentsTag, true, 0);
 __vela_native("defineProperty", noArguments, Symbol.iterator, arrayValues, 5);
 const mappedNoArguments = {};
 __vela_native("defineProperty", mappedNoArguments, "length", 0, 5);
 __vela_native("defineProperty", mappedNoArguments, "callee", undefined, 5);
-__vela_native("defineProperty", mappedNoArguments, Symbol.toStringTag, "Arguments", 4);
+__vela_native("defineProperty", mappedNoArguments, argumentsTag, true, 0);
 __vela_native("defineProperty", mappedNoArguments, Symbol.iterator, arrayValues, 5);
 const argumentsObject = (values: unknown[]): object => __vela_native("argumentsObject", noArguments, values);
 // A sloppy function with plain parameters: `callee` is the function.

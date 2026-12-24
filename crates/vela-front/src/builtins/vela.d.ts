@@ -114,6 +114,8 @@ declare function __vela_native<T>(name: "restrict", value: T, level: number): T;
 declare function __vela_native(name: "argumentsObject", made: object, values: unknown[]): object;
 declare function __vela_native(name: "restricted", value: unknown, level: number): boolean;
 declare function __vela_native(name: "prototypeOf", value: unknown): object | null;
+/** An object as V8's messages show it (`#<Point>`), without running a getter. */
+declare function __vela_native(name: "objectText", value: unknown): string;
 declare function __vela_native(name: "constructorName", value: unknown): string | undefined;
 declare function __vela_native(name: "noteConstructor", object: unknown, callee: unknown): void;
 declare function __vela_native<T>(name: "setPrototype", target: T, proto: object | null): T;

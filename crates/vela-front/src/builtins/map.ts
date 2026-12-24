@@ -10,26 +10,7 @@ type Store = unknown[];
 
 // How a receiver reads in an "incompatible receiver" message: `#<Object>`, `5`.
 function describeReceiver(value: unknown): string {
-  if (value === null || (typeof value !== "object" && typeof value !== "function")) {
-    return shownText(value);
-  }
-  if (typeof value === "function") {
-    return shownText(value);
-  }
-  const toText = (value as Properties).toString as unknown;
-  if (value instanceof Error || toText === Error.prototype.toString) {
-    return describe(value as ErrorLike);
-  }
-  if (toText !== Object.prototype.toString) {
-    return Object.prototype.toString.call(value) as string;
-  }
-  // V8's: the constructor's name, else what `Object.prototype.toString` gives.
-  const ctor = (value as Properties).constructor as { name?: unknown } | undefined;
-  // `Iterator.prototype.constructor` is an accessor, which V8 does not look through.
-  if (typeof ctor === "function" && ctor !== Iterator && typeof ctor.name === "string" && ctor.name !== "") {
-    return "#<" + ctor.name + ">";
-  }
-  return Object.prototype.toString.call(value) as string;
+  return isObject(value) ? __vela_native("objectText", value) : shownText(value);
 }
 
 // The store behind `receiver`, which must be a collection of `kind`.

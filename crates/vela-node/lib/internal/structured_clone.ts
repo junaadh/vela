@@ -20,6 +20,7 @@ import { codes } from 'node:internal/errors';
 import { exoticProxies } from 'node:internal/util';
 import { isMarkedUncloneable, programMarked } from 'node:internal/uncloneable';
 import {
+  isArgumentsObject,
   isArrayBuffer,
   isBigIntObject,
   isBooleanObject,
@@ -113,7 +114,6 @@ const {
   StringPrototypeValueOf,
   SymbolIterator,
   SymbolPrototypeToString,
-  SymbolToStringTag,
   SyntaxError,
   TypeError,
   Uint8Array,
@@ -202,7 +202,7 @@ export function cloneLabel(value: unknown): string {
   if (isWeakRef(value)) return '#<WeakRef>';
   if (isFinalizationRegistry(value)) return '#<FinalizationRegistry>';
   if (isPromise(value)) return '#<Promise>';
-  if (isArgumentsClone(value) || value === globalThis) return '#<Object>';
+  if (isArgumentsObject(value) || value === globalThis) return '#<Object>';
   if (isDisposable(value)) return '#<DisposableStack>';
   const intl = intlClass(value);
   if (intl !== undefined) return intl;
@@ -226,16 +226,6 @@ function isAsyncGeneratorObject(value: unknown): boolean {
     proto = ObjectGetPrototypeOf(proto);
   }
   return false;
-}
-
-/**
- * Arguments objects, without reading a user `Symbol.toStringTag` getter. Theirs is not
- * enumerable, which a tag a literal writes is.
- */
-function isArgumentsClone(value: unknown): boolean {
-  if (value === null || typeof value !== 'object') return false;
-  const desc = ObjectGetOwnPropertyDescriptor(value, SymbolToStringTag);
-  return desc !== undefined && desc.value === 'Arguments' && desc.enumerable === false;
 }
 
 interface Segmenter {
@@ -447,7 +437,7 @@ export function isUncloneable(obj: object, kind: string): boolean {
     kind === 'finalization' || kind === 'promise' || isGeneratorObject(obj) || isMapIterator(obj) ||
     isSetIterator(obj) || isArrayIterator(obj) || hasDirectProto(obj, StringIteratorPrototype) ||
     hasDirectProto(obj, RegExpStringIteratorPrototype) || hasDirectProto(obj, IteratorHelperPrototype) ||
-    hasDirectProto(obj, WrapForValidIteratorPrototype) || segmentLabel(obj) !== undefined || isArgumentsClone(obj) ||
+    hasDirectProto(obj, WrapForValidIteratorPrototype) || segmentLabel(obj) !== undefined || isArgumentsObject(obj) ||
     isModuleNamespaceObject(obj) ||
     isDisposable(obj) || intlClass(obj) !== undefined || temporal.kind(obj) !== 0 ||
     obj === globalThis

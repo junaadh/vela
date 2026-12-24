@@ -68,9 +68,15 @@ function hasSetter(object: object, key: PropertyKey): boolean {
   return false;
 }
 
+// A strict write to `receiver` refused by a property that is not writable.
+function readOnly(key: PropertyKey, receiver: unknown): never {
+  throw new TypeError("Cannot assign to read only property '" + shownText(key) + "' of " + typeof receiver + " '" + describeReceiver(receiver) + "'");
+}
+
 // OrdinarySet with a receiver: a setter up the chain runs on `receiver`; a data property
-// is written on `receiver` (made there when it has none).
-function reflectSet(target: object, key: PropertyKey, value: unknown, receiver: unknown): boolean {
+// is written on `receiver` (made there when it has none). `strict`: a refused write throws
+// what says why, instead of giving `false`.
+function reflectSet(target: object, key: PropertyKey, value: unknown, receiver: unknown, strict = false): boolean {
   let at: object | null = target;
   let found: PropertyDescriptor | undefined;
   while (at !== null) {
@@ -83,7 +89,7 @@ function reflectSet(target: object, key: PropertyKey, value: unknown, receiver: 
         continue;
       }
       if (typeof trap !== "function") trapRefused(trap, handler, "set");
-      if (!__vela_call(trap, handler, inner, key, value, receiver)) return false;
+      if (!__vela_call(trap, handler, inner, key, value, receiver)) return strict ? trapFalsish("set", key) : false;
       const fixed = ownDescriptor(inner, key);
       if (fixed && !fixed.configurable) {
         if ("value" in fixed ? !fixed.writable && !Object.is(value, fixed.value) : fixed.set === undefined) {
@@ -100,80 +106,34 @@ function reflectSet(target: object, key: PropertyKey, value: unknown, receiver: 
   }
   if (found !== undefined && !("value" in found) && ("get" in found || "set" in found)) {
     if (found.set === undefined) {
+      if (strict) throw new TypeError("Cannot set property " + shownText(key) + " of " + describeReceiver(at) + " which has only a getter");
       return false;
     }
     __vela_call(found.set, receiver, value);
     return true;
   }
   if (found !== undefined && found.writable === false) {
-    return false;
+    return strict ? readOnly(key, receiver) : false;
   }
   if ((typeof receiver !== "object" && typeof receiver !== "function") || receiver === null) {
-    return false;
+    return strict ? readOnly(key, receiver) : false;
   }
   const own = ownDescriptor(receiver, key);
   if (own !== undefined) {
     if (!("value" in own) && ("get" in own || "set" in own)) {
+      if (strict) throw new TypeError("Cannot redefine property: " + shownText(key));
       return false;
     }
     if (own.writable === false) {
-      return false;
+      return strict ? readOnly(key, receiver) : false;
     }
-    return defineOwn(receiver, key, { value });
+    return defineOwn(receiver, key, { value }, strict);
   }
-  return defineOwn(receiver, key, { value, writable: true, enumerable: true, configurable: true });
-}
-
-// How a strict write names its receiver: `object '#<B>'`, as the VM does.
-function superReceiver(value: unknown): string {
-  if (typeof value !== "object") {
-    return typeof value + " '" + shownText(value) + "'";
+  // V8 words this one its own way, unless a proxy is what is written to.
+  if (strict && __vela_native("proxyRecord", receiver) === undefined && !extensible(receiver)) {
+    throw new TypeError("Cannot add property " + shownText(key) + ", object is not extensible");
   }
-  return "object '" + describeReceiver(value) + "'";
-}
-
-// Why OrdinarySet on `home` with `receiver` failed, after `reflectSet` returned false.
-// The Set itself is not repeated.
-function superSetFailed(home: object, name: PropertyKey, receiver: unknown): never {
-  const shown = shownText(name);
-  let at: object | null = home;
-  while (at !== null) {
-    const pair = proxyPair(at, "set");
-    if (pair !== undefined) {
-      const [inner, handler] = pair;
-      const trap = handler.set;
-      if (trap === undefined || trap === null) {
-        at = inner;
-        continue;
-      }
-      throw new TypeError("'set' on proxy: trap returned falsish for property '" + shown + "'");
-    }
-    const found = ownDescriptor(at, name);
-    if (found !== undefined) {
-      if (!("value" in found) && ("get" in found || "set" in found)) {
-        throw new TypeError("Cannot set property " + shown + " of " + (typeof at === "function" ? shownText(at) : describeReceiver(at)) + " which has only a getter");
-      }
-      if (found.writable === false) {
-        throw new TypeError("Cannot assign to read only property '" + shown + "' of " + superReceiver(receiver));
-      }
-      break;
-    }
-    at = objectPrototype(at);
-  }
-  if ((typeof receiver !== "object" && typeof receiver !== "function") || receiver === null) {
-    throw new TypeError("Cannot assign to read only property '" + shown + "' of " + superReceiver(receiver));
-  }
-  const own = ownDescriptor(receiver, name);
-  if (own !== undefined) {
-    if (!("value" in own) && ("get" in own || "set" in own)) {
-      throw new TypeError("Cannot redefine property: " + shown);
-    }
-    throw new TypeError("Cannot assign to read only property '" + shown + "' of " + superReceiver(receiver));
-  }
-  if (!extensible(receiver)) {
-    throw new TypeError("Cannot add property " + shown + ", object is not extensible");
-  }
-  throw new TypeError("Cannot assign to read only property '" + shown + "' of " + superReceiver(receiver));
+  return defineOwn(receiver, key, { value, writable: true, enumerable: true, configurable: true }, strict);
 }
 
 // `super[key] = value`: read `[[GetPrototypeOf]]` of the home object, convert `key`, then
@@ -185,21 +145,16 @@ function superSet(homeObject: unknown, key: unknown, value: unknown, receiver: u
   if (home === null) {
     throw new TypeError("Cannot set properties of null (setting '" + shownText(name) + "')");
   }
-  if (!reflectSet(home as object, name, value, receiver)) {
-    if (strict) {
-      superSetFailed(home as object, name, receiver);
-    }
-  }
+  reflectSet(home as object, name, value, receiver, strict);
   return value;
 }
 // What modules call it by (`%super_set`): a prelude global, which a function is not.
 const superSetGlobal = superSet;
 
-// Strict assignment turns a rejected write into an exception. Reflect.set
-// returns the boolean directly and propagates exceptions from the handler.
+// Strict assignment through a proxy: a refused write throws.
 // `receiver`: the object written to, when the proxy is on its prototype chain.
 function proxySet(this: object, key: PropertyKey, value: unknown, receiver: unknown = this): void {
-  if (!reflectSet(this, key, value, receiver)) throw new TypeError("Proxy rejected assignment");
+  reflectSet(this, key, value, receiver, true);
 }
 __vela_native("setIntrinsic", 37, proxySet);
 

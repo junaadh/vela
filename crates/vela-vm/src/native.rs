@@ -130,6 +130,7 @@ natives! {
     NO_PROTOTYPE = "noPrototype",
     ORDINARY_HAS_INSTANCE = "ordinaryHasInstance",
     PROTOTYPE_OF = "prototypeOf",
+    OBJECT_TEXT = "objectText",
     CONSTRUCTOR_NAME = "constructorName",
     NOTE_CONSTRUCTOR = "noteConstructor",
     SET_PROTOTYPE = "setPrototype",
@@ -438,6 +439,10 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             Some(text) => vm.heap.alloc_utf8(&text),
             None => Ok(Val::UNDEFINED),
         },
+        id::OBJECT_TEXT => {
+            let text = vm.object_text(program, arg(0));
+            vm.heap.alloc_utf8(&text)
+        }
         id::CURRENT_REALM => Ok(vm.current_realm),
         id::SET_REALM => {
             vm.set_realm(arg(0));

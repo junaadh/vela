@@ -331,6 +331,11 @@ impl Promises {
         }
     }
 
+    /// `(constructor_atom, species_atom)` once `arraySetup` has run.
+    pub(super) fn species_atoms(&self) -> Option<(u32, u32)> {
+        (self.array_class != Val::UNDEFINED).then_some((self.constructor_atom, self.species_atom))
+    }
+
     pub(crate) fn clear(&mut self) {
         *self = Promises {
             items: std::mem::take(&mut self.items),

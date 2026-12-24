@@ -2,7 +2,7 @@
 //! prelude's function, which does the same and the rest, is not entered.
 
 use super::{
-    ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, BUFFER_MAX_BYTES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, GLOBAL_OBJECT, HOLEY, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NO_HOST, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_ACCESSOR_DESC, PLAIN_DATA_DESC, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_REF, PLAIN_WEAK_SET, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_REF_TARGET, WEAK_SET_STORE,
+    ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, BUFFER_MAX_BYTES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, GLOBAL_OBJECT, HELPER_NEXT, HELPER_RETURN, HELPER_SLOT, HOLEY, ITERATED_SLOT, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, KIND_SLOT, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NEXT_INDEX_SLOT, NO_HOST, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_ACCESSOR_DESC, PLAIN_ARRAY_ITERATOR, PLAIN_DATA_DESC, PLAIN_DATE, PLAIN_ARGUMENTS, PLAIN_HELPER_STATE, PLAIN_ITER_RECORD, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_REF, PLAIN_WEAK_SET, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_REF_TARGET, WEAK_SET_STORE,
     BOUND_ARROW_TEMPLATE, BOUND_CTOR_TEMPLATE, FUNCTION_PROTO,
     SPREADABLE_SYMBOL, STRING_ITERATOR, STRING_ITERATOR_NEXT, STRING_ITERATOR_PROTO, STRING_PROTO,
 };
@@ -212,6 +212,15 @@ pub(crate) enum Direct {
     /// `Array.prototype.unshift` and `shift`.
     ArrayUnshift,
     ArrayShift,
+    /// `Reflect.get`, `set`, `has`, `ownKeys` and `getPrototypeOf`.
+    ReflectGet,
+    ReflectSet,
+    ReflectHas,
+    ReflectOwnKeys,
+    ReflectGetPrototypeOf,
+    /// `TypedArray.prototype.fill` and `slice`.
+    TypedFill,
+    TypedSlice,
     /// Every function with a native body: see `Vm::call_body`.
     Body,
 }
@@ -267,10 +276,16 @@ pub(crate) enum Each {
     FindLast,
     FindLastIndex,
     GroupBy,
+    IterToArray,
+    IterForEach,
+    IterReduce,
+    IterSome,
+    IterEvery,
+    IterFind,
 }
 
 impl Each {
-    pub(crate) const ALL: [Each; 19] = [
+    pub(crate) const ALL: [Each; 25] = [
         Each::Map,
         Each::Visit,
         Each::Filter,
@@ -290,7 +305,26 @@ impl Each {
         Each::FindLast,
         Each::FindLastIndex,
         Each::GroupBy,
+        Each::IterToArray,
+        Each::IterForEach,
+        Each::IterReduce,
+        Each::IterSome,
+        Each::IterEvery,
+        Each::IterFind,
     ];
+
+    /// Whether it walks an iterator helper chain (`Iterator.prototype.*`).
+    pub(crate) const fn is_iter(self) -> bool {
+        matches!(
+            self,
+            Each::IterToArray
+                | Each::IterForEach
+                | Each::IterReduce
+                | Each::IterSome
+                | Each::IterEvery
+                | Each::IterFind
+        )
+    }
 
     /// Whether it joins what the callback gives into a string.
     pub(crate) fn replaces(self) -> bool {
@@ -349,12 +383,18 @@ impl Each {
             Each::FindLast => "Array.findLast",
             Each::FindLastIndex => "Array.findLastIndex",
             Each::GroupBy => "Object.groupBy",
+            Each::IterToArray => "Iterator.toArray",
+            Each::IterForEach => "Iterator.forEach",
+            Each::IterReduce => "Iterator.reduce",
+            Each::IterSome => "Iterator.some",
+            Each::IterEvery => "Iterator.every",
+            Each::IterFind => "Iterator.find",
         }
     }
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 249] = [
+const ALL: [Direct; 262] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -604,6 +644,19 @@ const ALL: [Direct; 249] = [
     Direct::SymbolCall,
     Direct::ArrayUnshift,
     Direct::ArrayShift,
+    Direct::Each(Each::IterToArray),
+    Direct::Each(Each::IterForEach),
+    Direct::Each(Each::IterReduce),
+    Direct::Each(Each::IterSome),
+    Direct::Each(Each::IterEvery),
+    Direct::Each(Each::IterFind),
+    Direct::ReflectGet,
+    Direct::ReflectSet,
+    Direct::ReflectHas,
+    Direct::ReflectOwnKeys,
+    Direct::ReflectGetPrototypeOf,
+    Direct::TypedFill,
+    Direct::TypedSlice,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -646,7 +699,8 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169
     170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194
     195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239
-    240 241 242 243 244 245 246 247 248
+    240 241 242 243 244 245 246 247 248 249 250 251 252 253 254
+    255 256 257 258 259 260 261
 );
 
 /// `args` as the fields of a `Date`, when they are all numbers.
@@ -1093,6 +1147,13 @@ impl Heap {
             }
             Direct::ArrayUnshift => self.array_unshift(target, args)?,
             Direct::ArrayShift => self.array_shift(target)?,
+            Direct::ReflectGet => self.direct_reflect_get(pool, args)?,
+            Direct::ReflectSet => self.direct_reflect_set(pool, args)?,
+            Direct::ReflectHas => self.direct_reflect_has(pool, args)?,
+            Direct::ReflectOwnKeys => self.direct_reflect_own_keys(pool, arg(0))?,
+            Direct::ReflectGetPrototypeOf => self.direct_reflect_get_prototype_of(pool, arg(0))?,
+            Direct::TypedFill => return self.direct_typed_fill(pool, target, args),
+            Direct::TypedSlice => return self.direct_typed_slice(pool, target, args),
             Direct::StartsWith | Direct::EndsWith => match (target.unpack(), arg(0).unpack(), arg(1).unpack()) {
                 (V::Str(text), V::Str(part), V::Undefined) => {
                     let (text, part) = (units(pool, self, text), units(pool, self, part));
@@ -1717,7 +1778,7 @@ impl Heap {
             }
             let count = if arg(2) == Val::UNDEFINED {
                 // A view of a resizable buffer follows the buffer's length.
-                let resizable = match self.intrinsic_weak_store(pool, BUFFER_MAX_BYTES, WEAK_MAP_STORE)? {
+                let resizable = match self.intrinsic_weak_store(BUFFER_MAX_BYTES, WEAK_MAP_STORE)? {
                     Some(store) => self.collection_has(pool, store, source)?,
                     None => true,
                 };
@@ -3339,6 +3400,395 @@ impl Heap {
         }
         self.shift_element(index).map(Some)
     }
+
+    /// `Reflect.get(target, key, receiver)` on an ordinary non-proxy, non-host object with
+    /// a primitive key, matching receiver (or omitted), and no accessors/exports on the path.
+    fn direct_reflect_get(&mut self, pool: Pool<'_>, args: &[Val]) -> Result<Option<Val>, RunError> {
+        let target = args.first().copied().unwrap_or(Val::UNDEFINED);
+        let V::Object(index) = target.unpack() else {
+            return Ok(None);
+        };
+        if args.len() >= 3 && args[2] != target {
+            return Ok(None);
+        }
+        let key = args.get(1).copied().unwrap_or(Val::UNDEFINED);
+        if !is_primitive_key(key) {
+            return Ok(None);
+        }
+        if !self.reflect_plain(index)? {
+            return Ok(None);
+        }
+        let atom = self.key(pool, key)?;
+        let mut holder = index;
+        while holder != shape::NO_PROTO {
+            let rec = self.object(holder)?;
+            if self.callable_protos.contains_key(&holder) || !self.reflect_plain(holder)? {
+                return Ok(None);
+            }
+            if let Some((slot, flags)) = self.shapes.property(rec.shape, atom) {
+                if flags & (shape::ACCESSOR | shape::EXPORT) != 0 {
+                    return Ok(None);
+                }
+                let val = self.slots.data[(rec.start + slot) as usize];
+                if val == Val::UNINIT {
+                    return Ok(None);
+                }
+                return Ok(Some(val));
+            }
+            holder = self.shapes.proto(rec.shape);
+        }
+        Ok(Some(Val::UNDEFINED))
+    }
+
+    /// `Reflect.set(target, key, value, receiver)` on an ordinary non-proxy, non-host
+    /// object with a primitive key, matching receiver (or omitted), and data properties only.
+    fn direct_reflect_set(&mut self, pool: Pool<'_>, args: &[Val]) -> Result<Option<Val>, RunError> {
+        let target = args.first().copied().unwrap_or(Val::UNDEFINED);
+        let V::Object(index) = target.unpack() else {
+            return Ok(None);
+        };
+        if args.len() >= 4 && args[3] != target {
+            return Ok(None);
+        }
+        let key = args.get(1).copied().unwrap_or(Val::UNDEFINED);
+        if !is_primitive_key(key) {
+            return Ok(None);
+        }
+        if target == self.intrinsics[ARRAY_PROTO] || target == self.intrinsics[OBJECT_PROTO] || !self.reflect_plain(index)? {
+            return Ok(None);
+        }
+        let rec = self.object(index)?;
+        let value = args.get(2).copied().unwrap_or(Val::UNDEFINED);
+        let atom = self.key(pool, key)?;
+        if let Some((slot, flags)) = self.shapes.property(rec.shape, atom) {
+            if flags & (shape::ACCESSOR | shape::EXPORT) != 0 {
+                return Ok(None);
+            }
+            if flags & shape::WRITABLE == 0 {
+                return Ok(Some(Val::FALSE));
+            }
+            self.slots.data[(rec.start + slot) as usize] = value;
+            return Ok(Some(Val::TRUE));
+        }
+        let mut holder = self.shapes.proto(rec.shape);
+        while holder != shape::NO_PROTO {
+            let proto = self.object(holder)?;
+            if self.callable_protos.contains_key(&holder) || !self.reflect_plain(holder)? {
+                return Ok(None);
+            }
+            if let Some((_, flags)) = self.shapes.property(proto.shape, atom) {
+                if flags & (shape::ACCESSOR | shape::EXPORT) != 0 {
+                    return Ok(None);
+                }
+                if flags & shape::WRITABLE == 0 {
+                    return Ok(Some(Val::FALSE));
+                }
+                break;
+            }
+            holder = self.shapes.proto(proto.shape);
+        }
+        if !self.shapes.extensible(rec.shape) {
+            return Ok(Some(Val::FALSE));
+        }
+        self.add_own(pool, index, atom, value, shape::DATA)?;
+        Ok(Some(Val::TRUE))
+    }
+
+    /// `Reflect.has(target, key)` on an ordinary non-proxy, non-host object with a
+    /// primitive key and no proxies, hosts, arrays, or exports on the lookup path.
+    fn direct_reflect_has(&mut self, pool: Pool<'_>, args: &[Val]) -> Result<Option<Val>, RunError> {
+        let target = args.first().copied().unwrap_or(Val::UNDEFINED);
+        let V::Object(index) = target.unpack() else {
+            return Ok(None);
+        };
+        let key = args.get(1).copied().unwrap_or(Val::UNDEFINED);
+        if !is_primitive_key(key) {
+            return Ok(None);
+        }
+        if !self.reflect_plain(index)? {
+            return Ok(None);
+        }
+        let atom = self.key(pool, key)?;
+        let mut holder = index;
+        while holder != shape::NO_PROTO {
+            let rec = self.object(holder)?;
+            if self.callable_protos.contains_key(&holder) || !self.reflect_plain(holder)? {
+                return Ok(None);
+            }
+            if let Some((_, flags)) = self.shapes.property(rec.shape, atom) {
+                if flags & shape::EXPORT != 0 {
+                    return Ok(None);
+                }
+                return Ok(Some(Val::TRUE));
+            }
+            holder = self.shapes.proto(rec.shape);
+        }
+        Ok(Some(Val::FALSE))
+    }
+
+    /// `Reflect.ownKeys(target)` without a proxy: what the prelude's `allOwnKeys` reads.
+    fn direct_reflect_own_keys(&mut self, pool: Pool<'_>, target: Val) -> Result<Option<Val>, RunError> {
+        if !matches!(target.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)) || self.proxy_id(target).is_some() {
+            return Ok(None);
+        }
+        let mut keys = self.own_names(pool, target, true)?;
+        keys.extend(self.own_symbols(pool, target)?);
+        self.new_array(keys.into_iter()).map(Some)
+    }
+
+    /// `Reflect.getPrototypeOf(target)` for any non-proxy object, array, or function.
+    fn direct_reflect_get_prototype_of(&mut self, pool: Pool<'_>, target: Val) -> Result<Option<Val>, RunError> {
+        if !matches!(target.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)) || self.proxy_id(target).is_some() {
+            return Ok(None);
+        }
+        self.prototype_of(pool, target).map(Some)
+    }
+
+    /// Whether object `index` keeps its own properties as a plain object does, for the
+    /// `Reflect` directs: no proxy, host, class, global or `arguments` object.
+    fn reflect_plain(&mut self, index: u32) -> Result<bool, RunError> {
+        let value = Val::object(index);
+        let rec = self.object(index)?;
+        Ok(rec.proxy == NO_PROXY
+            && rec.host == NO_HOST
+            && !self.is_global_object(value)
+            && self.constructor(value).is_none()
+            && self.arguments_map(index)?.is_none())
+    }
+
+    /// Whether the iterator helper intrinsics are registered.
+    fn iter_helper_ready(&self) -> bool {
+        self.intrinsics[PLAIN_ITER_RECORD] != Val::UNDEFINED
+    }
+
+    /// Start index in `slots.data` of a `HelperState` object matching `PLAIN_HELPER_STATE`.
+    #[inline(always)]
+    fn helper_state_start(&self, state: Val) -> Option<usize> {
+        let rec = self.objects.get(state.as_object()?)?;
+        let tmpl = self.objects.get(self.intrinsics[PLAIN_HELPER_STATE].as_object()?)?;
+        (rec.proxy == NO_PROXY && rec.shape == tmpl.shape).then_some(rec.start as usize)
+    }
+
+    /// Start index in `slots.data` of an `IterRecord` object matching `PLAIN_ITER_RECORD`.
+    #[inline(always)]
+    fn iter_record_start(&self, record: Val) -> Option<usize> {
+        let rec = self.objects.get(record.as_object()?)?;
+        let tmpl = self.objects.get(self.intrinsics[PLAIN_ITER_RECORD].as_object()?)?;
+        (rec.proxy == NO_PROXY && rec.shape == tmpl.shape).then_some(rec.start as usize)
+    }
+
+    /// Private `helperSlot` value on `helper`, when `helper` is a non-proxy object with it.
+    fn helper_state_of(&mut self, pool: Pool<'_>, helper: Val) -> Result<Option<Val>, RunError> {
+        let Some(rec) = helper.as_object().and_then(|i| self.objects.get(i)).copied() else {
+            return Ok(None);
+        };
+        if rec.proxy != NO_PROXY {
+            return Ok(None);
+        }
+        let atom = self.key(pool, self.intrinsics[HELPER_SLOT])?;
+        Ok(self.shapes.property(rec.shape, atom).map(|(slot, _)| self.slots.data[(rec.start + slot) as usize]))
+    }
+
+    /// Slot indices `(iterated, next_index, kind)` of an `ArrayIterator` in `slots.data`.
+    fn array_iter_slots(&mut self, pool: Pool<'_>, iterator: Val) -> Result<Option<(usize, usize, usize)>, RunError> {
+        let Some(rec) = iterator.as_object().and_then(|i| self.objects.get(i)).copied() else {
+            return Ok(None);
+        };
+        if rec.proxy != NO_PROXY {
+            return Ok(None);
+        }
+        let start = rec.start as usize;
+        if let Some(sample) = self.intrinsics[PLAIN_ARRAY_ITERATOR].as_object().and_then(|i| self.objects.get(i))
+            && rec.shape == sample.shape
+        {
+            return Ok(Some((start, start + 1, start + 2)));
+        }
+        let mut slots = [0usize; 3];
+        for (slot, symbol) in slots.iter_mut().zip([ITERATED_SLOT, NEXT_INDEX_SLOT, KIND_SLOT]) {
+            let atom = self.key(pool, self.intrinsics[symbol])?;
+            let Some((at, _)) = self.shapes.property(rec.shape, atom) else {
+                return Ok(None);
+            };
+            *slot = start + at as usize;
+        }
+        Ok(Some((slots[0], slots[1], slots[2])))
+    }
+
+    /// Inspects `target` for a chain of built-in `map`/`filter`/`take`/`drop` helpers over
+    /// an `ArrayIterator` whose source is a real array. Returns `(source, stages)` with
+    /// `stages` ordered innermost to outermost, or `None` with nothing done.
+    pub(crate) fn iter_chain_inspect(&mut self, pool: Pool<'_>, target: Val) -> Result<Option<(Val, Vec<(Val, Val)>)>, RunError> {
+        use helper_slot::*;
+        if !self.iter_helper_ready() {
+            return Ok(None);
+        }
+        let V::Object(index) = target.unpack() else {
+            return Ok(None);
+        };
+        if self.object(index)?.proxy != NO_PROXY {
+            return Ok(None);
+        }
+        let Some(outer_next) = self.data_get(target, NEXT) else {
+            return Ok(None);
+        };
+        let array_next = self.intrinsics[ARRAY_ITERATOR_NEXT];
+        if outer_next == array_next {
+            let Some((iter_slot, _, _)) = self.array_iter_slots(pool, target)? else {
+                return Ok(None);
+            };
+            if !matches!(self.slots.data[iter_slot].unpack(), V::Array(_)) {
+                return Ok(None);
+            }
+            return Ok(Some((target, Vec::new())));
+        }
+        let helper_next = self.intrinsics[HELPER_NEXT];
+        if outer_next != helper_next {
+            return Ok(None);
+        }
+        let mut stages = Vec::new();
+        let mut cur = target;
+        let source = loop {
+            if stages.len() >= 64 {
+                return Ok(None);
+            }
+            let Some(state) = self.helper_state_of(pool, cur)? else {
+                return Ok(None);
+            };
+            let Some(s_start) = self.helper_state_start(state) else {
+                return Ok(None);
+            };
+            let kind = match self.slots.data[s_start + KIND].as_int() {
+                Some(k) if (KIND_MAP..=KIND_DROP).contains(&k) => k,
+                _ => return Ok(None),
+            };
+            if self.slots.data[s_start + RUNNING] != Val::FALSE
+                || self.slots.data[s_start + PHASE].as_int() == Some(PHASE_DONE)
+            {
+                return Ok(None);
+            }
+            if matches!(kind, KIND_TAKE | KIND_DROP) && self.slots.data[s_start + LEFT].as_num().is_none() {
+                return Ok(None);
+            }
+            let record = self.slots.data[s_start + RECORD];
+            let Some(r_start) = self.iter_record_start(record) else {
+                return Ok(None);
+            };
+            let next_iter = self.slots.data[r_start + REC_ITERATOR];
+            let next_fn = self.slots.data[r_start + REC_NEXT];
+            let next_src = self.slots.data[r_start + REC_SOURCE];
+            stages.push((cur, state));
+            if next_fn == helper_next {
+                if self.helper_state_of(pool, next_iter)? != Some(next_src) {
+                    return Ok(None);
+                }
+                cur = next_iter;
+            } else if next_fn == array_next {
+                if next_src != next_iter {
+                    return Ok(None);
+                }
+                let Some((iter_slot, _, _)) = self.array_iter_slots(pool, next_iter)? else {
+                    return Ok(None);
+                };
+                if !matches!(self.slots.data[iter_slot].unpack(), V::Array(_)) {
+                    return Ok(None);
+                }
+                break next_iter;
+            } else {
+                return Ok(None);
+            }
+        };
+        stages.reverse();
+        Ok(Some((source, stages)))
+    }
+
+    #[inline(always)]
+    pub(crate) fn helper_slot_get(&self, state: Val, field: usize) -> Option<Val> {
+        Some(self.slots.data[self.helper_state_start(state)? + field])
+    }
+
+    #[inline(always)]
+    pub(crate) fn helper_slot_set(&mut self, state: Val, field: usize, value: Val) -> bool {
+        let Some(start) = self.helper_state_start(state) else {
+            return false;
+        };
+        self.slots.data[start + field] = value;
+        true
+    }
+
+    pub(crate) fn helper_return_is_default(&mut self, helper: Val) -> bool {
+        self.data_get(helper, RETURN) == Some(self.intrinsics[HELPER_RETURN])
+    }
+
+    pub(crate) fn source_return_is_absent(&mut self, source: Val) -> bool {
+        matches!(self.data_get(source, RETURN), Some(v) if v == Val::UNDEFINED || v == Val::NULL)
+    }
+
+    /// Advances `ArrayIterator` `source` by one step, as `arrayAdvance` does.
+    pub(crate) fn array_iter_pull(&mut self, pool: Pool<'_>, source: Val) -> Result<ArrayIterPull, RunError> {
+        let Some((iter_slot, next_slot, kind_slot)) = self.array_iter_slots(pool, source)? else {
+            return Ok(ArrayIterPull::Done);
+        };
+        let items = self.slots.data[iter_slot];
+        let V::Array(arr_idx) = items.unpack() else {
+            return Ok(ArrayIterPull::Done);
+        };
+        let idx = self.slots.data[next_slot].as_num().unwrap_or(0.0) as u32;
+        let len = self.array_len(arr_idx);
+        if idx >= len {
+            self.slots.data[iter_slot] = Val::UNDEFINED;
+            return Ok(ArrayIterPull::Done);
+        }
+        self.slots.data[next_slot] = Val::count(idx + 1);
+        let kind = self.slots.data[kind_slot].as_num().unwrap_or(0.0) as u32;
+        if kind == 1 {
+            return Ok(ArrayIterPull::Item(Val::count(idx)));
+        }
+        match self.array_item(arr_idx, idx) {
+            Some(val) if kind == 0 => Ok(ArrayIterPull::Item(val)),
+            Some(val) => Ok(ArrayIterPull::Item(self.new_array([Val::count(idx), val].into_iter())?)),
+            None => Ok(ArrayIterPull::Missing { items, index: idx, kind }),
+        }
+    }
+}
+
+/// Slot offsets and constants for `HelperState` and `IterRecord` in `builtins/iterator_helpers.ts`.
+pub(crate) mod helper_slot {
+    pub(crate) const KIND: usize = 0;
+    pub(crate) const PHASE: usize = 2;
+    pub(crate) const RUNNING: usize = 3;
+    pub(crate) const RECORD: usize = 4;
+    pub(crate) const MAPPER: usize = 5;
+    pub(crate) const INDEX: usize = 6;
+    pub(crate) const LEFT: usize = 7;
+
+    pub(crate) const KIND_MAP: i32 = 0;
+    pub(crate) const KIND_FILTER: i32 = 1;
+    pub(crate) const KIND_TAKE: i32 = 2;
+    pub(crate) const KIND_DROP: i32 = 3;
+
+    pub(crate) const PHASE_YIELD: i32 = 1;
+    pub(crate) const PHASE_DONE: i32 = 2;
+
+    pub(crate) const REC_ITERATOR: usize = 0;
+    pub(crate) const REC_NEXT: usize = 1;
+    pub(crate) const REC_SOURCE: usize = 3;
+}
+
+/// Outcome of advancing an `ArrayIterator` one step.
+pub(crate) enum ArrayIterPull {
+    Done,
+    Item(Val),
+    /// Element `index` of `items` is a hole or accessor; `kind` is 0 (`values`) or 2 (`entries`).
+    Missing { items: Val, index: u32, kind: u32 },
+}
+
+/// Whether `key` converts to a property key without running JavaScript.
+#[inline]
+fn is_primitive_key(key: Val) -> bool {
+    matches!(
+        key.unpack(),
+        V::Str(_) | V::Symbol(_) | V::Num(_) | V::Bool(_) | V::Undefined | V::Null | V::BigInt(_)
+    )
 }
 
 fn uri_reserved_or_hash(b: u8) -> bool {

@@ -1,0 +1,67 @@
+trap false TypeError: 'set' on proxy: trap returned falsish for property 'zz'
+trap false sym TypeError: 'set' on proxy: trap returned falsish for property 'Symbol(s)'
+trap 0 idx TypeError: 'set' on proxy: trap returned falsish for property '3'
+undefined trap TypeError: Cannot assign to read only property 'a' of object '#<Object>'
+frozen add TypeError: Cannot define property b, object is not extensible
+frozen arr TypeError: Cannot assign to read only property '0' of object '[object Array]'
+frozen arr add TypeError: Cannot define property 5, object is not extensible
+getter inherited TypeError: Cannot set property q of #<A> which has only a getter
+ro inherited TypeError: Cannot assign to read only property 'q' of object '#<Object>'
+proxy in proto TypeError: Cannot assign to read only property 'a' of object '[object Object]'
+proxy in proto trap TypeError: 'set' on proxy: trap returned falsish for property 'a'
+nested TypeError: 'set' on proxy: trap returned falsish for property 'a'
+fn TypeError: Cannot assign to read only property 'name' of function 'function f() {}'
+define trap false TypeError: 'defineProperty' on proxy: trap returned falsish for property 'a'
+super TypeError: Cannot assign to read only property 'a' of object '[object Object]'
+symbol ro TypeError: Cannot assign to read only property 'Symbol(s)' of object '#<Object>'
+delete trap false TypeError: 'deleteProperty' on proxy: trap returned falsish for property 'a'
+delete no trap TypeError: Cannot delete property 'a' of #<Object>
+ab slice detach TypeError: Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer
+ab slice shrink 7,7,7,7,0,0,0,0
+ta slice shrink 7,7,7,7,0,0,0,0
+ta slice shrink past 0,0,0,0
+ta slice fixed oob TypeError: Cannot perform %TypedArray%.prototype.slice on a detached or out-of-bounds ArrayBuffer
+ta slice other kind 7,7,7,7,0,0,0,0
+fill shrink 3,3,3,3,0,0,0,0
+fill shrink end 0,0,0,0,0,0,0,0
+copyWithin shrink 2,3,4,3,4
+copyWithin shrink up 0,1,2,0,1
+set shrink RangeError: offset is out of bounds
+subarray shrink RangeError: Invalid typed array length: 7
+defineProperty falsish TypeError: 'defineProperty' on proxy: trap returned falsish for property 'k'
+defineProperty frozen TypeError: Cannot define property k, object is not extensible
+defineProperty redefine TypeError: Cannot redefine property: k
+freeze falsish TypeError: 'defineProperty' on proxy: trap returned falsish for property 'k'
+super add TypeError: Cannot add property a, object is not extensible
+super own accessor TypeError: Cannot redefine property: a
+super getter fn TypeError: Cannot set property z of class A { static get z() { return 1; } } which has only a getter
+super prim TypeError: Cannot assign to read only property 'zz' of string 'str'
+proxy proto prim null
+delete prim TypeError: Cannot delete property 'length' of [object String]
+delete fn TypeError: Cannot delete property 'prototype' of function q() {}
+reads once set,Cannot assign to read only property 'a' of object '#<Object>'
+trap order set,getOwnPropertyDescriptor,defineProperty,Cannot define property a, object is not extensible
+map getter TypeError: Method Map.prototype.get called on incompatible receiver [object Object]
+map iterproto TypeError: Method Map.prototype.get called on incompatible receiver [object Object]
+map err TypeError: Method Map.prototype.get called on incompatible receiver RangeError: x
+map fn TypeError: Method Map.prototype.get called on incompatible receiver class Q {}
+map proxy TypeError: Method Map.prototype.get called on incompatible receiver #<Map>
+map null TypeError: Method Map.prototype.get called on incompatible receiver null
+trap refused TypeError: '5' returned for property 'set' of object '#<Object>' is not a function
+frozen TypeError: #<P> is not extensible
+frozen __proto__ TypeError: #<P> is not extensible
+reflect false
+cycle TypeError: Cyclic __proto__ value
+cycle __proto__ TypeError: Cyclic __proto__ value
+immutable TypeError: Immutable prototype object 'Object.prototype' cannot have their prototype set
+immutable __proto__ TypeError: Immutable prototype object 'Object.prototype' cannot have their prototype set
+immutable same true
+falsish TypeError: 'setPrototypeOf' on proxy: trap returned falsish for property 'undefined'
+falsish __proto__ TypeError: 'setPrototypeOf' on proxy: trap returned falsish
+proxy frozen TypeError: #<P> is not extensible
+proxy same object
+invariant TypeError: 'setPrototypeOf' on proxy: trap returned truish for setting a new prototype on the non-extensible proxy target
+array TypeError: [object Array] is not extensible
+fn TypeError: function f() {} is not extensible
+bad proto TypeError: Object prototype may only be an Object or null: 5
+null target TypeError: Object.setPrototypeOf called on null or undefined

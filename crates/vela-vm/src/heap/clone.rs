@@ -97,11 +97,11 @@ impl Heap {
         }
         let x509_proto = mark_vals[3].as_object();
         let object_proto = self.intrinsics[OBJECT_PROTO].as_object();
-        let to_string_tag = self.intrinsic_symbol_atom(pool, TO_STRING_TAG)?;
-        let date_atom = self.intrinsic_symbol_atom(pool, DATE_VALUE)?;
-        let map_atom = self.intrinsic_symbol_atom(pool, MAP_STORE)?;
-        let set_atom = self.intrinsic_symbol_atom(pool, SET_STORE)?;
-        let regexp_matcher_atom = self.intrinsic_symbol_atom(pool, REGEXP_MATCHER)?;
+        let to_string_tag = self.intrinsic_symbol_atom(TO_STRING_TAG);
+        let date_atom = self.intrinsic_symbol_atom(DATE_VALUE);
+        let map_atom = self.intrinsic_symbol_atom(MAP_STORE);
+        let set_atom = self.intrinsic_symbol_atom(SET_STORE);
+        let regexp_matcher_atom = self.intrinsic_symbol_atom(REGEXP_MATCHER);
 
         let shape_of = |heap: &Heap, which: usize| {
             heap.intrinsics[which]
@@ -231,18 +231,9 @@ impl Heap {
         Ok(cloned_root)
     }
 
-    fn intrinsic_symbol_atom(&mut self, pool: Pool<'_>, which: usize) -> Result<Option<u32>, RunError> {
-        let sym = self.intrinsics[which];
-        if matches!(sym.unpack(), V::Symbol(_)) {
-            Ok(Some(self.key(pool, sym)?))
-        } else {
-            Ok(None)
-        }
-    }
-
-    pub(super) fn intrinsic_weak_store(&mut self, pool: Pool<'_>, obj_which: usize, slot_which: usize) -> Result<Option<Val>, RunError> {
+    pub(super) fn intrinsic_weak_store(&mut self, obj_which: usize, slot_which: usize) -> Result<Option<Val>, RunError> {
         let obj = self.intrinsics[obj_which];
-        let Some(atom) = self.intrinsic_symbol_atom(pool, slot_which)? else {
+        let Some(atom) = self.intrinsic_symbol_atom(slot_which) else {
             return Ok(None);
         };
         let V::Object(index) = obj.unpack() else {
@@ -661,7 +652,7 @@ impl Heap {
         if self.buffer_detached(value) != Some(false) {
             return Ok(None);
         }
-        let Some(max_store) = self.intrinsic_weak_store(pool, BUFFER_MAX_BYTES, WEAK_MAP_STORE)? else {
+        let Some(max_store) = self.intrinsic_weak_store(BUFFER_MAX_BYTES, WEAK_MAP_STORE)? else {
             return Ok(None);
         };
         if self.is_shared_buffer(value) || self.collection_has(pool, max_store, value)? {
