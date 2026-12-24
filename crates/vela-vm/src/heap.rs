@@ -1736,7 +1736,7 @@ impl Heap {
         }
         let block = self.new_block(units.len(), false)?;
         let start = self.blocks.items[block as usize].start as usize;
-        self.bytes.data[start..start + units.len()].copy_from_slice(units);
+        copy_few(units, &mut self.bytes.data[start..start + units.len()]);
         self.string_prefix(block, units.len())
     }
 
@@ -1919,6 +1919,11 @@ impl Heap {
         Some(self.alloc_bytes(&out[..len]))
     }
 
+    /// [concat_few](Self::concat_few) of two, one of them a string.
+    pub(crate) fn concat_two(&mut self, pool: Pool<'_>, a: Val, b: Val) -> Option<Result<Val, RunError>> {
+        self.concat_few(pool, &[a, b])
+    }
+
     /// `parts`, likewise few, after `text` in its block, when it is the longest there and the
     /// block has room.
     fn append_few(&mut self, pool: Pool<'_>, text: Val, parts: &[Val]) -> Option<Val> {
@@ -1974,7 +1979,7 @@ impl Heap {
                         return None;
                     }
                     let (start, len) = (block.start as usize, len as usize);
-                    room.get_mut(..len)?.copy_from_slice(self.bytes.data.get(start..start + len)?);
+                    copy_few(self.bytes.data.get(start..start + len)?, room.get_mut(..len)?);
                     len
                 }
                 V::Num(n) if n.trunc() == n && n.abs() < 9_007_199_254_740_992.0 => {
@@ -5101,6 +5106,10 @@ impl Heap {
     /// A relative position argument (`slice`, `indexOf`'s start): negative counts from
     /// `len`, and the result is clamped to `0..=len`.
     fn relative(&self, pool: Pool<'_>, arg: Val, len: usize) -> Result<usize, RunError> {
+        if let Some(n) = arg.as_int() {
+            let from_end = || len.saturating_sub(n.unsigned_abs() as usize);
+            return Ok(usize::try_from(n).map_or_else(|_| from_end(), |n| n.min(len)));
+        }
         let n = to_number(pool, self, arg)?;
         let n = if n.is_nan() { 0.0 } else { n.trunc() };
         Ok(if n < 0.0 {
@@ -8330,6 +8339,33 @@ fn nullish(value: Val) -> Option<&'static str> {
         V::Null => Some("null"),
         V::Undefined => Some("undefined"),
         _ => None,
+    }
+}
+
+/// Copies `from` to `to`, which is as long: up to 32 bytes without a call to `memcpy`, as two
+/// pieces that may overlap.
+#[inline(always)]
+fn copy_few(from: &[u8], to: &mut [u8]) {
+    #[inline(always)]
+    fn ends<const N: usize>(from: &[u8], to: &mut [u8]) -> bool {
+        let (Some(first), Some(last)) = (from.first_chunk::<N>(), from.last_chunk::<N>()) else { return false };
+        let (first, last) = (*first, *last);
+        if let Some(to) = to.first_chunk_mut::<N>() {
+            *to = first;
+        }
+        if let Some(to) = to.last_chunk_mut::<N>() {
+            *to = last;
+        }
+        true
+    }
+    let copied = match from.len() {
+        17..=32 => ends::<16>(from, to),
+        8..=16 => ends::<8>(from, to),
+        4..=7 => ends::<4>(from, to),
+        _ => false,
+    };
+    if !copied {
+        to.copy_from_slice(from);
     }
 }
 

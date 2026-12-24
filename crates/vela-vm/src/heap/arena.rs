@@ -77,10 +77,18 @@ impl<T: Pod> Chunks<T> {
     }
 
     /// A chunk with room for `n`: its start and capacity. What it holds is unspecified.
+    #[inline(always)]
     pub(crate) fn alloc(&mut self, n: usize) -> Result<(u32, u32), RunError> {
-        if let Some(chunk) = self.try_alloc(n) {
-            return Ok(chunk);
+        match self.try_alloc(n) {
+            Some(chunk) => Ok(chunk),
+            None => self.alloc_page(n),
         }
+    }
+
+    /// `alloc` when no chunk of the size is free: from new pages.
+    #[cold]
+    #[inline(never)]
+    fn alloc_page(&mut self, n: usize) -> Result<(u32, u32), RunError> {
         let (class, capacity) = size_class(n);
         let start = self.take_pages(capacity.div_ceil(Self::PAGE), class as u8)? * Self::PAGE;
         if capacity < Self::PAGE {

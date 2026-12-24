@@ -1214,6 +1214,16 @@ handler! {
             w!(dst, b);
             next!(pc + 1)
         }
+        if (matches!(a.unpack(), V::Str(_)) || matches!(b.unpack(), V::Str(_)))
+            && let Some(value) = cx.vm.heap.concat_two(cx.program.pool(), a, b)
+        {
+            match value {
+                Ok(value) => w!(dst, value),
+                Err(error) => fail!(error),
+            }
+            safepoint!();
+            next!(pc + 1)
+        }
         let (a, b) = if a.converts() || b.converts() {
             match cx.vm.heap.array_operands(cx.program.pool(), a, b, false) {
                 Some(pair) => pair,
