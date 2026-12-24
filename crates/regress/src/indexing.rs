@@ -57,6 +57,9 @@ where
     /// This is true for ASCII and UTF8, but not for UCS2 or UTF16.
     const CODE_UNITS_ARE_BYTES: bool;
 
+    /// Vela: whether every element is one code unit, so each place is a boundary.
+    const ONE_UNIT: bool = false;
+
     /// \return whether we are using unicode for case-folding.
     fn unicode(&self) -> bool;
 
@@ -641,6 +644,7 @@ impl<'a> InputIndexer for AsciiInput<'a> {
     type Element = u8;
     type CharProps = matchers::ASCIICharProperties;
     const CODE_UNITS_ARE_BYTES: bool = true;
+    const ONE_UNIT: bool = true;
 
     #[inline(always)]
     fn unicode(&self) -> bool {
@@ -1144,6 +1148,7 @@ impl<'a> InputIndexer for Ucs2Input<'a> {
     type Element = u32;
     type CharProps = matchers::Utf16CharProperties;
     const CODE_UNITS_ARE_BYTES: bool = false;
+    const ONE_UNIT: bool = true;
 
     #[inline(always)]
     fn unicode(&self) -> bool {

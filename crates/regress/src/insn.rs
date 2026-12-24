@@ -186,16 +186,47 @@ pub enum StartPredicate {
     StartAnchored,
 }
 
+/// Vela: a bracket, with the answers for the code points below 256.
+#[derive(Debug, Clone)]
+pub struct Bracket {
+    contents: BracketContents,
+    low: [u64; 4],
+}
+
+impl Bracket {
+    pub fn new(contents: BracketContents) -> Bracket {
+        let mut low = [0; 4];
+        for cp in 0..256 {
+            if contents.cps.contains(cp) != contents.invert {
+                low[cp as usize / 64] |= 1 << (cp % 64);
+            }
+        }
+        Bracket { contents, low }
+    }
+
+    /// Whether it matches `cp`.
+    #[inline(always)]
+    pub fn contains(&self, cp: u32) -> bool {
+        match self.low.get(cp as usize / 64) {
+            Some(bits) => bits >> (cp % 64) & 1 != 0,
+            None => self.contents.cps.contains(cp) != self.contents.invert,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct CompiledRegex {
     // Sequence of instructions.
     pub insns: Vec<Insn>,
 
     // The bracket contents, indexed by the value of the `Bracket` instruction.
-    pub brackets: Vec<BracketContents>,
+    pub brackets: Vec<Bracket>,
 
     // Predicate to rapidly find the first potential match.
     pub start_pred: StartPredicate,
+
+    // Vela: whether there is a backreference, which could see a group that matching went back into.
+    pub backrefs: bool,
 
     // Number of loops, used to populate loop data.
     pub loops: u32,

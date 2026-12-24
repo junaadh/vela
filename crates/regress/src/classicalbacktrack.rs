@@ -68,6 +68,18 @@ struct State<Position: PositionType> {
     groups: Vec<GroupData<Position>>,
 }
 
+/// Vela: where a greedy loop over one class, without a limit, ended lately. It ends there from
+/// every place in between too, so a long run is gone through once, not from each place in it.
+#[derive(Debug, Copy, Clone)]
+struct Run<Position: PositionType> {
+    from: Position,
+    to: Position,
+    /// The last place up to `to` with the character that has to follow the loop.
+    last: Option<Position>,
+    /// Without `last`: there is none from here on. `None` when not looked for yet.
+    none_from: Option<Position>,
+}
+
 #[derive(Debug)]
 pub(crate) struct MatchAttempter<'a, Input: InputIndexer> {
     re: &'a CompiledRegex,
@@ -81,6 +93,8 @@ pub(crate) struct MatchAttempter<'a, Input: InputIndexer> {
     /// Vela: how long `bts` may get. Past it the search ends too, and `full` is set.
     room: usize,
     full: bool,
+    /// Vela: by instruction; empty before the first long one.
+    runs: Vec<Option<Run<Input::Position>>>,
 }
 
 impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
@@ -96,6 +110,75 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
             fare: 1 + re.insns.len() as u64 / 32,
             room: usize::MAX,
             full: false,
+            runs: Vec::new(),
+        }
+    }
+
+    /// Vela: the character that has to come where the instruction at `ip` starts.
+    #[inline(always)]
+    fn wanted(re: &CompiledRegex, ip: IP) -> Option<Input::Element> {
+        match re.insns.iat(ip) {
+            &Insn::Char(c) => <Input::Element as ElementType>::try_from(c),
+            _ => None,
+        }
+    }
+
+    /// Vela: how far the loop at `ip` gets from `pos`, going forward.
+    fn run_end(&mut self, input: &Input, pos: Input::Position, ip: IP) -> Option<Input::Position> {
+        /// Shorter ones are not worth remembering.
+        const LONG: usize = 16;
+        let known = self.runs.get(ip).copied().flatten();
+        let limit = match known {
+            Some(run) if run.from <= pos && pos <= run.to => return Some(run.to),
+            Some(run) if pos < run.from => run.from - pos,
+            _ => usize::MAX,
+        };
+        let (_, end) = Self::with_scm_loop_impl(self.re, input, pos, 0, limit, Forward::new(), ip)?;
+        self.charge(input, pos, end);
+        if let Some(run) = known
+            && end == run.from
+            && pos < run.from
+        {
+            self.runs[ip] = Some(Run { from: pos, ..run });
+            return Some(run.to);
+        }
+        if end - pos >= LONG {
+            if self.runs.is_empty() {
+                self.runs.resize(self.re.insns.len(), None);
+            }
+            self.runs[ip] = Some(Run { from: pos, to: end, last: None, none_from: None });
+        }
+        Some(end)
+    }
+
+    /// Vela: the last place from `min` to `max`, where the loop at `ip` ends, with `wanted`.
+    fn last_place(&mut self, input: &Input, ip: IP, wanted: Input::Element, min: Input::Position, max: Input::Position) -> Option<Input::Position> {
+        let mut run = self.runs.get_mut(ip).and_then(Option::as_mut).filter(|run| run.from <= min && run.to == max);
+        let mut at = max;
+        if let Some(run) = &run {
+            if let Some(last) = run.last {
+                return (last >= min).then_some(last);
+            }
+            match run.none_from {
+                Some(from) if from <= min => return None,
+                Some(from) => at = from - 1,
+                None => {}
+            }
+        }
+        loop {
+            if input.peek_right(at) == Some(wanted) {
+                if let Some(run) = &mut run {
+                    run.last = Some(at);
+                }
+                return Some(at);
+            }
+            if at == min {
+                if let Some(run) = &mut run {
+                    run.none_from = Some(min);
+                }
+                return None;
+            }
+            at -= 1;
         }
     }
 
@@ -429,7 +512,21 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
     ) -> Option<IP> {
         // For non-greedy loops, we can avoid computing the maximum match eagerly.
         // We'll only compute it when we need to set up backtracking.
-        let (min_pos, max_pos) = if greedy {
+        let (min_pos, max_pos) = if greedy && Input::ONE_UNIT && Dir::FORWARD && max == usize::MAX && min <= 1 {
+            let end = self.run_end(input, *pos, ip)?;
+            if min > 0 && end == *pos {
+                return None;
+            }
+            let min_pos = *pos + min;
+            // Only places the next instruction can go on from.
+            let max_pos = match Self::wanted(self.re, ip + 2) {
+                Some(wanted) => self.last_place(input, ip, wanted, min_pos, end)?,
+                None => end,
+            };
+            // Charged for above.
+            *pos = max_pos;
+            (min_pos, max_pos)
+        } else if greedy {
             // For greedy loops, compute both min and max positions
             Self::with_scm_loop_impl(self.re, input, *pos, min, max, dir, ip)?
         } else {
@@ -540,6 +637,7 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
         pos: &mut Input::Position,
         _dir: Dir,
     ) -> bool {
+        let re = self.re;
         loop {
             // We always have a single Exhausted instruction backstopping our stack,
             // so we do not need to check for empty bts.
@@ -616,11 +714,24 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
                         self.bts.pop();
                         continue;
                     }
-                    let newmax = if Dir::FORWARD {
+                    let mut newmax = if Dir::FORWARD {
                         input.next_left_pos(*max)
                     } else {
                         input.next_right_pos(*max)
                     };
+                    // Vela: on to a place the next instruction can go on from.
+                    if Input::ONE_UNIT
+                        && Dir::FORWARD
+                        && let Some(wanted) = Self::wanted(re, *continuation)
+                    {
+                        while let Some(at) = newmax
+                            && at != *min
+                            && input.peek_right(at) != Some(wanted)
+                        {
+                            newmax = input.next_left_pos(at);
+                            self.steps = self.steps.saturating_sub(1);
+                        }
+                    }
                     if let Some(newmax) = newmax {
                         *pos = newmax;
                         *max = newmax;
@@ -867,6 +978,13 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
 
                     &Insn::EndCaptureGroup(cg_idx) => {
                         let cg = self.s.groups.mat(cg_idx as usize);
+                        // Vela: going back into the group, it has not ended.
+                        if re.backrefs {
+                            self.bts.push(BacktrackInsn::SetCaptureGroup {
+                                id: cg_idx,
+                                data: *cg,
+                            });
+                        }
                         if Dir::FORWARD {
                             debug_assert!(
                                 cg.start_matched(),

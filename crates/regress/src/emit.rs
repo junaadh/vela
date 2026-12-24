@@ -1,7 +1,7 @@
 //! Regex compiler back-end: transforms IR into a CompiledRegex
 
 use crate::bytesearch::{AsciiBitmap, ByteArraySet};
-use crate::insn::{CompiledRegex, Insn, LoopFields, MAX_BYTE_SEQ_LENGTH, MAX_CHAR_SET_LENGTH};
+use crate::insn::{Bracket, CompiledRegex, Insn, LoopFields, MAX_BYTE_SEQ_LENGTH, MAX_CHAR_SET_LENGTH};
 use crate::ir;
 use crate::ir::Node;
 #[cfg(not(feature = "utf16"))]
@@ -296,7 +296,7 @@ impl Emitter {
                             self.emit_insn(Insn::AsciiBracket(ascii_contents))
                         } else {
                             let idx = self.result.brackets.len();
-                            self.result.brackets.push(contents.clone());
+                            self.result.brackets.push(Bracket::new(contents.clone()));
                             self.emit_insn(Insn::Bracket(idx))
                         }
                     }
@@ -396,6 +396,7 @@ impl Emitter {
                     }
                     &Node::BackRef { group, icase } => {
                         debug_assert!(group >= 1, "Group should not be zero");
+                        self.result.backrefs = true;
                         // -1 because \1 matches the first capture group, which has index 0.
                         self.emit_insn(Insn::BackRef {
                             group: group - 1,
@@ -449,6 +450,7 @@ pub fn emit(n: &ir::Regex) -> CompiledRegex {
         result: CompiledRegex {
             insns: Vec::new(),
             brackets: Vec::new(),
+            backrefs: false,
             loops: 0,
             groups: 0,
             group_names: Box::new([]),
