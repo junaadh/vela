@@ -1883,6 +1883,63 @@ handler! {
 }
 
 handler! {
+    /// Makes `cx.call`, a step spent for it, of `Function.prototype.call`: enters the function
+    /// it is called on, with the first argument as its receiver.
+    #[inline(never)]
+    fn op_call_call(code, pc, cx) {
+        let call = cx.call;
+        if cx.vm.current_realm == Val::UNDEFINED
+            && let Some(target) = target_of(cx, call.this)
+            && let Some(argv) = arguments(cx.program, call.args)
+        {
+            let (receiver, argv) = match argv {
+                [receiver, argv @ ..] => (r!(*receiver), argv),
+                [] => (Val::UNDEFINED, argv),
+            };
+            if let Some(entry) = enter_target(cx, target, argv, pc + 1, call.dst.into()) {
+                cx.vm.this_arg = receiver;
+                refresh!();
+                next_with_this!(entry, receiver)
+            }
+        }
+        slow!(op_make_call)
+    }
+}
+
+handler! {
+    /// As `op_call_call`, of `Function.prototype.apply` with an array without holes or an
+    /// `arguments` object.
+    #[inline(never)]
+    fn op_call_apply(code, pc, cx) {
+        let call = cx.call;
+        if cx.vm.current_realm == Val::UNDEFINED
+            && let Some(target) = target_of(cx, call.this)
+            && let Some(&[receiver, list, ..]) = arguments(cx.program, call.args)
+        {
+            let (receiver, list) = (r!(receiver), r!(list));
+            let plain = matches!(cx.vm.heap.apply_array(list), Some((_, false)));
+            if (plain || cx.vm.heap.arguments_elements(list).is_some())
+                && let Some(entry) = enter_target(cx, target, &[], pc + 1, call.dst.into())
+            {
+                let vm = &mut *cx.vm;
+                let given = match list.as_array() {
+                    Some(index) => vm.heap.elements(index),
+                    None => vm.heap.arguments_elements(list).unwrap_or(&[]),
+                };
+                let params = &mut vm.regs[cx.base..cx.base + usize::from(target.params)];
+                for (param, &value) in params.iter_mut().zip(given) {
+                    *param = value;
+                }
+                vm.this_arg = receiver;
+                refresh!();
+                next_with_this!(entry, receiver)
+            }
+        }
+        slow!(op_make_call)
+    }
+}
+
+handler! {
     /// Makes `cx.call`, a step spent for it: in Rust for a function that has a way there,
     /// else by entering its code. Its arguments are put in the same place for either.
     #[inline(never)]
@@ -2397,6 +2454,14 @@ handler! {
             Some(Entry { direct: Direct::Bound, .. }) => {
                 cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
                 slow!(op_call_bound)
+            }
+            Some(Entry { direct: Direct::Call, .. }) => {
+                cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
+                slow!(op_call_call)
+            }
+            Some(Entry { direct: Direct::Apply, .. }) => {
+                cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
+                slow!(op_call_apply)
             }
             Some(_) => None,
         };

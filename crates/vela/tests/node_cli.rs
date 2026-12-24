@@ -1575,6 +1575,13 @@ fn collections_are_made_as_nodes() {
     fixture_agrees("collection_construct", include_str!("fixtures/collection_construct.txt"));
 }
 
+/// `call`, `apply` and `instanceof` with every kind of function, receiver, list and class. The
+/// expected output is Node's.
+#[test]
+fn call_apply_and_instanceof_are_nodes() {
+    fixture_agrees("call_apply_instanceof", include_str!("fixtures/call_apply_instanceof.txt"));
+}
+
 /// Arrays of rest parameters count towards a collection, and one there keeps the call.
 #[test]
 fn rest_arrays_are_collected() {

@@ -208,9 +208,7 @@ __vela_native("setIntrinsic", 39, proxyHas);
 
 const Reflect = {
   apply(target: unknown, thisArgument: unknown, args: ArrayLike<unknown>): unknown {
-    if (typeof target !== "function") {
-      throw new TypeError("Function.prototype.apply was called on " + shownReceiver(target) + ", which is " + (typeof target === "object" ? "an " : "a ") + typeof target + " and not a function");
-    }
+    if (typeof target !== "function") throw calledOnNoFunction("apply", target);
     if ((typeof args !== "object" && typeof args !== "function") || args === null) {
       throw new TypeError("CreateListFromArrayLike called on non-object");
     }

@@ -1,0 +1,137 @@
+call sloppy ["object",true,null,null]
+call sloppy this ["object",false,null,null]
+call sloppy null ["object",true,1,null]
+call sloppy many ["object",false,1,2]
+apply sloppy ["object",true,null,null]
+apply sloppy null ["object",false,null,null]
+apply sloppy empty ["object",false,null,null]
+apply sloppy list ["object",false,1,2]
+apply sloppy holes ["object",false,null,2]
+apply sloppy like ["object",false,"x","y"]
+apply sloppy number TypeError: CreateListFromArrayLike called on non-object
+apply sloppy arguments ["object",false,8,9]
+call strict ["undefined",null,null]
+call strict this [7,null,null]
+call strict null [null,1,null]
+call strict many ["s",1,2]
+apply strict ["undefined",null,null]
+apply strict null [5,null,null]
+apply strict empty [5,null,null]
+apply strict list [{"t":1},1,2]
+apply strict holes [{"t":1},null,2]
+apply strict like [{"t":1},"x","y"]
+apply strict number TypeError: CreateListFromArrayLike called on non-object
+apply strict arguments [{"u":1},8,9]
+call all [0]
+call all this [0]
+call all null [1,1]
+call all many [4,1,2,3,4]
+apply all [0]
+apply all null [0]
+apply all empty [0]
+apply all list [3,1,2,3]
+apply all holes [2,null,2]
+apply all like [2,"x","y"]
+apply all number TypeError: CreateListFromArrayLike called on non-object
+apply all arguments [2,8,9]
+call rest [null,[]]
+call rest this [null,[]]
+call rest null [1,[]]
+call rest many [1,[2,3,4]]
+apply rest [null,[]]
+apply rest null [null,[]]
+apply rest empty [null,[]]
+apply rest list [1,[2,3]]
+apply rest holes [null,[2]]
+apply rest like ["x",["y"]]
+apply rest number TypeError: CreateListFromArrayLike called on non-object
+apply rest arguments [8,[9]]
+call defaults [1,2]
+call defaults this [1,2]
+call defaults null [1,2]
+call defaults many [1,2]
+apply defaults [1,2]
+apply defaults null [1,2]
+apply defaults empty [1,2]
+apply defaults list [1,2]
+apply defaults holes [1,2]
+apply defaults like ["x","y"]
+apply defaults number TypeError: CreateListFromArrayLike called on non-object
+apply defaults arguments [8,9]
+call arrow undefined
+call arrow this undefined
+call arrow null 1
+call arrow many 1
+apply arrow undefined
+apply arrow null undefined
+apply arrow empty undefined
+apply arrow list 1
+apply arrow holes undefined
+apply arrow like x
+apply arrow number TypeError: CreateListFromArrayLike called on non-object
+apply arrow arguments 8
+call K TypeError: Class constructor K cannot be invoked without 'new'
+call K this TypeError: Class constructor K cannot be invoked without 'new'
+call K null TypeError: Class constructor K cannot be invoked without 'new'
+call K many TypeError: Class constructor K cannot be invoked without 'new'
+apply K TypeError: Class constructor K cannot be invoked without 'new'
+apply K null TypeError: Class constructor K cannot be invoked without 'new'
+apply K empty TypeError: Class constructor K cannot be invoked without 'new'
+apply K list TypeError: Class constructor K cannot be invoked without 'new'
+apply K holes TypeError: Class constructor K cannot be invoked without 'new'
+apply K like TypeError: Class constructor K cannot be invoked without 'new'
+apply K number TypeError: CreateListFromArrayLike called on non-object
+apply K arguments TypeError: Class constructor K cannot be invoked without 'new'
+not a function TypeError: Function.prototype.call was called on 1, which is a number and not a function
+call on TypeError: Function.prototype.call was called on undefined, which is undefined and not a function
+apply on TypeError: Function.prototype.apply was called on undefined, which is undefined and not a function
+Reflect.apply of TypeError: Function.prototype.apply was called on undefined, which is undefined and not a function
+call on TypeError: Function.prototype.call was called on null, which is null and not a function
+apply on TypeError: Function.prototype.apply was called on null, which is null and not a function
+Reflect.apply of TypeError: Function.prototype.apply was called on null, which is null and not a function
+call on TypeError: Function.prototype.call was called on s, which is a string and not a function
+apply on TypeError: Function.prototype.apply was called on s, which is a string and not a function
+Reflect.apply of TypeError: Function.prototype.apply was called on s, which is a string and not a function
+call on TypeError: Function.prototype.call was called on 1, which is a bigint and not a function
+apply on TypeError: Function.prototype.apply was called on 1, which is a bigint and not a function
+Reflect.apply of TypeError: Function.prototype.apply was called on 1, which is a bigint and not a function
+call on TypeError: Function.prototype.call was called on #<Object>, which is an object and not a function
+apply on TypeError: Function.prototype.apply was called on #<Object>, which is an object and not a function
+Reflect.apply of TypeError: Function.prototype.apply was called on #<Object>, which is an object and not a function
+call on TypeError: Function.prototype.call was called on [object Array], which is an object and not a function
+apply on TypeError: Function.prototype.apply was called on [object Array], which is an object and not a function
+Reflect.apply of TypeError: Function.prototype.apply was called on [object Array], which is an object and not a function
+call on TypeError: Function.prototype.call was called on Symbol(q), which is a symbol and not a function
+apply on TypeError: Function.prototype.apply was called on Symbol(q), which is a symbol and not a function
+Reflect.apply of TypeError: Function.prototype.apply was called on Symbol(q), which is a symbol and not a function
+call of call [1,2,3]
+bound ["b",1,2]
+builtin ["b","c"]
+own call mine
+generator [3]
+list is changed [1,true]
+deep 2000
+overflow RangeError
+realm true
+trace at thrower (call_apply_instanceof.cjs:52:28), at viaCall (call_apply_instanceof.cjs:53:30), at /Users/moosa.junad/Developer/rust/vela/target/features-tree/crates/vela/tests/fixtures/call_apply_instanceof.cjs:56:30
+trace at thrower (call_apply_instanceof.cjs:52:28), at viaApply (call_apply_instanceof.cjs:54:31), at /Users/moosa.junad/Developer/rust/vela/target/features-tree/crates/vela/tests/fixtures/call_apply_instanceof.cjs:57:30
+instanceof [true,false,true,true,false,true]
+of others [true,true,true,false,false,false]
+error true
+bound class [true,false]
+proxied class true
+proxied class with a trap true
+proxied object [true,true]
+through a proxy true
+arrow TypeError: Function has non-object prototype 'undefined' in instanceof check
+object TypeError: Right-hand side of 'instanceof' is not callable
+undefined TypeError: Right-hand side of 'instanceof' is not an object
+hasInstance on an object true
+static hasInstance [true,true,false] | [false,false,false] | [true,true,false]
+new prototype [false,true]
+no prototype TypeError: Function has non-object prototype '3' in instanceof check
+object moved false
+defined later [true,true]
+and removed [false,true]
+a getter [true,false]
+async 3

@@ -84,10 +84,12 @@ __vela_native("setIntrinsic", 106, boundArrow);
 
 // What every function inherits: `call`, `apply`, `bind` and `toString`.
 const functionMethods = {
-  call(this: Function, thisArg?: unknown, ...args: unknown[]): unknown {
+  call(this: unknown, thisArg?: unknown, ...args: unknown[]): unknown {
+    if (typeof this !== "function") throw calledOnNoFunction("call", this);
     return __vela_call(this, thisArg, ...args);
   },
-  apply(this: Function, thisArg?: unknown, args?: ArrayLike<unknown> | null): unknown {
+  apply(this: unknown, thisArg?: unknown, args?: ArrayLike<unknown> | null): unknown {
+    if (typeof this !== "function") throw calledOnNoFunction("apply", this);
     if (args === undefined || args === null) {
       return __vela_call(this, thisArg);
     }

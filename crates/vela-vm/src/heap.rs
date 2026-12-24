@@ -7462,6 +7462,9 @@ impl Heap {
         value: Val,
         class: Val,
     ) -> Result<bool, RunError> {
+        if let Some(found) = self.quick_instance_of(value, class) {
+            return Ok(found);
+        }
         // A trap's return value is the method, not the result of instanceof.
         // Let the prelude perform both the lookup and the call.
         if self.proxy_id(class).is_some() {
@@ -7494,6 +7497,33 @@ impl Heap {
             return Err(RunError::Fault(Fault::InstanceofNotCallable));
         }
         self.ordinary_has_instance(pool, value, class)
+    }
+
+    /// `instance_of` for an object and a function, when the cache all sites share has both
+    /// properties of the function that it reads, and nothing on the way runs code.
+    fn quick_instance_of(&self, value: Val, class: Val) -> Option<bool> {
+        let mut current = value.as_object()?;
+        // A class is an object itself.
+        let class = match class.as_object() {
+            Some(index) if self.objects.get(index)?.is_proxy() => return None,
+            Some(_) => self.constructor(class).map(|_| class)?,
+            None => Val::object(self.function_props(class)?),
+        };
+        let (method, _) = self.get_shared(class, self.intrinsic_symbol_atom(HAS_INSTANCE_SYMBOL)?)?;
+        if method != self.intrinsics[FUNCTION_HAS_INSTANCE] {
+            return None;
+        }
+        let target = self.get_shared(class, PROTOTYPE)?.0.as_object()?;
+        loop {
+            let rec = self.objects.get(current)?;
+            if rec.is_proxy() {
+                return None;
+            }
+            current = self.shapes.proto(rec.shape);
+            if current == target || current == NO_PROTO {
+                return Some(current == target);
+            }
+        }
     }
 
     /// V8's function kind: 0 not callable, 1 ordinary, 2 generator, 3 async, 4 async

@@ -99,6 +99,12 @@ function shownValue(value: unknown): string {
   return kind;
 }
 
+// The error of `call` or `apply` (`method`) on `value`, which is no function.
+function calledOnNoFunction(method: string, value: unknown): TypeError {
+  const kind = value === undefined || value === null ? shownReceiver(value) : (typeof value === "object" ? "an " : "a ") + typeof value;
+  return new TypeError("Function.prototype." + method + " was called on " + shownReceiver(value) + ", which is " + kind + " and not a function");
+}
+
 // How V8 shows a value it names nothing of: `5`, `#<Point>`, a function's source.
 function shownReceiver(value: unknown): string {
   return describeReceiver(value);
