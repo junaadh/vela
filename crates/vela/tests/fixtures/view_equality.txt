@@ -1,0 +1,21 @@
+true true
+false false
+false
+true
+false
+true,false,false,false
+false,true,false,false
+false,false,true,false
+false,false,false,true
+true
+[ 1, 2, '01': 'a', '4294967295': 'b', named: 'c' ] [
+  1,
+  2,
+  [length]: 2,
+  '01': 'a',
+  '4294967295': 'b',
+  named: 'c',
+  [hidden]: 'd'
+]
+Uint16Array(1) [ 5, key: 'f' ] [String: 'ab'] { '5': 'g', key: 'h' }
+false [ '0', '1', 'length', '01', '4294967295', 'named', 'hidden' ]

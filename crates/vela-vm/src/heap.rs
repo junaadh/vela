@@ -513,6 +513,15 @@ const DATE_VALUE: usize = 101;
 /// Original `%GeneratorPrototype%.next`, for draining sync generators in `iterableOf`.
 const GENERATOR_NEXT: usize = 102;
 
+/// Which of an object's own names [Heap::own_names] lists.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Names {
+    Enumerable,
+    All,
+    /// All but the array indexes.
+    NotIndexes,
+}
+
 /// What an object is wanted as when it converts to a primitive.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Hint {
@@ -5649,7 +5658,7 @@ impl Heap {
     /// for arrays and strings.
     pub(crate) fn keys_array(&mut self, pool: Pool<'_>, value: Val) -> Result<Val, RunError> {
         let Some((rec, _)) = self.listed(pool, value)? else {
-            let keys = self.own_names(pool, value, false)?;
+            let keys = self.own_names(pool, value, Names::Enumerable)?;
             return self.new_array(keys.into_iter());
         };
         // Out of its place meanwhile, as the array is made in the same heap.
@@ -5719,9 +5728,10 @@ impl Heap {
         Ok(Some(out))
     }
 
-    /// `Object.getOwnPropertyNames(value)` (`all`), or its enumerable ones
-    /// (`Object.keys`).
-    pub(crate) fn own_names(&mut self, pool: Pool<'_>, value: Val, all: bool) -> Result<Vec<Val>, RunError> {
+    /// The names of `value`'s own properties, of the kind `which` asks for.
+    pub(crate) fn own_names(&mut self, pool: Pool<'_>, value: Val, which: Names) -> Result<Vec<Val>, RunError> {
+        let all = which != Names::Enumerable;
+        let indexes = which != Names::NotIndexes;
         let value = self.as_object(pool, value)?;
         let mut keys = Vec::new();
         match value.unpack() {
@@ -5734,12 +5744,14 @@ impl Heap {
                         .filter(|p| !p.revoked)
                         .map(|p| p.target)
                         .ok_or(Fault::ProxyRevokedKeys)?;
-                    return self.own_names(pool, inner, all);
+                    return self.own_names(pool, inner, which);
                 }
                 if !all && let Some((_, listing)) = self.listed(pool, value)? {
                     return Ok(listing.keys.to_vec());
                 }
-                self.typed_names(value, &mut keys)?;
+                if indexes {
+                    self.typed_names(value, &mut keys)?;
+                }
                 let properties: Vec<(u32, u8)> = self.shapes.properties(rec.shape);
                 let listed = properties
                     .iter()
@@ -5749,13 +5761,17 @@ impl Heap {
                     .map(|&(atom, _)| atom);
                 let mut buf = Vec::new();
                 for (atom, _) in self.key_order(pool, listed) {
+                    let name = self.atoms.name(pool, atom);
+                    if !indexes && index_name(name).is_some() {
+                        continue;
+                    }
                     buf.clear();
-                    buf.extend_from_slice(self.atoms.name(pool, atom));
+                    buf.extend_from_slice(name);
                     keys.push(self.alloc_str(&buf)?);
                 }
             }
             V::Str(s) => {
-                let len = units(pool, self, s).len();
+                let len = if indexes { units(pool, self, s).len() } else { 0 };
                 for i in 0..len {
                     keys.push(self.index_string(i)?);
                 }
@@ -5765,13 +5781,13 @@ impl Heap {
             }
             V::Array(index) => {
                 let rec = self.array(index)?;
-                let len = rec.len;
+                let len = if indexes { rec.len } else { 0 };
                 let start = rec.start;
                 let props = rec.props;
                 let index_props = rec.flags & INDEX_PROPS != 0;
                 // The indexes there, in order: the element's slot is a hole.
                 let mut described = Vec::new();
-                if index_props && props != NO_OBJECT {
+                if indexes && index_props && props != NO_OBJECT {
                     let shape = self.object(props)?.shape;
                     for &(atom, flags) in &self.shapes.properties(shape) {
                         if !all && flags & shape::ENUMERABLE == 0 {
@@ -5799,7 +5815,7 @@ impl Heap {
                     keys.push(self.alloc_bytes(b"length")?);
                 }
                 if props != NO_OBJECT {
-                    let named = self.own_names(pool, Val::object(props), all)?;
+                    let named = self.own_names(pool, Val::object(props), which)?;
                     if index_props {
                         for name in named {
                             if index_name(&self.to_units(pool, name)?).is_none() {
@@ -5910,7 +5926,7 @@ impl Heap {
                 self.pending = Some(Pending::setter(self.intrinsics[ENUMERATE_PROPERTIES], Val::UNDEFINED, value));
                 return Err(RunError::Fault(Fault::AccessorCall));
             }
-            for name in self.own_names(pool, current, false)? {
+            for name in self.own_names(pool, current, Names::Enumerable)? {
                 let mut hidden = false;
                 if !closer.is_empty() {
                     let atom = self.key(pool, name)?;

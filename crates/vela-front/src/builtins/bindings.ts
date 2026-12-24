@@ -33,23 +33,6 @@ const missingBuiltin = (): never => {
   throw error;
 };
 
-// Node's buffer compare: the bytes two views cover, the shorter length first, then by
-// length.
-function compareViews(a: TypedArray | DataView, b: TypedArray | DataView): number {
-  // Elements read as `a[i]` (typedarray.ts's `Elements`).
-  const left = new Uint8Array(a.buffer, a.byteOffset, a.byteLength) as unknown as Elements;
-  const right = new Uint8Array(b.buffer, b.byteOffset, b.byteLength) as unknown as Elements;
-  const leftLength = a.byteLength;
-  const rightLength = b.byteLength;
-  const length = leftLength < rightLength ? leftLength : rightLength;
-  for (let i = 0; i < length; i++) {
-    if (left[i] !== right[i]) {
-      return left[i] < right[i] ? -1 : 1;
-    }
-  }
-  return leftLength === rightLength ? 0 : leftLength < rightLength ? -1 : 1;
-}
-
 let reportUncaught: ((error: unknown, fromPromise: boolean) => boolean) | undefined;
 
 const internalBinding = (function makeInternalBinding(): (name: string) => object {
@@ -170,16 +153,8 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
           keys.push(key);
         };
         if ((filter & 8) === 0) {
-          const names = __vela_native("ownNames", object);
-          for (let i = 0; i < names.length; i++) {
-            const name = names[i];
-            // An array index: the canonical form of an integer below 2 ** 32 - 1.
-            const index = +name;
-            if (index >>> 0 === index && index !== 4294967295 && "" + index === name) {
-              continue;
-            }
-            consider(name);
-          }
+          const names = __vela_native("ownNames", object, true);
+          for (let i = 0; i < names.length; i++) consider(names[i]);
         }
         if ((filter & 16) === 0) {
           const symbols = __vela_native("ownSymbols", object) as symbol[];
@@ -465,19 +440,6 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
           }
         }
         return isIterator === true ? [entries, isKeyValue] : entries;
-      },
-    },
-    buffer: {
-      // Node's buffer.compare: the bytes of two ArrayBufferViews, the shorter length
-      // first, then by length.
-      compare: (a: unknown, b: unknown): number => {
-        // Node's THROW_AND_RETURN_UNLESS_BUFFER.
-        if (__vela_native("viewKind", a) < 0 || __vela_native("viewKind", b) < 0) {
-          const error = new TypeError("argument must be a buffer");
-          (error as unknown as Properties).code = "ERR_INVALID_ARG_TYPE";
-          throw error;
-        }
-        return compareViews(a as TypedArray | DataView, b as TypedArray | DataView);
       },
     },
     // Vela's: what the host's loop runs when nothing is left (see `exitHooks`).

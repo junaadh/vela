@@ -4000,7 +4000,7 @@ impl Heap {
         if !matches!(target.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)) || self.proxy_id(target).is_some() {
             return Ok(None);
         }
-        let mut keys = self.own_names(pool, target, true)?;
+        let mut keys = self.own_names(pool, target, super::Names::All)?;
         keys.extend(self.own_symbols(pool, target)?);
         self.new_array(keys.into_iter()).map(Some)
     }

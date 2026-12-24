@@ -4,7 +4,7 @@
 //! objects (`Math.floor`, `Number.parseInt`, `"s".toUpperCase()`, ...).
 
 use crate::{Fault, RunError, ieee754};
-use crate::heap::{Heap, number_units};
+use crate::heap::{Heap, Names, number_units};
 use crate::value::{Pool, S, Units, V, Val, View, to_number};
 
 /// Every native, by the name the prelude calls it with, and the id the loader turns that
@@ -1091,7 +1091,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         },
         id::OWN_SNAPSHOT => {
             let target = arg(0);
-            let mut keys = heap.own_names(pool, target, true)?;
+            let mut keys = heap.own_names(pool, target, Names::All)?;
             keys.extend(heap.own_symbols(pool, target)?);
             let mut out = Vec::with_capacity(keys.len() * 3);
             for key in keys {
@@ -1112,9 +1112,10 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             let flags = heap.own_flags(pool, arg(0), atom)?;
             Ok(Val::num(flags.map_or(-1.0, f64::from)))
         }
-        // `Object.getOwnPropertyNames`.
+        // `Object.getOwnPropertyNames`; with `true`, without the array indexes.
         id::OWN_NAMES => {
-            let names = heap.own_names(pool, arg(0), true)?;
+            let which = if arg(1) == Val::TRUE { Names::NotIndexes } else { Names::All };
+            let names = heap.own_names(pool, arg(0), which)?;
             heap.new_array(names.into_iter())
         }
         // `restrict(object, level)`: preventExtensions (1), seal (2) or freeze (3).

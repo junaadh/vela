@@ -27,10 +27,12 @@ import {
   isStringObject,
   isSymbolObject,
   isTypedArray,
+  isUint8Array,
   isWeakMap,
   isWeakSet,
 } from 'node:internal/util/types';
-const { compare } = internalBinding('buffer');
+import { compare } from 'vela:node/buffer_binding';
+
 const { constants, getOwnNonIndexProperties } = internalBinding('util');
 
 const {
@@ -243,7 +245,12 @@ function areSimilarFloatArrays(a: Float16Array | Float32Array | Float64Array, b:
 }
 
 function areSimilarTypedArrays(a: ArrayBufferView, b: PropertyBag): boolean {
-  return a.byteLength === b.byteLength && compare(a, b) === 0;
+  return a.byteLength === b.byteLength && isArrayBufferView(b) && compare(bytesOf(a), bytesOf(b)) === 0;
+}
+
+// Vela: the host's `compare` takes bytes.
+function bytesOf(view: ArrayBufferView): Uint8Array {
+  return isUint8Array(view) ? view : new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
 }
 
 function areEqualArrayBuffers(buf1: ArrayBufferLike, buf2: ArrayBufferLike): boolean {

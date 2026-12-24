@@ -1377,3 +1377,9 @@ fn computed_import_shares_modules_as_node_does() {
     assert_eq!(run("main_ring"), ring);
     assert_eq!(run("main_ring_sync"), ring);
 }
+
+/// Views compare by their bytes, whatever their size. The expected output is Node's.
+#[test]
+fn views_are_equal_by_their_bytes() {
+    fixture_agrees("view_equality", include_str!("fixtures/view_equality.txt"));
+}

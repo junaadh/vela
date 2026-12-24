@@ -100,7 +100,8 @@ declare function __vela_native(name: "arrayBuiltin", array: unknown, method: str
 declare function __vela_native(name: "deleteProperty", target: unknown, key: PropertyKey): boolean;
 declare function __vela_native(name: "deletePlain", target: unknown, key: string): boolean;
 declare function __vela_native(name: "keys", value: unknown): string[];
-declare function __vela_native(name: "ownNames", value: unknown): string[];
+/** Own string keys; with `notIndexes`, without the array indexes. */
+declare function __vela_native(name: "ownNames", value: unknown, notIndexes?: boolean): string[];
 declare function __vela_native(name: "ownSymbols", value: unknown): symbol[];
 declare function __vela_native(name: "propertyFlags", target: unknown, key: PropertyKey): number;
 declare function __vela_native<T>(name: "defineProperty", target: T, key: PropertyKey, value: unknown, flags: number): T;
