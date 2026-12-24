@@ -1,0 +1,70 @@
+0 undefined get x
+0 1 get x
+0 undefined get x
+0 up get x
+0 undefined get x
+1 undefined get nothing
+1 undefined get nothing
+1 undefined get nothing
+1 undefined get nothing
+1 undefined get nothing
+2 true get toString
+2 true get toString
+2 false get toString
+2 true get toString
+2 false get toString
+3 2 set x; define x; get x
+3 2 set x; define x; get x
+3 2 set x; define x; get x
+3 2 set x; define x; get x
+3 2 set x; define x; get x
+4 1 set fresh; define fresh; get fresh
+4 1 set fresh; define fresh; get fresh
+4 1 set fresh; define fresh; get fresh
+4 1 set fresh; define fresh; get fresh
+4 1 set fresh; define fresh; get fresh
+5 false get hasOwnProperty
+5 true get hasOwnProperty
+5 TypeError: o.hasOwnProperty is not a function get hasOwnProperty
+5 false get hasOwnProperty
+5 false get hasOwnProperty
+6 undefined get x
+6 1 get x
+6 undefined get x
+6 up get x
+6 undefined get x
+7 false has x
+7 true has x
+7 false has x
+7 true has x
+7 false has x
+8  keys
+8 x keys
+8  keys
+8  keys
+8 0,1 keys
+9 true proto
+9 true proto
+9 false proto
+9 true proto
+9 true proto
+10 true delete x
+10 true delete x
+10 true delete x
+10 true delete x
+10 true delete x
+0 undefined get x
+0 1 get x
+0 undefined get x
+0 up get x
+0 undefined get x
+1 proxied undefined 5 get x; get nothing; set x
+function function function true get x; get prototype
+two get x; get x
+1 undefined
+TypeError Cannot perform 'get' on a proxy that has been revoked
+TypeError Cannot perform 'set' on a proxy that has been revoked
+TypeError Cannot perform 'has' on a proxy that has been revoked
+TypeError Cannot perform 'get' on a proxy that has been revoked
+TypeError Cannot read private member #p from an object whose class did not declare it
+{"a":1,"b":[2]} { a: 1 }

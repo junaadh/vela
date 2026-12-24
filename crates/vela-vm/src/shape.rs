@@ -183,6 +183,13 @@ impl Shapes {
         })
     }
 
+    /// An empty structure with prototype `proto` that nothing else gets.
+    pub(crate) fn lone(&mut self, proto: u32) -> u32 {
+        let id = self.shapes.len() as u32;
+        self.shapes.push(Shape::root(proto, id, true));
+        id
+    }
+
     /// Whether objects with structure `shape` can gain properties.
     #[inline]
     pub(crate) fn extensible(&self, shape: u32) -> bool {

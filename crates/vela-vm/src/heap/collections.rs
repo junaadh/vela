@@ -853,7 +853,7 @@ impl Heap {
     fn plain_steps(&self, iterator: Val, sample: usize) -> Option<(Val, u32, usize)> {
         let rec = self.objects.get(iterator.as_object()?)?;
         let made = self.objects.get(self.intrinsics[sample].as_object()?)?;
-        if rec.shape != made.shape || rec.proxy != NO_PROXY {
+        if rec.shape != made.shape {
             return None;
         }
         let start = rec.start as usize;

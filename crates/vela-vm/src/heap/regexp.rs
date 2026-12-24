@@ -747,7 +747,7 @@ impl Heap {
         let (Some(regexp), Some(made)) = (self.objects.get(regexp), self.objects.get(made)) else {
             return false;
         };
-        regexp.shape == made.shape && regexp.proxy == super::NO_PROXY && self.untouched(guard).is_some()
+        regexp.shape == made.shape && self.untouched(guard).is_some()
     }
 
     /// Takes `Heap::regexp_text`, with `subject` widened for the engine in it if it is a
@@ -1338,7 +1338,7 @@ impl Heap {
             return Ok(None);
         };
         let (rec, shape) = (self.object(index)?, self.object(made)?.shape);
-        if rec.shape != shape || rec.proxy != super::NO_PROXY {
+        if rec.shape != shape {
             return Ok(None);
         }
         let start = rec.start as usize;

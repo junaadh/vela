@@ -4146,7 +4146,7 @@ impl Heap {
     fn helper_state_start(&self, state: Val) -> Option<usize> {
         let rec = self.objects.get(state.as_object()?)?;
         let tmpl = self.objects.get(self.intrinsics[PLAIN_HELPER_STATE].as_object()?)?;
-        (rec.proxy == NO_PROXY && rec.shape == tmpl.shape).then_some(rec.start as usize)
+        (rec.shape == tmpl.shape).then_some(rec.start as usize)
     }
 
     /// Start index in `slots.data` of an `IterRecord` object matching `PLAIN_ITER_RECORD`.
@@ -4154,7 +4154,7 @@ impl Heap {
     fn iter_record_start(&self, record: Val) -> Option<usize> {
         let rec = self.objects.get(record.as_object()?)?;
         let tmpl = self.objects.get(self.intrinsics[PLAIN_ITER_RECORD].as_object()?)?;
-        (rec.proxy == NO_PROXY && rec.shape == tmpl.shape).then_some(rec.start as usize)
+        (rec.shape == tmpl.shape).then_some(rec.start as usize)
     }
 
     /// Private `helperSlot` value on `helper`, when `helper` is a non-proxy object with it.

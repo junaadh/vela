@@ -1166,6 +1166,9 @@ pub(crate) struct Heap {
     /// The empty structure of `{}`: inheriting from `Object.prototype` once the prelude
     /// registered it, `ROOT` before.
     object_root: u32,
+    /// The structure of proxies, which no other object has. No cache is made for it, so what
+    /// compares structures with a cache's need not ask whether the object is a proxy.
+    proxy_shape: u32,
     /// The property objects of functions without a closure record, by function id.
     fn_objects: Vec<u32>,
     /// One closure per non-fresh function and `vm` realm, so reading a declaration twice
@@ -1481,6 +1484,7 @@ impl Heap {
         self.arrays.clear();
         self.slots.clear();
         self.shapes.reset();
+        self.proxy_shape = self.shapes.lone(NO_PROTO);
         self.chains.clear();
         self.shared.clear();
         self.written.clear();
@@ -2503,7 +2507,7 @@ impl Heap {
         });
         let (start, capacity) = self.slots.alloc(0)?;
         let index = self.objects.alloc(ObjectRec {
-            shape: self.object_root,
+            shape: self.proxy_shape,
             start,
             capacity,
             call: Val::UNDEFINED,
@@ -2765,6 +2769,7 @@ impl Heap {
             && let V::Object(proto) = value.unpack()
         {
             self.object_root = self.shapes.root(proto);
+            self.proxy_shape = self.shapes.lone(proto);
         }
         Ok(())
     }
@@ -7682,7 +7687,7 @@ impl Heap {
     #[inline(always)]
     fn object_cached(&self, index: u32, ic: Ic, shape: u32) -> Option<Val> {
         let rec = self.objects.get(index)?;
-        if rec.shape != shape || rec.proxy != NO_PROXY {
+        if rec.shape != shape {
             return None;
         }
         if ic.holder != NO_PROTO && !self.chains.holds(ic.chain) {
@@ -8115,7 +8120,7 @@ impl Heap {
     #[inline(always)]
     pub(crate) fn own_cached(&self, target: Val, ic: Ic) -> Option<Val> {
         let rec = self.objects.get(target.as_object()?)?;
-        if rec.shape != ic.shape || ic.holder != NO_PROTO || rec.proxy != NO_PROXY {
+        if rec.shape != ic.shape || ic.holder != NO_PROTO {
             return None;
         }
         self.slots.data.get((rec.start + ic.slot) as usize).copied()
@@ -8252,7 +8257,7 @@ impl Heap {
     #[inline(always)]
     pub(crate) fn set_cached(&mut self, target: Val, ic: Ic, value: Val) -> Option<()> {
         let rec = self.objects.get_mut(target.as_object()?)?;
-        if rec.shape != ic.shape || ic.slot >= rec.capacity || rec.proxy != NO_PROXY {
+        if rec.shape != ic.shape || ic.slot >= rec.capacity {
             return None;
         }
         // Adding it: no setter may take it, and no cache assume the object lacks it.
