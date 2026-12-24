@@ -66,7 +66,8 @@ fn typescript_imports_javascript_and_declarations() {
 
 #[test]
 fn declarations_type_javascript() {
-    // `math.d.ts` gives `math.js`'s `add` number parameters: a typed copy behind a guard.
+    // `math.d.ts` gives `math.js`'s `add`, which has a loop, number parameters: a typed
+    // copy behind a guard.
     let ir = Rt::new().compile_file(fixture("ts/math.js")).unwrap();
     let add = ir
         .functions
@@ -94,8 +95,9 @@ fn built_in(name: &str) -> bool {
 #[test]
 fn jsdoc_types_javascript() {
     // `@param {number}` and `@param {string}` give typed copies behind guards, as a
-    // `.d.ts` does; `{?number}` gives none. The result is JavaScript's either way.
-    agree("jsdoc.js", "3hi!2null");
+    // `.d.ts` does; `{?number}` gives none, nor does a function without a loop, where a typed
+    // copy would save nothing. The result is JavaScript's either way.
+    agree("jsdoc.js", "3hi!2null9");
     let ir = Rt::new().compile_file(fixture("jsdoc.js")).unwrap();
     let guards = |display: &str| {
         let function = ir
@@ -115,6 +117,7 @@ fn jsdoc_types_javascript() {
     assert!(guards("add").contains(&Type::Number));
     assert!(guards("shout").contains(&Type::String));
     assert!(guards("maybe").is_empty());
+    assert!(guards("once").is_empty());
 }
 
 #[test]

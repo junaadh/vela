@@ -108,7 +108,7 @@ compiled with `typescript.js`, 91% ended there.
 Now the plain copy comes first and records the slots a typed copy would type
 (`Builder::would_type`). That is exact, not a guess: until a typed copy types its first
 slot, its values have the types they have in the plain one. Only a function with such a
-slot, and no `try`, is lowered again as the generic and typed pair. Such a function now
+slot, a loop (since 2026-12-24) and no `try`, is lowered again as the generic and typed pair. Such a function now
 takes three passes where it took two; it is 9% of them.
 
 The IR is unchanged. `typescript.js` loads in about 720 ms instead of 855, npm's

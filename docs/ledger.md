@@ -36,7 +36,7 @@ Two findings shape everything below:
 The fallback is what makes specialization safe to try. Without it, a compiler can only specialize what it can prove up front.
 
 **In Vela, done in Phase B:**
-- Each function gets a generic copy and a typed copy.
+- Each function gets a generic copy, and one with a loop a typed copy too. Without a loop the guards and moves cost more than typed operations save, as the interpreter checks for numbers either way: `width * height / 2` with its two parameters typed took 11.9 ms for 900,000 calls, and 9.5 ms (as without types) since 2026-12-24.
 - Writes to typed local slots are guarded, unless the value's type is already proven.
 - A failed guard resumes the generic copy at the same point. Resume points that no guard targets are merged away, so a wrong annotation costs the same per iteration as untyped code.
 - Local inference (`let i = 0`) does most of the work.

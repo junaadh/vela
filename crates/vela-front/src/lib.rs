@@ -5358,7 +5358,7 @@ fn compile_function<'a>(
     };
     // Most functions have nothing to type, and this copy is all they need.
     let mut plain = lower(Mode::Generic { resumable: false }, 0, 0, true)?;
-    if !context.options.use_type_evidence || plain.broken || !plain.would_type() {
+    if !context.options.use_type_evidence || plain.broken || !plain.would_type() || !plain.loops() {
         return Ok(plain.into_functions(Vec::new(), Vec::new()));
     }
 
@@ -5941,6 +5941,17 @@ impl<'a> Builder<'a> {
     /// typed copy types its first slot, its values have the types they have here.
     fn would_type(&self) -> bool {
         self.typeable.iter().any(|slot| !self.captured.contains(slot) && !self.generic_slots.contains(slot))
+    }
+
+    /// Plain copy, once lowered: whether it has a loop. The interpreter's operations on numbers
+    /// check their operands, typed or not: typed ones only save something where a loop runs on
+    /// them. Without one, a typed copy costs its guards and the moves into its slots.
+    fn loops(&self) -> bool {
+        let mut seen = HashSet::new();
+        self.blocks.iter().any(|block| {
+            seen.insert(block.id);
+            block.terminator.targets().any(|target| seen.contains(&target.block))
+        })
     }
 
     /// Numbers a local write. The generic copy starts a resume block here.

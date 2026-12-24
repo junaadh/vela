@@ -1,5 +1,6 @@
 export function add(a, b) {
-  return a + b;
+  for (let i = 0; i < 1; i++) a = a + b;
+  return a;
 }
 
 export class Vec {
