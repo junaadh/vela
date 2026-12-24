@@ -1,0 +1,111 @@
+undefined 000000000
+null 000000000
+number 000000000
+string 000000000
+boolean 000000000
+symbol 000000000
+bigint 000000000
+object 000000000
+bare 000000000
+array 000000000
+function 000000000
+class 000000000
+date 100000000
+invalid 100000000
+myDate 100000000
+datePrototype 000000000
+regexp 010000000
+made 010000000
+regexpPrototype 000000000
+map 001000000
+myMap 001000000
+mapPrototype 000000000
+set 000100000
+setPrototype 000000000
+weakMap 000010000
+weakSet 000001000
+weakRef 000000000
+mapIterator 000000000
+error 000000100
+myError 000000100
+typeError 000000100
+errorPrototype 000000000
+errorLike 000000000
+captured 000000000
+numberBox 000000010
+stringBox 000000010
+booleanBox 000000010
+symbolBox 000000010
+bigintBox 000000010
+numberPrototype 000000010
+stringPrototype 000000010
+booleanPrototype 000000010
+symbolPrototype 000000000
+bigintPrototype 000000000
+mapLike 000000000
+dateLike 000000000
+tagged 000000000
+arguments 000000001
+process 000000000
+proxyDate 000000000
+proxyMap 000000000
+proxyError 000000000
+proxyNumber 000000000
+proxyFunction 000000000
+revoked 000000000
+false,false,false,false,false,false,false,false,false
+patched undefined 000000000
+patched null 000000000
+patched number 000000000
+patched string 000000000
+patched boolean 000000000
+patched symbol 000000000
+patched bigint 000000000
+patched object 000000000
+patched bare 000000000
+patched array 000000000
+patched function 000000000
+patched class 000000000
+patched date 100000000
+patched invalid 100000000
+patched myDate 100000000
+patched datePrototype 000000000
+patched regexp 010000000
+patched made 010000000
+patched regexpPrototype 000000000
+patched map 001000000
+patched myMap 001000000
+patched mapPrototype 000000000
+patched set 000100000
+patched setPrototype 000000000
+patched weakMap 000010000
+patched weakSet 000001000
+patched weakRef 000000000
+patched mapIterator 000000000
+patched error 000000100
+patched myError 000000100
+patched typeError 000000100
+patched errorPrototype 000000000
+patched errorLike 000000000
+patched captured 000000000
+patched numberBox 000000010
+patched stringBox 000000010
+patched booleanBox 000000010
+patched symbolBox 000000010
+patched bigintBox 000000010
+patched numberPrototype 000000010
+patched stringPrototype 000000010
+patched booleanPrototype 000000010
+patched symbolPrototype 000000000
+patched bigintPrototype 000000000
+patched mapLike 000000000
+patched dateLike 000000000
+patched tagged 000000000
+patched arguments 000000001
+patched process 000000000
+patched proxyDate 000000000
+patched proxyMap 000000000
+patched proxyError 000000000
+patched proxyNumber 000000000
+patched proxyFunction 000000000
+patched revoked 000000000

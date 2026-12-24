@@ -5,6 +5,7 @@ use super::{
     ARGUMENTS_TAG, ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, BUFFER_MAX_BYTES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, FROZEN, GLOBAL_OBJECT, HELPER_NEXT, HELPER_RETURN, HELPER_SLOT, HOLEY, ITERATED_SLOT, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, KIND_SLOT, LENGTH_FIXED, LONG_STR, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NEXT_INDEX_SLOT, NO_HOST, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_ACCESSOR_DESC, PLAIN_ARRAY_ITERATOR, PLAIN_DATA_DESC, PLAIN_DATE, PLAIN_ARGUMENTS, PLAIN_HELPER_STATE, PLAIN_ITER_RECORD, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_REF, PLAIN_WEAK_SET, ReadonlyProp, SEALED, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_REF_TARGET, WEAK_SET_STORE,
     BOUND_ARROW_TEMPLATE, BOUND_CTOR_TEMPLATE, FUNCTION_PROTO,
     SPREADABLE_SYMBOL, STRING_ITERATOR, STRING_ITERATOR_NEXT, STRING_ITERATOR_PROTO, STRING_PROTO,
+    DATE_VALUE, ERROR_DATA, PRIMITIVE_SLOT, REGEXP_MATCHER,
     array_index, index_name,
 };
 use super::buffers::ElementKind;
@@ -236,10 +237,12 @@ pub(crate) enum Direct {
     PropertyIsEnumerable,
     /// `Function.prototype[Symbol.hasInstance]`.
     FunctionHasInstance,
-    /// `internalBinding('util').getProxyDetails`, `getOwnNonIndexProperties` and `internalBinding('types').isArgumentsObject`.
+    /// `internalBinding('util').getProxyDetails` and `getOwnNonIndexProperties`.
     GetProxyDetails,
     GetOwnNonIndexProperties,
-    IsArgumentsObject,
+    /// A test of `internalBinding('types')` that asks whether its value has the private
+    /// member named by the symbol at this intrinsic.
+    HasSlot(u8),
     /// `Buffer.prototype.equals`, `Buffer.prototype.copy` and `Buffer.concat`.
     BufferEquals,
     BufferCopy,
@@ -452,7 +455,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 279] = [
+const ALL: [Direct; 287] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -728,10 +731,18 @@ const ALL: [Direct; 279] = [
     Direct::StringRepeat,
     Direct::GetProxyDetails,
     Direct::GetOwnNonIndexProperties,
-    Direct::IsArgumentsObject,
+    Direct::HasSlot(ARGUMENTS_TAG as u8),
     Direct::BufferEquals,
     Direct::BufferCopy,
     Direct::BufferConcat,
+    Direct::HasSlot(DATE_VALUE as u8),
+    Direct::HasSlot(REGEXP_MATCHER as u8),
+    Direct::HasSlot(MAP_STORE as u8),
+    Direct::HasSlot(SET_STORE as u8),
+    Direct::HasSlot(WEAK_MAP_STORE as u8),
+    Direct::HasSlot(WEAK_SET_STORE as u8),
+    Direct::HasSlot(ERROR_DATA as u8),
+    Direct::HasSlot(PRIMITIVE_SLOT as u8),
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -777,6 +788,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     240 241 242 243 244 245 246 247 248 249 250 251 252 253 254
     255 256 257 258 259 260 261
     262 263 264 265 266 267 268 269 270 271 272 273 274 275 276 277 278
+    279 280 281 282 283 284 285 286
 );
 
 /// `args` as the fields of a `Date`, when they are all numbers.
@@ -1285,7 +1297,7 @@ impl Heap {
             Direct::FunctionHasInstance => self.direct_has_instance(pool, target, arg(0))?,
             Direct::GetProxyDetails => self.proxy_id(arg(0)).is_none().then_some(Val::UNDEFINED),
             Direct::GetOwnNonIndexProperties => self.direct_own_non_index_properties(pool, arg(0), arg(1))?,
-            Direct::IsArgumentsObject => self.direct_is_arguments(arg(0)),
+            Direct::HasSlot(which) => self.direct_has_slot(arg(0), usize::from(which)),
             Direct::BufferEquals => self.direct_buffer_equals(target, arg(0)),
             Direct::BufferCopy => self.direct_buffer_copy(pool, target, args),
             Direct::BufferConcat => return self.direct_buffer_concat(pool, args),
@@ -2672,8 +2684,7 @@ impl Heap {
         Ok(out)
     }
 
-    /// `String.prototype.padStart` (`start` true) and `padEnd` on a primitive string with
-    /// number/undefined `max_len` and string/undefined `fill`.
+    /// `String.prototype.repeat` on a primitive string with a number or undefined `count`.
     fn repeat_string(&mut self, pool: Pool<'_>, target: Val, count: Val) -> Result<Option<Val>, RunError> {
         // A receiver or a count that would be converted, and a count that throws, are the
         // prelude's.
@@ -2725,6 +2736,8 @@ impl Heap {
         self.string_prefix(block, total).map(Some)
     }
 
+    /// `String.prototype.padStart` (`start` true) and `padEnd` on a primitive string with
+    /// number/undefined `max_len` and string/undefined `fill`.
     fn pad_string(
         &mut self,
         pool: Pool<'_>,
@@ -3698,13 +3711,14 @@ impl Heap {
         Ok(Some(Val::FALSE))
     }
 
-    /// `internalBinding('types').isArgumentsObject(value)` for non-proxy values.
-    fn direct_is_arguments(&self, value: Val) -> Option<Val> {
+    /// Whether `value`, which is no proxy, has the private member named by intrinsic
+    /// `which`; `None` for a proxy, which the prelude answers.
+    fn direct_has_slot(&self, value: Val, which: usize) -> Option<Val> {
         if self.proxy_id(value).is_some() {
             return None;
         }
-        let atom = self.intrinsic_symbol_atom(ARGUMENTS_TAG)?;
-        let is_args = match value.unpack() {
+        let atom = self.intrinsic_symbol_atom(which)?;
+        let has = match value.unpack() {
             V::Object(index) => self.shapes.peek(self.objects.get(index)?.shape, atom).is_some(),
             V::Array(index) => {
                 let props = self.arrays.get(index)?.props;
@@ -3716,7 +3730,7 @@ impl Heap {
                 .is_some_and(|rec| self.shapes.peek(rec.shape, atom).is_some()),
             _ => false,
         };
-        Some(Val::bool(is_args))
+        Some(Val::bool(has))
     }
 
     /// `internalBinding('util').getOwnNonIndexProperties(object, filter)` for a non-proxy

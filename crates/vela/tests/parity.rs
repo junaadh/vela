@@ -1018,3 +1018,8 @@ fn string_repeat() {
 fn numbers_of_few_decimals_to_text() {
     agree_with_file("number_decimals.cjs");
 }
+
+#[test]
+fn type_checks_of_util() {
+    agree_with_file("type_checks.cjs");
+}

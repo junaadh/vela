@@ -566,6 +566,11 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
   __vela_native("setDirect", directFunctions.length, utilBinding.getProxyDetails);
   __vela_native("setDirect", directFunctions.length + 1, utilBinding.getOwnNonIndexProperties);
   __vela_native("setDirect", directFunctions.length + 2, typesBinding.isArgumentsObject);
+  // The tests of a private member: after the three of `setBufferDirects`.
+  [
+    typesBinding.isDate, typesBinding.isRegExp, typesBinding.isMap, typesBinding.isSet,
+    typesBinding.isWeakMap, typesBinding.isWeakSet, typesBinding.isNativeError, typesBinding.isBoxedPrimitive,
+  ].forEach((test, i) => __vela_native("setDirect", directFunctions.length + 6 + i, test));
   return function internalBinding(name: string): object {
     const binding = bindings[name];
     if (binding === undefined || !Object.prototype.hasOwnProperty.call(bindings, name)) {
