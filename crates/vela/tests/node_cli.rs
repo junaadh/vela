@@ -1582,6 +1582,13 @@ fn call_apply_and_instanceof_are_nodes() {
     fixture_agrees("call_apply_instanceof", include_str!("fixtures/call_apply_instanceof.txt"));
 }
 
+/// `super.x`, `in` and calls with a spread, of every kind of object and function. The expected
+/// output is Node's.
+#[test]
+fn super_in_and_spread_are_nodes() {
+    fixture_agrees("super_in_spread", include_str!("fixtures/super_in_spread.txt"));
+}
+
 /// Arrays of rest parameters count towards a collection, and one there keeps the call.
 #[test]
 fn rest_arrays_are_collected() {

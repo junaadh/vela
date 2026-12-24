@@ -2,6 +2,7 @@
 //! back from the code that made it, so it costs nothing until something fails.
 
 use crate::load::{self, Insn};
+use crate::native::id;
 use crate::value::{Short, Val};
 use crate::{Program, Vm};
 
@@ -133,6 +134,18 @@ impl Vm {
                 let site = self.site(program, op(args))?;
                 format!("{}.{}(...)", of(site.obj)?, self.atom_text(program, site.atom))
             }
+            // `[native, len, slots...]`. What `super` is has no name.
+            Insn::Native { args, .. } => match op(args) {
+                id::SUPER_GET_NAMED | id::SUPER_GET => {
+                    let key = of(op(args + 3) as u16)?;
+                    match key.strip_prefix('"').and_then(|key| key.strip_suffix('"')) {
+                        Some(name) => format!("{UNNAMED}.{name}"),
+                        None => format!("{UNNAMED}[{key}]"),
+                    }
+                }
+                id::PROPERTY_KEY => of(op(args + 2) as u16)?,
+                _ => UNNAMED.into(),
+            },
             _ => UNNAMED.into(),
         })
     }

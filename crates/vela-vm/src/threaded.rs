@@ -1731,6 +1731,38 @@ handler! {
 }
 
 handler! {
+    /// `call.spread`, whose operands are `[callee, this, array, count, slots...]`, of a function
+    /// called lately with an array without holes: enters it as a plain call does.
+    #[inline(never)]
+    fn op_call_spread_plain(code, pc, cx) {
+        decode!(Insn::CallSpread { dst, args });
+        check!(dst);
+        if cx.vm.current_realm == Val::UNDEFINED
+            && !cx.vm.heap.construct_call
+            && let Some(&[callee, this, array, count, ref lead @ ..]) = cx.program.operands.get(args as usize..)
+            && let Some(lead) = lead.get(..count as usize)
+            && let Some((array, false)) = cx.vm.heap.apply_array(r!(array))
+            && let callee = r!(callee)
+            && let Some(target) = target_of(cx, callee)
+        {
+            let this = r!(this);
+            spend_here!();
+            if let Some(entry) = enter_target(cx, target, lead, pc + 1, dst.into()) {
+                let vm = &mut *cx.vm;
+                let params = &mut vm.regs[cx.base..cx.base + usize::from(target.params)];
+                for (param, &value) in params.iter_mut().skip(lead.len()).zip(vm.heap.elements(array)) {
+                    *param = value;
+                }
+                vm.this_arg = this;
+                refresh!();
+                next_with_this!(entry, this)
+            }
+        }
+        slow!(op_call_spread_slow)
+    }
+}
+
+handler! {
     /// `call.spread` and `call.method.spread`.
     #[inline(never)]
     fn op_call_spread_slow(code, pc, cx) {
@@ -2981,6 +3013,10 @@ handler! {
         check!(dst, key, obj);
         let pool = cx.program.pool();
         let (target, mut key) = (r!(obj), r!(key));
+        if let Some(found) = cx.vm.heap.quick_has(target, key) {
+            w!(dst, Val::bool(found));
+            next!(pc + 1)
+        }
         if key.converts() && target.converts() {
             key = match cx.vm.index_key(cx.program.pool(), pc, cx.base, cx.top, key) {
                 Ok(key) => key,
@@ -4160,7 +4196,7 @@ handlers! {
     }
 
     CallSpread { dst, args } => fn op_call_spread(code, pc, cx) {
-        slow!(op_call_spread_slow)
+        slow!(op_call_spread_plain)
     }
 
     CallForward { dst, args } => fn op_call_forward(code, pc, cx) {
@@ -4404,6 +4440,12 @@ handlers! {
         // The next thing `for...of` asks; a generator has none.
         if ops[at] == crate::native::id::PLAIN_SET_STORE && cx.vm.heap.task_of(r!(ops[at + 2])) != crate::heap::NO_TASK {
             w!(dst, Val::UNDEFINED);
+            next!(pc + 1)
+        }
+        if ops[at] == crate::native::id::SUPER_GET_NAMED
+            && let Some(value) = cx.vm.heap.quick_super_get(r!(ops[at + 2]), r!(ops[at + 3]))
+        {
+            w!(dst, value);
             next!(pc + 1)
         }
         if ops[at] == crate::native::id::DELETIONS {

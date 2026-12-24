@@ -3267,6 +3267,7 @@ impl Heap {
     /// `receiver`: `super.x`.
     pub(crate) fn get_on(&mut self, pool: Pool<'_>, holder: Val, atom: u32, receiver: Val) -> Result<Val, RunError> {
         match holder.unpack() {
+            V::Object(_) if self.proxy_id(holder).is_some() => self.proxy_get(pool, holder, atom, receiver),
             V::Object(index) => self.look_up(pool, index, atom, receiver),
             _ => self.get(pool, holder, atom),
         }
@@ -4378,25 +4379,40 @@ impl Heap {
         if let Some(n) = self.typed_index(pool, target, atom) {
             return Ok(self.typed_has(target, n));
         }
-        let mut shape = self.object(index)?.shape;
+        let shape = self.object(index)?.shape;
         if self.chain_has_array(shape) {
             return self.has_arrays(pool, index, atom);
         }
-        loop {
-            if self.shapes.slot(shape, atom).is_some() {
-                return Ok(true);
-            }
-            match self.shapes.proto(shape) {
-                NO_PROTO => return Ok(false),
-                proto => {
-                    let rec = self.object(proto)?;
-                    if rec.is_proxy() {
-                        return self.proxy_has(pool, Val::object(proto), atom);
-                    }
-                    shape = rec.shape;
-                }
-            }
+        let ic = self.find(shape, atom)?;
+        if ic.chain == Chain::NEVER
+            && let Some(proxy) = self.proxy_above(shape, ic.holder)?
+        {
+            return self.proxy_has(pool, proxy, atom);
         }
+        Ok(ic.holder != cache::ABSENT)
+    }
+
+    /// `has` of an object with no way of its own to have properties, when the cache all sites
+    /// share knows.
+    pub(crate) fn quick_has(&self, target: Val, key: Val) -> Option<bool> {
+        let rec = self.objects.get(target.as_object()?)?;
+        if rec.is_proxy() || rec.is_host() || self.typed_array(target).is_some() {
+            return None;
+        }
+        let ic = self.shared.get(rec.shape, self.known_key(key)?)?;
+        (ic.holder == NO_PROTO || self.chains.holds(ic.chain)).then_some(ic.holder != cache::ABSENT)
+    }
+
+    /// `super.key` of a method with the home object `home`, when it is data and the cache all
+    /// sites share knows it.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    pub(crate) fn quick_super_get(&self, home: Val, key: Val) -> Option<Val> {
+        let proto = self.shapes.proto(self.objects.get(home.as_object()?)?.shape);
+        if self.objects.get(proto)?.is_proxy() {
+            return None;
+        }
+        let (value, _) = self.get_shared(Val::object(proto), self.known_key(key)?)?;
+        (value != Val::UNINIT).then_some(value)
     }
 
     /// Whether `target`, a `with`'s object, is asked for `atom`. Answered here for plain

@@ -1,0 +1,119 @@
+super [["A.m",1],["A.g",1],"data",null,"data","[object Object]",["A.m",1],["A.s","B"]]
+no method TypeError: (intermediate value).none is not a function
+wrong a TypeError: (intermediate value).none is not a function
+wrong b TypeError: (intermediate value).none is not a function
+wrong c TypeError: Cannot read properties of undefined (reading 'x')
+wrong d TypeError: (intermediate value).none is not a function
+wrong e TypeError: (intermediate value)[k] is not a function
+wrong f TypeError: (intermediate value).none is not a constructor
+wrong g TypeError: (intermediate value).none is not a function
+wrong h TypeError: (intermediate value).none is not a function
+changed [["A.m",1],["A.g",1],"other",null,"other","[object Object]",["A.m",1],["A.s","B"]]
+added [["A.m",1],["A.g",1],"other","some","other","[object Object]",["A.m",1],["A.s","B"]]
+removed [["A.m",1],["A.g",1],"other",null,"other","[object Object]",["A.m",1],["A.s","B"]]
+a getter [["A.m",1],["A.g",1],["now a getter",1],null,["now a getter",1],"[object Object]",["A.m",1],["A.s","B"]]
+another parent ["elsewhere","g",null,null,null,"[object Object]","elsewhere",["A.s","B"]]
+a proxy ["behind",["g",true],["data",true],["none",true]]
+no parent TypeError: Cannot read properties of null (reading 'data')
+literal [2,true]
+array [0,6]
+function true
+in [true,false,true,true,false,true,true,true,true]
+in null [false,false]
+in array [true,true,true,true,true,false,false]
+in hole false
+in function [true,true,false,false]
+in class [true,true,false]
+in string [true,true,false,true]
+in text TypeError: Cannot use 'in' operator to search for 'length' in ab
+in nothing TypeError: Cannot use 'in' operator to search for 'x' in null
+in arguments [true,true,false,true,true]
+typed [[true,true,false,true,false,true,false],[false,false,false,false,false,true,false],[true,true,true,false,false,true,false],[true,true,false,true,false,true,false],[false,false,false,false,false,true,false]]
+typed after [[false,false,false,false,false,true,false],[false,false,false,false,false,true,false],[true,true,true,false,false,true,false]]
+proxy [true,false,false,true]
+a,b,b,a,b,b,a,b,b
+before false
+after true
+gone false
+own true
+moved [true,true]
+process.env [false,true]
+private [true,false]
+spread sloppy two [["object",true,1,2],["object",true,0,1],["object",true,0,9],["object",true,1,2],["object",true,1,2]]
+spread sloppy none [["object",true,null,null],["object",true,0,null],["object",true,0,9],["object",true,7,null],["object",true,null,null]]
+spread sloppy hole [["object",true,null,2],["object",true,0,null],["object",true,0,9],["object",true,null,2],["object",true,null,2]]
+spread sloppy many [["object",true,1,2],["object",true,0,1],["object",true,0,9],["object",true,1,2],["object",true,1,2]]
+spread sloppy set [["object",true,1,2],["object",true,0,1],["object",true,0,9],["object",true,1,2],["object",true,1,2]]
+spread sloppy text [["object",true,"a","b"],["object",true,0,"a"],["object",true,0,9],["object",true,"a","b"],["object",true,"a","b"]]
+spread sloppy no TypeError: Spread syntax requires ...iterable[Symbol.iterator] to be a function
+spread strict two [["undefined",1,2],["undefined",0,1],["undefined",0,9],["undefined",1,2],["undefined",1,2]]
+spread strict none [["undefined",null,null],["undefined",0,null],["undefined",0,9],["undefined",7,null],["undefined",null,null]]
+spread strict hole [["undefined",null,2],["undefined",0,null],["undefined",0,9],["undefined",null,2],["undefined",null,2]]
+spread strict many [["undefined",1,2],["undefined",0,1],["undefined",0,9],["undefined",1,2],["undefined",1,2]]
+spread strict set [["undefined",1,2],["undefined",0,1],["undefined",0,9],["undefined",1,2],["undefined",1,2]]
+spread strict text [["undefined","a","b"],["undefined",0,"a"],["undefined",0,9],["undefined","a","b"],["undefined","a","b"]]
+spread strict no TypeError: Spread syntax requires ...iterable[Symbol.iterator] to be a function
+spread count two [[2,1,2],[3,0,1,2],[5,0,9,8,1,2],[3,1,2,7],[4,1,2,1,2]]
+spread count none [[0],[1,0],[3,0,9,8],[1,7],[0]]
+spread count hole [[2,null,2],[3,0,null,2],[5,0,9,8,null,2],[3,null,2,7],[4,null,2,null,2]]
+spread count many [[4,1,2,3,4],[5,0,1,2,3,4],[7,0,9,8,1,2,3,4],[5,1,2,3,4,7],[8,1,2,3,4,1,2,3,4]]
+spread count set [[2,1,2],[3,0,1,2],[5,0,9,8,1,2],[3,1,2,7],[4,1,2,1,2]]
+spread count text [[2,"a","b"],[3,0,"a","b"],[5,0,9,8,"a","b"],[3,"a","b",7],[4,"a","b","a","b"]]
+spread count no TypeError: Spread syntax requires ...iterable[Symbol.iterator] to be a function
+spread rest two [[1,[2]],[0,[1,2]],[0,[9,8,1,2]],[1,[2,7]],[1,[2,1,2]]]
+spread rest none [[null,[]],[0,[]],[0,[9,8]],[7,[]],[null,[]]]
+spread rest hole [[null,[2]],[0,[null,2]],[0,[9,8,null,2]],[null,[2,7]],[null,[2,null,2]]]
+spread rest many [[1,[2,3,4]],[0,[1,2,3,4]],[0,[9,8,1,2,3,4]],[1,[2,3,4,7]],[1,[2,3,4,1,2,3,4]]]
+spread rest set [[1,[2]],[0,[1,2]],[0,[9,8,1,2]],[1,[2,7]],[1,[2,1,2]]]
+spread rest text [["a",["b"]],[0,["a","b"]],[0,[9,8,"a","b"]],["a",["b",7]],["a",["b","a","b"]]]
+spread rest no TypeError: Spread syntax requires ...iterable[Symbol.iterator] to be a function
+spread arrow two [[1,2],[0,1],[0,9],[1,2],[1,2]]
+spread arrow none [[null,2],[0,2],[0,9],[7,2],[null,2]]
+spread arrow hole [[null,2],[0,2],[0,9],[null,2],[null,2]]
+spread arrow many [[1,2],[0,1],[0,9],[1,2],[1,2]]
+spread arrow set [[1,2],[0,1],[0,9],[1,2],[1,2]]
+spread arrow text [["a","b"],[0,"a"],[0,9],["a","b"],["a","b"]]
+spread arrow no TypeError: Spread syntax requires ...iterable[Symbol.iterator] to be a function
+spread bound two [["this",0,1],["this",0,0],["this",0,0],["this",0,1],["this",0,1]]
+spread bound none [["this",0,null],["this",0,0],["this",0,0],["this",0,7],["this",0,null]]
+spread bound hole [["this",0,null],["this",0,0],["this",0,0],["this",0,null],["this",0,null]]
+spread bound many [["this",0,1],["this",0,0],["this",0,0],["this",0,1],["this",0,1]]
+spread bound set [["this",0,1],["this",0,0],["this",0,0],["this",0,1],["this",0,1]]
+spread bound text [["this",0,"a"],["this",0,0],["this",0,0],["this",0,"a"],["this",0,"a"]]
+spread bound no TypeError: Spread syntax requires ...iterable[Symbol.iterator] to be a function
+spread max two [2,2,9,7,2]
+spread max none [null,0,9,7,null]
+spread max hole [null,null,null,null,null]
+spread max many [4,4,9,7,4]
+spread max set [2,2,9,7,2]
+spread max text [null,null,null,null,null]
+spread max no TypeError: Spread syntax requires ...iterable[Symbol.iterator] to be a function
+spread String two ["1","0","0","1","1"]
+spread String none ["","0","0","7",""]
+spread String hole ["undefined","0","0","undefined","undefined"]
+spread String many ["1","0","0","1","1"]
+spread String set ["1","0","0","1","1"]
+spread String text ["a","0","0","a","a"]
+spread String no TypeError: Spread syntax requires ...iterable[Symbol.iterator] to be a function
+spread Date two ["string","string","string","string","string"]
+spread Date none ["string","string","string","string","string"]
+spread Date hole ["string","string","string","string","string"]
+spread Date many ["string","string","string","string","string"]
+spread Date set ["string","string","string","string","string"]
+spread Date text ["string","string","string","string","string"]
+spread Date no TypeError: Spread syntax requires ...iterable[Symbol.iterator] to be a function
+spread B two TypeError: Class constructor B cannot be invoked without 'new'
+spread B none TypeError: Class constructor B cannot be invoked without 'new'
+spread B hole TypeError: Class constructor B cannot be invoked without 'new'
+spread B many TypeError: Class constructor B cannot be invoked without 'new'
+spread B set TypeError: Class constructor B cannot be invoked without 'new'
+spread B text TypeError: Class constructor B cannot be invoked without 'new'
+spread B no TypeError: Spread syntax requires ...iterable[Symbol.iterator] to be a function
+method [[1,1,2],[1,0,1]]
+is no function TypeError: x.y is not a function
+order [1,2,3,4]
+new [{"a":[1,2]},{"a":[1,2,1]}]
+deep 2
+overflow RangeError
+another iterator ["undefined",1,2]
+trace at thrower (super_in_spread.cjs:129:28), at viaSpread (super_in_spread.cjs:130:24)
