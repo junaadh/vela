@@ -157,6 +157,15 @@ impl Vm {
     ) -> Result<u32, RunError> {
         let main = self.main_program_ref(current);
         let main_ptr = main as *const Program;
+        if self.heap.dyn_fn_meta.is_empty() && self.function_room == 0 && !self.fills_main {
+            // The first code this run loads. It goes into the main program, unless another
+            // run's did: that one may add more, so the ids start after all it has room for.
+            self.fills_main = main.open.replace(false);
+            if !self.fills_main {
+                self.next_dynamic_func = (main.funcs.len() + main.funcs.room()) as u32;
+                self.heap.dyn_fn_base = self.next_dynamic_func;
+            }
+        }
         let func_base = self.next_dynamic_func;
 
         for instruction in functions.iter_mut().flat_map(|f| &mut f.blocks).flat_map(|b| &mut b.instructions) {
@@ -241,8 +250,8 @@ impl Vm {
             debug: lowered.debug,
         };
         // The program so far, if this follows on from it.
-        let last = self.dynamic_programs.last().filter(|last| {
-            last.pool_owner == Some(main_ptr)
+        let last = self.dynamic_programs.last().map(|last| &**last).or(self.fills_main.then_some(main)).filter(|last| {
+            (std::ptr::eq(*last, main) || last.pool_owner == Some(main_ptr))
                 && last.func_base + last.funcs.len() as u32 == func_base
                 && last.import_base + last.imports.len() as u32 == import_base
                 && last.has_room(&added)
@@ -253,7 +262,7 @@ impl Vm {
             None => {
                 let program = Program::runtime(main_ptr, func_base, import_base, &added)?;
                 self.dynamic_programs.push(Box::new(program));
-                &self.dynamic_programs[self.dynamic_programs.len() - 1]
+                &*self.dynamic_programs[self.dynamic_programs.len() - 1]
             }
         };
         program.add(added, own);

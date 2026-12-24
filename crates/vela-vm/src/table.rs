@@ -38,9 +38,12 @@ impl<T> Table<T> {
     }
 }
 
-impl<T> From<Vec<T>> for Table<T> {
-    fn from(mut items: Vec<T>) -> Self {
-        items.shrink_to_fit();
+impl<T> Table<T> {
+    /// `items` with room for `room` more, or for none when there is no such memory.
+    pub(crate) fn growing(mut items: Vec<T>, room: usize) -> Self {
+        if items.try_reserve_exact(room).is_err() {
+            items.shrink_to_fit();
+        }
         Self(UnsafeCell::new(items))
     }
 }

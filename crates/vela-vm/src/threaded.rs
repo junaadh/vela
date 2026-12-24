@@ -2981,17 +2981,10 @@ handlers! {
     }
     /// `value` indexes `program.strs`.
     Str { dst, value } => fn op_str(code, pc, cx) {
-        if !cx.program.dyn_strs.is_empty() {
-            let Some(&s) = cx.program.dyn_strs.get(value as usize) else {
-                fail!(RunError::Fault(Fault::StringRange))
-            };
-            w!(dst, s);
-            next!(pc + 1)
-        }
-        if value as usize >= cx.program.strs.len() {
+        let Some(text) = cx.program.string_constant(value) else {
             fail!(RunError::Fault(Fault::StringRange))
-        }
-        w!(dst, Val::str(value));
+        };
+        w!(dst, text);
         next!(pc + 1)
     }
     ShortStr { units, dst } => fn op_short_str(code, pc, cx) {

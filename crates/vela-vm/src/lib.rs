@@ -487,7 +487,9 @@ impl Default for Limits {
 /// cyclic) objects fail the conversion.
 const MAX_DEPTH: usize = 64;
 
-/// A verified module lowered to bytecode. Immutable and reusable across executions.
+/// A verified module lowered to bytecode, reusable across executions. What a run loads as it
+/// goes (`require`, `eval`) is added after it, so that calls between files are calls within
+/// a program: the first run that loads anything takes the room for that ([Program::open]).
 pub struct Program {
     /// Cells: a function read lazily from bytes ([load::Lazy]) is written in when it first
     /// runs, while the run reads the rest. A `Cell<Insn>` reads as an `Insn` does.
@@ -495,6 +497,7 @@ pub struct Program {
     operands: Table<u32>,
     nums: Table<f64>,
     bigints: Table<BigInt>,
+    /// The module's string constants. Those after them are in `dyn_strs`.
     strs: Box<[Str]>,
     /// Cells: one left for later ([FuncInfo::LATER]) is set when its code comes.
     funcs: Table<Cell<FuncInfo>>,
@@ -519,18 +522,26 @@ pub struct Program {
     fn_meta: Box<[heap::FnMeta]>,
     /// What of a base read from bytes is still to read.
     lazy: Option<load::Lazy>,
-    /// Global function-id offset: 0 for the main program, >0 for dynamically loaded programs.
+    /// Global function-id offset: 0 for the main program, >0 for those made when it had no
+    /// room for more.
     pub(crate) func_base: u32,
-    /// Heap-allocated string constants for dynamically loaded programs (empty for main program).
+    /// String constants of code loaded at runtime, on the heap of the run that loaded it.
     pub(crate) dyn_strs: Table<Val>,
-    /// For code loaded at runtime: how much of `code` is filled, and each file's debug
+    /// How much of `code` is the module's own, with the [TRAMPOLINE_CODE], and how many of
+    /// `funcs`. The rest of both was loaded at runtime.
+    own_code: usize,
+    own_funcs: usize,
+    /// Whether no run has loaded code into it yet. One run's code names that run's heap, so
+    /// a second run keeps what it loads apart.
+    open: Cell<bool>,
+    /// How much of `code` is filled, and for code loaded at runtime each file's debug
     /// tables, with the pc its code starts at.
     filled: Cell<usize>,
     files: std::cell::RefCell<Vec<(u32, load::DebugInfo)>>,
     /// For code loaded at runtime: where each function starts, in order, and its frame.
-    /// Elsewhere `funcs` is in that order.
+    /// The module's own `funcs` are in that order.
     frames: std::cell::RefCell<Vec<(u32, u32)>>,
-    /// For dynamic programs, pointer to the main program owning the shared pool.
+    /// For programs beside the main one, that one, which owns the shared pool.
     pool_owner: Option<*const Program>,
     /// What the host keeps with it (see [Program::keep]).
     kept: Option<Box<dyn std::any::Any + Send + Sync>>,
@@ -601,6 +612,21 @@ pub(crate) enum YieldStep {
     Suspended(usize, usize, usize),
     /// Suspended out of a cross-program resumption; return the iterator result.
     Return(Val),
+}
+
+/// How much more than its module a program has room for. Address space costs nothing until it
+/// is used, but on WebAssembly, which has a little and makes more programs.
+mod room {
+    const fn usual(room: usize) -> usize {
+        if cfg!(target_family = "wasm") { room >> 10 } else { room }
+    }
+    pub(crate) const CODE: usize = usual(1 << 24);
+    pub(crate) const OPERANDS: usize = usual(1 << 24);
+    pub(crate) const NUMS: usize = usual(1 << 20);
+    pub(crate) const BIGINTS: usize = usual(1 << 16);
+    pub(crate) const FUNCS: usize = usual(1 << 20);
+    pub(crate) const IMPORTS: usize = usual(1 << 16);
+    pub(crate) const STRS: usize = usual(1 << 22);
 }
 
 /// Puts the [TRAMPOLINE_CODE] cells at `at`.
@@ -703,10 +729,10 @@ impl Program {
 
     /// String constant `value`, as `Insn::Str` loads it.
     #[inline]
-    pub(crate) fn string_constant(&self, value: u32) -> Val {
-        match self.dyn_strs.is_empty() {
-            true => Val::str(value),
-            false => self.dyn_strs[value as usize],
+    pub(crate) fn string_constant(&self, value: u32) -> Option<Val> {
+        match (value as usize).checked_sub(self.strs.len()) {
+            None => Some(Val::str(value)),
+            Some(added) => self.dyn_strs.get(added).copied(),
         }
     }
 
@@ -916,8 +942,8 @@ impl Program {
 
     /// `read` with the debug tables for the code at `pc`, and `pc` as they count it.
     fn with_debug<R>(&self, pc: usize, read: impl FnOnce(&load::DebugInfo, usize) -> Option<R>) -> Option<R> {
-        if self.pool_owner.is_none() {
-            return read(self.debug(), pc);
+        if pc < self.own_code {
+            return if self.own_funcs == 0 { None } else { read(self.debug(), pc) };
         }
         let files = self.files.borrow();
         let file = files.partition_point(|&(start, _)| start as usize <= pc).checked_sub(1)?;
@@ -931,19 +957,17 @@ impl Program {
     /// will not set so much aside).
     fn runtime(main: *const Program, func_base: u32, import_base: u32, first: &Added) -> Result<Self, RunError> {
         let sized = |roomy: bool| {
-            // Address space costs nothing until it is used, but on WebAssembly.
-            let usual = |usual: usize| if cfg!(target_family = "wasm") { usual >> 10 } else { usual };
-            let room = |most: usize, needed: usize| if roomy { usual(most).max(needed) } else { needed };
+            let room = |most: usize, needed: usize| if roomy { most.max(needed) } else { needed };
             Some(Self {
-                code: table::blank_code(room(1 << 24, first.code.len() + TRAMPOLINE_CODE))?,
-                operands: Table::with_room(room(1 << 24, first.operands.len()))?,
-                nums: Table::with_room(room(1 << 20, first.nums.len()))?,
-                bigints: Table::with_room(room(1 << 16, first.bigints.len()))?,
+                code: table::blank_code(room(room::CODE, first.code.len() + TRAMPOLINE_CODE))?,
+                operands: Table::with_room(room(room::OPERANDS, first.operands.len()))?,
+                nums: Table::with_room(room(room::NUMS, first.nums.len()))?,
+                bigints: Table::with_room(room(room::BIGINTS, first.bigints.len()))?,
                 strs: Box::new([]),
-                funcs: Table::with_room(room(1 << 20, first.funcs.len()))?,
+                funcs: Table::with_room(room(room::FUNCS, first.funcs.len()))?,
                 names: FastMap::default(),
                 pool: Box::new([]),
-                imports: Table::with_room(room(1 << 16, first.imports.len()))?,
+                imports: Table::with_room(room(room::IMPORTS, first.imports.len()))?,
                 import_base,
                 globals: 0,
                 atoms: Box::new([]),
@@ -955,7 +979,10 @@ impl Program {
                 fn_meta: Box::new([]),
                 lazy: None,
                 func_base,
-                dyn_strs: Table::with_room(room(1 << 22, first.strs.len()))?,
+                dyn_strs: Table::with_room(room(room::STRS, first.strs.len()))?,
+                own_code: TRAMPOLINE_CODE,
+                own_funcs: 0,
+                open: Cell::new(false),
                 filled: Cell::new(TRAMPOLINE_CODE),
                 files: Default::default(),
                 frames: Default::default(),
@@ -980,8 +1007,7 @@ impl Program {
             && added.strs.len() <= self.dyn_strs.room()
     }
 
-    /// Adds a file's code to a [Program::runtime] with room for it. Code of it may be
-    /// running: nothing there moves or changes. With `instead`, the last function of
+    /// Adds a file's code, for which there is room. Code of the program may be running: nothing there moves or changes. With `instead`, the last function of
     /// `added` is that one of the program's, which was left for later.
     fn add(&self, mut added: Added, instead: Option<u32>) {
         let start = self.filled.get();
@@ -989,7 +1015,7 @@ impl Program {
             code: start as u32,
             operands: self.operands.len() as u32,
             nums: self.nums.len() as u32,
-            strs: self.dyn_strs.len() as u32,
+            strs: (self.strs.len() + self.dyn_strs.len()) as u32,
             bigints: self.bigints.len() as u32,
         }
         .apply(&mut added.code, &mut added.funcs, &mut added.operands);
@@ -1020,8 +1046,12 @@ impl Program {
         if self.each_at_pc(pc).is_some() || self.is_promise_pc(pc) || self.is_iter_catch_pc(pc) || self.is_group_catch_pc(pc) {
             return None;
         }
-        (0u32..)
-            .zip(self.funcs.iter())
+        let (own, added) = self.funcs.split_at(self.own_funcs);
+        if pc < self.own_code {
+            return own.partition_point(|info| info.get().entry as usize <= pc).checked_sub(1).map(|at| at as u32);
+        }
+        (self.own_funcs as u32..)
+            .zip(added)
             .map(|(at, info)| (info.get().entry, at))
             .filter(|&(entry, _)| entry != FuncInfo::LATER && entry as usize <= pc)
             .max()
@@ -1036,9 +1066,10 @@ impl Program {
         if self.is_promise_pc(pc) {
             return Some(promise_reg::FRAME as u32);
         }
-        if self.pool_owner.is_none() {
-            let func = self.funcs.partition_point(|info| info.get().entry as usize <= pc);
-            return Some(self.funcs.get(func.checked_sub(1)?)?.get().frame);
+        if pc < self.own_code {
+            let own = &self.funcs[..self.own_funcs];
+            let func = own.partition_point(|info| info.get().entry as usize <= pc);
+            return Some(own.get(func.checked_sub(1)?)?.get().frame);
         }
         let frames = self.frames.borrow();
         let func = frames.partition_point(|&(entry, _)| entry as usize <= pc);
@@ -1055,22 +1086,26 @@ impl Program {
         // onto it is copied.
         let read = lowered.lazy.as_ref().map_or(0, |lazy| lazy.code_len as usize);
         let each_at = lowered.code.len();
-        let code = table::blank_code(each_at + TRAMPOLINE_CODE).expect("memory for the program's code");
+        let own_code = each_at + TRAMPOLINE_CODE;
+        let code = table::blank_code(own_code + room::CODE)
+            .or_else(|| table::blank_code(own_code))
+            .expect("memory for the program's code");
         for (cell, &insn) in code[read..].iter().zip(&lowered.code[read..]) {
             cell.set(insn);
         }
         put_trampoline_code(&code, each_at);
         drop(lowered.code);
+        let own_funcs = lowered.funcs.len();
         Self {
             code,
-            operands: lowered.operands.into(),
-            nums: lowered.nums.into(),
-            bigints: lowered.bigints.into(),
+            operands: Table::growing(lowered.operands, room::OPERANDS),
+            nums: Table::growing(lowered.nums, room::NUMS),
+            bigints: Table::growing(lowered.bigints, room::BIGINTS),
             strs: lowered.strs.into(),
-            funcs: lowered.funcs.into_iter().map(Cell::new).collect::<Vec<_>>().into(),
+            funcs: Table::growing(lowered.funcs.into_iter().map(Cell::new).collect(), room::FUNCS),
             names: lowered.names,
             pool: lowered.pool.into(),
-            imports: lowered.imports.into(),
+            imports: Table::growing(lowered.imports, room::IMPORTS),
             globals: lowered.globals,
             atoms: lowered.atoms.into(),
             atom_ids: lowered.atom_ids,
@@ -1082,8 +1117,11 @@ impl Program {
             lazy: lowered.lazy,
             func_base: 0,
             import_base: 0,
-            dyn_strs: Vec::new().into(),
-            filled: Cell::new(0),
+            dyn_strs: Table::growing(Vec::new(), room::STRS),
+            own_code,
+            own_funcs,
+            open: Cell::new(true),
+            filled: Cell::new(own_code),
             files: Default::default(),
             frames: Default::default(),
             pool_owner: None,
@@ -1340,6 +1378,8 @@ pub struct Vm {
     /// file is added to, and another whenever that one is full.
     /// Each `Box<Program>` has a stable heap address for the lifetime of the run (only cleared on a new run).
     dynamic_programs: Vec<Box<Program>>,
+    /// Whether this run is the one that adds to the main program ([Program::open]).
+    fills_main: bool,
     /// Pointer to the active main program while running.
     main_program: Option<*const Program>,
     // Register offset of this invocation, including reentrant and runtime imports.
@@ -2271,6 +2311,7 @@ impl Vm {
             self.heap.buffers.most = limits.heap_bytes;
             self.run = self.run.wrapping_add(1);
             self.dynamic_programs.clear();
+            self.fills_main = false;
             self.late = late::Late::default();
             self.saved_call_stacks.clear();
             self.number_dynamic_functions(program);
@@ -8460,7 +8501,7 @@ impl Vm {
                 Insn::Num { dst, value } => r!(dst) = Val::num(program.nums[value as usize]),
                 Insn::Int { dst, value } => r!(dst) = Val::int(value),
                 Insn::Str { dst, value } => {
-                    r!(dst) = program.string_constant(value);
+                    r!(dst) = program.string_constant(value).ok_or(Fault::StringRange)?;
                 }
                 Insn::ShortStr { units, dst } => r!(dst) = Val::short(value::Short::from_padded(units)),
                 Insn::Fn { dst, func } => r!(dst) = self.materialize(program, func)?,

@@ -1405,3 +1405,11 @@ fn views_are_equal_by_their_bytes() {
 fn a_clusters_workers_share_a_port_and_end() {
     fixture_agrees("cluster", include_str!("fixtures/cluster.txt"));
 }
+
+/// Calls into another file and back: traces, `catch` and `finally`, generators and async
+/// functions, classes, functions compiled late, the depth at which recursion ends and `vm`
+/// contexts. The expected output is Node's.
+#[test]
+fn calls_between_files_are_like_calls_within_one() {
+    fixture_agrees("between_files", include_str!("fixtures/between_files.txt"));
+}

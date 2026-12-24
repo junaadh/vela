@@ -24,19 +24,17 @@ impl Program {
     /// How many functions there are: the prelude's first, then the program's in the order
     /// of its module.
     pub fn function_count(&self) -> usize {
-        self.funcs.len()
+        self.own_funcs
     }
 
     /// [Program::disassemble], of the functions whose index is `wanted`.
     pub fn disassemble_functions(&self, wanted: &dyn Fn(usize) -> bool) -> String {
         self.read_all();
         let mut out = String::new();
-        for (i, info) in self.funcs.iter().map(std::cell::Cell::get).enumerate().filter(|&(i, _)| wanted(i)) {
+        let funcs = &self.funcs[..self.own_funcs];
+        for (i, info) in funcs.iter().map(std::cell::Cell::get).enumerate().filter(|&(i, _)| wanted(i)) {
             let start = info.entry as usize;
-            let end = self
-                .funcs
-                .get(i + 1)
-                .map_or(self.code.len(), |next| next.get().entry as usize);
+            let end = funcs.get(i + 1).map_or(self.own_code, |next| next.get().entry as usize);
             let constants = self.constants(&info, start..end);
 
             writeln!(

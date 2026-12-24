@@ -14,9 +14,10 @@ const DEPTH: u32 = 12;
 impl Program {
     /// Where the function holding `pc` starts.
     fn entry_of(&self, pc: usize) -> Option<usize> {
-        if self.pool_owner.is_none() {
-            let func = self.funcs.partition_point(|info| info.get().entry as usize <= pc);
-            return Some(self.funcs.get(func.checked_sub(1)?)?.get().entry as usize);
+        if pc < self.own_code {
+            let own = &self.funcs[..self.own_funcs];
+            let func = own.partition_point(|info| info.get().entry as usize <= pc);
+            return Some(own.get(func.checked_sub(1)?)?.get().entry as usize);
         }
         let frames = self.frames.borrow();
         let func = frames.partition_point(|&(entry, _)| entry as usize <= pc);
@@ -94,7 +95,7 @@ impl Vm {
             Insn::Move { src, .. } | Insn::InitLocal { src, .. } | Insn::SetLocal { src, .. } => of(src)?,
             Insn::GetLocal { slot, .. } | Insn::GetCell { slot, .. } => program.named(at, slot)?,
             Insn::GetGlobal { cell, .. } => program.global_name(at, cell)?,
-            Insn::Str { value, .. } => format!("\"{}\"", self.property_name(program, program.string_constant(value))),
+            Insn::Str { value, .. } => format!("\"{}\"", self.property_name(program, program.string_constant(value)?)),
             Insn::ShortStr { units, .. } => format!("\"{}\"", self.property_name(program, Val::short(Short::from_padded(units)))),
             Insn::NewArray { items, .. } => {
                 let items = (0..op(items)).map(|item| of(op(items + 1 + item) as u16));

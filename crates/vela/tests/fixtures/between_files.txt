@@ -1,0 +1,55 @@
+[
+  'Error: here',
+  '    at Object.stack (./between_files/far.cjs:21:43)'
+]
+[
+  'Error: here',
+  '    at Object.stack (./between_files/far.cjs:21:43)',
+  '    at innermost (./between_files/far.cjs:22:105)'
+]
+[
+  'Error: here',
+  '    at Object.stack (./between_files/far.cjs:21:43)',
+  '    at ./between_files.cjs:10:74',
+  '    at Object.calls (./between_files/far.cjs:3:53)',
+  '    at here (./between_files.cjs:10:58)',
+  '    at Object.calls (./between_files/far.cjs:3:53)'
+]
+true [
+  'RangeError: over',
+  '    at Object.throws (./between_files/far.cjs:2:51)',
+  '    at ./between_files.cjs:11:27',
+  '    at Object.calls (./between_files/far.cjs:3:53)'
+]
+handled 5
+12 [
+  'caught one', 'finally',
+  'finally',    'passed',
+  'passed',     'out two',
+  1,            'f1',
+  'at 2',       'f2',
+  3,            'f3'
+]
+[ 0, 1, 2, 'end', 'in a generator', true ] [ 0, 1, 2 ]
+11 2 6 true
+[ 1, 2, 3, 0 ] true
+[ 1, 2, 3 ] A-B
+0 text 2
+true Maximum call stack size exceeded true
+2 1
+[
+  'in 1', 'a',
+  'in 2', 'b',
+  'c',    'd',
+  3,      'awaited',
+  5,      2,
+  4
+]
+[
+  'RangeError: after',
+  '    at Object.throws (./between_files/far.cjs:2:51)',
+  '    at ./between_files.cjs:45:56',
+  '    at async Object.wait (./between_files/far.cjs:9:53)',
+  '    at async ./between_files.cjs:45:11'
+]
+context,realm,context context main context main

@@ -9,7 +9,7 @@ use crate::{
     Program,
     heap::Heap,
     load::EMPTY_CASE,
-    value::{S, Units, V, Val, units},
+    value::{Units, V, Val, units},
 };
 
 /// Words before the slots, and in each.
@@ -71,22 +71,12 @@ pub(crate) fn find(program: &Program, heap: &Heap, table: u32, value: Val) -> i3
             let pool = program.pool();
             let text_units = units(pool, heap, text);
             let hash = hash_units(&text_units);
-            if program.dyn_strs.is_empty() {
-                probe(&table[HEAD..], strings, hash, |slot| {
-                    slot[0] == hash
-                        && (matches!(text, S::Const(id) if id == slot[1])
-                            || text_units == Units::Two(pool.get(slot[1])))
-                })
-            } else {
-                probe(&table[HEAD..], strings, hash, |slot| {
-                    if slot[0] != hash {
-                        return false;
-                    }
-                    let cand = program.dyn_strs[slot[1] as usize];
-                    value == cand
-                        || matches!(cand.unpack(), V::Str(other) if text_units == units(pool, heap, other))
-                })
-            }
+            probe(&table[HEAD..], strings, hash, |slot| {
+                slot[0] == hash
+                    && program.string_constant(slot[1]).is_some_and(|case| {
+                        value == case || matches!(case.unpack(), V::Str(case) if text_units == units(pool, heap, case))
+                    })
+            })
         }
         V::Num(number) if numbers > 0 => {
             let key = number_key(number);

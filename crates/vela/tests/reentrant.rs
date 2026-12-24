@@ -232,3 +232,48 @@ fn native_bodies_are_collected() {
     "#;
     assert_eq!(rt.run_source("main.ts", source).unwrap(), Value::from("49 true true"));
 }
+
+/// Code a run loads goes into the program it runs. A second run of the same program, in the
+/// middle of the first or after it, neither meets that code nor adds to it.
+#[test]
+fn runs_of_one_program_keep_what_they_load_apart() {
+    use std::{cell::RefCell, rc::Rc};
+    let said: Rc<RefCell<Vec<String>>> = Rc::default();
+    let program: Rc<RefCell<Option<Rc<vela::Program>>>> = Rc::default();
+    let made = |name: &'static str, between: Option<Rt>| {
+        let mut rt = Rt::new();
+        let (said, program) = (said.clone(), program.clone());
+        rt.module("host")
+            .function("say", move |text: String| said.borrow_mut().push(format!("{name}: {text}")))
+            .unwrap()
+            .function("between", move || {
+                let program = program.borrow().clone().unwrap();
+                if let Some(rt) = &between {
+                    rt.run_program(&program, "@entry").unwrap();
+                }
+            })
+            .unwrap();
+        rt
+    };
+    let outer = made("outer", Some(made("inner", None)));
+    let source = r#"
+        import { say, between } from "host";
+        const make = (body) => Function("n", "f", body);
+        const first = make("switch (n) { case 'one': return 'first ' + n + f(1.5); default: return 'lost ' + n }");
+        say(first("one", (x) => "<" + x + ">"));
+        between();
+        const second = make("const g = (s) => { throw new RangeError(s + 12345678901234567890n) }; try { g('second ') } catch (e) { return e.message + f(2.5) }");
+        say(second("two", (x) => "[" + x + "]") + " " + first("one", () => "") + " " + first("x"));
+    "#;
+    *program.borrow_mut() = Some(Rc::new(outer.load_source("runs.ts", source).unwrap()));
+    let loaded = program.borrow().clone().unwrap();
+    outer.run_program(&loaded, "@entry").unwrap();
+    outer.run_program(&loaded, "@entry").unwrap();
+    let run = |name: &str| {
+        let second = "second 12345678901234567890[2.5] first one lost x";
+        [format!("{name}: first one<1.5>"), format!("{name}: {second}")]
+    };
+    let [[a, d], [b, c]] = [run("outer"), run("inner")];
+    let once = [a, b, c, d];
+    assert_eq!(*said.borrow(), [once.clone(), once].concat());
+}
