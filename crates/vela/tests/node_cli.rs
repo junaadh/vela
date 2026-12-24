@@ -1449,6 +1449,12 @@ fn what_the_loader_leaves_out_does_not_show() {
     fixture_agrees("loader_passes", include_str!("fixtures/loader_passes.txt"));
 }
 
+/// With `Function.prototype.apply` and others of that name. The expected output is Node's.
+#[test]
+fn apply_takes_the_arguments_a_function_got() {
+    fixture_agrees("apply_arguments", include_str!("fixtures/apply_arguments.txt"));
+}
+
 /// However deep, and whichever way its `try` is left. The expected output is Node's.
 #[test]
 fn a_finally_is_one_piece_of_code() {

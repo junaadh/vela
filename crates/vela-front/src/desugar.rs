@@ -978,15 +978,44 @@ pub(crate) fn uses_arguments(body: &impl VisitWith<ArgumentsFinder>) -> bool {
     finder.0
 }
 
-/// Whether `body` does nothing with `arguments` but read its length. Then it reads that of
-/// `name`, the array of them, from now on, and no object is made.
-fn only_counts_arguments(body: &mut ast::FunctionBody, name: &str) -> bool {
-    let mut finder = OtherUses(false);
-    body.visit_with(&mut finder);
-    if !finder.0 {
-        body.visit_mut_with(&mut CountFrom(name));
+/// What a body does with `arguments`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ArgumentsUse {
+    /// It reads its length: that of the array of them is the same, and no object is made.
+    Length,
+    /// It passes it on too, as `f.apply(t, arguments)`: that takes the array as well, unless
+    /// `apply` is not `Function.prototype.apply`.
+    Applies,
+    Other,
+}
+
+impl ArgumentsUse {
+    fn of(body: &ast::FunctionBody) -> Self {
+        let mut finder = UseFinder { other: false, applies: false, arrows: 0 };
+        body.visit_with(&mut finder);
+        match finder {
+            UseFinder { other: true, .. } => Self::Other,
+            UseFinder { applies: true, .. } => Self::Applies,
+            _ => Self::Length,
+        }
     }
-    !finder.0
+}
+
+/// Whether `call` is `f.apply(t, arguments)`.
+fn applies_arguments(call: &ast::CallExpr) -> bool {
+    matches!(&call.callee, ast::Callee::Expr(callee)
+        if matches!(&**callee, ast::Expr::Member(member) if matches!(&member.prop, ast::MemberProp::Ident(prop) if prop.sym == "apply")))
+        && matches!(&call.args[..], [ast::ExprOrSpread { spread: None, .. }, ast::ExprOrSpread { spread: None, expr }]
+            if matches!(&**expr, ast::Expr::Ident(ident) if ident.sym == "arguments"))
+}
+
+/// Whether `args` are of an `f.apply(t, arguments)` that [`FromArray`] rewrote: lowering them
+/// asks (`%applies()`) what `f.apply` is.
+pub(crate) fn asks_what_applies(args: &[ast::ExprOrSpread]) -> bool {
+    matches!(args, [_, ast::ExprOrSpread { expr, .. }]
+        if matches!(&**expr, ast::Expr::Cond(choice)
+            if matches!(&*choice.test, ast::Expr::Call(ast::CallExpr { callee: ast::Callee::Expr(callee), .. })
+                if matches!(&**callee, ast::Expr::Ident(name) if name.sym == "%applies"))))
 }
 
 /// `arguments` in `arguments.length`.
@@ -995,12 +1024,31 @@ fn counted(expr: &ast::Expr) -> bool {
         if prop.sym == "length" && matches!(&**obj, ast::Expr::Ident(ident) if ident.sym == "arguments"))
 }
 
-/// Finds `arguments` but for reads of its length. Code in `eval` may do anything.
-struct OtherUses(bool);
+/// Finds what [`ArgumentsUse`] says. Code in `eval` may do anything.
+struct UseFinder {
+    other: bool,
+    applies: bool,
+    /// Arrow functions around: they would need the function's `%callee`.
+    arrows: u32,
+}
 
-impl Visit for OtherUses {
+impl Visit for UseFinder {
     fn visit_ident(&mut self, ident: &ast::Ident) {
-        self.0 |= ident.sym == "arguments" || ident.sym == "eval";
+        self.other |= ident.sym == "arguments" || ident.sym == "eval";
+    }
+    fn visit_arrow_expr(&mut self, arrow: &ast::ArrowExpr) {
+        self.arrows += 1;
+        arrow.visit_children_with(self);
+        self.arrows -= 1;
+    }
+    fn visit_call_expr(&mut self, call: &ast::CallExpr) {
+        if self.arrows == 0 && applies_arguments(call) {
+            self.applies = true;
+            call.callee.visit_with(self);
+            call.args[0].visit_with(self);
+        } else {
+            call.visit_children_with(self);
+        }
     }
     fn visit_expr(&mut self, expr: &ast::Expr) {
         if !counted(expr) {
@@ -1008,32 +1056,70 @@ impl Visit for OtherUses {
         }
     }
     fn visit_update_expr(&mut self, update: &ast::UpdateExpr) {
-        self.0 |= counted(&update.arg);
+        self.other |= counted(&update.arg);
         update.visit_children_with(self);
     }
     fn visit_unary_expr(&mut self, unary: &ast::UnaryExpr) {
-        self.0 |= unary.op == ast::UnaryOp::Delete && counted(&unary.arg);
+        self.other |= unary.op == ast::UnaryOp::Delete && counted(&unary.arg);
         unary.visit_children_with(self);
     }
     fn visit_pat(&mut self, pat: &ast::Pat) {
-        self.0 |= matches!(pat, ast::Pat::Expr(target) if counted(target));
+        self.other |= matches!(pat, ast::Pat::Expr(target) if counted(target));
         pat.visit_children_with(self);
     }
     fn visit_function(&mut self, _: &ast::Function) {}
     fn visit_constructor(&mut self, _: &ast::Constructor) {}
 }
 
-struct CountFrom<'a>(&'a str);
+/// Reads `arguments` from `list`, the array of them.
+struct FromArray<'a> {
+    list: &'a str,
+    /// Where something is applied to them: the variable with their object, once an `apply` of
+    /// the program's own was given one, and what makes it.
+    object: Option<(&'a str, Box<ast::Expr>)>,
+}
 
-impl VisitMut for CountFrom<'_> {
+impl FromArray<'_> {
+    /// The object if there is one, or else the array.
+    fn current(&self) -> Box<ast::Expr> {
+        match &self.object {
+            Some((name, _)) => either(ident(name), ident(self.list)),
+            None => ident(self.list),
+        }
+    }
+}
+
+/// `left ?? right`.
+fn either(left: Box<ast::Expr>, right: Box<ast::Expr>) -> Box<ast::Expr> {
+    Box::new(ast::Expr::Bin(ast::BinExpr { span: DUMMY_SP, op: ast::BinaryOp::NullishCoalescing, left, right }))
+}
+
+impl VisitMut for FromArray<'_> {
     fn visit_mut_expr(&mut self, expr: &mut ast::Expr) {
         if counted(expr)
             && let ast::Expr::Member(member) = expr
         {
-            member.obj = ident(self.0);
+            member.obj = self.current();
         } else {
             expr.visit_mut_children_with(self);
         }
+    }
+    fn visit_mut_call_expr(&mut self, call: &mut ast::CallExpr) {
+        if applies_arguments(call)
+            && let Some((name, make)) = &self.object
+        {
+            let made = Box::new(ast::Expr::Assign(ast::AssignExpr {
+                span: DUMMY_SP,
+                op: ast::AssignOp::Assign,
+                left: ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(ast::BindingIdent {
+                    id: ast::Ident::new_no_ctxt((*name).into(), DUMMY_SP),
+                    type_ann: None,
+                })),
+                right: make.clone(),
+            }));
+            call.args[1].expr = cond(call_at(call.args[1].expr.span(), "%applies", []), self.current(), either(ident(name), made));
+        }
+        call.visit_mut_children_with(self);
     }
     fn visit_mut_function(&mut self, _: &mut ast::Function) {}
     fn visit_mut_constructor(&mut self, _: &mut ast::Constructor) {}
@@ -1344,23 +1430,25 @@ impl Desugar {
             return false;
         };
         let name = self.fresh("params");
-        if only_counts_arguments(body, &name) {
-            // Only `arguments.length`: no object, as for any function.
-            let params = std::mem::take(&mut function.params);
-            let span = params.first().map_or(DUMMY_SP, |param| param.span);
-            self.lengths.insert(function.span.lo, params.len() as u32);
-            let (rest, prologue) = bind_from_rest(params.into_iter().map(|param| param.pat).collect(), &name, span);
-            function.params = vec![ast::Param { span, decorators: Vec::new(), pat: rest }];
-            body.stmts.insert(0, prologue);
-            return true;
-        }
-        self.arguments = true;
         let unique = names.iter().enumerate().all(|(i, name)| !names[..i].contains(name));
         let aliased = !names.is_empty()
             && unique
             && !mentions_eval(&*body)
             && !redeclares(&body.stmts, &names);
         let aliasing = if aliased { aliasing(&*body, &names) } else { Aliasing::None };
+        let needs = ArgumentsUse::of(body);
+        if needs == ArgumentsUse::Length || needs == ArgumentsUse::Applies && aliasing == Aliasing::None {
+            // No object, as for any function.
+            let object = self.from_array(body, &name, needs, "%mapped_arguments", [ident(&name), ident("%callee")]);
+            let params = std::mem::take(&mut function.params);
+            let span = params.first().map_or(DUMMY_SP, |param| param.span);
+            self.lengths.insert(function.span.lo, params.len() as u32);
+            let (rest, prologue) = bind_from_rest(params.into_iter().map(|param| param.pat).collect(), &name, span);
+            function.params = vec![ast::Param { span, decorators: Vec::new(), pat: rest }];
+            body.stmts.splice(0..0, object.into_iter().chain([prologue]));
+            return true;
+        }
+        self.arguments = true;
         let params = std::mem::take(&mut function.params);
         let span = params.first().map_or(DUMMY_SP, |param| param.span);
         self.lengths.insert(function.span.lo, params.len() as u32);
@@ -1404,11 +1492,33 @@ impl Desugar {
     /// `body`, which binds the parameters by now, needs no object.
     fn arguments_from(&mut self, arguments: Option<Arguments>, body: &mut ast::FunctionBody, list: &str) -> Option<ast::Stmt> {
         let arguments = arguments?;
-        if arguments.name == "arguments" && only_counts_arguments(body, list) {
-            return None;
+        let needs = ArgumentsUse::of(body);
+        if arguments.name == "arguments" && needs != ArgumentsUse::Other {
+            return self.from_array(body, list, needs, "%arguments_object", [ident(list)]);
         }
         self.arguments = true;
         Some(arguments.declare("%arguments_object", [ident(list)]))
+    }
+
+    /// Has `body` read `arguments`, which it uses as `needs` says, from `list`, the array of them.
+    /// Gives the declaration of the variable for their object, which `make` makes `from` those,
+    /// where it may need one yet.
+    fn from_array<const N: usize>(
+        &mut self,
+        body: &mut ast::FunctionBody,
+        list: &str,
+        needs: ArgumentsUse,
+        make: &str,
+        from: [Box<ast::Expr>; N],
+    ) -> Option<ast::Stmt> {
+        if needs != ArgumentsUse::Applies {
+            body.visit_mut_with(&mut FromArray { list, object: None });
+            return None;
+        }
+        self.arguments = true;
+        let name = self.fresh("args");
+        body.visit_mut_with(&mut FromArray { list, object: Some((&name, call(make, from))) });
+        Some(declaration(ast::VarDeclKind::Let, vec![declarator(binding(&name), None, DUMMY_SP)]))
     }
 
     fn unmapped_function(&mut self, function: &mut ast::Function) {

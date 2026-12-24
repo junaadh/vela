@@ -1,0 +1,23 @@
+plain 0: 1:1 3:1,undefined,x
+strict object,0 object,2,1,2 object,1,3
+named NaN 1:1 3 2:1,2 3 3:1,2,3
+counted few 0undefined few 11 2:1,2
+defaults 1 1:1 1 3:1,undefined,3 1 2
+twice 2:1,2 2:1,2
+lengths 0 2 1
+changes 1:new1 1:old1 set1:set
+own [object Arguments],2,1,function,false [object Arguments],0,1,function,false
+own strict [object Arguments],2,1,undefined,false
+both [object Arguments],2,1,function,false 2:1,2 [object Arguments],2,2,function,false true
+grown 3 3:a,put,undefined
+callee true
+order TypeError get,this
+swaps late 1,2 swapped
+targets 3:first,1,2 2:1,true 1 9 z,1,2 2:1,2 2:1,22 undefined object,2,function () { return [this === undefined ? 'none' : typeof this, arguments.length, ...arguments].join(); },1
+classes base d2:1,2 base o1:5
+generator [ '2:1,2', 2 ]
+onMissing TypeError: Cannot read properties of undefined (reading 'apply') at onMissing apply_arguments.cjs:73:39) | at Object.<anonymous> apply_arguments.cjs:77:55)
+onNumber TypeError: 5.apply is not a function at onNumber apply_arguments.cjs:74:34) | at Object.<anonymous> apply_arguments.cjs:77:55)
+through Error: inside 2 at thrower apply_arguments.cjs:75:28) | at through apply_arguments.cjs:76:37)
+patched patched [object Arguments]2 3 patched [object Arguments]2 2:1,2
+async 2:1,2

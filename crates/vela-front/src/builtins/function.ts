@@ -219,6 +219,9 @@ for (const key of ["arguments", "caller"] as const) {
 for (const key of ["call", "apply", "bind", "toString"] as const) {
   __vela_native("defineProperty", functionPrototype, key, functionMethods[key], 5);
 }
+// What `f.apply` mostly is: then `f.apply(t, arguments)` needs no `arguments` object (see
+// `ArgumentsUse` in desugar.rs).
+const functionApply = functionMethods.apply;
 
 // A function put under a computed key takes the key as its `name` (SetFunctionName): a
 // symbol gives "[description]", or "" with none; accessors add "get " or "set ". Returns

@@ -397,6 +397,8 @@ __vela_native("defineProperty", globalObject, "__velaContextify", contextify, 0)
 // Sloppy `this`: `undefined` or `null` becomes the realm global, another primitive an object.
 const sloppyThis = (value: unknown): unknown => {
   if (value !== undefined && value !== null) return toObject(value);
+  // Most programs have the one realm.
+  if (__vela_native("currentRealm") === undefined) return globalObject;
   const ctx = currentVmContext();
   return ctx === undefined ? globalObject : contextGlobal(ctx);
 };

@@ -1442,6 +1442,7 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%arguments_object", "argumentsObject"),
     ("%mapped_arguments", "mappedArgumentsObject"),
     ("%arguments_view", "argumentsView"),
+    ("%function_apply", "functionApply"),
     ("%sync_parameter", "syncParameter"),
     ("%get_iterator", "getIterator"),
     ("%delegate_yield", "delegateYield"),
@@ -5769,6 +5770,8 @@ struct Builder<'a> {
     generator_next: bool,
     /// The next closure is an async function.
     async_next: bool,
+    /// The `f.apply` whose arguments are being lowered, for their `%applies()`.
+    applied: Option<Reg>,
     /// An async function's promise, in a local, and the block its body's `try` throws to.
     async_promise: Option<u32>,
     async_handler: Option<BlockId>,
@@ -6135,6 +6138,7 @@ impl<'a> Builder<'a> {
             constructible_next: false,
             generator_next: false,
             async_next: false,
+            applied: None,
             async_promise: None,
             async_handler: None,
             closes_on_exit: false,
@@ -10984,6 +10988,12 @@ impl<'a> Builder<'a> {
     /// `%rest(o, "a", ...)` (`o`'s own properties but those).
     fn intrinsic(&mut self, name: &ast::Ident, args: &[ast::ExprOrSpread]) -> Result<ExprValue> {
         match name.sym.as_str() {
+            // Whether the `f.apply` this is an argument of is the prelude's.
+            "%applies" => {
+                let applied = self.applied.expect("asked in the arguments of an apply");
+                let apply = self.read_hidden("%function_apply");
+                Ok(self.value(Op::StrictEq(applied, apply), Type::Boolean))
+            }
             "%iter_len" => {
                 let value = self.expr(&args[0].expr)?.reg;
                 Ok(self.value(Op::IterLen(value), Type::Number))
@@ -11921,12 +11931,15 @@ impl<'a> Builder<'a> {
                 {
                     let object = self.expr(&member.obj)?.reg;
                     let at = self.context.source.call_position(callee);
-                    if !self.calm(&call.args) {
+                    let asks = desugar::asks_what_applies(&call.args);
+                    if asks || !self.calm(&call.args) {
                         let outer = self.loc;
                         self.loc = self.context.source.position(callee).unwrap_or(outer);
                         let method = self.value(Op::GetProp(object, name), Type::Value).reg;
                         self.loc = at.unwrap_or(outer);
+                        let around = if asks { self.applied.replace(method) } else { self.applied };
                         let value = self.call_with_this(method, object, &call.args);
+                        self.applied = around;
                         self.loc = outer;
                         return value;
                     }
