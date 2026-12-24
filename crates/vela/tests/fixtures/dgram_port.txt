@@ -1,0 +1,44 @@
+type TypeError ERR_SOCKET_BAD_TYPE Bad socket type specified. Valid types are: udp4, udp6
+address Error EBADF getsockname EBADF
+remoteAddress Error ERR_SOCKET_DGRAM_NOT_CONNECTED Not connected
+broadcast Error EBADF setBroadcast EBADF
+ttl Error EBADF setTTL EBADF
+ttl string TypeError ERR_INVALID_ARG_TYPE The "ttl" argument must be of type number. Received type string ('16')
+multicast ttl Error EBADF setMulticastTTL EBADF
+loopback Error EBADF setMulticastLoopback EBADF
+send buffer SystemError ERR_SOCKET_BUFFER_SIZE Could not get or set buffer size: uv_send_buffer_size returned EBADF (bad file descriptor)
+recv buffer TypeError ERR_SOCKET_BAD_BUFFER_SIZE Buffer size must be a positive integer
+interface TypeError ERR_INVALID_ARG_TYPE The "interfaceAddress" argument must be of type string. Received type number (3)
+membership TypeError ERR_MISSING_ARGS The "multicastAddress" argument must be specified
+send TypeError ERR_INVALID_ARG_TYPE The "buffer" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received type number (5)
+port RangeError ERR_SOCKET_BAD_PORT Port should be > 0 and < 65536. Received type number (0).
+range RangeError ERR_BUFFER_OUT_OF_BOUNDS "length" is outside of buffer bounds
+disconnect Error ERR_SOCKET_DGRAM_NOT_CONNECTED Not connected
+closed Error ERR_SOCKET_DGRAM_NOT_RUNNING Not running
+closed send Error ERR_SOCKET_DGRAM_NOT_RUNNING Not running
+sizes 4096 2048
+ttl range Error EINVAL setTTL EINVAL
+ttl 16 0 false
+bad group Error EINVAL addMembership EINVAL
+not joined Error EADDRNOTAVAIL dropMembership EADDRNOTAVAIL
+bad interface Error EINVAL setMulticastInterface EINVAL
+again Error ERR_SOCKET_ALREADY_BOUND Socket is already bound
+client listening
+connected true
+connected again Error ERR_SOCKET_DGRAM_IS_CONNECTED Already connected
+connected send gave undefined
+tick after connect
+sent null 3
+sent null 3
+server got x IPv4 1 127.0.0.1
+server got one IPv4 3 127.0.0.1
+server got two IPv4 3 127.0.0.1
+client got re: x
+client got re: one
+second EADDRINUSE bind bind EADDRINUSE 127.0.0.1:PORT
+too long EMSGSIZE send
+lookup 0.0.0.0 4
+lookup bad 4
+failed true
+close event
+disposed

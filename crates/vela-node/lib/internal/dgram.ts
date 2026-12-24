@@ -1,70 +1,38 @@
 // Ported from Node.js v26.12.1, lib/dgram.js and lib/internal/dgram.js
-// (MIT: see crates/vela-node/LICENSE). The socket and the UDP binding live here.
+// (MIT: see crates/vela-node/LICENSE). The socket and its handle's making live here.
 // `node:dgram` re-exports the public surface.
 
 import EventEmitter from 'node:events';
 import { Buffer } from 'node:buffer';
+import dc from 'node:diagnostics_channel';
+import type dnsModule from 'node:dns';
 import type { AbortSignal } from 'node:internal/abort_controller';
-import {
-  AbortError,
-  UVException,
-  codes,
-} from 'node:internal/errors';
+import { defaultTriggerAsyncIdScope, symbols } from 'node:internal/async_hooks';
+import type { BlockList } from 'node:internal/blocklist';
+import { ErrnoException, ExceptionWithHostPort, codes } from 'node:internal/errors';
 import { addAbortListener } from 'node:internal/events/abort_listener';
+import { isIP } from 'node:internal/net';
+import { guessHandleType, kEmptyObject, promisify } from 'node:internal/util';
+import { isArrayBufferView } from 'node:internal/util/types';
 import {
+  isInt32,
   validateAbortSignal,
   validateFunction,
-  validateInt32,
   validateNumber,
   validateObject,
   validatePort,
   validateString,
   validateUint32,
 } from 'node:internal/validators';
-import { isIP } from 'node:internal/net';
-import { isArrayBufferView } from 'node:internal/util/types';
-import { KeepAlive } from 'vela:node/keepalive';
-import {
-  addMembership as hostAddMembership,
-  bind as hostBind,
-  close as hostClose,
-  connect as hostConnect,
-  disconnect as hostDisconnect,
-  dropMembership as hostDropMembership,
-  recv as hostRecv,
-  send as hostSend,
-  setBroadcast as hostSetBroadcast,
-  setMulticastLoopback as hostSetMulticastLoopback,
-  setMulticastTTL as hostSetMulticastTTL,
-  setTTL as hostSetTTL,
-} from 'vela:node/dgram';
-
-const kStateSymbol: unique symbol = Symbol('kStateSymbol') as typeof kStateSymbol;
-
-/** Node's `internalBinding('udp_wrap').UDP`: the handle `_createSocketHandle` returns. */
-class UDP {
-  fd: number;
-
-  constructor(fd: number) {
-    this.fd = fd;
-  }
-}
-
-interface DgramHandle {
-  fd: number;
-}
-
-interface DgramState {
-  handle: DgramHandle;
-  receiving: boolean;
-  bindState: number;
-}
+import { UV_EINVAL } from 'node:internal/uv';
+import { UDP, SendWrap, constants as udpConstants } from 'vela:node/udp_wrap';
 
 const {
-  ArrayFrom,
   ArrayIsArray,
   ArrayPrototypePush,
-  Promise,
+  FunctionPrototypeBind,
+  FunctionPrototypeCall,
+  ObjectDefineProperty,
   SymbolAsyncDispose,
 } = primordials;
 
@@ -72,13 +40,58 @@ const {
   ERR_BUFFER_OUT_OF_BOUNDS,
   ERR_INVALID_ARG_TYPE,
   ERR_INVALID_ARG_VALUE,
+  ERR_INVALID_FD_TYPE,
+  ERR_IP_BLOCKED,
   ERR_MISSING_ARGS,
   ERR_SOCKET_ALREADY_BOUND,
   ERR_SOCKET_BAD_BUFFER_SIZE,
+  ERR_SOCKET_BAD_TYPE,
+  ERR_SOCKET_BUFFER_SIZE,
   ERR_SOCKET_DGRAM_IS_CONNECTED,
   ERR_SOCKET_DGRAM_NOT_CONNECTED,
   ERR_SOCKET_DGRAM_NOT_RUNNING,
 } = codes;
+
+const async_id_symbol: typeof symbols.async_id_symbol = symbols.async_id_symbol;
+const owner_symbol: typeof symbols.owner_symbol = symbols.owner_symbol;
+
+// `os.constants.UV_UDP_REUSEADDR`, which is libuv's.
+const { UV_UDP_IPV6ONLY, UV_UDP_REUSEADDR, UV_UDP_REUSEPORT } = udpConstants;
+
+const udpSocketChannel = dc.channel('udp.socket');
+
+const BIND_STATE_UNBOUND = 0;
+const BIND_STATE_BINDING = 1;
+const BIND_STATE_BOUND = 2;
+
+const CONNECT_STATE_DISCONNECTED = 0;
+const CONNECT_STATE_CONNECTING = 1;
+const CONNECT_STATE_CONNECTED = 2;
+
+const RECV_BUFFER = true;
+const SEND_BUFFER = false;
+
+const kStateSymbol: unique symbol = Symbol('state symbol') as typeof kStateSymbol;
+
+type Family = 4 | 6;
+type LookupCallback = (error: Error | null, address?: string | null, family?: number) => void;
+type Lookup = (address: string, family: Family, callback: LookupCallback) => void;
+type Handle = UDP;
+type SendCallback = (error: Error | null, bytes?: number) => void;
+type Sendable = string | ArrayBufferView;
+
+export interface SocketOptions {
+  type: 'udp4' | 'udp6';
+  lookup?: Lookup;
+  reuseAddr?: boolean;
+  reusePort?: boolean;
+  ipv6Only?: boolean;
+  recvBufferSize?: number;
+  sendBufferSize?: number;
+  signal?: AbortSignal;
+  receiveBlockList?: BlockList;
+  sendBlockList?: BlockList;
+}
 
 export interface RemoteInfo {
   address: string;
@@ -93,16 +106,6 @@ export interface AddressInfo {
   port: number;
 }
 
-export interface SocketOptions {
-  type: 'udp4' | 'udp6';
-  reuseAddr?: boolean;
-  reusePort?: boolean;
-  ipv6Only?: boolean;
-  recvBufferSize?: number;
-  sendBufferSize?: number;
-  signal?: AbortSignal;
-}
-
 export interface BindOptions {
   port?: number;
   address?: string;
@@ -110,670 +113,741 @@ export interface BindOptions {
   fd?: number;
 }
 
-function makeDgramError(errno: number, syscall: string, address?: string, port?: number): Error {
-  return new UVException({
-    errno,
-    syscall,
-    address,
-    port,
-  });
+interface DgramState {
+  handle: Handle | null;
+  receiving: boolean;
+  bindState: number;
+  connectState: number;
+  queue: Array<() => void> | undefined;
+  reuseAddr: boolean | undefined;
+  reusePort: boolean | undefined;
+  ipv6Only: boolean | undefined;
+  recvBufferSize: number | undefined;
+  sendBufferSize: number | undefined;
+  receiveBlockList: BlockList | undefined;
+  sendBlockList: BlockList | undefined;
 }
 
-function toBuffer(msg: unknown): Buffer {
-  if (Buffer.isBuffer(msg)) {
-    return msg;
-  }
-  if (typeof msg === 'string') {
-    return Buffer.from(msg);
-  }
-  if (isArrayBufferView(msg)) {
-    return Buffer.from(msg.buffer, msg.byteOffset, msg.byteLength);
-  }
-  throw new ERR_INVALID_ARG_TYPE('buffer', ['Buffer', 'TypedArray', 'DataView', 'string'], msg);
+let dns: typeof dnsModule | undefined;
+
+// Lazily loaded
+let _blockList: typeof BlockList | undefined;
+function lazyLoadBlockList(): typeof BlockList {
+  return _blockList ??= (require('node:internal/blocklist') as typeof import('node:internal/blocklist')).BlockList;
 }
 
-class Socket extends EventEmitter {
-  readonly [kStateSymbol]: DgramState;
-  #family: 4 | 6;
-  #handleId = 0;
-  #bound = false;
-  #connected = false;
-  #closed = false;
-  #address: AddressInfo | null = null;
-  #remoteAddress: AddressInfo | null = null;
-  #recvBufferSize = 65536;
-  #sendBufferSize = 65536;
-  #abortListener: { [Symbol.dispose](): void } | undefined;
-  #keep = new KeepAlive();
+function lookup4(lookup: Lookup, address: string, callback: LookupCallback): void {
+  return lookup(address || '127.0.0.1', 4, callback);
+}
 
-  constructor(type: 'udp4' | 'udp6' | SocketOptions, listener?: (msg: Buffer, rinfo: RemoteInfo) => void) {
-    super();
-    this[kStateSymbol] = { handle: { fd: -1 }, receiving: false, bindState: 0 };
-    let opts: SocketOptions;
-    if (type !== null && typeof type === 'object') {
-      opts = type;
-    } else {
-      opts = { type };
-    }
-    if (opts.type !== 'udp4' && opts.type !== 'udp6') {
-      throw new ERR_INVALID_ARG_VALUE('type', opts.type, 'must be either udp4 or udp6');
-    }
-    this.#family = opts.type === 'udp6' ? 6 : 4;
+function lookup6(lookup: Lookup, address: string, callback: LookupCallback): void {
+  return lookup(address || '::1', 6, callback);
+}
 
-    if (opts.recvBufferSize !== undefined) {
-      validateNumber(opts.recvBufferSize, 'options.recvBufferSize');
-      this.#recvBufferSize = opts.recvBufferSize;
-    }
-    if (opts.sendBufferSize !== undefined) {
-      validateNumber(opts.sendBufferSize, 'options.sendBufferSize');
-      this.#sendBufferSize = opts.sendBufferSize;
-    }
-    if (opts.signal !== undefined) {
-      validateAbortSignal(opts.signal, 'options.signal');
-      const sig = opts.signal;
-      if (sig.aborted) {
-        process.nextTick(() => this.close());
-      } else {
-        this.#abortListener = addAbortListener(sig, () => {
-          this.close();
-        });
-      }
-    }
-    if (typeof listener === 'function') {
-      this.on('message', listener);
-    }
+// A literal IP of the socket's family resolves to itself, so skip dns.lookup().
+// Defer with nextTick to keep the callback async (e.g. bind()'s 'listening').
+function defaultLookup(address: string, family: Family, callback: LookupCallback): void {
+  if (isIP(address) === family) {
+    process.nextTick(callback, null, address, family);
+    return;
+  }
+  dns ??= (require('node:dns') as { default: typeof dnsModule }).default;
+  (dns.lookup as Lookup)(address, family, callback);
+}
+
+function newHandle(type: string, lookup?: Lookup): Handle {
+  if (lookup === undefined) {
+    lookup = defaultLookup;
+  } else {
+    validateFunction(lookup, 'lookup');
   }
 
-  #ensureBound(port = 0, address = ''): number {
-    if (this.#bound) return 0;
-    const [errno, id, la, lf, lp] = hostBind(this.#family, address, port);
-    if (errno !== 0) {
-      return errno;
-    }
-    this.#handleId = id;
-    this.#bound = true;
-    this[kStateSymbol].handle.fd = id;
-    this[kStateSymbol].bindState = 2;
-    this[kStateSymbol].receiving = true;
-    this.#address = { address: la, family: lf, port: lp };
-    this.#startRecvLoop();
-    return 0;
+  if (type === 'udp4') {
+    const handle = new UDP();
+
+    handle.lookup = FunctionPrototypeBind(lookup4, handle, lookup);
+    return handle;
   }
 
-  #startRecvLoop(): void {
-    const id = this.#handleId;
-    const loop = (): void => {
-      if (this.#closed || this.#handleId !== id) {
-        return;
-      }
-      this.#keep.track(hostRecv(id)).then(
-        ([errno, bytes, ra, rf, rp]) => {
-          if (this.#closed || this.#handleId !== id) {
-            return;
-          }
-          try {
-            if (errno !== 0) {
-              this.emit('error', makeDgramError(errno, 'recv'));
-              return;
-            }
-            if (ra === '' && rp === 0 && bytes.length === 0) {
-              return;
-            }
-            const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-            const rinfo: RemoteInfo = {
-              address: ra,
-              family: rf === 'IPv6' ? 'IPv6' : 'IPv4',
-              port: rp,
-              size: buf.length,
-            };
-            this.emit('message', buf, rinfo);
-          } catch (err) {
-            process.nextTick(() => {
-              throw err;
-            });
-          }
-          loop();
-        },
-        (err: unknown) => {
-          if (!this.#closed) {
-            try {
-              this.emit('error', err);
-            } catch (e) {
-              process.nextTick(() => {
-                throw e;
-              });
-            }
-          }
-        },
-      );
-    };
-    loop();
+  if (type === 'udp6') {
+    const handle = new UDP();
+
+    handle.lookup = FunctionPrototypeBind(lookup6, handle, lookup);
+    handle.bind = handle.bind6;
+    handle.connect = handle.connect6;
+    handle.send = handle.send6;
+    return handle;
   }
 
-  bind(
-    port?: number | BindOptions | (() => void),
-    address?: string | (() => void),
-    callback?: () => void,
-  ): this {
-    if (this.#bound) {
-      throw new ERR_SOCKET_ALREADY_BOUND();
-    }
-    let bindPort = 0;
-    let bindAddr = '';
-    let cb: (() => void) | undefined;
-
-    if (typeof port === 'function') {
-      cb = port;
-    } else if (port !== null && typeof port === 'object') {
-      const opts = port;
-      if (opts.port !== undefined) {
-        bindPort = validatePort(opts.port, 'options.port', true);
-      }
-      if (opts.address !== undefined) {
-        validateString(opts.address, 'options.address');
-        bindAddr = opts.address;
-      }
-      if (typeof address === 'function') {
-        cb = address;
-      }
-    } else {
-      if (port !== undefined && port !== null) {
-        bindPort = validatePort(port, 'port', true);
-      }
-      if (typeof address === 'function') {
-        cb = address;
-      } else {
-        if (address !== undefined && address !== null) {
-          validateString(address, 'address');
-          bindAddr = address;
-        }
-        if (typeof callback === 'function') {
-          cb = callback;
-        }
-      }
-    }
-
-    if (cb !== undefined) {
-      this.once('listening', cb);
-    }
-
-    const errno = this.#ensureBound(bindPort, bindAddr);
-    if (errno !== 0) {
-      const err = makeDgramError(errno, 'bind', bindAddr || undefined, bindPort);
-      process.nextTick(() => {
-        this.emit('error', err);
-      });
-      return this;
-    }
-
-    process.nextTick(() => {
-      if (!this.#closed) {
-        this.emit('listening');
-      }
-    });
-    return this;
-  }
-
-  bindSync(port?: number | BindOptions, address?: string): AddressInfo {
-    if (this.#bound) {
-      throw new ERR_SOCKET_ALREADY_BOUND();
-    }
-    let bindPort = 0;
-    let bindAddr = '';
-    if (port !== null && typeof port === 'object') {
-      if (port.port !== undefined) {
-        bindPort = validatePort(port.port, 'port', true);
-      }
-      if (port.address !== undefined) {
-        validateString(port.address, 'address');
-        bindAddr = port.address;
-      }
-    } else {
-      if (port !== undefined && port !== null) {
-        bindPort = validatePort(port, 'port', true);
-      }
-      if (address !== undefined && address !== null) {
-        validateString(address, 'address');
-        bindAddr = address;
-      }
-    }
-    const errno = this.#ensureBound(bindPort, bindAddr);
-    if (errno !== 0) {
-      throw makeDgramError(errno, 'bind', bindAddr || undefined, bindPort);
-    }
-    this.emit('listening');
-    return this.address();
-  }
-
-  connectSync(port: number, address?: string): void {
-    if (this.#connected) {
-      throw new ERR_SOCKET_DGRAM_IS_CONNECTED();
-    }
-    const portNum = validatePort(port, 'port', false);
-    if (portNum === 0) {
-      throw new ERR_INVALID_ARG_VALUE('port', port, 'must be > 0 and < 65536');
-    }
-    let host = this.#family === 6 ? '::1' : '127.0.0.1';
-    if (address !== undefined && address !== null) {
-      validateString(address, 'address');
-      host = address;
-    }
-    if (!this.#bound) {
-      const bindErr = this.#ensureBound(0, '');
-      if (bindErr !== 0) {
-        throw makeDgramError(bindErr, 'bind');
-      }
-      this.emit('listening');
-    }
-    const [errno, rAddr, rFamily, rPort] = hostConnect(this.#handleId, host, portNum);
-    if (errno !== 0) {
-      throw makeDgramError(errno, 'connect', host, portNum);
-    }
-    this.#connected = true;
-    this.#remoteAddress = { address: rAddr, family: rFamily, port: rPort };
-    this.emit('connect');
-  }
-
-  connect(port: number, address?: string | (() => void), callback?: () => void): void {
-    if (this.#connected) {
-      throw new ERR_SOCKET_DGRAM_IS_CONNECTED();
-    }
-    const portNum = validatePort(port, 'port', false);
-    if (portNum === 0) {
-      throw new ERR_INVALID_ARG_VALUE('port', port, 'must be > 0 and < 65536');
-    }
-    let host = this.#family === 6 ? '::1' : '127.0.0.1';
-    let cb: (() => void) | undefined;
-    if (typeof address === 'function') {
-      cb = address;
-    } else {
-      if (address !== undefined && address !== null) {
-        validateString(address, 'address');
-        host = address;
-      }
-      if (typeof callback === 'function') {
-        cb = callback;
-      }
-    }
-    if (!this.#bound) {
-      const bindErr = this.#ensureBound(0, '');
-      if (bindErr !== 0) {
-        const err = makeDgramError(bindErr, 'bind');
-        if (cb) {
-          process.nextTick(() => (cb as (e?: Error) => void)(err));
-        } else {
-          process.nextTick(() => this.emit('error', err));
-        }
-        return;
-      }
-      process.nextTick(() => {
-        if (!this.#closed) this.emit('listening');
-      });
-    }
-    const [errno, ra, rf, rp] = hostConnect(this.#handleId, host, portNum);
-    if (errno !== 0) {
-      const err = makeDgramError(errno, 'connect', host, portNum);
-      if (cb) {
-        process.nextTick(() => (cb as (e?: Error) => void)(err));
-      } else {
-        process.nextTick(() => this.emit('error', err));
-      }
-      return;
-    }
-    this.#connected = true;
-    this.#remoteAddress = { address: ra, family: rf, port: rp };
-    process.nextTick(() => {
-      if (cb) cb();
-      this.emit('connect');
-    });
-  }
-
-  disconnect(): void {
-    if (!this.#connected) {
-      throw new ERR_SOCKET_DGRAM_NOT_CONNECTED();
-    }
-    hostDisconnect(this.#handleId);
-    this.#connected = false;
-    this.#remoteAddress = null;
-  }
-
-  send(
-    msg: unknown,
-    offsetOrPort?: number | string | ((err: Error | null, bytes?: number) => void),
-    lengthOrAddress?: number | string | ((err: Error | null, bytes?: number) => void),
-    portOrCallback?: number | ((err: Error | null, bytes?: number) => void),
-    addressOrCallback?: string | ((err: Error | null, bytes?: number) => void),
-    callback?: (err: Error | null, bytes?: number) => void,
-  ): void {
-    let buf: Buffer;
-    let port = 0;
-    let host = '';
-    let cb: ((err: Error | null, bytes?: number) => void) | undefined;
-
-    if (ArrayIsArray(msg)) {
-      const parts: Buffer[] = [];
-      for (let i = 0; i < msg.length; i++) {
-        ArrayPrototypePush(parts, toBuffer(msg[i]));
-      }
-      buf = Buffer.concat(parts);
-      // send(list, [port, [address,]] [callback])
-      if (this.#connected) {
-        if (typeof offsetOrPort === 'function') {
-          cb = offsetOrPort;
-        } else if (offsetOrPort !== undefined) {
-          throw new ERR_SOCKET_DGRAM_IS_CONNECTED();
-        }
-      } else {
-        port = validatePort(offsetOrPort, 'port', false);
-        if (typeof lengthOrAddress === 'function') {
-          cb = lengthOrAddress;
-        } else {
-          if (typeof lengthOrAddress === 'string') {
-            host = lengthOrAddress;
-          }
-          if (typeof portOrCallback === 'function') {
-            cb = portOrCallback;
-          }
-        }
-      }
-    } else {
-      const raw = toBuffer(msg);
-      if (
-        typeof offsetOrPort === 'number' &&
-        typeof lengthOrAddress === 'number'
-      ) {
-        // send(buf, offset, length, [port, [address,]] [callback])
-        const offset = offsetOrPort;
-        const length = lengthOrAddress;
-        validateUint32(offset, 'offset');
-        validateUint32(length, 'length');
-        if (offset >= raw.length && length > 0) {
-          throw new ERR_BUFFER_OUT_OF_BOUNDS('offset');
-        }
-        if (offset + length > raw.length) {
-          throw new ERR_BUFFER_OUT_OF_BOUNDS('length');
-        }
-        buf = raw.subarray(offset, offset + length);
-        if (this.#connected) {
-          if (typeof portOrCallback === 'function') {
-            cb = portOrCallback;
-          } else if (portOrCallback !== undefined) {
-            throw new ERR_SOCKET_DGRAM_IS_CONNECTED();
-          }
-        } else {
-          port = validatePort(portOrCallback, 'port', false);
-          if (typeof addressOrCallback === 'function') {
-            cb = addressOrCallback;
-          } else {
-            if (typeof addressOrCallback === 'string') {
-              host = addressOrCallback;
-            }
-            if (typeof callback === 'function') {
-              cb = callback;
-            }
-          }
-        }
-      } else {
-        // send(buf, [port, [address,]] [callback])
-        buf = raw;
-        if (this.#connected) {
-          if (typeof offsetOrPort === 'function') {
-            cb = offsetOrPort;
-          } else if (offsetOrPort !== undefined) {
-            throw new ERR_SOCKET_DGRAM_IS_CONNECTED();
-          }
-        } else {
-          port = validatePort(offsetOrPort, 'port', false);
-          if (typeof lengthOrAddress === 'function') {
-            cb = lengthOrAddress;
-          } else {
-            if (typeof lengthOrAddress === 'string') {
-              host = lengthOrAddress;
-            }
-            if (typeof portOrCallback === 'function') {
-              cb = portOrCallback;
-            }
-          }
-        }
-      }
-    }
-
-    if (!this.#connected) {
-      if (port <= 0 || port >= 65536) {
-        throw new ERR_INVALID_ARG_VALUE('port', port, 'must be > 0 and < 65536');
-      }
-      if (!host) {
-        host = this.#family === 6 ? '::1' : '127.0.0.1';
-      }
-    }
-
-    if (!this.#bound) {
-      const bindErr = this.#ensureBound(0, '');
-      if (bindErr !== 0) {
-        const err = makeDgramError(bindErr, 'bind');
-        if (cb) {
-          process.nextTick(() => cb!(err));
-        } else {
-          process.nextTick(() => this.emit('error', err));
-        }
-        return;
-      }
-      process.nextTick(() => {
-        if (!this.#closed) this.emit('listening');
-      });
-    }
-
-    const sendHost = this.#connected ? '' : host;
-    const sendPort = this.#connected ? 0 : port;
-    hostSend(this.#handleId, buf, sendHost, sendPort).then(
-      ([errno, sent]) => {
-        try {
-          if (errno !== 0) {
-            const err = makeDgramError(errno, 'send', sendHost || undefined, sendPort || undefined);
-            if (cb) cb(err);
-            else this.emit('error', err);
-          } else if (cb) {
-            cb(null, sent);
-          }
-        } catch (err) {
-          process.nextTick(() => {
-            throw err;
-          });
-        }
-      },
-      (err: unknown) => {
-        try {
-          if (cb) cb(err as Error);
-          else this.emit('error', err);
-        } catch (e) {
-          process.nextTick(() => {
-            throw e;
-          });
-        }
-      },
-    );
-  }
-
-  close(callback?: () => void): this {
-    if (typeof callback === 'function') {
-      this.once('close', callback);
-    }
-    if (this.#closed) {
-      throw new ERR_SOCKET_DGRAM_NOT_RUNNING();
-    }
-    this.#closed = true;
-    this.#bound = false;
-    this.#connected = false;
-    this.#abortListener?.[Symbol.dispose]();
-    this.#abortListener = undefined;
-    const id = this.#handleId;
-    this.#handleId = 0;
-    if (id !== 0) {
-      hostClose(id);
-    }
-    process.nextTick(() => {
-      this.emit('close');
-    });
-    return this;
-  }
-
-  address(): AddressInfo {
-    if (!this.#bound || !this.#address) {
-      throw new Error('getsockname EBADF');
-    }
-    return {
-      address: this.#address.address,
-      family: this.#address.family,
-      port: this.#address.port,
-    };
-  }
-
-  remoteAddress(): AddressInfo {
-    if (!this.#connected || !this.#remoteAddress) {
-      throw new ERR_SOCKET_DGRAM_NOT_CONNECTED();
-    }
-    return {
-      address: this.#remoteAddress.address,
-      family: this.#remoteAddress.family,
-      port: this.#remoteAddress.port,
-    };
-  }
-
-  setBroadcast(flag: boolean): void {
-    if (!this.#bound) throw new Error('setBroadcast EBADF');
-    const errno = hostSetBroadcast(this.#handleId, Boolean(flag));
-    if (errno !== 0) throw makeDgramError(errno, 'setBroadcast');
-  }
-
-  setTTL(ttl: number): number {
-    if (typeof ttl !== 'number') {
-      throw new ERR_INVALID_ARG_TYPE('ttl', 'number', ttl);
-    }
-    if (!this.#bound) throw new Error('setTTL EBADF');
-    if (ttl < 1 || ttl > 255 || !Number.isInteger(ttl)) {
-      throw new Error('setTTL EINVAL');
-    }
-    const errno = hostSetTTL(this.#handleId, ttl);
-    if (errno !== 0) throw makeDgramError(errno, 'setTTL');
-    return ttl;
-  }
-
-  setMulticastTTL(ttl: number): number {
-    if (typeof ttl !== 'number') {
-      throw new ERR_INVALID_ARG_TYPE('ttl', 'number', ttl);
-    }
-    if (!this.#bound) throw new Error('setMulticastTTL EBADF');
-    if (ttl < 0 || ttl > 255 || !Number.isInteger(ttl)) {
-      throw new Error('setMulticastTTL EINVAL');
-    }
-    const errno = hostSetMulticastTTL(this.#handleId, ttl);
-    if (errno !== 0) throw makeDgramError(errno, 'setMulticastTTL');
-    return ttl;
-  }
-
-  setMulticastLoopback(flag: boolean): boolean {
-    if (!this.#bound) throw new Error('setMulticastLoopback EBADF');
-    const b = Boolean(flag);
-    const errno = hostSetMulticastLoopback(this.#handleId, b);
-    if (errno !== 0) throw makeDgramError(errno, 'setMulticastLoopback');
-    return b;
-  }
-
-  setMulticastInterface(_iface: string): void {
-    if (!this.#bound) throw new ERR_SOCKET_DGRAM_NOT_RUNNING();
-  }
-
-  addMembership(multicastAddress: string, interfaceAddress?: string): void {
-    if (!multicastAddress) {
-      throw new ERR_MISSING_ARGS('multicastAddress');
-    }
-    if (!this.#bound) throw new Error('addMembership EINVAL');
-    const errno = hostAddMembership(this.#handleId, multicastAddress, interfaceAddress ?? '');
-    if (errno !== 0) throw makeDgramError(errno, 'addMembership');
-  }
-
-  dropMembership(multicastAddress: string, interfaceAddress?: string): void {
-    if (!multicastAddress) {
-      throw new ERR_MISSING_ARGS('multicastAddress');
-    }
-    if (!this.#bound) throw new Error('dropMembership EINVAL');
-    const errno = hostDropMembership(this.#handleId, multicastAddress, interfaceAddress ?? '');
-    if (errno !== 0) throw makeDgramError(errno, 'dropMembership');
-  }
-
-  getRecvBufferSize(): number {
-    if (!this.#bound) throw new ERR_SOCKET_DGRAM_NOT_RUNNING();
-    return this.#recvBufferSize;
-  }
-
-  getSendBufferSize(): number {
-    if (!this.#bound) throw new ERR_SOCKET_DGRAM_NOT_RUNNING();
-    return this.#sendBufferSize;
-  }
-
-  setRecvBufferSize(size: number): void {
-    validateInt32(size, 'size', 1);
-    if (!this.#bound) throw new ERR_SOCKET_DGRAM_NOT_RUNNING();
-    this.#recvBufferSize = size;
-  }
-
-  setSendBufferSize(size: number): void {
-    validateInt32(size, 'size', 1);
-    if (!this.#bound) throw new ERR_SOCKET_DGRAM_NOT_RUNNING();
-    this.#sendBufferSize = size;
-  }
-
-  getSendQueueSize(): number {
-    return 0;
-  }
-
-  getSendQueueCount(): number {
-    return 0;
-  }
-
-  ref(): this {
-    this.#keep.ref();
-    return this;
-  }
-
-  unref(): this {
-    this.#keep.unref();
-    return this;
-  }
-
-  [SymbolAsyncDispose](): Promise<void> {
-    return new Promise<void>((resolve) => {
-      if (this.#closed) {
-        resolve();
-        return;
-      }
-      this.close(() => resolve());
-    });
-  }
+  throw new ERR_SOCKET_BAD_TYPE();
 }
 
 function _createSocketHandle(
   address: string | null,
   port: number | null,
-  type: string,
-): DgramHandle | number {
-  if (type !== 'udp4' && type !== 'udp6') {
-    return -22;
+  addressType: string,
+  fd?: number,
+  flags?: number,
+): Handle | number {
+  const handle = newHandle(addressType);
+  let err: number | undefined;
+
+  if (isInt32(fd) && (fd as number) > 0) {
+    const type = guessHandleType(fd as number);
+    if (type !== 'UDP') {
+      err = UV_EINVAL;
+    } else {
+      err = handle.open(fd as number);
+    }
+  } else if (port || address) {
+    err = handle.bind(address as string, port || 0, flags);
   }
-  if (address == null || address === '') {
-    return new UDP(-1);
+
+  if (err) {
+    handle.close();
+    return err;
   }
-  // Node parses an IP here (`uv_ip4_addr` / `uv_ip6_addr`). A hostname is EINVAL,
-  // not a DNS lookup.
-  const family = type === 'udp6' ? 6 : 4;
-  if (isIP(address) !== family) {
-    return -22;
+
+  return handle;
+}
+
+class Socket extends EventEmitter {
+  declare [async_id_symbol]: number;
+  declare [kStateSymbol]: DgramState;
+  declare type: string;
+
+  constructor(type: 'udp4' | 'udp6' | SocketOptions, listener?: (msg: Buffer, rinfo: RemoteInfo) => void) {
+    super();
+    let lookup: Lookup | undefined;
+    let recvBufferSize: number | undefined;
+    let sendBufferSize: number | undefined;
+    let receiveBlockList: BlockList | undefined;
+    let sendBlockList: BlockList | undefined;
+
+    let options: SocketOptions | undefined;
+    let kind = type as string;
+    if (type !== null && typeof type === 'object') {
+      options = type;
+      kind = options.type;
+      lookup = options.lookup;
+      if (options.recvBufferSize) {
+        validateUint32(options.recvBufferSize, 'options.recvBufferSize');
+      }
+      if (options.sendBufferSize) {
+        validateUint32(options.sendBufferSize, 'options.sendBufferSize');
+      }
+      recvBufferSize = options.recvBufferSize;
+      sendBufferSize = options.sendBufferSize;
+      if (options.receiveBlockList) {
+        if (!lazyLoadBlockList().isBlockList(options.receiveBlockList)) {
+          throw new ERR_INVALID_ARG_TYPE('options.receiveBlockList', 'net.BlockList', options.receiveBlockList);
+        }
+        receiveBlockList = options.receiveBlockList;
+      }
+      if (options.sendBlockList) {
+        if (!lazyLoadBlockList().isBlockList(options.sendBlockList)) {
+          throw new ERR_INVALID_ARG_TYPE('options.sendBlockList', 'net.BlockList', options.sendBlockList);
+        }
+        sendBlockList = options.sendBlockList;
+      }
+    }
+
+    const handle = newHandle(kind, lookup);
+    handle[owner_symbol] = this;
+
+    this[async_id_symbol] = handle.getAsyncId();
+    this.type = kind;
+
+    if (typeof listener === 'function')
+      this.on('message', listener);
+
+    this[kStateSymbol] = {
+      handle,
+      receiving: false,
+      bindState: BIND_STATE_UNBOUND,
+      connectState: CONNECT_STATE_DISCONNECTED,
+      queue: undefined,
+      reuseAddr: options?.reuseAddr, // Use UV_UDP_REUSEADDR if true.
+      reusePort: options?.reusePort,
+      ipv6Only: options?.ipv6Only,
+      recvBufferSize,
+      sendBufferSize,
+      receiveBlockList,
+      sendBlockList,
+    };
+
+    if (options?.signal !== undefined) {
+      const { signal } = options;
+      validateAbortSignal(signal, 'options.signal');
+      const onAborted = (): void => {
+        if (this[kStateSymbol].handle) this.close();
+      };
+      if (signal.aborted) {
+        onAborted();
+      } else {
+        const disposable = addAbortListener(signal, onAborted);
+        this.once('close', disposable[Symbol.dispose]);
+      }
+    }
+    if (udpSocketChannel.hasSubscribers) {
+      udpSocketChannel.publish({
+        socket: this,
+      });
+    }
   }
-  const [errno, id] = hostBind(family, address, port ?? 0);
-  if (errno !== 0) {
-    return errno < 0 ? errno : -errno;
+
+  bind(port_?: unknown, address_?: unknown, callback_?: unknown): this {
+    let port = port_;
+
+    healthCheck(this);
+    const state = this[kStateSymbol];
+
+    if (state.bindState !== BIND_STATE_UNBOUND)
+      throw new ERR_SOCKET_ALREADY_BOUND();
+
+    state.bindState = BIND_STATE_BINDING;
+
+    const cb = arguments.length && arguments[arguments.length - 1];
+    if (typeof cb === 'function') {
+      const removeListeners = function removeListeners(this: Socket): void {
+        this.removeListener(EventEmitter.errorMonitor, removeListeners);
+        this.removeListener('listening', onListening);
+      };
+      const onListening = function onListening(this: Socket): void {
+        FunctionPrototypeCall(removeListeners, this);
+        FunctionPrototypeCall(cb, this);
+      };
+
+      this.on(EventEmitter.errorMonitor, removeListeners);
+      this.on('listening', onListening);
+    }
+
+    if (port !== null &&
+        typeof port === 'object' &&
+        typeof (port as { recvStart?: unknown }).recvStart === 'function') {
+      replaceHandle(this, port as Handle);
+      startListening(this);
+      return this;
+    }
+
+    // Open an existing fd instead of creating a new one.
+    if (port !== null && typeof port === 'object' &&
+        isInt32((port as BindOptions).fd) && ((port as BindOptions).fd as number) > 0) {
+      const fd = (port as BindOptions).fd as number;
+
+      const type = guessHandleType(fd);
+      if (type !== 'UDP')
+        throw new ERR_INVALID_FD_TYPE(type);
+      const err = (state.handle as Handle).open(fd);
+
+      if (err)
+        throw new ErrnoException(err, 'open');
+
+      startListening(this);
+      return this;
+    }
+
+    // Vela: a worker of a cluster binds its own socket, the primary shares none.
+    let address: string;
+    if (port !== null && typeof port === 'object') {
+      const options = port as BindOptions;
+      address = options.address || '';
+      port = options.port;
+    } else {
+      address = typeof address_ === 'function' ? '' : address_ as string;
+    }
+
+    // Defaulting address for bind to all interfaces
+    if (!address) {
+      if (this.type === 'udp4')
+        address = '0.0.0.0';
+      else
+        address = '::';
+    }
+
+    // Resolve address first
+    (state.handle as Handle).lookup(address, (err: Error | null, ip?: string | null) => {
+      if (!state.handle)
+        return; // Handle has been closed in the mean time
+
+      if (err) {
+        state.bindState = BIND_STATE_UNBOUND;
+        this.emit('error', err);
+        return;
+      }
+
+      const err_ = state.handle.bind(ip as string, (port as number) || 0, bindFlags(state));
+      if (err_) {
+        const ex = new ExceptionWithHostPort(err_, 'bind', ip, port as number);
+        state.bindState = BIND_STATE_UNBOUND;
+        this.emit('error', ex);
+        // Todo: close?
+        return;
+      }
+
+      startListening(this);
+    });
+
+    return this;
   }
-  return new UDP(id);
+
+  // Synchronous counterpart of bind(). bind(2) is a local, non-blocking system
+  // call, so this binds inline and returns the resolved address (including the
+  // OS-assigned ephemeral port when port is 0), throwing synchronously on bind
+  // errors such as EADDRINUSE. The address must be a numeric IP literal:
+  // asynchronous name resolution is the only genuinely blocking part of bind(),
+  // so callers resolve names separately. Message delivery stays asynchronous
+  // ('message' events flow as usual); the 'listening' event is emitted on the
+  // next tick.
+  bindSync(options: BindOptions = kEmptyObject as BindOptions): AddressInfo {
+    healthCheck(this);
+    validateObject(options, 'options');
+    const state = this[kStateSymbol];
+
+    if (state.bindState !== BIND_STATE_UNBOUND)
+      throw new ERR_SOCKET_ALREADY_BOUND();
+
+    // Validate arguments before mutating state so a bad argument leaves the
+    // socket unbound and reusable.
+    const port = validatePort(options.port ?? 0, 'options.port');
+    let { address } = options;
+    if (!address) {
+      address = this.type === 'udp4' ? '0.0.0.0' : '::';
+    } else {
+      validateString(address, 'options.address');
+      if (isIP(address) === 0) {
+        throw new ERR_INVALID_ARG_VALUE(
+          'options.address', address,
+          'must be a numeric IP address; bindSync does not perform DNS resolution');
+      }
+    }
+
+    state.bindState = BIND_STATE_BINDING;
+
+    const err = (state.handle as Handle).bind(address, port, bindFlags(state));
+    if (err) {
+      state.bindState = BIND_STATE_UNBOUND;
+      throw new ExceptionWithHostPort(err, 'bind', address, port);
+    }
+
+    startReceiving(this);
+    process.nextTick(emitListeningNT, this);
+    return this.address();
+  }
+
+  connect(port: number, address?: string | (() => void), callback?: (error?: Error) => void): void {
+    port = validatePort(port, 'Port', false);
+    if (typeof address === 'function') {
+      callback = address;
+      address = '';
+    } else if (address === undefined) {
+      address = '';
+    }
+
+    validateString(address, 'address');
+
+    const state = this[kStateSymbol];
+
+    if (state.connectState !== CONNECT_STATE_DISCONNECTED)
+      throw new ERR_SOCKET_DGRAM_IS_CONNECTED();
+
+    state.connectState = CONNECT_STATE_CONNECTING;
+    if (state.bindState === BIND_STATE_UNBOUND)
+      this.bind({ port: 0, exclusive: true }, null);
+
+    if (state.bindState !== BIND_STATE_BOUND) {
+      enqueue(this, FunctionPrototypeBind(_connect, this,
+                                          port, address, callback));
+      return;
+    }
+
+    FunctionPrototypeCall(_connect, this, port, address, callback);
+  }
+
+  // Synchronous counterpart of connect(). connect(2) on a UDP socket only records
+  // the default peer locally, so it runs inline and throws on errors raised by
+  // the call itself; unreachable-peer errors stay asynchronous as for connect().
+  // The address must be a numeric IP literal since DNS resolution is async.
+  connectSync(port: number, address?: string): void {
+    healthCheck(this);
+    port = validatePort(port, 'Port', false);
+
+    const state = this[kStateSymbol];
+
+    if (state.connectState !== CONNECT_STATE_DISCONNECTED)
+      throw new ERR_SOCKET_DGRAM_IS_CONNECTED();
+
+    // Validate arguments before mutating state so a bad argument leaves the
+    // socket reusable.
+    if (address == null || address === '') {
+      address = this.type === 'udp4' ? '127.0.0.1' : '::1';
+    } else {
+      validateString(address, 'address');
+      if (isIP(address) === 0) {
+        throw new ERR_INVALID_ARG_VALUE(
+          'address', address,
+          'must be a numeric IP address; connectSync does not perform DNS resolution');
+      }
+    }
+
+    if (state.bindState === BIND_STATE_UNBOUND)
+      this.bindSync();
+    else if (state.bindState !== BIND_STATE_BOUND)
+      throw new ERR_SOCKET_ALREADY_BOUND();
+
+    state.connectState = CONNECT_STATE_CONNECTING;
+
+    if (state.sendBlockList?.check(address, `ipv${isIP(address)}`)) {
+      state.connectState = CONNECT_STATE_DISCONNECTED;
+      throw new ERR_IP_BLOCKED(address);
+    }
+
+    const err = (state.handle as Handle).connect(address, port);
+    if (err) {
+      state.connectState = CONNECT_STATE_DISCONNECTED;
+      throw new ExceptionWithHostPort(err, 'connect', address, port);
+    }
+
+    state.connectState = CONNECT_STATE_CONNECTED;
+    process.nextTick(emitConnectNT, this);
+  }
+
+  disconnect(): void {
+    const state = this[kStateSymbol];
+    if (state.connectState !== CONNECT_STATE_CONNECTED)
+      throw new ERR_SOCKET_DGRAM_NOT_CONNECTED();
+
+    const err = (state.handle as Handle).disconnect();
+    if (err)
+      throw new ErrnoException(err, 'connect');
+    else
+      state.connectState = CONNECT_STATE_DISCONNECTED;
+  }
+
+  // Thin wrapper around `send`, here for compatibility with dgram_legacy.js
+  sendto(buffer: unknown, offset: number, length: number, port: number, address: string, callback?: SendCallback): void {
+    validateNumber(offset, 'offset');
+    validateNumber(length, 'length');
+    validateNumber(port, 'port');
+    validateString(address, 'address');
+
+    this.send(buffer, offset, length, port, address, callback);
+  }
+
+  // valid combinations
+  // For connectionless sockets
+  // send(buffer, offset, length, port, address, callback)
+  // send(buffer, offset, length, port, address)
+  // send(buffer, offset, length, port, callback)
+  // send(buffer, offset, length, port)
+  // send(bufferOrList, port, address, callback)
+  // send(bufferOrList, port, address)
+  // send(bufferOrList, port, callback)
+  // send(bufferOrList, port)
+  // For connected sockets
+  // send(buffer, offset, length, callback)
+  // send(buffer, offset, length)
+  // send(bufferOrList, callback)
+  // send(bufferOrList)
+  send(buffer: unknown, offset?: unknown, length?: unknown, port?: unknown, address?: unknown, callback?: unknown): void {
+    let list: ArrayBufferView[] | null;
+    const state = this[kStateSymbol];
+    const connected = state.connectState === CONNECT_STATE_CONNECTED;
+    if (!connected) {
+      if (address || (port && typeof port !== 'function')) {
+        buffer = sliceBuffer(buffer, offset, length);
+      } else {
+        callback = port;
+        port = offset;
+        address = length;
+      }
+    } else {
+      if (typeof length === 'number') {
+        buffer = sliceBuffer(buffer, offset, length);
+        if (typeof port === 'function') {
+          callback = port;
+          port = null;
+        }
+      } else {
+        callback = offset;
+      }
+
+      if (port || address)
+        throw new ERR_SOCKET_DGRAM_IS_CONNECTED();
+    }
+
+    if (!ArrayIsArray(buffer)) {
+      if (typeof buffer === 'string') {
+        list = [Buffer.from(buffer)];
+      } else if (!isArrayBufferView(buffer)) {
+        throw new ERR_INVALID_ARG_TYPE('buffer',
+                                       ['Buffer',
+                                        'TypedArray',
+                                        'DataView',
+                                        'string'],
+                                       buffer);
+      } else {
+        list = [buffer];
+      }
+    } else if (!(list = fixBufferList(buffer))) {
+      throw new ERR_INVALID_ARG_TYPE('buffer list arguments',
+                                     ['Buffer',
+                                      'TypedArray',
+                                      'DataView',
+                                      'string'],
+                                     buffer);
+    }
+
+    if (!connected)
+      port = validatePort(port, 'Port', false);
+
+    // Normalize callback so it's either a function or undefined but not anything
+    // else.
+    if (typeof callback !== 'function')
+      callback = undefined;
+
+    if (typeof address === 'function') {
+      callback = address;
+      address = undefined;
+    } else if (address != null) {
+      validateString(address, 'address');
+    }
+
+    healthCheck(this);
+
+    if (state.bindState === BIND_STATE_UNBOUND)
+      this.bind({ port: 0, exclusive: true }, null);
+
+    if (list.length === 0)
+      ArrayPrototypePush(list, Buffer.alloc(0));
+
+    // If the socket hasn't been bound yet, push the outbound packet onto the
+    // send queue and send after binding is complete.
+    if (state.bindState !== BIND_STATE_BOUND) {
+      enqueue(this, FunctionPrototypeBind(this.send, this,
+                                          list, port, address, callback));
+      return;
+    }
+
+    const bytes = list as Uint8Array[];
+    const to = address as string;
+    const afterDns: LookupCallback = (ex, ip) => {
+      defaultTriggerAsyncIdScope(
+        this[async_id_symbol],
+        doSend,
+        ex, this, ip, bytes, to, port as number | null, callback as SendCallback | undefined,
+      );
+    };
+
+    if (!connected) {
+      (state.handle as Handle).lookup(to, afterDns);
+    } else {
+      afterDns(null, null);
+    }
+  }
+
+  close(callback?: () => void): this {
+    const state = this[kStateSymbol];
+    const queue = state.queue;
+
+    if (typeof callback === 'function')
+      this.on('close', callback);
+
+    if (queue !== undefined) {
+      ArrayPrototypePush(queue, FunctionPrototypeBind(this.close, this));
+      return this;
+    }
+
+    healthCheck(this);
+    stopReceiving(this);
+    (state.handle as Handle).close();
+    state.handle = null;
+    defaultTriggerAsyncIdScope(this[async_id_symbol],
+                               process.nextTick,
+                               socketCloseNT,
+                               this);
+
+    return this;
+  }
+
+  async [SymbolAsyncDispose](): Promise<void> {
+    if (!this[kStateSymbol].handle) {
+      return;
+    }
+    await FunctionPrototypeCall(promisify(this.close), this);
+  }
+
+  address(): AddressInfo {
+    healthCheck(this);
+
+    const out = {} as AddressInfo;
+    const err = (this[kStateSymbol].handle as Handle).getsockname(out);
+    if (err) {
+      throw new ErrnoException(err, 'getsockname');
+    }
+
+    return out;
+  }
+
+  remoteAddress(): AddressInfo {
+    healthCheck(this);
+
+    const state = this[kStateSymbol];
+    if (state.connectState !== CONNECT_STATE_CONNECTED)
+      throw new ERR_SOCKET_DGRAM_NOT_CONNECTED();
+
+    const out = {} as AddressInfo;
+    const err = (state.handle as Handle).getpeername(out);
+    if (err)
+      throw new ErrnoException(err, 'getpeername');
+
+    return out;
+  }
+
+  setBroadcast(arg: unknown): void {
+    const err = handleOf(this).setBroadcast(arg ? 1 : 0);
+    if (err) {
+      throw new ErrnoException(err, 'setBroadcast');
+    }
+  }
+
+  setTTL(ttl: number): number {
+    validateNumber(ttl, 'ttl');
+
+    const err = handleOf(this).setTTL(ttl);
+    if (err) {
+      throw new ErrnoException(err, 'setTTL');
+    }
+
+    return ttl;
+  }
+
+  setMulticastTTL(ttl: number): number {
+    validateNumber(ttl, 'ttl');
+
+    const err = handleOf(this).setMulticastTTL(ttl);
+    if (err) {
+      throw new ErrnoException(err, 'setMulticastTTL');
+    }
+
+    return ttl;
+  }
+
+  setMulticastLoopback(arg: unknown): unknown {
+    const err = handleOf(this).setMulticastLoopback(arg ? 1 : 0);
+    if (err) {
+      throw new ErrnoException(err, 'setMulticastLoopback');
+    }
+
+    return arg; // 0.4 compatibility
+  }
+
+  setMulticastInterface(interfaceAddress: string): void {
+    healthCheck(this);
+    validateString(interfaceAddress, 'interfaceAddress');
+
+    const err = handleOf(this).setMulticastInterface(interfaceAddress);
+    if (err) {
+      throw new ErrnoException(err, 'setMulticastInterface');
+    }
+  }
+
+  addMembership(multicastAddress: string, interfaceAddress?: string): void {
+    healthCheck(this);
+
+    if (!multicastAddress) {
+      throw new ERR_MISSING_ARGS('multicastAddress');
+    }
+
+    const err = handleOf(this).addMembership(multicastAddress, interfaceAddress);
+    if (err) {
+      throw new ErrnoException(err, 'addMembership');
+    }
+  }
+
+  dropMembership(multicastAddress: string, interfaceAddress?: string): void {
+    healthCheck(this);
+
+    if (!multicastAddress) {
+      throw new ERR_MISSING_ARGS('multicastAddress');
+    }
+
+    const err = handleOf(this).dropMembership(multicastAddress, interfaceAddress);
+    if (err) {
+      throw new ErrnoException(err, 'dropMembership');
+    }
+  }
+
+  addSourceSpecificMembership(sourceAddress: string, groupAddress: string, interfaceAddress?: string): void {
+    healthCheck(this);
+
+    validateString(sourceAddress, 'sourceAddress');
+    validateString(groupAddress, 'groupAddress');
+
+    const err = handleOf(this).addSourceSpecificMembership(sourceAddress, groupAddress, interfaceAddress);
+    if (err) {
+      throw new ErrnoException(err, 'addSourceSpecificMembership');
+    }
+  }
+
+  dropSourceSpecificMembership(sourceAddress: string, groupAddress: string, interfaceAddress?: string): void {
+    healthCheck(this);
+
+    validateString(sourceAddress, 'sourceAddress');
+    validateString(groupAddress, 'groupAddress');
+
+    const err = handleOf(this).dropSourceSpecificMembership(sourceAddress, groupAddress, interfaceAddress);
+    if (err) {
+      throw new ErrnoException(err, 'dropSourceSpecificMembership');
+    }
+  }
+
+  ref(): this {
+    const handle = this[kStateSymbol].handle;
+
+    if (handle)
+      handle.ref();
+
+    return this;
+  }
+
+  unref(): this {
+    const handle = this[kStateSymbol].handle;
+
+    if (handle)
+      handle.unref();
+
+    return this;
+  }
+
+  setRecvBufferSize(size: number): void {
+    bufferSize(this, size, RECV_BUFFER);
+  }
+
+  setSendBufferSize(size: number): void {
+    bufferSize(this, size, SEND_BUFFER);
+  }
+
+  getRecvBufferSize(): number {
+    return bufferSize(this, 0, RECV_BUFFER);
+  }
+
+  getSendBufferSize(): number {
+    return bufferSize(this, 0, SEND_BUFFER);
+  }
+
+  getSendQueueSize(): number {
+    return handleOf(this).getSendQueueSize();
+  }
+
+  getSendQueueCount(): number {
+    return handleOf(this).getSendQueueCount();
+  }
+}
+
+/** Node reads `this[kStateSymbol].handle` and lets a closed socket's `null` throw its `TypeError`. */
+function handleOf(socket: Socket): Handle {
+  return socket[kStateSymbol].handle as Handle;
 }
 
 function createSocket(
@@ -783,26 +857,345 @@ function createSocket(
   return new Socket(type, listener);
 }
 
-void AbortError;
-void ERR_SOCKET_BAD_BUFFER_SIZE;
-void validateObject;
+function bindFlags(state: DgramState): number {
+  let flags = 0;
+  if (state.reuseAddr)
+    flags |= UV_UDP_REUSEADDR;
+  if (state.ipv6Only)
+    flags |= UV_UDP_IPV6ONLY;
+  if (state.reusePort)
+    flags |= UV_UDP_REUSEPORT;
+  return flags;
+}
+
+function startReceiving(socket: Socket): void {
+  const state = socket[kStateSymbol];
+  const handle = state.handle as Handle;
+
+  handle.onmessage = onMessage;
+  handle.onerror = onError;
+  handle.recvStart();
+  state.receiving = true;
+  state.bindState = BIND_STATE_BOUND;
+
+  if (state.recvBufferSize)
+    bufferSize(socket, state.recvBufferSize, RECV_BUFFER);
+
+  if (state.sendBufferSize)
+    bufferSize(socket, state.sendBufferSize, SEND_BUFFER);
+}
+
+function startListening(socket: Socket): void {
+  startReceiving(socket);
+  socket.emit('listening');
+}
+
+function emitListeningNT(socket: Socket): void {
+  // Ensure the socket was not closed before the next tick.
+  if (socket[kStateSymbol].handle)
+    socket.emit('listening');
+}
+
+function emitConnectNT(socket: Socket): void {
+  // Ensure the socket was not closed before the next tick.
+  if (socket[kStateSymbol].handle)
+    socket.emit('connect');
+}
+
+function replaceHandle(self: Socket, newHandle_: Handle): void {
+  const state = self[kStateSymbol];
+  const oldHandle = state.handle as Handle;
+  // Sync the old handle state to new handle
+  if (!oldHandle.hasRef() && typeof newHandle_.unref === 'function') {
+    newHandle_.unref();
+  }
+  // Set up the handle that we got from primary.
+  newHandle_.lookup = oldHandle.lookup;
+  newHandle_.bind = oldHandle.bind;
+  newHandle_.send = oldHandle.send;
+  newHandle_[owner_symbol] = self;
+
+  // Replace the existing handle by the handle we got from primary.
+  oldHandle.close();
+  state.handle = newHandle_;
+}
+
+function bufferSize(self: Socket, size: number, buffer: boolean): number {
+  if (size >>> 0 !== size)
+    throw new ERR_SOCKET_BAD_BUFFER_SIZE();
+
+  const ctx = {};
+  const ret = handleOf(self).bufferSize(size, buffer, ctx);
+  if (ret === undefined) {
+    throw new ERR_SOCKET_BUFFER_SIZE(ctx);
+  }
+  return ret;
+}
+
+function _connect(this: Socket, port: number, address: string, callback?: (error?: Error) => void): void {
+  const state = this[kStateSymbol];
+  if (callback)
+    this.once('connect', callback);
+
+  const afterDns: LookupCallback = (ex, ip) => {
+    defaultTriggerAsyncIdScope(
+      this[async_id_symbol],
+      doConnect,
+      ex, this, ip, address, port, callback,
+    );
+  };
+
+  (state.handle as Handle).lookup(address, afterDns);
+}
+
+function doConnect(
+  ex: Error | null | undefined,
+  self: Socket,
+  ip: string | null | undefined,
+  address: string,
+  port: number,
+  callback?: (error?: Error) => void,
+): void {
+  const state = self[kStateSymbol];
+  if (!state.handle)
+    return;
+  if (!ex && state.sendBlockList?.check(ip as string, `ipv${isIP(ip as string)}`)) {
+    ex = new ERR_IP_BLOCKED(ip as string);
+  }
+  if (!ex) {
+    const err = state.handle.connect(ip as string, port);
+    if (err) {
+      ex = new ExceptionWithHostPort(err, 'connect', address, port);
+    }
+  }
+
+  if (ex) {
+    state.connectState = CONNECT_STATE_DISCONNECTED;
+    process.nextTick(() => {
+      if (callback) {
+        self.removeListener('connect', callback);
+        callback(ex as Error);
+      } else {
+        self.emit('error', ex);
+      }
+    });
+    return;
+  }
+
+  state.connectState = CONNECT_STATE_CONNECTED;
+  process.nextTick(() => self.emit('connect'));
+}
+
+function sliceBuffer(buffer: unknown, offset: unknown, length: unknown): Buffer {
+  let view: ArrayBufferView;
+  if (typeof buffer === 'string') {
+    view = Buffer.from(buffer);
+  } else if (!isArrayBufferView(buffer)) {
+    throw new ERR_INVALID_ARG_TYPE('buffer',
+                                   ['Buffer',
+                                    'TypedArray',
+                                    'DataView',
+                                    'string'],
+                                   buffer);
+  } else {
+    view = buffer;
+  }
+
+  const from = (offset as number) >>> 0;
+  const count = (length as number) >>> 0;
+  if (from > view.byteLength) {
+    throw new ERR_BUFFER_OUT_OF_BOUNDS('offset');
+  }
+
+  if (from + count > view.byteLength) {
+    throw new ERR_BUFFER_OUT_OF_BOUNDS('length');
+  }
+
+  return Buffer.from(view.buffer, view.byteOffset + from, count);
+}
+
+function fixBufferList(list: readonly unknown[]): ArrayBufferView[] | null {
+  const newlist: ArrayBufferView[] = [];
+
+  for (let i = 0, l = list.length; i < l; i++) {
+    const buf = list[i] as Sendable;
+    if (typeof buf === 'string')
+      newlist[i] = Buffer.from(buf);
+    else if (Buffer.isBuffer(buf))
+      newlist[i] = buf;
+    else if (!isArrayBufferView(buf))
+      return null;
+    else
+      newlist[i] = Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+
+  return newlist;
+}
+
+function enqueue(self: Socket, toEnqueue: () => void): void {
+  const state = self[kStateSymbol];
+
+  // If the send queue hasn't been initialized yet, do it, and install an
+  // event handler that flushes the send queue after binding is done.
+  if (state.queue === undefined) {
+    state.queue = [];
+    self.once(EventEmitter.errorMonitor, onListenError);
+    self.once('listening', onListenSuccess);
+  }
+  ArrayPrototypePush(state.queue, toEnqueue);
+}
+
+function onListenSuccess(this: Socket): void {
+  this.removeListener(EventEmitter.errorMonitor, onListenError);
+  FunctionPrototypeCall(clearQueue, this);
+}
+
+function onListenError(this: Socket): void {
+  this.removeListener('listening', onListenSuccess);
+  this[kStateSymbol].queue = undefined;
+}
+
+function clearQueue(this: Socket): void {
+  const state = this[kStateSymbol];
+  const queue = state.queue as Array<() => void>;
+  state.queue = undefined;
+
+  // Flush the send queue.
+  for (let i = 0; i < queue.length; i++)
+    queue[i]();
+}
+
+function doSend(
+  ex: Error | null | undefined,
+  self: Socket,
+  ip: string | null | undefined,
+  list: Uint8Array[],
+  address: string,
+  port: number | null,
+  callback: SendCallback | undefined,
+): void {
+  const state = self[kStateSymbol];
+
+  if (ex) {
+    if (typeof callback === 'function') {
+      process.nextTick(callback, ex);
+      return;
+    }
+
+    process.nextTick(() => self.emit('error', ex));
+    return;
+  } else if (!state.handle) {
+    return;
+  }
+
+  if (ip && state.sendBlockList?.check(ip, `ipv${isIP(ip)}`)) {
+    if (callback) {
+      process.nextTick(callback, new ERR_IP_BLOCKED(ip));
+    }
+    return;
+  }
+
+  const req = new SendWrap();
+  req.list = list;  // Keep reference alive.
+  req.address = address;
+  req.port = port as number;
+  if (callback) {
+    req.callback = callback;
+    req.oncomplete = afterSend;
+  }
+
+  let err;
+  if (port)
+    err = state.handle.send(req, list, list.length, port, ip as string, !!callback);
+  else
+    err = state.handle.send(req, list, list.length, !!callback);
+
+  if (err >= 1) {
+    // Synchronous finish. The return code is msg_length + 1 so that we can
+    // distinguish between synchronous success and asynchronous success.
+    if (callback)
+      process.nextTick(callback, null, err - 1);
+    return;
+  }
+
+  if (err && callback) {
+    // Don't emit as error, dgram_legacy.js compatibility
+    const ex = new ExceptionWithHostPort(err, 'send', address, port as number);
+    process.nextTick(callback, ex);
+  }
+}
+
+function afterSend(this: SendWrap, status: number, sent: number): void {
+  const err = status ? new ExceptionWithHostPort(status, 'send', this.address, this.port) : null;
+  (this.callback as SendCallback)(err, sent);
+}
+
+function socketCloseNT(self: Socket): void {
+  self.emit('close');
+}
+
+function healthCheck(socket: Socket): void {
+  if (!socket[kStateSymbol].handle) {
+    // Error message from dgram_legacy.js.
+    throw new ERR_SOCKET_DGRAM_NOT_RUNNING();
+  }
+}
+
+function stopReceiving(socket: Socket): void {
+  const state = socket[kStateSymbol];
+
+  if (!state.receiving)
+    return;
+
+  (state.handle as Handle).recvStop();
+  state.receiving = false;
+}
+
+function onMessage(nread: number, handle: Handle, buf?: Buffer, rinfo?: { address?: string; family?: string; port?: number; size?: number }): void {
+  const self = handle[owner_symbol] as Socket;
+  if (nread < 0) {
+    self.emit('error', new ErrnoException(nread, 'recvmsg'));
+    return;
+  }
+  const info = rinfo as RemoteInfo;
+  if (self[kStateSymbol]?.receiveBlockList?.check(info.address, info.family?.toLocaleLowerCase())) {
+    return;
+  }
+  info.size = (buf as Buffer).length; // compatibility
+  self.emit('message', buf, info);
+}
+
+function onError(nread: number, handle: Handle, error: unknown): void {
+  const self = handle[owner_symbol] as Socket;
+  self.emit('error', error);
+}
+
+// Legacy alias on the C++ wrapper object. This is not public API, so we may
+// want to runtime-deprecate it at some point. There's no hurry, though.
+ObjectDefineProperty(UDP.prototype, 'owner', {
+  __proto__: null,
+  get(this: UDP) { return this[owner_symbol]; },
+  set(this: UDP, v: object | null) { this[owner_symbol] = v; },
+});
 
 const dgramExports = {
-  Socket,
   createSocket,
+  Socket,
 };
 
 const internalDgram = {
-  Socket,
   createSocket,
+  Socket,
   kStateSymbol,
   _createSocketHandle,
+  newHandle,
 };
 
 export {
   Socket,
   createSocket,
   kStateSymbol,
+  newHandle,
   _createSocketHandle,
   UDP,
   internalDgram as 'module.exports',

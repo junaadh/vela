@@ -72,6 +72,18 @@ pub fn scope(name: &str) -> u32 {
     unsafe { libc::if_nametoindex(name.as_ptr()) }
 }
 
+/// The name of the network interface `index`, for the `%` part of an IPv6 address.
+pub fn scope_name(index: u32) -> Option<String> {
+    let mut name = [0 as libc::c_char; libc::IF_NAMESIZE];
+    // SAFETY: `name` has the `IF_NAMESIZE` bytes the call writes into.
+    if unsafe { libc::if_indextoname(index, name.as_mut_ptr()) }.is_null() {
+        return None;
+    }
+    // SAFETY: it ends with a NUL, which the call wrote.
+    let name = unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) };
+    name.to_str().ok().map(str::to_string)
+}
+
 /// Takes over the open descriptor `fd`, which whoever gives the number leaves to the caller, as
 /// `uv_tcp_open` does.
 pub fn adopt(fd: i32) -> io::Result<OwnedFd> {

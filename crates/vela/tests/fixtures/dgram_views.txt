@@ -1,0 +1,14 @@
+true true
+sent null 9
+strings "foobarbaz" 9
+sent null 4
+Int8Array "hi!?" 4
+sent null 2
+part of a Uint16Array "ok" 2
+sent null 2
+DataView "i!" 2
+sent null 8
+mixed list "ahi!?!?z" 8
+sent null 0
+empty list "" 0
+closed

@@ -144,7 +144,7 @@ pub(crate) fn handle_type(fd: i32) -> u8 {
 }
 
 /// `uv_ip4_addr` and `uv_ip6_addr`.
-fn address(host: &str, port: f64) -> Result<SocketAddr, i32> {
+pub(crate) fn address(host: &str, port: f64) -> Result<SocketAddr, i32> {
     let port = port as u16;
     let (ip, scope) = host.split_once('%').unwrap_or((host, ""));
     match ip.parse::<IpAddr>() {
@@ -721,7 +721,20 @@ fn option(id: f64, set: impl FnOnce(BorrowedFd<'_>) -> rustix::io::Result<()>) -
     call(id, |stream| set(stream.fd()?).map_err(code))
 }
 
-type Name = (f64, String, String, f64);
+pub(crate) type Name = (f64, String, String, f64);
+
+/// What `getsockname`, `getpeername` and a datagram's `rinfo` say of an address, as Node's
+/// `AddressToJS`: an IPv6 address of one interface names it after a `%`.
+pub(crate) fn named(address: SocketAddr) -> Name {
+    let ip = match address {
+        SocketAddr::V6(v6) if v6.scope_id() != 0 => {
+            let scope = v6.scope_id();
+            format!("{}%{}", v6.ip(), socket::scope_name(scope).unwrap_or_else(|| scope.to_string()))
+        }
+        _ => address.ip().to_string(),
+    };
+    (0.0, ip, family_name(&address), f64::from(address.port()))
+}
 
 fn name(id: f64, of: impl FnOnce(BorrowedFd<'_>) -> rustix::io::Result<Option<SocketAddr>>) -> Name {
     let found = NET.with_borrow_mut(|net| {
@@ -732,13 +745,7 @@ fn name(id: f64, of: impl FnOnce(BorrowedFd<'_>) -> rustix::io::Result<Option<So
         of(stream.fd().map_err(|_| uv_error(EINVAL).0)?).map_err(code)
     });
     match found {
-        Ok(Some(address)) => {
-            let ip = match address {
-                SocketAddr::V6(v6) if v6.scope_id() != 0 => format!("{}%{}", v6.ip(), v6.scope_id()),
-                _ => address.ip().to_string(),
-            };
-            (0.0, ip, family_name(&address), f64::from(address.port()))
-        }
+        Ok(Some(address)) => named(address),
         Ok(None) => (0.0, String::new(), String::new(), 0.0),
         Err(error) => (f64::from(error), String::new(), String::new(), 0.0),
     }

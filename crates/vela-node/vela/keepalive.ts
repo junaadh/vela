@@ -7,6 +7,10 @@ export class KeepAlive {
   #refed = true;
   #inflight = 0;
 
+  hasRef(): boolean {
+    return this.#refed;
+  }
+
   ref(): void {
     if (this.#refed) return;
     this.#refed = true;

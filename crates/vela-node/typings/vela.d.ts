@@ -893,31 +893,51 @@ declare module 'vela:node/processes' {
 }
 
 declare module 'vela:node/dgram' {
+  export function open(): number;
+  export function close(id: number): void;
+  export function fd(id: number): number;
+  export function adopt(id: number, fd: number): number;
   export function bind(
-    family: number,
-    host: string,
-    port: number,
-  ): [number, number, string, string, number];
-  export function recv(id: number): Promise<[number, Uint8Array, string, string, number]>;
-  export function send(
     id: number,
-    data: Uint8Array,
+    v6: boolean,
     host: string,
     port: number,
-  ): Promise<[number, number]>;
+    flags: number,
+  ): number;
   export function connect(
     id: number,
+    v6: boolean,
     host: string,
     port: number,
-  ): [number, string, string, number];
+  ): number;
   export function disconnect(id: number): number;
-  export function close(id: number): void;
-  export function setBroadcast(id: number, flag: boolean): number;
+  export function send(
+    id: number,
+    v6: boolean,
+    bytes: Uint8Array,
+    host: string,
+    port: number,
+  ): number;
+  export function writable(id: number): Promise<void>;
+  export function recvStart(id: number, v6: boolean): number;
+  export function recv(id: number, started: number): Promise<[number, Uint8Array, string, string, number]>;
+  export function recvStop(id: number): void;
+  export function sockname(id: number): [number, string, string, number];
+  export function peername(id: number): [number, string, string, number];
+  export function setBroadcast(id: number, on: boolean): number;
   export function setTTL(id: number, ttl: number): number;
   export function setMulticastTTL(id: number, ttl: number): number;
-  export function setMulticastLoopback(id: number, flag: boolean): number;
-  export function addMembership(id: number, multicast: string, iface: string): number;
-  export function dropMembership(id: number, multicast: string, iface: string): number;
+  export function setMulticastLoopback(id: number, on: boolean): number;
+  export function setMulticastInterface(id: number, address: string): number;
+  export function membership(id: number, join: boolean, group: string, address?: string): number;
+  export function sourceMembership(
+    id: number,
+    join: boolean,
+    source: string,
+    group: string,
+    address?: string,
+  ): number;
+  export function bufferSize(id: number, size: number, receive: boolean): [number, number];
 }
 
 declare module 'vela:node/dns' {
@@ -1269,4 +1289,3 @@ declare module 'vela:node/fs_watch' {
   export function next(id: number): Promise<string[]>;
   export function stop(id: number): void;
 }
-

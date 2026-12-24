@@ -4,7 +4,7 @@
 // host-backed ones tests stub.
 
 import { cares } from 'node:internal/dns/cares';
-import { UDP } from 'node:internal/dgram';
+import udpWrap from 'vela:node/udp_wrap';
 import { constants as http2Constants, Http2Session, Http2Stream } from 'node:internal/http2/core';
 import { nghttp2ErrorString } from 'node:internal/http2/util';
 import pipeWrap from 'vela:node/pipe_wrap';
@@ -31,7 +31,6 @@ process.emitWarning(
   'internal/test/binding',
 );
 
-const udpWrap = { UDP };
 const http2Binding = { Http2Session, Http2Stream, constants: http2Constants, nghttp2ErrorString };
 
 let uv: object | undefined;

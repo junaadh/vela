@@ -1524,6 +1524,18 @@ fn date_ranges_and_calendars_are_nodes() {
     }
 }
 
+/// `node:dgram` over its handle: order, errors and sizes. The expected output is Node's.
+#[test]
+fn datagram_sockets_behave_as_in_node() {
+    fixture_agrees("dgram_port", include_str!("fixtures/dgram_port.txt"));
+}
+
+/// The expected output is Node's.
+#[test]
+fn dgram_sends_every_view_and_binds_with_only_a_callback() {
+    fixture_agrees("dgram_views", include_str!("fixtures/dgram_views.txt"));
+}
+
 /// `access` and `copyFile` modes, recursive `readdir` names and a failed write. The expected
 /// output is Node's.
 #[test]
