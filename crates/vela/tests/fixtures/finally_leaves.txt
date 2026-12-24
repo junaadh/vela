@@ -1,0 +1,7 @@
+return in a switch, break f0 6
+return in a loop, break f0 6
+return in a loop, continue f0,f1,f2 1
+break in a switch, continue d,f0,f1,d,f2 6
+labelled f01,f11,after,f21 6
+nested a,b,c,a,b,c s
+throw in a switch, break f0 6

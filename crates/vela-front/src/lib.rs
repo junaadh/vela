@@ -5831,8 +5831,9 @@ struct Loop {
 /// An open `try` region, or a `for...of` loop's iterator that `break` and `return` close.
 struct TryRegion {
     /// Lowered again on every path that leaves the region.
-    /// With how many scopes were open outside the `try`: what its names mean.
-    finally: Option<(ast::BlockStmt, usize)>,
+    /// With how many scopes and loops were open outside the `try`: what its names mean, and
+    /// where its `break` goes.
+    finally: Option<(ast::BlockStmt, usize, usize)>,
     /// The loop's iterator, which leaving the region closes.
     close: Option<Close>,
 }
@@ -7426,7 +7427,7 @@ impl<'a> Builder<'a> {
         let after = self.block();
         self.emit(Op::TryEnter(handler, true));
         self.tries.push(TryRegion {
-            finally: Some((finally.clone(), self.scopes.len())),
+            finally: Some((finally.clone(), self.scopes.len(), self.loops.len())),
             close: None,
         });
         let result = body(self);
@@ -7470,10 +7471,12 @@ impl<'a> Builder<'a> {
             }
             if let Some((finally, scopes)) = &region.finally {
                 self.live.clear();
-                // Not the bindings of the code that leaves.
+                // Not the bindings and loops of the code that leaves.
                 let inner = self.scopes.split_off(*scopes);
+                let left = self.loops.split_off(*loops);
                 result = self.finally_statements(finally);
                 self.scopes.extend(inner);
+                self.loops.extend(left);
             }
             left.push(region);
             if result.is_err() {
