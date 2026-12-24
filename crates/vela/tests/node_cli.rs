@@ -1100,6 +1100,13 @@ fn a_frame_that_waits_holds_nothing_of_earlier_calls() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/suspended_frames.txt"), "{output:?}");
 }
 
+/// The expected output is Node's.
+#[test]
+fn a_collection_frees_what_variables_let_go_of() {
+    let output = vela().args(["--expose-gc", "tests/fixtures/gc_releases.cjs"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/gc_releases.txt"), "{output:?}");
+}
+
 /// Names that classic scripts of one global, and eval code, declare twice: Node's output.
 #[test]
 fn scripts_check_what_is_declared() {

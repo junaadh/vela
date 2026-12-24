@@ -336,6 +336,12 @@ impl<'a> Cx<'a> {
         result
     }
 
+    /// The program can ask for a collection and see what it frees: calls no longer leave
+    /// behind what earlier ones held.
+    pub fn expose_collection(&mut self) {
+        self.program.clear_variables();
+    }
+
     /// Collect at the safe point immediately after returning from the host.
     pub fn request_collection(&mut self) {
         self.vm.heap.request_collection();

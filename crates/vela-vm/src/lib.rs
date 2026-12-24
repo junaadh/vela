@@ -531,6 +531,8 @@ pub struct Program {
     /// `funcs`. The rest of both was loaded at runtime.
     own_code: usize,
     own_funcs: usize,
+    /// Whether a call clears every variable (see [Program::clear_variables]).
+    clears: Cell<bool>,
     /// Whether no run has loaded code into it yet. One run's code names that run's heap, so
     /// a second run keeps what it loads apart.
     open: Cell<bool>,
@@ -982,6 +984,7 @@ impl Program {
                 dyn_strs: Table::with_room(room(room::STRS, first.strs.len()))?,
                 own_code: TRAMPOLINE_CODE,
                 own_funcs: 0,
+                clears: Cell::new(false),
                 open: Cell::new(false),
                 filled: Cell::new(TRAMPOLINE_CODE),
                 files: Default::default(),
@@ -1028,6 +1031,9 @@ impl Program {
         self.bigints.push_all(added.bigints);
         self.imports.push_all(added.imports);
         self.dyn_strs.push_all(added.strs);
+        if self.clears.get() {
+            added.funcs.iter_mut().for_each(FuncInfo::clear_variables);
+        }
         added.debug.shrink();
         self.files.borrow_mut().push((start as u32, added.debug));
         let here = added.funcs.iter().filter(|info| info.entry != FuncInfo::LATER);
@@ -1038,6 +1044,18 @@ impl Program {
             self.funcs[local as usize].set(info);
         }
         self.funcs.push_all(added.funcs.into_iter().map(Cell::new).collect());
+    }
+
+    /// From now on a call clears all of the function's variables, not only those something
+    /// may read before they are set: what earlier calls left there is no longer held. For
+    /// programs that can ask for a collection and see what it frees.
+    pub(crate) fn clear_variables(&self) {
+        self.clears.set(true);
+        for cell in self.funcs.iter() {
+            let mut info = cell.get();
+            info.clear_variables();
+            cell.set(info);
+        }
     }
 
     /// The function holding `pc`, by its place in `funcs`. Functions compiled late are out of
@@ -1120,6 +1138,7 @@ impl Program {
             dyn_strs: Table::growing(Vec::new(), room::STRS),
             own_code,
             own_funcs,
+            clears: Cell::new(false),
             open: Cell::new(true),
             filled: Cell::new(own_code),
             files: Default::default(),

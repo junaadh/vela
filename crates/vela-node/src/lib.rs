@@ -369,6 +369,7 @@ pub fn install(registry: &mut Registry) {
             std::thread::sleep(std::time::Duration::from_millis(u64::from(ms)));
         }))
         .and_then(|module| module.function("requestGC", |cx: &mut Cx| cx.request_collection()))
+        .and_then(|module| module.function("exposeGC", |cx: &mut Cx| cx.expose_collection()))
         .and_then(|module| {
             module.function("evalSource", |_: &mut Cx| -> Option<String> {
                 EXEC_ARGV.get().and_then(|(_, eval)| eval.clone())

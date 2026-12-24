@@ -511,6 +511,11 @@ pub(crate) struct FuncInfo {
 }
 
 impl FuncInfo {
+    /// Has a call clear all the function's variables.
+    pub(crate) fn clear_variables(&mut self) {
+        self.cleared = self.cleared.max(self.locals);
+    }
+
     /// The `entry` of a function whose code comes when it is first called (see
     /// [crate::late]).
     pub(crate) const LATER: u32 = u32::MAX;
@@ -3850,7 +3855,13 @@ fn dead_stores(
                         now[word] |= bit;
                         continue;
                     }
-                    let dead = now[word] & bit == 0 && !captured[local as usize] && !used(instruction.dst);
+                    // `x = null` lets go of what `x` held.
+                    let releases = matches!(instruction.op, Op::LocalSet(_, src) | Op::TypedSet(_, src)
+                        if i.checked_sub(1).is_some_and(|made| {
+                            let made = &block.instructions[made];
+                            made.dst == src && matches!(made.op, Op::Null | Op::Undefined)
+                        }));
+                    let dead = now[word] & bit == 0 && !captured[local as usize] && !used(instruction.dst) && !releases;
                     now[word] &= !bit | caught[word];
                     if !last || !dead {
                         continue;

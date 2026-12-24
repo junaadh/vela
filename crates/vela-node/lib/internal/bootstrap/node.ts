@@ -29,6 +29,7 @@ import {
   envFiles,
   evalSource,
   execArgv,
+  exposeGC,
   requestGC,
   chdir as hostChdir,
   cwd,
@@ -409,6 +410,7 @@ if (getOptionValue('--throw-deprecation')) defineValue('throwDeprecation', true)
 const stackLimit = getOptionValue('--stack-trace-limit');
 if (typeof stackLimit === 'number') Error.stackTraceLimit = stackLimit;
 if (getOptionValue('--expose-gc')) {
+  exposeGC();
   ObjectDefineProperty(globalThis, 'gc', {
     enumerable: true, writable: true, configurable: false,
     value: function gc(options?: { execution?: string }): void | Promise<void> {

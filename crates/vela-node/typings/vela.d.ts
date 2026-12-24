@@ -36,6 +36,8 @@ declare module 'vela:node/process' {
   export function nodeOptions(): string[];
   export function sleep(ms: number): void;
   export function requestGC(): void;
+  /** Has calls clear every variable, so that a collection frees what a program can see it free. */
+  export function exposeGC(): void;
   /** What the event loop did: iterations, events, and events that waited for it. */
   export function loopMetrics(): [number, number, number];
   /**
