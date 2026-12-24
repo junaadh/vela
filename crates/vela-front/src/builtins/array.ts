@@ -469,7 +469,7 @@ class Array<T> {
           } catch (error) {
             // Closed as an async iterator is, which waits for what `return` gives.
             try {
-              const close = iterator.return as unknown;
+              const close = (iterator as unknown as Properties).return;
               if (close !== undefined && close !== null) {
                 await (__vela_call(close, iterator) as Properties).value;
               }
