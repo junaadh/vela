@@ -19,6 +19,7 @@ mod handles;
 mod http2;
 mod http_parser;
 pub mod net;
+mod path;
 mod pkcs12;
 mod process_wrap;
 mod signal;
@@ -545,6 +546,7 @@ pub fn install(registry: &mut Registry) {
         .expect("vela:node/errors registers once");
     install_os(registry);
     buffer::install(registry);
+    path::install(registry);
     process_wrap::install(registry);
     crypto::install(registry);
     dgram::install(registry);

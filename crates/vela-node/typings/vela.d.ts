@@ -326,6 +326,11 @@ interface VelaUVContext {
   syscall?: string;
 }
 
+declare module 'vela:node/path' {
+  /** Node's function of this name in lib/path.js; `windows` for both separators and `\\` between segments. */
+  export function normalizeString(path: string, allowAboveRoot: boolean, windows: boolean): string;
+}
+
 declare module 'vela:node/os' {
   /** Node's `internalBinding('constants').os.signals`: name to number. */
   export function signals(): Record<string, number>;

@@ -716,6 +716,16 @@ impl<'a> Cx<'a> {
         Ok(JsString(self.handle(val)))
     }
 
+    /// The code units of `string` from `start` to `end`: a view of it when it is long.
+    pub fn substring(&mut self, string: JsString, start: usize, end: usize) -> Result<JsString, Throw> {
+        let V::Str(s) = self.val(string)?.unpack() else {
+            unreachable!("a JsString holds a string")
+        };
+        let end = end.min(units(self.program.pool(), &self.vm.heap, s).len());
+        let val = self.vm.heap.substring(self.program.pool(), s, start, end)?;
+        Ok(JsString(self.handle(val)))
+    }
+
     /// The string of `bytes`, each a code unit.
     pub fn string_from_latin1(&mut self, bytes: &[u8]) -> Result<JsString, Throw> {
         let val = self.heap().alloc_bytes(bytes)?;

@@ -1121,6 +1121,13 @@ fn string_objects_have_their_characters() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/string_wrappers.txt"), "{output:?}");
 }
 
+/// Hashes of every short path through what normalizes them, both kinds: Node's output.
+#[test]
+fn paths_normalize_as_in_node() {
+    let output = vela().arg("tests/fixtures/path_normalize.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/path_normalize.txt"), "{output:?}");
+}
+
 /// Proxies where only ordinary objects were before: the expected output is Node's.
 #[test]
 fn a_proxy_runs_its_traps_at_a_place_that_met_plain_objects() {

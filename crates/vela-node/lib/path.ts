@@ -72,7 +72,6 @@ const {
   StringPrototypeCharCodeAt,
   StringPrototypeIncludes,
   StringPrototypeIndexOf,
-  StringPrototypeLastIndexOf,
   StringPrototypeRepeat,
   StringPrototypeReplace,
   StringPrototypeSlice,
@@ -101,6 +100,7 @@ import {
   getLazy,
 } from 'node:internal/util';
 import { codes } from 'node:internal/errors';
+import { normalizeString } from 'vela:node/path';
 
 const lazyMatchGlobPattern = getLazy((): (path: string, pattern: string, windows: boolean) => boolean => {
   return (require('node:internal/fs/glob') as { match: (path: string, pattern: string, windows: boolean) => boolean }).match;
@@ -130,71 +130,6 @@ function isWindowsReservedName(path: string, colonIndex: number): boolean {
 function isWindowsDeviceRoot(code: number): boolean {
   return (code >= CHAR_UPPERCASE_A && code <= CHAR_UPPERCASE_Z) ||
          (code >= CHAR_LOWERCASE_A && code <= CHAR_LOWERCASE_Z);
-}
-
-// Resolves . and .. elements in a path with directory names
-function normalizeString(path: string, allowAboveRoot: boolean, separator: string, isPathSeparator: (code: number) => boolean): string {
-  let res = '';
-  let lastSegmentLength = 0;
-  let lastSlash = -1;
-  let dots = 0;
-  let code = 0;
-  for (let i = 0; i <= path.length; ++i) {
-    if (i < path.length)
-      code = StringPrototypeCharCodeAt(path, i);
-    else if (isPathSeparator(code))
-      break;
-    else
-      code = CHAR_FORWARD_SLASH;
-
-    if (isPathSeparator(code)) {
-      if (lastSlash === i - 1 || dots === 1) {
-        // NOOP
-      } else if (dots === 2) {
-        if (res.length < 2 || lastSegmentLength !== 2 ||
-            StringPrototypeCharCodeAt(res, res.length - 1) !== CHAR_DOT ||
-            StringPrototypeCharCodeAt(res, res.length - 2) !== CHAR_DOT) {
-          if (res.length > 2) {
-            const lastSlashIndex = res.length - lastSegmentLength - 1;
-            if (lastSlashIndex === -1) {
-              res = '';
-              lastSegmentLength = 0;
-            } else {
-              res = StringPrototypeSlice(res, 0, lastSlashIndex);
-              lastSegmentLength =
-                res.length - 1 - StringPrototypeLastIndexOf(res, separator);
-            }
-            lastSlash = i;
-            dots = 0;
-            continue;
-          } else if (res.length !== 0) {
-            res = '';
-            lastSegmentLength = 0;
-            lastSlash = i;
-            dots = 0;
-            continue;
-          }
-        }
-        if (allowAboveRoot) {
-          res += res.length > 0 ? `${separator}..` : '..';
-          lastSegmentLength = 2;
-        }
-      } else {
-        if (res.length > 0)
-          res += `${separator}${StringPrototypeSlice(path, lastSlash + 1, i)}`;
-        else
-          res = StringPrototypeSlice(path, lastSlash + 1, i);
-        lastSegmentLength = i - lastSlash - 1;
-      }
-      lastSlash = i;
-      dots = 0;
-    } else if (code === CHAR_DOT && dots !== -1) {
-      ++dots;
-    } else {
-      dots = -1;
-    }
-  }
-  return res;
 }
 
 function formatExt(ext: string | undefined): string {
@@ -379,8 +314,7 @@ const win32: PlatformPath = {
     // fails)
 
     // Normalize the tail path
-    resolvedTail = normalizeString(resolvedTail, !resolvedAbsolute, '\\',
-                                   isPathSeparator);
+    resolvedTail = normalizeString(resolvedTail, !resolvedAbsolute, true);
 
     return resolvedAbsolute ?
       `${resolvedDevice}\\${resolvedTail}` :
@@ -488,8 +422,7 @@ const win32: PlatformPath = {
     }
 
     let tail = rootEnd < len ?
-      normalizeString(StringPrototypeSlice(path, rootEnd),
-                      !isAbsolute, '\\', isPathSeparator) :
+      normalizeString(StringPrototypeSlice(path, rootEnd), !isAbsolute, true) :
       '';
     if (tail.length === 0 && !isAbsolute)
       tail = '.';
@@ -1320,8 +1253,7 @@ const posix: PlatformPath = {
     // handle relative paths to be safe (might happen when process.cwd() fails)
 
     // Normalize the path
-    resolvedPath = normalizeString(resolvedPath, !resolvedAbsolute, '/',
-                                   isPosixPathSeparator);
+    resolvedPath = normalizeString(resolvedPath, !resolvedAbsolute, false);
 
     if (resolvedAbsolute) {
       return `/${resolvedPath}`;
@@ -1343,7 +1275,7 @@ const posix: PlatformPath = {
     const trailingSeparator = path[path.length - 1] === '/';
 
     // Normalize the path
-    path = normalizeString(path, !isAbsolute, '/', isPosixPathSeparator);
+    path = normalizeString(path, !isAbsolute, false);
 
     if (path.length === 0) {
       if (isAbsolute)
