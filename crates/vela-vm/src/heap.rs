@@ -644,7 +644,9 @@ pub(super) const BUFFER_CTOR: usize = 139;
 pub(super) const FAST_BUFFER_PROTO: usize = 140;
 pub(super) const FAST_BUFFER_CTOR: usize = 141;
 pub(super) const BUFFER_POOL_STATE: usize = 142;
-const INTRINSICS: usize = 143;
+/// What `Promise.withResolvers()` returns.
+pub(super) const PLAIN_RESOLVERS: usize = 143;
+const INTRINSICS: usize = 144;
 /// The most bytes `concat_few` joins on the stack.
 const FEW: usize = 96;
 

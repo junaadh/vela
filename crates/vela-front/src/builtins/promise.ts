@@ -783,6 +783,9 @@ class Promise<T> {
     return capability.promise;
   }
   static withResolvers(): { promise: unknown; resolve: unknown; reject: unknown } {
+    if (!isObject(this)) {
+      throw new TypeError("Promise.withResolvers called on non-object");
+    }
     const capability = newPromiseCapability(this, true);
     return { promise: capability.promise, resolve: capability.resolve, reject: capability.reject };
   }

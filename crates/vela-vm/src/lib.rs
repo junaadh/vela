@@ -5433,6 +5433,7 @@ impl Vm {
                 let arg = if argc > 0 { self.regs[top] } else { Val::UNDEFINED };
                 return Ok(self.heap.promise_call_resolving(captures, arg, entry.direct == Direct::PromiseRejectFn));
             }
+            Direct::PromiseWithResolvers => return self.heap.promise_with_resolvers(this, self.current_realm),
             _ => {}
         }
         if let Some(leaf) = entry.leaf {

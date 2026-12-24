@@ -1427,6 +1427,12 @@ fn views_follow_their_buffer() {
     fixture_agrees("buffer_views", include_str!("fixtures/buffer_views.txt"));
 }
 
+/// The expected output is Node's.
+#[test]
+fn with_resolvers_makes_a_promise_and_its_functions() {
+    fixture_agrees("with_resolvers", include_str!("fixtures/with_resolvers.txt"));
+}
+
 /// Views compare by their bytes, whatever their size. The expected output is Node's.
 #[test]
 fn views_are_equal_by_their_bytes() {

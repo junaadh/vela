@@ -1,0 +1,40 @@
+{
+  promise: Promise { <pending> },
+  resolve: [Function (anonymous)],
+  reject: [Function (anonymous)]
+} {
+  promise: {
+    value: Promise { <pending> },
+    writable: true,
+    enumerable: true,
+    configurable: true
+  },
+  resolve: {
+    value: [Function (anonymous)],
+    writable: true,
+    enumerable: true,
+    configurable: true
+  },
+  reject: {
+    value: [Function (anonymous)],
+    writable: true,
+    enumerable: true,
+    configurable: true
+  }
+} true
+true 1 1 false TypeError: made.resolve is not a constructor
+[ 'promise', 'resolve', 'reject', 'extra' ] [ 'promise', 'resolve', 'reject' ]
+true Mine
+TypeError: Promise.withResolvers called on non-object
+TypeError: #<Object> is not a constructor
+TypeError: Promise.withResolvers called on non-object
+TypeError: () => {} is not a constructor
+[ 'function', 'other' ]
+true true [ 'promise', 'resolve', 'reject' ]
+undefined undefined undefined 1
+no
+TypeError: Chaining cycle detected for promise #<Promise>
+[ 'then', 'tick 1', 'thenable', 'tick 2', 'promise', 'tick 3' ]
+1 hooked
+833000
+unhandled last true

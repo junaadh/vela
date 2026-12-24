@@ -1135,6 +1135,20 @@ impl Heap {
         Ok(Some((cell_val, resolve, reject)))
     }
 
+    /// `Promise.withResolvers()` on `class`; `None` as for [promise_resolving](Self::promise_resolving)
+    /// and for another class.
+    pub(crate) fn promise_with_resolvers(&mut self, class: Val, realm: Val) -> Result<Option<Val>, RunError> {
+        if class != self.promises.class || self.promises.hooked || realm != Val::UNDEFINED {
+            return Ok(None);
+        }
+        let promise = self.new_promise()?;
+        let Some((_, resolve, reject)) = self.promise_resolving(promise, realm)? else {
+            return Ok(None);
+        };
+        let out = self.new_object(3)?;
+        Ok(self.fill(out, self.intrinsics[super::PLAIN_RESOLVERS], &[promise, resolve, reject])?.then_some(out))
+    }
+
     /// Direct call of a `resolvingFunctions` arrow: returns `Some(undefined)` when handled
     /// without JavaScript, else `None` so the arrow's JS body runs.
     pub(crate) fn promise_call_resolving(&mut self, captures: Option<ClosureRec>, arg: Val, rejected: bool) -> Option<Val> {

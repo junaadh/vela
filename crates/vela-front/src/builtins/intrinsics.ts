@@ -80,6 +80,7 @@ __vela_native("setIntrinsic", 107, setArrayLength);
 __vela_native("setIntrinsic", 108, primitiveSlot);
 __vela_native("setIntrinsic", 109, regexpMatcher);
 __vela_native("setIntrinsic", 122, { value: undefined, writable: true, enumerable: true, configurable: true });
+__vela_native("setIntrinsic", 143, { promise: undefined, resolve: undefined, reject: undefined });
 __vela_native("setIntrinsic", 123, { get: undefined, set: undefined, enumerable: true, configurable: true });
 __vela_native("setIntrinsic", 124, new WeakRef({}));
 __vela_native("setIntrinsic", 125, weakRefTarget);
@@ -371,5 +372,6 @@ const directFunctions: unknown[] = [
   Object.create,
   Object.getOwnPropertyDescriptor(TypedArray.prototype, "buffer")?.get,
   ArrayBuffer.prototype.transfer,
+  Promise.withResolvers,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);
