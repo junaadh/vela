@@ -1113,6 +1113,13 @@ fn subtle_crypto_wraps_and_tells_what_it_supports() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/subtle_crypto.txt"), "{output:?}");
 }
 
+/// Which usages each algorithm's keys can have, and that a key does only what it was made
+/// for, whatever is written over its properties. The expected output is Node's.
+#[test]
+fn subtle_crypto_holds_a_key_to_its_usages() {
+    fixture_agrees("webcrypto_usages", include_str!("fixtures/webcrypto_usages.txt"));
+}
+
 /// The expected output is Node's.
 #[test]
 fn string_methods_have_nodes_lengths_and_names() {

@@ -1,0 +1,313 @@
+AES-GCM generate none SyntaxError 12 Usages cannot be empty when creating a key.
+AES-GCM generate encrypt secret encrypt
+AES-GCM generate decrypt secret decrypt
+AES-GCM generate sign SyntaxError 12 Unsupported key usage for AES-GCM key
+AES-GCM generate verify SyntaxError 12 Unsupported key usage for AES-GCM key
+AES-GCM generate deriveKey SyntaxError 12 Unsupported key usage for AES-GCM key
+AES-GCM generate deriveBits SyntaxError 12 Unsupported key usage for AES-GCM key
+AES-GCM generate wrapKey secret wrapKey
+AES-GCM generate unwrapKey secret unwrapKey
+AES-CBC generate none SyntaxError 12 Usages cannot be empty when creating a key.
+AES-CBC generate encrypt secret encrypt
+AES-CBC generate decrypt secret decrypt
+AES-CBC generate sign SyntaxError 12 Unsupported key usage for AES-CBC key
+AES-CBC generate verify SyntaxError 12 Unsupported key usage for AES-CBC key
+AES-CBC generate deriveKey SyntaxError 12 Unsupported key usage for AES-CBC key
+AES-CBC generate deriveBits SyntaxError 12 Unsupported key usage for AES-CBC key
+AES-CBC generate wrapKey secret wrapKey
+AES-CBC generate unwrapKey secret unwrapKey
+AES-CTR generate none SyntaxError 12 Usages cannot be empty when creating a key.
+AES-CTR generate encrypt secret encrypt
+AES-CTR generate decrypt secret decrypt
+AES-CTR generate sign SyntaxError 12 Unsupported key usage for AES-CTR key
+AES-CTR generate verify SyntaxError 12 Unsupported key usage for AES-CTR key
+AES-CTR generate deriveKey SyntaxError 12 Unsupported key usage for AES-CTR key
+AES-CTR generate deriveBits SyntaxError 12 Unsupported key usage for AES-CTR key
+AES-CTR generate wrapKey secret wrapKey
+AES-CTR generate unwrapKey secret unwrapKey
+AES-KW generate none SyntaxError 12 Usages cannot be empty when creating a key.
+AES-KW generate encrypt SyntaxError 12 Unsupported key usage for AES-KW key
+AES-KW generate decrypt SyntaxError 12 Unsupported key usage for AES-KW key
+AES-KW generate sign SyntaxError 12 Unsupported key usage for AES-KW key
+AES-KW generate verify SyntaxError 12 Unsupported key usage for AES-KW key
+AES-KW generate deriveKey SyntaxError 12 Unsupported key usage for AES-KW key
+AES-KW generate deriveBits SyntaxError 12 Unsupported key usage for AES-KW key
+AES-KW generate wrapKey secret wrapKey
+AES-KW generate unwrapKey secret unwrapKey
+HMAC generate none SyntaxError 12 Usages cannot be empty when creating a key.
+HMAC generate encrypt SyntaxError 12 Unsupported key usage for HMAC key
+HMAC generate decrypt SyntaxError 12 Unsupported key usage for HMAC key
+HMAC generate sign secret sign
+HMAC generate verify secret verify
+HMAC generate deriveKey SyntaxError 12 Unsupported key usage for HMAC key
+HMAC generate deriveBits SyntaxError 12 Unsupported key usage for HMAC key
+HMAC generate wrapKey SyntaxError 12 Unsupported key usage for HMAC key
+HMAC generate unwrapKey SyntaxError 12 Unsupported key usage for HMAC key
+RSA-OAEP generate none SyntaxError 12 Usages cannot be empty when creating a key.
+RSA-OAEP generate encrypt SyntaxError 12 Usages cannot be empty when creating a key.
+RSA-OAEP generate decrypt  / decrypt
+RSA-OAEP generate sign SyntaxError 12 Unsupported key usage for RSA-OAEP key
+RSA-OAEP generate verify SyntaxError 12 Unsupported key usage for RSA-OAEP key
+RSA-OAEP generate deriveKey SyntaxError 12 Unsupported key usage for RSA-OAEP key
+RSA-OAEP generate deriveBits SyntaxError 12 Unsupported key usage for RSA-OAEP key
+RSA-OAEP generate wrapKey SyntaxError 12 Usages cannot be empty when creating a key.
+RSA-OAEP generate unwrapKey  / unwrapKey
+RSA-PSS generate none SyntaxError 12 Usages cannot be empty when creating a key.
+RSA-PSS generate encrypt SyntaxError 12 Unsupported key usage for RSA-PSS key
+RSA-PSS generate decrypt SyntaxError 12 Unsupported key usage for RSA-PSS key
+RSA-PSS generate sign  / sign
+RSA-PSS generate verify SyntaxError 12 Usages cannot be empty when creating a key.
+RSA-PSS generate deriveKey SyntaxError 12 Unsupported key usage for RSA-PSS key
+RSA-PSS generate deriveBits SyntaxError 12 Unsupported key usage for RSA-PSS key
+RSA-PSS generate wrapKey SyntaxError 12 Unsupported key usage for RSA-PSS key
+RSA-PSS generate unwrapKey SyntaxError 12 Unsupported key usage for RSA-PSS key
+RSASSA-PKCS1-v1_5 generate none SyntaxError 12 Usages cannot be empty when creating a key.
+RSASSA-PKCS1-v1_5 generate encrypt SyntaxError 12 Unsupported key usage for RSASSA-PKCS1-v1_5 key
+RSASSA-PKCS1-v1_5 generate decrypt SyntaxError 12 Unsupported key usage for RSASSA-PKCS1-v1_5 key
+RSASSA-PKCS1-v1_5 generate sign  / sign
+RSASSA-PKCS1-v1_5 generate verify SyntaxError 12 Usages cannot be empty when creating a key.
+RSASSA-PKCS1-v1_5 generate deriveKey SyntaxError 12 Unsupported key usage for RSASSA-PKCS1-v1_5 key
+RSASSA-PKCS1-v1_5 generate deriveBits SyntaxError 12 Unsupported key usage for RSASSA-PKCS1-v1_5 key
+RSASSA-PKCS1-v1_5 generate wrapKey SyntaxError 12 Unsupported key usage for RSASSA-PKCS1-v1_5 key
+RSASSA-PKCS1-v1_5 generate unwrapKey SyntaxError 12 Unsupported key usage for RSASSA-PKCS1-v1_5 key
+ECDSA generate none SyntaxError 12 Usages cannot be empty when creating a key.
+ECDSA generate encrypt SyntaxError 12 Unsupported key usage for ECDSA key
+ECDSA generate decrypt SyntaxError 12 Unsupported key usage for ECDSA key
+ECDSA generate sign  / sign
+ECDSA generate verify SyntaxError 12 Usages cannot be empty when creating a key.
+ECDSA generate deriveKey SyntaxError 12 Unsupported key usage for ECDSA key
+ECDSA generate deriveBits SyntaxError 12 Unsupported key usage for ECDSA key
+ECDSA generate wrapKey SyntaxError 12 Unsupported key usage for ECDSA key
+ECDSA generate unwrapKey SyntaxError 12 Unsupported key usage for ECDSA key
+Ed25519 generate none SyntaxError 12 Usages cannot be empty when creating a key.
+Ed25519 generate encrypt SyntaxError 12 Unsupported key usage for Ed25519 key
+Ed25519 generate decrypt SyntaxError 12 Unsupported key usage for Ed25519 key
+Ed25519 generate sign  / sign
+Ed25519 generate verify SyntaxError 12 Usages cannot be empty when creating a key.
+Ed25519 generate deriveKey SyntaxError 12 Unsupported key usage for Ed25519 key
+Ed25519 generate deriveBits SyntaxError 12 Unsupported key usage for Ed25519 key
+Ed25519 generate wrapKey SyntaxError 12 Unsupported key usage for Ed25519 key
+Ed25519 generate unwrapKey SyntaxError 12 Unsupported key usage for Ed25519 key
+AES-GCM import none SyntaxError 12 Usages cannot be empty when importing a secret key.
+AES-GCM import encrypt secret encrypt
+AES-GCM import decrypt secret decrypt
+AES-GCM import sign SyntaxError 12 Unsupported key usage for AES-GCM key
+AES-GCM import verify SyntaxError 12 Unsupported key usage for AES-GCM key
+AES-GCM import deriveKey SyntaxError 12 Unsupported key usage for AES-GCM key
+AES-GCM import deriveBits SyntaxError 12 Unsupported key usage for AES-GCM key
+AES-GCM import wrapKey secret wrapKey
+AES-GCM import unwrapKey secret unwrapKey
+AES-CBC import none SyntaxError 12 Usages cannot be empty when importing a secret key.
+AES-CBC import encrypt secret encrypt
+AES-CBC import decrypt secret decrypt
+AES-CBC import sign SyntaxError 12 Unsupported key usage for AES-CBC key
+AES-CBC import verify SyntaxError 12 Unsupported key usage for AES-CBC key
+AES-CBC import deriveKey SyntaxError 12 Unsupported key usage for AES-CBC key
+AES-CBC import deriveBits SyntaxError 12 Unsupported key usage for AES-CBC key
+AES-CBC import wrapKey secret wrapKey
+AES-CBC import unwrapKey secret unwrapKey
+AES-CTR import none SyntaxError 12 Usages cannot be empty when importing a secret key.
+AES-CTR import encrypt secret encrypt
+AES-CTR import decrypt secret decrypt
+AES-CTR import sign SyntaxError 12 Unsupported key usage for AES-CTR key
+AES-CTR import verify SyntaxError 12 Unsupported key usage for AES-CTR key
+AES-CTR import deriveKey SyntaxError 12 Unsupported key usage for AES-CTR key
+AES-CTR import deriveBits SyntaxError 12 Unsupported key usage for AES-CTR key
+AES-CTR import wrapKey secret wrapKey
+AES-CTR import unwrapKey secret unwrapKey
+AES-KW import none SyntaxError 12 Usages cannot be empty when importing a secret key.
+AES-KW import encrypt SyntaxError 12 Unsupported key usage for AES-KW key
+AES-KW import decrypt SyntaxError 12 Unsupported key usage for AES-KW key
+AES-KW import sign SyntaxError 12 Unsupported key usage for AES-KW key
+AES-KW import verify SyntaxError 12 Unsupported key usage for AES-KW key
+AES-KW import deriveKey SyntaxError 12 Unsupported key usage for AES-KW key
+AES-KW import deriveBits SyntaxError 12 Unsupported key usage for AES-KW key
+AES-KW import wrapKey secret wrapKey
+AES-KW import unwrapKey secret unwrapKey
+HMAC import none SyntaxError 12 Usages cannot be empty when importing a secret key.
+HMAC import encrypt SyntaxError 12 Unsupported key usage for HMAC key
+HMAC import decrypt SyntaxError 12 Unsupported key usage for HMAC key
+HMAC import sign secret sign
+HMAC import verify secret verify
+HMAC import deriveKey SyntaxError 12 Unsupported key usage for HMAC key
+HMAC import deriveBits SyntaxError 12 Unsupported key usage for HMAC key
+HMAC import wrapKey SyntaxError 12 Unsupported key usage for HMAC key
+HMAC import unwrapKey SyntaxError 12 Unsupported key usage for HMAC key
+HKDF import none SyntaxError 12 Usages cannot be empty when importing a secret key.
+HKDF import encrypt SyntaxError 12 Unsupported key usage for a HKDF key
+HKDF import decrypt SyntaxError 12 Unsupported key usage for a HKDF key
+HKDF import sign SyntaxError 12 Unsupported key usage for a HKDF key
+HKDF import verify SyntaxError 12 Unsupported key usage for a HKDF key
+HKDF import deriveKey secret deriveKey
+HKDF import deriveBits secret deriveBits
+HKDF import wrapKey SyntaxError 12 Unsupported key usage for a HKDF key
+HKDF import unwrapKey SyntaxError 12 Unsupported key usage for a HKDF key
+PBKDF2 import none SyntaxError 12 Usages cannot be empty when importing a secret key.
+PBKDF2 import encrypt SyntaxError 12 Unsupported key usage for a PBKDF2 key
+PBKDF2 import decrypt SyntaxError 12 Unsupported key usage for a PBKDF2 key
+PBKDF2 import sign SyntaxError 12 Unsupported key usage for a PBKDF2 key
+PBKDF2 import verify SyntaxError 12 Unsupported key usage for a PBKDF2 key
+PBKDF2 import deriveKey secret deriveKey
+PBKDF2 import deriveBits secret deriveBits
+PBKDF2 import wrapKey SyntaxError 12 Unsupported key usage for a PBKDF2 key
+PBKDF2 import unwrapKey SyntaxError 12 Unsupported key usage for a PBKDF2 key
+not a list TypeError ERR_INVALID_ARG_TYPE Failed to execute 'importKey' on 'SubtleCrypto': 5th argument cannot be converted to sequence.
+no such usage TypeError ERR_INVALID_ARG_VALUE Failed to execute 'importKey' on 'SubtleCrypto': 5th argument[1] 'all' is not a valid enum value of type KeyUsage.
+no such usage generate TypeError ERR_INVALID_ARG_VALUE Failed to execute 'generateKey' on 'SubtleCrypto': 3rd argument[0] 'all' is not a valid enum value of type KeyUsage.
+no such usage unwrap TypeError ERR_INVALID_ARG_TYPE Failed to execute 'unwrapKey' on 'SubtleCrypto': 3rd argument is not of type CryptoKey.
+order and repeats secret encrypt|wrapKey
+derivation extractable SyntaxError 12 HKDF keys are not extractable
+RSA-OAEP spki none public 
+RSA-OAEP spki private usage SyntaxError 12 Unsupported key usage for RSA-OAEP key
+RSA-OAEP pkcs8 none SyntaxError 12 Usages cannot be empty when importing a private key.
+RSA-OAEP pkcs8 public usage SyntaxError 12 Unsupported key usage for RSA-OAEP key
+RSA-OAEP jwk private none SyntaxError 12 Usages cannot be empty when importing a private key.
+RSA-OAEP jwk public none public 
+RSA-OAEP getPublicKey private usage SyntaxError 12 Unsupported key usage for RSA-OAEP key
+RSA-OAEP locked pkcs8 InvalidAccessError 15 key is not extractable
+RSA-OAEP locked jwk InvalidAccessError 15 key is not extractable
+RSA-OAEP locked public ok
+ECDSA spki none public 
+ECDSA spki private usage SyntaxError 12 Unsupported key usage for ECDSA key
+ECDSA pkcs8 none SyntaxError 12 Usages cannot be empty when importing a private key.
+ECDSA pkcs8 public usage SyntaxError 12 Unsupported key usage for ECDSA key
+ECDSA jwk private none SyntaxError 12 Usages cannot be empty when importing a private key.
+ECDSA jwk public none public 
+ECDSA getPublicKey private usage SyntaxError 12 Unsupported key usage for ECDSA key
+ECDSA locked pkcs8 InvalidAccessError 15 key is not extractable
+ECDSA locked jwk InvalidAccessError 15 key is not extractable
+ECDSA locked public ok
+Ed25519 spki none public 
+Ed25519 spki private usage SyntaxError 12 Unsupported key usage for Ed25519 key
+Ed25519 pkcs8 none SyntaxError 12 Usages cannot be empty when importing a private key.
+Ed25519 pkcs8 public usage SyntaxError 12 Unsupported key usage for Ed25519 key
+Ed25519 jwk private none SyntaxError 12 Usages cannot be empty when importing a private key.
+Ed25519 jwk public none public 
+Ed25519 getPublicKey private usage SyntaxError 12 Unsupported key usage for Ed25519 key
+Ed25519 locked pkcs8 InvalidAccessError 15 key is not extractable
+Ed25519 locked jwk InvalidAccessError 15 key is not extractable
+Ed25519 locked public ok
+jwk key_ops DataError 0 Key operations and usage mismatch
+jwk key_ops repeated DataError 0 Duplicate key operation
+jwk key_ops enough secret encrypt
+jwk use DataError 0 Invalid JWK "use" Parameter
+jwk ext DataError 0 JWK "ext" Parameter and extractable mismatch
+jwk kty DataError 0 Invalid JWK "kty" Parameter
+jwk no k DataError 0 Invalid keyData
+encrypt gcm with gcm ok
+encrypt gcm with gcm encrypt only ok
+encrypt gcm with cbc InvalidAccessError 15 Key algorithm mismatch
+encrypt gcm with kw InvalidAccessError 15 Key algorithm mismatch
+encrypt gcm with hmac InvalidAccessError 15 Key algorithm mismatch
+encrypt gcm with hkdf InvalidAccessError 15 Key algorithm mismatch
+encrypt gcm with pbkdf2 InvalidAccessError 15 Key algorithm mismatch
+encrypt cbc with gcm InvalidAccessError 15 Key algorithm mismatch
+encrypt cbc with gcm encrypt only InvalidAccessError 15 Key algorithm mismatch
+encrypt cbc with cbc ok
+encrypt cbc with kw InvalidAccessError 15 Key algorithm mismatch
+encrypt cbc with hmac InvalidAccessError 15 Key algorithm mismatch
+encrypt cbc with hkdf InvalidAccessError 15 Key algorithm mismatch
+encrypt cbc with pbkdf2 InvalidAccessError 15 Key algorithm mismatch
+decrypt cbc with gcm InvalidAccessError 15 Key algorithm mismatch
+decrypt cbc with gcm encrypt only InvalidAccessError 15 Key algorithm mismatch
+decrypt cbc with cbc OperationError 0 The operation failed for an operation-specific reason
+decrypt cbc with kw InvalidAccessError 15 Key algorithm mismatch
+decrypt cbc with hmac InvalidAccessError 15 Key algorithm mismatch
+decrypt cbc with hkdf InvalidAccessError 15 Key algorithm mismatch
+decrypt cbc with pbkdf2 InvalidAccessError 15 Key algorithm mismatch
+encrypt kw with gcm NotSupportedError 9 Unrecognized algorithm name
+encrypt kw with gcm encrypt only NotSupportedError 9 Unrecognized algorithm name
+encrypt kw with cbc NotSupportedError 9 Unrecognized algorithm name
+encrypt kw with kw NotSupportedError 9 Unrecognized algorithm name
+encrypt kw with hmac NotSupportedError 9 Unrecognized algorithm name
+encrypt kw with hkdf NotSupportedError 9 Unrecognized algorithm name
+encrypt kw with pbkdf2 NotSupportedError 9 Unrecognized algorithm name
+sign hmac with gcm InvalidAccessError 15 Key algorithm mismatch
+sign hmac with gcm encrypt only InvalidAccessError 15 Key algorithm mismatch
+sign hmac with cbc InvalidAccessError 15 Key algorithm mismatch
+sign hmac with kw InvalidAccessError 15 Key algorithm mismatch
+sign hmac with hmac ok
+sign hmac with hkdf InvalidAccessError 15 Key algorithm mismatch
+sign hmac with pbkdf2 InvalidAccessError 15 Key algorithm mismatch
+verify hmac with gcm InvalidAccessError 15 Key algorithm mismatch
+verify hmac with gcm encrypt only InvalidAccessError 15 Key algorithm mismatch
+verify hmac with cbc InvalidAccessError 15 Key algorithm mismatch
+verify hmac with kw InvalidAccessError 15 Key algorithm mismatch
+verify hmac with hmac InvalidAccessError 15 Unable to use this key to verify
+verify hmac with hkdf InvalidAccessError 15 Key algorithm mismatch
+verify hmac with pbkdf2 InvalidAccessError 15 Key algorithm mismatch
+sign ed25519 with gcm InvalidAccessError 15 Key algorithm mismatch
+sign ed25519 with gcm encrypt only InvalidAccessError 15 Key algorithm mismatch
+sign ed25519 with cbc InvalidAccessError 15 Key algorithm mismatch
+sign ed25519 with kw InvalidAccessError 15 Key algorithm mismatch
+sign ed25519 with hmac InvalidAccessError 15 Key algorithm mismatch
+sign ed25519 with hkdf InvalidAccessError 15 Key algorithm mismatch
+sign ed25519 with pbkdf2 InvalidAccessError 15 Key algorithm mismatch
+bits hkdf with gcm InvalidAccessError 15 baseKey does not have deriveBits usage
+bits hkdf with gcm encrypt only InvalidAccessError 15 baseKey does not have deriveBits usage
+bits hkdf with cbc InvalidAccessError 15 baseKey does not have deriveBits usage
+bits hkdf with kw InvalidAccessError 15 baseKey does not have deriveBits usage
+bits hkdf with hmac InvalidAccessError 15 baseKey does not have deriveBits usage
+bits hkdf with hkdf ok
+bits hkdf with pbkdf2 InvalidAccessError 15 baseKey does not have deriveBits usage
+bits pbkdf2 with gcm InvalidAccessError 15 baseKey does not have deriveBits usage
+bits pbkdf2 with gcm encrypt only InvalidAccessError 15 baseKey does not have deriveBits usage
+bits pbkdf2 with cbc InvalidAccessError 15 baseKey does not have deriveBits usage
+bits pbkdf2 with kw InvalidAccessError 15 baseKey does not have deriveBits usage
+bits pbkdf2 with hmac InvalidAccessError 15 baseKey does not have deriveBits usage
+bits pbkdf2 with hkdf InvalidAccessError 15 Key algorithm mismatch
+bits pbkdf2 with pbkdf2 InvalidAccessError 15 baseKey does not have deriveBits usage
+key hkdf with gcm InvalidAccessError 15 baseKey does not have deriveKey usage
+key hkdf with gcm encrypt only InvalidAccessError 15 baseKey does not have deriveKey usage
+key hkdf with cbc InvalidAccessError 15 baseKey does not have deriveKey usage
+key hkdf with kw InvalidAccessError 15 baseKey does not have deriveKey usage
+key hkdf with hmac InvalidAccessError 15 baseKey does not have deriveKey usage
+key hkdf with hkdf InvalidAccessError 15 baseKey does not have deriveKey usage
+key hkdf with pbkdf2 InvalidAccessError 15 Key algorithm mismatch
+key pbkdf2 with gcm InvalidAccessError 15 baseKey does not have deriveKey usage
+key pbkdf2 with gcm encrypt only InvalidAccessError 15 baseKey does not have deriveKey usage
+key pbkdf2 with cbc InvalidAccessError 15 baseKey does not have deriveKey usage
+key pbkdf2 with kw InvalidAccessError 15 baseKey does not have deriveKey usage
+key pbkdf2 with hmac InvalidAccessError 15 baseKey does not have deriveKey usage
+key pbkdf2 with hkdf InvalidAccessError 15 baseKey does not have deriveKey usage
+key pbkdf2 with pbkdf2 ok
+key pbkdf2 none with gcm InvalidAccessError 15 baseKey does not have deriveKey usage
+key pbkdf2 none with gcm encrypt only InvalidAccessError 15 baseKey does not have deriveKey usage
+key pbkdf2 none with cbc InvalidAccessError 15 baseKey does not have deriveKey usage
+key pbkdf2 none with kw InvalidAccessError 15 baseKey does not have deriveKey usage
+key pbkdf2 none with hmac InvalidAccessError 15 baseKey does not have deriveKey usage
+key pbkdf2 none with hkdf InvalidAccessError 15 baseKey does not have deriveKey usage
+key pbkdf2 none with pbkdf2 SyntaxError 12 Usages cannot be empty when importing a secret key.
+key pbkdf2 sign with gcm InvalidAccessError 15 baseKey does not have deriveKey usage
+key pbkdf2 sign with gcm encrypt only InvalidAccessError 15 baseKey does not have deriveKey usage
+key pbkdf2 sign with cbc InvalidAccessError 15 baseKey does not have deriveKey usage
+key pbkdf2 sign with kw InvalidAccessError 15 baseKey does not have deriveKey usage
+key pbkdf2 sign with hmac InvalidAccessError 15 baseKey does not have deriveKey usage
+key pbkdf2 sign with hkdf InvalidAccessError 15 baseKey does not have deriveKey usage
+key pbkdf2 sign with pbkdf2 SyntaxError 12 Unsupported key usage for AES-GCM key
+wrap with with gcm ok
+wrap with with gcm encrypt only InvalidAccessError 15 Unable to use this key to wrapKey
+wrap with with cbc InvalidAccessError 15 Key algorithm mismatch
+wrap with with kw InvalidAccessError 15 Key algorithm mismatch
+wrap with with hmac InvalidAccessError 15 Key algorithm mismatch
+wrap with with hkdf InvalidAccessError 15 Key algorithm mismatch
+wrap with with pbkdf2 InvalidAccessError 15 Key algorithm mismatch
+wrap locked with gcm InvalidAccessError 15 key is not extractable
+wrap locked with gcm encrypt only InvalidAccessError 15 key is not extractable
+wrap locked with cbc ok
+wrap locked with kw ok
+wrap locked with hmac InvalidAccessError 15 key is not extractable
+wrap locked with hkdf NotSupportedError 9 HKDF key export is not supported
+wrap locked with pbkdf2 NotSupportedError 9 PBKDF2 key export is not supported
+export with gcm InvalidAccessError 15 key is not extractable
+export with gcm encrypt only InvalidAccessError 15 key is not extractable
+export with cbc ok
+export with kw ok
+export with hmac InvalidAccessError 15 key is not extractable
+export with hkdf NotSupportedError 9 HKDF key export is not supported
+export with pbkdf2 NotSupportedError 9 PBKDF2 key export is not supported
+same object true true
+written usages InvalidAccessError 15 Unable to use this key to decrypt
+written algorithm InvalidAccessError 15 Key algorithm mismatch
+written extractable InvalidAccessError 15 key is not extractable
+clone encrypt AES-GCM false

@@ -4,6 +4,7 @@ import { customInspectSymbol, defineToStringTag, makeEnumerable } from 'node:int
 import { inspect } from 'node:util';
 import { codes } from 'node:internal/errors';
 import { messaging_copy_symbol } from 'node:internal/per_context/domexception';
+import { createEnumConverter, createSequenceConverter } from 'node:internal/webidl';
 import { Buffer } from 'node:buffer';
 import {
   hash as hostHash,
@@ -59,6 +60,10 @@ function domError(message: string, name: string): Error {
   return new DOMException(message, name);
 }
 
+function operationFailed(): Error {
+  return domError('The operation failed for an operation-specific reason', 'OperationError');
+}
+
 function toBytes(data: unknown): Uint8Array {
   if (data instanceof ArrayBuffer || data instanceof SharedArrayBuffer) {
     return new Uint8Array(data);
@@ -96,18 +101,18 @@ function exponentBytes(exponent: string): Uint8Array {
 }
 
 function rsaOaepCrypt(key: CryptoKey, data: Uint8Array, encrypt: boolean): ArrayBuffer {
-  if (StringPrototypeToUpperCase(String(key.algorithm.name)) !== 'RSA-OAEP') {
+  if (StringPrototypeToUpperCase(String(keyAlgorithm(key).name)) !== 'RSA-OAEP') {
     throw domError('Key algorithm mismatch', 'InvalidAccessError');
   }
-  if (encrypt && key.type !== 'public') {
+  if (encrypt && keyType(key) !== 'public') {
     throw domError('The requested operation is not valid for the provided key', 'InvalidAccessError');
   }
-  if (!encrypt && key.type !== 'private') {
+  if (!encrypt && keyType(key) !== 'private') {
     throw domError('The requested operation is not valid for the provided key', 'InvalidAccessError');
   }
-  const hash = normalizeHashName(key.algorithm.hash);
+  const hash = normalizeHashName(keyAlgorithm(key).hash);
   const [ok, bytes] = hostRsaCrypt(rawKey(key), data, encrypt, true, hash);
-  if (!ok) throw domError('The operation failed for an operation-specific reason', 'OperationError');
+  if (!ok) throw operationFailed();
   return bytesToArrayBuffer(bytes);
 }
 
@@ -134,31 +139,68 @@ function normalizeHashName(alg: unknown): string {
 }
 
 const kConstruct: unique symbol = Symbol('kConstruct') as typeof kConstruct;
+
+type KeyType = 'secret' | 'public' | 'private';
+type KeyUsage =
+  | 'encrypt' | 'decrypt' | 'sign' | 'verify' | 'deriveKey' | 'deriveBits' | 'wrapKey' | 'unwrapKey'
+  | 'encapsulateBits' | 'decapsulateBits' | 'encapsulateKey' | 'decapsulateKey';
+// In the order a key lists them.
+const kKeyUsages: readonly KeyUsage[] = [
+  'encrypt', 'decrypt', 'sign', 'verify', 'deriveKey', 'deriveBits', 'wrapKey', 'unwrapKey',
+  'encapsulateBits', 'decapsulateBits', 'encapsulateKey', 'decapsulateKey',
+];
+
 // The key's bytes, for `node:crypto`'s `KeyObject.from`.
 export let rawKey: (key: CryptoKey) => Uint8Array;
+// What a key is and may do. The checks read these, not the properties, which a
+// program can redefine or write into.
+let keyType: (key: CryptoKey) => KeyType;
+let keyExtractable: (key: CryptoKey) => boolean;
+let keyAlgorithm: (key: CryptoKey) => Record<string, unknown>;
+let keyUsages: (key: CryptoKey) => readonly string[];
+
+function copyAlgorithm(source: Record<string, unknown>): Record<string, unknown> {
+  const copy = { ...source } as { hash?: object; publicExponent?: Uint8Array };
+  if (copy.hash !== undefined) copy.hash = { ...copy.hash };
+  if (copy.publicExponent !== undefined) copy.publicExponent = new Uint8Array(copy.publicExponent);
+  return copy as Record<string, unknown>;
+}
 
 export class CryptoKey {
-  #type: 'secret' | 'public' | 'private';
+  #type: KeyType;
   #extractable: boolean;
   #algorithm: Record<string, unknown>;
   #usages: string[];
   #raw: Uint8Array;
+  // What the getters give: one copy, the same object each time.
+  #publicAlgorithm: Record<string, unknown> | undefined;
+  #publicUsages: string[] | undefined;
 
   static {
     rawKey = (key) => key.#raw;
+    keyType = (key) => key.#type;
+    keyExtractable = (key) => key.#extractable;
+    keyAlgorithm = (key) => key.#algorithm;
+    keyUsages = (key) => key.#usages;
   }
 
   // Made by `createKey`; a program's `createKey()` throws.
   constructor(...args: unknown[]) {
     if (args[0] !== kConstruct) throw new ERR_ILLEGAL_CONSTRUCTOR();
-    this.#type = args[1] as 'secret' | 'public' | 'private';
+    this.#type = args[1] as KeyType;
     this.#extractable = Boolean(args[2]);
-    this.#algorithm = ObjectFreeze({ ...(args[3] as object) }) as Record<string, unknown>;
-    this.#usages = ObjectFreeze(ArrayPrototypeSlice(args[4] as string[])) as string[];
+    this.#algorithm = copyAlgorithm(args[3] as Record<string, unknown>);
+    // Each usage once, in the order of `kKeyUsages`.
+    const usages = args[4] as readonly string[];
+    const ordered: string[] = [];
+    for (let i = 0; i < kKeyUsages.length; i++) {
+      if (ArrayPrototypeIncludes(usages, kKeyUsages[i])) ArrayPrototypePush(ordered, kKeyUsages[i]);
+    }
+    this.#usages = ordered;
     this.#raw = args[5] as Uint8Array;
   }
 
-  get type(): 'secret' | 'public' | 'private' {
+  get type(): KeyType {
     return this.#type;
   }
 
@@ -167,20 +209,17 @@ export class CryptoKey {
   }
 
   get algorithm(): Record<string, unknown> {
-    return this.#algorithm;
+    return this.#publicAlgorithm ??= copyAlgorithm(this.#algorithm);
   }
 
   get usages(): string[] {
-    return this.#usages;
+    return this.#publicUsages ??= ArrayPrototypeSlice(this.#usages);
   }
 
   // The structured clone of a key: its own copy of all it holds.
   [messaging_copy_symbol](): CryptoKey | undefined {
     if (!(#raw in this)) return undefined;
-    const algorithm = { ...this.#algorithm } as { hash?: object; publicExponent?: Uint8Array };
-    if (algorithm.hash !== undefined) algorithm.hash = { ...algorithm.hash };
-    if (algorithm.publicExponent !== undefined) algorithm.publicExponent = new Uint8Array(algorithm.publicExponent);
-    return createKey(this.#type, this.#extractable, algorithm, this.#usages, this.#raw);
+    return createKey(this.#type, this.#extractable, this.#algorithm, this.#usages, this.#raw);
   }
 
   [customInspectSymbol](depth: number, options: { depth?: number | null }): unknown {
@@ -199,17 +238,36 @@ function createKey(
   type: 'secret' | 'public' | 'private',
   extractable: boolean,
   algorithm: Record<string, unknown>,
-  usages: string[],
+  usages: readonly string[],
   raw: Uint8Array,
 ): CryptoKey {
   // The key has its own bytes, not a view of what it was made from.
   return new CryptoKey(kConstruct, type, extractable, algorithm, usages, new Uint8Array(raw));
 }
 
-function checkUsage(key: CryptoKey, usage: string): void {
-  if (!ArrayPrototypeIncludes(key.usages, usage)) {
+// The key is one for the algorithm `upper` names, and may be used for `usage`.
+function requireUse(key: CryptoKey, upper: string, usage: KeyUsage): void {
+  if (algorithmName(key) !== upper) throw domError('Key algorithm mismatch', 'InvalidAccessError');
+  if (!ArrayPrototypeIncludes(keyUsages(key), usage)) {
     throw domError(`Unable to use this key to ${usage}`, 'InvalidAccessError');
   }
+}
+
+// The same for a key that bits are derived from: Node asks in the other order.
+function requireDerivation(key: CryptoKey, upper: string, usage: 'deriveKey' | 'deriveBits'): void {
+  if (!ArrayPrototypeIncludes(keyUsages(key), usage)) {
+    throw domError(`baseKey does not have ${usage} usage`, 'InvalidAccessError');
+  }
+  if (algorithmName(key) !== upper) throw domError('Key algorithm mismatch', 'InvalidAccessError');
+}
+
+const toKeyUsages = createSequenceConverter(createEnumConverter('KeyUsage', kKeyUsages));
+
+function convertUsages(value: unknown, method: string, position: string): KeyUsage[] {
+  return toKeyUsages(value, {
+    prefix: `Failed to execute '${method}' on 'SubtleCrypto'`,
+    context: `${position} argument`,
+  });
 }
 
 // Web IDL's refusal of an argument, as Node words it.
@@ -234,29 +292,17 @@ function requireKeyFormat(format: unknown, method: string): string {
   return value;
 }
 
-function requireUsages(keyUsages: unknown, method: string, position: string): string[] {
-  if (!ArrayIsArray(keyUsages)) {
-    throw argumentError(method, `${position} argument cannot be converted to sequence.`, 'ERR_INVALID_ARG_TYPE');
-  }
-  const out: string[] = [];
-  for (let i = 0; i < keyUsages.length; i++) ArrayPrototypePush(out, String(keyUsages[i]));
-  return out;
-}
-
 // The algorithms that wrap a key: the ones that encrypt.
-function requireWrapping(alg: { name: string }, key: CryptoKey, usage: string): void {
+function requireWrapping(alg: { name: string }, key: CryptoKey, usage: 'wrapKey' | 'unwrapKey'): void {
   const upper = StringPrototypeToUpperCase(alg.name);
   if (upper !== 'AES-GCM' && upper !== 'AES-CBC' && upper !== 'AES-CTR' && upper !== 'AES-KW' && upper !== 'RSA-OAEP') {
     throw domError('Unrecognized algorithm name', 'NotSupportedError');
   }
-  if (algorithmName(key) !== upper) throw domError('Key algorithm mismatch', 'InvalidAccessError');
-  if (!ArrayPrototypeIncludes(key.usages, usage)) {
-    throw domError(`Unable to use this key to ${usage}`, 'InvalidAccessError');
-  }
+  requireUse(key, upper, usage);
 }
 
 function algorithmName(key: CryptoKey): string {
-  return StringPrototypeToUpperCase(String(key.algorithm.name));
+  return StringPrototypeToUpperCase(String(keyAlgorithm(key).name));
 }
 
 function utf8Bytes(text: string): Uint8Array {
@@ -286,8 +332,8 @@ function fromB64url(value: unknown): Uint8Array {
 
 function exportJwk(key: CryptoKey): Record<string, unknown> {
   const name = algorithmName(key);
-  const base = { ext: key.extractable, key_ops: ArrayPrototypeSlice(key.usages) };
-  if (key.type === 'secret') {
+  const base = { ext: keyExtractable(key), key_ops: ArrayPrototypeSlice(keyUsages(key)) };
+  if (keyType(key) === 'secret') {
     return { kty: 'oct', k: b64url(rawKey(key)), ...base };
   }
   if (isRsa(name)) return { ...rsaJwk(key), ...base };
@@ -297,14 +343,18 @@ function exportJwk(key: CryptoKey): Record<string, unknown> {
 }
 
 function exportKeyBytes(format: string, key: CryptoKey): Uint8Array {
-  if (!key.extractable) {
+  const algorithm = algorithmName(key);
+  if (algorithm === 'HKDF' || algorithm === 'PBKDF2') {
+    throw domError(`${algorithm} key export is not supported`, 'NotSupportedError');
+  }
+  if (!keyExtractable(key)) {
     throw domError('key is not extractable', 'InvalidAccessError');
   }
-  const name = algorithmName(key);
+  const name = algorithm;
   if (format === 'raw') {
-    if (key.type === 'secret') return new Uint8Array(rawKey(key));
+    if (keyType(key) === 'secret') return new Uint8Array(rawKey(key));
     if (name === 'ECDSA' || name === 'ED25519') {
-      if (key.type !== 'public') throw domError('Key must be a public key', 'InvalidAccessError');
+      if (keyType(key) !== 'public') throw domError('Key must be a public key', 'InvalidAccessError');
       return publicRaw(key);
     }
     throw domError('Unsupported export format: raw', 'NotSupportedError');
@@ -314,12 +364,12 @@ function exportKeyBytes(format: string, key: CryptoKey): Uint8Array {
   }
   if (format === 'spki') {
     if (!isAsymmetric(name)) throw domError('Unsupported export format: spki', 'NotSupportedError');
-    if (key.type !== 'public') throw domError('Key must be a public key', 'InvalidAccessError');
+    if (keyType(key) !== 'public') throw domError('Key must be a public key', 'InvalidAccessError');
     return new Uint8Array(rawKey(key));
   }
   if (format === 'pkcs8') {
     if (!isAsymmetric(name)) throw domError('Unsupported export format: pkcs8', 'NotSupportedError');
-    if (key.type !== 'private') throw domError('Key must be a private key', 'InvalidAccessError');
+    if (keyType(key) !== 'private') throw domError('Key must be a private key', 'InvalidAccessError');
     return new Uint8Array(rawKey(key));
   }
   throw domError(`Unsupported key format: ${format}`, 'NotSupportedError');
@@ -514,17 +564,17 @@ function unsignedBytes(bytes: Uint8Array): Uint8Array {
 
 function aesEcb(key: Uint8Array, block: Uint8Array, encrypt: boolean): Uint8Array {
   const [ok, , errMsg, id] = hostCipherCreate(aesName(key.length * 8, 'ecb'), key, new Uint8Array(0), encrypt, -1);
-  if (!ok) throw domError(errMsg, 'OperationError');
+  if (!ok) throw operationFailed();
   const [padOk, padErr] = hostCipherSetAutoPadding(id, false);
   if (!padOk) throw domError(padErr, 'OperationError');
   const [uOk, uErr, out] = hostCipherUpdate(id, block);
-  if (!uOk) throw domError(uErr, 'OperationError');
+  if (!uOk) throw operationFailed();
   const [fOk, fErr, fin] = hostCipherFinal(id);
-  if (!fOk) throw domError(fErr, 'OperationError');
+  if (!fOk) throw operationFailed();
   const joined = new Uint8Array(out.length + fin.length);
   joined.set(out, 0);
   joined.set(fin, out.length);
-  if (joined.length !== 16) throw domError('The operation failed for an operation-specific reason', 'OperationError');
+  if (joined.length !== 16) throw operationFailed();
   return joined;
 }
 
@@ -538,7 +588,7 @@ function xor64(block: Uint8Array, value: number): void {
 
 function aesKwWrap(kek: Uint8Array, plain: Uint8Array): Uint8Array {
   if (plain.length < 16 || plain.length % 8 !== 0) {
-    throw domError('The operation failed for an operation-specific reason', 'OperationError');
+    throw operationFailed();
   }
   const n = plain.length / 8;
   const a = new Uint8Array([0xa6, 0xa6, 0xa6, 0xa6, 0xa6, 0xa6, 0xa6, 0xa6]);
@@ -563,7 +613,7 @@ function aesKwWrap(kek: Uint8Array, plain: Uint8Array): Uint8Array {
 
 function aesKwUnwrap(kek: Uint8Array, wrapped: Uint8Array): Uint8Array {
   if (wrapped.length < 24 || wrapped.length % 8 !== 0) {
-    throw domError('The operation failed for an operation-specific reason', 'OperationError');
+    throw operationFailed();
   }
   const n = wrapped.length / 8 - 1;
   const a = wrapped.slice(0, 8);
@@ -581,7 +631,7 @@ function aesKwUnwrap(kek: Uint8Array, wrapped: Uint8Array): Uint8Array {
     }
   }
   for (let i = 0; i < 8; i++) {
-    if (a[i] !== 0xa6) throw domError('The operation failed for an operation-specific reason', 'OperationError');
+    if (a[i] !== 0xa6) throw operationFailed();
   }
   const out = new Uint8Array(n * 8);
   for (let i = 0; i < n; i++) out.set(r[i], i * 8);
@@ -589,7 +639,7 @@ function aesKwUnwrap(kek: Uint8Array, wrapped: Uint8Array): Uint8Array {
 }
 
 function rsaPkcs1(key: CryptoKey): Uint8Array {
-  const [ok, encoded] = hostRsaEncode(rawKey(key), key.type === 'public', true);
+  const [ok, encoded] = hostRsaEncode(rawKey(key), keyType(key) === 'public', true);
   if (!ok) throw domError('Invalid keyData', 'DataError');
   return encoded;
 }
@@ -598,7 +648,7 @@ function rsaJwk(key: CryptoKey): Record<string, unknown> {
   const seq = derRead(rsaPkcs1(key), 0);
   if (seq.tag !== 0x30) throw domError('Invalid keyData', 'DataError');
   const ints = derChildren(seq.body);
-  if (key.type === 'public') {
+  if (keyType(key) === 'public') {
     if (ints.length < 2) throw domError('Invalid keyData', 'DataError');
     return { kty: 'RSA', n: b64url(unsignedBytes(ints[0])), e: b64url(unsignedBytes(ints[1])) };
   }
@@ -625,7 +675,7 @@ function rsaSpkiFromPkcs1(pkcs1: Uint8Array): Uint8Array {
   return derTlv(0x30, derConcat([alg, bits]));
 }
 
-function importRsaJwk(jwk: Record<string, unknown>, algName: string, hashName: string, extractable: boolean, usages: string[]): CryptoKey {
+function importRsaJwk(jwk: Record<string, unknown>, algName: string, hashName: string, extractable: boolean, usages: readonly string[]): CryptoKey {
   if (jwk.kty !== 'RSA') throw domError('Invalid JWK', 'DataError');
   const nBytes = fromB64url(jwk.n);
   const eBytes = fromB64url(jwk.e);
@@ -669,7 +719,7 @@ function rsaKey(
   algName: string,
   hashName: string,
   extractable: boolean,
-  usages: string[],
+  usages: readonly string[],
 ): CryptoKey {
   const spki = type === 'public' ? material : hostKeyParsePrivate(material)[3];
   const [detailsOk, modulusLength, exponent] = hostRsaDetails(spki);
@@ -717,9 +767,9 @@ function ecSpki(curve: string, point: Uint8Array): Uint8Array {
 }
 
 function ecJwk(key: CryptoKey): Record<string, unknown> {
-  const curve = String(key.algorithm.namedCurve);
+  const curve = String(keyAlgorithm(key).namedCurve);
   const size = curveBytes(curve);
-  const point = key.type === 'public' ? publicRaw(key) : spkiPoint(hostKeyParsePrivate(rawKey(key))[3]);
+  const point = keyType(key) === 'public' ? publicRaw(key) : spkiPoint(hostKeyParsePrivate(rawKey(key))[3]);
   if (point.length !== 1 + size * 2 || point[0] !== 4) throw domError('Invalid keyData', 'DataError');
   const jwk: Record<string, unknown> = {
     kty: 'EC',
@@ -727,7 +777,7 @@ function ecJwk(key: CryptoKey): Record<string, unknown> {
     x: b64url(point.subarray(1, 1 + size)),
     y: b64url(point.subarray(1 + size)),
   };
-  if (key.type === 'private') {
+  if (keyType(key) === 'private') {
     const [ok, sec1] = hostEcSec1(rawKey(key));
     if (!ok) throw domError('Invalid keyData', 'DataError');
     const ints = derChildren(derRead(sec1, 0).body);
@@ -745,9 +795,9 @@ function padLeft(bytes: Uint8Array, size: number): Uint8Array {
 }
 
 function okpJwk(key: CryptoKey): Record<string, unknown> {
-  const spki = key.type === 'public' ? rawKey(key) : hostKeyParsePrivate(rawKey(key))[3];
+  const spki = keyType(key) === 'public' ? rawKey(key) : hostKeyParsePrivate(rawKey(key))[3];
   const jwk: Record<string, unknown> = { kty: 'OKP', crv: 'Ed25519', x: b64url(spkiPoint(spki)) };
-  if (key.type === 'private') {
+  if (keyType(key) === 'private') {
     const parsed = derRead(rawKey(key), 0);
     const kids = derChildren(parsed.body);
     if (kids.length < 3) throw domError('Invalid keyData', 'DataError');
@@ -783,11 +833,11 @@ function ecSec1(curve: string, d: Uint8Array, point: Uint8Array): Uint8Array {
 function derToP1363(der: Uint8Array, size: number): Uint8Array {
   const seq = derRead(der, 0);
   const ints = derChildren(seq.body);
-  if (ints.length < 2) throw domError('The operation failed for an operation-specific reason', 'OperationError');
+  if (ints.length < 2) throw operationFailed();
   const r = unsignedBytes(ints[0]);
   const s = unsignedBytes(ints[1]);
   if (r.length > size || s.length > size) {
-    throw domError('The operation failed for an operation-specific reason', 'OperationError');
+    throw operationFailed();
   }
   const out = new Uint8Array(size * 2);
   out.set(padLeft(r, size), 0);
@@ -829,25 +879,29 @@ function requireCurve(alg: Algorithm): string {
   throw domError('Unrecognized algorithm name', 'NotSupportedError');
 }
 
-function allowedUsages(name: string, type: 'secret' | 'public' | 'private'): string[] {
-  if (name === 'AES-KW') return ['wrapKey', 'unwrapKey'];
-  if (name === 'RSA-OAEP') {
-    return type === 'private' ? ['decrypt', 'unwrapKey'] : ['encrypt', 'wrapKey'];
+const kCipherUsages: readonly KeyUsage[] = ['encrypt', 'decrypt', 'wrapKey', 'unwrapKey'];
+
+// The usages a key of this algorithm and type may have. `name` is in capitals.
+function allowedUsages(name: string, type: KeyType): readonly KeyUsage[] {
+  switch (name) {
+    case 'AES-GCM':
+    case 'AES-CBC':
+    case 'AES-CTR': return kCipherUsages;
+    case 'AES-KW': return ['wrapKey', 'unwrapKey'];
+    case 'HMAC': return ['sign', 'verify'];
+    case 'HKDF':
+    case 'PBKDF2': return ['deriveKey', 'deriveBits'];
+    case 'RSA-OAEP': return type === 'private' ? ['decrypt', 'unwrapKey'] : ['encrypt', 'wrapKey'];
+    case 'RSA-PSS':
+    case 'RSASSA-PKCS1-V1_5':
+    case 'ECDSA':
+    case 'ED25519': return type === 'private' ? ['sign'] : ['verify'];
+    default: return [];
   }
-  if (name === 'RSA-PSS' || name === 'RSASSA-PKCS1-V1_5' || name === 'ECDSA' || name === 'ED25519') {
-    return type === 'private' ? ['sign'] : ['verify'];
-  }
-  return [];
 }
 
-function checkUsages(name: string, type: 'secret' | 'public' | 'private', usages: string[], creating: boolean): void {
-  if (usages.length === 0) {
-    throw domError(
-      creating ? 'Usages cannot be empty when creating a key.' : 'Usages cannot be empty when importing a key.',
-      'SyntaxError',
-    );
-  }
-  const allowed = allowedUsages(name, type);
+function verifyUsages(name: string, type: KeyType, usages: readonly string[]): void {
+  const allowed: readonly string[] = allowedUsages(name, type);
   for (let i = 0; i < usages.length; i++) {
     if (!ArrayPrototypeIncludes(allowed, usages[i])) {
       throw domError(`Unsupported key usage for ${registeredName(name)} key`, 'SyntaxError');
@@ -855,8 +909,15 @@ function checkUsages(name: string, type: 'secret' | 'public' | 'private', usages
   }
 }
 
-function splitUsages(name: string, usages: string[], type: 'public' | 'private'): string[] {
-  const allowed = allowedUsages(name, type);
+// A new secret or private key has to be of some use.
+function requireSomeUsage(usages: readonly string[]): void {
+  if (usages.length === 0) {
+    throw domError('Usages cannot be empty when creating a key.', 'SyntaxError');
+  }
+}
+
+function splitUsages(name: string, usages: readonly string[], type: 'public' | 'private'): string[] {
+  const allowed: readonly string[] = allowedUsages(name, type);
   const out: string[] = [];
   for (let i = 0; i < usages.length; i++) {
     if (ArrayPrototypeIncludes(allowed, usages[i])) ArrayPrototypePush(out, usages[i]);
@@ -864,16 +925,11 @@ function splitUsages(name: string, usages: string[], type: 'public' | 'private')
   return out;
 }
 
-function checkGenerateUsages(name: string, usages: string[]): void {
-  if (usages.length === 0) {
-    throw domError('Usages cannot be empty when creating a key.', 'SyntaxError');
-  }
-  const pub = allowedUsages(name, isRsa(name) || name === 'ECDSA' || name === 'ED25519' ? 'public' : 'secret');
-  const priv = allowedUsages(name, isRsa(name) || name === 'ECDSA' || name === 'ED25519' ? 'private' : 'secret');
+// Refuses a usage that neither key of a pair could have.
+function checkPairUsages(name: string, usages: readonly string[]): void {
   for (let i = 0; i < usages.length; i++) {
-    if (!ArrayPrototypeIncludes(pub, usages[i]) && !ArrayPrototypeIncludes(priv, usages[i])) {
-      throw domError(`Unsupported key usage for ${registeredName(name)} key`, 'SyntaxError');
-    }
+    const one = [usages[i]];
+    if (splitUsages(name, one, 'public').length === 0) verifyUsages(name, 'private', one);
   }
 }
 
@@ -889,16 +945,58 @@ function asJwk(keyData: unknown): Record<string, unknown> {
   return keyData as Record<string, unknown>;
 }
 
-function checkJwkUse(jwk: Record<string, unknown>, extractable: boolean, usages: string[]): void {
-  if (jwk.ext === false && extractable) throw domError('Invalid JWK', 'DataError');
-  if (!ArrayIsArray(jwk.key_ops)) return;
-  const ops = jwk.key_ops as unknown[];
+// Node's `validateJwk`: the key is of this type, and allows what is asked of it.
+function validateJwk(
+  jwk: Record<string, unknown>,
+  kty: 'RSA' | 'EC' | 'OKP' | 'oct',
+  extractable: boolean,
+  usages: readonly string[],
+  expectedUse: 'enc' | 'sig',
+): void {
+  if (typeof jwk.kty !== 'string') throw domError('Invalid keyData', 'DataError');
+  if (jwk.kty !== kty) throw domError('Invalid JWK "kty" Parameter', 'DataError');
+  const strings = (name: string): boolean => typeof jwk[name] === 'string';
+  const privateIsOdd = jwk.d !== undefined && !strings('d');
+  let complete: boolean;
+  switch (kty) {
+    case 'RSA':
+      complete = strings('n') && strings('e') && !privateIsOdd &&
+        (jwk.d === undefined || (strings('p') && strings('q') && strings('dp') && strings('dq') && strings('qi')));
+      break;
+    case 'EC':
+      complete = strings('crv') && strings('x') && strings('y') && !privateIsOdd;
+      break;
+    case 'OKP':
+      complete = strings('crv') && strings('x') && !privateIsOdd;
+      break;
+    case 'oct':
+      complete = strings('k');
+      break;
+  }
+  if (!complete) throw domError('Invalid keyData', 'DataError');
+  if (usages.length > 0 && jwk.use !== undefined && jwk.use !== expectedUse) {
+    throw domError('Invalid JWK "use" Parameter', 'DataError');
+  }
+  validateKeyOps(jwk.key_ops, usages);
+  if (jwk.ext === false && extractable) {
+    throw domError('JWK "ext" Parameter and extractable mismatch', 'DataError');
+  }
+}
+
+function validateKeyOps(keyOps: unknown, usages: readonly string[]): void {
+  if (keyOps === undefined) return;
+  if (!ArrayIsArray(keyOps)) {
+    const error = new TypeError('The "keyData.key_ops" argument must be an instance of Array') as TypeError & { code: string };
+    error.code = 'ERR_INVALID_ARG_TYPE';
+    throw error;
+  }
+  const seen: unknown[] = [];
+  for (let i = 0; i < keyOps.length; i++) {
+    if (ArrayPrototypeIncludes(seen, keyOps[i])) throw domError('Duplicate key operation', 'DataError');
+    ArrayPrototypePush(seen, keyOps[i]);
+  }
   for (let i = 0; i < usages.length; i++) {
-    let found = false;
-    for (let j = 0; j < ops.length; j++) {
-      if (String(ops[j]) === usages[i]) found = true;
-    }
-    if (!found) throw domError('Invalid JWK', 'DataError');
+    if (!ArrayPrototypeIncludes(seen, usages[i])) throw domError('Key operations and usage mismatch', 'DataError');
   }
 }
 
@@ -920,15 +1018,15 @@ function importRsa(
   keyData: unknown,
   alg: Algorithm,
   extractable: boolean,
-  usages: string[],
+  usages: readonly string[],
 ): CryptoKey {
   const upper = StringPrototypeToUpperCase(alg.name);
   const hashName = requireHash(alg);
   if (format === 'jwk') {
     const jwk = asJwk(keyData);
-    checkJwkUse(jwk, extractable, usages);
     const type = jwk.d === undefined ? 'public' : 'private';
-    checkUsages(upper, type, usages, false);
+    verifyUsages(upper, type, usages);
+    validateJwk(jwk, 'RSA', extractable, usages, upper === 'RSA-OAEP' ? 'enc' : 'sig');
     return importRsaJwk(jwk, registeredName(upper), hashName, extractable, usages);
   }
   if (format !== 'spki' && format !== 'pkcs8') throw unsupportedImport(registeredName(upper), format);
@@ -936,14 +1034,14 @@ function importRsa(
   if (format === 'spki') {
     const [ok, , spki] = hostKeyParsePublic(der);
     if (!ok) throw domError('Invalid keyData', 'DataError');
-    checkUsages(upper, 'public', usages, false);
+    verifyUsages(upper, 'public', usages);
     return rsaKey('public', spki, registeredName(upper), hashName, extractable, usages);
   }
   const [ok, , pkcs8, spki] = hostKeyParsePrivate(der);
   if (!ok) throw domError('Invalid keyData', 'DataError');
   const [detailsOk] = hostRsaDetails(spki);
   if (!detailsOk) throw domError('Invalid keyData', 'DataError');
-  checkUsages(upper, 'private', usages, false);
+  verifyUsages(upper, 'private', usages);
   return rsaKey('private', pkcs8, registeredName(upper), hashName, extractable, usages);
 }
 
@@ -952,14 +1050,15 @@ function importEc(
   keyData: unknown,
   alg: Algorithm,
   extractable: boolean,
-  usages: string[],
+  usages: readonly string[],
 ): CryptoKey {
   const curve = requireCurve(alg);
   const size = curveBytes(curve);
   if (format === 'jwk') {
     const jwk = asJwk(keyData);
-    checkJwkUse(jwk, extractable, usages);
-    if (jwk.kty !== 'EC' || jwk.crv !== curve) throw domError('Invalid JWK', 'DataError');
+    verifyUsages('ECDSA', jwk.d === undefined ? 'public' : 'private', usages);
+    validateJwk(jwk, 'EC', extractable, usages, 'sig');
+    if (jwk.crv !== curve) throw domError('JWK "crv" does not match the requested algorithm', 'DataError');
     const x = fixedCoord(fromB64url(jwk.x), size);
     const y = fixedCoord(fromB64url(jwk.y), size);
     const point = new Uint8Array(1 + size * 2);
@@ -967,11 +1066,9 @@ function importEc(
     point.set(x, 1);
     point.set(y, 1 + size);
     if (jwk.d === undefined) {
-      checkUsages('ECDSA', 'public', usages, false);
       return importEcSpki(ecSpki(curve, point), curve, extractable, usages);
     }
     const d = fixedCoord(fromB64url(jwk.d), size);
-    checkUsages('ECDSA', 'private', usages, false);
     const [ok, , pkcs8, spki] = hostKeyParsePrivate(ecSec1(curve, d, point));
     if (!ok || hostCurve(spki) !== curve) throw domError('Invalid keyData', 'DataError');
     return createKey('private', extractable, { name: 'ECDSA', namedCurve: curve }, usages, pkcs8);
@@ -979,23 +1076,23 @@ function importEc(
   if (format === 'raw') {
     const point = toBytes(keyData);
     if (point.length !== 1 + size * 2 || point[0] !== 4) throw domError('Invalid keyData', 'DataError');
-    checkUsages('ECDSA', 'public', usages, false);
+    verifyUsages('ECDSA', 'public', usages);
     return importEcSpki(ecSpki(curve, point), curve, extractable, usages);
   }
   if (format === 'spki') {
-    checkUsages('ECDSA', 'public', usages, false);
+    verifyUsages('ECDSA', 'public', usages);
     return importEcSpki(toBytes(keyData), curve, extractable, usages);
   }
   if (format === 'pkcs8') {
     const [ok, , pkcs8, spki] = hostKeyParsePrivate(toBytes(keyData));
     if (!ok || hostCurve(spki) !== curve) throw domError('Invalid keyData', 'DataError');
-    checkUsages('ECDSA', 'private', usages, false);
+    verifyUsages('ECDSA', 'private', usages);
     return createKey('private', extractable, { name: 'ECDSA', namedCurve: curve }, usages, pkcs8);
   }
   throw unsupportedImport('ECDSA', format);
 }
 
-function importEcSpki(der: Uint8Array, curve: string, extractable: boolean, usages: string[]): CryptoKey {
+function importEcSpki(der: Uint8Array, curve: string, extractable: boolean, usages: readonly string[]): CryptoKey {
   const [ok, , spki] = hostKeyParsePublic(der);
   if (!ok || hostCurve(spki) !== curve) throw domError('Invalid keyData', 'DataError');
   return createKey('public', extractable, { name: 'ECDSA', namedCurve: curve }, usages, spki);
@@ -1005,21 +1102,20 @@ function importEd(
   format: string,
   keyData: unknown,
   extractable: boolean,
-  usages: string[],
+  usages: readonly string[],
 ): CryptoKey {
   if (format === 'jwk') {
     const jwk = asJwk(keyData);
-    checkJwkUse(jwk, extractable, usages);
-    if (jwk.kty !== 'OKP' || jwk.crv !== 'Ed25519') throw domError('Invalid JWK', 'DataError');
+    verifyUsages('ED25519', jwk.d === undefined ? 'public' : 'private', usages);
+    validateJwk(jwk, 'OKP', extractable, usages, 'sig');
+    if (jwk.crv !== 'Ed25519') throw domError('JWK "crv" Parameter and algorithm name mismatch', 'DataError');
     const x = fromB64url(jwk.x);
     if (x.length !== 32) throw domError('Invalid keyData', 'DataError');
     if (jwk.d === undefined) {
-      checkUsages('ED25519', 'public', usages, false);
       return importEdSpki(edSpki(x), extractable, usages);
     }
     const d = fromB64url(jwk.d);
     if (d.length !== 32) throw domError('Invalid keyData', 'DataError');
-    checkUsages('ED25519', 'private', usages, false);
     const [ok, , pkcs8] = hostKeyParsePrivate(edPkcs8(d));
     if (!ok) throw domError('Invalid keyData', 'DataError');
     return createKey('private', extractable, { name: 'Ed25519' }, usages, pkcs8);
@@ -1027,23 +1123,23 @@ function importEd(
   if (format === 'raw') {
     const raw = toBytes(keyData);
     if (raw.length !== 32) throw domError('Invalid keyData', 'DataError');
-    checkUsages('ED25519', 'public', usages, false);
+    verifyUsages('ED25519', 'public', usages);
     return importEdSpki(edSpki(raw), extractable, usages);
   }
   if (format === 'spki') {
-    checkUsages('ED25519', 'public', usages, false);
+    verifyUsages('ED25519', 'public', usages);
     return importEdSpki(toBytes(keyData), extractable, usages);
   }
   if (format === 'pkcs8') {
     const [ok, , pkcs8, spki] = hostKeyParsePrivate(toBytes(keyData));
     if (!ok || spkiPoint(spki).length !== 32) throw domError('Invalid keyData', 'DataError');
-    checkUsages('ED25519', 'private', usages, false);
+    verifyUsages('ED25519', 'private', usages);
     return createKey('private', extractable, { name: 'Ed25519' }, usages, pkcs8);
   }
   throw unsupportedImport('Ed25519', format);
 }
 
-function importEdSpki(der: Uint8Array, extractable: boolean, usages: string[]): CryptoKey {
+function importEdSpki(der: Uint8Array, extractable: boolean, usages: readonly string[]): CryptoKey {
   const [ok, , spki] = hostKeyParsePublic(der);
   if (!ok || spkiPoint(spki).length !== 32) throw domError('Invalid keyData', 'DataError');
   return createKey('public', extractable, { name: 'Ed25519' }, usages, spki);
@@ -1057,18 +1153,13 @@ function unsupportedImport(name: string, format: string): Error {
   return domError(`Unable to import ${name} using ${format} format`, 'NotSupportedError');
 }
 
-function requireMatch(key: CryptoKey, upper: string): void {
-  if (algorithmName(key) !== upper) throw domError('Key algorithm mismatch', 'InvalidAccessError');
-}
-
 function signBytes(alg: Algorithm, key: CryptoKey, data: Uint8Array): Uint8Array {
   const upper = StringPrototypeToUpperCase(alg.name);
-  requireMatch(key, upper);
   if (upper === 'RSA-PSS' || upper === 'RSASSA-PKCS1-V1_5') {
-    if (key.type !== 'private') {
+    if (keyType(key) !== 'private') {
       throw domError('The requested operation is not valid for the provided key', 'InvalidAccessError');
     }
-    const hash = normalizeHashName(key.algorithm.hash);
+    const hash = normalizeHashName(keyAlgorithm(key).hash);
     let salt = -1;
     let digest = hash;
     if (upper === 'RSA-PSS') {
@@ -1077,27 +1168,27 @@ function signBytes(alg: Algorithm, key: CryptoKey, data: Uint8Array): Uint8Array
       digest = `pss-${hash}`;
     }
     const sig = hostRsaSign(digest, rawKey(key), data, salt);
-    if (sig.length === 0) throw domError('The operation failed for an operation-specific reason', 'OperationError');
+    if (sig.length === 0) throw operationFailed();
     return sig;
   }
   if (upper === 'ECDSA') {
-    if (key.type !== 'private') {
+    if (keyType(key) !== 'private') {
       throw domError('The requested operation is not valid for the provided key', 'InvalidAccessError');
     }
-    const curve = String(key.algorithm.namedCurve);
+    const curve = String(keyAlgorithm(key).namedCurve);
     const hash = hashLabel(alg.hash);
     const digest = ecdsaDigest(curve, hash, false);
     if (digest === null) throw domError('Unrecognized algorithm name', 'NotSupportedError');
     const der = hostKeySign(digest, rawKey(key), data);
-    if (der.length === 0) throw domError('The operation failed for an operation-specific reason', 'OperationError');
+    if (der.length === 0) throw operationFailed();
     return derToP1363(der, curveBytes(curve));
   }
   if (upper === 'ED25519') {
-    if (key.type !== 'private') {
+    if (keyType(key) !== 'private') {
       throw domError('The requested operation is not valid for the provided key', 'InvalidAccessError');
     }
     const sig = hostKeySign('ed25519', rawKey(key), data);
-    if (sig.length === 0) throw domError('The operation failed for an operation-specific reason', 'OperationError');
+    if (sig.length === 0) throw operationFailed();
     return sig;
   }
   throw domError(`Unsupported algorithm: ${alg.name}`, 'NotSupportedError');
@@ -1105,12 +1196,11 @@ function signBytes(alg: Algorithm, key: CryptoKey, data: Uint8Array): Uint8Array
 
 function verifyBytes(alg: Algorithm, key: CryptoKey, signature: Uint8Array, data: Uint8Array): boolean {
   const upper = StringPrototypeToUpperCase(alg.name);
-  requireMatch(key, upper);
   if (upper === 'RSA-PSS' || upper === 'RSASSA-PKCS1-V1_5') {
-    if (key.type !== 'public') {
+    if (keyType(key) !== 'public') {
       throw domError('The requested operation is not valid for the provided key', 'InvalidAccessError');
     }
-    const hash = normalizeHashName(key.algorithm.hash);
+    const hash = normalizeHashName(keyAlgorithm(key).hash);
     let salt = -1;
     let digest = hash;
     if (upper === 'RSA-PSS') {
@@ -1121,10 +1211,10 @@ function verifyBytes(alg: Algorithm, key: CryptoKey, signature: Uint8Array, data
     return hostRsaVerify(digest, rawKey(key), data, signature, salt);
   }
   if (upper === 'ECDSA') {
-    if (key.type !== 'public') {
+    if (keyType(key) !== 'public') {
       throw domError('The requested operation is not valid for the provided key', 'InvalidAccessError');
     }
-    const curve = String(key.algorithm.namedCurve);
+    const curve = String(keyAlgorithm(key).namedCurve);
     const hash = hashLabel(alg.hash);
     const digest = ecdsaDigest(curve, hash, true);
     if (digest === null) throw domError('Unrecognized algorithm name', 'NotSupportedError');
@@ -1133,7 +1223,7 @@ function verifyBytes(alg: Algorithm, key: CryptoKey, signature: Uint8Array, data
     return hostKeyVerify(digest, rawKey(key), data, der);
   }
   if (upper === 'ED25519') {
-    if (key.type !== 'public') {
+    if (keyType(key) !== 'public') {
       throw domError('The requested operation is not valid for the provided key', 'InvalidAccessError');
     }
     return hostKeyVerify('ed25519', rawKey(key), data, signature);
@@ -1145,17 +1235,18 @@ function generatePair(
   upper: string,
   alg: Algorithm,
   extractable: boolean,
-  usages: string[],
+  usages: readonly string[],
 ): { publicKey: CryptoKey; privateKey: CryptoKey } {
-  checkGenerateUsages(upper, usages);
+  checkPairUsages(upper, usages);
   if (isRsa(upper)) {
     const hashName = requireHash(alg);
     if (typeof alg.modulusLength !== 'number') throw new TypeError('Invalid algorithm');
     const exponent = exponentNumber(alg.publicExponent);
+    requireSomeUsage(splitUsages(upper, usages, 'private'));
     const pkcs8 = hostGenerateRsaKey(alg.modulusLength, exponent);
-    if (!pkcs8) throw domError('The operation failed for an operation-specific reason', 'OperationError');
+    if (!pkcs8) throw operationFailed();
     const [ok, , material, spki] = hostKeyParsePrivate(pkcs8);
-    if (!ok) throw domError('The operation failed for an operation-specific reason', 'OperationError');
+    if (!ok) throw operationFailed();
     const name = registeredName(upper);
     return {
       publicKey: rsaKey('public', spki, name, hashName, true, splitUsages(upper, usages, 'public')),
@@ -1164,20 +1255,22 @@ function generatePair(
   }
   if (upper === 'ECDSA') {
     const curve = requireCurve(alg);
+    requireSomeUsage(splitUsages(upper, usages, 'private'));
     const pkcs8 = hostGeneratePrivateKey(curve);
-    if (!pkcs8) throw domError('The operation failed for an operation-specific reason', 'OperationError');
+    if (!pkcs8) throw operationFailed();
     const [ok, , material, spki] = hostKeyParsePrivate(pkcs8);
-    if (!ok) throw domError('The operation failed for an operation-specific reason', 'OperationError');
+    if (!ok) throw operationFailed();
     const algorithm = { name: 'ECDSA', namedCurve: curve };
     return {
       publicKey: createKey('public', true, algorithm, splitUsages(upper, usages, 'public'), spki),
       privateKey: createKey('private', extractable, algorithm, splitUsages(upper, usages, 'private'), material),
     };
   }
+  requireSomeUsage(splitUsages(upper, usages, 'private'));
   const pkcs8 = hostGeneratePrivateKey('ed25519');
-  if (!pkcs8) throw domError('The operation failed for an operation-specific reason', 'OperationError');
+  if (!pkcs8) throw operationFailed();
   const [ok, , material, spki] = hostKeyParsePrivate(pkcs8);
-  if (!ok) throw domError('The operation failed for an operation-specific reason', 'OperationError');
+  if (!ok) throw operationFailed();
   const algorithm = { name: 'Ed25519' };
   return {
     publicKey: createKey('public', true, algorithm, splitUsages(upper, usages, 'public'), spki),
@@ -1192,13 +1285,23 @@ function aesName(bits: number, mode: string): string {
   return `aes-${bits}-${mode}`;
 }
 
+function derivationName(alg: Algorithm): 'PBKDF2' | 'HKDF' {
+  const upper = StringPrototypeToUpperCase(alg.name);
+  if (upper === 'PBKDF2' || upper === 'HKDF') return upper;
+  throw domError('Unrecognized algorithm name', 'NotSupportedError');
+}
+
+function isSigning(name: string): boolean {
+  return name === 'HMAC' || name === 'RSA-PSS' || name === 'RSASSA-PKCS1-V1_5' || name === 'ECDSA' || name === 'ED25519';
+}
+
 // What `SubtleCrypto`'s methods do.
 class Operations {
   async digest(algorithm: unknown, data: BufferSource): Promise<ArrayBuffer> {
     const hashAlg = normalizeHashName(algorithm);
     const [ok, errMsg, out] = hostHash(hashAlg, toBytes(data), -1);
     if (!ok) {
-      throw domError(errMsg, 'OperationError');
+      throw operationFailed();
     }
     return bytesToArrayBuffer(out);
   }
@@ -1208,51 +1311,67 @@ class Operations {
     keyData: unknown,
     algorithm: unknown,
     extractable: boolean,
-    keyUsages: string[],
+    keyUsages: unknown,
   ): Promise<CryptoKey> {
+    const usages = convertUsages(keyUsages, 'importKey', '5th');
+    const key = this.importAs(format, keyData, algorithm, extractable, usages);
+    const type = keyType(key);
+    if (type !== 'public' && usages.length === 0) {
+      throw domError(`Usages cannot be empty when importing a ${type} key.`, 'SyntaxError');
+    }
+    return key;
+  }
+
+  importAs(
+    format: string,
+    keyData: unknown,
+    algorithm: unknown,
+    extractable: boolean,
+    usages: readonly string[],
+  ): CryptoKey {
     const alg = normalizeAlg(algorithm);
     const upper = StringPrototypeToUpperCase(alg.name);
-    if (isRsa(upper)) return importRsa(format, keyData, alg, extractable, keyUsages);
-    if (upper === 'ECDSA') return importEc(format, keyData, alg, extractable, keyUsages);
-    if (upper === 'ED25519') return importEd(format, keyData, extractable, keyUsages);
-    let raw: Uint8Array;
+    if (isRsa(upper)) return importRsa(format, keyData, alg, extractable, usages);
+    if (upper === 'ECDSA') return importEc(format, keyData, alg, extractable, usages);
+    if (upper === 'ED25519') return importEd(format, keyData, extractable, usages);
+    const hmac = upper === 'HMAC';
+    const derivation = upper === 'PBKDF2' || upper === 'HKDF';
+    if (!hmac && !derivation && upper !== 'AES-GCM' && upper !== 'AES-CBC' && upper !== 'AES-CTR' && upper !== 'AES-KW') {
+      throw domError('Unrecognized algorithm name', 'NotSupportedError');
+    }
+    if (derivation) {
+      if (extractable) throw domError(`${upper} keys are not extractable`, 'SyntaxError');
+      if (usages.length > 0 && splitUsages(upper, usages, 'private').length !== usages.length) {
+        throw domError(`Unsupported key usage for a ${upper} key`, 'SyntaxError');
+      }
+      if (format !== 'raw') throw unsupportedImport(upper, format);
+    } else {
+      verifyUsages(upper, 'secret', usages);
+    }
 
+    let raw: Uint8Array;
     if (format === 'raw') {
       raw = toBytes(keyData);
     } else if (format === 'jwk') {
-      if (!keyData || typeof keyData !== 'object') {
-        throw domError('Invalid JWK', 'DataError');
-      }
-      const jwk = keyData as Record<string, unknown>;
-      if (jwk.kty !== 'oct' || typeof jwk.k !== 'string') {
-        throw domError('Unsupported JWK key type', 'DataError');
-      }
-      raw = Buffer.from(jwk.k, 'base64url');
+      const jwk = asJwk(keyData);
+      validateJwk(jwk, 'oct', extractable, usages, hmac ? 'sig' : 'enc');
+      raw = Buffer.from(String(jwk.k), 'base64url');
     } else {
-      throw domError(`Unsupported key format: ${format}`, 'NotSupportedError');
+      throw unsupportedImport(upper, format);
     }
 
-    if (upper === 'HMAC') {
+    if (hmac) {
       if (raw.length === 0) throw domError('HMAC key cannot be empty', 'DataError');
       const hashName = StringPrototypeToUpperCase(normalizeAlg(alg.hash).name);
       const length = typeof alg.length === 'number' ? alg.length : raw.length * 8;
-      return createKey('secret', extractable, { name: 'HMAC', length, hash: { name: hashName } }, keyUsages, raw);
+      return createKey('secret', extractable, { name: 'HMAC', length, hash: { name: hashName } }, usages, raw);
     }
-    if (upper === 'AES-GCM' || upper === 'AES-CBC' || upper === 'AES-CTR' || upper === 'AES-KW') {
-      const bits = raw.length * 8;
-      if (bits !== 128 && bits !== 192 && bits !== 256) {
-        throw domError('Invalid key length', 'DataError');
-      }
-      if (upper === 'AES-KW') checkUsages(upper, 'secret', keyUsages, false);
-      return createKey('secret', extractable, { name: upper, length: bits }, keyUsages, raw);
+    if (derivation) return createKey('secret', false, { name: upper }, usages, raw);
+    const bits = raw.length * 8;
+    if (bits !== 128 && bits !== 192 && bits !== 256) {
+      throw domError('Invalid key length', 'DataError');
     }
-    if (upper === 'PBKDF2' || upper === 'HKDF') {
-      if (extractable) {
-        throw domError(`${upper} keys must not be extractable`, 'SyntaxError');
-      }
-      return createKey('secret', false, { name: upper }, keyUsages, raw);
-    }
-    throw domError(`Unsupported algorithm: ${alg.name}`, 'NotSupportedError');
+    return createKey('secret', extractable, { name: upper, length: bits }, usages, raw);
   }
 
   async exportKey(format: string, key: CryptoKey): Promise<ArrayBuffer | Record<string, unknown>> {
@@ -1267,46 +1386,51 @@ class Operations {
   async generateKey(
     algorithm: unknown,
     extractable: boolean,
-    keyUsages: string[],
+    keyUsages: unknown,
   ): Promise<CryptoKey | { publicKey: CryptoKey; privateKey: CryptoKey }> {
+    const usages = convertUsages(keyUsages, 'generateKey', '3rd');
     const alg = normalizeAlg(algorithm);
     const upper = StringPrototypeToUpperCase(alg.name);
     if (upper === 'AES-GCM' || upper === 'AES-CBC' || upper === 'AES-CTR' || upper === 'AES-KW') {
+      verifyUsages(upper, 'secret', usages);
       const length = Number(alg.length);
       if (length !== 128 && length !== 192 && length !== 256) {
         throw domError('Invalid AES key length', 'OperationError');
       }
-      if (upper === 'AES-KW') checkGenerateUsages(upper, keyUsages);
+      requireSomeUsage(usages);
       const [ok, errMsg, bytes] = hostRandomBytes(length / 8);
-      if (!ok) throw domError(errMsg, 'OperationError');
-      return createKey('secret', extractable, { name: upper, length }, keyUsages, bytes);
+      if (!ok) throw operationFailed();
+      return createKey('secret', extractable, { name: upper, length }, usages, bytes);
     }
     if (upper === 'HMAC') {
+      verifyUsages(upper, 'secret', usages);
       const hashName = StringPrototypeToUpperCase(normalizeAlg(alg.hash).name);
       const defaultLen = hashName === 'SHA-1' || hashName === 'SHA-256' ? 512 : 1024;
       const length = typeof alg.length === 'number' ? alg.length : defaultLen;
       if (length <= 0 || length % 8 !== 0) {
         throw domError('Invalid HMAC key length', 'OperationError');
       }
+      requireSomeUsage(usages);
       const [ok, errMsg, bytes] = hostRandomBytes(length / 8);
-      if (!ok) throw domError(errMsg, 'OperationError');
-      return createKey('secret', extractable, { name: 'HMAC', length, hash: { name: hashName } }, keyUsages, bytes);
+      if (!ok) throw operationFailed();
+      return createKey('secret', extractable, { name: 'HMAC', length, hash: { name: hashName } }, usages, bytes);
     }
     if (isRsa(upper) || upper === 'ECDSA' || upper === 'ED25519') {
-      return generatePair(upper, alg, extractable, keyUsages);
+      return generatePair(upper, alg, extractable, usages);
     }
-    throw domError(`Unsupported algorithm: ${alg.name}`, 'NotSupportedError');
+    throw domError('Unrecognized algorithm name', 'NotSupportedError');
   }
 
   async sign(algorithm: unknown, key: CryptoKey, data: BufferSource): Promise<ArrayBuffer> {
     if (!(key instanceof CryptoKey)) throw new TypeError('Invalid CryptoKey');
-    checkUsage(key, 'sign');
     const alg = normalizeAlg(algorithm);
     const upper = StringPrototypeToUpperCase(alg.name);
+    if (!isSigning(upper)) throw domError('Unrecognized algorithm name', 'NotSupportedError');
+    requireUse(key, upper, 'sign');
     if (upper === 'HMAC') {
-      const hashAlg = normalizeHashName(key.algorithm.hash);
+      const hashAlg = normalizeHashName(keyAlgorithm(key).hash);
       const [ok, errMsg, out] = hostHmac(hashAlg, rawKey(key), toBytes(data));
-      if (!ok) throw domError(errMsg, 'OperationError');
+      if (!ok) throw operationFailed();
       return bytesToArrayBuffer(out);
     }
     if (upper === 'RSA-PSS' || upper === 'RSASSA-PKCS1-V1_5' || upper === 'ECDSA' || upper === 'ED25519') {
@@ -1322,13 +1446,14 @@ class Operations {
     data: BufferSource,
   ): Promise<boolean> {
     if (!(key instanceof CryptoKey)) throw new TypeError('Invalid CryptoKey');
-    checkUsage(key, 'verify');
     const alg = normalizeAlg(algorithm);
     const upper = StringPrototypeToUpperCase(alg.name);
+    if (!isSigning(upper)) throw domError('Unrecognized algorithm name', 'NotSupportedError');
+    requireUse(key, upper, 'verify');
     if (upper === 'HMAC') {
-      const hashAlg = normalizeHashName(key.algorithm.hash);
+      const hashAlg = normalizeHashName(keyAlgorithm(key).hash);
       const [ok, errMsg, out] = hostHmac(hashAlg, rawKey(key), toBytes(data));
-      if (!ok) throw domError(errMsg, 'OperationError');
+      if (!ok) throw operationFailed();
       const sigBytes = toBytes(signature);
       if (sigBytes.length !== out.length) return false;
       return hostTimingSafeEqual(out, sigBytes);
@@ -1341,7 +1466,11 @@ class Operations {
 
   async encrypt(algorithm: unknown, key: CryptoKey, data: BufferSource): Promise<ArrayBuffer> {
     if (!(key instanceof CryptoKey)) throw new TypeError('Invalid CryptoKey');
-    checkUsage(key, 'encrypt');
+    const upper = StringPrototypeToUpperCase(normalizeAlg(algorithm).name);
+    if (upper !== 'AES-GCM' && upper !== 'AES-CBC' && upper !== 'AES-CTR' && upper !== 'RSA-OAEP') {
+      throw domError('Unrecognized algorithm name', 'NotSupportedError');
+    }
+    requireUse(key, upper, 'encrypt');
     return this.encryptBytes(algorithm, key, toBytes(data));
   }
 
@@ -1357,35 +1486,35 @@ class Operations {
         throw domError('Invalid tagLength', 'OperationError');
       }
       const [ok, , errMsg, id] = hostCipherCreate(aesName(bits, 'gcm'), rawKey(key), iv, true, tagBits / 8);
-      if (!ok) throw domError(errMsg, 'OperationError');
+      if (!ok) throw operationFailed();
       if (alg.additionalData !== undefined) {
         const [aOk, aErr] = hostCipherSetAAD(id, toBytes(alg.additionalData));
-        if (!aOk) throw domError(aErr, 'OperationError');
+        if (!aOk) throw operationFailed();
       }
       const [uOk, uErr, ct] = hostCipherUpdate(id, plain);
-      if (!uOk) throw domError(uErr, 'OperationError');
+      if (!uOk) throw operationFailed();
       const [fOk, fErr] = hostCipherFinal(id);
-      if (!fOk) throw domError(fErr, 'OperationError');
+      if (!fOk) throw operationFailed();
       const [tOk, tErr, tag] = hostCipherGetAuthTag(id);
-      if (!tOk) throw domError(tErr, 'OperationError');
+      if (!tOk) throw operationFailed();
       return concatToArrayBuffer(ct, tag);
     }
     if (upper === 'AES-CBC') {
       const iv = toBytes(alg.iv);
       const [ok, , errMsg, id] = hostCipherCreate(aesName(bits, 'cbc'), rawKey(key), iv, true, -1);
-      if (!ok) throw domError(errMsg, 'OperationError');
+      if (!ok) throw operationFailed();
       const [uOk, uErr, ct1] = hostCipherUpdate(id, plain);
-      if (!uOk) throw domError(uErr, 'OperationError');
+      if (!uOk) throw operationFailed();
       const [fOk, fErr, ct2] = hostCipherFinal(id);
-      if (!fOk) throw domError(fErr, 'OperationError');
+      if (!fOk) throw operationFailed();
       return concatToArrayBuffer(ct1, ct2);
     }
     if (upper === 'AES-CTR') {
       const counter = toBytes(alg.counter);
       const [ok, , errMsg, id] = hostCipherCreate(aesName(bits, 'ctr'), rawKey(key), counter, true, -1);
-      if (!ok) throw domError(errMsg, 'OperationError');
+      if (!ok) throw operationFailed();
       const [uOk, uErr, ct] = hostCipherUpdate(id, plain);
-      if (!uOk) throw domError(uErr, 'OperationError');
+      if (!uOk) throw operationFailed();
       hostCipherFinal(id);
       return bytesToArrayBuffer(ct);
     }
@@ -1397,7 +1526,11 @@ class Operations {
 
   async decrypt(algorithm: unknown, key: CryptoKey, data: BufferSource): Promise<ArrayBuffer> {
     if (!(key instanceof CryptoKey)) throw new TypeError('Invalid CryptoKey');
-    checkUsage(key, 'decrypt');
+    const upper = StringPrototypeToUpperCase(normalizeAlg(algorithm).name);
+    if (upper !== 'AES-GCM' && upper !== 'AES-CBC' && upper !== 'AES-CTR' && upper !== 'RSA-OAEP') {
+      throw domError('Unrecognized algorithm name', 'NotSupportedError');
+    }
+    requireUse(key, upper, 'decrypt');
     return this.decryptBytes(algorithm, key, toBytes(data));
   }
 
@@ -1411,40 +1544,40 @@ class Operations {
       const tagBits = alg.tagLength !== undefined ? Number(alg.tagLength) : 128;
       const tagBytes = tagBits / 8;
       if (input.length < tagBytes) {
-        throw domError('The operation failed for an operation-specific reason', 'OperationError');
+        throw operationFailed();
       }
       const ct = input.subarray(0, input.length - tagBytes);
       const tag = input.subarray(input.length - tagBytes);
       const [ok, , errMsg, id] = hostCipherCreate(aesName(bits, 'gcm'), rawKey(key), iv, false, tagBytes);
-      if (!ok) throw domError(errMsg, 'OperationError');
+      if (!ok) throw operationFailed();
       if (alg.additionalData !== undefined) {
         const [aOk, aErr] = hostCipherSetAAD(id, toBytes(alg.additionalData));
-        if (!aOk) throw domError(aErr, 'OperationError');
+        if (!aOk) throw operationFailed();
       }
       const [tOk, , tErr] = hostCipherSetAuthTag(id, tag);
-      if (!tOk) throw domError(tErr, 'OperationError');
+      if (!tOk) throw operationFailed();
       const [uOk, uErr, pt] = hostCipherUpdate(id, ct);
-      if (!uOk) throw domError(uErr, 'OperationError');
+      if (!uOk) throw operationFailed();
       const [fOk, fErr] = hostCipherFinal(id);
-      if (!fOk) throw domError(fErr, 'OperationError');
+      if (!fOk) throw operationFailed();
       return bytesToArrayBuffer(pt);
     }
     if (upper === 'AES-CBC') {
       const iv = toBytes(alg.iv);
       const [ok, , errMsg, id] = hostCipherCreate(aesName(bits, 'cbc'), rawKey(key), iv, false, -1);
-      if (!ok) throw domError(errMsg, 'OperationError');
+      if (!ok) throw operationFailed();
       const [uOk, uErr, pt1] = hostCipherUpdate(id, input);
-      if (!uOk) throw domError(uErr, 'OperationError');
+      if (!uOk) throw operationFailed();
       const [fOk, fErr, pt2] = hostCipherFinal(id);
-      if (!fOk) throw domError(fErr, 'OperationError');
+      if (!fOk) throw operationFailed();
       return concatToArrayBuffer(pt1, pt2);
     }
     if (upper === 'AES-CTR') {
       const counter = toBytes(alg.counter);
       const [ok, , errMsg, id] = hostCipherCreate(aesName(bits, 'ctr'), rawKey(key), counter, false, -1);
-      if (!ok) throw domError(errMsg, 'OperationError');
+      if (!ok) throw operationFailed();
       const [uOk, uErr, pt] = hostCipherUpdate(id, input);
-      if (!uOk) throw domError(uErr, 'OperationError');
+      if (!uOk) throw operationFailed();
       hostCipherFinal(id);
       return bytesToArrayBuffer(pt);
     }
@@ -1456,13 +1589,19 @@ class Operations {
 
   async deriveBits(algorithm: unknown, baseKey: CryptoKey, length: number): Promise<ArrayBuffer> {
     if (!(baseKey instanceof CryptoKey)) throw new TypeError('Invalid CryptoKey');
-    checkUsage(baseKey, 'deriveBits');
+    const alg = normalizeAlg(algorithm);
+    const upper = derivationName(alg);
+    requireDerivation(baseKey, upper, 'deriveBits');
+    return this.derive(alg, baseKey, length);
+  }
+
+  // The bits themselves, once the key is known to allow it.
+  derive(alg: Algorithm, baseKey: CryptoKey, length: number): ArrayBuffer {
     if (typeof length !== 'number' || length < 0 || length % 8 !== 0) {
       throw domError('Invalid length', 'OperationError');
     }
     if (length === 0) return new ArrayBuffer(0);
-    const alg = normalizeAlg(algorithm);
-    const upper = StringPrototypeToUpperCase(alg.name);
+    const upper = derivationName(alg);
     const hashAlg = normalizeHashName(alg.hash);
 
     if (upper === 'PBKDF2') {
@@ -1472,14 +1611,14 @@ class Operations {
         throw domError('Invalid iterations', 'OperationError');
       }
       const [ok, errMsg, out] = hostPbkdf2Sync(rawKey(baseKey), salt, iterations, length / 8, hashAlg);
-      if (!ok) throw domError(errMsg, 'OperationError');
+      if (!ok) throw operationFailed();
       return bytesToArrayBuffer(out);
     }
     if (upper === 'HKDF') {
       const salt = toBytes(alg.salt);
       const info = toBytes(alg.info);
       const [ok, errMsg, out] = hostHkdfSync(hashAlg, rawKey(baseKey), salt, info, length / 8);
-      if (!ok) throw domError(errMsg, 'OperationError');
+      if (!ok) throw operationFailed();
       return bytesToArrayBuffer(out);
     }
     throw domError(`Unsupported algorithm: ${alg.name}`, 'NotSupportedError');
@@ -1490,14 +1629,18 @@ class Operations {
     baseKey: CryptoKey,
     derivedKeyType: unknown,
     extractable: boolean,
-    keyUsages: string[],
+    keyUsages: unknown,
   ): Promise<CryptoKey> {
     if (!(baseKey instanceof CryptoKey)) throw new TypeError('Invalid CryptoKey');
-    checkUsage(baseKey, 'deriveKey');
+    const usages = convertUsages(keyUsages, 'deriveKey', '5th');
+    const alg = normalizeAlg(algorithm);
+    requireDerivation(baseKey, derivationName(alg), 'deriveKey');
     const derivedAlg = normalizeAlg(derivedKeyType);
     const upper = StringPrototypeToUpperCase(derivedAlg.name);
     let bits: number;
     if (upper === 'AES-GCM' || upper === 'AES-CBC' || upper === 'AES-CTR') {
+      bits = Number(derivedAlg.length);
+    } else if (upper === 'AES-KW') {
       bits = Number(derivedAlg.length);
     } else if (upper === 'HMAC') {
       const h = StringPrototypeToUpperCase(normalizeAlg(derivedAlg.hash).name);
@@ -1505,9 +1648,8 @@ class Operations {
     } else {
       throw domError(`Unsupported derived key type: ${derivedAlg.name}`, 'NotSupportedError');
     }
-    // Temporarily allow deriveBits internally
-    const rawBits = await this.deriveBits(algorithm, createKey(baseKey.type, false, baseKey.algorithm, ['deriveBits'], rawKey(baseKey)), bits);
-    return this.importKey('raw', rawBits, derivedAlg, extractable, keyUsages);
+    const rawBits = this.derive(alg, baseKey, bits);
+    return this.importKey('raw', rawBits, derivedAlg, extractable, usages);
   }
 
   async wrapKey(
@@ -1549,7 +1691,7 @@ class Operations {
     const unwrapper = requireCryptoKey(unwrappingKey, 'unwrapKey', '3rd');
     const alg = normalizeAlg(unwrapAlgorithm);
     normalizeAlg(unwrappedKeyAlgorithm);
-    const usages = requireUsages(keyUsages, 'unwrapKey', '7th');
+    const usages = convertUsages(keyUsages, 'unwrapKey', '7th');
     requireWrapping(alg, unwrapper, 'unwrapKey');
     const plain = StringPrototypeToUpperCase(alg.name) === 'AES-KW'
       ? aesKwUnwrap(rawKey(unwrapper), wrapped)
@@ -1559,21 +1701,16 @@ class Operations {
 
   async getPublicKey(key: unknown, keyUsages: unknown): Promise<CryptoKey> {
     const privateKey = requireCryptoKey(key, 'getPublicKey', '1st');
-    const usages = requireUsages(keyUsages, 'getPublicKey', '2nd');
-    if (privateKey.type !== 'private') {
-      throw domError('key must be a private key', privateKey.type === 'secret' ? 'NotSupportedError' : 'InvalidAccessError');
+    const usages = convertUsages(keyUsages, 'getPublicKey', '2nd');
+    if (keyType(privateKey) !== 'private') {
+      throw domError('key must be a private key', keyType(privateKey) === 'secret' ? 'NotSupportedError' : 'InvalidAccessError');
     }
     const name = algorithmName(privateKey);
     if (!isAsymmetric(name)) throw domError('key must be a private key', 'NotSupportedError');
-    const allowed = allowedUsages(name, 'public');
-    for (let i = 0; i < usages.length; i++) {
-      if (!ArrayPrototypeIncludes(allowed, usages[i])) {
-        throw domError(`Unsupported key usage for ${registeredName(name)} key`, 'SyntaxError');
-      }
-    }
+    verifyUsages(name, 'public', usages);
     const [ok, , , spki] = hostKeyParsePrivate(rawKey(privateKey));
     if (!ok) throw domError('Invalid keyData', 'DataError');
-    return createKey('public', true, privateKey.algorithm, usages, spki);
+    return createKey('public', true, keyAlgorithm(privateKey), usages, spki);
   }
 
   // ML-KEM is not here, so no algorithm encapsulates: each rejects as Node does
@@ -1587,7 +1724,7 @@ class Operations {
     _algorithm: unknown, key: unknown, sharedKeyAlgorithm: unknown, extractable: boolean, keyUsages: unknown,
   ): Promise<never> {
     requireCryptoKey(key, 'encapsulateKey', '2nd');
-    requireUsages(keyUsages, 'encapsulateKey', '5th');
+    convertUsages(keyUsages, 'encapsulateKey', '5th');
     throw domError('Unrecognized algorithm name', 'NotSupportedError');
   }
 
@@ -1605,7 +1742,7 @@ class Operations {
     extractable: boolean, keyUsages: unknown,
   ): Promise<never> {
     requireCryptoKey(key, 'decapsulateKey', '2nd');
-    requireUsages(keyUsages, 'decapsulateKey', '6th');
+    convertUsages(keyUsages, 'decapsulateKey', '6th');
     throw domError('Unrecognized algorithm name', 'NotSupportedError');
   }
 }
@@ -1644,13 +1781,13 @@ const subtleMethods = [
     requireSubtle(this);
     return operations.digest(algorithm, data);
   },
-  function generateKey(this: unknown, algorithm: unknown, extractable: boolean, keyUsages: string[]) {
+  function generateKey(this: unknown, algorithm: unknown, extractable: boolean, keyUsages: unknown) {
     requireSubtle(this);
     return operations.generateKey(algorithm, extractable, keyUsages);
   },
   function deriveKey(
     this: unknown, algorithm: unknown, baseKey: CryptoKey, derivedKeyType: unknown,
-    extractable: boolean, keyUsages: string[],
+    extractable: boolean, keyUsages: unknown,
   ) {
     requireSubtle(this);
     return operations.deriveKey(algorithm, baseKey, derivedKeyType, extractable, keyUsages);
@@ -1661,7 +1798,7 @@ const subtleMethods = [
   },
   function importKey(
     this: unknown, format: string, keyData: unknown, algorithm: unknown,
-    extractable: boolean, keyUsages: string[],
+    extractable: boolean, keyUsages: unknown,
   ) {
     requireSubtle(this);
     return operations.importKey(format, keyData, algorithm, extractable, keyUsages);
