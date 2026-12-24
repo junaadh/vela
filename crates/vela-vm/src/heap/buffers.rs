@@ -10,7 +10,7 @@
 //! and writes the element (or nothing, out of range), never the prototype chain. That is
 //! decided here and by `Heap::get` and `Heap::set`, which ask [Heap::typed_index].
 
-use super::{Heap, NO_HOST, V, Val, number_units};
+use super::{Heap, Kind, ObjectRec, V, Val, number_units};
 use crate::{Fault, RunError};
 use crate::value::{Pool, SMALL_MAX, SMALL_MIN, parse_number, to_number};
 use std::sync::Arc;
@@ -519,8 +519,13 @@ impl Heap {
         let V::Object(index) = value.unpack() else {
             return None;
         };
-        let host = self.objects.get(index)?.host;
-        (host != NO_HOST).then_some(host)
+        self.links.get(self.objects.get(index)?, Kind::Host)
+    }
+
+    /// Whether `rec` is a typed array's or a `DataView`'s.
+    #[inline(always)]
+    pub(super) fn is_view(&self, rec: &ObjectRec) -> bool {
+        self.links.get(rec, Kind::Host).is_some_and(|host| host & TAG_MASK == VIEW_TAG)
     }
 
     fn buffer_index(&self, value: Val) -> Option<u32> {
@@ -555,10 +560,10 @@ impl Heap {
             .objects
             .get_mut(index)
             .ok_or(Fault::NotObject)?;
-        if rec.host != NO_HOST {
+        if rec.is_host() {
             return Err(RunError::Fault(Fault::AlreadyInitialized));
         }
-        rec.host = host;
+        self.links.set(rec, Kind::Host, host);
         Ok(())
     }
 
@@ -775,7 +780,8 @@ impl Heap {
             return Err(RunError::Fault(Fault::NotObject));
         };
         let rec = self.objects.get_mut(object).ok_or(Fault::NotObject)?;
-        rec.host = rec.host & TAG_MASK | source_index;
+        let host = self.links.get(rec, Kind::Host).ok_or(Fault::NotArrayBuffer)?;
+        self.links.set(rec, Kind::Host, host & TAG_MASK | source_index);
         Ok(())
     }
 
@@ -1589,7 +1595,7 @@ impl Heap {
         let Some(rec) = self.objects.get(index) else {
             return false;
         };
-        if rec.proxy != super::NO_PROXY {
+        if rec.is_proxy() {
             return false;
         }
         let Some(proto) = self.typed_proto(kind.code()) else {
@@ -1604,7 +1610,7 @@ impl Heap {
         let Some(proto_rec) = self.objects.get(proto_idx) else {
             return false;
         };
-        if proto_rec.proxy != super::NO_PROXY {
+        if proto_rec.is_proxy() {
             return false;
         }
         let Some((slot, flags)) = self.shapes.peek(proto_rec.shape, ctor_atom) else {
@@ -1627,7 +1633,7 @@ impl Heap {
         let Some(ctor_rec) = self.objects.get(ctor_idx) else {
             return false;
         };
-        if ctor_rec.proxy != super::NO_PROXY || self.shapes.peek(ctor_rec.shape, species_atom).is_some() {
+        if ctor_rec.is_proxy() || self.shapes.peek(ctor_rec.shape, species_atom).is_some() {
             return false;
         }
         let parent_idx = self.shapes.proto(ctor_rec.shape);
@@ -1637,7 +1643,7 @@ impl Heap {
         let Some(parent_rec) = self.objects.get(parent_idx) else {
             return false;
         };
-        if parent_rec.proxy != super::NO_PROXY {
+        if parent_rec.is_proxy() {
             return false;
         }
         let Some((s_slot, s_flags)) = self.shapes.peek(parent_rec.shape, species_atom) else {
@@ -1886,7 +1892,7 @@ impl Heap {
             let Some(rec) = self.objects.get(holder).copied() else {
                 return false;
             };
-            if rec.proxy != super::NO_PROXY {
+            if rec.is_proxy() {
                 return false;
             }
             if let Some((slot, flags)) = self.shapes.property(rec.shape, atom) {
@@ -1930,7 +1936,7 @@ impl Heap {
             _ => return None,
         };
         let rec = self.objects.get(props).copied()?;
-        if rec.proxy != super::NO_PROXY {
+        if rec.is_proxy() {
             return None;
         }
         let atom = self.atom(pool, &POOL_SIZE);

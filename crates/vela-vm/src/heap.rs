@@ -32,6 +32,7 @@ pub(crate) mod direct;
 pub(crate) mod hosted;
 mod mark;
 mod promise;
+mod record;
 pub(crate) mod date;
 pub(crate) mod json;
 pub(crate) mod locale;
@@ -42,7 +43,8 @@ mod timers;
 mod weak;
 
 use arena::Chunks;
-pub(crate) use promise::{AsyncStep, NO_PROMISE, RESUME_FULFILLED, RESUME_REJECTED};
+pub(crate) use promise::{AsyncStep, RESUME_FULFILLED, RESUME_REJECTED};
+use record::{Kind, Links, NO_CLASS_CALL, ObjectRec};
 
 /// What a structure costs, roughly, counted against the heap limit.
 const SHAPE_BYTES: usize = 64;
@@ -262,40 +264,6 @@ impl Block {
 /// cheap, and does not keep a long string alive for a few units of it.
 const MIN_VIEW: usize = 128;
 
-/// An object: its structure, and storage for its property values in `Heap::slots`.
-#[derive(Clone, Copy, Debug, AnyBitPattern)]
-pub(crate) struct ObjectRec {
-    pub shape: u32,
-    pub start: u32,
-    pub capacity: u32,
-    /// A class's constructor, which `new` calls; `undefined` for every other object.
-    pub call: Val,
-    /// On a prototype: the empty structure of its instances, once one was made;
-    /// `NO_SHAPE` before. Saves `new` a lookup.
-    pub instances: u32,
-    /// A generator object: its task in `Heap::tasks`; `NO_TASK` for every other object.
-    pub task: u32,
-    /// A promise: its record in `Heap::promises`; `NO_PROMISE` for every other object.
-    pub promise: u32,
-    /// A host object: the slot of the Rust value it carries (see `hosted`); `NO_HOST`
-    /// for every other object.
-    pub host: u32,
-    /// A Proxy object: its record in `Heap::proxies`; `NO_PROXY` for every other object.
-    pub proxy: u32,
-    /// The function `new` called to make this object, or [`NO_MADE_FUNC`]. Its name is
-    /// what `GetConstructorName` reports after `setPrototype` replaces the chain.
-    pub made_func: u32,
-    /// Not 0 when caches assume its structure stays as it is: it is in a chain of
-    /// `Heap::chains`.
-    pub watched: u32,
-    /// What calling this class without `new` does (see [ClassCall]): `NO_CLASS_CALL`
-    /// but for a few built-in classes.
-    pub class_call: u8,
-}
-
-/// A class that throws when called without `new`, as most do.
-const NO_CLASS_CALL: u8 = 0;
-
 /// What `new` runs (see [`Heap::ctor`]).
 #[derive(Clone, Copy)]
 pub(crate) struct Ctor {
@@ -308,12 +276,6 @@ pub(crate) struct Ctor {
 
 /// `new` did not make this object, so it has no recorded constructor.
 pub(crate) const NO_MADE_FUNC: u32 = u32::MAX;
-
-/// Not a host object.
-pub(crate) const NO_HOST: u32 = u32::MAX;
-
-/// Not a proxy object.
-pub(crate) const NO_PROXY: u32 = u32::MAX;
 
 /// An ES6 Proxy's internal slots (`[[ProxyTarget]]`, `[[ProxyHandler]]`).
 #[derive(Clone, Copy, Debug)]
@@ -1167,6 +1129,7 @@ pub(crate) struct Heap {
     pub(crate) promises: promise::Promises,
     /// Proxy records, indexed by `ObjectRec::proxy`.
     proxies: Vec<ProxyRec>,
+    links: Links,
     /// Cached atoms for `"getOwnPropertyDescriptor"` and `"defineProperty"`.
     proxy_set_traps: Option<[u32; 2]>,
     /// `setTimeout`'s schedule (see `timers`).
@@ -1478,6 +1441,7 @@ impl Heap {
         self.tasks.clear();
         self.promises.clear();
         self.proxies.clear();
+        self.links.clear();
         self.proxy_set_traps = None;
         self.timers.clear();
         self.unref_host = 0;
@@ -2373,21 +2337,18 @@ impl Heap {
         let promises = &mut self.promises;
         let hosted = &mut self.hosted;
         let buffers = &mut self.buffers;
+        let links = &mut self.links;
         let objects = self.objects.sweep(|rec| {
-            if rec.host != NO_HOST {
-                if rec.host & buffers::TAG_MASK == 0 {
-                    hosted.release(rec.host);
-                } else {
-                    buffers.release(rec.host);
-                }
-            }
             slots.release(rec.start, rec.capacity);
-            if rec.task != NO_TASK {
+            if rec.is_generator() {
                 tasks.release(rec.task);
             }
-            if rec.promise != NO_PROMISE {
-                promises.release(rec.promise);
-            }
+            links.release(rec, |kind, number| match kind {
+                Kind::Host if number & buffers::TAG_MASK == 0 => hosted.release(number),
+                Kind::Host => buffers.release(number),
+                Kind::Promise => promises.release(number),
+                Kind::Proxy | Kind::Class => {}
+            });
         });
         live += self.tasks.bytes();
         live += self.promises.bytes();
@@ -2455,7 +2416,7 @@ impl Heap {
             return None;
         };
         let rec = self.objects.items.get(owner as usize)?;
-        if rec.task != NO_TASK {
+        if rec.is_generator() {
             let task = self.tasks.items.get(rec.task as usize)?;
             let empty = task.state == crate::task::TaskState::Start && task.top == 0 && task.regs.is_empty();
             return empty.then_some(rec.task);
@@ -2572,20 +2533,7 @@ impl Heap {
     /// `{}`, with room for `capacity` properties before it must grow.
     pub(crate) fn new_object(&mut self, capacity: usize) -> Result<Val, RunError> {
         let (start, capacity) = self.slots.alloc(capacity)?;
-        let index = self.objects.alloc(ObjectRec {
-            shape: self.object_root,
-            start,
-            capacity,
-            call: Val::UNDEFINED,
-            instances: NO_SHAPE,
-            task: NO_TASK,
-            promise: NO_PROMISE,
-            host: NO_HOST,
-            proxy: NO_PROXY,
-            made_func: NO_MADE_FUNC,
-            watched: 0,
-            class_call: NO_CLASS_CALL,
-        });
+        let index = self.objects.alloc(ObjectRec::new(self.object_root, start, capacity, NO_MADE_FUNC));
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Ok(Val::object(index))
     }
@@ -2603,20 +2551,9 @@ impl Heap {
             revoked: false,
         });
         let (start, capacity) = self.slots.alloc(0)?;
-        let index = self.objects.alloc(ObjectRec {
-            shape: self.proxy_shape,
-            start,
-            capacity,
-            call: Val::UNDEFINED,
-            instances: NO_SHAPE,
-            task: NO_TASK,
-            promise: NO_PROMISE,
-            host: NO_HOST,
-            proxy: proxy_id,
-            made_func: NO_MADE_FUNC,
-            watched: 0,
-            class_call: NO_CLASS_CALL,
-        });
+        let mut rec = ObjectRec::new(self.proxy_shape, start, capacity, NO_MADE_FUNC);
+        self.links.set(&mut rec, Kind::Proxy, proxy_id);
+        let index = self.objects.alloc(rec);
         self.allocated += size_of::<ObjectRec>() + size_of::<ProxyRec>();
         // Use a fresh forwarding closure for calls, with the proxy itself
         // as its property storage. Its function kind controls constructibility.
@@ -2640,10 +2577,10 @@ impl Heap {
             let Some(rec) = self.objects.get(index) else {
                 return Ok(false);
             };
-            if rec.proxy == NO_PROXY {
+            if !rec.is_proxy() {
                 return Ok(false);
             }
-            let Some(proxy) = self.proxies.get(rec.proxy as usize) else {
+            let Some(proxy) = self.links.get(rec, Kind::Proxy).and_then(|id| self.proxies.get(id as usize)) else {
                 return Ok(false);
             };
             if proxy.revoked {
@@ -2663,8 +2600,7 @@ impl Heap {
             V::Closure(index) => self.closure(index)?.props,
             _ => return None,
         };
-        let id = self.objects.get(index)?.proxy;
-        (id != NO_PROXY).then_some(id)
+        self.links.get(self.objects.get(index)?, Kind::Proxy)
     }
 
     /// A proxy's `[target, handler]`, or `[null, null]` once revoked.
@@ -2904,20 +2840,7 @@ impl Heap {
         let (start, capacity) = self.slots.try_alloc(capacity as usize)?;
         // Never fails after the check above. If it did, the chunk would go unused until
         // the next reset: giving it back may grow a free list, a call.
-        let index = self.objects.try_alloc(ObjectRec {
-            shape,
-            start,
-            capacity,
-            call: Val::UNDEFINED,
-            instances: NO_SHAPE,
-            task: NO_TASK,
-            promise: NO_PROMISE,
-            host: NO_HOST,
-            proxy: NO_PROXY,
-            made_func,
-            watched: 0,
-            class_call: NO_CLASS_CALL,
-        })?;
+        let index = self.objects.try_alloc(ObjectRec::new(shape, start, capacity, made_func))?;
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Some(Val::object(index))
     }
@@ -3010,7 +2933,7 @@ impl Heap {
     /// names that are numbers itself.
     #[inline(always)]
     fn hostless(&self, target: Val) -> bool {
-        matches!(target.unpack(), V::Object(index) if self.objects.get(index).is_some_and(|rec| rec.host == NO_HOST))
+        matches!(target.unpack(), V::Object(index) if self.objects.get(index).is_some_and(|rec| !rec.is_host()))
     }
 
     fn name_key(&mut self, pool: Pool<'_>, key: Val) -> Result<u32, RunError> {
@@ -3108,11 +3031,10 @@ impl Heap {
         match target.unpack() {
             V::Object(index) => {
                 let rec = self.object(index)?;
-                if rec.proxy != NO_PROXY {
+                if rec.is_proxy() {
                     return self.proxy_get(pool, target, atom, target);
                 }
-                if rec.host & buffers::TAG_MASK == buffers::VIEW_TAG
-                    && rec.host != NO_HOST
+                if self.is_view(&rec)
                     && let Some(n) = self.typed_index(pool, target, atom)
                 {
                     return Ok(self.typed_read(target, n));
@@ -3298,7 +3220,7 @@ impl Heap {
         let mut at = self.shapes.proto(shape);
         while at != NO_PROTO && at != holder {
             let rec = self.object(at)?;
-            if rec.proxy != NO_PROXY {
+            if rec.is_proxy() {
                 return Ok(Some(self.prototype_value(at)));
             }
             at = self.shapes.proto(rec.shape);
@@ -3383,7 +3305,7 @@ impl Heap {
         let mut at = proto;
         while at != NO_PROTO {
             let rec = self.object(at)?;
-            if rec.proxy != NO_PROXY {
+            if rec.is_proxy() {
                 return Ok(Chain::NEVER);
             }
             objects.push(at);
@@ -3540,10 +3462,7 @@ impl Heap {
     // proxies as ownKeys does, rejecting revoked proxies along the way.
     fn descriptor_target(&mut self, pool: Pool<'_>, mut target: Val) -> Result<Val, RunError> {
         while let V::Object(index) = target.unpack() {
-            let id = self.object(index)?.proxy;
-            if id == NO_PROXY {
-                break;
-            }
+            let Some(id) = self.links.get(&self.object(index)?, Kind::Proxy) else { break };
             target = self.proxies.get(id as usize).filter(|p| !p.revoked)
                 .ok_or(Fault::ProxyRevoked)?.target;
         }
@@ -3618,7 +3537,7 @@ impl Heap {
         let mut holder = self.shapes.proto(rec.shape);
         while holder != NO_PROTO {
             let proto = self.object(holder)?;
-            if proto.proxy != NO_PROXY {
+            if proto.is_proxy() {
                 return self.proxy_get(pool, self.prototype_value(holder), atom, receiver);
             }
             if let Some(array) = self.array_of_proto(holder) {
@@ -3836,7 +3755,7 @@ impl Heap {
         let V::Object(index) = value.unpack() else {
             return Ok(None);
         };
-        if self.object(index)?.proxy != NO_PROXY {
+        if self.object(index)?.is_proxy() {
             return Ok(None);
         }
         let symbol = self.intrinsics[TO_PRIMITIVE_SYMBOL];
@@ -4040,11 +3959,10 @@ impl Heap {
             return self.set_on_primitive(pool, target, atom, value);
         };
         let rec = self.object(index)?;
-        if rec.proxy != NO_PROXY {
+        if rec.is_proxy() {
             return self.proxy_set(pool, target, atom, value);
         }
-        if rec.host & buffers::TAG_MASK == buffers::VIEW_TAG
-            && rec.host != NO_HOST
+        if self.is_view(&rec)
             && let Some(n) = self.typed_index(pool, target, atom)
         {
             self.typed_write(pool, target, n, value)?;
@@ -4081,7 +3999,7 @@ impl Heap {
         while holder != NO_PROTO {
             let proto = self.object(holder)?;
             // A proxy decides the rest of the write, the receiver staying the object written to.
-            if proto.proxy != NO_PROXY {
+            if proto.is_proxy() {
                 return self.proxy_set_for(pool, self.prototype_value(holder), atom, value, receiver).map(Some);
             }
             if let Some(array) = self.array_of_proto(holder) {
@@ -4218,7 +4136,7 @@ impl Heap {
         if let V::Object(index) = target.unpack()
             && target != self.intrinsics[ARRAY_PROTO]
             && let Ok(rec) = self.object(index)
-            && rec.proxy == NO_PROXY
+            && !rec.is_proxy()
             && self.shapes.property(rec.shape, atom).is_none()
         {
             let ic = self.add_property(index, atom, value, shape::DATA)?;
@@ -4371,7 +4289,7 @@ impl Heap {
         let V::Object(index) = target.unpack() else {
             return Err(RunError::Fault(Fault::InNeedsObject));
         };
-        if self.object(index)?.proxy != NO_PROXY {
+        if self.object(index)?.is_proxy() {
             return self.proxy_has(pool, target, atom);
         }
         if let Some(n) = self.typed_index(pool, target, atom) {
@@ -4389,7 +4307,7 @@ impl Heap {
                 NO_PROTO => return Ok(false),
                 proto => {
                     let rec = self.object(proto)?;
-                    if rec.proxy != NO_PROXY {
+                    if rec.is_proxy() {
                         return self.proxy_has(pool, Val::object(proto), atom);
                     }
                     shape = rec.shape;
@@ -4419,7 +4337,7 @@ impl Heap {
         let (mut found, mut hides, mut holder) = (false, false, index);
         while holder != NO_PROTO {
             let rec = self.object(holder)?;
-            if rec.proxy != NO_PROXY {
+            if rec.is_proxy() {
                 return Ok(None);
             }
             found |= self.shapes.slot(rec.shape, atom).is_some();
@@ -4444,7 +4362,7 @@ impl Heap {
         let mut holder = self.shapes.proto(self.object(index)?.shape);
         while holder != NO_PROTO {
             let proto = self.object(holder)?;
-            if proto.proxy != NO_PROXY {
+            if proto.is_proxy() {
                 return self.proxy_has(pool, Val::object(holder), atom);
             }
             if let Some(array) = self.array_of_proto(holder) {
@@ -5252,8 +5170,8 @@ impl Heap {
         else {
             return false;
         };
-        if array_rec.proxy != NO_PROXY
-            || object_rec.proxy != NO_PROXY
+        if array_rec.is_proxy()
+            || object_rec.is_proxy()
             || self.shapes.proto(array_rec.shape) != object_proto
             || self.shapes.proto(object_rec.shape) != NO_PROTO
         {
@@ -5754,7 +5672,7 @@ impl Heap {
             return Ok(None);
         };
         let rec = self.object(index)?;
-        if rec.proxy != NO_PROXY || self.typed_array(value).is_some() || self.shapes.len(rec.shape) > MAX_LISTED {
+        if rec.is_proxy() || self.typed_array(value).is_some() || self.shapes.len(rec.shape) > MAX_LISTED {
             return Ok(None);
         }
         if self.shapes.listing(rec.shape).is_none() {
@@ -5779,7 +5697,7 @@ impl Heap {
     /// Whether object `index` is empty and may gain any property.
     fn fillable(&self, index: u32) -> Result<bool, RunError> {
         let rec = self.object(index)?;
-        Ok(self.shapes.len(rec.shape) == 0 && self.shapes.extensible(rec.shape) && rec.proxy == NO_PROXY)
+        Ok(self.shapes.len(rec.shape) == 0 && self.shapes.extensible(rec.shape) && !rec.is_proxy())
     }
 
     /// Gives the empty object `index` the properties of `from`, whose listing is plain, but
@@ -5895,10 +5813,10 @@ impl Heap {
         match value.unpack() {
             V::Object(index) => {
                 let rec = self.object(index)?;
-                if rec.proxy != NO_PROXY {
+                if rec.is_proxy() {
                     let inner = self
                         .proxies
-                        .get(rec.proxy as usize)
+                        .get(self.links.get(&rec, Kind::Proxy).ok_or(Fault::ProxyRevokedKeys)? as usize)
                         .filter(|p| !p.revoked)
                         .map(|p| p.target)
                         .ok_or(Fault::ProxyRevokedKeys)?;
@@ -5998,7 +5916,7 @@ impl Heap {
     #[inline(always)]
     pub(crate) fn for_in_keys_cached(&self, value: Val) -> Option<Val> {
         let rec = self.objects.get(value.as_object()?)?;
-        if rec.proxy != NO_PROXY || rec.host != NO_HOST || self.is_global_object(value) {
+        if rec.is_proxy() || rec.is_host() || self.is_global_object(value) {
             return None;
         }
         let (chain, keys) = self.for_in_cache.get(rec.shape)?;
@@ -6010,7 +5928,7 @@ impl Heap {
         let Some((rec, _)) = self.listed(pool, value)? else {
             return Ok(());
         };
-        if rec.host != NO_HOST || self.is_global_object(value) || self.chain_has_array(rec.shape) {
+        if rec.is_host() || self.is_global_object(value) || self.chain_has_array(rec.shape) {
             return Ok(());
         }
         let chain = self.chain(rec.shape)?;
@@ -6998,7 +6916,7 @@ impl Heap {
         match src.unpack() {
             V::Object(index) => {
                 let rec = self.object(index)?;
-                if rec.proxy != NO_PROXY {
+                if rec.is_proxy() {
                     return Err(RunError::Fault(if self.intrinsics[COPY_PROPERTIES].is_function() {
                         Fault::SpreadGetters
                     } else {
@@ -7111,7 +7029,7 @@ impl Heap {
         let error_data = self.intrinsics[ERROR_DATA];
         if let V::Object(index) = object.unpack()
             && let Some(rec) = self.objects.get(index).copied()
-            && rec.proxy == NO_PROXY
+            && !rec.is_proxy()
             && self.shapes.len(rec.shape) == 0
             && self.shapes.extensible(rec.shape)
         {
@@ -7299,7 +7217,7 @@ impl Heap {
         let (Some(object), Some(made)) = (self.objects.get(object), self.objects.get(made)) else {
             return false;
         };
-        object.proxy == NO_PROXY && self.instance_root(Val::object(self.shapes.proto(made.shape))) == Some(object.shape)
+        !object.is_proxy() && self.instance_root(Val::object(self.shapes.proto(made.shape))) == Some(object.shape)
     }
 
     /// Gives the new, empty `object` the structure of `made`, with `slots` for its
@@ -7333,7 +7251,7 @@ impl Heap {
     pub(crate) fn make_class(&mut self, ctor: Val) -> Result<Val, RunError> {
         let class = self.new_object(2)?;
         if let V::Object(index) = class.unpack() {
-            self.objects.items[index as usize].call = ctor;
+            self.links.set_constructor(&mut self.objects.items[index as usize], ctor);
         }
         Ok(class)
     }
@@ -7358,7 +7276,7 @@ impl Heap {
         let V::Object(index) = target.unpack() else {
             return None;
         };
-        let call = self.objects.get(index)?.call;
+        let call = self.links.constructor(self.objects.get(index)?);
         (call != Val::UNDEFINED).then_some(call)
     }
 
@@ -7371,7 +7289,7 @@ impl Heap {
         if let Some(index) = callee.as_object() {
             let rec = self.objects.get(index)?;
             plain = matches!(rec.class_call, NO_CLASS_CALL | 1);
-            function = rec.call;
+            function = self.links.constructor(rec);
         } else if !self.constructible(pool, callee) {
             return None;
         }
@@ -7552,7 +7470,7 @@ impl Heap {
         let (Some(mut index), Some(proto)) = (value.as_object(), proto.as_object()) else {
             return false;
         };
-        while let Some(rec) = self.objects.get(index).filter(|rec| rec.proxy == NO_PROXY) {
+        while let Some(rec) = self.objects.get(index).filter(|rec| !rec.is_proxy()) {
             index = self.shapes.proto(rec.shape);
             if index == proto {
                 return true;
@@ -7612,7 +7530,7 @@ impl Heap {
         };
         loop {
             let rec = self.object(current)?;
-            if rec.proxy != NO_PROXY {
+            if rec.is_proxy() {
                 self.pending = Some(Pending::setter(
                     self.intrinsics[IS_PROTOTYPE_OF],
                     Val::object(target),
@@ -7723,7 +7641,7 @@ impl Heap {
         let atom = self.cheap_key(key)?;
         let index = target.as_object()?;
         let rec = self.objects.get(index)?;
-        if rec.host != NO_HOST {
+        if rec.is_host() {
             return None;
         }
         let ic = self.written.get(rec.shape, atom)?;
@@ -7865,7 +7783,7 @@ impl Heap {
     /// or of a function that has its properties already.
     pub(crate) fn own_data(&mut self, target: Val, atom: u32) -> Option<Val> {
         let index = target.as_object().or_else(|| self.function_props(target))?;
-        let rec = self.objects.get(index).filter(|rec| rec.proxy == NO_PROXY)?;
+        let rec = self.objects.get(index).filter(|rec| !rec.is_proxy())?;
         let (shape, start) = (rec.shape, rec.start);
         let (slot, _) = self.shapes.property(shape, atom).filter(|(_, flags)| flags & shape::ACCESSOR == 0)?;
         self.slots.data.get((start + slot) as usize).copied()
@@ -7942,7 +7860,7 @@ impl Heap {
         };
         for _ in 0..64 {
             let rec = *self.objects.get(holder)?;
-            if rec.proxy != NO_PROXY {
+            if rec.is_proxy() {
                 *saw_proxy = true;
                 return None;
             }
@@ -8003,7 +7921,7 @@ impl Heap {
     fn own_slot_val(&self, value: Val, atom: u32) -> Option<Val> {
         let index = value.as_object()?;
         let rec = self.objects.get(index)?;
-        if rec.proxy != NO_PROXY {
+        if rec.is_proxy() {
             return None;
         }
         let (slot, flags) = self.shapes.peek(rec.shape, atom)?;
@@ -8356,7 +8274,7 @@ impl Heap {
         let global = self.free_names()?;
         let rec = *self.objects.get(global.as_object()?)?;
         let (_, flags) = self.shapes.property(rec.shape, atom)?;
-        (rec.proxy == NO_PROXY).then_some((global, flags))
+        (!rec.is_proxy()).then_some((global, flags))
     }
 
     /// The cache that reads the global object's own property `atom`.
@@ -8379,9 +8297,8 @@ impl Heap {
         let (kind, proto) = match target.unpack() {
             V::Object(index) => {
                 let rec = self.object(index).ok()?;
-                if rec.proxy != NO_PROXY
-                    || (rec.host != NO_HOST
-                        && rec.host & buffers::TAG_MASK == buffers::VIEW_TAG
+                if rec.is_proxy()
+                    || (self.is_view(&rec)
                         && self.typed_index(pool, target, atom).is_some())
                 {
                     return None;

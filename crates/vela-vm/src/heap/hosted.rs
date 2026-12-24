@@ -5,7 +5,7 @@
 //! instead of aliased.
 
 use super::serialize::Serial;
-use super::{Heap, NO_HOST, V, Val};
+use super::{Heap, Kind, V, Val};
 use crate::api::NativeFn;
 use std::any::{Any, TypeId};
 
@@ -126,8 +126,8 @@ impl Heap {
     fn host_slot(&self, object: Val) -> Option<u32> {
         let index = self.host_object(object)?;
         let rec = self.objects.get(index)?;
-        // Buffers and views use the field too, with tag bits set.
-        (rec.host & super::buffers::TAG_MASK == 0).then_some(rec.host)
+        // Buffers and views use the number too, with tag bits set.
+        self.links.get(rec, Kind::Host).filter(|host| host & super::buffers::TAG_MASK == 0)
     }
 
     /// Gives `object` `value` to carry: false if it is not an object or already
@@ -173,12 +173,12 @@ impl Heap {
             return false;
         };
         match self.objects.get(index) {
-            Some(rec) if rec.host == NO_HOST => {}
+            Some(rec) if !rec.is_host() => {}
             _ => return false,
         }
         self.allocated += size;
         let slot = self.hosted.alloc(slot);
-        self.objects.items[index as usize].host = slot;
+        self.links.set(&mut self.objects.items[index as usize], Kind::Host, slot);
         true
     }
 

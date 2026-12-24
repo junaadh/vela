@@ -576,9 +576,9 @@ impl Heap {
                 let Some(rec) = self.objects.get(index) else {
                     return false;
                 };
-                if rec.proxy != super::NO_PROXY
-                    || rec.host != super::NO_HOST
-                    || rec.call != Val::UNDEFINED
+                if rec.is_proxy()
+                    || rec.is_host()
+                    || rec.is_class()
                     || self.shapes.property(rec.shape, TO_JSON).is_some()
                 {
                     return false;
@@ -617,7 +617,7 @@ impl Heap {
         let Some(rec) = self.objects.get(index) else {
             return false;
         };
-        rec.proxy == super::NO_PROXY
+        !rec.is_proxy()
             && self.shapes.proto(rec.shape) == expected_parent
             && self.shapes.property(rec.shape, TO_JSON).is_none()
     }
@@ -629,7 +629,7 @@ impl Heap {
             return None;
         };
         let rec = self.objects.get(index)?;
-        if rec.proxy != super::NO_PROXY {
+        if rec.is_proxy() {
             return None;
         }
         let (slot, _) = self.shapes.property(rec.shape, primitive_atom)?;
@@ -645,7 +645,7 @@ impl Heap {
         let Some(rec) = self.objects.get(index) else {
             return false;
         };
-        rec.proxy == super::NO_PROXY
+        !rec.is_proxy()
             && self
                 .shapes
                 .property(rec.shape, raw_atom)
@@ -661,7 +661,7 @@ impl Heap {
         let rec = self.objects.get(index)?;
         let (shape, start) = (rec.shape, rec.start);
         // Some of a sloppy function's `arguments` are its parameters.
-        if rec.proxy != super::NO_PROXY || rec.host != super::NO_HOST || !matches!(self.arguments_map(index), Ok(None)) {
+        if rec.is_proxy() || rec.is_host() || !matches!(self.arguments_map(index), Ok(None)) {
             return None;
         }
         let (slot, flags) = self.shapes.property(shape, atom)?;
@@ -1062,9 +1062,9 @@ impl Writer<'_> {
                     }
                     return Some(());
                 }
-                if rec.proxy != super::NO_PROXY
-                    || rec.host != super::NO_HOST
-                    || rec.call != Val::UNDEFINED
+                if rec.is_proxy()
+                    || rec.is_host()
+                    || rec.is_class()
                     || (proto != shape::NO_PROTO && Val::object(proto) != heap.intrinsics[super::OBJECT_PROTO])
                     || self.bufs.stack.contains(&value)
                 {

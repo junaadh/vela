@@ -2,7 +2,7 @@
 //! prelude's function, which does the same and the rest, is not entered.
 
 use super::{
-    ARGUMENTS_TAG, ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, BUFFER_MAX_BYTES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, FROZEN, GLOBAL_OBJECT, HELPER_NEXT, HELPER_RETURN, HELPER_SLOT, HOLEY, ITERATED_SLOT, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, KIND_SLOT, LENGTH_FIXED, LONG_STR, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NEXT_INDEX_SLOT, NO_HOST, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_ACCESSOR_DESC, PLAIN_ARRAY_ITERATOR, PLAIN_DATA_DESC, PLAIN_DATE, PLAIN_ARGUMENTS, PLAIN_HELPER_STATE, PLAIN_ITER_RECORD, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_REF, PLAIN_WEAK_SET, ReadonlyProp, SEALED, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_REF_TARGET, WEAK_SET_STORE,
+    ARGUMENTS_TAG, ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, BUFFER_MAX_BYTES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, FROZEN, GLOBAL_OBJECT, HELPER_NEXT, HELPER_RETURN, HELPER_SLOT, HOLEY, ITERATED_SLOT, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, KIND_SLOT, Kind, LENGTH_FIXED, LONG_STR, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NEXT_INDEX_SLOT, NO_OBJECT, NO_SHAPE, OBJECT_PROTO, PLAIN_ACCESSOR_DESC, PLAIN_ARRAY_ITERATOR, PLAIN_DATA_DESC, PLAIN_DATE, PLAIN_ARGUMENTS, PLAIN_HELPER_STATE, PLAIN_ITER_RECORD, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_REF, PLAIN_WEAK_SET, ReadonlyProp, SEALED, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_REF_TARGET, WEAK_SET_STORE,
     BOUND_ARROW_TEMPLATE, BOUND_CTOR_TEMPLATE, FUNCTION_PROTO,
     SPREADABLE_SYMBOL, STRING_ITERATOR, STRING_ITERATOR_NEXT, STRING_ITERATOR_PROTO, STRING_PROTO,
     DATE_VALUE, ERROR_DATA, PRIMITIVE_SLOT, REGEXP_MATCHER,
@@ -1442,8 +1442,8 @@ impl Heap {
         let Some(rec) = self.objects.get(index) else {
             return false;
         };
-        rec.proxy == NO_PROXY
-            && rec.host == NO_HOST
+        !rec.is_proxy()
+            && !rec.is_host()
             && self.shapes.len(rec.shape) == 1
             && self.shapes.property(rec.shape, LENGTH).is_some_and(|(_, flags)| flags & shape::ACCESSOR == 0)
             && Val::object(self.shapes.proto(rec.shape)) == self.intrinsics[OBJECT_PROTO]
@@ -1560,7 +1560,7 @@ impl Heap {
                 return Ok(false);
             }
             let rec = self.object(at)?;
-            if rec.proxy != NO_PROXY || self.shapes.property(rec.shape, RETURN).is_some() {
+            if rec.is_proxy() || self.shapes.property(rec.shape, RETURN).is_some() {
                 return Ok(false);
             }
             *object = (at, rec.shape);
@@ -1686,7 +1686,7 @@ impl Heap {
                 return Ok(None);
             }
             let rec = self.object(at)?;
-            if rec.proxy != NO_PROXY || self.shapes.property(rec.shape, RETURN).is_some() {
+            if rec.is_proxy() || self.shapes.property(rec.shape, RETURN).is_some() {
                 return Ok(None);
             }
             *object = (at, rec.shape);
@@ -1761,7 +1761,7 @@ impl Heap {
         let (V::Object(index), V::Object(made)) = (value.unpack(), self.intrinsics[proto].unpack()) else {
             return false;
         };
-        self.objects.get(index).is_some_and(|rec| rec.proxy == NO_PROXY && self.shapes.proto(rec.shape) == made)
+        self.objects.get(index).is_some_and(|rec| !rec.is_proxy() && self.shapes.proto(rec.shape) == made)
     }
 
     /// The items of a `Set` (`kind` 2, `stride` 1) or a `Map` (`kind` 5, `stride` 2)
@@ -1789,7 +1789,7 @@ impl Heap {
             return Ok(None);
         };
         let rec = self.object(index)?;
-        if rec.proxy != NO_PROXY || self.shapes.len(rec.shape) != 3 || self.shapes.property(rec.shape, RETURN).is_some() {
+        if rec.is_proxy() || self.shapes.len(rec.shape) != 3 || self.shapes.property(rec.shape, RETURN).is_some() {
             return Ok(None);
         }
         let (stride, next_fn) = if self.inherits(value, SET_ITERATOR_PROTO) {
@@ -2080,7 +2080,7 @@ impl Heap {
             return None;
         };
         let date = self.objects.get(date)?;
-        let plain = date.shape == self.objects.get(made)?.shape && date.proxy == NO_PROXY;
+        let plain = date.shape == self.objects.get(made)?.shape && !date.is_proxy();
         plain.then(|| self.slots.data[date.start as usize])
     }
 
@@ -2169,7 +2169,7 @@ impl Heap {
             return None;
         };
         let ap_rec = self.objects.get(ap)?;
-        if ap_rec.proxy != NO_PROXY || self.shapes.proto(ap_rec.shape) != op {
+        if ap_rec.is_proxy() || self.shapes.proto(ap_rec.shape) != op {
             return None;
         }
         Some((index, true))
@@ -2181,7 +2181,7 @@ impl Heap {
     pub(crate) fn arguments_elements(&self, list: Val) -> Option<&[Val]> {
         let index = list.as_object()?;
         let rec = self.objects.get(index)?;
-        if rec.proxy != NO_PROXY || self.arguments_shapes.is_empty() {
+        if rec.is_proxy() || self.arguments_shapes.is_empty() {
             return None;
         }
         let (slot, flags) = self.shapes.peek(rec.shape, LENGTH)?;
@@ -2220,7 +2220,7 @@ impl Heap {
         match list.unpack() {
             // An `arguments` object, or another with all its elements its own.
             V::Object(index) => {
-                let Some(rec) = self.objects.get(index).copied().filter(|rec| rec.proxy == NO_PROXY) else {
+                let Some(rec) = self.objects.get(index).copied().filter(|rec| !rec.is_proxy()) else {
                     return false;
                 };
                 let own = |heap: &mut Heap, atom: u32| match heap.shapes.property(rec.shape, atom) {
@@ -2332,7 +2332,7 @@ impl Heap {
                     }
                     V::Object(obj)
                         if item == array_proto
-                            || self.objects.get(obj).is_none_or(|rec| rec.proxy != NO_PROXY) =>
+                            || self.objects.get(obj).is_none_or(|rec| rec.is_proxy()) =>
                     {
                         return Ok(None);
                     }
@@ -2501,7 +2501,7 @@ impl Heap {
             }
             Some(props) => {
                 let rec = self.object(props)?;
-                if rec.proxy != NO_PROXY {
+                if rec.is_proxy() {
                     return Ok(None);
                 }
                 let proto = self.shapes.proto(rec.shape);
@@ -2985,7 +2985,7 @@ impl Heap {
             return Ok(None);
         };
         let rec = self.object(index)?;
-        if rec.proxy != NO_PROXY {
+        if rec.is_proxy() {
             return Ok(None);
         }
         // Fast path for a plain collection or `WeakRef`: the store is slot 0 of the template shape.
@@ -3012,7 +3012,7 @@ impl Heap {
             return None;
         };
         let rec = self.objects.get(index)?;
-        let plain = rec.proxy == NO_PROXY && self.shapes.proto(rec.shape) == proto && self.typed_array(value).is_none();
+        let plain = !rec.is_proxy() && self.shapes.proto(rec.shape) == proto && self.typed_array(value).is_none();
         plain.then_some((rec.shape, rec.start as usize))
     }
 
@@ -3234,7 +3234,7 @@ impl Heap {
             return Ok(false);
         }
         let proto_rec = self.object(proto_idx)?;
-        if proto_rec.proxy != NO_PROXY {
+        if proto_rec.is_proxy() {
             return Ok(false);
         }
         const SIZE_UNITS: [u16; 4] = [b's' as u16, b'i' as u16, b'z' as u16, b'e' as u16];
@@ -3548,7 +3548,7 @@ impl Heap {
             V::Object(index) => {
                 let rec = self.object(index)?;
                 // The global object's and host objects' properties are left to the prelude's reads.
-                if rec.proxy != NO_PROXY || rec.host != NO_HOST || self.is_global_object(target) {
+                if rec.is_proxy() || rec.is_host() || self.is_global_object(target) {
                     return Ok(None);
                 }
                 // Some of a sloppy function's `arguments` are its parameters.
@@ -3684,7 +3684,7 @@ impl Heap {
         let mut current = match value.unpack() {
             V::Object(index) => {
                 let rec = self.object(index)?;
-                if rec.proxy != NO_PROXY {
+                if rec.is_proxy() {
                     return Ok(None);
                 }
                 self.shapes.proto(rec.shape)
@@ -3710,7 +3710,7 @@ impl Heap {
                 return Ok(Some(Val::TRUE));
             }
             let rec = self.object(current)?;
-            if rec.proxy != NO_PROXY {
+            if rec.is_proxy() {
                 return Ok(None);
             }
             current = self.shapes.proto(rec.shape);
@@ -3780,7 +3780,7 @@ impl Heap {
             }
             V::Object(index) => {
                 let rec = self.object(index)?;
-                if rec.proxy != NO_PROXY || self.is_global_object(target) {
+                if rec.is_proxy() || self.is_global_object(target) {
                     return Ok(None);
                 }
                 let mut keys = Vec::new();
@@ -4042,7 +4042,7 @@ impl Heap {
         if !is_primitive_key(key) {
             return Ok(None);
         }
-        if self.object(index)?.proxy != NO_PROXY {
+        if self.object(index)?.is_proxy() {
             let value = args.get(2).copied().unwrap_or(Val::UNDEFINED);
             let atom = self.key(pool, key)?;
             return Ok(self.try_proxy_set_trapless(pool, target, atom, value)?.then_some(Val::TRUE));
@@ -4142,8 +4142,8 @@ impl Heap {
     fn reflect_plain(&mut self, index: u32) -> Result<bool, RunError> {
         let value = Val::object(index);
         let rec = self.object(index)?;
-        Ok(rec.proxy == NO_PROXY
-            && rec.host == NO_HOST
+        Ok(!rec.is_proxy()
+            && !rec.is_host()
             && !self.is_global_object(value)
             && self.constructor(value).is_none()
             && self.arguments_map(index)?.is_none())
@@ -4190,10 +4190,9 @@ impl Heap {
         let V::Object(proxy_idx) = proxy.unpack() else {
             return Ok(false);
         };
-        let proxy_id = self.object(proxy_idx)?.proxy;
-        if proxy_id == NO_PROXY {
+        let Some(proxy_id) = self.links.get(&self.object(proxy_idx)?, Kind::Proxy) else {
             return Ok(false);
-        }
+        };
         let Some(&proxy_rec) = self.proxies.get(proxy_id as usize) else {
             return Ok(false);
         };
@@ -4286,7 +4285,7 @@ impl Heap {
         let Some(rec) = helper.as_object().and_then(|i| self.objects.get(i)).copied() else {
             return Ok(None);
         };
-        if rec.proxy != NO_PROXY {
+        if rec.is_proxy() {
             return Ok(None);
         }
         let atom = self.key(pool, self.intrinsics[HELPER_SLOT])?;
@@ -4298,7 +4297,7 @@ impl Heap {
         let Some(rec) = iterator.as_object().and_then(|i| self.objects.get(i)).copied() else {
             return Ok(None);
         };
-        if rec.proxy != NO_PROXY {
+        if rec.is_proxy() {
             return Ok(None);
         }
         let start = rec.start as usize;
@@ -4329,7 +4328,7 @@ impl Heap {
         let V::Object(index) = target.unpack() else {
             return Ok(None);
         };
-        if self.object(index)?.proxy != NO_PROXY {
+        if self.object(index)?.is_proxy() {
             return Ok(None);
         }
         let Some(outer_next) = self.data_get(target, NEXT) else {

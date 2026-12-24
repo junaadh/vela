@@ -8,16 +8,13 @@
 //! prelude does it.
 
 use super::direct::Direct;
-use super::{ARRAY_PROTO, ClosureRec, Heap, NO_OBJECT, NO_PROXY, NO_SHAPE, NO_TASK, SETTLED_ENTRIES};
+use super::{ARRAY_PROTO, ClosureRec, Heap, Kind, NO_OBJECT, NO_SHAPE, NO_TASK, SETTLED_ENTRIES};
 use crate::task::TaskState;
 use crate::{Fault, Report, RunError};
 use crate::shape::{self, NO_PROTO};
 use crate::value::{PROTOTYPE, Pool, V, Val};
 use std::collections::{HashMap, VecDeque};
 use vela_ir::AsyncOp;
-
-/// Not a promise.
-pub(crate) const NO_PROMISE: u32 = u32::MAX;
 
 const PENDING: u8 = 0;
 const FULFILLED: u8 = 1;
@@ -528,8 +525,7 @@ impl Heap {
         let V::Object(index) = value.unpack() else {
             return None;
         };
-        let index = self.objects.items.get(index as usize)?.promise;
-        (index != NO_PROMISE).then_some(index)
+        self.links.get(self.objects.items.get(index as usize)?, Kind::Promise)
     }
 
     /// IsPromise.
@@ -545,12 +541,12 @@ impl Heap {
         if self
             .objects
             .get(index)
-            .is_none_or(|rec| rec.promise != NO_PROMISE)
+            .is_none_or(|rec| rec.is_promise())
         {
             return Err(RunError::Fault(Fault::AlreadyPromise));
         }
         let record = self.promises.alloc();
-        self.objects.items[index as usize].promise = record;
+        self.links.set(&mut self.objects.items[index as usize], Kind::Promise, record);
         self.allocated += size_of::<PromiseRec>();
         Ok(())
     }
@@ -774,7 +770,7 @@ impl Heap {
             if (atom == self.promises.then_atom || atom == self.promises.constructor_atom)
                 && let V::Object(proto) = self.promises.proto.unpack()
                 && let Some(rec) = self.objects.get(index).copied()
-                && rec.proxy == NO_PROXY
+                && !rec.is_proxy()
                 && (index == proto || {
                     let instances = self.objects.items[proto as usize].instances;
                     instances != NO_SHAPE && rec.shape == instances
@@ -804,7 +800,7 @@ impl Heap {
         };
         loop {
             let rec = *self.objects.get(holder)?;
-            if rec.proxy != NO_PROXY {
+            if rec.is_proxy() {
                 return None;
             }
             if let Some((slot, flags)) = self.shapes.property(rec.shape, atom) {
@@ -869,7 +865,7 @@ impl Heap {
         };
         let proto_rec = self.objects.get(proto).copied()?;
         let class_rec = self.objects.get(class).copied()?;
-        if proto_rec.proxy != NO_PROXY || class_rec.proxy != NO_PROXY {
+        if proto_rec.is_proxy() || class_rec.is_proxy() {
             return None;
         }
         let (ctor_slot, ctor_flags) = self.shapes.property(proto_rec.shape, self.promises.constructor_atom)?;

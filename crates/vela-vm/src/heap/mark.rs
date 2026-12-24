@@ -4,7 +4,7 @@
 //! a value is looked at where it lies, and only what it marks for the first time goes on
 //! the work list, to have its own values looked at.
 
-use super::{COLLECTION, Heap, NO_HOST, NO_OBJECT, NO_PARENT, NO_PROMISE, NO_PROXY, NO_TASK};
+use super::{COLLECTION, Heap, Kind, NO_OBJECT, NO_PARENT};
 use crate::value::{Big, S, V, Val};
 
 impl Heap {
@@ -55,8 +55,7 @@ impl Heap {
         let (start, len) = match value.unpack() {
             V::Object(index) => {
                 let rec = self.objects.items[index as usize];
-                self.shade(rec.call, work);
-                if rec.task != NO_TASK || rec.promise != NO_PROMISE || rec.host != NO_HOST || rec.proxy != NO_PROXY {
+                if !rec.is_only_object() {
                     self.trace_more(index, work);
                 }
                 (rec.start, self.shapes.len(rec.shape))
@@ -90,14 +89,17 @@ impl Heap {
         }
     }
 
-    /// What object `index` refers to besides its slots: a generator's, a promise's, a host
-    /// object's or a proxy's values.
+    /// What object `index` refers to besides its slots: a class's constructor, or a
+    /// generator's, a promise's, a host object's or a proxy's values.
     #[cold]
     #[inline(never)]
     fn trace_more(&mut self, index: u32, work: &mut Vec<Val>) {
         let rec = self.objects.items[index as usize];
         let mut values = Vec::new();
-        if rec.task != NO_TASK
+        if rec.is_class() {
+            values.push(self.links.constructor(&rec));
+        }
+        if rec.is_generator()
             && let Some(task) = self.tasks.items.get(rec.task as usize)
         {
             values.extend_from_slice(task.live());
@@ -105,17 +107,17 @@ impl Heap {
             values.push(task.realm);
             task.receiver.trace(&mut values);
         }
-        if rec.promise != NO_PROMISE {
-            self.promises.trace(rec.promise, &mut values);
+        if let Some(promise) = self.links.get(&rec, Kind::Promise) {
+            self.promises.trace(promise, &mut values);
         }
-        if rec.host != NO_HOST {
-            self.buffers.trace(rec.host, &mut values);
-            if rec.host & super::buffers::TAG_MASK == 0 {
-                self.hosted.trace(rec.host, &mut values);
+        if let Some(host) = self.links.get(&rec, Kind::Host) {
+            self.buffers.trace(host, &mut values);
+            if host & super::buffers::TAG_MASK == 0 {
+                self.hosted.trace(host, &mut values);
             }
         }
-        if rec.proxy != NO_PROXY
-            && let Some(proxy) = self.proxies.get(rec.proxy as usize)
+        if let Some(proxy) = self.links.get(&rec, Kind::Proxy)
+            && let Some(proxy) = self.proxies.get(proxy as usize)
         {
             values.extend([proxy.target, proxy.handler]);
         }

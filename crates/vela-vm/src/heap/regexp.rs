@@ -679,7 +679,7 @@ impl Heap {
         let slots = [Val::num(0.0), compiled, source, flags];
         if let V::Object(made_index) = made.unpack()
             && let Some(made_rec) = self.objects.get(made_index).copied()
-            && made_rec.proxy == super::NO_PROXY
+            && !made_rec.is_proxy()
             && self.shapes.len(made_rec.shape) == 4
             && let Some(object) = self.try_new_object_with(made_rec.shape, 4, super::NO_MADE_FUNC)
             && let V::Object(obj_index) = object.unpack()

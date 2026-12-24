@@ -12,7 +12,7 @@ use num_bigint::{BigInt, Sign};
 use super::buffers::{BUFFER_TAG, DATA_VIEW, ElementKind, TAG_MASK, VIEW_TAG};
 use super::{
     ARRAY_PROTO, BUFFER_MAX_BYTES, DATE_VALUE, GLOBAL_OBJECT, HOLEY, Heap, INDEX_PROPS, INTEGRITY, MAP_STORE,
-    NO_CLASS_CALL, NO_HOST, NO_OBJECT, NO_PROMISE, NO_PROXY, NO_TASK, OBJECT_PROTO, PLAIN_DATE, PLAIN_MAP, PLAIN_REGEXP,
+    NO_CLASS_CALL, Kind, NO_OBJECT, OBJECT_PROTO, PLAIN_DATE, PLAIN_MAP, PLAIN_REGEXP,
     PLAIN_SET, SET_STORE, TO_STRING_TAG, WEAK_MAP_STORE, index_name,
 };
 use crate::shape::{self, NO_PROTO};
@@ -601,18 +601,18 @@ impl Write<'_, '_> {
             V::Array(index) => self.array(value, index),
             V::Object(index) => {
                 let rec = self.heap.object(index)?;
-                if rec.host != NO_HOST {
-                    return match rec.host & TAG_MASK {
+                if let Some(host) = self.heap.links.get(&rec, Kind::Host) {
+                    return match host & TAG_MASK {
                         VIEW_TAG => self.host(value),
                         BUFFER_TAG => self.buffer(value),
                         0 => self.ask(Ask::Kind, value, Val::TRUE),
                         _ => self.ask(Ask::Shared, value, Val::UNDEFINED),
                     };
                 }
-                if rec.proxy != NO_PROXY
-                    || rec.task != NO_TASK
-                    || rec.promise != NO_PROMISE
-                    || rec.call != Val::UNDEFINED
+                if rec.is_proxy()
+                    || rec.is_generator()
+                    || rec.is_promise()
+                    || rec.is_class()
                     || rec.class_call != NO_CLASS_CALL
                     || value == self.heap.intrinsics[GLOBAL_OBJECT]
                     || value == self.heap.intrinsics[ARRAY_PROTO]
@@ -671,7 +671,7 @@ impl Write<'_, '_> {
         let mut at = first;
         while at != NO_PROTO && Some(at) != root {
             match self.heap.objects.get(at).copied() {
-                Some(rec) if rec.proxy == NO_PROXY && self.heap.shapes.property(rec.shape, tag).is_none() => {
+                Some(rec) if !rec.is_proxy() && self.heap.shapes.property(rec.shape, tag).is_none() => {
                     at = self.heap.shapes.proto(rec.shape);
                 }
                 _ => return false,

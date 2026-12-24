@@ -6696,7 +6696,7 @@ impl Vm {
             return Ok(ProxyGetStep::None);
         };
         // The global object's properties are not all in its structure.
-        if target_rec.proxy != heap::NO_PROXY || target_rec.host != heap::NO_HOST || self.heap.is_global_object(target) {
+        if target_rec.is_proxy() || target_rec.is_host() || self.heap.is_global_object(target) {
             return Ok(ProxyGetStep::None);
         }
         if self.heap.proxy_id(handler).is_some() {

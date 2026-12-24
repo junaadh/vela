@@ -6,8 +6,8 @@
 use super::buffers::{BUFFER_TAG, DATA_VIEW, ElementKind, TAG_MASK, VIEW_TAG};
 use super::{
     ARRAY_PROTO, BUFFER_MAX_BYTES, COLLECTION, CUSTOM_PROTO, DATE_VALUE, GLOBAL_OBJECT, HOLEY,
-    Heap, INDEX_PROPS, MAP_STORE, NO_CLASS_CALL, NO_HOST, NO_OBJECT, NO_PROMISE, NO_PROXY,
-    NO_TASK, OBJECT_PROTO, PLAIN_DATE, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, REGEXP_MATCHER,
+    Heap, INDEX_PROPS, MAP_STORE, NO_CLASS_CALL, Kind, NO_OBJECT,
+    OBJECT_PROTO, PLAIN_DATE, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, REGEXP_MATCHER,
     SET_STORE, TO_STRING_TAG, WEAK_MAP_STORE,
 };
 use crate::shape::{self, NO_PROTO};
@@ -257,7 +257,7 @@ impl Heap {
             let Some(rec) = self.objects.get(at).copied() else {
                 return false;
             };
-            if rec.proxy != NO_PROXY {
+            if rec.is_proxy() {
                 return false;
             }
             for &atom in &meta.msg_atoms {
@@ -409,10 +409,10 @@ impl Heap {
         cx: &mut CloneCx,
     ) -> Result<Option<Val>, RunError> {
         let rec = self.object(index)?;
-        if rec.proxy != NO_PROXY
-            || rec.task != NO_TASK
-            || rec.promise != NO_PROMISE
-            || rec.call != Val::UNDEFINED
+        if rec.is_proxy()
+            || rec.is_generator()
+            || rec.is_promise()
+            || rec.is_class()
             || rec.class_call != NO_CLASS_CALL
             || value == self.intrinsics[GLOBAL_OBJECT]
             // An array, though an object here.
@@ -422,7 +422,7 @@ impl Heap {
         }
 
         // ArrayBuffer and typed array views.
-        if rec.host != NO_HOST {
+        if let Some(host) = self.links.get(&rec, Kind::Host) {
             for &atom in &cx.meta.msg_atoms {
                 if self.shapes.property(rec.shape, atom).is_some() {
                     return Ok(None);
@@ -431,7 +431,7 @@ impl Heap {
             if !self.check_proto(rec.shape, false, cx) {
                 return Ok(None);
             }
-            return match rec.host & TAG_MASK {
+            return match host & TAG_MASK {
                 BUFFER_TAG => self.clone_buffer(pool, value, bits, seen),
                 VIEW_TAG => self.clone_view(pool, value, bits, seen, work, cx),
                 _ => Ok(None),

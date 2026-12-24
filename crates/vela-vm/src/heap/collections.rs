@@ -15,7 +15,7 @@
 //! A `WeakMap`'s and a `WeakSet`'s store hold their keys weakly (see [super::weak]).
 
 use super::weak::Cells;
-use super::{ArrayRec, COLLECTION, Heap, ITERATED_SLOT, KIND_SLOT, LIVE, MAP_STORE, NEXT_INDEX_SLOT, NO_PROXY, PLAIN_ARRAY_ITERATOR, PLAIN_MAP_ITERATOR, PLAIN_SET_ITERATOR, SET_STORE, STORE_SLOT};
+use super::{ArrayRec, COLLECTION, Heap, ITERATED_SLOT, KIND_SLOT, LIVE, MAP_STORE, NEXT_INDEX_SLOT, PLAIN_ARRAY_ITERATOR, PLAIN_MAP_ITERATOR, PLAIN_SET_ITERATOR, SET_STORE, STORE_SLOT};
 use crate::shape;
 use crate::{Fault, RunError};
 use crate::value::{Pool, Units, V, Val, quick_eq, units};
@@ -817,7 +817,7 @@ impl Heap {
         let Some(rec) = iterator.as_object().and_then(|index| self.objects.get(index)) else {
             return Ok(None);
         };
-        if rec.proxy != super::NO_PROXY {
+        if rec.is_proxy() {
             return Ok(None);
         }
         let (shape, start) = (rec.shape, rec.start);
@@ -1074,7 +1074,7 @@ impl Heap {
         let Some(sample) = self.objects.get(index).copied() else {
             return Ok(None);
         };
-        if sample.proxy != NO_PROXY || self.shapes.len(sample.shape) != 3 {
+        if sample.is_proxy() || self.shapes.len(sample.shape) != 3 {
             return Ok(None);
         }
         let Some(held_at) = self.hidden_slot(pool, sample.shape, held_slot)? else {
