@@ -1137,6 +1137,14 @@ fn diffie_hellman_is_nodes() {
     fixture_agrees("crypto_dh", include_str!("fixtures/crypto_dh.txt"));
 }
 
+/// The Web IDL converters of Web Crypto, as `internal/crypto/webidl`. The expected output is Node's.
+#[test]
+fn crypto_webidl_converts_as_nodes_does() {
+    let args = ["--expose-internals", "--no-warnings", "tests/fixtures/crypto_webidl.cjs"];
+    let output = vela().args(args).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/crypto_webidl.txt"), "{output:?}");
+}
+
 /// DSA keys and signatures, and RSA without padding. The expected output is Node's.
 #[test]
 fn dsa_is_nodes() {

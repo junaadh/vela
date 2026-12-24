@@ -1,0 +1,13 @@
+TypeError ERR_MISSING_ARGS p: 2 arguments required, but only 0 present.
+1
+TypeError ERR_MISSING_OPTION p: c cannot be converted to 'Algorithm' because 'name' is required in 'Algorithm'.
+TypeError ERR_INVALID_ARG_VALUE p: c 'foo' is not a valid enum value of type KeyFormat.
+sign
+TypeError ERR_INVALID_ARG_TYPE p: c is not of type CryptoKey.
+[ 'name', 'modulusLength', 'publicExponent' ]
+TypeError ERR_MISSING_OPTION p: c cannot be converted to 'RsaHashedKeyGenParams' because 'hash' is required in 'RsaHashedKeyGenParams'.
+TypeError ERR_OUT_OF_RANGE p: tagLength in c is outside the expected range of 0 to 255.
+[ 'name', 'context' ]
+true
+TypeError ERR_INVALID_ARG_TYPE p: c is backed by a resizable ArrayBuffer, which is not allowed.
+OperationError 0 passes must be > 0

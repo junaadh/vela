@@ -19,6 +19,7 @@ const {
   ArrayPrototypeToSorted,
   ObjectKeys,
   ObjectPrototypeHasOwnProperty,
+  ObjectSetPrototypeOf,
   SafeMap,
   StringPrototypeCharCodeAt,
   StringPrototypeStartsWith,
@@ -118,7 +119,7 @@ export const toAlgorithmIdentifier: Converter<object | string> = (V, options) =>
 export const toBufferSource: Converter<ArrayBuffer | ArrayBufferView> = (V, options) => webidl.BufferSource(V, {
   prefix: options?.prefix,
   context: options?.context,
-  allowResizable: true,
+  allowResizable: options?.allowResizable ?? true,
 });
 
 const toBigInteger: Converter<Uint8Array> = (V, options) => webidl.Uint8Array(V, {
@@ -131,7 +132,8 @@ const toBigInteger: Converter<Uint8Array> = (V, options) => webidl.Uint8Array(V,
 export const toKeyFormat = createEnumConverter('KeyFormat', [
   'raw', 'raw-public', 'raw-seed', 'raw-secret', 'raw-private', 'pkcs8', 'spki', 'jwk',
 ] as const);
-export const toKeyUsages = createSequenceConverter(createEnumConverter('KeyUsage', kKeyUsages));
+const toKeyUsage = createEnumConverter('KeyUsage', kKeyUsages);
+export const toKeyUsages = createSequenceConverter(toKeyUsage);
 export const toCryptoKey = createInterfaceConverter('CryptoKey', isCryptoKey);
 
 const toOtherPrimes = createSequenceConverter(createDictionaryConverter('RsaOtherPrimesInfo', [
@@ -536,11 +538,41 @@ export function validateAlgorithm(algorithm: Algorithm, operation: Operation): v
   if (operation === 'get key length' && algorithm.name === 'HMAC') return;
   const desired = registration(algorithm.name, operation);
   if (!desired) return;
-  const { members } = dictionaries[desired];
+  checkMembers(dictionaries[desired].members, algorithm);
+}
+
+function checkMembers(members: Member[], algorithm: Algorithm): void {
   for (let i = 0; i < members.length; i++) {
     const { key, check } = members[i];
     if (check === undefined) continue;
     const value = algorithm[key as keyof Algorithm];
     if (value !== undefined) check(value, algorithm);
+  }
+}
+
+// What `internal/crypto/webidl` names: every converter and check of this file by its IDL name.
+export const converters: Record<string, unknown> = {
+  __proto__: null,
+  ...webidl,
+  AlgorithmIdentifier: toAlgorithmIdentifier,
+  HashAlgorithmIdentifier: toAlgorithmIdentifier,
+  BigInteger: toBigInteger,
+  BufferSource: toBufferSource,
+  CryptoKey: toCryptoKey,
+  KeyFormat: toKeyFormat,
+  'sequence<KeyUsage>': toKeyUsages,
+  KeyUsage: toKeyUsage,
+  JsonWebKey: toJsonWebKey,
+  Algorithm: toAlgorithm,
+  RsaKeyGenParams: dictionary('RsaKeyGenParams', rsaKeyGen).convert,
+  ContextParams: dictionary('ContextParams', [bytes('context', false)]).convert,
+};
+export const validators: Record<string, (algorithm: Algorithm) => void> = ObjectSetPrototypeOf({}, null);
+{
+  const all = ObjectKeys(dictionaries) as DictionaryName[];
+  for (let i = 0; i < all.length; i++) {
+    const { convert, members } = dictionaries[all[i]];
+    converters[all[i]] = convert;
+    validators[all[i]] = (algorithm) => checkMembers(members, algorithm);
   }
 }
