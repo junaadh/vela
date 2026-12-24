@@ -341,8 +341,9 @@ defineValue('addUncaughtExceptionCaptureCallback', function addUncaughtException
 });
 
 // Node's process/pre_execution.js `setupChildProcessIpcChannel`.
-if (process.env.NODE_CHANNEL_FD) {
-  const fd = NumberParseInt(process.env.NODE_CHANNEL_FD, 10);
+// The variables are read behind the proxy, which every start would pay for.
+if (env.NODE_CHANNEL_FD) {
+  const fd = NumberParseInt(env.NODE_CHANNEL_FD, 10);
   // Make sure it's not accidentally inherited by child processes.
   delete process.env.NODE_CHANNEL_FD;
 
@@ -350,6 +351,13 @@ if (process.env.NODE_CHANNEL_FD) {
   delete process.env.NODE_CHANNEL_SERIALIZATION_MODE;
 
   (require('node:child_process') as typeof import('node:child_process'))._forkChild(fd, serializationMode);
+}
+
+// Node's process/pre_execution.js `initializeClusterIPC`.
+if (env.NODE_UNIQUE_ID && process.argv[1]) {
+  (require('node:cluster') as typeof import('node:cluster'))._setupWorker!();
+  // Make sure it's not accidentally inherited by child processes.
+  delete process.env.NODE_UNIQUE_ID;
 }
 
 // Worker threads don't receive signals.

@@ -1385,3 +1385,9 @@ fn computed_import_shares_modules_as_node_does() {
 fn views_are_equal_by_their_bytes() {
     fixture_agrees("view_equality", include_str!("fixtures/view_equality.txt"));
 }
+
+/// The expected output is Node's.
+#[test]
+fn a_clusters_workers_share_a_port_and_end() {
+    fixture_agrees("cluster", include_str!("fixtures/cluster.txt"));
+}

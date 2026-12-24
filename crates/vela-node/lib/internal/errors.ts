@@ -1058,7 +1058,7 @@ class ExceptionWithHostPort extends Error {
   declare errno: number | PermissionModelError;
   declare code: unknown;
   declare syscall: string;
-  declare address: string | undefined;
+  declare address: string | null | undefined;
   declare port: number | undefined;
   declare localAddress?: string;
   declare localPort?: number;
@@ -1073,7 +1073,7 @@ class ExceptionWithHostPort extends Error {
   constructor(
     err: number | PermissionModelError,
     syscall: string,
-    address?: string,
+    address?: string | null,
     port?: number | null,
     additional?: string,
   ) {

@@ -1,0 +1,73 @@
+[
+  '_events',       '_eventsCount',
+  '_maxListeners', 'isWorker',
+  'isMaster',      'isPrimary',
+  'Worker',        'workers',
+  'settings',      'SCHED_NONE',
+  'SCHED_RR',      'schedulingPolicy',
+  'setupPrimary',  'setupMaster',
+  'fork',          'disconnect'
+] true
+{
+  id: 1,
+  state: 'online',
+  connected: true,
+  dead: false,
+  same: true,
+  own: '1',
+  args: [ 'given' ],
+  keys: [
+    'isWorker',
+    'isMaster',
+    'isPrimary',
+    'worker',
+    'Worker',
+    '_setupWorker',
+    '_getServer'
+  ]
+} [ '1', '2' ]
+{ error: [ 'Error', 'EADDRINUSE', 'bind' ] }
+{ address: 'IPv4' }
+{ address: 'IPv4' }
+[ 'worker 1', 'worker 1', 'worker 2', 'worker 2' ]
+[ 0, null ] true dead true
+[ null, 'SIGKILL' ] false
+[ 0, null ] true
+[]
+[
+  [ 'disconnect', 1 ],
+  [ 'exit', 1, 0, null ],
+  [ 'fork', 1 ],
+  [
+    'listening',
+    1,
+    { addressType: 4, address: '127.0.0.1', port: 'N', fd: undefined }
+  ],
+  [ 'online', 1 ]
+]
+[
+  [ 'disconnect', 2 ],
+  [ 'exit', 2, 0, null ],
+  [ 'fork', 2 ],
+  [
+    'listening',
+    2,
+    { addressType: 4, address: '127.0.0.1', port: 'N', fd: undefined }
+  ],
+  [ 'online', 2 ]
+]
+[
+  [ 'disconnect', 3 ],
+  [ 'exit', 3, null, 'SIGKILL' ],
+  [ 'fork', 3 ],
+  [ 'online', 3 ]
+]
+[
+  [ 'disconnect', 4 ],
+  [ 'exit', 4, 0, null ],
+  [ 'fork', 4 ],
+  [ 'online', 4 ]
+]
+5
+true 7 none undefined
+RangeError ERR_SOCKET_BAD_PORT Port should be >= 0 and < 65536. Received null.

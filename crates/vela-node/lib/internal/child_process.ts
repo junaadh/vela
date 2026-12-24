@@ -274,7 +274,7 @@ const handleConversion: Record<HandleType, HandleConversion> = {
     simultaneousAccepts: true,
 
     send(message, server, options) {
-      return (server as NetServer)._handle;
+      return (server as NetServer)._handle as NativeHandle | null;
     },
 
     got(message, handle, emit) {

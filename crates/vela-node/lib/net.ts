@@ -104,7 +104,6 @@ import {
   validateStringWithoutNullBytes,
 } from 'node:internal/validators';
 import { getOptionValue } from 'node:internal/options';
-import { told } from 'node:internal/channel';
 import { clearTimeout, setTimeout } from 'node:timers';
 import { kTimeout } from 'node:internal/timers';
 import dc from 'node:diagnostics_channel';
@@ -166,6 +165,7 @@ let debug: DebugImpl = debuglog('net', (fn) => {
 const kLastWriteQueueSize: unique symbol = Symbol('lastWriteQueueSize') as typeof kLastWriteQueueSize;
 
 // Lazy loaded to improve startup performance.
+let cluster: typeof import('node:cluster').default | undefined;
 let dns: typeof dnsModule | undefined;
 let BlockList: typeof BlockListInstance | undefined;
 let SocketAddress: typeof import('node:internal/socketaddress').SocketAddress | undefined;
@@ -388,6 +388,18 @@ interface SocketList extends EventEmitterInstance {
   close(callback: () => void): void;
 }
 
+/** What a server listens on: a socket, or in a cluster's worker what stands for the primary's. */
+interface ListenHandle {
+  listen(backlog: number): number;
+  close(callback?: () => void): void;
+  ref(): void;
+  unref(): void;
+  getsockname?(out: SocketName): number;
+  getAsyncId?(): number;
+  onconnection?: ((this: LibuvStreamWrap, err: number, client?: LibuvStreamWrap) => void) | null;
+  [owner_symbol]?: object | null;
+}
+
 interface Server extends EventEmitterInstance {
   readonly listening: boolean;
   maxConnections?: number | null;
@@ -399,7 +411,7 @@ interface Server extends EventEmitterInstance {
   keepAliveInitialDelay: number;
   highWaterMark: number;
   blockList?: BlockListInstance;
-  _handle: TCP | Pipe | null;
+  _handle: ListenHandle | null;
   _connections: number;
   _usingWorkers: boolean;
   _workers: SocketList[];
@@ -469,7 +481,7 @@ function createHandle(fd: number, is_server: boolean): TCP | Pipe {
 }
 
 
-function getNewAsyncId(handle: StreamHandle | null): number {
+function getNewAsyncId(handle: Pick<StreamHandle, 'getAsyncId'> | null): number {
   return (!handle || typeof handle.getAsyncId !== 'function') ?
     newAsyncId() : handle.getAsyncId();
 }
@@ -1642,7 +1654,11 @@ protoGetter('bytesWritten', function bytesWritten() {
 });
 
 
-function checkBindError(err: number, port: number | undefined, handle: StreamHandle): number {
+function checkBindError(
+  err: number,
+  port: number | null | undefined,
+  handle: Pick<StreamHandle, 'getsockname'>,
+): number {
   // EADDRINUSE may not be reported until we call listen() or connect().
   // To complicate matters, a failed bind() followed by listen() or connect()
   // will implicitly bind to a random port. Ergo, check that the socket is
@@ -2701,22 +2717,22 @@ function emitListeningNT(self: Server): void {
   // Ensure handle hasn't closed
   if (self._handle) {
     self.emit('listening');
-    // Vela: a cluster's worker has its own handle and tells the primary where it listens.
-    if (told.__VELA_CLUSTER_WORKER_ID !== undefined && process.send !== undefined) {
-      const address = self.address();
-      if (typeof address === 'object') {
-        process.send({
-          __vela_cluster_internal: 'listening',
-          address: { ...address, addressType: address?.family === 'IPv6' ? 6 : 4 },
-        });
-      }
-    }
   }
 }
 
 
-// Vela: Node has a cluster's worker listen on a handle of the primary here; Vela's workers
-// have their own.
+/** What a cluster's worker asks its primary to listen on. */
+interface ClusterServerQuery {
+  address: string | null;
+  port: number | null;
+  addressType: number | null;
+  fd?: number;
+  flags?: number;
+  backlog: number | false;
+  readableAll?: boolean;
+  writableAll?: boolean;
+}
+
 function listenInCluster(
   server: Server,
   address: string | null,
@@ -2724,11 +2740,57 @@ function listenInCluster(
   addressType: number | null,
   backlog: number | false,
   fd?: number,
+  exclusive?: boolean,
   flags?: number,
+  options?: Pick<ListenOptions, 'readableAll' | 'writableAll'>,
 ): void {
-  // _listen2 sets up the listened handle, it is still named like this
-  // to avoid breaking code that wraps this method
-  server._listen2(address, port, addressType, backlog, fd, flags);
+  exclusive = !!exclusive;
+
+  cluster ??= (require('node:cluster') as typeof import('node:cluster')).default;
+
+  if (cluster.isPrimary || exclusive) {
+    // Will create a new handle
+    // _listen2 sets up the listened handle, it is still named like this
+    // to avoid breaking code that wraps this method
+    server._listen2(address, port, addressType, backlog, fd, flags);
+    return;
+  }
+
+  const serverQuery: ClusterServerQuery = {
+    address: address,
+    port: port,
+    addressType: addressType,
+    fd: fd,
+    flags,
+    backlog,
+    ...options,
+  };
+  const listeningId = server._listeningId;
+  // Get the primary's server handle, and listen on it
+  cluster._getServer!(server, serverQuery, listenOnPrimaryHandle);
+  function listenOnPrimaryHandle(err: number, handle: ListenHandle | null): void {
+    if (listeningId !== server._listeningId) {
+      handle!.close();
+      return;
+    }
+    err = checkBindError(err, port, handle!);
+
+    if (err) {
+      const ex = new ExceptionWithHostPort(err, 'bind', address, port);
+      server.emit('error', ex);
+      return;
+    }
+    // If there was a handle, just close it to avoid fd leak
+    // but it doesn't look like that's going to happen right now
+    if (server._handle) {
+      server._handle.close();
+    }
+    // Reuse primary's server handle
+    server._handle = handle;
+    // _listen2 sets up the listened handle, it is still named like this
+    // to avoid breaking code that wraps this method
+    server._listen2(address, port, addressType, backlog, fd, flags);
+  }
 }
 
 
@@ -2768,9 +2830,9 @@ Server.prototype.listen = function(...args) {
     if (boundPath !== undefined) {
       this._pipeName = boundPath;
     }
-    this[async_id_symbol] = this._handle!.getAsyncId();
+    this[async_id_symbol] = getNewAsyncId(this._handle);
     this._listeningId++;
-    listenInCluster(this, null, -1, -1, backlogFromArgs);
+    listenInCluster(this, null, -1, -1, backlogFromArgs, undefined, true);
     return this;
   }
   options = (options._handle || options.handle || options) as ListenOptions;
@@ -2780,8 +2842,8 @@ Server.prototype.listen = function(...args) {
   // (handle[, backlog][, cb]) where handle is an object with a handle
   if (options instanceof TCP) {
     this._handle = options;
-    this[async_id_symbol] = this._handle!.getAsyncId();
-    listenInCluster(this, null, -1, -1, backlogFromArgs);
+    this[async_id_symbol] = getNewAsyncId(this._handle);
+    listenInCluster(this, null, -1, -1, backlogFromArgs, undefined, true);
     return this;
   }
   addServerAbortSignalOption(this, options);
@@ -2812,11 +2874,12 @@ Server.prototype.listen = function(...args) {
     }
     // start TCP server listening on host:port
     if (options.host) {
-      lookupAndListen(this, Number(options.port) | 0, options.host, backlog, flags);
+      lookupAndListen(this, Number(options.port) | 0, options.host, backlog,
+                      options.exclusive, flags);
     } else { // Undefined host, listens on unspecified address
       // Default addressType 4 will be used to search for primary server
       listenInCluster(this, null, Number(options.port) | 0, 4,
-                      backlog, undefined, flags);
+                      backlog, undefined, options.exclusive, flags);
     }
     return this;
   }
@@ -2832,7 +2895,18 @@ Server.prototype.listen = function(...args) {
     }
     const pipeName = this._pipeName = options.path;
     backlog = options.backlog || backlogFromArgs;
-    listenInCluster(this, pipeName, -1, -1, backlog);
+    listenInCluster(this,
+                    pipeName,
+                    -1,
+                    -1,
+                    backlog,
+                    undefined,
+                    options.exclusive,
+                    undefined,
+                    {
+                      readableAll: options.readableAll,
+                      writableAll: options.writableAll,
+                    });
 
     if (!this._handle) {
       // Failed and an error shall be emitted in the next tick.
@@ -2893,6 +2967,7 @@ function lookupAndListen(
   port: number,
   address: string,
   backlog: number | false,
+  exclusive: boolean | undefined,
   flags: number,
 ): void {
   const lookup: Lookup = lazyDns().lookup;
@@ -2909,7 +2984,7 @@ function lookupAndListen(
       const family = validAddress?.family || 4;
 
       listenInCluster(self, validAddress.address, port, family,
-                      backlog, undefined, flags);
+                      backlog, undefined, exclusive, flags);
     }
   });
 }
@@ -2924,7 +2999,7 @@ ObjectDefineProperty(Server.prototype, 'listening', {
 });
 
 Server.prototype.address = function() {
-  if (this._handle instanceof TCP) {
+  if (this._handle?.getsockname) {
     const out: SocketName = {};
     const err = this._handle.getsockname(out);
     if (err) {
@@ -3230,4 +3305,4 @@ export {
   getDefaultAutoSelectFamilyAttemptTimeout,
   setDefaultAutoSelectFamilyAttemptTimeout,
 };
-export type { AddressInfo, ConnectOptions, ListenOptions, ServerOptions, SocketList, SocketOptions };
+export type { AddressInfo, ClusterServerQuery, ConnectOptions, ListenHandle, ListenOptions, ServerOptions, SocketList, SocketOptions };
