@@ -1665,9 +1665,12 @@ impl Heap {
         if n > MAX_STR_LEN {
             return Err(RunError::Fault(Fault::StringTooLong));
         }
-        let (mut start, mut capacity) = if wide { self.units.alloc(n)? } else { self.bytes.alloc(n)? };
+        let most = if wide { Chunks::<u16>::PAGE } else { Chunks::<u8>::PAGE };
+        // A long one has a page to spare on each side of it, wherever its size falls.
+        // The longest are not worth a size class more.
+        let ask = if (LONG..MAX_STR_LEN / 4).contains(&n) { n + 2 * most } else { n };
+        let (mut start, mut capacity) = if wide { self.units.alloc(ask)? } else { self.bytes.alloc(ask)? };
         if n >= LONG {
-            let most = if wide { Chunks::<u16>::PAGE } else { Chunks::<u8>::PAGE };
             let before = ((capacity - n as u32) / 2).min(most as u32 - 1);
             start += before;
             capacity -= before;
@@ -1893,6 +1896,11 @@ impl Heap {
                 first_len = total;
             }
         }
+        if total >= LONG
+            && let Some(text) = self.concat_around(pool, texts)?
+        {
+            return Ok(text);
+        }
         // A long text with a little after it may have room for that in place. A short one,
         // and one that is too long, are `concat`'s too.
         if first_len * 2 > total && first_len >= 32 || total <= MAX_SHORT || total > MAX_STR_LEN {
@@ -1911,6 +1919,59 @@ impl Heap {
             at += piece.len(pool);
         }
         self.string_prefix(block, total)
+    }
+
+    /// `texts`, strings, when one of them is at least `LONG` units and its block has room for
+    /// those before it and those after it: they are written around it, and it is not copied.
+    /// `None`, with nothing done, otherwise.
+    #[inline(never)]
+    fn concat_around(&mut self, pool: Pool<'_>, texts: &[Val]) -> Result<Option<Val>, RunError> {
+        let long = texts.iter().enumerate().find_map(|(at, text)| match text.unpack() {
+            V::Str(S::Heap { block, len }) => {
+                let len = self.str_units(block, len).len();
+                (len >= LONG).then_some((at, block, len))
+            }
+            _ => None,
+        });
+        let Some((long, block, len)) = long else { return Ok(None) };
+        let block = self.blocks.items[self.whole(block) as usize];
+        if block.parent != NO_PARENT || block.used as usize != len {
+            return Ok(None);
+        }
+        let wide = block.wide();
+        let page = if wide { Chunks::<u16>::PAGE } else { Chunks::<u8>::PAGE };
+        let (mut before, mut after) = (0, 0);
+        let (mut digits, mut scratch) = (ryu_js::Buffer::new(), [0; 32]);
+        for (at, &text) in texts.iter().enumerate() {
+            if at == long {
+                continue;
+            }
+            let piece = Piece::of(self, text, &mut digits, &mut scratch);
+            if !wide && !piece.narrow(self, pool) {
+                return Ok(None);
+            }
+            *(if at < long { &mut before } else { &mut after }) += piece.len(pool);
+        }
+        let room = block.capacity() as usize - len;
+        if before > block.start as usize % page || after > room || before + len + after > MAX_STR_LEN {
+            return Ok(None);
+        }
+        let mut head = Val::str(crate::value::EMPTY);
+        for &part in &texts[..long] {
+            head = self.concat(pool, head, part)?;
+        }
+        texts[long..].iter().try_fold(head, |text, &part| self.concat(pool, text, part)).map(Some)
+    }
+
+    /// The block that has the units of the string in `block` from their start: its parent for
+    /// one too long to say its length, which is a view of all of it.
+    fn whole(&self, block: u32) -> u32 {
+        let rec = &self.blocks.items[block as usize];
+        match rec.parent {
+            NO_PARENT => block,
+            parent if self.blocks.items[parent as usize].start == rec.start => parent,
+            _ => block,
+        }
     }
 
     /// `concat_all` of a few units of a byte each.
@@ -2196,6 +2257,7 @@ impl Heap {
     /// room before them, if there is enough. The new string's block takes the units over, and
     /// `block` is a view of it from then on, so only one string can have that room.
     fn prepend(&mut self, pool: Pool<'_>, head: &Piece<'_>, head_len: usize, block: u32, len: usize) -> Result<Option<Val>, RunError> {
+        let block = self.whole(block);
         let old = self.blocks.items[block as usize];
         let wide = old.wide();
         let page = if wide { Chunks::<u16>::PAGE } else { Chunks::<u8>::PAGE };

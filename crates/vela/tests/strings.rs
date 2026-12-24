@@ -14,6 +14,15 @@ fn both_widths_match_node() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{}", String::from_utf8_lossy(&output.stderr));
 }
 
+/// Text written around a long string goes into the room beside it: `nest.txt` is Node's.
+#[test]
+fn long_strings_with_text_around_them_match_node() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/strings");
+    let output = Command::new(env!("CARGO_BIN_EXE_vela")).arg(dir.join("nest.mjs")).output().unwrap();
+    let expected = std::fs::read_to_string(dir.join("nest.txt")).unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{}", String::from_utf8_lossy(&output.stderr));
+}
+
 /// A one-byte string that gets a two-byte unit moves; what shared its block stays. A
 /// pattern's copy of its subject does not outlive the subject.
 #[test]

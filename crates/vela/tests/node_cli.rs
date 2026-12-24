@@ -1177,6 +1177,12 @@ fn bound_functions_call_as_in_node() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/bound_calls.txt"), "{output:?}");
 }
 
+/// Long strings that share their storage stay as they were. The expected output is Node's.
+#[test]
+fn long_strings_made_of_each_other_do_not_change() {
+    fixture_agrees("shared_strings", include_str!("fixtures/shared_strings.txt"));
+}
+
 /// Loops over long runs in random patterns, and one of Tailwind's: hashes of Node's matches.
 #[test]
 fn regular_expressions_go_through_long_runs() {
