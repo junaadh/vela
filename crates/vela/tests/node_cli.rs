@@ -1106,6 +1106,12 @@ fn structured_clone_copies_host_objects_and_moves_ports() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/clone_hosts.txt"), "{output:?}");
 }
 
+/// RSA with SHA-3, OAEP labels and the JWK of a `KeyObject`. The expected output is Node's.
+#[test]
+fn crypto_rsa_has_nodes_hashes_labels_and_jwks() {
+    fixture_agrees("crypto_rsa", include_str!("fixtures/crypto_rsa.txt"));
+}
+
 /// The expected output is Node's.
 #[test]
 fn subtle_crypto_wraps_and_tells_what_it_supports() {

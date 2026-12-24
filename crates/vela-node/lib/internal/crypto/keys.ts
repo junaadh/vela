@@ -6,6 +6,9 @@ import { codes } from 'node:internal/errors';
 import { isAnyArrayBuffer, isArrayBufferView } from 'node:internal/util/types';
 import { CryptoKey, rawKey } from 'node:internal/crypto/webcrypto';
 import { signatureFromDer, signatureToDer } from 'node:internal/crypto/der';
+import { ecJwk, okpJwk, publicSpki, rsaJwk } from 'node:internal/crypto/asymmetric';
+import { keyAlgorithm, keyExtractable, keyType } from 'node:internal/crypto/cryptokey';
+import type { JsonWebKey } from 'node:internal/crypto/webcrypto_util';
 import { messaging_copy_symbol } from 'node:internal/per_context/domexception';
 import {
   ecCurve as hostEcCurve,
@@ -110,6 +113,39 @@ function inputToBytes(input: unknown, name: string): Buffer {
   );
 }
 
+// What `node:crypto` calls the type of a Web Crypto key's algorithm. An RSA key is a plain
+// one whatever it was made to do.
+function asymmetricTypeOf(name: string): string {
+  switch (name) {
+    case 'ECDSA':
+    case 'ECDH': return 'ec';
+    case 'Ed25519': return 'ed25519';
+    case 'X25519': return 'x25519';
+    default: return 'rsa';
+  }
+}
+
+// The name a JWK has for each curve it can write, by OpenSSL's.
+const kJwkCurves: Record<string, string> = {
+  prime256v1: 'P-256', secp384r1: 'P-384', secp521r1: 'P-521', secp256k1: 'secp256k1',
+};
+
+function asymmetricKeyJwk(key: KeyObject): JsonWebKey {
+  const secret = key.type === 'private';
+  const spki = key._spkiDer ?? key._keyData;
+  switch (key.asymmetricKeyType) {
+    case 'rsa': return rsaJwk(key._keyData, secret);
+    case 'ec': {
+      const curve = hostEcCurve(spki);
+      if (kJwkCurves[curve] === undefined) throw new codes.ERR_CRYPTO_JWK_UNSUPPORTED_CURVE(curve);
+      return ecJwk(kJwkCurves[curve], key._keyData, spki, secret);
+    }
+    case 'ed25519': return okpJwk('Ed25519', key._keyData, spki, secret);
+    case 'x25519': return okpJwk('X25519', key._keyData, spki, secret);
+    default: throw new codes.ERR_CRYPTO_JWK_UNSUPPORTED_KEY_TYPE();
+  }
+}
+
 export class KeyObject {
   // Not enumerable: Node's key shows none of what it holds.
   declare _keyData: Buffer;
@@ -163,7 +199,7 @@ export class KeyObject {
     return { modulusLength: bits, publicExponent: BigInt(exponent) };
   }
 
-  export(options?: { format?: string; type?: string }): Buffer | string | { kty: string; k: string } {
+  export(options?: { format?: string; type?: string }): Buffer | string | { kty: string; k: string } | JsonWebKey {
     if (this.type === 'secret') {
       if (options?.format === 'jwk') {
         return { kty: 'oct', k: this._keyData.toString('base64url') };
@@ -171,6 +207,7 @@ export class KeyObject {
       return ownedBuffer(this._keyData);
     }
     const format = options?.format ?? 'pem';
+    if (format === 'jwk') return asymmetricKeyJwk(this);
     const type = options?.type ?? (this.type === 'public' ? 'spki' : 'pkcs8');
     let der = this.type === 'public' ? (this._spkiDer ?? this._keyData) : this._keyData;
     let label = this.type === 'public' ? 'PUBLIC KEY' : 'PRIVATE KEY';
@@ -218,7 +255,7 @@ export class KeyObject {
     if (!isCryptoKey(key)) {
       throw new ERR_INVALID_ARG_TYPE('key', 'CryptoKey', key);
     }
-    if (!key.extractable) {
+    if (!keyExtractable(key)) {
       process.emitWarning(
         'Passing a non-extractable CryptoKey to KeyObject.from() is deprecated.',
         'DeprecationWarning',
@@ -226,16 +263,10 @@ export class KeyObject {
       );
     }
     const raw = Buffer.from(rawKey(key));
-    switch (key.type) {
-      case 'secret':
-        return new SecretKeyObject(raw);
-      case 'public':
-        return new PublicKeyObject(raw);
-      case 'private':
-        return new PrivateKeyObject(raw, raw);
-      default:
-        throw new ERR_INVALID_ARG_TYPE('key', 'CryptoKey', key);
-    }
+    if (keyType(key) === 'secret') return new SecretKeyObject(raw);
+    const kind = asymmetricTypeOf(keyAlgorithm(key).name);
+    if (keyType(key) === 'public') return new PublicKeyObject(raw, kind);
+    return new PrivateKeyObject(raw, Buffer.from(publicSpki(key)), kind);
   }
 }
 
@@ -452,6 +483,9 @@ const kEcDigests = [
   'sha3-224', 'sha3-256', 'sha3-384', 'sha3-512',
 ];
 
+// Of those, the ones RSA is not used with here.
+const kNotRsaDigests = ['md5', 'sha512-224', 'sha512-256', 'sha-512/224', 'sha-512/256', 'sha512/224', 'sha512/256'];
+
 function ecDigest(algorithm: string): string | undefined {
   let digest = primordials.StringPrototypeToLowerCase(algorithm);
   if (primordials.StringPrototypeStartsWith(digest, 'rsa-')) digest = primordials.StringPrototypeSlice(digest, 4);
@@ -481,8 +515,8 @@ function signatureAlgorithm(algorithm: string | null, key: KeyObject): string {
     if (digest !== undefined) return digest;
   }
   if (typeof algorithm === 'string' && (type === 'rsa' || type === 'rsa-pss')) {
-    const digest = primordials.StringPrototypeToLowerCase(algorithm).replace('-', '');
-    if (digest === 'sha1' || digest === 'sha256' || digest === 'sha384' || digest === 'sha512') return digest;
+    const digest = ecDigest(algorithm);
+    if (digest !== undefined && !ArrayPrototypeIncludes(kNotRsaDigests, digest)) return digest;
   }
   if (typeof algorithm === 'string') throw new codes.ERR_CRYPTO_INVALID_DIGEST(algorithm);
   throw new ERR_INVALID_ARG_VALUE('algorithm', algorithm);
@@ -628,22 +662,38 @@ export function verify(algorithm: string | null, data: Uint8Array, key: unknown,
 interface CryptOptions {
   key: unknown;
   padding?: number;
-  oaepHash?: string;
+  oaepHash?: unknown;
+  oaepLabel?: unknown;
+  encoding?: string;
+}
+
+function oaepLabelBytes(label: unknown, encoding: string | undefined): Uint8Array {
+  if (typeof label === 'string') {
+    return Buffer.from(label, encoding === 'buffer' ? 'utf8' : encoding);
+  }
+  if (isArrayBufferView(label)) return new Uint8Array(label.buffer, label.byteOffset, label.byteLength);
+  if (isAnyArrayBuffer(label)) return new Uint8Array(label);
+  throw new ERR_INVALID_ARG_TYPE('key.oaepLabel', ['string', 'ArrayBuffer', 'Buffer', 'TypedArray', 'DataView'], label);
 }
 
 function crypt(input: unknown, buffer: Uint8Array, encrypt: boolean): Buffer {
   let key = input;
   let padding = 4;
   let oaepHash = 'sha1';
+  let label: Uint8Array = new Uint8Array(0);
   if (input !== null && typeof input === 'object' && !(input instanceof KeyObject) && 'key' in (input as CryptOptions)) {
     const options = input as CryptOptions;
     key = options.key;
     if (options.padding !== undefined) padding = options.padding;
-    if (options.oaepHash !== undefined) oaepHash = options.oaepHash;
+    if (options.oaepHash !== undefined) {
+      validateString(options.oaepHash, 'key.oaepHash');
+      oaepHash = options.oaepHash as string;
+    }
+    if (options.oaepLabel !== undefined) label = oaepLabelBytes(options.oaepLabel, options.encoding);
   }
   const oaep = padding !== 1;
   const material = encrypt ? createPublicKey(key) : createPrivateKey(key);
-  const [ok, bytes] = hostRsaCrypt(material._keyData, buffer, encrypt, oaep, oaepHash, new Uint8Array(0));
+  const [ok, bytes] = hostRsaCrypt(material._keyData, buffer, encrypt, oaep, oaepHash, label);
   if (!ok) throw new Error(encrypt ? 'Encryption failed' : 'Decryption failed');
   return numsToBuf(bytes);
 }

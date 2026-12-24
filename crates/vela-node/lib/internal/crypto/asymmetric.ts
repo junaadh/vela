@@ -350,43 +350,50 @@ export function asymmetricJwk(key: CryptoKey): JsonWebKey {
   const secret = keyType(key) === 'private';
   switch (name) {
     case 'ECDSA':
-    case 'ECDH': {
-      const curve = namedCurve as string;
-      const size = der.curveBytes(curve);
-      const point = der.spkiBits(publicSpki(key));
-      const jwk: JsonWebKey = {
-        kty: 'EC',
-        x: base64(part(point, 1, 1 + size)),
-        y: base64(part(point, 1 + size)),
-        crv: curve,
-      };
-      if (secret) jwk.d = base64(der.ecScalar(rawKey(key)));
-      return jwk;
-    }
+    case 'ECDH': return ecJwk(namedCurve as string, rawKey(key), publicSpki(key), secret);
     case 'Ed25519':
-    case 'X25519': {
-      const jwk: JsonWebKey = { kty: 'OKP', crv: name, x: base64(der.spkiBits(publicSpki(key))) };
-      if (secret) jwk.d = base64(der.okpScalar(rawKey(key)));
-      return jwk;
-    }
-    default: {
-      const { 0: ok, 1: pkcs1 } = hostRsaEncode(rawKey(key), !secret, true);
-      if (!ok) throw operationError();
-      const numbers = der.integers(pkcs1);
-      if (!secret) return { kty: 'RSA', n: base64(numbers[0]), e: base64(numbers[1]) };
-      return {
-        kty: 'RSA',
-        n: base64(numbers[1]),
-        e: base64(numbers[2]),
-        d: base64(numbers[3]),
-        p: base64(numbers[4]),
-        q: base64(numbers[5]),
-        dp: base64(numbers[6]),
-        dq: base64(numbers[7]),
-        qi: base64(numbers[8]),
-      };
-    }
+    case 'X25519': return okpJwk(name, rawKey(key), publicSpki(key), secret);
+    default: return rsaJwk(rawKey(key), secret);
   }
+}
+
+// Each takes the key as it is kept, an SPKI or, when `secret`, a PKCS#8.
+
+export function ecJwk(curve: string, data: Uint8Array, spki: Uint8Array, secret: boolean): JsonWebKey {
+  const size = der.curveBytes(curve);
+  const point = der.spkiBits(spki);
+  const jwk: JsonWebKey = {
+    kty: 'EC',
+    x: base64(part(point, 1, 1 + size)),
+    y: base64(part(point, 1 + size)),
+    crv: curve,
+  };
+  if (secret) jwk.d = base64(der.ecScalar(data));
+  return jwk;
+}
+
+export function okpJwk(name: OkpName, data: Uint8Array, spki: Uint8Array, secret: boolean): JsonWebKey {
+  const jwk: JsonWebKey = { kty: 'OKP', crv: name, x: base64(der.spkiBits(spki)) };
+  if (secret) jwk.d = base64(der.okpScalar(data));
+  return jwk;
+}
+
+export function rsaJwk(data: Uint8Array, secret: boolean): JsonWebKey {
+  const { 0: ok, 1: pkcs1 } = hostRsaEncode(data, !secret, true);
+  if (!ok) throw operationError();
+  const numbers = der.integers(pkcs1);
+  if (!secret) return { kty: 'RSA', n: base64(numbers[0]), e: base64(numbers[1]) };
+  return {
+    kty: 'RSA',
+    n: base64(numbers[1]),
+    e: base64(numbers[2]),
+    d: base64(numbers[3]),
+    p: base64(numbers[4]),
+    q: base64(numbers[5]),
+    dp: base64(numbers[6]),
+    dq: base64(numbers[7]),
+    qi: base64(numbers[8]),
+  };
 }
 
 // ---------------------------------------------------------------------------

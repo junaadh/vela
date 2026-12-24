@@ -1,0 +1,31 @@
+sha256 304d193f0a491b0438d3e13b3eb7c65b2a9add2e278df91a6e84e5ca8243ff0c true true
+sha3-224 ecec55c67861033c9962dd2cde623b712e18f4856e7e62dd64b0b8e7bd90c052 true true
+sha3-256 b253324e369ef10628272bb5e008cf3a26415c19cfe09c19e86af17171ddba30 true true
+sha3-384 43ffb806ace735f91edd4fe44d1286aaf91ec13b39a03c05254a7ae430e53f4f true true
+sha3-512 04c0583a85d33ab194a771e23dca0b60edb4ce259f84267c626c7f35065134ce true true
+RSA-SHA3-256 b253324e369ef10628272bb5e008cf3a26415c19cfe09c19e86af17171ddba30 true true
+vela
+vela
+refused
+refused
+ERR_INVALID_ARG_TYPE
+{"kty":"RSA","n":"zqRkF7ynvsW55Fj_IdiZiZ3c26ZiIvb9UXjS0O1zKG0CMsz4lh2wqD_LP_DdcFRAqBTkHqxJ4_HtItenRUpRKt4wfb5sCDUQA23lT67_fDZys2PB3jU4GugS32TJEjENMLb43BBDcqpzdWU9H9tHTgeP7ZZD-t2HzM_kYUyUoYHUjkzTb8KAtfoFQDh4TerTnVoQyZ-YliJOnSf3zapHdDaYqhd37n-yzFwqJQFs3ROYvx-wbbijlL_n441HpZW3juMcSC20vKIqhkrbHumXrmDcppqyOlhFZqEE1tV53Y4VUVkhCjMAYGAovbs46YLOjkLbdHoaXSeyCGw1vD7VDw","e":"AQAB"}
+b800dd27f8c71d4e3bd6e56f96768afa9348a8e6bfea7683f9e40f3f30ca30d4
+kty,x,y,crv P-256 32,32,
+kty,x,y,crv,d P-256 32,32,32
+kty,x,y,crv P-384 48,48,
+kty,x,y,crv,d P-384 48,48,48
+kty,x,y,crv P-521 66,66,
+kty,x,y,crv,d P-521 66,66,66
+kty,x,y,crv secp256k1 32,32,
+kty,x,y,crv,d secp256k1 32,32,32
+kty,crv,x Ed25519 32,,
+kty,crv,x,d Ed25519 32,,32
+kty,crv,x X25519 32,,
+kty,crv,x,d X25519 32,,32
+RSA-PSS private rsa 2048 true true
+true true
+RSASSA-PKCS1-v1_5 private rsa 2048 true true
+true true
+RSA-OAEP private rsa 2048 true true
+vela

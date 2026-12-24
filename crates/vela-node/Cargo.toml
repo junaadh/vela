@@ -47,3 +47,5 @@ rand = "0.8"
 temporal = { version = "1", default-features = false, features = ["compiled_data"] }
 sha1 = { version = "0.10", features = ["oid"] }
 sha2 = { version = "0.10", features = ["oid"] }
+# Only for RSA: the hashes of `crypto.rs` are its own.
+sha3 = { version = "0.10", features = ["oid"] }

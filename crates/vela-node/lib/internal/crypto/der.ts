@@ -20,7 +20,7 @@ const kOkpOids: Record<OkpName, number[]> = {
 
 /** The bytes of a field element and a scalar of the named curve. */
 export function curveBytes(curve: string): number {
-  return curve === 'P-256' ? 32 : curve === 'P-384' ? 48 : 66;
+  return curve === 'P-256' || curve === 'secp256k1' ? 32 : curve === 'P-384' ? 48 : 66;
 }
 
 function length(n: number): number[] {

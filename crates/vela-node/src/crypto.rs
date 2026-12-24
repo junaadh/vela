@@ -1226,147 +1226,105 @@ fn pss_salt_len(key_bits: usize, hash_len: usize, salt_len: i32) -> Option<usize
     }
 }
 
+/// Calls `$op` with the type of the hash named `$hash`, and yields the default (nothing,
+/// or a refusal) for a hash RSA is not used with.
+macro_rules! with_rsa_digest {
+    ($hash:expr, $op:ident($($arg:expr),*)) => {
+        match HashAlg::parse($hash) {
+            Some(HashAlg::Sha1) => $op::<sha1::Sha1>($($arg),*),
+            Some(HashAlg::Sha224) => $op::<sha2::Sha224>($($arg),*),
+            Some(HashAlg::Sha256) => $op::<sha2::Sha256>($($arg),*),
+            Some(HashAlg::Sha384) => $op::<sha2::Sha384>($($arg),*),
+            Some(HashAlg::Sha512) => $op::<sha2::Sha512>($($arg),*),
+            Some(HashAlg::Sha3_224) => $op::<sha3::Sha3_224>($($arg),*),
+            Some(HashAlg::Sha3_256) => $op::<sha3::Sha3_256>($($arg),*),
+            Some(HashAlg::Sha3_384) => $op::<sha3::Sha3_384>($($arg),*),
+            Some(HashAlg::Sha3_512) => $op::<sha3::Sha3_512>($($arg),*),
+            _ => Default::default(),
+        }
+    };
+}
+
 fn rsa_sign(hash: &str, pkcs8: &[u8], data: &[u8], salt_len: i32) -> Option<Vec<u8>> {
-    use rsa::traits::PublicKeyParts;
-    use rsa::{Pkcs1v15Sign, Pss};
-    use sha2::Digest;
     let key = rsa_private(pkcs8)?;
-    let mut rng = rand::thread_rng();
-    match hash {
-        "sha1" => {
-            let hashed = sha1::Sha1::digest(data);
-            key.sign(Pkcs1v15Sign::new::<sha1::Sha1>(), &hashed).ok()
-        }
-        "sha256" => {
-            let hashed = sha2::Sha256::digest(data);
-            key.sign(Pkcs1v15Sign::new::<sha2::Sha256>(), &hashed).ok()
-        }
-        "sha384" => {
-            let hashed = sha2::Sha384::digest(data);
-            key.sign(Pkcs1v15Sign::new::<sha2::Sha384>(), &hashed).ok()
-        }
-        "sha512" => {
-            let hashed = sha2::Sha512::digest(data);
-            key.sign(Pkcs1v15Sign::new::<sha2::Sha512>(), &hashed).ok()
-        }
-        "pss-sha1" => {
-            let hashed = sha1::Sha1::digest(data);
-            let salt = pss_salt_len(key.n().bits(), 20, salt_len)?;
-            key.sign_with_rng(&mut rng, Pss::new_with_salt::<sha1::Sha1>(salt), &hashed).ok()
-        }
-        "pss-sha256" => {
-            let hashed = sha2::Sha256::digest(data);
-            let salt = pss_salt_len(key.n().bits(), 32, salt_len)?;
-            key.sign_with_rng(&mut rng, Pss::new_with_salt::<sha2::Sha256>(salt), &hashed).ok()
-        }
-        "pss-sha384" => {
-            let hashed = sha2::Sha384::digest(data);
-            let salt = pss_salt_len(key.n().bits(), 48, salt_len)?;
-            key.sign_with_rng(&mut rng, Pss::new_with_salt::<sha2::Sha384>(salt), &hashed).ok()
-        }
-        "pss-sha512" => {
-            let hashed = sha2::Sha512::digest(data);
-            let salt = pss_salt_len(key.n().bits(), 64, salt_len)?;
-            key.sign_with_rng(&mut rng, Pss::new_with_salt::<sha2::Sha512>(salt), &hashed).ok()
-        }
-        _ => None,
+    match hash.strip_prefix("pss-") {
+        Some(hash) => with_rsa_digest!(hash, rsa_sign_pss(&key, data, salt_len)),
+        None => with_rsa_digest!(hash, rsa_sign_pkcs1(&key, data)),
     }
 }
 
-fn rsa_verify_pss<D>(key: &rsa::RsaPublicKey, hashed: &[u8], signature: &[u8], hash_len: usize, salt_len: i32) -> bool
+fn rsa_sign_pkcs1<D>(key: &rsa::RsaPrivateKey, data: &[u8]) -> Option<Vec<u8>>
+where
+    D: sha2::Digest + sha2::digest::const_oid::AssociatedOid,
+{
+    key.sign(rsa::Pkcs1v15Sign::new::<D>(), &D::digest(data)).ok()
+}
+
+fn rsa_sign_pss<D>(key: &rsa::RsaPrivateKey, data: &[u8], salt_len: i32) -> Option<Vec<u8>>
 where
     D: 'static + sha2::Digest + sha2::digest::DynDigest + Send + Sync,
 {
     use rsa::traits::PublicKeyParts;
-    use rsa::Pss;
+    let salt = pss_salt_len(key.n().bits(), <D as sha2::Digest>::output_size(), salt_len)?;
+    let mut rng = rand::thread_rng();
+    key.sign_with_rng(&mut rng, rsa::Pss::new_with_salt::<D>(salt), &D::digest(data)).ok()
+}
+
+fn rsa_verify(hash: &str, spki: &[u8], data: &[u8], signature: &[u8], salt_len: i32) -> bool {
+    let Some(key) = rsa_public(spki) else { return false };
+    match hash.strip_prefix("pss-") {
+        Some(hash) => with_rsa_digest!(hash, rsa_verify_pss(&key, data, signature, salt_len)),
+        None => with_rsa_digest!(hash, rsa_verify_pkcs1(&key, data, signature)),
+    }
+}
+
+fn rsa_verify_pkcs1<D>(key: &rsa::RsaPublicKey, data: &[u8], signature: &[u8]) -> bool
+where
+    D: sha2::Digest + sha2::digest::const_oid::AssociatedOid,
+{
+    key.verify(rsa::Pkcs1v15Sign::new::<D>(), &D::digest(data), signature).is_ok()
+}
+
+fn rsa_verify_pss<D>(key: &rsa::RsaPublicKey, data: &[u8], signature: &[u8], salt_len: i32) -> bool
+where
+    D: 'static + sha2::Digest + sha2::digest::DynDigest + Send + Sync,
+{
+    use rsa::traits::PublicKeyParts;
     let bits = key.n().bits();
-    let check = |salt: usize| {
-        let scheme = Pss::new_with_salt::<D>(salt);
-        key.verify(scheme, hashed, signature).is_ok()
-    };
+    let hashed = D::digest(data);
+    let hash_len = <D as sha2::Digest>::output_size();
+    let check = |salt: usize| key.verify(rsa::Pss::new_with_salt::<D>(salt), &hashed, signature).is_ok();
     if salt_len == -2 {
         let em_len = (bits.saturating_sub(1) + 7) / 8;
         let Some(max) = em_len.checked_sub(hash_len + 2) else { return false };
         return (0..=max).any(check);
     }
-    let Some(salt) = pss_salt_len(bits, hash_len, salt_len) else { return false };
-    check(salt)
+    pss_salt_len(bits, hash_len, salt_len).is_some_and(check)
 }
 
-fn rsa_verify(hash: &str, spki: &[u8], data: &[u8], signature: &[u8], salt_len: i32) -> bool {
-    use rsa::Pkcs1v15Sign;
-    use sha2::Digest;
-    let Some(key) = rsa_public(spki) else { return false };
-    match hash {
-        "sha1" => {
-            let hashed = sha1::Sha1::digest(data);
-            key.verify(Pkcs1v15Sign::new::<sha1::Sha1>(), &hashed, signature).is_ok()
-        }
-        "sha256" => {
-            let hashed = sha2::Sha256::digest(data);
-            key.verify(Pkcs1v15Sign::new::<sha2::Sha256>(), &hashed, signature).is_ok()
-        }
-        "sha384" => {
-            let hashed = sha2::Sha384::digest(data);
-            key.verify(Pkcs1v15Sign::new::<sha2::Sha384>(), &hashed, signature).is_ok()
-        }
-        "sha512" => {
-            let hashed = sha2::Sha512::digest(data);
-            key.verify(Pkcs1v15Sign::new::<sha2::Sha512>(), &hashed, signature).is_ok()
-        }
-        "pss-sha1" => {
-            let hashed = sha1::Sha1::digest(data);
-            rsa_verify_pss::<sha1::Sha1>(&key, &hashed, signature, 20, salt_len)
-        }
-        "pss-sha256" => {
-            let hashed = sha2::Sha256::digest(data);
-            rsa_verify_pss::<sha2::Sha256>(&key, &hashed, signature, 32, salt_len)
-        }
-        "pss-sha384" => {
-            let hashed = sha2::Sha384::digest(data);
-            rsa_verify_pss::<sha2::Sha384>(&key, &hashed, signature, 48, salt_len)
-        }
-        "pss-sha512" => {
-            let hashed = sha2::Sha512::digest(data);
-            rsa_verify_pss::<sha2::Sha512>(&key, &hashed, signature, 64, salt_len)
-        }
-        _ => false,
-    }
+fn oaep<D>(label: &str) -> Option<rsa::Oaep>
+where
+    D: 'static + sha2::Digest + sha2::digest::DynDigest + Send + Sync,
+{
+    Some(if label.is_empty() { rsa::Oaep::new::<D>() } else { rsa::Oaep::new_with_label::<D, _>(label) })
 }
 
-fn rsa_crypt(key: &[u8], data: &[u8], public_key: bool, oaep: bool, hash: &str, label: &[u8]) -> Option<Vec<u8>> {
-    use rsa::{Oaep, Pkcs1v15Encrypt};
+fn rsa_crypt(key: &[u8], data: &[u8], public_key: bool, oaep_padding: bool, hash: &str, label: &[u8]) -> Option<Vec<u8>> {
+    use rsa::Pkcs1v15Encrypt;
     let mut rng = rand::thread_rng();
     // The library's label is text, so one that is not UTF-8 is refused.
     let label = std::str::from_utf8(label).ok()?;
-    macro_rules! padding {
-        ($digest:ty) => {
-            if label.is_empty() {
-                Oaep::new::<$digest>()
-            } else {
-                Oaep::new_with_label::<$digest, _>(label)
-            }
-        };
-    }
-    let padding = || {
-        Some(match HashAlg::parse(hash)? {
-            HashAlg::Sha1 => padding!(sha1::Sha1),
-            HashAlg::Sha256 => padding!(sha2::Sha256),
-            HashAlg::Sha384 => padding!(sha2::Sha384),
-            HashAlg::Sha512 => padding!(sha2::Sha512),
-            _ => return None,
-        })
-    };
+    let padding = || -> Option<rsa::Oaep> { with_rsa_digest!(hash, oaep(label)) };
     if public_key {
         let public = rsa_public(key)?;
-        if oaep {
+        if oaep_padding {
             public.encrypt(&mut rng, padding()?, data).ok()
         } else {
             public.encrypt(&mut rng, Pkcs1v15Encrypt, data).ok()
         }
     } else {
         let private = rsa_private(key)?;
-        if oaep {
+        if oaep_padding {
             private.decrypt(padding()?, data).ok()
         } else {
             private.decrypt(Pkcs1v15Encrypt, data).ok()
