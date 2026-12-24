@@ -1,0 +1,30 @@
+TypeError ERR_MISSING_ARGS The "handle" argument must be specified  
+TypeError ERR_INVALID_ARG_TYPE The "callback" argument must be of type function. Received undefined  
+TypeError ERR_INVALID_ARG_TYPE The "callback" argument must be of type function. Received undefined  
+Error ENOENT ENOENT: no such file or directory, opendir opendir 
+Error ENOTDIR ENOTDIR: not a directory, opendir opendir 
+RangeError ERR_OUT_OF_RANGE The value of "options.bufferSize" is out of range. It must be >= 1 && <= 4294967295. Received 0  
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string or an instance of Buffer or URL. Received type number (1)  
+a a/1:false
+[ 'a/b:true' ] null
+Error ERR_DIR_CLOSED Directory handle was closed  
+Error ERR_DIR_CLOSED Directory handle was closed  
+Error ERR_DIR_CLOSED Directory handle was closed  
+closed again ERR_DIR_CLOSED
+read after close ERR_DIR_CLOSED
+closed promise ERR_DIR_CLOSED
+ENOENT: no such file or directory, opendir 'missing' opendir missing
+[
+  'a/1:false',
+  'a/b/2:false',
+  'a/b/c/3:false',
+  'a/b/c:true',
+  'a/b:true',
+  'a/z:false'
+]
+1
+Error ERR_DIR_CONCURRENT_OPERATION Cannot do synchronous work on directory handle with concurrent asynchronous operations  
+Error ERR_DIR_CONCURRENT_OPERATION Cannot do synchronous work on directory handle with concurrent asynchronous operations  
+string
+read null string false
+closed null

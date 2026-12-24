@@ -113,8 +113,8 @@ list is changed [1,true]
 deep 2000
 overflow RangeError
 realm true
-trace at thrower (call_apply_instanceof.cjs:52:28), at viaCall (call_apply_instanceof.cjs:53:30), at /Users/moosa.junad/Developer/rust/vela/target/features-tree/crates/vela/tests/fixtures/call_apply_instanceof.cjs:56:30
-trace at thrower (call_apply_instanceof.cjs:52:28), at viaApply (call_apply_instanceof.cjs:54:31), at /Users/moosa.junad/Developer/rust/vela/target/features-tree/crates/vela/tests/fixtures/call_apply_instanceof.cjs:57:30
+trace at thrower (call_apply_instanceof.cjs:52:28), at viaCall (call_apply_instanceof.cjs:53:30), at call_apply_instanceof.cjs:56:30
+trace at thrower (call_apply_instanceof.cjs:52:28), at viaApply (call_apply_instanceof.cjs:54:31), at call_apply_instanceof.cjs:57:30
 instanceof [true,false,true,true,false,true]
 of others [true,true,true,false,false,false]
 error true

@@ -1,15 +1,19 @@
 // Ported from Node.js v26.12.1, lib/internal/fs/dir.js (MIT: see crates/vela-node/LICENSE).
 
-import { Buffer } from 'node:buffer';
-import { readdir, readdirSync } from 'node:fs';
+import * as pathModule from 'node:path';
 import { codes } from 'node:internal/errors';
-import { getOptions, getValidatedPath, type Dirent, type PathLike } from 'node:internal/fs/utils';
-import { validateBoolean, validateFunction, validateUint32 } from 'node:internal/validators';
+import { getDirent, getOptions, getValidatedPath, type Dirent, type PathLike } from 'node:internal/fs/utils';
+import { kEmptyObject, promisify } from 'node:internal/util';
+import { validateFunction, validateUint32 } from 'node:internal/validators';
+import * as binding from 'vela:node/fs_binding';
+import { FSReqCallback, type DirBatch, type DirHandle } from 'vela:node/fs_binding';
 
 const {
-  Promise,
+  ArrayPrototypePush,
+  ArrayPrototypeShift,
+  FunctionPrototypeBind,
+  ObjectDefineProperties,
   PromiseReject,
-  PromiseResolve,
   SymbolAsyncDispose,
   SymbolAsyncIterator,
   SymbolDispose,
@@ -30,188 +34,341 @@ export interface OpenDirOptions {
 
 type ReadCallback = (err: Error | null, dirent?: Dirent | null) => void;
 type CloseCallback = (err?: Error | null) => void;
+type OpenCallback = (err: Error | null, dir?: Dir) => void;
 
-export class Dir {
+interface DirOptions {
+  encoding?: string;
+  bufferSize: number;
+  recursive?: boolean;
+}
+
+interface Pending {
+  handle: DirHandle;
+  path: string;
+}
+
+class Dir {
+  #handle: DirHandle;
   #path: string;
-  #entries: Dirent[];
-  #index = 0;
+  #bufferedEntries: Dirent[] = [];
   #closed = false;
+  #options: DirOptions;
+  #readPromisified: () => Promise<Dirent | null>;
+  #closePromisified: () => Promise<void>;
   #operationQueue: Array<() => void> | null = null;
+  #handlerQueue: Pending[] = [];
 
-  constructor(path: string, entries: Dirent[]) {
-    this.#path = path;
-    this.#entries = entries;
+  constructor(handle?: DirHandle, path?: string, options?: OpenDirOptions | string | null) {
+    if (handle == null) throw new ERR_MISSING_ARGS('handle');
+    this.#handle = handle;
+    this.#path = path as string;
+    this.#options = {
+      bufferSize: 32,
+      ...getOptions(options as Record<string, unknown> | string | null | undefined, {
+        encoding: 'utf8',
+      }),
+    } as DirOptions;
+
+    try {
+      validateUint32(this.#options.bufferSize, 'options.bufferSize', true);
+    } catch (validationError) {
+      // Userland won't be able to close handle if we throw, so we close it first
+      this.#handle.close();
+      throw validationError;
+    }
+
+    this.#readPromisified = FunctionPrototypeBind(
+      promisify(this.#readImpl), this, false) as () => Promise<Dirent | null>;
+    this.#closePromisified = FunctionPrototypeBind(
+      promisify(this.close), this) as () => Promise<void>;
   }
 
   get path(): string {
-    if (!(this instanceof Dir)) throw new ERR_INVALID_THIS('Dir');
+    if (!(this instanceof Dir))
+      throw new ERR_INVALID_THIS('Dir');
     return this.#path;
   }
 
-  read(callback?: ReadCallback): Promise<Dirent | null> | void {
-    if (!(this instanceof Dir)) throw new ERR_INVALID_THIS('Dir');
-    if (callback !== undefined) {
-      validateFunction(callback, 'callback');
-    }
-    if (this.#closed) {
-      const err = new ERR_DIR_CLOSED();
-      if (callback) {
-        process.nextTick(callback, err);
-        return;
+  #processHandlerQueue(): boolean {
+    while (this.#handlerQueue.length > 0) {
+      const handler = ArrayPrototypeShift(this.#handlerQueue) as Pending;
+      const { handle, path } = handler;
+
+      const result = handle.read(
+        this.#options.encoding,
+        this.#options.bufferSize,
+      );
+
+      if (result !== null) {
+        this.#processReadResult(path, result);
+        if (result.length > 0) {
+          ArrayPrototypePush(this.#handlerQueue, handler);
+        }
+      } else {
+        handle.close();
       }
-      return PromiseReject(err);
+
+      if (this.#bufferedEntries.length > 0) {
+        break;
+      }
     }
-    const next = this.#index < this.#entries.length ? this.#entries[this.#index++] : null;
-    if (callback) {
-      process.nextTick(callback, null, next);
+
+    return this.#bufferedEntries.length > 0;
+  }
+
+  read(callback?: ReadCallback): Promise<Dirent | null> | void {
+    return arguments.length === 0 ? this.#readPromisified() : this.#readImpl(true, callback);
+  }
+
+  #readImpl(maybeSync: boolean, callback?: ReadCallback): Promise<Dirent | null> | void {
+    if (this.#closed === true) {
+      throw new ERR_DIR_CLOSED();
+    }
+
+    if (callback === undefined) {
+      return this.#readPromisified();
+    }
+
+    validateFunction(callback, 'callback');
+
+    if (this.#operationQueue !== null) {
+      ArrayPrototypePush(this.#operationQueue, () => {
+        this.#readImpl(maybeSync, callback);
+      });
       return;
     }
-    return PromiseResolve(next);
+
+    if (this.#processHandlerQueue()) {
+      try {
+        const dirent = ArrayPrototypeShift(this.#bufferedEntries) as Dirent;
+
+        if (this.#options.recursive && dirent.isDirectory()) {
+          this.#readSyncRecursive(dirent);
+        }
+
+        if (maybeSync)
+          process.nextTick(callback, null, dirent);
+        else
+          callback(null, dirent);
+        return;
+      } catch (error) {
+        return callback(error as Error);
+      }
+    }
+
+    const req = new FSReqCallback<DirBatch>();
+    req.oncomplete = (err: Error | null, result?: DirBatch) => {
+      process.nextTick(() => {
+        const queue = this.#operationQueue as Array<() => void>;
+        this.#operationQueue = null;
+        for (let i = 0; i < queue.length; i++) queue[i]();
+      });
+
+      if (err || result === null) {
+        return callback(err, result as null | undefined);
+      }
+
+      try {
+        this.#processReadResult(this.#path, result as (string | Buffer | number)[]);
+        const dirent = ArrayPrototypeShift(this.#bufferedEntries) as Dirent;
+        if (this.#options.recursive && dirent.isDirectory()) {
+          this.#readSyncRecursive(dirent);
+        }
+        callback(null, dirent);
+      } catch (error) {
+        callback(error as Error);
+      }
+    };
+
+    this.#operationQueue = [];
+    this.#handle.read(
+      this.#options.encoding,
+      this.#options.bufferSize,
+      req,
+    );
+  }
+
+  #processReadResult(path: string, result: (string | Buffer | number)[]): void {
+    for (let i = 0; i < result.length; i += 2) {
+      ArrayPrototypePush(
+        this.#bufferedEntries,
+        getDirent(
+          path,
+          result[i] as string,
+          result[i + 1] as number,
+        ),
+      );
+    }
+  }
+
+  #readSyncRecursive(dirent: Dirent): void {
+    const path = pathModule.join(dirent.parentPath as string, dirent.name as string);
+    const handle = binding.opendir(path);
+
+    if (handle === undefined) {
+      return;
+    }
+
+    ArrayPrototypePush(this.#handlerQueue, { handle, path });
   }
 
   readSync(): Dirent | null {
-    if (!(this instanceof Dir)) throw new ERR_INVALID_THIS('Dir');
-    if (this.#closed) {
+    if (this.#closed === true) {
       throw new ERR_DIR_CLOSED();
     }
+
     if (this.#operationQueue !== null) {
       throw new ERR_DIR_CONCURRENT_OPERATION();
     }
-    return this.#index < this.#entries.length ? this.#entries[this.#index++] : null;
+
+    if (this.#processHandlerQueue()) {
+      const dirent = ArrayPrototypeShift(this.#bufferedEntries) as Dirent;
+      if (this.#options.recursive && dirent.isDirectory()) {
+        this.#readSyncRecursive(dirent);
+      }
+      return dirent;
+    }
+
+    const result = this.#handle.read(
+      this.#options.encoding,
+      this.#options.bufferSize,
+    );
+
+    if (result === null) {
+      return result;
+    }
+
+    this.#processReadResult(this.#path, result);
+
+    const dirent = ArrayPrototypeShift(this.#bufferedEntries) as Dirent;
+    if (this.#options.recursive && dirent.isDirectory()) {
+      this.#readSyncRecursive(dirent);
+    }
+    return dirent;
   }
 
   close(callback?: CloseCallback): Promise<void> | void {
-    if (!(this instanceof Dir)) throw new ERR_INVALID_THIS('Dir');
-    if (callback !== undefined) {
-      validateFunction(callback, 'callback');
-    }
-    if (this.#closed) {
-      const err = new ERR_DIR_CLOSED();
-      if (callback) {
-        process.nextTick(callback, err);
-        return;
+    if (callback === undefined) {
+      if (this.#closed === true) {
+        return PromiseReject(new ERR_DIR_CLOSED());
       }
-      return PromiseReject(err);
+      return this.#closePromisified();
     }
-    this.#closed = true;
-    this.#entries = [];
-    if (callback) {
-      process.nextTick(callback, null);
+
+    validateFunction(callback, 'callback');
+
+    if (this.#closed === true) {
+      process.nextTick(callback, new ERR_DIR_CLOSED());
       return;
     }
-    return PromiseResolve(undefined);
+
+    if (this.#operationQueue !== null) {
+      ArrayPrototypePush(this.#operationQueue, () => {
+        this.close(callback);
+      });
+      return;
+    }
+
+    while (this.#handlerQueue.length > 0) {
+      const handler = ArrayPrototypeShift(this.#handlerQueue) as Pending;
+      handler.handle.close();
+    }
+
+    this.#closed = true;
+    const req = new FSReqCallback<void>();
+    req.oncomplete = callback;
+    this.#handle.close(req);
   }
 
   closeSync(): void {
-    if (!(this instanceof Dir)) throw new ERR_INVALID_THIS('Dir');
-    if (this.#closed) {
+    if (this.#closed === true) {
       throw new ERR_DIR_CLOSED();
     }
+
     if (this.#operationQueue !== null) {
       throw new ERR_DIR_CONCURRENT_OPERATION();
     }
+
+    while (this.#handlerQueue.length > 0) {
+      const handler = ArrayPrototypeShift(this.#handlerQueue) as Pending;
+      handler.handle.close();
+    }
+
     this.#closed = true;
-    this.#entries = [];
+    this.#handle.close();
   }
 
   async *entries(): AsyncGenerator<Dirent, void, unknown> {
     try {
       while (true) {
-        const result = await this.read();
-        if (result === null || result === undefined) {
+        const result = await this.#readPromisified();
+        if (result === null) {
           break;
         }
         yield result;
       }
     } finally {
-      if (!this.#closed) {
-        await this.close();
-      }
+      await this.#closePromisified();
     }
   }
 
-  [SymbolAsyncIterator](): AsyncGenerator<Dirent, void, unknown> {
-    return this.entries();
-  }
-
-  [SymbolAsyncDispose](): Promise<void> {
-    if (this.#closed) return PromiseResolve(undefined);
-    return this.close() as Promise<void>;
-  }
+  declare [SymbolAsyncIterator]: () => AsyncGenerator<Dirent, void, unknown>;
 
   [SymbolDispose](): void {
-    if (!this.#closed) {
-      this.closeSync();
-    }
+    if (this.#closed) return;
+    this.closeSync();
+  }
+
+  async [SymbolAsyncDispose](): Promise<void> {
+    if (this.#closed) return;
+    await this.#closePromisified();
   }
 }
 
-function validateOpendirOptions(options?: OpenDirOptions | string | null): {
-  encoding: string;
-  bufferSize: number;
-  recursive: boolean;
-} {
+ObjectDefineProperties(Dir.prototype, {
+  [SymbolAsyncIterator]: {
+    __proto__: null,
+    enumerable: false,
+    writable: true,
+    configurable: true,
+    value: Dir.prototype.entries,
+  },
+});
+
+function opendir(path: PathLike, options?: OpenDirOptions | string | null | OpenCallback, callback?: OpenCallback): void {
+  callback = typeof options === 'function' ? options : callback;
+  validateFunction(callback, 'callback');
+  const done = callback as OpenCallback;
+
+  const validated = getValidatedPath(path);
   const opts = getOptions(options as Record<string, unknown> | string | null | undefined, {
     encoding: 'utf8',
-    bufferSize: 32,
-    recursive: false,
-  }) as { encoding?: string; bufferSize?: number; recursive?: boolean };
-  const bufferSize = opts.bufferSize ?? 32;
-  validateUint32(bufferSize, 'options.bufferSize', true);
-  const recursive = opts.recursive ?? false;
-  validateBoolean(recursive, 'options.recursive');
-  return {
-    encoding: opts.encoding ?? 'utf8',
-    bufferSize,
-    recursive,
-  };
+  });
+
+  function opendirCallback(error: Error | null, handle?: DirHandle): void {
+    if (error) {
+      done(error);
+    } else {
+      done(null, new Dir(handle, validated as string, opts as OpenDirOptions));
+    }
+  }
+
+  const req = new FSReqCallback<DirHandle>();
+  req.oncomplete = opendirCallback;
+
+  binding.opendir(validated, req);
 }
 
-export function opendir(
-  path: PathLike,
-  options?: OpenDirOptions | string | null | ((err: Error | null, dir?: Dir) => void),
-  callback?: (err: Error | null, dir?: Dir) => void,
-): void {
-  if (typeof options === 'function') {
-    callback = options;
-    options = undefined;
-  }
-  if (callback === undefined) {
-    throw new ERR_MISSING_ARGS('callback');
-  }
-  validateFunction(callback, 'callback');
+function opendirSync(path: PathLike, options?: OpenDirOptions | string | null): Dir {
   const validated = getValidatedPath(path);
-  const opts = validateOpendirOptions(options);
-  const pathStr = Buffer.isBuffer(validated) ? validated.toString() : String(validated);
-  const cb = callback;
-  readdir(
-    validated,
-    { encoding: opts.encoding, withFileTypes: true, recursive: opts.recursive },
-    (err: Error | null, files?: unknown) => {
-      if (err) {
-        cb(err);
-        return;
-      }
-      cb(null, new Dir(pathStr, (files as Dirent[]) ?? []));
-    },
-  );
-}
+  const opts = getOptions((options ?? kEmptyObject) as Record<string, unknown> | string, { encoding: 'utf8' });
 
-export function opendirSync(
-  path: PathLike,
-  options?: OpenDirOptions | string | null,
-): Dir {
-  const validated = getValidatedPath(path);
-  const opts = validateOpendirOptions(options);
-  const pathStr = Buffer.isBuffer(validated) ? validated.toString() : String(validated);
-  const files = readdirSync(validated, {
-    encoding: opts.encoding,
-    withFileTypes: true,
-    recursive: opts.recursive,
-  }) as Dirent[];
-  return new Dir(pathStr, files);
+  const handle = binding.opendir(validated);
+
+  return new Dir(handle, validated as string, opts as OpenDirOptions);
 }
 
 const mod = { Dir, opendir, opendirSync };
+export { Dir, opendir, opendirSync };
 export default mod;
 export { mod as 'module.exports' };

@@ -527,6 +527,12 @@ declare module 'vela:node/fs' {
   /** The entries' names and their `UV_DIRENT_*` types. */
   export function readdir(path: string, ctx: VelaUVContext): [names: string[], types: number[]] | undefined;
   export function readdirAsync(path: string): Promise<Outcome<[names: string[], types: number[]]>>;
+  export function dirOpen(path: string, ctx: VelaUVContext): number | undefined;
+  export function dirOpenAsync(path: string): Promise<Outcome<number>>;
+  export function dirRead(id: number, count: number, ctx: VelaUVContext): [names: string[], types: number[]] | undefined;
+  export function dirReadAsync(id: number, count: number): Promise<Outcome<[names: string[], types: number[]]>>;
+  export function dirClose(id: number, ctx: VelaUVContext): void;
+  export function dirCloseAsync(id: number): Promise<Outcome<void>>;
   export function readlink(path: string, ctx: VelaUVContext): string | undefined;
   export function readlinkAsync(path: string): Promise<Outcome<string>>;
   export function symlink(target: string, path: string, ctx: VelaUVContext): void;

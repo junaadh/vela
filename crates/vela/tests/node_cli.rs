@@ -1622,6 +1622,12 @@ fn stdout_to_a_file_is_a_stream() {
     fixture_agrees("stdout_file", include_str!("fixtures/stdout_file.txt"));
 }
 
+/// `fs.Dir` over an open folder. The expected output is Node's.
+#[test]
+fn directories_are_read_through_a_handle() {
+    fixture_agrees("fs_dir", include_str!("fixtures/fs_dir.txt"));
+}
+
 /// A response body comes off the socket as it is read. The expected output is Node's.
 #[test]
 fn a_fetch_body_waits_for_its_reader() {

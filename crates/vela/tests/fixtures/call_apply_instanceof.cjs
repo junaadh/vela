@@ -52,7 +52,7 @@ twice('realm', () => require('vm').runInNewContext('(function () { return this =
 function thrower() { throw new Error('here'); }
 function viaCall() { thrower.call(null); }
 function viaApply() { thrower.apply(null, []); }
-const where = (e) => e.stack.split('\n').slice(1, 4).map((l) => l.trim().replace(/\(.*[\\/]/, '(')).join(', ');
+const where = (e) => e.stack.split('\n').slice(1, 4).map((l) => l.trim().replace(/\(.*[\\/]/, '(').replace(/^at \/.*\//, 'at ')).join(', ');
 twice('trace', () => { try { viaCall(); } catch (e) { return where(e); } });
 twice('trace', () => { try { viaApply(); } catch (e) { return where(e); } });
 

@@ -12,7 +12,9 @@
 //! once. On the pool they cannot reach the VM's memory: `readAsync` gives the bytes it
 //! read, for the port to copy, and `writeAsync` is given a copy.
 
+use crate::handles::Handles;
 use crate::{checked, uv_error};
+use std::cell::RefCell;
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
 use vela_host::{Registry, Resolver, Typed, TypedArray};
@@ -60,6 +62,54 @@ fn readdir(path: &str) -> io::Result<(Vec<String>, Vec<f64>)> {
     }
     entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     Ok(entries.into_iter().map(|(name, kind)| (name.to_string_lossy().into_owned(), kind)).unzip())
+}
+
+thread_local! {
+    /// The folders `opendir` holds open.
+    static DIRS: RefCell<Handles<std::fs::ReadDir>> = const { RefCell::new(Handles::new()) };
+}
+
+fn open_dir(path: &str) -> io::Result<f64> {
+    let dir = std::fs::read_dir(path)?;
+    Ok(f64::from(DIRS.with_borrow_mut(|dirs| dirs.insert(dir))))
+}
+
+/// `uv_fs_readdir`: the next `count` entries at most, in the system's order.
+fn read_dir_batch(id: f64, count: f64) -> io::Result<(Vec<String>, Vec<f64>)> {
+    DIRS.with_borrow_mut(|dirs| {
+        let Some(dir) = dirs.get(id as u32) else { return Err(io::Error::from_raw_os_error(libc::EBADF)) };
+        let (mut names, mut types) = (Vec::new(), Vec::new());
+        while names.len() < count as usize {
+            let Some(entry) = dir.next() else { break };
+            let entry = entry?;
+            names.push(entry.file_name().to_string_lossy().into_owned());
+            types.push(entry.file_type().map_or(0.0, dirent_type));
+        }
+        Ok((names, types))
+    })
+}
+
+fn close_dir(id: f64) -> io::Result<()> {
+    match DIRS.with_borrow_mut(|dirs| dirs.remove(id as u32)) {
+        Some(_) => Ok(()),
+        None => Err(io::Error::from_raw_os_error(libc::EBADF)),
+    }
+}
+
+/// The calls on open folders. Their handles are this thread's, so an async one is done at once
+/// and its outcome comes back by way of the worker pool, as the others' do.
+macro_rules! dir_call {
+    ($module:ident, $name:literal, $syscall:literal, |$($arg:ident: $ty:ty),*| -> $ret:ty $body:block) => {
+        $module
+            .function($name, |cx: &mut Cx, $($arg: $ty,)* ctx: Object| -> Result<Option<$ret>, Throw> {
+                let result: io::Result<$ret> = $body;
+                checked(cx, ctx, result, $syscall)
+            })?
+            .async_function(concat!($name, "Async"), |$($arg: $ty,)* resolver: Resolver<Outcome<$ret>>| {
+                let result: io::Result<$ret> = $body;
+                resolver.spawn_blocking(move || Ok::<_, String>(outcome(result)))
+            })?
+    };
 }
 
 /// `uv_fs_mkdir`, or Node's `MKDirpSync` when `recursive`: then the first directory it
@@ -281,6 +331,9 @@ fn register(registry: &mut Registry) -> Result<(), vela_host::RegistrationError>
     fs_call!(module, "mkdir", "mkdir", |path: String, mode: f64, recursive: bool| -> Option<String> {
         mkdir(&path, mode as u32, recursive)
     });
+    dir_call!(module, "dirOpen", "opendir", |path: String| -> f64 { open_dir(&path) });
+    dir_call!(module, "dirRead", "scandir", |id: f64, count: f64| -> (Vec<String>, Vec<f64>) { read_dir_batch(id, count) });
+    dir_call!(module, "dirClose", "closedir", |id: f64| -> () { close_dir(id) });
     fs_call!(module, "readdir", "scandir", |path: String| -> (Vec<String>, Vec<f64>) { readdir(&path) });
     fs_call!(module, "readlink", "readlink", |path: String| -> String {
         std::fs::read_link(&path).map(|target| target.display().to_string())

@@ -464,6 +464,54 @@ export function mkdir(path: PathArg, mode: number, recursive: boolean, req?: Req
 
 type Names = (string | Buffer)[];
 
+/** What a read of a folder's handle gives: each entry's name and `UV_DIRENT_*` type in turn. */
+export type DirBatch = (string | Buffer | number)[] | null;
+
+/** Node's `DirHandle` (src/node_dir.cc): an open folder, read some entries at a time. */
+export class DirHandle {
+  #id: number;
+  #path: PathArg;
+
+  constructor(id: number, path: PathArg) {
+    this.#id = id;
+    this.#path = path;
+  }
+
+  /** At most `bufferSize` entries, or `null` once there are no more. */
+  read(encoding: Encoding, bufferSize: number): DirBatch;
+  read(encoding: Encoding, bufferSize: number, req: FSReqCallback<DirBatch>): void;
+  read(encoding: Encoding, bufferSize: number, req?: FSReqCallback<DirBatch>) {
+    const id = this.#id;
+    return call(req, { syscall: 'scandir', path: this.#path },
+                (ctx) => host.dirRead(id, bufferSize, ctx), () => host.dirReadAsync(id, bufferSize),
+                ({ 0: names, 1: types }): DirBatch => {
+                  if (names.length === 0) return null;
+                  const out: (string | Buffer | number)[] = [];
+                  for (let i = 0; i < names.length; i++) ArrayPrototypePush(out, encoded(names[i], encoding), types[i]);
+                  return out;
+                });
+  }
+
+  close(): void;
+  close(req: FSReqCallback<void>): void;
+  close(req?: FSReqCallback<void>) {
+    const id = this.#id;
+    return call(req, { syscall: 'closedir', path: this.#path },
+                (ctx) => host.dirClose(id, ctx), () => host.dirCloseAsync(id), nothing);
+  }
+}
+
+/** Node's `internalBinding('fs_dir').opendir`. */
+export function opendir(path: PathArg, req: FSReqCallback<DirHandle>): void;
+export function opendir(path: PathArg): DirHandle;
+export function opendir(path: PathArg, req?: FSReqCallback<DirHandle>) {
+  const p = pathString(path);
+  // Node's synchronous `opendir` names no path.
+  return call(req, { syscall: 'opendir', path: req === undefined ? undefined : path },
+              (ctx) => host.dirOpen(p, ctx), () => host.dirOpenAsync(p),
+              (id): DirHandle => new DirHandle(id, path));
+}
+
 export function readdir(path: PathArg, encoding: Encoding,
                         withTypes: true): [Names, number[]];
 export function readdir(path: PathArg, encoding: Encoding,
