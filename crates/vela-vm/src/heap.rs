@@ -8485,9 +8485,51 @@ fn integer(n: i64, scratch: &mut [u8; 32]) -> &[u8] {
 fn number_bytes(n: f64, take: impl FnOnce(&[u8])) {
     if n.trunc() == n && n.abs() < 9_007_199_254_740_992.0 {
         take(integer(n as i64, &mut [0; 32]));
+    } else if let Some(text) = few_decimals(n, &mut [0; 32]) {
+        take(text);
     } else {
         take(ryu_js::Buffer::new().format(n).as_bytes());
     }
+}
+
+/// The text of `n`, which is not an integer below 2^53, if it has at most six decimals.
+/// `m / 1e6` is correctly rounded, so when it gives `n` back the decimal `m`e-6 reads as `n`;
+/// with `m` below 1e15 no other decimal of so few places does, so dropping its zeros leaves
+/// the shortest, which is what `String(n)` writes (in exponential form only below 1e-6).
+fn few_decimals(n: f64, scratch: &mut [u8; 32]) -> Option<&[u8]> {
+    const SCALE: f64 = 1e6;
+    let m = (n * SCALE).round();
+    // NaN and the infinities fail these.
+    if !(m.abs() < 1e15 && m / SCALE == n) {
+        return None;
+    }
+    let mut rest = (m as i64).unsigned_abs();
+    let mut places = 6;
+    while places > 0 && rest.is_multiple_of(10) {
+        rest /= 10;
+        places -= 1;
+    }
+    let mut at = scratch.len();
+    let mut put = |byte: u8| {
+        at -= 1;
+        scratch[at] = byte;
+    };
+    for _ in 0..places {
+        put(b'0' + (rest % 10) as u8);
+        rest /= 10;
+    }
+    put(b'.');
+    loop {
+        put(b'0' + (rest % 10) as u8);
+        rest /= 10;
+        if rest == 0 {
+            break;
+        }
+    }
+    if n < 0.0 {
+        put(b'-');
+    }
+    Some(&scratch[at..])
 }
 
 /// ToString of a number, appended to `out`.
@@ -8513,7 +8555,10 @@ impl<'a> Piece<'a> {
             V::Num(n) if n.trunc() == n && n.abs() < 9_007_199_254_740_992.0 => {
                 Piece::Bytes(integer(n as i64, scratch))
             }
-            V::Num(n) => Piece::Bytes(digits.format(n).as_bytes()),
+            V::Num(n) => match few_decimals(n, scratch) {
+                Some(text) => Piece::Bytes(text),
+                None => Piece::Bytes(digits.format(n).as_bytes()),
+            },
             V::Bool(true) => Piece::Bytes(b"true"),
             V::Bool(false) => Piece::Bytes(b"false"),
             V::Null => Piece::Bytes(b"null"),

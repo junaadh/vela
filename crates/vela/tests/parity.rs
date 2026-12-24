@@ -1013,3 +1013,8 @@ fn clones_splits_and_last_spreads_match_node() {
 fn string_repeat() {
     agree_with_file("string_repeat.cjs");
 }
+
+#[test]
+fn numbers_of_few_decimals_to_text() {
+    agree_with_file("number_decimals.cjs");
+}
