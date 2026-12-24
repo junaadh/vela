@@ -1,0 +1,16 @@
+table ["1000100","1100100","1110100","0001100","0000100","0000000","0000101","0000110","0000110","0000000","0000000","0000000","0000000","0000000","0000000"]
+prototype replaced [false,true,false,true]
+chain changed [true,false,true]
+own hasInstance [[false,true],[true,false],false,true]
+inherited hasInstance [false,[true,true],false]
+undefined hasInstance [true,false]
+bound [true,true,false]
+proxies [true,true,true,["getPrototypeOf","getPrototypeOf","Symbol(Symbol.hasInstance)","prototype"]]
+not callable TypeError Right-hand side of 'instanceof' is not callable
+not an object TypeError Right-hand side of 'instanceof' is not an object
+arrow TypeError Function has non-object prototype 'undefined' in instanceof check
+method TypeError Function has non-object prototype 'undefined' in instanceof check
+primitive and arrow false
+primitive through the method [false,false,false,1]
+bad prototype TypeError Function has non-object prototype '1' in instanceof check
+getter prototype [true,true,0]

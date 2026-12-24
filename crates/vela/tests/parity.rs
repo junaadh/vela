@@ -1023,3 +1023,8 @@ fn numbers_of_few_decimals_to_text() {
 fn type_checks_of_util() {
     agree_with_file("type_checks.cjs");
 }
+
+#[test]
+fn instanceof_matches_node() {
+    agree_with_file("instance_of_plain.cjs");
+}

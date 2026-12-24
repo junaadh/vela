@@ -7562,7 +7562,8 @@ impl Heap {
             return self.instance_of(pool, value, target.unwrap_or(Val::UNDEFINED));
         }
         let callable = self.constructor(class).is_some() || matches!(class.unpack(), V::Fn(_) | V::Closure(_));
-        if !callable {
+        // A primitive is no instance, whatever `prototype` is: it is not read.
+        if !callable || !matches!(value.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)) {
             return Ok(false);
         }
         let prototype = self.get(pool, class, PROTOTYPE)?;
