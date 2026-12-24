@@ -1,0 +1,1 @@
+L('boom'); throw new Error('bang');

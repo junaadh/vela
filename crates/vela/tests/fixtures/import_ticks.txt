@@ -1,0 +1,158 @@
+./deep1.mjs leaf1@11 deep3@11 deep2@11 deep1@11 got undefined@17
+./deep1.mjs again got undefined@8
+./deep2.mjs got undefined@8
+./deep2.mjs again got undefined@8
+./deep3.mjs got undefined@8
+./deep3.mjs again got undefined@8
+./host.mjs host@7 got undefined@13
+./host.mjs again got undefined@8
+./viacjs.mjs c@7 viacjs 5@7 got undefined@13
+./viacjs.mjs again got undefined@8
+./c.cjs got number@8
+./c.cjs again got number@8
+./dia.mjs db@11 dl@11 dx@11 dr@11 dia@11 got undefined@17
+./dia.mjs again got undefined@8
+./dx.mjs got undefined@8
+./dx.mjs again got undefined@8
+./cyca.mjs cycb@7 cyca@7 got undefined@13
+./cyca.mjs again got undefined@8
+./cycb.mjs got undefined@8
+./cycb.mjs again got undefined@8
+./over.mjs s1@9 boom@9 Error:bang@16
+./over.mjs again Error:bang@9
+./stop.mjs Error:bang@9
+./stop.mjs again Error:bang@9
+./s2.mjs s2@2 got undefined@8
+./s2.mjs again got undefined@8
+./boom.mjs Error:bang@9
+./boom.mjs again Error:bang@9
+./s1.mjs got undefined@8
+./s1.mjs again got undefined@8
+./tl.mjs tw1@7 s3@7 tw2@8 tl@9 got undefined@15
+./tl.mjs again got undefined@8
+./tw.mjs got undefined@8
+./tw.mjs again got undefined@8
+./tboom.mjs tw2a@7 boom2@7 tw2b@8 Error:bang2@14
+./tboom.mjs again Error:bang2@9
+./s4.mjs s4@2 got undefined@8
+./s4.mjs again got undefined@8
+./tw2.mjs got undefined@8
+./tw2.mjs again got undefined@8
+./trej.mjs trj@7 s5@7 Error:late@16
+./trej.mjs again Error:late@9
+./s5.mjs got undefined@8
+./s5.mjs again got undefined@8
+./trj.mjs Error:late@9
+./trj.mjs again Error:late@9
+./cthrow.cjs cthrow@5 Error:cjs@11
+./cthrow.cjs again Error:cjs@9
+./stat.mjs stat@5 got string@11
+./stat.mjs again got string@8
+./statdep.mjs got string@13
+./statdep.mjs again got string@8
+./req.mjs got string@6
+./req.mjs again got string@6
+./reqdep.mjs got string@6
+./reqdep.mjs again got string@6
+./nodep.mjs Error:ERR_MODULE_NOT_FOUND@6
+./nodep.mjs again Error:ERR_MODULE_NOT_FOUND@6
+./bad.mjs SyntaxError:@6
+./bad.mjs again SyntaxError:@6
+./thenc.cjs got 7@12
+./thenc.cjs again got 7@9
+node:os got object@8
+node:os again got object@8
+os got object@8
+os again got object@8
+node:path got object@8
+node:path again got object@8
+fs got object@8
+fs again got object@8
+node:dns got object@11
+node:dns again got object@8
+./then.mjs then@8 got 7@12
+./then.mjs again then@5 got 7@9
+./j.json got object@11
+no attribute TypeError:ERR_IMPORT_ATTRIBUTE_MISSING@6
+options TypeError:The second argument to import() must be an object@2
+specifier Error:text@2
+par p2x@5 p2y@6 p1@7 b@13 a@13 c@13 got 1@15
+./deep1.mjs leaf1@11 deep3@11 deep2@11 deep1@11 got undefined@17
+./deep1.mjs again got undefined@8
+./deep2.mjs got undefined@8
+./deep2.mjs again got undefined@8
+./deep3.mjs got undefined@8
+./deep3.mjs again got undefined@8
+./host.mjs host@7 got undefined@13
+./host.mjs again got undefined@8
+./viacjs.mjs c@7 viacjs 5@7 got undefined@13
+./viacjs.mjs again got undefined@8
+./c.cjs got number@8
+./c.cjs again got number@8
+./dia.mjs db@11 dl@11 dx@11 dr@11 dia@11 got undefined@17
+./dia.mjs again got undefined@8
+./dx.mjs got undefined@8
+./dx.mjs again got undefined@8
+./cyca.mjs cycb@7 cyca@7 got undefined@13
+./cyca.mjs again got undefined@8
+./cycb.mjs got undefined@8
+./cycb.mjs again got undefined@8
+./over.mjs s1@9 boom@9 Error:bang@16
+./over.mjs again Error:bang@9
+./stop.mjs Error:bang@9
+./stop.mjs again Error:bang@9
+./s2.mjs s2@2 got undefined@8
+./s2.mjs again got undefined@8
+./boom.mjs Error:bang@9
+./boom.mjs again Error:bang@9
+./s1.mjs got undefined@8
+./s1.mjs again got undefined@8
+./tl.mjs tw1@7 s3@7 tw2@8 tl@9 got undefined@15
+./tl.mjs again got undefined@8
+./tw.mjs got undefined@8
+./tw.mjs again got undefined@8
+./tboom.mjs tw2a@7 boom2@7 tw2b@8 Error:bang2@14
+./tboom.mjs again Error:bang2@9
+./s4.mjs s4@2 got undefined@8
+./s4.mjs again got undefined@8
+./tw2.mjs got undefined@8
+./tw2.mjs again got undefined@8
+./trej.mjs trj@7 s5@7 Error:late@16
+./trej.mjs again Error:late@9
+./s5.mjs got undefined@8
+./s5.mjs again got undefined@8
+./trj.mjs Error:late@9
+./trj.mjs again Error:late@9
+./cthrow.cjs cthrow@5 Error:cjs@11
+./cthrow.cjs again Error:cjs@9
+./stat.mjs got string@8
+./stat.mjs again got string@8
+./statdep.mjs got string@8
+./statdep.mjs again got string@8
+./req.mjs got string@13
+./req.mjs again got string@8
+./reqdep.mjs got string@8
+./reqdep.mjs again got string@8
+./nodep.mjs Error:ERR_MODULE_NOT_FOUND@6
+./nodep.mjs again Error:ERR_MODULE_NOT_FOUND@6
+./bad.mjs SyntaxError:@6
+./bad.mjs again SyntaxError:@6
+./thenc.cjs got 7@12
+./thenc.cjs again got 7@9
+node:os got object@8
+node:os again got object@8
+os got object@8
+os again got object@8
+node:path got object@8
+node:path again got object@8
+fs got object@8
+fs again got object@8
+node:dns got object@8
+node:dns again got object@8
+./then.mjs then@8 got 7@12
+./then.mjs again then@5 got 7@9
+./j.json got object@11
+no attribute TypeError:ERR_IMPORT_ATTRIBUTE_MISSING@6
+options TypeError:The second argument to import() must be an object@2
+specifier Error:text@2
+par p2x@5 p2y@6 p1@7 b@13 a@13 c@13 got 1@15

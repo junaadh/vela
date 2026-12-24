@@ -1,0 +1,1 @@
+L('c'); require('node:util'); module.exports = 5;

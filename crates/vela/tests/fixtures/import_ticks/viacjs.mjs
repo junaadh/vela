@@ -1,0 +1,1 @@
+import c from './c.cjs'; L('viacjs ' + c);

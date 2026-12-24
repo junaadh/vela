@@ -1,0 +1,1 @@
+exports.then = (r) => r(7);

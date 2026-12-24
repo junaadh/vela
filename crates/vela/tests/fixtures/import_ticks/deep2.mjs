@@ -1,0 +1,1 @@
+import './deep3.mjs'; import 'node:os'; L('deep2');

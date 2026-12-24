@@ -1380,6 +1380,20 @@ fn computed_import_shares_modules_as_node_does() {
     assert_eq!(run("main_ring_sync"), ring);
 }
 
+/// Each step of an `import()` is on the microtask it is on in Node, for literal and computed
+/// names: modules that await, fail, form cycles, are CommonJS, built in, or loaded before by
+/// a static import or `require`. The expected output is Node's.
+#[test]
+fn import_settles_on_the_microtask_node_does() {
+    let mut found = String::new();
+    for main in ["literal.cjs", "computed.mjs"] {
+        let output = vela().args(["--no-warnings", &format!("tests/fixtures/import_ticks/{main}")]).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        found.push_str(&String::from_utf8(output.stdout).unwrap());
+    }
+    assert_eq!(found, include_str!("fixtures/import_ticks.txt"));
+}
+
 /// Views compare by their bytes, whatever their size. The expected output is Node's.
 #[test]
 fn views_are_equal_by_their_bytes() {

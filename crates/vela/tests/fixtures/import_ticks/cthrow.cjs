@@ -1,0 +1,1 @@
+L('cthrow'); throw new Error('cjs');

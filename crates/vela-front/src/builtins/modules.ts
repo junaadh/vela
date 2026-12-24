@@ -10,9 +10,15 @@ const moduleDone = (value: unknown): void => {
   moduleCompletion.value = value;
 };
 
-// By URL: the promise of each module that awaits at its top level, once it runs, and what
-// each one that does not threw (in a one-element array).
-const runningModules: Record<string, unknown> = {};
+// By URL: for each module that awaits at its top level and has begun, what waits for its end
+// in the graphs that need it (`undefined` once it has run), and what each module that failed
+// threw (in a one-element array).
+interface ModuleWaiter {
+  fulfilled: () => void;
+  failed: (reason: unknown) => void;
+}
+const runningModules: Record<string, ModuleWaiter[] | undefined> = {};
+const finishedModules: Record<string, boolean> = {};
 const failedModules: Record<string, [unknown]> = {};
 
 // Runs the modules (`inits`, in evaluation order, the main one last; `awaits` says which
@@ -79,6 +85,9 @@ const evaluateModules = (inits: unknown[], awaits: boolean[], dependencies: numb
     }
     state[index] = 3;
     errors[index] = error;
+    if (urls[index] !== "") {
+      failedModules[urls[index]] = [error];
+    }
     for (const parent of parents[index]) {
       failed(parent, error);
     }
@@ -132,17 +141,39 @@ const evaluateModules = (inits: unknown[], awaits: boolean[], dependencies: numb
   // ExecuteAsyncModule.
   const start = (index: number): void => {
     state[index] = 1;
-    // Another graph may have started it: its promise is the one there is.
     const url = urls[index];
-    const promise = runningModules[url] ?? (inits[index] as Callable)();
+    const waiter = { fulfilled: (): void => fulfilled(index), failed: (reason: unknown): void => failed(index, reason) };
+    // Another graph may have started it.
+    const running = runningModules[url];
+    if (running !== undefined) {
+      running.push(waiter);
+      return;
+    }
+    const waiters = [waiter];
     if (url !== "") {
-      runningModules[url] = promise;
+      runningModules[url] = waiters;
     }
     __vela_native(
       "performThen",
-      promise,
-      (): void => fulfilled(index),
-      (reason: unknown): void => failed(index, reason),
+      (inits[index] as Callable)(),
+      (): void => {
+        if (url !== "") {
+          runningModules[url] = undefined;
+          finishedModules[url] = true;
+        }
+        for (const each of waiters) {
+          each.fulfilled();
+        }
+      },
+      (reason: unknown): void => {
+        if (url !== "") {
+          runningModules[url] = undefined;
+          failedModules[url] = [reason];
+        }
+        for (const each of waiters) {
+          each.failed(reason);
+        }
+      },
       undefined,
       undefined,
       undefined,
@@ -164,7 +195,9 @@ const evaluateModules = (inits: unknown[], awaits: boolean[], dependencies: numb
       failed(i, errors[broken]);
     } else if (waiting > 0) {
       state[i] = 1;
-    } else if (awaits[i]) {
+    } else if (awaits[i] && finishedModules[urls[i]]) {
+      evaluated(i, undefined);
+    } else if (awaits[i] && failedModules[urls[i]] === undefined) {
       start(i);
     } else if (fatal) {
       // A throw here ends the run, as it would without a top-level await.
@@ -174,8 +207,18 @@ const evaluateModules = (inits: unknown[], awaits: boolean[], dependencies: numb
       try {
         value = run(i);
       } catch (error) {
-        failed(i, error);
-        continue;
+        // Nothing after it runs. What imports it failed too, for good.
+        state[i] = 3;
+        for (let at = i + 1; at < count; at++) {
+          if (dependencies[at].some((dependency: number): boolean => dependency < at && state[dependency] === 3)) {
+            state[at] = 3;
+            if (urls[at] !== "") {
+              failedModules[urls[at]] = [error];
+            }
+          }
+        }
+        rejectPromise(top, error);
+        break;
       }
       evaluated(i, value);
     }
@@ -183,65 +226,240 @@ const evaluateModules = (inits: unknown[], awaits: boolean[], dependencies: numb
   return top;
 };
 
-// Namespaces already handed out by `import()`, keyed by the module's file URL.
-// Each runtime compilation makes its own namespace object, so a second `import()`
-// of the same file has to return the first one.
-const importedModules: Record<string, Promise<unknown>> = {};
+// A module as `import()` runs it, Node's `ModuleJob`: its graph in evaluation order (itself
+// last, see `evaluateModules`).
+interface ModuleJob {
+  // Not an ES module, but what a CommonJS file or the host exports.
+  synthetic: boolean;
+  namespace: () => unknown;
+  urls: string[];
+  inits: unknown[];
+  awaits: boolean[];
+  dependencies: number[][];
+}
 
-const rememberImport = (url: string, load: () => unknown): Promise<unknown> => {
-  if (url !== "" && importedModules[url] !== undefined) {
-    return importedModules[url];
+// What was imported so far, by URL: each module has one job, whoever asks for it.
+const moduleJobs: Record<string, ModuleJob> = {};
+// Those whose graph is linked (`ModuleJob.instantiated`), and with `null`, those `require`
+// ran, which `import()` has nothing to wait for.
+const linkedModules: Record<string, Promise<void> | null> = {};
+const linkedAlready = Promise.resolve() as Promise<void>;
+// The promise of each evaluation an `import()` began.
+const evaluations: Record<string, object> = {};
+
+// What the `import()`s of one file can run: URLs, initializers, whether each awaits at its top
+// level, and what each imports, by position.
+type ModuleGraph = [urls: string[], inits: unknown[], awaits: boolean[], dependencies: number[][]];
+
+// The part of `graph` that `root` needs, in evaluation order: `root` last.
+const graphFrom = (graph: ModuleGraph, root: number): ModuleGraph => {
+  const [allUrls, allInits, allAwaits, allDependencies] = graph;
+  // Where each is in the order: -2 not visited, -1 being visited.
+  const places: number[] = [];
+  for (let i = 0; i < allUrls.length; i++) {
+    places.push(-2);
   }
-  const pending = (
-    new Promise<void>((resolve: () => void): void => {
-      setImmediate(resolve);
-    }) as Promise<void>
-  ).then(load) as Promise<unknown>;
-  if (url !== "") {
-    importedModules[url] = pending;
+  const order: number[] = [];
+  let cyclic = false;
+  const visit = (module: number): void => {
+    places[module] = -1;
+    for (const dependency of allDependencies[module]) {
+      if (places[dependency] === -2) {
+        visit(dependency);
+      } else if (places[dependency] === -1) {
+        cyclic = true;
+      }
+    }
+    places[module] = order.length;
+    order.push(module);
+  };
+  visit(root);
+  const urls: string[] = [];
+  const inits: unknown[] = [];
+  const awaits: boolean[] = [];
+  const dependencies: number[][] = [];
+  for (const module of order) {
+    urls.push(allUrls[module]);
+    inits.push(allInits[module]);
+    awaits.push(allAwaits[module]);
+    const own: number[] = [];
+    for (const dependency of allDependencies[module]) {
+      own.push(places[dependency]);
+    }
+    dependencies.push(own);
   }
-  return pending;
+  return [urls, cyclic ? cycleInits(inits, awaits, dependencies) : inits, awaits, dependencies];
 };
 
-// `import(x)` of a module the loader found: it runs (once) in the event loop's next
-// turn, after the jobs already queued, as in Node, where loading it waits on the file;
-// the promise resolves to its namespace. Resolving checks for `then`, as JavaScript's
-// does, so a module exporting `then` is awaited through it.
-const dynamicImport = (url: string, load: () => unknown): unknown => rememberImport(url, load);
+// The initializers to run where there are cycles. One that awaits nothing runs its own imports
+// first, so a cycle is run by the module it was reached by, which is its last in the order.
+const cycleInits = (inits: unknown[], awaits: boolean[], dependencies: number[][]): unknown[] => {
+  const importers: number[][] = [];
+  const roots: number[] = [];
+  const waits: boolean[] = [];
+  for (let i = 0; i < inits.length; i++) {
+    importers.push([]);
+    roots.push(-1);
+    waits.push(false);
+  }
+  for (let i = 0; i < inits.length; i++) {
+    for (const dependency of dependencies[i]) {
+      importers[dependency].push(i);
+    }
+  }
+  const reach = (from: number, each: (index: number) => boolean): void => {
+    const stack = [from];
+    while (stack.length > 0) {
+      const index = stack.pop() as number;
+      if (each(index)) {
+        for (const importer of importers[index]) {
+          stack.push(importer);
+        }
+      }
+    }
+  };
+  for (let root = inits.length - 1; root >= 0; root--) {
+    reach(root, (index: number): boolean => {
+      if (roots[index] !== -1) {
+        return false;
+      }
+      roots[index] = root;
+      return true;
+    });
+    if (awaits[root]) {
+      reach(root, (index: number): boolean => {
+        if (waits[index]) {
+          return false;
+        }
+        waits[index] = true;
+        return true;
+      });
+    }
+  }
+  const runs: unknown[] = [];
+  for (let i = 0; i < inits.length; i++) {
+    runs.push(inits[waits[roots[i]] ? i : roots[i]]);
+  }
+  return runs;
+};
 
-// `import(x)` of a module whose graph awaits at its top level: in the next turn, as
-// `dynamicImport`, the graph (`urls`, `inits`, `awaits`, `dependencies`, in evaluation
-// order, the module last) runs as async module evaluation runs it; the promise resolves
-// to the namespace once the module has run, or rejects with what it threw. A module
-// already running (asked for by another `import()`) is waited for, not run again.
-const dynamicImportGraph = (
-  url: string,
+// `linked`: a static import of the program had it linked before.
+const moduleJob = (
+  linked: boolean,
+  synthetic: boolean,
   namespace: () => unknown,
-  urls: string[],
-  inits: unknown[],
-  awaits: boolean[],
-  dependencies: number[][],
-): unknown => {
-  if (url !== "" && importedModules[url] !== undefined) {
-    return importedModules[url];
-  }
-  const turn = (
-    new Promise<void>((resolve: () => void): void => {
-      setImmediate(resolve);
-    }) as Promise<void>
-  ).then((): unknown => evaluateModules(inits, awaits, dependencies, urls, false)) as Promise<unknown>;
-  const pending = turn.then(namespace) as Promise<unknown>;
+  graph: ModuleGraph,
+  root: number,
+): ModuleJob => {
+  const [urls, inits, awaits, dependencies] = graphFrom(graph, root);
+  const url = urls[inits.length - 1];
+  const job = { synthetic, namespace, urls, inits, awaits, dependencies };
   if (url !== "") {
-    importedModules[url] = pending;
+    moduleJobs[url] = job;
+    if (linked && linkedModules[url] === undefined) {
+      linkedModules[url] = linkedAlready;
+    }
   }
-  return pending;
+  return job;
 };
 
-// `import("name")` of a host module that cannot be had as an object: a rejected promise.
-const dynamicImportFailed = (code: string, message: string): unknown => {
+// `require` is about to run these ES modules.
+const requiredModules = (urls: string[]): void => {
+  for (const url of urls) {
+    if (linkedModules[url] === undefined) {
+      linkedModules[url] = null;
+    }
+  }
+};
+
+// Node's `addJobsToDependencyGraph`, whose promises `import()` waits for.
+const linkJob = async (job: ModuleJob, index: number, seen: boolean[]): Promise<void> => {
+  if (seen[index]) {
+    return;
+  }
+  seen[index] = true;
+  // The loader Vela links in is no import of the program's.
+  const dependencies = job.dependencies[index].filter((dependency: number): boolean => job.urls[dependency] !== "");
+  const all = newPromise();
+  let pending = dependencies.length;
+  if (pending === 0) {
+    resolvePromise(all, undefined);
+  }
+  const linked = (): void => {
+    pending--;
+    if (pending === 0) {
+      resolvePromise(all, undefined);
+    }
+  };
+  for (const dependency of dependencies) {
+    __vela_native("performThen", linkJob(job, dependency, seen), linked, undefined, undefined, undefined, undefined);
+  }
+  return all as unknown as Promise<void>;
+};
+
+const linkModule = async (job: ModuleJob): Promise<void> => {
+  await linkJob(job, job.inits.length - 1, []);
+  for (const url of job.urls) {
+    linkedModules[url] = linkedAlready;
+  }
+};
+
+// Node's `ModuleJob.run`.
+const runModule = async (job: ModuleJob): Promise<void> => {
+  const { synthetic, urls, inits, awaits, dependencies } = job;
+  const url = urls[inits.length - 1];
+  let linked = linkedModules[url];
+  if (linked === null) {
+    return;
+  }
+  if (linked === undefined || url === "") {
+    linked = linkModule(job);
+    linkedModules[url] = linked;
+  }
+  await linked;
+  let evaluation = evaluations[url];
+  if (evaluation === undefined || url === "") {
+    if (synthetic && failedModules[url] === undefined) {
+      // Its throw is `evaluate()`'s own, not a rejected promise's.
+      try {
+        (inits[inits.length - 1] as Callable)();
+      } catch (error) {
+        failedModules[url] = [error];
+        throw error;
+      }
+    }
+    evaluation = evaluateModules(inits, awaits, dependencies, urls, false);
+    evaluations[url] = evaluation;
+  }
+  await evaluation;
+};
+
+// Every `import()`, with the async functions Node has for one (`importModuleDynamically`,
+// `ModuleLoader.import` and the one it traces), so that each step is on the tick it is there.
+// `load` finds the module and compiles it, at once.
+const importTraced = async (load: () => ModuleJob): Promise<unknown> => {
+  const job = await load();
+  await runModule(job);
+  return job.namespace();
+};
+const importByLoader = async (load: () => ModuleJob): Promise<unknown> => importTraced(load);
+const importCallback = async (load: () => ModuleJob): Promise<unknown> => importByLoader(load);
+// The engine passes on what the host's promise becomes.
+const importModule = (load: () => ModuleJob): unknown => {
+  const result = newPromise();
+  __vela_native("performThen", importCallback(load), undefined, undefined, result, undefined, undefined);
+  return result;
+};
+
+// `import("x")` of a module the compiler loaded.
+const dynamicImport = (url: string, make: () => ModuleJob): unknown =>
+  importModule((): ModuleJob => (url === "" ? undefined : moduleJobs[url]) ?? make());
+
+// `import("name")` of a module that cannot be had.
+const dynamicImportFailed = (code: string, message: string): never => {
   const error = new Error(message);
   (error as unknown as Properties).code = code;
-  return Promise.reject(error);
+  throw error;
 };
 
 // The `type` import attribute in the options of an `import()`, `""` without one
@@ -275,27 +493,28 @@ const importType = (options: unknown): string => {
 
 // `import(x)` that the compiler could not load: `x` is not a string literal, or there was
 // nothing by that name then. It is resolved from `parent`, the file it is written in, to the
-// URL the registry has modules by, and compiled as `import("url")`.
+// URL modules have their jobs by, and compiled as `import("url")`, which gives its job.
 const dynamicImportComputed = (specifier: unknown, options: unknown, parent: string): unknown => {
-  const promise = newPromise();
+  let name: string;
+  let type: string;
   try {
-    const name = stringOf(specifier);
-    const type = importType(options);
+    name = stringOf(specifier);
+    type = importType(options);
+  } catch (error) {
+    const promise = newPromise();
+    rejectPromise(promise, error);
+    return promise;
+  }
+  return importModule((): ModuleJob => {
     const resolve = globalObject.__velaResolveImport;
     const evaluate = globalObject.__velaEvalCode;
     if (typeof resolve !== "function" || typeof evaluate !== "function") {
       throw new Error("import('" + name + "'): this host loads modules before the program runs");
     }
     const url = resolve(name, parent, type) as string;
-    if (importedModules[url] !== undefined) {
-      return importedModules[url];
-    }
     const attributes = type === "" ? "" : ", { with: { type: 'json' } }";
-    return evaluate("import(" + JSON.stringify(url) + attributes + ")", "<import>.mjs");
-  } catch (error) {
-    rejectPromise(promise, error);
-  }
-  return promise;
+    return moduleJobs[url] ?? evaluate("import(" + JSON.stringify(url) + attributes + ")", "<import>.mjs") as ModuleJob;
+  });
 };
 
 // `import.meta`: a null-prototype object with Node's properties, in Node's order.

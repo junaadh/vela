@@ -1,0 +1,1 @@
+globalThis.L?.('stat'); export default 'stat';

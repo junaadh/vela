@@ -1,0 +1,1 @@
+export function then(r) { globalThis.L?.('then'); r(7); }

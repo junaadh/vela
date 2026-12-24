@@ -1,0 +1,1 @@
+import './stat.mjs'; export default 'sd';

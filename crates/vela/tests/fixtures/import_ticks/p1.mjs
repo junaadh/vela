@@ -1,0 +1,1 @@
+import './p2.mjs'; L('p1');

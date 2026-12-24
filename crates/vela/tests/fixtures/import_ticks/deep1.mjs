@@ -1,0 +1,1 @@
+import './deep2.mjs'; L('deep1'); export const d = 1;

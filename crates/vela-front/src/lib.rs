@@ -989,6 +989,8 @@ struct Unit {
     /// A module of the running program ([lint::repl::LoadedModules]): compiled, and
     /// perhaps run, before; this program links to it.
     loaded: bool,
+    /// The program imports it before it runs (see `Compiler::mark_linked`).
+    linked: bool,
     /// The host module it is the source of (see `LoaderConfig::host_sources`): an
     /// import of that name in it is the host's own module.
     host: Option<String>,
@@ -1227,9 +1229,76 @@ fn rename_host_value(statements: &mut [ast::Stmt], global: &str) {
     }
 }
 
+/// The URL of built-in module `name`, with or without `node:`; that of what it is when
+/// `name` is a facade's.
+fn builtin_url(name: &str) -> String {
+    let name = name.strip_prefix("node:").unwrap_or(name);
+    format!("node:{}", name.strip_prefix("internal/facade/").unwrap_or(name))
+}
+
 /// The callee of an `import(x)` in `parent` that is resolved when it runs.
 fn import_computed(parent: &str) -> String {
     format!("(specifier, options) => $$vela_dynamic_import_computed(specifier, options, {})", modules::quote(parent))
+}
+
+/// What the `import()`s of one module can run (see `Compiler::build_import_graph`), each with
+/// the positions of what it imports.
+#[derive(Default)]
+struct ImportGraph {
+    nodes: Vec<(ImportNode, Vec<usize>)>,
+    places: HashMap<ImportNode, usize>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum ImportNode {
+    Module(usize),
+    /// One of the host's own.
+    Host(String),
+}
+
+impl ImportGraph {
+    /// The place of module `index`, there with all it imports. What built-in and CommonJS
+    /// modules ask for is theirs to run.
+    fn add(&mut self, units: &[Unit], index: usize) -> usize {
+        // Those there already have been looked at.
+        if let Some(&place) = self.places.get(&ImportNode::Module(index)) {
+            return place;
+        }
+        let place = self.place(ImportNode::Module(index));
+        let mut stack = vec![(index, place)];
+        while let Some((module, at)) = stack.pop() {
+            let unit = &units[module];
+            if unit.host.is_some() || unit.commonjs.is_some() {
+                continue;
+            }
+            let mut dependencies = Vec::new();
+            for (specifier, _) in unit.requests.iter().filter(|(specifier, _)| !unit.lazy.contains(specifier)) {
+                let node = match unit.resolved.get(specifier) {
+                    // The loader Vela links in is there to run, but no import of the program's.
+                    Some(Dependency::Module(dependency)) => ImportNode::Module(*dependency),
+                    Some(Dependency::Host(name)) => ImportNode::Host(name.clone()),
+                    _ => continue,
+                };
+                let known = self.nodes.len();
+                let place = self.place(node.clone());
+                if let ImportNode::Module(dependency) = node
+                    && place == known
+                {
+                    stack.push((dependency, place));
+                }
+                dependencies.push(place);
+            }
+            self.nodes[at].1 = dependencies;
+        }
+        place
+    }
+
+    fn place(&mut self, node: ImportNode) -> usize {
+        *self.places.entry(node.clone()).or_insert_with(|| {
+            self.nodes.push((node, Vec::new()));
+            self.nodes.len() - 1
+        })
+    }
 }
 
 /// Module `index` and its dependencies, dependencies first, each once.
@@ -1313,8 +1382,12 @@ struct Compiler<'a> {
     var_slots: Vec<u32>,
     /// Modules a CommonJS module requires: their initializers run once, when first asked.
     required_modules: HashSet<usize>,
+    /// What the module being linked imports as it runs.
+    import_graph: ImportGraph,
+    /// The built-in modules the program imports before it runs, by URL.
+    linked_hosts: HashSet<String>,
     /// Modules run on demand by an `import()` whose graph awaits at its top level: the
-    /// prelude's `dynamicImportGraph` runs them in order, so they do not run their own
+    /// prelude's `evaluateModules` runs them in order, so they do not run their own
     /// imports first.
     async_lazy: HashSet<usize>,
     /// The global of each host module namespace a module made, by module and name.
@@ -1404,7 +1477,8 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%sloppy_global_set", "sloppyGlobalSet"),
     ("%dynamic_import", "dynamicImport"),
     ("%dynamic_import_failed", "dynamicImportFailed"),
-    ("%dynamic_import_graph", "dynamicImportGraph"),
+    ("%module_job", "moduleJob"),
+    ("%required_modules", "requiredModules"),
     ("%dynamic_import_computed", "dynamicImportComputed"),
     ("%make_import_meta", "makeImportMeta"),
     ("%name_by_key", "nameByKeyGlobal"),
@@ -3439,6 +3513,14 @@ impl Compiler<'_> {
         text
     }
 
+    /// Tells `import()` that `require` runs ES module `dependency`, and what it imports.
+    fn mark_required(&self, dependency: usize) -> String {
+        let (order, _) = self.import_order(dependency);
+        let modules = order.into_iter().filter(|&module| self.units[module].host.is_none());
+        let urls: Vec<String> = modules.map(|module| modules::quote(&self.import_url(module))).collect();
+        format!("$$vela_required_modules([{}]); ", urls.join(", "))
+    }
+
     /// Dynamic `require` of an ES module (`eval` of `import * as ns`, filename
     /// [`REQUIRE_ESM_EVAL`]) returns the same value as a static `require`: the facade
     /// from [`Self::module_for_require`], not the raw namespace. The `import *` stays,
@@ -3456,11 +3538,12 @@ impl Compiler<'_> {
             return;
         };
         let text = self.module_for_require(dependency, 0);
-        let mut statements = modules::synthesize(&format!("{text};"));
+        let mut statements = modules::synthesize(&format!("{}{text};", self.mark_required(dependency)));
         rename_internal(&mut statements);
         let Some(statement) = statements.pop() else {
             return;
         };
+        let marks = statements.pop();
         let body = &mut self.units[entry].source.body;
         match body.last_mut() {
             Some(item @ ast::ModuleItem::Stmt(ast::Stmt::Expr(_))) => {
@@ -3468,12 +3551,17 @@ impl Compiler<'_> {
             }
             _ => body.push(ast::ModuleItem::Stmt(statement)),
         }
+        body.splice(0..0, marks.map(ast::ModuleItem::Stmt));
         self.bind(entry, "%req:0".into(), Binds::Namespace(dependency));
     }
 
     /// Whether ES module `index`, or one it imports, awaits at its top level: `require`
     /// cannot run it.
     fn graph_awaits(&self, index: usize) -> bool {
+        // Most programs have none.
+        if !self.units.iter().any(|unit| unit.source.top_level_await) {
+            return false;
+        }
         let mut seen = HashSet::new();
         let mut stack = vec![index];
         while let Some(at) = stack.pop() {
@@ -3527,8 +3615,9 @@ impl Compiler<'_> {
                         bindings.push((format!("%req_init:{at}"), Binds::Function(init)));
                         self.required_modules.insert(dependency);
                         let exports = self.module_for_require(dependency, at);
+                        let marks = if self.units[dependency].host.is_none() { self.mark_required(dependency) } else { String::new() };
                         format!(
-                            "$$vela_cjs_rt_load_module({dependency_file}, {dependency_dir}, {dependency_paths}, parent, () => {{ $$vela_req_init_{at}(); return {exports}; }})"
+                            "$$vela_cjs_rt_load_module({dependency_file}, {dependency_dir}, {dependency_paths}, parent, () => {{ {marks}$$vela_req_init_{at}(); return {exports}; }})"
                         )
                     } else {
                         format!("$$vela_cjs_rt_module_error({dependency_file}, parent)")
@@ -3696,10 +3785,11 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                     None => import_computed(&parent_name),
                 },
             };
-            let failed = || format!("(specifier) => $$vela_dynamic_import_failed(\"ERR_MODULE_NOT_FOUND\", {})", modules::quote("Cannot load the module"));
+            let failed = || self.import_callee("", &format!("$$vela_dynamic_import_failed(\"ERR_MODULE_NOT_FOUND\", {})", modules::quote("Cannot load the module")));
             let loads = matches!(specifier.as_ref().and_then(|name| self.units[index].resolved.get(name)), Some(Dependency::Module(_) | Dependency::Host(_)));
             callees.push(if refuses && !loads { failed() } else { text });
         }
+        self.build_import_graph(index);
         let mut expressions: Vec<Box<ast::Expr>> = callees
             .iter()
             .map(|text| match modules::synthesize(&format!("({text});")).pop() {
@@ -3726,82 +3816,171 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         }
     }
 
-    /// The file URL a later `import()` uses to find this module's namespace again.
-    fn dependency_url(&self, dependency: usize) -> String {
-        self.units[dependency]
-            .path
-            .as_ref()
-            .map(|path| modules::module_url(path, &self.units[dependency].query))
-            .unwrap_or_default()
+    /// What `import()` knows module `index` by, `""` for one that is neither a file nor
+    /// built in.
+    fn import_url(&self, index: usize) -> String {
+        let unit = &self.units[index];
+        match (&unit.path, &unit.host) {
+            (Some(path), _) => modules::module_url(path, &unit.query),
+            (None, Some(host)) => builtin_url(host),
+            (None, None) => String::new(),
+        }
+    }
+
+    /// Module `index` and what it imports, dependencies first, and the names of the host's
+    /// own modules among them. What built-in and
+    /// CommonJS modules ask for is theirs to run.
+    fn import_order(&self, index: usize) -> (Vec<usize>, Vec<String>) {
+        fn visit(units: &[Unit], index: usize, seen: &mut HashSet<usize>, order: &mut Vec<usize>, hosts: &mut Vec<String>) {
+            if !seen.insert(index) {
+                return;
+            }
+            let unit = &units[index];
+            if unit.host.is_none() && unit.commonjs.is_none() {
+                for (specifier, _) in unit.requests.iter().filter(|(specifier, _)| !unit.lazy.contains(specifier)) {
+                    match unit.resolved.get(specifier) {
+                        Some(Dependency::Module(dependency)) => visit(units, *dependency, seen, order, hosts),
+                        Some(Dependency::Host(name)) if !hosts.contains(name) => hosts.push(name.clone()),
+                        _ => {}
+                    }
+                }
+            }
+            order.push(index);
+        }
+        let (mut order, mut hosts) = (Vec::new(), Vec::new());
+        visit(&self.units, index, &mut HashSet::new(), &mut order, &mut hosts);
+        (order, hosts)
+    }
+
+    /// Those of `modules` whose graph awaits at its top level.
+    fn waiting(&self, modules: &[usize]) -> HashSet<usize> {
+        let mut stack: Vec<usize> = modules.iter().copied().filter(|&module| self.units[module].source.top_level_await).collect();
+        let mut waiting = HashSet::new();
+        if stack.is_empty() {
+            return waiting;
+        }
+        let mut importers: HashMap<usize, Vec<usize>> = HashMap::new();
+        for &module in modules {
+            for dependency in self.units[module].dependencies() {
+                importers.entry(dependency).or_default().push(module);
+            }
+        }
+        while let Some(module) = stack.pop() {
+            if waiting.insert(module) {
+                stack.extend(importers.get(&module).into_iter().flatten());
+            }
+        }
+        waiting
+    }
+
+    /// Defines `%import_graph` in module `index`: what its `import()`s can run, once for all
+    /// of them, as the prelude's `ModuleGraph`. Each takes its part when it first runs.
+    fn build_import_graph(&mut self, index: usize) {
+        let graph = std::mem::take(&mut self.import_graph);
+        if graph.nodes.is_empty() {
+            return;
+        }
+        let modules: Vec<usize> = graph.nodes.iter().filter_map(|(node, _)| if let ImportNode::Module(module) = node { Some(*module) } else { None }).collect();
+        let waiting = self.waiting(&modules);
+        let (mut urls, mut inits, mut awaits, mut lists) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for (at, (node, dependencies)) in graph.nodes.iter().enumerate() {
+            lists.push(format!("[{}]", dependencies.iter().map(usize::to_string).collect::<Vec<_>>().join(", ")));
+            match node {
+                ImportNode::Module(module) => {
+                    let module = *module;
+                    urls.push(modules::quote(&self.import_url(module)));
+                    awaits.push(self.units[module].source.top_level_await.to_string());
+                    inits.push(format!("$$vela_dimp_init_{at}"));
+                    self.required_modules.insert(module);
+                    if waiting.contains(&module) {
+                        self.async_lazy.insert(module);
+                    }
+                    let init = format!("{}:@init", self.units[module].id);
+                    self.bind(index, format!("%dimp_init_{at}"), Binds::Function(init));
+                }
+                ImportNode::Host(name) => {
+                    urls.push(modules::quote(&builtin_url(name)));
+                    awaits.push("false".into());
+                    inits.push("() => {}".into());
+                }
+            }
+        }
+        let text = format!(
+            "$$vela_import_graph = () => [[{}], [{}], [{}], [{}]];",
+            urls.join(", "),
+            inits.join(", "),
+            awaits.join(", "),
+            lists.join(", ")
+        );
+        let slot = self.next_global;
+        self.next_global += 1;
+        self.var_slots.push(slot);
+        let unit = &mut self.units[index];
+        unit.globals.insert("%import_graph".into(), Global { slot, mutable: true });
+        for (at, statement) in modules::synthesize(&text).into_iter().enumerate() {
+            unit.source.body.insert(at, ast::ModuleItem::Stmt(statement));
+        }
+    }
+
+    /// An `import()` of the module with this URL, whose job `job` makes: for the entry a
+    /// computed one became, that job itself.
+    fn import_callee(&self, url: &str, job: &str) -> String {
+        if self.imports {
+            return format!("(specifier) => {job}");
+        }
+        format!("(specifier) => $$vela_dynamic_import({}, () => {job})", modules::quote(url))
+    }
+
+    /// Marks what the program's static imports link before it runs.
+    fn mark_linked(&mut self, entry: usize) {
+        for root in self.preloads.iter().copied().chain([entry]) {
+            if self.units[root].source.commonjs {
+                continue;
+            }
+            let (order, hosts) = self.import_order(root);
+            for index in order {
+                self.units[index].linked = true;
+                if let Some(host) = &self.units[index].host {
+                    let url = builtin_url(host);
+                    self.linked_hosts.insert(url);
+                }
+            }
+            self.linked_hosts.extend(hosts.iter().map(|host| builtin_url(host)));
+        }
     }
 
     /// What `import(specifier)` in module `index` does, for a specifier the loader saw:
     /// its bindings are named after `at`.
     fn dynamic_callee(&mut self, index: usize, at: &str, specifier: &str, parent_name: &str) -> String {
         match self.units[index].resolved.get(specifier) {
-            Some(Dependency::Module(dependency))
-                if self.units[*dependency].commonjs.is_none() && (self.imports && self.units[*dependency].path.is_some() || self.graph_awaits(*dependency)) =>
-            {
-                // Its graph in evaluation order (the module last), run as async
-                // module evaluation runs it.
-                let dependency = *dependency;
-                let mut order = Vec::new();
-                evaluation_order(&self.units, dependency, &mut HashSet::new(), &mut order);
-                let roots = cycle_roots(&self.units, &order);
-                let position: HashMap<usize, usize> = order.iter().enumerate().map(|(at, &module)| (module, at)).collect();
-                let (mut urls, mut inits, mut awaits, mut lists) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-                for (k, &module) in order.iter().enumerate() {
-                    let unit = &self.units[module];
-                    let dependencies: Vec<String> =
-                        unit.dependencies().filter_map(|dependency| position.get(&dependency).map(usize::to_string)).collect();
-                    urls.push(modules::quote(&self.dependency_url(module)));
-                    awaits.push(unit.source.top_level_await.to_string());
-                    lists.push(format!("[{}]", dependencies.join(", ")));
-                    inits.push(format!("$$vela_dimp_{at}_init_{k}"));
-                    // A cycle's guards run it from the module that was reached first.
-                    let root = roots[&module];
-                    let runs = if self.graph_awaits(root) { module } else { root };
-                    let init = format!("{}:@init", self.units[runs].id);
-                    if self.graph_awaits(module) {
-                        self.async_lazy.insert(module);
-                    }
-                    self.required_modules.insert(module);
-                    self.bind(index, format!("%dimp_{at}_init_{k}"), Binds::Function(init));
-                }
-                self.bind(index, format!("%dimp_{at}"), Binds::Namespace(dependency));
-                format!(
-                    "(specifier) => $$vela_dynamic_import_graph({}, () => $$vela_dimp_{at}, [{}], [{}], [{}], [{}])",
-                    modules::quote(&self.dependency_url(dependency)),
-                    urls.join(", "),
-                    inits.join(", "),
-                    awaits.join(", "),
-                    lists.join(", ")
-                )
-            }
             Some(Dependency::Module(dependency)) => {
                 let dependency = *dependency;
-                let init = format!("{}:@init", self.units[dependency].id);
                 self.bind(index, format!("%dimp_{at}"), Binds::Namespace(dependency));
-                self.bind(index, format!("%dimp_init_{at}"), Binds::Function(init));
-                self.required_modules.insert(dependency);
-                format!(
-                    "(specifier) => $$vela_dynamic_import({}, () => {{ $$vela_dimp_init_{at}(); return $$vela_dimp_{at}; }})",
-                    modules::quote(&self.dependency_url(dependency)),
-                )
+                let url = self.import_url(dependency);
+                let job = format!(
+                    "$$vela_module_job({}, {}, () => $$vela_dimp_{at}, $$vela_import_graph(), {})",
+                    self.units[dependency].linked || self.linked_hosts.contains(&url),
+                    self.units[dependency].commonjs.is_some(),
+                    self.import_graph.add(&self.units, dependency),
+                );
+                self.import_callee(&url, &job)
             }
             Some(Dependency::Host(module)) => {
                 let module = module.clone();
-                match self.host_namespace(index, &module) {
+                let url = builtin_url(&module);
+                let job = match self.host_namespace(index, &module) {
                     Some(global) => format!(
-                        "(specifier) => $$vela_dynamic_import({}, () => $$vela_{})",
-                        modules::quote(&module),
+                        "$$vela_module_job({}, true, () => $$vela_{}, [[{}], [() => {{}}], [false], [[]]], 0)",
+                        self.linked_hosts.contains(&url),
                         &global[1..],
+                        modules::quote(&url),
                     ),
                     None => {
                         let message = format!("import('{module}'): the host did not say what this module exports");
-                        format!("(specifier) => $$vela_dynamic_import_failed(\"ERR_VELA_UNSUPPORTED\", {})", modules::quote(&message))
+                        format!("$$vela_dynamic_import_failed(\"ERR_VELA_UNSUPPORTED\", {})", modules::quote(&message))
                     }
-                }
+                };
+                self.import_callee(&url, &job)
             }
             // Not there, or not to be had: that is looked at again when it runs.
             Some(Dependency::Failed { .. } | Dependency::Types(_) | Dependency::Missing) | None => import_computed(parent_name),
@@ -3965,6 +4144,9 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             self.build_commonjs(index);
             self.build_created_require(index);
         }
+        if self.loaded.is_none() {
+            self.mark_linked(entry);
+        }
         for index in 0..self.units.len() {
             self.link_dynamic_imports(index);
             self.link_import_meta(index, entry);
@@ -4052,7 +4234,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 continue;
             }
             let dependencies: Vec<usize> = self.units[index].dependencies().collect();
-            // Run in order by `dynamicImportGraph` instead, those that wait.
+            // Run in order by `evaluateModules` instead, those that wait.
             let own = if self.async_lazy.contains(&index) { &[][..] } else { &dependencies[..] };
             self.guard_evaluation(index, own);
             pending.extend(dependencies);

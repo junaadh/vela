@@ -1,0 +1,1 @@
+import './reqdep.mjs'; export default 'req';

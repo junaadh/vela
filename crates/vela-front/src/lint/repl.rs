@@ -32,6 +32,8 @@ pub(crate) struct CachedModule {
     pub(crate) dependencies: Vec<(PathBuf, String)>,
     namespace: Option<Global>,
     top_level_await: bool,
+    /// See `Unit::linked`.
+    linked: bool,
     globals: Globals,
     symbols: HashMap<String, Callee>,
 }
@@ -46,6 +48,7 @@ impl CachedModule {
             query: unit.query.clone(),
             dependencies: Vec::new(),
             top_level_await: unit.source.top_level_await,
+            linked: unit.linked,
             namespace: unit.namespace,
             globals: unit
                 .globals
@@ -75,6 +78,7 @@ impl CachedModule {
             path: self.path.clone(),
             query: self.query.clone(),
             loaded: true,
+            linked: self.linked,
             namespace: self.namespace,
             globals: self.globals.clone(),
             symbols: self.symbols.clone(),
@@ -101,6 +105,8 @@ impl CachedModule {
 #[derive(Clone, Default)]
 pub struct LoadedModules {
     modules: Arc<HashMap<(PathBuf, String), Arc<CachedModule>>>,
+    /// See `Compiler::linked_hosts`.
+    linked_hosts: Arc<HashSet<String>>,
     next_module: usize,
     next_global: u32,
     /// The first global that is not the program's own.
@@ -153,6 +159,7 @@ impl Compiler<'_> {
         all.next_module = self.next_module;
         all.next_global = self.next_global;
         if shares.is_none() {
+            all.linked_hosts = Arc::new(self.linked_hosts.clone());
             all.first_global = self.next_global;
         }
         all
@@ -670,6 +677,7 @@ fn compile_now(
             compiler.next_global = modules.next_global;
             compiler.next_module = modules.next_module;
         }
+        compiler.linked_hosts = HashSet::clone(&modules.linked_hosts);
         compiler.loaded = Some(modules);
         compiler.keeps = compiler.compiles_later();
     }
