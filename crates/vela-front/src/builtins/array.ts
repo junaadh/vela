@@ -277,19 +277,6 @@ function denseCopy<T>(source: ArrayLike<T>, len: number): T[] {
   return out;
 }
 
-// IteratorClose after a throw in `Array.fromAsync` of an async iterable: `return()`
-// is awaited, and whatever it does is ignored so the first throw wins.
-const closeAsyncIteratorThrowing = async (iterator: unknown): Promise<void> => {
-  try {
-    const close = (iterator as Properties).return;
-    if (close !== undefined && close !== null) {
-      await __vela_call(close, iterator);
-    }
-  } catch (ignored) {
-    // The loop's own throw wins.
-  }
-};
-
 // What `Array.fromAsync` fills: `C` constructed, with `length` for an array-like.
 function fromAsyncArray(C: unknown, length: number | undefined): unknown[] {
   if (isConstructor(C)) {
@@ -408,78 +395,107 @@ class Array<T> {
   }
   // Array.fromAsync: a promise for the array of awaited values. Errors reject it.
   static fromAsync(source: unknown, mapper: unknown = undefined, thisArg: unknown = undefined): Promise<unknown[]> {
-    return new Promise((resolve: (value: unknown) => void, reject: (reason: unknown) => void) => {
-      const run = async (): Promise<unknown[]> => {
-        if (mapper !== undefined && typeof mapper !== "function") {
-          throw new TypeError("Array.fromAsync mapper is not a function");
-        }
-        if (source === undefined || source === null) {
-          throw new TypeError("Array.fromAsync needs an iterable or array-like");
-        }
-        const C = this as unknown;
-        const mapping = mapper !== undefined;
-        const asyncMethod = (source as Properties)[Symbol.asyncIterator];
-        if (asyncMethod !== undefined && asyncMethod !== null) {
-          if (typeof asyncMethod !== "function") throw new TypeError("Symbol.asyncIterator is not a function");
-          const iterator = __vela_call(asyncMethod, source) as { next: () => unknown };
-          if (!isObject(iterator)) throw new TypeError("Iterator is not an object");
-          const out = fromAsyncArray(C, undefined);
-          let index = 0;
-          for (;;) {
-            const step = await iterator.next() as { done?: unknown; value?: unknown };
-            if (!isObject(step)) throw new TypeError("Iterator result is not an object");
-            if (step.done) break;
+    const run = async (): Promise<unknown[]> => {
+      if (mapper !== undefined && typeof mapper !== "function") {
+        throw new TypeError("Array.fromAsync mapper is not a function");
+      }
+      if (source === undefined || source === null) {
+        throw new TypeError("Array.fromAsync needs an iterable or array-like");
+      }
+      const C = this as unknown;
+      const mapping = mapper !== undefined;
+      const asyncMethod = (source as Properties)[Symbol.asyncIterator];
+      if (asyncMethod !== undefined && asyncMethod !== null) {
+        if (typeof asyncMethod !== "function") throw new TypeError("Symbol.asyncIterator is not a function");
+        const iterator = __vela_call(asyncMethod, source) as { next: () => unknown };
+        if (!isObject(iterator)) throw new TypeError("Iterator is not an object");
+        const next = iterator.next;
+        const out = fromAsyncArray(C, undefined);
+        let index = 0;
+        for (;;) {
+          const step = await __vela_call(next, iterator) as { done?: unknown; value?: unknown };
+          if (!isObject(step)) throw new TypeError("Iterator result is not an object");
+          if (step.done) break;
+          try {
+            // Async-iterable values are not awaited; only the mapper's result is.
+            const value = mapping ? await __vela_call(mapper, thisArg, step.value, index) : step.value;
+            defineItem(out, index, value);
+          } catch (error) {
+            // `return()` is awaited, and what it does is ignored: the first throw wins.
             try {
-              // Async-iterable values are not awaited; only the mapper's result is.
-              const value = mapping ? await __vela_call(mapper, thisArg, step.value, index) : step.value;
-              defineItem(out, index, value);
-            } catch (error) {
-              await closeAsyncIteratorThrowing(iterator);
-              throw error;
+              const close = (iterator as unknown as Properties).return;
+              if (close !== undefined && close !== null) {
+                await __vela_call(close, iterator);
+              }
+            } catch {
+              // `error` is what is thrown.
             }
-            index++;
+            throw error;
           }
-          out.length = index;
-          return out;
+          index++;
         }
-        const syncMethod = (source as Properties)[Symbol.iterator];
-        if (syncMethod !== undefined && syncMethod !== null) {
-          if (typeof syncMethod !== "function") throw new TypeError("Iterator is not callable");
-          const iterator = __vela_call(syncMethod, source) as Iterator<unknown>;
-          if (!isObject(iterator)) throw new TypeError("Iterator is not an object");
-          const next = iterator.next;
-          const out = fromAsyncArray(C, undefined);
-          let index = 0;
-          for (;;) {
-            const step = __vela_call(next, iterator) as IteratorResult<unknown>;
-            if (!isObject(step)) throw new TypeError("Iterator result is not an object");
-            if (step.done) break;
-            try {
-              const item = await step.value;
-              const value = mapping ? await __vela_call(mapper, thisArg, item, index) : item;
-              defineItem(out, index, value);
-            } catch (error) {
-              closeIteratorThrowing(iterator);
-              throw error;
-            }
-            index++;
-          }
-          out.length = index;
-          return out;
-        }
-        const like = toObject(source) as ArrayLike<unknown>;
-        const len = toLength(like.length);
-        const out = fromAsyncArray(C, len);
-        for (let i = 0; i < len; i++) {
-          const item = await like[i];
-          const value = mapping ? await __vela_call(mapper, thisArg, item, i) : item;
-          defineItem(out, i, value);
-        }
-        out.length = len;
+        out.length = index;
         return out;
-      };
-      run().then(resolve, reject);
-    });
+      }
+      const syncMethod = (source as Properties)[Symbol.iterator];
+      if (syncMethod !== undefined && syncMethod !== null) {
+        if (typeof syncMethod !== "function") throw new TypeError("Iterator is not callable");
+        const iterator = __vela_call(syncMethod, source) as Iterator<unknown>;
+        if (!isObject(iterator)) throw new TypeError("Iterator is not an object");
+        const next = iterator.next;
+        const out = fromAsyncArray(C, undefined);
+        let index = 0;
+        for (;;) {
+          const step = __vela_call(next, iterator) as IteratorResult<unknown>;
+          if (!isObject(step)) throw new TypeError("Iterator result is not an object");
+          // The iterator as an async one gives a promise of each step, after its value.
+          if (step.done) {
+            await step.value;
+            await undefined;
+            break;
+          }
+          let item: unknown;
+          try {
+            item = await step.value;
+          } catch (error) {
+            closeIteratorThrowing(iterator);
+            await undefined;
+            throw error;
+          }
+          await undefined;
+          try {
+            const value = mapping ? await __vela_call(mapper, thisArg, item, index) : item;
+            defineItem(out, index, value);
+          } catch (error) {
+            // Closed as an async iterator is, which waits for what `return` gives.
+            try {
+              const close = iterator.return as unknown;
+              if (close !== undefined && close !== null) {
+                await (__vela_call(close, iterator) as Properties).value;
+              }
+            } catch {
+              // `error` is what is thrown.
+            }
+            await undefined;
+            throw error;
+          }
+          index++;
+        }
+        out.length = index;
+        return out;
+      }
+      const like = toObject(source) as ArrayLike<unknown>;
+      const len = toLength(like.length);
+      const out = fromAsyncArray(C, len);
+      for (let i = 0; i < len; i++) {
+        const item = await like[i];
+        const value = mapping ? await __vela_call(mapper, thisArg, item, i) : item;
+        defineItem(out, i, value);
+      }
+      out.length = len;
+      return out;
+    };
+    return run();
   }
   values(): IterableIterator<T> {
     return new ArrayIterator(toObject(this) as T[], 0) as IterableIterator<T>;

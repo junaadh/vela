@@ -1,0 +1,31 @@
+empty sync@0 []@3
+one sync@0 [1]@5
+three sync@0 [1,2,3]@9
+promises sync@0 [1,2]@7
+map sync@0 m10@2 m21@5 [1,2]@9
+map promise sync@0 m1@2 m2@5 [1,2]@9
+gen sync@0 [1,2]@6
+like sync@0 [1,2]@3
+like map sync@0 m1@1 m2@3 [1,2]@5
+like empty sync@0 []@1
+throw array sync@0 !e@4
+throw it next@0 sync@0 return@2 !e@5
+throw ait next@0 sync@0 return@1 !e@3
+reject map it next@0 sync@0 return@3 !e@6
+reject map ait next@0 sync@0 return@2 !e@4
+ait values next@0 sync@0 next@1 next@2 ["object","number"]@5
+undefined sync@0 !TypeError@1
+null sync@0 !TypeError@1
+number sync@0 []@1
+string sync@0 ["a","b"]@7
+bad map sync@0 !TypeError@1
+bad iter sync@0 !TypeError@1
+iter non-object sync@0 !TypeError@1
+class it sync@0 {"0":1,"args":[],"length":1}@5
+class like sync@0 {"0":5,"args":[1],"length":1}@2
+class non sync@0 [1]@5
+class throws sync@0 !c@1
+getter like len@0 0@0 sync@0 [1]@2
+set sync@0 [1,2]@7
+hole sync@0 [true,2]@8
+then getter ctor@0 sync@0 [1]@5

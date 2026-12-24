@@ -1288,6 +1288,7 @@ fn direct_buffers_and_regexps_are_nodes() {
         ("vm_builtins_47_groupby", include_str!("fixtures/vm_builtins_47_groupby.txt")),
         ("vm_builtins_47_buffer", include_str!("fixtures/vm_builtins_47_buffer.txt")),
         ("vm_builtins_47_proxy_set", include_str!("fixtures/vm_builtins_47_proxy_set.txt")),
+        ("from_async_ticks", include_str!("fixtures/from_async_ticks.txt")),
         ("json_replacer_stacks", include_str!("fixtures/json_replacer_stacks.txt")),
         ("date_locale_kept", include_str!("fixtures/date_locale_kept.txt")),
         ("regexp_paths", include_str!("fixtures/regexp_paths.txt")),
