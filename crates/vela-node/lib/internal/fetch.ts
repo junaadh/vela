@@ -7,10 +7,10 @@ import { Blob, File, blobBytes, isBlob } from 'node:internal/blob';
 import { AbortController, AbortSignal } from 'node:internal/abort_controller';
 import { MIMEType } from 'node:internal/mime';
 import { formatWithOptions, inspect } from 'node:internal/util/inspect';
-import { TransformStream } from 'node:stream/web';
+import { TransformStream } from 'node:internal/webstreams/transformstream';
 import { codes } from 'node:internal/errors';
 import { isAnyArrayBuffer } from 'node:internal/util/types';
-import { ReadableStream } from 'node:internal/webstreams/readablestream';
+import { ReadableStream, type ReadableStreamDefaultReader } from 'node:internal/webstreams/readablestream';
 
 const {
   ArrayIsArray,
@@ -599,7 +599,7 @@ class Body {
   get stream(): ReadableStream {
     if (this.#stream === null) {
       const bytes = this.source!;
-      this.#stream = new ReadableStream<unknown>({
+      this.#stream = new ReadableStream({
         type: 'bytes',
         start(controller: StreamController) {
           if (bytes.byteLength > 0) controller.enqueue(new Uint8Array(bytes));
@@ -647,7 +647,7 @@ class Body {
 }
 
 async function readAll(stream: ReadableStream): Promise<Uint8Array> {
-  const reader = stream.getReader();
+  const reader = stream.getReader() as ReadableStreamDefaultReader;
   const chunks: Uint8Array[] = [];
   let total = 0;
   while (true) {
@@ -1420,8 +1420,8 @@ function mixinBody(target: { prototype: object }, ownerOf: (value: unknown) => B
     textStream(): ReadableStream {
       const owner = ownerOf(this);
       if (owner.body?.unusable) throw new TypeError('Body is unusable: Body has already been read');
-      const stream = owner.body?.stream ?? new ReadableStream<unknown>({ start(controller) { controller.close(); } });
-      const { TextDecoderStream } = require('node:stream/web') as { TextDecoderStream: new () => Parameters<ReadableStream['pipeThrough']>[0] };
+      const stream = owner.body?.stream ?? new ReadableStream({ start(controller: StreamController) { controller.close(); } });
+      const { TextDecoderStream } = require('node:internal/webstreams/encoding') as { TextDecoderStream: new () => Parameters<ReadableStream['pipeThrough']>[0] };
       return stream.pipeThrough(new TextDecoderStream()) as ReadableStream;
     },
   };
@@ -1698,7 +1698,7 @@ function responseBody(res: Incoming, codings: string[] | null, signal: AbortSign
     endInput = () => stages[0].end();
   }
 
-  return new ReadableStream<unknown>({
+  return new ReadableStream({
     start(streamController: StreamController) {
       controller = streamController;
       if (failed) {

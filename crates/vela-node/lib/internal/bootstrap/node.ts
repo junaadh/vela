@@ -773,28 +773,41 @@ defineLazyProperties(globalThis, () => require('node:internal/abort_controller')
 defineLazyProperties(globalThis, () => require('node:internal/event_target'), ['Event', 'EventTarget', 'CustomEvent'], false);
 defineLazyProperties(globalThis, () => require('node:internal/encoding') as object, ['TextEncoder', 'TextDecoder'], false);
 defineLazyProperties(globalThis, () => require('node:internal/blob') as object, ['Blob', 'File'], false);
+// As Node's exposed-window-or-worker.js: each web stream global from the module that has it.
 defineLazyProperties(
   globalThis,
-  () => require('node:stream/web') as object,
-  [
-    'ReadableStream',
-    'ReadableStreamDefaultReader',
-    'ReadableStreamBYOBReader',
-    'ReadableStreamDefaultController',
-    'ReadableByteStreamController',
-    'ReadableStreamBYOBRequest',
-    'WritableStream',
-    'WritableStreamDefaultWriter',
-    'WritableStreamDefaultController',
-    'TransformStream',
-    'TransformStreamDefaultController',
-    'ByteLengthQueuingStrategy',
-    'CountQueuingStrategy',
-    'TextEncoderStream',
-    'TextDecoderStream',
-    'CompressionStream',
-    'DecompressionStream',
-  ],
+  () => require('node:internal/webstreams/readablestream') as object,
+  ['ReadableStream', 'ReadableStreamDefaultReader', 'ReadableStreamBYOBReader', 'ReadableStreamBYOBRequest', 'ReadableByteStreamController', 'ReadableStreamDefaultController'],
+  false,
+);
+defineLazyProperties(
+  globalThis,
+  () => require('node:internal/webstreams/transformstream') as object,
+  ['TransformStream', 'TransformStreamDefaultController'],
+  false,
+);
+defineLazyProperties(
+  globalThis,
+  () => require('node:internal/webstreams/writablestream') as object,
+  ['WritableStream', 'WritableStreamDefaultWriter', 'WritableStreamDefaultController'],
+  false,
+);
+defineLazyProperties(
+  globalThis,
+  () => require('node:internal/webstreams/queuingstrategies') as object,
+  ['ByteLengthQueuingStrategy', 'CountQueuingStrategy'],
+  false,
+);
+defineLazyProperties(
+  globalThis,
+  () => require('node:internal/webstreams/encoding') as object,
+  ['TextEncoderStream', 'TextDecoderStream'],
+  false,
+);
+defineLazyProperties(
+  globalThis,
+  () => require('node:internal/webstreams/compression') as object,
+  ['CompressionStream', 'DecompressionStream'],
   false,
 );
 defineLazyProperties(globalThis, () => require('node:internal/structured_clone') as object, ['structuredClone']);

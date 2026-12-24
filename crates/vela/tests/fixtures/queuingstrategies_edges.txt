@@ -1,0 +1,52 @@
+none TypeError ERR_INVALID_ARG_TYPE The "init" argument must be of type object. Received undefined
+null TypeError ERR_INVALID_ARG_TYPE The "init" argument must be of type object. Received null
+number TypeError ERR_INVALID_ARG_TYPE The "init" argument must be of type object. Received type number (1)
+array TypeError ERR_INVALID_ARG_TYPE The "init" argument must be of type object. Received an instance of Array
+function TypeError ERR_INVALID_ARG_TYPE The "init" argument must be of type object. Received function f
+empty TypeError ERR_MISSING_OPTION init.highWaterMark is required
+text 7
+nan NaN
+size [ 'size', 1, true, 5 ]
+brand TypeError undefined Cannot read private member #state from an object whose class did not declare it
+sizeBrand TypeError undefined Cannot read private member #byteSizeFunction from an object whose class did not declare it
+keys [
+  [],
+  [ 'highWaterMark', 'size' ],
+  [
+    'constructor',
+    'highWaterMark',
+    'size',
+    'Symbol(nodejs.util.inspect.custom)',
+    'Symbol(Symbol.toStringTag)'
+  ]
+]
+tag [object ByteLengthQueuingStrategy]
+inspect ByteLengthQueuingStrategy { highWaterMark: 2 }
+deep { a: { b: [Object] } }
+negative undefined
+none TypeError ERR_INVALID_ARG_TYPE The "init" argument must be of type object. Received undefined
+null TypeError ERR_INVALID_ARG_TYPE The "init" argument must be of type object. Received null
+number TypeError ERR_INVALID_ARG_TYPE The "init" argument must be of type object. Received type number (1)
+array TypeError ERR_INVALID_ARG_TYPE The "init" argument must be of type object. Received an instance of Array
+function TypeError ERR_INVALID_ARG_TYPE The "init" argument must be of type object. Received function f
+empty TypeError ERR_MISSING_OPTION init.highWaterMark is required
+text 7
+nan NaN
+size [ 'size', 0, true, 1 ]
+brand TypeError undefined Cannot read private member #state from an object whose class did not declare it
+sizeBrand TypeError undefined Cannot read private member #countSizeFunction from an object whose class did not declare it
+keys [
+  [],
+  [ 'highWaterMark', 'size' ],
+  [
+    'constructor',
+    'highWaterMark',
+    'size',
+    'Symbol(nodejs.util.inspect.custom)',
+    'Symbol(Symbol.toStringTag)'
+  ]
+]
+tag [object CountQueuingStrategy]
+inspect CountQueuingStrategy { highWaterMark: 2 }
+deep { a: { b: [Object] } }
+negative undefined

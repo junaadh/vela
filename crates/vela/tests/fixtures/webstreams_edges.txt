@@ -1,0 +1,105 @@
+ReadableStream 0 true
+ReadableStreamTee 1 false
+ReadableStreamDefaultReader 1 true
+ReadableStreamBYOBReader 1 true
+ReadableStreamBYOBRequest 0 true
+ReadableByteStreamController 0 true
+ReadableStreamDefaultController 0 true
+TransformStream 0 true
+TransformStreamDefaultController 0 true
+WritableStream 0 true
+WritableStreamDefaultWriter 1 true
+WritableStreamDefaultController 0 true
+ByteLengthQueuingStrategy 1 true
+CountQueuingStrategy 1 true
+TextEncoderStream 0 true
+TextDecoderStream 0 true
+CompressionStream 1 true
+DecompressionStream 1 true
+write a
+  tick pipe 1
+write b
+  tick pipe 2
+  tick pipe 3
+close
+  tick pipe 4
+  tick pipe 5
+  tick pipe 6
+piped
+  tick pipe 7
+  tick pipe 8
+  tick pipe 9
+  tick pipe 10
+  tick pipe 11
+  tick pipe 12
+  tick pipe 13
+  tick pipe 14
+  tick tee 1
+  tick tee 2
+  tick tee 3
+  tick tee 4
+  tick tee 5
+A X
+B X
+  tick tee 6
+  tick tee 7
+  tick tee 8
+A Y
+B Y
+  tick tee 9
+  tick tee 10
+  tick tee 11
+  tick tee 12
+  tick tee 13
+A !
+B !
+  tick tee 14
+  tick tee 15
+  tick tee 16
+A done
+B done
+byob false [ 513, 1027 ] 4
+byob false [ 1541 ] 2
+byob true [] 0
+same chunk true
+cloned chunk false 2
+TypeError | ERR_INVALID_ARG_TYPE | The "stream" argument must be an instance of ReadableStream. Received an instance of Object
+TypeError | ERR_INVALID_ARG_VALUE | The property 'source.type' is invalid. Received 'x'
+TypeError | ERR_ILLEGAL_CONSTRUCTOR | Illegal constructor
+RangeError | ERR_INVALID_ARG_VALUE | The argument 'type' is invalid. Received 'x'
+RangeError | ERR_INVALID_ARG_VALUE | The property 'transformer.readableType' is invalid. Received 'x'
+TypeError | ERR_INVALID_ARG_VALUE | Failed to construct 'CompressionStream': 1st argument 'zip' is not a valid enum value of type CompressionFormat.
+RangeError | ERR_ENCODING_NOT_SUPPORTED | The "nope" encoding is not supported
+TypeError | ERR_INVALID_ARG_TYPE | The "init" argument must be of type object. Received undefined
+TypeError | ERR_INVALID_STATE | Invalid state: ReadableStream is locked
+ReadableStream { locked: false, state: 'readable', supportsBYOB: false }
+WritableStream { locked: false, state: 'writable' }
+TransformStream {
+  readable: ReadableStream { locked: false, state: 'readable', supportsBYOB: false },
+  writable: WritableStream { locked: false, state: 'writable' },
+  backpressure: true
+}
+TextEncoderStream {
+  encoding: 'utf-8',
+  readable: ReadableStream { locked: false, state: 'readable', supportsBYOB: false },
+  writable: WritableStream { locked: false, state: 'writable' }
+}
+CompressionStream [Object]
+[object ReadableStream AsyncIterator]
+locked,cancel,getReader,pipeThrough,pipeTo,tee,values
+enc [ 97 ]
+enc [ 240, 159, 152, 128, 98 ]
+enc [ 239, 191, 189 ]
+gzip hello hello hello hello hello 
+deflate hello hello hello hello hello 
+deflate-raw hello hello hello hello hello 
+brotli hello hello hello hello hello 
+read TypeError | Z_DATA_ERROR | 
+close TypeError | Z_DATA_ERROR | 
+toWeb p
+toWeb q
+fromWeb r
+fromWeb s
+fromWeb writable [[104,105]]
+duplex 122
+end

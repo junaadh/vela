@@ -297,7 +297,7 @@ export class Blob {
 
   stream(): unknown {
     requireBlob(this);
-    const { ReadableStream } = require('node:stream/web') as {
+    const { ReadableStream } = require('node:internal/webstreams/readablestream') as {
       ReadableStream: new (source: {
         type?: string;
         pull?: (controller: { enqueue(chunk: Uint8Array): void; close(): void; error(reason: unknown): void }) => void;
@@ -346,7 +346,7 @@ export class Blob {
 
   textStream(): unknown {
     requireBlob(this);
-    const { TextDecoderStream } = require('node:stream/web') as {
+    const { TextDecoderStream } = require('node:internal/webstreams/encoding') as {
       TextDecoderStream: new () => unknown;
     };
     const stream = this.stream() as { pipeThrough(transform: unknown): unknown };
