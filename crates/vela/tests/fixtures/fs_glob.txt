@@ -1,0 +1,44 @@
+"*" a f n1 n10 n2
+"**" . a a/b a/b/c a/b/c/d a/b/c/d/e.js a/c a/c/d a/c/d/c a/c/d/c/b a/c/d/e a/c/d/e/b a/link a/x f f/G2.TXT f/g.txt n1 n10 n2
+"**/*.js" a/b/c/d/e.js
+"a/b/**" a/b a/b/c a/b/c/d a/b/c/d/e.js
+"a//c//d//*//b" a/c/d/c/b a/c/d/e/b
+"a/*/+(c|g)/./d" a/b/c/d
+"a/**/../*" a a/b a/b/c a/b/c/d a/c a/c/d a/c/d/c a/c/d/e a/link a/x f n1 n10 n2
+"a/{b,c}/**/e*" a/b/c/d/e.js a/c/d/e
+"n{1..2}" n1 n2
+"n?" n1 n2
+"n[!1]" n2
+"**/*.txt" f/G2.TXT f/g.txt
+"A/B/C" A/B/C
+"a/.*/*" a/.z/q.js
+"a/**/.y/*" a/x/.y/b.md
+"missing/*" 
+"a/b/c/" a/b/c
+"@(a|f)/*" a/b a/c a/link a/x f/G2.TXT f/g.txt
+"!(a)" f n1 n10 n2
+"./a/b" a/b
+"../ROOT/f/*" ../ROOT/f/G2.TXT ../ROOT/f/g.txt
+"a/link/**" a/link a/link/G2.TXT a/link/g.txt
+"**/g.txt" f/g.txt
+"[[:alpha:]]*" a f n1 n10 n2
+"a/*(x|b)/*" a/b/c
+[ 'f/G2.TXT', 'f/g.txt' ]
+[ '.', 'f', 'n1', 'n10', 'n2' ]
+[ '.', 'f', 'f/G2.TXT', 'f/g.txt', 'n1', 'n10', 'n2' ]
+[ 'b:true:false', 'c:true:false', 'link:false:true', 'x:true:false' ]
+["a/b","a/*"] true true
+["a/b/c","a/*"] false false
+["a/.b","a/*"] false false
+["a/B","a/b"] false false
+["x.js","*.{js,ts}"] true true
+["a/b/c","a/**"] true true
+["abc","!abc"] false false
+["#a","#a"] true true
+["a\\b","a/b"] false true
+["ab","a+(b)"] true true
+["",""] true true
+["a/../b","a/../b"] true true
+ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received type number (1)
+[ 'a/b/c/d/e.js' ]
+null [ 'f/G2.TXT', 'f/g.txt' ]

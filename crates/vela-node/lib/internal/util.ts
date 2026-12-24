@@ -9,7 +9,7 @@ import { signals as osSignals } from 'vela:node/os';
 import {
   getErrorMessage as uvGetErrorMessage,
 } from 'vela:node/uv';
-import { handleType, sleep as hostSleep } from 'vela:node/process';
+import { handleType, platform as hostPlatform, sleep as hostSleep } from 'vela:node/process';
 
 const {
   ArrayPrototypePush,
@@ -54,8 +54,9 @@ const exoticProxies = new SafeWeakSet<object>();
 
 const { isNativeError, isPromise } = internalBinding('types');
 
-const isWindows: boolean = process.platform === 'win32';
-const isMacOS: boolean = process.platform === 'darwin';
+// Vela: the host's, as this module is run before `process.platform` is set.
+const isWindows: boolean = hostPlatform() === 'win32';
+const isMacOS: boolean = hostPlatform() === 'darwin';
 
 const customInspectSymbol: unique symbol = SymbolFor('nodejs.util.inspect.custom') as never;
 

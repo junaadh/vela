@@ -211,6 +211,26 @@ fn internal_module_stat(path: &str) -> f64 {
 
 /// Node's `RmSync`: what it decided before trying (gone, or a directory without
 /// `recursive`), else the errno `std::filesystem` ended with (0 when it worked).
+/// `std::filesystem::remove_all` as Node's build of it fails: on macOS libc++ removes all it
+/// can, and the error is that of removing `path` itself (ENOTEMPTY when something stayed).
+fn remove_all(path: &std::path::Path) -> io::Result<()> {
+    let result = std::fs::remove_dir_all(path);
+    if !cfg!(target_os = "macos") || result.is_ok() {
+        return result;
+    }
+    if let Ok(entries) = std::fs::read_dir(path) {
+        for entry in entries.flatten() {
+            // What stays is told by the error of the folder that holds it.
+            let _ = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                remove_all(&entry.path())
+            } else {
+                std::fs::remove_file(entry.path())
+            };
+        }
+    }
+    std::fs::remove_dir(path)
+}
+
 fn rm(path: &str, mut retries: i32, recursive: bool, delay: i32) -> Result<(), RmError> {
     let meta = match std::fs::symlink_metadata(path) {
         Ok(meta) => meta,
@@ -224,7 +244,7 @@ fn rm(path: &str, mut retries: i32, recursive: bool, delay: i32) -> Result<(), R
     let mut last;
     loop {
         let result = if meta.is_dir() {
-            std::fs::remove_dir_all(path)
+            remove_all(std::path::Path::new(path))
         } else {
             std::fs::remove_file(path)
         };

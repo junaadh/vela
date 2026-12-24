@@ -1,0 +1,8 @@
+read-only folder ENOTEMPTY rm a ENOTEMPTY, Directory not empty: 'a'
+[ 'a', 'a/f' ]
+read-only below ENOTEMPTY rm b ENOTEMPTY, Directory not empty: 'b'
+[ 'b', 'b/c', 'b/c/f' ]
+unreadable below ENOTEMPTY rm d ENOTEMPTY, Directory not empty: 'd'
+[ 'd', 'd/e', 'd/e/f' ]
+read-only parent EACCES rm j/f EACCES, Permission denied: 'j/f'
+[ 'j', 'j/f' ]

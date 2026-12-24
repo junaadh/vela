@@ -103,7 +103,7 @@ import { codes } from 'node:internal/errors';
 import { normalizeString } from 'vela:node/path';
 
 const lazyMatchGlobPattern = getLazy((): (path: string, pattern: string, windows: boolean) => boolean => {
-  return (require('node:internal/fs/glob') as { match: (path: string, pattern: string, windows: boolean) => boolean }).match;
+  return (require('node:internal/fs/glob') as typeof import('node:internal/fs/glob')).matchGlobPattern;
 });
 
 function isPathSeparator(code: number): boolean {

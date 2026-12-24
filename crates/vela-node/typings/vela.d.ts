@@ -1223,6 +1223,11 @@ declare module 'vela:node/crypto' {
   ): Uint8Array | undefined;
   export function cshake(strength: number, data: Uint8Array, outLen: number, name: Uint8Array, custom: Uint8Array): Uint8Array;
   export function kmac(strength: number, key: Uint8Array, data: Uint8Array, custom: Uint8Array, outBits: number): Uint8Array;
+  export function blake2Mac(
+    wide: boolean, key: Uint8Array, data: Uint8Array, salt: Uint8Array, custom: Uint8Array, outLen: number,
+  ): Uint8Array;
+  export function poly1305(key: Uint8Array, data: Uint8Array): Uint8Array;
+  export function sipHash(key: Uint8Array, data: Uint8Array, outLen: number): Uint8Array;
   export function turboShake(strength: number, domain: number, data: Uint8Array, outLen: number): Uint8Array;
   export function kangarooTwelve(strength: number, data: Uint8Array, custom: Uint8Array, outLen: number): Uint8Array;
   export function argon2d(

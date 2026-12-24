@@ -1689,6 +1689,25 @@ fn directories_are_read_through_a_handle() {
     fixture_agrees("fs_dir", include_str!("fixtures/fs_dir.txt"));
 }
 
+/// `fs.watch` and `fs.watchFile`. The expected output is Node's.
+#[test]
+fn files_are_watched_as_node_does() {
+    fixture_agrees("fs_watch", include_str!("fixtures/fs_watch.txt"));
+}
+
+/// What `fs.rmSync` cannot remove. The expected output is Node's on macOS.
+#[cfg(target_os = "macos")]
+#[test]
+fn what_cannot_be_removed_fails_as_in_node() {
+    fixture_agrees("fs_rm", include_str!("fixtures/fs_rm.txt"));
+}
+
+/// `fs.glob` and `path.matchesGlob`. The expected output is Node's.
+#[test]
+fn globs_match_as_in_node() {
+    fixture_agrees("fs_glob", include_str!("fixtures/fs_glob.txt"));
+}
+
 /// A response body comes off the socket as it is read. The expected output is Node's.
 #[test]
 fn a_fetch_body_waits_for_its_reader() {

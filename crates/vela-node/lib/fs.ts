@@ -3088,11 +3088,12 @@ const statWatchers: Map<string, StatWatcher> = new SafeMap();
  */
 function watchFile(filename: PathLike, options: WatchFileOptions | null | ((...args: unknown[]) => void),
                    listener?: (...args: unknown[]) => void): StatWatcher {
-  const resolved = pathModule.resolve(`${getValidatedPath(filename)}`);
+  // Vela: `resolve` takes strings, as Node's does a path that came as one.
+  const resolved = pathModule.resolve(getValidatedPath(filename) as string);
   let stat;
 
   if (options === null || typeof options !== 'object') {
-    listener = typeof options === 'function' ? options : undefined;
+    listener = options as typeof listener;
     options = null;
   }
 
