@@ -1,0 +1,4755 @@
+object none a 1
+object none missing undefined
+object none g the proxy
+object none who undefined
+object none length undefined
+object none method function toString
+object none keys [
+  1,         'zero',
+  undefined, undefined,
+  undefined, undefined,
+  's',       'zero',
+  undefined
+]
+object none object key 1
+object none inherited [ 1, 'zero', true, undefined ]
+object none in [
+  true, false,
+  true, false,
+  true, true,
+  true
+]
+object none Reflect [ 1, true, [Number: 5] ]
+object none a 1
+object none missing undefined
+object none g the proxy
+object none who undefined
+object none length undefined
+object none method function toString
+object none keys [
+  1,         'zero',
+  undefined, undefined,
+  undefined, undefined,
+  's',       'zero',
+  undefined
+]
+object none object key 1
+object none inherited [ 1, 'zero', true, undefined ]
+object none in [
+  true, false,
+  true, false,
+  true, true,
+  true
+]
+object none Reflect [ 1, true, [Number: 5] ]
+object none write [ 'w', 1, 9 ]
+object none setter undefined
+object none Reflect.set [ true, true, true, 4 ]
+object none inherited write [ [ 'mine' ], [ '0', 'a', 'b', 'g', 'fresh', 'who' ] ]
+object nothing a 1
+object nothing missing undefined
+object nothing g the proxy
+object nothing who undefined
+object nothing length undefined
+object nothing method function toString
+object nothing keys [
+  1,         'zero',
+  undefined, undefined,
+  undefined, undefined,
+  's',       'zero',
+  undefined
+]
+object nothing object key 1
+object nothing inherited [ 1, 'zero', true, undefined ]
+object nothing in [
+  true, false,
+  true, false,
+  true, true,
+  true
+]
+object nothing Reflect [ 1, true, [Number: 5] ]
+object nothing a 1
+object nothing missing undefined
+object nothing g the proxy
+object nothing who undefined
+object nothing length undefined
+object nothing method function toString
+object nothing keys [
+  1,         'zero',
+  undefined, undefined,
+  undefined, undefined,
+  's',       'zero',
+  undefined
+]
+object nothing object key 1
+object nothing inherited [ 1, 'zero', true, undefined ]
+object nothing in [
+  true, false,
+  true, false,
+  true, true,
+  true
+]
+object nothing Reflect [ 1, true, [Number: 5] ]
+object nothing write [ 'w', 1, 9 ]
+object nothing setter undefined
+object nothing Reflect.set [ true, true, true, 4 ]
+object nothing inherited write [ [ 'mine' ], [ '0', 'a', 'b', 'g', 'fresh', 'who' ] ]
+object other a 1
+object other missing undefined
+object other g the proxy
+object other who undefined
+object other length undefined
+object other method function toString
+object other keys [
+  1,         'zero',
+  undefined, undefined,
+  undefined, undefined,
+  's',       'zero',
+  undefined
+]
+object other object key 1
+object other inherited [ 1, 'zero', true, undefined ]
+object other in [
+  true, false,
+  true, false,
+  true, true,
+  true
+]
+object other Reflect [ 1, true, [Number: 5] ]
+object other a 1
+object other missing undefined
+object other g the proxy
+object other who undefined
+object other length undefined
+object other method function toString
+object other keys [
+  1,         'zero',
+  undefined, undefined,
+  undefined, undefined,
+  's',       'zero',
+  undefined
+]
+object other object key 1
+object other inherited [ 1, 'zero', true, undefined ]
+object other in [
+  true, false,
+  true, false,
+  true, true,
+  true
+]
+object other Reflect [ 1, true, [Number: 5] ]
+object other write [ 'w', 1, 9 ]
+object other setter undefined
+object other Reflect.set [ true, true, true, 4 ]
+object other inherited write [ [ 'mine' ], [ '0', 'a', 'b', 'g', 'fresh', 'who' ] ]
+object reflect a 1
+object reflect missing undefined
+object reflect g the proxy
+object reflect who undefined
+object reflect length undefined
+object reflect method function toString
+object reflect keys [
+  1,         'zero',
+  undefined, undefined,
+  undefined, undefined,
+  's',       'zero',
+  undefined
+]
+object reflect object key 1
+object reflect inherited [ 1, 'zero', true, undefined ]
+object reflect in [
+  true, false,
+  true, false,
+  true, true,
+  true
+]
+object reflect Reflect [ 1, true, [Number: 5] ]
+object reflect a 1
+object reflect missing undefined
+object reflect g the proxy
+object reflect who undefined
+object reflect length undefined
+object reflect method function toString
+object reflect keys [
+  1,         'zero',
+  undefined, undefined,
+  undefined, undefined,
+  's',       'zero',
+  undefined
+]
+object reflect object key 1
+object reflect inherited [ 1, 'zero', true, undefined ]
+object reflect in [
+  true, false,
+  true, false,
+  true, true,
+  true
+]
+object reflect Reflect [ 1, true, [Number: 5] ]
+object reflect write [ 'w', 1, 9 ]
+object reflect setter undefined
+object reflect Reflect.set [ true, true, true, 4 ]
+object reflect inherited write [ [ 'mine' ], [ '0', 'a', 'b', 'g', 'fresh', 'who' ] ]
+object direct a 1
+object direct missing undefined
+object direct g { '0': 'zero', a: 1, b: { c: 2 }, g: [Getter], Symbol(sym): 's' }
+object direct who undefined
+object direct length undefined
+object direct method function toString
+object direct keys [
+  1,         'zero',
+  undefined, undefined,
+  undefined, undefined,
+  's',       'zero',
+  undefined
+]
+object direct object key 1
+object direct inherited [ 1, 'zero', false, undefined ]
+object direct in [
+  true, false,
+  true, false,
+  true, true,
+  true
+]
+object direct Reflect [
+  1,
+  true,
+  { '0': 'zero', a: 1, b: { c: 2 }, g: [Getter], Symbol(sym): 's' }
+]
+object direct a 1
+object direct missing undefined
+object direct g { '0': 'zero', a: 1, b: { c: 2 }, g: [Getter], Symbol(sym): 's' }
+object direct who undefined
+object direct length undefined
+object direct method function toString
+object direct keys [
+  1,         'zero',
+  undefined, undefined,
+  undefined, undefined,
+  's',       'zero',
+  undefined
+]
+object direct object key 1
+object direct inherited [ 1, 'zero', false, undefined ]
+object direct in [
+  true, false,
+  true, false,
+  true, true,
+  true
+]
+object direct Reflect [
+  1,
+  true,
+  { '0': 'zero', a: 1, b: { c: 2 }, g: [Getter], Symbol(sym): 's' }
+]
+object direct write [ 'w', 1, 9 ]
+object direct setter undefined
+object direct Reflect.set [ true, true, true, 4 ]
+object direct inherited write [ [], [ '0', 'a', 'b', 'g', 'fresh', 'who', 'mine' ] ]
+object inherited a got a
+object inherited missing got missing
+object inherited g got g
+object inherited who got who
+object inherited length got length
+object inherited method got toString
+object inherited keys [
+  'got a',
+  'got 0',
+  'got 1',
+  'got 2',
+  'got -1',
+  'got length',
+  'got Symbol(sym)',
+  'got 0',
+  'got 1.5'
+]
+object inherited object key got a
+object inherited inherited [ 'got a', 'got 0', false, 'got missing' ]
+object inherited in [
+  true, false,
+  true, false,
+  true, true,
+  true
+]
+object inherited Reflect [ 'got a', true, 'got g' ]
+object inherited a got a
+object inherited missing got missing
+object inherited g got g
+object inherited who got who
+object inherited length got length
+object inherited method got toString
+object inherited keys [
+  'got a',
+  'got 0',
+  'got 1',
+  'got 2',
+  'got -1',
+  'got length',
+  'got Symbol(sym)',
+  'got 0',
+  'got 1.5'
+]
+object inherited object key got a
+object inherited inherited [ 'got a', 'got 0', false, 'got missing' ]
+object inherited in [
+  true, false,
+  true, false,
+  true, true,
+  true
+]
+object inherited Reflect [ 'got a', true, 'got g' ]
+object inherited write [ 'got a', 'got fresh', 'got 0' ]
+object inherited setter got set
+object inherited Reflect.set [ true, true, true, 'got b' ]
+object inherited inherited write [ [ 'mine' ], [ '0', 'a', 'b', 'g', 'fresh', 'who' ] ]
+object getter a from getter a
+object getter missing from getter missing
+object getter g from getter g
+object getter who from getter who
+object getter length from getter length
+object getter method from getter toString
+object getter keys [
+  'from getter a',
+  'from getter 0',
+  'from getter 1',
+  'from getter 2',
+  'from getter -1',
+  'from getter length',
+  'from getter Symbol(sym)',
+  'from getter 0',
+  'from getter 1.5'
+]
+object getter object key from getter a
+object getter inherited [ 'from getter a', 'from getter 0', false, 'from getter missing' ]
+object getter in [
+  true, false,
+  true, false,
+  true, true,
+  true
+]
+object getter Reflect [ 'from getter a', true, 'from getter g' ]
+object getter a from getter a
+object getter missing from getter missing
+object getter g from getter g
+object getter who from getter who
+object getter length from getter length
+object getter method from getter toString
+object getter keys [
+  'from getter a',
+  'from getter 0',
+  'from getter 1',
+  'from getter 2',
+  'from getter -1',
+  'from getter length',
+  'from getter Symbol(sym)',
+  'from getter 0',
+  'from getter 1.5'
+]
+object getter object key from getter a
+object getter inherited [ 'from getter a', 'from getter 0', false, 'from getter missing' ]
+object getter in [
+  true, false,
+  true, false,
+  true, true,
+  true
+]
+object getter Reflect [ 'from getter a', true, 'from getter g' ]
+object getter write [ 'from getter a', 'from getter fresh', 'from getter 0' ]
+object getter setter from getter set
+object getter Reflect.set [ true, true, true, 'from getter b' ]
+object getter inherited write [ [ 'mine' ], [ '0', 'a', 'b', 'g', 'fresh', 'who' ] ]
+object bound a [ 'b', 'a' ]
+object bound missing [ 'b', 'missing' ]
+object bound g [ 'b', 'g' ]
+object bound who [ 'b', 'who' ]
+object bound length [ 'b', 'length' ]
+object bound method [ 'b', 'toString' ]
+object bound keys [
+  [ 'b', 'a' ],
+  [ 'b', '0' ],
+  [ 'b', '1' ],
+  [ 'b', '2' ],
+  [ 'b', '-1' ],
+  [ 'b', 'length' ],
+  [ 'b', Symbol(sym) ],
+  [ 'b', '0' ],
+  [ 'b', '1.5' ]
+]
+object bound object key [ 'b', 'a' ]
+object bound inherited [ [ 'b', 'a' ], [ 'b', '0' ], false, [ 'b', 'missing' ] ]
+object bound in [
+  true, false,
+  true, false,
+  true, true,
+  true
+]
+object bound Reflect [ [ 'b', 'a' ], true, [ 'b', 'g' ] ]
+object bound a [ 'b', 'a' ]
+object bound missing [ 'b', 'missing' ]
+object bound g [ 'b', 'g' ]
+object bound who [ 'b', 'who' ]
+object bound length [ 'b', 'length' ]
+object bound method [ 'b', 'toString' ]
+object bound keys [
+  [ 'b', 'a' ],
+  [ 'b', '0' ],
+  [ 'b', '1' ],
+  [ 'b', '2' ],
+  [ 'b', '-1' ],
+  [ 'b', 'length' ],
+  [ 'b', Symbol(sym) ],
+  [ 'b', '0' ],
+  [ 'b', '1.5' ]
+]
+object bound object key [ 'b', 'a' ]
+object bound inherited [ [ 'b', 'a' ], [ 'b', '0' ], false, [ 'b', 'missing' ] ]
+object bound in [
+  true, false,
+  true, false,
+  true, true,
+  true
+]
+object bound Reflect [ [ 'b', 'a' ], true, [ 'b', 'g' ] ]
+object bound write [ [ 'b', 'a' ], [ 'b', 'fresh' ], [ 'b', '0' ] ]
+object bound setter [ 'b', 'set' ]
+object bound Reflect.set [ true, true, true, [ 'b', 'b' ] ]
+object bound inherited write [ [ 'mine' ], [ '0', 'a', 'b', 'g', 'fresh', 'who' ] ]
+object native a 1
+object native missing undefined
+object native g the proxy
+object native who undefined
+object native length undefined
+object native method function toString
+object native keys [
+  1,         'zero',
+  undefined, undefined,
+  undefined, undefined,
+  's',       'zero',
+  undefined
+]
+object native object key 1
+object native inherited [ 1, 'zero', true, undefined ]
+object native in [
+  true, false,
+  true, false,
+  true, true,
+  true
+]
+object native Reflect [ 1, true, [Number: 5] ]
+object native a 1
+object native missing undefined
+object native g the proxy
+object native who undefined
+object native length undefined
+object native method function toString
+object native keys [
+  1,         'zero',
+  undefined, undefined,
+  undefined, undefined,
+  's',       'zero',
+  undefined
+]
+object native object key 1
+object native inherited [ 1, 'zero', true, undefined ]
+object native in [
+  true, false,
+  true, false,
+  true, true,
+  true
+]
+object native Reflect [ 1, true, [Number: 5] ]
+object native write [ 'w', 1, 9 ]
+object native setter undefined
+object native Reflect.set [ true, true, true, 4 ]
+object native inherited write [ [ 'mine' ], [ '0', 'a', 'b', 'g', 'fresh', 'who' ] ]
+object bad a threw TypeError
+object bad missing threw TypeError
+object bad g threw TypeError
+object bad who threw TypeError
+object bad length threw TypeError
+object bad method threw TypeError
+object bad keys threw TypeError
+object bad object key threw TypeError
+object bad inherited threw TypeError
+object bad in threw TypeError
+object bad Reflect threw TypeError
+object bad a threw TypeError
+object bad missing threw TypeError
+object bad g threw TypeError
+object bad who threw TypeError
+object bad length threw TypeError
+object bad method threw TypeError
+object bad keys threw TypeError
+object bad object key threw TypeError
+object bad inherited threw TypeError
+object bad in threw TypeError
+object bad Reflect threw TypeError
+object bad write threw TypeError
+object bad setter threw TypeError
+object bad Reflect.set threw TypeError
+object bad inherited write threw TypeError
+object defines a 1
+object defines missing undefined
+object defines g the proxy
+object defines who undefined
+object defines length undefined
+object defines method function toString
+object defines keys [
+  1,         'zero',
+  undefined, undefined,
+  undefined, undefined,
+  's',       'zero',
+  undefined
+]
+object defines object key 1
+object defines inherited [ 1, 'zero', true, undefined ]
+object defines in [
+  true, false,
+  true, false,
+  true, true,
+  true
+]
+object defines Reflect [ 1, true, [Number: 5] ]
+object defines a 1
+object defines missing undefined
+object defines g the proxy
+object defines who undefined
+object defines length undefined
+object defines method function toString
+object defines keys [
+  1,         'zero',
+  undefined, undefined,
+  undefined, undefined,
+  's',       'zero',
+  undefined
+]
+object defines object key 1
+object defines inherited [ 1, 'zero', true, undefined ]
+object defines in [
+  true, false,
+  true, false,
+  true, true,
+  true
+]
+object defines Reflect [ 1, true, [Number: 5] ]
+object defines write [ 'defined w', 'defined 1', 'defined 9' ]
+object defines setter undefined
+object defines Reflect.set [ true, true, true, 'defined 4' ]
+object defines inherited write [ [ 'mine' ], [ '0', 'a', 'b', 'g', 'fresh', 'who' ] ]
+array none a extra
+array none missing undefined
+array none g undefined
+array none who undefined
+array none length 4
+array none method function toString
+array none keys [
+  'extra',   'x',
+  'y',       undefined,
+  undefined, 4,
+  undefined, 'x',
+  undefined
+]
+array none object key extra
+array none inherited [ 'extra', 'x', false, undefined ]
+array none in [
+  true, false,
+  true, false,
+  true, false,
+  true
+]
+array none Reflect [ 'extra', true, undefined ]
+array none a extra
+array none missing undefined
+array none g undefined
+array none who undefined
+array none length 4
+array none method function toString
+array none keys [
+  'extra',   'x',
+  'y',       undefined,
+  undefined, 4,
+  undefined, 'x',
+  undefined
+]
+array none object key extra
+array none inherited [ 'extra', 'x', false, undefined ]
+array none in [
+  true, false,
+  true, false,
+  true, false,
+  true
+]
+array none Reflect [ 'extra', true, undefined ]
+array none write [ 'w', 1, 9 ]
+array none setter undefined
+array none Reflect.set [ true, true, true, 4 ]
+array none inherited write [ [ 'mine' ], [ '0', '1', '3', 'a', 'fresh', 'who', 'b' ] ]
+array nothing a extra
+array nothing missing undefined
+array nothing g undefined
+array nothing who undefined
+array nothing length 4
+array nothing method function toString
+array nothing keys [
+  'extra',   'x',
+  'y',       undefined,
+  undefined, 4,
+  undefined, 'x',
+  undefined
+]
+array nothing object key extra
+array nothing inherited [ 'extra', 'x', false, undefined ]
+array nothing in [
+  true, false,
+  true, false,
+  true, false,
+  true
+]
+array nothing Reflect [ 'extra', true, undefined ]
+array nothing a extra
+array nothing missing undefined
+array nothing g undefined
+array nothing who undefined
+array nothing length 4
+array nothing method function toString
+array nothing keys [
+  'extra',   'x',
+  'y',       undefined,
+  undefined, 4,
+  undefined, 'x',
+  undefined
+]
+array nothing object key extra
+array nothing inherited [ 'extra', 'x', false, undefined ]
+array nothing in [
+  true, false,
+  true, false,
+  true, false,
+  true
+]
+array nothing Reflect [ 'extra', true, undefined ]
+array nothing write [ 'w', 1, 9 ]
+array nothing setter undefined
+array nothing Reflect.set [ true, true, true, 4 ]
+array nothing inherited write [ [ 'mine' ], [ '0', '1', '3', 'a', 'fresh', 'who', 'b' ] ]
+array other a extra
+array other missing undefined
+array other g undefined
+array other who undefined
+array other length 4
+array other method function toString
+array other keys [
+  'extra',   'x',
+  'y',       undefined,
+  undefined, 4,
+  undefined, 'x',
+  undefined
+]
+array other object key extra
+array other inherited [ 'extra', 'x', false, undefined ]
+array other in [
+  true, false,
+  true, false,
+  true, false,
+  true
+]
+array other Reflect [ 'extra', true, undefined ]
+array other a extra
+array other missing undefined
+array other g undefined
+array other who undefined
+array other length 4
+array other method function toString
+array other keys [
+  'extra',   'x',
+  'y',       undefined,
+  undefined, 4,
+  undefined, 'x',
+  undefined
+]
+array other object key extra
+array other inherited [ 'extra', 'x', false, undefined ]
+array other in [
+  true, false,
+  true, false,
+  true, false,
+  true
+]
+array other Reflect [ 'extra', true, undefined ]
+array other write [ 'w', 1, 9 ]
+array other setter undefined
+array other Reflect.set [ true, true, true, 4 ]
+array other inherited write [ [ 'mine' ], [ '0', '1', '3', 'a', 'fresh', 'who', 'b' ] ]
+array reflect a extra
+array reflect missing undefined
+array reflect g undefined
+array reflect who undefined
+array reflect length 4
+array reflect method function toString
+array reflect keys [
+  'extra',   'x',
+  'y',       undefined,
+  undefined, 4,
+  undefined, 'x',
+  undefined
+]
+array reflect object key extra
+array reflect inherited [ 'extra', 'x', false, undefined ]
+array reflect in [
+  true, false,
+  true, false,
+  true, false,
+  true
+]
+array reflect Reflect [ 'extra', true, undefined ]
+array reflect a extra
+array reflect missing undefined
+array reflect g undefined
+array reflect who undefined
+array reflect length 4
+array reflect method function toString
+array reflect keys [
+  'extra',   'x',
+  'y',       undefined,
+  undefined, 4,
+  undefined, 'x',
+  undefined
+]
+array reflect object key extra
+array reflect inherited [ 'extra', 'x', false, undefined ]
+array reflect in [
+  true, false,
+  true, false,
+  true, false,
+  true
+]
+array reflect Reflect [ 'extra', true, undefined ]
+array reflect write [ 'w', 1, 9 ]
+array reflect setter undefined
+array reflect Reflect.set [ true, true, true, 4 ]
+array reflect inherited write [ [ 'mine' ], [ '0', '1', '3', 'a', 'fresh', 'who', 'b' ] ]
+array direct a extra
+array direct missing undefined
+array direct g undefined
+array direct who undefined
+array direct length 4
+array direct method function toString
+array direct keys [
+  'extra',   'x',
+  'y',       undefined,
+  undefined, 4,
+  undefined, 'x',
+  undefined
+]
+array direct object key extra
+array direct inherited [ 'extra', 'x', false, undefined ]
+array direct in [
+  true, false,
+  true, false,
+  true, false,
+  true
+]
+array direct Reflect [ 'extra', true, undefined ]
+array direct a extra
+array direct missing undefined
+array direct g undefined
+array direct who undefined
+array direct length 4
+array direct method function toString
+array direct keys [
+  'extra',   'x',
+  'y',       undefined,
+  undefined, 4,
+  undefined, 'x',
+  undefined
+]
+array direct object key extra
+array direct inherited [ 'extra', 'x', false, undefined ]
+array direct in [
+  true, false,
+  true, false,
+  true, false,
+  true
+]
+array direct Reflect [ 'extra', true, undefined ]
+array direct write [ 'w', 1, 9 ]
+array direct setter undefined
+array direct Reflect.set [ true, true, true, 4 ]
+array direct inherited write [
+  [],
+  [
+    '0',     '1',
+    '3',     'a',
+    'fresh', 'who',
+    'b',     'mine'
+  ]
+]
+array inherited a got a
+array inherited missing got missing
+array inherited g got g
+array inherited who got who
+array inherited length got length
+array inherited method got toString
+array inherited keys [
+  'got a',
+  'got 0',
+  'got 1',
+  'got 2',
+  'got -1',
+  'got length',
+  'got Symbol(sym)',
+  'got 0',
+  'got 1.5'
+]
+array inherited object key got a
+array inherited inherited [ 'got a', 'got 0', false, 'got missing' ]
+array inherited in [
+  true, false,
+  true, false,
+  true, false,
+  true
+]
+array inherited Reflect [ 'got a', true, 'got g' ]
+array inherited a got a
+array inherited missing got missing
+array inherited g got g
+array inherited who got who
+array inherited length got length
+array inherited method got toString
+array inherited keys [
+  'got a',
+  'got 0',
+  'got 1',
+  'got 2',
+  'got -1',
+  'got length',
+  'got Symbol(sym)',
+  'got 0',
+  'got 1.5'
+]
+array inherited object key got a
+array inherited inherited [ 'got a', 'got 0', false, 'got missing' ]
+array inherited in [
+  true, false,
+  true, false,
+  true, false,
+  true
+]
+array inherited Reflect [ 'got a', true, 'got g' ]
+array inherited write [ 'got a', 'got fresh', 'got 0' ]
+array inherited setter got set
+array inherited Reflect.set [ true, true, true, 'got b' ]
+array inherited inherited write [ [ 'mine' ], [ '0', '1', '3', 'a', 'fresh', 'who', 'b' ] ]
+array getter a from getter a
+array getter missing from getter missing
+array getter g from getter g
+array getter who from getter who
+array getter length from getter length
+array getter method from getter toString
+array getter keys [
+  'from getter a',
+  'from getter 0',
+  'from getter 1',
+  'from getter 2',
+  'from getter -1',
+  'from getter length',
+  'from getter Symbol(sym)',
+  'from getter 0',
+  'from getter 1.5'
+]
+array getter object key from getter a
+array getter inherited [ 'from getter a', 'from getter 0', false, 'from getter missing' ]
+array getter in [
+  true, false,
+  true, false,
+  true, false,
+  true
+]
+array getter Reflect [ 'from getter a', true, 'from getter g' ]
+array getter a from getter a
+array getter missing from getter missing
+array getter g from getter g
+array getter who from getter who
+array getter length from getter length
+array getter method from getter toString
+array getter keys [
+  'from getter a',
+  'from getter 0',
+  'from getter 1',
+  'from getter 2',
+  'from getter -1',
+  'from getter length',
+  'from getter Symbol(sym)',
+  'from getter 0',
+  'from getter 1.5'
+]
+array getter object key from getter a
+array getter inherited [ 'from getter a', 'from getter 0', false, 'from getter missing' ]
+array getter in [
+  true, false,
+  true, false,
+  true, false,
+  true
+]
+array getter Reflect [ 'from getter a', true, 'from getter g' ]
+array getter write [ 'from getter a', 'from getter fresh', 'from getter 0' ]
+array getter setter from getter set
+array getter Reflect.set [ true, true, true, 'from getter b' ]
+array getter inherited write [ [ 'mine' ], [ '0', '1', '3', 'a', 'fresh', 'who', 'b' ] ]
+array bound a [ 'b', 'a' ]
+array bound missing [ 'b', 'missing' ]
+array bound g [ 'b', 'g' ]
+array bound who [ 'b', 'who' ]
+array bound length [ 'b', 'length' ]
+array bound method [ 'b', 'toString' ]
+array bound keys [
+  [ 'b', 'a' ],
+  [ 'b', '0' ],
+  [ 'b', '1' ],
+  [ 'b', '2' ],
+  [ 'b', '-1' ],
+  [ 'b', 'length' ],
+  [ 'b', Symbol(sym) ],
+  [ 'b', '0' ],
+  [ 'b', '1.5' ]
+]
+array bound object key [ 'b', 'a' ]
+array bound inherited [ [ 'b', 'a' ], [ 'b', '0' ], false, [ 'b', 'missing' ] ]
+array bound in [
+  true, false,
+  true, false,
+  true, false,
+  true
+]
+array bound Reflect [ [ 'b', 'a' ], true, [ 'b', 'g' ] ]
+array bound a [ 'b', 'a' ]
+array bound missing [ 'b', 'missing' ]
+array bound g [ 'b', 'g' ]
+array bound who [ 'b', 'who' ]
+array bound length [ 'b', 'length' ]
+array bound method [ 'b', 'toString' ]
+array bound keys [
+  [ 'b', 'a' ],
+  [ 'b', '0' ],
+  [ 'b', '1' ],
+  [ 'b', '2' ],
+  [ 'b', '-1' ],
+  [ 'b', 'length' ],
+  [ 'b', Symbol(sym) ],
+  [ 'b', '0' ],
+  [ 'b', '1.5' ]
+]
+array bound object key [ 'b', 'a' ]
+array bound inherited [ [ 'b', 'a' ], [ 'b', '0' ], false, [ 'b', 'missing' ] ]
+array bound in [
+  true, false,
+  true, false,
+  true, false,
+  true
+]
+array bound Reflect [ [ 'b', 'a' ], true, [ 'b', 'g' ] ]
+array bound write [ [ 'b', 'a' ], [ 'b', 'fresh' ], [ 'b', '0' ] ]
+array bound setter [ 'b', 'set' ]
+array bound Reflect.set [ true, true, true, [ 'b', 'b' ] ]
+array bound inherited write [ [ 'mine' ], [ '0', '1', '3', 'a', 'fresh', 'who', 'b' ] ]
+array native a extra
+array native missing undefined
+array native g undefined
+array native who undefined
+array native length 4
+array native method function toString
+array native keys [
+  'extra',   'x',
+  'y',       undefined,
+  undefined, 4,
+  undefined, 'x',
+  undefined
+]
+array native object key extra
+array native inherited [ 'extra', 'x', false, undefined ]
+array native in [
+  true, false,
+  true, false,
+  true, false,
+  true
+]
+array native Reflect [ 'extra', true, undefined ]
+array native a extra
+array native missing undefined
+array native g undefined
+array native who undefined
+array native length 4
+array native method function toString
+array native keys [
+  'extra',   'x',
+  'y',       undefined,
+  undefined, 4,
+  undefined, 'x',
+  undefined
+]
+array native object key extra
+array native inherited [ 'extra', 'x', false, undefined ]
+array native in [
+  true, false,
+  true, false,
+  true, false,
+  true
+]
+array native Reflect [ 'extra', true, undefined ]
+array native write [ 'w', 1, 9 ]
+array native setter undefined
+array native Reflect.set [ true, true, true, 4 ]
+array native inherited write [ [ 'mine' ], [ '0', '1', '3', 'a', 'fresh', 'who', 'b' ] ]
+array bad a threw TypeError
+array bad missing threw TypeError
+array bad g threw TypeError
+array bad who threw TypeError
+array bad length threw TypeError
+array bad method threw TypeError
+array bad keys threw TypeError
+array bad object key threw TypeError
+array bad inherited threw TypeError
+array bad in threw TypeError
+array bad Reflect threw TypeError
+array bad a threw TypeError
+array bad missing threw TypeError
+array bad g threw TypeError
+array bad who threw TypeError
+array bad length threw TypeError
+array bad method threw TypeError
+array bad keys threw TypeError
+array bad object key threw TypeError
+array bad inherited threw TypeError
+array bad in threw TypeError
+array bad Reflect threw TypeError
+array bad write threw TypeError
+array bad setter threw TypeError
+array bad Reflect.set threw TypeError
+array bad inherited write threw TypeError
+array defines a extra
+array defines missing undefined
+array defines g undefined
+array defines who undefined
+array defines length 4
+array defines method function toString
+array defines keys [
+  'extra',   'x',
+  'y',       undefined,
+  undefined, 4,
+  undefined, 'x',
+  undefined
+]
+array defines object key extra
+array defines inherited [ 'extra', 'x', false, undefined ]
+array defines in [
+  true, false,
+  true, false,
+  true, false,
+  true
+]
+array defines Reflect [ 'extra', true, undefined ]
+array defines a extra
+array defines missing undefined
+array defines g undefined
+array defines who undefined
+array defines length 4
+array defines method function toString
+array defines keys [
+  'extra',   'x',
+  'y',       undefined,
+  undefined, 4,
+  undefined, 'x',
+  undefined
+]
+array defines object key extra
+array defines inherited [ 'extra', 'x', false, undefined ]
+array defines in [
+  true, false,
+  true, false,
+  true, false,
+  true
+]
+array defines Reflect [ 'extra', true, undefined ]
+array defines write [ 'defined w', 'defined 1', 'defined 9' ]
+array defines setter undefined
+array defines Reflect.set [ true, true, true, 'defined 4' ]
+array defines inherited write [ [ 'mine' ], [ '0', '1', '3', 'a', 'fresh', 'who', 'b' ] ]
+function none a extra
+function none missing undefined
+function none g undefined
+function none who undefined
+function none length 1
+function none method function toString
+function none keys [
+  'extra',   undefined,
+  undefined, undefined,
+  undefined, 1,
+  undefined, undefined,
+  undefined
+]
+function none object key extra
+function none inherited [ 'extra', undefined, false, undefined ]
+function none in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+function none Reflect [ 'extra', true, undefined ]
+function none a extra
+function none missing undefined
+function none g undefined
+function none who undefined
+function none length 1
+function none method function toString
+function none keys [
+  'extra',   undefined,
+  undefined, undefined,
+  undefined, 1,
+  undefined, undefined,
+  undefined
+]
+function none object key extra
+function none inherited [ 'extra', undefined, false, undefined ]
+function none in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+function none Reflect [ 'extra', true, undefined ]
+function none write [ 'w', 1, 9 ]
+function none setter undefined
+function none Reflect.set [ true, true, true, 4 ]
+function none inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+function nothing a extra
+function nothing missing undefined
+function nothing g undefined
+function nothing who undefined
+function nothing length 1
+function nothing method function toString
+function nothing keys [
+  'extra',   undefined,
+  undefined, undefined,
+  undefined, 1,
+  undefined, undefined,
+  undefined
+]
+function nothing object key extra
+function nothing inherited [ 'extra', undefined, false, undefined ]
+function nothing in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+function nothing Reflect [ 'extra', true, undefined ]
+function nothing a extra
+function nothing missing undefined
+function nothing g undefined
+function nothing who undefined
+function nothing length 1
+function nothing method function toString
+function nothing keys [
+  'extra',   undefined,
+  undefined, undefined,
+  undefined, 1,
+  undefined, undefined,
+  undefined
+]
+function nothing object key extra
+function nothing inherited [ 'extra', undefined, false, undefined ]
+function nothing in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+function nothing Reflect [ 'extra', true, undefined ]
+function nothing write [ 'w', 1, 9 ]
+function nothing setter undefined
+function nothing Reflect.set [ true, true, true, 4 ]
+function nothing inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+function other a extra
+function other missing undefined
+function other g undefined
+function other who undefined
+function other length 1
+function other method function toString
+function other keys [
+  'extra',   undefined,
+  undefined, undefined,
+  undefined, 1,
+  undefined, undefined,
+  undefined
+]
+function other object key extra
+function other inherited [ 'extra', undefined, false, undefined ]
+function other in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+function other Reflect [ 'extra', true, undefined ]
+function other a extra
+function other missing undefined
+function other g undefined
+function other who undefined
+function other length 1
+function other method function toString
+function other keys [
+  'extra',   undefined,
+  undefined, undefined,
+  undefined, 1,
+  undefined, undefined,
+  undefined
+]
+function other object key extra
+function other inherited [ 'extra', undefined, false, undefined ]
+function other in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+function other Reflect [ 'extra', true, undefined ]
+function other write [ 'w', 1, 9 ]
+function other setter undefined
+function other Reflect.set [ true, true, true, 4 ]
+function other inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+function reflect a extra
+function reflect missing undefined
+function reflect g undefined
+function reflect who undefined
+function reflect length 1
+function reflect method function toString
+function reflect keys [
+  'extra',   undefined,
+  undefined, undefined,
+  undefined, 1,
+  undefined, undefined,
+  undefined
+]
+function reflect object key extra
+function reflect inherited [ 'extra', undefined, false, undefined ]
+function reflect in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+function reflect Reflect [ 'extra', true, undefined ]
+function reflect a extra
+function reflect missing undefined
+function reflect g undefined
+function reflect who undefined
+function reflect length 1
+function reflect method function toString
+function reflect keys [
+  'extra',   undefined,
+  undefined, undefined,
+  undefined, 1,
+  undefined, undefined,
+  undefined
+]
+function reflect object key extra
+function reflect inherited [ 'extra', undefined, false, undefined ]
+function reflect in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+function reflect Reflect [ 'extra', true, undefined ]
+function reflect write [ 'w', 1, 9 ]
+function reflect setter undefined
+function reflect Reflect.set [ true, true, true, 4 ]
+function reflect inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+function direct a extra
+function direct missing undefined
+function direct g undefined
+function direct who undefined
+function direct length 1
+function direct method function toString
+function direct keys [
+  'extra',   undefined,
+  undefined, undefined,
+  undefined, 1,
+  undefined, undefined,
+  undefined
+]
+function direct object key extra
+function direct inherited [ 'extra', undefined, false, undefined ]
+function direct in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+function direct Reflect [ 'extra', true, undefined ]
+function direct a extra
+function direct missing undefined
+function direct g undefined
+function direct who undefined
+function direct length 1
+function direct method function toString
+function direct keys [
+  'extra',   undefined,
+  undefined, undefined,
+  undefined, 1,
+  undefined, undefined,
+  undefined
+]
+function direct object key extra
+function direct inherited [ 'extra', undefined, false, undefined ]
+function direct in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+function direct Reflect [ 'extra', true, undefined ]
+function direct write [ 'w', 1, 9 ]
+function direct setter undefined
+function direct Reflect.set [ true, true, true, 4 ]
+function direct inherited write [ [], [ '0', 'a', 'fresh', 'who', 'b', 'mine' ] ]
+function inherited a got a
+function inherited missing got missing
+function inherited g got g
+function inherited who got who
+function inherited length got length
+function inherited method got toString
+function inherited keys [
+  'got a',
+  'got 0',
+  'got 1',
+  'got 2',
+  'got -1',
+  'got length',
+  'got Symbol(sym)',
+  'got 0',
+  'got 1.5'
+]
+function inherited object key got a
+function inherited inherited [ 'got a', 'got 0', false, 'got missing' ]
+function inherited in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+function inherited Reflect [ 'got a', true, 'got g' ]
+function inherited a got a
+function inherited missing got missing
+function inherited g got g
+function inherited who got who
+function inherited length got length
+function inherited method got toString
+function inherited keys [
+  'got a',
+  'got 0',
+  'got 1',
+  'got 2',
+  'got -1',
+  'got length',
+  'got Symbol(sym)',
+  'got 0',
+  'got 1.5'
+]
+function inherited object key got a
+function inherited inherited [ 'got a', 'got 0', false, 'got missing' ]
+function inherited in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+function inherited Reflect [ 'got a', true, 'got g' ]
+function inherited write [ 'got a', 'got fresh', 'got 0' ]
+function inherited setter got set
+function inherited Reflect.set [ true, true, true, 'got b' ]
+function inherited inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+function getter a from getter a
+function getter missing from getter missing
+function getter g from getter g
+function getter who from getter who
+function getter length from getter length
+function getter method from getter toString
+function getter keys [
+  'from getter a',
+  'from getter 0',
+  'from getter 1',
+  'from getter 2',
+  'from getter -1',
+  'from getter length',
+  'from getter Symbol(sym)',
+  'from getter 0',
+  'from getter 1.5'
+]
+function getter object key from getter a
+function getter inherited [ 'from getter a', 'from getter 0', false, 'from getter missing' ]
+function getter in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+function getter Reflect [ 'from getter a', true, 'from getter g' ]
+function getter a from getter a
+function getter missing from getter missing
+function getter g from getter g
+function getter who from getter who
+function getter length from getter length
+function getter method from getter toString
+function getter keys [
+  'from getter a',
+  'from getter 0',
+  'from getter 1',
+  'from getter 2',
+  'from getter -1',
+  'from getter length',
+  'from getter Symbol(sym)',
+  'from getter 0',
+  'from getter 1.5'
+]
+function getter object key from getter a
+function getter inherited [ 'from getter a', 'from getter 0', false, 'from getter missing' ]
+function getter in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+function getter Reflect [ 'from getter a', true, 'from getter g' ]
+function getter write [ 'from getter a', 'from getter fresh', 'from getter 0' ]
+function getter setter from getter set
+function getter Reflect.set [ true, true, true, 'from getter b' ]
+function getter inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+function bound a [ 'b', 'a' ]
+function bound missing [ 'b', 'missing' ]
+function bound g [ 'b', 'g' ]
+function bound who [ 'b', 'who' ]
+function bound length [ 'b', 'length' ]
+function bound method [ 'b', 'toString' ]
+function bound keys [
+  [ 'b', 'a' ],
+  [ 'b', '0' ],
+  [ 'b', '1' ],
+  [ 'b', '2' ],
+  [ 'b', '-1' ],
+  [ 'b', 'length' ],
+  [ 'b', Symbol(sym) ],
+  [ 'b', '0' ],
+  [ 'b', '1.5' ]
+]
+function bound object key [ 'b', 'a' ]
+function bound inherited [ [ 'b', 'a' ], [ 'b', '0' ], false, [ 'b', 'missing' ] ]
+function bound in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+function bound Reflect [ [ 'b', 'a' ], true, [ 'b', 'g' ] ]
+function bound a [ 'b', 'a' ]
+function bound missing [ 'b', 'missing' ]
+function bound g [ 'b', 'g' ]
+function bound who [ 'b', 'who' ]
+function bound length [ 'b', 'length' ]
+function bound method [ 'b', 'toString' ]
+function bound keys [
+  [ 'b', 'a' ],
+  [ 'b', '0' ],
+  [ 'b', '1' ],
+  [ 'b', '2' ],
+  [ 'b', '-1' ],
+  [ 'b', 'length' ],
+  [ 'b', Symbol(sym) ],
+  [ 'b', '0' ],
+  [ 'b', '1.5' ]
+]
+function bound object key [ 'b', 'a' ]
+function bound inherited [ [ 'b', 'a' ], [ 'b', '0' ], false, [ 'b', 'missing' ] ]
+function bound in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+function bound Reflect [ [ 'b', 'a' ], true, [ 'b', 'g' ] ]
+function bound write [ [ 'b', 'a' ], [ 'b', 'fresh' ], [ 'b', '0' ] ]
+function bound setter [ 'b', 'set' ]
+function bound Reflect.set [ true, true, true, [ 'b', 'b' ] ]
+function bound inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+function native a extra
+function native missing undefined
+function native g undefined
+function native who undefined
+function native length 1
+function native method function toString
+function native keys [
+  'extra',   undefined,
+  undefined, undefined,
+  undefined, 1,
+  undefined, undefined,
+  undefined
+]
+function native object key extra
+function native inherited [ 'extra', undefined, false, undefined ]
+function native in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+function native Reflect [ 'extra', true, undefined ]
+function native a extra
+function native missing undefined
+function native g undefined
+function native who undefined
+function native length 1
+function native method function toString
+function native keys [
+  'extra',   undefined,
+  undefined, undefined,
+  undefined, 1,
+  undefined, undefined,
+  undefined
+]
+function native object key extra
+function native inherited [ 'extra', undefined, false, undefined ]
+function native in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+function native Reflect [ 'extra', true, undefined ]
+function native write [ 'w', 1, 9 ]
+function native setter undefined
+function native Reflect.set [ true, true, true, 4 ]
+function native inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+function bad a threw TypeError
+function bad missing threw TypeError
+function bad g threw TypeError
+function bad who threw TypeError
+function bad length threw TypeError
+function bad method threw TypeError
+function bad keys threw TypeError
+function bad object key threw TypeError
+function bad inherited threw TypeError
+function bad in threw TypeError
+function bad Reflect threw TypeError
+function bad a threw TypeError
+function bad missing threw TypeError
+function bad g threw TypeError
+function bad who threw TypeError
+function bad length threw TypeError
+function bad method threw TypeError
+function bad keys threw TypeError
+function bad object key threw TypeError
+function bad inherited threw TypeError
+function bad in threw TypeError
+function bad Reflect threw TypeError
+function bad write threw TypeError
+function bad setter threw TypeError
+function bad Reflect.set threw TypeError
+function bad inherited write threw TypeError
+function defines a extra
+function defines missing undefined
+function defines g undefined
+function defines who undefined
+function defines length 1
+function defines method function toString
+function defines keys [
+  'extra',   undefined,
+  undefined, undefined,
+  undefined, 1,
+  undefined, undefined,
+  undefined
+]
+function defines object key extra
+function defines inherited [ 'extra', undefined, false, undefined ]
+function defines in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+function defines Reflect [ 'extra', true, undefined ]
+function defines a extra
+function defines missing undefined
+function defines g undefined
+function defines who undefined
+function defines length 1
+function defines method function toString
+function defines keys [
+  'extra',   undefined,
+  undefined, undefined,
+  undefined, 1,
+  undefined, undefined,
+  undefined
+]
+function defines object key extra
+function defines inherited [ 'extra', undefined, false, undefined ]
+function defines in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+function defines Reflect [ 'extra', true, undefined ]
+function defines write [ 'defined w', 'defined 1', 'defined 9' ]
+function defines setter undefined
+function defines Reflect.set [ true, true, true, 'defined 4' ]
+function defines inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+instance none a 1
+instance none missing undefined
+instance none g undefined
+instance none who the proxy
+instance none length undefined
+instance none method function toString
+instance none keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  2,         undefined,
+  undefined
+]
+instance none object key 1
+instance none inherited [ 1, undefined, false, undefined ]
+instance none in [
+  true,  false,
+  false, false,
+  true,  true,
+  true
+]
+instance none Reflect [ 1, true, undefined ]
+instance none a 1
+instance none missing undefined
+instance none g undefined
+instance none who the proxy
+instance none length undefined
+instance none method function toString
+instance none keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  2,         undefined,
+  undefined
+]
+instance none object key 1
+instance none inherited [ 1, undefined, false, undefined ]
+instance none in [
+  true,  false,
+  false, false,
+  true,  true,
+  true
+]
+instance none Reflect [ 1, true, undefined ]
+instance none write [ 'w', 1, 9 ]
+instance none setter 3
+instance none Reflect.set [ true, true, true, 4 ]
+instance none inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'set', 'b' ] ]
+instance nothing a 1
+instance nothing missing undefined
+instance nothing g undefined
+instance nothing who the proxy
+instance nothing length undefined
+instance nothing method function toString
+instance nothing keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  2,         undefined,
+  undefined
+]
+instance nothing object key 1
+instance nothing inherited [ 1, undefined, false, undefined ]
+instance nothing in [
+  true,  false,
+  false, false,
+  true,  true,
+  true
+]
+instance nothing Reflect [ 1, true, undefined ]
+instance nothing a 1
+instance nothing missing undefined
+instance nothing g undefined
+instance nothing who the proxy
+instance nothing length undefined
+instance nothing method function toString
+instance nothing keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  2,         undefined,
+  undefined
+]
+instance nothing object key 1
+instance nothing inherited [ 1, undefined, false, undefined ]
+instance nothing in [
+  true,  false,
+  false, false,
+  true,  true,
+  true
+]
+instance nothing Reflect [ 1, true, undefined ]
+instance nothing write [ 'w', 1, 9 ]
+instance nothing setter 3
+instance nothing Reflect.set [ true, true, true, 4 ]
+instance nothing inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'set', 'b' ] ]
+instance other a 1
+instance other missing undefined
+instance other g undefined
+instance other who the proxy
+instance other length undefined
+instance other method function toString
+instance other keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  2,         undefined,
+  undefined
+]
+instance other object key 1
+instance other inherited [ 1, undefined, false, undefined ]
+instance other in [
+  true,  false,
+  false, false,
+  true,  true,
+  true
+]
+instance other Reflect [ 1, true, undefined ]
+instance other a 1
+instance other missing undefined
+instance other g undefined
+instance other who the proxy
+instance other length undefined
+instance other method function toString
+instance other keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  2,         undefined,
+  undefined
+]
+instance other object key 1
+instance other inherited [ 1, undefined, false, undefined ]
+instance other in [
+  true,  false,
+  false, false,
+  true,  true,
+  true
+]
+instance other Reflect [ 1, true, undefined ]
+instance other write [ 'w', 1, 9 ]
+instance other setter 3
+instance other Reflect.set [ true, true, true, 4 ]
+instance other inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'set', 'b' ] ]
+instance reflect a 1
+instance reflect missing undefined
+instance reflect g undefined
+instance reflect who the proxy
+instance reflect length undefined
+instance reflect method function toString
+instance reflect keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  2,         undefined,
+  undefined
+]
+instance reflect object key 1
+instance reflect inherited [ 1, undefined, false, undefined ]
+instance reflect in [
+  true,  false,
+  false, false,
+  true,  true,
+  true
+]
+instance reflect Reflect [ 1, true, undefined ]
+instance reflect a 1
+instance reflect missing undefined
+instance reflect g undefined
+instance reflect who the proxy
+instance reflect length undefined
+instance reflect method function toString
+instance reflect keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  2,         undefined,
+  undefined
+]
+instance reflect object key 1
+instance reflect inherited [ 1, undefined, false, undefined ]
+instance reflect in [
+  true,  false,
+  false, false,
+  true,  true,
+  true
+]
+instance reflect Reflect [ 1, true, undefined ]
+instance reflect write [ 'w', 1, 9 ]
+instance reflect setter 3
+instance reflect Reflect.set [ true, true, true, 4 ]
+instance reflect inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'set', 'b' ] ]
+instance direct a 1
+instance direct missing undefined
+instance direct g undefined
+instance direct who Kid { a: 1, Symbol(sym): 2 }
+instance direct length undefined
+instance direct method function toString
+instance direct keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  2,         undefined,
+  undefined
+]
+instance direct object key 1
+instance direct inherited [ 1, undefined, false, undefined ]
+instance direct in [
+  true,  false,
+  false, false,
+  true,  true,
+  true
+]
+instance direct Reflect [ 1, true, undefined ]
+instance direct a 1
+instance direct missing undefined
+instance direct g undefined
+instance direct who Kid { a: 1, Symbol(sym): 2 }
+instance direct length undefined
+instance direct method function toString
+instance direct keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  2,         undefined,
+  undefined
+]
+instance direct object key 1
+instance direct inherited [ 1, undefined, false, undefined ]
+instance direct in [
+  true,  false,
+  false, false,
+  true,  true,
+  true
+]
+instance direct Reflect [ 1, true, undefined ]
+instance direct write [ 'w', 1, 9 ]
+instance direct setter 3
+instance direct Reflect.set [ true, true, true, 4 ]
+instance direct inherited write [ [], [ '0', 'a', 'fresh', 'set', 'b', 'mine' ] ]
+instance inherited a got a
+instance inherited missing got missing
+instance inherited g got g
+instance inherited who got who
+instance inherited length got length
+instance inherited method got toString
+instance inherited keys [
+  'got a',
+  'got 0',
+  'got 1',
+  'got 2',
+  'got -1',
+  'got length',
+  'got Symbol(sym)',
+  'got 0',
+  'got 1.5'
+]
+instance inherited object key got a
+instance inherited inherited [ 'got a', 'got 0', false, 'got missing' ]
+instance inherited in [
+  true,  false,
+  false, false,
+  true,  true,
+  true
+]
+instance inherited Reflect [ 'got a', true, 'got g' ]
+instance inherited a got a
+instance inherited missing got missing
+instance inherited g got g
+instance inherited who got who
+instance inherited length got length
+instance inherited method got toString
+instance inherited keys [
+  'got a',
+  'got 0',
+  'got 1',
+  'got 2',
+  'got -1',
+  'got length',
+  'got Symbol(sym)',
+  'got 0',
+  'got 1.5'
+]
+instance inherited object key got a
+instance inherited inherited [ 'got a', 'got 0', false, 'got missing' ]
+instance inherited in [
+  true,  false,
+  false, false,
+  true,  true,
+  true
+]
+instance inherited Reflect [ 'got a', true, 'got g' ]
+instance inherited write [ 'got a', 'got fresh', 'got 0' ]
+instance inherited setter got set
+instance inherited Reflect.set [ true, true, true, 'got b' ]
+instance inherited inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'set', 'b' ] ]
+instance getter a from getter a
+instance getter missing from getter missing
+instance getter g from getter g
+instance getter who from getter who
+instance getter length from getter length
+instance getter method from getter toString
+instance getter keys [
+  'from getter a',
+  'from getter 0',
+  'from getter 1',
+  'from getter 2',
+  'from getter -1',
+  'from getter length',
+  'from getter Symbol(sym)',
+  'from getter 0',
+  'from getter 1.5'
+]
+instance getter object key from getter a
+instance getter inherited [ 'from getter a', 'from getter 0', false, 'from getter missing' ]
+instance getter in [
+  true,  false,
+  false, false,
+  true,  true,
+  true
+]
+instance getter Reflect [ 'from getter a', true, 'from getter g' ]
+instance getter a from getter a
+instance getter missing from getter missing
+instance getter g from getter g
+instance getter who from getter who
+instance getter length from getter length
+instance getter method from getter toString
+instance getter keys [
+  'from getter a',
+  'from getter 0',
+  'from getter 1',
+  'from getter 2',
+  'from getter -1',
+  'from getter length',
+  'from getter Symbol(sym)',
+  'from getter 0',
+  'from getter 1.5'
+]
+instance getter object key from getter a
+instance getter inherited [ 'from getter a', 'from getter 0', false, 'from getter missing' ]
+instance getter in [
+  true,  false,
+  false, false,
+  true,  true,
+  true
+]
+instance getter Reflect [ 'from getter a', true, 'from getter g' ]
+instance getter write [ 'from getter a', 'from getter fresh', 'from getter 0' ]
+instance getter setter from getter set
+instance getter Reflect.set [ true, true, true, 'from getter b' ]
+instance getter inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'set', 'b' ] ]
+instance bound a [ 'b', 'a' ]
+instance bound missing [ 'b', 'missing' ]
+instance bound g [ 'b', 'g' ]
+instance bound who [ 'b', 'who' ]
+instance bound length [ 'b', 'length' ]
+instance bound method [ 'b', 'toString' ]
+instance bound keys [
+  [ 'b', 'a' ],
+  [ 'b', '0' ],
+  [ 'b', '1' ],
+  [ 'b', '2' ],
+  [ 'b', '-1' ],
+  [ 'b', 'length' ],
+  [ 'b', Symbol(sym) ],
+  [ 'b', '0' ],
+  [ 'b', '1.5' ]
+]
+instance bound object key [ 'b', 'a' ]
+instance bound inherited [ [ 'b', 'a' ], [ 'b', '0' ], false, [ 'b', 'missing' ] ]
+instance bound in [
+  true,  false,
+  false, false,
+  true,  true,
+  true
+]
+instance bound Reflect [ [ 'b', 'a' ], true, [ 'b', 'g' ] ]
+instance bound a [ 'b', 'a' ]
+instance bound missing [ 'b', 'missing' ]
+instance bound g [ 'b', 'g' ]
+instance bound who [ 'b', 'who' ]
+instance bound length [ 'b', 'length' ]
+instance bound method [ 'b', 'toString' ]
+instance bound keys [
+  [ 'b', 'a' ],
+  [ 'b', '0' ],
+  [ 'b', '1' ],
+  [ 'b', '2' ],
+  [ 'b', '-1' ],
+  [ 'b', 'length' ],
+  [ 'b', Symbol(sym) ],
+  [ 'b', '0' ],
+  [ 'b', '1.5' ]
+]
+instance bound object key [ 'b', 'a' ]
+instance bound inherited [ [ 'b', 'a' ], [ 'b', '0' ], false, [ 'b', 'missing' ] ]
+instance bound in [
+  true,  false,
+  false, false,
+  true,  true,
+  true
+]
+instance bound Reflect [ [ 'b', 'a' ], true, [ 'b', 'g' ] ]
+instance bound write [ [ 'b', 'a' ], [ 'b', 'fresh' ], [ 'b', '0' ] ]
+instance bound setter [ 'b', 'set' ]
+instance bound Reflect.set [ true, true, true, [ 'b', 'b' ] ]
+instance bound inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'set', 'b' ] ]
+instance native a 1
+instance native missing undefined
+instance native g undefined
+instance native who the proxy
+instance native length undefined
+instance native method function toString
+instance native keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  2,         undefined,
+  undefined
+]
+instance native object key 1
+instance native inherited [ 1, undefined, false, undefined ]
+instance native in [
+  true,  false,
+  false, false,
+  true,  true,
+  true
+]
+instance native Reflect [ 1, true, undefined ]
+instance native a 1
+instance native missing undefined
+instance native g undefined
+instance native who the proxy
+instance native length undefined
+instance native method function toString
+instance native keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  2,         undefined,
+  undefined
+]
+instance native object key 1
+instance native inherited [ 1, undefined, false, undefined ]
+instance native in [
+  true,  false,
+  false, false,
+  true,  true,
+  true
+]
+instance native Reflect [ 1, true, undefined ]
+instance native write [ 'w', 1, 9 ]
+instance native setter 3
+instance native Reflect.set [ true, true, true, 4 ]
+instance native inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'set', 'b' ] ]
+instance bad a threw TypeError
+instance bad missing threw TypeError
+instance bad g threw TypeError
+instance bad who threw TypeError
+instance bad length threw TypeError
+instance bad method threw TypeError
+instance bad keys threw TypeError
+instance bad object key threw TypeError
+instance bad inherited threw TypeError
+instance bad in threw TypeError
+instance bad Reflect threw TypeError
+instance bad a threw TypeError
+instance bad missing threw TypeError
+instance bad g threw TypeError
+instance bad who threw TypeError
+instance bad length threw TypeError
+instance bad method threw TypeError
+instance bad keys threw TypeError
+instance bad object key threw TypeError
+instance bad inherited threw TypeError
+instance bad in threw TypeError
+instance bad Reflect threw TypeError
+instance bad write threw TypeError
+instance bad setter threw TypeError
+instance bad Reflect.set threw TypeError
+instance bad inherited write threw TypeError
+instance defines a 1
+instance defines missing undefined
+instance defines g undefined
+instance defines who the proxy
+instance defines length undefined
+instance defines method function toString
+instance defines keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  2,         undefined,
+  undefined
+]
+instance defines object key 1
+instance defines inherited [ 1, undefined, false, undefined ]
+instance defines in [
+  true,  false,
+  false, false,
+  true,  true,
+  true
+]
+instance defines Reflect [ 1, true, undefined ]
+instance defines a 1
+instance defines missing undefined
+instance defines g undefined
+instance defines who the proxy
+instance defines length undefined
+instance defines method function toString
+instance defines keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  2,         undefined,
+  undefined
+]
+instance defines object key 1
+instance defines inherited [ 1, undefined, false, undefined ]
+instance defines in [
+  true,  false,
+  false, false,
+  true,  true,
+  true
+]
+instance defines Reflect [ 1, true, undefined ]
+instance defines write [ 'defined w', 'defined 1', 'defined 9' ]
+instance defines setter defined 3
+instance defines Reflect.set [ true, true, true, 'defined 4' ]
+instance defines inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'set', 'b' ] ]
+typed none a undefined
+typed none missing undefined
+typed none g undefined
+typed none who undefined
+typed none length threw TypeError
+typed none method function toString
+typed none keys threw TypeError
+typed none object key undefined
+typed none inherited [ undefined, 7, false, undefined ]
+typed none in [
+  false, false,
+  true,  false,
+  true,  false,
+  false
+]
+typed none Reflect [ undefined, false, undefined ]
+typed none a undefined
+typed none missing undefined
+typed none g undefined
+typed none who undefined
+typed none length threw TypeError
+typed none method function toString
+typed none keys threw TypeError
+typed none object key undefined
+typed none inherited [ undefined, 7, false, undefined ]
+typed none in [
+  false, false,
+  true,  false,
+  true,  false,
+  false
+]
+typed none Reflect [ undefined, false, undefined ]
+typed none write [ 'w', 1, 9 ]
+typed none setter [Function: set]
+typed none Reflect.set [ true, true, true, 4 ]
+typed none inherited write [ [ 'mine' ], [ '0', '1', 'a', 'fresh', 'who', 'b' ] ]
+typed nothing a undefined
+typed nothing missing undefined
+typed nothing g undefined
+typed nothing who undefined
+typed nothing length threw TypeError
+typed nothing method function toString
+typed nothing keys threw TypeError
+typed nothing object key undefined
+typed nothing inherited [ undefined, 7, false, undefined ]
+typed nothing in [
+  false, false,
+  true,  false,
+  true,  false,
+  false
+]
+typed nothing Reflect [ undefined, false, undefined ]
+typed nothing a undefined
+typed nothing missing undefined
+typed nothing g undefined
+typed nothing who undefined
+typed nothing length threw TypeError
+typed nothing method function toString
+typed nothing keys threw TypeError
+typed nothing object key undefined
+typed nothing inherited [ undefined, 7, false, undefined ]
+typed nothing in [
+  false, false,
+  true,  false,
+  true,  false,
+  false
+]
+typed nothing Reflect [ undefined, false, undefined ]
+typed nothing write [ 'w', 1, 9 ]
+typed nothing setter [Function: set]
+typed nothing Reflect.set [ true, true, true, 4 ]
+typed nothing inherited write [ [ 'mine' ], [ '0', '1', 'a', 'fresh', 'who', 'b' ] ]
+typed other a undefined
+typed other missing undefined
+typed other g undefined
+typed other who undefined
+typed other length threw TypeError
+typed other method function toString
+typed other keys threw TypeError
+typed other object key undefined
+typed other inherited [ undefined, 7, false, undefined ]
+typed other in [
+  false, false,
+  true,  false,
+  true,  false,
+  false
+]
+typed other Reflect [ undefined, false, undefined ]
+typed other a undefined
+typed other missing undefined
+typed other g undefined
+typed other who undefined
+typed other length threw TypeError
+typed other method function toString
+typed other keys threw TypeError
+typed other object key undefined
+typed other inherited [ undefined, 7, false, undefined ]
+typed other in [
+  false, false,
+  true,  false,
+  true,  false,
+  false
+]
+typed other Reflect [ undefined, false, undefined ]
+typed other write [ 'w', 1, 9 ]
+typed other setter [Function: set]
+typed other Reflect.set [ true, true, true, 4 ]
+typed other inherited write [ [ 'mine' ], [ '0', '1', 'a', 'fresh', 'who', 'b' ] ]
+typed reflect a undefined
+typed reflect missing undefined
+typed reflect g undefined
+typed reflect who undefined
+typed reflect length threw TypeError
+typed reflect method function toString
+typed reflect keys threw TypeError
+typed reflect object key undefined
+typed reflect inherited [ undefined, 7, false, undefined ]
+typed reflect in [
+  false, false,
+  true,  false,
+  true,  false,
+  false
+]
+typed reflect Reflect [ undefined, false, undefined ]
+typed reflect a undefined
+typed reflect missing undefined
+typed reflect g undefined
+typed reflect who undefined
+typed reflect length threw TypeError
+typed reflect method function toString
+typed reflect keys threw TypeError
+typed reflect object key undefined
+typed reflect inherited [ undefined, 7, false, undefined ]
+typed reflect in [
+  false, false,
+  true,  false,
+  true,  false,
+  false
+]
+typed reflect Reflect [ undefined, false, undefined ]
+typed reflect write [ 'w', 1, 9 ]
+typed reflect setter [Function: set]
+typed reflect Reflect.set [ true, true, true, 4 ]
+typed reflect inherited write [ [ 'mine' ], [ '0', '1', 'a', 'fresh', 'who', 'b' ] ]
+typed direct a undefined
+typed direct missing undefined
+typed direct g undefined
+typed direct who undefined
+typed direct length 2
+typed direct method function toString
+typed direct keys [
+  undefined, 7,
+  8,         undefined,
+  undefined, 2,
+  undefined, 7,
+  undefined
+]
+typed direct object key undefined
+typed direct inherited [ undefined, 7, false, undefined ]
+typed direct in [
+  false, false,
+  true,  false,
+  true,  false,
+  false
+]
+typed direct Reflect [ undefined, false, undefined ]
+typed direct a undefined
+typed direct missing undefined
+typed direct g undefined
+typed direct who undefined
+typed direct length 2
+typed direct method function toString
+typed direct keys [
+  undefined, 7,
+  8,         undefined,
+  undefined, 2,
+  undefined, 7,
+  undefined
+]
+typed direct object key undefined
+typed direct inherited [ undefined, 7, false, undefined ]
+typed direct in [
+  false, false,
+  true,  false,
+  true,  false,
+  false
+]
+typed direct Reflect [ undefined, false, undefined ]
+typed direct write [ 'w', 1, 9 ]
+typed direct setter [Function: set]
+typed direct Reflect.set [ true, true, true, 4 ]
+typed direct inherited write [ [], [ '0', '1', 'a', 'fresh', 'who', 'b', 'mine' ] ]
+typed inherited a got a
+typed inherited missing got missing
+typed inherited g got g
+typed inherited who got who
+typed inherited length got length
+typed inherited method got toString
+typed inherited keys [
+  'got a',
+  'got 0',
+  'got 1',
+  'got 2',
+  'got -1',
+  'got length',
+  'got Symbol(sym)',
+  'got 0',
+  'got 1.5'
+]
+typed inherited object key got a
+typed inherited inherited [ 'got a', 'got 0', false, 'got missing' ]
+typed inherited in [
+  false, false,
+  true,  false,
+  true,  false,
+  false
+]
+typed inherited Reflect [ 'got a', false, 'got g' ]
+typed inherited a got a
+typed inherited missing got missing
+typed inherited g got g
+typed inherited who got who
+typed inherited length got length
+typed inherited method got toString
+typed inherited keys [
+  'got a',
+  'got 0',
+  'got 1',
+  'got 2',
+  'got -1',
+  'got length',
+  'got Symbol(sym)',
+  'got 0',
+  'got 1.5'
+]
+typed inherited object key got a
+typed inherited inherited [ 'got a', 'got 0', false, 'got missing' ]
+typed inherited in [
+  false, false,
+  true,  false,
+  true,  false,
+  false
+]
+typed inherited Reflect [ 'got a', false, 'got g' ]
+typed inherited write [ 'got a', 'got fresh', 'got 0' ]
+typed inherited setter got set
+typed inherited Reflect.set [ true, true, true, 'got b' ]
+typed inherited inherited write [ [ 'mine' ], [ '0', '1', 'a', 'fresh', 'who', 'b' ] ]
+typed getter a from getter a
+typed getter missing from getter missing
+typed getter g from getter g
+typed getter who from getter who
+typed getter length from getter length
+typed getter method from getter toString
+typed getter keys [
+  'from getter a',
+  'from getter 0',
+  'from getter 1',
+  'from getter 2',
+  'from getter -1',
+  'from getter length',
+  'from getter Symbol(sym)',
+  'from getter 0',
+  'from getter 1.5'
+]
+typed getter object key from getter a
+typed getter inherited [ 'from getter a', 'from getter 0', false, 'from getter missing' ]
+typed getter in [
+  false, false,
+  true,  false,
+  true,  false,
+  false
+]
+typed getter Reflect [ 'from getter a', false, 'from getter g' ]
+typed getter a from getter a
+typed getter missing from getter missing
+typed getter g from getter g
+typed getter who from getter who
+typed getter length from getter length
+typed getter method from getter toString
+typed getter keys [
+  'from getter a',
+  'from getter 0',
+  'from getter 1',
+  'from getter 2',
+  'from getter -1',
+  'from getter length',
+  'from getter Symbol(sym)',
+  'from getter 0',
+  'from getter 1.5'
+]
+typed getter object key from getter a
+typed getter inherited [ 'from getter a', 'from getter 0', false, 'from getter missing' ]
+typed getter in [
+  false, false,
+  true,  false,
+  true,  false,
+  false
+]
+typed getter Reflect [ 'from getter a', false, 'from getter g' ]
+typed getter write [ 'from getter a', 'from getter fresh', 'from getter 0' ]
+typed getter setter from getter set
+typed getter Reflect.set [ true, true, true, 'from getter b' ]
+typed getter inherited write [ [ 'mine' ], [ '0', '1', 'a', 'fresh', 'who', 'b' ] ]
+typed bound a [ 'b', 'a' ]
+typed bound missing [ 'b', 'missing' ]
+typed bound g [ 'b', 'g' ]
+typed bound who [ 'b', 'who' ]
+typed bound length [ 'b', 'length' ]
+typed bound method [ 'b', 'toString' ]
+typed bound keys [
+  [ 'b', 'a' ],
+  [ 'b', '0' ],
+  [ 'b', '1' ],
+  [ 'b', '2' ],
+  [ 'b', '-1' ],
+  [ 'b', 'length' ],
+  [ 'b', Symbol(sym) ],
+  [ 'b', '0' ],
+  [ 'b', '1.5' ]
+]
+typed bound object key [ 'b', 'a' ]
+typed bound inherited [ [ 'b', 'a' ], [ 'b', '0' ], false, [ 'b', 'missing' ] ]
+typed bound in [
+  false, false,
+  true,  false,
+  true,  false,
+  false
+]
+typed bound Reflect [ [ 'b', 'a' ], false, [ 'b', 'g' ] ]
+typed bound a [ 'b', 'a' ]
+typed bound missing [ 'b', 'missing' ]
+typed bound g [ 'b', 'g' ]
+typed bound who [ 'b', 'who' ]
+typed bound length [ 'b', 'length' ]
+typed bound method [ 'b', 'toString' ]
+typed bound keys [
+  [ 'b', 'a' ],
+  [ 'b', '0' ],
+  [ 'b', '1' ],
+  [ 'b', '2' ],
+  [ 'b', '-1' ],
+  [ 'b', 'length' ],
+  [ 'b', Symbol(sym) ],
+  [ 'b', '0' ],
+  [ 'b', '1.5' ]
+]
+typed bound object key [ 'b', 'a' ]
+typed bound inherited [ [ 'b', 'a' ], [ 'b', '0' ], false, [ 'b', 'missing' ] ]
+typed bound in [
+  false, false,
+  true,  false,
+  true,  false,
+  false
+]
+typed bound Reflect [ [ 'b', 'a' ], false, [ 'b', 'g' ] ]
+typed bound write [ [ 'b', 'a' ], [ 'b', 'fresh' ], [ 'b', '0' ] ]
+typed bound setter [ 'b', 'set' ]
+typed bound Reflect.set [ true, true, true, [ 'b', 'b' ] ]
+typed bound inherited write [ [ 'mine' ], [ '0', '1', 'a', 'fresh', 'who', 'b' ] ]
+typed native a undefined
+typed native missing undefined
+typed native g undefined
+typed native who undefined
+typed native length threw TypeError
+typed native method function toString
+typed native keys threw TypeError
+typed native object key undefined
+typed native inherited [ undefined, 7, false, undefined ]
+typed native in [
+  false, false,
+  true,  false,
+  true,  false,
+  false
+]
+typed native Reflect [ undefined, false, undefined ]
+typed native a undefined
+typed native missing undefined
+typed native g undefined
+typed native who undefined
+typed native length threw TypeError
+typed native method function toString
+typed native keys threw TypeError
+typed native object key undefined
+typed native inherited [ undefined, 7, false, undefined ]
+typed native in [
+  false, false,
+  true,  false,
+  true,  false,
+  false
+]
+typed native Reflect [ undefined, false, undefined ]
+typed native write [ 'w', 1, 9 ]
+typed native setter [Function: set]
+typed native Reflect.set [ true, true, true, 4 ]
+typed native inherited write [ [ 'mine' ], [ '0', '1', 'a', 'fresh', 'who', 'b' ] ]
+typed bad a threw TypeError
+typed bad missing threw TypeError
+typed bad g threw TypeError
+typed bad who threw TypeError
+typed bad length threw TypeError
+typed bad method threw TypeError
+typed bad keys threw TypeError
+typed bad object key threw TypeError
+typed bad inherited threw TypeError
+typed bad in threw TypeError
+typed bad Reflect threw TypeError
+typed bad a threw TypeError
+typed bad missing threw TypeError
+typed bad g threw TypeError
+typed bad who threw TypeError
+typed bad length threw TypeError
+typed bad method threw TypeError
+typed bad keys threw TypeError
+typed bad object key threw TypeError
+typed bad inherited threw TypeError
+typed bad in threw TypeError
+typed bad Reflect threw TypeError
+typed bad write threw TypeError
+typed bad setter threw TypeError
+typed bad Reflect.set threw TypeError
+typed bad inherited write threw TypeError
+typed defines a undefined
+typed defines missing undefined
+typed defines g undefined
+typed defines who undefined
+typed defines length threw TypeError
+typed defines method function toString
+typed defines keys threw TypeError
+typed defines object key undefined
+typed defines inherited [ undefined, 7, false, undefined ]
+typed defines in [
+  false, false,
+  true,  false,
+  true,  false,
+  false
+]
+typed defines Reflect [ undefined, false, undefined ]
+typed defines a undefined
+typed defines missing undefined
+typed defines g undefined
+typed defines who undefined
+typed defines length threw TypeError
+typed defines method function toString
+typed defines keys threw TypeError
+typed defines object key undefined
+typed defines inherited [ undefined, 7, false, undefined ]
+typed defines in [
+  false, false,
+  true,  false,
+  true,  false,
+  false
+]
+typed defines Reflect [ undefined, false, undefined ]
+typed defines write [ 'defined w', 'defined 1', 0 ]
+typed defines setter [Function: set]
+typed defines Reflect.set [ true, true, true, 'defined 4' ]
+typed defines inherited write [ [ 'mine' ], [ '0', '1', 'a', 'fresh', 'who', 'b' ] ]
+bare none a 1
+bare none missing undefined
+bare none g undefined
+bare none who undefined
+bare none length undefined
+bare none method undefined
+bare none keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+bare none object key 1
+bare none inherited [ 1, undefined, false, undefined ]
+bare none in [
+  true,  false,
+  false, false,
+  false, false,
+  true
+]
+bare none Reflect [ 1, true, undefined ]
+bare none a 1
+bare none missing undefined
+bare none g undefined
+bare none who undefined
+bare none length undefined
+bare none method undefined
+bare none keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+bare none object key 1
+bare none inherited [ 1, undefined, false, undefined ]
+bare none in [
+  true,  false,
+  false, false,
+  false, false,
+  true
+]
+bare none Reflect [ 1, true, undefined ]
+bare none write [ 'w', 1, 9 ]
+bare none setter undefined
+bare none Reflect.set [ true, true, true, 4 ]
+bare none inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+bare nothing a 1
+bare nothing missing undefined
+bare nothing g undefined
+bare nothing who undefined
+bare nothing length undefined
+bare nothing method undefined
+bare nothing keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+bare nothing object key 1
+bare nothing inherited [ 1, undefined, false, undefined ]
+bare nothing in [
+  true,  false,
+  false, false,
+  false, false,
+  true
+]
+bare nothing Reflect [ 1, true, undefined ]
+bare nothing a 1
+bare nothing missing undefined
+bare nothing g undefined
+bare nothing who undefined
+bare nothing length undefined
+bare nothing method undefined
+bare nothing keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+bare nothing object key 1
+bare nothing inherited [ 1, undefined, false, undefined ]
+bare nothing in [
+  true,  false,
+  false, false,
+  false, false,
+  true
+]
+bare nothing Reflect [ 1, true, undefined ]
+bare nothing write [ 'w', 1, 9 ]
+bare nothing setter undefined
+bare nothing Reflect.set [ true, true, true, 4 ]
+bare nothing inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+bare other a 1
+bare other missing undefined
+bare other g undefined
+bare other who undefined
+bare other length undefined
+bare other method undefined
+bare other keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+bare other object key 1
+bare other inherited [ 1, undefined, false, undefined ]
+bare other in [
+  true,  false,
+  false, false,
+  false, false,
+  true
+]
+bare other Reflect [ 1, true, undefined ]
+bare other a 1
+bare other missing undefined
+bare other g undefined
+bare other who undefined
+bare other length undefined
+bare other method undefined
+bare other keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+bare other object key 1
+bare other inherited [ 1, undefined, false, undefined ]
+bare other in [
+  true,  false,
+  false, false,
+  false, false,
+  true
+]
+bare other Reflect [ 1, true, undefined ]
+bare other write [ 'w', 1, 9 ]
+bare other setter undefined
+bare other Reflect.set [ true, true, true, 4 ]
+bare other inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+bare reflect a 1
+bare reflect missing undefined
+bare reflect g undefined
+bare reflect who undefined
+bare reflect length undefined
+bare reflect method undefined
+bare reflect keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+bare reflect object key 1
+bare reflect inherited [ 1, undefined, false, undefined ]
+bare reflect in [
+  true,  false,
+  false, false,
+  false, false,
+  true
+]
+bare reflect Reflect [ 1, true, undefined ]
+bare reflect a 1
+bare reflect missing undefined
+bare reflect g undefined
+bare reflect who undefined
+bare reflect length undefined
+bare reflect method undefined
+bare reflect keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+bare reflect object key 1
+bare reflect inherited [ 1, undefined, false, undefined ]
+bare reflect in [
+  true,  false,
+  false, false,
+  false, false,
+  true
+]
+bare reflect Reflect [ 1, true, undefined ]
+bare reflect write [ 'w', 1, 9 ]
+bare reflect setter undefined
+bare reflect Reflect.set [ true, true, true, 4 ]
+bare reflect inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+bare direct a 1
+bare direct missing undefined
+bare direct g undefined
+bare direct who undefined
+bare direct length undefined
+bare direct method undefined
+bare direct keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+bare direct object key 1
+bare direct inherited [ 1, undefined, false, undefined ]
+bare direct in [
+  true,  false,
+  false, false,
+  false, false,
+  true
+]
+bare direct Reflect [ 1, true, undefined ]
+bare direct a 1
+bare direct missing undefined
+bare direct g undefined
+bare direct who undefined
+bare direct length undefined
+bare direct method undefined
+bare direct keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+bare direct object key 1
+bare direct inherited [ 1, undefined, false, undefined ]
+bare direct in [
+  true,  false,
+  false, false,
+  false, false,
+  true
+]
+bare direct Reflect [ 1, true, undefined ]
+bare direct write [ 'w', 1, 9 ]
+bare direct setter undefined
+bare direct Reflect.set [ true, true, true, 4 ]
+bare direct inherited write [ [], [ '0', 'a', 'fresh', 'who', 'b', 'mine' ] ]
+bare inherited a got a
+bare inherited missing got missing
+bare inherited g got g
+bare inherited who got who
+bare inherited length got length
+bare inherited method got toString
+bare inherited keys [
+  'got a',
+  'got 0',
+  'got 1',
+  'got 2',
+  'got -1',
+  'got length',
+  'got Symbol(sym)',
+  'got 0',
+  'got 1.5'
+]
+bare inherited object key got a
+bare inherited inherited [ 'got a', 'got 0', false, 'got missing' ]
+bare inherited in [
+  true,  false,
+  false, false,
+  false, false,
+  true
+]
+bare inherited Reflect [ 'got a', true, 'got g' ]
+bare inherited a got a
+bare inherited missing got missing
+bare inherited g got g
+bare inherited who got who
+bare inherited length got length
+bare inherited method got toString
+bare inherited keys [
+  'got a',
+  'got 0',
+  'got 1',
+  'got 2',
+  'got -1',
+  'got length',
+  'got Symbol(sym)',
+  'got 0',
+  'got 1.5'
+]
+bare inherited object key got a
+bare inherited inherited [ 'got a', 'got 0', false, 'got missing' ]
+bare inherited in [
+  true,  false,
+  false, false,
+  false, false,
+  true
+]
+bare inherited Reflect [ 'got a', true, 'got g' ]
+bare inherited write [ 'got a', 'got fresh', 'got 0' ]
+bare inherited setter got set
+bare inherited Reflect.set [ true, true, true, 'got b' ]
+bare inherited inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+bare getter a from getter a
+bare getter missing from getter missing
+bare getter g from getter g
+bare getter who from getter who
+bare getter length from getter length
+bare getter method from getter toString
+bare getter keys [
+  'from getter a',
+  'from getter 0',
+  'from getter 1',
+  'from getter 2',
+  'from getter -1',
+  'from getter length',
+  'from getter Symbol(sym)',
+  'from getter 0',
+  'from getter 1.5'
+]
+bare getter object key from getter a
+bare getter inherited [ 'from getter a', 'from getter 0', false, 'from getter missing' ]
+bare getter in [
+  true,  false,
+  false, false,
+  false, false,
+  true
+]
+bare getter Reflect [ 'from getter a', true, 'from getter g' ]
+bare getter a from getter a
+bare getter missing from getter missing
+bare getter g from getter g
+bare getter who from getter who
+bare getter length from getter length
+bare getter method from getter toString
+bare getter keys [
+  'from getter a',
+  'from getter 0',
+  'from getter 1',
+  'from getter 2',
+  'from getter -1',
+  'from getter length',
+  'from getter Symbol(sym)',
+  'from getter 0',
+  'from getter 1.5'
+]
+bare getter object key from getter a
+bare getter inherited [ 'from getter a', 'from getter 0', false, 'from getter missing' ]
+bare getter in [
+  true,  false,
+  false, false,
+  false, false,
+  true
+]
+bare getter Reflect [ 'from getter a', true, 'from getter g' ]
+bare getter write [ 'from getter a', 'from getter fresh', 'from getter 0' ]
+bare getter setter from getter set
+bare getter Reflect.set [ true, true, true, 'from getter b' ]
+bare getter inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+bare bound a [ 'b', 'a' ]
+bare bound missing [ 'b', 'missing' ]
+bare bound g [ 'b', 'g' ]
+bare bound who [ 'b', 'who' ]
+bare bound length [ 'b', 'length' ]
+bare bound method [ 'b', 'toString' ]
+bare bound keys [
+  [ 'b', 'a' ],
+  [ 'b', '0' ],
+  [ 'b', '1' ],
+  [ 'b', '2' ],
+  [ 'b', '-1' ],
+  [ 'b', 'length' ],
+  [ 'b', Symbol(sym) ],
+  [ 'b', '0' ],
+  [ 'b', '1.5' ]
+]
+bare bound object key [ 'b', 'a' ]
+bare bound inherited [ [ 'b', 'a' ], [ 'b', '0' ], false, [ 'b', 'missing' ] ]
+bare bound in [
+  true,  false,
+  false, false,
+  false, false,
+  true
+]
+bare bound Reflect [ [ 'b', 'a' ], true, [ 'b', 'g' ] ]
+bare bound a [ 'b', 'a' ]
+bare bound missing [ 'b', 'missing' ]
+bare bound g [ 'b', 'g' ]
+bare bound who [ 'b', 'who' ]
+bare bound length [ 'b', 'length' ]
+bare bound method [ 'b', 'toString' ]
+bare bound keys [
+  [ 'b', 'a' ],
+  [ 'b', '0' ],
+  [ 'b', '1' ],
+  [ 'b', '2' ],
+  [ 'b', '-1' ],
+  [ 'b', 'length' ],
+  [ 'b', Symbol(sym) ],
+  [ 'b', '0' ],
+  [ 'b', '1.5' ]
+]
+bare bound object key [ 'b', 'a' ]
+bare bound inherited [ [ 'b', 'a' ], [ 'b', '0' ], false, [ 'b', 'missing' ] ]
+bare bound in [
+  true,  false,
+  false, false,
+  false, false,
+  true
+]
+bare bound Reflect [ [ 'b', 'a' ], true, [ 'b', 'g' ] ]
+bare bound write [ [ 'b', 'a' ], [ 'b', 'fresh' ], [ 'b', '0' ] ]
+bare bound setter [ 'b', 'set' ]
+bare bound Reflect.set [ true, true, true, [ 'b', 'b' ] ]
+bare bound inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+bare native a 1
+bare native missing undefined
+bare native g undefined
+bare native who undefined
+bare native length undefined
+bare native method undefined
+bare native keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+bare native object key 1
+bare native inherited [ 1, undefined, false, undefined ]
+bare native in [
+  true,  false,
+  false, false,
+  false, false,
+  true
+]
+bare native Reflect [ 1, true, undefined ]
+bare native a 1
+bare native missing undefined
+bare native g undefined
+bare native who undefined
+bare native length undefined
+bare native method undefined
+bare native keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+bare native object key 1
+bare native inherited [ 1, undefined, false, undefined ]
+bare native in [
+  true,  false,
+  false, false,
+  false, false,
+  true
+]
+bare native Reflect [ 1, true, undefined ]
+bare native write [ 'w', 1, 9 ]
+bare native setter undefined
+bare native Reflect.set [ true, true, true, 4 ]
+bare native inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+bare bad a threw TypeError
+bare bad missing threw TypeError
+bare bad g threw TypeError
+bare bad who threw TypeError
+bare bad length threw TypeError
+bare bad method threw TypeError
+bare bad keys threw TypeError
+bare bad object key threw TypeError
+bare bad inherited threw TypeError
+bare bad in threw TypeError
+bare bad Reflect threw TypeError
+bare bad a threw TypeError
+bare bad missing threw TypeError
+bare bad g threw TypeError
+bare bad who threw TypeError
+bare bad length threw TypeError
+bare bad method threw TypeError
+bare bad keys threw TypeError
+bare bad object key threw TypeError
+bare bad inherited threw TypeError
+bare bad in threw TypeError
+bare bad Reflect threw TypeError
+bare bad write threw TypeError
+bare bad setter threw TypeError
+bare bad Reflect.set threw TypeError
+bare bad inherited write threw TypeError
+bare defines a 1
+bare defines missing undefined
+bare defines g undefined
+bare defines who undefined
+bare defines length undefined
+bare defines method undefined
+bare defines keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+bare defines object key 1
+bare defines inherited [ 1, undefined, false, undefined ]
+bare defines in [
+  true,  false,
+  false, false,
+  false, false,
+  true
+]
+bare defines Reflect [ 1, true, undefined ]
+bare defines a 1
+bare defines missing undefined
+bare defines g undefined
+bare defines who undefined
+bare defines length undefined
+bare defines method undefined
+bare defines keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+bare defines object key 1
+bare defines inherited [ 1, undefined, false, undefined ]
+bare defines in [
+  true,  false,
+  false, false,
+  false, false,
+  true
+]
+bare defines Reflect [ 1, true, undefined ]
+bare defines write [ 'defined w', 'defined 1', 'defined 9' ]
+bare defines setter undefined
+bare defines Reflect.set [ true, true, true, 'defined 4' ]
+bare defines inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+proxy none a inner
+proxy none missing undefined
+proxy none g the proxy
+proxy none who undefined
+proxy none length undefined
+proxy none method function toString
+proxy none keys [
+  'inner',   undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+proxy none object key inner
+proxy none inherited [ 'inner', undefined, true, undefined ]
+proxy none in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+proxy none Reflect [ 'inner', true, [Number: 5] ]
+proxy none a inner
+proxy none missing undefined
+proxy none g the proxy
+proxy none who undefined
+proxy none length undefined
+proxy none method function toString
+proxy none keys [
+  'inner',   undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+proxy none object key inner
+proxy none inherited [ 'inner', undefined, true, undefined ]
+proxy none in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+proxy none Reflect [ 'inner', true, [Number: 5] ]
+proxy none write [ 'w', 1, 9 ]
+proxy none setter undefined
+proxy none Reflect.set [ true, true, true, 4 ]
+proxy none inherited write [ [ 'mine' ], [ '0', 'a', 'g', 'fresh', 'who', 'b' ] ]
+proxy nothing a inner
+proxy nothing missing undefined
+proxy nothing g the proxy
+proxy nothing who undefined
+proxy nothing length undefined
+proxy nothing method function toString
+proxy nothing keys [
+  'inner',   undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+proxy nothing object key inner
+proxy nothing inherited [ 'inner', undefined, true, undefined ]
+proxy nothing in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+proxy nothing Reflect [ 'inner', true, [Number: 5] ]
+proxy nothing a inner
+proxy nothing missing undefined
+proxy nothing g the proxy
+proxy nothing who undefined
+proxy nothing length undefined
+proxy nothing method function toString
+proxy nothing keys [
+  'inner',   undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+proxy nothing object key inner
+proxy nothing inherited [ 'inner', undefined, true, undefined ]
+proxy nothing in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+proxy nothing Reflect [ 'inner', true, [Number: 5] ]
+proxy nothing write [ 'w', 1, 9 ]
+proxy nothing setter undefined
+proxy nothing Reflect.set [ true, true, true, 4 ]
+proxy nothing inherited write [ [ 'mine' ], [ '0', 'a', 'g', 'fresh', 'who', 'b' ] ]
+proxy other a inner
+proxy other missing undefined
+proxy other g the proxy
+proxy other who undefined
+proxy other length undefined
+proxy other method function toString
+proxy other keys [
+  'inner',   undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+proxy other object key inner
+proxy other inherited [ 'inner', undefined, true, undefined ]
+proxy other in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+proxy other Reflect [ 'inner', true, [Number: 5] ]
+proxy other a inner
+proxy other missing undefined
+proxy other g the proxy
+proxy other who undefined
+proxy other length undefined
+proxy other method function toString
+proxy other keys [
+  'inner',   undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+proxy other object key inner
+proxy other inherited [ 'inner', undefined, true, undefined ]
+proxy other in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+proxy other Reflect [ 'inner', true, [Number: 5] ]
+proxy other write [ 'w', 1, 9 ]
+proxy other setter undefined
+proxy other Reflect.set [ true, true, true, 4 ]
+proxy other inherited write [ [ 'mine' ], [ '0', 'a', 'g', 'fresh', 'who', 'b' ] ]
+proxy reflect a inner
+proxy reflect missing undefined
+proxy reflect g the proxy
+proxy reflect who undefined
+proxy reflect length undefined
+proxy reflect method function toString
+proxy reflect keys [
+  'inner',   undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+proxy reflect object key inner
+proxy reflect inherited [ 'inner', undefined, true, undefined ]
+proxy reflect in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+proxy reflect Reflect [ 'inner', true, [Number: 5] ]
+proxy reflect a inner
+proxy reflect missing undefined
+proxy reflect g the proxy
+proxy reflect who undefined
+proxy reflect length undefined
+proxy reflect method function toString
+proxy reflect keys [
+  'inner',   undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+proxy reflect object key inner
+proxy reflect inherited [ 'inner', undefined, true, undefined ]
+proxy reflect in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+proxy reflect Reflect [ 'inner', true, [Number: 5] ]
+proxy reflect write [ 'w', 1, 9 ]
+proxy reflect setter undefined
+proxy reflect Reflect.set [ true, true, true, 4 ]
+proxy reflect inherited write [ [ 'mine' ], [ '0', 'a', 'g', 'fresh', 'who', 'b' ] ]
+proxy direct a inner
+proxy direct missing undefined
+proxy direct g Proxy({ a: 'inner', g: [Getter] })
+proxy direct who undefined
+proxy direct length undefined
+proxy direct method function toString
+proxy direct keys [
+  'inner',   undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+proxy direct object key inner
+proxy direct inherited [ 'inner', undefined, false, undefined ]
+proxy direct in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+proxy direct Reflect [ 'inner', true, Proxy({ a: 'inner', g: [Getter] }) ]
+proxy direct a inner
+proxy direct missing undefined
+proxy direct g Proxy({ a: 'inner', g: [Getter] })
+proxy direct who undefined
+proxy direct length undefined
+proxy direct method function toString
+proxy direct keys [
+  'inner',   undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+proxy direct object key inner
+proxy direct inherited [ 'inner', undefined, false, undefined ]
+proxy direct in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+proxy direct Reflect [ 'inner', true, Proxy({ a: 'inner', g: [Getter] }) ]
+proxy direct write [ 'w', 1, 9 ]
+proxy direct setter undefined
+proxy direct Reflect.set [ true, true, true, 4 ]
+proxy direct inherited write [ [], [ '0', 'a', 'g', 'fresh', 'who', 'b', 'mine' ] ]
+proxy inherited a got a
+proxy inherited missing got missing
+proxy inherited g got g
+proxy inherited who got who
+proxy inherited length got length
+proxy inherited method got toString
+proxy inherited keys [
+  'got a',
+  'got 0',
+  'got 1',
+  'got 2',
+  'got -1',
+  'got length',
+  'got Symbol(sym)',
+  'got 0',
+  'got 1.5'
+]
+proxy inherited object key got a
+proxy inherited inherited [ 'got a', 'got 0', false, 'got missing' ]
+proxy inherited in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+proxy inherited Reflect [ 'got a', true, 'got g' ]
+proxy inherited a got a
+proxy inherited missing got missing
+proxy inherited g got g
+proxy inherited who got who
+proxy inherited length got length
+proxy inherited method got toString
+proxy inherited keys [
+  'got a',
+  'got 0',
+  'got 1',
+  'got 2',
+  'got -1',
+  'got length',
+  'got Symbol(sym)',
+  'got 0',
+  'got 1.5'
+]
+proxy inherited object key got a
+proxy inherited inherited [ 'got a', 'got 0', false, 'got missing' ]
+proxy inherited in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+proxy inherited Reflect [ 'got a', true, 'got g' ]
+proxy inherited write [ 'got a', 'got fresh', 'got 0' ]
+proxy inherited setter got set
+proxy inherited Reflect.set [ true, true, true, 'got b' ]
+proxy inherited inherited write [ [ 'mine' ], [ '0', 'a', 'g', 'fresh', 'who', 'b' ] ]
+proxy getter a from getter a
+proxy getter missing from getter missing
+proxy getter g from getter g
+proxy getter who from getter who
+proxy getter length from getter length
+proxy getter method from getter toString
+proxy getter keys [
+  'from getter a',
+  'from getter 0',
+  'from getter 1',
+  'from getter 2',
+  'from getter -1',
+  'from getter length',
+  'from getter Symbol(sym)',
+  'from getter 0',
+  'from getter 1.5'
+]
+proxy getter object key from getter a
+proxy getter inherited [ 'from getter a', 'from getter 0', false, 'from getter missing' ]
+proxy getter in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+proxy getter Reflect [ 'from getter a', true, 'from getter g' ]
+proxy getter a from getter a
+proxy getter missing from getter missing
+proxy getter g from getter g
+proxy getter who from getter who
+proxy getter length from getter length
+proxy getter method from getter toString
+proxy getter keys [
+  'from getter a',
+  'from getter 0',
+  'from getter 1',
+  'from getter 2',
+  'from getter -1',
+  'from getter length',
+  'from getter Symbol(sym)',
+  'from getter 0',
+  'from getter 1.5'
+]
+proxy getter object key from getter a
+proxy getter inherited [ 'from getter a', 'from getter 0', false, 'from getter missing' ]
+proxy getter in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+proxy getter Reflect [ 'from getter a', true, 'from getter g' ]
+proxy getter write [ 'from getter a', 'from getter fresh', 'from getter 0' ]
+proxy getter setter from getter set
+proxy getter Reflect.set [ true, true, true, 'from getter b' ]
+proxy getter inherited write [ [ 'mine' ], [ '0', 'a', 'g', 'fresh', 'who', 'b' ] ]
+proxy bound a [ 'b', 'a' ]
+proxy bound missing [ 'b', 'missing' ]
+proxy bound g [ 'b', 'g' ]
+proxy bound who [ 'b', 'who' ]
+proxy bound length [ 'b', 'length' ]
+proxy bound method [ 'b', 'toString' ]
+proxy bound keys [
+  [ 'b', 'a' ],
+  [ 'b', '0' ],
+  [ 'b', '1' ],
+  [ 'b', '2' ],
+  [ 'b', '-1' ],
+  [ 'b', 'length' ],
+  [ 'b', Symbol(sym) ],
+  [ 'b', '0' ],
+  [ 'b', '1.5' ]
+]
+proxy bound object key [ 'b', 'a' ]
+proxy bound inherited [ [ 'b', 'a' ], [ 'b', '0' ], false, [ 'b', 'missing' ] ]
+proxy bound in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+proxy bound Reflect [ [ 'b', 'a' ], true, [ 'b', 'g' ] ]
+proxy bound a [ 'b', 'a' ]
+proxy bound missing [ 'b', 'missing' ]
+proxy bound g [ 'b', 'g' ]
+proxy bound who [ 'b', 'who' ]
+proxy bound length [ 'b', 'length' ]
+proxy bound method [ 'b', 'toString' ]
+proxy bound keys [
+  [ 'b', 'a' ],
+  [ 'b', '0' ],
+  [ 'b', '1' ],
+  [ 'b', '2' ],
+  [ 'b', '-1' ],
+  [ 'b', 'length' ],
+  [ 'b', Symbol(sym) ],
+  [ 'b', '0' ],
+  [ 'b', '1.5' ]
+]
+proxy bound object key [ 'b', 'a' ]
+proxy bound inherited [ [ 'b', 'a' ], [ 'b', '0' ], false, [ 'b', 'missing' ] ]
+proxy bound in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+proxy bound Reflect [ [ 'b', 'a' ], true, [ 'b', 'g' ] ]
+proxy bound write [ [ 'b', 'a' ], [ 'b', 'fresh' ], [ 'b', '0' ] ]
+proxy bound setter [ 'b', 'set' ]
+proxy bound Reflect.set [ true, true, true, [ 'b', 'b' ] ]
+proxy bound inherited write [ [ 'mine' ], [ '0', 'a', 'g', 'fresh', 'who', 'b' ] ]
+proxy native a inner
+proxy native missing undefined
+proxy native g the proxy
+proxy native who undefined
+proxy native length undefined
+proxy native method function toString
+proxy native keys [
+  'inner',   undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+proxy native object key inner
+proxy native inherited [ 'inner', undefined, true, undefined ]
+proxy native in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+proxy native Reflect [ 'inner', true, [Number: 5] ]
+proxy native a inner
+proxy native missing undefined
+proxy native g the proxy
+proxy native who undefined
+proxy native length undefined
+proxy native method function toString
+proxy native keys [
+  'inner',   undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+proxy native object key inner
+proxy native inherited [ 'inner', undefined, true, undefined ]
+proxy native in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+proxy native Reflect [ 'inner', true, [Number: 5] ]
+proxy native write [ 'w', 1, 9 ]
+proxy native setter undefined
+proxy native Reflect.set [ true, true, true, 4 ]
+proxy native inherited write [ [ 'mine' ], [ '0', 'a', 'g', 'fresh', 'who', 'b' ] ]
+proxy bad a threw TypeError
+proxy bad missing threw TypeError
+proxy bad g threw TypeError
+proxy bad who threw TypeError
+proxy bad length threw TypeError
+proxy bad method threw TypeError
+proxy bad keys threw TypeError
+proxy bad object key threw TypeError
+proxy bad inherited threw TypeError
+proxy bad in threw TypeError
+proxy bad Reflect threw TypeError
+proxy bad a threw TypeError
+proxy bad missing threw TypeError
+proxy bad g threw TypeError
+proxy bad who threw TypeError
+proxy bad length threw TypeError
+proxy bad method threw TypeError
+proxy bad keys threw TypeError
+proxy bad object key threw TypeError
+proxy bad inherited threw TypeError
+proxy bad in threw TypeError
+proxy bad Reflect threw TypeError
+proxy bad write threw TypeError
+proxy bad setter threw TypeError
+proxy bad Reflect.set threw TypeError
+proxy bad inherited write threw TypeError
+proxy defines a inner
+proxy defines missing undefined
+proxy defines g the proxy
+proxy defines who undefined
+proxy defines length undefined
+proxy defines method function toString
+proxy defines keys [
+  'inner',   undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+proxy defines object key inner
+proxy defines inherited [ 'inner', undefined, true, undefined ]
+proxy defines in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+proxy defines Reflect [ 'inner', true, [Number: 5] ]
+proxy defines a inner
+proxy defines missing undefined
+proxy defines g the proxy
+proxy defines who undefined
+proxy defines length undefined
+proxy defines method function toString
+proxy defines keys [
+  'inner',   undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+proxy defines object key inner
+proxy defines inherited [ 'inner', undefined, true, undefined ]
+proxy defines in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+proxy defines Reflect [ 'inner', true, [Number: 5] ]
+proxy defines write [ 'defined w', 'defined 1', 'defined 9' ]
+proxy defines setter undefined
+proxy defines Reflect.set [ true, true, true, 'defined 4' ]
+proxy defines inherited write [ [ 'mine' ], [ '0', 'a', 'g', 'fresh', 'who', 'b' ] ]
+date none a undefined
+date none missing undefined
+date none g undefined
+date none who undefined
+date none length undefined
+date none method function toString
+date none keys [
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+date none object key undefined
+date none inherited [ undefined, undefined, false, undefined ]
+date none in [
+  false, false,
+  false, false,
+  true,  false,
+  false
+]
+date none Reflect [ undefined, false, undefined ]
+date none a undefined
+date none missing undefined
+date none g undefined
+date none who undefined
+date none length undefined
+date none method function toString
+date none keys [
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+date none object key undefined
+date none inherited [ undefined, undefined, false, undefined ]
+date none in [
+  false, false,
+  false, false,
+  true,  false,
+  false
+]
+date none Reflect [ undefined, false, undefined ]
+date none write [ 'w', 1, 9 ]
+date none setter undefined
+date none Reflect.set [ true, true, true, 4 ]
+date none inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+date nothing a undefined
+date nothing missing undefined
+date nothing g undefined
+date nothing who undefined
+date nothing length undefined
+date nothing method function toString
+date nothing keys [
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+date nothing object key undefined
+date nothing inherited [ undefined, undefined, false, undefined ]
+date nothing in [
+  false, false,
+  false, false,
+  true,  false,
+  false
+]
+date nothing Reflect [ undefined, false, undefined ]
+date nothing a undefined
+date nothing missing undefined
+date nothing g undefined
+date nothing who undefined
+date nothing length undefined
+date nothing method function toString
+date nothing keys [
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+date nothing object key undefined
+date nothing inherited [ undefined, undefined, false, undefined ]
+date nothing in [
+  false, false,
+  false, false,
+  true,  false,
+  false
+]
+date nothing Reflect [ undefined, false, undefined ]
+date nothing write [ 'w', 1, 9 ]
+date nothing setter undefined
+date nothing Reflect.set [ true, true, true, 4 ]
+date nothing inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+date other a undefined
+date other missing undefined
+date other g undefined
+date other who undefined
+date other length undefined
+date other method function toString
+date other keys [
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+date other object key undefined
+date other inherited [ undefined, undefined, false, undefined ]
+date other in [
+  false, false,
+  false, false,
+  true,  false,
+  false
+]
+date other Reflect [ undefined, false, undefined ]
+date other a undefined
+date other missing undefined
+date other g undefined
+date other who undefined
+date other length undefined
+date other method function toString
+date other keys [
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+date other object key undefined
+date other inherited [ undefined, undefined, false, undefined ]
+date other in [
+  false, false,
+  false, false,
+  true,  false,
+  false
+]
+date other Reflect [ undefined, false, undefined ]
+date other write [ 'w', 1, 9 ]
+date other setter undefined
+date other Reflect.set [ true, true, true, 4 ]
+date other inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+date reflect a undefined
+date reflect missing undefined
+date reflect g undefined
+date reflect who undefined
+date reflect length undefined
+date reflect method function toString
+date reflect keys [
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+date reflect object key undefined
+date reflect inherited [ undefined, undefined, false, undefined ]
+date reflect in [
+  false, false,
+  false, false,
+  true,  false,
+  false
+]
+date reflect Reflect [ undefined, false, undefined ]
+date reflect a undefined
+date reflect missing undefined
+date reflect g undefined
+date reflect who undefined
+date reflect length undefined
+date reflect method function toString
+date reflect keys [
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+date reflect object key undefined
+date reflect inherited [ undefined, undefined, false, undefined ]
+date reflect in [
+  false, false,
+  false, false,
+  true,  false,
+  false
+]
+date reflect Reflect [ undefined, false, undefined ]
+date reflect write [ 'w', 1, 9 ]
+date reflect setter undefined
+date reflect Reflect.set [ true, true, true, 4 ]
+date reflect inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+date direct a undefined
+date direct missing undefined
+date direct g undefined
+date direct who undefined
+date direct length undefined
+date direct method function toString
+date direct keys [
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+date direct object key undefined
+date direct inherited [ undefined, undefined, false, undefined ]
+date direct in [
+  false, false,
+  false, false,
+  true,  false,
+  false
+]
+date direct Reflect [ undefined, false, undefined ]
+date direct a undefined
+date direct missing undefined
+date direct g undefined
+date direct who undefined
+date direct length undefined
+date direct method function toString
+date direct keys [
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+date direct object key undefined
+date direct inherited [ undefined, undefined, false, undefined ]
+date direct in [
+  false, false,
+  false, false,
+  true,  false,
+  false
+]
+date direct Reflect [ undefined, false, undefined ]
+date direct write [ 'w', 1, 9 ]
+date direct setter undefined
+date direct Reflect.set [ true, true, true, 4 ]
+date direct inherited write [ [], [ '0', 'a', 'fresh', 'who', 'b', 'mine' ] ]
+date inherited a got a
+date inherited missing got missing
+date inherited g got g
+date inherited who got who
+date inherited length got length
+date inherited method got toString
+date inherited keys [
+  'got a',
+  'got 0',
+  'got 1',
+  'got 2',
+  'got -1',
+  'got length',
+  'got Symbol(sym)',
+  'got 0',
+  'got 1.5'
+]
+date inherited object key got a
+date inherited inherited [ 'got a', 'got 0', false, 'got missing' ]
+date inherited in [
+  false, false,
+  false, false,
+  true,  false,
+  false
+]
+date inherited Reflect [ 'got a', false, 'got g' ]
+date inherited a got a
+date inherited missing got missing
+date inherited g got g
+date inherited who got who
+date inherited length got length
+date inherited method got toString
+date inherited keys [
+  'got a',
+  'got 0',
+  'got 1',
+  'got 2',
+  'got -1',
+  'got length',
+  'got Symbol(sym)',
+  'got 0',
+  'got 1.5'
+]
+date inherited object key got a
+date inherited inherited [ 'got a', 'got 0', false, 'got missing' ]
+date inherited in [
+  false, false,
+  false, false,
+  true,  false,
+  false
+]
+date inherited Reflect [ 'got a', false, 'got g' ]
+date inherited write [ 'got a', 'got fresh', 'got 0' ]
+date inherited setter got set
+date inherited Reflect.set [ true, true, true, 'got b' ]
+date inherited inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+date getter a from getter a
+date getter missing from getter missing
+date getter g from getter g
+date getter who from getter who
+date getter length from getter length
+date getter method from getter toString
+date getter keys [
+  'from getter a',
+  'from getter 0',
+  'from getter 1',
+  'from getter 2',
+  'from getter -1',
+  'from getter length',
+  'from getter Symbol(sym)',
+  'from getter 0',
+  'from getter 1.5'
+]
+date getter object key from getter a
+date getter inherited [ 'from getter a', 'from getter 0', false, 'from getter missing' ]
+date getter in [
+  false, false,
+  false, false,
+  true,  false,
+  false
+]
+date getter Reflect [ 'from getter a', false, 'from getter g' ]
+date getter a from getter a
+date getter missing from getter missing
+date getter g from getter g
+date getter who from getter who
+date getter length from getter length
+date getter method from getter toString
+date getter keys [
+  'from getter a',
+  'from getter 0',
+  'from getter 1',
+  'from getter 2',
+  'from getter -1',
+  'from getter length',
+  'from getter Symbol(sym)',
+  'from getter 0',
+  'from getter 1.5'
+]
+date getter object key from getter a
+date getter inherited [ 'from getter a', 'from getter 0', false, 'from getter missing' ]
+date getter in [
+  false, false,
+  false, false,
+  true,  false,
+  false
+]
+date getter Reflect [ 'from getter a', false, 'from getter g' ]
+date getter write [ 'from getter a', 'from getter fresh', 'from getter 0' ]
+date getter setter from getter set
+date getter Reflect.set [ true, true, true, 'from getter b' ]
+date getter inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+date bound a [ 'b', 'a' ]
+date bound missing [ 'b', 'missing' ]
+date bound g [ 'b', 'g' ]
+date bound who [ 'b', 'who' ]
+date bound length [ 'b', 'length' ]
+date bound method [ 'b', 'toString' ]
+date bound keys [
+  [ 'b', 'a' ],
+  [ 'b', '0' ],
+  [ 'b', '1' ],
+  [ 'b', '2' ],
+  [ 'b', '-1' ],
+  [ 'b', 'length' ],
+  [ 'b', Symbol(sym) ],
+  [ 'b', '0' ],
+  [ 'b', '1.5' ]
+]
+date bound object key [ 'b', 'a' ]
+date bound inherited [ [ 'b', 'a' ], [ 'b', '0' ], false, [ 'b', 'missing' ] ]
+date bound in [
+  false, false,
+  false, false,
+  true,  false,
+  false
+]
+date bound Reflect [ [ 'b', 'a' ], false, [ 'b', 'g' ] ]
+date bound a [ 'b', 'a' ]
+date bound missing [ 'b', 'missing' ]
+date bound g [ 'b', 'g' ]
+date bound who [ 'b', 'who' ]
+date bound length [ 'b', 'length' ]
+date bound method [ 'b', 'toString' ]
+date bound keys [
+  [ 'b', 'a' ],
+  [ 'b', '0' ],
+  [ 'b', '1' ],
+  [ 'b', '2' ],
+  [ 'b', '-1' ],
+  [ 'b', 'length' ],
+  [ 'b', Symbol(sym) ],
+  [ 'b', '0' ],
+  [ 'b', '1.5' ]
+]
+date bound object key [ 'b', 'a' ]
+date bound inherited [ [ 'b', 'a' ], [ 'b', '0' ], false, [ 'b', 'missing' ] ]
+date bound in [
+  false, false,
+  false, false,
+  true,  false,
+  false
+]
+date bound Reflect [ [ 'b', 'a' ], false, [ 'b', 'g' ] ]
+date bound write [ [ 'b', 'a' ], [ 'b', 'fresh' ], [ 'b', '0' ] ]
+date bound setter [ 'b', 'set' ]
+date bound Reflect.set [ true, true, true, [ 'b', 'b' ] ]
+date bound inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+date native a undefined
+date native missing undefined
+date native g undefined
+date native who undefined
+date native length undefined
+date native method function toString
+date native keys [
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+date native object key undefined
+date native inherited [ undefined, undefined, false, undefined ]
+date native in [
+  false, false,
+  false, false,
+  true,  false,
+  false
+]
+date native Reflect [ undefined, false, undefined ]
+date native a undefined
+date native missing undefined
+date native g undefined
+date native who undefined
+date native length undefined
+date native method function toString
+date native keys [
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+date native object key undefined
+date native inherited [ undefined, undefined, false, undefined ]
+date native in [
+  false, false,
+  false, false,
+  true,  false,
+  false
+]
+date native Reflect [ undefined, false, undefined ]
+date native write [ 'w', 1, 9 ]
+date native setter undefined
+date native Reflect.set [ true, true, true, 4 ]
+date native inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+date bad a threw TypeError
+date bad missing threw TypeError
+date bad g threw TypeError
+date bad who threw TypeError
+date bad length threw TypeError
+date bad method threw TypeError
+date bad keys threw TypeError
+date bad object key threw TypeError
+date bad inherited threw TypeError
+date bad in threw TypeError
+date bad Reflect threw TypeError
+date bad a threw TypeError
+date bad missing threw TypeError
+date bad g threw TypeError
+date bad who threw TypeError
+date bad length threw TypeError
+date bad method threw TypeError
+date bad keys threw TypeError
+date bad object key threw TypeError
+date bad inherited threw TypeError
+date bad in threw TypeError
+date bad Reflect threw TypeError
+date bad write threw TypeError
+date bad setter threw TypeError
+date bad Reflect.set threw TypeError
+date bad inherited write threw TypeError
+date defines a undefined
+date defines missing undefined
+date defines g undefined
+date defines who undefined
+date defines length undefined
+date defines method function toString
+date defines keys [
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+date defines object key undefined
+date defines inherited [ undefined, undefined, false, undefined ]
+date defines in [
+  false, false,
+  false, false,
+  true,  false,
+  false
+]
+date defines Reflect [ undefined, false, undefined ]
+date defines a undefined
+date defines missing undefined
+date defines g undefined
+date defines who undefined
+date defines length undefined
+date defines method function toString
+date defines keys [
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+date defines object key undefined
+date defines inherited [ undefined, undefined, false, undefined ]
+date defines in [
+  false, false,
+  false, false,
+  true,  false,
+  false
+]
+date defines Reflect [ undefined, false, undefined ]
+date defines write [ 'defined w', 'defined 1', 'defined 9' ]
+date defines setter undefined
+date defines Reflect.set [ true, true, true, 'defined 4' ]
+date defines inherited write [ [ 'mine' ], [ '0', 'a', 'fresh', 'who', 'b' ] ]
+frozen none a 1
+frozen none missing undefined
+frozen none g the proxy
+frozen none who undefined
+frozen none length undefined
+frozen none method function toString
+frozen none keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+frozen none object key 1
+frozen none inherited [ 1, undefined, true, undefined ]
+frozen none in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+frozen none Reflect [ 1, true, [Number: 5] ]
+frozen none a 1
+frozen none missing undefined
+frozen none g the proxy
+frozen none who undefined
+frozen none length undefined
+frozen none method function toString
+frozen none keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+frozen none object key 1
+frozen none inherited [ 1, undefined, true, undefined ]
+frozen none in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+frozen none Reflect [ 1, true, [Number: 5] ]
+frozen none write threw TypeError
+frozen none setter undefined
+frozen none Reflect.set [ false, false, false, undefined ]
+frozen none inherited write [ [ 'mine' ], [ 'a', 'g' ] ]
+frozen nothing a 1
+frozen nothing missing undefined
+frozen nothing g the proxy
+frozen nothing who undefined
+frozen nothing length undefined
+frozen nothing method function toString
+frozen nothing keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+frozen nothing object key 1
+frozen nothing inherited [ 1, undefined, true, undefined ]
+frozen nothing in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+frozen nothing Reflect [ 1, true, [Number: 5] ]
+frozen nothing a 1
+frozen nothing missing undefined
+frozen nothing g the proxy
+frozen nothing who undefined
+frozen nothing length undefined
+frozen nothing method function toString
+frozen nothing keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+frozen nothing object key 1
+frozen nothing inherited [ 1, undefined, true, undefined ]
+frozen nothing in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+frozen nothing Reflect [ 1, true, [Number: 5] ]
+frozen nothing write threw TypeError
+frozen nothing setter undefined
+frozen nothing Reflect.set [ false, false, false, undefined ]
+frozen nothing inherited write [ [ 'mine' ], [ 'a', 'g' ] ]
+frozen other a 1
+frozen other missing undefined
+frozen other g the proxy
+frozen other who undefined
+frozen other length undefined
+frozen other method function toString
+frozen other keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+frozen other object key 1
+frozen other inherited [ 1, undefined, true, undefined ]
+frozen other in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+frozen other Reflect [ 1, true, [Number: 5] ]
+frozen other a 1
+frozen other missing undefined
+frozen other g the proxy
+frozen other who undefined
+frozen other length undefined
+frozen other method function toString
+frozen other keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+frozen other object key 1
+frozen other inherited [ 1, undefined, true, undefined ]
+frozen other in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+frozen other Reflect [ 1, true, [Number: 5] ]
+frozen other write threw TypeError
+frozen other setter undefined
+frozen other Reflect.set [ false, false, false, undefined ]
+frozen other inherited write [ [ 'mine' ], [ 'a', 'g' ] ]
+frozen reflect a 1
+frozen reflect missing undefined
+frozen reflect g the proxy
+frozen reflect who undefined
+frozen reflect length undefined
+frozen reflect method function toString
+frozen reflect keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+frozen reflect object key 1
+frozen reflect inherited [ 1, undefined, true, undefined ]
+frozen reflect in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+frozen reflect Reflect [ 1, true, [Number: 5] ]
+frozen reflect a 1
+frozen reflect missing undefined
+frozen reflect g the proxy
+frozen reflect who undefined
+frozen reflect length undefined
+frozen reflect method function toString
+frozen reflect keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+frozen reflect object key 1
+frozen reflect inherited [ 1, undefined, true, undefined ]
+frozen reflect in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+frozen reflect Reflect [ 1, true, [Number: 5] ]
+frozen reflect write threw TypeError
+frozen reflect setter undefined
+frozen reflect Reflect.set [ false, false, false, undefined ]
+frozen reflect inherited write [ [ 'mine' ], [ 'a', 'g' ] ]
+frozen direct a 1
+frozen direct missing undefined
+frozen direct g { a: 1, g: [Getter] }
+frozen direct who undefined
+frozen direct length undefined
+frozen direct method function toString
+frozen direct keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+frozen direct object key 1
+frozen direct inherited [ 1, undefined, false, undefined ]
+frozen direct in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+frozen direct Reflect [ 1, true, { a: 1, g: [Getter] } ]
+frozen direct a 1
+frozen direct missing undefined
+frozen direct g { a: 1, g: [Getter] }
+frozen direct who undefined
+frozen direct length undefined
+frozen direct method function toString
+frozen direct keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+frozen direct object key 1
+frozen direct inherited [ 1, undefined, false, undefined ]
+frozen direct in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+frozen direct Reflect [ 1, true, { a: 1, g: [Getter] } ]
+frozen direct write threw TypeError
+frozen direct setter undefined
+frozen direct Reflect.set [ true, true, false, undefined ]
+frozen direct inherited write [ [], [ 'a', 'g' ] ]
+frozen inherited a threw TypeError
+frozen inherited missing got missing
+frozen inherited g got g
+frozen inherited who got who
+frozen inherited length got length
+frozen inherited method got toString
+frozen inherited keys threw TypeError
+frozen inherited object key threw TypeError
+frozen inherited inherited threw TypeError
+frozen inherited in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+frozen inherited Reflect threw TypeError
+frozen inherited a threw TypeError
+frozen inherited missing got missing
+frozen inherited g got g
+frozen inherited who got who
+frozen inherited length got length
+frozen inherited method got toString
+frozen inherited keys threw TypeError
+frozen inherited object key threw TypeError
+frozen inherited inherited threw TypeError
+frozen inherited in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+frozen inherited Reflect threw TypeError
+frozen inherited write threw TypeError
+frozen inherited setter got set
+frozen inherited Reflect.set [ false, false, false, 'got b' ]
+frozen inherited inherited write [ [ 'mine' ], [ 'a', 'g' ] ]
+frozen getter a threw TypeError
+frozen getter missing from getter missing
+frozen getter g from getter g
+frozen getter who from getter who
+frozen getter length from getter length
+frozen getter method from getter toString
+frozen getter keys threw TypeError
+frozen getter object key threw TypeError
+frozen getter inherited threw TypeError
+frozen getter in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+frozen getter Reflect threw TypeError
+frozen getter a threw TypeError
+frozen getter missing from getter missing
+frozen getter g from getter g
+frozen getter who from getter who
+frozen getter length from getter length
+frozen getter method from getter toString
+frozen getter keys threw TypeError
+frozen getter object key threw TypeError
+frozen getter inherited threw TypeError
+frozen getter in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+frozen getter Reflect threw TypeError
+frozen getter write threw TypeError
+frozen getter setter from getter set
+frozen getter Reflect.set [ false, false, false, 'from getter b' ]
+frozen getter inherited write [ [ 'mine' ], [ 'a', 'g' ] ]
+frozen bound a threw TypeError
+frozen bound missing [ 'b', 'missing' ]
+frozen bound g [ 'b', 'g' ]
+frozen bound who [ 'b', 'who' ]
+frozen bound length [ 'b', 'length' ]
+frozen bound method [ 'b', 'toString' ]
+frozen bound keys threw TypeError
+frozen bound object key threw TypeError
+frozen bound inherited threw TypeError
+frozen bound in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+frozen bound Reflect threw TypeError
+frozen bound a threw TypeError
+frozen bound missing [ 'b', 'missing' ]
+frozen bound g [ 'b', 'g' ]
+frozen bound who [ 'b', 'who' ]
+frozen bound length [ 'b', 'length' ]
+frozen bound method [ 'b', 'toString' ]
+frozen bound keys threw TypeError
+frozen bound object key threw TypeError
+frozen bound inherited threw TypeError
+frozen bound in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+frozen bound Reflect threw TypeError
+frozen bound write threw TypeError
+frozen bound setter [ 'b', 'set' ]
+frozen bound Reflect.set [ false, false, false, [ 'b', 'b' ] ]
+frozen bound inherited write [ [ 'mine' ], [ 'a', 'g' ] ]
+frozen native a 1
+frozen native missing undefined
+frozen native g the proxy
+frozen native who undefined
+frozen native length undefined
+frozen native method function toString
+frozen native keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+frozen native object key 1
+frozen native inherited [ 1, undefined, true, undefined ]
+frozen native in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+frozen native Reflect [ 1, true, [Number: 5] ]
+frozen native a 1
+frozen native missing undefined
+frozen native g the proxy
+frozen native who undefined
+frozen native length undefined
+frozen native method function toString
+frozen native keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+frozen native object key 1
+frozen native inherited [ 1, undefined, true, undefined ]
+frozen native in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+frozen native Reflect [ 1, true, [Number: 5] ]
+frozen native write threw TypeError
+frozen native setter undefined
+frozen native Reflect.set [ false, false, false, undefined ]
+frozen native inherited write [ [ 'mine' ], [ 'a', 'g' ] ]
+frozen bad a threw TypeError
+frozen bad missing threw TypeError
+frozen bad g threw TypeError
+frozen bad who threw TypeError
+frozen bad length threw TypeError
+frozen bad method threw TypeError
+frozen bad keys threw TypeError
+frozen bad object key threw TypeError
+frozen bad inherited threw TypeError
+frozen bad in threw TypeError
+frozen bad Reflect threw TypeError
+frozen bad a threw TypeError
+frozen bad missing threw TypeError
+frozen bad g threw TypeError
+frozen bad who threw TypeError
+frozen bad length threw TypeError
+frozen bad method threw TypeError
+frozen bad keys threw TypeError
+frozen bad object key threw TypeError
+frozen bad inherited threw TypeError
+frozen bad in threw TypeError
+frozen bad Reflect threw TypeError
+frozen bad write threw TypeError
+frozen bad setter threw TypeError
+frozen bad Reflect.set threw TypeError
+frozen bad inherited write threw TypeError
+frozen defines a 1
+frozen defines missing undefined
+frozen defines g the proxy
+frozen defines who undefined
+frozen defines length undefined
+frozen defines method function toString
+frozen defines keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+frozen defines object key 1
+frozen defines inherited [ 1, undefined, true, undefined ]
+frozen defines in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+frozen defines Reflect [ 1, true, [Number: 5] ]
+frozen defines a 1
+frozen defines missing undefined
+frozen defines g the proxy
+frozen defines who undefined
+frozen defines length undefined
+frozen defines method function toString
+frozen defines keys [
+  1,         undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined, undefined,
+  undefined
+]
+frozen defines object key 1
+frozen defines inherited [ 1, undefined, true, undefined ]
+frozen defines in [
+  true,  false,
+  false, false,
+  true,  false,
+  true
+]
+frozen defines Reflect [ 1, true, [Number: 5] ]
+frozen defines write threw TypeError
+frozen defines setter undefined
+frozen defines Reflect.set [ false, false, false, undefined ]
+frozen defines inherited write [ [ 'mine' ], [ 'a', 'g' ] ]
+rule ro 1 1
+rule index ro 1
+rule set ro true
+rule has ro threw TypeError
+rule ro 2 threw TypeError
+rule index ro threw TypeError
+rule set ro threw TypeError
+rule has ro threw TypeError
+rule ro 1 threw TypeError
+rule index ro threw TypeError
+rule set ro threw TypeError
+rule has ro threw TypeError
+rule nan NaN NaN
+rule index nan NaN
+rule set nan true
+rule has nan threw TypeError
+rule nan 0 threw TypeError
+rule index nan threw TypeError
+rule set nan threw TypeError
+rule has nan threw TypeError
+rule zero 0 -0
+rule index zero -0
+rule set zero true
+rule has zero threw TypeError
+rule zero 0 threw TypeError
+rule index zero threw TypeError
+rule set zero threw TypeError
+rule has zero threw TypeError
+rule text ab ab
+rule index text ab
+rule set text true
+rule has text threw TypeError
+rule text abc threw TypeError
+rule index text threw TypeError
+rule set text threw TypeError
+rule has text threw TypeError
+rule rw 2 2
+rule index rw 2
+rule set rw true
+rule has rw threw TypeError
+rule noGet undefined undefined
+rule index noGet undefined
+rule set noGet true
+rule has noGet threw TypeError
+rule noGet 1 threw TypeError
+rule index noGet threw TypeError
+rule set noGet true
+rule has noGet threw TypeError
+rule get 5 5
+rule index get 5
+rule set get threw TypeError
+rule has get threw TypeError
+rule open 5 5
+rule index open 5
+rule set open true
+rule has open false
+frozen array x
+frozen array lies threw TypeError
+frozen length lies threw TypeError
+open length lies 5
+array accessor threw TypeError
+named accessor threw TypeError
+function prototype threw TypeError
+sealed has threw TypeError
+fixed while read threw TypeError
+proxy target rule threw TypeError
+before [ 1, true ]
+revoked get threw TypeError
+revoked index threw TypeError
+revoked has threw TypeError
+revoked set threw TypeError
+revoked in trap last
+then threw TypeError
+recursive end
+throwing threw RangeError
+generator [ 'a', '1' ]
+update 14
+call true
+held [
+       0.5,      0,
+   80000.5,  80000,
+  160000.5, 160000,
+  240000.5, 240000,
+  320000.5, 320000
+]
+get ro TypeError: 'get' on proxy: property 'ro' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '1' but got '2')
+get noGet TypeError: 'get' on proxy: property 'noGet' is a non-configurable accessor property on the proxy target and does not have a getter function, but the trap did not return 'undefined' (got '2')
+set ro TypeError: 'set' on proxy: trap returned truish for property 'ro' which exists in the proxy target as a non-configurable and non-writable data property with a different value
+set get TypeError: 'set' on proxy: trap returned truish for property 'get' which exists in the proxy target as a non-configurable and non-writable accessor property without a setter
+set index TypeError: 'set' on proxy: trap returned truish for property 'ro' which exists in the proxy target as a non-configurable and non-writable data property with a different value
+has ro TypeError: 'has' on proxy: trap returned falsish for property 'ro' which exists in the proxy target as non-configurable
+has open false
+has sealed TypeError: 'has' on proxy: trap returned falsish for property 'a' but the proxy target is not extensible
+Reflect.get TypeError: 'get' on proxy: property 'ro' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '1' but got '2')
+Reflect.set TypeError: 'set' on proxy: trap returned truish for property 'ro' which exists in the proxy target as a non-configurable and non-writable data property with a different value
+Reflect.set get TypeError: 'set' on proxy: trap returned truish for property 'get' which exists in the proxy target as a non-configurable and non-writable accessor property without a setter
+Reflect.has TypeError: 'has' on proxy: trap returned falsish for property 'ro' which exists in the proxy target as non-configurable
+sloppy goes on
+strict TypeError: 'set' on proxy: trap returned falsish for property 'a'
+strict index TypeError: 'set' on proxy: trap returned falsish for property '1'
+Reflect.set false false

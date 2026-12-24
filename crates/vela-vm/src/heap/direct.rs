@@ -2,7 +2,7 @@
 //! prelude's function, which does the same and the rest, is not entered.
 
 use super::{
-    ARGUMENTS_TAG, ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, BUFFER_MAX_BYTES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, FROZEN, GLOBAL_OBJECT, HELPER_NEXT, HELPER_RETURN, HELPER_SLOT, GENERATOR_NEXT, HOLEY, ITERATED_SLOT, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, KIND_SLOT, Kind, LENGTH_FIXED, LONG_STR, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NEXT_INDEX_SLOT, NO_OBJECT, NO_SHAPE, OBJECT_PROTO, PLAIN_ACCESSOR_DESC, PLAIN_ARRAY_ITERATOR, PLAIN_DATA_DESC, PLAIN_DATE, PLAIN_ARGUMENTS, PLAIN_HELPER_STATE, PLAIN_ITER_RECORD, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_REF, PLAIN_WEAK_SET, ReadonlyProp, SEALED, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_REF_TARGET, WEAK_SET_STORE,
+    ARGUMENTS_TAG, ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, BUFFER_MAX_BYTES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, FROZEN, GLOBAL_OBJECT, HELPER_NEXT, HELPER_RETURN, HELPER_SLOT, GENERATOR_NEXT, HOLEY, ITERATED_SLOT, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, KIND_SLOT, LENGTH_FIXED, LONG_STR, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NEXT_INDEX_SLOT, NO_OBJECT, NO_SHAPE, OBJECT_PROTO, PLAIN_ACCESSOR_DESC, PLAIN_ARRAY_ITERATOR, PLAIN_DATA_DESC, PLAIN_DATE, PLAIN_ARGUMENTS, PLAIN_HELPER_STATE, PLAIN_ITER_RECORD, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_REF, PLAIN_WEAK_SET, ReadonlyProp, SEALED, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_REF_TARGET, WEAK_SET_STORE,
     BOUND_ARROW, BOUND_CONSTRUCTOR, FUNCTION_PROTO,
     SPREADABLE_SYMBOL, STRING_ITERATOR, STRING_ITERATOR_NEXT, STRING_ITERATOR_PROTO, STRING_PROTO,
     DATE_VALUE, ERROR_DATA, PRIMITIVE_SLOT, REGEXP_MATCHER,
@@ -3866,13 +3866,74 @@ impl Heap {
         self.shift_element(index).map(Some)
     }
 
-    /// `Reflect.get(target, key, receiver)` on an ordinary non-proxy, non-host object or
-    /// plain array with a primitive key, matching receiver (or omitted), and no accessors/exports on the path.
-    fn direct_reflect_get(&mut self, pool: Pool<'_>, args: &[Val]) -> Result<Option<Val>, RunError> {
-        let target = args.first().copied().unwrap_or(Val::UNDEFINED);
-        if args.len() >= 3 && args[2] != target {
+    /// Property `atom` of plain object `object` by the cache all sites share, filled when it
+    /// has none: `undefined` when absent, `None` when it takes more to tell.
+    pub(crate) fn shared_data(&mut self, object: Val, atom: u32) -> Result<Option<Val>, RunError> {
+        let V::Object(index) = object.unpack() else { return Ok(None) };
+        if !self.hostless(object) || self.proxy_id(object).is_some() {
             return Ok(None);
         }
+        if let Some((value, _)) = self.get_shared(object, atom) {
+            return Ok(Some(value).filter(|&value| value != Val::UNINIT));
+        }
+        if self.is_global_object(object) || self.callable_protos.contains_key(&index) || !self.reflect_plain(index)? {
+            return Ok(None);
+        }
+        let shape = self.object(index)?.shape;
+        self.find(shape, atom)?;
+        Ok(self.get_shared(object, atom).map(|(value, _)| value).filter(|&value| value != Val::UNINIT))
+    }
+
+    /// What proxy `proxy` holds under `atom` when neither its handler nor that of a proxy it
+    /// stands for has a `get`, and it is data. Whom it is read for then makes no difference.
+    pub(crate) fn get_trapless(&mut self, pool: Pool<'_>, proxy: Val, atom: u32) -> Result<Option<Val>, RunError> {
+        let Some(target) = self.behind(proxy, &[GET])? else { return Ok(None) };
+        let key = self.atom_to_val(pool, atom)?;
+        self.direct_reflect_get(pool, &[target, key])
+    }
+
+    /// Whether proxy `proxy` has `atom`, likewise without a `has`.
+    pub(crate) fn has_trapless(&mut self, pool: Pool<'_>, proxy: Val, atom: u32) -> Result<Option<bool>, RunError> {
+        let has = self.proxy_trap_atoms(pool)[2];
+        let Some(target) = self.behind(proxy, &[has])? else { return Ok(None) };
+        let key = self.atom_to_val(pool, atom)?;
+        Ok(self.direct_reflect_has(pool, &[target, key])?.map(|found| found == Val::TRUE))
+    }
+
+    /// The object behind proxy `proxy`, and those it stands for, when no handler on the way
+    /// has a trap of `traps`; `None` when one may, or is revoked.
+    fn behind(&mut self, proxy: Val, traps: &[u32]) -> Result<Option<Val>, RunError> {
+        let mut at = proxy;
+        while let Some((target, handler)) = self.proxy_record(at) {
+            if !self.trapless(handler, traps)? {
+                return Ok(None);
+            }
+            at = target;
+        }
+        Ok(Some(at))
+    }
+
+    /// Whether handler `handler` is a plain object without a property of `atoms`, its own or
+    /// inherited.
+    fn trapless(&mut self, handler: Val, atoms: &[u32]) -> Result<bool, RunError> {
+        let V::Object(mut holder) = handler.unpack() else { return Ok(false) };
+        while holder != shape::NO_PROTO {
+            if self.callable_protos.contains_key(&holder) || !self.reflect_plain(holder)? {
+                return Ok(false);
+            }
+            let shape = self.object(holder)?.shape;
+            if atoms.iter().any(|&atom| self.shapes.property(shape, atom).is_some()) {
+                return Ok(false);
+            }
+            holder = self.shapes.proto(shape);
+        }
+        Ok(true)
+    }
+
+    /// `Reflect.get(target, key, receiver)` on an ordinary non-host object or plain array with
+    /// a primitive key and no accessors/exports on the path: data is the same for every receiver.
+    fn direct_reflect_get(&mut self, pool: Pool<'_>, args: &[Val]) -> Result<Option<Val>, RunError> {
+        let target = args.first().copied().unwrap_or(Val::UNDEFINED);
         let key = args.get(1).copied().unwrap_or(Val::UNDEFINED);
         if !is_primitive_key(key) {
             return Ok(None);
@@ -3950,14 +4011,24 @@ impl Heap {
     }
 
     /// `Reflect.set(target, key, value, receiver)` on an ordinary non-proxy, non-host
-    /// object with a primitive key, matching receiver (or omitted), and data properties only.
+    /// object with a primitive key and data properties only, for itself or for a proxy of it that
+    /// leaves its properties to it.
     fn direct_reflect_set(&mut self, pool: Pool<'_>, args: &[Val]) -> Result<Option<Val>, RunError> {
         let target = args.first().copied().unwrap_or(Val::UNDEFINED);
         let V::Object(index) = target.unpack() else {
             return Ok(None);
         };
-        if args.len() >= 4 && args[3] != target {
-            return Ok(None);
+        if let Some(&receiver) = args.get(3)
+            && receiver != target
+        {
+            let [_, descriptor, _, define] = self.proxy_trap_atoms(pool);
+            let own = match self.proxy_record(receiver) {
+                Some((of, handler)) => of == target && self.trapless(handler, &[descriptor, define])?,
+                None => false,
+            };
+            if !own {
+                return Ok(None);
+            }
         }
         let key = args.get(1).copied().unwrap_or(Val::UNDEFINED);
         if !is_primitive_key(key) {
@@ -4070,35 +4141,21 @@ impl Heap {
             && self.arguments_map(index)?.is_none())
     }
 
-    /// Atoms for `"set"`, `"getOwnPropertyDescriptor"`, and `"defineProperty"`, cached per heap.
-    fn proxy_set_trap_atoms(&mut self, pool: Pool<'_>) -> [u32; 3] {
-        let [gopd, def] = match self.proxy_set_traps {
-            Some(atoms) => atoms,
-            None => {
-                const GOPD: &[u16] = &[
-                    b'g' as u16, b'e' as u16, b't' as u16, b'O' as u16, b'w' as u16, b'n' as u16,
-                    b'P' as u16, b'r' as u16, b'o' as u16, b'p' as u16, b'e' as u16, b'r' as u16,
-                    b't' as u16, b'y' as u16, b'D' as u16, b'e' as u16, b's' as u16, b'c' as u16,
-                    b'r' as u16, b'i' as u16, b'p' as u16, b't' as u16, b'o' as u16, b'r' as u16,
-                ];
-                const DEF: &[u16] = &[
-                    b'd' as u16, b'e' as u16, b'f' as u16, b'i' as u16, b'n' as u16, b'e' as u16,
-                    b'P' as u16, b'r' as u16, b'o' as u16, b'p' as u16, b'e' as u16, b'r' as u16,
-                    b't' as u16, b'y' as u16,
-                ];
-                let atoms = [self.atom(pool, GOPD), self.atom(pool, DEF)];
-                self.proxy_set_traps = Some(atoms);
-                atoms
-            }
-        };
-        [SET, gopd, def]
+    /// The atoms of `set`, `getOwnPropertyDescriptor`, `has` and `defineProperty`.
+    pub(crate) fn proxy_trap_atoms(&mut self, pool: Pool<'_>) -> [u32; 4] {
+        *self.proxy_traps.get_or_insert_with(|| {
+            ["set", "getOwnPropertyDescriptor", "has", "defineProperty"].map(|name| {
+                let name: Vec<u16> = name.encode_utf16().collect();
+                self.atoms.intern(pool, &name)
+            })
+        })
     }
 
     /// Direct `[[Set]]` on a non-revoked ordinary `Proxy` whose plain handler has none of
     /// `set`, `getOwnPropertyDescriptor`, or `defineProperty` on its prototype chain,
     /// targeting a plain ordinary object. Returns `Ok(true)` when written, or `Ok(false)`
     /// with nothing changed when the prelude must handle it.
-    pub(super) fn try_proxy_set_trapless(
+    pub(crate) fn try_proxy_set_trapless(
         &mut self,
         pool: Pool<'_>,
         proxy: Val,
@@ -4108,19 +4165,8 @@ impl Heap {
         if self.private_atoms.contains(&atom) {
             return Ok(false);
         }
-        let V::Object(proxy_idx) = proxy.unpack() else {
-            return Ok(false);
-        };
-        let Some(proxy_id) = self.links.get(&self.object(proxy_idx)?, Kind::Proxy) else {
-            return Ok(false);
-        };
-        let Some(&proxy_rec) = self.proxies.get(proxy_id as usize) else {
-            return Ok(false);
-        };
-        if proxy_rec.revoked {
-            return Ok(false);
-        }
-        let (target, handler) = (proxy_rec.target, proxy_rec.handler);
+        let [set, descriptor, _, define] = self.proxy_trap_atoms(pool);
+        let Some(target) = self.behind(proxy, &[set, descriptor, define])? else { return Ok(false) };
         let V::Object(target_idx) = target.unpack() else {
             return Ok(false);
         };
@@ -4130,26 +4176,6 @@ impl Heap {
             || !self.reflect_plain(target_idx)?
         {
             return Ok(false);
-        }
-        let V::Object(handler_idx) = handler.unpack() else {
-            return Ok(false);
-        };
-        if handler == self.intrinsics[ARRAY_PROTO] {
-            return Ok(false);
-        }
-        let traps = self.proxy_set_trap_atoms(pool);
-        let mut holder = handler_idx;
-        while holder != shape::NO_PROTO {
-            if self.callable_protos.contains_key(&holder) || !self.reflect_plain(holder)? {
-                return Ok(false);
-            }
-            let shape = self.object(holder)?.shape;
-            for trap_atom in traps {
-                if self.shapes.property(shape, trap_atom).is_some() {
-                    return Ok(false);
-                }
-            }
-            holder = self.shapes.proto(shape);
         }
         let target_rec = self.object(target_idx)?;
         if let Some((slot, flags)) = self.shapes.property(target_rec.shape, atom) {

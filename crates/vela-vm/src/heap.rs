@@ -11,7 +11,7 @@
 //! globals. It is due once allocation since the last collection exceeds the live size
 //! times a growth factor (Go's `GOGC`), with a floor.
 
-use crate::{Fault, RunError};
+use crate::{Fault, ProxyOp, RunError};
 use bytemuck::AnyBitPattern;
 use vela_sys::pages::Pages;
 use crate::shape::{self, Listing, NO_PROTO, ROOT, Shapes};
@@ -455,7 +455,7 @@ const ARRAY_TO_STRING: usize = 94;
 /// The prelude's `toPropertyKey`.
 pub(crate) const TO_PROPERTY_KEY: usize = 95;
 /// The prelude's `proxyGetRefused`.
-pub(crate) const PROXY_GET_REFUSED: usize = 120;
+pub(crate) const TRAP_REFUSED: usize = 120;
 /// What `matchAll` returns, for `Heap::match_all`.
 const PLAIN_MATCH_ITERATOR: usize = 121;
 /// `Object.prototype.valueOf` and `Symbol.toPrimitive`, for plain array-to-string conversion.
@@ -1133,9 +1133,11 @@ pub(crate) struct Heap {
     pub(crate) promises: promise::Promises,
     /// Proxy records, indexed by `ObjectRec::proxy`.
     proxies: Vec<ProxyRec>,
+    /// Those of `proxies` whose proxy is gone.
+    free_proxies: Vec<u32>,
     links: Links,
-    /// Cached atoms for `"getOwnPropertyDescriptor"` and `"defineProperty"`.
-    proxy_set_traps: Option<[u32; 2]>,
+    /// See `Heap::proxy_trap_atoms`.
+    proxy_traps: Option<[u32; 4]>,
     /// `setTimeout`'s schedule (see `timers`).
     pub(crate) timers: timers::Timers,
     /// Pending host calls that must not keep the event loop alive (`unref`'d handles).
@@ -1445,8 +1447,9 @@ impl Heap {
         self.tasks.clear();
         self.promises.clear();
         self.proxies.clear();
+        self.free_proxies.clear();
         self.links.clear();
-        self.proxy_set_traps = None;
+        self.proxy_traps = None;
         self.timers.clear();
         self.unref_host = 0;
         self.constructing = None;
@@ -2349,6 +2352,7 @@ impl Heap {
         let hosted = &mut self.hosted;
         let buffers = &mut self.buffers;
         let links = &mut self.links;
+        let free_proxies = &mut self.free_proxies;
         let objects = self.objects.sweep(|rec| {
             slots.release(rec.start, rec.capacity);
             if rec.is_generator() {
@@ -2358,9 +2362,11 @@ impl Heap {
                 Kind::Host if number & buffers::TAG_MASK == 0 => hosted.release(number),
                 Kind::Host => buffers.release(number),
                 Kind::Promise => promises.release(number),
-                Kind::Proxy | Kind::Class => {}
+                Kind::Proxy => free_proxies.push(number),
+                Kind::Class => {}
             });
         });
+        live += (self.proxies.len() - self.free_proxies.len()) * size_of::<ProxyRec>();
         live += self.tasks.bytes();
         live += self.promises.bytes();
         live += self.timers.bytes();
@@ -2580,12 +2586,17 @@ impl Heap {
         if !is_obj(target) || !is_obj(handler) {
             return Err(RunError::Fault(Fault::ProxyNeedsObjects));
         }
-        let proxy_id = self.proxies.len() as u32;
-        self.proxies.push(ProxyRec {
-            target,
-            handler,
-            revoked: false,
-        });
+        let made = ProxyRec { target, handler, revoked: false };
+        let proxy_id = match self.free_proxies.pop() {
+            Some(free) => {
+                self.proxies[free as usize] = made;
+                free
+            }
+            None => {
+                self.proxies.push(made);
+                self.proxies.len() as u32 - 1
+            }
+        };
         let (start, capacity) = self.slots.alloc(0)?;
         let mut rec = ObjectRec::new(self.proxy_shape, start, capacity, NO_MADE_FUNC);
         self.links.set(&mut rec, Kind::Proxy, proxy_id);
@@ -2664,7 +2675,13 @@ impl Heap {
         if let Some(sym) = self.atom_symbol(atom) {
             return Ok(sym);
         }
-        let name = self.atoms.name(pool, atom).to_vec();
+        let name = self.atoms.name(pool, atom);
+        if name.len() <= MAX_SHORT && is_narrow(name) {
+            let mut short = [0; MAX_SHORT];
+            narrow(name, &mut short);
+            return Ok(Short::new(&short[..name.len()]).map_or(Val::str(crate::value::EMPTY), Val::short));
+        }
+        let name = name.to_vec();
         self.alloc_str(&name)
     }
 
@@ -3045,6 +3062,9 @@ impl Heap {
         // The prelude's slots are not properties: no proxy has one, and no trap sees them.
         if self.private_atoms.contains(&atom) {
             return Ok(Val::UNDEFINED);
+        }
+        if let Some(value) = self.get_trapless(pool, proxy, atom)? {
+            return Ok(value);
         }
         let prop = self.atom_to_val(pool, atom)?;
         self.pending = Some(Pending::call(self.intrinsics[PROXY_GET], proxy, &[prop, receiver]));
@@ -3820,46 +3840,54 @@ impl Heap {
         method.is_function() && !self.needs_new(method) && self.proxy_id(method).is_none()
     }
 
-    /// Post-trap `[[Get]]` invariant check (ECMAScript 10.5.8 steps 9-10) on an ordinary
-    /// non-proxy, non-host target object: what the property holds, and whether it is data,
-    /// when `result` may not stand for it.
-    pub(crate) fn check_proxy_get_invariant(
-        &mut self,
-        pool: Pool<'_>,
-        target: Val,
-        atom: u32,
-        result: Val,
-    ) -> Result<Option<(Val, bool)>, RunError> {
-        let V::Object(index) = target.unpack() else {
-            return Ok(None);
-        };
-        let rec = self.object(index)?;
-        let Some((slot, flags)) = self.shapes.property(rec.shape, atom) else {
-            return Ok(None);
-        };
-        if flags & shape::CONFIGURABLE != 0 || flags & shape::EXPORT != 0 {
-            return Ok(None);
+    /// Whether a proxy's trap for `op` may answer `answer` for property `atom` of `target`,
+    /// which is no proxy: the invariants of [[Get]], [[Set]] (a write that was done) and
+    /// [[HasProperty]] (ECMAScript 10.5.7 to 10.5.9).
+    pub(crate) fn trap_may_answer(&mut self, pool: Pool<'_>, target: Val, atom: u32, op: ProxyOp, answer: Val) -> Result<bool, RunError> {
+        if op == ProxyOp::Has && answer == Val::TRUE {
+            return Ok(true);
         }
-        let stored = self.slots.data[(rec.start + slot) as usize];
-        let bad = if flags & shape::ACCESSOR != 0 {
-            let getter = match stored.unpack() {
-                V::Array(arr) => self.elements(arr).first().copied().unwrap_or(Val::UNDEFINED),
+        let plain = target.as_object().filter(|_| self.hostless(target)).and_then(|index| self.objects.get(index)).map(|rec| rec.shape);
+        let flags = match plain {
+            Some(shape) => self.shapes.property(shape, atom).map(|(_, flags)| flags),
+            None => self.own_flags(pool, target, atom)?,
+        };
+        let Some(flags) = flags else { return Ok(true) };
+        let value = match op {
+            ProxyOp::Has => return Ok(flags & shape::CONFIGURABLE != 0 && !self.restricted(pool, target, 1)?),
+            ProxyOp::Get => answer,
+            ProxyOp::Set(value) => value,
+        };
+        if flags & (shape::CONFIGURABLE | shape::EXPORT) != 0 {
+            return Ok(true);
+        }
+        if flags & shape::ACCESSOR != 0 {
+            let which = usize::from(op != ProxyOp::Get);
+            let half = match self.own_accessor(pool, target, atom)?.map(Val::unpack) {
+                Some(V::Array(pair)) => self.elements(pair).get(which).copied().unwrap_or(Val::UNDEFINED),
                 _ => Val::UNDEFINED,
             };
-            getter == Val::UNDEFINED && result != Val::UNDEFINED
-        } else if flags & shape::WRITABLE == 0 {
-            let same = match (result.as_num(), stored.as_num()) {
-                (Some(a), Some(b)) => {
-                    (a.is_nan() && b.is_nan()) || (a == b && (a != 0.0 || a.is_sign_negative() == b.is_sign_negative()))
-                }
-                _ => strict_eq(pool, self, result, stored),
-            };
-            !same
-        } else {
-            false
+            return Ok(half != Val::UNDEFINED || (op == ProxyOp::Get && value == Val::UNDEFINED));
+        }
+        if flags & shape::WRITABLE != 0 {
+            return Ok(true);
+        }
+        let stored = self.get(pool, target, atom)?;
+        Ok(self.same_value(pool, value, stored))
+    }
+
+    /// The pair `[getter, setter]` of `target`'s own accessor `atom`.
+    fn own_accessor(&mut self, pool: Pool<'_>, target: Val, atom: u32) -> Result<Option<Val>, RunError> {
+        let holder = match target.unpack() {
+            V::Array(index) => match self.index_prop(index, atom) {
+                Some((pair, _)) => return Ok(Some(pair)),
+                None => self.array(index)?.props,
+            },
+            _ => self.as_object(pool, target)?.as_object().unwrap_or(NO_OBJECT),
         };
-        let data = flags & shape::ACCESSOR == 0;
-        Ok(bad.then_some((if data { stored } else { Val::UNDEFINED }, data)))
+        let Some(rec) = self.objects.get(holder).copied() else { return Ok(None) };
+        let slot = self.shapes.property(rec.shape, atom).filter(|(_, flags)| flags & shape::ACCESSOR != 0);
+        Ok(slot.map(|(slot, _)| self.slots.data[(rec.start + slot) as usize]))
     }
 
     /// `Object.prototype.toString` of a plain object or array. `None` when only the prelude
@@ -4382,6 +4410,9 @@ impl Heap {
 
     /// Whether `proxy` has `atom`: its trap says, which the instruction then calls.
     fn proxy_has(&mut self, pool: Pool<'_>, proxy: Val, atom: u32) -> Result<bool, RunError> {
+        if let Some(found) = self.has_trapless(pool, proxy, atom)? {
+            return Ok(found);
+        }
         let prop = self.atom_to_val(pool, atom)?;
         self.pending = Some(Pending::call(self.intrinsics[PROXY_HAS], proxy, &[prop]));
         Err(RunError::Fault(Fault::AccessorCall))

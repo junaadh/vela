@@ -1472,8 +1472,8 @@ enum AwaitingStage {
     Second { a: Option<u64>, second: bool },
     /// Converting the argument of `String(x)` / `stringOf(x)` / `templatePart(x)`.
     Text { second: bool },
-    /// Direct Proxy `[[Get]]` trap call; `target` is the captured `[[ProxyTarget]]`.
-    ProxyGet { target: Val },
+    /// Direct call of the trap for `op`; `target` is the proxy's when it began.
+    Proxy { target: Val, op: ProxyOp },
 }
 
 /// What operator `code` (`operator_operands`) wants of an object.
@@ -1500,12 +1500,13 @@ struct Awaiting {
 
 impl Awaiting {
     /// What it keeps from being collected.
-    fn values(&self) -> [Val; 3] {
-        let target = match self.stage {
-            AwaitingStage::ProxyGet { target } => target,
-            _ => Val::UNDEFINED,
+    fn values(&self) -> [Val; 4] {
+        let (target, value) = match self.stage {
+            AwaitingStage::Proxy { target, op: ProxyOp::Set(value) } => (target, value),
+            AwaitingStage::Proxy { target, .. } => (target, Val::UNDEFINED),
+            _ => (Val::UNDEFINED, Val::UNDEFINED),
         };
-        [self.method, self.this, target]
+        [self.method, self.this, target, value]
     }
 }
 
@@ -1521,13 +1522,22 @@ pub(crate) enum OpStep {
     Branch(bool),
 }
 
-/// Outcome of [`Vm::step_proxy_get`] for a `GetProp` on a Proxy with a `get` trap function.
-pub(crate) enum ProxyGetStep {
-    /// Not eligible for the direct path; fall through to `get_site` / `proxy_get`.
+/// What an instruction does to a proxy that [`Vm::step_proxy`] can do itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProxyOp {
+    Get,
+    /// A write of this value.
+    Set(Val),
+    Has,
+}
+
+/// Outcome of [`Vm::step_proxy`].
+pub(crate) enum ProxyStep {
+    /// Not eligible for the direct path: the prelude does it.
     None,
-    /// Entered the `get` trap directly; continue at `(pc, base, top)`.
+    /// Entered the trap; continue at `(pc, base, top)`.
     Entered { base: usize, top: usize, pc: usize },
-    /// Trap returned and passed the `[[Get]]` invariant check.
+    /// The result: what was read, whether there is such a property, nothing for a write.
     Value(Val),
 }
 
@@ -6358,7 +6368,7 @@ impl Vm {
                     };
                     return self.apply_operator(program.pool(), insn, a_prim, result, base, dst);
                 }
-                AwaitingStage::Result | AwaitingStage::Text { .. } | AwaitingStage::ProxyGet { .. } => {
+                AwaitingStage::Result | AwaitingStage::Text { .. } | AwaitingStage::Proxy { .. } => {
                     unreachable!("filtered above")
                 }
             }
@@ -6671,79 +6681,116 @@ impl Vm {
         Ok(OpStep::Done)
     }
 
-    /// Direct `[[Get]]` on a `Proxy` with a plain data `get` trap function and an ordinary
-    /// non-proxy, non-host target object: enters the trap directly, then checks the `[[Get]]`
-    /// invariant on return without entering `proxyGet`/`reflectGet`.
-    #[inline(never)]
+    /// [`step_proxy`](Self::step_proxy) with `key` a primitive.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn step_proxy_get(
+    pub(crate) fn step_proxy_index(
         &mut self,
         program: &Program,
         proxy: Val,
-        atom: u32,
+        key: Val,
+        op: ProxyOp,
         here: usize,
         base: usize,
         top: usize,
         limits: &Limits,
-    ) -> Result<ProxyGetStep, RunError> {
+    ) -> Result<ProxyStep, RunError> {
+        let atom = self.heap.key(program.pool(), key)?;
+        self.step_proxy(program, proxy, atom, op, here, base, top, limits)
+    }
+
+    /// `op` on property `atom` of a `Proxy` whose target is none, without the prelude: with no
+    /// trap for it, what the target answers by itself; else enters the trap, a function that is
+    /// a data property, and checks what it says when the instruction runs again.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn step_proxy(
+        &mut self,
+        program: &Program,
+        proxy: Val,
+        atom: u32,
+        op: ProxyOp,
+        here: usize,
+        base: usize,
+        top: usize,
+        limits: &Limits,
+    ) -> Result<ProxyStep, RunError> {
+        let pool = program.pool();
         let task = self.heap.tasks.running.len();
-        if let Some(Awaiting { stage: AwaitingStage::ProxyGet { target }, .. }) = self.awaiting.pop_if(|last| {
+        let scratch = (top - base - 1) as u32;
+        if let Some(Awaiting { stage: AwaitingStage::Proxy { target, op }, .. }) = self.awaiting.pop_if(|last| {
             last.task == task
                 && last.base == base
                 && last.pc == here
-                && matches!(last.stage, AwaitingStage::ProxyGet { .. })
+                && matches!(last.stage, AwaitingStage::Proxy { .. })
         }) {
             let result = self.regs.get(top - 1).copied().unwrap_or(Val::UNDEFINED);
-            let Some((held, data)) = self.heap.check_proxy_get_invariant(program.pool(), target, atom, result)? else {
-                return Ok(ProxyGetStep::Value(result));
-            };
+            let answer = if op == ProxyOp::Get { result } else { Val::bool(result.truthy()) };
+            if answer == Val::FALSE && matches!(op, ProxyOp::Set(_)) {
+                if self.sloppy_at(program, here) {
+                    return Ok(ProxyStep::Value(answer));
+                }
+            } else if self.heap.trap_may_answer(pool, target, atom, op, answer)? {
+                return Ok(ProxyStep::Value(answer));
+            }
             // The prelude says why, and throws.
-            let refuse = self.heap.intrinsics[heap::PROXY_GET_REFUSED];
-            let key = self.heap.atom_to_val(program.pool(), atom)?;
-            let scratch = (top - base - 1) as u32;
-            let args = [result, key, held, Val::bool(data)];
+            let refuse = self.heap.intrinsics[heap::TRAP_REFUSED];
+            let key = self.heap.atom_to_val(pool, atom)?;
+            let (code, value) = match op {
+                ProxyOp::Get => (0, result),
+                ProxyOp::Set(value) => (1, value),
+                ProxyOp::Has => (2, Val::UNDEFINED),
+            };
+            let args = [Val::int(code), target, key, value, answer];
             let (base, top, pc) = self.enter_spread(program, refuse, Val::UNDEFINED, &args, base, top, here, scratch, limits)?;
-            return Ok(ProxyGetStep::Entered { base, top, pc });
+            return Ok(ProxyStep::Entered { base, top, pc });
         }
         let Some((target, handler)) = self.heap.proxy_record(proxy) else {
-            return Ok(ProxyGetStep::None);
+            return Ok(ProxyStep::None);
         };
         if handler == Val::NULL || self.heap.is_private_atom(atom) {
-            return Ok(ProxyGetStep::None);
+            return Ok(ProxyStep::None);
         }
-        let V::Object(target_idx) = target.unpack() else {
-            return Ok(ProxyGetStep::None);
+        let name = match op {
+            ProxyOp::Get => value::GET,
+            ProxyOp::Set(_) => value::SET,
+            ProxyOp::Has => self.heap.proxy_trap_atoms(pool)[2],
         };
-        let Some(target_rec) = self.heap.objects.get(target_idx) else {
-            return Ok(ProxyGetStep::None);
+        let trap = match self.heap.shared_data(handler, name)? {
+            None => self.heap.data_get_readonly(handler, name),
+            known => {
+                if op == ProxyOp::Get
+                    && known.is_some_and(Val::is_nullish)
+                    && let Some(value) = self.heap.shared_data(target, atom)?
+                {
+                    return Ok(ProxyStep::Value(value));
+                }
+                known.filter(|trap| !trap.is_nullish())
+            }
+        };
+        let Some(trap) = trap else {
+            let answer = match op {
+                ProxyOp::Get => self.heap.get_trapless(pool, proxy, atom)?,
+                ProxyOp::Has => self.heap.has_trapless(pool, proxy, atom)?.map(Val::bool),
+                ProxyOp::Set(value) => self.heap.try_proxy_set_trapless(pool, proxy, atom, value)?.then_some(Val::TRUE),
+            };
+            return Ok(answer.map_or(ProxyStep::None, ProxyStep::Value));
         };
         // The global object's properties are not all in its structure.
-        if target_rec.is_proxy() || target_rec.is_host() || self.heap.is_global_object(target) {
-            return Ok(ProxyGetStep::None);
+        if self.heap.proxy_id(target).is_some() || self.heap.is_global_object(target) || !self.heap.enterable(trap) {
+            return Ok(ProxyStep::None);
         }
-        if self.heap.proxy_id(handler).is_some() {
-            return Ok(ProxyGetStep::None);
-        }
-        let Some(trap) = self.heap.data_get_readonly(handler, value::GET) else {
-            return Ok(ProxyGetStep::None);
-        };
-        if !self.heap.enterable(trap) {
-            return Ok(ProxyGetStep::None);
-        }
-        let prop = self.heap.atom_to_val(program.pool(), atom)?;
+        let prop = self.heap.atom_to_val(pool, atom)?;
         self.fault_pc = here;
-        let scratch = (top - base - 1) as u32;
-        let (new_base, new_top, entry) =
-            self.enter_spread(program, trap, handler, &[target, prop, proxy], base, top, here, scratch, limits)?;
-        self.awaiting.push(Awaiting {
-            task,
-            base,
-            pc: here,
-            stage: AwaitingStage::ProxyGet { target },
-            method: trap,
-            this: handler,
-        });
-        Ok(ProxyGetStep::Entered { base: new_base, top: new_top, pc: entry })
+        let entered = match op {
+            ProxyOp::Get => self.enter_spread(program, trap, handler, &[target, prop, proxy], base, top, here, scratch, limits),
+            ProxyOp::Set(value) => {
+                self.enter_spread(program, trap, handler, &[target, prop, value, proxy], base, top, here, scratch, limits)
+            }
+            ProxyOp::Has => self.enter_spread(program, trap, handler, &[target, prop], base, top, here, scratch, limits),
+        };
+        let (new_base, new_top, entry) = entered?;
+        self.awaiting.push(Awaiting { task, base, pc: here, stage: AwaitingStage::Proxy { target, op }, method: trap, this: handler });
+        Ok(ProxyStep::Entered { base: new_base, top: new_top, pc: entry })
     }
 
     /// The getter or setter call a failed property access needs, when that is why it
@@ -9069,13 +9116,13 @@ impl Vm {
                         Some(value) => value,
                         None => {
                             if !site.new_prototype {
-                                match self.step_proxy_get(program, target, site.atom, here, base, top, &limits)? {
-                                    ProxyGetStep::None => {}
-                                    ProxyGetStep::Value(got) => {
+                                match self.step_proxy(program, target, site.atom, ProxyOp::Get, here, base, top, &limits)? {
+                                    ProxyStep::None => {}
+                                    ProxyStep::Value(got) => {
                                         r!(dst) = got;
                                         continue;
                                     }
-                                    ProxyGetStep::Entered { base: b, top: t, pc: entry } => {
+                                    ProxyStep::Entered { base: b, top: t, pc: entry } => {
                                         tick!();
                                         (base, top, pc) = (b, t, entry);
                                         continue;

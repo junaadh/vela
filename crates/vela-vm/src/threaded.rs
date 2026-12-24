@@ -828,6 +828,28 @@ macro_rules! handler {
             // its getter or setter. Entered here, without leaving the handlers (the
             // `Vm`'s `catch` would do the same, after unwinding out of them). The result
             // lands in `dst`; a setter's in a scratch register.
+            /// After `step` of an instruction on a proxy: goes on when it is done or entered a
+            /// trap, falls through when the prelude does it.
+            macro_rules! proxy_step {
+                ($d step:expr, $d got:ident => $d done:expr) => {
+                    match $d step {
+                        Ok(crate::ProxyStep::None) => {}
+                        Ok(crate::ProxyStep::Value($d got)) => {
+                            $d done;
+                            safepoint!();
+                            next!($pc + 1)
+                        }
+                        Ok(crate::ProxyStep::Entered { base, top, pc: entry }) => {
+                            spend_here!();
+                            $cx.base = base;
+                            $cx.top = top;
+                            refresh!();
+                            next!(entry)
+                        }
+                        Err(error) => fail!(error),
+                    }
+                };
+            }
             macro_rules! accessor_or_fail {
                 ($d error:expr, $d dst:expr) => {{
                     accessor_or_fail!($d error, $d dst, $pc + 1)
@@ -2544,6 +2566,12 @@ handler! {
         };
         let target = r!(s.obj);
         let pool = cx.program.pool();
+        if !s.new_prototype && cx.vm.heap.proxy_id(target).is_some() {
+            proxy_step!(
+                cx.vm.step_proxy(cx.program, target, s.atom, crate::ProxyOp::Get, pc, cx.base, cx.top, &cx.limits),
+                got => w!(dst, got)
+            )
+        }
         // A function's property, or a string's, an array's or a number's inherited one; or a
         // getter that is a built-in.
         let mut value = cx.vm.heap.value_cached(target, s.ic);
@@ -2566,7 +2594,9 @@ handler! {
                     }
                 }
                 None => {
-                    if let Some(ic) = cx.vm.heap.site_ic(pool, target, s.atom) {
+                    if cx.vm.heap.proxy_id(target).is_none()
+                        && let Some(ic) = cx.vm.heap.site_ic(pool, target, s.atom)
+                    {
                         cx.vm.cache(site as usize, ic);
                     }
                 }
@@ -2575,24 +2605,6 @@ handler! {
         let value = match value {
             Some(value) => value,
             None => {
-                if !s.new_prototype {
-                    match cx.vm.step_proxy_get(cx.program, target, s.atom, pc, cx.base, cx.top, &cx.limits) {
-                        Ok(crate::ProxyGetStep::None) => {}
-                        Ok(crate::ProxyGetStep::Value(got)) => {
-                            w!(dst, got);
-                            safepoint!();
-                            next!(pc + 1)
-                        }
-                        Ok(crate::ProxyGetStep::Entered { base, top, pc: entry }) => {
-                            spend_here!();
-                            cx.base = base;
-                            cx.top = top;
-                            refresh!();
-                            next!(entry)
-                        }
-                        Err(error) => fail!(error),
-                    }
-                }
                 match cx.vm.heap.get_site(pool, target, s) {
                     Ok(value) => value,
                     Err(error) => accessor_or_fail!(error, u32::from(dst)),
@@ -2779,6 +2791,12 @@ handler! {
             fail!(RunError::Fault(Fault::SiteRange))
         };
         let (target, value) = (r!(s.obj), r!(src));
+        if cx.vm.heap.proxy_id(target).is_some() {
+            proxy_step!(
+                cx.vm.step_proxy(cx.program, target, s.atom, crate::ProxyOp::Set(value), pc, cx.base, cx.top, &cx.limits),
+                _done => {}
+            )
+        }
         let ic = match cx.vm.heap.set(cx.program.pool(), target, s.atom, value) {
             Ok(ic) => ic,
             Err(error) => {
@@ -2832,6 +2850,11 @@ handler! {
                 Ok(key) => key,
                 Err(error) => fail!(error),
             };
+        } else if cx.vm.heap.proxy_id(target).is_some() {
+            proxy_step!(
+                cx.vm.step_proxy_index(cx.program, target, key, crate::ProxyOp::Get, pc, cx.base, cx.top, &cx.limits),
+                got => w!(dst, got)
+            )
         }
         let found = cx.vm.heap.get_index(pool, target, key);
         match found {
@@ -2856,6 +2879,11 @@ handler! {
                 Ok(key) => key,
                 Err(error) => fail!(error),
             };
+        } else if cx.vm.heap.proxy_id(target).is_some() {
+            proxy_step!(
+                cx.vm.step_proxy_index(cx.program, target, key, crate::ProxyOp::Set(value), pc, cx.base, cx.top, &cx.limits),
+                _done => {}
+            )
         }
         let set = cx.vm.heap.set_index(pool, target, key, value);
         if let Err(error) = set {
@@ -2893,6 +2921,11 @@ handler! {
                 Ok(key) => key,
                 Err(error) => fail!(error),
             };
+        } else if cx.vm.heap.proxy_id(target).is_some() {
+            proxy_step!(
+                cx.vm.step_proxy_index(cx.program, target, key, crate::ProxyOp::Has, pc, cx.base, cx.top, &cx.limits),
+                got => w!(dst, got)
+            )
         }
         let found = cx
             .vm

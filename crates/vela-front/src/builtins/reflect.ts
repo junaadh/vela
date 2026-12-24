@@ -8,17 +8,46 @@ function reflectTarget(target: unknown, method: string): object {
   return target as object;
 }
 
-// A `get` trap gave `result` for a property that can only be `value`, or without a getter `undefined`.
-function proxyGetRefused(result: unknown, key: PropertyKey, value: unknown, data: boolean): never {
+// Throws because a trap may not say what it did of `key` in the proxy's `target`: `get` (`op`
+// 0) gave `value`, `set` (1) of `value` or `has` (2) gave `answer`.
+function trapAnswerRefused(op: number, target: object, key: PropertyKey, value: unknown, answer: boolean): never {
+  if (op === 1 && !answer) trapFalsish("set", key);
+  const fixed = ownDescriptor(target, key);
+  const name = "'" + shownText(key) + "'";
+  if (op === 2) {
+    throw new TypeError(
+      "'has' on proxy: trap returned falsish for property " + name + (fixed !== undefined && !fixed.configurable
+        ? " which exists in the proxy target as non-configurable"
+        : " but the proxy target is not extensible"),
+    );
+  }
+  const data = fixed !== undefined && "value" in fixed;
+  if (op === 1) {
+    throw new TypeError(
+      "'set' on proxy: trap returned truish for property " + name + " which exists in the proxy target as a non-configurable and non-writable " +
+        (data ? "data property with a different value" : "accessor property without a setter"),
+    );
+  }
   throw new TypeError(
-    "'get' on proxy: property '" + shownText(key) + (data
-      ? "' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '" +
-        shownReceiver(value) + "' but got '" + shownReceiver(result) + "')"
-      : "' is a non-configurable accessor property on the proxy target and does not have a getter function, but the trap did not return 'undefined' (got '" +
-        shownReceiver(result) + "')"),
+    "'get' on proxy: property " + name + (data
+      ? " is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '" +
+        shownReceiver(fixed.value) + "' but got '" + shownReceiver(value) + "')"
+      : " is a non-configurable accessor property on the proxy target and does not have a getter function, but the trap did not return 'undefined' (got '" +
+        shownReceiver(value) + "')"),
   );
 }
-__vela_native("setIntrinsic", 120, proxyGetRefused);
+__vela_native("setIntrinsic", 120, trapAnswerRefused);
+
+// The descriptor of `key` in a proxy's `target` when it is not configurable: only such a
+// property binds what a trap may say. Few are, so mostly no descriptor is made.
+function fixedDescriptor(target: object, key: PropertyKey): PropertyDescriptor | undefined {
+  if (__vela_native("proxyRecord", target) === undefined) {
+    const flags = __vela_native("propertyFlags", target, key);
+    if (flags < 0 || (flags & 4) !== 0) return undefined;
+  }
+  const own = ownDescriptor(target, key);
+  return own !== undefined && !own.configurable ? own : undefined;
+}
 
 // OrdinaryGet with a receiver: the getter found up the chain runs on `receiver`.
 function reflectGet(target: object, key: PropertyKey, receiver: unknown): unknown {
@@ -34,11 +63,11 @@ function reflectGet(target: object, key: PropertyKey, receiver: unknown): unknow
       }
       if (typeof trap !== "function") trapRefused(trap, handler, "get");
       const result = __vela_call(trap, handler, inner, key, receiver);
-      const fixed = ownDescriptor(inner, key);
-      if (fixed && !fixed.configurable) {
+      const fixed = fixedDescriptor(inner, key);
+      if (fixed !== undefined) {
         if ("value" in fixed ? !fixed.writable && !Object.is(result, fixed.value)
             : fixed.get === undefined && result !== undefined) {
-          proxyGetRefused(result, key, fixed.value, "value" in fixed);
+          trapAnswerRefused(0, inner, key, result, true);
         }
       }
       return result;
@@ -90,10 +119,10 @@ function reflectSet(target: object, key: PropertyKey, value: unknown, receiver: 
       }
       if (typeof trap !== "function") trapRefused(trap, handler, "set");
       if (!__vela_call(trap, handler, inner, key, value, receiver)) return strict ? trapFalsish("set", key) : false;
-      const fixed = ownDescriptor(inner, key);
-      if (fixed && !fixed.configurable) {
+      const fixed = fixedDescriptor(inner, key);
+      if (fixed !== undefined) {
         if ("value" in fixed ? !fixed.writable && !Object.is(value, fixed.value) : fixed.set === undefined) {
-          throw new TypeError("Invalid proxy write to a fixed property");
+          trapAnswerRefused(1, inner, key, value, true);
         }
       }
       return true;
@@ -171,8 +200,8 @@ function proxyHas(this: object, key: PropertyKey): boolean {
   if (trap === undefined || trap === null) return key in target;
   if (typeof trap !== "function") trapRefused(trap, handler, "has");
   if (__vela_call(trap, handler, target, key)) return true;
-  const old = ownDescriptor(target, key);
-  if (old && (!old.configurable || !extensible(target))) throw new TypeError("Missing required proxy property");
+  const flags = ownFlags(target, key);
+  if (flags >= 0 && ((flags & 4) === 0 || !extensible(target))) trapAnswerRefused(2, target, key, undefined, false);
   return false;
 }
 __vela_native("setIntrinsic", 39, proxyHas);

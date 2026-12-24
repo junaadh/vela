@@ -1537,6 +1537,12 @@ fn typed_array_elements_are_defined_as_nodes() {
     fixture_agrees("typed_define", include_str!("fixtures/typed_define.txt"));
 }
 
+/// Reads, writes and `in` of proxies, with and without traps. The expected output is Node's.
+#[test]
+fn proxies_are_nodes() {
+    fixture_agrees("proxy_paths", include_str!("fixtures/proxy_paths.txt"));
+}
+
 /// A bound function's own properties are made when they are first used. The expected output is
 /// Node's.
 #[test]
