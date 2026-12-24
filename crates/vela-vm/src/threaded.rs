@@ -236,26 +236,26 @@ fn enter_with(
     let (caller, callee) = vm.regs.get_mut(base..new_top)?.split_at_mut_checked(top - base)?;
     let (callee_params, rest) = callee.split_at_mut_checked(params)?;
     let callee_locals = rest.get_mut(..locals)?;
-    if caps.len() > locals || argv.iter().take(params).any(|&slot| slot as usize >= caller.len()) {
-        return None;
-    }
-    // Room for the frame is the last thing checked: from here on nothing can fail.
+    // Nothing here changes what the caller has: `enter`, on a `None` further down, does it
+    // all again. So each slot is checked as it is written, in one pass.
+    let (cells, unset) = callee_locals.split_at_mut_checked(caps.len())?;
     // Not `fill`: with an 8-byte `Val`, LLVM makes that a `memset_pattern16` call, and
     // the call gives this handler a stack frame. A conditional store is no memset.
-    for reg in callee_locals.iter_mut() {
+    for reg in unset {
         if *reg != Val::UNINIT {
             *reg = Val::UNINIT;
         }
     }
-    for (reg, &cell) in callee_locals.iter_mut().zip(caps) {
+    for (reg, &cell) in cells.iter_mut().zip(caps) {
         *reg = Val::cell(cell);
     }
-    for (i, reg) in callee_params.iter_mut().enumerate() {
-        // A store in each arm, not one store of a merged value: merged, LLVM builds the
-        // value on the stack. The slot is in range, checked above.
-        match argv.get(i).and_then(|&slot| caller.get(slot as usize)) {
-            Some(arg) => *reg = *arg,
-            None => *reg = Val::UNDEFINED,
+    let (passed, missing) = callee_params.split_at_mut(argv.len().min(params));
+    for (reg, &slot) in passed.iter_mut().zip(argv) {
+        *reg = *caller.get(slot as usize)?;
+    }
+    for reg in missing {
+        if *reg != Val::UNDEFINED {
+            *reg = Val::UNDEFINED;
         }
     }
     vm.frames

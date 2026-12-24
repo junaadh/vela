@@ -487,6 +487,7 @@ pub(crate) struct Site {
     pub ic: crate::heap::Ic,
 }
 
+/// 32 bytes, as a call reads it by index and half a cache line holds it.
 #[derive(Clone, Copy)]
 pub(crate) struct FuncInfo {
     pub entry: u32,
@@ -502,15 +503,25 @@ pub(crate) struct FuncInfo {
     pub frame: u32,
     /// It reads its callee (`Insn::Callee`): calls set `Vm::callee` for it.
     pub callee: bool,
-    /// The captured cell that holds a derived constructor's parent, when it captured one.
-    pub parent_cell: Option<u32>,
+    /// The captured cell that holds a derived constructor's parent ([Self::parent_cell]),
+    /// or [Self::NO_PARENT].
+    parent: u32,
     /// A default constructor that only calls its parent. The arguments wait where its frame
     /// ends, which is where the parent's go, and its parameter says how many: no array of
     /// them is made.
     pub forwarding: bool,
 }
 
+const _: () = assert!(size_of::<FuncInfo>() == 32);
+
 impl FuncInfo {
+    const NO_PARENT: u32 = u32::MAX;
+
+    /// The captured cell that holds a derived constructor's parent, when it captured one.
+    pub(crate) fn parent_cell(&self) -> Option<u32> {
+        (self.parent != Self::NO_PARENT).then_some(self.parent)
+    }
+
     /// Has a call clear all the function's variables.
     pub(crate) fn clear_variables(&mut self) {
         self.cleared = self.cleared.max(self.locals);
@@ -522,7 +533,7 @@ impl FuncInfo {
 
     /// One left for later. Its `callee` has calls take the path that looks for that.
     fn later(function: &Function) -> Self {
-        Self { entry: Self::LATER, locals: 0, cleared: 0, captures: function.captures, params: 0, rest: false, frame: 0, callee: true, parent_cell: function.parent_cell, forwarding: function.forwarding }
+        Self { entry: Self::LATER, locals: 0, cleared: 0, captures: function.captures, params: 0, rest: false, frame: 0, callee: true, parent: function.parent_cell.unwrap_or(Self::NO_PARENT), forwarding: function.forwarding }
     }
 }
 
@@ -1215,7 +1226,7 @@ impl Lowered {
             }
             out.bool(f.rest);
             out.bool(f.callee);
-            out.u32(f.parent_cell.unwrap_or(u32::MAX));
+            out.u32(f.parent);
             out.bool(f.forwarding);
         }
         // Sources: each distinct text once.
@@ -1308,9 +1319,9 @@ impl Lowered {
             let [entry, locals, cleared, captures, params, frame] =
                 [input.u32()?, input.u32()?, input.u32()?, input.u32()?, input.u32()?, input.u32()?];
             let (rest, callee) = (input.bool()?, input.bool()?);
-            let parent_cell = Some(input.u32()?).filter(|&cell| cell != u32::MAX);
+            let parent = input.u32()?;
             let forwarding = input.bool()?;
-            Some(FuncInfo { entry, locals, cleared, captures, params, frame, rest, callee, parent_cell, forwarding })
+            Some(FuncInfo { entry, locals, cleared, captures, params, frame, rest, callee, parent, forwarding })
         })?;
         // Borrowed: read as text only where a function's source is asked for.
         let texts: Vec<&'static [u8]> = input.list(|input| {
@@ -1949,7 +1960,7 @@ impl<'a> FunctionLowering<'a> {
             captures: self.function.captures,
             params: self.function.blocks[0].params.len() as u32,
             rest: self.function.rest,
-            parent_cell: self.function.parent_cell,
+            parent: self.function.parent_cell.unwrap_or(FuncInfo::NO_PARENT),
             forwarding: self.function.forwarding,
             frame: self.temp + 1,
             callee: self

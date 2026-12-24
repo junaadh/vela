@@ -5278,7 +5278,7 @@ impl Vm {
         if !info.forwarding {
             return None;
         }
-        let cell = *self.heap.captures(rec)?.get(info.parent_cell? as usize)?;
+        let cell = *self.heap.captures(rec)?.get(info.parent_cell()? as usize)?;
         let parent = *self.heap.cells.get(cell)?;
         self.function(self.heap.constructor(parent).unwrap_or(parent)).map(|_| parent)
     }
@@ -5301,7 +5301,7 @@ impl Vm {
         let V::Closure(index) = ctor.unpack() else { return };
         let Some(rec) = self.heap.closure(index) else { return };
         let Some(info) = self.func_info(program, rec.func) else { return };
-        let Some(capture) = info.parent_cell else { return };
+        let Some(capture) = info.parent_cell() else { return };
         let Some(&cell) = self.heap.captures(rec).and_then(|cells| cells.get(capture as usize)) else { return };
         if let Some(slot) = self.heap.cell_mut(cell) {
             *slot = parent;
@@ -7941,7 +7941,7 @@ impl Vm {
             .filter(|name| name != "<anonymous>");
         let is_derived = local
             .and_then(|l| program.funcs.get(l as usize))
-            .is_some_and(|info| info.get().parent_cell.is_some());
+            .is_some_and(|info| info.get().parent_cell().is_some());
         let label = raw.function_name.as_deref().unwrap_or("");
         // A CommonJS module's own code, which Node shows as a method without a name.
         let (label, module) = match label {
