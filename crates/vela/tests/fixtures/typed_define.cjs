@@ -1,0 +1,5 @@
+const t=(f)=>{try{console.log(f())}catch(e){console.log(e.name+': '+e.message)}};
+const u=()=>new Uint8Array([7,8]);
+for(const k of [0,'0','1',2,-1,'-0',1.5,'1.0','NaN','Infinity','x']) for(const d of [{value:9},{value:9,configurable:false},{value:9,enumerable:false},{writable:false},{get(){}},{},{value:9,writable:true,enumerable:true,configurable:true},{value:{valueOf(){return 3}}}]) { t(()=>{const a=u();const r=Object.defineProperty(a,k,d);return [a[k],Object.keys(a)]}); t(()=>{const a=u();return [Reflect.defineProperty(a,k,d),a[k],Object.keys(a).length]}); }
+t(()=>Object.defineProperty(new BigInt64Array(1),0,{value:1}));t(()=>Reflect.defineProperty(new BigInt64Array(1),0,{value:1}));t(()=>Object.defineProperties(u(),{0:{value:1},1:{value:2}}));t(()=>Object.defineProperty(Object.preventExtensions(u()),0,{value:1}));
+const view=u();const s=Symbol('0'),n=Symbol('5');console.log(view[s],view[n],s in view,n in view);view[s]='x';view[n]='y';console.log(view,view[s],view[n],Object.getOwnPropertySymbols(view));

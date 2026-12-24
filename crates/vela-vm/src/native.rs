@@ -264,6 +264,7 @@ natives! {
     VIEW_SHOW = "viewShow",
     VIEW_HAS_BUFFER = "viewHasBuffer",
     TYPED_SET = "typedSet",
+    TYPED_INDEX = "typedIndex",
     TYPED_COPY = "typedCopy",
     TYPED_FILL = "typedFill",
     TYPED_SORT = "typedSort",
@@ -869,6 +870,17 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
                 heap.typed_put(arg(0), index, elem);
             }
             Ok(Val::UNDEFINED)
+        }
+        // Which element of typed array `arg(0)` key `arg(1)` names: -1 for a number that is none,
+        // `undefined` for any other key or target.
+        id::TYPED_INDEX => {
+            if heap.typed_array(arg(0)).is_none() {
+                return Ok(Val::UNDEFINED);
+            }
+            let atom = heap.key(pool, arg(1))?;
+            Ok(heap.typed_index(pool, arg(0), atom).map_or(Val::UNDEFINED, |n| {
+                Val::num(if heap.typed_has(arg(0), n) { n } else { -1.0 })
+            }))
         }
         id::TYPED_COPY => {
             let [from, to, count] = [num(heap, 1)?, num(heap, 3)?, num(heap, 4)?].map(|n| n as u32);

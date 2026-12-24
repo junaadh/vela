@@ -214,6 +214,8 @@ function defineOwn(value: object, key: PropertyKey, desc: PropertyDescriptor, st
       ordinaryDefine(value, key, desc);
       return true;
     }
+    const index = __vela_native("typedIndex", value, key);
+    if (index !== undefined) return defineTypedElement(value, key, index, desc, false);
     try {
       ordinaryDefine(value, key, desc);
       return true;
@@ -314,8 +316,32 @@ function defineLength(array: unknown[], descriptor: PropertyDescriptor): boolean
   return true;
 }
 
+// A typed array's [[DefineOwnProperty]] of element `index`, below 0 for a number that is none:
+// elements keep their attributes. Whether it was allowed, or with `strict` the error.
+function defineTypedElement(target: object, key: PropertyKey, index: number, descriptor: PropertyDescriptor, strict: boolean): boolean {
+  if (index < 0) {
+    if (strict) throw new TypeError("Invalid typed array index");
+    return false;
+  }
+  const changes = "get" in descriptor || "set" in descriptor ||
+    ("configurable" in descriptor && !descriptor.configurable) ||
+    ("enumerable" in descriptor && !descriptor.enumerable) ||
+    ("writable" in descriptor && !descriptor.writable);
+  if (changes) {
+    if (strict) throw new TypeError("Cannot redefine property: " + shownText(key));
+    return false;
+  }
+  if ("value" in descriptor) (target as Properties)[index] = descriptor.value;
+  return true;
+}
+
 function ordinaryDefine<T>(target: T, key: PropertyKey, descriptor: PropertyDescriptor): T {
   if (key === "length" && __vela_native("arrayItself", target) && defineLength(target, descriptor)) {
+    return target;
+  }
+  const index = __vela_native("typedIndex", target, key);
+  if (index !== undefined) {
+    defineTypedElement(target as object, key, index, descriptor, true);
     return target;
   }
   const old = __vela_native("propertyFlags", target, key);

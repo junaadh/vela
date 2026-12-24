@@ -1278,6 +1278,9 @@ impl Heap {
     /// prototype answers; `None` for anything else.
     pub(crate) fn typed_index(&self, pool: Pool<'_>, target: Val, atom: u32) -> Option<f64> {
         self.typed_array(target)?;
+        if self.atom_symbol(atom).is_some() {
+            return None;
+        }
         canonical_number(self.atoms.name(pool, atom))
     }
 

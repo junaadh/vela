@@ -246,6 +246,7 @@ declare function __vela_native(name: "viewOffset", value: unknown): number;
 declare function __vela_native(name: "viewLength", value: unknown): number;
 declare function __vela_native(name: "viewShow", value: unknown): void;
 declare function __vela_native(name: "viewHasBuffer", value: unknown): boolean;
+declare function __vela_native(name: "typedIndex", target: unknown, key: PropertyKey): number | undefined;
 declare function __vela_native(name: "typedSet", target: unknown, index: unknown, value: number): void;
 declare function __vela_native(name: "typedCopy", source: unknown, from: number, target: unknown, to: number, count: number): void;
 declare function __vela_native(name: "typedFill", target: unknown, value: number, start: number, end: number): void;

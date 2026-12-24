@@ -1,0 +1,182 @@
+[ 9, [ '0', '1' ] ]
+[ true, 9, 2 ]
+TypeError: Cannot redefine property: 0
+[ false, 7, 2 ]
+TypeError: Cannot redefine property: 0
+[ false, 7, 2 ]
+TypeError: Cannot redefine property: 0
+[ false, 7, 2 ]
+TypeError: Cannot redefine property: 0
+[ false, 7, 2 ]
+[ 7, [ '0', '1' ] ]
+[ true, 7, 2 ]
+[ 9, [ '0', '1' ] ]
+[ true, 9, 2 ]
+[ 3, [ '0', '1' ] ]
+[ true, 3, 2 ]
+[ 9, [ '0', '1' ] ]
+[ true, 9, 2 ]
+TypeError: Cannot redefine property: 0
+[ false, 7, 2 ]
+TypeError: Cannot redefine property: 0
+[ false, 7, 2 ]
+TypeError: Cannot redefine property: 0
+[ false, 7, 2 ]
+TypeError: Cannot redefine property: 0
+[ false, 7, 2 ]
+[ 7, [ '0', '1' ] ]
+[ true, 7, 2 ]
+[ 9, [ '0', '1' ] ]
+[ true, 9, 2 ]
+[ 3, [ '0', '1' ] ]
+[ true, 3, 2 ]
+[ 9, [ '0', '1' ] ]
+[ true, 9, 2 ]
+TypeError: Cannot redefine property: 1
+[ false, 8, 2 ]
+TypeError: Cannot redefine property: 1
+[ false, 8, 2 ]
+TypeError: Cannot redefine property: 1
+[ false, 8, 2 ]
+TypeError: Cannot redefine property: 1
+[ false, 8, 2 ]
+[ 8, [ '0', '1' ] ]
+[ true, 8, 2 ]
+[ 9, [ '0', '1' ] ]
+[ true, 9, 2 ]
+[ 3, [ '0', '1' ] ]
+[ true, 3, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+[ 9, [ '0', '1' ] ]
+[ true, 9, 2 ]
+[ 9, [ '0', '1' ] ]
+[ true, 9, 2 ]
+[ 9, [ '0', '1' ] ]
+[ true, 9, 2 ]
+[ undefined, [ '0', '1' ] ]
+[ true, undefined, 2 ]
+[ undefined, [ '0', '1' ] ]
+[ true, undefined, 2 ]
+[ undefined, [ '0', '1' ] ]
+[ true, undefined, 2 ]
+[ 9, [ '0', '1', '1.0' ] ]
+[ true, 9, 3 ]
+[ { valueOf: [Function: valueOf] }, [ '0', '1' ] ]
+[ true, { valueOf: [Function: valueOf] }, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+TypeError: Invalid typed array index
+[ false, undefined, 2 ]
+[ 9, [ '0', '1' ] ]
+[ true, 9, 2 ]
+[ 9, [ '0', '1' ] ]
+[ true, 9, 2 ]
+[ 9, [ '0', '1' ] ]
+[ true, 9, 2 ]
+[ undefined, [ '0', '1' ] ]
+[ true, undefined, 2 ]
+[ undefined, [ '0', '1' ] ]
+[ true, undefined, 2 ]
+[ undefined, [ '0', '1' ] ]
+[ true, undefined, 2 ]
+[ 9, [ '0', '1', 'x' ] ]
+[ true, 9, 3 ]
+[ { valueOf: [Function: valueOf] }, [ '0', '1' ] ]
+[ true, { valueOf: [Function: valueOf] }, 2 ]
+TypeError: Cannot convert 1 to a BigInt
+TypeError: Cannot convert 1 to a BigInt
+Uint8Array(2) [ 1, 2 ]
+Uint8Array(2) [ 1, 8 ]
+undefined undefined false false
+Uint8Array(2) [ 7, 8, Symbol(0): 'x', Symbol(5): 'y' ] x y [ Symbol(0), Symbol(5) ]
