@@ -11160,6 +11160,9 @@ impl<'a> Builder<'a> {
                     return Err(self.error(name, "__vela_native needs a literal name"));
                 };
                 let native = native.value.to_string_lossy().into_owned();
+                if native == "callee" {
+                    return Ok(self.value(Op::Callee, Type::Value));
+                }
                 let args = self.arguments(rest)?;
                 Ok(self.value(Op::Native { name: native, args }, Type::Value))
             }

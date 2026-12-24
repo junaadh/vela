@@ -71,11 +71,6 @@ __vela_native("setIntrinsic", 100, dateGuard);
 __vela_native("setIntrinsic", 101, dateValue);
 __vela_native("setIntrinsic", 103, ""[Symbol.iterator]());
 __vela_native("setIntrinsic", 104, flatten);
-// Template closures for `bind`: one to construct, one not.
-const boundCtorTemplate = __vela_call(Function.prototype.bind, function () {});
-const boundArrowTemplate = __vela_call(Function.prototype.bind, () => undefined);
-__vela_native("setIntrinsic", 105, boundCtorTemplate);
-__vela_native("setIntrinsic", 106, boundArrowTemplate);
 __vela_native("setIntrinsic", 107, setArrayLength);
 __vela_native("setIntrinsic", 108, primitiveSlot);
 __vela_native("setIntrinsic", 109, regexpMatcher);
@@ -166,8 +161,8 @@ const directFunctions: unknown[] = [
   Function.prototype.apply,
   Reflect.apply,
   // The two functions `bind` makes closures of: one to construct, one not.
-  boundCtorTemplate,
-  boundArrowTemplate,
+  boundConstructor,
+  boundArrow,
   Object.getOwnPropertyDescriptor(Map.prototype, "size")?.get,
   Object.getOwnPropertyDescriptor(Set.prototype, "size")?.get,
   argumentsObject,

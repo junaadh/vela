@@ -345,9 +345,6 @@ pub(crate) const FUNCTION_HAS_INSTANCE: usize = 24;
 /// The prelude's `instanceOfCall`: calls a class's own `[Symbol.hasInstance]`.
 pub(crate) const INSTANCE_OF_CALL: usize = 25;
 pub(crate) const HAS_INSTANCE_SYMBOL: usize = 26;
-/// The private name a bound function keeps an array under: its target, its `this`, then its
-/// first arguments.
-pub(crate) const BOUND_TARGET: usize = 27;
 /// Errors' own `stack` accessor, and the private names behind it: the frames, until the
 /// first read makes the "Name: message" header and keeps the text under the other.
 pub(crate) const STACK_GETTER: usize = 28;
@@ -572,8 +569,8 @@ const PLAIN_STRING_ITERATOR: usize = 103;
 /// The prelude's `flatten`.
 const FLATTEN: usize = 104;
 /// Template closures for `Function.prototype.bind`: constructible and non-constructible.
-const BOUND_CTOR_TEMPLATE: usize = 105;
-const BOUND_ARROW_TEMPLATE: usize = 106;
+const BOUND_CONSTRUCTOR: usize = 105;
+const BOUND_ARROW: usize = 106;
 /// The prelude's `setArrayLength`.
 const SET_ARRAY_LENGTH: usize = 107;
 /// `RegExp` and its `get [Symbol.species]`, for `split` with a plain RegExp.
@@ -640,6 +637,7 @@ impl std::ops::DerefMut for Intrinsics {
 
 /// No object, where an object index is optional.
 pub(crate) const NO_OBJECT: u32 = u32::MAX;
+pub(crate) const NO_ARRAY: u32 = u32::MAX;
 
 /// What JavaScript sees of a function as a value, from the program.
 #[derive(Clone, Debug)]
@@ -899,6 +897,9 @@ pub(crate) struct ClosureRec {
     pub caps_start: u32,
     pub caps_len: u32,
     pub caps_capacity: u32,
+    /// The array `[target, thisArg, name, length, ...bound]` of a function `Heap::bind_function` made,
+    /// else `NO_ARRAY`.
+    pub bound: u32,
     /// The `vm` context active when this closure was made, or `undefined` for the main realm.
     pub realm: crate::value::Val,
 }
@@ -1060,8 +1061,9 @@ pub(crate) struct Heap {
     array_iteration: Option<ArrayIteration>,
     /// See [Heap::plain_array_text].
     array_text_guard: Option<ArrayText>,
-    /// What `bind` copies, for an arrow and for a constructor (see `BoundTemplate`).
-    bound_templates: [Option<direct::BoundTemplate>; 2],
+    /// The shape of the last function `bind` was called on, and the slots there of its
+    /// `name` and `length`, both data.
+    bind_shape: (u32, u32, u32),
     /// See [Heap::set_iterates_plainly].
     set_iteration: Option<CollectionIteration>,
     /// See [Heap::map_iterates_plainly].
@@ -1405,7 +1407,7 @@ impl Heap {
         *self.intrinsics = [Val::UNDEFINED; INTRINSICS];
         self.array_iteration = None;
         self.array_text_guard = None;
-        self.bound_templates = [None; 2];
+        self.bind_shape = (NO_SHAPE, 0, 0);
         self.set_iteration = None;
         self.map_iteration = None;
         self.string_iteration = None;
@@ -1565,7 +1567,7 @@ impl Heap {
     }
 
     pub(crate) fn new_closure_in(&mut self, func: u32, cells: &[u32], realm: crate::value::Val) -> Result<Val, RunError> {
-        let (start, capacity) = self.captured.alloc(cells.len())?;
+        let (start, capacity) = if cells.is_empty() { (0, 0) } else { self.captured.alloc(cells.len())? };
         self.captured.data[start as usize..start as usize + cells.len()].copy_from_slice(cells);
         self.allocated += size_of::<ClosureRec>() + size_of_val(cells);
         self.last_closure += 1;
@@ -1576,6 +1578,7 @@ impl Heap {
             caps_start: start,
             caps_len: cells.len() as u32,
             caps_capacity: capacity,
+            bound: NO_ARRAY,
             realm,
         };
         Ok(Val::closure(self.closures.alloc(rec)))
@@ -1591,7 +1594,7 @@ impl Heap {
         if slab.full() {
             return None;
         }
-        self.captured.try_alloc(len)
+        if len == 0 { Some((0, 0)) } else { self.captured.try_alloc(len) }
     }
 
     #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
@@ -1620,6 +1623,7 @@ impl Heap {
             caps_start: start,
             caps_len: len,
             caps_capacity: capacity,
+            bound: NO_ARRAY,
             realm,
         };
         // Never fails after `try_reserve_closure`, which checked for room. Not giving the
@@ -2323,7 +2327,11 @@ impl Heap {
         let captured = &mut self.captured;
         let closures = self
             .closures
-            .sweep(|rec| captured.release(rec.caps_start, rec.caps_capacity));
+            .sweep(|rec| {
+                if rec.caps_capacity != 0 {
+                    captured.release(rec.caps_start, rec.caps_capacity);
+                }
+            });
         live += closures * size_of::<ClosureRec>();
         let closure_state = &self.closures.state;
         // A rejected prototype change may never have created a shape. Arrays are
@@ -3393,12 +3401,6 @@ impl Heap {
     /// can call, `prototype` (an object whose `constructor` is `f`). It inherits from
     /// `Function.prototype`. `None` when `f` is not a function.
     pub(crate) fn function_object(&mut self, pool: Pool<'_>, f: Val) -> Result<Option<u32>, RunError> {
-        self.function_object_made(pool, f, true)
-    }
-
-    /// `function_object`, where a constructor gets a `prototype` only when `prototype` is
-    /// set (a bound function has none).
-    pub(crate) fn function_object_made(&mut self, pool: Pool<'_>, f: Val, prototype: bool) -> Result<Option<u32>, RunError> {
         let func = match f.unpack() {
             V::Fn(func) => {
                 if let Some(&index) = self.fn_objects.get(func as usize)
@@ -3412,6 +3414,9 @@ impl Heap {
                 let rec = self.closure(index).ok_or(Fault::ClosureRange)?;
                 if rec.props != NO_OBJECT {
                     return Ok(Some(rec.props));
+                }
+                if rec.bound != NO_ARRAY {
+                    return self.bound_object(pool, index, rec.bound).map(Some);
                 }
                 rec.func
             }
@@ -3461,7 +3466,7 @@ impl Heap {
         let name = self.alloc_str(name)?;
         let atom = named(self, "name")?;
         self.add_property(index, atom, name, shape::CONFIGURABLE)?;
-        if constructible && prototype {
+        if constructible {
             let prototype = self.new_object(1)?;
             let V::Object(prototype_index) = prototype.unpack() else {
                 unreachable!("new_object makes an object")
@@ -7433,22 +7438,16 @@ impl Heap {
     }
 
     /// V8's function kind: 0 not callable, 1 ordinary, 2 generator, 3 async, 4 async
-    /// generator. A bound function reports the kind of its target. Prototype changes
+    /// generator. A bound function is an ordinary one, whatever its target is. Prototype changes
     /// do not change the kind.
     pub(crate) fn function_kind(&mut self, pool: Pool<'_>, value: Val) -> f64 {
         if !matches!(value.unpack(), V::Fn(_) | V::Closure(_)) {
             return 0.0;
         }
-        let mut current = value;
-        for _ in 0..32 {
-            let Some(parts) = self.bound_parts(pool, current) else { break };
-            let Some(&target) = self.elements(parts).first() else { break };
-            if !matches!(target.unpack(), V::Fn(_) | V::Closure(_)) {
-                break;
-            }
-            current = target;
+        if self.bound_parts(value).is_some() {
+            return 1.0;
         }
-        let func = match current.unpack() {
+        let func = match value.unpack() {
             V::Fn(func) => func,
             V::Closure(index) => match self.closure(index) {
                 Some(rec) => rec.func,
@@ -7464,33 +7463,11 @@ impl Heap {
         }
     }
 
-    /// The array bound function `value` keeps under `BOUND_TARGET`.
-    pub(crate) fn bound_parts(&mut self, pool: Pool<'_>, value: Val) -> Option<u32> {
-        let name = self.intrinsics[BOUND_TARGET];
-        let found = if let V::Closure(index) = value.unpack()
-            && let Some(rec) = self.closure(index)
-            && rec.props != NO_OBJECT
-            && let Some(props) = self.objects.get(rec.props)
-            && self.bound_templates.iter().flatten().any(|template| template.shape == props.shape)
-        {
-            // As `bind_function` lays it out.
-            self.slots.data[props.start as usize + 2]
-        } else if let V::Closure(index) = value.unpack()
-            && let Some(rec) = self.closure(index)
-            && rec.props != NO_OBJECT
-            && let Some(parts) = self.private_get_cached(Val::object(rec.props), name)
-        {
-            parts
-        } else {
-            // Not `private_get`: for every function that is not bound it would word a
-            // `TypeError` to be dropped here.
-            let (holder, slot, _) = self.private_own(pool, value, name).ok()??;
-            self.slots.data[(self.object(holder).ok()?.start + slot) as usize]
-        };
-        match found.unpack() {
-            V::Array(parts) => Some(parts),
-            _ => None,
-        }
+    /// The parts of bound function `value` (see `ClosureRec::bound`).
+    #[inline(always)]
+    pub(crate) fn bound_parts(&self, value: Val) -> Option<u32> {
+        let V::Closure(index) = value.unpack() else { return None };
+        Some(self.closure(index)?.bound).filter(|&parts| parts != NO_ARRAY)
     }
 
     /// Whether `proto` is on `value`'s prototype chain, as far as that is plain objects.
@@ -7515,13 +7492,8 @@ impl Heap {
         value: Val,
         class: Val,
     ) -> Result<bool, RunError> {
-        let bound = self.intrinsics[BOUND_TARGET];
-        if let V::Closure(index) = class.unpack()
-            && bound != Val::UNDEFINED
-            && self.closure(index).is_some_and(|rec| rec.props != NO_OBJECT)
-            && self.private_has(pool, class, bound)?
-        {
-            let target = self.bound_parts(pool, class).and_then(|parts| self.elements(parts).first().copied());
+        if let Some(parts) = self.bound_parts(class) {
+            let target = self.elements(parts).first().copied();
             return self.instance_of(pool, value, target.unwrap_or(Val::UNDEFINED));
         }
         let callable = self.constructor(class).is_some() || matches!(class.unpack(), V::Fn(_) | V::Closure(_));
@@ -8009,6 +7981,10 @@ impl Heap {
                 },
                 _ => None,
             };
+        }
+        if let Some(parts) = self.bound_parts(value) {
+            let V::Str(name) = self.elements(parts).get(2)?.unpack() else { return None };
+            return Some(format!("bound {}", units(pool, self, name).lossy()));
         }
         let func = self.ctor_func(value)?;
         let meta = self.fn_meta(pool, func)?;

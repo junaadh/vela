@@ -1,0 +1,262 @@
+function name "bound three"
+function length 3
+function keys [ 'length', 'name' ]
+function descriptors {
+  length: { value: 3, writable: false, enumerable: false, configurable: true },
+  name: {
+    value: 'bound three',
+    writable: false,
+    enumerable: false,
+    configurable: true
+  }
+}
+function has [ true, false, undefined ]
+function proto true
+function text function () { [native code] }
+function tag [object Function]
+function inspect [Function: bound three]
+function json [null]
+function async false
+args name "bound three"
+args length 1
+args keys [ 'length', 'name' ]
+args descriptors {
+  length: { value: 1, writable: false, enumerable: false, configurable: true },
+  name: {
+    value: 'bound three',
+    writable: false,
+    enumerable: false,
+    configurable: true
+  }
+}
+args has [ true, false, undefined ]
+args proto true
+args text function () { [native code] }
+args tag [object Function]
+args inspect [Function: bound three]
+args json [null]
+args async false
+many name "bound three"
+many length 0
+many keys [ 'length', 'name' ]
+many descriptors {
+  length: { value: 0, writable: false, enumerable: false, configurable: true },
+  name: {
+    value: 'bound three',
+    writable: false,
+    enumerable: false,
+    configurable: true
+  }
+}
+many has [ true, false, undefined ]
+many proto true
+many text function () { [native code] }
+many tag [object Function]
+many inspect [Function: bound three]
+many json [null]
+many async false
+arrow name "bound "
+arrow length 1
+arrow keys [ 'length', 'name' ]
+arrow descriptors {
+  length: { value: 1, writable: false, enumerable: false, configurable: true },
+  name: {
+    value: 'bound ',
+    writable: false,
+    enumerable: false,
+    configurable: true
+  }
+}
+arrow has [ true, false, undefined ]
+arrow proto true
+arrow text function () { [native code] }
+arrow tag [object Function]
+arrow inspect [Function: bound ]
+arrow json [null]
+arrow async false
+method name "bound method"
+method length 1
+method keys [ 'length', 'name' ]
+method descriptors {
+  length: { value: 1, writable: false, enumerable: false, configurable: true },
+  name: {
+    value: 'bound method',
+    writable: false,
+    enumerable: false,
+    configurable: true
+  }
+}
+method has [ true, false, undefined ]
+method proto true
+method text function () { [native code] }
+method tag [object Function]
+method inspect [Function: bound method]
+method json [null]
+method async false
+class name "bound Base"
+class length 0
+class keys [ 'length', 'name' ]
+class descriptors {
+  length: { value: 0, writable: false, enumerable: false, configurable: true },
+  name: {
+    value: 'bound Base',
+    writable: false,
+    enumerable: false,
+    configurable: true
+  }
+}
+class has [ true, false, undefined ]
+class proto true
+class text function () { [native code] }
+class tag [object Function]
+class inspect [Function: bound Base]
+class json [null]
+class async false
+twice name "bound bound three"
+twice length 1
+twice keys [ 'length', 'name' ]
+twice descriptors {
+  length: { value: 1, writable: false, enumerable: false, configurable: true },
+  name: {
+    value: 'bound bound three',
+    writable: false,
+    enumerable: false,
+    configurable: true
+  }
+}
+twice has [ true, false, undefined ]
+twice proto true
+twice text function () { [native code] }
+twice tag [object Function]
+twice inspect [Function: bound bound three]
+twice json [null]
+twice async false
+anonymous name "bound "
+anonymous length 0
+anonymous keys [ 'length', 'name' ]
+anonymous descriptors {
+  length: { value: 0, writable: false, enumerable: false, configurable: true },
+  name: {
+    value: 'bound ',
+    writable: false,
+    enumerable: false,
+    configurable: true
+  }
+}
+anonymous has [ true, false, undefined ]
+anonymous proto true
+anonymous text function () { [native code] }
+anonymous tag [object Function]
+anonymous inspect [Function: bound ]
+anonymous json [null]
+anonymous async false
+wide name "bound näme中"
+wide length 0
+wide keys [ 'length', 'name' ]
+wide descriptors {
+  length: { value: 0, writable: false, enumerable: false, configurable: true },
+  name: {
+    value: 'bound näme中',
+    writable: false,
+    enumerable: false,
+    configurable: true
+  }
+}
+wide has [ true, false, undefined ]
+wide proto true
+wide text function () { [native code] }
+wide tag [object Function]
+wide inspect [Function: bound näme中]
+wide json [null]
+wide async false
+native name "bound push"
+native length 1
+native keys [ 'length', 'name' ]
+native descriptors {
+  length: { value: 1, writable: false, enumerable: false, configurable: true },
+  name: {
+    value: 'bound push',
+    writable: false,
+    enumerable: false,
+    configurable: true
+  }
+}
+native has [ true, false, undefined ]
+native proto true
+native text function () { [native code] }
+native tag [object Function]
+native inspect [Function: bound push]
+native json [null]
+native async false
+async name "bound waits"
+async length 0
+async keys [ 'length', 'name' ]
+async descriptors {
+  length: { value: 0, writable: false, enumerable: false, configurable: true },
+  name: {
+    value: 'bound waits',
+    writable: false,
+    enumerable: false,
+    configurable: true
+  }
+}
+async has [ true, false, undefined ]
+async proto false
+async text function () { [native code] }
+async tag [object AsyncFunction]
+async inspect [Function: bound waits] AsyncFunction
+async json [null]
+async async false
+generator name "bound gives"
+generator length 0
+generator keys [ 'length', 'name' ]
+generator descriptors {
+  length: { value: 0, writable: false, enumerable: false, configurable: true },
+  name: {
+    value: 'bound gives',
+    writable: false,
+    enumerable: false,
+    configurable: true
+  }
+}
+generator has [ true, true, Object [Generator] {} ]
+generator proto false
+generator text function () { [native code] }
+generator tag [object GeneratorFunction]
+generator inspect [Function: bound gives] GeneratorFunction
+generator json [null]
+generator async false
+call [ 1, 'x', 'y', 'z' ]
+call twice [ 1, 'x', 'y', 'z' ]
+apply [ 3, 1, 2, undefined ]
+new Base { a: 'given', target: true }
+new target false
+new arrow TypeError makers.arrow(...) is not a constructor
+instanceof [ true, false, true ]
+instanceof arrow TypeError Function has non-object prototype 'undefined' in instanceof check
+extends TypeError Class extends value does not have valid prototype property undefined
+kept [ 'bound later', 2 ]
+renamed [ 'bound changed', 8 ]
+minus 0
+endless Infinity
+deleted "bound "
+getter bound got
+written [ 'bound three', 1, [ 'extra' ] ]
+deleted own [ true, true, [ 'length' ] ]
+frozen [ true, 'bound three' ]
+proto set [ null, 'bound three', undefined ]
+proto of target 1
+kept calls [
+  [ 0, 'a0', 'b', undefined ],
+  [ 60000, 'a60000', 'b', undefined ],
+  [ 120000, 'a120000', 'b', undefined ],
+  [ 180000, 'a180000', 'b', undefined ],
+  [ 240000, 'a240000', 'b', undefined ]
+]
+kept names [
+  'bound three2',
+  'bound three2',
+  'bound three2',
+  'bound three2',
+  'bound three2'
+]

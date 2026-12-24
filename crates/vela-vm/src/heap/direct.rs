@@ -3,7 +3,7 @@
 
 use super::{
     ARGUMENTS_TAG, ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, BUFFER_MAX_BYTES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, FROZEN, GLOBAL_OBJECT, HELPER_NEXT, HELPER_RETURN, HELPER_SLOT, GENERATOR_NEXT, HOLEY, ITERATED_SLOT, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, KIND_SLOT, Kind, LENGTH_FIXED, LONG_STR, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NEXT_INDEX_SLOT, NO_OBJECT, NO_SHAPE, OBJECT_PROTO, PLAIN_ACCESSOR_DESC, PLAIN_ARRAY_ITERATOR, PLAIN_DATA_DESC, PLAIN_DATE, PLAIN_ARGUMENTS, PLAIN_HELPER_STATE, PLAIN_ITER_RECORD, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_REF, PLAIN_WEAK_SET, ReadonlyProp, SEALED, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_REF_TARGET, WEAK_SET_STORE,
-    BOUND_ARROW_TEMPLATE, BOUND_CTOR_TEMPLATE, FUNCTION_PROTO,
+    BOUND_ARROW, BOUND_CONSTRUCTOR, FUNCTION_PROTO,
     SPREADABLE_SYMBOL, STRING_ITERATOR, STRING_ITERATOR_NEXT, STRING_ITERATOR_PROTO, STRING_PROTO,
     DATE_VALUE, ERROR_DATA, PRIMITIVE_SLOT, REGEXP_MATCHER,
     array_index, index_name,
@@ -283,27 +283,6 @@ impl Direct {
         matches!(self, Direct::Call | Direct::Apply | Direct::ReflectApply | Direct::Bound | Direct::Uncurried)
     }
 }
-
-/// A function the prelude's `bind` made for `Heap::bind_function` to copy. The prelude keeps
-/// it, and the cells it captured with it.
-#[derive(Clone, Copy)]
-pub(crate) struct BoundTemplate {
-    func: u32,
-    /// Of its properties: `length`, `name`, then the parts.
-    pub shape: u32,
-    caps: [u32; BoundTemplate::CAPS],
-    caps_len: usize,
-    /// Which cell has the parts, and for a constructor which the function itself.
-    parts_at: usize,
-    self_at: Option<usize>,
-}
-
-impl BoundTemplate {
-    const CAPS: usize = 8;
-}
-
-/// What the name of a bound function starts with.
-const BOUND: &[u8] = b"bound ";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Each {
@@ -1299,7 +1278,7 @@ impl Heap {
                 Some(self.new_array(symbols.into_iter())?)
             }
             Direct::PropertyIsEnumerable => self.property_is_enumerable(pool, target, arg(0))?,
-            Direct::FunctionHasInstance => self.direct_has_instance(pool, target, arg(0))?,
+            Direct::FunctionHasInstance => self.direct_has_instance(target, arg(0))?,
             Direct::GetProxyDetails => self.proxy_id(arg(0)).is_none().then_some(Val::UNDEFINED),
             Direct::GetOwnNonIndexProperties => self.direct_own_non_index_properties(pool, arg(0), arg(1))?,
             Direct::HasSlot(which) => self.direct_has_slot(arg(0), usize::from(which)),
@@ -2469,167 +2448,79 @@ impl Heap {
         self.new_array(items.into_iter()).map(Some)
     }
 
-    /// What `bind` copies for a constructor or another function, looked up the first time.
-    fn bound_template(&mut self, pool: Pool<'_>, is_ctor: bool) -> Result<Option<BoundTemplate>, RunError> {
-        if let Some(known) = self.bound_templates[usize::from(is_ctor)] {
-            return Ok(Some(known));
-        }
-        let template = self.intrinsics[if is_ctor { BOUND_CTOR_TEMPLATE } else { BOUND_ARROW_TEMPLATE }];
-        let V::Closure(index) = template.unpack() else {
-            return Ok(None);
-        };
-        let (Some(rec), Some(parts)) = (self.closure(index), self.bound_parts(pool, template)) else {
-            return Ok(None);
-        };
-        let (parts, props) = (Val::array(parts), self.object(rec.props)?);
-        if self.slots.data.get(props.start as usize + 2) != Some(&parts) {
-            return Ok(None);
-        }
-        let mut caps = [0; BoundTemplate::CAPS];
-        let cells = self.captures(rec).unwrap_or(&[]);
-        let Some(room) = caps.get_mut(..cells.len()) else {
-            return Ok(None);
-        };
-        room.copy_from_slice(cells);
-        let holds = |value: Val| cells.iter().position(|&cell| self.cells.get(cell) == Some(&value));
-        let (Some(parts_at), self_at) = (holds(parts), if is_ctor { holds(template) } else { None }) else {
-            return Ok(None);
-        };
-        if is_ctor && self_at.is_none() {
-            return Ok(None);
-        }
-        let made = BoundTemplate { func: rec.func, shape: props.shape, caps, caps_len: cells.len(), parts_at, self_at };
-        self.bound_templates[usize::from(is_ctor)] = Some(made);
-        Ok(Some(made))
-    }
-
-    /// `target.bind(thisArg, ...args)` for a plain function or closure with own data
-    /// `name` and `length`. Builds the same closure and property object as the prelude.
+    /// `target.bind(thisArg, ...args)` for a function that inherits from `Function.prototype`,
+    /// with own data `name` and `length`, a string and a number.
     fn bind_function(&mut self, pool: Pool<'_>, target: Val, args: &[Val]) -> Result<Option<Val>, RunError> {
-        let func = match target.unpack() {
-            V::Fn(func) => func,
-            V::Closure(index) => match self.closure(index) {
-                Some(rec) => rec.func,
+        let props = match self.function_props(target) {
+            Some(props) => props,
+            None => match self.function_object(pool, target)? {
+                Some(props) => props,
                 None => return Ok(None),
             },
-            _ => return Ok(None),
         };
-        enum TargetName {
-            Meta,
-            Val(Val),
+        let rec = self.object(props)?;
+        if self.bind_shape.0 != rec.shape {
+            if rec.is_proxy() || self.intrinsics[FUNCTION_PROTO].as_object() != Some(self.shapes.proto(rec.shape)) {
+                return Ok(None);
+            }
+            let mut data = |atom| self.shapes.property(rec.shape, atom).filter(|(_, flags)| flags & shape::ACCESSOR == 0);
+            let (Some((name, _)), Some((length, _))) = (data(NAME), data(LENGTH)) else {
+                return Ok(None);
+            };
+            self.bind_shape = (rec.shape, name, length);
         }
-        let (target_name, target_len) = match self.function_props(target) {
-            None => {
-                let Some(meta) = self.fn_meta(pool, func) else {
-                    return Ok(None);
-                };
-                // These inherit from another prototype, which the bound function takes.
-                if meta.generator || meta.is_async {
-                    return Ok(None);
-                }
-                (TargetName::Meta, f64::from(meta.length))
-            }
-            Some(props) => {
-                let rec = self.object(props)?;
-                if rec.is_proxy() {
-                    return Ok(None);
-                }
-                let proto = self.shapes.proto(rec.shape);
-                if self.intrinsics[FUNCTION_PROTO].as_object() != Some(proto) {
-                    return Ok(None);
-                }
-                let Some((name_slot, name_flags)) = self.shapes.property(rec.shape, NAME) else {
-                    return Ok(None);
-                };
-                let Some((len_slot, len_flags)) = self.shapes.property(rec.shape, LENGTH) else {
-                    return Ok(None);
-                };
-                if (name_flags | len_flags) & shape::ACCESSOR != 0 {
-                    return Ok(None);
-                }
-                let name_val = self.slots.data[(rec.start + name_slot) as usize];
-                let len_val = self.slots.data[(rec.start + len_slot) as usize];
-                let (V::Str(_), Some(len)) = (name_val.unpack(), len_val.as_num()) else {
-                    return Ok(None);
-                };
-                (TargetName::Val(name_val), len)
-            }
-        };
-
-        let is_ctor = self.constructible(pool, target);
-        let Some(template) = self.bound_template(pool, is_ctor)? else {
+        let (_, name, length) = self.bind_shape;
+        let name = self.slots.data[(rec.start + name) as usize];
+        let length = self.slots.data[(rec.start + length) as usize];
+        let (V::Str(_), V::Num(count)) = (name.unpack(), length.unpack()) else {
             return Ok(None);
         };
-        let mut caps = template.caps;
-
-        let this_arg = args.first().copied().unwrap_or(Val::UNDEFINED);
-        let bound_args = args.get(1..).unwrap_or(&[]);
-        let parts = self.new_array((0..2 + bound_args.len()).map(|i| match i {
+        let this = args.first().copied().unwrap_or(Val::UNDEFINED);
+        let first = args.get(1..).unwrap_or(&[]);
+        let parts = self.new_array((0..4 + first.len()).map(|i| match i {
             0 => target,
-            1 => this_arg,
-            _ => bound_args[i - 2],
+            1 => this,
+            2 => name,
+            3 => Val::num(count.trunc()),
+            _ => first[i - 4],
         }))?;
-        let parts_cell = self.new_cell();
-        let V::Cell(parts_cell_id) = parts_cell.unpack() else {
-            unreachable!("new_cell makes a cell");
+        self.new_bound(pool, parts).map(Some)
+    }
+
+    /// The bound function of `parts` (see `ClosureRec::bound`). Its properties wait for their
+    /// first use.
+    pub(crate) fn new_bound(&mut self, pool: Pool<'_>, parts: Val) -> Result<Val, RunError> {
+        let V::Array(bound) = parts.unpack() else { return Err(Fault::ClosureRange.into()) };
+        let target = self.elements(bound).first().copied().unwrap_or(Val::UNDEFINED);
+        let runs = self.intrinsics[if self.constructible(pool, target) { BOUND_CONSTRUCTOR } else { BOUND_ARROW }];
+        let func = match runs.unpack() {
+            V::Fn(func) => func,
+            V::Closure(index) => self.closure(index).ok_or(Fault::ClosureRange)?.func,
+            _ => return Err(Fault::ClosureRange.into()),
         };
-        if let Some(slot) = self.cell_mut(parts_cell_id) {
-            *slot = parts;
+        let made = self.new_closure(func, &[])?;
+        if let V::Closure(index) = made.unpack() {
+            self.closures.items[index as usize].bound = bound;
         }
-        caps[template.parts_at] = parts_cell_id;
+        Ok(made)
+    }
 
-        let self_cell_id = if let Some(at) = template.self_at {
-            let cell = self.new_cell();
-            let V::Cell(id) = cell.unpack() else {
-                unreachable!("new_cell makes a cell");
-            };
-            caps[at] = id;
-            Some(id)
-        } else {
-            None
+    /// The object with the properties of closure `closure`, the bound function of `parts`: its
+    /// target's `length` less what is bound, and its `name`.
+    pub(super) fn bound_object(&mut self, pool: Pool<'_>, closure: u32, parts: u32) -> Result<u32, RunError> {
+        let &[_, _, name, length, ref first @ ..] = self.elements(parts) else {
+            return Err(Fault::ClosureRange.into());
         };
-
-        let made = self.new_closure(template.func, &caps[..template.caps_len])?;
-        if let Some(id) = self_cell_id
-            && let Some(slot) = self.cell_mut(id)
-        {
-            *slot = made;
-        }
-
-        let bound_name = match target_name {
-            TargetName::Meta => {
-                let meta_name = self.fn_meta(pool, func).map(|m| m.name.as_slice()).unwrap_or(&[]);
-                let mut text = [0; 64];
-                text[..BOUND.len()].copy_from_slice(BOUND);
-                let len = BOUND.len() + meta_name.len();
-                match text.get_mut(BOUND.len()..len) {
-                    Some(name) if super::is_narrow(meta_name) => {
-                        super::narrow(meta_name, name);
-                        self.alloc_bytes(&text[..len])?
-                    }
-                    _ => {
-                        let units: Vec<u16> = BOUND.iter().map(|&b| b.into()).chain(meta_name.iter().copied()).collect();
-                        self.alloc_str(&units)?
-                    }
-                }
-            }
-            TargetName::Val(name_val) => {
-                self.bound_name(pool, name_val)?
-            }
+        let left = length.as_num().unwrap_or(0.0) - first.len() as f64;
+        let name = self.bound_name(pool, name)?;
+        let props = self.new_object_proto(self.intrinsics[FUNCTION_PROTO])?;
+        let V::Object(index) = props.unpack() else {
+            unreachable!("new_object_proto makes an object")
         };
-        let raw_len = target_len.trunc() - bound_args.len() as f64;
-        let bound_len = if raw_len > 0.0 { raw_len } else { 0.0 };
-
-        // Laid out as the template's: `length`, `name`, then the parts.
-        let props = self.new_object(3)?;
-        let (V::Object(index), V::Closure(closure)) = (props.unpack(), made.unpack()) else {
-            unreachable!("new_object makes an object, new_closure a closure")
-        };
-        self.objects.items[index as usize].shape = template.shape;
-        let start = self.object(index)?.start as usize;
-        self.slots.data[start..start + 3].copy_from_slice(&[Val::num(bound_len), bound_name, parts]);
+        self.add_property(index, LENGTH, Val::num(if left > 0.0 { left } else { 0.0 }), shape::CONFIGURABLE)?;
+        self.add_property(index, NAME, name, shape::CONFIGURABLE)?;
         self.closures.items[closure as usize].props = index;
-        Ok(Some(made))
+        Ok(index)
     }
 
     /// `text.split(separator, limit)`.
@@ -3690,7 +3581,7 @@ impl Heap {
 
     /// `Function.prototype[Symbol.hasInstance](value)` for a non-proxy, non-bound
     /// callable whose `prototype` is a plain data object and whose chain has no proxies.
-    fn direct_has_instance(&mut self, pool: Pool<'_>, target: Val, value: Val) -> Result<Option<Val>, RunError> {
+    fn direct_has_instance(&mut self, target: Val, value: Val) -> Result<Option<Val>, RunError> {
         if self.proxy_id(target).is_some() {
             return Ok(None);
         }
@@ -3702,7 +3593,7 @@ impl Heap {
             return Ok(None);
         }
         // A bound function asks its target.
-        if self.bound_parts(pool, target).is_some() {
+        if self.bound_parts(target).is_some() {
             return Ok(None);
         }
         let ReadonlyProp::Value(proto) = self.readonly_prop(target, PROTOTYPE) else {

@@ -127,7 +127,8 @@ natives! {
     FUNCTION_SOURCE = "functionSource",
     NEW_TARGET = "newTarget",
     ARM_NEW_TARGET = "armNewTarget",
-    NO_PROTOTYPE = "noPrototype",
+    NEW_BOUND = "newBound",
+    BOUND_PARTS = "boundParts",
     ORDINARY_HAS_INSTANCE = "ordinaryHasInstance",
     PROTOTYPE_OF = "prototypeOf",
     OBJECT_TEXT = "objectText",
@@ -1025,11 +1026,9 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             V::Object(_) => heap.constructor(arg(0)).is_some(),
             _ => false,
         })),
-        // `noPrototype(f)`: `f` without the `prototype` its kind has (a bound function).
-        id::NO_PROTOTYPE => {
-            heap.function_object_made(pool, arg(0), false)?;
-            Ok(arg(0))
-        }
+        // `newBound(parts)`: the bound function of `[target, thisArg, name, length, ...bound]`.
+        id::NEW_BOUND => heap.new_bound(pool, arg(0)),
+        id::BOUND_PARTS => Ok(heap.bound_parts(arg(0)).map_or(Val::UNDEFINED, Val::array)),
         // `ordinaryHasInstance(class, value)`: `Function.prototype[Symbol.hasInstance]`.
         id::ORDINARY_HAS_INSTANCE => heap.ordinary_has_instance(pool, arg(1), arg(0)).map(Val::bool),
         // `armNewTarget(this, target)`: before `super(...)`, the parent's `new.target`.

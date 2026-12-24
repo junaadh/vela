@@ -1833,8 +1833,8 @@ handler! {
     fn op_call_bound(code, pc, cx) {
         let call = cx.call;
         if cx.vm.current_realm == Val::UNDEFINED
-            && let Some(parts) = cx.vm.heap.bound_parts(cx.program.pool(), call.callee)
-            && let &[target, receiver, ref first @ ..] = cx.vm.heap.elements(parts)
+            && let Some(parts) = cx.vm.heap.bound_parts(call.callee)
+            && let &[target, receiver, _, _, ref first @ ..] = cx.vm.heap.elements(parts)
         {
             let count = first.len();
             if let Some(target) = target_of(cx, target)
@@ -1849,7 +1849,7 @@ handler! {
                     for i in (bound..params).rev() {
                         regs[i] = regs[i - bound];
                     }
-                    regs[..bound].copy_from_slice(&vm.heap.elements(parts)[2..2 + bound]);
+                    regs[..bound].copy_from_slice(&vm.heap.elements(parts)[4..4 + bound]);
                 }
                 vm.this_arg = receiver;
                 refresh!();

@@ -4989,8 +4989,8 @@ impl Vm {
                 return Some((this, receiver, argc.saturating_sub(1)));
             }
             Direct::Bound => {
-                let parts = self.heap.bound_parts(program.pool(), callee)?;
-                let &[target, receiver, ref first @ ..] = self.heap.elements(parts) else {
+                let parts = self.heap.bound_parts(callee)?;
+                let &[target, receiver, _, _, ref first @ ..] = self.heap.elements(parts) else {
                     return None;
                 };
                 if !target.is_function() {

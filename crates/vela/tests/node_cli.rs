@@ -1530,6 +1530,13 @@ fn datagram_sockets_behave_as_in_node() {
     fixture_agrees("dgram_port", include_str!("fixtures/dgram_port.txt"));
 }
 
+/// A bound function's own properties are made when they are first used. The expected output is
+/// Node's.
+#[test]
+fn bound_functions_are_nodes() {
+    fixture_agrees("bound_functions", include_str!("fixtures/bound_functions.txt"));
+}
+
 /// The expected output is Node's.
 #[test]
 fn dgram_sends_every_view_and_binds_with_only_a_callback() {

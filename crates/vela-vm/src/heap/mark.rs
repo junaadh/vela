@@ -4,7 +4,7 @@
 //! a value is looked at where it lies, and only what it marks for the first time goes on
 //! the work list, to have its own values looked at.
 
-use super::{COLLECTION, Heap, Kind, NO_OBJECT, NO_PARENT};
+use super::{COLLECTION, Heap, Kind, NO_ARRAY, NO_OBJECT, NO_PARENT};
 use crate::value::{Big, S, V, Val};
 
 impl Heap {
@@ -74,6 +74,9 @@ impl Heap {
                 let rec = self.closures.items[index as usize];
                 if rec.props != NO_OBJECT {
                     self.shade(Val::object(rec.props), work);
+                }
+                if rec.bound != NO_ARRAY {
+                    self.shade(Val::array(rec.bound), work);
                 }
                 for at in rec.caps_start..rec.caps_start + rec.caps_len {
                     self.shade(Val::cell(self.captured.data[at as usize]), work);
