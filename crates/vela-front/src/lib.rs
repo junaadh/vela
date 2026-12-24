@@ -663,7 +663,7 @@ impl Source {
     /// Parses `code`, a part of this JavaScript file from position `start` on with what the
     /// part needs around it, into the statements the whole file had for it. The file parsed
     /// before, so whether the part is allowed where it stands is not asked again.
-    fn parse_part(&self, code: &str, start: BytePos) -> Result<Vec<ast::ModuleItem>> {
+    fn parse_part(&self, code: &str, start: BytePos, sloppy: bool) -> Result<Vec<ast::ModuleItem>> {
         let comments = swc_common::comments::SingleThreadedComments::default();
         let end = BytePos(start.0 + code.len() as u32);
         let lexer = swc_ecma_parser::Lexer::new(
@@ -679,8 +679,8 @@ impl Source {
         let mut module = ast::Module { span: script.span, body, shebang: None };
         jsdoc::apply(&mut module, &comments);
         let mut body = module.body;
-        with::lower(&mut body, !self.sloppy);
-        desugar::patterns(&mut body, true, !self.sloppy).map_err(|(span, message)| self.error(Some(span), message))?;
+        with::lower(&mut body, !sloppy);
+        desugar::patterns(&mut body, true, !sloppy).map_err(|(span, message)| self.error(Some(span), message))?;
         // What linking rewrites in a file read this way: direct `eval` of a literal.
         if self.dynamic {
             modules::dynamic_imports(&mut body, &self.map);
@@ -9497,7 +9497,10 @@ impl<'a> Builder<'a> {
             return Err(self.error(&class.decorators[0], "decorators are unsupported"));
         }
         self.scopes.push(Scope::default());
+        // All of a class is strict code: its parent, computed keys and fields too.
+        let sloppy = std::mem::replace(&mut self.meta.sloppy, false);
         let result = self.class_body(class, name);
+        self.meta.sloppy = sloppy;
         self.scopes.pop();
         result
     }

@@ -661,9 +661,10 @@ impl VisitMut for Desugar {
     }
 
     fn visit_mut_arrow_expr(&mut self, arrow: &mut ast::ArrowExpr) {
+        let outer = self.strict;
+        self.strict |= matches!(&*arrow.body, ast::ArrowFunctionBody::FunctionBody(body) if crate::modules::opens_strict(&body.stmts));
         if !self.strict
             && let ast::ArrowFunctionBody::FunctionBody(body) = &mut *arrow.body
-            && !crate::modules::opens_strict(&body.stmts)
         {
             let params = param_names(arrow.params.iter());
             self.block_functions(&mut body.stmts, &params, true);
@@ -683,6 +684,7 @@ impl VisitMut for Desugar {
         }
         self.temps.push(Vec::new());
         arrow.visit_mut_children_with(self);
+        self.strict = outer;
         let temps = self.temps.pop().unwrap_or_default();
         if !temps.is_empty() {
             block_body(arrow).insert(0, var_temps(temps));

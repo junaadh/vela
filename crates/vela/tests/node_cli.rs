@@ -95,6 +95,23 @@ fn comparison_functions_run_as_any_call() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/sort_comparators.txt"), "{output:?}");
 }
 
+/// Strict functions and classes in a sloppy file, small and so large that its functions are
+/// compiled from their text as they are called. The expected output is Node's.
+#[test]
+fn strict_code_in_a_sloppy_file_stays_strict() {
+    let expected = include_str!("fixtures/strict_inside.txt");
+    let small = include_str!("fixtures/strict_inside.cjs");
+    let padding = |i| format!("function pad{i}(a) {{ return a + {i} + 'some text to be long enough'; }}\n");
+    let large = small.to_string() + &(0..6000).map(padding).collect::<String>();
+    for (name, code) in [("small", small), ("large", &large)] {
+        let path = std::env::temp_dir().join(format!("vela-strict-{name}-{}.cjs", std::process::id()));
+        std::fs::write(&path, code).unwrap();
+        let output = vela().arg(&path).output().unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{name}: {output:?}");
+    }
+}
+
 /// The expected output is Node's.
 #[test]
 fn sorting_compares_the_same_pairs() {

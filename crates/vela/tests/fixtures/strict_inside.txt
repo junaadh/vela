@@ -1,0 +1,18 @@
+merge [[1,2,3]]
+strict function [[1,true]]
+deeper [[7,5,true]]
+callee TypeError
+undeclared ReferenceError
+block function ["undefined"]
+defaults [[1,1]]
+generator [[1]]
+strict arrow [[[1,true],"undefined"]]
+classes [[[[1,true],[1,true],[1,"undefined"]],[1,true],[1,[1,true]],1,["constructor","k2","method","g"]]]
+undeclared in a key ReferenceError
+undeclared in a parent ReferenceError
+delete in a key TypeError
+sloppy after a class [[1,true]]
+sloppy function [[9,8,true,"function"]]
+sloppy in a sloppy [[5,true]]
+strict in a sloppy [[1,true]]
+sloppy arrow ["function"]

@@ -99,8 +99,9 @@ impl InText {
         Self { span: node.span(), form, types: types.collect() }
     }
 
-    /// The function as it was in the file's tree, in a small one of its own.
-    fn parse(&self, source: &Source) -> Result<Vec<ast::ModuleItem>> {
+    /// The function as it was in the file's tree, in a small one of its own. `sloppy`: the
+    /// function is, whatever the file around it.
+    fn parse(&self, source: &Source, sloppy: bool) -> Result<Vec<ast::ModuleItem>> {
         let Span { lo, hi } = self.span;
         let start = source.file.start.0;
         let text = &source.text[(lo.0 - start) as usize..(hi.0 - start) as usize];
@@ -114,7 +115,7 @@ impl InText {
             Form::Member => ("(class{", "})"),
         };
         let code = [before, text, after].concat();
-        let mut body = source.parse_part(&code, BytePos(lo.0 - before.len() as u32))?;
+        let mut body = source.parse_part(&code, BytePos(lo.0 - before.len() as u32), sloppy)?;
         if !self.types.is_empty() {
             body.visit_mut_with(&mut Annotate(self));
         }
@@ -421,7 +422,7 @@ impl LateUnit {
     }
 
     fn compile_text(&mut self, name: &str, deferred: &Deferred, text: &InText) -> Result<Vec<Function>> {
-        let body = text.parse(&self.source)?;
+        let body = text.parse(&self.source, deferred.meta.sloppy)?;
         let node = text.find(&body).unwrap_or_else(|| panic!("{}: `{name}` is not where it was", self.source.name));
         self.names.read_again(&body);
         self.late.now = Risks::of(&body, &self.symbols);
