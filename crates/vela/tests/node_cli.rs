@@ -1184,6 +1184,13 @@ fn crypto_webidl_converts_as_nodes_does() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/crypto_webidl.txt"), "{output:?}");
 }
 
+/// `createMac` and `getMacs`, with published CMAC, Poly1305 and SipHash vectors. The expected
+/// output is Node's.
+#[test]
+fn macs_are_nodes() {
+    fixture_agrees("crypto_mac", include_str!("fixtures/crypto_mac.txt"));
+}
+
 /// DSA keys and signatures, and RSA without padding. The expected output is Node's.
 #[test]
 fn dsa_is_nodes() {

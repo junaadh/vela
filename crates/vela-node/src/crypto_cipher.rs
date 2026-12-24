@@ -421,7 +421,43 @@ fn chacha20_xor(key: &[u8; 32], mut counter: u32, nonce: &[u8; 12], data: &[u8])
     out
 }
 
-fn poly1305_mac(key: &[u8; 32], msg: &[u8]) -> [u8; 16] {
+/// SipHash-2-4 with a tag of 8 or 16 bytes, as OpenSSL's `SIPHASH` MAC.
+pub(crate) fn siphash(key: &[u8; 16], msg: &[u8], out_len: usize) -> Vec<u8> {
+    if out_len == 16 {
+        siphasher::sip128::SipHasher24::new_with_key(key).hash(msg).as_bytes().to_vec()
+    } else {
+        siphasher::sip::SipHasher24::new_with_key(key).hash(msg).to_le_bytes().to_vec()
+    }
+}
+
+/// The BLAKE2 MAC of `data`, `wide` for BLAKE2b and not BLAKE2s. The caller has checked the
+/// lengths of the key, the salt, the customization and the tag.
+pub(crate) fn blake2_mac(wide: bool, key: &[u8], data: &[u8], salt: &[u8], custom: &[u8], out_len: usize) -> Vec<u8> {
+    use blake2::digest::block_buffer::LazyBuffer;
+    use blake2::digest::core_api::{Block, UpdateCore, VariableOutputCore};
+    use blake2::digest::typenum::{IsLess, Le, NonZero, U256};
+    fn run<C: VariableOutputCore + UpdateCore>(mut core: C, key: &[u8], data: &[u8], out_len: usize) -> Vec<u8>
+    where
+        C: blake2::digest::core_api::BufferKindUser<BufferKind = blake2::digest::block_buffer::Lazy>,
+        C::BlockSize: IsLess<U256>,
+        Le<C::BlockSize, U256>: NonZero,
+    {
+        let mut first = Block::<C>::default();
+        first[..key.len()].copy_from_slice(key);
+        let mut buffer = LazyBuffer::new(&first);
+        buffer.digest_blocks(data, |blocks| core.update_blocks(blocks));
+        let mut out = Default::default();
+        core.finalize_variable_core(&mut buffer, &mut out);
+        out[..out_len].to_vec()
+    }
+    if wide {
+        run(blake2::Blake2bVarCore::new_with_params(salt, custom, key.len(), out_len), key, data, out_len)
+    } else {
+        run(blake2::Blake2sVarCore::new_with_params(salt, custom, key.len(), out_len), key, data, out_len)
+    }
+}
+
+pub(crate) fn poly1305_mac(key: &[u8; 32], msg: &[u8]) -> [u8; 16] {
     let mut r_bytes = [0u8; 16];
     r_bytes.copy_from_slice(&key[..16]);
     r_bytes[3] &= 15;

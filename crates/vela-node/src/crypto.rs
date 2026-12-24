@@ -24,6 +24,8 @@ pub(crate) enum HashAlg {
     Sha3_512,
     Shake128,
     Shake256,
+    Blake2b512,
+    Blake2s256,
 }
 
 impl HashAlg {
@@ -45,14 +47,16 @@ impl HashAlg {
             "sha3-512" => Some(Self::Sha3_512),
             "shake128" => Some(Self::Shake128),
             "shake256" => Some(Self::Shake256),
+            "blake2b512" | "blake2b-512" => Some(Self::Blake2b512),
+            "blake2s256" | "blake2s-256" => Some(Self::Blake2s256),
             _ => None,
         }
     }
 
     pub(crate) fn block_size(self) -> usize {
         match self {
-            Self::Md5 | Self::Sha1 | Self::Sha224 | Self::Sha256 => 64,
-            Self::Sha384 | Self::Sha512 | Self::Sha512_224 | Self::Sha512_256 => 128,
+            Self::Md5 | Self::Sha1 | Self::Sha224 | Self::Sha256 | Self::Blake2s256 => 64,
+            Self::Sha384 | Self::Sha512 | Self::Sha512_224 | Self::Sha512_256 | Self::Blake2b512 => 128,
             Self::Sha3_224 => 144,
             Self::Sha3_256 => 136,
             Self::Sha3_384 => 104,
@@ -67,9 +71,9 @@ impl HashAlg {
             Self::Md5 | Self::Shake128 => 16,
             Self::Sha1 => 20,
             Self::Sha224 | Self::Sha512_224 | Self::Sha3_224 => 28,
-            Self::Sha256 | Self::Sha512_256 | Self::Sha3_256 | Self::Shake256 => 32,
+            Self::Sha256 | Self::Sha512_256 | Self::Sha3_256 | Self::Shake256 | Self::Blake2s256 => 32,
             Self::Sha384 | Self::Sha3_384 => 48,
-            Self::Sha512 | Self::Sha3_512 => 64,
+            Self::Sha512 | Self::Sha3_512 | Self::Blake2b512 => 64,
         }
     }
 
@@ -89,6 +93,8 @@ impl HashAlg {
             Self::Sha3_512 => crate::crypto_cipher::keccak_sponge(72, 0x06, data, 64),
             Self::Shake128 => crate::crypto_cipher::keccak_sponge(168, 0x1f, data, out_len.unwrap_or(16)),
             Self::Shake256 => crate::crypto_cipher::keccak_sponge(136, 0x1f, data, out_len.unwrap_or(32)),
+            Self::Blake2b512 => <blake2::Blake2b512 as blake2::Digest>::digest(data).to_vec(),
+            Self::Blake2s256 => <blake2::Blake2s256 as blake2::Digest>::digest(data).to_vec(),
         }
     }
 
@@ -577,6 +583,10 @@ pub(crate) fn install(registry: &mut Registry) {
                 "RSA-SHA512",
                 "RSA-SHA512/224",
                 "RSA-SHA512/256",
+                "blake2b-512",
+                "blake2b512",
+                "blake2s-256",
+                "blake2s256",
                 "md5",
                 "sha1",
                 "sha224",
@@ -928,6 +938,23 @@ pub(crate) fn install(registry: &mut Registry) {
         .and_then(|m| {
             m.function("kmac", |cx: &mut Cx, strength: f64, key: TypedArray<u8>, data: TypedArray<u8>, custom: TypedArray<u8>, out_bits: f64| -> Result<Typed<u8>, Throw> {
                 Ok(Typed(crate::crypto_xof::kmac(strength as u32, cx.slice(key)?, cx.slice(data)?, cx.slice(custom)?, out_bits as usize)))
+            })
+        })
+        .and_then(|m| {
+            m.function("blake2Mac", |cx: &mut Cx, wide: bool, key: TypedArray<u8>, data: TypedArray<u8>, salt: TypedArray<u8>, custom: TypedArray<u8>, out_len: f64| -> Result<Typed<u8>, Throw> {
+                Ok(Typed(crate::crypto_cipher::blake2_mac(wide, cx.slice(key)?, cx.slice(data)?, cx.slice(salt)?, cx.slice(custom)?, out_len as usize)))
+            })
+        })
+        .and_then(|m| {
+            m.function("poly1305", |cx: &mut Cx, key: TypedArray<u8>, data: TypedArray<u8>| -> Result<Typed<u8>, Throw> {
+                let key = <&[u8; 32]>::try_from(cx.slice(key)?).map_err(|_| Throw::error("a Poly1305 key is 32 bytes".to_string()))?;
+                Ok(Typed(crate::crypto_cipher::poly1305_mac(key, cx.slice(data)?).to_vec()))
+            })
+        })
+        .and_then(|m| {
+            m.function("sipHash", |cx: &mut Cx, key: TypedArray<u8>, data: TypedArray<u8>, out_len: f64| -> Result<Typed<u8>, Throw> {
+                let key = <&[u8; 16]>::try_from(cx.slice(key)?).map_err(|_| Throw::error("a SipHash key is 16 bytes".to_string()))?;
+                Ok(Typed(crate::crypto_cipher::siphash(key, cx.slice(data)?, out_len as usize)))
             })
         })
         .and_then(|m| {

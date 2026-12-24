@@ -12,6 +12,8 @@ import type {
 import { codes } from 'node:internal/errors';
 import { validateBoolean, validateInt32, validateNumber, validateObject, validateUint32 } from 'node:internal/validators';
 import { generatePrime, generatePrimeSync, checkPrime, checkPrimeSync } from 'node:internal/crypto/random';
+import { createMac, getMacs } from 'node:internal/crypto/provider_mac';
+export { createMac, getMacs };
 import { deprecate, lazyDOMException } from 'node:internal/util';
 import {
   isAnyArrayBuffer,
@@ -1470,10 +1472,12 @@ const cryptoExports = {
   createHash,
   hash,
   createHmac,
+  createMac,
   createCipheriv,
   createDecipheriv,
   getHashes,
   getCiphers,
+  getMacs,
   getCipherInfo,
   getCurves,
   getFips,
