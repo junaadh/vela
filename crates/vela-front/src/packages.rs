@@ -543,7 +543,9 @@ impl Resolver<'_> {
         }
         for modules_dir in module_roots(dir) {
             let package_dir = modules_dir.join(name);
-            if self.mode == Mode::Import && !package_dir.is_dir() {
+            // Most folders above have no `node_modules`: one look instead of one for each name
+            // the package could have there.
+            if !(if self.mode == Mode::Import { &package_dir } else { &modules_dir }).is_dir() {
                 continue;
             }
             let found = self.files.manifest(&package_dir)?;
@@ -1011,6 +1013,9 @@ fn file_or_directory(files: &Files, target: &Path) -> Result<Option<PathBuf>, Pr
 }
 
 fn as_directory(files: &Files, target: &Path) -> Result<Option<PathBuf>, Problem> {
+    if !target.is_dir() {
+        return Ok(None);
+    }
     if let Some(manifest) = files.manifest(target)?
         && let Some(main) = &manifest.main
     {
