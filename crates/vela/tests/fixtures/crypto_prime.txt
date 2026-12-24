@@ -1,0 +1,31 @@
+0011011010001110
+true false true
+2 2 true 1
+3 3 true 1
+8 8 true 1
+17 17 true 3
+64 64 true 8
+521 521 true 66
+3 3 true true
+6 6 true true
+7 7 true true
+32 32 true true
+128 128 true true
+13n
+1n 3n 11n
+Error ERR_OSSL_BN_BITS_TOO_SMALL error:01800076:bignum routines::bits too small
+Error ERR_OSSL_BN_BITS_TOO_SMALL error:01800076:bignum routines::bits too small
+RangeError ERR_OUT_OF_RANGE invalid options.add
+RangeError ERR_OUT_OF_RANGE invalid options.rem
+RangeError ERR_OUT_OF_RANGE invalid options.add
+RangeError ERR_OUT_OF_RANGE The value of "options.add" is out of range. It must be >= 0. Received -1n
+TypeError ERR_INVALID_ARG_TYPE The "options.rem" property must be of type bigint or an instance of ArrayBuffer, TypedArray, Buffer, or DataView. Received type string ('x')
+RangeError ERR_OUT_OF_RANGE The value of "candidate" is out of range. It must be >= 0. Received -1n
+RangeError ERR_OUT_OF_RANGE The value of "options.checks" is out of range. It must be >= 0 && <= 2147483647. Received -1
+Error ERR_OSSL_BN_BIGNUM_TOO_LONG error:01800072:bignum routines::bignum too long
+true true
+true true
+TypeError ERR_INVALID_ARG_TYPE The "options" argument must be of type object. Received type number (1)
+TypeError ERR_INVALID_ARG_TYPE The "options.disableEntropyCache" property must be of type boolean. Received type number (1)
+async ERR_OSSL_BN_BITS_TOO_SMALL
+async undefined undefined true

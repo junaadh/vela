@@ -1206,6 +1206,9 @@ declare module 'vela:node/crypto' {
   export function keyParsePublic(data: Uint8Array): [boolean, string, Uint8Array, string];
   export function keyParsePrivate(data: Uint8Array): [boolean, string, Uint8Array, Uint8Array, string];
   export function keyExportPem(der: Uint8Array, label: string): string;
+  export function bnModPow(base: Uint8Array, exponent: Uint8Array, modulus: Uint8Array): Uint8Array | undefined;
+  export function isPrime(candidate: Uint8Array, checks: number): boolean;
+  export function generatePrime(bits: number, safe: boolean, add: Uint8Array, rem: Uint8Array): Uint8Array;
   export function generateRsaKey(bits: number, exponent: number): Uint8Array | undefined;
   export function rsaDetails(spki: Uint8Array): [boolean, number, string];
   export function rsaEncode(der: Uint8Array, publicKey: boolean, pkcs1: boolean): [boolean, Uint8Array];

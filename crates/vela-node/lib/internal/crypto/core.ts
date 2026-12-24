@@ -10,7 +10,8 @@ import type {
   TransformOptions,
 } from 'node:internal/streams/transform';
 import { codes } from 'node:internal/errors';
-import { validateInt32, validateNumber, validateUint32 } from 'node:internal/validators';
+import { validateBoolean, validateInt32, validateNumber, validateObject, validateUint32 } from 'node:internal/validators';
+import { generatePrime, generatePrimeSync, checkPrime, checkPrimeSync } from 'node:internal/crypto/random';
 import { deprecate, lazyDOMException } from 'node:internal/util';
 import {
   isAnyArrayBuffer,
@@ -52,6 +53,7 @@ const {
   ArrayBufferPrototypeGetResizable,
   ArrayPrototypePush,
   ArrayPrototypeSlice,
+  DateNow,
   DataViewPrototypeGetBuffer,
   DataViewPrototypeGetByteLength,
   DataViewPrototypeGetByteOffset,
@@ -59,10 +61,13 @@ const {
   MathMin,
   NumberIsNaN,
   NumberIsSafeInteger,
+  NumberPrototypeToString,
   ObjectDefineProperty,
   ObjectFreeze,
   ObjectSetPrototypeOf,
   RangeError,
+  StringPrototypePadStart,
+  StringPrototypeSlice,
   TypeError,
   TypedArrayPrototypeGetBuffer,
   TypedArrayPrototypeGetByteLength,
@@ -979,22 +984,17 @@ export function randomFill<T extends RandomBuffer>(
 }
 
 export function randomUUID(options?: { disableEntropyCache?: boolean }): string {
-  if (options !== undefined) {
-    if (options === null || typeof options !== 'object') {
-      throw new ERR_INVALID_ARG_TYPE('options', 'Object', options);
-    }
-    if (
-      options.disableEntropyCache !== undefined &&
-      typeof options.disableEntropyCache !== 'boolean'
-    ) {
-      throw new ERR_INVALID_ARG_TYPE(
-        'options.disableEntropyCache',
-        'boolean',
-        options.disableEntropyCache,
-      );
-    }
-  }
-  return hostRandomUUID(options?.disableEntropyCache !== true);
+  if (options !== undefined) validateObject(options, 'options');
+  const disableEntropyCache = options?.disableEntropyCache === undefined ? false : options.disableEntropyCache;
+  validateBoolean(disableEntropyCache, 'options.disableEntropyCache');
+  return hostRandomUUID(!disableEntropyCache);
+}
+
+/** A version 4 UUID with the time in milliseconds over its first 48 bits, and 7 as its version. */
+export function randomUUIDv7(options?: { disableEntropyCache?: boolean }): string {
+  const random = randomUUID(options);
+  const time = StringPrototypePadStart(NumberPrototypeToString(DateNow(), 16), 12, '0');
+  return `${StringPrototypeSlice(time, 0, 8)}-${StringPrototypeSlice(time, 8)}-7${StringPrototypeSlice(random, 15)}`;
 }
 
 const MAX_RANDOM_RANGE = 0xffff_ffff_ffff; // 2^48 - 1
@@ -1426,6 +1426,10 @@ export {
   createECDH,
   ECDH,
   diffieHellman,
+  generatePrime,
+  generatePrimeSync,
+  checkPrime,
+  checkPrimeSync,
 };
 
 const cryptoExports = {
@@ -1478,6 +1482,11 @@ const cryptoExports = {
   randomFillSync,
   randomFill,
   randomUUID,
+  randomUUIDv7,
+  generatePrime,
+  generatePrimeSync,
+  checkPrime,
+  checkPrimeSync,
   randomInt,
   getRandomValues,
   timingSafeEqual,

@@ -1125,6 +1125,12 @@ fn crypto_key_files_are_read_as_openssl_reads_them() {
     fixture_agrees("crypto_key_files", include_str!("fixtures/crypto_key_files.txt"));
 }
 
+/// `checkPrime`, `generatePrime` and `randomUUIDv7`. The expected output is Node's.
+#[test]
+fn primes_and_uuid_v7_are_nodes() {
+    fixture_agrees("crypto_prime", include_str!("fixtures/crypto_prime.txt"));
+}
+
 /// The expected output is Node's.
 #[test]
 fn subtle_crypto_wraps_and_tells_what_it_supports() {

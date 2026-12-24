@@ -1016,6 +1016,22 @@ pub(crate) fn install(registry: &mut Registry) {
             })
         })
         .and_then(|m| {
+            m.function("bnModPow", |cx: &mut Cx, base: TypedArray<u8>, exponent: TypedArray<u8>, modulus: TypedArray<u8>| -> Result<Option<Typed<u8>>, Throw> {
+                Ok(crate::crypto_prime::mod_pow(cx.slice(base)?, cx.slice(exponent)?, cx.slice(modulus)?).map(Typed))
+            })
+        })
+        .and_then(|m| {
+            m.function("isPrime", |cx: &mut Cx, candidate: TypedArray<u8>, checks: f64| -> Result<bool, Throw> {
+                Ok(crate::crypto_prime::is_prime(cx.slice(candidate)?, checks as u32))
+            })
+        })
+        .and_then(|m| {
+            m.function("generatePrime", |cx: &mut Cx, bits: f64, safe: bool, add: TypedArray<u8>, rem: TypedArray<u8>| -> Result<Typed<u8>, Throw> {
+                let (add, rem) = (cx.slice(add)?.to_vec(), cx.slice(rem)?.to_vec());
+                Ok(Typed(crate::crypto_prime::generate(bits as usize, safe, &add, &rem)))
+            })
+        })
+        .and_then(|m| {
             m.function("generateRsaKey", |bits: f64, exponent: f64| -> Option<Typed<u8>> {
                 generate_rsa(bits as usize, exponent as u64).map(Typed)
             })
