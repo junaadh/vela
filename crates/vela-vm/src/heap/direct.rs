@@ -31,6 +31,9 @@ pub(crate) enum Direct {
     ReflectApply,
     /// What `Function.prototype.bind` returns.
     Bound,
+    /// A callable `Proxy`.
+    CallProxy,
+    NewProxy,
     /// `Function.prototype.bind`.
     Bind,
     ArrayFill,
@@ -280,7 +283,7 @@ impl Direct {
 
     /// Whether a call of it is one of another function.
     pub(crate) fn redirects(self) -> bool {
-        matches!(self, Direct::Call | Direct::Apply | Direct::ReflectApply | Direct::Bound | Direct::Uncurried)
+        matches!(self, Direct::Call | Direct::Apply | Direct::ReflectApply | Direct::Bound | Direct::CallProxy | Direct::Uncurried)
     }
 }
 
@@ -437,7 +440,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 288] = [
+const ALL: [Direct; 291] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -712,6 +715,9 @@ const ALL: [Direct; 288] = [
     Direct::PromiseWithResolvers,
     Direct::StringRepeat,
     Direct::GetIterator,
+    Direct::NewProxy,
+    Direct::CallProxy,
+    Direct::CallProxy,
     Direct::GetProxyDetails,
     Direct::GetOwnNonIndexProperties,
     Direct::HasSlot(ARGUMENTS_TAG as u8),
@@ -771,7 +777,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     240 241 242 243 244 245 246 247 248 249 250 251 252 253 254
     255 256 257 258 259 260 261
     262 263 264 265 266 267 268 269 270 271 272 273 274 275 276 277 278
-    279 280 281 282 283 284 285 286 287
+    279 280 281 282 283 284 285 286 287 288 289 290
 );
 
 /// `args` as the fields of a `Date`, when they are all numbers.
@@ -942,13 +948,14 @@ impl Heap {
                 .then(|| self.buffer_len(target))
                 .flatten()
                 .map(|len| Val::num(len as f64)),
-            Direct::NewRegExp | Direct::NewDate | Direct::NewPromise | Direct::NewMap | Direct::NewSet | Direct::NewWeakMap | Direct::NewWeakSet | Direct::NewWeakRef | Direct::NewTyped(_) => None,
+            Direct::NewRegExp | Direct::NewDate | Direct::NewPromise | Direct::NewProxy | Direct::NewMap | Direct::NewSet | Direct::NewWeakMap | Direct::NewWeakSet | Direct::NewWeakRef | Direct::NewTyped(_) => None,
             // `Vm::make_call` does these.
             Direct::Call
             | Direct::Uncurried
             | Direct::Apply
             | Direct::ReflectApply
             | Direct::Bound
+            | Direct::CallProxy
             | Direct::Each(_)
             | Direct::SortItems
             | Direct::Body
@@ -1896,6 +1903,17 @@ impl Heap {
             Direct::NewWeakMap => self.construct_collection(pool, this, args, PLAIN_WEAK_MAP, 2, None),
             Direct::NewWeakSet => self.construct_collection(pool, this, args, PLAIN_WEAK_SET, 1, None),
             Direct::NewWeakRef => self.construct_weak_ref(this, args),
+            Direct::NewProxy => {
+                let (Some(index), &[target, handler, ..]) = (this.as_object(), args) else { return Ok(false) };
+                if self.object(index)?.is_proxy()
+                    || !self.constructing.is_some_and(|(object, _)| object == this)
+                    || target.is_function()
+                    || self.constructor(target).is_some()
+                {
+                    return Ok(false);
+                }
+                self.new_proxy(pool, target, handler, Some(index)).map(|_| true)
+            }
             Direct::NewTyped(kind) => self.construct_typed(pool, this, args, kind),
             _ => Ok(false),
         }
@@ -4021,7 +4039,7 @@ impl Heap {
         if let Some(&receiver) = args.get(3)
             && receiver != target
         {
-            let [_, descriptor, _, define] = self.proxy_trap_atoms(pool);
+            let [_, descriptor, _, define, _] = self.proxy_trap_atoms(pool);
             let own = match self.proxy_record(receiver) {
                 Some((of, handler)) => of == target && self.trapless(handler, &[descriptor, define])?,
                 None => false,
@@ -4141,10 +4159,15 @@ impl Heap {
             && self.arguments_map(index)?.is_none())
     }
 
-    /// The atoms of `set`, `getOwnPropertyDescriptor`, `has` and `defineProperty`.
-    pub(crate) fn proxy_trap_atoms(&mut self, pool: Pool<'_>) -> [u32; 4] {
+    /// Handler `handler`'s `apply`, when that is data, for stack traces.
+    pub(crate) fn apply_trap(&self, handler: Val) -> Option<Val> {
+        self.data_get_readonly(handler, self.proxy_traps?[4])
+    }
+
+    /// The atoms of `set`, `getOwnPropertyDescriptor`, `has`, `defineProperty` and `apply`.
+    pub(crate) fn proxy_trap_atoms(&mut self, pool: Pool<'_>) -> [u32; 5] {
         *self.proxy_traps.get_or_insert_with(|| {
-            ["set", "getOwnPropertyDescriptor", "has", "defineProperty"].map(|name| {
+            ["set", "getOwnPropertyDescriptor", "has", "defineProperty", "apply"].map(|name| {
                 let name: Vec<u16> = name.encode_utf16().collect();
                 self.atoms.intern(pool, &name)
             })
@@ -4165,7 +4188,7 @@ impl Heap {
         if self.private_atoms.contains(&atom) {
             return Ok(false);
         }
-        let [set, descriptor, _, define] = self.proxy_trap_atoms(pool);
+        let [set, descriptor, _, define, _] = self.proxy_trap_atoms(pool);
         let Some(target) = self.behind(proxy, &[set, descriptor, define])? else { return Ok(false) };
         let V::Object(target_idx) = target.unpack() else {
             return Ok(false);

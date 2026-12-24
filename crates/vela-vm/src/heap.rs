@@ -608,7 +608,10 @@ pub(super) const FAST_BUFFER_CTOR: usize = 141;
 pub(super) const BUFFER_POOL_STATE: usize = 142;
 /// What `Promise.withResolvers()` returns.
 pub(super) const PLAIN_RESOLVERS: usize = 143;
-const INTRINSICS: usize = 144;
+/// The prelude's `proxyConstructor` and `proxyMethod`.
+const PROXY_CONSTRUCTOR: usize = 144;
+const PROXY_METHOD: usize = 145;
+const INTRINSICS: usize = 146;
 /// The most bytes `concat_few` joins on the stack.
 const FEW: usize = 96;
 
@@ -1137,7 +1140,7 @@ pub(crate) struct Heap {
     free_proxies: Vec<u32>,
     links: Links,
     /// See `Heap::proxy_trap_atoms`.
-    proxy_traps: Option<[u32; 4]>,
+    proxy_traps: Option<[u32; 5]>,
     /// `setTimeout`'s schedule (see `timers`).
     pub(crate) timers: timers::Timers,
     /// Pending host calls that must not keep the event loop alive (`unref`'d handles).
@@ -2581,7 +2584,8 @@ impl Heap {
     }
 
     /// Creates an ES6 Proxy wrapping `target` with `handler`.
-    pub(crate) fn new_proxy(&mut self, target: Val, handler: Val, callable: Val) -> Result<Val, RunError> {
+    /// `new Proxy(target, handler)`: made of `into`, a new object, unless it can be called.
+    pub(crate) fn new_proxy(&mut self, pool: Pool<'_>, target: Val, handler: Val, into: Option<u32>) -> Result<Val, RunError> {
         let is_obj = |v: Val| matches!(v.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_));
         if !is_obj(target) || !is_obj(handler) {
             return Err(RunError::Fault(Fault::ProxyNeedsObjects));
@@ -2597,18 +2601,36 @@ impl Heap {
                 self.proxies.len() as u32 - 1
             }
         };
+        self.allocated += size_of::<ProxyRec>();
+        let callable = target.is_function() || self.constructor(target).is_some();
+        if let Some(index) = into.filter(|_| !callable) {
+            let mut rec = self.object(index)?;
+            rec.shape = self.proxy_shape;
+            rec.made_func = NO_MADE_FUNC;
+            self.links.set(&mut rec, Kind::Proxy, proxy_id);
+            self.objects.items[index as usize] = rec;
+            return Ok(Val::object(index));
+        }
         let (start, capacity) = self.slots.alloc(0)?;
         let mut rec = ObjectRec::new(self.proxy_shape, start, capacity, NO_MADE_FUNC);
         self.links.set(&mut rec, Kind::Proxy, proxy_id);
         let index = self.objects.alloc(rec);
-        self.allocated += size_of::<ObjectRec>() + size_of::<ProxyRec>();
-        // Use a fresh forwarding closure for calls, with the proxy itself
-        // as its property storage. Its function kind controls constructibility.
-        if let V::Closure(id) = callable.unpack() {
-            self.closures.items[id as usize].props = index;
-            return Ok(callable);
+        self.allocated += size_of::<ObjectRec>();
+        if !callable {
+            return Ok(Val::object(index));
         }
-        Ok(Val::object(index))
+        // A closure for calls, with the proxy itself as its property storage.
+        let runs = self.intrinsics[if self.constructible(pool, target) { PROXY_CONSTRUCTOR } else { PROXY_METHOD }];
+        let func = match runs.unpack() {
+            V::Fn(func) => func,
+            V::Closure(index) => self.closure(index).ok_or(Fault::ClosureRange)?.func,
+            _ => return Err(Fault::ClosureRange.into()),
+        };
+        let made = self.new_closure(func, &[])?;
+        if let V::Closure(id) = made.unpack() {
+            self.closures.items[id as usize].props = index;
+        }
+        Ok(made)
     }
 
     /// `Array.isArray`: an array, or a proxy whose target is. A revoked proxy throws.
@@ -6140,6 +6162,12 @@ impl Heap {
         }
         indices.sort_unstable_by_key(|&(i, ..)| i);
         indices.into_iter().map(|(_, atom, at)| (atom, at)).chain(names).chain(symbols).collect()
+    }
+
+    /// Takes the `prototype` that `class` syntax gives from class `class`.
+    pub(crate) fn without_prototype(&mut self, class: Val) -> Result<(), RunError> {
+        let index = class.as_object().ok_or(Fault::NotObject)?;
+        self.reshape(index, true, |atom, flags| (atom != PROTOTYPE).then_some(flags))
     }
 
     /// Moves object `index` to the structure it would have with its properties' attributes

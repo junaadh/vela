@@ -311,8 +311,7 @@ const Reflect = {
 hideOwnFunctions(Reflect);
 __vela_native("defineProperty", Reflect, Symbol.toStringTag, "Reflect", 4);
 
-// A callable proxy has the target's constructibility. The closure holds only
-// the proxy, so revocation releases both the target and handler.
+// A callable proxy has the target's constructibility.
 function invokeProxy(proxy: object, receiver: unknown, args: unknown[], ctor?: object): unknown {
   const pair = proxyPair(proxy, ctor === undefined ? "apply" : "construct");
   if (pair === undefined) throw new TypeError("Invalid proxy");
@@ -327,30 +326,29 @@ function invokeProxy(proxy: object, receiver: unknown, args: unknown[], ctor?: o
   if (trap === undefined || trap === null) return Reflect.construct(target, args, ctor);
   if (typeof trap !== "function") trapRefused(trap, handler, "construct");
   const result = __vela_call(trap, handler, target, args, ctor);
-  if (!isObject(result)) throw new TypeError("Proxy construct trap must return an object");
+  if (!isObject(result)) throw new TypeError("'construct' on proxy: trap returned non-object ('" + shownReceiver(result) + "')");
   return result;
 }
 
-function makeProxy(target: object, handler: object): object {
-  if (typeof target !== "function") return __vela_native("makeProxy", target, handler);
-  let proxy: object;
-  const callable = __vela_native("isConstructor", target)
-    ? function (this: unknown, ...args: unknown[]): unknown {
-        return invokeProxy(proxy, this, args, new.target);
-      }
-    : { invoke(this: unknown, ...args: unknown[]): unknown {
-        return invokeProxy(proxy, this, args);
-      } }.invoke;
-  proxy = __vela_native("makeProxy", target, handler, callable);
-  return proxy;
+// What callable proxies run where the VM does not call their target or trap itself. Each is a
+// closure of its own over one of these (`Heap::new_proxy`), which tells it apart by its callee.
+function proxyConstructor(this: unknown, ...args: unknown[]): unknown {
+  return invokeProxy(__vela_native("callee"), this, args, new.target);
 }
+const { proxyMethod } = {
+  proxyMethod(this: unknown, ...args: unknown[]): unknown {
+    return invokeProxy(__vela_native("callee"), this, args);
+  },
+};
+__vela_native("setIntrinsic", 144, proxyConstructor);
+__vela_native("setIntrinsic", 145, proxyMethod);
 
 class Proxy {
   constructor(target: object, handler: object) {
-    return makeProxy(target, handler);
+    return __vela_native("makeProxy", target, handler);
   }
   static revocable(target: object, handler: object): { proxy: object; revoke: () => void } {
-    const proxy = makeProxy(target, handler);
+    const proxy = __vela_native("makeProxy", target, handler);
     return {
       proxy,
       revoke(): void {
@@ -359,3 +357,5 @@ class Proxy {
     };
   }
 }
+// What it makes inherits as the target does.
+__vela_native("withoutPrototype", Proxy);

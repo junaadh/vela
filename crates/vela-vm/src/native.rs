@@ -99,6 +99,7 @@ natives! {
     ASSIGN_CONST = "assignConst",
     // Classes
     CLASS_CALL = "classCall",
+    WITHOUT_PROTOTYPE = "withoutPrototype",
     // Property attributes
     DEFINE_PROPERTY = "defineProperty",
     PROPERTY_FLAGS = "propertyFlags",
@@ -703,6 +704,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             Ok(Val::UNDEFINED)
         }
         id::NEXT_UNHANDLED => heap.next_unhandled(arg(0)).map(Val::bool),
+        id::WITHOUT_PROTOTYPE => heap.without_prototype(arg(0)).map(|()| Val::UNDEFINED),
         id::CLASS_CALL => {
             let how = match arg(1).as_num() {
                 Some(2.0) => crate::heap::ClassCall::Construct,
@@ -1101,7 +1103,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         // order, as one flat array of (key, flags, value) triples; an accessor's value is
         // its [getter, setter] pair. What `getOwnPropertyDescriptor` on each key would
         // give, without making the descriptor objects.
-        id::MAKE_PROXY => heap.new_proxy(arg(0), arg(1), arg(2)),
+        id::MAKE_PROXY => heap.new_proxy(pool, arg(0), arg(1), None),
         id::REVOKE_PROXY => {
             heap.revoke_proxy(arg(0))?;
             Ok(Val::UNDEFINED)

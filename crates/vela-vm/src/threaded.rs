@@ -4569,7 +4569,11 @@ handlers! {
         let (root, capacity) = if callee == crate::load::NO_CALLEE && proto_val == Val::NULL {
             (crate::shape::ROOT, 0)
         } else {
-            let Some(root) = heap.instance_root(proto_val) else { slow!(op_new_object_proto_slow) };
+            let root = heap.instance_root(proto_val);
+            // A constructor without a `prototype` that is an object: `Proxy`.
+            let Some(root) = root.or_else(|| heap.instance_root(heap.instance_proto(proto_val))) else {
+                slow!(op_new_object_proto_slow)
+            };
             (root, heap.shapes.widest(root))
         };
         let Some(object) = heap.try_new_object_with(root, capacity, made_func) else {

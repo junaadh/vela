@@ -5017,6 +5017,23 @@ impl Vm {
                 }
                 return Some((target, receiver, count + argc));
             }
+            Direct::CallProxy => {
+                let pool = program.pool();
+                let (target, handler) = self.heap.proxy_record(callee)?;
+                let name = self.heap.proxy_trap_atoms(pool)[4];
+                let known = self.heap.shared_data(handler, name).ok().flatten();
+                let trap = known.or_else(|| self.heap.data_get_readonly(handler, name))?;
+                if trap.is_nullish() {
+                    return self.heap.enterable(target).then_some((target, this, argc));
+                }
+                if !self.heap.enterable(trap) {
+                    return None;
+                }
+                let list = self.heap.new_array(self.regs[top..top + argc].iter().copied()).ok()?;
+                self.reserve(top + 3);
+                self.regs[top..top + 3].copy_from_slice(&[target, this, list]);
+                return Some((trap, handler, 3));
+            }
             Direct::Uncurried if argc > 0 => {
                 let method = self.heap.uncurried(callee).filter(|method| method.is_function())?;
                 let receiver = arg(0);
@@ -7676,6 +7693,29 @@ impl Vm {
         self.heap.ctor_func(callee).is_some_and(|func| self.late.home(func) == frame_func)
     }
 
+    /// The receiver and the function of frame `frame_func`, when a call of `callee` with `this`
+    /// entered it: `callee` itself, or what a bound function or a proxy passes the call to.
+    fn passed_to(&self, mut callee: Val, mut this: Val, frame_func: u32) -> Option<(Val, Val)> {
+        for _ in 0..1_000 {
+            if self.callee_is(callee, frame_func) {
+                return Some((this, callee));
+            }
+            if let Some(parts) = self.heap.bound_parts(callee) {
+                (callee, this) = match self.heap.elements(parts) {
+                    &[target, receiver, ..] => (target, receiver),
+                    _ => return None,
+                };
+            } else {
+                let (target, handler) = self.heap.proxy_record(callee)?;
+                match self.heap.apply_trap(handler).filter(|trap| !trap.is_nullish()) {
+                    Some(trap) => (callee, this) = (trap, handler),
+                    None => callee = target,
+                }
+            }
+        }
+        None
+    }
+
     /// Resolves `(this, callee)` for a `CallMethod` / `CallMethodSpread` site without running user code.
     #[allow(clippy::too_many_arguments)]
     fn resolve_method_receiver(
@@ -7690,16 +7730,18 @@ impl Vm {
     ) -> Option<(Val, Val)> {
         let site = self.sites.get(site_idx as usize).or_else(|| caller_prog.sites.get(site_idx as usize))?;
         // `fn.call(this, ...)` / `fn.apply(this, ...)` redirected directly to `fn`.
-        if self.callee_is(obj, frame_func) {
+        let first = if has_arg { first_arg } else { Val::UNDEFINED };
+        if let Some(called) = self.passed_to(obj, first, frame_func) {
             if !is_spread {
                 let method = self
                     .heap
                     .value_cached(obj, site.ic)
-                    .or_else(|| self.heap.data_get_readonly(obj, site.atom))?;
+                    .or_else(|| self.heap.data_get_readonly(obj, site.atom));
+                // A proxy's, which it takes from its target.
+                let Some(method) = method else { return self.heap.proxy_id(obj).map(|_| called) };
                 let (func, _) = self.function(method)?;
                 if matches!(self.heap.direct(func).map(|e| e.direct), Some(Direct::Call | Direct::Apply)) {
-                    let this = if has_arg { first_arg } else { Val::UNDEFINED };
-                    return Some((this, obj));
+                    return Some(called);
                 }
             }
             return None;
@@ -7708,7 +7750,7 @@ impl Vm {
             .heap
             .value_cached(obj, site.ic)
             .or_else(|| self.heap.data_get_readonly(obj, site.atom))?;
-        self.callee_is(callee, frame_func).then_some((obj, callee))
+        self.passed_to(callee, obj, frame_func)
     }
 
     /// Resolves `(this, callee)` from a `ReceiverSource` for a frame of `frame_func`.
@@ -7734,15 +7776,15 @@ impl Vm {
                         let at = args as usize;
                         let callee = *regs.get(caller_base + *ops.get(at)? as usize)?;
                         let this = *regs.get(caller_base + *ops.get(at + 1)? as usize)?;
-                        self.callee_is(callee, frame_func).then_some((this, callee))
+                        self.passed_to(callee, this, frame_func)
                     }
                     // `f.call(this, ...)` as a function of its own, which enters `f` itself.
                     Insn::CallValue { args, .. } => {
                         let slot = |at: u32| Some(*regs.get(caller_base + *ops.get((args + at) as usize)? as usize)?);
                         let argc = *ops.get(args as usize + 1)?;
                         let callee = slot(0)?;
-                        if self.callee_is(callee, frame_func) {
-                            return Some((Val::UNDEFINED, callee));
+                        if let Some(called) = self.passed_to(callee, Val::UNDEFINED, frame_func) {
+                            return Some(called);
                         }
                         let first = if argc > 0 { slot(2)? } else { Val::UNDEFINED };
                         if self.callee_is(first, frame_func) {
@@ -7753,7 +7795,7 @@ impl Vm {
                     Insn::EachNext { kind } => {
                         let callee = *regs.get(caller_base + each_reg::CALLEE)?;
                         let this = each_receiver(kind, *regs.get(caller_base + each_reg::THIS)?);
-                        self.callee_is(callee, frame_func).then_some((this, callee))
+                        self.passed_to(callee, this, frame_func)
                     }
                     Insn::CallMethod { args, .. } => {
                         let at = args as usize;
@@ -7766,7 +7808,15 @@ impl Vm {
                         } else {
                             Val::UNDEFINED
                         };
-                        self.resolve_method_receiver(program, obj, site_idx, first_arg, argc > 0, false, frame_func)
+                        let found = self.resolve_method_receiver(program, obj, site_idx, first_arg, argc > 0, false, frame_func);
+                        if found.is_some() || argc < 3 {
+                            return found;
+                        }
+                        // `Reflect.apply(f, this, list)`, which enters `f` itself.
+                        let method = self.heap.value_cached(obj, site.ic).or_else(|| self.heap.data_get_readonly(obj, site.atom))?;
+                        let direct = self.heap.direct(self.function(method)?.0)?.direct;
+                        let this = *regs.get(caller_base + *ops.get(at + 3)? as usize)?;
+                        (direct == Direct::ReflectApply).then(|| self.passed_to(first_arg, this, frame_func)).flatten()
                     }
                     Insn::CallMethodSpread { args, .. } => {
                         let at = args as usize;

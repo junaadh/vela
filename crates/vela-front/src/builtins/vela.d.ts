@@ -112,7 +112,7 @@ declare function __vela_native<T>(name: "defineProperty", target: T, key: Proper
 declare function __vela_native<T>(name: "defineAccessor", target: T, key: PropertyKey, get: unknown, set: unknown, which: number, flags: number): T;
 declare function __vela_native(name: "accessorPair", target: unknown, key: PropertyKey): [unknown, unknown];
 declare function __vela_native(name: "ownSnapshot", target: object): unknown[];
-declare function __vela_native(name: "makeProxy", target: unknown, handler: unknown, callable?: object): object;
+declare function __vela_native(name: "makeProxy", target: unknown, handler: unknown): object;
 declare function __vela_native(name: "proxyRecord", value: unknown): [object | null, object | null] | undefined;
 declare function __vela_native(name: "revokeProxy", proxy: unknown): void;
 declare function __vela_native<T>(name: "restrict", value: T, level: number): T;
@@ -184,6 +184,7 @@ declare function __vela_native(name: "timerDue", now: number): object | undefine
 declare function __vela_native(name: "loopNow", first: boolean): number;
 
 // Classes and the VM's own registrations.
+declare function __vela_native(name: "withoutPrototype", cls: object): void;
 declare function __vela_native(name: "classCall", cls: object, kind: number): void;
 declare function __vela_native(name: "classParent", cls: object, parent: object | undefined): void;
 declare function __vela_native(name: "setIntrinsic", index: number, value: unknown): void;

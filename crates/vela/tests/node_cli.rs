@@ -1543,6 +1543,19 @@ fn proxies_are_nodes() {
     fixture_agrees("proxy_paths", include_str!("fixtures/proxy_paths.txt"));
 }
 
+/// Traces of functions called through `call`, bound functions and proxies. The expected output is
+/// Node's.
+#[test]
+fn traces_name_the_receiver_passed_on() {
+    fixture_agrees("receiver_traces", include_str!("fixtures/receiver_traces.txt"));
+}
+
+/// Proxies called, constructed and made. The expected output is Node's.
+#[test]
+fn proxies_are_called_as_nodes() {
+    fixture_agrees("proxy_calls", include_str!("fixtures/proxy_calls.txt"));
+}
+
 /// A bound function's own properties are made when they are first used. The expected output is
 /// Node's.
 #[test]

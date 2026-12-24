@@ -1,0 +1,3458 @@
+plain none typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain none call [ undefined, undefined, undefined, 0, true ]
+plain none args [ undefined, 1, 2, 3, true ]
+plain none method [ 'o', 1, undefined, 1, true ]
+plain none .call [ 'self', 1, undefined, 1, true ]
+plain none .apply [ 'self', 1, 2, 2, true ]
+plain none spread [ undefined, 1, 2, 3, true ]
+plain none bind [ 'self', 7, 8, 2, true ]
+plain none map 2
+plain none new [ [ plain {}, 5, undefined, 1, false ], false ]
+plain none new spread [ plain {}, 5, undefined, 1, false ]
+plain none Reflect.construct [ Other {}, 6, undefined, 1, false ]
+plain none extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+plain none typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain none call [ undefined, undefined, undefined, 0, true ]
+plain none args [ undefined, 1, 2, 3, true ]
+plain none method [ 'o', 1, undefined, 1, true ]
+plain none .call [ 'self', 1, undefined, 1, true ]
+plain none .apply [ 'self', 1, 2, 2, true ]
+plain none spread [ undefined, 1, 2, 3, true ]
+plain none bind [ 'self', 7, 8, 2, true ]
+plain none map 2
+plain none new [ [ plain {}, 5, undefined, 1, false ], false ]
+plain none new spread [ plain {}, 5, undefined, 1, false ]
+plain none Reflect.construct [ Other {}, 6, undefined, 1, false ]
+plain none extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+plain nothing typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain nothing call [ undefined, undefined, undefined, 0, true ]
+plain nothing args [ undefined, 1, 2, 3, true ]
+plain nothing method [ 'o', 1, undefined, 1, true ]
+plain nothing .call [ 'self', 1, undefined, 1, true ]
+plain nothing .apply [ 'self', 1, 2, 2, true ]
+plain nothing spread [ undefined, 1, 2, 3, true ]
+plain nothing bind [ 'self', 7, 8, 2, true ]
+plain nothing map 2
+plain nothing new [ [ plain {}, 5, undefined, 1, false ], false ]
+plain nothing new spread [ plain {}, 5, undefined, 1, false ]
+plain nothing Reflect.construct [ Other {}, 6, undefined, 1, false ]
+plain nothing extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+plain nothing typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain nothing call [ undefined, undefined, undefined, 0, true ]
+plain nothing args [ undefined, 1, 2, 3, true ]
+plain nothing method [ 'o', 1, undefined, 1, true ]
+plain nothing .call [ 'self', 1, undefined, 1, true ]
+plain nothing .apply [ 'self', 1, 2, 2, true ]
+plain nothing spread [ undefined, 1, 2, 3, true ]
+plain nothing bind [ 'self', 7, 8, 2, true ]
+plain nothing map 2
+plain nothing new [ [ plain {}, 5, undefined, 1, false ], false ]
+plain nothing new spread [ plain {}, 5, undefined, 1, false ]
+plain nothing Reflect.construct [ Other {}, 6, undefined, 1, false ]
+plain nothing extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+plain apply typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain apply call [ 'trap', true, 'function', undefined, [], true ]
+plain apply args [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+plain apply method [ 'trap', true, 'function', 'o', [ 1 ], true ]
+plain apply .call [ 'trap', true, 'function', 'self', [ 1 ], true ]
+plain apply .apply [ 'trap', true, 'function', 'self', [ 1, 2 ], true ]
+plain apply spread [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+plain apply bind [ 'trap', true, 'function', 'self', [ 7, 8 ], true ]
+plain apply map 2
+plain apply new [ [ plain {}, 5, undefined, 1, false ], false ]
+plain apply new spread [ plain {}, 5, undefined, 1, false ]
+plain apply Reflect.construct [ Other {}, 6, undefined, 1, false ]
+plain apply extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+plain apply typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain apply call [ 'trap', true, 'function', undefined, [], true ]
+plain apply args [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+plain apply method [ 'trap', true, 'function', 'o', [ 1 ], true ]
+plain apply .call [ 'trap', true, 'function', 'self', [ 1 ], true ]
+plain apply .apply [ 'trap', true, 'function', 'self', [ 1, 2 ], true ]
+plain apply spread [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+plain apply bind [ 'trap', true, 'function', 'self', [ 7, 8 ], true ]
+plain apply map 2
+plain apply new [ [ plain {}, 5, undefined, 1, false ], false ]
+plain apply new spread [ plain {}, 5, undefined, 1, false ]
+plain apply Reflect.construct [ Other {}, 6, undefined, 1, false ]
+plain apply extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+plain reflect typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain reflect call [ undefined, undefined, undefined, 0, true ]
+plain reflect args [ undefined, 1, 2, 3, true ]
+plain reflect method [ 'o', 1, undefined, 1, true ]
+plain reflect .call [ 'self', 1, undefined, 1, true ]
+plain reflect .apply [ 'self', 1, 2, 2, true ]
+plain reflect spread [ undefined, 1, 2, 3, true ]
+plain reflect bind [ 'self', 7, 8, 2, true ]
+plain reflect map 2
+plain reflect new [ [ plain {}, 5, undefined, 1, false ], false ]
+plain reflect new spread [ plain {}, 5, undefined, 1, false ]
+plain reflect Reflect.construct [ Other {}, 6, undefined, 1, false ]
+plain reflect extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+plain reflect typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain reflect call [ undefined, undefined, undefined, 0, true ]
+plain reflect args [ undefined, 1, 2, 3, true ]
+plain reflect method [ 'o', 1, undefined, 1, true ]
+plain reflect .call [ 'self', 1, undefined, 1, true ]
+plain reflect .apply [ 'self', 1, 2, 2, true ]
+plain reflect spread [ undefined, 1, 2, 3, true ]
+plain reflect bind [ 'self', 7, 8, 2, true ]
+plain reflect map 2
+plain reflect new [ [ plain {}, 5, undefined, 1, false ], false ]
+plain reflect new spread [ plain {}, 5, undefined, 1, false ]
+plain reflect Reflect.construct [ Other {}, 6, undefined, 1, false ]
+plain reflect extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+plain native typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain native call [ undefined, undefined, undefined, 0, true ]
+plain native args [ undefined, 1, 2, 3, true ]
+plain native method [ 'o', 1, undefined, 1, true ]
+plain native .call [ 'self', 1, undefined, 1, true ]
+plain native .apply [ 'self', 1, 2, 2, true ]
+plain native spread [ undefined, 1, 2, 3, true ]
+plain native bind [ 'self', 7, 8, 2, true ]
+plain native map 2
+plain native new [ [ plain {}, 5, undefined, 1, false ], false ]
+plain native new spread [ plain {}, 5, undefined, 1, false ]
+plain native Reflect.construct [ Other {}, 6, undefined, 1, false ]
+plain native extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+plain native typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain native call [ undefined, undefined, undefined, 0, true ]
+plain native args [ undefined, 1, 2, 3, true ]
+plain native method [ 'o', 1, undefined, 1, true ]
+plain native .call [ 'self', 1, undefined, 1, true ]
+plain native .apply [ 'self', 1, 2, 2, true ]
+plain native spread [ undefined, 1, 2, 3, true ]
+plain native bind [ 'self', 7, 8, 2, true ]
+plain native map 2
+plain native new [ [ plain {}, 5, undefined, 1, false ], false ]
+plain native new spread [ plain {}, 5, undefined, 1, false ]
+plain native Reflect.construct [ Other {}, 6, undefined, 1, false ]
+plain native extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+plain construct typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain construct call [ undefined, undefined, undefined, 0, true ]
+plain construct args [ undefined, 1, 2, 3, true ]
+plain construct method [ 'o', 1, undefined, 1, true ]
+plain construct .call [ 'self', 1, undefined, 1, true ]
+plain construct .apply [ 'self', 1, 2, 2, true ]
+plain construct spread [ undefined, 1, 2, 3, true ]
+plain construct bind [ 'self', 7, 8, 2, true ]
+plain construct map 2
+plain construct new [ { args: [ 5 ], same: false }, false ]
+plain construct new spread { args: [ 5 ], same: false }
+plain construct Reflect.construct { args: [ 6 ], same: false }
+plain construct extends [ { args: [ 3 ], same: false, y: 1 }, false ]
+plain construct typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain construct call [ undefined, undefined, undefined, 0, true ]
+plain construct args [ undefined, 1, 2, 3, true ]
+plain construct method [ 'o', 1, undefined, 1, true ]
+plain construct .call [ 'self', 1, undefined, 1, true ]
+plain construct .apply [ 'self', 1, 2, 2, true ]
+plain construct spread [ undefined, 1, 2, 3, true ]
+plain construct bind [ 'self', 7, 8, 2, true ]
+plain construct map 2
+plain construct new [ { args: [ 5 ], same: false }, false ]
+plain construct new spread { args: [ 5 ], same: false }
+plain construct Reflect.construct { args: [ 6 ], same: false }
+plain construct extends [ { args: [ 3 ], same: false, y: 1 }, false ]
+plain number typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain number call [ undefined, undefined, undefined, 0, true ]
+plain number args [ undefined, 1, 2, 3, true ]
+plain number method [ 'o', 1, undefined, 1, true ]
+plain number .call [ 'self', 1, undefined, 1, true ]
+plain number .apply [ 'self', 1, 2, 2, true ]
+plain number spread [ undefined, 1, 2, 3, true ]
+plain number bind [ 'self', 7, 8, 2, true ]
+plain number map 2
+plain number new TypeError 'construct' on proxy: trap returned non-object ('1')
+plain number new spread TypeError 'construct' on proxy: trap returned non-object ('1')
+plain number Reflect.construct TypeError 'construct' on proxy: trap returned non-object ('1')
+plain number extends TypeError 
+plain number typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain number call [ undefined, undefined, undefined, 0, true ]
+plain number args [ undefined, 1, 2, 3, true ]
+plain number method [ 'o', 1, undefined, 1, true ]
+plain number .call [ 'self', 1, undefined, 1, true ]
+plain number .apply [ 'self', 1, 2, 2, true ]
+plain number spread [ undefined, 1, 2, 3, true ]
+plain number bind [ 'self', 7, 8, 2, true ]
+plain number map 2
+plain number new TypeError 'construct' on proxy: trap returned non-object ('1')
+plain number new spread TypeError 'construct' on proxy: trap returned non-object ('1')
+plain number Reflect.construct TypeError 'construct' on proxy: trap returned non-object ('1')
+plain number extends TypeError 
+plain bad typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain bad call TypeError 
+plain bad args TypeError 
+plain bad method TypeError 
+plain bad .call TypeError 
+plain bad .apply TypeError 
+plain bad spread TypeError 
+plain bad bind TypeError 
+plain bad map TypeError 
+plain bad new TypeError 
+plain bad new spread TypeError 
+plain bad Reflect.construct TypeError 
+plain bad extends TypeError 
+plain bad typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain bad call TypeError 
+plain bad args TypeError 
+plain bad method TypeError 
+plain bad .call TypeError 
+plain bad .apply TypeError 
+plain bad spread TypeError 
+plain bad bind TypeError 
+plain bad map TypeError 
+plain bad new TypeError 
+plain bad new spread TypeError 
+plain bad Reflect.construct TypeError 
+plain bad extends TypeError 
+plain klass typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain klass call TypeError 
+plain klass args TypeError 
+plain klass method TypeError 
+plain klass .call TypeError 
+plain klass .apply TypeError 
+plain klass spread TypeError 
+plain klass bind TypeError 
+plain klass map TypeError 
+plain klass new [ [ plain {}, 5, undefined, 1, false ], false ]
+plain klass new spread [ plain {}, 5, undefined, 1, false ]
+plain klass Reflect.construct [ Other {}, 6, undefined, 1, false ]
+plain klass extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+plain klass typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain klass call TypeError 
+plain klass args TypeError 
+plain klass method TypeError 
+plain klass .call TypeError 
+plain klass .apply TypeError 
+plain klass spread TypeError 
+plain klass bind TypeError 
+plain klass map TypeError 
+plain klass new [ [ plain {}, 5, undefined, 1, false ], false ]
+plain klass new spread [ plain {}, 5, undefined, 1, false ]
+plain klass Reflect.construct [ Other {}, 6, undefined, 1, false ]
+plain klass extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+plain proxied typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain proxied call [ 'proxied', [] ]
+plain proxied args [ 'proxied', [ 1, 2, 3 ] ]
+plain proxied method [ 'proxied', [ 1 ] ]
+plain proxied .call [ 'proxied', [ 1 ] ]
+plain proxied .apply [ 'proxied', [ 1, 2 ] ]
+plain proxied spread [ 'proxied', [ 1, 2, 3 ] ]
+plain proxied bind [ 'proxied', [ 7, 8 ] ]
+plain proxied map 2
+plain proxied new [ [ plain {}, 5, undefined, 1, false ], false ]
+plain proxied new spread [ plain {}, 5, undefined, 1, false ]
+plain proxied Reflect.construct [ Other {}, 6, undefined, 1, false ]
+plain proxied extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+plain proxied typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain proxied call [ 'proxied', [] ]
+plain proxied args [ 'proxied', [ 1, 2, 3 ] ]
+plain proxied method [ 'proxied', [ 1 ] ]
+plain proxied .call [ 'proxied', [ 1 ] ]
+plain proxied .apply [ 'proxied', [ 1, 2 ] ]
+plain proxied spread [ 'proxied', [ 1, 2, 3 ] ]
+plain proxied bind [ 'proxied', [ 7, 8 ] ]
+plain proxied map 2
+plain proxied new [ [ plain {}, 5, undefined, 1, false ], false ]
+plain proxied new spread [ plain {}, 5, undefined, 1, false ]
+plain proxied Reflect.construct [ Other {}, 6, undefined, 1, false ]
+plain proxied extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+plain getter typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain getter call got
+plain getter args got
+plain getter method got
+plain getter .call got
+plain getter .apply got
+plain getter spread got
+plain getter bind got
+plain getter map 2
+plain getter new [ [ plain {}, 5, undefined, 1, false ], false ]
+plain getter new spread [ plain {}, 5, undefined, 1, false ]
+plain getter Reflect.construct [ Other {}, 6, undefined, 1, false ]
+plain getter extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+plain getter typeof [ 'function', 'plain', 2, '[object Function]' ]
+plain getter call got
+plain getter args got
+plain getter method got
+plain getter .call got
+plain getter .apply got
+plain getter spread got
+plain getter bind got
+plain getter map 2
+plain getter new [ [ plain {}, 5, undefined, 1, false ], false ]
+plain getter new spread [ plain {}, 5, undefined, 1, false ]
+plain getter Reflect.construct [ Other {}, 6, undefined, 1, false ]
+plain getter extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+arrow none typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow none call [ undefined, undefined ]
+arrow none args [ 1, 2 ]
+arrow none method [ 1, undefined ]
+arrow none .call [ 1, undefined ]
+arrow none .apply [ 1, 2 ]
+arrow none spread [ 1, 2 ]
+arrow none bind [ 7, 8 ]
+arrow none map 2
+arrow none new TypeError p is not a constructor
+arrow none new spread TypeError p is not a constructor
+arrow none Reflect.construct TypeError (a, b) => [a, b] is not a constructor
+arrow none extends TypeError 
+arrow none typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow none call [ undefined, undefined ]
+arrow none args [ 1, 2 ]
+arrow none method [ 1, undefined ]
+arrow none .call [ 1, undefined ]
+arrow none .apply [ 1, 2 ]
+arrow none spread [ 1, 2 ]
+arrow none bind [ 7, 8 ]
+arrow none map 2
+arrow none new TypeError p is not a constructor
+arrow none new spread TypeError p is not a constructor
+arrow none Reflect.construct TypeError (a, b) => [a, b] is not a constructor
+arrow none extends TypeError 
+arrow nothing typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow nothing call [ undefined, undefined ]
+arrow nothing args [ 1, 2 ]
+arrow nothing method [ 1, undefined ]
+arrow nothing .call [ 1, undefined ]
+arrow nothing .apply [ 1, 2 ]
+arrow nothing spread [ 1, 2 ]
+arrow nothing bind [ 7, 8 ]
+arrow nothing map 2
+arrow nothing new TypeError p is not a constructor
+arrow nothing new spread TypeError p is not a constructor
+arrow nothing Reflect.construct TypeError (a, b) => [a, b] is not a constructor
+arrow nothing extends TypeError 
+arrow nothing typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow nothing call [ undefined, undefined ]
+arrow nothing args [ 1, 2 ]
+arrow nothing method [ 1, undefined ]
+arrow nothing .call [ 1, undefined ]
+arrow nothing .apply [ 1, 2 ]
+arrow nothing spread [ 1, 2 ]
+arrow nothing bind [ 7, 8 ]
+arrow nothing map 2
+arrow nothing new TypeError p is not a constructor
+arrow nothing new spread TypeError p is not a constructor
+arrow nothing Reflect.construct TypeError (a, b) => [a, b] is not a constructor
+arrow nothing extends TypeError 
+arrow apply typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow apply call [ 'trap', true, 'function', undefined, [], true ]
+arrow apply args [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+arrow apply method [ 'trap', true, 'function', 'o', [ 1 ], true ]
+arrow apply .call [ 'trap', true, 'function', 'self', [ 1 ], true ]
+arrow apply .apply [ 'trap', true, 'function', 'self', [ 1, 2 ], true ]
+arrow apply spread [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+arrow apply bind [ 'trap', true, 'function', 'self', [ 7, 8 ], true ]
+arrow apply map 2
+arrow apply new TypeError p is not a constructor
+arrow apply new spread TypeError p is not a constructor
+arrow apply Reflect.construct TypeError (a, b) => [a, b] is not a constructor
+arrow apply extends TypeError 
+arrow apply typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow apply call [ 'trap', true, 'function', undefined, [], true ]
+arrow apply args [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+arrow apply method [ 'trap', true, 'function', 'o', [ 1 ], true ]
+arrow apply .call [ 'trap', true, 'function', 'self', [ 1 ], true ]
+arrow apply .apply [ 'trap', true, 'function', 'self', [ 1, 2 ], true ]
+arrow apply spread [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+arrow apply bind [ 'trap', true, 'function', 'self', [ 7, 8 ], true ]
+arrow apply map 2
+arrow apply new TypeError p is not a constructor
+arrow apply new spread TypeError p is not a constructor
+arrow apply Reflect.construct TypeError (a, b) => [a, b] is not a constructor
+arrow apply extends TypeError 
+arrow reflect typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow reflect call [ undefined, undefined ]
+arrow reflect args [ 1, 2 ]
+arrow reflect method [ 1, undefined ]
+arrow reflect .call [ 1, undefined ]
+arrow reflect .apply [ 1, 2 ]
+arrow reflect spread [ 1, 2 ]
+arrow reflect bind [ 7, 8 ]
+arrow reflect map 2
+arrow reflect new TypeError p is not a constructor
+arrow reflect new spread TypeError p is not a constructor
+arrow reflect Reflect.construct TypeError (a, b) => [a, b] is not a constructor
+arrow reflect extends TypeError 
+arrow reflect typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow reflect call [ undefined, undefined ]
+arrow reflect args [ 1, 2 ]
+arrow reflect method [ 1, undefined ]
+arrow reflect .call [ 1, undefined ]
+arrow reflect .apply [ 1, 2 ]
+arrow reflect spread [ 1, 2 ]
+arrow reflect bind [ 7, 8 ]
+arrow reflect map 2
+arrow reflect new TypeError p is not a constructor
+arrow reflect new spread TypeError p is not a constructor
+arrow reflect Reflect.construct TypeError (a, b) => [a, b] is not a constructor
+arrow reflect extends TypeError 
+arrow native typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow native call [ undefined, undefined ]
+arrow native args [ 1, 2 ]
+arrow native method [ 1, undefined ]
+arrow native .call [ 1, undefined ]
+arrow native .apply [ 1, 2 ]
+arrow native spread [ 1, 2 ]
+arrow native bind [ 7, 8 ]
+arrow native map 2
+arrow native new TypeError p is not a constructor
+arrow native new spread TypeError p is not a constructor
+arrow native Reflect.construct TypeError (a, b) => [a, b] is not a constructor
+arrow native extends TypeError 
+arrow native typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow native call [ undefined, undefined ]
+arrow native args [ 1, 2 ]
+arrow native method [ 1, undefined ]
+arrow native .call [ 1, undefined ]
+arrow native .apply [ 1, 2 ]
+arrow native spread [ 1, 2 ]
+arrow native bind [ 7, 8 ]
+arrow native map 2
+arrow native new TypeError p is not a constructor
+arrow native new spread TypeError p is not a constructor
+arrow native Reflect.construct TypeError (a, b) => [a, b] is not a constructor
+arrow native extends TypeError 
+arrow construct typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow construct call [ undefined, undefined ]
+arrow construct args [ 1, 2 ]
+arrow construct method [ 1, undefined ]
+arrow construct .call [ 1, undefined ]
+arrow construct .apply [ 1, 2 ]
+arrow construct spread [ 1, 2 ]
+arrow construct bind [ 7, 8 ]
+arrow construct map 2
+arrow construct new TypeError p is not a constructor
+arrow construct new spread TypeError p is not a constructor
+arrow construct Reflect.construct TypeError (a, b) => [a, b] is not a constructor
+arrow construct extends TypeError 
+arrow construct typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow construct call [ undefined, undefined ]
+arrow construct args [ 1, 2 ]
+arrow construct method [ 1, undefined ]
+arrow construct .call [ 1, undefined ]
+arrow construct .apply [ 1, 2 ]
+arrow construct spread [ 1, 2 ]
+arrow construct bind [ 7, 8 ]
+arrow construct map 2
+arrow construct new TypeError p is not a constructor
+arrow construct new spread TypeError p is not a constructor
+arrow construct Reflect.construct TypeError (a, b) => [a, b] is not a constructor
+arrow construct extends TypeError 
+arrow number typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow number call [ undefined, undefined ]
+arrow number args [ 1, 2 ]
+arrow number method [ 1, undefined ]
+arrow number .call [ 1, undefined ]
+arrow number .apply [ 1, 2 ]
+arrow number spread [ 1, 2 ]
+arrow number bind [ 7, 8 ]
+arrow number map 2
+arrow number new TypeError p is not a constructor
+arrow number new spread TypeError p is not a constructor
+arrow number Reflect.construct TypeError (a, b) => [a, b] is not a constructor
+arrow number extends TypeError 
+arrow number typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow number call [ undefined, undefined ]
+arrow number args [ 1, 2 ]
+arrow number method [ 1, undefined ]
+arrow number .call [ 1, undefined ]
+arrow number .apply [ 1, 2 ]
+arrow number spread [ 1, 2 ]
+arrow number bind [ 7, 8 ]
+arrow number map 2
+arrow number new TypeError p is not a constructor
+arrow number new spread TypeError p is not a constructor
+arrow number Reflect.construct TypeError (a, b) => [a, b] is not a constructor
+arrow number extends TypeError 
+arrow bad typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow bad call TypeError 
+arrow bad args TypeError 
+arrow bad method TypeError 
+arrow bad .call TypeError 
+arrow bad .apply TypeError 
+arrow bad spread TypeError 
+arrow bad bind TypeError 
+arrow bad map TypeError 
+arrow bad new TypeError 
+arrow bad new spread TypeError 
+arrow bad Reflect.construct TypeError 
+arrow bad extends TypeError 
+arrow bad typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow bad call TypeError 
+arrow bad args TypeError 
+arrow bad method TypeError 
+arrow bad .call TypeError 
+arrow bad .apply TypeError 
+arrow bad spread TypeError 
+arrow bad bind TypeError 
+arrow bad map TypeError 
+arrow bad new TypeError 
+arrow bad new spread TypeError 
+arrow bad Reflect.construct TypeError 
+arrow bad extends TypeError 
+arrow klass typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow klass call TypeError 
+arrow klass args TypeError 
+arrow klass method TypeError 
+arrow klass .call TypeError 
+arrow klass .apply TypeError 
+arrow klass spread TypeError 
+arrow klass bind TypeError 
+arrow klass map TypeError 
+arrow klass new TypeError 
+arrow klass new spread TypeError 
+arrow klass Reflect.construct TypeError 
+arrow klass extends TypeError 
+arrow klass typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow klass call TypeError 
+arrow klass args TypeError 
+arrow klass method TypeError 
+arrow klass .call TypeError 
+arrow klass .apply TypeError 
+arrow klass spread TypeError 
+arrow klass bind TypeError 
+arrow klass map TypeError 
+arrow klass new TypeError 
+arrow klass new spread TypeError 
+arrow klass Reflect.construct TypeError 
+arrow klass extends TypeError 
+arrow proxied typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow proxied call [ 'proxied', [] ]
+arrow proxied args [ 'proxied', [ 1, 2, 3 ] ]
+arrow proxied method [ 'proxied', [ 1 ] ]
+arrow proxied .call [ 'proxied', [ 1 ] ]
+arrow proxied .apply [ 'proxied', [ 1, 2 ] ]
+arrow proxied spread [ 'proxied', [ 1, 2, 3 ] ]
+arrow proxied bind [ 'proxied', [ 7, 8 ] ]
+arrow proxied map 2
+arrow proxied new TypeError p is not a constructor
+arrow proxied new spread TypeError p is not a constructor
+arrow proxied Reflect.construct TypeError (a, b) => [a, b] is not a constructor
+arrow proxied extends TypeError 
+arrow proxied typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow proxied call [ 'proxied', [] ]
+arrow proxied args [ 'proxied', [ 1, 2, 3 ] ]
+arrow proxied method [ 'proxied', [ 1 ] ]
+arrow proxied .call [ 'proxied', [ 1 ] ]
+arrow proxied .apply [ 'proxied', [ 1, 2 ] ]
+arrow proxied spread [ 'proxied', [ 1, 2, 3 ] ]
+arrow proxied bind [ 'proxied', [ 7, 8 ] ]
+arrow proxied map 2
+arrow proxied new TypeError p is not a constructor
+arrow proxied new spread TypeError p is not a constructor
+arrow proxied Reflect.construct TypeError (a, b) => [a, b] is not a constructor
+arrow proxied extends TypeError 
+arrow getter typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow getter call got
+arrow getter args got
+arrow getter method got
+arrow getter .call got
+arrow getter .apply got
+arrow getter spread got
+arrow getter bind got
+arrow getter map 2
+arrow getter new TypeError p is not a constructor
+arrow getter new spread TypeError p is not a constructor
+arrow getter Reflect.construct TypeError (a, b) => [a, b] is not a constructor
+arrow getter extends TypeError 
+arrow getter typeof [ 'function', 'arrow', 2, '[object Function]' ]
+arrow getter call got
+arrow getter args got
+arrow getter method got
+arrow getter .call got
+arrow getter .apply got
+arrow getter spread got
+arrow getter bind got
+arrow getter map 2
+arrow getter new TypeError p is not a constructor
+arrow getter new spread TypeError p is not a constructor
+arrow getter Reflect.construct TypeError (a, b) => [a, b] is not a constructor
+arrow getter extends TypeError 
+method none typeof [ 'function', 'm', 1, '[object Function]' ]
+method none call [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  undefined
+]
+method none args [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method none method [ 'o', 1 ]
+method none .call [ [String: 'self'], 1 ]
+method none .apply [ [String: 'self'], 1 ]
+method none spread [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method none bind [ [String: 'self'], 7 ]
+method none map 2
+method none new TypeError p is not a constructor
+method none new spread TypeError p is not a constructor
+method none Reflect.construct TypeError m(a) { return [this, a]; } is not a constructor
+method none extends TypeError 
+method none typeof [ 'function', 'm', 1, '[object Function]' ]
+method none call [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  undefined
+]
+method none args [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method none method [ 'o', 1 ]
+method none .call [ [String: 'self'], 1 ]
+method none .apply [ [String: 'self'], 1 ]
+method none spread [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method none bind [ [String: 'self'], 7 ]
+method none map 2
+method none new TypeError p is not a constructor
+method none new spread TypeError p is not a constructor
+method none Reflect.construct TypeError m(a) { return [this, a]; } is not a constructor
+method none extends TypeError 
+method nothing typeof [ 'function', 'm', 1, '[object Function]' ]
+method nothing call [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  undefined
+]
+method nothing args [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method nothing method [ 'o', 1 ]
+method nothing .call [ [String: 'self'], 1 ]
+method nothing .apply [ [String: 'self'], 1 ]
+method nothing spread [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method nothing bind [ [String: 'self'], 7 ]
+method nothing map 2
+method nothing new TypeError p is not a constructor
+method nothing new spread TypeError p is not a constructor
+method nothing Reflect.construct TypeError m(a) { return [this, a]; } is not a constructor
+method nothing extends TypeError 
+method nothing typeof [ 'function', 'm', 1, '[object Function]' ]
+method nothing call [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  undefined
+]
+method nothing args [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method nothing method [ 'o', 1 ]
+method nothing .call [ [String: 'self'], 1 ]
+method nothing .apply [ [String: 'self'], 1 ]
+method nothing spread [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method nothing bind [ [String: 'self'], 7 ]
+method nothing map 2
+method nothing new TypeError p is not a constructor
+method nothing new spread TypeError p is not a constructor
+method nothing Reflect.construct TypeError m(a) { return [this, a]; } is not a constructor
+method nothing extends TypeError 
+method apply typeof [ 'function', 'm', 1, '[object Function]' ]
+method apply call [ 'trap', true, 'function', undefined, [], true ]
+method apply args [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+method apply method [ 'trap', true, 'function', 'o', [ 1 ], true ]
+method apply .call [ 'trap', true, 'function', 'self', [ 1 ], true ]
+method apply .apply [ 'trap', true, 'function', 'self', [ 1, 2 ], true ]
+method apply spread [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+method apply bind [ 'trap', true, 'function', 'self', [ 7, 8 ], true ]
+method apply map 2
+method apply new TypeError p is not a constructor
+method apply new spread TypeError p is not a constructor
+method apply Reflect.construct TypeError m(a) { return [this, a]; } is not a constructor
+method apply extends TypeError 
+method apply typeof [ 'function', 'm', 1, '[object Function]' ]
+method apply call [ 'trap', true, 'function', undefined, [], true ]
+method apply args [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+method apply method [ 'trap', true, 'function', 'o', [ 1 ], true ]
+method apply .call [ 'trap', true, 'function', 'self', [ 1 ], true ]
+method apply .apply [ 'trap', true, 'function', 'self', [ 1, 2 ], true ]
+method apply spread [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+method apply bind [ 'trap', true, 'function', 'self', [ 7, 8 ], true ]
+method apply map 2
+method apply new TypeError p is not a constructor
+method apply new spread TypeError p is not a constructor
+method apply Reflect.construct TypeError m(a) { return [this, a]; } is not a constructor
+method apply extends TypeError 
+method reflect typeof [ 'function', 'm', 1, '[object Function]' ]
+method reflect call [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  undefined
+]
+method reflect args [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method reflect method [ 'o', 1 ]
+method reflect .call [ [String: 'self'], 1 ]
+method reflect .apply [ [String: 'self'], 1 ]
+method reflect spread [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method reflect bind [ [String: 'self'], 7 ]
+method reflect map 2
+method reflect new TypeError p is not a constructor
+method reflect new spread TypeError p is not a constructor
+method reflect Reflect.construct TypeError m(a) { return [this, a]; } is not a constructor
+method reflect extends TypeError 
+method reflect typeof [ 'function', 'm', 1, '[object Function]' ]
+method reflect call [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  undefined
+]
+method reflect args [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method reflect method [ 'o', 1 ]
+method reflect .call [ [String: 'self'], 1 ]
+method reflect .apply [ [String: 'self'], 1 ]
+method reflect spread [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method reflect bind [ [String: 'self'], 7 ]
+method reflect map 2
+method reflect new TypeError p is not a constructor
+method reflect new spread TypeError p is not a constructor
+method reflect Reflect.construct TypeError m(a) { return [this, a]; } is not a constructor
+method reflect extends TypeError 
+method native typeof [ 'function', 'm', 1, '[object Function]' ]
+method native call [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  undefined
+]
+method native args [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method native method [ 'o', 1 ]
+method native .call [ [String: 'self'], 1 ]
+method native .apply [ [String: 'self'], 1 ]
+method native spread [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method native bind [ [String: 'self'], 7 ]
+method native map 2
+method native new TypeError p is not a constructor
+method native new spread TypeError p is not a constructor
+method native Reflect.construct TypeError m(a) { return [this, a]; } is not a constructor
+method native extends TypeError 
+method native typeof [ 'function', 'm', 1, '[object Function]' ]
+method native call [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  undefined
+]
+method native args [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method native method [ 'o', 1 ]
+method native .call [ [String: 'self'], 1 ]
+method native .apply [ [String: 'self'], 1 ]
+method native spread [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method native bind [ [String: 'self'], 7 ]
+method native map 2
+method native new TypeError p is not a constructor
+method native new spread TypeError p is not a constructor
+method native Reflect.construct TypeError m(a) { return [this, a]; } is not a constructor
+method native extends TypeError 
+method construct typeof [ 'function', 'm', 1, '[object Function]' ]
+method construct call [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  undefined
+]
+method construct args [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method construct method [ 'o', 1 ]
+method construct .call [ [String: 'self'], 1 ]
+method construct .apply [ [String: 'self'], 1 ]
+method construct spread [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method construct bind [ [String: 'self'], 7 ]
+method construct map 2
+method construct new TypeError p is not a constructor
+method construct new spread TypeError p is not a constructor
+method construct Reflect.construct TypeError m(a) { return [this, a]; } is not a constructor
+method construct extends TypeError 
+method construct typeof [ 'function', 'm', 1, '[object Function]' ]
+method construct call [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  undefined
+]
+method construct args [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method construct method [ 'o', 1 ]
+method construct .call [ [String: 'self'], 1 ]
+method construct .apply [ [String: 'self'], 1 ]
+method construct spread [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method construct bind [ [String: 'self'], 7 ]
+method construct map 2
+method construct new TypeError p is not a constructor
+method construct new spread TypeError p is not a constructor
+method construct Reflect.construct TypeError m(a) { return [this, a]; } is not a constructor
+method construct extends TypeError 
+method number typeof [ 'function', 'm', 1, '[object Function]' ]
+method number call [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  undefined
+]
+method number args [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method number method [ 'o', 1 ]
+method number .call [ [String: 'self'], 1 ]
+method number .apply [ [String: 'self'], 1 ]
+method number spread [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method number bind [ [String: 'self'], 7 ]
+method number map 2
+method number new TypeError p is not a constructor
+method number new spread TypeError p is not a constructor
+method number Reflect.construct TypeError m(a) { return [this, a]; } is not a constructor
+method number extends TypeError 
+method number typeof [ 'function', 'm', 1, '[object Function]' ]
+method number call [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  undefined
+]
+method number args [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method number method [ 'o', 1 ]
+method number .call [ [String: 'self'], 1 ]
+method number .apply [ [String: 'self'], 1 ]
+method number spread [
+  <ref *1> Object [global] {
+    global: [Circular *1],
+    clearImmediate: [Function: clearImmediate],
+    setImmediate: [Function: setImmediate] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    clearInterval: [Function: clearInterval],
+    clearTimeout: [Function: clearTimeout],
+    setInterval: [Function: setInterval],
+    setTimeout: [Function: setTimeout] {
+      Symbol(nodejs.util.promisify.custom): [Getter]
+    },
+    queueMicrotask: [Function: queueMicrotask],
+    structuredClone: [Function: structuredClone],
+    atob: [Function: atob],
+    btoa: [Function: btoa],
+    performance: [Getter/Setter],
+    fetch: [Function: fetch],
+    crypto: [Getter],
+    navigator: [Getter],
+    sessionStorage: [Getter/Setter]
+  },
+  1
+]
+method number bind [ [String: 'self'], 7 ]
+method number map 2
+method number new TypeError p is not a constructor
+method number new spread TypeError p is not a constructor
+method number Reflect.construct TypeError m(a) { return [this, a]; } is not a constructor
+method number extends TypeError 
+method bad typeof [ 'function', 'm', 1, '[object Function]' ]
+method bad call TypeError 
+method bad args TypeError 
+method bad method TypeError 
+method bad .call TypeError 
+method bad .apply TypeError 
+method bad spread TypeError 
+method bad bind TypeError 
+method bad map TypeError 
+method bad new TypeError 
+method bad new spread TypeError 
+method bad Reflect.construct TypeError 
+method bad extends TypeError 
+method bad typeof [ 'function', 'm', 1, '[object Function]' ]
+method bad call TypeError 
+method bad args TypeError 
+method bad method TypeError 
+method bad .call TypeError 
+method bad .apply TypeError 
+method bad spread TypeError 
+method bad bind TypeError 
+method bad map TypeError 
+method bad new TypeError 
+method bad new spread TypeError 
+method bad Reflect.construct TypeError 
+method bad extends TypeError 
+method klass typeof [ 'function', 'm', 1, '[object Function]' ]
+method klass call TypeError 
+method klass args TypeError 
+method klass method TypeError 
+method klass .call TypeError 
+method klass .apply TypeError 
+method klass spread TypeError 
+method klass bind TypeError 
+method klass map TypeError 
+method klass new TypeError 
+method klass new spread TypeError 
+method klass Reflect.construct TypeError 
+method klass extends TypeError 
+method klass typeof [ 'function', 'm', 1, '[object Function]' ]
+method klass call TypeError 
+method klass args TypeError 
+method klass method TypeError 
+method klass .call TypeError 
+method klass .apply TypeError 
+method klass spread TypeError 
+method klass bind TypeError 
+method klass map TypeError 
+method klass new TypeError 
+method klass new spread TypeError 
+method klass Reflect.construct TypeError 
+method klass extends TypeError 
+method proxied typeof [ 'function', 'm', 1, '[object Function]' ]
+method proxied call [ 'proxied', [] ]
+method proxied args [ 'proxied', [ 1, 2, 3 ] ]
+method proxied method [ 'proxied', [ 1 ] ]
+method proxied .call [ 'proxied', [ 1 ] ]
+method proxied .apply [ 'proxied', [ 1, 2 ] ]
+method proxied spread [ 'proxied', [ 1, 2, 3 ] ]
+method proxied bind [ 'proxied', [ 7, 8 ] ]
+method proxied map 2
+method proxied new TypeError p is not a constructor
+method proxied new spread TypeError p is not a constructor
+method proxied Reflect.construct TypeError m(a) { return [this, a]; } is not a constructor
+method proxied extends TypeError 
+method proxied typeof [ 'function', 'm', 1, '[object Function]' ]
+method proxied call [ 'proxied', [] ]
+method proxied args [ 'proxied', [ 1, 2, 3 ] ]
+method proxied method [ 'proxied', [ 1 ] ]
+method proxied .call [ 'proxied', [ 1 ] ]
+method proxied .apply [ 'proxied', [ 1, 2 ] ]
+method proxied spread [ 'proxied', [ 1, 2, 3 ] ]
+method proxied bind [ 'proxied', [ 7, 8 ] ]
+method proxied map 2
+method proxied new TypeError p is not a constructor
+method proxied new spread TypeError p is not a constructor
+method proxied Reflect.construct TypeError m(a) { return [this, a]; } is not a constructor
+method proxied extends TypeError 
+method getter typeof [ 'function', 'm', 1, '[object Function]' ]
+method getter call got
+method getter args got
+method getter method got
+method getter .call got
+method getter .apply got
+method getter spread got
+method getter bind got
+method getter map 2
+method getter new TypeError p is not a constructor
+method getter new spread TypeError p is not a constructor
+method getter Reflect.construct TypeError m(a) { return [this, a]; } is not a constructor
+method getter extends TypeError 
+method getter typeof [ 'function', 'm', 1, '[object Function]' ]
+method getter call got
+method getter args got
+method getter method got
+method getter .call got
+method getter .apply got
+method getter spread got
+method getter bind got
+method getter map 2
+method getter new TypeError p is not a constructor
+method getter new spread TypeError p is not a constructor
+method getter Reflect.construct TypeError m(a) { return [this, a]; } is not a constructor
+method getter extends TypeError 
+Point none typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point none call TypeError Class constructor Point cannot be invoked without 'new'
+Point none args TypeError Class constructor Point cannot be invoked without 'new'
+Point none method TypeError Class constructor Point cannot be invoked without 'new'
+Point none .call TypeError Class constructor Point cannot be invoked without 'new'
+Point none .apply TypeError Class constructor Point cannot be invoked without 'new'
+Point none spread TypeError Class constructor Point cannot be invoked without 'new'
+Point none bind TypeError Class constructor Point cannot be invoked without 'new'
+Point none map TypeError Class constructor Point cannot be invoked without 'new'
+Point none new [ Point { x: 5, target: 'Point' }, true ]
+Point none new spread Point { x: 5, target: 'Point' }
+Point none Reflect.construct Other { x: 6, target: 'Other' }
+Point none extends [ Kid { x: 3, target: 'Kid', y: 1 }, true ]
+Point none typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point none call TypeError Class constructor Point cannot be invoked without 'new'
+Point none args TypeError Class constructor Point cannot be invoked without 'new'
+Point none method TypeError Class constructor Point cannot be invoked without 'new'
+Point none .call TypeError Class constructor Point cannot be invoked without 'new'
+Point none .apply TypeError Class constructor Point cannot be invoked without 'new'
+Point none spread TypeError Class constructor Point cannot be invoked without 'new'
+Point none bind TypeError Class constructor Point cannot be invoked without 'new'
+Point none map TypeError Class constructor Point cannot be invoked without 'new'
+Point none new [ Point { x: 5, target: 'Point' }, true ]
+Point none new spread Point { x: 5, target: 'Point' }
+Point none Reflect.construct Other { x: 6, target: 'Other' }
+Point none extends [ Kid { x: 3, target: 'Kid', y: 1 }, true ]
+Point nothing typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point nothing call TypeError Class constructor Point cannot be invoked without 'new'
+Point nothing args TypeError Class constructor Point cannot be invoked without 'new'
+Point nothing method TypeError Class constructor Point cannot be invoked without 'new'
+Point nothing .call TypeError Class constructor Point cannot be invoked without 'new'
+Point nothing .apply TypeError Class constructor Point cannot be invoked without 'new'
+Point nothing spread TypeError Class constructor Point cannot be invoked without 'new'
+Point nothing bind TypeError Class constructor Point cannot be invoked without 'new'
+Point nothing map TypeError Class constructor Point cannot be invoked without 'new'
+Point nothing new [ Point { x: 5, target: 'Point' }, true ]
+Point nothing new spread Point { x: 5, target: 'Point' }
+Point nothing Reflect.construct Other { x: 6, target: 'Other' }
+Point nothing extends [ Kid { x: 3, target: 'Kid', y: 1 }, true ]
+Point nothing typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point nothing call TypeError Class constructor Point cannot be invoked without 'new'
+Point nothing args TypeError Class constructor Point cannot be invoked without 'new'
+Point nothing method TypeError Class constructor Point cannot be invoked without 'new'
+Point nothing .call TypeError Class constructor Point cannot be invoked without 'new'
+Point nothing .apply TypeError Class constructor Point cannot be invoked without 'new'
+Point nothing spread TypeError Class constructor Point cannot be invoked without 'new'
+Point nothing bind TypeError Class constructor Point cannot be invoked without 'new'
+Point nothing map TypeError Class constructor Point cannot be invoked without 'new'
+Point nothing new [ Point { x: 5, target: 'Point' }, true ]
+Point nothing new spread Point { x: 5, target: 'Point' }
+Point nothing Reflect.construct Other { x: 6, target: 'Other' }
+Point nothing extends [ Kid { x: 3, target: 'Kid', y: 1 }, true ]
+Point apply typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point apply call [ 'trap', true, 'function', undefined, [], true ]
+Point apply args [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+Point apply method [ 'trap', true, 'function', 'o', [ 1 ], true ]
+Point apply .call [ 'trap', true, 'function', 'self', [ 1 ], true ]
+Point apply .apply [ 'trap', true, 'function', 'self', [ 1, 2 ], true ]
+Point apply spread [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+Point apply bind [ 'trap', true, 'function', 'self', [ 7, 8 ], true ]
+Point apply map 2
+Point apply new [ Point { x: 5, target: 'Point' }, true ]
+Point apply new spread Point { x: 5, target: 'Point' }
+Point apply Reflect.construct Other { x: 6, target: 'Other' }
+Point apply extends [ Kid { x: 3, target: 'Kid', y: 1 }, true ]
+Point apply typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point apply call [ 'trap', true, 'function', undefined, [], true ]
+Point apply args [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+Point apply method [ 'trap', true, 'function', 'o', [ 1 ], true ]
+Point apply .call [ 'trap', true, 'function', 'self', [ 1 ], true ]
+Point apply .apply [ 'trap', true, 'function', 'self', [ 1, 2 ], true ]
+Point apply spread [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+Point apply bind [ 'trap', true, 'function', 'self', [ 7, 8 ], true ]
+Point apply map 2
+Point apply new [ Point { x: 5, target: 'Point' }, true ]
+Point apply new spread Point { x: 5, target: 'Point' }
+Point apply Reflect.construct Other { x: 6, target: 'Other' }
+Point apply extends [ Kid { x: 3, target: 'Kid', y: 1 }, true ]
+Point reflect typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point reflect call TypeError Class constructor Point cannot be invoked without 'new'
+Point reflect args TypeError Class constructor Point cannot be invoked without 'new'
+Point reflect method TypeError Class constructor Point cannot be invoked without 'new'
+Point reflect .call TypeError Class constructor Point cannot be invoked without 'new'
+Point reflect .apply TypeError Class constructor Point cannot be invoked without 'new'
+Point reflect spread TypeError Class constructor Point cannot be invoked without 'new'
+Point reflect bind TypeError Class constructor Point cannot be invoked without 'new'
+Point reflect map TypeError Class constructor Point cannot be invoked without 'new'
+Point reflect new [ Point { x: 5, target: 'Point' }, true ]
+Point reflect new spread Point { x: 5, target: 'Point' }
+Point reflect Reflect.construct Other { x: 6, target: 'Other' }
+Point reflect extends [ Kid { x: 3, target: 'Kid', y: 1 }, true ]
+Point reflect typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point reflect call TypeError Class constructor Point cannot be invoked without 'new'
+Point reflect args TypeError Class constructor Point cannot be invoked without 'new'
+Point reflect method TypeError Class constructor Point cannot be invoked without 'new'
+Point reflect .call TypeError Class constructor Point cannot be invoked without 'new'
+Point reflect .apply TypeError Class constructor Point cannot be invoked without 'new'
+Point reflect spread TypeError Class constructor Point cannot be invoked without 'new'
+Point reflect bind TypeError Class constructor Point cannot be invoked without 'new'
+Point reflect map TypeError Class constructor Point cannot be invoked without 'new'
+Point reflect new [ Point { x: 5, target: 'Point' }, true ]
+Point reflect new spread Point { x: 5, target: 'Point' }
+Point reflect Reflect.construct Other { x: 6, target: 'Other' }
+Point reflect extends [ Kid { x: 3, target: 'Kid', y: 1 }, true ]
+Point native typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point native call TypeError Class constructor Point cannot be invoked without 'new'
+Point native args TypeError Class constructor Point cannot be invoked without 'new'
+Point native method TypeError Class constructor Point cannot be invoked without 'new'
+Point native .call TypeError Class constructor Point cannot be invoked without 'new'
+Point native .apply TypeError Class constructor Point cannot be invoked without 'new'
+Point native spread TypeError Class constructor Point cannot be invoked without 'new'
+Point native bind TypeError Class constructor Point cannot be invoked without 'new'
+Point native map TypeError Class constructor Point cannot be invoked without 'new'
+Point native new [ Point { x: 5, target: 'Point' }, true ]
+Point native new spread Point { x: 5, target: 'Point' }
+Point native Reflect.construct Other { x: 6, target: 'Other' }
+Point native extends [ Kid { x: 3, target: 'Kid', y: 1 }, true ]
+Point native typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point native call TypeError Class constructor Point cannot be invoked without 'new'
+Point native args TypeError Class constructor Point cannot be invoked without 'new'
+Point native method TypeError Class constructor Point cannot be invoked without 'new'
+Point native .call TypeError Class constructor Point cannot be invoked without 'new'
+Point native .apply TypeError Class constructor Point cannot be invoked without 'new'
+Point native spread TypeError Class constructor Point cannot be invoked without 'new'
+Point native bind TypeError Class constructor Point cannot be invoked without 'new'
+Point native map TypeError Class constructor Point cannot be invoked without 'new'
+Point native new [ Point { x: 5, target: 'Point' }, true ]
+Point native new spread Point { x: 5, target: 'Point' }
+Point native Reflect.construct Other { x: 6, target: 'Other' }
+Point native extends [ Kid { x: 3, target: 'Kid', y: 1 }, true ]
+Point construct typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point construct call TypeError Class constructor Point cannot be invoked without 'new'
+Point construct args TypeError Class constructor Point cannot be invoked without 'new'
+Point construct method TypeError Class constructor Point cannot be invoked without 'new'
+Point construct .call TypeError Class constructor Point cannot be invoked without 'new'
+Point construct .apply TypeError Class constructor Point cannot be invoked without 'new'
+Point construct spread TypeError Class constructor Point cannot be invoked without 'new'
+Point construct bind TypeError Class constructor Point cannot be invoked without 'new'
+Point construct map TypeError Class constructor Point cannot be invoked without 'new'
+Point construct new [ { args: [ 5 ], same: false }, false ]
+Point construct new spread { args: [ 5 ], same: false }
+Point construct Reflect.construct { args: [ 6 ], same: false }
+Point construct extends [ { args: [ 3 ], same: false, y: 1 }, false ]
+Point construct typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point construct call TypeError Class constructor Point cannot be invoked without 'new'
+Point construct args TypeError Class constructor Point cannot be invoked without 'new'
+Point construct method TypeError Class constructor Point cannot be invoked without 'new'
+Point construct .call TypeError Class constructor Point cannot be invoked without 'new'
+Point construct .apply TypeError Class constructor Point cannot be invoked without 'new'
+Point construct spread TypeError Class constructor Point cannot be invoked without 'new'
+Point construct bind TypeError Class constructor Point cannot be invoked without 'new'
+Point construct map TypeError Class constructor Point cannot be invoked without 'new'
+Point construct new [ { args: [ 5 ], same: false }, false ]
+Point construct new spread { args: [ 5 ], same: false }
+Point construct Reflect.construct { args: [ 6 ], same: false }
+Point construct extends [ { args: [ 3 ], same: false, y: 1 }, false ]
+Point number typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point number call TypeError Class constructor Point cannot be invoked without 'new'
+Point number args TypeError Class constructor Point cannot be invoked without 'new'
+Point number method TypeError Class constructor Point cannot be invoked without 'new'
+Point number .call TypeError Class constructor Point cannot be invoked without 'new'
+Point number .apply TypeError Class constructor Point cannot be invoked without 'new'
+Point number spread TypeError Class constructor Point cannot be invoked without 'new'
+Point number bind TypeError Class constructor Point cannot be invoked without 'new'
+Point number map TypeError Class constructor Point cannot be invoked without 'new'
+Point number new TypeError 'construct' on proxy: trap returned non-object ('1')
+Point number new spread TypeError 'construct' on proxy: trap returned non-object ('1')
+Point number Reflect.construct TypeError 'construct' on proxy: trap returned non-object ('1')
+Point number extends TypeError 
+Point number typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point number call TypeError Class constructor Point cannot be invoked without 'new'
+Point number args TypeError Class constructor Point cannot be invoked without 'new'
+Point number method TypeError Class constructor Point cannot be invoked without 'new'
+Point number .call TypeError Class constructor Point cannot be invoked without 'new'
+Point number .apply TypeError Class constructor Point cannot be invoked without 'new'
+Point number spread TypeError Class constructor Point cannot be invoked without 'new'
+Point number bind TypeError Class constructor Point cannot be invoked without 'new'
+Point number map TypeError Class constructor Point cannot be invoked without 'new'
+Point number new TypeError 'construct' on proxy: trap returned non-object ('1')
+Point number new spread TypeError 'construct' on proxy: trap returned non-object ('1')
+Point number Reflect.construct TypeError 'construct' on proxy: trap returned non-object ('1')
+Point number extends TypeError 
+Point bad typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point bad call TypeError 
+Point bad args TypeError 
+Point bad method TypeError 
+Point bad .call TypeError 
+Point bad .apply TypeError 
+Point bad spread TypeError 
+Point bad bind TypeError 
+Point bad map TypeError 
+Point bad new TypeError 
+Point bad new spread TypeError 
+Point bad Reflect.construct TypeError 
+Point bad extends TypeError 
+Point bad typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point bad call TypeError 
+Point bad args TypeError 
+Point bad method TypeError 
+Point bad .call TypeError 
+Point bad .apply TypeError 
+Point bad spread TypeError 
+Point bad bind TypeError 
+Point bad map TypeError 
+Point bad new TypeError 
+Point bad new spread TypeError 
+Point bad Reflect.construct TypeError 
+Point bad extends TypeError 
+Point klass typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point klass call TypeError 
+Point klass args TypeError 
+Point klass method TypeError 
+Point klass .call TypeError 
+Point klass .apply TypeError 
+Point klass spread TypeError 
+Point klass bind TypeError 
+Point klass map TypeError 
+Point klass new [ Point { x: 5, target: 'Point' }, true ]
+Point klass new spread Point { x: 5, target: 'Point' }
+Point klass Reflect.construct Other { x: 6, target: 'Other' }
+Point klass extends [ Kid { x: 3, target: 'Kid', y: 1 }, true ]
+Point klass typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point klass call TypeError 
+Point klass args TypeError 
+Point klass method TypeError 
+Point klass .call TypeError 
+Point klass .apply TypeError 
+Point klass spread TypeError 
+Point klass bind TypeError 
+Point klass map TypeError 
+Point klass new [ Point { x: 5, target: 'Point' }, true ]
+Point klass new spread Point { x: 5, target: 'Point' }
+Point klass Reflect.construct Other { x: 6, target: 'Other' }
+Point klass extends [ Kid { x: 3, target: 'Kid', y: 1 }, true ]
+Point proxied typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point proxied call [ 'proxied', [] ]
+Point proxied args [ 'proxied', [ 1, 2, 3 ] ]
+Point proxied method [ 'proxied', [ 1 ] ]
+Point proxied .call [ 'proxied', [ 1 ] ]
+Point proxied .apply [ 'proxied', [ 1, 2 ] ]
+Point proxied spread [ 'proxied', [ 1, 2, 3 ] ]
+Point proxied bind [ 'proxied', [ 7, 8 ] ]
+Point proxied map 2
+Point proxied new [ Point { x: 5, target: 'Point' }, true ]
+Point proxied new spread Point { x: 5, target: 'Point' }
+Point proxied Reflect.construct Other { x: 6, target: 'Other' }
+Point proxied extends [ Kid { x: 3, target: 'Kid', y: 1 }, true ]
+Point proxied typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point proxied call [ 'proxied', [] ]
+Point proxied args [ 'proxied', [ 1, 2, 3 ] ]
+Point proxied method [ 'proxied', [ 1 ] ]
+Point proxied .call [ 'proxied', [ 1 ] ]
+Point proxied .apply [ 'proxied', [ 1, 2 ] ]
+Point proxied spread [ 'proxied', [ 1, 2, 3 ] ]
+Point proxied bind [ 'proxied', [ 7, 8 ] ]
+Point proxied map 2
+Point proxied new [ Point { x: 5, target: 'Point' }, true ]
+Point proxied new spread Point { x: 5, target: 'Point' }
+Point proxied Reflect.construct Other { x: 6, target: 'Other' }
+Point proxied extends [ Kid { x: 3, target: 'Kid', y: 1 }, true ]
+Point getter typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point getter call got
+Point getter args got
+Point getter method got
+Point getter .call got
+Point getter .apply got
+Point getter spread got
+Point getter bind got
+Point getter map 2
+Point getter new [ Point { x: 5, target: 'Point' }, true ]
+Point getter new spread Point { x: 5, target: 'Point' }
+Point getter Reflect.construct Other { x: 6, target: 'Other' }
+Point getter extends [ Kid { x: 3, target: 'Kid', y: 1 }, true ]
+Point getter typeof [ 'function', 'Point', 1, '[object Function]' ]
+Point getter call got
+Point getter args got
+Point getter method got
+Point getter .call got
+Point getter .apply got
+Point getter spread got
+Point getter bind got
+Point getter map 2
+Point getter new [ Point { x: 5, target: 'Point' }, true ]
+Point getter new spread Point { x: 5, target: 'Point' }
+Point getter Reflect.construct Other { x: 6, target: 'Other' }
+Point getter extends [ Kid { x: 3, target: 'Kid', y: 1 }, true ]
+bound none typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound none call [ 'me', 1, undefined, 1, true ]
+bound none args [ 'me', 1, 1, 4, true ]
+bound none method [ 'me', 1, 1, 2, true ]
+bound none .call [ 'me', 1, 1, 2, true ]
+bound none .apply [ 'me', 1, 1, 3, true ]
+bound none spread [ 'me', 1, 1, 4, true ]
+bound none bind [ 'me', 1, 7, 3, true ]
+bound none map 2
+bound none new [ [ {}, 1, 5, 2, false ], false ]
+bound none new spread [ {}, 1, 5, 2, false ]
+bound none Reflect.construct [ Other {}, 1, 6, 2, false ]
+bound none extends TypeError 
+bound none typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound none call [ 'me', 1, undefined, 1, true ]
+bound none args [ 'me', 1, 1, 4, true ]
+bound none method [ 'me', 1, 1, 2, true ]
+bound none .call [ 'me', 1, 1, 2, true ]
+bound none .apply [ 'me', 1, 1, 3, true ]
+bound none spread [ 'me', 1, 1, 4, true ]
+bound none bind [ 'me', 1, 7, 3, true ]
+bound none map 2
+bound none new [ [ {}, 1, 5, 2, false ], false ]
+bound none new spread [ {}, 1, 5, 2, false ]
+bound none Reflect.construct [ Other {}, 1, 6, 2, false ]
+bound none extends TypeError 
+bound nothing typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound nothing call [ 'me', 1, undefined, 1, true ]
+bound nothing args [ 'me', 1, 1, 4, true ]
+bound nothing method [ 'me', 1, 1, 2, true ]
+bound nothing .call [ 'me', 1, 1, 2, true ]
+bound nothing .apply [ 'me', 1, 1, 3, true ]
+bound nothing spread [ 'me', 1, 1, 4, true ]
+bound nothing bind [ 'me', 1, 7, 3, true ]
+bound nothing map 2
+bound nothing new [ [ {}, 1, 5, 2, false ], false ]
+bound nothing new spread [ {}, 1, 5, 2, false ]
+bound nothing Reflect.construct [ Other {}, 1, 6, 2, false ]
+bound nothing extends TypeError 
+bound nothing typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound nothing call [ 'me', 1, undefined, 1, true ]
+bound nothing args [ 'me', 1, 1, 4, true ]
+bound nothing method [ 'me', 1, 1, 2, true ]
+bound nothing .call [ 'me', 1, 1, 2, true ]
+bound nothing .apply [ 'me', 1, 1, 3, true ]
+bound nothing spread [ 'me', 1, 1, 4, true ]
+bound nothing bind [ 'me', 1, 7, 3, true ]
+bound nothing map 2
+bound nothing new [ [ {}, 1, 5, 2, false ], false ]
+bound nothing new spread [ {}, 1, 5, 2, false ]
+bound nothing Reflect.construct [ Other {}, 1, 6, 2, false ]
+bound nothing extends TypeError 
+bound apply typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound apply call [ 'trap', true, 'function', undefined, [], true ]
+bound apply args [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+bound apply method [ 'trap', true, 'function', 'o', [ 1 ], true ]
+bound apply .call [ 'trap', true, 'function', 'self', [ 1 ], true ]
+bound apply .apply [ 'trap', true, 'function', 'self', [ 1, 2 ], true ]
+bound apply spread [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+bound apply bind [ 'trap', true, 'function', 'self', [ 7, 8 ], true ]
+bound apply map 2
+bound apply new [ [ {}, 1, 5, 2, false ], false ]
+bound apply new spread [ {}, 1, 5, 2, false ]
+bound apply Reflect.construct [ Other {}, 1, 6, 2, false ]
+bound apply extends TypeError 
+bound apply typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound apply call [ 'trap', true, 'function', undefined, [], true ]
+bound apply args [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+bound apply method [ 'trap', true, 'function', 'o', [ 1 ], true ]
+bound apply .call [ 'trap', true, 'function', 'self', [ 1 ], true ]
+bound apply .apply [ 'trap', true, 'function', 'self', [ 1, 2 ], true ]
+bound apply spread [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+bound apply bind [ 'trap', true, 'function', 'self', [ 7, 8 ], true ]
+bound apply map 2
+bound apply new [ [ {}, 1, 5, 2, false ], false ]
+bound apply new spread [ {}, 1, 5, 2, false ]
+bound apply Reflect.construct [ Other {}, 1, 6, 2, false ]
+bound apply extends TypeError 
+bound reflect typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound reflect call [ 'me', 1, undefined, 1, true ]
+bound reflect args [ 'me', 1, 1, 4, true ]
+bound reflect method [ 'me', 1, 1, 2, true ]
+bound reflect .call [ 'me', 1, 1, 2, true ]
+bound reflect .apply [ 'me', 1, 1, 3, true ]
+bound reflect spread [ 'me', 1, 1, 4, true ]
+bound reflect bind [ 'me', 1, 7, 3, true ]
+bound reflect map 2
+bound reflect new [ [ {}, 1, 5, 2, false ], false ]
+bound reflect new spread [ {}, 1, 5, 2, false ]
+bound reflect Reflect.construct [ Other {}, 1, 6, 2, false ]
+bound reflect extends TypeError 
+bound reflect typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound reflect call [ 'me', 1, undefined, 1, true ]
+bound reflect args [ 'me', 1, 1, 4, true ]
+bound reflect method [ 'me', 1, 1, 2, true ]
+bound reflect .call [ 'me', 1, 1, 2, true ]
+bound reflect .apply [ 'me', 1, 1, 3, true ]
+bound reflect spread [ 'me', 1, 1, 4, true ]
+bound reflect bind [ 'me', 1, 7, 3, true ]
+bound reflect map 2
+bound reflect new [ [ {}, 1, 5, 2, false ], false ]
+bound reflect new spread [ {}, 1, 5, 2, false ]
+bound reflect Reflect.construct [ Other {}, 1, 6, 2, false ]
+bound reflect extends TypeError 
+bound native typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound native call [ 'me', 1, undefined, 1, true ]
+bound native args [ 'me', 1, 1, 4, true ]
+bound native method [ 'me', 1, 1, 2, true ]
+bound native .call [ 'me', 1, 1, 2, true ]
+bound native .apply [ 'me', 1, 1, 3, true ]
+bound native spread [ 'me', 1, 1, 4, true ]
+bound native bind [ 'me', 1, 7, 3, true ]
+bound native map 2
+bound native new [ [ {}, 1, 5, 2, false ], false ]
+bound native new spread [ {}, 1, 5, 2, false ]
+bound native Reflect.construct [ Other {}, 1, 6, 2, false ]
+bound native extends TypeError 
+bound native typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound native call [ 'me', 1, undefined, 1, true ]
+bound native args [ 'me', 1, 1, 4, true ]
+bound native method [ 'me', 1, 1, 2, true ]
+bound native .call [ 'me', 1, 1, 2, true ]
+bound native .apply [ 'me', 1, 1, 3, true ]
+bound native spread [ 'me', 1, 1, 4, true ]
+bound native bind [ 'me', 1, 7, 3, true ]
+bound native map 2
+bound native new [ [ {}, 1, 5, 2, false ], false ]
+bound native new spread [ {}, 1, 5, 2, false ]
+bound native Reflect.construct [ Other {}, 1, 6, 2, false ]
+bound native extends TypeError 
+bound construct typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound construct call [ 'me', 1, undefined, 1, true ]
+bound construct args [ 'me', 1, 1, 4, true ]
+bound construct method [ 'me', 1, 1, 2, true ]
+bound construct .call [ 'me', 1, 1, 2, true ]
+bound construct .apply [ 'me', 1, 1, 3, true ]
+bound construct spread [ 'me', 1, 1, 4, true ]
+bound construct bind [ 'me', 1, 7, 3, true ]
+bound construct map 2
+bound construct new [ { args: [ 5 ], same: false }, false ]
+bound construct new spread { args: [ 5 ], same: false }
+bound construct Reflect.construct { args: [ 6 ], same: false }
+bound construct extends TypeError 
+bound construct typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound construct call [ 'me', 1, undefined, 1, true ]
+bound construct args [ 'me', 1, 1, 4, true ]
+bound construct method [ 'me', 1, 1, 2, true ]
+bound construct .call [ 'me', 1, 1, 2, true ]
+bound construct .apply [ 'me', 1, 1, 3, true ]
+bound construct spread [ 'me', 1, 1, 4, true ]
+bound construct bind [ 'me', 1, 7, 3, true ]
+bound construct map 2
+bound construct new [ { args: [ 5 ], same: false }, false ]
+bound construct new spread { args: [ 5 ], same: false }
+bound construct Reflect.construct { args: [ 6 ], same: false }
+bound construct extends TypeError 
+bound number typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound number call [ 'me', 1, undefined, 1, true ]
+bound number args [ 'me', 1, 1, 4, true ]
+bound number method [ 'me', 1, 1, 2, true ]
+bound number .call [ 'me', 1, 1, 2, true ]
+bound number .apply [ 'me', 1, 1, 3, true ]
+bound number spread [ 'me', 1, 1, 4, true ]
+bound number bind [ 'me', 1, 7, 3, true ]
+bound number map 2
+bound number new TypeError 'construct' on proxy: trap returned non-object ('1')
+bound number new spread TypeError 'construct' on proxy: trap returned non-object ('1')
+bound number Reflect.construct TypeError 'construct' on proxy: trap returned non-object ('1')
+bound number extends TypeError 
+bound number typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound number call [ 'me', 1, undefined, 1, true ]
+bound number args [ 'me', 1, 1, 4, true ]
+bound number method [ 'me', 1, 1, 2, true ]
+bound number .call [ 'me', 1, 1, 2, true ]
+bound number .apply [ 'me', 1, 1, 3, true ]
+bound number spread [ 'me', 1, 1, 4, true ]
+bound number bind [ 'me', 1, 7, 3, true ]
+bound number map 2
+bound number new TypeError 'construct' on proxy: trap returned non-object ('1')
+bound number new spread TypeError 'construct' on proxy: trap returned non-object ('1')
+bound number Reflect.construct TypeError 'construct' on proxy: trap returned non-object ('1')
+bound number extends TypeError 
+bound bad typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound bad call TypeError 
+bound bad args TypeError 
+bound bad method TypeError 
+bound bad .call TypeError 
+bound bad .apply TypeError 
+bound bad spread TypeError 
+bound bad bind TypeError 
+bound bad map TypeError 
+bound bad new TypeError 
+bound bad new spread TypeError 
+bound bad Reflect.construct TypeError 
+bound bad extends TypeError 
+bound bad typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound bad call TypeError 
+bound bad args TypeError 
+bound bad method TypeError 
+bound bad .call TypeError 
+bound bad .apply TypeError 
+bound bad spread TypeError 
+bound bad bind TypeError 
+bound bad map TypeError 
+bound bad new TypeError 
+bound bad new spread TypeError 
+bound bad Reflect.construct TypeError 
+bound bad extends TypeError 
+bound klass typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound klass call TypeError 
+bound klass args TypeError 
+bound klass method TypeError 
+bound klass .call TypeError 
+bound klass .apply TypeError 
+bound klass spread TypeError 
+bound klass bind TypeError 
+bound klass map TypeError 
+bound klass new [ [ {}, 1, 5, 2, false ], false ]
+bound klass new spread [ {}, 1, 5, 2, false ]
+bound klass Reflect.construct [ Other {}, 1, 6, 2, false ]
+bound klass extends TypeError 
+bound klass typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound klass call TypeError 
+bound klass args TypeError 
+bound klass method TypeError 
+bound klass .call TypeError 
+bound klass .apply TypeError 
+bound klass spread TypeError 
+bound klass bind TypeError 
+bound klass map TypeError 
+bound klass new [ [ {}, 1, 5, 2, false ], false ]
+bound klass new spread [ {}, 1, 5, 2, false ]
+bound klass Reflect.construct [ Other {}, 1, 6, 2, false ]
+bound klass extends TypeError 
+bound proxied typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound proxied call [ 'proxied', [] ]
+bound proxied args [ 'proxied', [ 1, 2, 3 ] ]
+bound proxied method [ 'proxied', [ 1 ] ]
+bound proxied .call [ 'proxied', [ 1 ] ]
+bound proxied .apply [ 'proxied', [ 1, 2 ] ]
+bound proxied spread [ 'proxied', [ 1, 2, 3 ] ]
+bound proxied bind [ 'proxied', [ 7, 8 ] ]
+bound proxied map 2
+bound proxied new [ [ {}, 1, 5, 2, false ], false ]
+bound proxied new spread [ {}, 1, 5, 2, false ]
+bound proxied Reflect.construct [ Other {}, 1, 6, 2, false ]
+bound proxied extends TypeError 
+bound proxied typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound proxied call [ 'proxied', [] ]
+bound proxied args [ 'proxied', [ 1, 2, 3 ] ]
+bound proxied method [ 'proxied', [ 1 ] ]
+bound proxied .call [ 'proxied', [ 1 ] ]
+bound proxied .apply [ 'proxied', [ 1, 2 ] ]
+bound proxied spread [ 'proxied', [ 1, 2, 3 ] ]
+bound proxied bind [ 'proxied', [ 7, 8 ] ]
+bound proxied map 2
+bound proxied new [ [ {}, 1, 5, 2, false ], false ]
+bound proxied new spread [ {}, 1, 5, 2, false ]
+bound proxied Reflect.construct [ Other {}, 1, 6, 2, false ]
+bound proxied extends TypeError 
+bound getter typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound getter call got
+bound getter args got
+bound getter method got
+bound getter .call got
+bound getter .apply got
+bound getter spread got
+bound getter bind got
+bound getter map 2
+bound getter new [ [ {}, 1, 5, 2, false ], false ]
+bound getter new spread [ {}, 1, 5, 2, false ]
+bound getter Reflect.construct [ Other {}, 1, 6, 2, false ]
+bound getter extends TypeError 
+bound getter typeof [ 'function', 'bound plain', 1, '[object Function]' ]
+bound getter call got
+bound getter args got
+bound getter method got
+bound getter .call got
+bound getter .apply got
+bound getter spread got
+bound getter bind got
+bound getter map 2
+bound getter new [ [ {}, 1, 5, 2, false ], false ]
+bound getter new spread [ {}, 1, 5, 2, false ]
+bound getter Reflect.construct [ Other {}, 1, 6, 2, false ]
+bound getter extends TypeError 
+native none typeof [ 'function', 'max', 2, '[object Function]' ]
+native none call -Infinity
+native none args 3
+native none method 1
+native none .call 1
+native none .apply 2
+native none spread 3
+native none bind 8
+native none map 2
+native none new TypeError p is not a constructor
+native none new spread TypeError p is not a constructor
+native none Reflect.construct TypeError function max() { [native code] } is not a constructor
+native none extends TypeError 
+native none typeof [ 'function', 'max', 2, '[object Function]' ]
+native none call -Infinity
+native none args 3
+native none method 1
+native none .call 1
+native none .apply 2
+native none spread 3
+native none bind 8
+native none map 2
+native none new TypeError p is not a constructor
+native none new spread TypeError p is not a constructor
+native none Reflect.construct TypeError function max() { [native code] } is not a constructor
+native none extends TypeError 
+native nothing typeof [ 'function', 'max', 2, '[object Function]' ]
+native nothing call -Infinity
+native nothing args 3
+native nothing method 1
+native nothing .call 1
+native nothing .apply 2
+native nothing spread 3
+native nothing bind 8
+native nothing map 2
+native nothing new TypeError p is not a constructor
+native nothing new spread TypeError p is not a constructor
+native nothing Reflect.construct TypeError function max() { [native code] } is not a constructor
+native nothing extends TypeError 
+native nothing typeof [ 'function', 'max', 2, '[object Function]' ]
+native nothing call -Infinity
+native nothing args 3
+native nothing method 1
+native nothing .call 1
+native nothing .apply 2
+native nothing spread 3
+native nothing bind 8
+native nothing map 2
+native nothing new TypeError p is not a constructor
+native nothing new spread TypeError p is not a constructor
+native nothing Reflect.construct TypeError function max() { [native code] } is not a constructor
+native nothing extends TypeError 
+native apply typeof [ 'function', 'max', 2, '[object Function]' ]
+native apply call [ 'trap', true, 'function', undefined, [], true ]
+native apply args [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+native apply method [ 'trap', true, 'function', 'o', [ 1 ], true ]
+native apply .call [ 'trap', true, 'function', 'self', [ 1 ], true ]
+native apply .apply [ 'trap', true, 'function', 'self', [ 1, 2 ], true ]
+native apply spread [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+native apply bind [ 'trap', true, 'function', 'self', [ 7, 8 ], true ]
+native apply map 2
+native apply new TypeError p is not a constructor
+native apply new spread TypeError p is not a constructor
+native apply Reflect.construct TypeError function max() { [native code] } is not a constructor
+native apply extends TypeError 
+native apply typeof [ 'function', 'max', 2, '[object Function]' ]
+native apply call [ 'trap', true, 'function', undefined, [], true ]
+native apply args [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+native apply method [ 'trap', true, 'function', 'o', [ 1 ], true ]
+native apply .call [ 'trap', true, 'function', 'self', [ 1 ], true ]
+native apply .apply [ 'trap', true, 'function', 'self', [ 1, 2 ], true ]
+native apply spread [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+native apply bind [ 'trap', true, 'function', 'self', [ 7, 8 ], true ]
+native apply map 2
+native apply new TypeError p is not a constructor
+native apply new spread TypeError p is not a constructor
+native apply Reflect.construct TypeError function max() { [native code] } is not a constructor
+native apply extends TypeError 
+native reflect typeof [ 'function', 'max', 2, '[object Function]' ]
+native reflect call -Infinity
+native reflect args 3
+native reflect method 1
+native reflect .call 1
+native reflect .apply 2
+native reflect spread 3
+native reflect bind 8
+native reflect map 2
+native reflect new TypeError p is not a constructor
+native reflect new spread TypeError p is not a constructor
+native reflect Reflect.construct TypeError function max() { [native code] } is not a constructor
+native reflect extends TypeError 
+native reflect typeof [ 'function', 'max', 2, '[object Function]' ]
+native reflect call -Infinity
+native reflect args 3
+native reflect method 1
+native reflect .call 1
+native reflect .apply 2
+native reflect spread 3
+native reflect bind 8
+native reflect map 2
+native reflect new TypeError p is not a constructor
+native reflect new spread TypeError p is not a constructor
+native reflect Reflect.construct TypeError function max() { [native code] } is not a constructor
+native reflect extends TypeError 
+native native typeof [ 'function', 'max', 2, '[object Function]' ]
+native native call -Infinity
+native native args 3
+native native method 1
+native native .call 1
+native native .apply 2
+native native spread 3
+native native bind 8
+native native map 2
+native native new TypeError p is not a constructor
+native native new spread TypeError p is not a constructor
+native native Reflect.construct TypeError function max() { [native code] } is not a constructor
+native native extends TypeError 
+native native typeof [ 'function', 'max', 2, '[object Function]' ]
+native native call -Infinity
+native native args 3
+native native method 1
+native native .call 1
+native native .apply 2
+native native spread 3
+native native bind 8
+native native map 2
+native native new TypeError p is not a constructor
+native native new spread TypeError p is not a constructor
+native native Reflect.construct TypeError function max() { [native code] } is not a constructor
+native native extends TypeError 
+native construct typeof [ 'function', 'max', 2, '[object Function]' ]
+native construct call -Infinity
+native construct args 3
+native construct method 1
+native construct .call 1
+native construct .apply 2
+native construct spread 3
+native construct bind 8
+native construct map 2
+native construct new TypeError p is not a constructor
+native construct new spread TypeError p is not a constructor
+native construct Reflect.construct TypeError function max() { [native code] } is not a constructor
+native construct extends TypeError 
+native construct typeof [ 'function', 'max', 2, '[object Function]' ]
+native construct call -Infinity
+native construct args 3
+native construct method 1
+native construct .call 1
+native construct .apply 2
+native construct spread 3
+native construct bind 8
+native construct map 2
+native construct new TypeError p is not a constructor
+native construct new spread TypeError p is not a constructor
+native construct Reflect.construct TypeError function max() { [native code] } is not a constructor
+native construct extends TypeError 
+native number typeof [ 'function', 'max', 2, '[object Function]' ]
+native number call -Infinity
+native number args 3
+native number method 1
+native number .call 1
+native number .apply 2
+native number spread 3
+native number bind 8
+native number map 2
+native number new TypeError p is not a constructor
+native number new spread TypeError p is not a constructor
+native number Reflect.construct TypeError function max() { [native code] } is not a constructor
+native number extends TypeError 
+native number typeof [ 'function', 'max', 2, '[object Function]' ]
+native number call -Infinity
+native number args 3
+native number method 1
+native number .call 1
+native number .apply 2
+native number spread 3
+native number bind 8
+native number map 2
+native number new TypeError p is not a constructor
+native number new spread TypeError p is not a constructor
+native number Reflect.construct TypeError function max() { [native code] } is not a constructor
+native number extends TypeError 
+native bad typeof [ 'function', 'max', 2, '[object Function]' ]
+native bad call TypeError 
+native bad args TypeError 
+native bad method TypeError 
+native bad .call TypeError 
+native bad .apply TypeError 
+native bad spread TypeError 
+native bad bind TypeError 
+native bad map TypeError 
+native bad new TypeError 
+native bad new spread TypeError 
+native bad Reflect.construct TypeError 
+native bad extends TypeError 
+native bad typeof [ 'function', 'max', 2, '[object Function]' ]
+native bad call TypeError 
+native bad args TypeError 
+native bad method TypeError 
+native bad .call TypeError 
+native bad .apply TypeError 
+native bad spread TypeError 
+native bad bind TypeError 
+native bad map TypeError 
+native bad new TypeError 
+native bad new spread TypeError 
+native bad Reflect.construct TypeError 
+native bad extends TypeError 
+native klass typeof [ 'function', 'max', 2, '[object Function]' ]
+native klass call TypeError 
+native klass args TypeError 
+native klass method TypeError 
+native klass .call TypeError 
+native klass .apply TypeError 
+native klass spread TypeError 
+native klass bind TypeError 
+native klass map TypeError 
+native klass new TypeError 
+native klass new spread TypeError 
+native klass Reflect.construct TypeError 
+native klass extends TypeError 
+native klass typeof [ 'function', 'max', 2, '[object Function]' ]
+native klass call TypeError 
+native klass args TypeError 
+native klass method TypeError 
+native klass .call TypeError 
+native klass .apply TypeError 
+native klass spread TypeError 
+native klass bind TypeError 
+native klass map TypeError 
+native klass new TypeError 
+native klass new spread TypeError 
+native klass Reflect.construct TypeError 
+native klass extends TypeError 
+native proxied typeof [ 'function', 'max', 2, '[object Function]' ]
+native proxied call [ 'proxied', [] ]
+native proxied args [ 'proxied', [ 1, 2, 3 ] ]
+native proxied method [ 'proxied', [ 1 ] ]
+native proxied .call [ 'proxied', [ 1 ] ]
+native proxied .apply [ 'proxied', [ 1, 2 ] ]
+native proxied spread [ 'proxied', [ 1, 2, 3 ] ]
+native proxied bind [ 'proxied', [ 7, 8 ] ]
+native proxied map 2
+native proxied new TypeError p is not a constructor
+native proxied new spread TypeError p is not a constructor
+native proxied Reflect.construct TypeError function max() { [native code] } is not a constructor
+native proxied extends TypeError 
+native proxied typeof [ 'function', 'max', 2, '[object Function]' ]
+native proxied call [ 'proxied', [] ]
+native proxied args [ 'proxied', [ 1, 2, 3 ] ]
+native proxied method [ 'proxied', [ 1 ] ]
+native proxied .call [ 'proxied', [ 1 ] ]
+native proxied .apply [ 'proxied', [ 1, 2 ] ]
+native proxied spread [ 'proxied', [ 1, 2, 3 ] ]
+native proxied bind [ 'proxied', [ 7, 8 ] ]
+native proxied map 2
+native proxied new TypeError p is not a constructor
+native proxied new spread TypeError p is not a constructor
+native proxied Reflect.construct TypeError function max() { [native code] } is not a constructor
+native proxied extends TypeError 
+native getter typeof [ 'function', 'max', 2, '[object Function]' ]
+native getter call got
+native getter args got
+native getter method got
+native getter .call got
+native getter .apply got
+native getter spread got
+native getter bind got
+native getter map 2
+native getter new TypeError p is not a constructor
+native getter new spread TypeError p is not a constructor
+native getter Reflect.construct TypeError function max() { [native code] } is not a constructor
+native getter extends TypeError 
+native getter typeof [ 'function', 'max', 2, '[object Function]' ]
+native getter call got
+native getter args got
+native getter method got
+native getter .call got
+native getter .apply got
+native getter spread got
+native getter bind got
+native getter map 2
+native getter new TypeError p is not a constructor
+native getter new spread TypeError p is not a constructor
+native getter Reflect.construct TypeError function max() { [native code] } is not a constructor
+native getter extends TypeError 
+nested none typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested none call [ undefined, undefined, undefined, 0, true ]
+nested none args [ undefined, 1, 2, 3, true ]
+nested none method [ 'o', 1, undefined, 1, true ]
+nested none .call [ 'self', 1, undefined, 1, true ]
+nested none .apply [ 'self', 1, 2, 2, true ]
+nested none spread [ undefined, 1, 2, 3, true ]
+nested none bind [ 'self', 7, 8, 2, true ]
+nested none map 2
+nested none new [ [ plain {}, 5, undefined, 1, false ], false ]
+nested none new spread [ plain {}, 5, undefined, 1, false ]
+nested none Reflect.construct [ Other {}, 6, undefined, 1, false ]
+nested none extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+nested none typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested none call [ undefined, undefined, undefined, 0, true ]
+nested none args [ undefined, 1, 2, 3, true ]
+nested none method [ 'o', 1, undefined, 1, true ]
+nested none .call [ 'self', 1, undefined, 1, true ]
+nested none .apply [ 'self', 1, 2, 2, true ]
+nested none spread [ undefined, 1, 2, 3, true ]
+nested none bind [ 'self', 7, 8, 2, true ]
+nested none map 2
+nested none new [ [ plain {}, 5, undefined, 1, false ], false ]
+nested none new spread [ plain {}, 5, undefined, 1, false ]
+nested none Reflect.construct [ Other {}, 6, undefined, 1, false ]
+nested none extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+nested nothing typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested nothing call [ undefined, undefined, undefined, 0, true ]
+nested nothing args [ undefined, 1, 2, 3, true ]
+nested nothing method [ 'o', 1, undefined, 1, true ]
+nested nothing .call [ 'self', 1, undefined, 1, true ]
+nested nothing .apply [ 'self', 1, 2, 2, true ]
+nested nothing spread [ undefined, 1, 2, 3, true ]
+nested nothing bind [ 'self', 7, 8, 2, true ]
+nested nothing map 2
+nested nothing new [ [ plain {}, 5, undefined, 1, false ], false ]
+nested nothing new spread [ plain {}, 5, undefined, 1, false ]
+nested nothing Reflect.construct [ Other {}, 6, undefined, 1, false ]
+nested nothing extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+nested nothing typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested nothing call [ undefined, undefined, undefined, 0, true ]
+nested nothing args [ undefined, 1, 2, 3, true ]
+nested nothing method [ 'o', 1, undefined, 1, true ]
+nested nothing .call [ 'self', 1, undefined, 1, true ]
+nested nothing .apply [ 'self', 1, 2, 2, true ]
+nested nothing spread [ undefined, 1, 2, 3, true ]
+nested nothing bind [ 'self', 7, 8, 2, true ]
+nested nothing map 2
+nested nothing new [ [ plain {}, 5, undefined, 1, false ], false ]
+nested nothing new spread [ plain {}, 5, undefined, 1, false ]
+nested nothing Reflect.construct [ Other {}, 6, undefined, 1, false ]
+nested nothing extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+nested apply typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested apply call [ 'trap', true, 'function', undefined, [], true ]
+nested apply args [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+nested apply method [ 'trap', true, 'function', 'o', [ 1 ], true ]
+nested apply .call [ 'trap', true, 'function', 'self', [ 1 ], true ]
+nested apply .apply [ 'trap', true, 'function', 'self', [ 1, 2 ], true ]
+nested apply spread [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+nested apply bind [ 'trap', true, 'function', 'self', [ 7, 8 ], true ]
+nested apply map 2
+nested apply new [ [ plain {}, 5, undefined, 1, false ], false ]
+nested apply new spread [ plain {}, 5, undefined, 1, false ]
+nested apply Reflect.construct [ Other {}, 6, undefined, 1, false ]
+nested apply extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+nested apply typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested apply call [ 'trap', true, 'function', undefined, [], true ]
+nested apply args [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+nested apply method [ 'trap', true, 'function', 'o', [ 1 ], true ]
+nested apply .call [ 'trap', true, 'function', 'self', [ 1 ], true ]
+nested apply .apply [ 'trap', true, 'function', 'self', [ 1, 2 ], true ]
+nested apply spread [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+nested apply bind [ 'trap', true, 'function', 'self', [ 7, 8 ], true ]
+nested apply map 2
+nested apply new [ [ plain {}, 5, undefined, 1, false ], false ]
+nested apply new spread [ plain {}, 5, undefined, 1, false ]
+nested apply Reflect.construct [ Other {}, 6, undefined, 1, false ]
+nested apply extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+nested reflect typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested reflect call [ undefined, undefined, undefined, 0, true ]
+nested reflect args [ undefined, 1, 2, 3, true ]
+nested reflect method [ 'o', 1, undefined, 1, true ]
+nested reflect .call [ 'self', 1, undefined, 1, true ]
+nested reflect .apply [ 'self', 1, 2, 2, true ]
+nested reflect spread [ undefined, 1, 2, 3, true ]
+nested reflect bind [ 'self', 7, 8, 2, true ]
+nested reflect map 2
+nested reflect new [ [ plain {}, 5, undefined, 1, false ], false ]
+nested reflect new spread [ plain {}, 5, undefined, 1, false ]
+nested reflect Reflect.construct [ Other {}, 6, undefined, 1, false ]
+nested reflect extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+nested reflect typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested reflect call [ undefined, undefined, undefined, 0, true ]
+nested reflect args [ undefined, 1, 2, 3, true ]
+nested reflect method [ 'o', 1, undefined, 1, true ]
+nested reflect .call [ 'self', 1, undefined, 1, true ]
+nested reflect .apply [ 'self', 1, 2, 2, true ]
+nested reflect spread [ undefined, 1, 2, 3, true ]
+nested reflect bind [ 'self', 7, 8, 2, true ]
+nested reflect map 2
+nested reflect new [ [ plain {}, 5, undefined, 1, false ], false ]
+nested reflect new spread [ plain {}, 5, undefined, 1, false ]
+nested reflect Reflect.construct [ Other {}, 6, undefined, 1, false ]
+nested reflect extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+nested native typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested native call [ undefined, undefined, undefined, 0, true ]
+nested native args [ undefined, 1, 2, 3, true ]
+nested native method [ 'o', 1, undefined, 1, true ]
+nested native .call [ 'self', 1, undefined, 1, true ]
+nested native .apply [ 'self', 1, 2, 2, true ]
+nested native spread [ undefined, 1, 2, 3, true ]
+nested native bind [ 'self', 7, 8, 2, true ]
+nested native map 2
+nested native new [ [ plain {}, 5, undefined, 1, false ], false ]
+nested native new spread [ plain {}, 5, undefined, 1, false ]
+nested native Reflect.construct [ Other {}, 6, undefined, 1, false ]
+nested native extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+nested native typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested native call [ undefined, undefined, undefined, 0, true ]
+nested native args [ undefined, 1, 2, 3, true ]
+nested native method [ 'o', 1, undefined, 1, true ]
+nested native .call [ 'self', 1, undefined, 1, true ]
+nested native .apply [ 'self', 1, 2, 2, true ]
+nested native spread [ undefined, 1, 2, 3, true ]
+nested native bind [ 'self', 7, 8, 2, true ]
+nested native map 2
+nested native new [ [ plain {}, 5, undefined, 1, false ], false ]
+nested native new spread [ plain {}, 5, undefined, 1, false ]
+nested native Reflect.construct [ Other {}, 6, undefined, 1, false ]
+nested native extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+nested construct typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested construct call [ undefined, undefined, undefined, 0, true ]
+nested construct args [ undefined, 1, 2, 3, true ]
+nested construct method [ 'o', 1, undefined, 1, true ]
+nested construct .call [ 'self', 1, undefined, 1, true ]
+nested construct .apply [ 'self', 1, 2, 2, true ]
+nested construct spread [ undefined, 1, 2, 3, true ]
+nested construct bind [ 'self', 7, 8, 2, true ]
+nested construct map 2
+nested construct new [ { args: [ 5 ], same: false }, false ]
+nested construct new spread { args: [ 5 ], same: false }
+nested construct Reflect.construct { args: [ 6 ], same: false }
+nested construct extends [ { args: [ 3 ], same: false, y: 1 }, false ]
+nested construct typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested construct call [ undefined, undefined, undefined, 0, true ]
+nested construct args [ undefined, 1, 2, 3, true ]
+nested construct method [ 'o', 1, undefined, 1, true ]
+nested construct .call [ 'self', 1, undefined, 1, true ]
+nested construct .apply [ 'self', 1, 2, 2, true ]
+nested construct spread [ undefined, 1, 2, 3, true ]
+nested construct bind [ 'self', 7, 8, 2, true ]
+nested construct map 2
+nested construct new [ { args: [ 5 ], same: false }, false ]
+nested construct new spread { args: [ 5 ], same: false }
+nested construct Reflect.construct { args: [ 6 ], same: false }
+nested construct extends [ { args: [ 3 ], same: false, y: 1 }, false ]
+nested number typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested number call [ undefined, undefined, undefined, 0, true ]
+nested number args [ undefined, 1, 2, 3, true ]
+nested number method [ 'o', 1, undefined, 1, true ]
+nested number .call [ 'self', 1, undefined, 1, true ]
+nested number .apply [ 'self', 1, 2, 2, true ]
+nested number spread [ undefined, 1, 2, 3, true ]
+nested number bind [ 'self', 7, 8, 2, true ]
+nested number map 2
+nested number new TypeError 'construct' on proxy: trap returned non-object ('1')
+nested number new spread TypeError 'construct' on proxy: trap returned non-object ('1')
+nested number Reflect.construct TypeError 'construct' on proxy: trap returned non-object ('1')
+nested number extends TypeError 
+nested number typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested number call [ undefined, undefined, undefined, 0, true ]
+nested number args [ undefined, 1, 2, 3, true ]
+nested number method [ 'o', 1, undefined, 1, true ]
+nested number .call [ 'self', 1, undefined, 1, true ]
+nested number .apply [ 'self', 1, 2, 2, true ]
+nested number spread [ undefined, 1, 2, 3, true ]
+nested number bind [ 'self', 7, 8, 2, true ]
+nested number map 2
+nested number new TypeError 'construct' on proxy: trap returned non-object ('1')
+nested number new spread TypeError 'construct' on proxy: trap returned non-object ('1')
+nested number Reflect.construct TypeError 'construct' on proxy: trap returned non-object ('1')
+nested number extends TypeError 
+nested bad typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested bad call TypeError 
+nested bad args TypeError 
+nested bad method TypeError 
+nested bad .call TypeError 
+nested bad .apply TypeError 
+nested bad spread TypeError 
+nested bad bind TypeError 
+nested bad map TypeError 
+nested bad new TypeError 
+nested bad new spread TypeError 
+nested bad Reflect.construct TypeError 
+nested bad extends TypeError 
+nested bad typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested bad call TypeError 
+nested bad args TypeError 
+nested bad method TypeError 
+nested bad .call TypeError 
+nested bad .apply TypeError 
+nested bad spread TypeError 
+nested bad bind TypeError 
+nested bad map TypeError 
+nested bad new TypeError 
+nested bad new spread TypeError 
+nested bad Reflect.construct TypeError 
+nested bad extends TypeError 
+nested klass typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested klass call TypeError 
+nested klass args TypeError 
+nested klass method TypeError 
+nested klass .call TypeError 
+nested klass .apply TypeError 
+nested klass spread TypeError 
+nested klass bind TypeError 
+nested klass map TypeError 
+nested klass new [ [ plain {}, 5, undefined, 1, false ], false ]
+nested klass new spread [ plain {}, 5, undefined, 1, false ]
+nested klass Reflect.construct [ Other {}, 6, undefined, 1, false ]
+nested klass extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+nested klass typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested klass call TypeError 
+nested klass args TypeError 
+nested klass method TypeError 
+nested klass .call TypeError 
+nested klass .apply TypeError 
+nested klass spread TypeError 
+nested klass bind TypeError 
+nested klass map TypeError 
+nested klass new [ [ plain {}, 5, undefined, 1, false ], false ]
+nested klass new spread [ plain {}, 5, undefined, 1, false ]
+nested klass Reflect.construct [ Other {}, 6, undefined, 1, false ]
+nested klass extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+nested proxied typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested proxied call [ 'proxied', [] ]
+nested proxied args [ 'proxied', [ 1, 2, 3 ] ]
+nested proxied method [ 'proxied', [ 1 ] ]
+nested proxied .call [ 'proxied', [ 1 ] ]
+nested proxied .apply [ 'proxied', [ 1, 2 ] ]
+nested proxied spread [ 'proxied', [ 1, 2, 3 ] ]
+nested proxied bind [ 'proxied', [ 7, 8 ] ]
+nested proxied map 2
+nested proxied new [ [ plain {}, 5, undefined, 1, false ], false ]
+nested proxied new spread [ plain {}, 5, undefined, 1, false ]
+nested proxied Reflect.construct [ Other {}, 6, undefined, 1, false ]
+nested proxied extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+nested proxied typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested proxied call [ 'proxied', [] ]
+nested proxied args [ 'proxied', [ 1, 2, 3 ] ]
+nested proxied method [ 'proxied', [ 1 ] ]
+nested proxied .call [ 'proxied', [ 1 ] ]
+nested proxied .apply [ 'proxied', [ 1, 2 ] ]
+nested proxied spread [ 'proxied', [ 1, 2, 3 ] ]
+nested proxied bind [ 'proxied', [ 7, 8 ] ]
+nested proxied map 2
+nested proxied new [ [ plain {}, 5, undefined, 1, false ], false ]
+nested proxied new spread [ plain {}, 5, undefined, 1, false ]
+nested proxied Reflect.construct [ Other {}, 6, undefined, 1, false ]
+nested proxied extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+nested getter typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested getter call got
+nested getter args got
+nested getter method got
+nested getter .call got
+nested getter .apply got
+nested getter spread got
+nested getter bind got
+nested getter map 2
+nested getter new [ [ plain {}, 5, undefined, 1, false ], false ]
+nested getter new spread [ plain {}, 5, undefined, 1, false ]
+nested getter Reflect.construct [ Other {}, 6, undefined, 1, false ]
+nested getter extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+nested getter typeof [ 'function', 'plain', 2, '[object Function]' ]
+nested getter call got
+nested getter args got
+nested getter method got
+nested getter .call got
+nested getter .apply got
+nested getter spread got
+nested getter bind got
+nested getter map 2
+nested getter new [ [ plain {}, 5, undefined, 1, false ], false ]
+nested getter new spread [ plain {}, 5, undefined, 1, false ]
+nested getter Reflect.construct [ Other {}, 6, undefined, 1, false ]
+nested getter extends [ [ Kid {}, 3, undefined, 1, false, y: 1 ], false ]
+async none typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async none call Promise { 1 }
+async none args Promise { 1 }
+async none method Promise { 1 }
+async none .call Promise { 1 }
+async none .apply Promise { 1 }
+async none spread Promise { 1 }
+async none bind Promise { 1 }
+async none map 2
+async none new TypeError p is not a constructor
+async none new spread TypeError p is not a constructor
+async none Reflect.construct TypeError async () => 1 is not a constructor
+async none extends TypeError 
+async none typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async none call Promise { 1 }
+async none args Promise { 1 }
+async none method Promise { 1 }
+async none .call Promise { 1 }
+async none .apply Promise { 1 }
+async none spread Promise { 1 }
+async none bind Promise { 1 }
+async none map 2
+async none new TypeError p is not a constructor
+async none new spread TypeError p is not a constructor
+async none Reflect.construct TypeError async () => 1 is not a constructor
+async none extends TypeError 
+async nothing typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async nothing call Promise { 1 }
+async nothing args Promise { 1 }
+async nothing method Promise { 1 }
+async nothing .call Promise { 1 }
+async nothing .apply Promise { 1 }
+async nothing spread Promise { 1 }
+async nothing bind Promise { 1 }
+async nothing map 2
+async nothing new TypeError p is not a constructor
+async nothing new spread TypeError p is not a constructor
+async nothing Reflect.construct TypeError async () => 1 is not a constructor
+async nothing extends TypeError 
+async nothing typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async nothing call Promise { 1 }
+async nothing args Promise { 1 }
+async nothing method Promise { 1 }
+async nothing .call Promise { 1 }
+async nothing .apply Promise { 1 }
+async nothing spread Promise { 1 }
+async nothing bind Promise { 1 }
+async nothing map 2
+async nothing new TypeError p is not a constructor
+async nothing new spread TypeError p is not a constructor
+async nothing Reflect.construct TypeError async () => 1 is not a constructor
+async nothing extends TypeError 
+async apply typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async apply call [ 'trap', true, 'function', undefined, [], true ]
+async apply args [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+async apply method [ 'trap', true, 'function', 'o', [ 1 ], true ]
+async apply .call [ 'trap', true, 'function', 'self', [ 1 ], true ]
+async apply .apply [ 'trap', true, 'function', 'self', [ 1, 2 ], true ]
+async apply spread [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+async apply bind [ 'trap', true, 'function', 'self', [ 7, 8 ], true ]
+async apply map 2
+async apply new TypeError p is not a constructor
+async apply new spread TypeError p is not a constructor
+async apply Reflect.construct TypeError async () => 1 is not a constructor
+async apply extends TypeError 
+async apply typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async apply call [ 'trap', true, 'function', undefined, [], true ]
+async apply args [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+async apply method [ 'trap', true, 'function', 'o', [ 1 ], true ]
+async apply .call [ 'trap', true, 'function', 'self', [ 1 ], true ]
+async apply .apply [ 'trap', true, 'function', 'self', [ 1, 2 ], true ]
+async apply spread [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+async apply bind [ 'trap', true, 'function', 'self', [ 7, 8 ], true ]
+async apply map 2
+async apply new TypeError p is not a constructor
+async apply new spread TypeError p is not a constructor
+async apply Reflect.construct TypeError async () => 1 is not a constructor
+async apply extends TypeError 
+async reflect typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async reflect call Promise { 1 }
+async reflect args Promise { 1 }
+async reflect method Promise { 1 }
+async reflect .call Promise { 1 }
+async reflect .apply Promise { 1 }
+async reflect spread Promise { 1 }
+async reflect bind Promise { 1 }
+async reflect map 2
+async reflect new TypeError p is not a constructor
+async reflect new spread TypeError p is not a constructor
+async reflect Reflect.construct TypeError async () => 1 is not a constructor
+async reflect extends TypeError 
+async reflect typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async reflect call Promise { 1 }
+async reflect args Promise { 1 }
+async reflect method Promise { 1 }
+async reflect .call Promise { 1 }
+async reflect .apply Promise { 1 }
+async reflect spread Promise { 1 }
+async reflect bind Promise { 1 }
+async reflect map 2
+async reflect new TypeError p is not a constructor
+async reflect new spread TypeError p is not a constructor
+async reflect Reflect.construct TypeError async () => 1 is not a constructor
+async reflect extends TypeError 
+async native typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async native call Promise { 1 }
+async native args Promise { 1 }
+async native method Promise { 1 }
+async native .call Promise { 1 }
+async native .apply Promise { 1 }
+async native spread Promise { 1 }
+async native bind Promise { 1 }
+async native map 2
+async native new TypeError p is not a constructor
+async native new spread TypeError p is not a constructor
+async native Reflect.construct TypeError async () => 1 is not a constructor
+async native extends TypeError 
+async native typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async native call Promise { 1 }
+async native args Promise { 1 }
+async native method Promise { 1 }
+async native .call Promise { 1 }
+async native .apply Promise { 1 }
+async native spread Promise { 1 }
+async native bind Promise { 1 }
+async native map 2
+async native new TypeError p is not a constructor
+async native new spread TypeError p is not a constructor
+async native Reflect.construct TypeError async () => 1 is not a constructor
+async native extends TypeError 
+async construct typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async construct call Promise { 1 }
+async construct args Promise { 1 }
+async construct method Promise { 1 }
+async construct .call Promise { 1 }
+async construct .apply Promise { 1 }
+async construct spread Promise { 1 }
+async construct bind Promise { 1 }
+async construct map 2
+async construct new TypeError p is not a constructor
+async construct new spread TypeError p is not a constructor
+async construct Reflect.construct TypeError async () => 1 is not a constructor
+async construct extends TypeError 
+async construct typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async construct call Promise { 1 }
+async construct args Promise { 1 }
+async construct method Promise { 1 }
+async construct .call Promise { 1 }
+async construct .apply Promise { 1 }
+async construct spread Promise { 1 }
+async construct bind Promise { 1 }
+async construct map 2
+async construct new TypeError p is not a constructor
+async construct new spread TypeError p is not a constructor
+async construct Reflect.construct TypeError async () => 1 is not a constructor
+async construct extends TypeError 
+async number typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async number call Promise { 1 }
+async number args Promise { 1 }
+async number method Promise { 1 }
+async number .call Promise { 1 }
+async number .apply Promise { 1 }
+async number spread Promise { 1 }
+async number bind Promise { 1 }
+async number map 2
+async number new TypeError p is not a constructor
+async number new spread TypeError p is not a constructor
+async number Reflect.construct TypeError async () => 1 is not a constructor
+async number extends TypeError 
+async number typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async number call Promise { 1 }
+async number args Promise { 1 }
+async number method Promise { 1 }
+async number .call Promise { 1 }
+async number .apply Promise { 1 }
+async number spread Promise { 1 }
+async number bind Promise { 1 }
+async number map 2
+async number new TypeError p is not a constructor
+async number new spread TypeError p is not a constructor
+async number Reflect.construct TypeError async () => 1 is not a constructor
+async number extends TypeError 
+async bad typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async bad call TypeError 
+async bad args TypeError 
+async bad method TypeError 
+async bad .call TypeError 
+async bad .apply TypeError 
+async bad spread TypeError 
+async bad bind TypeError 
+async bad map TypeError 
+async bad new TypeError 
+async bad new spread TypeError 
+async bad Reflect.construct TypeError 
+async bad extends TypeError 
+async bad typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async bad call TypeError 
+async bad args TypeError 
+async bad method TypeError 
+async bad .call TypeError 
+async bad .apply TypeError 
+async bad spread TypeError 
+async bad bind TypeError 
+async bad map TypeError 
+async bad new TypeError 
+async bad new spread TypeError 
+async bad Reflect.construct TypeError 
+async bad extends TypeError 
+async klass typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async klass call TypeError 
+async klass args TypeError 
+async klass method TypeError 
+async klass .call TypeError 
+async klass .apply TypeError 
+async klass spread TypeError 
+async klass bind TypeError 
+async klass map TypeError 
+async klass new TypeError 
+async klass new spread TypeError 
+async klass Reflect.construct TypeError 
+async klass extends TypeError 
+async klass typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async klass call TypeError 
+async klass args TypeError 
+async klass method TypeError 
+async klass .call TypeError 
+async klass .apply TypeError 
+async klass spread TypeError 
+async klass bind TypeError 
+async klass map TypeError 
+async klass new TypeError 
+async klass new spread TypeError 
+async klass Reflect.construct TypeError 
+async klass extends TypeError 
+async proxied typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async proxied call [ 'proxied', [] ]
+async proxied args [ 'proxied', [ 1, 2, 3 ] ]
+async proxied method [ 'proxied', [ 1 ] ]
+async proxied .call [ 'proxied', [ 1 ] ]
+async proxied .apply [ 'proxied', [ 1, 2 ] ]
+async proxied spread [ 'proxied', [ 1, 2, 3 ] ]
+async proxied bind [ 'proxied', [ 7, 8 ] ]
+async proxied map 2
+async proxied new TypeError p is not a constructor
+async proxied new spread TypeError p is not a constructor
+async proxied Reflect.construct TypeError async () => 1 is not a constructor
+async proxied extends TypeError 
+async proxied typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async proxied call [ 'proxied', [] ]
+async proxied args [ 'proxied', [ 1, 2, 3 ] ]
+async proxied method [ 'proxied', [ 1 ] ]
+async proxied .call [ 'proxied', [ 1 ] ]
+async proxied .apply [ 'proxied', [ 1, 2 ] ]
+async proxied spread [ 'proxied', [ 1, 2, 3 ] ]
+async proxied bind [ 'proxied', [ 7, 8 ] ]
+async proxied map 2
+async proxied new TypeError p is not a constructor
+async proxied new spread TypeError p is not a constructor
+async proxied Reflect.construct TypeError async () => 1 is not a constructor
+async proxied extends TypeError 
+async getter typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async getter call got
+async getter args got
+async getter method got
+async getter .call got
+async getter .apply got
+async getter spread got
+async getter bind got
+async getter map 2
+async getter new TypeError p is not a constructor
+async getter new spread TypeError p is not a constructor
+async getter Reflect.construct TypeError async () => 1 is not a constructor
+async getter extends TypeError 
+async getter typeof [ 'function', 'async', 0, '[object AsyncFunction]' ]
+async getter call got
+async getter args got
+async getter method got
+async getter .call got
+async getter .apply got
+async getter spread got
+async getter bind got
+async getter map 2
+async getter new TypeError p is not a constructor
+async getter new spread TypeError p is not a constructor
+async getter Reflect.construct TypeError async () => 1 is not a constructor
+async getter extends TypeError 
+generator none typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator none call Object [Generator] {}
+generator none args Object [Generator] {}
+generator none method Object [Generator] {}
+generator none .call Object [Generator] {}
+generator none .apply Object [Generator] {}
+generator none spread Object [Generator] {}
+generator none bind Object [Generator] {}
+generator none map 2
+generator none new TypeError p is not a constructor
+generator none new spread TypeError p is not a constructor
+generator none Reflect.construct TypeError function* (a) { yield a; } is not a constructor
+generator none extends TypeError 
+generator none typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator none call Object [Generator] {}
+generator none args Object [Generator] {}
+generator none method Object [Generator] {}
+generator none .call Object [Generator] {}
+generator none .apply Object [Generator] {}
+generator none spread Object [Generator] {}
+generator none bind Object [Generator] {}
+generator none map 2
+generator none new TypeError p is not a constructor
+generator none new spread TypeError p is not a constructor
+generator none Reflect.construct TypeError function* (a) { yield a; } is not a constructor
+generator none extends TypeError 
+generator nothing typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator nothing call Object [Generator] {}
+generator nothing args Object [Generator] {}
+generator nothing method Object [Generator] {}
+generator nothing .call Object [Generator] {}
+generator nothing .apply Object [Generator] {}
+generator nothing spread Object [Generator] {}
+generator nothing bind Object [Generator] {}
+generator nothing map 2
+generator nothing new TypeError p is not a constructor
+generator nothing new spread TypeError p is not a constructor
+generator nothing Reflect.construct TypeError function* (a) { yield a; } is not a constructor
+generator nothing extends TypeError 
+generator nothing typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator nothing call Object [Generator] {}
+generator nothing args Object [Generator] {}
+generator nothing method Object [Generator] {}
+generator nothing .call Object [Generator] {}
+generator nothing .apply Object [Generator] {}
+generator nothing spread Object [Generator] {}
+generator nothing bind Object [Generator] {}
+generator nothing map 2
+generator nothing new TypeError p is not a constructor
+generator nothing new spread TypeError p is not a constructor
+generator nothing Reflect.construct TypeError function* (a) { yield a; } is not a constructor
+generator nothing extends TypeError 
+generator apply typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator apply call [ 'trap', true, 'function', undefined, [], true ]
+generator apply args [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+generator apply method [ 'trap', true, 'function', 'o', [ 1 ], true ]
+generator apply .call [ 'trap', true, 'function', 'self', [ 1 ], true ]
+generator apply .apply [ 'trap', true, 'function', 'self', [ 1, 2 ], true ]
+generator apply spread [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+generator apply bind [ 'trap', true, 'function', 'self', [ 7, 8 ], true ]
+generator apply map 2
+generator apply new TypeError p is not a constructor
+generator apply new spread TypeError p is not a constructor
+generator apply Reflect.construct TypeError function* (a) { yield a; } is not a constructor
+generator apply extends TypeError 
+generator apply typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator apply call [ 'trap', true, 'function', undefined, [], true ]
+generator apply args [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+generator apply method [ 'trap', true, 'function', 'o', [ 1 ], true ]
+generator apply .call [ 'trap', true, 'function', 'self', [ 1 ], true ]
+generator apply .apply [ 'trap', true, 'function', 'self', [ 1, 2 ], true ]
+generator apply spread [ 'trap', true, 'function', undefined, [ 1, 2, 3 ], true ]
+generator apply bind [ 'trap', true, 'function', 'self', [ 7, 8 ], true ]
+generator apply map 2
+generator apply new TypeError p is not a constructor
+generator apply new spread TypeError p is not a constructor
+generator apply Reflect.construct TypeError function* (a) { yield a; } is not a constructor
+generator apply extends TypeError 
+generator reflect typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator reflect call Object [Generator] {}
+generator reflect args Object [Generator] {}
+generator reflect method Object [Generator] {}
+generator reflect .call Object [Generator] {}
+generator reflect .apply Object [Generator] {}
+generator reflect spread Object [Generator] {}
+generator reflect bind Object [Generator] {}
+generator reflect map 2
+generator reflect new TypeError p is not a constructor
+generator reflect new spread TypeError p is not a constructor
+generator reflect Reflect.construct TypeError function* (a) { yield a; } is not a constructor
+generator reflect extends TypeError 
+generator reflect typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator reflect call Object [Generator] {}
+generator reflect args Object [Generator] {}
+generator reflect method Object [Generator] {}
+generator reflect .call Object [Generator] {}
+generator reflect .apply Object [Generator] {}
+generator reflect spread Object [Generator] {}
+generator reflect bind Object [Generator] {}
+generator reflect map 2
+generator reflect new TypeError p is not a constructor
+generator reflect new spread TypeError p is not a constructor
+generator reflect Reflect.construct TypeError function* (a) { yield a; } is not a constructor
+generator reflect extends TypeError 
+generator native typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator native call Object [Generator] {}
+generator native args Object [Generator] {}
+generator native method Object [Generator] {}
+generator native .call Object [Generator] {}
+generator native .apply Object [Generator] {}
+generator native spread Object [Generator] {}
+generator native bind Object [Generator] {}
+generator native map 2
+generator native new TypeError p is not a constructor
+generator native new spread TypeError p is not a constructor
+generator native Reflect.construct TypeError function* (a) { yield a; } is not a constructor
+generator native extends TypeError 
+generator native typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator native call Object [Generator] {}
+generator native args Object [Generator] {}
+generator native method Object [Generator] {}
+generator native .call Object [Generator] {}
+generator native .apply Object [Generator] {}
+generator native spread Object [Generator] {}
+generator native bind Object [Generator] {}
+generator native map 2
+generator native new TypeError p is not a constructor
+generator native new spread TypeError p is not a constructor
+generator native Reflect.construct TypeError function* (a) { yield a; } is not a constructor
+generator native extends TypeError 
+generator construct typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator construct call Object [Generator] {}
+generator construct args Object [Generator] {}
+generator construct method Object [Generator] {}
+generator construct .call Object [Generator] {}
+generator construct .apply Object [Generator] {}
+generator construct spread Object [Generator] {}
+generator construct bind Object [Generator] {}
+generator construct map 2
+generator construct new TypeError p is not a constructor
+generator construct new spread TypeError p is not a constructor
+generator construct Reflect.construct TypeError function* (a) { yield a; } is not a constructor
+generator construct extends TypeError 
+generator construct typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator construct call Object [Generator] {}
+generator construct args Object [Generator] {}
+generator construct method Object [Generator] {}
+generator construct .call Object [Generator] {}
+generator construct .apply Object [Generator] {}
+generator construct spread Object [Generator] {}
+generator construct bind Object [Generator] {}
+generator construct map 2
+generator construct new TypeError p is not a constructor
+generator construct new spread TypeError p is not a constructor
+generator construct Reflect.construct TypeError function* (a) { yield a; } is not a constructor
+generator construct extends TypeError 
+generator number typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator number call Object [Generator] {}
+generator number args Object [Generator] {}
+generator number method Object [Generator] {}
+generator number .call Object [Generator] {}
+generator number .apply Object [Generator] {}
+generator number spread Object [Generator] {}
+generator number bind Object [Generator] {}
+generator number map 2
+generator number new TypeError p is not a constructor
+generator number new spread TypeError p is not a constructor
+generator number Reflect.construct TypeError function* (a) { yield a; } is not a constructor
+generator number extends TypeError 
+generator number typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator number call Object [Generator] {}
+generator number args Object [Generator] {}
+generator number method Object [Generator] {}
+generator number .call Object [Generator] {}
+generator number .apply Object [Generator] {}
+generator number spread Object [Generator] {}
+generator number bind Object [Generator] {}
+generator number map 2
+generator number new TypeError p is not a constructor
+generator number new spread TypeError p is not a constructor
+generator number Reflect.construct TypeError function* (a) { yield a; } is not a constructor
+generator number extends TypeError 
+generator bad typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator bad call TypeError 
+generator bad args TypeError 
+generator bad method TypeError 
+generator bad .call TypeError 
+generator bad .apply TypeError 
+generator bad spread TypeError 
+generator bad bind TypeError 
+generator bad map TypeError 
+generator bad new TypeError 
+generator bad new spread TypeError 
+generator bad Reflect.construct TypeError 
+generator bad extends TypeError 
+generator bad typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator bad call TypeError 
+generator bad args TypeError 
+generator bad method TypeError 
+generator bad .call TypeError 
+generator bad .apply TypeError 
+generator bad spread TypeError 
+generator bad bind TypeError 
+generator bad map TypeError 
+generator bad new TypeError 
+generator bad new spread TypeError 
+generator bad Reflect.construct TypeError 
+generator bad extends TypeError 
+generator klass typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator klass call TypeError 
+generator klass args TypeError 
+generator klass method TypeError 
+generator klass .call TypeError 
+generator klass .apply TypeError 
+generator klass spread TypeError 
+generator klass bind TypeError 
+generator klass map TypeError 
+generator klass new TypeError 
+generator klass new spread TypeError 
+generator klass Reflect.construct TypeError 
+generator klass extends TypeError 
+generator klass typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator klass call TypeError 
+generator klass args TypeError 
+generator klass method TypeError 
+generator klass .call TypeError 
+generator klass .apply TypeError 
+generator klass spread TypeError 
+generator klass bind TypeError 
+generator klass map TypeError 
+generator klass new TypeError 
+generator klass new spread TypeError 
+generator klass Reflect.construct TypeError 
+generator klass extends TypeError 
+generator proxied typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator proxied call [ 'proxied', [] ]
+generator proxied args [ 'proxied', [ 1, 2, 3 ] ]
+generator proxied method [ 'proxied', [ 1 ] ]
+generator proxied .call [ 'proxied', [ 1 ] ]
+generator proxied .apply [ 'proxied', [ 1, 2 ] ]
+generator proxied spread [ 'proxied', [ 1, 2, 3 ] ]
+generator proxied bind [ 'proxied', [ 7, 8 ] ]
+generator proxied map 2
+generator proxied new TypeError p is not a constructor
+generator proxied new spread TypeError p is not a constructor
+generator proxied Reflect.construct TypeError function* (a) { yield a; } is not a constructor
+generator proxied extends TypeError 
+generator proxied typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator proxied call [ 'proxied', [] ]
+generator proxied args [ 'proxied', [ 1, 2, 3 ] ]
+generator proxied method [ 'proxied', [ 1 ] ]
+generator proxied .call [ 'proxied', [ 1 ] ]
+generator proxied .apply [ 'proxied', [ 1, 2 ] ]
+generator proxied spread [ 'proxied', [ 1, 2, 3 ] ]
+generator proxied bind [ 'proxied', [ 7, 8 ] ]
+generator proxied map 2
+generator proxied new TypeError p is not a constructor
+generator proxied new spread TypeError p is not a constructor
+generator proxied Reflect.construct TypeError function* (a) { yield a; } is not a constructor
+generator proxied extends TypeError 
+generator getter typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator getter call got
+generator getter args got
+generator getter method got
+generator getter .call got
+generator getter .apply got
+generator getter spread got
+generator getter bind got
+generator getter map 2
+generator getter new TypeError p is not a constructor
+generator getter new spread TypeError p is not a constructor
+generator getter Reflect.construct TypeError function* (a) { yield a; } is not a constructor
+generator getter extends TypeError 
+generator getter typeof [ 'function', 'generator', 1, '[object GeneratorFunction]' ]
+generator getter call got
+generator getter args got
+generator getter method got
+generator getter .call got
+generator getter .apply got
+generator getter spread got
+generator getter bind got
+generator getter map 2
+generator getter new TypeError p is not a constructor
+generator getter new spread TypeError p is not a constructor
+generator getter Reflect.construct TypeError function* (a) { yield a; } is not a constructor
+generator getter extends TypeError 
+no new TypeError Constructor Proxy requires 'new'
+no handler TypeError Cannot create proxy with a non-object as target or handler
+no target TypeError Cannot create proxy with a non-object as target or handler
+extra object
+construct object
+construct other true
+extends TypeError Class extends value does not have valid prototype property undefined
+extends function [ { z: 1 }, false ]
+array [ true, [ 2, 4 ], '[1,2]', [ 1, 2 ], [ 1, 2, 3 ] ]
+keys [ [ 'a', 'b' ], { a: 1, b: 2 }, [ [ 'a', 1 ], [ 'b', 2 ] ] ]
+function
+revoked call TypeError Cannot perform 'apply' on a proxy that has been revoked
+revoked new TypeError Cannot perform 'construct' on a proxy that has been revoked
+own properties [ [ 1, [ 'extra' ] ], false ]
+args are its own [ 3, 2, [ 3, 9 ] ]
+deep 501
+trace [
+  '    at Object.apply (proxy_calls.cjs:65:49)',
+  '    at proxy_calls.cjs:66:10'
+]
