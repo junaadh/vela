@@ -50,16 +50,16 @@ fn dirent_type(kind: std::fs::FileType) -> f64 {
     }
 }
 
-/// `uv_fs_scandir`: the names (without `.` and `..`) and their `UV_DIRENT_*` types.
+/// `uv_fs_scandir`: the names (without `.` and `..`), sorted by their bytes, and their
+/// `UV_DIRENT_*` types.
 fn readdir(path: &str) -> io::Result<(Vec<String>, Vec<f64>)> {
-    let mut names = Vec::new();
-    let mut types = Vec::new();
+    let mut entries = Vec::new();
     for entry in std::fs::read_dir(path)? {
         let entry = entry?;
-        names.push(entry.file_name().to_string_lossy().into_owned());
-        types.push(entry.file_type().map_or(0.0, dirent_type));
+        entries.push((entry.file_name(), entry.file_type().map_or(0.0, dirent_type)));
     }
-    Ok((names, types))
+    entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    Ok(entries.into_iter().map(|(name, kind)| (name.to_string_lossy().into_owned(), kind)).unzip())
 }
 
 /// `uv_fs_mkdir`, or Node's `MKDirpSync` when `recursive`: then the first directory it

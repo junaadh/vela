@@ -1288,6 +1288,7 @@ fn direct_buffers_and_regexps_are_nodes() {
         ("vm_builtins_47_groupby", include_str!("fixtures/vm_builtins_47_groupby.txt")),
         ("vm_builtins_47_buffer", include_str!("fixtures/vm_builtins_47_buffer.txt")),
         ("vm_builtins_47_proxy_set", include_str!("fixtures/vm_builtins_47_proxy_set.txt")),
+        ("readdir_order", include_str!("fixtures/readdir_order.txt")),
         ("webstreams_edges", include_str!("fixtures/webstreams_edges.txt")),
         ("webstreams_order", include_str!("fixtures/webstreams_order.txt")),
         ("queuingstrategies_edges", include_str!("fixtures/queuingstrategies_edges.txt")),
