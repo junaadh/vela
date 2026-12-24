@@ -202,6 +202,7 @@ declare function __vela_native(name: "newPrivateSymbol", description: string): a
 declare function __vela_native(name: "symbolDescription", symbol: unknown): string | undefined;
 
 // `Map` and `Set` stores (vela-vm src/heap/collections.rs).
+declare function __vela_native(name: "collectionStore", collection: unknown): unknown[] | undefined;
 declare function __vela_native(name: "collectionNew", stride: number, weak?: boolean): unknown[];
 // `WeakRef` and `FinalizationRegistry` (vela-vm src/heap/weak.rs). A cell is named by its place.
 declare function __vela_native(name: "weakNew", target: unknown): unknown[];

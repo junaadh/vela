@@ -558,7 +558,8 @@ impl Heap {
                 let Some(shape) = shape else {
                     return Ok(None);
                 };
-                let src_store = self.slots.data[start + slot];
+                let kind = if stride == 2 { MAP_STORE } else { SET_STORE };
+                let src_store = self.store_at(start + slot, kind)?;
                 let V::Array(store_idx) = src_store.unpack() else {
                     return Ok(None);
                 };

@@ -1556,6 +1556,13 @@ fn proxies_are_called_as_nodes() {
     fixture_agrees("proxy_calls", include_str!("fixtures/proxy_calls.txt"));
 }
 
+/// Collections nothing was put in yet, and built-ins made by `new`. The expected output is
+/// Node's.
+#[test]
+fn collections_are_made_as_nodes() {
+    fixture_agrees("collection_construct", include_str!("fixtures/collection_construct.txt"));
+}
+
 /// A bound function's own properties are made when they are first used. The expected output is
 /// Node's.
 #[test]

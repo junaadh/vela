@@ -116,7 +116,22 @@ impl<T: Pod> Chunks<T> {
 
     /// Frees a chunk. `start` may be anywhere in its first half and first page, and
     /// `capacity` what follows, if that is more than half.
+    #[inline(always)]
     pub(crate) fn release(&mut self, start: u32, capacity: u32) {
+        // Whole, as most are: it starts where its chunk does.
+        let (class, whole) = size_class(capacity as usize);
+        if whole == capacity as usize
+            && let Some(free) = self.free.get_mut(class)
+        {
+            free.push(start);
+            self.freed += whole;
+            return;
+        }
+        self.release_trimmed(start, capacity);
+    }
+
+    #[inline(never)]
+    fn release_trimmed(&mut self, start: u32, capacity: u32) {
         let before = Self::trimmed(start, capacity);
         let (class, capacity) = size_class(capacity as usize);
         self.free_list(class).push(start - before);

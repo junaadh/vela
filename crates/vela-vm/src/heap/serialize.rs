@@ -644,11 +644,13 @@ impl Write<'_, '_> {
                         Ok(())
                     }
                     Brand::Map(slot) => {
-                        self.entries(self.heap.slots.data[held(slot)], true);
+                        let store = self.heap.store_at(held(slot), MAP_STORE)?;
+                        self.entries(store, true);
                         Ok(())
                     }
                     Brand::Set(slot) => {
-                        self.entries(self.heap.slots.data[held(slot)], false);
+                        let store = self.heap.store_at(held(slot), SET_STORE)?;
+                        self.entries(store, false);
                         Ok(())
                     }
                 }

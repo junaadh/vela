@@ -570,6 +570,26 @@ impl Heap {
         Ok(self.position(pool, index, record, normalized(key)).is_ok())
     }
 
+    /// Puts `key`, and `value` when there is one, after the entries of store `index`.
+    #[inline(always)]
+    fn append_entry(&mut self, index: u32, key: Val, value: Option<Val>) -> Result<(), RunError> {
+        let rec = self.arrays.items[index as usize];
+        let len = rec.len + 1 + u32::from(value.is_some());
+        if len > rec.capacity {
+            self.set_len(index, len)?;
+        }
+        let made = &mut self.arrays.items[index as usize];
+        // Every new element is written here: no holes.
+        made.len = len;
+        made.flags = rec.flags;
+        let end = (made.start + rec.len) as usize;
+        self.slots.data[end] = key;
+        if let Some(value) = value {
+            self.slots.data[end + 1] = value;
+        }
+        Ok(())
+    }
+
     /// `map.set(key, value)` or `set.add(key)`: replaces the value of a key that is
     /// there, else appends an entry.
     pub(crate) fn collection_set(
@@ -594,10 +614,7 @@ impl Heap {
         self.squeeze(index, record);
         let len = self.arrays.items[index as usize].len;
         let at = len / stride;
-        self.set_element(index, len, key)?;
-        if stride == 2 {
-            self.set_element(index, len + 1, value)?;
-        }
+        self.append_entry(index, key, (stride == 2).then_some(value))?;
         let collection = self.stores.get_mut(record);
         collection.live += 1;
         if collection.table.is_empty() {
@@ -626,7 +643,8 @@ impl Heap {
         let V::Object(obj_index) = map.unpack() else {
             return Err(RunError::Fault(Fault::NotObject));
         };
-        let store = self.slots.data[self.object(obj_index)?.start as usize];
+        let start = self.object(obj_index)?.start as usize;
+        let store = self.store_at(start, MAP_STORE)?;
         let (index, record) = self.store(store)?;
         let key = normalized(key);
         if let Ok(at) = self.position(pool, index, record, key) {
@@ -1199,7 +1217,12 @@ impl Heap {
                 continue;
             }
             *slot = NO_RECORD;
-            records[record as usize] = Collection::default();
+            // `alloc` writes it anew.
+            let gone = &mut records[record as usize];
+            if gone.table.capacity() != 0 {
+                gone.table = Vec::new();
+            }
+            gone.cells = None;
             free.push(record);
         }
     }

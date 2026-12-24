@@ -160,6 +160,7 @@ natives! {
     PRIVATE_ADD_ACCESSOR = "privateAddAccessor",
     PRIVATE_HAS = "privateHas",
     COLLECTION_NEW = "collectionNew",
+    COLLECTION_STORE = "collectionStore",
     COLLECTION_GET = "collectionGet",
     COLLECTION_HAS = "collectionHas",
     COLLECTION_SET = "collectionSet",
@@ -925,6 +926,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             let stride = arg(0).as_num().unwrap_or(1.0) as u32;
             if arg(1).truthy() { heap.weak_collection(stride) } else { heap.collection_new(stride) }
         }
+        id::COLLECTION_STORE => Ok(heap.collection_store(pool, arg(0))?.unwrap_or(Val::UNDEFINED)),
         id::WEAK_NEW => heap.weak_new(arg(0)),
         id::WEAK_GET => heap.weak_get(arg(0)),
         id::REGISTRY_NEW => heap.registry_new(arg(0)),

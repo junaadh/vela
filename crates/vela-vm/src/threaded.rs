@@ -3211,6 +3211,33 @@ handler! {
             if forwards(cx.program, ctor.func) {
                 slow!(op_new_forwarded)
             }
+            // A built-in one that Rust fills in at once.
+            if let Some(entry) = cx.vm.heap.direct(ctor.func)
+                && let Some(Insn::CallThis { dst: result, args }) = cx.program.code.get(pc + 1).map(|insn| insn.get())
+                && let Some(Insn::ConstructResult { dst: made, .. }) = cx.program.code.get(pc + 2).map(|insn| insn.get())
+            {
+                cx.vm.heap.constructing = Some((object, class));
+                cx.vm.heap.construct_call = false;
+                cx.vm.fault_pc = pc + 1;
+                let top = cx.top;
+                let argc = cx.vm.pass_args(cx.program, args + 2, cx.base, top);
+                refresh!();
+                let vm = &mut *cx.vm;
+                match vm.heap.direct_construct(cx.program.pool(), entry.direct, object, &vm.regs[top..top + argc]) {
+                    Err(error) => fail!(error),
+                    Ok(true) => {
+                        vm.heap.constructing = None;
+                        spend_here!();
+                        w!(result, Val::UNDEFINED);
+                        w!(made, object);
+                        safepoint!();
+                        next!(pc + 3)
+                    }
+                    Ok(false) => {}
+                }
+                cx.vm.heap.construct_call = true;
+                next!(pc + 1)
+            }
             if ctor.plain
                 && cx.vm.current_realm == Val::UNDEFINED
                 && let Some(known) = cx.vm.heap.targets.find(ctor.function)

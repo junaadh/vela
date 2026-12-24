@@ -19,14 +19,15 @@ function storeOf(receiver: unknown, slot: symbol, kind: string, method: string):
     // Its own: one that inherits from a collection is none, nor is a proxy for one.
     receiver !== null && (typeof receiver === "object" || typeof receiver === "function") &&
     __vela_native("proxyRecord", receiver) === undefined && __vela_native("propertyFlags", receiver, slot) >= 0
-      ? ((receiver as Properties)[slot] as Store | undefined)
+      ? ((receiver as Properties)[slot] as Store | null | undefined)
       : undefined;
   if (store === undefined) {
     throw new TypeError(
-      "Method " + kind + ".prototype." + method + " called on incompatible receiver " + describeReceiver(receiver),
+      "Method " + (method === "size" ? "get " : "") + kind + ".prototype." + method + " called on incompatible receiver " + describeReceiver(receiver),
     );
   }
-  return store;
+  // A new one's is made when something first asks for it.
+  return store ?? (__vela_native("collectionStore", receiver) as Store);
 }
 
 // The entries of `iterable` added through `target.set` (or `add`), as the constructors do.

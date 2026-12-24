@@ -2043,8 +2043,8 @@ impl Heap {
             }
             store
         } else {
-            // Only the weak collections have no plain way to add.
-            if adder.is_none() { self.weak_collection(stride)? } else { self.collection_new(stride)? }
+            // Only the weak collections have no plain way to add. The others wait (`store_at`).
+            if adder.is_none() { self.weak_collection(stride)? } else { Val::NULL }
         };
         self.fill(this, made, &[store])
     }
@@ -2939,10 +2939,32 @@ impl Heap {
         if let V::Object(tmpl) = template.unpack()
             && self.objects.items[tmpl as usize].shape == rec.shape
         {
-            return Ok(Some(self.slots.data[rec.start as usize]));
+            return self.store_at(rec.start as usize, kind).map(Some);
         }
         let atom = self.key(pool, self.intrinsics[kind])?;
-        Ok(self.shapes.property(rec.shape, atom).map(|(slot, _)| self.slots.data[(rec.start + slot) as usize]))
+        let Some((slot, _)) = self.shapes.property(rec.shape, atom) else { return Ok(None) };
+        self.store_at((rec.start + slot) as usize, kind).map(Some)
+    }
+
+    /// The store in slot `at` of a collection of `kind`. A new `Map` or `Set` holds `null`
+    /// there until something asks for it: many stay empty.
+    #[inline(always)]
+    pub(super) fn store_at(&mut self, at: usize, kind: usize) -> Result<Val, RunError> {
+        let store = self.slots.data[at];
+        if store != Val::NULL {
+            return Ok(store);
+        }
+        let made = self.collection_new(if kind == MAP_STORE { 2 } else { 1 })?;
+        self.slots.data[at] = made;
+        Ok(made)
+    }
+
+    /// The store of `Map` or `Set` `value`.
+    pub(crate) fn collection_store(&mut self, pool: Pool<'_>, value: Val) -> Result<Option<Val>, RunError> {
+        match self.store_of(pool, value, MAP_STORE)? {
+            None => self.store_of(pool, value, SET_STORE),
+            store => Ok(store),
+        }
     }
 
     /// The structure and slots of `value` when it is an object like `{}` makes.
@@ -3435,15 +3457,14 @@ impl Heap {
         out.finish(self).map(Some)
     }
 
-    /// A new, empty `Map` with `PLAIN_MAP`'s shape and a fresh stride-2 store.
+    /// A new, empty `Map` with `PLAIN_MAP`'s shape.
     pub(crate) fn new_map(&mut self) -> Result<Option<Val>, RunError> {
         let made = self.intrinsics[PLAIN_MAP];
         if !matches!(made.unpack(), V::Object(_)) {
             return Ok(None);
         }
         let out = self.new_object(1)?;
-        let store = self.collection_new(2)?;
-        if !self.fill(out, made, &[store])? {
+        if !self.fill(out, made, &[Val::NULL])? {
             return Ok(None);
         }
         Ok(Some(out))

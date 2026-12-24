@@ -426,11 +426,16 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
               const stride = (mode % 2) + 1;
               const kind = (mode - stride + 1) / 2;
               collect(iterated, stride, object[nextIndexSlot] as number, kind);
+              if (entries.length === 0) {
+                // As V8's: one found at its end is finished, whatever is added later.
+                object[storeSlot] = undefined;
+              }
               isKeyValue = kind === 2;
             }
           } else {
-            const map = (object[mapStore] ?? object[weakMapStore]) as Store | undefined;
-            const set = (object[setStore] ?? object[weakSetStore]) as Store | undefined;
+            const store = __vela_native("collectionStore", object) as Store | undefined;
+            const map = (object[mapStore] === undefined ? object[weakMapStore] : store) as Store | undefined;
+            const set = (object[setStore] === undefined ? object[weakSetStore] : store) as Store | undefined;
             if (map !== undefined) {
               collect(map, 2, 0, 2);
               isKeyValue = true;
