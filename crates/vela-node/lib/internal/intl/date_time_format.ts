@@ -24,7 +24,6 @@ import {
   WEEKDAY_LONG,
   WEEKDAY_NARROW,
   WEEKDAY_SHORT,
-  ZONE_NAMES,
 } from 'node:internal/intl/date_data';
 import { patternOf, PROBE } from 'node:internal/intl/date_pattern';
 import {
@@ -37,7 +36,7 @@ import {
 } from 'node:internal/intl/calendar';
 import { localizeDateParts, resolveNumbering } from 'node:internal/intl/numbering';
 import { type Region, padsTextualDay, regionDate, regionOf, regionWidths } from 'node:internal/intl/region';
-import { canonicalTimeZone, zoneInfo } from 'node:internal/intl/time_zone';
+import { canonicalTimeZone, zoneInfo, zoneNamesAt } from 'node:internal/intl/time_zone';
 import * as temporal from 'vela:node/temporal';
 
 const {
@@ -67,7 +66,6 @@ const {
   SafeWeakMap,
   String,
   StringPrototypeSlice,
-  StringPrototypeSplit,
   StringPrototypeToLowerCase,
   SymbolToStringTag,
   TypeError,
@@ -118,7 +116,10 @@ interface Slots {
   temporal: (Slots | undefined)[] | undefined;
   /** What the VM writes a date by; '' when it cannot, and undefined until a date is formatted. */
   pattern: string | undefined;
+  // What the native writer calls the zone, for instants from `namesFrom` up to `namesUntil`.
   zoneNames: [standard: string, daylight: string];
+  namesFrom: number;
+  namesUntil: number;
 }
 
 interface Civil {
@@ -133,6 +134,7 @@ interface Civil {
   offsetMs: number;
   daylight: boolean;
   zoneId: string;
+  epochMs: number;
 }
 
 const slots = new SafeWeakMap<object, Slots>();
@@ -328,6 +330,8 @@ export function initializeDateTimeFormat(locales: unknown, options: unknown): Sl
     temporal: undefined,
     pattern: undefined,
     zoneNames: ['', ''],
+    namesFrom: 0,
+    namesUntil: 0,
   };
   const region = created.region;
   // A region with a 24-hour clock has its own when neither was asked for.
@@ -527,6 +531,7 @@ function civilOf(epochMs: number, s: Slots): Civil {
     offsetMs: info[1],
     daylight: info[2],
     zoneId: info[0],
+    epochMs,
   };
 }
 
@@ -791,24 +796,26 @@ function dayPeriodText(c: Civil, width: string, s: Slots): string {
 
 function gmtName(offsetMs: number, longForm: boolean): string {
   const sign = offsetMs < 0 ? '-' : '+';
-  const abs = MathAbs(offsetMs) / 60000;
-  const hours = MathFloor(abs / 60);
-  const minutes = abs % 60;
-  if (longForm) return 'GMT' + sign + pad2(hours) + ':' + pad2(minutes);
-  if (minutes === 0) return 'GMT' + sign + hours;
-  return 'GMT' + sign + hours + ':' + pad2(minutes);
+  const abs = MathFloor(MathAbs(offsetMs) / 1000);
+  const hours = MathFloor(abs / 3600);
+  const minutes = MathFloor(abs / 60) % 60;
+  const seconds = abs % 60;
+  let text = 'GMT' + sign + (longForm ? pad2(hours) : hours);
+  if (longForm || minutes !== 0 || seconds !== 0) text += ':' + pad2(minutes);
+  if (seconds !== 0) text += ':' + pad2(seconds);
+  return text;
 }
 
 function zoneDisplay(s: Slots, c: Civil): string {
   const style = s.timeZoneName as string;
   if (style === 'shortOffset') return gmtName(c.offsetMs, false);
   if (style === 'longOffset') return gmtName(c.offsetMs, true);
-  const table = ObjectPrototypeHasOwnProperty(ZONE_NAMES, c.zoneId) ? ZONE_NAMES[c.zoneId] : undefined;
-  if (table !== undefined) {
-    const at = style === 'shortGeneric' ? 4 : style === 'longGeneric' ? 5 : (style === 'long' ? 2 : 0) + (c.daylight ? 1 : 0);
-    const name = StringPrototypeSplit(table, '|')[at];
-    if (name !== '') return name;
-  }
+  const generic = style === 'shortGeneric' || style === 'longGeneric';
+  const at = generic
+    ? (style === 'longGeneric' ? 1 : 0)
+    : (style === 'long' ? 2 : 0) + (c.daylight ? 1 : 0);
+  const name = zoneNamesAt(c.zoneId, c.epochMs, generic).names[at];
+  if (name !== '') return name;
   return gmtName(c.offsetMs, style === 'long' || style === 'longGeneric');
 }
 
@@ -934,12 +941,6 @@ declare function __vela_native(
 function preparePattern(s: Slots): string {
   const style = s.timeZoneName;
   const long = style === 'long' || style === 'longOffset' || style === 'longGeneric';
-  if (style !== undefined && style !== 'shortOffset' && style !== 'longOffset' && ObjectPrototypeHasOwnProperty(ZONE_NAMES, s.timeZone)) {
-    const names = StringPrototypeSplit(ZONE_NAMES[s.timeZone], '|');
-    if (style === 'shortGeneric') s.zoneNames = [names[4], names[4]];
-    else if (style === 'longGeneric') s.zoneNames = [names[5], names[5]];
-    else s.zoneNames = long ? [names[2], names[3]] : [names[0], names[1]];
-  }
   // The native writer knows only the Gregorian calendar and Latin digits, "AM" and "Sep".
   const spelled = s.region !== undefined && ((s.region.dayFirst && s.month === 'short') ||
     (s.region.am !== 'AM' && (s.hourCycle === 'h11' || s.hourCycle === 'h12')));
@@ -950,15 +951,33 @@ function preparePattern(s: Slots): string {
   // Periods like "in the morning" depend on the hour, eras on the year.
   const pattern = s.dayPeriod !== undefined || s.era !== undefined
     ? undefined
-    : patternOf(partsOfCivil(s, { ...PROBE, offsetMs: 0, daylight: false, zoneId: 'UTC' }), s.hourCycle, long);
+    : patternOf(partsOfCivil(s, { ...PROBE, offsetMs: 0, daylight: false, zoneId: 'UTC', epochMs: 0 }), s.hourCycle, long);
   s.pattern = pattern ?? '';
   return s.pattern;
+}
+
+/** The names the native writer is given at `epochMs`, looked up again only when they change. */
+function writerNames(s: Slots, epochMs: number): [standard: string, daylight: string] {
+  if (epochMs >= s.namesFrom && epochMs < s.namesUntil) return s.zoneNames;
+  const style = s.timeZoneName;
+  const generic = style === 'shortGeneric' || style === 'longGeneric';
+  if (!generic && style !== 'short' && style !== 'long') {
+    s.namesFrom = -Infinity;
+    s.namesUntil = Infinity;
+    return s.zoneNames;
+  }
+  const span = zoneNamesAt(s.timeZone, epochMs, generic);
+  const at = style === 'longGeneric' ? 1 : style === 'long' ? 2 : 0;
+  s.zoneNames = [span.names[at], span.names[generic ? at : at + 1]];
+  s.namesFrom = span.from;
+  s.namesUntil = span.until;
+  return s.zoneNames;
 }
 
 function formatText(s: Slots, epochMs: number): string {
   const pattern = s.pattern ?? preparePattern(s);
   if (pattern !== '') {
-    const names = s.zoneNames;
+    const names = writerNames(s, epochMs);
     const text = __vela_native('dateFormat', s.systemZone ? undefined : s.timeZone, epochMs, pattern, names[0], names[1]);
     if (text !== undefined) return text;
   }
@@ -1075,6 +1094,8 @@ function cloneSlots(s: Slots): Slots {
     temporal: undefined,
     pattern: undefined,
     zoneNames: ['', ''],
+    namesFrom: 0,
+    namesUntil: 0,
   };
 }
 

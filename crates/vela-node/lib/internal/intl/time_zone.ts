@@ -2,14 +2,17 @@
 // Etc/GMT±N here, and other names from the zone database.
 
 import { char } from 'node:internal/intl/common';
-import { ZONE_LINKS } from 'node:internal/intl/date_data';
+import { GENERIC_HISTORY, GENERIC_ROWS, ZONE_HISTORY, ZONE_LINKS, ZONE_NAMES, ZONE_ROWS } from 'node:internal/intl/date_data';
 
 const {
   MathAbs,
   MathFloor,
+  NumberParseInt,
   ObjectPrototypeHasOwnProperty,
+  SafeMap,
   StringPrototypeCharCodeAt,
   StringPrototypeSlice,
+  StringPrototypeSplit,
   StringPrototypeToLowerCase,
 } = primordials;
 
@@ -133,4 +136,70 @@ function offsetIdFromMs(offsetMs: number): string {
   const hours = MathFloor(abs / 60);
   const minutes = abs % 60;
   return canonicalOffset(sign, hours, minutes) ?? '+00:00';
+}
+
+/** What a zone is called from `from` up to `until`: see [zoneNamesAt]. */
+export interface NameSpan {
+  from: number;
+  until: number;
+  names: string[];
+}
+
+const NO_NAMES: string[] = ['', '', '', ''];
+const splitRows = new SafeMap<string, string[]>();
+// GENERIC_HISTORY's entries, read once each: pairs of `from, row`, as ZONE_HISTORY's.
+const genericHistories = new SafeMap<string, number[]>();
+
+/** A row of ZONE_NAMES, ZONE_ROWS or GENERIC_ROWS in its fields. */
+function splitNames(row: string): string[] {
+  let fields = splitRows.get(row);
+  if (fields === undefined) splitRows.set(row, (fields = StringPrototypeSplit(row, '|')));
+  return fields;
+}
+
+function genericHistory(zone: string): number[] | undefined {
+  const known = genericHistories.get(zone);
+  if (known !== undefined) return known;
+  if (!ObjectPrototypeHasOwnProperty(GENERIC_HISTORY, zone)) return undefined;
+  const fields = StringPrototypeSplit(GENERIC_HISTORY[zone], ',');
+  const history = [-Infinity, NumberParseInt(fields[0], 36)];
+  let seconds = 0;
+  for (let i = 1; i < fields.length; i += 2) {
+    const next = history.length;
+    seconds += NumberParseInt(fields[i], 36);
+    history[next] = seconds * 1000;
+    history[next + 1] = NumberParseInt(fields[i + 1], 36);
+  }
+  genericHistories.set(zone, history);
+  return history;
+}
+
+const NAMED_SINCE_1970 = [0, 1];
+
+/**
+ * The names a zone has at `epochMs`, and for how long: short, short in daylight time, long, long
+ * in daylight time (see ZONE_HISTORY), or with `generic` the short and long generic names (see
+ * GENERIC_HISTORY). Each is empty where ICU writes the offset instead.
+ */
+export function zoneNamesAt(zone: string, epochMs: number, generic: boolean): NameSpan {
+  const history = generic
+    ? genericHistory(zone)
+    : ObjectPrototypeHasOwnProperty(ZONE_HISTORY, zone) ? ZONE_HISTORY[zone] : NAMED_SINCE_1970;
+  const span: NameSpan = { from: -Infinity, until: Infinity, names: NO_NAMES };
+  if (history === undefined) return span;
+  let id = 0;
+  let i = 0;
+  for (; i < history.length && history[i] <= epochMs; i += 2) {
+    span.from = history[i];
+    id = history[i + 1];
+  }
+  if (i < history.length) span.until = history[i];
+  if (generic) {
+    span.names = splitNames(GENERIC_ROWS[id]);
+  } else if (id >= 2) {
+    span.names = splitNames(ZONE_ROWS[id - 2]);
+  } else if (id === 1 && ObjectPrototypeHasOwnProperty(ZONE_NAMES, zone)) {
+    span.names = splitNames(ZONE_NAMES[zone]);
+  }
+  return span;
 }

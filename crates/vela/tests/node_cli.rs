@@ -1487,6 +1487,7 @@ fn date_ranges_and_calendars_are_nodes() {
         ("intl_hebrew_months", include_str!("fixtures/intl_hebrew_months.txt")),
         ("intl_iso8601", include_str!("fixtures/intl_iso8601.txt")),
         ("intl_iso8601_temporal", include_str!("fixtures/intl_iso8601_temporal.txt")),
+        ("intl_zone_history", include_str!("fixtures/intl_zone_history.txt")),
     ] {
         fixture_agrees(name, expected);
     }

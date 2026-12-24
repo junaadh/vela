@@ -113,11 +113,16 @@ const zoneLocale = {
   // What Date.prototype.toString calls the zone in standard and in daylight time; '' for its offset.
   names(id: string | undefined): [string, string] {
     if (id === undefined) return ['', ''];
-    const { ZONE_LINKS, ZONE_NAMES } = require('node:internal/intl/date_data') as {
+    const { ZONE_LINKS, ZONE_NAMES, ZONE_STRING_NAMES } = require('node:internal/intl/date_data') as {
       ZONE_LINKS: Record<string, string>;
       ZONE_NAMES: Record<string, string>;
+      ZONE_STRING_NAMES: Record<string, string>;
     };
     const zone = ObjectPrototypeHasOwnProperty(ZONE_LINKS, id) ? ZONE_LINKS[id] : id;
+    if (ObjectPrototypeHasOwnProperty(ZONE_STRING_NAMES, zone)) {
+      const names = StringPrototypeSplit(ZONE_STRING_NAMES[zone], '|');
+      return [names[0], names[1]];
+    }
     if (!ObjectPrototypeHasOwnProperty(ZONE_NAMES, zone)) return ['', ''];
     const names = StringPrototypeSplit(ZONE_NAMES[zone], '|');
     return [names[2], names[3]];

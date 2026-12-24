@@ -231,21 +231,21 @@ fn digits<O: FormatOut>(out: &mut O, n: i64, width: u32) -> bool {
     true
 }
 
-/// `GMT+5:30`, or with `long` `GMT+05:30`, for `minutes` ahead of UTC.
-fn offset_text<O: FormatOut>(out: &mut O, minutes: i64, long: bool) -> bool {
-    if !out.push_bytes(if minutes < 0 { b"GMT-" } else { b"GMT+" }) {
+/// `GMT+5:30`, or with `long` `GMT+05:30`, for `seconds` ahead of UTC; seconds, where an
+/// offset has them, follow (`GMT-0:44:30`).
+fn offset_text<O: FormatOut>(out: &mut O, seconds: i64, long: bool) -> bool {
+    if !out.push_bytes(if seconds < 0 { b"GMT-" } else { b"GMT+" }) {
         return false;
     }
-    let minutes = minutes.abs();
-    if !digits(out, minutes / 60, if long { 2 } else { 1 }) {
+    let seconds = seconds.abs();
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if !digits(out, hours, if long { 2 } else { 1 }) {
         return false;
     }
-    if long || minutes % 60 != 0 {
-        if !out.push_byte(b':') || !digits(out, minutes % 60, 2) {
-            return false;
-        }
+    if (long || minutes != 0 || seconds != 0) && !(out.push_byte(b':') && digits(out, minutes, 2)) {
+        return false;
     }
-    true
+    seconds == 0 || (out.push_byte(b':') && digits(out, seconds, 2))
 }
 
 impl Heap {
@@ -439,7 +439,7 @@ impl Heap {
                         && let View::One(nbytes) = units(pool, self, ns).view()
                     {
                         ok = if nbytes.is_empty() {
-                            offset_text(&mut stack, offset / 60, long)
+                            offset_text(&mut stack, offset, long)
                         } else {
                             stack.push_bytes(nbytes)
                         };
@@ -476,7 +476,7 @@ impl Heap {
                 digits(&mut out, minutes / 60 * 100 + minutes % 60, 4);
             } else if unit == ZONE_SHORT || long {
                 let name = self.to_units(pool, names[usize::from(daylight)])?;
-                if name.is_empty() { offset_text(&mut out, offset / 60, long); } else { out.extend(name); }
+                if name.is_empty() { offset_text(&mut out, offset, long); } else { out.extend(name); }
             } else {
                 at.write(unit, &mut out);
             }
