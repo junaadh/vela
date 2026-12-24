@@ -180,7 +180,6 @@ export class Worker extends EventEmitter {
     eventLoopUtilization(util1?: EventLoopUtilization, util2?: EventLoopUtilization): EventLoopUtilization;
   };
   #exited = false;
-  #exitCode: number | null = null;
   #exitResolvers: Array<(code: number) => void> = [];
 
   constructor(filename: string | URL, options: WorkerOptions = {}) {
@@ -331,7 +330,6 @@ export class Worker extends EventEmitter {
     this.#online = false;
     this.#removeLoopFile();
     unwatchLoop(this.#loop);
-    this.#exitCode = code;
     if (this.#tempFile) {
       try { unlinkSync(this.#tempFile); } catch {}
       this.#tempFile = null;
@@ -373,10 +371,8 @@ export class Worker extends EventEmitter {
     this.#channel.write(`${IPC_PREFIX}M:${encode(value)}\n`);
   }
 
-  terminate(): Promise<number> {
-    if (this.#exited) {
-      return PromiseResolve(this.#exitCode ?? 0);
-    }
+  terminate(): Promise<number | undefined> {
+    if (this.#exited) return PromiseResolve(undefined);
     return new Promise<number>((resolve) => {
       this.#exitResolvers.push(resolve);
       this.#child?.kill('SIGTERM');

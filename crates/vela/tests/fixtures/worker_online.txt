@@ -1,0 +1,7 @@
+empty online, exit 0 | undefined
+timer online, exit 0 | undefined
+message online, message hi, exit 0 | undefined
+prints online, "one\n", "two\n", exit 0 | undefined
+fails online, exit 4 | undefined
+stays online, exit 1, terminated 1 | undefined
+busy online, exit 1, terminated 1 | undefined

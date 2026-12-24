@@ -22,7 +22,9 @@ await run('stream iter', async (l) => { let i = 0; for await (const x of S({ l }
 await run('transform', async (l) => { const t = new TransformStream({ transform(c, k) { l('tr'); k.enqueue(c); } }); const w = t.writable.getWriter(); w.write(1).then(() => l('w1')); w.write(2).then(() => l('w2')); w.close().then(() => l('closed')); for await (const x of t.readable) l('v' + x); l('end'); });
 await run('pipeThrough', async (l) => { let n = 0; const src = new ReadableStream({ pull(c) { if (n++ === 2) c.close(); else c.enqueue(n); } }); for await (const x of src.pipeThrough(new TransformStream())) l('v' + x); l('end'); });
 await run('queueMicrotask', (l) => { queueMicrotask(() => l('q')); return new Promise((r) => queueMicrotask(r)); });
+// The timer is due by the time the turn ends, however fast the machine is.
+const busy = () => { const start = performance.now(); while (performance.now() - start < 3); };
 const loop = async (name, f) => { const o = []; f((x) => o.push(x)); await new Promise((r) => setTimeout(r, 30)); console.log(name, o.join(' ')); };
-await loop('mc main', (l) => { const c = new MessageChannel(); c.port1.onmessage = (e) => { l('mc' + e.data); if (e.data === 2) c.port1.close(); }; c.port2.postMessage(1); c.port2.postMessage(2); setImmediate(() => l('imm')); setTimeout(() => l('t0'), 0); });
-await loop('mc in imm', (l) => { setImmediate(() => { const c = new MessageChannel(); c.port1.onmessage = () => { l('mc'); c.port1.close(); }; c.port2.postMessage(1); setImmediate(() => l('imm')); setTimeout(() => l('t0'), 0); }); });
+await loop('mc main', (l) => { const c = new MessageChannel(); c.port1.onmessage = (e) => { l('mc' + e.data); if (e.data === 2) c.port1.close(); }; c.port2.postMessage(1); c.port2.postMessage(2); setImmediate(() => l('imm')); setTimeout(() => l('t0'), 0); busy(); });
+await loop('mc in imm', (l) => { setImmediate(() => { const c = new MessageChannel(); c.port1.onmessage = () => { l('mc'); c.port1.close(); }; c.port2.postMessage(1); setImmediate(() => l('imm')); setTimeout(() => l('t0'), 0); busy(); }); });
 })();

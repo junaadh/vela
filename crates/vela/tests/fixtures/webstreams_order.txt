@@ -19,4 +19,4 @@ transform tr@4 v1@6 tr@6 w1@7 v2@7 w2@9 end@10
 pipeThrough v1@6 v2@7 end@11
 queueMicrotask q@1
 mc main mc1 mc2 imm t0
-mc in imm mc imm t0
+mc in imm t0 mc imm

@@ -1475,6 +1475,12 @@ fn new_bind_and_strings_take_their_short_ways() {
     fixture_agrees("made_things", include_str!("fixtures/made_things.txt"));
 }
 
+/// The expected output is Node's.
+#[test]
+fn a_worker_is_online_whatever_it_loads() {
+    fixture_agrees("worker_online", include_str!("fixtures/worker_online.txt"));
+}
+
 /// Views compare by their bytes, whatever their size. The expected output is Node's.
 #[test]
 fn views_are_equal_by_their_bytes() {

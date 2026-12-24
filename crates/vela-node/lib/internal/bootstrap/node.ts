@@ -1078,3 +1078,6 @@ function startMain(): void {
     });
   }
 }
+
+// Its load tells the parent that the worker runs, before the worker's own code does.
+if (told.__VELA_WORKER_THREAD_ID !== undefined) require('node:worker_threads');
