@@ -1,0 +1,73 @@
+[ 1, 'a', 'b' ]
+before
+done 0
+done 0
+value 0
+0
+done 1
+done 1
+value 1
+1
+done 2
+value 2
+[ 'after', 2 ]
+a
+b
+1
+closed
+closed
+1
+closed
+body 1
+1
+from finally
+1
+TypeError inside
+{ value: undefined, done: true }
+sent hand
+0 { value: 1, done: false }
+sent undefined
+sent hand
+2 { value: 3, done: false }
+sent undefined
+sent undefined
+sent undefined
+[ 4, 5 ]
+1
+TypeError Generator is already running
+{ value: undefined, done: true }
+[ 1, 2, 3, 4, 5, 6 ]
+12
+[
+  { value: 'a', done: false },
+  { value: 'b', done: false },
+  { value: 'c', done: true },
+  { value: undefined, done: true }
+] [ 'a', 'b' ]
+own
+own
+a
+b
+a
+b
+true
+true new
+true
+7
+[ true, true ] [ [ 1 ], [ 2 ] ]
+true
+[ [ 1, 2, [] ] ] [ [ 1, 5, [ 6, 7 ] ] ]
+1
+[
+  'Error: at two',
+  '    at thrower (generator_steps.cjs:108:40)',
+  '    at thrower.next (<anonymous>)',
+  '    at looper (generator_steps.cjs:110:16)'
+]
+1
+[
+  'Error: at two',
+  '    at thrower (generator_steps.cjs:108:40)',
+  '    at thrower.next (<anonymous>)'
+]
+19980133400

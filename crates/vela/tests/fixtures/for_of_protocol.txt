@@ -1,0 +1,84 @@
+no next TypeError: undefined is not a function [
+  '    at (for_of_protocol.cjs:18:39',
+  '    at attempt (for_of_protocol.cjs:12:5)'
+]
+number TypeError: number 5 is not a function [
+  '    at (for_of_protocol.cjs:19:38',
+  '    at attempt (for_of_protocol.cjs:12:5)'
+]
+null TypeError: object null is not a function [
+  '    at (for_of_protocol.cjs:20:36',
+  '    at attempt (for_of_protocol.cjs:12:5)'
+]
+string TypeError: string "text" is not a function [
+  '    at (for_of_protocol.cjs:21:38',
+  '    at attempt (for_of_protocol.cjs:12:5)'
+]
+read next
+1
+2
+getter ok
+result number TypeError: Iterator result 1 is not an object [
+  '    at (for_of_protocol.cjs:24:45',
+  '    at attempt (for_of_protocol.cjs:12:5)'
+]
+result undefined TypeError: Iterator result undefined is not an object [
+  '    at (for_of_protocol.cjs:25:48',
+  '    at attempt (for_of_protocol.cjs:12:5)'
+]
+result null TypeError: Iterator result null is not an object [
+  '    at (for_of_protocol.cjs:26:43',
+  '    at attempt (for_of_protocol.cjs:12:5)'
+]
+result string TypeError: Iterator result text is not an object [
+  '    at (for_of_protocol.cjs:27:45',
+  '    at attempt (for_of_protocol.cjs:12:5)'
+]
+result symbol TypeError: Iterator result Symbol(s) is not an object [
+  '    at (for_of_protocol.cjs:28:45',
+  '    at attempt (for_of_protocol.cjs:12:5)'
+]
+f
+result function ok
+a
+result array ok
+throws Error: in next [
+  '    at Object.next (for_of_protocol.cjs:31:72)',
+  '    at (for_of_protocol.cjs:31:38'
+]
+0
+true
+receiver ok
+1
+2
+replaced ok
+not closed TypeError: Iterator result 1 is not an object [
+  '    at (for_of_protocol.cjs:49:14',
+  '    at attempt (for_of_protocol.cjs:12:5)'
+]
+closed
+closed Error: body [
+  '    at (for_of_protocol.cjs:53:64',
+  '    at attempt (for_of_protocol.cjs:12:5)'
+]
+1
+2
+1 [ 1, 2 ] 2 2
+trap
+trap
+3
+4
+1
+2
+1 [ 1, 2 ] 2 2
+trap
+trap
+3
+4
+1 2
+3 4
+a
+😀
+b
+[ 0, 'x' ]
+[ 1, 'y' ]

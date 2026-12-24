@@ -41,6 +41,7 @@ faults! {
         NotConstructor = "value is not a constructor",
         NotArray = "value is not an array",
         NotIterable = "value is not iterable",
+        StepNotObject = "Iterator result is not an object",
         NeedsNew = "Class constructor cannot be invoked without 'new'",
         SymbolToString = "Cannot convert a Symbol value to a string",
         SymbolToNumber = "Cannot convert a Symbol value to a number",

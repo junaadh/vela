@@ -2,7 +2,7 @@
 //! prelude's function, which does the same and the rest, is not entered.
 
 use super::{
-    ARGUMENTS_TAG, ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, BUFFER_MAX_BYTES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, FROZEN, GLOBAL_OBJECT, HELPER_NEXT, HELPER_RETURN, HELPER_SLOT, HOLEY, ITERATED_SLOT, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, KIND_SLOT, Kind, LENGTH_FIXED, LONG_STR, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NEXT_INDEX_SLOT, NO_OBJECT, NO_SHAPE, OBJECT_PROTO, PLAIN_ACCESSOR_DESC, PLAIN_ARRAY_ITERATOR, PLAIN_DATA_DESC, PLAIN_DATE, PLAIN_ARGUMENTS, PLAIN_HELPER_STATE, PLAIN_ITER_RECORD, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_REF, PLAIN_WEAK_SET, ReadonlyProp, SEALED, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_REF_TARGET, WEAK_SET_STORE,
+    ARGUMENTS_TAG, ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, BUFFER_MAX_BYTES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, FROZEN, GLOBAL_OBJECT, HELPER_NEXT, HELPER_RETURN, HELPER_SLOT, GENERATOR_NEXT, HOLEY, ITERATED_SLOT, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, KIND_SLOT, Kind, LENGTH_FIXED, LONG_STR, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NEXT_INDEX_SLOT, NO_OBJECT, NO_SHAPE, OBJECT_PROTO, PLAIN_ACCESSOR_DESC, PLAIN_ARRAY_ITERATOR, PLAIN_DATA_DESC, PLAIN_DATE, PLAIN_ARGUMENTS, PLAIN_HELPER_STATE, PLAIN_ITER_RECORD, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_REF, PLAIN_WEAK_SET, ReadonlyProp, SEALED, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_REF_TARGET, WEAK_SET_STORE,
     BOUND_ARROW_TEMPLATE, BOUND_CTOR_TEMPLATE, FUNCTION_PROTO,
     SPREADABLE_SYMBOL, STRING_ITERATOR, STRING_ITERATOR_NEXT, STRING_ITERATOR_PROTO, STRING_PROTO,
     DATE_VALUE, ERROR_DATA, PRIMITIVE_SLOT, REGEXP_MATCHER,
@@ -10,6 +10,7 @@ use super::{
 };
 use super::buffers::ElementKind;
 use super::collections::SetOp;
+use crate::cache::{self, Chain};
 use crate::shape;
 use crate::value::{
     ADD, CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, MAX_SHORT, NAME, POP, NEXT, PROTOTYPE, PUSH, Pool, RETURN, S, SET, Short, SLICE, Units, V, VALUE, VALUE_OF, Val,
@@ -39,6 +40,8 @@ pub(crate) enum Direct {
     ArrayToSpliced,
     ArraySplice,
     ObjectToString,
+    /// The prelude's `getIterator`.
+    GetIterator,
     ArrayIsArray,
     HasOwnProperty,
     ObjectHasOwn,
@@ -455,7 +458,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 287] = [
+const ALL: [Direct; 288] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -729,6 +732,7 @@ const ALL: [Direct; 287] = [
     Direct::BufferTransfer,
     Direct::PromiseWithResolvers,
     Direct::StringRepeat,
+    Direct::GetIterator,
     Direct::GetProxyDetails,
     Direct::GetOwnNonIndexProperties,
     Direct::HasSlot(ARGUMENTS_TAG as u8),
@@ -788,7 +792,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     240 241 242 243 244 245 246 247 248 249 250 251 252 253 254
     255 256 257 258 259 260 261
     262 263 264 265 266 267 268 269 270 271 272 273 274 275 276 277 278
-    279 280 281 282 283 284 285 286
+    279 280 281 282 283 284 285 286 287
 );
 
 /// `args` as the fields of a `Date`, when they are all numbers.
@@ -1129,6 +1133,7 @@ impl Heap {
             Direct::OfArray(atom) if matches!(target.unpack(), V::Array(_)) => return self.call_builtin(pool, target, atom, args),
             Direct::OfString(atom) if matches!(target.unpack(), V::Str(_)) => return self.call_builtin(pool, target, atom, args),
             Direct::OfArray(_) | Direct::OfString(_) => None,
+            Direct::GetIterator => self.iterates_itself(arg(0)).then_some(arg(0)),
             Direct::ArrayIsArray => Some(Val::bool(self.is_array(arg(0))?)),
             Direct::HasOwnProperty => self.has_own(pool, target, arg(0))?,
             Direct::ObjectHasOwn => self.has_own(pool, arg(0), arg(1))?,
@@ -1519,6 +1524,31 @@ impl Heap {
         }
         let shape = self.object(rec.props)?.shape;
         Ok(self.shapes.property(shape, iterator).is_none())
+    }
+
+    /// Whether `next` is what generators inherit.
+    #[inline(always)]
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    pub(crate) fn is_generator_next(&self, next: Val) -> bool {
+        next == self.intrinsics[GENERATOR_NEXT] && next != Val::UNDEFINED
+    }
+
+    /// Whether `value` is an object that inherits `[Symbol.iterator]() { return this; }`, as
+    /// generators do.
+    fn iterates_itself(&mut self, value: Val) -> bool {
+        let own = self.intrinsics[ITERATOR_SELF];
+        let Some(symbol) = self.intrinsic_symbol_atom(ITERATOR_SYMBOL).filter(|_| own != Val::UNDEFINED) else {
+            return false;
+        };
+        // What cannot be cached is left to the prelude: a proxy, whose structure says nothing
+        // of its properties, and what has an array on its chain.
+        let Some(rec) = value.as_object().and_then(|index| self.objects.get(index)).copied().filter(|rec| !rec.is_proxy()) else {
+            return false;
+        };
+        match self.find(rec.shape, symbol) {
+            Ok(ic) if ic.chain != Chain::NEVER && ic.shape & cache::GETTER == 0 => self.found(&rec, ic) == Some(own),
+            _ => false,
+        }
     }
 
     /// Whether `value` is surely an array that [Heap::spreads_plainly]: one with nothing of

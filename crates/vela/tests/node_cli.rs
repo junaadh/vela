@@ -1598,6 +1598,18 @@ fn constructors_that_only_store_values() {
 
 /// The expected output is Node's.
 #[test]
+fn generators_step_as_iterators() {
+    fixture_agrees("generator_steps", include_str!("fixtures/generator_steps.txt"));
+}
+
+/// The expected output is Node's.
+#[test]
+fn for_of_reads_next_once_and_checks_results() {
+    fixture_agrees("for_of_protocol", include_str!("fixtures/for_of_protocol.txt"));
+}
+
+/// The expected output is Node's.
+#[test]
 fn fill_sets_what_was_a_hole() {
     fixture_agrees("array_fill", include_str!("fixtures/array_fill.txt"));
 }

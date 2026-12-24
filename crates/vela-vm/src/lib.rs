@@ -5915,8 +5915,14 @@ impl Vm {
     /// `return value` from the bottom of a task's stack: where its resumer goes on, or the
     /// next async function a job only resumes. `None` when no task is running.
     pub(crate) fn return_from_task(&mut self, program_base: u32, value: Val) -> Option<Result<(usize, usize, usize), RunError>> {
-        let by_job = self.heap.tasks.running.last().is_some_and(|&index| self.heap.tasks.items[index as usize].by_job);
+        let (by_job, step) = self.heap.tasks.running.last().map_or((false, None), |&index| {
+            let task = &self.heap.tasks.items[index as usize];
+            (task.by_job, task.step)
+        });
         let resumer = self.leave_task()?;
+        if let Some(step) = step {
+            return Some(Ok((step.done as usize, resumer.base as usize, resumer.top as usize)));
+        }
         self.regs[resumer.base as usize + resumer.dst as usize] = value;
         if by_job && let Some((next, value, mode)) = self.heap.next_resumption(program_base) {
             return Some(self.resume_by_job(next, value, mode, resumer));
@@ -5960,6 +5966,7 @@ impl Vm {
             task.dst = dst;
             task.top = top as u32;
             task.state = task::TaskState::Suspended;
+            task.step = None;
             if !task.asynchronous {
                 task.data = Val::UNDEFINED;
             }
@@ -6022,6 +6029,15 @@ impl Vm {
         Ok(Some((frame.ret_pc as usize, base, top)))
     }
 
+    /// Whether the frame that returns is of a generator whose loop takes no result object.
+    #[inline(always)]
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    pub(crate) fn ends_step(&self) -> bool {
+        self.frames.is_empty()
+            && self.in_task()
+            && self.heap.tasks.running.last().is_some_and(|&index| self.heap.tasks.items[index as usize].step.is_some())
+    }
+
     /// Plain `yield value` in a sync generator: drains into the active sink array when
     /// armed, else builds `{ value, done: false }` and suspends as `suspend()` does.
     pub(crate) fn yield_step(
@@ -6044,6 +6060,12 @@ impl Vm {
                 self.regs[base + dst as usize] = Val::UNDEFINED;
                 self.resume_mode = Val::num(0.0);
                 return Ok(YieldStep::Drained);
+            }
+            if let Some(step) = task.step
+                && let Some((_, base, top)) = self.suspend(program, value, dst, pc, base, top)?
+            {
+                self.regs[base + step.dst as usize] = value;
+                return Ok(YieldStep::Suspended(step.value as usize, base, top));
             }
         }
         let result = self.heap.new_iterator_result(program.pool(), value, false)?;
@@ -7061,6 +7083,15 @@ impl Vm {
             }
             (Fault::NotFunction | Fault::NotConstructor, Insn::NewObjectProto { callee, .. }) if callee != load::NO_CALLEE => {
                 format!("{} is not a constructor", written(callee.into()))
+            }
+            (Fault::StepNotObject, Insn::StepResult { result }) => {
+                format!("Iterator result {} is not an object", self.property_name(program, reg(result.into())))
+            }
+            // A `for...of`'s own call of `next`.
+            (Fault::NotFunction, Insn::CallThis { args, .. })
+                if matches!(program.code.get(at + 1).map(Cell::get), Some(Insn::StepResult { .. })) =>
+            {
+                format!("{} is not a function", self.kind_and_value(program, reg(op(args))))
             }
             (
                 Fault::NotFunction,
@@ -9088,6 +9119,14 @@ impl Vm {
                 Insn::PrivateGet { dst, obj, key } => r!(dst) = self.heap.private_get(pool, r!(obj), r!(key))?,
                 Insn::PrivateSet { obj, key, src } => self.heap.private_set(pool, r!(obj), r!(key), r!(src))?,
                 Insn::PrivateAdd { obj, key, src } => self.heap.private_add(pool, r!(obj), r!(key), r!(src), false)?,
+                Insn::NewGenerator { dst, callee } => r!(dst) = self.heap.new_generator(pool, r!(callee))?,
+                Insn::StepNext { .. } => {}
+                Insn::StepResult { result } => {
+                    if !r!(result).converts() {
+                        return Err(RunError::Fault(Fault::StepNotObject));
+                    }
+                }
+                Insn::LastResult { dst, src } => r!(dst) = self.heap.new_iterator_result(pool, r!(src), true)?,
                 Insn::ForInStill { dst, args } => {
                     let at = args as usize;
                     let (target, name, deletions) = (r!(ops[at]), r!(ops[at + 1]), r!(ops[at + 2]));

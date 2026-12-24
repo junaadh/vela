@@ -9,7 +9,8 @@ use crate::value::Val;
 /// How to enter a function. 32 bytes, half a cache line.
 #[derive(Clone, Copy)]
 pub(crate) struct Target {
-    callee: Val,
+    /// The function itself, for one that reads its callee.
+    pub callee: Val,
     /// Of the closure, for its frame; 0 for a function without captures.
     pub identity: u64,
     pub entry: u32,
@@ -29,11 +30,11 @@ impl Target {
     const NONE: Target = Target { callee: Val::UNINIT, identity: 0, entry: 0, caps_start: 0, caps_len: 0, params: 0, cleared: 0, frame: 0 };
 
     /// How to enter `callee`, the function `info` with what `rec` captured. `None` when a
-    /// call has more to do: a rest parameter allocates, a read of the callee needs the
-    /// function; or when it does not fit here.
+    /// call has more to do: a rest parameter allocates, code left for later is made; or
+    /// when it does not fit here.
     #[inline(always)]
     pub(crate) fn new(callee: Val, info: FuncInfo, rec: Option<ClosureRec>) -> Option<Target> {
-        if info.rest || info.callee {
+        if info.rest || info.entry == FuncInfo::LATER {
             return None;
         }
         let small = |n: u32| u16::try_from(n).ok();

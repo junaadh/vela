@@ -5801,8 +5801,10 @@ struct ForOfHeads {
     is_array: u32,
     /// Typed boolean: the plain-`Set` path, which walks the store.
     is_set: u32,
-    /// The iterator, when the loop takes the iterator path.
+    /// The iterator, when the loop takes the iterator path,
     iterator: u32,
+    /// and its `next`, read once.
+    next: u32,
     /// The `Set`'s store, when the loop takes the plain-`Set` path.
     store: u32,
     /// The next store position to visit, on the plain-`Set` path.
@@ -6251,7 +6253,7 @@ impl<'a> Builder<'a> {
                 None if self.derived_ctor => self.this_value(),
                 None => self.emit(Op::Undefined),
             };
-            let reg = if self.meta.generator { self.iterator_result(reg, true) } else { reg };
+            let reg = if self.meta.generator { self.last_result(reg) } else { reg };
             self.seal(Terminator::Return(reg));
         }
     }
@@ -8171,13 +8173,13 @@ impl<'a> Builder<'a> {
                 };
                 self.loc = variable.and_then(|span| self.context.source.locate(span)).unwrap_or(outer);
                 let target = self.emit(Op::LocalGet(heads.iterator));
-                let result = self.emit(Op::CallMethod {
-                    object: target,
-                    name: "next".encode_utf16().collect(),
-                    args: vec![],
-                });
+                // Does the call and the reads of its result, when that can be told apart by no one.
+                let next = self.emit(Op::LocalGet(heads.next));
+                self.emit(Op::Native { name: "stepNext".into(), args: vec![target, next] });
+                let result = self.emit(Op::CallThis { callee: next, this: target, args: vec![] });
                 let result = self.hidden_local(result);
                 let step = self.emit(Op::LocalGet(result));
+                self.emit(Op::Native { name: "stepResult".into(), args: vec![step] });
                 let done = self.emit(Op::GetProp(step, "done".encode_utf16().collect()));
                 let done = self.emit(Op::Truthy(done));
                 let read = self.block();
@@ -8373,6 +8375,8 @@ impl<'a> Builder<'a> {
         let undefined = self.emit(Op::Undefined);
         let iterator = self.hidden_local(undefined);
         let undefined = self.emit(Op::Undefined);
+        let next = self.hidden_local(undefined);
+        let undefined = self.emit(Op::Undefined);
         let store = self.hidden_local(undefined);
         let zero = self.emit(Op::ConstNumber(0.0));
         let at = self.locals;
@@ -8412,12 +8416,15 @@ impl<'a> Builder<'a> {
             args: vec![target],
         });
         self.emit(Op::LocalSet(iterator, made));
+        let method = self.emit(Op::GetProp(made, "next".encode_utf16().collect()));
+        self.emit(Op::LocalSet(next, method));
         self.jump_if_reachable(start);
         self.open(start);
         ForOfHeads {
             is_array,
             is_set,
             iterator,
+            next,
             store,
             at,
         }
@@ -9380,15 +9387,9 @@ impl<'a> Builder<'a> {
         };
     }
 
-    /// The function's own `this`, read as its first instruction: the receiver is only
-    /// there until the function makes a call.
-    /// `{ value, done }`, as an object literal makes it.
-    fn iterator_result(&mut self, value: Reg, done: bool) -> Reg {
-        let result = self.emit(Op::NewObject);
-        self.emit(Op::SetProp(result, "value".encode_utf16().collect(), value));
-        let done = self.emit(Op::ConstBoolean(done));
-        self.emit(Op::SetProp(result, "done".encode_utf16().collect(), done));
-        result
+    /// `{ value, done: true }`, a generator's last.
+    fn last_result(&mut self, value: Reg) -> Reg {
+        self.emit(Op::Native { name: "lastResult".into(), args: vec![value] })
     }
 
     /// `return value`, from where the lowering is: through every `finally` on the way out.
@@ -9418,7 +9419,7 @@ impl<'a> Builder<'a> {
             return Ok(());
         }
         let reg = if self.derived_ctor { self.derived_result(reg)? } else { reg };
-        let reg = if self.meta.generator { self.iterator_result(reg, true) } else { reg };
+        let reg = if self.meta.generator { self.last_result(reg) } else { reg };
         self.seal(Terminator::Return(reg));
         Ok(())
     }

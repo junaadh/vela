@@ -1112,6 +1112,8 @@ pub(crate) struct Heap {
     shared: Shared,
     /// The writes through computed keys found last.
     written: Shared,
+    /// The structure of the generator function called last and the slot of its `prototype`.
+    generator_function: (u32, u32),
     /// Symbols: each one's description (a string or `undefined`) and the atom it is as a
     /// property key. Never collected.
     symbols: Vec<(Val, u32)>,
@@ -1466,6 +1468,7 @@ impl Heap {
         self.chains.clear();
         self.shared.clear();
         self.written.clear();
+        self.generator_function = (NO_SHAPE, 0);
         self.atoms.clear();
         for _ in 0..globals {
             self.cells.alloc(Val::UNINIT);
@@ -2434,10 +2437,35 @@ impl Heap {
         }
     }
 
+    /// [`new_generator`](Self::new_generator) of a `callee` shaped like the last one, whose
+    /// `prototype` made instances already.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn try_new_generator(&mut self, callee: Val) -> Option<Val> {
+        let rec = self.objects.get(self.function_props(callee)?)?;
+        let (shape, slot) = self.generator_function;
+        if rec.shape != shape {
+            return None;
+        }
+        let proto = *self.slots.data.get((rec.start + slot) as usize)?;
+        let root = self.instance_root(proto)?;
+        let capacity = if root == ROOT { 0 } else { self.shapes.widest(root) };
+        self.try_new_object_with(root, capacity, NO_MADE_FUNC)
+    }
+
     /// `newGenerator(callee)`: a sync generator object inheriting from `callee.prototype`
     /// (or `%GeneratorPrototype%` when that is not an object).
     pub(crate) fn new_generator(&mut self, pool: Pool<'_>, callee: Val) -> Result<Val, RunError> {
         let proto = self.get(pool, callee, PROTOTYPE)?;
+        // Where the next generator function made alike has it.
+        if let Some(rec) = self.function_props(callee).and_then(|index| self.objects.get(index)) {
+            let shape = rec.shape;
+            if let Some((slot, flags)) = self.shapes.property(shape, PROTOTYPE)
+                && flags & shape::ACCESSOR == 0
+            {
+                self.generator_function = (shape, slot);
+            }
+        }
         let proto = if matches!(proto.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)) {
             self.prototype_object(pool, proto)?
         } else {

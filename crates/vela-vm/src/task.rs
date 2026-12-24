@@ -51,6 +51,16 @@ impl TaskReceiver {
     }
 }
 
+/// Where a `for...of` over a generator goes on (see `Insn::StepNext`).
+#[derive(Clone, Copy)]
+pub(crate) struct Step {
+    /// After a `yield`, whose value goes to this slot,
+    pub dst: u16,
+    pub value: u32,
+    /// and after the end.
+    pub done: u32,
+}
+
 /// A suspendable frame and the stack it runs on.
 pub(crate) struct Task {
     /// Suspended: its stack, the frame at the bottom (`0..top`). Running: the stack of
@@ -85,6 +95,8 @@ pub(crate) struct Task {
     /// For an async generator, its prelude state/queue record; for a sync generator
     /// being drained, the sink array (cleared on suspend/finish).
     pub data: Val,
+    /// Running for a `for...of` that takes the value itself, not `{ value, done }`.
+    pub step: Option<Step>,
     /// Caller receiver info saved at first suspension, for resumed and async stack traces.
     pub receiver: TaskReceiver,
 }
@@ -94,6 +106,18 @@ impl Task {
     pub(crate) fn live(&self) -> &[Val] {
         self.regs.get(..self.top as usize).unwrap_or_default()
     }
+
+    /// Nothing runs on its stack any more.
+    fn end(&mut self, state: TaskState) {
+        self.state = state;
+        self.top = 0;
+        self.realm = Val::UNDEFINED;
+        self.step = None;
+        self.receiver = TaskReceiver::None;
+        self.regs.clear();
+        self.frames.clear();
+        self.handlers.clear();
+    }
 }
 
 /// Every task, by index, and the stacks finished ones left for reuse.
@@ -101,7 +125,7 @@ impl Task {
 pub(crate) struct Tasks {
     pub items: Vec<Task>,
     free: Vec<u32>,
-    spare: Vec<(Vec<Val>, Vec<Catch>)>,
+    spare: Vec<(Vec<Val>, Vec<Frame>, Vec<Catch>)>,
     /// The running tasks, innermost last.
     pub running: Vec<u32>,
 }
@@ -115,10 +139,24 @@ impl Tasks {
 
     /// A new task for `owner`, in state `Start`, with an empty stack.
     pub(crate) fn alloc(&mut self, owner: u32) -> u32 {
-        let (regs, handlers) = self.spare.pop().unwrap_or_default();
-        let task = Task {
+        if let Some(index) = self.free.pop() {
+            // In place: an unused one is as [Self::release] left it.
+            let task = &mut self.items[index as usize];
+            task.owner = owner;
+            task.state = TaskState::Start;
+            if task.regs.capacity() == 0
+                && let Some((regs, frames, handlers)) = self.spare.pop()
+            {
+                task.regs = regs;
+                task.frames = frames;
+                task.handlers = handlers;
+            }
+            return index;
+        }
+        let (regs, frames, handlers) = self.spare.pop().unwrap_or_default();
+        self.items.push(Task {
             regs,
-            frames: Vec::new(),
+            frames,
             handlers,
             top: 0,
             pc: 0,
@@ -140,45 +178,38 @@ impl Tasks {
             asynchronous: false,
             by_job: false,
             data: Val::UNDEFINED,
+            step: None,
             receiver: TaskReceiver::None,
-        };
-        match self.free.pop() {
-            Some(index) => {
-                self.items[index as usize] = task;
-                index
-            }
-            None => {
-                self.items.push(task);
-                (self.items.len() - 1) as u32
-            }
+        });
+        (self.items.len() - 1) as u32
+    }
+
+    /// The task just resumed runs for `step`.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    pub(crate) fn set_step(&mut self, step: Step) {
+        if let Some(&index) = self.running.last() {
+            self.items[index as usize].step = Some(step);
         }
     }
 
     /// Done: its stack goes back for reuse.
     pub(crate) fn finish(&mut self, index: u32) {
         let task = &mut self.items[index as usize];
-        task.state = TaskState::Done;
-        task.top = 0;
-        task.realm = Val::UNDEFINED;
-        task.receiver = TaskReceiver::None;
+        task.end(TaskState::Done);
         if !task.asynchronous {
             task.data = Val::UNDEFINED;
         }
-        task.frames.clear();
-        let mut regs = std::mem::take(&mut task.regs);
-        regs.clear();
-        let mut handlers = std::mem::take(&mut task.handlers);
-        handlers.clear();
-        self.spare.push((regs, handlers));
+        self.spare.push((std::mem::take(&mut task.regs), std::mem::take(&mut task.frames), std::mem::take(&mut task.handlers)));
     }
 
-    /// Its owner is gone.
+    /// Its owner is gone. What is left of its stack stays, for the next task here.
     pub(crate) fn release(&mut self, index: u32) {
-        if self.items[index as usize].state != TaskState::Done {
-            self.finish(index);
-        }
-        self.items[index as usize].state = TaskState::Free;
-        self.items[index as usize].data = Val::UNDEFINED;
+        let task = &mut self.items[index as usize];
+        task.end(TaskState::Free);
+        task.asynchronous = false;
+        task.by_job = false;
+        task.data = Val::UNDEFINED;
+        (task.pc, task.program_base, task.closure) = (0, 0, 0);
         self.free.push(index);
     }
 
@@ -186,6 +217,8 @@ impl Tasks {
     pub(crate) fn bytes(&self) -> usize {
         self.items
             .iter()
+            // An unused one's is room to fill, not something held.
+            .filter(|task| task.state != TaskState::Free)
             .map(|task| task.regs.capacity() * size_of::<Val>())
             .sum()
     }

@@ -374,5 +374,6 @@ const directFunctions: unknown[] = [
   ArrayBuffer.prototype.transfer,
   Promise.withResolvers,
   String.prototype.repeat,
+  getIterator,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

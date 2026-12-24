@@ -312,6 +312,7 @@ fn enter_target(cx: &mut Cx<'_>, target: Target, argv: &[u32], ret_pc: usize, ds
         .ok()?;
     // A plain call's receiver. Method and constructor calls set theirs after entering.
     vm.this_arg = Val::UNDEFINED;
+    vm.callee = target.callee;
     cx.base = top;
     cx.top = new_top;
     Some(target.entry as usize)
@@ -3350,6 +3351,76 @@ handlers! {
         next!(pc + 1)
     }
 
+    NewGenerator { dst, callee } => fn op_new_generator(code, pc, cx) {
+        check!(dst);
+        let callee = r!(callee);
+        let made = match cx.vm.heap.try_new_generator(callee) {
+            Some(made) => made,
+            None => match cx.vm.heap.new_generator(cx.program.pool(), callee) {
+                Ok(made) => made,
+                Err(error) => accessor_or_fail!(error, u32::from(dst)),
+            },
+        };
+        w!(dst, made);
+        safepoint!();
+        next!(pc + 1)
+    }
+
+    StepResult { result } => fn op_step_result(code, pc, cx) {
+        if !r!(result).converts() {
+            fail!(RunError::Fault(Fault::StepNotObject))
+        }
+        next!(pc + 1)
+    }
+
+    StepNext { iterator, next } => fn op_step_next(code, pc, cx) {
+        let (iterator, next) = (r!(iterator), r!(next));
+        if !cx.vm.heap.is_generator_next(next) {
+            next!(pc + 1)
+        }
+        let at = |pc: usize| code.get(pc).map(std::cell::Cell::get);
+        let Some(Insn::CallThis { dst, .. }) = at(pc + 1) else { next!(pc + 1) };
+        let Some(Insn::GetPropBranch { .. }) = at(pc + 3) else { next!(pc + 1) };
+        let Some(Insn::Branch { on_true, on_false, .. }) = at(pc + 4) else { next!(pc + 1) };
+        let done = crate::load::target(pc + 4, on_true.into());
+        let read = crate::load::target(pc + 4, on_false.into());
+        let Some(Insn::GetProp { dst: value, .. } | Insn::GetPropGet { dst: value, .. }) = at(read) else { next!(pc + 1) };
+        // A branch backwards runs by itself: it spends a step.
+        if done <= pc || read <= pc {
+            next!(pc + 1)
+        }
+        spend!();
+        cx.vm.fault_pc = pc + 1;
+        // What it resumes would go on after the call, as a stack trace and a `yield*` have it.
+        match cx.vm.resume_generator_next_direct(cx.program, iterator, Val::UNDEFINED, dst, pc + 2, cx.base, cx.top, &cx.limits) {
+            Ok(Some((next_pc, next_base, next_top))) => {
+                let step = crate::task::Step { dst: value, value: (read + 1) as u32, done: done as u32 };
+                cx.vm.heap.tasks.set_step(step);
+                cx.base = next_base;
+                cx.top = next_top;
+                refresh!();
+                next!(next_pc)
+            }
+            Ok(None) => next!(pc + 1),
+            Err(error) => fail!(error),
+        }
+    }
+
+    LastResult { dst, src } => fn op_last_result(code, pc, cx) {
+        check!(dst);
+        if cx.vm.ends_step() {
+            w!(dst, Val::UNDEFINED);
+            next!(pc + 1)
+        }
+        let made = match cx.vm.heap.new_iterator_result(cx.program.pool(), r!(src), true) {
+            Ok(made) => made,
+            Err(error) => fail!(error),
+        };
+        w!(dst, made);
+        safepoint!();
+        next!(pc + 1)
+    }
+
     ForInStill { dst, args } => fn op_for_in_still(code, pc, cx) {
         check!(dst);
         let Some(&[obj, _, del]) = cx.program.operands.get(args as usize..args as usize + 3) else {
@@ -4185,6 +4256,11 @@ handlers! {
                 w!(dst, Val::FALSE);
                 next!(pc + 1)
             }
+        }
+        // The next thing `for...of` asks; a generator has none.
+        if ops[at] == crate::native::id::PLAIN_SET_STORE && cx.vm.heap.task_of(r!(ops[at + 2])) != crate::heap::NO_TASK {
+            w!(dst, Val::UNDEFINED);
+            next!(pc + 1)
         }
         if ops[at] == crate::native::id::DELETIONS {
             w!(dst, Val::num(cx.vm.heap.deletions as f64));

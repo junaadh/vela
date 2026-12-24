@@ -180,6 +180,9 @@ natives! {
     TASK_STATE = "taskState",
     TASK_END = "taskEnd",
     NEW_GENERATOR = "newGenerator",
+    LAST_RESULT = "lastResult",
+    STEP_NEXT = "stepNext",
+    STEP_RESULT = "stepResult",
     DRAIN_INTO = "drainInto",
     NEW_ASYNC_GENERATOR = "newAsyncGenerator",
     ASYNC_GENERATOR_RECORD = "asyncGeneratorRecord",
@@ -761,6 +764,10 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::SEAL_NAMESPACE => heap.seal_namespace(pool, arg(0)),
         id::TASK_STATE => Ok(heap.task_state(arg(0))),
         id::NEW_GENERATOR => heap.new_generator(pool, arg(0)),
+        // Instructions (`Insn::StepNext`, `Insn::StepResult`); by themselves nothing.
+        id::STEP_NEXT | id::STEP_RESULT => Ok(Val::UNDEFINED),
+        // `lastResult(value)`: `{ value, done: true }`.
+        id::LAST_RESULT => heap.new_iterator_result(pool, arg(0), true),
         id::DRAIN_INTO => heap.drain_into(pool, arg(0), arg(1)).map(Val::bool),
         id::NEW_ASYNC_GENERATOR => heap.new_async_generator(arg(0), arg(1)),
         id::ASYNC_GENERATOR_RECORD => Ok(heap.async_generator_record(arg(0))),

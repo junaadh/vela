@@ -232,6 +232,10 @@ impl Line<'_> {
             PrivateGet { dst, obj, key } => op("private.get", format!("r{dst}, r{obj}.#[r{key}]")),
             PrivateSet { obj, key, src } => op("private.set", format!("r{obj}.#[r{key}], r{src}")),
             PrivateAdd { obj, key, src } => op("private.add", format!("r{obj}.#[r{key}], r{src}")),
+            NewGenerator { dst, callee } => op("new.generator", format!("r{dst}, r{callee}")),
+            StepNext { iterator, next } => op("step.next", format!("r{iterator}, r{next}")),
+            StepResult { result } => op("step.result", format!("r{result}")),
+            LastResult { dst, src } => op("last.result", format!("r{dst}, r{src}")),
             ForInStill { dst, args } => {
                 let ops = &p.operands[args as usize..];
                 op("for_in.still", format!("r{dst}, r{}, r{}, r{}", ops[0], ops[1], ops[2]))

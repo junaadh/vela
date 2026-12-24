@@ -200,6 +200,15 @@ pub(crate) enum Insn {
     PrivateAdd { obj: u16, key: u16, src: u16 },
     /// Whether `for...in` still visits the current key. `args`: `[obj, key, deletions]`.
     ForInStill { dst: u16, args: u32 },
+    /// The object of a call of generator function `callee`.
+    NewGenerator { dst: u16, callee: u16 },
+    /// Before `for...of`'s `const r = next.call(iterator); if (r.done) break; r.value`: does
+    /// all of it for a generator, which then makes no `r`.
+    StepNext { iterator: u16, next: u16 },
+    /// Fails when `result`, what an iterator's `next` gave, is no object.
+    StepResult { result: u16 },
+    /// `{ value: src, done: true }`.
+    LastResult { dst: u16, src: u16 },
     /// `key in obj`.
     HasProp { dst: u16, key: u16, obj: u16 },
     /// Whether a `with`'s object is asked for the site's name.
@@ -394,6 +403,8 @@ impl Insn {
             | GetIndex { dst, .. }
             | PrivateGet { dst, .. }
             | ForInStill { dst, .. }
+            | NewGenerator { dst, .. }
+            | LastResult { dst, .. }
             | HasProp { dst, .. }
             | WithHas { dst, .. }
             | NewArray { dst, .. }
@@ -454,6 +465,8 @@ impl Insn {
             | PrivateAdd { .. }
             | Undecoded {}
             | EachNext { .. }
+            | StepNext { .. }
+            | StepResult { .. }
             | PromiseDone { .. } => None,
         }
     }
@@ -1643,7 +1656,7 @@ impl Shift {
                 | PrivateGet { .. } | PrivateSet { .. } | PrivateAdd { .. } | HasProp { .. } | IterLen { .. } | ArrayNext { .. } | This { .. } | Callee { .. } | Suspend { .. } | Yield { .. }
                 | ResumeMode { .. } | Stack { .. } | NewObjectProto { .. } | MakeClass { .. }
                 | ConstructResult { .. } | InstanceOf { .. } | ArrayPush { .. } | ArrayExtend { .. } | Int { .. }
-                | AddImm { .. } | SubImm { .. } | MulImm { .. } | RemImm { .. } | StrictEqImm { .. } | AddLoop { .. } | IncLoop { .. } => {}
+                | NewGenerator { .. } | LastResult { .. } | StepNext { .. } | StepResult { .. } | AddImm { .. } | SubImm { .. } | MulImm { .. } | RemImm { .. } | StrictEqImm { .. } | AddLoop { .. } | IncLoop { .. } => {}
             }
         }
     }
@@ -2809,6 +2822,22 @@ impl<'a> FunctionLowering<'a> {
                         if used {
                             self.emit(Insn::Undef { dst });
                         }
+                        return Ok(());
+                    }
+                    (crate::native::id::NEW_GENERATOR, [callee]) => {
+                        self.emit(Insn::NewGenerator { dst, callee: r(callee) });
+                        return Ok(());
+                    }
+                    (crate::native::id::STEP_NEXT, [iterator, next]) => {
+                        self.emit(Insn::StepNext { iterator: r(iterator), next: r(next) });
+                        return Ok(());
+                    }
+                    (crate::native::id::STEP_RESULT, [result]) => {
+                        self.emit(Insn::StepResult { result: r(result) });
+                        return Ok(());
+                    }
+                    (crate::native::id::LAST_RESULT, [value]) => {
+                        self.emit(Insn::LastResult { dst, src: r(value) });
                         return Ok(());
                     }
                     (crate::native::id::FOR_IN_STILL, [object, key, deletions]) => {
