@@ -1,0 +1,14 @@
+import(...['x']); SyntaxError
+import('x', ...[]); SyntaxError
+with ({}) { import(...['x']); } SyntaxError
+() => { with (import(...['x'])) {} }; SyntaxError
+new import('x'); SyntaxError
+with (new import('x')) {} SyntaxError
+import(); SyntaxError
+import('x', {}, 'y'); SyntaxError
+() => new (import('x'))(); fine
+() => new (import('x').y)(); fine
+() => import('x').then(...[]); fine
+() => new x(import('x')); fine
+() => new x[import('x')](); fine
+() => import('x', {},); fine

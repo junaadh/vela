@@ -1085,6 +1085,20 @@ pub(crate) struct Special {
     /// The first regular expression literal that is not a pattern (or has flags JavaScript
     /// does not have), with the reason: an early `SyntaxError`, as in JavaScript.
     pub invalid_regex: Option<(swc_common::Span, String)>,
+    /// The first `import(...x)` or `new import(x)`, which swc parses and JavaScript refuses.
+    pub invalid_import: Option<(swc_common::Span, &'static str)>,
+}
+
+/// Whether `callee` of a `new` starts with an `import()` that is not in parentheses.
+fn news_import(mut callee: &ast::Expr) -> bool {
+    loop {
+        callee = match callee {
+            ast::Expr::Call(call) => return matches!(call.callee, ast::Callee::Import(_)),
+            ast::Expr::Member(member) => &member.obj,
+            ast::Expr::TaggedTpl(tagged) => &tagged.tag,
+            _ => return false,
+        };
+    }
 }
 
 /// Whether a body's directive prologue, `statements`, has `"use strict"`.
@@ -1132,13 +1146,25 @@ impl swc_ecma_visit::Visit for Special {
     }
     fn visit_call_expr(&mut self, call: &ast::CallExpr) {
         use swc_ecma_visit::VisitWith;
-        self.imports |= matches!(call.callee, ast::Callee::Import(_));
+        if matches!(call.callee, ast::Callee::Import(_)) {
+            self.imports = true;
+            if let Some(spread) = call.args.iter().find_map(|arg| arg.spread) {
+                self.invalid_import.get_or_insert((spread, "Unexpected token '...'"));
+            }
+        }
         self.dynamic |= match &call.callee {
             ast::Callee::Import(_) => true,
             ast::Callee::Expr(callee) => matches!(&**callee, ast::Expr::Ident(name) if name.sym == "eval"),
             ast::Callee::Super(_) => false,
         };
         call.visit_children_with(self);
+    }
+    fn visit_new_expr(&mut self, new: &ast::NewExpr) {
+        use swc_ecma_visit::VisitWith;
+        if news_import(&new.callee) {
+            self.invalid_import.get_or_insert((new.span, "Cannot use new with import"));
+        }
+        new.visit_children_with(self);
     }
     fn visit_regex(&mut self, regex: &ast::Regex) {
         self.regex = true;

@@ -589,6 +589,9 @@ impl Sources {
         if let Some((span, reason)) = special.invalid_regex {
             return Err(source.error(Some(span), format!("SyntaxError: {reason}")));
         }
+        if let Some((span, reason)) = special.invalid_import {
+            return Err(source.error(Some(span), format!("SyntaxError: {reason}")));
+        }
         if parsed_script
             && let Some((span, message)) = modules::early_error(&parsed.body, has_use_strict_directive(&source.text))
         {
@@ -3785,7 +3788,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                     None => import_computed(&parent_name),
                 },
             };
-            let failed = || self.import_callee("", &format!("$$vela_dynamic_import_failed(\"ERR_MODULE_NOT_FOUND\", {})", modules::quote("Cannot load the module")));
+            let failed = || self.import_callee(index, "", &format!("$$vela_dynamic_import_failed(\"ERR_MODULE_NOT_FOUND\", {})", modules::quote("Cannot load the module")));
             let loads = matches!(specifier.as_ref().and_then(|name| self.units[index].resolved.get(name)), Some(Dependency::Module(_) | Dependency::Host(_)));
             callees.push(if refuses && !loads { failed() } else { text });
         }
@@ -3922,10 +3925,11 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         }
     }
 
-    /// An `import()` of the module with this URL, whose job `job` makes: for the entry a
-    /// computed one became, that job itself.
-    fn import_callee(&self, url: &str, job: &str) -> String {
-        if self.imports {
+    /// An `import()` in module `index` of the module with this URL, whose job `job` makes:
+    /// for the one a computed `import(x)` became, that job itself. What the modules it loads
+    /// import is a promise, as everywhere.
+    fn import_callee(&self, index: usize, url: &str, job: &str) -> String {
+        if self.imports && index == 0 {
             return format!("(specifier) => {job}");
         }
         format!("(specifier) => $$vela_dynamic_import({}, () => {job})", modules::quote(url))
@@ -3963,7 +3967,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                     self.units[dependency].commonjs.is_some(),
                     self.import_graph.add(&self.units, dependency),
                 );
-                self.import_callee(&url, &job)
+                self.import_callee(index, &url, &job)
             }
             Some(Dependency::Host(module)) => {
                 let module = module.clone();
@@ -3980,7 +3984,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                         format!("$$vela_dynamic_import_failed(\"ERR_VELA_UNSUPPORTED\", {})", modules::quote(&message))
                     }
                 };
-                self.import_callee(&url, &job)
+                self.import_callee(index, &url, &job)
             }
             // Not there, or not to be had: that is looked at again when it runs.
             Some(Dependency::Failed { .. } | Dependency::Types(_) | Dependency::Missing) | None => import_computed(parent_name),

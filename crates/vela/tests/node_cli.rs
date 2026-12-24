@@ -1394,6 +1394,12 @@ fn computed_import_shares_modules_as_node_does() {
     assert_eq!(run("main_ring_sync"), ring);
 }
 
+/// The expected output is Node's.
+#[test]
+fn an_import_call_takes_no_spread_and_no_new() {
+    fixture_agrees("import_syntax", include_str!("fixtures/import_syntax.txt"));
+}
+
 /// Each step of an `import()` is on the microtask it is on in Node, for literal and computed
 /// names: modules that await, fail, form cycles, are CommonJS, built in, or loaded before by
 /// a static import or `require`. The expected output is Node's.

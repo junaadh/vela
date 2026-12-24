@@ -83,4 +83,5 @@ throws again Error undefined thrown 1
 imports what threw Error undefined thrown 1
 rejects Error undefined rejected 1
 rejects again Error undefined rejected 1
+inside [ true, true, true ] [ 'again', 'count', 'default', 'isPromise', 'look' ] 45 default 0 1 1 true true <ref *1> [Module: null prototype] { name: 'dep', nested: [Circular *1] }
 itself own

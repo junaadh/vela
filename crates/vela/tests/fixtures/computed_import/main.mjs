@@ -123,3 +123,7 @@ await go('throws again', () => import(id('./throws.mjs')));
 await go('imports what threw', () => import(id('./imports_throws.mjs')));
 await go('rejects', () => import(id('./rejects.mjs')));
 await go('rejects again', () => import(id('./rejects.mjs')));
+
+// What a module loaded so imports: itself, and what it has a static import of.
+const inside = await import(id('./inside.mjs'));
+log('inside', inside.isPromise, ...(await inside.look()));
