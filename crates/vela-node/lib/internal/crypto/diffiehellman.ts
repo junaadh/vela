@@ -8,312 +8,189 @@ import {
   ecShared as hostEcShared,
   generatePrivateKey as hostGeneratePrivateKey,
   keyAgreement as hostKeyAgreement,
-  randomBytes as hostRandomBytes,
 } from 'vela:node/crypto';
 import * as der from 'node:internal/crypto/der';
+import { check, Dh, generateParameters, group, modPow, padded, parameters } from 'node:internal/crypto/dh';
+import { bytesOf } from 'node:internal/crypto/random';
+import { magnitude } from 'node:internal/crypto/der';
+import { codedError, opensslError } from 'node:internal/crypto/pkey';
 import { isKeyObject, kConsumePrivate, kConsumePublic, readKey } from 'node:internal/crypto/keys';
 import type { KeyObjectHandle } from 'node:internal/crypto/pkey';
 import { deprecate } from 'node:internal/util';
-import { validateFunction, validateObject, validateString } from 'node:internal/validators';
+import { validateFunction, validateInt32, validateObject, validateString } from 'node:internal/validators';
 import { codes } from 'node:internal/errors';
 import { isAnyArrayBuffer, isArrayBufferView } from 'node:internal/util/types';
 
 const {
-  BigInt,
   Error,
+  ObjectDefineProperty,
   RangeError,
-  String,
-  Uint8Array,
-  StringPrototypePadStart,
-  StringPrototypeToLowerCase,
   ObjectPrototypeHasOwnProperty,
   Symbol,
+  TypeError,
+  Uint8Array,
 } = primordials;
 
 const {
   ERR_CRYPTO_INCOMPATIBLE_KEY,
   ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE,
-  ERR_CRYPTO_INVALID_STATE,
   ERR_INVALID_ARG_TYPE,
   ERR_INVALID_ARG_VALUE,
 } = codes;
 
-// RFC 2409 / RFC 3526 MODP groups
-const MODP_GROUPS: Record<string, { prime: string; generator: number }> = {
-  modp1: {
-    prime:
-      'FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD1' +
-      '29024E088A67CC74020BBEA63B139B22514A08798E3404DD' +
-      'EF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245' +
-      'E485B576625E7EC6F44C42E9A63A3620FFFFFFFFFFFFFFFF',
-    generator: 2,
+const DH_GENERATOR = 2;
+
+const kHandle = Symbol('kHandle');
+
+type Bytes = ArrayBuffer | ArrayBufferView;
+
+/** `value` as bytes, a string read in `encoding`. */
+function toBuf(value: unknown, name: string, encoding?: string): Uint8Array {
+  if (typeof value === 'string') {
+    return Buffer.from(value, encoding === 'buffer' ? 'utf8' : encoding);
+  }
+  if (isArrayBufferView(value) || isAnyArrayBuffer(value)) return bytesOf(value as Bytes);
+  throw new ERR_INVALID_ARG_TYPE(name, ['string', 'ArrayBuffer', 'Buffer', 'TypedArray', 'DataView'], value);
+}
+
+/** Bytes as they leave: a Buffer of their own, or a string. */
+function encode(bytes: Uint8Array, encoding?: string): Buffer | string {
+  const buffer = ownedBuffer(bytes);
+  return encoding && encoding !== 'buffer' ? buffer.toString(encoding) : buffer;
+}
+
+interface DhObject {
+  [kHandle]: Dh;
+}
+
+interface DiffieHellmanConstructor {
+  new (sizeOrKey: unknown, keyEncoding?: unknown, generator?: unknown, genEncoding?: string): DhObject;
+  (sizeOrKey: unknown, keyEncoding?: unknown, generator?: unknown, genEncoding?: string): DhObject;
+  prototype: { [method: string]: unknown };
+}
+
+interface DiffieHellmanGroupConstructor {
+  new (name: unknown): DhObject;
+  (name: unknown): DhObject;
+  prototype: { [method: string]: unknown };
+}
+
+function hold(object: DhObject, handle: Dh): void {
+  object[kHandle] = handle;
+  ObjectDefineProperty(object, 'verifyError', {
+    __proto__: null,
+    enumerable: true,
+    value: handle.verifyError,
+    writable: false,
+  });
+}
+
+export const DiffieHellman = function (this: DhObject | undefined, sizeOrKey: unknown, keyEncoding?: unknown,
+  generator?: unknown, genEncoding?: string): DhObject {
+  if (!(this instanceof DiffieHellman)) {
+    return new DiffieHellman(sizeOrKey, keyEncoding, generator, genEncoding);
+  }
+
+  if (typeof sizeOrKey !== 'number' && typeof sizeOrKey !== 'string' &&
+      !isArrayBufferView(sizeOrKey) && !isAnyArrayBuffer(sizeOrKey)) {
+    throw new ERR_INVALID_ARG_TYPE(
+      'sizeOrKey', ['number', 'string', 'ArrayBuffer', 'Buffer', 'TypedArray', 'DataView'], sizeOrKey);
+  }
+
+  // Sizes < 0 don't make sense but they _are_ accepted, and subsequently rejected by OpenSSL.
+  if (typeof sizeOrKey === 'number') validateInt32(sizeOrKey, 'sizeOrKey');
+
+  if (keyEncoding && !(typeof keyEncoding === 'string' && Buffer.isEncoding(keyEncoding)) &&
+      keyEncoding !== 'buffer') {
+    genEncoding = generator as string | undefined;
+    generator = keyEncoding;
+    keyEncoding = false;
+  }
+
+  const key = typeof sizeOrKey === 'number' ? undefined
+    : toBuf(sizeOrKey, 'sizeOrKey', (keyEncoding || undefined) as string | undefined);
+
+  if (!generator) {
+    generator = DH_GENERATOR;
+  } else if (typeof generator === 'number') {
+    validateInt32(generator, 'generator');
+  } else if (typeof generator === 'string') {
+    generator = toBuf(generator, 'generator', genEncoding);
+  } else if (!isArrayBufferView(generator) && !isAnyArrayBuffer(generator)) {
+    throw new ERR_INVALID_ARG_TYPE(
+      'generator', ['number', 'string', 'ArrayBuffer', 'Buffer', 'TypedArray', 'DataView'], generator);
+  }
+
+  let given;
+  if (key === undefined) {
+    if (typeof generator !== 'number') {
+      throw codedError(TypeError as ErrorConstructor, 'ERR_INVALID_ARG_TYPE', 'Second argument must be an int32');
+    }
+    given = generateParameters((sizeOrKey as number) + 0, generator);
+  } else {
+    given = parameters(key, typeof generator === 'number' ? generator : bytesOf(generator as Bytes));
+  }
+  hold(this, new Dh(given, check(given)));
+  return this;
+} as DiffieHellmanConstructor;
+
+export const DiffieHellmanGroup = function (this: DhObject | undefined, name: unknown): DhObject {
+  if (!(this instanceof DiffieHellmanGroup)) return new DiffieHellmanGroup(name);
+  if (typeof name !== 'string') {
+    throw codedError(TypeError as ErrorConstructor, 'ERR_INVALID_ARG_TYPE', 'Group name must be a string');
+  }
+  hold(this, new Dh(group(name), 0));
+  return this;
+} as DiffieHellmanGroupConstructor;
+
+const dhMethods = {
+  generateKeys(this: DhObject, encoding?: string): Buffer | string {
+    return encode(this[kHandle].generateKeys(), encoding);
   },
-  modp2: {
-    prime:
-      'FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD1' +
-      '29024E088A67CC74020BBEA63B139B22514A08798E3404DD' +
-      'EF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245' +
-      'E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED' +
-      'EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE65381' +
-      'FFFFFFFFFFFFFFFF',
-    generator: 2,
+  computeSecret(this: DhObject, key: unknown, inEnc?: string, outEnc?: string): Buffer | string {
+    return encode(this[kHandle].computeSecret(toBuf(key, 'key', inEnc)), outEnc);
   },
-  modp5: {
-    prime:
-      'FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD1' +
-      '29024E088A67CC74020BBEA63B139B22514A08798E3404DD' +
-      'EF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245' +
-      'E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED' +
-      'EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3D' +
-      'C2007CB8A163BF0598DA48361C55D39A69163FA8FD24CF5F' +
-      '83655D23DCA3AD961C62F356208552BB9ED529077096966D' +
-      '670C354E4ABC9804F1746C08CA237327FFFFFFFFFFFFFFFF',
-    generator: 2,
+  getPrime(this: DhObject, encoding?: string): Buffer | string {
+    return encode(this[kHandle].parameters.prime, encoding);
   },
-  modp14: {
-    prime:
-      'FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD1' +
-      '29024E088A67CC74020BBEA63B139B22514A08798E3404DD' +
-      'EF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245' +
-      'E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED' +
-      'EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3D' +
-      'C2007CB8A163BF0598DA48361C55D39A69163FA8FD24CF5F' +
-      '83655D23DCA3AD961C62F356208552BB9ED529077096966D' +
-      '670C354E4ABC9804F1746C08CA18217C32905E462E36CE3B' +
-      'E39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9' +
-      'DE2BCBF6955817183995497CEA956AE515D2261898FA0510' +
-      '15728E5A8AACAA68FFFFFFFFFFFFFFFF',
-    generator: 2,
+  getGenerator(this: DhObject, encoding?: string): Buffer | string {
+    return encode(this[kHandle].parameters.generator, encoding);
   },
-  modp15: {
-    prime:
-      'FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD1' +
-      '29024E088A67CC74020BBEA63B139B22514A08798E3404DD' +
-      'EF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245' +
-      'E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED' +
-      'EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3D' +
-      'C2007CB8A163BF0598DA48361C55D39A69163FA8FD24CF5F' +
-      '83655D23DCA3AD961C62F356208552BB9ED529077096966D' +
-      '670C354E4ABC9804F1746C08CA18217C32905E462E36CE3B' +
-      'E39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9' +
-      'DE2BCBF6955817183995497CEA956AE515D2261898FA0510' +
-      '15728E5A8AAAC42DAD33170D04507A33A85521ABDF1CBA64' +
-      'ECFB850458DBEF0A8AEA71575D060C7DB3970F85A6E1E4C7' +
-      'ABF5AE8CDB0933D71E8C94E04A25619DCEE3D2261AD2EE6B' +
-      'F12FFA06D98A0864D87602733EC86A64521F2B18177B200C' +
-      'BBE117577A615D6C770988C0BAD946E208E24FA074E5AB31' +
-      '43DB5BFCE0FD108E4B82D120A93AD2CAFFFFFFFFFFFFFFFF',
-    generator: 2,
+  getPublicKey(this: DhObject, encoding?: string): Buffer | string {
+    return encode(this[kHandle].getPublicKey(), encoding);
+  },
+  getPrivateKey(this: DhObject, encoding?: string): Buffer | string {
+    return encode(this[kHandle].getPrivateKey(), encoding);
   },
 };
 
-function bufToBigInt(buf: Buffer): bigint {
-  if (buf.length === 0) return 0n;
-  return BigInt('0x' + buf.toString('hex'));
-}
+DiffieHellmanGroup.prototype.generateKeys = DiffieHellman.prototype.generateKeys = dhMethods.generateKeys;
+DiffieHellmanGroup.prototype.computeSecret = DiffieHellman.prototype.computeSecret = dhMethods.computeSecret;
+DiffieHellmanGroup.prototype.getPrime = DiffieHellman.prototype.getPrime = dhMethods.getPrime;
+DiffieHellmanGroup.prototype.getGenerator = DiffieHellman.prototype.getGenerator = dhMethods.getGenerator;
+DiffieHellmanGroup.prototype.getPublicKey = DiffieHellman.prototype.getPublicKey = dhMethods.getPublicKey;
+DiffieHellmanGroup.prototype.getPrivateKey = DiffieHellman.prototype.getPrivateKey = dhMethods.getPrivateKey;
 
-function bigIntToBuf(n: bigint, padLen?: number): Buffer {
-  let hex = n.toString(16);
-  if (hex.length % 2 !== 0) hex = '0' + hex;
-  if (padLen !== undefined && hex.length < padLen * 2) {
-    hex = StringPrototypePadStart(hex, padLen * 2, '0');
-  }
-  return Buffer.from(hex, 'hex');
-}
+DiffieHellman.prototype.setPublicKey = function setPublicKey(this: DhObject, key: unknown, encoding?: string) {
+  this[kHandle].publicKey = new Uint8Array(magnitude(toBuf(key, 'key', encoding)));
+  return this;
+};
 
-function modPow(base: bigint, exp: bigint, mod: bigint): bigint {
-  if (mod === 1n) return 0n;
-  let result = 1n;
-  let b = ((base % mod) + mod) % mod;
-  let e = exp;
-  while (e > 0n) {
-    if ((e & 1n) === 1n) {
-      result = (result * b) % mod;
-    }
-    e >>= 1n;
-    b = (b * b) % mod;
-  }
-  return result;
-}
+DiffieHellman.prototype.setPrivateKey = function setPrivateKey(this: DhObject, key: unknown, encoding?: string) {
+  this[kHandle].privateKey = new Uint8Array(magnitude(toBuf(key, 'key', encoding)));
+  return this;
+};
 
-function toBuf(val: unknown, name: string, encoding?: string): Buffer {
-  if (typeof val === 'string') {
-    return Buffer.from(val, encoding ?? 'utf8');
-  }
-  if (Buffer.isBuffer(val)) return val;
-  if (isArrayBufferView(val)) {
-    return Buffer.from(val.buffer, val.byteOffset, val.byteLength);
-  }
-  if (isAnyArrayBuffer(val)) {
-    return Buffer.from(val);
-  }
-  throw new ERR_INVALID_ARG_TYPE(name, ['string', 'ArrayBuffer', 'Buffer', 'TypedArray', 'DataView'], val);
-}
-
-function encodeOut(buf: Buffer, encoding?: string): Buffer | string {
-  if (encoding === undefined || encoding === 'buffer') return ownedBuffer(buf);
-  return buf.toString(encoding);
-}
-
-export class DiffieHellman {
-  #prime: bigint;
-  #primeBuf: Buffer;
-  #generator: bigint;
-  #generatorBuf: Buffer;
-  #priv: bigint | null = null;
-  #pub: bigint | null = null;
-  verifyError = 0;
-
-  constructor(
-    sizeOrKey: number | string | ArrayBufferView | ArrayBuffer,
-    keyEncoding?: string | number | ArrayBufferView | ArrayBuffer,
-    generator?: number | string | ArrayBufferView | ArrayBuffer,
-    genEncoding?: string,
-  ) {
-    let primeBuf: Buffer;
-    let genVal: number | string | ArrayBufferView | ArrayBuffer | undefined = generator;
-    let genEnc: string | undefined = genEncoding;
-
-    if (typeof sizeOrKey === 'number') {
-      if (sizeOrKey < 2) {
-        throw new RangeError('Prime bit length must be at least 2');
-      }
-      // Use modp14 truncated/scaled or simple odd prime fallback for small bit sizes
-      const bytes = Math.ceil(sizeOrKey / 8);
-      const [, , rnd] = hostRandomBytes(bytes);
-      const b = Buffer.from(rnd);
-      b[0] |= 0x80;
-      b[b.length - 1] |= 0x01;
-      primeBuf = b;
-      genVal = typeof keyEncoding === 'number' || typeof keyEncoding === 'string' || isArrayBufferView(keyEncoding) || isAnyArrayBuffer(keyEncoding)
-        ? keyEncoding
-        : 2;
-    } else if (typeof sizeOrKey === 'string') {
-      const enc = typeof keyEncoding === 'string' ? keyEncoding : 'utf8';
-      primeBuf = Buffer.from(sizeOrKey, enc);
-      if (typeof keyEncoding !== 'string') {
-        genVal = keyEncoding;
-      }
-    } else {
-      primeBuf = toBuf(sizeOrKey, 'prime');
-      if (keyEncoding !== undefined) {
-        genVal = keyEncoding;
-        genEnc = typeof generator === 'string' ? generator : genEncoding;
-      }
-    }
-
-    this.#primeBuf = Buffer.from(primeBuf);
-    this.#prime = bufToBigInt(this.#primeBuf);
-    if (this.#prime < 2n) {
-      throw new ERR_INVALID_ARG_VALUE('prime', sizeOrKey);
-    }
-
-    if (genVal === undefined) {
-      this.#generator = 2n;
-      this.#generatorBuf = Buffer.from([2]);
-    } else if (typeof genVal === 'number') {
-      this.#generator = BigInt(genVal);
-      this.#generatorBuf = bigIntToBuf(this.#generator);
-    } else {
-      this.#generatorBuf = Buffer.from(toBuf(genVal, 'generator', genEnc));
-      this.#generator = bufToBigInt(this.#generatorBuf);
-    }
-  }
-
-  generateKeys(encoding?: string): Buffer | string {
-    const [, , rnd] = hostRandomBytes(Math.max(16, this.#primeBuf.length));
-    const priv = (bufToBigInt(Buffer.from(rnd.buffer, rnd.byteOffset, rnd.byteLength)) % (this.#prime - 2n)) + 1n;
-    this.#priv = priv;
-    this.#pub = modPow(this.#generator, priv, this.#prime);
-    return encodeOut(bigIntToBuf(this.#pub, this.#primeBuf.length), encoding);
-  }
-
-  computeSecret(
-    otherPublicKey: string | ArrayBufferView | ArrayBuffer,
-    inputEncoding?: string,
-    outputEncoding?: string,
-  ): Buffer | string {
-    if (this.#priv === null) {
-      throw new ERR_CRYPTO_INVALID_STATE('Private key not set');
-    }
-    let inEnc = inputEncoding;
-    let outEnc = outputEncoding;
-    if (typeof otherPublicKey !== 'string' && outEnc === undefined && inEnc !== undefined) {
-      outEnc = inEnc;
-      inEnc = undefined;
-    }
-    const otherBuf = toBuf(otherPublicKey, 'otherPublicKey', inEnc);
-    const other = bufToBigInt(otherBuf);
-    if (other <= 1n || other >= this.#prime - 1n) {
-      const err = new Error('Supplied key is too small or invalid') as Error & { code?: string };
-      err.code = 'ERR_CRYPTO_INVALID_KEYLEN';
-      throw err;
-    }
-    const secret = modPow(other, this.#priv, this.#prime);
-    return encodeOut(bigIntToBuf(secret, this.#primeBuf.length), outEnc);
-  }
-
-  getPrime(encoding?: string): Buffer | string {
-    return encodeOut(Buffer.from(this.#primeBuf), encoding);
-  }
-
-  getGenerator(encoding?: string): Buffer | string {
-    return encodeOut(Buffer.from(this.#generatorBuf), encoding);
-  }
-
-  getPublicKey(encoding?: string): Buffer | string {
-    if (this.#pub === null) {
-      throw new ERR_CRYPTO_INVALID_STATE('Public key not generated');
-    }
-    return encodeOut(bigIntToBuf(this.#pub, this.#primeBuf.length), encoding);
-  }
-
-  getPrivateKey(encoding?: string): Buffer | string {
-    if (this.#priv === null) {
-      throw new ERR_CRYPTO_INVALID_STATE('Private key not generated');
-    }
-    return encodeOut(bigIntToBuf(this.#priv), encoding);
-  }
-
-  setPublicKey(key: string | ArrayBufferView | ArrayBuffer, encoding?: string): void {
-    this.#pub = bufToBigInt(toBuf(key, 'key', encoding));
-  }
-
-  setPrivateKey(key: string | ArrayBufferView | ArrayBuffer, encoding?: string): void {
-    this.#priv = bufToBigInt(toBuf(key, 'key', encoding));
-    this.#pub = modPow(this.#generator, this.#priv, this.#prime);
-  }
-}
-
-export class DiffieHellmanGroup extends DiffieHellman {
-  constructor(name: string) {
-    if (typeof name !== 'string') {
-      throw new ERR_INVALID_ARG_TYPE('name', 'string', name);
-    }
-    const group = MODP_GROUPS[StringPrototypeToLowerCase(name)];
-    if (!group) {
-      const err = new Error(`Unknown group: ${name}`) as Error & { code?: string };
-      err.code = 'ERR_CRYPTO_UNKNOWN_DH_GROUP';
-      throw err;
-    }
-    super(Buffer.from(group.prime, 'hex'), undefined, group.generator);
-  }
-}
-
-export function createDiffieHellman(
-  sizeOrKey: number | string | ArrayBufferView | ArrayBuffer,
-  keyEncoding?: string | number | ArrayBufferView | ArrayBuffer,
-  generator?: number | string | ArrayBufferView | ArrayBuffer,
-  genEncoding?: string,
-): DiffieHellman {
+export function createDiffieHellman(sizeOrKey: unknown, keyEncoding?: unknown, generator?: unknown,
+  genEncoding?: string): DhObject {
   return new DiffieHellman(sizeOrKey, keyEncoding, generator, genEncoding);
 }
 
-export function createDiffieHellmanGroup(name: string): DiffieHellmanGroup {
+export function createDiffieHellmanGroup(name: unknown): DhObject {
   return new DiffieHellmanGroup(name);
 }
 
-export function getDiffieHellman(name: string): DiffieHellmanGroup {
+export function getDiffieHellman(name: unknown): DhObject {
   return new DiffieHellmanGroup(name);
 }
 
@@ -358,11 +235,6 @@ function pointForm(format: unknown): number {
     }
   }
   return 4;
-}
-
-function encoded(bytes: Uint8Array, encoding?: string): Buffer | string {
-  const buffer = Buffer.from(bytes);
-  return encoding && encoding !== 'buffer' ? buffer.toString(encoding) : buffer;
 }
 
 function inPointForm(curve: string, point: Uint8Array, form: number): Uint8Array {
@@ -421,7 +293,7 @@ const methods = {
     }
     const secret = scalar === null ? undefined : hostEcShared(curve, scalar, theirs);
     if (!secret) throw operationFailed('Failed to compute ECDH key');
-    return encoded(secret, outEnc);
+    return encode(secret, outEnc);
   },
   setPrivateKey(this: ECDHObject, key: unknown, encoding?: string): ECDHObject {
     const keys = this[kKeys];
@@ -443,7 +315,7 @@ const methods = {
   getPrivateKey(this: ECDHObject, encoding?: string): Buffer | string {
     const { scalar } = this[kKeys];
     if (scalar === null) throw operationFailed('Failed to get ECDH private key');
-    return encoded(scalar, encoding);
+    return encode(scalar, encoding);
   },
   generateKeys(this: ECDHObject, encoding?: string, format?: string): Buffer | string {
     const keys = this[kKeys];
@@ -457,7 +329,7 @@ const methods = {
     const form = pointForm(format);
     const { curve, point } = this[kKeys];
     if (point === null) throw operationFailed('Failed to get ECDH public key');
-    return encoded(inPointForm(curve, point, form), encoding);
+    return encode(inPointForm(curve, point, form), encoding);
   },
 };
 
@@ -476,7 +348,7 @@ ECDH.convertKey = function convertKey(
   const form = pointForm(format);
   checkCurve(curve);
   if (bytes.length === 0) return '';
-  return encoded(inPointForm(curve, bytes, form), outEnc);
+  return encode(inPointForm(curve, bytes, form), outEnc);
 };
 
 export function createECDH(curve: string): ECDHObject {
@@ -497,10 +369,19 @@ function agreementKeys(privateKey: unknown, publicKey: unknown): [KeyObjectHandl
   const theirs = readKey(publicKey, kConsumePublic, 'options.publicKey');
   const ours = readKey(privateKey, kConsumePrivate, 'options.privateKey');
   const type = ours.kind;
-  if (type !== theirs.kind || (type !== 'ec' && type !== 'x25519')) {
+  if (type !== theirs.kind || (type !== 'dh' && type !== 'ec' && type !== 'x25519')) {
     throw new ERR_CRYPTO_INCOMPATIBLE_KEY('key types for Diffie-Hellman', `${type} and ${theirs.kind}`);
   }
   return [ours, theirs];
+}
+
+/** The secret of two DH keys, or nothing for keys of different groups. */
+function dhAgreement(ours: KeyObjectHandle, theirs: KeyObjectHandle): Uint8Array | undefined {
+  const mine = der.finiteFieldKey(ours.data, false);
+  const other = der.finiteFieldKey(theirs.publicHandle().data, true);
+  const { 0: prime, 1: generator } = mine.numbers;
+  if (Buffer.compare(prime, other.numbers[0]) !== 0 || Buffer.compare(generator, other.numbers[1]) !== 0) return;
+  return padded(modPow(other.value, mine.value, prime), prime);
 }
 
 export function diffieHellman(
@@ -510,12 +391,13 @@ export function diffieHellman(
   validateObject(options, 'options');
   if (callback !== undefined) validateFunction(callback, 'callback');
   const { 0: ours, 1: theirs } = agreementKeys(options.privateKey, options.publicKey);
-  const secret = hostKeyAgreement(ours.data, theirs.data);
+  const secret = ours.kind === 'dh' ? dhAgreement(ours, theirs) : hostKeyAgreement(ours.data, theirs.data);
   if (!secret) {
-    // Two EC keys of different curves.
-    const error = cryptoError(new Error('error:1C8000CB:Provider routines::mismatching domain parameters'),
-      'ERR_OSSL_MISMATCHING_DOMAIN_PARAMETERS');
-    const failure = Object.assign(error, { library: 'Provider routines', reason: 'mismatching domain parameters' });
+    // An X25519 key of small order, or two keys of different groups or curves.
+    const failure = ours.kind === 'x25519'
+      ? opensslError('1C8000E9', 'Provider routines', 'failed during derivation', 'ERR_OSSL_FAILED_DURING_DERIVATION')
+      : opensslError('1C8000CB', 'Provider routines', 'mismatching domain parameters',
+        'ERR_OSSL_MISMATCHING_DOMAIN_PARAMETERS');
     if (callback === undefined) throw failure;
     return void process.nextTick(() => callback(failure));
   }

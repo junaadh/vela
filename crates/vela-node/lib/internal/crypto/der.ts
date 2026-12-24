@@ -113,6 +113,57 @@ export function children(body: Uint8Array): Item[] {
 }
 
 /** Whether `data` is DER of an SPKI, not PEM or another structure. */
+export const kDhOid = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x03, 0x01];
+export const kDsaOid = [0x2a, 0x86, 0x48, 0xce, 0x38, 0x04, 0x01];
+
+/**
+ * The parameters and the number of a DH or DSA key: `y` of an SPKI, `x` of a PKCS#8. The
+ * numbers of the parameters are `p, g` for DH and `p, q, g` for DSA.
+ */
+export function finiteFieldKey(data: Uint8Array, isPublic: boolean) {
+  const fields = children(read(data).body);
+  const algorithm = children(fields[isPublic ? 0 : 1].body);
+  const items = children(algorithm[1].body);
+  const numbers: Uint8Array[] = [];
+  for (let i = 0; i < items.length; i++) ArrayPrototypePush(numbers, unsigned(items[i].body));
+  return {
+    parameters: tlv(0x30, algorithm[1].body),
+    numbers,
+    value: unsigned(read(isPublic ? spkiBits(data) : fields[2].body).body),
+  };
+}
+
+export function finiteFieldSpki(oid: number[], parameters: Uint8Array, y: Uint8Array): Uint8Array {
+  return sequence(sequence(tlv(0x06, oid), parameters), bitString(integer(y)));
+}
+
+export function finiteFieldPkcs8(oid: number[], parameters: Uint8Array, x: Uint8Array): Uint8Array {
+  return sequence(integer(new Uint8Array([0])), sequence(tlv(0x06, oid), parameters), tlv(0x04, integer(x)));
+}
+
+/** `bytes` without its leading zeros. */
+export function magnitude(bytes: Uint8Array): Uint8Array {
+  let start = 0;
+  while (start < bytes.length && bytes[start] === 0) start++;
+  return part(bytes, start);
+}
+
+export function bitLength(bytes: Uint8Array): number {
+  if (bytes.length === 0) return 0;
+  let bits = (bytes.length - 1) * 8;
+  for (let top = bytes[0]; top !== 0; top >>= 1) bits++;
+  return bits;
+}
+
+/** Whether `a > b`, for numbers without leading zeros. */
+export function greater(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return a.length > b.length;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return a[i] > b[i];
+  }
+  return false;
+}
+
 export function isSpki(data: Uint8Array): boolean {
   if (data[0] !== 0x30) return false;
   const kids = children(read(data).body);

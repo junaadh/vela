@@ -4,10 +4,13 @@
 import { Buffer } from 'node:buffer';
 import { codes } from 'node:internal/errors';
 import { isAnyArrayBuffer, isArrayBufferView } from 'node:internal/util/types';
-import { integers, part, signatureFromDer, signatureToDer, spkiBits } from 'node:internal/crypto/der';
+import {
+  children, greater, integers, magnitude, part, read, signatureFromDer, signatureToDer, spkiBits,
+} from 'node:internal/crypto/der';
 import { validateFunction, validateString } from 'node:internal/validators';
 import Writable from 'node:internal/streams/writable';
 import type { Writable as WritableStream, WritableOptions } from 'node:internal/streams/writable';
+import * as dsa from 'node:internal/crypto/dsa';
 import { isKeyObject, kConsumePrivate, kConsumePublic, readKey } from 'node:internal/crypto/keys';
 import { codedError, integerOf, opensslError, pssDigest } from 'node:internal/crypto/pkey';
 import type { KeyObjectHandle } from 'node:internal/crypto/pkey';
@@ -15,6 +18,7 @@ import {
   ecCurve as hostEcCurve,
   keySign,
   keyVerify,
+  bnModPow,
   rsaCrypt as hostRsaCrypt,
   rsaSign as hostRsaSign,
   rsaVerify as hostRsaVerify,
@@ -22,6 +26,7 @@ import {
 
 const {
   ArrayPrototypeIncludes,
+  StringPrototypeStartsWith,
   StringPrototypeToLowerCase,
   BigInt,
   Number,
@@ -49,6 +54,7 @@ const kNotRsaDigests = ['md5', 'sha512-224', 'sha512-256', 'sha-512/224', 'sha-5
 function ecDigest(algorithm: string): string | undefined {
   let digest = primordials.StringPrototypeToLowerCase(algorithm);
   if (primordials.StringPrototypeStartsWith(digest, 'rsa-')) digest = primordials.StringPrototypeSlice(digest, 4);
+  if (digest === 'dss1') return 'sha1';
   return ArrayPrototypeIncludes(kEcDigests, digest) ? digest : undefined;
 }
 
@@ -72,10 +78,13 @@ function signatureAlgorithm(algorithm: string | null, key: KeyObjectHandle): str
   if (type === 'x25519') {
     throw unsupportedForKeytype();
   }
-  // An EC or RSA key signs with SHA-256 unless told otherwise.
-  if (algorithm == null && (type === 'ec' || type === 'rsa' || type === 'rsa-pss')) return 'sha256';
-  if (typeof algorithm === 'string' && type === 'ec') {
+  // An EC, DSA or RSA key signs with SHA-256 unless told otherwise.
+  if (algorithm == null && (type === 'ec' || type === 'dsa' || type === 'rsa' || type === 'rsa-pss')) return 'sha256';
+  if (typeof algorithm === 'string' && (type === 'ec' || type === 'dsa')) {
     const digest = ecDigest(algorithm);
+    if (type === 'dsa' && (digest === 'md5' || StringPrototypeStartsWith(StringPrototypeToLowerCase(algorithm), 'shake'))) {
+      throw opensslError('1C8000AE', 'Provider routines', 'digest not allowed', 'ERR_OSSL_DIGEST_NOT_ALLOWED');
+    }
     if (digest !== undefined) return digest;
   }
   if (typeof algorithm === 'string' && (type === 'rsa' || type === 'rsa-pss')) {
@@ -93,7 +102,12 @@ function checkSignDigest(algorithm: string): void {
   throw new codes.ERR_CRYPTO_INVALID_DIGEST(algorithm);
 }
 
-/** Whether an ECDSA signature is `r` and `s` side by side rather than DER. */
+/** A digest by the name the host hashes with. */
+function hostName(digest: string): string {
+  return digest.replace('sha-', 'sha').replace('/', '-');
+}
+
+/** Whether an ECDSA or DSA signature is `r` and `s` side by side rather than DER. */
 function isP1363(options: KeyOptions): boolean {
   const { dsaEncoding } = options;
   if (dsaEncoding === undefined || dsaEncoding === 'der') return false;
@@ -210,8 +224,10 @@ export function sign(algorithm: string | null, data: Uint8Array, key: unknown, c
     const chosen = rsa ? rsaDigest(digest, options, false, privateKey) : { hash: digest, salt: 0 };
     const signature = rsa
       ? hostRsaSign(chosen.hash, privateKey.data, bytes, chosen.salt)
-      : keySign(digest, privateKey.data, bytes);
+      : privateKey.kind === 'dsa' ? dsa.sign(hostName(digest), privateKey.data, bytes)
+        : keySign(digest, privateKey.data, bytes);
     if (!signature.length) throw new Error('Signing failed');
+    if (privateKey.kind === 'dsa') return numsToBuf(p1363 ? signature : signatureToDer(signature));
     if (p1363 && privateKey.kind === 'ec') {
       return numsToBuf(signatureFromDer(signature, scalarSize(privateKey.spki as Uint8Array)));
     }
@@ -234,6 +250,22 @@ export function verify(algorithm: string | null, data: Uint8Array, key: unknown,
     if (p1363 && publicKey.kind === 'ec') {
       if (sig.length !== 2 * scalarSize(publicKey.data)) return false;
       return keyVerify(digest, publicKey.data, bytes, signatureToDer(sig));
+    }
+    if (publicKey.kind === 'dsa') {
+      const spki = publicKey.publicHandle().data;
+      const size = dsa.scalarSize(spki);
+      let raw = sig;
+      if (!p1363) {
+        // Only the DER of the two numbers is a signature.
+        try {
+          raw = signatureFromDer(sig, size);
+          if (Buffer.compare(signatureToDer(raw), sig) !== 0) return false;
+        } catch {
+          return false;
+        }
+      }
+      return raw.length === 2 * size &&
+        dsa.verify(hostName(digest), spki, bytes, part(raw, 0, size), part(raw, size));
     }
     if (!rsa) return keyVerify(digest, publicKey.data, bytes, sig);
     const chosen = rsaDigest(digest, options, true, publicKey);
@@ -269,6 +301,37 @@ function checkOaepDigest(name: string): string {
   return canonical;
 }
 
+/** The data of an RSA operation; a string is read in the `encoding` given with the key. */
+function inputBytes(key: unknown, buffer: unknown): Uint8Array {
+  const { encoding } = keyOptions(key) as { encoding?: string };
+  if (typeof buffer === 'string') return Buffer.from(buffer, encoding === 'buffer' ? 'utf8' : encoding);
+  if (isArrayBufferView(buffer) || isAnyArrayBuffer(buffer)) return byteView(buffer as Uint8Array);
+  throw new ERR_INVALID_ARG_TYPE('buffer', ['string', 'ArrayBuffer', 'Buffer', 'TypedArray', 'DataView'], buffer);
+}
+
+/** RSA on the number that `buffer` is, as long as the modulus, with no padding. */
+function unpadded(key: KeyObjectHandle, buffer: Uint8Array, encrypt: boolean): Buffer {
+  const numbers = integers(encrypt ? spkiBits(key.data) : children(read(key.data).body)[2].body);
+  // `n, e` of a public key; the version, `n, e, d` of a private one.
+  const modulus = magnitude(numbers[encrypt ? 0 : 1]);
+  const exponent = magnitude(numbers[encrypt ? 1 : 3]);
+  if (buffer.length !== modulus.length) {
+    throw buffer.length > modulus.length
+      ? opensslError('0200006E', 'rsa routines', 'data too large for key size',
+        'ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE')
+      : opensslError('0200007A', 'rsa routines', 'data too small for key size',
+        'ERR_OSSL_RSA_DATA_TOO_SMALL_FOR_KEY_SIZE');
+  }
+  if (!greater(modulus, magnitude(buffer))) {
+    throw opensslError('02000084', 'rsa routines', 'data too large for modulus',
+      'ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_MODULUS');
+  }
+  const out = Buffer.alloc(modulus.length);
+  const result = magnitude(bnModPow(buffer, exponent, modulus) as Uint8Array);
+  out.set(result, modulus.length - result.length);
+  return out;
+}
+
 function crypt(input: unknown, buffer: Uint8Array, encrypt: boolean): Buffer {
   let padding = 4;
   let oaepHash = 'sha1';
@@ -287,13 +350,17 @@ function crypt(input: unknown, buffer: Uint8Array, encrypt: boolean): Buffer {
     }
     if (options.oaepLabel !== undefined) label = oaepLabelBytes(options.oaepLabel, options.encoding);
   }
-  const oaep = padding !== 1;
+  const oaep = padding !== RSA_PKCS1_PADDING && padding !== kNoPadding;
   if (oaep) {
     oaepHash = checkOaepDigest(oaepHash);
     if (mgfHash !== undefined) mgfHash = checkOaepDigest(mgfHash);
   }
   const material = readKey(input, encrypt ? kConsumePublic : kConsumePrivate);
   if (material.kind === 'rsa-pss') throw unsupportedForKeytype();
+  if (material.kind === 'dsa') {
+    throw opensslError('0308010C', 'digital envelope routines', 'unsupported', 'ERR_OSSL_EVP_UNSUPPORTED');
+  }
+  if (padding === kNoPadding) return unpadded(material, buffer, encrypt);
   const [ok, bytes] = hostRsaCrypt(material.data, buffer, encrypt, oaep, oaepHash, label, mgfHash ?? oaepHash);
   if (!ok) {
     if (encrypt) {
@@ -307,12 +374,12 @@ function crypt(input: unknown, buffer: Uint8Array, encrypt: boolean): Buffer {
   return numsToBuf(bytes);
 }
 
-export function publicEncrypt(key: unknown, buffer: Uint8Array): Buffer {
-  return crypt(key, buffer, true);
+export function publicEncrypt(key: unknown, buffer: unknown): Buffer {
+  return crypt(key, inputBytes(key, buffer), true);
 }
 
-export function privateDecrypt(key: unknown, buffer: Uint8Array): Buffer {
-  return crypt(key, buffer, false);
+export function privateDecrypt(key: unknown, buffer: unknown): Buffer {
+  return crypt(key, inputBytes(key, buffer), false);
 }
 
 const kNoPadding = 3;
@@ -324,11 +391,11 @@ function rawPadding(input: unknown, name: string): void {
   }
 }
 
-export function privateEncrypt(key: unknown, buffer: Uint8Array): Buffer {
+export function privateEncrypt(key: unknown, buffer: unknown): Buffer {
   rawPadding(key, 'key');
   const material = readKey(key, kConsumePrivate);
   if (material.kind !== 'rsa') throw unsupportedForKeytype();
-  const out = hostRsaSign('raw', material.data, byteView(buffer), 0);
+  const out = hostRsaSign('raw', material.data, inputBytes(key, buffer), 0);
   if (!out.length) {
     throw opensslError('0200006E', 'rsa routines', 'data too large for key size',
       'ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE');
@@ -337,14 +404,14 @@ export function privateEncrypt(key: unknown, buffer: Uint8Array): Buffer {
 }
 
 // The inverse uses only the public key, so it is done here.
-export function publicDecrypt(key: unknown, buffer: Uint8Array): Buffer {
+export function publicDecrypt(key: unknown, buffer: unknown): Buffer {
   rawPadding(key, 'key');
   const material = readKey(key, kConsumePublic);
   if (material.kind !== 'rsa') throw unsupportedForKeytype();
   const numbers = integers(spkiBits(material.data));
   const modulus = integerOf(numbers[0]);
   let exponent = integerOf(numbers[1]);
-  let base = integerOf(byteView(buffer));
+  let base = integerOf(inputBytes(key, buffer));
   if (base >= modulus) {
     throw opensslError('02000084', 'rsa routines', 'data too large for modulus',
       'ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_MODULUS');

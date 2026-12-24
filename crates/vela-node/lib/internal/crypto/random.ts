@@ -7,6 +7,7 @@ import { codes } from 'node:internal/errors';
 import { validateBoolean, validateFunction, validateInt32, validateObject } from 'node:internal/validators';
 import { isAnyArrayBuffer, isArrayBufferView } from 'node:internal/util/types';
 import { codedError, opensslError } from 'node:internal/crypto/pkey';
+import { bitLength, greater, magnitude } from 'node:internal/crypto/der';
 
 const {
   BigInt,
@@ -36,7 +37,7 @@ export interface PrimeOptions {
 
 type Callback<T> = (err: Error | undefined | null, value?: T) => void;
 
-function bytesOf(value: ArrayBuffer | ArrayBufferView): Uint8Array {
+export function bytesOf(value: ArrayBuffer | ArrayBufferView): Uint8Array {
   if (!isArrayBufferView(value)) return new Uint8Array(value);
   if (TypedArrayPrototypeGetSymbolToStringTag(value) === undefined) {
     const view = value as DataView;
@@ -46,30 +47,6 @@ function bytesOf(value: ArrayBuffer | ArrayBufferView): Uint8Array {
   const view = value as Uint8Array;
   return new Uint8Array(TypedArrayPrototypeGetBuffer(view), TypedArrayPrototypeGetByteOffset(view),
     TypedArrayPrototypeGetByteLength(view));
-}
-
-/** `bytes` without its leading zeros. */
-function magnitude(bytes: Uint8Array): Uint8Array {
-  let start = 0;
-  while (start < bytes.length && bytes[start] === 0) start++;
-  return new Uint8Array(TypedArrayPrototypeGetBuffer(bytes), TypedArrayPrototypeGetByteOffset(bytes) + start,
-    TypedArrayPrototypeGetByteLength(bytes) - start);
-}
-
-function bitLength(bytes: Uint8Array): number {
-  if (bytes.length === 0) return 0;
-  let bits = (bytes.length - 1) * 8;
-  for (let top = bytes[0]; top !== 0; top >>= 1) bits++;
-  return bits;
-}
-
-/** Whether `a > b`, for numbers without leading zeros. */
-function greater(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return a.length > b.length;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return a[i] > b[i];
-  }
-  return false;
 }
 
 function unsignedBigIntToBuffer(bigint: bigint, name: string): Buffer {

@@ -12,7 +12,9 @@ import {
   keyParsePublic as hostKeyParsePublic,
   randomBytes as hostRandomBytes,
   timingSafeEqual as hostTimingSafeEqual,
+  bnModPow,
 } from 'vela:node/crypto';
+import { bitLength } from 'node:internal/crypto/der';
 import * as der from 'node:internal/crypto/der';
 import { toExplicit, toNamed } from 'node:internal/crypto/ec_params';
 import type { OkpName } from 'node:internal/crypto/der';
@@ -151,6 +153,8 @@ function kindOfOid(oid: string): string | undefined {
     case kRsaOid: return 'rsa';
     case kPssOid: return 'rsa-pss';
     case kEcOid: return 'ec';
+    case '2a864886f70d010301': return 'dh';
+    case '2a8648ce380401': return 'dsa';
     case '2b6570': return 'ed25519';
     case '2b6571': return 'ed448';
     case '2b656e': return 'x25519';
@@ -257,9 +261,21 @@ function fromSpki(given: Uint8Array): KeyObjectHandle {
     const pss = kind === 'rsa-pss' && algorithm.length > 1 ? parsePss(algorithm[1]) : undefined;
     return rsaPublic(numbers[0], numbers[1], kind, pss);
   }
+  if (kind === 'dh' || kind === 'dsa') {
+    der.finiteFieldKey(spki, true);
+    return new KeyObjectHandle('public', spki, spki, kind);
+  }
   const { 0: ok } = hostKeyParsePublic(spki);
   if (!ok) throw unsupported();
   return new KeyObjectHandle('public', spki, spki, kind, undefined, named !== undefined);
+}
+
+/** A private key of OpenSSL's own DSA structure: the version, `p, q, g, y` and `x`. */
+function dsaPrivate(data: Uint8Array): KeyObjectHandle {
+  const { 1: p, 2: q, 3: g, 5: x, length } = der.integers(data);
+  if (length !== 6) throw unsupported();
+  const parameters = der.sequence(der.integer(p), der.integer(q), der.integer(g));
+  return fromPkcs8(der.finiteFieldPkcs8(der.kDsaOid, parameters, x));
 }
 
 /** A private key of a PKCS#8 or a SEC1 structure. */
@@ -271,6 +287,13 @@ function fromPkcs8(given: Uint8Array): KeyObjectHandle {
     const algorithm = der.children(fields[1].body);
     const kind = kindOfOid(hex(algorithm[0].body));
     if (kind === 'rsa') return rsaPrivate(fields[2].body);
+    if (kind === 'dh' || kind === 'dsa') {
+      const { parameters, numbers, value } = der.finiteFieldKey(pkcs8, false);
+      const y = bnModPow(numbers[kind === 'dh' ? 1 : 2], value, numbers[0]);
+      if (y === undefined) throw unsupported();
+      const spki = der.finiteFieldSpki(kind === 'dh' ? der.kDhOid : der.kDsaOid, parameters, y);
+      return new KeyObjectHandle('private', pkcs8, spki, kind);
+    }
     if (kind === 'rsa-pss') {
       return rsaPrivate(fields[2].body, kind, algorithm.length > 1 ? parsePss(algorithm[1]) : undefined);
     }
@@ -508,6 +531,7 @@ export function parsePrivate(input: KeyInput): KeyObjectHandle {
   switch (block.label) {
     // OpenSSL reads what is there, whatever the label says.
     case 'RSA PRIVATE KEY': return decoded(() => der.isPkcs8(bytes) ? fromPkcs8(bytes) : rsaPrivate(bytes));
+    case 'DSA PRIVATE KEY': return decoded(() => dsaPrivate(bytes));
     case 'PRIVATE KEY':
     case 'ENCRYPTED PRIVATE KEY':
     case 'EC PRIVATE KEY': return decoded(() => fromPkcs8(bytes));
@@ -814,5 +838,9 @@ export function keyDetails(handle: KeyObjectHandle): { [name: string]: unknown }
     return { modulusLength: bits, publicExponent: integerOf(numbers[1]), ...handle.pss };
   }
   if (handle.kind === 'ec') return { namedCurve: hostEcCurve(handle.spki as Uint8Array) };
+  if (handle.kind === 'dsa') {
+    const { numbers } = der.finiteFieldKey(handle.spki as Uint8Array, true);
+    return { modulusLength: bitLength(numbers[0]), divisorLength: bitLength(numbers[1]) };
+  }
   return {};
 }

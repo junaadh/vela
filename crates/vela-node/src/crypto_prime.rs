@@ -78,16 +78,40 @@ pub(crate) fn is_prime(candidate: &[u8], checks: u32) -> bool {
     probably_prime(&BigUint::from_bytes_be(candidate), rounds(checks), &mut rand::thread_rng())
 }
 
+/// The odd primes below `limit`.
+fn sieve_primes(limit: usize) -> Vec<u32> {
+    let mut composite = vec![false; limit];
+    let mut primes = Vec::new();
+    for n in (3..limit).step_by(2) {
+        if !composite[n] {
+            primes.push(n as u32);
+            for multiple in (n * n..limit).step_by(2 * n) {
+                composite[multiple] = true;
+            }
+        }
+    }
+    primes
+}
+
+fn low(n: BigUint) -> u64 {
+    n.to_bytes_be().iter().fold(0, |value, &byte| (value << 8) | u64::from(byte))
+}
+
 /// A prime of `bits` bits, as `BN_generate_prime_ex` chooses one: `safe` when `(p - 1) / 2` is
 /// prime too; with `add`, one with `p % add == rem`. Empty `add` or `rem` are none.
 pub(crate) fn generate(bits: usize, safe: bool, add: &[u8], rem: &[u8]) -> Vec<u8> {
     let mut rng = rand::thread_rng();
     let add = Some(BigUint::from_bytes_be(add)).filter(|add| *add != zero());
-    let rem = if rem.is_empty() {
+    // Without `add`, the candidates are the odd numbers, or those `3 mod 4` for a safe prime.
+    let step = add.clone().unwrap_or_else(|| BigUint::from(if safe { 4u32 } else { 2u32 }));
+    let rem = if add.is_none() || rem.is_empty() {
         BigUint::from(if safe { 3u32 } else { 1u32 })
     } else {
         BigUint::from_bytes_be(rem)
     };
+    // Only primes below every candidate and its half: a multiple of one is then composite.
+    let primes = sieve_primes(1 << bits.saturating_sub(2).min(16));
+    let steps: Vec<u64> = primes.iter().map(|&p| low(&step % &BigUint::from(p))).collect();
     let size = bits.div_ceil(8);
     let excess = size * 8 - bits;
     let mut bytes = vec![0u8; size];
@@ -99,25 +123,35 @@ pub(crate) fn generate(bits: usize, safe: bool, add: &[u8], rem: &[u8]) -> Vec<u
         set(&mut bytes, bits - 1);
         if add.is_none() {
             set(&mut bytes, bits - 2);
-            set(&mut bytes, 0);
-            if safe {
-                set(&mut bytes, 1);
-            }
         }
-        let mut n = BigUint::from_bytes_be(&bytes);
-        if let Some(add) = &add {
-            n = &n - (&n % add) + &rem;
-            if n.bits() != bits {
+        let random = BigUint::from_bytes_be(&bytes);
+        let start = &random - (&random % &step) + &rem;
+        let residues: Vec<u64> = primes.iter().map(|&p| low(&start % &BigUint::from(p))).collect();
+        // The candidates `start + k * step`, those with a small factor passed over unmade.
+        for k in 0..0x4000u64 {
+            let divisible = primes.iter().zip(&residues).zip(&steps).any(|((&p, &residue), &stride)| {
+                let left = (residue + k * stride) % u64::from(p);
+                left == 0 || (safe && left == 1)
+            });
+            if divisible {
                 continue;
             }
-        }
-        let half = &n / &BigUint::from(2u32);
-        // One round each first: nearly every candidate falls to it.
-        if !probably_prime(&n, 1, &mut rng) || (safe && !probably_prime(&half, 1, &mut rng)) {
-            continue;
-        }
-        if probably_prime(&n, rounds(0), &mut rng) && (!safe || probably_prime(&half, rounds(0), &mut rng)) {
-            return n.to_bytes_be();
+            let n = &start + &step * &BigUint::from(k);
+            if n.bits() != bits {
+                // Past the size asked for, or still below it: start again elsewhere.
+                if n.bits() > bits {
+                    break;
+                }
+                continue;
+            }
+            let half = &n / &BigUint::from(2u32);
+            // One round each first: nearly every candidate falls to it.
+            if !probably_prime(&n, 1, &mut rng) || (safe && !probably_prime(&half, 1, &mut rng)) {
+                continue;
+            }
+            if probably_prime(&n, rounds(0), &mut rng) && (!safe || probably_prime(&half, rounds(0), &mut rng)) {
+                return n.to_bytes_be();
+            }
         }
     }
 }

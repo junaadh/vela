@@ -1131,6 +1131,18 @@ fn primes_and_uuid_v7_are_nodes() {
     fixture_agrees("crypto_prime", include_str!("fixtures/crypto_prime.txt"));
 }
 
+/// Diffie-Hellman objects and DH keys. The expected output is Node's.
+#[test]
+fn diffie_hellman_is_nodes() {
+    fixture_agrees("crypto_dh", include_str!("fixtures/crypto_dh.txt"));
+}
+
+/// DSA keys and signatures, and RSA without padding. The expected output is Node's.
+#[test]
+fn dsa_is_nodes() {
+    fixture_agrees("crypto_dsa", include_str!("fixtures/crypto_dsa.txt"));
+}
+
 /// The expected output is Node's.
 #[test]
 fn subtle_crypto_wraps_and_tells_what_it_supports() {

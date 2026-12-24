@@ -1,0 +1,50 @@
+modp1 02 0 192 625e7ec6f44c42e9a63a3620ffffffffffffffff d5858dc6e702ba17
+modp2 02 0 256 7c4b1fe649286651ece65381ffffffffffffffff 603e8d652764bfa3
+modp5 02 0 384 4abc9804f1746c08ca237327ffffffffffffffff a7c305a29783f696
+modp14 02 0 512 98fa051015728e5a8aacaa68ffffffffffffffff e71e1291b2af378f
+modp15 02 0 768 e0fd108e4b82d120a93ad2caffffffffffffffff 30a45e27c3a0a6f9
+modp16 02 0 1024 90a6c08f4df435c934063199ffffffffffffffff 233836aba654664f
+modp17 02 0 1536 0b7474d6e694f91e6dcc4024ffffffffffffffff b84b67a0c9b0d787
+modp18 02 0 2048 80b96e7160c980dd98edd3dfffffffffffffffff a408aa7fd5e69ae6
+96 true
+25 true
+29 true
+0102030405060708090a0b0c0d0e0f Error ERR_CRYPTO_INVALID_STATE No public key - did you forget to generate one?
+8003df98dceb59fc0a727e8b6b29cd299ca257f27c8e91bb jE68C4pe32SEgKNzTy1qOE4gCD2rvJKd0q/ZFHR4uB4RWfr1
+0102030405060708090a0b0c0d0e0f 3dd55289cb4186cb3e203d02923b12ff73082b86833d1a77
+PdVSictBhss+ID0CkjsS/3MIK4aDPRp3a2B+qDUKMsU3HP4H
+0102 512
+256 00000040 0 [ 'verifyError' ]
+128 139 129 129 136 136 136 8 0 0 2 256 137 129
+64 02 0 true 64
+64 05 0 true 64
+Error ERR_OSSL_DH_BAD_GENERATOR error:02800065:Diffie-Hellman routines::bad generator
+Error ERR_OSSL_DH_MODULUS_TOO_SMALL error:0280007E:Diffie-Hellman routines::modulus too small
+TypeError ERR_INVALID_ARG_TYPE Second argument must be an int32
+Error ERR_OSSL_DH_BAD_GENERATOR error:02800065:Diffie-Hellman routines::bad generator
+Error ERR_OSSL_DH_BAD_GENERATOR error:02800065:Diffie-Hellman routines::bad generator
+TypeError ERR_INVALID_ARG_TYPE The "sizeOrKey" argument must be one of type number or string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView. Received an instance of Object
+Error ERR_CRYPTO_UNKNOWN_DH_GROUP Unknown DH group
+TypeError ERR_INVALID_ARG_TYPE Group name must be a string
+Error ERR_CRYPTO_INVALID_STATE No public key - did you forget to generate one?
+Error ERR_CRYPTO_INVALID_STATE No private key - did you forget to generate one?
+RangeError ERR_CRYPTO_INVALID_KEYLEN Supplied key is too small
+RangeError ERR_CRYPTO_INVALID_KEYLEN Supplied key is too large
+Error ERR_CRYPTO_OPERATION_FAILED Failed to compute shared secret
+TypeError ERR_INVALID_ARG_TYPE The "key" argument must be of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView. Received type number (3)
+Error ERR_CRYPTO_OPERATION_FAILED Key generation failed
+constructor,generateKeys,computeSecret,getPrime,getGenerator,getPublicKey,getPrivateKey,setPublicKey,setPrivateKey constructor,generateKeys,computeSecret,getPrime,getGenerator,getPublicKey,getPrivateKey
+dh dh {} true true 06092a864886f70d01030130 Error ERR_CRYPTO_JWK_UNSUPPORTED_KEY_TYPE Unsupported JWK Key Type.
+dh dh {} true true 06092a864886f70d01030130 Error ERR_CRYPTO_JWK_UNSUPPORTED_KEY_TYPE Unsupported JWK Key Type.
+dh dh {} true true 06092a864886f70d01030130 Error ERR_CRYPTO_JWK_UNSUPPORTED_KEY_TYPE Unsupported JWK Key Type.
+dh dh {} true true 06092a864886f70d01030130 Error ERR_CRYPTO_JWK_UNSUPPORTED_KEY_TYPE Unsupported JWK Key Type.
+192 true
+Error ERR_OSSL_MISMATCHING_DOMAIN_PARAMETERS
+TypeError ERR_MISSING_OPTION At least one of the group, prime, or primeLength options is required
+Error ERR_CRYPTO_UNKNOWN_DH_GROUP Unknown DH group
+TypeError ERR_INCOMPATIBLE_OPTION_PAIR Option "group" cannot be used in combination with option "prime"
+RangeError ERR_OUT_OF_RANGE The value of "options.primeLength" is out of range. It must be >= 0 && <= 2147483647. Received -1
+Error ERR_OSSL_DH_MODULUS_TOO_SMALL error:0280007E:Diffie-Hellman routines::modulus too small
+Error ERR_OSSL_DH_BAD_GENERATOR error:02800065:Diffie-Hellman routines::bad generator
+TypeError ERR_INVALID_ARG_VALUE Invalid DH parameters
+null dh

@@ -1,0 +1,50 @@
+dsa { modulusLength: 1024, divisorLength: 224 }
+true true true
+48 56 true true false false
+48 56 true true false false
+48 56 true true false false
+48 56 true true false false
+48 56 true true false false
+true false
+dsa { modulusLength: 1024, divisorLength: 160 }
+true true true
+48 40 true true false false
+48 40 true true false false
+48 40 true true false false
+48 40 true true false false
+48 40 true true false false
+true false
+dsa { modulusLength: 2048, divisorLength: 256 }
+true true true
+48 64 true true false false
+48 64 true true false false
+48 64 true true false false
+48 64 true true false false
+48 64 true true false false
+true false
+dsa { modulusLength: 1088, divisorLength: 160 }
+true true true
+48 40 true true false false
+48 40 true true false false
+48 40 true true false false
+48 40 true true false false
+48 40 true true false false
+true false
+Error ERR_OSSL_DIGEST_NOT_ALLOWED error:1C8000AE:Provider routines::digest not allowed
+Error ERR_OSSL_DIGEST_NOT_ALLOWED error:1C8000AE:Provider routines::digest not allowed
+TypeError ERR_CRYPTO_INVALID_DIGEST Invalid digest: DSA-SHA1
+Error ERR_CRYPTO_JWK_UNSUPPORTED_KEY_TYPE Unsupported JWK Key Type.
+Error ERR_OSSL_EVP_UNSUPPORTED error:0308010C:digital envelope routines::unsupported
+Error ERR_OSSL_DSA_BAD_FFC_PARAMETERS error:05000072:dsa routines::bad ffc parameters
+Error ERR_OSSL_EVP_PROVIDER_KEYMGMT_FAILURE error:030000E9:digital envelope routines::provider keymgmt failure
+Error ERR_OSSL_EVP_PROVIDER_KEYMGMT_FAILURE error:030000E9:digital envelope routines::provider keymgmt failure
+RangeError ERR_OUT_OF_RANGE The value of "options.divisorLength" is out of range. It must be >= 0 && <= 2147483647. Received -1
+TypeError ERR_INVALID_ARG_TYPE The "options.divisorLength" property must be of type number. Received type string ('a')
+TypeError ERR_INVALID_ARG_TYPE The "options.modulusLength" property must be of type number. Received undefined
+128 true
+Error ERR_OSSL_RSA_DATA_TOO_SMALL_FOR_KEY_SIZE error:0200007A:rsa routines::data too small for key size
+Error ERR_OSSL_RSA_DATA_TOO_SMALL_FOR_KEY_SIZE error:0200007A:rsa routines::data too small for key size
+Error ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE error:0200006E:rsa routines::data too large for key size
+Error ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_MODULUS error:02000084:rsa routines::data too large for modulus
+vela vela
+ERR_OSSL_DSA_BAD_FFC_PARAMETERS

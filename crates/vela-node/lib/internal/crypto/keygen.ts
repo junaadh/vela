@@ -17,6 +17,14 @@ import {
   parsePrivateKeyEncoding, parsePublicKeyEncoding, PrivateKeyObject, PublicKeyObject, SecretKeyObject,
 } from 'node:internal/crypto/keys';
 import type { KeyEncoding } from 'node:internal/crypto/keys';
+import * as der from 'node:internal/crypto/der';
+import { generate as generateDsa } from 'node:internal/crypto/dsa';
+import {
+  generateParameters, group, kMinModulusBits, modulusTooSmall, parameters, privateKey,
+} from 'node:internal/crypto/dh';
+import type { DhParameters } from 'node:internal/crypto/dh';
+import { bytesOf } from 'node:internal/crypto/random';
+import { bitLength, magnitude } from 'node:internal/crypto/der';
 import {
   codedError, curveName, exportJwk, exportPrivate, exportPublic, exportRawPrivate, exportRawPublic, incompatible,
   invalidCurve, jwkCurve, KeyObjectHandle, parsePrivate, pssDigest,
@@ -24,7 +32,7 @@ import {
 import type { KeyEncodingType, PssParams } from 'node:internal/crypto/pkey';
 
 const { Error, ObjectDefineProperty, TypeError } = primordials;
-const { ERR_INVALID_ARG_VALUE } = codes;
+const { ERR_INCOMPATIBLE_OPTION_PAIR, ERR_INVALID_ARG_VALUE, ERR_MISSING_OPTION } = codes;
 
 type Encoding = { publicKeyEncoding?: unknown; privateKeyEncoding?: unknown };
 type Options = Encoding & {
@@ -37,6 +45,11 @@ type Options = Encoding & {
   mgf1Hash?: unknown;
   namedCurve?: unknown;
   paramEncoding?: unknown;
+  divisorLength?: unknown;
+  group?: unknown;
+  prime?: unknown;
+  primeLength?: unknown;
+  generator?: unknown;
 };
 type Pair = { publicKey: unknown; privateKey: unknown };
 type Job = () => Pair;
@@ -100,6 +113,13 @@ function generationFailed(): Error {
 function read(pkcs8: Uint8Array | undefined): KeyObjectHandle {
   if (!pkcs8) throw generationFailed();
   return parsePrivate({ data: pkcs8, format: 'der', type: 'pkcs8' });
+}
+
+function dhKey(given: DhParameters): KeyObjectHandle {
+  const { prime, generator } = given;
+  const sequence = der.sequence(der.integer(prime), der.integer(generator));
+  const data = der.finiteFieldPkcs8(der.kDhOid, sequence, privateKey(given));
+  return parsePrivate({ data, format: 'der', type: 'pkcs8' });
 }
 
 function digestSize(name: string): number {
@@ -178,6 +198,48 @@ function createJob(type: unknown, options: unknown): Job {
       return () => {
         const { type, data, spki, kind: of } = read(hostGeneratePrivateKey(jwkCurve(curve)));
         return pairOf(new KeyObjectHandle(type, data, spki, of, undefined, explicit), encodings);
+      };
+    }
+    case 'dh': {
+      validateObject(options, 'options');
+      const { group: name, prime } = given;
+      let { primeLength, generator } = given;
+      if (name != null) {
+        if (prime != null) throw new ERR_INCOMPATIBLE_OPTION_PAIR('group', 'prime');
+        if (primeLength != null) throw new ERR_INCOMPATIBLE_OPTION_PAIR('group', 'primeLength');
+        if (generator != null) throw new ERR_INCOMPATIBLE_OPTION_PAIR('group', 'generator');
+        validateString(name, 'options.group');
+        const known = group(name as string);
+        return () => pairOf(dhKey(known), encodings);
+      }
+      if (prime != null) {
+        if (primeLength != null) throw new ERR_INCOMPATIBLE_OPTION_PAIR('prime', 'primeLength');
+        validateBuffer(prime, 'options.prime');
+      } else if (primeLength != null) {
+        validateInt32(primeLength, 'options.primeLength', 0);
+      } else {
+        throw new ERR_MISSING_OPTION('At least one of the group, prime, or primeLength options');
+      }
+      if (generator != null) validateInt32(generator, 'options.generator', 0);
+      const g = generator == null ? 2 : (generator as number) + 0;
+      const bytes = prime == null ? undefined : bytesOf(prime as ArrayBufferView);
+      const bits = bytes === undefined ? (primeLength as number) + 0 : bitLength(magnitude(bytes));
+      return () => {
+        if (bits < kMinModulusBits) throw modulusTooSmall();
+        return pairOf(dhKey(bytes === undefined ? generateParameters(bits, g) : parameters(bytes, g)), encodings);
+      };
+    }
+    case 'dsa': {
+      validateObject(options, 'options');
+      validateUint32(given.modulusLength, 'options.modulusLength');
+      const modulusLength = given.modulusLength as number;
+      let { divisorLength } = given;
+      if (divisorLength == null) divisorLength = undefined;
+      else validateInt32(divisorLength, 'options.divisorLength', 0);
+      return () => {
+        const { parameters: sequence, x } = generateDsa(modulusLength, divisorLength as number | undefined);
+        const data = der.finiteFieldPkcs8(der.kDsaOid, sequence, x);
+        return pairOf(parsePrivate({ data, format: 'der', type: 'pkcs8' }), encodings);
       };
     }
     case 'ed25519':
