@@ -3056,6 +3056,40 @@ fn forwards(program: &Program, func: u32) -> bool {
 }
 
 handler! {
+    /// The rest of a fused `new`, its object made and no collection due: enters a constructor
+    /// called lately, past the `CallThis`.
+    #[inline(never)]
+    fn op_new_enter(code, pc, cx) {
+        decode!(Insn::NewObjectProto { dst, callee, .. });
+        check!(dst, callee);
+        let (object, class) = (r!(dst), r!(callee));
+        if let Some(ctor) = cx.vm.heap.ctor(cx.program.pool(), class) {
+            if forwards(cx.program, ctor.func) {
+                slow!(op_new_forwarded)
+            }
+            if ctor.plain
+                && cx.vm.current_realm == Val::UNDEFINED
+                && let Some(known) = cx.vm.heap.targets.find(ctor.function)
+                && let Some(Insn::CallThis { dst: result, args }) = cx.program.code.get(pc + 1).map(|insn| insn.get())
+                && let Some(argv) = arguments(cx.program, args + 2)
+            {
+                spend!();
+                if let Some(entry) = enter_target(cx, known, argv, pc + 2, result.into()) {
+                    cx.vm.heap.constructing = Some((object, class));
+                    cx.vm.heap.construct_call = false;
+                    cx.vm.this_arg = object;
+                    refresh!();
+                    next_with_this!(entry, object)
+                }
+            }
+        }
+        cx.vm.heap.constructing = Some((object, class));
+        cx.vm.heap.construct_call = true;
+        next!(pc + 1)
+    }
+}
+
+handler! {
     /// The rest of a fused `new` of a class that only passes its arguments on, its object
     /// made: no frame when the constructor they reach only stores its parameters.
     #[inline(never)]
@@ -4325,8 +4359,8 @@ handlers! {
                 w!(made, object);
                 next!(pc + 3)
             }
-            if fused && forwards(cx.program, ctor.func) {
-                slow!(op_new_forwarded)
+            if fused && !cx.vm.heap.due() {
+                slow!(op_new_enter)
             }
             cx.vm.heap.constructing = Some((object, r!(callee)));
             cx.vm.heap.construct_call = true;

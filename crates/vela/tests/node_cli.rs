@@ -1454,6 +1454,12 @@ fn with_resolvers_makes_a_promise_and_its_functions() {
     fixture_agrees("with_resolvers", include_str!("fixtures/with_resolvers.txt"));
 }
 
+/// The expected output is Node's.
+#[test]
+fn new_bind_and_strings_take_their_short_ways() {
+    fixture_agrees("made_things", include_str!("fixtures/made_things.txt"));
+}
+
 /// Views compare by their bytes, whatever their size. The expected output is Node's.
 #[test]
 fn views_are_equal_by_their_bytes() {

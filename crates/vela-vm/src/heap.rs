@@ -298,6 +298,8 @@ const NO_CLASS_CALL: u8 = 0;
 /// What `new` runs (see [`Heap::ctor`]).
 #[derive(Clone, Copy)]
 pub(crate) struct Ctor {
+    /// The function or closure itself, which a call of it enters.
+    pub function: Val,
     pub func: u32,
     /// Neither made in a `vm` context nor a class whose call does something of its own.
     pub plain: bool,
@@ -7274,10 +7276,10 @@ impl Heap {
             return None;
         }
         match function.unpack() {
-            V::Fn(func) => Some(Ctor { func, plain }),
+            V::Fn(func) => Some(Ctor { function, func, plain }),
             V::Closure(index) => {
                 let rec = self.closures.get(index)?;
-                Some(Ctor { func: rec.func, plain: plain && rec.realm == Val::UNDEFINED })
+                Some(Ctor { function, func: rec.func, plain: plain && rec.realm == Val::UNDEFINED })
             }
             _ => None,
         }
