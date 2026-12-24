@@ -134,8 +134,10 @@ impl<T: Pod> Chunks<T> {
     fn take_pages(&mut self, count: usize, class: u8) -> Result<usize, RunError> {
         const FULL: RunError = RunError::Fault(Fault::HeapExhausted);
         let mut run = self.run_of(count);
-        // Rather than grow, look for empty pages, if enough was freed to be worth it.
-        if run.is_none() && self.freed > self.pages.len() * Self::PAGE / 4 {
+        // Rather than grow, look for empty pages, if enough was freed to be worth it or
+        // the arena cannot grow.
+        let full = self.pages.len() + count > MOST / Self::PAGE;
+        if run.is_none() && (full || self.freed > self.pages.len() * Self::PAGE / 4) {
             self.reclaim();
             run = self.run_of(count);
         }
@@ -182,6 +184,11 @@ impl<T: Pod> Chunks<T> {
 
     fn elements(pages: Range<usize>) -> Range<usize> {
         pages.start * Self::PAGE..pages.end * Self::PAGE
+    }
+
+    /// Bytes in the pages that are not in use, whether handed out before or not.
+    pub(crate) fn room(&self) -> usize {
+        (MOST - self.used * Self::PAGE).saturating_mul(size_of::<T>())
     }
 
     /// Bytes in pages that are in use, free chunks included.

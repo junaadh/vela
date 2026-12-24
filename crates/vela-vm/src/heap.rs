@@ -2362,7 +2362,10 @@ impl Heap {
         self.allocated_before += self.allocated;
         self.allocated = 0;
         self.live = live;
-        self.trigger = allocation_budget(live, limit);
+        // What is allocated takes up to twice its size in an arena, and leaves gaps: the next
+        // collection has to come before one is full.
+        let room = self.units.room().min(self.bytes.room()).min(self.captured.room()).min(self.slots.room());
+        self.trigger = allocation_budget(live, limit).min(room / 4).max(MIN_TRIGGER);
         self.block_limit = block_budget(blocks);
         Ok(())
     }
