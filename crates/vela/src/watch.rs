@@ -58,6 +58,8 @@ impl Watch {
             }
         }
         command.args(script_args);
+        // Nor when NODE_OPTIONS says to watch. `process.env` does not show this.
+        command.env(CHILD, "1");
         let label = std::iter::once(file.to_string_lossy().into_owned())
             .chain(script_args.iter().cloned())
             .collect::<Vec<_>>()
@@ -198,6 +200,8 @@ impl Drop for Files {
 // Private channel for NUL-delimited module paths. The script keeps all
 // three standard streams and the supervisor never parses program output.
 const CHANNEL: &str = "__VELA_WATCH_SOCKET";
+/// Set for the program a supervisor runs, which does not supervise one itself.
+pub const CHILD: &str = "__VELA_WATCH_CHILD";
 static SOCKET: OnceLock<UnixStream> = OnceLock::new();
 
 pub fn reporter() -> Option<fn(&Path)> {

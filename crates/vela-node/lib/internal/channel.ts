@@ -21,10 +21,20 @@ export const told: Record<string, string | undefined> = primordials.ObjectCreate
 /** The program's own environment, as `[name, value, name, value, ...]`. */
 export const ownEnvironment: string[] = [];
 
+let startupOptions = '';
 const pairs = environment();
 for (let i = 0; i < pairs.length; i += 2) {
   if (StringPrototypeStartsWith(pairs[i], INTERNAL)) told[pairs[i]] = pairs[i + 1];
-  else ArrayPrototypePush(ownEnvironment, pairs[i], pairs[i + 1]);
+  else {
+    ArrayPrototypePush(ownEnvironment, pairs[i], pairs[i + 1]);
+    if (pairs[i] === 'NODE_OPTIONS') startupOptions = pairs[i + 1];
+  }
+}
+
+/** The `NODE_OPTIONS` this program's options came from, which a `Worker` given neither
+ * `env` nor `execArgv` has too, whatever `process.env` says by then. */
+export function startupNodeOptions(): string {
+  return told.__VELA_NODE_OPTIONS ?? startupOptions;
 }
 
 /** The options a child starts with: `given`, or the program's own without `-e` and its

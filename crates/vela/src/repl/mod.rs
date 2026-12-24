@@ -105,8 +105,9 @@ impl Transcript {
     }
 }
 
-pub fn run(style: Style) -> Result<i32, Error> {
-    run_session(style).or_else(|error| {
+/// `preloads`: the `--require` and `--import` of NODE_OPTIONS.
+pub fn run(style: Style, preloads: &(Vec<String>, Vec<String>)) -> Result<i32, Error> {
+    run_session(style, preloads).or_else(|error| {
         match error
             .downcast_ref::<vela::RunError>()
             .and_then(vela::RunError::exit_code)
@@ -117,13 +118,19 @@ pub fn run(style: Style) -> Result<i32, Error> {
     })
 }
 
-fn run_session(style: Style) -> Result<i32, Error> {
+fn run_session(style: Style, preloads: &(Vec<String>, Vec<String>)) -> Result<i32, Error> {
     let tty = io::stdin().is_terminal() && io::stdout().is_terminal();
     let color = tty && std::env::var_os("NO_COLOR").is_none();
     let _terminal = tty.then(editor::Terminal::enter).transpose()?;
     let reader = std::rc::Rc::new(input::Reader::new(tty, style));
     let new_session = || -> Result<Session, Error> {
         let mut session = Session::new()?;
+        // `void`, so that `_` stays as it was.
+        for (call, modules) in [("require", &preloads.0), ("await import", &preloads.1)] {
+            for module in modules {
+                session.eval(&format!("void {call}({});", serde_json::Value::from(module.as_str())))?;
+            }
+        }
         if tty {
             let keys = reader.clone();
             session.set_interrupt_check(move || keys.interrupted());

@@ -1,0 +1,94 @@
+"" ["-e","0"] 0 "" 
+"   " ["-e","0"] 0 "" 
+"\"\"" ["-e","0"] 0 "" 
+"-r ./a.cjs" ["-e","0"] 0 "a false 2\n" 
+"  --require   \"./c d.cjs\" " ["-e","0"] 0 "c d\n" 
+"--require \"./c\\ d.cjs\"" ["-e","0"] 0 "c d\n" 
+"\"--require=./c d.cjs\"" ["-e","0"] 0 "c d\n" 
+"--require \"./a.cjs" ["-e","0"] 9 "" invalid value for NODE_OPTIONS (unterminated string)
+"--require \"./a.cjs\\" ["-e","0"] 9 "" invalid value for NODE_OPTIONS (invalid escape)
+"--require\n./a.cjs" ["-e","0"] 9 "" --require
+./a.cjs is not allowed in NODE_OPTIONS
+"--bogus" ["-e","0"] 9 "" --bogus is not allowed in NODE_OPTIONS
+"--bogus=1" ["-e","0"] 9 "" --bogus= is not allowed in NODE_OPTIONS
+"-z" ["-e","0"] 9 "" -z is not allowed in NODE_OPTIONS
+"-Cfoo" ["-e","0"] 9 "" -Cfoo is not allowed in NODE_OPTIONS
+"-r./a.cjs" ["-e","0"] 9 "" -r./a.cjs is not allowed in NODE_OPTIONS
+"--" ["-e","0"] 9 "" -- is not allowed in NODE_OPTIONS
+"--eval=1" ["-e","0"] 9 "" --eval= is not allowed in NODE_OPTIONS
+"-e 1" ["-e","0"] 9 "" -e is not allowed in NODE_OPTIONS
+"-p" ["-e","0"] 9 "" -p is not allowed in NODE_OPTIONS
+"--check" ["-e","0"] 9 "" --check is not allowed in NODE_OPTIONS
+"-c" ["-e","0"] 9 "" -c is not allowed in NODE_OPTIONS
+"--version" ["-e","0"] 9 "" --version is not allowed in NODE_OPTIONS
+"-v" ["-e","0"] 9 "" -v is not allowed in NODE_OPTIONS
+"--help" ["-e","0"] 9 "" --help is not allowed in NODE_OPTIONS
+"--interactive" ["-e","0"] 9 "" --interactive is not allowed in NODE_OPTIONS
+"-i" ["-e","0"] 9 "" -i is not allowed in NODE_OPTIONS
+"--test" ["-e","0"] 9 "" --test is not allowed in NODE_OPTIONS
+"--stack-size=900" ["-e","0"] 9 "" --stack-size= is not allowed in NODE_OPTIONS
+"--env-file=x" ["-e","0"] 9 "" --env-file= is not allowed in NODE_OPTIONS
+"--env-file-if-exists=x" ["-e","0"] 9 "" --env-file-if-exists= is not allowed in NODE_OPTIONS
+"--expose-internals" ["-e","0"] 9 "" --expose-internals is not allowed in NODE_OPTIONS
+"--no-expose-internals" ["-e","0"] 9 "" --no-expose-internals is not allowed in NODE_OPTIONS
+"--experimental-test-tag-filter=a" ["-e","0"] 9 "" --experimental-test-tag-filter= is not allowed in NODE_OPTIONS
+"\"\" --bogus" ["-e","0"] 9 "" --bogus is not allowed in NODE_OPTIONS
+"--bogus" ["--version"] 9 "" --bogus is not allowed in NODE_OPTIONS
+"x.js --bogus" ["-e","0"] 0 "" 
+"- --bogus" ["-e","0"] 0 "" 
+"--require ./a.cjs x.js --require ./b.cjs" ["-e","0"] 0 "a false 2\n" 
+"--require" ["-e","0"] 9 "" --require requires an argument
+"-r" ["-e","0"] 9 "" -r requires an argument
+"--require=" ["-e","0"] 9 "" --require= requires an argument
+"--require \"\"" ["-e","0"] 9 "" --require requires an argument
+"--require -x" ["-e","0"] 9 "" --require requires an argument
+"--require --no-warnings" ["-e","0"] 9 "" --require requires an argument
+"--conditions" ["-e","0"] 9 "" --conditions requires an argument
+"--unhandled-rejections=bad" ["-e","0"] 9 "" invalid value for --unhandled-rejections
+"--unhandled-rejections bad" ["-e","0"] 9 "" invalid value for --unhandled-rejections
+"--title=zz" ["-e","0"] 0 "" 
+"--title zz" ["-e","0"] 0 "" 
+"--trace-uncaught" ["-e","0"] 0 "" 
+"--no-trace-uncaught" ["-e","0"] 0 "" 
+"--trace_uncaught" ["-e","0"] 0 "" 
+"--inspect=0" ["-e","0"] 0 "" 
+"--frozen-intrinsics" ["-e","0"] 0 "" 
+"--dns-result-order ipv4first" ["-e","0"] 0 "" 
+"--redirect-warnings=w.log -r ./a.cjs" ["-e","0"] 0 "a false 2\n" 
+"--title zz -r ./a.cjs" ["-e","0"] 0 "a false 2\n" 
+"--report-on-signal" ["-e","0"] 0 "" 
+"--max-semi-space-size=4" ["-e","0"] 0 "" 
+"--title" ["-e","0"] 9 "" --title requires an argument
+"--title -x" ["-e","0"] 9 "" --title requires an argument
+"--no-title" ["-e","0"] 9 "" --no-title is an invalid negation because it is not a boolean option
+"--prof-process" ["-e","0"] 9 "" --prof-process is not allowed in NODE_OPTIONS
+"--trace_bogus" ["-e","0"] 9 "" --trace_bogus is not allowed in NODE_OPTIONS
+"--no-warnings" ["-e","0"] 0 "" 
+"--no_warnings" ["-e","0"] 0 "" 
+"--no-deprecation" ["-e","0"] 0 "" 
+"--throw-deprecation" ["-e","0"] 0 "" 
+"--expose-gc" ["-e","0"] 0 "" 
+"--expose_gc" ["-e","0"] 0 "" 
+"--max-old-space-size=100" ["-e","0"] 0 "" 
+"--max_old_space_size=100" ["-e","0"] 0 "" 
+"--stack-trace-limit=3" ["-e","0"] 0 "" 
+"--preserve-symlinks-main" ["-e","0"] 0 "" 
+"--no-addons" ["-e","0"] 0 "" 
+"--input-type=module" ["-e","0"] 0 "" 
+"--test-reporter=spec" ["-e","0"] 0 "" 
+"--test-isolation=none" ["-e","0"] 0 "" 
+"--no-node-snapshot" ["-e","0"] 0 "" 
+"--max-http-header-size 100" ["-e","0"] 0 "" 
+"--unhandled-rejections warn" ["-e","0"] 0 "" 
+"-C foo" ["-e","0"] 0 "" 
+"--require ./a.cjs --require=./b.cjs" ["-e","0"] 0 "a false 2\nb\n" 
+"--require ./b.cjs" ["-r","./a.cjs","-e","console.log(process.execArgv)"] 0 "b\na false 4\n[ '-r', './a.cjs', '-e', 'console.log(process.execArgv)' ]\n" 
+"--import ./b.cjs" ["--require","./a.cjs","-e","0"] 0 "a false 4\nb\n" 
+"--require ./b.cjs" ["a.cjs"] 0 "b\na true 0\n" 
+"--unhandled-rejections=none" ["--unhandled-rejections=strict","-e","Promise.reject(1)"] 1 "" 
+"--unhandled-rejections=none" ["-e","Promise.reject(1); console.log(\"ok\")"] 0 "ok\n" 
+"--stack-trace-limit=1" ["--stack-trace-limit=4","-p","Error.stackTraceLimit"] 0 "4\n" 
+"--no-warnings" ["--warnings","-e","process.emitWarning(\"x\")"] 0 "" 
+"--no-warnings" ["-p","[process.env.NODE_OPTIONS, process.execArgv.length]"] 0 "[ '--no-warnings', 2 ]\n" 
+"--require ./b.cjs" ["child.cjs"] 0 "b\nb\nspawned\nb\nforked 0\n" 
+"--require ./a.cjs" ["w.cjs"] 0 "a false 0\nmain [] true\na false 0\nplain [] false\nenv without [] true\nb\nenv other [] false\na false 0\nenv same [] false\na false 0\nexecArgv empty [] false\na false 2\nb\nexecArgv require [ '--require', './b.cjs' ] false\na false 0\nchanged env [] false\nb\nchanged env, execArgv [] false\n" 

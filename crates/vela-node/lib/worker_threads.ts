@@ -2,7 +2,7 @@
 
 import EventEmitter from 'node:events';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { childExecArgv, FrameSplitter, readFrames, told } from 'node:internal/channel';
+import { childExecArgv, FrameSplitter, readFrames, startupNodeOptions, told } from 'node:internal/channel';
 import { writeFileSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import type { Socket } from 'node:net';
@@ -221,6 +221,10 @@ export class Worker extends EventEmitter {
         : ObjectAssign({}, process.env);
 
     childEnv.__VELA_CHANNEL_FD = '3';
+    // As Node: a worker given an environment or options reads its own `NODE_OPTIONS`.
+    if (opts.execArgv === undefined && (opts.env === null || typeof opts.env !== 'object')) {
+      childEnv.__VELA_NODE_OPTIONS = startupNodeOptions();
+    }
     childEnv.__VELA_WORKER_THREAD_ID = String(this.threadId);
     childEnv.__VELA_SHARED = directory();
     childEnv.__VELA_TIME_ORIGIN = String(performance.timeOrigin);

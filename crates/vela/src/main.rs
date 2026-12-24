@@ -343,6 +343,7 @@ fn run_main() -> std::process::ExitCode {
     let direct = raw_args.first().is_some_and(|arg| arg != "help" && command.find_subcommand(arg).is_none());
     let explicit = raw_args.first().is_some_and(|arg| arg == "run");
     let invocation = &raw_args[usize::from(explicit)..];
+    let program = std::env::args().next().unwrap_or_else(|| "vela".into());
     if let [name, args @ ..] = invocation
         && (explicit || direct)
     {
@@ -352,7 +353,42 @@ fn run_main() -> std::process::ExitCode {
             Err(error) => return exit_from_result(Err(error), style),
         }
     }
-    let matches = command.try_get_matches().unwrap_or_else(|err| {
+    // Node reads NODE_OPTIONS first, with the direct command line's own parser, and the
+    // command line after it. A worker's is its parent's, which it was told apart from its
+    // environment. It goes for whatever runs a program in this process: `vela run file` and
+    // `vela repl` take what their own options have of it.
+    let repl = raw_args.first().is_some_and(|arg| arg == "repl");
+    let from_env = if raw_args.is_empty() || direct || explicit || repl {
+        let given = std::env::var_os("__VELA_NODE_OPTIONS").or_else(|| std::env::var_os("NODE_OPTIONS"));
+        let parser = Direct::augment_args(
+            clap::Command::new("flags").disable_help_flag(true).no_binary_name(true).args_override_self(true),
+        );
+        match given.map(|value| node_args::env_arguments(&value.to_string_lossy(), parser)) {
+            None => Vec::new(),
+            Some(Ok(arguments)) => arguments,
+            Some(Err(message)) => {
+                eprintln!("{program}: {message}");
+                return std::process::ExitCode::from(9);
+            }
+        }
+    } else {
+        Vec::new()
+    };
+    #[cfg(feature = "node")]
+    let run_env = if explicit || repl { run_exec_argv(&from_env) } else { Vec::new() };
+    #[cfg(not(feature = "node"))]
+    let run_env: Vec<String> = Vec::new();
+    let mut merged = vec![program.clone()];
+    if raw_args.is_empty() || direct {
+        merged.extend(from_env);
+        merged.extend(raw_args.iter().cloned());
+    } else {
+        merged.extend(raw_args.iter().cloned());
+        if explicit {
+            merged.splice(2..2, run_env.iter().cloned());
+        }
+    }
+    let matches = command.try_get_matches_from(merged).unwrap_or_else(|err| {
         if direct && err.use_stderr() {
             let _ = err.print();
             std::process::exit(9);
@@ -397,7 +433,10 @@ fn run_main() -> std::process::ExitCode {
             _ => None,
         };
         if let Some((runtime, parsed, file, args)) = startup {
-            if runtime.watch.enabled() {
+            // The supervisor's child reads the same NODE_OPTIONS, and a worker never
+            // watches.
+            let supervised = [watch::CHILD, "__VELA_WORKER_THREAD_ID"].iter().any(|name| std::env::var_os(name).is_some());
+            if runtime.watch.enabled() && !supervised {
                 return exit_from_result(runtime.watch.run(file, &raw_args, args), style);
             }
             if let Err(error) = runtime.load_env(parsed) {
@@ -407,7 +446,7 @@ fn run_main() -> std::process::ExitCode {
         }
     }
     let result = match cli.command {
-        Some(command) => run(command, lints, style, invocation),
+        Some(command) => run(command, lints, style, invocation, &run_env),
         None => run_node_compat(cli.direct, &raw_args, style),
     };
     exit_from_result(result, style)
@@ -560,7 +599,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     } else if let Some(file) = entry_file {
         file
     } else {
-        return repl::run(style);
+        return repl::run(style, &(direct.runtime.require, direct.runtime.import));
     };
 
     let mut rt = Rt::new();
@@ -688,14 +727,31 @@ fn run_exec_argv(invocation: &[String]) -> Vec<String> {
     options
 }
 
-fn run(command: Command, lints: LintConfig, style: Style, invocation: &[String]) -> Result<i32, Error> {
+fn run(
+    command: Command,
+    lints: LintConfig,
+    style: Style,
+    invocation: &[String],
+    env_options: &[String],
+) -> Result<i32, Error> {
     #[cfg(feature = "node")]
     let mut expose_internals = false;
     let mut heap_size = None;
     let mut preloads = (Vec::new(), Vec::new());
     let (compile, action) = match command {
         Command::X { args } => return package::binary(&args[0], &args[1..]),
-        Command::Repl => return repl::run(style),
+        Command::Repl => {
+            #[cfg(feature = "node")]
+            let preloads = {
+                let mut parser = Runtime::augment_args(node_args::loader_options());
+                let runtime = Runtime::from_arg_matches(&parser.try_get_matches_from_mut(env_options)?)?;
+                vela_node::set_node_flags(runtime.values());
+                (runtime.require, runtime.import)
+            };
+            #[cfg(not(feature = "node"))]
+            let preloads = (Vec::new(), Vec::new());
+            return repl::run(style, &preloads);
+        }
         Command::Run { compile, runtime, args } => {
             if runtime.check {
                 return check_syntax(Some(compile.file), None);

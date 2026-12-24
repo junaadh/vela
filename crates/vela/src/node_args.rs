@@ -105,6 +105,230 @@ fn unhandled_rejections_mode(value: &str) -> Result<String, String> {
     }
 }
 
+/// Node's `ParseNodeOptionsEnvVar`: a space separates, a double quote opens or closes a string
+/// (and is dropped), a backslash escapes the next character inside one. The errors end in a
+/// newline, as Node's do.
+pub fn split_node_options(value: &str) -> Result<Vec<String>, &'static str> {
+    let mut tokens: Vec<String> = Vec::new();
+    let mut quoted = false;
+    let mut fresh = true;
+    let mut chars = value.chars();
+    while let Some(mut c) = chars.next() {
+        if c == '\\' && quoted {
+            match chars.next() {
+                Some(escaped) => c = escaped,
+                None => return Err("invalid value for NODE_OPTIONS (invalid escape)\n"),
+            }
+        } else if c == ' ' && !quoted {
+            fresh = true;
+            continue;
+        } else if c == '"' {
+            quoted = !quoted;
+            continue;
+        }
+        if fresh {
+            tokens.push(c.to_string());
+        } else if let Some(last) = tokens.last_mut() {
+            last.push(c);
+        }
+        fresh = false;
+    }
+    if quoted {
+        return Err("invalid value for NODE_OPTIONS (unterminated string)\n");
+    }
+    Ok(tokens)
+}
+
+/// The ids of the options Node does not take from `NODE_OPTIONS` (its `kAllowedInEnvvar`
+/// marks the others), among those the direct command line has: what evaluates, checks,
+/// prints or tests instead of running a program, Vela's own `--errors`, `--env-file`, which
+/// Node reads before `NODE_OPTIONS`. `--stack-size` is V8's and not one of the few V8 options Node lets through.
+const NOT_IN_ENV: &[&str] = &[
+    "node_version", "eval", "print", "print_result", "check", "interactive", "test", "stack_size",
+    "env_file", "env_file_if_exists", "experimental_test_tag_filter", "expose_internals", "no_expose_internals",
+    "errors", "args",
+];
+
+/// The switches of Node's `process.allowedNodeEnvironmentFlags` (a `no-` form of one goes
+/// without saying). Those Vela does not have are accepted and ignored.
+const NODE_ENV_SWITCHES: &[&str] = &[
+    "abort-on-uncaught-exception", "addons", "allow-addons", "allow-child-process", "allow-ffi", "allow-fs-vfs",
+    "allow-inspector", "allow-net", "allow-openssl-store", "allow-wasi", "allow-worker", "async-context-frame",
+    "cpu-prof", "debug-arraybuffer-allocations", "deprecation", "disable-sigusr1", "disable-wasm-trap-handler",
+    "disallow-code-generation-from-strings", "enable-etw-stack-walking", "enable-fips",
+    "enable-fips-indicator-events", "enable-network-family-autoselection", "enable-source-maps", "entry-url",
+    "es-module-specifier-resolution", "experimental-abortcontroller", "experimental-addon-modules",
+    "experimental-bench", "experimental-detect-module", "experimental-dtls", "experimental-eventsource",
+    "experimental-fetch", "experimental-ffi", "experimental-global-customevent", "experimental-global-navigator",
+    "experimental-global-webcrypto", "experimental-import-meta-resolve", "experimental-import-text",
+    "experimental-json-modules", "experimental-modules", "experimental-print-required-tla", "experimental-quic",
+    "experimental-repl-await", "experimental-report", "experimental-require-module", "experimental-shadow-realm",
+    "experimental-specifier-resolution", "experimental-sqlite", "experimental-stream-iter",
+    "experimental-strip-types", "experimental-top-level-await", "experimental-vfs", "experimental-vm-modules",
+    "experimental-wasi-unstable-preview1", "experimental-wasm-modules", "experimental-web-worker",
+    "experimental-websocket", "experimental-webstorage", "experimental-worker", "expose-gc",
+    "extra-info-on-fatal-exception", "force-async-hooks-checks", "force-context-aware", "force-fips",
+    "force-node-api-uncaught-exceptions-policy", "frozen-intrinsics", "global-search-paths", "heap-prof",
+    "http-parser", "insecure-http-parser", "inspect", "inspect-brk", "inspect-wait",
+    "interpreted-frames-native-stack", "jitless", "max-heap-size", "max-old-space-size", "max-semi-space-size",
+    "napi-modules", "network-family-autoselection", "node-memory-debug", "node-snapshot", "openssl-legacy-provider",
+    "openssl-shared-config", "pending-deprecation", "perf-basic-prof", "perf-basic-prof-only-functions", "perf-prof",
+    "perf-prof-unwinding-info", "permission", "permission-audit", "preserve-symlinks", "preserve-symlinks-main",
+    "report-compact", "report-exclude-env", "report-exclude-network", "report-on-fatalerror", "report-on-signal",
+    "report-uncaught-exception", "require-module", "strip-types", "test-coverage-include-all", "test-only",
+    "test-randomize", "throw-deprecation", "tls-max-v1.2", "tls-max-v1.3", "tls-min-v1.0", "tls-min-v1.1",
+    "tls-min-v1.2", "tls-min-v1.3", "trace-deprecation", "trace-env", "trace-env-js-stack", "trace-env-native-stack",
+    "trace-events-enabled", "trace-exit", "trace-promises", "trace-sigint", "trace-sync-io", "trace-tls",
+    "trace-uncaught", "trace-warnings", "track-heap-objects", "use-bundled-ca", "use-env-proxy", "use-openssl-ca",
+    "use-system-ca", "verify-base-objects", "warnings", "watch", "watch-preserve-output", "webstorage",
+    "worker-snapshot", "zero-fill-buffers",
+];
+
+/// Those of them that limit what a program can do: ignoring one is not left unsaid.
+const UNPROTECTED: &[&str] = &["disallow-code-generation-from-strings", "frozen-intrinsics", "permission"];
+
+/// The options of the same set that take a value.
+const NODE_ENV_VALUES: &[&str] = &[
+    "allow-fs-read", "allow-fs-write", "bench-isolation", "bench-name-pattern", "bench-reporter",
+    "bench-reporter-destination", "bench-samples", "bench-warmup", "conditions", "cpu-prof-dir", "cpu-prof-interval",
+    "cpu-prof-name", "debug-port", "diagnostic-dir", "disable-proto", "disable-warning", "dns-result-order",
+    "experimental-loader", "experimental-package-map", "experimental-test-isolation", "heap-prof-dir",
+    "heap-prof-interval", "heap-prof-name", "heapsnapshot-near-heap-limit", "heapsnapshot-signal", "icu-data-dir",
+    "import", "input-type", "inspect-port", "inspect-publish-uid", "loader", "localstorage-file",
+    "max-http-header-size", "max-old-space-size-percentage", "network-family-autoselection-attempt-timeout",
+    "openssl-config", "redirect-warnings", "report-dir", "report-directory", "report-filename", "report-signal",
+    "require", "secure-heap", "secure-heap-min", "snapshot-blob", "stack-trace-limit", "test-coverage-branches",
+    "test-coverage-exclude", "test-coverage-functions", "test-coverage-include", "test-coverage-lines",
+    "test-global-setup", "test-isolation", "test-name-pattern", "test-random-seed", "test-reporter",
+    "test-reporter-destination", "test-rerun-failures", "test-shard", "test-skip-pattern", "title", "tls-cipher-list",
+    "tls-keylog", "trace-event-categories", "trace-event-file-pattern", "trace-require-module",
+    "unhandled-rejections", "use-largepages", "v8-pool-size", "watch-kill-signal", "watch-path",
+];
+
+/// How many of the tokens after `option`, which the command line does not have, belong to it:
+/// `None` if Node does not take it from `NODE_OPTIONS` either.
+fn ignored(option: &str, next: Option<&String>) -> Option<Result<usize, String>> {
+    let (name, joined) = match option.strip_prefix("--")?.split_once('=') {
+        Some((name, _)) => (name, true),
+        None => (&option[2..], false),
+    };
+    if NODE_ENV_VALUES.contains(&name) {
+        return Some(match next {
+            _ if joined => Ok(0),
+            Some(value) if !value.starts_with('-') => Ok(1),
+            _ => Err(format!("{option} requires an argument")),
+        });
+    }
+    let negated = name.strip_prefix("no-");
+    if UNPROTECTED.contains(&name) {
+        eprintln!("warning: --{name} in NODE_OPTIONS has no effect: the program runs without that protection");
+    }
+    if NODE_ENV_SWITCHES.contains(&name) || negated.is_some_and(|name| NODE_ENV_SWITCHES.contains(&name)) {
+        return Some(Ok(0));
+    }
+    negated
+        .is_some_and(|name| NODE_ENV_VALUES.contains(&name))
+        .then(|| Err(format!("{option} is an invalid negation because it is not a boolean option")))
+}
+
+/// Node reads `_` as `-` in the name of a long option.
+fn dashed(token: &str) -> String {
+    if !token.starts_with("--") {
+        return token.to_owned();
+    }
+    let (name, value) = token.split_at(token.find('=').unwrap_or(token.len()));
+    format!("{}{value}", name.replace('_', "-"))
+}
+
+/// Whether `token` (`--long`, `--long=value`, `-s`) names `arg`.
+fn names(arg: &clap::Arg, token: &str) -> bool {
+    if let Some(long) = token.strip_prefix("--") {
+        let long = long.split('=').next().unwrap_or(long);
+        let is = |name: &str| name == long;
+        arg.get_long().is_some_and(&is) || arg.get_all_aliases().is_some_and(|aliases| aliases.into_iter().any(&is))
+    } else {
+        token.chars().nth(1).is_some_and(|short| {
+            arg.get_short() == Some(short) || arg.get_all_short_aliases().is_some_and(|aliases| aliases.contains(&short))
+        })
+    }
+}
+
+fn first_line(error: &clap::Error) -> String {
+    let text = error.render().to_string();
+    text.lines().next().unwrap_or_default().trim_start_matches("error: ").to_owned()
+}
+
+/// The command-line spelling of what `NODE_OPTIONS` holds, to go before the real arguments.
+/// `parser` is the direct command line's own, so the one set of definitions says what is an
+/// option, what it takes and how it combines. Errors are Node's message, without the
+/// program name.
+pub fn env_arguments(value: &str, mut parser: clap::Command) -> Result<Vec<String>, String> {
+    let tokens = split_node_options(value).map_err(str::to_owned)?;
+    let mut accepted = Vec::new();
+    let mut at = 0;
+    while at < tokens.len() {
+        let token = &tokens[at];
+        at += 1;
+        // Node stops reading at a script or the lone `-`, and says nothing of what follows.
+        if token != "--" && (token == "-" || !token.starts_with('-')) {
+            break;
+        }
+        let not_allowed = || {
+            // Node names a long option up to and with its `=`.
+            let end = token.find('=').filter(|_| token.starts_with("--")).map_or(token.len(), |equals| equals + 1);
+            format!("{} is not allowed in NODE_OPTIONS", &token[..end])
+        };
+        // Node takes no value attached to a short option.
+        if token == "--" || (!token.starts_with("--") && token.chars().count() != 2) {
+            return Err(not_allowed());
+        }
+        let spelling = dashed(token);
+        let found = parser
+            .get_arguments()
+            .find(|arg| names(arg, &spelling))
+            .map(|arg| {
+                let allowed = !NOT_IN_ENV.contains(&arg.get_id().as_str());
+                (allowed, arg.is_require_equals_set(), arg.get_id() == "unhandled_rejections")
+            });
+        let Some((allowed, require_equals, rejections)) = found else {
+            at += ignored(&spelling, tokens.get(at)).ok_or_else(not_allowed)??;
+            continue;
+        };
+        if !allowed {
+            return Err(not_allowed());
+        }
+        let token = &spelling;
+        let missing = || format!("{token} requires an argument");
+        let invalid = |error: &clap::Error| {
+            if rejections { "invalid value for --unhandled-rejections".to_owned() } else { first_line(error) }
+        };
+        // `--name=` with nothing after it is a missing value, unless the parser requires `=`.
+        if token.ends_with('=') && !require_equals {
+            return Err(missing());
+        }
+        let Err(alone) = parser.try_get_matches_from_mut([token]) else {
+            accepted.push(token.clone());
+            continue;
+        };
+        if token.contains('=') {
+            return Err(invalid(&alone));
+        }
+        // An option that takes a value, given separately: Node takes the next one for it,
+        // unless that is an option itself.
+        let Some(value) = tokens.get(at).filter(|value| !value.starts_with('-')) else {
+            return Err(missing());
+        };
+        at += 1;
+        // The command line may want the two joined.
+        let spelled = if require_equals { vec![format!("{token}={value}")] } else { vec![token.clone(), value.clone()] };
+        match parser.try_get_matches_from_mut(&spelled) {
+            Ok(_) => accepted.extend(spelled),
+            Err(error) => return Err(invalid(&error)),
+        }
+    }
+    Ok(accepted)
+}
+
 /// Common parser for preserving the spelling of forwarded options.
 #[cfg(feature = "node")]
 pub fn loader_options() -> clap::Command {

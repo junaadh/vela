@@ -439,14 +439,21 @@ fn a_switch_takes_a_value_and_ignores_it() {
 
 #[test]
 fn watch_restarts_after_a_dependency_changes() {
-    for flag in ["--watch", "--watch-path=."] {
+    // On the command line, then in NODE_OPTIONS, which the supervised program reads too.
+    for (flag, in_environment) in [("--watch", false), ("--watch-path=.", false), ("--watch", true), ("--watch-path=.", true)] {
         let dir = tempfile::tempdir().unwrap();
         let dep = dir.path().join("dep.mjs");
         fs::write(&dep, "console.log('one')").unwrap();
         fs::write(dir.path().join("main.mjs"), "import './dep.mjs'; console.log(process.execArgv.join(' '),process.argv.slice(2).join(' '));").unwrap();
-        let mut child = vela()
-            .current_dir(dir.path())
-            .args([flag, "--watch-preserve-output", "main.mjs", "--watch"])
+        let mut command = vela();
+        command.current_dir(dir.path()).env_remove("NODE_OPTIONS");
+        if in_environment {
+            command.env("NODE_OPTIONS", flag);
+        } else {
+            command.arg(flag);
+        }
+        let mut child = command
+            .args(["--watch-preserve-output", "main.mjs", "--watch"])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -480,6 +487,33 @@ fn watch_restarts_after_a_dependency_changes() {
             "{flag}: {first:?}, {restart:?}, {second:?}"
         );
     }
+}
+
+/// The expected output is Node's.
+#[test]
+fn node_options_are_read_as_node_reads_them() {
+    let output = vela().env_remove("NODE_OPTIONS").arg("tests/fixtures/node_options.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/node_options.txt"), "{output:?}");
+    assert_eq!(output.status.code(), Some(0));
+}
+
+/// `vela run` and `vela repl` run the program themselves.
+#[test]
+fn node_options_reach_run_and_the_repl() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("pre.cjs"), "console.log('pre')").unwrap();
+    fs::write(dir.path().join("main.cjs"), "console.log('main', process.execArgv.length)").unwrap();
+    let options = "--require ./pre.cjs --title=x --input-type=commonjs";
+    let output = vela().current_dir(dir.path()).env("NODE_OPTIONS", options).args(["run", "main.cjs"]).output().unwrap();
+    assert_eq!(output.stdout, b"pre\nmain 0\n", "{output:?}");
+    let output = vela()
+        .current_dir(dir.path())
+        .env("NODE_OPTIONS", options)
+        .arg("repl")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.stdout, b"pre\n", "{output:?}");
 }
 
 #[test]
