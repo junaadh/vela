@@ -5,7 +5,8 @@
 //! of them no longer passes. With `VELA_NODE_SUITE=report` it runs all of them, one at a
 //! time, and rewrites `passing.txt` and `tests/node/status.md` (passes and failures per
 //! module, and the commonest reasons). `VELA_NODE_SUITE=<substring>` runs only the tests
-//! whose names have it and prints each one's output. The reserved filter `flags`
+//! whose names have it and prints each one's output, `VELA_NODE_SUITE=failing:<substring>`
+//! those not in `passing.txt`, a line for each. The reserved filter `flags`
 //! measures tests with supported flags without rewriting the baseline.
 //!
 //! A test passes as it does under Node's tools/test.py: it exits with 0 (a test that
@@ -385,6 +386,24 @@ fn node_suite() {
             assert!(names.is_empty(), "{} of Node's tests no longer pass: {names:?}", names.len());
         }
         "report" | "flags" => report(&root, &suite, &vela, &scratch, &passing, mode == "flags"),
+        // The tests not in `passing.txt` whose names have what follows, a line for each.
+        wanting if wanting.starts_with("failing:") => {
+            let filter = &wanting["failing:".len()..];
+            let mut tests = all_tests(&suite);
+            tests.retain(|test| test.contains(filter) && !passing.contains(test));
+            let next = AtomicUsize::new(0);
+            std::thread::scope(|s| {
+                for worker in 0..worker_count() {
+                    let (next, tests, vela, suite, scratch) = (&next, &tests, &vela, &suite, &scratch);
+                    s.spawn(move || {
+                        while let Some(test) = tests.get(next.fetch_add(1, Ordering::Relaxed)) {
+                            let (outcome, _) = run_one(vela, suite, test, scratch, worker);
+                            println!("{test}: {}", format!("{outcome:?}").chars().take(300).collect::<String>());
+                        }
+                    });
+                }
+            });
+        }
         filter => {
             for test in all_tests(&suite).iter().filter(|test| test.contains(filter)) {
                 let (outcome, output) = run_one(&vela, &suite, test, &scratch, 0);
