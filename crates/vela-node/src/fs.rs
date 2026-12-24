@@ -102,6 +102,10 @@ fn mkdir(path: &str, mode: u32, recursive: bool) -> io::Result<Option<String>> {
 /// `uv_fs_copyfile`: `COPYFILE_EXCL` (1) refuses an existing destination. Cloning
 /// (`FICLONE`, `FICLONE_FORCE`) is what `std::fs::copy` does where the system can.
 fn copy_file(src: &str, dest: &str, mode: i32) -> io::Result<()> {
+    // libuv has no `COPYFILE_FICLONE_FORCE` on Apple's systems.
+    if cfg!(target_vendor = "apple") && mode & 4 != 0 {
+        return Err(io::Error::from_raw_os_error(libc::ENOSYS));
+    }
     if mode & 1 != 0 && std::fs::symlink_metadata(dest).is_ok() {
         return Err(io::Error::from_raw_os_error(17));
     }
@@ -310,9 +314,16 @@ fn register(registry: &mut Registry) -> Result<(), vela_host::RegistrationError>
     fs_call!(module, "readFileUtf8Fd", "read", |fd: f64| -> String {
         sys::read_to_end(fd as i32).map(utf8)
     });
-    fs_call!(module, "writeFileUtf8", "open", |path: String, data: String, flags: f64, mode: f64| -> () {
-        write_file(&path, data.as_bytes(), flags as i32, mode as u32)
-    });
+    // Node names the call that failed, which decides whether the error has the path.
+    module.function("writeFileUtf8", |cx: &mut Cx, path: String, data: String, flags: f64, mode: f64, ctx: Object| -> Result<Option<()>, Throw> {
+        let fd = match sys::open(&path, flags as i32, mode as u32) {
+            Ok(fd) => fd,
+            Err(error) => return checked(cx, ctx, Err(error), "open"),
+        };
+        let written = write_all(fd, data.as_bytes());
+        let closed = sys::close(fd);
+        checked(cx, ctx, written.and(closed), "write")
+    })?;
     fs_call!(module, "writeFile", "open", |path: String, data: Typed<u8>, flags: f64, mode: f64| -> () {
         write_file(&path, &data, flags as i32, mode as u32)
     });

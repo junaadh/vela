@@ -1524,6 +1524,20 @@ fn date_ranges_and_calendars_are_nodes() {
     }
 }
 
+/// `access` and `copyFile` modes, recursive `readdir` names and a failed write. The expected
+/// output is Node's.
+#[test]
+fn file_arguments_are_checked_as_node_does() {
+    fixture_agrees("fs_args", include_str!("fixtures/fs_args.txt"));
+}
+
+/// `process.stdout` sent to a file is a stream, and the console's lines keep their order with
+/// its writes. The expected output is Node's.
+#[test]
+fn stdout_to_a_file_is_a_stream() {
+    fixture_agrees("stdout_file", include_str!("fixtures/stdout_file.txt"));
+}
+
 /// A response body comes off the socket as it is read. The expected output is Node's.
 #[test]
 fn a_fetch_body_waits_for_its_reader() {

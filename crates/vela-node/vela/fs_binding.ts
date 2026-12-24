@@ -21,12 +21,17 @@ const {
   ErrorCaptureStackTrace,
   Float64Array,
   FunctionPrototypeCall,
+  MathTrunc,
   Number,
+  NumberIsFinite,
+  ObjectAssign,
+  RangeError,
   ObjectIs,
   ObjectSetPrototypeOf,
   Promise,
   PromisePrototypeThen,
   Symbol,
+  TypeError,
   TypedArrayPrototypeSet,
   Uint8Array,
 } = primordials;
@@ -235,11 +240,29 @@ function scatter(bytes: Uint8Array, buffers: ArrayBufferView[]): number {
   return at;
 }
 
+/**
+ * src/util.cc's GetValidFileMode, which `access` and `copyFile` check their `mode` with: none is
+ * 0, and a fraction goes.
+ */
+function fileMode(mode: unknown): number {
+  if (typeof mode !== 'number') {
+    if (mode === null || mode === undefined) return 0;
+    throw ObjectAssign(new TypeError('mode must be int32 or null/undefined'), { code: 'ERR_INVALID_ARG_TYPE' });
+  }
+  if (!NumberIsFinite(mode)) throw ObjectAssign(new RangeError('mode is out of range'), { code: 'ERR_OUT_OF_RANGE' });
+  const whole = MathTrunc(mode);
+  if (whole < 0 || whole > 7) {
+    throw ObjectAssign(new RangeError('mode is out of range: >= 0 && <= 7'), { code: 'ERR_OUT_OF_RANGE' });
+  }
+  return whole;
+}
+
 export function access(path: PathArg, mode: number): void;
 export function access(path: PathArg, mode: number, req: FSReqCallback<void>): void;
 export function access(path: PathArg, mode: number, req: UsePromises): Promise<void>;
 export function access(path: PathArg, mode: number, req?: Req<void>) {
   const p = pathString(path);
+  mode = fileMode(mode);
   return call(req, { syscall: 'access', path },
               (ctx) => host.access(p, mode, ctx), () => host.accessAsync(p, mode), nothing);
 }
@@ -662,6 +685,7 @@ export function copyFile(src: PathArg, dest: PathArg, mode: number, req: UseProm
 export function copyFile(src: PathArg, dest: PathArg, mode: number, req?: Req<void>) {
   const s = pathString(src);
   const d = pathString(dest);
+  mode = fileMode(mode);
   return call(req, { syscall: 'copyfile', path: src, dest },
               (ctx) => host.copyFile(s, d, mode, ctx), () => host.copyFileAsync(s, d, mode), nothing);
 }
@@ -689,7 +713,8 @@ export function writeFileUtf8(path: PathArg | number, data: string, flags: numbe
     return;
   }
   host.writeFileUtf8(pathString(path), data, flags, mode, ctx);
-  throwIfFailed(ctx, { syscall: ctx.syscall ?? 'open', path });
+  // Node names the path only when it could not be opened.
+  throwIfFailed(ctx, ctx.syscall === 'write' ? { syscall: 'write' } : { syscall: 'open', path });
 }
 
 export function internalModuleStat(path: PathArg): number {

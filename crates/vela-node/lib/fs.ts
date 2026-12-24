@@ -79,6 +79,7 @@ import {
 import {
   constants as fsUtilsConstants,
   collectRecursiveReaddirResult,
+  recursiveReaddirContext,
   copyObject,
   Dirent,
   getDirents,
@@ -119,7 +120,6 @@ import type {
   PathLike,
   ReadFileBufferOptions,
   ReaddirResult,
-  RecursiveReaddirContext,
   RmOptions,
   StatFs,
   StatsInstance,
@@ -1857,13 +1857,7 @@ function mkdirSync(path: PathLike, options?: MkdirOptions | Mode | null): string
 // Vela: the binding has no `readdirRecursive`; this is the walk Node runs under the
 // permission model (its readdirRecursiveWithPermissionModel), directory by directory.
 function readdirRecursive(basePath: ValidatedPath, options: ReaddirOptions, callback: ReaddirCallback): void {
-  const { encoding } = options;
-  const context: RecursiveReaddirContext = {
-    withFileTypes: !!options.withFileTypes,
-    results: [],
-    dirs: [basePath],
-    prefixes: [''],
-  };
+  const context = recursiveReaddirContext(basePath, !!options.withFileTypes, options.encoding);
 
   let i = 0;
 
@@ -1895,7 +1889,7 @@ function readdirRecursive(basePath: ValidatedPath, options: ReaddirOptions, call
       }
     };
 
-    binding.readdir(path, encoding, true, req);
+    binding.readdir(path, 'utf8', true, req);
   }
 
   read(context.dirs[i], context.prefixes[i++]);
@@ -1909,16 +1903,10 @@ function readdirRecursive(basePath: ValidatedPath, options: ReaddirOptions, call
  * @returns {string[] | Buffer[] | Dirent[]}
  */
 function readdirSyncRecursive(basePath: ValidatedPath, options: ReaddirOptions): ReaddirEntries {
-  const withFileTypes = !!options.withFileTypes;
-  const context: RecursiveReaddirContext = {
-    withFileTypes,
-    results: [],
-    dirs: [basePath],
-    prefixes: [''],
-  };
+  const context = recursiveReaddirContext(basePath, !!options.withFileTypes, options.encoding);
   for (let i = 0; i < context.dirs.length; i++) {
     const dir = context.dirs[i];
-    const result = binding.readdir(dir, options.encoding, true);
+    const result = binding.readdir(dir, 'utf8', true);
     collectRecursiveReaddirResult(dir, context.prefixes[i], result, context);
   }
   return context.results;

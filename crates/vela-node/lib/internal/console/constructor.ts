@@ -41,6 +41,7 @@ const {
 } = primordials;
 
 import { trace, nodeTraceEventCategory, kTraceCount } from 'node:internal/trace_events';
+import { writeConsoleDirectly } from 'node:internal/process/stdio';
 import { codes, isStackOverflowError } from 'node:internal/errors';
 import {
   validateArray,
@@ -111,6 +112,8 @@ const kWriteToConsole = Symbol('kWriteToConsole');
 const kBindProperties = Symbol('kBindProperties');
 const kBindStreamsEager = Symbol('kBindStreamsEager');
 const kBindStreamsLazy = Symbol('kBindStreamsLazy');
+// Vela: the global console's way past the stream of a file (`internal/process/stdio`).
+const kWriteDirectly = Symbol('kWriteDirectly');
 const kUseStdout = Symbol('kUseStdout');
 const kUseStderr = Symbol('kUseStderr');
 const kGroupIndentationString = Symbol('kGroupIndentationString');
@@ -203,6 +206,7 @@ export interface Console extends ConsoleMethods {
   [kGroupIndentationString]: string;
   [kBindStreamsEager](stdout: ConsoleStream, stderr: ConsoleStream): void;
   [kBindStreamsLazy](object: ConsoleStreamSource): void;
+  [kWriteDirectly]?: (useStdout: boolean, text: string) => boolean;
   [kBindProperties](ignoreErrors: unknown, colorMode: ColorMode, groupIndentation?: number): void;
   [kWriteToConsole](streamSymbol: ConsoleStreamChoice, string: string): boolean | undefined;
   [kGetInspectOptions](stream: ConsoleStream): InspectOptions;
@@ -374,6 +378,12 @@ ObjectDefineProperties(Console.prototype, {
           },
           set(value: ConsoleStream): void { stderr = value; },
         },
+        [kWriteDirectly]: {
+          __proto__: null,
+          ...consolePropAttributes,
+          value: object !== process ? undefined : (useStdout: boolean, text: string): boolean =>
+            writeConsoleDirectly(useStdout, useStdout ? stdout : stderr, text),
+        },
       });
     }),
   },
@@ -439,9 +449,6 @@ ObjectDefineProperties(Console.prototype, {
       const groupIndent = this[kGroupIndentationString];
 
       const useStdout = streamSymbol === kUseStdout;
-      const stream = useStdout ? this._stdout : this._stderr;
-      const errorHandler = useStdout ?
-        this._stdoutErrorHandler : this._stderrErrorHandler;
 
       if (groupIndent.length !== 0) {
         if (StringPrototypeIncludes(string, '\n')) {
@@ -450,6 +457,14 @@ ObjectDefineProperties(Console.prototype, {
         string = groupIndent + string;
       }
       string += '\n';
+
+      // Vela: before the stream is asked for, which would make it.
+      const direct = this[kWriteDirectly];
+      if (direct !== undefined && direct(useStdout, string)) return;
+
+      const stream = useStdout ? this._stdout : this._stderr;
+      const errorHandler = useStdout ?
+        this._stdoutErrorHandler : this._stderrErrorHandler;
 
       if (ignoreErrors === false) return stream.write(string);
 

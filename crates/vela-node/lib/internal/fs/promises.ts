@@ -21,6 +21,7 @@ import {
 import {
   constants as fsUtilsConstants,
   collectRecursiveReaddirResult,
+  recursiveReaddirContext,
   copyObject,
   getDirents,
   getOptions,
@@ -56,7 +57,6 @@ import type {
   PathLike,
   ReadFileBufferOptions,
   ReaddirResult,
-  RecursiveReaddirContext,
   RmOptions,
   StatFs,
   StatsInstance,
@@ -1166,17 +1166,11 @@ async function readdirRecursive(
   basePath: ValidatedPath,
   options: ReaddirOptions,
 ): Promise<(Dirent | string | Buffer)[]> {
-  const { encoding } = options;
-  const context: RecursiveReaddirContext = {
-    withFileTypes: !!options.withFileTypes,
-    results: [],
-    dirs: [basePath],
-    prefixes: [''],
-  };
+  const context = recursiveReaddirContext(basePath, !!options.withFileTypes, options.encoding);
   for (let i = 0; i < context.dirs.length; i++) {
     const dir = context.dirs[i];
     const result = await PromisePrototypeThen(
-      binding.readdir(dir, encoding, true, kUsePromises),
+      binding.readdir(dir, 'utf8', true, kUsePromises),
       undefined,
       handleErrorFromBinding,
     );

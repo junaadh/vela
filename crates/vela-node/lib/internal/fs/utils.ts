@@ -408,9 +408,27 @@ function getDirent(path: ValidatedPath, name: DirentName, type: number,
 /** What a recursive readdir collects as it goes. */
 export interface RecursiveReaddirContext {
   withFileTypes: boolean;
+  /** How the names are given, unless as strings of UTF-8: the folders are read as those. */
+  encoding: string | undefined;
   results: (DirentName | Dirent)[];
   dirs: ValidatedPath[];
   prefixes: string[];
+}
+
+function encodedName(name: string, encoding: string): DirentName {
+  const bytes = Buffer.from(name);
+  return encoding === 'buffer' ? bytes : bytes.toString(encoding);
+}
+
+/** A walk of `basePath` that gives names in `encoding`. */
+function recursiveReaddirContext(basePath: ValidatedPath, withFileTypes: boolean, encoding: unknown): RecursiveReaddirContext {
+  return {
+    withFileTypes,
+    encoding: encoding == null || encoding === 'utf8' || encoding === 'utf-8' ? undefined : encoding as string,
+    results: [],
+    dirs: [basePath],
+    prefixes: [''],
+  };
 }
 
 /**
@@ -426,17 +444,19 @@ function collectRecursiveReaddirResult(dir: ValidatedPath, prefix: string,
                                        context: RecursiveReaddirContext): void {
   const { length } = names;
   for (let i = 0; i < length; i++) {
-    const name = names[i];
+    const name = names[i] as string;
     const relative = prefix === '' ? name : `${prefix}${pathModule.sep}${name}`;
+    const { encoding } = context;
     let isDirectory;
     if (context.withFileTypes) {
-      const dirent = getDirent(dir, name, types[i]);
+      const parent = encoding === 'buffer' && prefix !== '' ? Buffer.from(`${dir}`) : dir;
+      const dirent = getDirent(parent, encoding === undefined ? name : encodedName(name, encoding), types[i]);
       ArrayPrototypePush(context.results, dirent);
       // https://github.com/nodejs/node/issues/52663
       isDirectory = dirent.isDirectory() ||
         (dirent.isSymbolicLink() && binding.internalModuleStat(pathModule.join(`${dir}`, `${name}`)) === 1);
     } else {
-      ArrayPrototypePush(context.results, relative);
+      ArrayPrototypePush(context.results, encoding === undefined ? relative : encodedName(relative, encoding));
       const type = types[i];
       isDirectory = type === UV_DIRENT_DIR ||
         ((type === UV_DIRENT_LINK || type === UV_DIRENT_UNKNOWN) &&
@@ -1405,6 +1425,7 @@ const DeprecatedStats = deprecate(Stats, 'fs.Stats constructor is deprecated.', 
 
 const utils = {
   collectRecursiveReaddirResult,
+  recursiveReaddirContext,
   constants,
   assertEncoding,
   BigIntStats,  // for testing
@@ -1453,6 +1474,7 @@ export type {
 };
 export {
   collectRecursiveReaddirResult,
+  recursiveReaddirContext,
   constants,
   assertEncoding,
   BigIntStats,

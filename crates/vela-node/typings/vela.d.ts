@@ -566,7 +566,6 @@ declare module 'vela:node/fs' {
   export function readFileUtf8Fd(fd: number, ctx: VelaUVContext): string | undefined;
   export function readFileUtf8FdAsync(fd: number): Promise<Outcome<string>>;
   export function writeFileUtf8(path: string, data: string, flags: number, mode: number, ctx: VelaUVContext): void;
-  export function writeFileUtf8Async(path: string, data: string, flags: number, mode: number): Promise<Outcome<void>>;
   export function writeFile(path: string, data: Uint8Array, flags: number, mode: number, ctx: VelaUVContext): void;
   export function writeFileAsync(path: string, data: Uint8Array, flags: number, mode: number): Promise<Outcome<void>>;
   export function writeFileUtf8Fd(fd: number, data: string, ctx: VelaUVContext): void;
@@ -1270,3 +1269,4 @@ declare module 'vela:node/fs_watch' {
   export function next(id: number): Promise<string[]>;
   export function stop(id: number): void;
 }
+

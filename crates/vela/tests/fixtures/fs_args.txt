@@ -1,0 +1,81 @@
+access r TypeError ERR_INVALID_ARG_TYPE mode must be int32 or null/undefined
+copy r TypeError ERR_INVALID_ARG_TYPE mode must be int32 or null/undefined
+access callback r TypeError ERR_INVALID_ARG_TYPE mode must be int32 or null/undefined
+promise TypeError ERR_INVALID_ARG_TYPE mode must be int32 or null/undefined
+access [object Object] TypeError ERR_INVALID_ARG_TYPE mode must be int32 or null/undefined
+copy [object Object] TypeError ERR_INVALID_ARG_TYPE mode must be int32 or null/undefined
+access callback [object Object] TypeError ERR_INVALID_ARG_TYPE mode must be int32 or null/undefined
+promise TypeError ERR_INVALID_ARG_TYPE mode must be int32 or null/undefined
+access true TypeError ERR_INVALID_ARG_TYPE mode must be int32 or null/undefined
+copy true TypeError ERR_INVALID_ARG_TYPE mode must be int32 or null/undefined
+access callback true TypeError ERR_INVALID_ARG_TYPE mode must be int32 or null/undefined
+promise TypeError ERR_INVALID_ARG_TYPE mode must be int32 or null/undefined
+access 2 TypeError ERR_INVALID_ARG_TYPE mode must be int32 or null/undefined
+copy 2 TypeError ERR_INVALID_ARG_TYPE mode must be int32 or null/undefined
+access callback 2 TypeError ERR_INVALID_ARG_TYPE mode must be int32 or null/undefined
+promise TypeError ERR_INVALID_ARG_TYPE mode must be int32 or null/undefined
+access -1 RangeError ERR_OUT_OF_RANGE mode is out of range: >= 0 && <= 7
+copy -1 RangeError ERR_OUT_OF_RANGE mode is out of range: >= 0 && <= 7
+access callback -1 RangeError ERR_OUT_OF_RANGE mode is out of range: >= 0 && <= 7
+promise RangeError ERR_OUT_OF_RANGE mode is out of range: >= 0 && <= 7
+access -1.5 RangeError ERR_OUT_OF_RANGE mode is out of range: >= 0 && <= 7
+copy -1.5 RangeError ERR_OUT_OF_RANGE mode is out of range: >= 0 && <= 7
+access callback -1.5 RangeError ERR_OUT_OF_RANGE mode is out of range: >= 0 && <= 7
+promise RangeError ERR_OUT_OF_RANGE mode is out of range: >= 0 && <= 7
+access -0.5 ok
+copy -0.5 ok
+access callback -0.5 ok
+promise ok
+access 1.5 Error EACCES EACCES: permission denied, access 'file'
+copy 1.5 ok
+access callback 1.5 ok
+promise Error EACCES EACCES: permission denied, access 'file'
+access 7.9 Error EACCES EACCES: permission denied, access 'file'
+copy 7.9 Error ENOSYS ENOSYS: function not implemented, copyfile 'file' -> 'copy'
+access callback 7.9 ok
+promise Error EACCES EACCES: permission denied, access 'file'
+access 8 RangeError ERR_OUT_OF_RANGE mode is out of range: >= 0 && <= 7
+copy 8 RangeError ERR_OUT_OF_RANGE mode is out of range: >= 0 && <= 7
+access callback 8 RangeError ERR_OUT_OF_RANGE mode is out of range: >= 0 && <= 7
+promise RangeError ERR_OUT_OF_RANGE mode is out of range: >= 0 && <= 7
+access 4294967297 RangeError ERR_OUT_OF_RANGE mode is out of range: >= 0 && <= 7
+copy 4294967297 RangeError ERR_OUT_OF_RANGE mode is out of range: >= 0 && <= 7
+access callback 4294967297 RangeError ERR_OUT_OF_RANGE mode is out of range: >= 0 && <= 7
+promise RangeError ERR_OUT_OF_RANGE mode is out of range: >= 0 && <= 7
+access NaN RangeError ERR_OUT_OF_RANGE mode is out of range
+copy NaN RangeError ERR_OUT_OF_RANGE mode is out of range
+access callback NaN RangeError ERR_OUT_OF_RANGE mode is out of range
+promise RangeError ERR_OUT_OF_RANGE mode is out of range
+access Infinity RangeError ERR_OUT_OF_RANGE mode is out of range
+copy Infinity RangeError ERR_OUT_OF_RANGE mode is out of range
+access callback Infinity RangeError ERR_OUT_OF_RANGE mode is out of range
+promise RangeError ERR_OUT_OF_RANGE mode is out of range
+access null ok
+copy null ok
+access callback null ok
+promise ok
+access undefined ok
+copy undefined ok
+access callback undefined ok
+promise ok
+access 4 ok
+copy 4 Error ENOSYS ENOSYS: function not implemented, copyfile 'file' -> 'copy'
+access callback 4 ok
+promise ok
+utf8 [ 'a', 'a/b', 'a/b/c' ]
+utf8 [ 'a', 'a/b', 'a/b/c' ]
+utf8 [ 'a', 'a/b', 'a/b/c' ]
+buffer [ <Buffer 61>, <Buffer 61 2f 62>, <Buffer 61 2f 62 2f 63> ]
+buffer [ <Buffer 61>, <Buffer 61 2f 62>, <Buffer 61 2f 62 2f 63> ]
+buffer [ <Buffer 61>, <Buffer 61 2f 62>, <Buffer 61 2f 62 2f 63> ]
+hex [ '61', '612f62', '612f622f63' ]
+hex [ '61', '612f62', '612f622f63' ]
+hex [ '61', '612f62', '612f622f63' ]
+base64 [ 'YQ==', 'YS9i', 'YS9iL2M=' ]
+base64 [ 'YQ==', 'YS9i', 'YS9iL2M=' ]
+base64 [ 'YQ==', 'YS9i', 'YS9iL2M=' ]
+<Buffer 61> tree false
+<Buffer 62> tree/a true
+<Buffer 63> tree/a/b true
+EFBIG: file too large, write
+missing Error ENOENT ENOENT: no such file or directory, open 'none/file'

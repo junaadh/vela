@@ -1466,8 +1466,20 @@ Writable.prototype[SymbolAsyncDispose] = async function(this: Writable): Promise
   );
 };
 
+// What decides whether a chunk would go through at once, and how the bits are when a string would.
+const kBusyBits = kObjectMode | kErrored | kConstructed | kDestroyed | kEnding | kNeedDrain | kWriting |
+  kCorked | kBuffered | kDecodeStrings | kDefaultUTF8Encoding;
+const kIdleBits = kConstructed | kDecodeStrings | kDefaultUTF8Encoding;
+
+/** Vela: whether a UTF-8 string given to `stream` now would reach `_write` at once, as bytes. */
+function isIdle(stream: WritableBase): boolean {
+  const state = stream._writableState;
+  return (state[kState] & kBusyBits) === kIdleBits && state.length === 0;
+}
+
 export default Writable;
 export {
+  isIdle,
   Writable,
   WritableState,
   writeKnownBuffer,

@@ -15,7 +15,7 @@ import { UVException } from 'node:internal/errors';
 import { defineLazyProperties, isError } from 'node:internal/util';
 import { cpuUsage, exit, hrtime, hrtimeBigInt, kill, kNoFailure, memoryUsage, reallyExit, resourceUsage, threadCpuUsage } from 'node:internal/process/per_thread';
 import { startListeningIfSignal, stopListeningIfSignal } from 'node:internal/process/signal';
-import { StdioWriteStream } from 'node:internal/process/stdio';
+import { getStderr, getStdout, type StdioStream } from 'node:internal/process/stdio';
 import { setHost as setLoaderHost } from 'node:internal/modules/cjs/loader';
 import { emitWarning, onWarning } from 'node:internal/process/warning';
 import { parseFileMode, validateInteger, validateString } from 'node:internal/validators';
@@ -420,10 +420,8 @@ if (getOptionValue('--expose-gc')) {
   });
 }
 
-// Node's is_main_thread.js: the streams are made the first time they are asked for.
-let stdout: StdioWriteStream | undefined;
-let stderr: StdioWriteStream | undefined;
-function defineStream(name: string, getter: () => StdioWriteStream): void {
+// Node's is_main_thread.js (`internal/process/stdio` makes the streams).
+function defineStream(name: string, getter: () => StdioStream): void {
   ObjectDefineProperty(process, name, {
     __proto__: null,
     configurable: true,
@@ -431,12 +429,8 @@ function defineStream(name: string, getter: () => StdioWriteStream): void {
     get: getter,
   });
 }
-defineStream('stdout', function getStdout(): StdioWriteStream {
-  return stdout ??= new StdioWriteStream(1);
-});
-defineStream('stderr', function getStderr(): StdioWriteStream {
-  return stderr ??= new StdioWriteStream(2);
-});
+defineStream('stdout', getStdout);
+defineStream('stderr', getStderr);
 let stdin: unknown;
 ObjectDefineProperty(process, 'stdin', {
   __proto__: null,
