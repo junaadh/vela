@@ -184,6 +184,89 @@ pub enum StartPredicate {
     /// The regex is anchored to the start of the line/string.
     /// This avoids string searching entirely and only tries matching at the beginning.
     StartAnchored,
+
+    /// Vela: the code units a match may start with, and whether only at the start.
+    #[cfg(feature = "utf16")]
+    Units(Box<StartUnits>),
+}
+
+/// Vela: where in a string of code units a match can start.
+#[cfg(feature = "utf16")]
+#[derive(Debug, Clone)]
+pub struct StartUnits {
+    /// A bit for each unit below 256 that may start one.
+    pub low: [u64; 4],
+    /// Whether one from 256 on may.
+    pub others: bool,
+    /// Whether a match can only be at the start of the string.
+    pub anchored: bool,
+    /// The units, when they are one to three, all below 256.
+    few: Option<[u16; 3]>,
+}
+
+#[cfg(feature = "utf16")]
+impl StartUnits {
+    pub const NONE: StartUnits = StartUnits { low: [0; 4], others: false, anchored: false, few: None };
+    /// No unit is ruled out, and the match may take none at all.
+    pub const ANY: StartUnits = StartUnits { low: [!0; 4], others: true, anchored: false, few: None };
+
+    /// Adds the code points from `first` to `last`, as the units they start with.
+    pub fn add(&mut self, first: u32, last: u32) {
+        for c in first..=last.min(255) {
+            self.low[(c / 64) as usize] |= 1 << (c % 64);
+        }
+        // One past the BMP starts with a surrogate, which is one of the others too.
+        self.others |= last > 255;
+    }
+
+    pub fn is_any(&self) -> bool {
+        self.others && self.low == [!0; 4]
+    }
+
+    /// Picks the units out, if few.
+    pub fn settle(&mut self) {
+        let count: u32 = self.low.iter().map(|bits| bits.count_ones()).sum();
+        if !self.others && (1..=3).contains(&count) {
+            let mut units = (0..256).filter(|&unit| self.contains(unit));
+            if let Some(first) = units.next() {
+                let second = units.next().unwrap_or(first);
+                self.few = Some([first, second, units.next().unwrap_or(first)]);
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn contains(&self, unit: u16) -> bool {
+        if unit < 256 {
+            self.low[usize::from(unit / 64)] & (1 << (unit % 64)) != 0
+        } else {
+            self.others
+        }
+    }
+
+    /// The first place at or after `from` where a match of `text` can start, `None` if there
+    /// is none. A place past the end is left to the engine.
+    pub fn find(&self, text: &[u16], from: usize) -> Option<usize> {
+        let Some(rest) = text.get(from..) else { return Some(from) };
+        if self.anchored {
+            let possible = self.is_any() || rest.first().is_some_and(|&unit| self.contains(unit));
+            return (from == 0 && possible).then_some(0);
+        }
+        let at = match self.few {
+            Some([a, b, c]) => {
+                let is = |unit: u16| (unit == a) | (unit == b) | (unit == c);
+                // Blocks without a branch inside, which the compiler makes vector code of.
+                let skipped = rest
+                    .chunks_exact(16)
+                    .take_while(|chunk| !chunk.iter().fold(false, |found, &unit| found | is(unit)))
+                    .count()
+                    * 16;
+                skipped + rest[skipped..].iter().position(|&unit| is(unit))?
+            }
+            None => rest.iter().position(|&unit| self.contains(unit))?,
+        };
+        Some(from + at)
+    }
 }
 
 /// Vela: a bracket, with the answers for the code points below 256.

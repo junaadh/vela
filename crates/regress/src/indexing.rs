@@ -2,6 +2,8 @@ use crate::bytesearch;
 use crate::cursor::Direction;
 use crate::matchers::{self, CharProperties};
 #[cfg(feature = "utf16")]
+use crate::insn::StartUnits;
+#[cfg(feature = "utf16")]
 use crate::position::IndexPosition;
 use crate::position::{DefPosition, PositionType};
 use crate::util::{is_utf8_continuation, utf8_w2, utf8_w3, utf8_w4};
@@ -86,6 +88,26 @@ where
 
     // Like next_right, but does not decode the element.
     fn next_right_pos(&self, pos: Self::Position) -> Option<Self::Position>;
+
+    /// Vela: whether \p pos is between the two halves of a surrogate pair. A search may start
+    /// there, as V8's does, but no character is on either side of it.
+    #[inline(always)]
+    fn splits_pair(&self, _pos: Self::Position) -> bool {
+        false
+    }
+
+    /// Vela: the next place to try a match at.
+    #[inline(always)]
+    fn next_start_pos(&self, pos: Self::Position) -> Option<Self::Position> {
+        self.next_right_pos(pos)
+    }
+
+    /// Vela: the first place from \p pos where one of \p units is, or None if there is none.
+    #[cfg(feature = "utf16")]
+    #[inline(always)]
+    fn next_start_unit(&self, pos: Self::Position, _units: &StartUnits) -> Option<Self::Position> {
+        Some(pos)
+    }
 
     // Like next_left, but does not decode the element.
     fn next_left_pos(&self, pos: Self::Position) -> Option<Self::Position>;
@@ -904,6 +926,25 @@ impl<'a> InputIndexer for Utf16Input<'a> {
     const CODE_UNITS_ARE_BYTES: bool = false;
 
     #[inline(always)]
+    fn splits_pair(&self, pos: Self::Position) -> bool {
+        let at = self.pos_to_offset(pos);
+        self.input.get(at).is_some_and(|&unit| Self::is_low_surrogate(unit))
+            && at > 0
+            && Self::is_high_surrogate(self.input[at - 1])
+    }
+
+    #[inline(always)]
+    fn next_start_pos(&self, pos: Self::Position) -> Option<Self::Position> {
+        self.try_move_right(pos, 1)
+    }
+
+    #[inline(always)]
+    fn next_start_unit(&self, pos: Self::Position, units: &StartUnits) -> Option<Self::Position> {
+        let at = self.pos_to_offset(pos);
+        self.try_move_right(pos, units.find(self.input, at)? - at)
+    }
+
+    #[inline(always)]
     fn unicode(&self) -> bool {
         self.unicode
     }
@@ -925,6 +966,9 @@ impl<'a> InputIndexer for Utf16Input<'a> {
     #[inline(always)]
     fn next_right(&self, pos: &mut Self::Position) -> Option<Self::Element> {
         let u1 = self.input.get(self.pos_to_offset(*pos)).copied()?;
+        if Self::is_low_surrogate(u1) && self.splits_pair(*pos) {
+            return None;
+        }
         *pos += 1;
 
         // If the code unit is not a high surrogate, it is not the start of a surrogate pair.
@@ -953,6 +997,9 @@ impl<'a> InputIndexer for Utf16Input<'a> {
         }
 
         let u2 = self.input.get(self.pos_to_offset(*pos - 1)).copied()?;
+        if Self::is_high_surrogate(u2) && self.splits_pair(*pos) {
+            return None;
+        }
         *pos -= 1;
 
         // If the code unit is not a low surrogate, it is not the end of a surrogate pair.
@@ -1149,6 +1196,12 @@ impl<'a> InputIndexer for Ucs2Input<'a> {
     type CharProps = matchers::Utf16CharProperties;
     const CODE_UNITS_ARE_BYTES: bool = false;
     const ONE_UNIT: bool = true;
+
+    #[inline(always)]
+    fn next_start_unit(&self, pos: Self::Position, units: &StartUnits) -> Option<Self::Position> {
+        let at = self.pos_to_offset(pos);
+        self.try_move_right(pos, units.find(self.input, at)? - at)
+    }
 
     #[inline(always)]
     fn unicode(&self) -> bool {

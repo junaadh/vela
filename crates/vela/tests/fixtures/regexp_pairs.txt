@@ -1,0 +1,22 @@
+/(?:(b?)?)*\[/                     kkkk null
+/(?:(b?)?)*\[/                     bbbbbbbb null
+/(?:(([^a]b:)?)?)*\[/              kkk kkkk kkkkkkkkk k null
+/(?:(([^a]b:)?)?)*/                kkk [0,"",null,null]
+/(?:(?:(?:b)?)?)*c/                kkk null
+/(?:(?:b)?)*c/                     kkk null
+/(?:(b)?)*c/                       kkk null
+/(?:(?:b?)?)*c/                    k null
+/(?:(?:(?:b)?)?)*c/                k null
+/(?:(?:(?:b)?)?)+c/                k null
+/(?:(?:b?)*)*c/                    k null
+/(?:(?:b?)*)*c/                    bbbbbbbbbbbb null
+/((b?)+)+c/                        k null
+/(?:(?:bx?)?)*c/                   k null
+/😀/                               a😀b [1,"😀"]
+/[😀]/                             a😀b [1,"\ud83d"]
+/😀/u                              a😀b [1,"😀"]
+/^😀$/                             😀 [0,"😀"]
+/x|😀+/                            😀😀 [0,"😀"]
+1 3
+null 1
+[ 0, 2, 2 ]

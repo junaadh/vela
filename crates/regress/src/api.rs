@@ -3,6 +3,8 @@ use crate::emit;
 use crate::exec;
 use crate::indexing;
 use crate::insn::CompiledRegex;
+#[cfg(feature = "utf16")]
+use crate::insn::StartPredicate;
 use crate::optimizer;
 use crate::parse;
 use crate::types::MAX_CAPTURE_GROUPS;
@@ -433,6 +435,39 @@ impl Regex {
         Ok(Regex { cr })
     }
 
+    /// Vela: of a pattern in UTF-16. Without `u` or `v` its characters are code units, but
+    /// for those of a group's name; a lone surrogate stands for itself.
+    #[cfg(feature = "utf16")]
+    pub fn from_utf16<F: Into<Flags>>(pattern: &[u16], flags: F) -> Result<Regex, Error> {
+        let flags = flags.into();
+        let whole = flags.unicode || flags.unicode_sets;
+        let mut points: Vec<u32> = Vec::with_capacity(pattern.len());
+        let (mut in_class, mut in_name) = (false, false);
+        let mut at = 0;
+        for point in char::decode_utf16(pattern.iter().copied()) {
+            let point = point.map_or_else(|lone| u32::from(lone.unpaired_surrogate()), u32::from);
+            let rest = &pattern[at..];
+            at += if point > 0xFFFF { 2 } else { 1 };
+            let opens = |text: &[u8]| rest.len() >= text.len() && rest.iter().zip(text).all(|(&a, &b)| a == u16::from(b));
+            // An escaped character opens and closes nothing: `points` ends in an odd number of `\`.
+            let escaped = points.iter().rev().take_while(|&&point| point == u32::from(b'\\')).count() % 2 == 1;
+            match u8::try_from(point) {
+                Ok(b'[') if !escaped && !in_name => in_class = true,
+                Ok(b']') if !escaped => in_class = false,
+                Ok(b'(') if !escaped && !in_class => in_name = opens(b"(?<") && !opens(b"(?<=") && !opens(b"(?<!"),
+                Ok(b'k') if escaped && !in_class => in_name = opens(b"k<"),
+                Ok(b'>') => in_name = false,
+                _ => {}
+            }
+            if point > 0xFFFF && !whole && !in_name {
+                points.extend(rest[..2].iter().map(|&unit| u32::from(unit)));
+            } else {
+                points.push(point);
+            }
+        }
+        Self::from_unicode(points.iter().copied(), flags)
+    }
+
     /// Searches `text` to find the first match.
     pub fn find(&self, text: &str) -> Option<Match> {
         self.find_iter(text).next()
@@ -497,6 +532,15 @@ impl Regex {
         backends::find(self, text, start)
     }
 
+    /// Vela: where a search of `text` from `start` can first match, `None` if nowhere.
+    #[cfg(feature = "utf16")]
+    fn first_start(&self, text: &[u16], start: usize) -> Option<usize> {
+        match &self.cr.start_pred {
+            StartPredicate::Units(units) => units.find(text, start),
+            _ => Some(start),
+        }
+    }
+
     /// Returns an iterator for matches found in 'text' starting at index `start`.
     #[cfg(feature = "utf16")]
     pub fn find_from_utf16<'r, 't>(
@@ -506,13 +550,12 @@ impl Regex {
     ) -> exec::Matches<super::classicalbacktrack::BacktrackExecutor<'r, indexing::Utf16Input<'t>>>
     {
         let input = Utf16Input::new(text, self.cr.flags.unicode);
-        exec::Matches::new(
-            super::classicalbacktrack::BacktrackExecutor::new(
-                input,
-                MatchAttempter::new(&self.cr, input.left_end()),
-            ),
-            start,
-        )
+        let at = self.first_start(text, start);
+        let executor = super::classicalbacktrack::BacktrackExecutor::new(
+            input,
+            MatchAttempter::new(&self.cr, input.left_end()),
+        );
+        exec::Matches::from_option(executor, at)
     }
 
     /// Returns an iterator for matches found in 'text' starting at index `start`.
@@ -524,13 +567,12 @@ impl Regex {
     ) -> exec::Matches<super::classicalbacktrack::BacktrackExecutor<'r, indexing::Ucs2Input<'t>>>
     {
         let input = Ucs2Input::new(text, self.cr.flags.unicode);
-        exec::Matches::new(
-            super::classicalbacktrack::BacktrackExecutor::new(
-                input,
-                MatchAttempter::new(&self.cr, input.left_end()),
-            ),
-            start,
-        )
+        let at = self.first_start(text, start);
+        let executor = super::classicalbacktrack::BacktrackExecutor::new(
+            input,
+            MatchAttempter::new(&self.cr, input.left_end()),
+        );
+        exec::Matches::from_option(executor, at)
     }
 
     /// Replaces the first match of the regex in `text` with the replacement string.

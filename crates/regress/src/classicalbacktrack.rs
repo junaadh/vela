@@ -6,7 +6,6 @@ use crate::cursor;
 use crate::cursor::{Backward, Direction, Forward};
 use crate::exec;
 use crate::indexing::{AsciiInput, ElementType, InputIndexer, Utf8Input};
-#[cfg(not(feature = "utf16"))]
 use crate::insn::StartPredicate;
 use crate::insn::{CompiledRegex, Insn, LoopFields};
 use crate::matchers;
@@ -933,7 +932,8 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
                     Insn::StartOfLine { multiline } => {
                         let multiline = *multiline;
                         let matches = match input.peek_left(pos) {
-                            None => true,
+                            // Vela: or within a surrogate pair.
+                            None => pos == input.left_end(),
                             Some(c) if multiline && Input::CharProps::is_line_terminator(c) => true,
                             _ => false,
                         };
@@ -942,7 +942,7 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
                     Insn::EndOfLine { multiline } => {
                         let multiline = *multiline;
                         let matches = match input.peek_right(pos) {
-                            None => true, // we're at the right of the string
+                            None => pos == input.right_end(),
                             Some(c) if multiline && Input::CharProps::is_line_terminator(c) => true,
                             _ => false,
                         };
@@ -1035,7 +1035,8 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
                         if let Some(range) = looked_at {
                             self.charge(input, range.start, range.end);
                         }
-                        next_or_bt!(matched)
+                        // Vela: V8 takes none that ends between the halves of a pair, though empty.
+                        next_or_bt!(matched && !input.splits_pair(pos))
                     }
 
                     &Insn::Lookahead {
@@ -1090,7 +1091,16 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
 
                     Insn::EnterLoop(fields) => {
                         // Entering a loop, not re-entering it.
-                        self.s.loops.mat(fields.loop_id as usize).iters = 0;
+                        let data = *self.s.loops.iat(fields.loop_id as usize);
+                        if data.iters != 0 {
+                            // Vela: it ran before, in a loop around it, and matching may go
+                            // back into that time.
+                            self.push_backtrack(BacktrackInsn::SetLoopData {
+                                id: fields.loop_id,
+                                data,
+                            });
+                            self.s.loops.mat(fields.loop_id as usize).iters = 0;
+                        }
                         match self.run_loop(fields, pos, ip) {
                             Some(next_ip) => {
                                 ip = next_ip;
@@ -1248,6 +1258,11 @@ impl<Input: InputIndexer> BacktrackExecutor<'_, Input> {
             if Input::CODE_UNITS_ARE_BYTES {
                 pos = inp.find_bytes(pos, prefix_search)?;
             }
+            // Vela: nor at a unit no match starts with.
+            #[cfg(feature = "utf16")]
+            if let StartPredicate::Units(units) = &self.matcher.re.start_pred {
+                pos = inp.next_start_unit(pos, units)?;
+            }
             if let Some(end) = self.matcher.try_at_pos(inp, 0, pos, Forward::new()) {
                 // If we matched the empty string, we have to increment.
                 if end != pos {
@@ -1262,7 +1277,7 @@ impl<Input: InputIndexer> BacktrackExecutor<'_, Input> {
                 return None;
             }
             // Didn't find it at this position, try the next one.
-            pos = inp.next_right_pos(pos)?;
+            pos = inp.next_start_pos(pos)?;
         }
     }
 }

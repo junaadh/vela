@@ -454,21 +454,10 @@ fn engine_flags(flags: &str) -> regress::Flags {
     out
 }
 
-/// Code points of a UTF-16 pattern; a lone surrogate stands for itself.
-fn code_points(units: &[u16]) -> Vec<u32> {
-    char::decode_utf16(units.iter().copied())
-        .map(|unit| match unit {
-            Ok(c) => u32::from(c),
-            Err(lone) => u32::from(lone.unpaired_surrogate()),
-        })
-        .collect()
-}
-
 /// Compiles `source` with `flags`: the message of a `SyntaxError` when it is not a
 /// pattern, worded as V8 words it.
 pub(crate) fn compile(source: &[u16], flags: &str) -> Result<regress::Regex, String> {
-    let points = code_points(source);
-    regress::Regex::from_unicode(points.iter().copied(), engine_flags(flags))
+    regress::Regex::from_utf16(source, engine_flags(flags))
         .map_err(|error| v8_message(source, flags, &error.text))
 }
 
@@ -825,6 +814,11 @@ impl Heap {
                 }
             }
         } else if pattern.unicode {
+            // Between the halves of a pair, a search starts from the whole of it.
+            let within = from > 0
+                && text.get(from).is_some_and(|unit| (0xDC00..0xE000).contains(unit))
+                && (0xD800..0xDC00).contains(&text[from - 1]);
+            let from = from - usize::from(within);
             let mut search = pattern.regex.find_from_utf16(text, from).limited(steps_now, most);
             search.all(|found| each(text, found.into()));
             spent(search.steps_left(), search.out_of_room())?;

@@ -1184,6 +1184,20 @@ fn bound_functions_call_as_in_node() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/bound_calls.txt"), "{output:?}");
 }
 
+/// Where a match can start is found without the engine. The expected output is Node's.
+#[test]
+fn a_search_skips_to_where_a_match_can_start() {
+    fixture_agrees("regexp_starts", include_str!("fixtures/regexp_starts.txt"));
+}
+
+/// Loops in loops end, and characters past U+FFFF are matched whole or by halves. The
+/// expected output is Node's.
+#[test]
+fn regular_expressions_repeat_groups_and_match_pairs() {
+    fixture_agrees("regexp_pairs", include_str!("fixtures/regexp_pairs.txt"));
+    fixture_agrees("regexp_groups", include_str!("fixtures/regexp_groups.txt"));
+}
+
 /// Long strings that share their storage stay as they were. The expected output is Node's.
 #[test]
 fn long_strings_made_of_each_other_do_not_change() {

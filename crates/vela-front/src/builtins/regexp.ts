@@ -139,7 +139,7 @@ function regexpBuiltinExec(R: RegExpSlots, S: string, search = false): MatchArra
   const found: unknown[] | null = lastIndex > length
     ? null
     : __vela_native("regexpExec", R[regexpMatcher], S, lastIndex);
-  if (found === null || (sticky && !search && found[1] !== lastIndex) || (search && (found[1] as number) >= length)) {
+  if (found === null || (sticky && !search && (found[1] as number) > lastIndex) || (search && (found[1] as number) >= length)) {
     if (isGlobal || sticky) {
       R.lastIndex = 0;
     }

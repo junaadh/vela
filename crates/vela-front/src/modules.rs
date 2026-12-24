@@ -1494,7 +1494,7 @@ fn regex_error(pattern: &str, flags: &str) -> Option<String> {
     if engine.unicode && engine.unicode_sets {
         return Some(format!("Invalid regular expression flags '{flags}': 'u' and 'v' exclude each other"));
     }
-    regress::Regex::with_flags(pattern, engine)
+    regress::Regex::from_utf16(&pattern.encode_utf16().collect::<Vec<_>>(), engine)
         .err()
         .map(|error| format!("Invalid regular expression: /{pattern}/{flags}: {}", error.text))
 }

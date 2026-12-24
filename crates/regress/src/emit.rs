@@ -396,6 +396,10 @@ impl Emitter {
                     }
                     &Node::BackRef { group, icase } => {
                         debug_assert!(group >= 1, "Group should not be zero");
+                        // Vela: in the group it names, it is nothing, as in V8.
+                        if stack.iter().any(|open| matches!(open, Emitter::EndCaptureGroup { group: id } if u32::from(*id) + 1 == group)) {
+                            continue;
+                        }
                         self.result.backrefs = true;
                         // -1 because \1 matches the first capture group, which has index 0.
                         self.emit_insn(Insn::BackRef {

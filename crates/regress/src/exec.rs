@@ -45,6 +45,13 @@ impl<Producer: MatchProducer> Matches<Producer> {
         let position = mp.initial_position(start);
         Matches { mp, position }
     }
+
+    /// Vela: matches from `start`, or none at all.
+    #[cfg(feature = "utf16")]
+    pub(crate) fn from_option(mp: Producer, start: Option<usize>) -> Self {
+        let position = start.and_then(|start| mp.initial_position(start));
+        Matches { mp, position }
+    }
 }
 
 impl<Producer: MatchProducer> Iterator for Matches<Producer> {
