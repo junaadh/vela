@@ -1582,6 +1582,12 @@ fn a_worker_is_online_whatever_it_loads() {
     fixture_agrees("worker_online", include_str!("fixtures/worker_online.txt"));
 }
 
+/// The expected output is Node's.
+#[test]
+fn fill_sets_what_was_a_hole() {
+    fixture_agrees("array_fill", include_str!("fixtures/array_fill.txt"));
+}
+
 /// Views compare by their bytes, whatever their size. The expected output is Node's.
 #[test]
 fn views_are_equal_by_their_bytes() {

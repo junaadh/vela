@@ -2366,14 +2366,21 @@ impl Heap {
     /// `target.fill(value, start, end)`.
     fn array_fill(&mut self, pool: Pool<'_>, target: Val, args: &[Val]) -> Result<Option<Val>, RunError> {
         let arg = |i: usize| args.get(i).copied().unwrap_or(Val::UNDEFINED);
-        let Some(index) = self.plain_items(target) else { return Ok(None) };
+        let Some(index) = target.as_array() else { return Ok(None) };
         let rec = self.array(index)?;
+        // A hole is filled as `array[i] = value` fills it: a prototype with indices may object.
+        if rec.flags & !(HOLEY | CUSTOM_PROTO) != 0 || rec.flags & HOLEY != 0 && (self.proto_indices || rec.flags & CUSTOM_PROTO != 0) {
+            return Ok(None);
+        }
         let len = rec.len as usize;
         let (Some(from), Some(to)) = (self.place(pool, arg(1), len, 0)?, self.place(pool, arg(2), len, len)?) else {
             return Ok(None);
         };
         if from < to {
             self.slots.data[rec.start as usize..][from..to].fill(arg(0));
+            if from == 0 && to == len {
+                self.arrays.items[index as usize].flags &= !HOLEY;
+            }
         }
         Ok(Some(target))
     }

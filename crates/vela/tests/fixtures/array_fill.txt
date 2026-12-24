@@ -1,0 +1,12 @@
+whole [ 0, 0, 0, 0 ] 0,1,2,3
+from [ <2 empty items>, 0, 0 ] 2,3
+to [ 0, <3 empty items> ] 0
+nothing [ <3 empty items> ] 
+holey [ 1, 'x', 3 ] 0,1,2
+negative [ 9, 9, 9, 4 ] 0,1,2,3
+objects [ { a: 1 }, { a: 1 } ] 0,1
+frozen [ 'TypeError' ] 0
+subclass More(3) [ 1, 1, 1 ] 0,1,2
+then [ 0, 2, 4 ] 0,1,2
+[ 7 ] 0,2 inherited
+1 [ 7, 'own 5' ]
