@@ -2,7 +2,19 @@
 
 import EventEmitter from 'node:events';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { childExecArgv, FrameSplitter, readFrames, startupNodeOptions, told } from 'node:internal/channel';
+import {
+  asFrame,
+  childExecArgv,
+  FRAME_CLOSE,
+  FRAME_HEAD,
+  FRAME_MESSAGE,
+  FRAME_ONLINE,
+  FRAME_OUTPUT,
+  FrameSplitter,
+  readFrames,
+  startupNodeOptions,
+  told,
+} from 'node:internal/channel';
 import { writeFileSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import type { Socket } from 'node:net';
@@ -57,8 +69,6 @@ const {
 
 export const SHARE_ENV = SymbolFor('nodejs.worker_threads.SHARE_ENV');
 
-const IPC_PREFIX = '\x00__VELA_WT_IPC__:';
-
 const envThreadId = told.__VELA_WORKER_THREAD_ID;
 export const isMainThread = !envThreadId;
 export const threadId = envThreadId ? Number(envThreadId) : 0;
@@ -97,10 +107,14 @@ MessageDeserializer.prototype[kReceiveShared] = function(this: MessageDeserializ
   return receiveShared(this.shared[place]);
 };
 
-/** A value as bytes, cloned as `postMessage` clones: the value, then for each of its shared
+const noHead = Buffer.alloc(0);
+const frameHead = Buffer.alloc(FRAME_HEAD);
+
+/** `head` and a value as bytes, cloned as `postMessage` clones: the value, then for each of its shared
  * buffers the number `sendShared` gave, and how many those are. */
-const serializeMessage = (value: unknown): Buffer => {
+const serializeMessage = (value: unknown, head: Buffer): Buffer => {
   const serializer = new MessageSerializer();
+  serializer.writeRawBytes(head);
   serializer.writeHeader();
   serializer.writeValue(value);
   const { shared } = serializer;
@@ -119,8 +133,10 @@ const deserializeMessage = (bytes: Buffer): unknown => {
   return deserializer.readValue();
 };
 
-/** The same as text, for a frame or a variable. */
-const encode = (value: unknown): string => serializeMessage(value).toString('base64');
+const messageFrame = (value: unknown): Buffer => asFrame(FRAME_MESSAGE, serializeMessage(value, frameHead));
+
+/** The same as text, for a variable. */
+const encode = (value: unknown): string => serializeMessage(value, noHead).toString('base64');
 const decode = (text: string): unknown => deserializeMessage(Buffer.from(text, 'base64'));
 
 if (told.__VELA_SHARED !== undefined) joinDirectory(told.__VELA_SHARED);
@@ -153,8 +169,8 @@ if (!isMainThread) {
   // Each write reaches the parent as a chunk of its own, as Node's worker stdio does over
   // its message port; a pipe alone would join two written close together.
   const rawWrite = process.stdout.write;
-  const writeFrame = (body: string, callback?: unknown): boolean =>
-    ReflectApply(rawWrite, process.stdout, [`${IPC_PREFIX}${body}\n`, callback]) as boolean;
+  const writeFrame = (frame: Buffer, callback?: unknown): boolean =>
+    ReflectApply(rawWrite, process.stdout, [frame, callback]) as boolean;
   process.stdout.write = function write(chunk: unknown, encoding?: unknown, callback?: unknown): boolean {
     const done = typeof encoding === 'function' ? encoding : callback;
     const bytes = typeof chunk === 'string'
@@ -162,19 +178,21 @@ if (!isMainThread) {
       : ArrayBufferIsView(chunk) ? Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength) : undefined;
     // Not something a stream takes: its own error.
     if (bytes === undefined) return ReflectApply(rawWrite, process.stdout, [chunk, encoding, callback]) as boolean;
-    return writeFrame(`O:${bytes.toString('base64')}`, done);
+    const frame = Buffer.allocUnsafe(FRAME_HEAD + bytes.length);
+    bytes.copy(frame, FRAME_HEAD);
+    return writeFrame(asFrame(FRAME_OUTPUT, frame), done);
   } as typeof process.stdout.write;
   let reading = false;
   let closed = false;
   const port = createPort({
     send(value) {
-      writeFrame(`M:${encode(value)}`);
+      writeFrame(messageFrame(value));
     },
     receive() {
       if (reading) return;
       reading = true;
-      readFrames(IPC_PREFIX, () => !closed, (body) => {
-        if (body.startsWith('M:')) enqueueMessageOnPort(port, decode(body.slice(2)));
+      readFrames(() => !closed, (kind, body) => {
+        if (kind === FRAME_MESSAGE) enqueueMessageOnPort(port, deserializeMessage(body));
       }, () => closeMessagePort(port), (pending) => {
         // The port keeps the thread running, not the read.
         adjustKeepAlive(pending ? -1 : 1);
@@ -182,11 +200,11 @@ if (!isMainThread) {
     },
     close() {
       closed = true;
-      writeFrame('C');
+      writeFrame(asFrame(FRAME_CLOSE, Buffer.alloc(FRAME_HEAD)));
     },
   });
   activeParentPort = port;
-  writeFrame('N');
+  writeFrame(asFrame(FRAME_ONLINE, Buffer.alloc(FRAME_HEAD)));
 }
 export const parentPort: MessagePort | null = activeParentPort;
 
@@ -332,20 +350,18 @@ export class Worker extends EventEmitter {
         process.stdout.write(bytes);
       }
     };
-    const frames = new FrameSplitter(IPC_PREFIX, (body) => {
-      if (body.startsWith('O:')) {
-        writeOutput(Buffer.from(body.slice(2), 'base64'));
-        return;
-      }
-      if (body === 'N') {
+    const frames = new FrameSplitter((kind, body) => {
+      if (kind === FRAME_OUTPUT) {
+        writeOutput(body);
+      } else if (kind === FRAME_ONLINE) {
         this.#online = true;
         this.#removeLoopFile();
         this.emit('online');
-      } else if (body === 'C') {
+      } else if (kind === FRAME_CLOSE) {
         // The worker waits in a read of its end: closing ours is what lets it exit.
         channel.end();
-      } else if (body.startsWith('M:')) {
-        this.emit('message', decode(body.slice(2)));
+      } else if (kind === FRAME_MESSAGE) {
+        this.emit('message', deserializeMessage(body));
       }
     }, writeOutput);
     child.stdout?.on('data', (chunk: Buffer) => frames.push(chunk));
@@ -418,7 +434,7 @@ export class Worker extends EventEmitter {
 
   postMessage(value: unknown): void {
     if (this.#exited || this.#channel === null) return;
-    this.#channel.write(`${IPC_PREFIX}M:${encode(value)}\n`);
+    this.#channel.write(messageFrame(value));
   }
 
   terminate(): Promise<number | undefined> {

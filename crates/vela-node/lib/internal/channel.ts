@@ -2,6 +2,7 @@
 // child is a process; messages are frames on a pipe to it and on its stdout, and what it was
 // told at the start is in variables `process.env` does not show.
 
+import { Buffer } from 'node:buffer';
 import { environment } from 'vela:node/process';
 
 const {
@@ -50,77 +51,108 @@ export function childExecArgv(given: string[] | undefined): string[] {
   return rest;
 }
 
-// Takes apart what a child writes to its stdout: frames (`prefix`, the body, a newline),
-// which can start anywhere, and the program's own output between them, byte for byte.
-export class FrameSplitter {
-  #prefix: string;
-  #onFrame: (body: string) => void;
-  #onOutput: (bytes: Buffer) => void;
-  // Latin-1, so one unit is one byte. Either starts with a frame whose end is not here
-  // yet, or is what may be the start of a prefix.
-  #held = '';
-  // How much of `#held` has no newline.
-  #searched = 0;
+// A frame: the prefix, a byte for its kind, how long its body is, the body.
+const PREFIX = Buffer.from('\x00__VELA_WT_IPC__:', 'latin1');
+const LENGTH_AT = PREFIX.length + 1;
+export const FRAME_HEAD: number = LENGTH_AT + 4;
 
-  constructor(prefix: string, onFrame: (body: string) => void, onOutput: (bytes: Buffer) => void) {
-    this.#prefix = prefix;
+export const FRAME_ONLINE = 0;
+export const FRAME_CLOSE = 1;
+export const FRAME_OUTPUT = 2;
+export const FRAME_MESSAGE = 3;
+
+/** Makes `frame`, whose body starts at `FRAME_HEAD`, one of kind `kind`. */
+export function asFrame(kind: number, frame: Buffer): Buffer {
+  PREFIX.copy(frame);
+  frame[PREFIX.length] = kind;
+  frame.writeUInt32LE(frame.length - FRAME_HEAD, LENGTH_AT);
+  return frame;
+}
+
+// Takes apart what a child writes to its stdout: frames, which can start anywhere, and the
+// program's own output between them, byte for byte.
+export class FrameSplitter {
+  #onFrame: (kind: number, body: Buffer) => void;
+  #onOutput: (bytes: Buffer) => void;
+  // What came of a frame whose end is not here yet, or of what may be the start of one.
+  #held: Buffer[] = [];
+  #size = 0;
+  // From how many bytes on there is more to do.
+  #needed = 0;
+
+  constructor(onFrame: (kind: number, body: Buffer) => void, onOutput: (bytes: Buffer) => void) {
     this.#onFrame = onFrame;
     this.#onOutput = onOutput;
   }
 
+  /** Whether it keeps bytes it was given. */
+  get holds(): boolean {
+    return this.#size > 0;
+  }
+
   push(chunk: Buffer): void {
-    const prefix = this.#prefix;
-    let held = this.#held + chunk.toString('latin1');
-    let searched = this.#searched;
-    for (;;) {
-      const at = held.startsWith(prefix) ? 0 : held.indexOf(prefix);
-      if (at < 0) {
-        let keep = held.lastIndexOf(prefix[0]);
-        if (keep < 0 || !prefix.startsWith(held.slice(keep))) keep = held.length;
-        this.#output(held.slice(0, keep));
-        held = held.slice(keep);
-        searched = 0;
-        break;
-      }
+    ArrayPrototypePush(this.#held, chunk);
+    this.#size += chunk.length;
+    if (this.#size < this.#needed) return;
+    let bytes = this.#take();
+    while (bytes.length > 0) {
+      const at = frameStart(bytes);
       if (at > 0) {
-        this.#output(held.slice(0, at));
-        held = held.slice(at);
-        searched = 0;
+        this.#onOutput(bytes.subarray(0, at));
+        bytes = bytes.subarray(at);
+        continue;
       }
-      const end = held.indexOf('\n', searched);
-      if (end < 0) {
-        searched = held.length;
-        break;
+      if (bytes.length < FRAME_HEAD) {
+        // The next byte may show that it is no frame.
+        this.#hold(bytes, 0);
+        return;
       }
-      const body = held.slice(prefix.length, end);
-      held = held.slice(end + 1);
-      searched = 0;
+      const end = FRAME_HEAD + bytes.readUInt32LE(LENGTH_AT);
+      if (bytes.length < end) {
+        this.#hold(bytes, end);
+        return;
+      }
       // Before the listener runs, which may throw.
-      this.#held = held;
-      this.#searched = 0;
+      this.#hold(bytes.subarray(end), 0);
       let delivered = false;
       try {
-        this.#onFrame(body);
+        this.#onFrame(bytes[PREFIX.length], bytes.subarray(FRAME_HEAD, end));
         delivered = true;
       } finally {
         // The throw is the program's to handle; the frames after this one still arrive.
         if (!delivered) setImmediate(() => this.push(Buffer.alloc(0)));
       }
+      bytes = this.#take();
     }
-    this.#held = held;
-    this.#searched = searched;
   }
 
   // No more is coming: what is held was output after all.
   end(): void {
-    const held = this.#held;
-    this.#held = '';
-    this.#output(held);
+    const bytes = this.#take();
+    if (bytes.length > 0) this.#onOutput(bytes);
   }
 
-  #output(text: string): void {
-    if (text !== '') this.#onOutput(Buffer.from(text, 'latin1'));
+  #hold(bytes: Buffer, needed: number): void {
+    this.#held = bytes.length > 0 ? [bytes] : [];
+    this.#size = bytes.length;
+    this.#needed = needed;
   }
+
+  #take(): Buffer {
+    const held = this.#held;
+    const bytes = held.length === 1 ? held[0] : Buffer.concat(held);
+    this.#hold(bytes.subarray(0, 0), 0);
+    return bytes;
+  }
+}
+
+/** Where the first frame of `bytes` starts, or what may be one at their end. */
+function frameStart(bytes: Buffer): number {
+  const at = bytes.indexOf(PREFIX);
+  if (at >= 0) return at;
+  const start = bytes.lastIndexOf(PREFIX[0]);
+  if (start < 0 || bytes.length - start >= PREFIX.length) return bytes.length;
+  return bytes.compare(PREFIX, 0, bytes.length - start, start) === 0 ? start : bytes.length;
 }
 
 type Read = (fd: number, buf: Buffer, off: number, len: number, pos: null, done: (err: Error | null, n: number) => void) => void;
@@ -128,15 +160,14 @@ type Read = (fd: number, buf: Buffer, off: number, len: number, pos: null, done:
 /** Reads the parent's frames while `open`. `onEnd` hears that the parent closed
  * its end. `onPending` is true while a read is waiting, so the caller can unref it. */
 export function readFrames(
-  prefix: string,
   open: () => boolean,
-  onFrame: (body: string) => void,
+  onFrame: (kind: number, body: Buffer) => void,
   onEnd: () => void,
   onPending?: (pending: boolean) => void,
 ): void {
   const { read } = require('node:fs') as { read: Read };
-  const buf = Buffer.allocUnsafe(65536);
-  const frames = new FrameSplitter(prefix, onFrame, () => {});
+  let buf = Buffer.allocUnsafeSlow(65536);
+  const frames = new FrameSplitter(onFrame, () => {});
   const pump = (): void => {
     if (!open()) {
       onPending?.(false);
@@ -151,6 +182,7 @@ export function readFrames(
       }
       try {
         frames.push(buf.subarray(0, count));
+        if (frames.holds) buf = Buffer.allocUnsafeSlow(65536);
       } finally {
         pump();
       }
