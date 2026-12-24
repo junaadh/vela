@@ -4,6 +4,7 @@
 //! MD5, SHA-1, SHA-224/256, SHA-384/512/512-224/512-256, HMAC, PBKDF2, HKDF,
 //! the system's CSPRNG, and constant-time equality.
 
+use crate::crypto_ec::{Curve, PointForm};
 use vela_host::{Registry, Resolver, Typed};
 use vela_vm::{Cx, Throw, TypedArray};
 
@@ -899,47 +900,92 @@ pub(crate) fn install(registry: &mut Registry) {
             )
         })
         .and_then(|m| {
-            m.function("generatePrivateKey", |kind: String| -> Option<Typed<u8>> {
-                use ring::{rand::SystemRandom, signature::*};
-                let rng = SystemRandom::new();
-                let pkcs8 = match kind.as_str() {
-                    "ed25519" => Ed25519KeyPair::generate_pkcs8(&rng),
-                    "P-256" => EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng),
-                    "P-384" => EcdsaKeyPair::generate_pkcs8(&ECDSA_P384_SHA384_ASN1_SIGNING, &rng),
-                    _ => return None,
-                };
-                pkcs8.ok().map(|key| Typed(key.as_ref().to_vec()))
-            })
+            m.function("generatePrivateKey", |kind: String| -> Option<Typed<u8>> { generate_private_key(&kind).map(Typed) })
         })
         .and_then(|m| {
             m.function("keySign", |cx: &mut Cx, algorithm: String, key: TypedArray<u8>, data: TypedArray<u8>| -> Result<Typed<u8>, Throw> {
-                use ring::{rand::SystemRandom, signature::*};
-                let rng = SystemRandom::new();
-                let key = cx.slice(key)?;
-                let data = cx.slice(data)?;
-                let sig = match algorithm.as_str() {
-                    "ed25519" => Ed25519KeyPair::from_pkcs8_maybe_unchecked(key).ok().map(|pair| pair.sign(data)),
-                    "sha256" | "sha384" => ecdsa_signing_alg(key, &algorithm)
-                        .and_then(|alg| EcdsaKeyPair::from_pkcs8(alg, key, &rng).ok())
-                        .and_then(|pair| pair.sign(&rng, data).ok()),
-                    _ => None,
-                };
-                Ok(Typed(sig.map_or_else(Vec::new, |s| s.as_ref().to_vec())))
+                Ok(Typed(key_sign(&algorithm, cx.slice(key)?, cx.slice(data)?).unwrap_or_default()))
             })
         })
         .and_then(|m| {
             m.function("keyVerify", |cx: &mut Cx, algorithm: String, key: TypedArray<u8>, data: TypedArray<u8>, signature: TypedArray<u8>| -> Result<bool, Throw> {
-                use ring::signature::*;
-                let Some(info) = crate::crypto_x509::parse_spki(cx.slice(key)?) else { return Ok(false) };
-                let alg: &'static dyn VerificationAlgorithm = match (algorithm.as_str(), info.alg_oid.as_str(), info.param_oid.as_deref()) {
-                    ("ed25519", "1.3.101.112", None) => &ED25519,
-                    ("sha256", "1.2.840.10045.2.1", Some("1.2.840.10045.3.1.7")) => &ECDSA_P256_SHA256_ASN1,
-                    ("sha384", "1.2.840.10045.2.1", Some("1.2.840.10045.3.1.7")) => &ECDSA_P256_SHA384_ASN1,
-                    ("sha256", "1.2.840.10045.2.1", Some("1.3.132.0.34")) => &ECDSA_P384_SHA256_ASN1,
-                    ("sha384", "1.2.840.10045.2.1", Some("1.3.132.0.34")) => &ECDSA_P384_SHA384_ASN1,
-                    _ => return Ok(false),
-                };
-                Ok(UnparsedPublicKey::new(alg, &info.bitstring_bytes).verify(cx.slice(data)?, cx.slice(signature)?).is_ok())
+                Ok(key_verify(&algorithm, cx.slice(key)?, cx.slice(data)?, cx.slice(signature)?).unwrap_or(false))
+            })
+        })
+        // Web Crypto's AES-OCB: the ciphertext with its tag, or the plaintext of one;
+        // `undefined` if the tag does not match.
+        .and_then(|m| {
+            m.function("aesOcb", |cx: &mut Cx, encrypt: bool, key: TypedArray<u8>, nonce: TypedArray<u8>, aad: TypedArray<u8>, data: TypedArray<u8>, tag_len: f64| -> Result<Option<Typed<u8>>, Throw> {
+                let out = crate::crypto_cipher::aes_ocb(encrypt, cx.slice(key)?, cx.slice(nonce)?, cx.slice(aad)?, cx.slice(data)?, tag_len as usize);
+                Ok(out.map(Typed))
+            })
+        })
+        .and_then(|m| {
+            m.function("cshake", |cx: &mut Cx, strength: f64, data: TypedArray<u8>, out_len: f64, name: TypedArray<u8>, custom: TypedArray<u8>| -> Result<Typed<u8>, Throw> {
+                Ok(Typed(crate::crypto_xof::cshake(strength as u32, cx.slice(data)?, out_len as usize, cx.slice(name)?, cx.slice(custom)?)))
+            })
+        })
+        .and_then(|m| {
+            m.function("kmac", |cx: &mut Cx, strength: f64, key: TypedArray<u8>, data: TypedArray<u8>, custom: TypedArray<u8>, out_bits: f64| -> Result<Typed<u8>, Throw> {
+                Ok(Typed(crate::crypto_xof::kmac(strength as u32, cx.slice(key)?, cx.slice(data)?, cx.slice(custom)?, out_bits as usize)))
+            })
+        })
+        .and_then(|m| {
+            m.function("turboShake", |cx: &mut Cx, strength: f64, domain: f64, data: TypedArray<u8>, out_len: f64| -> Result<Typed<u8>, Throw> {
+                Ok(Typed(crate::crypto_xof::turbo_shake(strength as u32, domain as u8, cx.slice(data)?, out_len as usize)))
+            })
+        })
+        .and_then(|m| {
+            m.function("kangarooTwelve", |cx: &mut Cx, strength: f64, data: TypedArray<u8>, custom: TypedArray<u8>, out_len: f64| -> Result<Typed<u8>, Throw> {
+                Ok(Typed(crate::crypto_xof::kangaroo_twelve(strength as u32, cx.slice(data)?, cx.slice(custom)?, out_len as usize)))
+            })
+        })
+        .and_then(|m| {
+            m.function("argon2d", |cx: &mut Cx, password: TypedArray<u8>, nonce: TypedArray<u8>, secret: TypedArray<u8>, data: TypedArray<u8>, parallelism: f64, length: f64, memory: f64, passes: f64| -> Result<Option<Typed<u8>>, Throw> {
+                let cost = Argon2Cost { memory: memory as u32, passes: passes as u32, parallelism: parallelism as u32, length: length as usize };
+                Ok(argon2_hash(argon2::Algorithm::Argon2d, cx.slice(password)?, cx.slice(nonce)?, cx.slice(secret)?, cx.slice(data)?, cost).map(Typed))
+            })
+        })
+        .and_then(|m| {
+            m.function("argon2i", |cx: &mut Cx, password: TypedArray<u8>, nonce: TypedArray<u8>, secret: TypedArray<u8>, data: TypedArray<u8>, parallelism: f64, length: f64, memory: f64, passes: f64| -> Result<Option<Typed<u8>>, Throw> {
+                let cost = Argon2Cost { memory: memory as u32, passes: passes as u32, parallelism: parallelism as u32, length: length as usize };
+                Ok(argon2_hash(argon2::Algorithm::Argon2i, cx.slice(password)?, cx.slice(nonce)?, cx.slice(secret)?, cx.slice(data)?, cost).map(Typed))
+            })
+        })
+        .and_then(|m| {
+            m.function("argon2id", |cx: &mut Cx, password: TypedArray<u8>, nonce: TypedArray<u8>, secret: TypedArray<u8>, data: TypedArray<u8>, parallelism: f64, length: f64, memory: f64, passes: f64| -> Result<Option<Typed<u8>>, Throw> {
+                let cost = Argon2Cost { memory: memory as u32, passes: passes as u32, parallelism: parallelism as u32, length: length as usize };
+                Ok(argon2_hash(argon2::Algorithm::Argon2id, cx.slice(password)?, cx.slice(nonce)?, cx.slice(secret)?, cx.slice(data)?, cost).map(Typed))
+            })
+        })
+        // The ECDH secret of a scalar and a point of a named curve.
+        .and_then(|m| {
+            m.function("ecShared", |cx: &mut Cx, curve: String, scalar: TypedArray<u8>, point: TypedArray<u8>| -> Result<Option<Typed<u8>>, Throw> {
+                let parsed = Curve::parse(&curve);
+                let (scalar, point) = (cx.slice(scalar)?, cx.slice(point)?);
+                Ok(parsed.and_then(|curve| curve.shared(scalar, point)).map(Typed))
+            })
+        })
+        // The public point of a private scalar of a named curve.
+        .and_then(|m| {
+            m.function("ecPublic", |cx: &mut Cx, curve: String, scalar: TypedArray<u8>, form: f64| -> Result<Option<Typed<u8>>, Throw> {
+                let parsed = Curve::parse(&curve).zip(point_form(form));
+                let scalar = cx.slice(scalar)?;
+                Ok(parsed.and_then(|(curve, form)| curve.public(scalar, form)).map(Typed))
+            })
+        })
+        .and_then(|m| {
+            m.function("keyAgreement", |cx: &mut Cx, private_key: TypedArray<u8>, public_key: TypedArray<u8>| -> Result<Option<Typed<u8>>, Throw> {
+                Ok(crate::crypto_x509::key_agreement(cx.slice(private_key)?, cx.slice(public_key)?).map(Typed))
+            })
+        })
+        // A point of a named curve, written in the SEC1 form whose leading byte is `form`;
+        // `undefined` if it is not on the curve.
+        .and_then(|m| {
+            m.function("ecPoint", |cx: &mut Cx, curve: String, point: TypedArray<u8>, form: f64| -> Result<Option<Typed<u8>>, Throw> {
+                let parsed = Curve::parse(&curve).zip(point_form(form));
+                let point = cx.slice(point)?;
+                Ok(parsed.and_then(|(curve, form)| curve.point(point, form)).map(Typed))
             })
         })
         .and_then(|m| {
@@ -1001,8 +1047,8 @@ pub(crate) fn install(registry: &mut Registry) {
             })
         })
         .and_then(|m| {
-            m.function("rsaCrypt", |cx: &mut Cx, key: TypedArray<u8>, data: TypedArray<u8>, public_key: bool, oaep: bool, hash: String| -> Result<(bool, Typed<u8>), Throw> {
-                Ok(match rsa_crypt(cx.slice(key)?, cx.slice(data)?, public_key, oaep, &hash) {
+            m.function("rsaCrypt", |cx: &mut Cx, key: TypedArray<u8>, data: TypedArray<u8>, public_key: bool, oaep: bool, hash: String, label: TypedArray<u8>| -> Result<(bool, Typed<u8>), Throw> {
+                Ok(match rsa_crypt(cx.slice(key)?, cx.slice(data)?, public_key, oaep, &hash, cx.slice(label)?) {
                     Some(bytes) => (true, Typed(bytes)),
                     None => (false, Typed(Vec::new())),
                 })
@@ -1024,13 +1070,103 @@ pub(crate) fn install(registry: &mut Registry) {
         .expect("vela:node/crypto installs");
 }
 
-fn ecdsa_signing_alg(pkcs8: &[u8], digest: &str) -> Option<&'static ring::signature::EcdsaSigningAlgorithm> {
-    let curve = crate::crypto_x509::ec_pkcs8_curve(pkcs8)?;
-    match (curve.as_str(), digest) {
-        ("1.2.840.10045.3.1.7", "sha256") => Some(&ring::signature::ECDSA_P256_SHA256_ASN1_SIGNING),
-        ("1.3.132.0.34", "sha384") => Some(&ring::signature::ECDSA_P384_SHA384_ASN1_SIGNING),
+struct Argon2Cost {
+    memory: u32,
+    passes: u32,
+    parallelism: u32,
+    length: usize,
+}
+
+/// Argon2 version 1.3. `None` for parameters the library refuses; it takes at most
+/// 32 bytes of associated data.
+fn argon2_hash(algorithm: argon2::Algorithm, password: &[u8], nonce: &[u8], secret: &[u8], data: &[u8], cost: Argon2Cost) -> Option<Vec<u8>> {
+    let mut params = argon2::ParamsBuilder::new();
+    params.m_cost(cost.memory).t_cost(cost.passes).p_cost(cost.parallelism).output_len(cost.length);
+    if !data.is_empty() {
+        params.data(argon2::AssociatedData::new(data).ok()?);
+    }
+    let params = params.build().ok()?;
+    let version = argon2::Version::V0x13;
+    let context = if secret.is_empty() {
+        argon2::Argon2::new(algorithm, version, params)
+    } else {
+        argon2::Argon2::new_with_secret(secret, algorithm, version, params).ok()?
+    };
+    let mut out = vec![0; cost.length];
+    context.hash_password_into(password, nonce, &mut out).ok()?;
+    Some(out)
+}
+
+fn point_form(leading: f64) -> Option<PointForm> {
+    match leading as u8 {
+        2 => Some(PointForm::Compressed),
+        4 => Some(PointForm::Uncompressed),
+        6 => Some(PointForm::Hybrid),
         _ => None,
     }
+}
+
+/// A new private key as PKCS#8. `kind` is `ed25519`, `x25519` or a curve's name.
+fn generate_private_key(kind: &str) -> Option<Vec<u8>> {
+    use ring::{rand::SystemRandom, signature::*};
+    let rng = SystemRandom::new();
+    let from_ring = |key: Result<ring::pkcs8::Document, ring::error::Unspecified>| key.ok().map(|key| key.as_ref().to_vec());
+    match kind {
+        "ed25519" => from_ring(Ed25519KeyPair::generate_pkcs8(&rng)),
+        "x25519" => crate::crypto_x509::x25519_private_pkcs8(&crate::crypto_ec::x25519_generate()),
+        _ => match Curve::parse(kind)? {
+            Curve::P256 => from_ring(EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng)),
+            Curve::P384 => from_ring(EcdsaKeyPair::generate_pkcs8(&ECDSA_P384_SHA384_ASN1_SIGNING, &rng)),
+            curve => crate::crypto_x509::ec_private_pkcs8(curve, &curve.generate()),
+        },
+    }
+}
+
+/// Ed25519, or ECDSA over any hash with a DER signature. ring does P-256 and P-384 with their
+/// own hashes; the other pairs go through `crypto_ec`.
+fn key_sign(digest: &str, pkcs8: &[u8], data: &[u8]) -> Option<Vec<u8>> {
+    use ring::{rand::SystemRandom, signature::*};
+    if digest == "ed25519" {
+        let pair = Ed25519KeyPair::from_pkcs8_maybe_unchecked(pkcs8).ok()?;
+        return Some(pair.sign(data).as_ref().to_vec());
+    }
+    let hash = HashAlg::parse(digest)?;
+    let (curve, scalar) = crate::crypto_x509::ec_private_scalar(pkcs8)?;
+    let with_ring = match (curve, hash) {
+        (Curve::P256, HashAlg::Sha256) => Some(&ECDSA_P256_SHA256_ASN1_SIGNING),
+        (Curve::P384, HashAlg::Sha384) => Some(&ECDSA_P384_SHA384_ASN1_SIGNING),
+        _ => None,
+    };
+    let rng = SystemRandom::new();
+    // ring wants the public point in the key; one without it falls through.
+    if let Some(pair) = with_ring.and_then(|alg| EcdsaKeyPair::from_pkcs8(alg, pkcs8, &rng).ok()) {
+        return Some(pair.sign(&rng, data).ok()?.as_ref().to_vec());
+    }
+    let signature = curve.sign(scalar, &hash.digest_with_len(data, None))?;
+    Some(crate::crypto_ec::signature_to_der(&signature))
+}
+
+fn key_verify(digest: &str, spki: &[u8], data: &[u8], signature: &[u8]) -> Option<bool> {
+    use ring::signature::*;
+    if digest == "ed25519" {
+        let info = crate::crypto_x509::parse_spki(spki).filter(|info| info.alg_oid == "1.3.101.112")?;
+        return Some(UnparsedPublicKey::new(&ED25519, &info.bitstring_bytes).verify(data, signature).is_ok());
+    }
+    let hash = HashAlg::parse(digest)?;
+    let (curve, point) = crate::crypto_x509::ec_public_point(spki)?;
+    let with_ring: Option<&'static dyn VerificationAlgorithm> = match (curve, hash) {
+        (Curve::P256, HashAlg::Sha256) => Some(&ECDSA_P256_SHA256_ASN1),
+        (Curve::P256, HashAlg::Sha384) => Some(&ECDSA_P256_SHA384_ASN1),
+        (Curve::P384, HashAlg::Sha256) => Some(&ECDSA_P384_SHA256_ASN1),
+        (Curve::P384, HashAlg::Sha384) => Some(&ECDSA_P384_SHA384_ASN1),
+        _ => None,
+    };
+    // ring takes only uncompressed points.
+    if let Some(algorithm) = with_ring.filter(|_| point.first() == Some(&4)) {
+        return Some(UnparsedPublicKey::new(algorithm, &point).verify(data, signature).is_ok());
+    }
+    let signature = crate::crypto_ec::signature_from_der(curve, signature)?;
+    Some(curve.verify(&point, &hash.digest_with_len(data, None), &signature))
 }
 
 fn generate_rsa(bits: usize, exponent: u64) -> Option<Vec<u8>> {
@@ -1198,26 +1334,40 @@ fn rsa_verify(hash: &str, spki: &[u8], data: &[u8], signature: &[u8], salt_len: 
     }
 }
 
-fn rsa_crypt(key: &[u8], data: &[u8], public_key: bool, oaep: bool, hash: &str) -> Option<Vec<u8>> {
+fn rsa_crypt(key: &[u8], data: &[u8], public_key: bool, oaep: bool, hash: &str, label: &[u8]) -> Option<Vec<u8>> {
     use rsa::{Oaep, Pkcs1v15Encrypt};
     let mut rng = rand::thread_rng();
+    // The library's label is text, so one that is not UTF-8 is refused.
+    let label = std::str::from_utf8(label).ok()?;
+    macro_rules! padding {
+        ($digest:ty) => {
+            if label.is_empty() {
+                Oaep::new::<$digest>()
+            } else {
+                Oaep::new_with_label::<$digest, _>(label)
+            }
+        };
+    }
+    let padding = || {
+        Some(match HashAlg::parse(hash)? {
+            HashAlg::Sha1 => padding!(sha1::Sha1),
+            HashAlg::Sha256 => padding!(sha2::Sha256),
+            HashAlg::Sha384 => padding!(sha2::Sha384),
+            HashAlg::Sha512 => padding!(sha2::Sha512),
+            _ => return None,
+        })
+    };
     if public_key {
         let public = rsa_public(key)?;
         if oaep {
-            match hash {
-                "sha256" => public.encrypt(&mut rng, Oaep::new::<sha2::Sha256>(), data).ok(),
-                _ => public.encrypt(&mut rng, Oaep::new::<sha1::Sha1>(), data).ok(),
-            }
+            public.encrypt(&mut rng, padding()?, data).ok()
         } else {
             public.encrypt(&mut rng, Pkcs1v15Encrypt, data).ok()
         }
     } else {
         let private = rsa_private(key)?;
         if oaep {
-            match hash {
-                "sha256" => private.decrypt(Oaep::new::<sha2::Sha256>(), data).ok(),
-                _ => private.decrypt(Oaep::new::<sha1::Sha1>(), data).ok(),
-            }
+            private.decrypt(padding()?, data).ok()
         } else {
             private.decrypt(Pkcs1v15Encrypt, data).ok()
         }

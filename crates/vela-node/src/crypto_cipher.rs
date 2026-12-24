@@ -25,8 +25,9 @@ const KECCAK_PILN: [usize; 24] = [
     10, 7, 11, 17, 18, 3, 5, 16, 8, 21, 24, 4, 15, 23, 19, 13, 12, 2, 20, 14, 22, 9, 6, 1,
 ];
 
-fn keccak_f1600(st: &mut [u64; 25]) {
-    for &rc in &KECCAK_RC {
+/// The rounds of Keccak-f[1600] from `first` on: all 24 from 0.
+fn keccak_f1600(st: &mut [u64; 25], first: usize) {
+    for &rc in &KECCAK_RC[first..] {
         let mut bc = [0u64; 5];
         for i in 0..5 {
             bc[i] = st[i] ^ st[i + 5] ^ st[i + 10] ^ st[i + 15] ^ st[i + 20];
@@ -57,6 +58,11 @@ fn keccak_f1600(st: &mut [u64; 25]) {
 }
 
 pub fn keccak_sponge(rate_bytes: usize, delim: u8, data: &[u8], out_len: usize) -> Vec<u8> {
+    keccak(0, rate_bytes, delim, data, out_len)
+}
+
+/// A sponge over the rounds of Keccak-f from `first` on.
+pub(crate) fn keccak(first: usize, rate_bytes: usize, delim: u8, data: &[u8], out_len: usize) -> Vec<u8> {
     let mut st = [0u64; 25];
     let mut offset = 0;
     while offset + rate_bytes <= data.len() {
@@ -64,7 +70,7 @@ pub fn keccak_sponge(rate_bytes: usize, delim: u8, data: &[u8], out_len: usize) 
             let w = u64::from_le_bytes(data[offset + i * 8..offset + i * 8 + 8].try_into().unwrap());
             st[i] ^= w;
         }
-        keccak_f1600(&mut st);
+        keccak_f1600(&mut st, first);
         offset += rate_bytes;
     }
     let mut block = [0u8; 200];
@@ -76,7 +82,7 @@ pub fn keccak_sponge(rate_bytes: usize, delim: u8, data: &[u8], out_len: usize) 
         let w = u64::from_le_bytes(block[i * 8..i * 8 + 8].try_into().unwrap());
         st[i] ^= w;
     }
-    keccak_f1600(&mut st);
+    keccak_f1600(&mut st, first);
 
     let mut out = Vec::with_capacity(out_len);
     while out.len() < out_len {
@@ -87,7 +93,7 @@ pub fn keccak_sponge(rate_bytes: usize, delim: u8, data: &[u8], out_len: usize) 
         let take = (out_len - out.len()).min(rate_bytes);
         out.extend_from_slice(&buf[..take]);
         if out.len() < out_len {
-            keccak_f1600(&mut st);
+            keccak_f1600(&mut st, first);
         }
     }
     out
@@ -1073,6 +1079,112 @@ fn final_block(st: &mut CipherState) -> Result<Vec<u8>, String> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// AES-OCB (RFC 7253)
+// ---------------------------------------------------------------------------
+
+fn double(block: &[u8; 16]) -> [u8; 16] {
+    let value = u128::from_be_bytes(*block);
+    ((value << 1) ^ (0x87 * (value >> 127))).to_be_bytes()
+}
+
+fn xor_block(a: &[u8; 16], b: &[u8; 16]) -> [u8; 16] {
+    std::array::from_fn(|i| a[i] ^ b[i])
+}
+
+/// The last, short block of `data` followed by a one bit.
+fn pad_block(data: &[u8]) -> [u8; 16] {
+    let mut block = [0u8; 16];
+    block[..data.len()].copy_from_slice(data);
+    block[data.len()] = 0x80;
+    block
+}
+
+/// Encrypts `data` and appends the tag, or checks the tag at its end and decrypts.
+/// `None` for a key, nonce or tag length OCB has not, and for a tag that does not match.
+pub(crate) fn aes_ocb(encrypt: bool, key: &[u8], nonce: &[u8], aad: &[u8], data: &[u8], tag_len: usize) -> Option<Vec<u8>> {
+    if nonce.is_empty() || nonce.len() > 15 || tag_len == 0 || tag_len > 16 {
+        return None;
+    }
+    let aes = AesKey::new(key)?;
+    let (text, tag) = if encrypt {
+        (data, &[][..])
+    } else {
+        data.split_at(data.len().checked_sub(tag_len)?)
+    };
+
+    let l_star = aes.encrypt_block(&[0; 16]);
+    let l_dollar = double(&l_star);
+    // L_i for every number of trailing zeros a block index can have.
+    let mut l = vec![double(&l_dollar)];
+    for i in 1..(usize::BITS as usize) {
+        let next = double(&l[i - 1]);
+        l.push(next);
+    }
+
+    let mut first = [0u8; 16];
+    first[0] = ((tag_len * 8 % 128) << 1) as u8;
+    first[15 - nonce.len()] |= 1;
+    first[16 - nonce.len()..].copy_from_slice(nonce);
+    let bottom = u32::from(first[15] & 0x3f);
+    first[15] &= 0xc0;
+    let top = aes.encrypt_block(&first);
+    let high = u128::from_be_bytes(top);
+    // Bits 1 to 64 of Ktop xored with bits 9 to 72.
+    let low = ((high >> 64) as u64) ^ ((high >> 56) as u64);
+    let mut offset = if bottom == 0 {
+        high
+    } else {
+        (high << bottom) | u128::from(low >> (64 - bottom))
+    }
+    .to_be_bytes();
+
+    let mut checksum = [0u8; 16];
+    let mut out = Vec::with_capacity(text.len() + tag_len);
+    let mut blocks = text.chunks_exact(16);
+    for (index, block) in blocks.by_ref().enumerate() {
+        let block: [u8; 16] = block.try_into().ok()?;
+        offset = xor_block(&offset, &l[(index + 1).trailing_zeros() as usize]);
+        let input = xor_block(&block, &offset);
+        let result = if encrypt { aes.encrypt_block(&input) } else { aes.decrypt_block(&input) };
+        let result = xor_block(&result, &offset);
+        checksum = xor_block(&checksum, if encrypt { &block } else { &result });
+        out.extend_from_slice(&result);
+    }
+    let rest = blocks.remainder();
+    if !rest.is_empty() {
+        offset = xor_block(&offset, &l_star);
+        let pad = aes.encrypt_block(&offset);
+        let start = out.len();
+        out.extend(rest.iter().zip(pad).map(|(byte, pad)| byte ^ pad));
+        let plain = if encrypt { rest } else { &out[start..] };
+        checksum = xor_block(&checksum, &pad_block(plain));
+    }
+
+    // The hash of the associated data.
+    let mut sum = [0u8; 16];
+    let mut aad_offset = [0u8; 16];
+    let mut blocks = aad.chunks_exact(16);
+    for (index, block) in blocks.by_ref().enumerate() {
+        let block: [u8; 16] = block.try_into().ok()?;
+        aad_offset = xor_block(&aad_offset, &l[(index + 1).trailing_zeros() as usize]);
+        sum = xor_block(&sum, &aes.encrypt_block(&xor_block(&block, &aad_offset)));
+    }
+    let rest = blocks.remainder();
+    if !rest.is_empty() {
+        aad_offset = xor_block(&aad_offset, &l_star);
+        sum = xor_block(&sum, &aes.encrypt_block(&xor_block(&pad_block(rest), &aad_offset)));
+    }
+
+    let full = xor_block(&aes.encrypt_block(&xor_block(&xor_block(&checksum, &offset), &l_dollar)), &sum);
+    if encrypt {
+        out.extend_from_slice(&full[..tag_len]);
+    } else if full[..tag_len].iter().zip(tag).fold(0, |difference, (a, b)| difference | (a ^ b)) != 0 {
+        return None;
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1107,6 +1219,22 @@ mod tests {
             hex(&keccak_sponge(168, 0x1f, b"", 16)),
             "7f9c2ba4e88f827d616045507605853e"
         );
+    }
+
+    #[test]
+    fn aes_ocb_agrees_with_rfc_7253() {
+        let bytes = |text: &str| -> Vec<u8> {
+            (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect()
+        };
+        let key = bytes("000102030405060708090a0b0c0d0e0f");
+        let empty = aes_ocb(true, &key, &bytes("bbaa99887766554433221100"), b"", b"", 16).unwrap();
+        assert_eq!(hex(&empty), "785407bfffc8ad9edcc5520ac9111ee6");
+        let nonce = bytes("bbaa99887766554433221101");
+        let data = bytes("0001020304050607");
+        let sealed = aes_ocb(true, &key, &nonce, &data, &data, 16).unwrap();
+        assert_eq!(hex(&sealed), "6820b3657b6f615a5725bda0d3b4eb3a257c9af1f8f03009");
+        assert_eq!(aes_ocb(false, &key, &nonce, &data, &sealed, 16), Some(data));
+        assert_eq!(aes_ocb(false, &key, &nonce, b"", &sealed, 16), None);
     }
 
     #[test]

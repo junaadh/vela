@@ -1,0 +1,15 @@
+x25519 alice true
+x25519 bob true
+ed25519 true
+ecdsa SHA-1 true
+ecdsa SHA-256 true
+ecdsa SHA-512 true
+Argon2d true
+Argon2i true
+Argon2id true
+aes-kw true
+aes-ocb true
+hkdf true
+kmac128 true
+turboshake128 true
+kt128 true

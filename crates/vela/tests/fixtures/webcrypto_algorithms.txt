@@ -1,0 +1,631 @@
+digest SHA-1 be7fd41586f415665d261af19613a4ba6f4346bb
+digest sha-256 5a2cda2351d1cdd9dd7957e57c0b3c8522451f25b6494569b7e94388c46f0980
+digest SHA-384 1aa8af329d9f02c30c9453404c8e73a9924d6146003185447af576827564074c7dfd2ebfb9534578c9cf54a4879260ad
+digest SHA-512 364662a2cfeefa210252f45394a87e9ab0d268fe0c448b7e60d69888c8506824fa142beff9a337045417b0bcc5d2e1cecd65223d4d1078cd12d52a2f57b92ed9
+digest SHA3-256 ad0c0e561bdd605f010b02816765cceb72c9101e9904a2f517b1a2b9b56863be
+digest SHA3-384 c61bc3dd761934769f8e6028371ddaba825ec4eabee93747ac0cec8159511fbbe3da6387ec5a2f168f2b69f0710206af
+digest SHA3-512 4dce4c128f61d48f0c46f0aedcc2e1013a03ec567d2abfd9acd66902c4b786765d296345ba3cf42aad01aeaddaf4cc4ea4d22dd6bf55b1df0fbb9f3909537cc2
+digest cSHAKE128 0 64:7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26
+digest cSHAKE128 1 64:0b784469a0628e03861cd8a196dfafa0e9e8056d04cddcc49f0746b9ad43ccb2
+digest cSHAKE128 200 64:1a17a53c3f08710dd0d02d42a7d5f92783b61915bcb7ce216020f4fe998e92b7
+digest cSHAKE128 9000 64:730aa2b2391f8001bc24ae7a782be39235de71b9b2d406d09bcbb7d9f8b9df4f
+digest cSHAKE128 30000 64:94529fa3f41326a8989958d0200ed80b389e385c3b0dd0e452854bae02d0971f
+digest cSHAKE128 long NotSupportedError|Unsupported CShakeParams customization|9
+digest cSHAKE128 none TypeError|Failed to normalize algorithm: passed algorithm cannot be converted to 'CShakeParams' because 'outputLength' is required in 'CShakeParams'.|ERR_MISSING_OPTION
+digest cSHAKE256 0 64:46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f
+digest cSHAKE256 1 64:b8d01df855f7075882c636f6ddeacf41e5de0bbf30042ef0a86e36f4b8600d54
+digest cSHAKE256 200 64:c748668a473c847eee2f985effefc9663374d7f863aeb645734cc1b90fbb2e88
+digest cSHAKE256 9000 64:dc587eecd524f98f140910f88acc0e59db2fa568a325f7ddd7a639a04aff0cf1
+digest cSHAKE256 30000 64:05a387d7b4f575333c4994c1252a0d49bacb54de894a93b9fc344259f157e14d
+digest cSHAKE256 long NotSupportedError|Unsupported CShakeParams customization|9
+digest cSHAKE256 none TypeError|Failed to normalize algorithm: passed algorithm cannot be converted to 'CShakeParams' because 'outputLength' is required in 'CShakeParams'.|ERR_MISSING_OPTION
+digest TurboSHAKE128 0 64:1e415f1c5983aff2169217277d17bb538cd945a397ddec541f1ce41af2c1b74c
+digest TurboSHAKE128 1 64:55cedd6f60af7bb29a4042ae832ef3f58db7299f893ebb9247247d856958daa9
+digest TurboSHAKE128 200 64:eb17c04a77e58cf0e3d622842d63ac55206a246a3d887b1a7407df2d10e3186a
+digest TurboSHAKE128 9000 64:f000d2969d946b8a6f51756f8ba3c6d1764f258c405e4abd984789c2a2263eee
+digest TurboSHAKE128 30000 64:bcbeaa021be808eb465e8f85b2c50a71496d275a8156e41b433870ed1d390a93
+digest TurboSHAKE128 long 512:a81f94ba9c0d559dcf180905c5bb54b706fa7d2474984098cc10b79819a5f810
+digest TurboSHAKE128 none TypeError|Failed to normalize algorithm: passed algorithm cannot be converted to 'TurboShakeParams' because 'outputLength' is required in 'TurboShakeParams'.|ERR_MISSING_OPTION
+digest TurboSHAKE256 0 64:367a329dafea871c7802ec67f905ae13c57695dc2c6663c61035f59a18f8e7db
+digest TurboSHAKE256 1 64:3e1712f928f8eaf1054632b2aa0a246ed8b0c378728f60bc970410155c28820e
+digest TurboSHAKE256 200 64:03ea3b3de2ddd06d2cf71c9b25a20a190d7d55e8787f28ab13c8aaa29565d818
+digest TurboSHAKE256 9000 64:7eeff454f1f47e3530c3bfb2e7cc8912ddd485e12d6cf5221088c98ba01d5e4e
+digest TurboSHAKE256 30000 64:0bdacd058239151b70d4cf1fdd052696716e9d5149e7fa8fd1de54a6166b4a05
+digest TurboSHAKE256 long 512:de6ee248b8d8a43132cd9e2bf9273a81d50f5a0f4634fec8d8d4025a986a4b92
+digest TurboSHAKE256 none TypeError|Failed to normalize algorithm: passed algorithm cannot be converted to 'TurboShakeParams' because 'outputLength' is required in 'TurboShakeParams'.|ERR_MISSING_OPTION
+digest KT128 0 64:1ac2d450fc3b4205d19da7bfca1b37513c0803577ac7167f06fe2ce1f0ef39e5
+digest KT128 1 64:2bda92450e8b147f8a7cb629e784a058efca7cf7d8218e02d345dfaa65244a1f
+digest KT128 200 64:01db9e62b9484c4177a6e1adc02f293ca64048bdf67eb7f9db07e7f66fed4cad
+digest KT128 9000 64:4c133bdf35430d789a9c08c9f3fad501f860e293a0121d1d96c3364d72d534a7
+digest KT128 30000 64:5f9b49c9a060c892bd5cb101c54aab9cda99d964f252c6519d0cd36cf2446d2f
+digest KT128 long 512:57eb38b9e65798c5ff708ddc51a449de0b845ef1b793fa212f42ab5114d3cd91
+digest KT128 none TypeError|Failed to normalize algorithm: passed algorithm cannot be converted to 'KangarooTwelveParams' because 'outputLength' is required in 'KangarooTwelveParams'.|ERR_MISSING_OPTION
+digest KT256 0 64:b23d2e9cea9f4904e02bec06817fc10ce38ce8e93ef4c89e6537076af8646404
+digest KT256 1 64:0d005a194085360217128cf17f91e1f71314efa5564539d444912e3437efa17f
+digest KT256 200 64:8ddf1e2858f3c9b6c1ae14272eaa7ab5c97385aa15a32850aca668f4ba1942b8
+digest KT256 9000 64:3b0d4100deff6de17fbebd9fd4d04908b4dddcb0dce253182b170cbfbbeca6f2
+digest KT256 30000 64:694d8af95651c73c3a1a2284c65a57d9a4a512cf1ce250ab6bd81a41ca0fcf77
+digest KT256 long 512:d11edd798df61a75a66745e75923dcda71cb88f9c58c223dfd0e7b9879d07725
+digest KT256 none TypeError|Failed to normalize algorithm: passed algorithm cannot be converted to 'KangarooTwelveParams' because 'outputLength' is required in 'KangarooTwelveParams'.|ERR_MISSING_OPTION
+cshake kmac name e5d46f9305be27a8d51f13187041d7e9
+cshake bad name NotSupportedError|Unsupported CShakeParams functionName|9
+turbo domain 9c8bf66e23d8106f8053a5662953dac6
+turbo bad domain OperationError|TurboShakeParams.domainSeparation must be in range 0x01-0x7f|0
+P-256 ["private",true,{"name":"ECDSA","namedCurve":"P-256"},["sign"]]["public",true,{"name":"ECDSA","namedCurve":"P-256"},["verify"]]
+P-256 export raw InvalidAccessError|Key must be a public key|15
+P-256 export raw-public InvalidAccessError|Key must be a public key|15
+P-256 export raw-secret NotSupportedError|Unable to export ECDSA private key using raw-secret format|9
+P-256 export raw-seed NotSupportedError|Unable to export ECDSA private key using raw-seed format|9
+P-256 export raw-private NotSupportedError|Unable to export ECDSA private key using raw-private format|9
+P-256 export pkcs8 308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b02010104207663fd25aec3cc75c24ca31be81a9d76bec637d7a197a6d219f42747664dbb18a144034200041f0b060a02549afad770d4b0a9a16013a020e8b2473ce48ba7d49467dc6108f9fb3ceeafe27d1c36846200987cfc63d9a4728a3594abf6488e6423521f5c8dc8
+P-256 export spki InvalidAccessError|Key must be a public key|15
+P-256 export jwk {"key_ops":["sign"],"ext":true,"kty":"EC","x":"HwsGCgJUmvrXcNSwqaFgE6Ag6LJHPOSLp9SUZ9xhCPk","y":"-zzur-J9HDaEYgCYfPxj2aRyijWUq_ZIjmQjUh9cjcg","crv":"P-256","d":"dmP9Ja7DzHXCTKMb6Bqddr7GN9ehl6bSGfQnR2ZNuxg"}
+P-256 export raw 041f0b060a02549afad770d4b0a9a16013a020e8b2473ce48ba7d49467dc6108f9fb3ceeafe27d1c36846200987cfc63d9a4728a3594abf6488e6423521f5c8dc8
+P-256 export raw-public 041f0b060a02549afad770d4b0a9a16013a020e8b2473ce48ba7d49467dc6108f9fb3ceeafe27d1c36846200987cfc63d9a4728a3594abf6488e6423521f5c8dc8
+P-256 export raw-secret NotSupportedError|Unable to export ECDSA public key using raw-secret format|9
+P-256 export raw-seed NotSupportedError|Unable to export ECDSA public key using raw-seed format|9
+P-256 export raw-private NotSupportedError|Unable to export ECDSA public key using raw-private format|9
+P-256 export pkcs8 InvalidAccessError|Key must be a private key|15
+P-256 export spki 3059301306072a8648ce3d020106082a8648ce3d030107034200041f0b060a02549afad770d4b0a9a16013a020e8b2473ce48ba7d49467dc6108f9fb3ceeafe27d1c36846200987cfc63d9a4728a3594abf6488e6423521f5c8dc8
+P-256 export jwk {"key_ops":["verify"],"ext":true,"kty":"EC","x":"HwsGCgJUmvrXcNSwqaFgE6Ag6LJHPOSLp9SUZ9xhCPk","y":"-zzur-J9HDaEYgCYfPxj2aRyijWUq_ZIjmQjUh9cjcg","crv":"P-256"}
+P-256 reimport pkcs8 ["private",true,{"name":"ECDSA","namedCurve":"P-256"},["sign"]]7cfc63d9a4728a3594abf6488e6423521f5c8dc8
+P-256 reimport spki ["public",true,{"name":"ECDSA","namedCurve":"P-256"},["verify"]]7cfc63d9a4728a3594abf6488e6423521f5c8dc8
+P-256 reimport raw ["public",true,{"name":"ECDSA","namedCurve":"P-256"},["verify"]]7cfc63d9a4728a3594abf6488e6423521f5c8dc8
+P-256 reimport raw-public ["public",true,{"name":"ECDSA","namedCurve":"P-256"},["verify"]]7cfc63d9a4728a3594abf6488e6423521f5c8dc8
+P-256 sign SHA-1 64,true,false,false,false
+P-256 sign SHA-256 64,true,false,false,false
+P-256 sign SHA-384 64,true,false,false,false
+P-256 sign SHA-512 64,true,false,false,false
+P-256 sign SHA3-256 64,true,false,false,false
+P-256 sign SHA3-512 64,true,false,false,false
+P-256 derive null f6b50bf12998e3b4cc0047aee8c0edee25f2987def923e0c98eb25b96b31bc02
+P-256 derive 0 
+P-256 derive 128 f6b50bf12998e3b4cc0047aee8c0edee
+P-256 derive 129 f6b50bf12998e3b4cc0047aee8c0edee00
+P-256 derive 256 f6b50bf12998e3b4cc0047aee8c0edee25f2987def923e0c98eb25b96b31bc02
+P-256 derive 528 OperationError|derived bit length is too small|0
+P-256 derive 529 OperationError|derived bit length is too small|0
+P-256 derive 1000 OperationError|derived bit length is too small|0
+P-256 deriveKey ["secret",true,{"name":"AES-GCM","length":256},["encrypt"]]f6b50bf12998e3b4cc0047aee8c0edee25f2987def923e0c98eb25b96b31bc02
+P-256 compressed 041f0b060a02549afad770d4b0a9a16013a020e8b2473ce48ba7d49467dc6108f9fb3ceeafe27d1c36846200987cfc63d9a4728a3594abf6488e6423521f5c8dc8
+P-256 off the curve DataError|Invalid keyData|0
+P-256 wrong d DataError|Invalid keyData|0
+P-384 ["private",true,{"name":"ECDSA","namedCurve":"P-384"},["sign"]]["public",true,{"name":"ECDSA","namedCurve":"P-384"},["verify"]]
+P-384 export raw InvalidAccessError|Key must be a public key|15
+P-384 export raw-public InvalidAccessError|Key must be a public key|15
+P-384 export raw-secret NotSupportedError|Unable to export ECDSA private key using raw-secret format|9
+P-384 export raw-seed NotSupportedError|Unable to export ECDSA private key using raw-seed format|9
+P-384 export raw-private NotSupportedError|Unable to export ECDSA private key using raw-private format|9
+P-384 export pkcs8 3081b6020100301006072a8648ce3d020106052b8104002204819e30819b0201010430542fe42d9d04bfc9974ce0830ad7fb549c4eae783e883218d08a5b86027dfc675c6c507b004e2dba0ba10429289ef0afa164036200047c78e7053e262429f6f5e35ea299cce57d7ebd0b7c0841487dc1bb6e760fc0e6590bc9fb5dc3b2b8c1f2d7ec5661ec0a50fc61cd733156a647f7312a0139d206718c8d9ade06d7c4c1cc4463b376ed4c1453295b88f8020e0fd0be84ee09cfbc
+P-384 export spki InvalidAccessError|Key must be a public key|15
+P-384 export jwk {"key_ops":["sign"],"ext":true,"kty":"EC","x":"fHjnBT4mJCn29eNeopnM5X1-vQt8CEFIfcG7bnYPwOZZC8n7XcOyuMHy1-xWYewK","y":"UPxhzXMxVqZH9zEqATnSBnGMjZreBtfEwcxEY7N27UwUUylbiPgCDg_QvoTuCc-8","crv":"P-384","d":"VC_kLZ0Ev8mXTOCDCtf7VJxOrng-iDIY0IpbhgJ9_GdcbFB7AE4tuguhBCkonvCv"}
+P-384 export raw 047c78e7053e262429f6f5e35ea299cce57d7ebd0b7c0841487dc1bb6e760fc0e6590bc9fb5dc3b2b8c1f2d7ec5661ec0a50fc61cd733156a647f7312a0139d206718c8d9ade06d7c4c1cc4463b376ed4c1453295b88f8020e0fd0be84ee09cfbc
+P-384 export raw-public 047c78e7053e262429f6f5e35ea299cce57d7ebd0b7c0841487dc1bb6e760fc0e6590bc9fb5dc3b2b8c1f2d7ec5661ec0a50fc61cd733156a647f7312a0139d206718c8d9ade06d7c4c1cc4463b376ed4c1453295b88f8020e0fd0be84ee09cfbc
+P-384 export raw-secret NotSupportedError|Unable to export ECDSA public key using raw-secret format|9
+P-384 export raw-seed NotSupportedError|Unable to export ECDSA public key using raw-seed format|9
+P-384 export raw-private NotSupportedError|Unable to export ECDSA public key using raw-private format|9
+P-384 export pkcs8 InvalidAccessError|Key must be a private key|15
+P-384 export spki 3076301006072a8648ce3d020106052b81040022036200047c78e7053e262429f6f5e35ea299cce57d7ebd0b7c0841487dc1bb6e760fc0e6590bc9fb5dc3b2b8c1f2d7ec5661ec0a50fc61cd733156a647f7312a0139d206718c8d9ade06d7c4c1cc4463b376ed4c1453295b88f8020e0fd0be84ee09cfbc
+P-384 export jwk {"key_ops":["verify"],"ext":true,"kty":"EC","x":"fHjnBT4mJCn29eNeopnM5X1-vQt8CEFIfcG7bnYPwOZZC8n7XcOyuMHy1-xWYewK","y":"UPxhzXMxVqZH9zEqATnSBnGMjZreBtfEwcxEY7N27UwUUylbiPgCDg_QvoTuCc-8","crv":"P-384"}
+P-384 reimport pkcs8 ["private",true,{"name":"ECDSA","namedCurve":"P-384"},["sign"]]b376ed4c1453295b88f8020e0fd0be84ee09cfbc
+P-384 reimport spki ["public",true,{"name":"ECDSA","namedCurve":"P-384"},["verify"]]b376ed4c1453295b88f8020e0fd0be84ee09cfbc
+P-384 reimport raw ["public",true,{"name":"ECDSA","namedCurve":"P-384"},["verify"]]b376ed4c1453295b88f8020e0fd0be84ee09cfbc
+P-384 reimport raw-public ["public",true,{"name":"ECDSA","namedCurve":"P-384"},["verify"]]b376ed4c1453295b88f8020e0fd0be84ee09cfbc
+P-384 sign SHA-1 96,true,false,false,false
+P-384 sign SHA-256 96,true,false,false,false
+P-384 sign SHA-384 96,true,false,false,false
+P-384 sign SHA-512 96,true,false,false,false
+P-384 sign SHA3-256 96,true,false,false,false
+P-384 sign SHA3-512 96,true,false,false,false
+P-384 derive null 6b5666acd492d631ee397e71a5719279add73d75e6d4d24ea34cf853ad0beb2fd3121d3d6cd98357b943f0bdaba0fbbd
+P-384 derive 0 
+P-384 derive 128 6b5666acd492d631ee397e71a5719279
+P-384 derive 129 6b5666acd492d631ee397e71a571927980
+P-384 derive 256 6b5666acd492d631ee397e71a5719279add73d75e6d4d24ea34cf853ad0beb2f
+P-384 derive 528 OperationError|derived bit length is too small|0
+P-384 derive 529 OperationError|derived bit length is too small|0
+P-384 derive 1000 OperationError|derived bit length is too small|0
+P-384 deriveKey ["secret",true,{"name":"AES-GCM","length":256},["encrypt"]]6b5666acd492d631ee397e71a5719279add73d75e6d4d24ea34cf853ad0beb2f
+P-384 compressed 047c78e7053e262429f6f5e35ea299cce57d7ebd0b7c0841487dc1bb6e760fc0e6590bc9fb5dc3b2b8c1f2d7ec5661ec0a50fc61cd733156a647f7312a0139d206718c8d9ade06d7c4c1cc4463b376ed4c1453295b88f8020e0fd0be84ee09cfbc
+P-384 off the curve DataError|Invalid keyData|0
+P-384 wrong d DataError|Invalid keyData|0
+P-521 ["private",true,{"name":"ECDSA","namedCurve":"P-521"},["sign"]]["public",true,{"name":"ECDSA","namedCurve":"P-521"},["verify"]]
+P-521 export raw InvalidAccessError|Key must be a public key|15
+P-521 export raw-public InvalidAccessError|Key must be a public key|15
+P-521 export raw-secret NotSupportedError|Unable to export ECDSA private key using raw-secret format|9
+P-521 export raw-seed NotSupportedError|Unable to export ECDSA private key using raw-seed format|9
+P-521 export raw-private NotSupportedError|Unable to export ECDSA private key using raw-private format|9
+P-521 export pkcs8 3081ee020100301006072a8648ce3d020106052b810400230481d63081d3020101044200c44d1e90359df1689e017b49251558621e68723ec336b1620570f9f3c8f880ba673fadbcba4b3c64151cfb4e91862c8be86ece1b35392cb4c17f7bcce1901d24b8a18189038186000401b61b33cd885a65b00cf18c67cc940f4ba40d93cdc7f4496c8e85c9b5416694e0966d1a40eb373bcf8d357967016a3ef6393848c1a5e811ffbf47f343b70c3211ce010189c69e43e81f9ea70675821bef924d04e9c760f63a5d4a57ad82394f24d5142e51936cee8caeee7ecaaa75610615d75c066d1af5439029041a673416947e83fa
+P-521 export spki InvalidAccessError|Key must be a public key|15
+P-521 export jwk {"key_ops":["sign"],"ext":true,"kty":"EC","x":"AbYbM82IWmWwDPGMZ8yUD0ukDZPNx_RJbI6FybVBZpTglm0aQOs3O8-NNXlnAWo-9jk4SMGl6BH_v0fzQ7cMMhHO","y":"AQGJxp5D6B-epwZ1ghvvkk0E6cdg9jpdSletgjlPJNUULlGTbO6Mru5-yqp1YQYV11wGbRr1Q5ApBBpnNBaUfoP6","crv":"P-521","d":"AMRNHpA1nfFongF7SSUVWGIeaHI-wzaxYgVw-fPI-IC6Zz-tvLpLPGQVHPtOkYYsi-huzhs1OSy0wX97zOGQHSS4"}
+P-521 export raw 0401b61b33cd885a65b00cf18c67cc940f4ba40d93cdc7f4496c8e85c9b5416694e0966d1a40eb373bcf8d357967016a3ef6393848c1a5e811ffbf47f343b70c3211ce010189c69e43e81f9ea70675821bef924d04e9c760f63a5d4a57ad82394f24d5142e51936cee8caeee7ecaaa75610615d75c066d1af5439029041a673416947e83fa
+P-521 export raw-public 0401b61b33cd885a65b00cf18c67cc940f4ba40d93cdc7f4496c8e85c9b5416694e0966d1a40eb373bcf8d357967016a3ef6393848c1a5e811ffbf47f343b70c3211ce010189c69e43e81f9ea70675821bef924d04e9c760f63a5d4a57ad82394f24d5142e51936cee8caeee7ecaaa75610615d75c066d1af5439029041a673416947e83fa
+P-521 export raw-secret NotSupportedError|Unable to export ECDSA public key using raw-secret format|9
+P-521 export raw-seed NotSupportedError|Unable to export ECDSA public key using raw-seed format|9
+P-521 export raw-private NotSupportedError|Unable to export ECDSA public key using raw-private format|9
+P-521 export pkcs8 InvalidAccessError|Key must be a private key|15
+P-521 export spki 30819b301006072a8648ce3d020106052b81040023038186000401b61b33cd885a65b00cf18c67cc940f4ba40d93cdc7f4496c8e85c9b5416694e0966d1a40eb373bcf8d357967016a3ef6393848c1a5e811ffbf47f343b70c3211ce010189c69e43e81f9ea70675821bef924d04e9c760f63a5d4a57ad82394f24d5142e51936cee8caeee7ecaaa75610615d75c066d1af5439029041a673416947e83fa
+P-521 export jwk {"key_ops":["verify"],"ext":true,"kty":"EC","x":"AbYbM82IWmWwDPGMZ8yUD0ukDZPNx_RJbI6FybVBZpTglm0aQOs3O8-NNXlnAWo-9jk4SMGl6BH_v0fzQ7cMMhHO","y":"AQGJxp5D6B-epwZ1ghvvkk0E6cdg9jpdSletgjlPJNUULlGTbO6Mru5-yqp1YQYV11wGbRr1Q5ApBBpnNBaUfoP6","crv":"P-521"}
+P-521 reimport pkcs8 ["private",true,{"name":"ECDSA","namedCurve":"P-521"},["sign"]]0615d75c066d1af5439029041a673416947e83fa
+P-521 reimport spki ["public",true,{"name":"ECDSA","namedCurve":"P-521"},["verify"]]0615d75c066d1af5439029041a673416947e83fa
+P-521 reimport raw ["public",true,{"name":"ECDSA","namedCurve":"P-521"},["verify"]]0615d75c066d1af5439029041a673416947e83fa
+P-521 reimport raw-public ["public",true,{"name":"ECDSA","namedCurve":"P-521"},["verify"]]0615d75c066d1af5439029041a673416947e83fa
+P-521 sign SHA-1 132,true,false,false,false
+P-521 sign SHA-256 132,true,false,false,false
+P-521 sign SHA-384 132,true,false,false,false
+P-521 sign SHA-512 132,true,false,false,false
+P-521 sign SHA3-256 132,true,false,false,false
+P-521 sign SHA3-512 132,true,false,false,false
+P-521 derive null 004faeaabfb0bf1a4d5454bdd18f423eaa462e3ee80189186fd86c3654d1a28099439be17f58782b2d26c84153f93d3aca434eece91dd9e2e30fba214e8bef735918
+P-521 derive 0 
+P-521 derive 128 004faeaabfb0bf1a4d5454bdd18f423e
+P-521 derive 129 004faeaabfb0bf1a4d5454bdd18f423e80
+P-521 derive 256 004faeaabfb0bf1a4d5454bdd18f423eaa462e3ee80189186fd86c3654d1a280
+P-521 derive 528 004faeaabfb0bf1a4d5454bdd18f423eaa462e3ee80189186fd86c3654d1a28099439be17f58782b2d26c84153f93d3aca434eece91dd9e2e30fba214e8bef735918
+P-521 derive 529 OperationError|derived bit length is too small|0
+P-521 derive 1000 OperationError|derived bit length is too small|0
+P-521 deriveKey ["secret",true,{"name":"AES-GCM","length":256},["encrypt"]]004faeaabfb0bf1a4d5454bdd18f423eaa462e3ee80189186fd86c3654d1a280
+P-521 compressed 0401b61b33cd885a65b00cf18c67cc940f4ba40d93cdc7f4496c8e85c9b5416694e0966d1a40eb373bcf8d357967016a3ef6393848c1a5e811ffbf47f343b70c3211ce010189c69e43e81f9ea70675821bef924d04e9c760f63a5d4a57ad82394f24d5142e51936cee8caeee7ecaaa75610615d75c066d1af5439029041a673416947e83fa
+P-521 off the curve DataError|Invalid keyData|0
+P-521 wrong d DataError|Invalid keyData|0
+curve mismatch DataError|Named curve mismatch|0
+bad curve NotSupportedError|Unrecognized namedCurve|9
+bad spki DataError|Invalid keyData|0
+Ed25519 ["private",true,{"name":"Ed25519"},["sign"]]["public",true,{"name":"Ed25519"},["verify"]]
+Ed25519 export raw InvalidAccessError|Key must be a public key|15
+Ed25519 export raw-public InvalidAccessError|Key must be a public key|15
+Ed25519 export raw-secret NotSupportedError|Unable to export Ed25519 private key using raw-secret format|9
+Ed25519 export raw-seed NotSupportedError|Unable to export Ed25519 private key using raw-seed format|9
+Ed25519 export raw-private NotSupportedError|Unable to export Ed25519 private key using raw-private format|9
+Ed25519 export pkcs8 302e020100300506032b65700422042040485f13670abd63f0344c4ff66e9e44852ffba4b34f1d780d520d9cdf31e203
+Ed25519 export spki InvalidAccessError|Key must be a public key|15
+Ed25519 export jwk {"key_ops":["sign"],"ext":true,"alg":"Ed25519","kty":"OKP","crv":"Ed25519","x":"-ViCL8d-HuzwNfTHP93mS2PPkE09kN6UuiLgyYtY5sc","d":"QEhfE2cKvWPwNExP9m6eRIUv-6SzTx14DVINnN8x4gM"}
+Ed25519 export raw f958822fc77e1eecf035f4c73fdde64b63cf904d3d90de94ba22e0c98b58e6c7
+Ed25519 export raw-public f958822fc77e1eecf035f4c73fdde64b63cf904d3d90de94ba22e0c98b58e6c7
+Ed25519 export raw-secret NotSupportedError|Unable to export Ed25519 public key using raw-secret format|9
+Ed25519 export raw-seed NotSupportedError|Unable to export Ed25519 public key using raw-seed format|9
+Ed25519 export raw-private NotSupportedError|Unable to export Ed25519 public key using raw-private format|9
+Ed25519 export pkcs8 InvalidAccessError|Key must be a private key|15
+Ed25519 export spki 302a300506032b6570032100f958822fc77e1eecf035f4c73fdde64b63cf904d3d90de94ba22e0c98b58e6c7
+Ed25519 export jwk {"key_ops":["verify"],"ext":true,"alg":"Ed25519","kty":"OKP","crv":"Ed25519","x":"-ViCL8d-HuzwNfTHP93mS2PPkE09kN6UuiLgyYtY5sc"}
+Ed25519 reimport pkcs8 ["private",true,{"name":"Ed25519"},["sign"]]
+Ed25519 reimport spki ["public",true,{"name":"Ed25519"},["verify"]]
+Ed25519 reimport raw ["public",true,{"name":"Ed25519"},["verify"]]
+Ed25519 short raw DataError|Invalid keyData|0
+ed sign 4f47828553f6a4ca62027ceb88e43ffd8f83a8ae28b2369750fca9cb51cc1f380dad6ccb3890b4895b1b3f9f5878968b7bf399cbb694f22714c8c95350ccf708,true,false
+X25519 ["private",true,{"name":"X25519"},["deriveBits"]]["public",true,{"name":"X25519"},[]]
+X25519 export raw InvalidAccessError|Key must be a public key|15
+X25519 export raw-public InvalidAccessError|Key must be a public key|15
+X25519 export raw-secret NotSupportedError|Unable to export X25519 private key using raw-secret format|9
+X25519 export raw-seed NotSupportedError|Unable to export X25519 private key using raw-seed format|9
+X25519 export raw-private NotSupportedError|Unable to export X25519 private key using raw-private format|9
+X25519 export pkcs8 302e020100300506032b656e0422042018b2b9fe27bd54d48dcb4ac894848bbfe43e2c4e6b3b2f99df996dd9ed13ae77
+X25519 export spki InvalidAccessError|Key must be a public key|15
+X25519 export jwk {"key_ops":["deriveBits"],"ext":true,"kty":"OKP","crv":"X25519","x":"XWQ-NNXUbTX1d6ab5QBlbsNcj3IJ0moQqDMQkzDOahY","d":"GLK5_ie9VNSNy0rIlISLv-Q-LE5rOy-Z35lt2e0Trnc"}
+X25519 export raw 5d643e34d5d46d35f577a69be500656ec35c8f7209d26a10a833109330ce6a16
+X25519 export raw-public 5d643e34d5d46d35f577a69be500656ec35c8f7209d26a10a833109330ce6a16
+X25519 export raw-secret NotSupportedError|Unable to export X25519 public key using raw-secret format|9
+X25519 export raw-seed NotSupportedError|Unable to export X25519 public key using raw-seed format|9
+X25519 export raw-private NotSupportedError|Unable to export X25519 public key using raw-private format|9
+X25519 export pkcs8 InvalidAccessError|Key must be a private key|15
+X25519 export spki 302a300506032b656e0321005d643e34d5d46d35f577a69be500656ec35c8f7209d26a10a833109330ce6a16
+X25519 export jwk {"key_ops":[],"ext":true,"kty":"OKP","crv":"X25519","x":"XWQ-NNXUbTX1d6ab5QBlbsNcj3IJ0moQqDMQkzDOahY"}
+X25519 reimport pkcs8 ["private",true,{"name":"X25519"},["deriveBits"]]
+X25519 reimport spki ["public",true,{"name":"X25519"},[]]
+X25519 reimport raw ["public",true,{"name":"X25519"},[]]
+X25519 short raw DataError|Invalid keyData|0
+x25519 derive null 237b98e5e1d3be43cd62cfdd44a3d6ef9f8f73b4b3ce2d3ae6433b82c4d5a70a
+x25519 derive 128 237b98e5e1d3be43cd62cfdd44a3d6ef
+x25519 derive 130 237b98e5e1d3be43cd62cfdd44a3d6ef80
+x25519 derive 256 237b98e5e1d3be43cd62cfdd44a3d6ef9f8f73b4b3ce2d3ae6433b82c4d5a70a
+x25519 derive 257 OperationError|derived bit length is too small|0
+AES-CBC 16 ["secret",true,{"name":"AES-CBC","length":128},["encrypt","decrypt","wrapKey","unwrapKey"]]
+AES-CBC 16 export raw 0910171e252c333a41484f565d646b72
+AES-CBC 16 export raw-public NotSupportedError|Unable to export AES-CBC secret key using raw-public format|9
+AES-CBC 16 export raw-secret 0910171e252c333a41484f565d646b72
+AES-CBC 16 export raw-seed NotSupportedError|Unable to export AES-CBC secret key using raw-seed format|9
+AES-CBC 16 export raw-private NotSupportedError|Unable to export AES-CBC secret key using raw-private format|9
+AES-CBC 16 export pkcs8 NotSupportedError|Unable to export AES-CBC secret key using pkcs8 format|9
+AES-CBC 16 export spki NotSupportedError|Unable to export AES-CBC secret key using spki format|9
+AES-CBC 16 export jwk {"key_ops":["encrypt","decrypt","wrapKey","unwrapKey"],"ext":true,"alg":"A128CBC","kty":"oct","k":"CRAXHiUsMzpBSE9WXWRrcg"}
+AES-CBC 16 crypt 0 624ec43c364023d5b4cf034588611561 true
+AES-CBC 16 crypt 1 be6cb79cebac8ab23438de1be2a73dc4 true
+AES-CBC 16 crypt 16 5d2fc1c101bee169719da5447a9236665578255f5d35d5fd53071d49a2ff4f28 true
+AES-CBC 16 crypt 33 5d2fc1c101bee169719da5447a9236669ec588e5d76e5291f634ad13f02d7bb60dae3865d70698134792a75188d6c96a true
+AES-CBC 16 crypt 100 5d2fc1c101bee169719da5447a9236669ec588e5d76e5291f634ad13f02d7bb67bed424d0fc44d33ac3bae5819b2a1b0445561fa516038e39086a8a9f23eeb6dfe34bbf06fae826870b498957a9a6ba2822b4acfa609cd2c87d778f4c69c58c0cf7fc05aee059a21fdbaea33cfa5a8b5 true
+AES-CBC 16 wrap ["secret",true,{"name":"AES-CBC","length":128},["encrypt"]]
+AES-CBC 16 bad OperationError|The operation failed for an operation-specific reason|0
+AES-CBC 24 ["secret",true,{"name":"AES-CBC","length":192},["encrypt","decrypt","wrapKey","unwrapKey"]]
+AES-CBC 24 crypt 0 91339ceb9410cbe504afe4e9ef0d22ad true
+AES-CBC 24 crypt 1 7458426eb982f0a3fb30e91828a908d3 true
+AES-CBC 24 crypt 16 de8c6c8e14257414cec83d7d446267a4fa6b244bcab1ffdffbeb6ccbd80b22fa true
+AES-CBC 24 crypt 33 de8c6c8e14257414cec83d7d446267a48a7de5f6715d014754baa2d37052c615f9e6dbeb85969162caa787edde6b3540 true
+AES-CBC 24 crypt 100 de8c6c8e14257414cec83d7d446267a48a7de5f6715d014754baa2d37052c61563723594c17aadb3e2a5ee1777f73d75f88398e5599ecdcc1392b1c9090f703ff4bff4e77f12f6ab0a56ddd25b5aedbeba4296fdeee7f0975050d771061a43ebab483d2af3b46865030f48508547379e true
+AES-CBC 24 wrap ["secret",true,{"name":"AES-CBC","length":192},["encrypt"]]
+AES-CBC 24 bad OperationError|The operation failed for an operation-specific reason|0
+AES-CBC 32 ["secret",true,{"name":"AES-CBC","length":256},["encrypt","decrypt","wrapKey","unwrapKey"]]
+AES-CBC 32 export raw 0910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2
+AES-CBC 32 export raw-public NotSupportedError|Unable to export AES-CBC secret key using raw-public format|9
+AES-CBC 32 export raw-secret 0910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2
+AES-CBC 32 export raw-seed NotSupportedError|Unable to export AES-CBC secret key using raw-seed format|9
+AES-CBC 32 export raw-private NotSupportedError|Unable to export AES-CBC secret key using raw-private format|9
+AES-CBC 32 export pkcs8 NotSupportedError|Unable to export AES-CBC secret key using pkcs8 format|9
+AES-CBC 32 export spki NotSupportedError|Unable to export AES-CBC secret key using spki format|9
+AES-CBC 32 export jwk {"key_ops":["encrypt","decrypt","wrapKey","unwrapKey"],"ext":true,"alg":"A256CBC","kty":"oct","k":"CRAXHiUsMzpBSE9WXWRrcnmAh46VnKOqsbi_xs3U2-I"}
+AES-CBC 32 crypt 0 af044be7a20b67cf28a8b81c6075fbd6 true
+AES-CBC 32 crypt 1 2dc358a1c8771c6720d37a313d6a2ecf true
+AES-CBC 32 crypt 16 1ad0c1e284a65854cfe12e4f845c58f3977fb6bbe0bef1adcc3add9542c529f7 true
+AES-CBC 32 crypt 33 1ad0c1e284a65854cfe12e4f845c58f32398a4086de94d88351302bdb79e4473d9d57c43fd37148bdd988a7c74ccef0d true
+AES-CBC 32 crypt 100 1ad0c1e284a65854cfe12e4f845c58f32398a4086de94d88351302bdb79e447376b29ffaa9eb6898eec8a98d2ad6e2244b688626cd14fda94ba3480d15f0857b715608340077c69ab59cc2d05428a349aa56e1a91d72847dd2a6a6012885ba720565cf19ae3c8a3273a729f2f7a63220 true
+AES-CBC 32 wrap ["secret",true,{"name":"AES-CBC","length":256},["encrypt"]]
+AES-CBC 32 bad OperationError|The operation failed for an operation-specific reason|0
+AES-CTR 16 ["secret",true,{"name":"AES-CTR","length":128},["encrypt","decrypt","wrapKey","unwrapKey"]]
+AES-CTR 16 export raw 0910171e252c333a41484f565d646b72
+AES-CTR 16 export raw-public NotSupportedError|Unable to export AES-CTR secret key using raw-public format|9
+AES-CTR 16 export raw-secret 0910171e252c333a41484f565d646b72
+AES-CTR 16 export raw-seed NotSupportedError|Unable to export AES-CTR secret key using raw-seed format|9
+AES-CTR 16 export raw-private NotSupportedError|Unable to export AES-CTR secret key using raw-private format|9
+AES-CTR 16 export pkcs8 NotSupportedError|Unable to export AES-CTR secret key using pkcs8 format|9
+AES-CTR 16 export spki NotSupportedError|Unable to export AES-CTR secret key using spki format|9
+AES-CTR 16 export jwk {"key_ops":["encrypt","decrypt","wrapKey","unwrapKey"],"ext":true,"alg":"A128CTR","kty":"oct","k":"CRAXHiUsMzpBSE9WXWRrcg"}
+AES-CTR 16 crypt 0  true
+AES-CTR 16 crypt 1 ef true
+AES-CTR 16 crypt 16 ef8053706bf81b841c6779a39058a07b true
+AES-CTR 16 crypt 33 ef8053706bf81b841c6779a39058a07bbfbb70e9ffa6effae37afcfc705b742fcb true
+AES-CTR 16 crypt 100 ef8053706bf81b841c6779a39058a07bbfbb70e9ffa6effae37afcfc705b742fcb383cb9a3fa7ba3704900a20366f477acd55dd2fa76575e4c8c823b50c7207409825792e8b481dc4382a4394ffb5aee187fa961d4f2584aec3de04a039a3e07c81e8378 true
+AES-CTR 16 wrap ["secret",true,{"name":"AES-CTR","length":128},["encrypt"]]
+AES-CTR 16 bad ArrayBuffer {
+  [Uint8Contents]: <ef 80 53 70 6b f8 1b 84 1c 67 79 a3 90 58 a0 7b bf bb 70 e9 ff a6 ef fa e3 7a fc fc 70 5b 74 2f>,
+  [byteLength]: 32
+}
+AES-CTR 24 ["secret",true,{"name":"AES-CTR","length":192},["encrypt","decrypt","wrapKey","unwrapKey"]]
+AES-CTR 24 crypt 0  true
+AES-CTR 24 crypt 1 3d true
+AES-CTR 24 crypt 16 3d333be648178a4b2a7a5e37449cbcdc true
+AES-CTR 24 crypt 33 3d333be648178a4b2a7a5e37449cbcdc20c64886dbc0ca14d3e358d8a536025e71 true
+AES-CTR 24 crypt 100 3d333be648178a4b2a7a5e37449cbcdc20c64886dbc0ca14d3e358d8a536025e71fe518d192731f0b073d1eeae13bfe028e95990d3a085f6d710d111a7821107a11f57e57c2fd039dff550bc0c37d3749e986ffba661bc3420706ec0308000a253561f93 true
+AES-CTR 24 wrap ["secret",true,{"name":"AES-CTR","length":192},["encrypt"]]
+AES-CTR 24 bad ArrayBuffer {
+  [Uint8Contents]: <3d 33 3b e6 48 17 8a 4b 2a 7a 5e 37 44 9c bc dc 20 c6 48 86 db c0 ca 14 d3 e3 58 d8 a5 36 02 5e>,
+  [byteLength]: 32
+}
+AES-CTR 32 ["secret",true,{"name":"AES-CTR","length":256},["encrypt","decrypt","wrapKey","unwrapKey"]]
+AES-CTR 32 export raw 0910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2
+AES-CTR 32 export raw-public NotSupportedError|Unable to export AES-CTR secret key using raw-public format|9
+AES-CTR 32 export raw-secret 0910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2
+AES-CTR 32 export raw-seed NotSupportedError|Unable to export AES-CTR secret key using raw-seed format|9
+AES-CTR 32 export raw-private NotSupportedError|Unable to export AES-CTR secret key using raw-private format|9
+AES-CTR 32 export pkcs8 NotSupportedError|Unable to export AES-CTR secret key using pkcs8 format|9
+AES-CTR 32 export spki NotSupportedError|Unable to export AES-CTR secret key using spki format|9
+AES-CTR 32 export jwk {"key_ops":["encrypt","decrypt","wrapKey","unwrapKey"],"ext":true,"alg":"A256CTR","kty":"oct","k":"CRAXHiUsMzpBSE9WXWRrcnmAh46VnKOqsbi_xs3U2-I"}
+AES-CTR 32 crypt 0  true
+AES-CTR 32 crypt 1 ab true
+AES-CTR 32 crypt 16 ab43a29c0c6c3062a15fb68989ee1560 true
+AES-CTR 32 crypt 33 ab43a29c0c6c3062a15fb68989ee1560ec45b718f88d346f24830ac47d6b0a4d0d true
+AES-CTR 32 crypt 100 ab43a29c0c6c3062a15fb68989ee1560ec45b718f88d346f24830ac47d6b0a4d0dbaefde91dfd1ce57b89340a5dd86283a0c5a845b073c0786be8933827ae0de7813737460c3fd289d7588624c7fa40cb3687d9d9418fff5840e9fc1c1862ad652d87d82 true
+AES-CTR 32 wrap ["secret",true,{"name":"AES-CTR","length":256},["encrypt"]]
+AES-CTR 32 bad ArrayBuffer {
+  [Uint8Contents]: <ab 43 a2 9c 0c 6c 30 62 a1 5f b6 89 89 ee 15 60 ec 45 b7 18 f8 8d 34 6f 24 83 0a c4 7d 6b 0a 4d>,
+  [byteLength]: 32
+}
+AES-GCM 16 ["secret",true,{"name":"AES-GCM","length":128},["encrypt","decrypt","wrapKey","unwrapKey"]]
+AES-GCM 16 export raw 0910171e252c333a41484f565d646b72
+AES-GCM 16 export raw-public NotSupportedError|Unable to export AES-GCM secret key using raw-public format|9
+AES-GCM 16 export raw-secret 0910171e252c333a41484f565d646b72
+AES-GCM 16 export raw-seed NotSupportedError|Unable to export AES-GCM secret key using raw-seed format|9
+AES-GCM 16 export raw-private NotSupportedError|Unable to export AES-GCM secret key using raw-private format|9
+AES-GCM 16 export pkcs8 NotSupportedError|Unable to export AES-GCM secret key using pkcs8 format|9
+AES-GCM 16 export spki NotSupportedError|Unable to export AES-GCM secret key using spki format|9
+AES-GCM 16 export jwk {"key_ops":["encrypt","decrypt","wrapKey","unwrapKey"],"ext":true,"alg":"A128GCM","kty":"oct","k":"CRAXHiUsMzpBSE9WXWRrcg"}
+AES-GCM 16 crypt 0 5a32732807f27c744299885d44645665 true
+AES-GCM 16 crypt 1 b1583d76cd4afeca9340051e1255fca535 true
+AES-GCM 16 crypt 16 b1fbba03357b745a0653150dfc6fb1ca88a16f18a58439cb1c178d2d3dd3e8d8 true
+AES-GCM 16 crypt 33 b1fbba03357b745a0653150dfc6fb1caa96148f60779b349d2ae3093dbe067bb7e0971869da9424fa8fe8f99ed7a230959 true
+AES-GCM 16 crypt 100 b1fbba03357b745a0653150dfc6fb1caa96148f60779b349d2ae3093dbe067bb7ee40a105b0f78dc9f843de40ac2dee11e89ef0fbe01a654a466f9a11378df5f2aed6c43ab7d0d5b7196348a60edf4aa311542a623256f89ea857efa0461ca02200bbf8950aa8c84833e52edcf55b7f4622d0a55 true
+AES-GCM 16 wrap ["secret",true,{"name":"AES-GCM","length":128},["encrypt"]]
+AES-GCM 16 bad OperationError|The operation failed for an operation-specific reason|0
+AES-GCM 24 ["secret",true,{"name":"AES-GCM","length":192},["encrypt","decrypt","wrapKey","unwrapKey"]]
+AES-GCM 24 crypt 0 dca06a0574ad06f42912ca5043a93726 true
+AES-GCM 24 crypt 1 052f4272455ec1011d91d780f519178d82 true
+AES-GCM 24 crypt 16 05b000553469f872254d02044531143893c9048db6bdb61a92d933587547e32e true
+AES-GCM 24 crypt 33 05b000553469f872254d0204453114383228a5d7b90c44bfa8381a81a2453aaca0eae6071ac56a7b5eab6ab3f49cdb3540 true
+AES-GCM 24 crypt 100 05b000553469f872254d0204453114383228a5d7b90c44bfa8381a81a2453aaca02da8f54c99bde9f6bc591c7d435e8c9cedb50a840f76e862d96fdf65dba30453f1537251ec2d5a6635c1a912b8dd6e7ab432e2e0abd19842494a4840ab6448a9370672e3a8c565cc56de7f1b3be5d63a5af498 true
+AES-GCM 24 wrap ["secret",true,{"name":"AES-GCM","length":192},["encrypt"]]
+AES-GCM 24 bad OperationError|The operation failed for an operation-specific reason|0
+AES-GCM 32 ["secret",true,{"name":"AES-GCM","length":256},["encrypt","decrypt","wrapKey","unwrapKey"]]
+AES-GCM 32 export raw 0910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2
+AES-GCM 32 export raw-public NotSupportedError|Unable to export AES-GCM secret key using raw-public format|9
+AES-GCM 32 export raw-secret 0910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2
+AES-GCM 32 export raw-seed NotSupportedError|Unable to export AES-GCM secret key using raw-seed format|9
+AES-GCM 32 export raw-private NotSupportedError|Unable to export AES-GCM secret key using raw-private format|9
+AES-GCM 32 export pkcs8 NotSupportedError|Unable to export AES-GCM secret key using pkcs8 format|9
+AES-GCM 32 export spki NotSupportedError|Unable to export AES-GCM secret key using spki format|9
+AES-GCM 32 export jwk {"key_ops":["encrypt","decrypt","wrapKey","unwrapKey"],"ext":true,"alg":"A256GCM","kty":"oct","k":"CRAXHiUsMzpBSE9WXWRrcnmAh46VnKOqsbi_xs3U2-I"}
+AES-GCM 32 crypt 0 6a58850befbe008f9728647637fc66b9 true
+AES-GCM 32 crypt 1 6254d7d531be8c4b6b52a2c086029c2eb7 true
+AES-GCM 32 crypt 16 62ce56d1d5a8a1b069b67c55d9bd386c99e0c6952b8d2350048c49b89fc83f99 true
+AES-GCM 32 crypt 33 62ce56d1d5a8a1b069b67c55d9bd386c38801a0d8d0b3398cb3ef8a641985eb7c1fa7e771007bc37351e8b5a6ed76d2f2a true
+AES-GCM 32 crypt 100 62ce56d1d5a8a1b069b67c55d9bd386c38801a0d8d0b3398cb3ef8a641985eb7c138f1d8fbe2667343f56e712eb56515aecdfec9e72acddef36f6165f577d89d0b638f77766004f54ef021447e617380c80606a31a486b46cf5d69212f988aa6c1af6bccb14f47460814dfc55e954b18dca54091 true
+AES-GCM 32 wrap ["secret",true,{"name":"AES-GCM","length":256},["encrypt"]]
+AES-GCM 32 bad OperationError|The operation failed for an operation-specific reason|0
+AES-OCB 16 ["secret",true,{"name":"AES-OCB","length":128},["encrypt","decrypt","wrapKey","unwrapKey"]]
+AES-OCB 16 export raw NotSupportedError|Unable to export AES-OCB secret key using raw format|9
+AES-OCB 16 export raw-public NotSupportedError|Unable to export AES-OCB secret key using raw-public format|9
+AES-OCB 16 export raw-secret 0910171e252c333a41484f565d646b72
+AES-OCB 16 export raw-seed NotSupportedError|Unable to export AES-OCB secret key using raw-seed format|9
+AES-OCB 16 export raw-private NotSupportedError|Unable to export AES-OCB secret key using raw-private format|9
+AES-OCB 16 export pkcs8 NotSupportedError|Unable to export AES-OCB secret key using pkcs8 format|9
+AES-OCB 16 export spki NotSupportedError|Unable to export AES-OCB secret key using spki format|9
+AES-OCB 16 export jwk {"key_ops":["encrypt","decrypt","wrapKey","unwrapKey"],"ext":true,"alg":"A128OCB","kty":"oct","k":"CRAXHiUsMzpBSE9WXWRrcg"}
+AES-OCB 16 crypt 0 210b2b5cac775641dcc352c17bcb8e6d true
+AES-OCB 16 crypt 1 b3d543e77724d4f0dead6c2e77f243f2b7 true
+AES-OCB 16 crypt 16 3ee0f954915eeac2b8d5593e8a9447b00495d1c48e998fec0c3f290bb33b4ca4 true
+AES-OCB 16 crypt 33 3ee0f954915eeac2b8d5593e8a9447b04282f2fcc43613dea53a60028be001dce3a55f53c7c2da9d4d51b551f2917dce8b true
+AES-OCB 16 crypt 100 3ee0f954915eeac2b8d5593e8a9447b04282f2fcc43613dea53a60028be001dc85acf14d665b26b9e8f0c72031921dc68aa6b77ac732f70831401a0a3cec2e05e5da40036e376a4ee9310c63bd1126d8c1991a1b75cb67690155608c822dae218f67bfe23cb64c8aeb6b61df37a689fe80df2563 true
+AES-OCB 16 wrap ["secret",true,{"name":"AES-OCB","length":128},["encrypt"]]
+AES-OCB 16 bad OperationError|The operation failed for an operation-specific reason|0
+AES-OCB 24 ["secret",true,{"name":"AES-OCB","length":192},["encrypt","decrypt","wrapKey","unwrapKey"]]
+AES-OCB 24 crypt 0 8acb1eb35f0b7965df85086e2c9294ff true
+AES-OCB 24 crypt 1 8e63bc2c8e4e44980603d360e700ed4866 true
+AES-OCB 24 crypt 16 e91c5276d3d49d6d474a4b650fa7c2d39b245e4fdc5a997480c52815452505d1 true
+AES-OCB 24 crypt 33 e91c5276d3d49d6d474a4b650fa7c2d319dce761df68121c403c2237c13434510c0bbc4070d553c8f3e24893d961f45f73 true
+AES-OCB 24 crypt 100 e91c5276d3d49d6d474a4b650fa7c2d319dce761df68121c403c2237c13434519d1d1f9fd8b52c766278da9c5d1703879ff9e325020d718a9325e21821986d58ed3aba5baf788efec53d651a09f1738349ff3323bd820edc5f6872e73a4c23b4484e69074933282fcc3053633e75bbe9b5f8296a true
+AES-OCB 24 wrap ["secret",true,{"name":"AES-OCB","length":192},["encrypt"]]
+AES-OCB 24 bad OperationError|The operation failed for an operation-specific reason|0
+AES-OCB 32 ["secret",true,{"name":"AES-OCB","length":256},["encrypt","decrypt","wrapKey","unwrapKey"]]
+AES-OCB 32 export raw NotSupportedError|Unable to export AES-OCB secret key using raw format|9
+AES-OCB 32 export raw-public NotSupportedError|Unable to export AES-OCB secret key using raw-public format|9
+AES-OCB 32 export raw-secret 0910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2
+AES-OCB 32 export raw-seed NotSupportedError|Unable to export AES-OCB secret key using raw-seed format|9
+AES-OCB 32 export raw-private NotSupportedError|Unable to export AES-OCB secret key using raw-private format|9
+AES-OCB 32 export pkcs8 NotSupportedError|Unable to export AES-OCB secret key using pkcs8 format|9
+AES-OCB 32 export spki NotSupportedError|Unable to export AES-OCB secret key using spki format|9
+AES-OCB 32 export jwk {"key_ops":["encrypt","decrypt","wrapKey","unwrapKey"],"ext":true,"alg":"A256OCB","kty":"oct","k":"CRAXHiUsMzpBSE9WXWRrcnmAh46VnKOqsbi_xs3U2-I"}
+AES-OCB 32 crypt 0 50e4bbb832941042f98c310d0fee0497 true
+AES-OCB 32 crypt 1 21f0013d0a64d44f543d4818bcbc6379eb true
+AES-OCB 32 crypt 16 a726bd17c28e1222dab002810fb7d1493202de339ff2db6b1446b249a1c989cb true
+AES-OCB 32 crypt 33 a726bd17c28e1222dab002810fb7d14954cfbd23f6d4e01f9aa16018beb1c0cca70fbc06b959a672e40977a6a74a33e8e3 true
+AES-OCB 32 crypt 100 a726bd17c28e1222dab002810fb7d14954cfbd23f6d4e01f9aa16018beb1c0cc4624e527c49fd032d33bf0a44a4860d5c3fda55f9379c5df34d322de5b4d3ea0bdd0918678837fce58ffc3b304c6ad193358c22dbf62bcff06fb6134641062c389d5a8d4c114ee6b87ad080fa2b4a702539abc91 true
+AES-OCB 32 wrap ["secret",true,{"name":"AES-OCB","length":256},["encrypt"]]
+AES-OCB 32 bad OperationError|The operation failed for an operation-specific reason|0
+ChaCha20-Poly1305 32 ["secret",true,{"name":"ChaCha20-Poly1305"},["encrypt","decrypt","wrapKey","unwrapKey"]]
+ChaCha20-Poly1305 32 export raw NotSupportedError|Unable to export ChaCha20-Poly1305 secret key using raw format|9
+ChaCha20-Poly1305 32 export raw-public NotSupportedError|Unable to export ChaCha20-Poly1305 secret key using raw-public format|9
+ChaCha20-Poly1305 32 export raw-secret 0910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2
+ChaCha20-Poly1305 32 export raw-seed NotSupportedError|Unable to export ChaCha20-Poly1305 secret key using raw-seed format|9
+ChaCha20-Poly1305 32 export raw-private NotSupportedError|Unable to export ChaCha20-Poly1305 secret key using raw-private format|9
+ChaCha20-Poly1305 32 export pkcs8 NotSupportedError|Unable to export ChaCha20-Poly1305 secret key using pkcs8 format|9
+ChaCha20-Poly1305 32 export spki NotSupportedError|Unable to export ChaCha20-Poly1305 secret key using spki format|9
+ChaCha20-Poly1305 32 export jwk {"key_ops":["encrypt","decrypt","wrapKey","unwrapKey"],"ext":true,"alg":"C20P","kty":"oct","k":"CRAXHiUsMzpBSE9WXWRrcnmAh46VnKOqsbi_xs3U2-I"}
+ChaCha20-Poly1305 32 crypt 0 a98c98f2f61c2b0947749d62d5de3017 true
+ChaCha20-Poly1305 32 crypt 1 92d7d042e200227dea38bba5285185a580 true
+ChaCha20-Poly1305 32 crypt 16 929fdca4d2cbcaa77653d1a3612ae0e0f7ef0c855698fb2853740647a1a6bb06 true
+ChaCha20-Poly1305 32 crypt 33 929fdca4d2cbcaa77653d1a3612ae0e0468acbe4fca6e292afeea48a4a01165618e62ffede5d2de0c9776be965efbdb8a1 true
+ChaCha20-Poly1305 32 crypt 100 929fdca4d2cbcaa77653d1a3612ae0e0468acbe4fca6e292afeea48a4a0116561885da0e45779820c18ef2a68a201098cc14decd1392d9b8c124204e93da518ece02b992b8e695942ef636b16e18d5bca7b75df2c3a842ee54633938d8be557b335190c5eff08dae9cac6ec420b76ef445b2a3b7 true
+ChaCha20-Poly1305 32 wrap ["secret",true,{"name":"ChaCha20-Poly1305"},["encrypt"]]
+ChaCha20-Poly1305 32 bad OperationError|The operation failed for an operation-specific reason|0
+ctr wrap 1 OperationError|The operation failed for an operation-specific reason|0
+ctr wrap 4 832f5e651a97182ea1785335cc21c6c9de88493e16f9ca14104d55ae5c738e9db021e447d1558fffed65ec0287515c6a
+ctr wrap 8 832f5e651a97182ea1785335cc21c6c9c88bb359306d74c090db5533f03bdf9e7e082ee07517e37bbe9d18b68d60ab32
+ctr wrap 64 832f5e651a97182ea1785335cc21c6c9b9ce9d4f01b86ced8841aa9c3f0792b01f7f2bd7b3f9f23c3f5ebfc0653ea59f
+ctr wrap 128 832f5e651a97182ea1785335cc21c6c94ec0ee8c13b2c2713ffa447a1c008d4c7ed6a58305393063255a781410fda3fb
+AES-GCM tag 32 b909cebace1d3af4e2737e187bb8475e95d9e2e4c0b4766aac5052b63a83d90dd7412e19d4f25cd5736ee146
+AES-OCB tag 32 OperationError|32 is not a valid AES-OCB tag length|0
+AES-GCM tag 64 b909cebace1d3af4e2737e187bb8475e95d9e2e4c0b4766aac5052b63a83d90dd7412e19d4f25cd5736ee146107e3c92
+AES-OCB tag 64 bc4da3c7230b194190304cedbf91932df5115daf370ec154dcd38efb24273278bccf1461d2b8c1ec9db8bff5648db670
+AES-GCM tag 96 b909cebace1d3af4e2737e187bb8475e95d9e2e4c0b4766aac5052b63a83d90dd7412e19d4f25cd5736ee146107e3c9233d12514
+AES-OCB tag 96 e7e6ae30dd7856a97f8e41b3cfd27dc2b8796c1b97d827e2219c4758b0c47cfe0282cfc0ff12ba3e75efe2ecdc6cc01c3d299c6f
+AES-GCM tag 128 b909cebace1d3af4e2737e187bb8475e95d9e2e4c0b4766aac5052b63a83d90dd7412e19d4f25cd5736ee146107e3c9233d12514a232c8af
+AES-OCB tag 128 45e7e3b3d12e686bfef7b66a965f9813284be86c3ee62b090bf2744fc3af975b99094fd9e9a02402c37c3071ad7991d65a1eaa7b35a52222
+AES-GCM tag 40 OperationError|40 is not a valid AES-GCM tag length|0
+AES-OCB tag 40 OperationError|40 is not a valid AES-OCB tag length|0
+AES-KW export raw 00070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9
+AES-KW export raw-public NotSupportedError|Unable to export AES-KW secret key using raw-public format|9
+AES-KW export raw-secret 00070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9
+AES-KW export raw-seed NotSupportedError|Unable to export AES-KW secret key using raw-seed format|9
+AES-KW export raw-private NotSupportedError|Unable to export AES-KW secret key using raw-private format|9
+AES-KW export pkcs8 NotSupportedError|Unable to export AES-KW secret key using pkcs8 format|9
+AES-KW export spki NotSupportedError|Unable to export AES-KW secret key using spki format|9
+AES-KW export jwk {"key_ops":["wrapKey","unwrapKey"],"ext":true,"alg":"A256KW","kty":"oct","k":"AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK-2vcTL0tk"}
+kw raw cca34f7832cf970b3e24541fb6d0274971b838713c7399cca87b0abd9bde0647f45e4424f763df02 ["secret",true,{"name":"AES-KW","length":256},["wrapKey"]]
+kw jwk 372d29e51ea44c094dfa1591dca95525be7660c96aa9c254165178a1e488731bcbc90d86d7b011ff0b4a0e4aa7ce7588a048ad08143a45a56f7d2186e94875b4bb7aace1d624955e8c36de36e02f9a80ed1be15ced19f2dfa83f395d73495aee3e00d573eb4763504a4aa344adcdb1b654257723b5a6b3b34f4c0cf047e9d2b42c5db80eaffaa6dc ["secret",true,{"name":"AES-KW","length":256},["wrapKey"]]
+kw bad OperationError|The operation failed for an operation-specific reason|0
+hmac SHA-1 ["secret",true,{"name":"HMAC","length":320,"hash":{"name":"SHA-1"}},["sign","verify"]] 3b1a67d472223ceaf6d070bfe1d29fcd7ab34afd true {"key_ops":["sign","verify"],"ext":true,"alg":"HS1","kty":"oct","k":"AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK-2vcTL0tng5-71_AMKEQ"}
+hmac SHA-1 generate ["secret",true,{"name":"HMAC","length":512,"hash":{"name":"SHA-1"}},["sign"]]
+hmac SHA-1 13 bits ["secret",true,{"name":"HMAC","length":13,"hash":{"name":"SHA-1"}},["sign"]]ff00
+hmac SHA-256 ["secret",true,{"name":"HMAC","length":320,"hash":{"name":"SHA-256"}},["sign","verify"]] f2166b963113d88603213786336318f7363dc858ffe25308da153095ec274dcd true {"key_ops":["sign","verify"],"ext":true,"alg":"HS256","kty":"oct","k":"AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK-2vcTL0tng5-71_AMKEQ"}
+hmac SHA-256 generate ["secret",true,{"name":"HMAC","length":512,"hash":{"name":"SHA-256"}},["sign"]]
+hmac SHA-256 13 bits ["secret",true,{"name":"HMAC","length":13,"hash":{"name":"SHA-256"}},["sign"]]ff00
+hmac SHA-384 ["secret",true,{"name":"HMAC","length":320,"hash":{"name":"SHA-384"}},["sign","verify"]] 525ac3512d958dadde32ebab43feaddb1e8d7411bad477e6fc8c39d0822fa9aab8fdea8e92d67aa49341d6de57df4f8e true {"key_ops":["sign","verify"],"ext":true,"alg":"HS384","kty":"oct","k":"AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK-2vcTL0tng5-71_AMKEQ"}
+hmac SHA-384 generate ["secret",true,{"name":"HMAC","length":1024,"hash":{"name":"SHA-384"}},["sign"]]
+hmac SHA-384 13 bits ["secret",true,{"name":"HMAC","length":13,"hash":{"name":"SHA-384"}},["sign"]]ff00
+hmac SHA-512 ["secret",true,{"name":"HMAC","length":320,"hash":{"name":"SHA-512"}},["sign","verify"]] c4756cf7eb5adee1bceac3452950da36cd237c92f26871e4ebb5ba71791e8f08bc33600aad13d0d60730c1b76b73c727d0c37a01078e1c2b3be48801f83a267c true {"key_ops":["sign","verify"],"ext":true,"alg":"HS512","kty":"oct","k":"AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK-2vcTL0tng5-71_AMKEQ"}
+hmac SHA-512 generate ["secret",true,{"name":"HMAC","length":1024,"hash":{"name":"SHA-512"}},["sign"]]
+hmac SHA-512 13 bits ["secret",true,{"name":"HMAC","length":13,"hash":{"name":"SHA-512"}},["sign"]]ff00
+hmac SHA3-256 ["secret",true,{"name":"HMAC","length":320,"hash":{"name":"SHA3-256"}},["sign","verify"]] 1e9691c1ef8a768d55f07d711fc7686d3a48b92fbd46eb39bfbc5e901f97ee5a true {"key_ops":["sign","verify"],"ext":true,"kty":"oct","k":"AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK-2vcTL0tng5-71_AMKEQ"}
+hmac SHA3-256 generate NotSupportedError|Explicit algorithm length member is required|9
+hmac SHA3-256 13 bits ["secret",true,{"name":"HMAC","length":13,"hash":{"name":"SHA3-256"}},["sign"]]ff00
+hmac SHA3-512 ["secret",true,{"name":"HMAC","length":320,"hash":{"name":"SHA3-512"}},["sign","verify"]] 5c52d234987b9f935dfce53597f06b0aa9f77635505b2e40f59cdf9cdf1292943d9438a7e76a47fc5a85c015ca132428a6ad3002de6cf8673722d11b84fd8190 true {"key_ops":["sign","verify"],"ext":true,"kty":"oct","k":"AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK-2vcTL0tng5-71_AMKEQ"}
+hmac SHA3-512 generate NotSupportedError|Explicit algorithm length member is required|9
+hmac SHA3-512 13 bits ["secret",true,{"name":"HMAC","length":13,"hash":{"name":"SHA3-512"}},["sign"]]ff00
+KMAC128 ["secret",true,{"name":"KMAC128","length":256},["sign","verify"]]
+KMAC128 export raw NotSupportedError|Unable to export KMAC128 secret key using raw format|9
+KMAC128 export raw-public NotSupportedError|Unable to export KMAC128 secret key using raw-public format|9
+KMAC128 export raw-secret 00070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9
+KMAC128 export raw-seed NotSupportedError|Unable to export KMAC128 secret key using raw-seed format|9
+KMAC128 export raw-private NotSupportedError|Unable to export KMAC128 secret key using raw-private format|9
+KMAC128 export pkcs8 NotSupportedError|Unable to export KMAC128 secret key using pkcs8 format|9
+KMAC128 export spki NotSupportedError|Unable to export KMAC128 secret key using spki format|9
+KMAC128 export jwk {"key_ops":["sign","verify"],"ext":true,"alg":"K128","kty":"oct","k":"AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK-2vcTL0tk"}
+KMAC128 0  true
+KMAC128 128 2cf94453bb2e12ddb8810361987a8121 true
+KMAC128 256 03557188de77bebd2a29ddd47142784d1b62d8cce587d4f0569861199137cdab true
+KMAC128 1024 bf678562708c95557261a035644ab852b9489cf69b5fbe8448d0ef853444a4c60e07aa3c47234a789e87f074d13b86c5e9a943c02bf3730f33418b82c910c4b3d22a906d01d5c0b8a5227e8ba253d9566d72f3637b557faa74eafd6c7e9c79e78c31e041eb04035fe8bc90e04989b945f1d0e1e6f2a2162e81d3ed0f5676cdad true
+KMAC128 generate ["secret",true,{"name":"KMAC128","length":128},["sign"]]
+KMAC128 short NotSupportedError|Invalid key length|9
+KMAC128 raw NotSupportedError|Unable to import KMAC128 using raw format|9
+KMAC256 ["secret",true,{"name":"KMAC256","length":256},["sign","verify"]]
+KMAC256 export raw NotSupportedError|Unable to export KMAC256 secret key using raw format|9
+KMAC256 export raw-public NotSupportedError|Unable to export KMAC256 secret key using raw-public format|9
+KMAC256 export raw-secret 00070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9
+KMAC256 export raw-seed NotSupportedError|Unable to export KMAC256 secret key using raw-seed format|9
+KMAC256 export raw-private NotSupportedError|Unable to export KMAC256 secret key using raw-private format|9
+KMAC256 export pkcs8 NotSupportedError|Unable to export KMAC256 secret key using pkcs8 format|9
+KMAC256 export spki NotSupportedError|Unable to export KMAC256 secret key using spki format|9
+KMAC256 export jwk {"key_ops":["sign","verify"],"ext":true,"alg":"K256","kty":"oct","k":"AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK-2vcTL0tk"}
+KMAC256 0  true
+KMAC256 128 10ec5e8a6aec593a40e898a3f4e3f10a true
+KMAC256 256 7f72afaeeef6fffdd8f4cfba6c61d777dbd6d678a1f465fb9d629c76d9c66d14 true
+KMAC256 1024 edfaa575b694536d82b6002fe32e6f49a30bc64e415f85f830adcac797deccfde1bff7cf43ce55ed0eb4486060b0cfdc68db56600d1a611f9ab3b0e0651466f6ff0cae010c6478505489f5eaebda5145e360d826840cb37199553e989777ceca56dea2674428888be23d7d0375062237d0de01edc737a3b52905b39a8b6b7e1b true
+KMAC256 generate ["secret",true,{"name":"KMAC256","length":256},["sign"]]
+KMAC256 short NotSupportedError|Invalid key length|9
+KMAC256 raw NotSupportedError|Unable to import KMAC256 using raw format|9
+HKDF SHA-1 194ca0e0eb3bb42d37ae76bf365282c871667aa60c23a231341d99a210f4169c
+HKDF SHA-256 166cccc9e2ae78764786cccf75590b286a25e147b4b8d55e24db7545b1f3f075
+HKDF SHA-512 4cd5fa4a36d48da67383f660c1678ff55e6d26b278f51e3e9d62a03210a900d3
+HKDF SHA3-256 de9a24b49b845e3e3fe4f1ac65e591a4e4fba1f16353ad7efafc288c967f7cad
+HKDF length null OperationError|length cannot be null|0
+HKDF length 0 
+HKDF length 7 OperationError|length must be a multiple of 8|0
+HKDF length 8 16
+HKDF deriveKey hmac ["secret",true,{"name":"HMAC","length":1024,"hash":{"name":"SHA-384"}},["sign"]]
+HKDF deriveKey hkdf OperationError|length cannot be null|0
+HKDF export raw NotSupportedError|HKDF key export is not supported|9
+HKDF export raw-public NotSupportedError|HKDF key export is not supported|9
+HKDF export raw-secret NotSupportedError|HKDF key export is not supported|9
+HKDF export raw-seed NotSupportedError|HKDF key export is not supported|9
+HKDF export raw-private NotSupportedError|HKDF key export is not supported|9
+HKDF export pkcs8 NotSupportedError|HKDF key export is not supported|9
+HKDF export spki NotSupportedError|HKDF key export is not supported|9
+HKDF export jwk NotSupportedError|HKDF key export is not supported|9
+PBKDF2 SHA-1 82ec85b4b9af14b32daa0f5ded2722afed09c2a2c4e141fe00beebcbce074c59
+PBKDF2 SHA-256 484efc3faf2a717edaa129412c5693d2af364abd920d6ece9ffd790b8099aef4
+PBKDF2 SHA-512 cb831161b32dc07ff9389d9bf16315c429cedbef0f1d2b5a135a0b33858db453
+PBKDF2 SHA3-256 4c6af2b1fb70450c9211e654e79ab559c4640f3f06e22ff442c1235a1620495c
+PBKDF2 length null OperationError|length cannot be null|0
+PBKDF2 length 0 
+PBKDF2 length 7 OperationError|length must be a multiple of 8|0
+PBKDF2 length 8 48
+PBKDF2 deriveKey hmac ["secret",true,{"name":"HMAC","length":1024,"hash":{"name":"SHA-384"}},["sign"]]
+PBKDF2 deriveKey hkdf OperationError|length cannot be null|0
+PBKDF2 export raw NotSupportedError|PBKDF2 key export is not supported|9
+PBKDF2 export raw-public NotSupportedError|PBKDF2 key export is not supported|9
+PBKDF2 export raw-secret NotSupportedError|PBKDF2 key export is not supported|9
+PBKDF2 export raw-seed NotSupportedError|PBKDF2 key export is not supported|9
+PBKDF2 export raw-private NotSupportedError|PBKDF2 key export is not supported|9
+PBKDF2 export pkcs8 NotSupportedError|PBKDF2 key export is not supported|9
+PBKDF2 export spki NotSupportedError|PBKDF2 key export is not supported|9
+PBKDF2 export jwk NotSupportedError|PBKDF2 key export is not supported|9
+Argon2d 3c4b170b9fb4885109bc499c59e615903d105c7cbb9f9c6620da22d0d724587e
+Argon2d keyed b03b1d9ffd4cd992fb55230f2890ba61fc59854e0536180063e656d042f819092c031b096a9c64c021763abf8d4fb90a6bc33246b33d54c56e6e4058024eaaae
+Argon2d small memory OperationError|memory must be at least 8 times the degree of parallelism|0
+Argon2d short OperationError|length must be >= 32|0
+Argon2d raw NotSupportedError|Unable to import Argon2d using raw format|9
+Argon2i bc507cac726b0c3671e99f55341783fbef5fa20ceba764d039831e5501deda57
+Argon2i keyed 4468eadd5e7cf6028fa1d6806ab0303f07df7f79d83dc721cdcc3faabe9d38077ed62e0fcd135270072bf2920219615db53c5d911bf8e257bb630606cbc19da0
+Argon2i small memory OperationError|memory must be at least 8 times the degree of parallelism|0
+Argon2i short OperationError|length must be >= 32|0
+Argon2i raw NotSupportedError|Unable to import Argon2i using raw format|9
+Argon2id 9342072f114dc45111d95200e1158b305ff545ce9d880425b9e2cd0c1ba51ea1
+Argon2id keyed a90b5828a79a8e95228b697c1f7d81db067cc42695b388cc5c3600f10d59162e29d4bd4489c1fc1cfc1c5c5390f0f354ed1895a74e3984d068922c237243fd02
+Argon2id small memory OperationError|memory must be at least 8 times the degree of parallelism|0
+Argon2id short OperationError|length must be >= 32|0
+Argon2id raw NotSupportedError|Unable to import Argon2id using raw format|9
+RSA-OAEP SHA-1 ["public",true,{"name":"RSA-OAEP","modulusLength":2048,"publicExponent":"010001","hash":{"name":"SHA-1"}},["encrypt"]] key_ops,ext,alg,kty,n,e,d,p,q,dp,dq,qi RSA-OAEP key_ops,ext,alg,kty,n,e true
+RSA-OAEP SHA-256 ["public",true,{"name":"RSA-OAEP","modulusLength":2048,"publicExponent":"010001","hash":{"name":"SHA-256"}},["encrypt"]] key_ops,ext,alg,kty,n,e,d,p,q,dp,dq,qi RSA-OAEP-256 key_ops,ext,alg,kty,n,e true
+RSA-OAEP SHA-384 ["public",true,{"name":"RSA-OAEP","modulusLength":2048,"publicExponent":"010001","hash":{"name":"SHA-384"}},["encrypt"]] key_ops,ext,alg,kty,n,e,d,p,q,dp,dq,qi RSA-OAEP-384 key_ops,ext,alg,kty,n,e true
+RSA-OAEP SHA-512 ["public",true,{"name":"RSA-OAEP","modulusLength":2048,"publicExponent":"010001","hash":{"name":"SHA-512"}},["encrypt"]] key_ops,ext,alg,kty,n,e,d,p,q,dp,dq,qi RSA-OAEP-512 key_ops,ext,alg,kty,n,e true
+RSA-PSS SHA-1 ["public",true,{"name":"RSA-PSS","modulusLength":2048,"publicExponent":"010001","hash":{"name":"SHA-1"}},["verify"]] key_ops,ext,alg,kty,n,e,d,p,q,dp,dq,qi PS1 key_ops,ext,alg,kty,n,e true
+RSA-PSS SHA-256 ["public",true,{"name":"RSA-PSS","modulusLength":2048,"publicExponent":"010001","hash":{"name":"SHA-256"}},["verify"]] key_ops,ext,alg,kty,n,e,d,p,q,dp,dq,qi PS256 key_ops,ext,alg,kty,n,e true
+RSA-PSS SHA-384 ["public",true,{"name":"RSA-PSS","modulusLength":2048,"publicExponent":"010001","hash":{"name":"SHA-384"}},["verify"]] key_ops,ext,alg,kty,n,e,d,p,q,dp,dq,qi PS384 key_ops,ext,alg,kty,n,e true
+RSA-PSS SHA-512 ["public",true,{"name":"RSA-PSS","modulusLength":2048,"publicExponent":"010001","hash":{"name":"SHA-512"}},["verify"]] key_ops,ext,alg,kty,n,e,d,p,q,dp,dq,qi PS512 key_ops,ext,alg,kty,n,e true
+RSASSA-PKCS1-v1_5 SHA-1 ["public",true,{"name":"RSASSA-PKCS1-v1_5","modulusLength":2048,"publicExponent":"010001","hash":{"name":"SHA-1"}},["verify"]] key_ops,ext,alg,kty,n,e,d,p,q,dp,dq,qi RS1 key_ops,ext,alg,kty,n,e true
+RSASSA-PKCS1-v1_5 SHA-256 ["public",true,{"name":"RSASSA-PKCS1-v1_5","modulusLength":2048,"publicExponent":"010001","hash":{"name":"SHA-256"}},["verify"]] key_ops,ext,alg,kty,n,e,d,p,q,dp,dq,qi RS256 key_ops,ext,alg,kty,n,e true
+RSASSA-PKCS1-v1_5 SHA-384 ["public",true,{"name":"RSASSA-PKCS1-v1_5","modulusLength":2048,"publicExponent":"010001","hash":{"name":"SHA-384"}},["verify"]] key_ops,ext,alg,kty,n,e,d,p,q,dp,dq,qi RS384 key_ops,ext,alg,kty,n,e true
+RSASSA-PKCS1-v1_5 SHA-512 ["public",true,{"name":"RSASSA-PKCS1-v1_5","modulusLength":2048,"publicExponent":"010001","hash":{"name":"SHA-512"}},["verify"]] key_ops,ext,alg,kty,n,e,d,p,q,dp,dq,qi RS512 key_ops,ext,alg,kty,n,e true
+public of ECDSA  ["public",true,{"name":"ECDSA","namedCurve":"P-521"},[]]
+public of ECDSA verify ["public",true,{"name":"ECDSA","namedCurve":"P-521"},["verify"]]
+public of ECDSA sign SyntaxError|Unsupported key usage for ECDSA key|12
+public of public ECDSA InvalidAccessError|key must be a private key|15
+unextractable ECDSA InvalidAccessError|key is not extractable|15
+public of X25519  ["public",true,{"name":"X25519"},[]]
+public of X25519 verify SyntaxError|Unsupported key usage for X25519 key|12
+public of X25519 sign SyntaxError|Unsupported key usage for X25519 key|12
+public of public X25519 InvalidAccessError|key must be a private key|15
+unextractable X25519 InvalidAccessError|key is not extractable|15
+public of Ed25519  ["public",true,{"name":"Ed25519"},[]]
+public of Ed25519 verify ["public",true,{"name":"Ed25519"},["verify"]]
+public of Ed25519 sign SyntaxError|Unsupported key usage for Ed25519 key|12
+public of public Ed25519 InvalidAccessError|key must be a private key|15
+unextractable Ed25519 InvalidAccessError|key is not extractable|15
+supports "SHA-256" digest
+supports "SHA3-256" digest
+supports "cSHAKE128" 
+supports {"name":"cSHAKE128","outputLength":8} digest
+supports "KT128" 
+supports "AES-GCM" importKey,exportKey
+supports {"name":"AES-GCM","length":256} generateKey,importKey,exportKey
+supports {"name":"AES-GCM","iv":12} encrypt,decrypt,importKey,exportKey,wrapKey,unwrapKey
+supports "AES-KW" importKey,exportKey,wrapKey,unwrapKey
+supports "AES-OCB" importKey,exportKey
+supports "ChaCha20-Poly1305" generateKey,importKey,exportKey
+supports "HMAC" sign,verify,exportKey
+supports {"name":"HMAC","hash":"SHA-256"} sign,verify,generateKey,importKey,exportKey
+supports {"name":"HMAC","hash":"SHA3-256"} sign,verify,importKey,exportKey
+supports "KMAC128" generateKey,importKey,exportKey
+supports "HKDF" importKey
+supports {"name":"HKDF","hash":"SHA-256","salt":1,"info":1} importKey
+supports "PBKDF2" importKey
+supports "Argon2id" importKey
+supports "RSA-OAEP" encrypt,decrypt,exportKey,wrapKey,unwrapKey,getPublicKey
+supports {"name":"ECDSA","hash":"SHA-256"} sign,verify,exportKey,getPublicKey
+supports {"name":"ECDSA","namedCurve":"P-521"} generateKey,importKey,exportKey,getPublicKey
+supports "ECDH" exportKey,getPublicKey
+supports {"name":"ECDH","namedCurve":"P-256"} generateKey,importKey,exportKey,getPublicKey
+supports "Ed25519" sign,verify,generateKey,importKey,exportKey,getPublicKey
+supports "X25519" generateKey,importKey,exportKey,getPublicKey
+supports Ed448 here: nothing
+supports X448 here: nothing
+supports ML-KEM-768 here: nothing
+supports ML-DSA-44 here: nothing
+supports "nothing" 
+supports ecdh null true
+supports ecdh 128 true
+supports ecdh 384 true
+supports ecdh 385 false
+supports derive hmac true
+supports pbkdf2 aes true
+digest none TypeError|Failed to execute 'digest' on 'SubtleCrypto': 2 arguments required, but only 0 present.|ERR_MISSING_ARGS
+digest data TypeError|Failed to execute 'digest' on 'SubtleCrypto': 2nd argument is not instance of ArrayBuffer, Buffer, TypedArray, or DataView.|ERR_INVALID_ARG_TYPE
+digest name TypeError|Failed to normalize algorithm: passed algorithm cannot be converted to 'Algorithm' because 'name' is required in 'Algorithm'.|ERR_MISSING_OPTION
+digest unknown NotSupportedError|Unrecognized algorithm name|9
+encrypt key TypeError|Failed to execute 'encrypt' on 'SubtleCrypto': 2nd argument is not of type CryptoKey.|ERR_INVALID_ARG_TYPE
+encrypt mismatch InvalidAccessError|Key algorithm mismatch|15
+encrypt iv TypeError|Failed to normalize algorithm: passed algorithm cannot be converted to 'AeadParams' because 'iv' is required in 'AeadParams'.|ERR_MISSING_OPTION
+decrypt usage InvalidAccessError|Unable to use this key to decrypt|15
+sign usage InvalidAccessError|Unable to use this key to verify|15
+sign mismatch InvalidAccessError|Key algorithm mismatch|15
+export secret InvalidAccessError|key is not extractable|15
+export format TypeError|Failed to execute 'exportKey' on 'SubtleCrypto': 1st argument 'pem' is not a valid enum value of type KeyFormat.|ERR_INVALID_ARG_VALUE
+export key TypeError|Failed to execute 'exportKey' on 'SubtleCrypto': 2nd argument is not of type CryptoKey.|ERR_INVALID_ARG_TYPE
+import format TypeError|Failed to execute 'importKey' on 'SubtleCrypto': 1st argument 'pem' is not a valid enum value of type KeyFormat.|ERR_INVALID_ARG_VALUE
+import usage name TypeError|Failed to execute 'importKey' on 'SubtleCrypto': 5th argument[0] 'x' is not a valid enum value of type KeyUsage.|ERR_INVALID_ARG_VALUE
+import usages TypeError|Failed to execute 'importKey' on 'SubtleCrypto': 5th argument cannot be converted to sequence.|ERR_INVALID_ARG_TYPE
+import jwk bytes TypeError|The "keyData" argument must be an instance of JsonWebKey. Received an instance of Uint8Array|ERR_INVALID_ARG_TYPE
+import raw object TypeError|The "keyData" argument must be an instance of BufferSource. Received [Object: null prototype] {}|ERR_INVALID_ARG_TYPE
+import algorithm first NotSupportedError|Unrecognized algorithm name|9
+import empty usages SyntaxError|Usages cannot be empty when importing a secret key.|12
+import extractable SyntaxError|PBKDF2 keys are not extractable|12
+generate usages SyntaxError|Unsupported key usage for AES-GCM key|12
+generate length OperationError|AES key length must be 128, 192, or 256 bits|0
+generate none SyntaxError|Usages cannot be empty when creating a key.|12
+generate hmac 0 OperationError|HmacKeyGenParams.length cannot be 0|0
+generate rsa TypeError|Failed to normalize algorithm: passed algorithm cannot be converted to 'RsaHashedKeyGenParams' because 'modulusLength' is required in 'RsaHashedKeyGenParams'.|ERR_MISSING_OPTION
+derive usage InvalidAccessError|baseKey does not have deriveBits usage|15
+derive public TypeError|Failed to normalize algorithm: passed algorithm cannot be converted to 'EcdhKeyDeriveParams' because 'public' is required in 'EcdhKeyDeriveParams'.|ERR_MISSING_OPTION
+derive public type InvalidAccessError|algorithm.public must be a public key|15
+derive curves InvalidAccessError|Named curve mismatch|15
+wrap usage InvalidAccessError|Unable to use this key to wrapKey|15
+names constructor,encrypt,decrypt,sign,verify,digest,generateKey,deriveKey,deriveBits,importKey,exportKey,wrapKey,unwrapKey,getPublicKey,encapsulateBits,encapsulateKey,decapsulateBits,decapsulateKey
+lengths ,3,3,3,4,2,3,5,2,5,2,4,7,2,2,5,3,6
+supports length 2

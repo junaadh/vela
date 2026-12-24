@@ -1,0 +1,115 @@
+prime256v1,secp256k1,secp384r1,secp521r1
+alice public 65:04dad0b65394221cf9b051e1feca5787d098dfe637fc90b9ef945d0c37725811805271a0461cdb8252d61f1c456fa3e59ab1f45b33accf5f58389e0577b8990bb3
+bob public compressed 33:03d12dfb5289c8d4f81208b70270398c342296970a0bccb74c736fc7554494bf63
+bob public hybrid 65:07d12dfb5289c8d4f81208b70270398c342296970a0bccb74c736fc7554494bf6356fbf3ca366cc23e8157854c13c58d6aac23f046ada30f8353e74f33039872ab
+shared 32:d6840f6b42f6edafd13116e0e12565202fef8e9ece7dce03812464d04b9442de
+shared, compressed 32:d6840f6b42f6edafd13116e0e12565202fef8e9ece7dce03812464d04b9442de
+shared, hybrid 32:d6840f6b42f6edafd13116e0e12565202fef8e9ece7dce03812464d04b9442de
+private 32:c88f01f510d9ac3f70a292daa2316de544e9aab8afe84049c62a9c57862d1433
+convert 03dad0b65394221cf9b051e1feca5787d098dfe637fc90b9ef945d0c3772581180
+convert empty 
+prime256v1 generate 65,66
+prime256v1 agree true
+prime256v1 five 05 0251590b7a515140d2d784c85608668fdfef8c82fd1f5be52421554a0dc3d033ed
+secp256k1 generate 65,66
+secp256k1 agree true
+secp256k1 five 05 022f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4
+secp384r1 generate 97,98
+secp384r1 agree true
+secp384r1 five 05 0211de24a2c251c777573cac5ea025e467f208e51dbff98fc54f6661cbe56583b037882f4a1ca297e60abcdbc3836d84bc
+secp521r1 generate 133,134
+secp521r1 agree true
+secp521r1 five 05 0300652bf3c52927a432c73dbc3391c04eb0bf7a596efdb53f0d24cf03dab8f177ace4383c0c6d5e3014237112feaf137e79a329d7e1e6d8931738d5ab5096ec8f3078
+no curve TypeError|The "curve" argument must be of type string. Received undefined|ERR_INVALID_ARG_TYPE
+bad curve TypeError|Invalid EC curve name|ERR_CRYPTO_INVALID_CURVE
+web name TypeError|Invalid EC curve name|ERR_CRYPTO_INVALID_CURVE
+public before Error|Failed to get ECDH public key|ERR_CRYPTO_OPERATION_FAILED
+private before Error|Failed to get ECDH private key|ERR_CRYPTO_OPERATION_FAILED
+compute before Error|Public key is not valid for specified curve|ERR_CRYPTO_ECDH_INVALID_PUBLIC_KEY
+compute no key Error|Public key is not valid for specified curve|ERR_CRYPTO_ECDH_INVALID_PUBLIC_KEY
+format TypeError|Invalid ECDH format: x|ERR_CRYPTO_ECDH_INVALID_FORMAT
+off curve Error|Public key is not valid for specified curve|ERR_CRYPTO_ECDH_INVALID_PUBLIC_KEY
+short point Error|Public key is not valid for specified curve|ERR_CRYPTO_ECDH_INVALID_PUBLIC_KEY
+no point TypeError|The "key" argument must be of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView. Received undefined|ERR_INVALID_ARG_TYPE
+zero scalar RangeError|Private key is not valid for specified curve.|ERR_CRYPTO_INVALID_KEYTYPE
+large scalar RangeError|Private key is not valid for specified curve.|ERR_CRYPTO_INVALID_KEYTYPE
+long scalar RangeError|Private key is not valid for specified curve.|ERR_CRYPTO_INVALID_KEYTYPE
+bad public Error|Failed to convert Buffer to EC_POINT|ERR_CRYPTO_OPERATION_FAILED
+convert bad Error|Failed to convert Buffer to EC_POINT|ERR_CRYPTO_OPERATION_FAILED
+convert curve TypeError|Invalid EC curve name|ERR_CRYPTO_INVALID_CURVE
+convert type TypeError|The "key" argument must be of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView. Received type number (5)|ERR_INVALID_ARG_TYPE
+convert format TypeError|Invalid ECDH format: zz|ERR_CRYPTO_ECDH_INVALID_FORMAT
+mismatched pair RangeError|Invalid key pair|ERR_CRYPTO_INVALID_KEYPAIR
+public only Error|Failed to compute ECDH key|ERR_CRYPTO_OPERATION_FAILED
+x25519 false
+x25519 private as public 32
+prime256v1 diffieHellman true
+prime256v1 details prime256v1
+prime256v1 sign sha1 48,64,true,true,false,false,false
+prime256v1 sign sha224 48,64,true,true,false,false,false
+prime256v1 sign SHA256 48,64,true,true,false,false,false
+prime256v1 sign sha-384 48,64,true,true,false,false,false
+prime256v1 sign sha512 48,64,true,true,false,false,false
+prime256v1 sign sha512-256 48,64,true,true,false,false,false
+prime256v1 sign RSA-SHA256 48,64,true,true,false,false,false
+prime256v1 sign sha3-256 48,64,true,true,false,false,false
+prime256v1 sign md5 48,64,true,true,false,false,false
+prime256v1 sign null 48,64,true,true,false,false,false
+prime256v1 createSign true
+secp256k1 diffieHellman true
+secp256k1 details secp256k1
+secp256k1 sign sha1 48,64,true,true,false,false,false
+secp256k1 sign sha224 48,64,true,true,false,false,false
+secp256k1 sign SHA256 48,64,true,true,false,false,false
+secp256k1 sign sha-384 48,64,true,true,false,false,false
+secp256k1 sign sha512 48,64,true,true,false,false,false
+secp256k1 sign sha512-256 48,64,true,true,false,false,false
+secp256k1 sign RSA-SHA256 48,64,true,true,false,false,false
+secp256k1 sign sha3-256 48,64,true,true,false,false,false
+secp256k1 sign md5 48,64,true,true,false,false,false
+secp256k1 sign null 48,64,true,true,false,false,false
+secp256k1 createSign true
+secp384r1 diffieHellman true
+secp384r1 details secp384r1
+secp384r1 sign sha1 48,96,true,true,false,false,false
+secp384r1 sign sha224 48,96,true,true,false,false,false
+secp384r1 sign SHA256 48,96,true,true,false,false,false
+secp384r1 sign sha-384 48,96,true,true,false,false,false
+secp384r1 sign sha512 48,96,true,true,false,false,false
+secp384r1 sign sha512-256 48,96,true,true,false,false,false
+secp384r1 sign RSA-SHA256 48,96,true,true,false,false,false
+secp384r1 sign sha3-256 48,96,true,true,false,false,false
+secp384r1 sign md5 48,96,true,true,false,false,false
+secp384r1 sign null 48,96,true,true,false,false,false
+secp384r1 createSign true
+secp521r1 diffieHellman true
+secp521r1 details secp521r1
+secp521r1 sign sha1 48,132,true,true,false,false,false
+secp521r1 sign sha224 48,132,true,true,false,false,false
+secp521r1 sign SHA256 48,132,true,true,false,false,false
+secp521r1 sign sha-384 48,132,true,true,false,false,false
+secp521r1 sign sha512 48,132,true,true,false,false,false
+secp521r1 sign sha512-256 48,132,true,true,false,false,false
+secp521r1 sign RSA-SHA256 48,132,true,true,false,false,false
+secp521r1 sign sha3-256 48,132,true,true,false,false,false
+secp521r1 sign md5 48,132,true,true,false,false,false
+secp521r1 sign null 48,132,true,true,false,false,false
+secp521r1 createSign true
+encoding x TypeError|The property 'options.dsaEncoding' is invalid. Received 'x'|ERR_INVALID_ARG_VALUE
+encoding null TypeError|The property 'options.dsaEncoding' is invalid. Received null|ERR_INVALID_ARG_VALUE
+encoding 5 TypeError|The property 'options.dsaEncoding' is invalid. Received 5|ERR_INVALID_ARG_VALUE
+digest TypeError|Invalid digest: nope|ERR_CRYPTO_INVALID_DIGEST
+ed25519 hash Error|error:1C80007A:Provider routines::invalid digest|ERR_OSSL_INVALID_DIGEST
+x25519 sign Error|error:03000096:digital envelope routines::operation not supported for this keytype|ERR_OSSL_EVP_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE
+web curve names prime256v1,secp384r1,secp521r1
+curve TypeError|Invalid EC curve name|ERR_CRYPTO_INVALID_CURVE
+no curve name TypeError|The "options.namedCurve" property must be of type string. Received undefined|ERR_INVALID_ARG_TYPE
+no options TypeError|The "options" argument must be of type object. Received undefined|ERR_INVALID_ARG_TYPE
+no private TypeError|The property 'options.privateKey' is invalid. Received undefined|ERR_INVALID_ARG_VALUE
+no public TypeError|The property 'options.publicKey' is invalid. Received undefined|ERR_INVALID_ARG_VALUE
+public as private TypeError|Invalid key object type public, expected private.|ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE
+mixed Error|Incompatible key types for Diffie-Hellman: x25519 and ec|ERR_CRYPTO_INCOMPATIBLE_KEY
+two curves Error|error:1C8000CB:Provider routines::mismatching domain parameters|ERR_OSSL_MISMATCHING_DOMAIN_PARAMETERS
+ed25519 agree Error|Incompatible key types for Diffie-Hellman: ed25519 and ed25519|ERR_CRYPTO_INCOMPATIBLE_KEY
+callback TypeError|The "callback" argument must be of type function. Received type number (5)|ERR_INVALID_ARG_TYPE
+callback null 32

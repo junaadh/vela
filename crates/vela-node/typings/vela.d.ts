@@ -1120,6 +1120,29 @@ declare module 'vela:node/http2' {
 
 declare module 'vela:node/crypto' {
   export function generatePrivateKey(kind: string): Uint8Array | undefined;
+  export function aesOcb(
+    encrypt: boolean, key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, data: Uint8Array, tagLength: number,
+  ): Uint8Array | undefined;
+  export function cshake(strength: number, data: Uint8Array, outLen: number, name: Uint8Array, custom: Uint8Array): Uint8Array;
+  export function kmac(strength: number, key: Uint8Array, data: Uint8Array, custom: Uint8Array, outBits: number): Uint8Array;
+  export function turboShake(strength: number, domain: number, data: Uint8Array, outLen: number): Uint8Array;
+  export function kangarooTwelve(strength: number, data: Uint8Array, custom: Uint8Array, outLen: number): Uint8Array;
+  export function argon2d(
+    password: Uint8Array, nonce: Uint8Array, secret: Uint8Array, data: Uint8Array,
+    parallelism: number, length: number, memory: number, passes: number,
+  ): Uint8Array | undefined;
+  export function argon2i(
+    password: Uint8Array, nonce: Uint8Array, secret: Uint8Array, data: Uint8Array,
+    parallelism: number, length: number, memory: number, passes: number,
+  ): Uint8Array | undefined;
+  export function argon2id(
+    password: Uint8Array, nonce: Uint8Array, secret: Uint8Array, data: Uint8Array,
+    parallelism: number, length: number, memory: number, passes: number,
+  ): Uint8Array | undefined;
+  export function ecShared(curve: string, scalar: Uint8Array, point: Uint8Array): Uint8Array | undefined;
+  export function ecPublic(curve: string, scalar: Uint8Array, form: number): Uint8Array | undefined;
+  export function ecPoint(curve: string, point: Uint8Array, form: number): Uint8Array | undefined;
+  export function keyAgreement(privateKey: Uint8Array, publicKey: Uint8Array): Uint8Array | undefined;
   export function keySign(algorithm: string, key: Uint8Array, data: Uint8Array): Uint8Array;
   export function keyVerify(algorithm: string, key: Uint8Array, data: Uint8Array, signature: Uint8Array): boolean;
   export function getHashes(): string[];
@@ -1188,7 +1211,9 @@ declare module 'vela:node/crypto' {
   export function rsaEncode(der: Uint8Array, publicKey: boolean, pkcs1: boolean): [boolean, Uint8Array];
   export function rsaSign(hash: string, key: Uint8Array, data: Uint8Array, saltLen: number): Uint8Array;
   export function rsaVerify(hash: string, key: Uint8Array, data: Uint8Array, signature: Uint8Array, saltLen: number): boolean;
-  export function rsaCrypt(key: Uint8Array, data: Uint8Array, publicKey: boolean, oaep: boolean, hash: string): [boolean, Uint8Array];
+  export function rsaCrypt(
+    key: Uint8Array, data: Uint8Array, publicKey: boolean, oaep: boolean, hash: string, label: Uint8Array,
+  ): [boolean, Uint8Array];
   export function ecCurve(spki: Uint8Array): string;
   export function ecSec1(pkcs8: Uint8Array): [boolean, Uint8Array];
 }

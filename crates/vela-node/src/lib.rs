@@ -10,7 +10,9 @@
 mod buffer;
 mod crypto;
 mod crypto_cipher;
+mod crypto_ec;
 mod crypto_x509;
+mod crypto_xof;
 mod dgram;
 mod dns;
 mod encoding;

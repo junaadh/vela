@@ -2,7 +2,18 @@
 
 import { Buffer } from 'node:buffer';
 import { ownedBuffer } from 'node:internal/crypto/util';
-import { randomBytes as hostRandomBytes } from 'vela:node/crypto';
+import {
+  ecPoint as hostEcPoint,
+  ecPublic as hostEcPublic,
+  ecShared as hostEcShared,
+  generatePrivateKey as hostGeneratePrivateKey,
+  keyAgreement as hostKeyAgreement,
+  randomBytes as hostRandomBytes,
+} from 'vela:node/crypto';
+import * as der from 'node:internal/crypto/der';
+import { createPrivateKey, createPublicKey, isKeyObject, KeyObject } from 'node:internal/crypto/keys';
+import { deprecate } from 'node:internal/util';
+import { validateFunction, validateObject, validateString } from 'node:internal/validators';
 import { codes } from 'node:internal/errors';
 import { isAnyArrayBuffer, isArrayBufferView } from 'node:internal/util/types';
 
@@ -11,11 +22,16 @@ const {
   Error,
   RangeError,
   String,
+  Uint8Array,
   StringPrototypePadStart,
   StringPrototypeToLowerCase,
+  ObjectPrototypeHasOwnProperty,
+  Symbol,
 } = primordials;
 
 const {
+  ERR_CRYPTO_INCOMPATIBLE_KEY,
+  ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE,
   ERR_CRYPTO_INVALID_STATE,
   ERR_INVALID_ARG_TYPE,
   ERR_INVALID_ARG_VALUE,
@@ -130,7 +146,7 @@ function toBuf(val: unknown, name: string, encoding?: string): Buffer {
   if (isAnyArrayBuffer(val)) {
     return Buffer.from(val);
   }
-  throw new ERR_INVALID_ARG_TYPE(name, ['string', 'Buffer', 'TypedArray', 'DataView', 'ArrayBuffer'], val);
+  throw new ERR_INVALID_ARG_TYPE(name, ['string', 'ArrayBuffer', 'Buffer', 'TypedArray', 'DataView'], val);
 }
 
 function encodeOut(buf: Buffer, encoding?: string): Buffer | string {
@@ -298,4 +314,208 @@ export function createDiffieHellmanGroup(name: string): DiffieHellmanGroup {
 
 export function getDiffieHellman(name: string): DiffieHellmanGroup {
   return new DiffieHellmanGroup(name);
+}
+
+// ---------------------------------------------------------------------------
+// ECDH and diffieHellman()
+// ---------------------------------------------------------------------------
+
+// OpenSSL's names of the curves here; it does not take "P-256".
+const kCurveSizes: Record<string, number> = {
+  prime256v1: 32,
+  secp256k1: 32,
+  secp384r1: 48,
+  secp521r1: 66,
+};
+
+export const kCurveNames = ['prime256v1', 'secp256k1', 'secp384r1', 'secp521r1'];
+
+function cryptoError<T extends Error>(error: T, code: string): T {
+  return Object.assign(error, { code });
+}
+
+function operationFailed(message: string): Error {
+  return cryptoError(new Error(message), 'ERR_CRYPTO_OPERATION_FAILED');
+}
+
+function invalidCurve(): Error {
+  return cryptoError(new TypeError('Invalid EC curve name'), 'ERR_CRYPTO_INVALID_CURVE');
+}
+
+function checkCurve(curve: string): void {
+  validateString(curve, 'curve');
+  if (!ObjectPrototypeHasOwnProperty(kCurveSizes, curve)) throw invalidCurve();
+}
+
+/** The leading byte of the SEC1 form a `format` names. */
+function pointForm(format: unknown): number {
+  if (format) {
+    if (format === 'compressed') return 2;
+    if (format === 'hybrid') return 6;
+    if (format !== 'uncompressed') {
+      throw cryptoError(new TypeError(`Invalid ECDH format: ${format}`), 'ERR_CRYPTO_ECDH_INVALID_FORMAT');
+    }
+  }
+  return 4;
+}
+
+function encoded(bytes: Uint8Array, encoding?: string): Buffer | string {
+  const buffer = Buffer.from(bytes);
+  return encoding && encoding !== 'buffer' ? buffer.toString(encoding) : buffer;
+}
+
+function inPointForm(curve: string, point: Uint8Array, form: number): Uint8Array {
+  const out = hostEcPoint(curve, point, form);
+  if (!out) throw operationFailed('Failed to convert Buffer to EC_POINT');
+  return out;
+}
+
+interface ECDHKeys {
+  curve: string;
+  /** Without leading zeros, as OpenSSL gives it. */
+  scalar: Uint8Array | null;
+  /** Uncompressed. */
+  point: Uint8Array | null;
+}
+
+const kKeys = Symbol('kKeys');
+
+interface ECDHObject {
+  [kKeys]: ECDHKeys;
+  computeSecret(key: unknown, inEnc?: string, outEnc?: string): Buffer | string;
+  setPrivateKey(key: unknown, encoding?: string): ECDHObject;
+  setPublicKey(key: unknown, encoding?: string): ECDHObject;
+  getPrivateKey(encoding?: string): Buffer | string;
+  generateKeys(encoding?: string, format?: string): Buffer | string;
+  getPublicKey(encoding?: string, format?: string): Buffer | string;
+}
+
+interface ECDHConstructor {
+  new (curve: string): ECDHObject;
+  (curve: string): ECDHObject;
+  readonly prototype: ECDHObject;
+  convertKey(key: unknown, curve: string, inEnc?: string, outEnc?: string, format?: string): Buffer | string;
+}
+
+export const ECDH = function (this: ECDHObject | undefined, curve: string): ECDHObject {
+  if (!(this instanceof ECDH)) return new ECDH(curve);
+  checkCurve(curve);
+  this[kKeys] = { curve, scalar: null, point: null };
+  return this;
+} as ECDHConstructor;
+
+const methods = {
+  computeSecret(this: ECDHObject, key: unknown, inEnc?: string, outEnc?: string): Buffer | string {
+    const { curve, scalar, point } = this[kKeys];
+    const other = toBuf(key, 'key', inEnc);
+    if (scalar !== null && point !== null) {
+      const derived = hostEcPublic(curve, scalar, 4);
+      if (!derived || Buffer.compare(derived, point) !== 0) {
+        throw cryptoError(new RangeError('Invalid key pair'), 'ERR_CRYPTO_INVALID_KEYPAIR');
+      }
+    }
+    const theirs = hostEcPoint(curve, other, 4);
+    if (!theirs) {
+      throw cryptoError(new Error('Public key is not valid for specified curve'), 'ERR_CRYPTO_ECDH_INVALID_PUBLIC_KEY');
+    }
+    const secret = scalar === null ? undefined : hostEcShared(curve, scalar, theirs);
+    if (!secret) throw operationFailed('Failed to compute ECDH key');
+    return encoded(secret, outEnc);
+  },
+  setPrivateKey(this: ECDHObject, key: unknown, encoding?: string): ECDHObject {
+    const keys = this[kKeys];
+    const bytes = toBuf(key, 'key', encoding);
+    // No curve here has a scalar of no digits, or of the order and more.
+    const point = hostEcPublic(keys.curve, bytes, 4);
+    if (!point) {
+      throw cryptoError(new RangeError('Private key is not valid for specified curve.'), 'ERR_CRYPTO_INVALID_KEYTYPE');
+    }
+    keys.scalar = new Uint8Array(der.unsigned(bytes));
+    keys.point = point;
+    return this;
+  },
+  setPublicKey(this: ECDHObject, key: unknown, encoding?: string): ECDHObject {
+    const keys = this[kKeys];
+    keys.point = inPointForm(keys.curve, toBuf(key, 'key', encoding), 4);
+    return this;
+  },
+  getPrivateKey(this: ECDHObject, encoding?: string): Buffer | string {
+    const { scalar } = this[kKeys];
+    if (scalar === null) throw operationFailed('Failed to get ECDH private key');
+    return encoded(scalar, encoding);
+  },
+  generateKeys(this: ECDHObject, encoding?: string, format?: string): Buffer | string {
+    const keys = this[kKeys];
+    const pkcs8 = hostGeneratePrivateKey(keys.curve);
+    if (!pkcs8) throw operationFailed('Failed to generate ECDH key');
+    keys.scalar = new Uint8Array(der.unsigned(der.ecScalar(pkcs8)));
+    keys.point = hostEcPublic(keys.curve, keys.scalar, 4) as Uint8Array;
+    return this.getPublicKey(encoding, format);
+  },
+  getPublicKey(this: ECDHObject, encoding?: string, format?: string): Buffer | string {
+    const form = pointForm(format);
+    const { curve, point } = this[kKeys];
+    if (point === null) throw operationFailed('Failed to get ECDH public key');
+    return encoded(inPointForm(curve, point, form), encoding);
+  },
+};
+
+ECDH.prototype.computeSecret = methods.computeSecret;
+ECDH.prototype.setPrivateKey = methods.setPrivateKey;
+ECDH.prototype.setPublicKey = deprecate(methods.setPublicKey, 'ecdh.setPublicKey() is deprecated.', 'DEP0031');
+ECDH.prototype.getPrivateKey = methods.getPrivateKey;
+ECDH.prototype.generateKeys = methods.generateKeys;
+ECDH.prototype.getPublicKey = methods.getPublicKey;
+
+ECDH.convertKey = function convertKey(
+  key: unknown, curve: string, inEnc?: string, outEnc?: string, format?: string,
+): Buffer | string {
+  validateString(curve, 'curve');
+  const bytes = toBuf(key, 'key', inEnc);
+  const form = pointForm(format);
+  checkCurve(curve);
+  if (bytes.length === 0) return '';
+  return encoded(inPointForm(curve, bytes, form), outEnc);
+};
+
+export function createECDH(curve: string): ECDHObject {
+  return new ECDH(curve);
+}
+
+type SecretCallback = (error: unknown, secret?: Buffer) => void;
+
+function agreementKeys(privateKey: unknown, publicKey: unknown): [KeyObject, KeyObject] {
+  if (privateKey == null) throw new ERR_INVALID_ARG_VALUE('options.privateKey', privateKey);
+  if (publicKey == null) throw new ERR_INVALID_ARG_VALUE('options.publicKey', publicKey);
+  if (isKeyObject(privateKey) && privateKey.type !== 'private') {
+    throw new ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE(privateKey.type, 'private');
+  }
+  if (isKeyObject(publicKey) && publicKey.type !== 'public' && publicKey.type !== 'private') {
+    throw new ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE(publicKey.type, 'private or public');
+  }
+  const theirs = createPublicKey(publicKey);
+  const ours = createPrivateKey(privateKey);
+  const type = ours.asymmetricKeyType;
+  if (type !== theirs.asymmetricKeyType || (type !== 'ec' && type !== 'x25519')) {
+    throw new ERR_CRYPTO_INCOMPATIBLE_KEY('key types for Diffie-Hellman', `${type} and ${theirs.asymmetricKeyType}`);
+  }
+  return [ours, theirs];
+}
+
+export function diffieHellman(
+  options: { privateKey?: unknown; publicKey?: unknown },
+  callback?: SecretCallback,
+): Buffer | void {
+  validateObject(options, 'options');
+  if (callback !== undefined) validateFunction(callback, 'callback');
+  const { 0: ours, 1: theirs } = agreementKeys(options.privateKey, options.publicKey);
+  const secret = hostKeyAgreement(ours._keyData, theirs._keyData);
+  if (!secret) {
+    // Two EC keys of different curves.
+    const error = cryptoError(new Error('error:1C8000CB:Provider routines::mismatching domain parameters'),
+      'ERR_OSSL_MISMATCHING_DOMAIN_PARAMETERS');
+    throw Object.assign(error, { library: 'Provider routines', reason: 'mismatching domain parameters' });
+  }
+  if (callback === undefined) return Buffer.from(secret);
+  process.nextTick(() => callback(null, Buffer.from(secret)));
 }

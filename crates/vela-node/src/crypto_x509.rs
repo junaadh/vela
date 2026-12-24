@@ -1,6 +1,7 @@
 //! Pure safe Rust X.509 certificate & asymmetric key parsing, inspection, and verification
 //! backing `crypto.X509Certificate`, `KeyObject`, and `node:tls` certificate helpers.
 
+use crate::crypto_ec::{Curve, PointForm};
 use std::net::IpAddr;
 
 // ---------------------------------------------------------------------------
@@ -1769,17 +1770,81 @@ fn wrap_pkcs8_ec(sec1: &[u8], spki: &[u8]) -> Result<Vec<u8>, String> {
     Ok(wrap_der_tlv(0x30, &body))
 }
 
-/// Curve OID of a PKCS#8 EC private key.
-pub(crate) fn ec_pkcs8_curve(pkcs8: &[u8]) -> Option<String> {
+fn bit_string(bytes: &[u8]) -> Vec<u8> {
+    let mut body = Vec::with_capacity(bytes.len() + 1);
+    body.push(0x00);
+    body.extend_from_slice(bytes);
+    wrap_der_tlv(0x03, &body)
+}
+
+/// A new EC private key as PKCS#8, its SEC1 structure holding the public point.
+pub(crate) fn ec_private_pkcs8(curve: Curve, scalar: &[u8]) -> Option<Vec<u8>> {
+    let public = bit_string(&curve.public(scalar, PointForm::Uncompressed)?);
+    let mut sec1 = wrap_der_tlv(0x02, &[0x01]);
+    sec1.extend_from_slice(&wrap_der_tlv(0x04, scalar));
+    sec1.extend_from_slice(&wrap_der_tlv(0xA1, &public));
+    let mut algorithm = encode_oid("1.2.840.10045.2.1")?;
+    algorithm.extend_from_slice(&encode_oid(curve.oid())?);
+    let mut body = wrap_der_tlv(0x02, &[0x00]);
+    body.extend_from_slice(&wrap_der_tlv(0x30, &algorithm));
+    body.extend_from_slice(&wrap_der_tlv(0x04, &wrap_der_tlv(0x30, &sec1)));
+    Some(wrap_der_tlv(0x30, &body))
+}
+
+pub(crate) fn x25519_private_pkcs8(scalar: &[u8]) -> Option<Vec<u8>> {
+    let mut body = wrap_der_tlv(0x02, &[0x00]);
+    body.extend_from_slice(&wrap_der_tlv(0x30, &encode_oid("1.3.101.110")?));
+    body.extend_from_slice(&wrap_der_tlv(0x04, &wrap_der_tlv(0x04, scalar)));
+    Some(wrap_der_tlv(0x30, &body))
+}
+
+/// A private key's algorithm OID, its curve's if it has one, and the key's octets.
+fn pkcs8_parts(pkcs8: &[u8]) -> Option<(String, Option<String>, &[u8])> {
     let (0x30, _, seq, _) = parse_tlv(pkcs8)? else { return None };
     let (0x02, _, _, rest) = parse_tlv(seq)? else { return None };
-    let (0x30, _, alg_content, _) = parse_tlv(rest)? else { return None };
-    let (0x06, _, oid_bytes, alg_params) = parse_tlv(alg_content)? else { return None };
-    if decode_oid(oid_bytes)?.as_str() != "1.2.840.10045.2.1" {
+    let (0x30, _, algorithm, rest) = parse_tlv(rest)? else { return None };
+    let (0x06, _, oid, parameters) = parse_tlv(algorithm)? else { return None };
+    let curve = parse_tlv(parameters).and_then(|(_, _, bytes, _)| decode_oid(bytes));
+    let (0x04, _, octets, _) = parse_tlv(rest)? else { return None };
+    Some((decode_oid(oid)?, curve, octets))
+}
+
+/// The curve and the private scalar of a PKCS#8 EC key.
+pub(crate) fn ec_private_scalar(pkcs8: &[u8]) -> Option<(Curve, &[u8])> {
+    let (oid, curve, sec1) = pkcs8_parts(pkcs8)?;
+    if oid != "1.2.840.10045.2.1" {
         return None;
     }
-    let (0x06, _, curve_bytes, _) = parse_tlv(alg_params)? else { return None };
-    decode_oid(curve_bytes)
+    let curve = Curve::from_oid(&curve?)?;
+    let (0x30, _, seq, _) = parse_tlv(sec1)? else { return None };
+    let (0x02, _, _, rest) = parse_tlv(seq)? else { return None };
+    let (0x04, _, scalar, _) = parse_tlv(rest)? else { return None };
+    Some((curve, scalar))
+}
+
+/// The curve and the public point of an EC SPKI.
+pub(crate) fn ec_public_point(spki: &[u8]) -> Option<(Curve, Vec<u8>)> {
+    let info = parse_spki(spki)?;
+    if info.alg_oid != "1.2.840.10045.2.1" {
+        return None;
+    }
+    Some((Curve::from_oid(&info.param_oid?)?, info.bitstring_bytes))
+}
+
+/// ECDH and X25519: the secret of a PKCS#8 private key and an SPKI public key of one kind.
+pub(crate) fn key_agreement(pkcs8: &[u8], spki: &[u8]) -> Option<Vec<u8>> {
+    let (oid, _, octets) = pkcs8_parts(pkcs8)?;
+    if oid == "1.3.101.110" {
+        let (0x04, _, scalar, _) = parse_tlv(octets)? else { return None };
+        let info = parse_spki(spki).filter(|info| info.alg_oid == oid)?;
+        return crate::crypto_ec::x25519_shared(scalar, &info.bitstring_bytes).map(Vec::from);
+    }
+    let (curve, scalar) = ec_private_scalar(pkcs8)?;
+    let (other, point) = ec_public_point(spki)?;
+    if curve != other {
+        return None;
+    }
+    curve.shared(scalar, &point)
 }
 
 /// Named curve of an EC SPKI, using the SEC/X9 name Node reports (`prime256v1`).
@@ -1929,7 +1994,7 @@ fn ec_sec1_priv_to_spki(sec1: &[u8], curve_tlv_override: Option<&[u8]>) -> Resul
     let (0x02, _, _, rest) = parse_tlv(seq).ok_or("Invalid EC version")? else {
         return Err("Invalid EC version".to_string());
     };
-    let (0x04, _, _priv_bytes, mut rest) = parse_tlv(rest).ok_or("Invalid EC privateKey")? else {
+    let (0x04, _, priv_bytes, mut rest) = parse_tlv(rest).ok_or("Invalid EC privateKey")? else {
         return Err("Invalid EC privateKey".to_string());
     };
     let mut curve_tlv: Option<&[u8]> = curve_tlv_override;
@@ -1946,7 +2011,19 @@ fn ec_sec1_priv_to_spki(sec1: &[u8], curve_tlv_override: Option<&[u8]>) -> Resul
         }
     }
     let curve = curve_tlv.ok_or("Missing EC curve OID")?;
-    let pub_bs = pub_bs_tlv.ok_or("Missing EC publicKey in private key")?;
+    // A key may leave its public point out; it follows from the scalar.
+    let derived;
+    let pub_bs = match pub_bs_tlv {
+        Some(tlv) => tlv,
+        None => {
+            let point = parse_tlv(curve)
+                .and_then(|(_, _, oid, _)| Curve::from_oid(&decode_oid(oid)?))
+                .and_then(|curve| curve.public(priv_bytes, PointForm::Uncompressed))
+                .ok_or("Missing EC publicKey in private key")?;
+            derived = bit_string(&point);
+            &derived
+        }
+    };
     let mut alg_body = vec![0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
     alg_body.extend_from_slice(curve);
     let alg = wrap_der_tlv(0x30, &alg_body);
@@ -1982,29 +2059,15 @@ fn pkcs8_priv_to_spki(pkcs8: &[u8]) -> Result<(Vec<u8>, &'static str), String> {
         }
         "1.2.840.10045.2.1" => {
             let curve = if !alg_params.is_empty() { Some(alg_params) } else { None };
-            if let Ok(spki) = ec_sec1_priv_to_spki(key_octets, curve) {
-                return Ok((spki, "ec"));
-            }
-            // Fallback: use ring EcdsaKeyPair to derive public key if SEC1 omitted [1] publicKey
-            use ring::signature::KeyPair;
-            let curve_oid = parse_tlv(alg_params).and_then(|(_, _, b, _)| decode_oid(b));
-            let ring_alg = match curve_oid.as_deref() {
-                Some("1.2.840.10045.3.1.7") => &ring::signature::ECDSA_P256_SHA256_ASN1_SIGNING,
-                Some("1.3.132.0.34") => &ring::signature::ECDSA_P384_SHA384_ASN1_SIGNING,
-                _ => return Err("Unsupported EC curve".to_string()),
-            };
-            let rng = ring::rand::SystemRandom::new();
-            let kp = ring::signature::EcdsaKeyPair::from_pkcs8(ring_alg, pkcs8, &rng)
-                .map_err(|_| "Invalid EC PKCS#8 key".to_string())?;
-            let pub_bytes = kp.public_key().as_ref();
-            let mut bs = Vec::with_capacity(pub_bytes.len() + 1);
-            bs.push(0x00);
-            bs.extend_from_slice(pub_bytes);
-            let bs_tlv = wrap_der_tlv(0x03, &bs);
-            let mut spki_body = Vec::new();
-            spki_body.extend_from_slice(alg_tlv);
-            spki_body.extend_from_slice(&bs_tlv);
-            Ok((wrap_der_tlv(0x30, &spki_body), "ec"))
+            Ok((ec_sec1_priv_to_spki(key_octets, curve)?, "ec"))
+        }
+        "1.3.101.110" => {
+            let public = parse_tlv(key_octets)
+                .and_then(|(_, _, scalar, _)| crate::crypto_ec::x25519_public(scalar))
+                .ok_or("Invalid X25519 PKCS#8 key")?;
+            let mut spki_body = alg_tlv.to_vec();
+            spki_body.extend_from_slice(&bit_string(&public));
+            Ok((wrap_der_tlv(0x30, &spki_body), "x25519"))
         }
         "1.3.101.112" => {
             use ring::signature::KeyPair;

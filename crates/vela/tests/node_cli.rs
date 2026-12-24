@@ -1120,6 +1120,26 @@ fn subtle_crypto_holds_a_key_to_its_usages() {
     fixture_agrees("webcrypto_usages", include_str!("fixtures/webcrypto_usages.txt"));
 }
 
+/// Every algorithm of `crypto.subtle`: its key formats, operations and refusals, and what
+/// `supports` says of them. The expected output is Node's.
+#[test]
+fn subtle_crypto_has_nodes_algorithms() {
+    fixture_agrees("webcrypto_algorithms", include_str!("fixtures/webcrypto_algorithms.txt"));
+}
+
+/// Published test vectors through `crypto.subtle`.
+#[test]
+fn subtle_crypto_agrees_with_published_vectors() {
+    fixture_agrees("webcrypto_vectors", include_str!("fixtures/webcrypto_vectors.txt"));
+}
+
+/// `node:crypto`'s elliptic curves: `createECDH`, `diffieHellman`, `sign` with every hash and
+/// both `dsaEncoding`s, and the key pairs. The expected output is Node's.
+#[test]
+fn crypto_has_nodes_elliptic_curves() {
+    fixture_agrees("crypto_curves", include_str!("fixtures/crypto_curves.txt"));
+}
+
 /// The expected output is Node's.
 #[test]
 fn string_methods_have_nodes_lengths_and_names() {

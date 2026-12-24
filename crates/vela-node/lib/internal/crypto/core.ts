@@ -779,7 +779,7 @@ export function createDecipheriv(
 }
 
 export function getCurves(): string[] {
-  return [];
+  return ArrayPrototypeSlice(kCurveNames);
 }
 
 export function getFips(): number {
@@ -1352,6 +1352,10 @@ import {
   createDiffieHellman,
   createDiffieHellmanGroup,
   getDiffieHellman,
+  createECDH,
+  ECDH,
+  diffieHellman,
+  kCurveNames,
 } from 'node:internal/crypto/diffiehellman';
 
 // `Crypto`'s own methods, which need what this module has.
@@ -1409,6 +1413,9 @@ export {
   createDiffieHellman,
   createDiffieHellmanGroup,
   getDiffieHellman,
+  createECDH,
+  ECDH,
+  diffieHellman,
 };
 
 const cryptoExports = {
@@ -1421,6 +1428,9 @@ const cryptoExports = {
   createDiffieHellman,
   createDiffieHellmanGroup,
   getDiffieHellman,
+  createECDH,
+  ECDH,
+  diffieHellman,
   KeyObject,
   SecretKeyObject,
   PublicKeyObject,

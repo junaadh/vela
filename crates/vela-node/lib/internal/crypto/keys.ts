@@ -5,6 +5,7 @@ import { ownedBuffer } from 'node:internal/crypto/util';
 import { codes } from 'node:internal/errors';
 import { isAnyArrayBuffer, isArrayBufferView } from 'node:internal/util/types';
 import { CryptoKey, rawKey } from 'node:internal/crypto/webcrypto';
+import { signatureFromDer, signatureToDer } from 'node:internal/crypto/der';
 import { messaging_copy_symbol } from 'node:internal/per_context/domexception';
 import {
   ecCurve as hostEcCurve,
@@ -22,6 +23,7 @@ import {
 } from 'vela:node/crypto';
 
 const {
+  ArrayPrototypeIncludes,
   Error,
   JSONParse,
   ObjectDefineProperties,
@@ -380,6 +382,8 @@ interface PairOptions {
 }
 type PairCallback = (error: unknown, publicKey?: unknown, privateKey?: unknown) => void;
 
+const kEcKeyCurves = ['P-256', 'prime256v1', 'P-384', 'secp384r1', 'P-521', 'secp521r1', 'secp256k1'];
+
 function encodedKey(key: PublicKeyObject | PrivateKeyObject, encoding: KeyEncoding | undefined): unknown {
   if (encoding === undefined) return key;
   validateObject(encoding, 'encoding');
@@ -404,11 +408,14 @@ export function generateKeyPairSync(type: string, options: PairOptions = {}) {
     let kind = type;
     if (type === 'ec') {
       validateString(options.namedCurve, 'options.namedCurve');
-      const curve = options.namedCurve;
-      if (curve === 'P-256' || curve === 'prime256v1') kind = 'P-256';
-      else if (curve === 'P-384' || curve === 'secp384r1') kind = 'P-384';
-      else throw new ERR_INVALID_ARG_VALUE('options.namedCurve', curve);
-    } else if (type !== 'ed25519') {
+      const curve = options.namedCurve as string;
+      if (!ArrayPrototypeIncludes(kEcKeyCurves, curve)) {
+        const error = new TypeError('Invalid EC curve name') as TypeError & { code?: string };
+        error.code = 'ERR_CRYPTO_INVALID_CURVE';
+        throw error;
+      }
+      kind = curve;
+    } else if (type !== 'ed25519' && type !== 'x25519') {
       throw new ERR_INVALID_ARG_VALUE('type', type, 'must be a supported key type');
     }
     const bytes = generatePrivateKey(kind);
@@ -425,8 +432,8 @@ export function generateKeyPairSync(type: string, options: PairOptions = {}) {
 export function generateKeyPair(type: string, options: PairOptions | PairCallback, callback?: PairCallback): void {
   const cb = typeof options === 'function' ? options : callback;
   validateFunction(cb, 'callback');
-  // Ed25519 needs no options. RSA, EC, and the other key types do.
-  if (typeof options === 'function' && type !== 'ed25519') {
+  // Ed25519 and X25519 need no options. RSA, EC, and the other key types do.
+  if (typeof options === 'function' && type !== 'ed25519' && type !== 'x25519') {
     throw new ERR_INVALID_ARG_TYPE('options', 'object', undefined);
   }
   const settings = typeof options === 'function' ? {} : options;
@@ -438,13 +445,42 @@ export function generateKeyPair(type: string, options: PairOptions | PairCallbac
 }
 primordials.ObjectDefineProperty(generateKeyPair, customPromisifyArgs, { value: ['publicKey', 'privateKey'] });
 
+// Every hash OpenSSL signs ECDSA with, by its name in lower case without "rsa-".
+const kEcDigests = [
+  'md5', 'sha1', 'sha224', 'sha256', 'sha384', 'sha512', 'sha-1', 'sha-224', 'sha-256', 'sha-384', 'sha-512',
+  'sha512-224', 'sha512-256', 'sha-512/224', 'sha-512/256', 'sha512/224', 'sha512/256',
+  'sha3-224', 'sha3-256', 'sha3-384', 'sha3-512',
+];
+
+function ecDigest(algorithm: string): string | undefined {
+  let digest = primordials.StringPrototypeToLowerCase(algorithm);
+  if (primordials.StringPrototypeStartsWith(digest, 'rsa-')) digest = primordials.StringPrototypeSlice(digest, 4);
+  return ArrayPrototypeIncludes(kEcDigests, digest) ? digest : undefined;
+}
+
+function opensslError(reason: string, library: string, message: string, code: string): Error {
+  return primordials.ObjectAssign(new Error(message), { library, reason, code });
+}
+
 function signatureAlgorithm(algorithm: string | null, key: KeyObject): string {
-  if (algorithm == null && key.asymmetricKeyType === 'ed25519') return 'ed25519';
-  if (typeof algorithm === 'string' && key.asymmetricKeyType === 'ec') {
-    const digest = primordials.StringPrototypeToLowerCase(algorithm);
-    if (digest === 'sha256' || digest === 'sha384') return digest;
+  const type = key.asymmetricKeyType;
+  if (type === 'ed25519') {
+    if (algorithm == null) return 'ed25519';
+    throw opensslError('invalid digest', 'Provider routines', 'error:1C80007A:Provider routines::invalid digest',
+      'ERR_OSSL_INVALID_DIGEST');
   }
-  if (typeof algorithm === 'string' && (key.asymmetricKeyType === 'rsa' || key.asymmetricKeyType === 'rsa-pss')) {
+  if (type === 'x25519') {
+    throw opensslError('operation not supported for this keytype', 'digital envelope routines',
+      'error:03000096:digital envelope routines::operation not supported for this keytype',
+      'ERR_OSSL_EVP_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE');
+  }
+  // An EC key signs with SHA-256 unless told otherwise.
+  if (type === 'ec' && algorithm == null) return 'sha256';
+  if (typeof algorithm === 'string' && type === 'ec') {
+    const digest = ecDigest(algorithm);
+    if (digest !== undefined) return digest;
+  }
+  if (typeof algorithm === 'string' && (type === 'rsa' || type === 'rsa-pss')) {
     const digest = primordials.StringPrototypeToLowerCase(algorithm).replace('-', '');
     if (digest === 'sha1' || digest === 'sha256' || digest === 'sha384' || digest === 'sha512') return digest;
   }
@@ -453,9 +489,24 @@ function signatureAlgorithm(algorithm: string | null, key: KeyObject): string {
 }
 
 function checkSignDigest(algorithm: string): void {
+  if (ecDigest(algorithm) !== undefined) return;
   const digest = primordials.StringPrototypeToLowerCase(algorithm).replace(/-/g, '');
   if (digest === 'sha1' || digest === 'sha256' || digest === 'sha384' || digest === 'sha512' || digest === 'sha512256') return;
   throw new codes.ERR_CRYPTO_INVALID_DIGEST(algorithm);
+}
+
+/** Whether an ECDSA signature is `r` and `s` side by side rather than DER. */
+function isP1363(options: KeyOptions): boolean {
+  const { dsaEncoding } = options;
+  if (dsaEncoding === undefined || dsaEncoding === 'der') return false;
+  if (dsaEncoding === 'ieee-p1363') return true;
+  throw new ERR_INVALID_ARG_VALUE('options.dsaEncoding', dsaEncoding);
+}
+
+// The bytes of `r`, and of `s`, for a key of the curve of `spki`.
+function scalarSize(spki: Uint8Array): number {
+  const curve = hostEcCurve(spki);
+  return curve === 'secp384r1' ? 48 : curve === 'secp521r1' ? 66 : 32;
 }
 
 function oneShot<T>(operation: () => T, callback?: (err: unknown, value?: T) => void): T | undefined {
@@ -479,6 +530,7 @@ interface KeyOptions {
   padding?: number;
   saltLength?: number;
   context?: Uint8Array;
+  dsaEncoding?: unknown;
 }
 
 function rejectUnsupportedContext(options: KeyOptions): void {
@@ -534,7 +586,9 @@ export function sign(algorithm: string | null, data: Uint8Array, key: unknown, c
   if (!key) throw new codes.ERR_CRYPTO_SIGN_KEY_REQUIRED();
   const options = keyOptions(key);
   rejectUnsupportedContext(options);
-  const privateKey = createPrivateKey(key);
+  // A `KeyObject` given with options is the key; anything else is read with them.
+  const privateKey = createPrivateKey(options.key instanceof KeyObject ? options.key : key);
+  const p1363 = isP1363(options);
   const digest = signatureAlgorithm(algorithm, privateKey);
   const bytes = byteView(data);
   return oneShot(() => {
@@ -544,6 +598,9 @@ export function sign(algorithm: string | null, data: Uint8Array, key: unknown, c
       ? hostRsaSign(chosen.hash, privateKey._keyData, bytes, chosen.salt)
       : keySign(digest, privateKey._keyData, bytes);
     if (!signature.length) throw new Error('Signing failed');
+    if (p1363 && privateKey.asymmetricKeyType === 'ec') {
+      return numsToBuf(signatureFromDer(signature, scalarSize(privateKey._spkiDer as Buffer)));
+    }
     return numsToBuf(signature);
   }, callback);
 }
@@ -551,12 +608,17 @@ export function sign(algorithm: string | null, data: Uint8Array, key: unknown, c
 export function verify(algorithm: string | null, data: Uint8Array, key: unknown, signature: Uint8Array, callback?: (err: unknown, ok?: boolean) => void) {
   const options = keyOptions(key);
   rejectUnsupportedContext(options);
-  const publicKey = createPublicKey(key);
+  const publicKey = createPublicKey(options.key instanceof KeyObject ? options.key : key);
+  const p1363 = isP1363(options);
   const digest = signatureAlgorithm(algorithm, publicKey);
   const bytes = byteView(data);
   const sig = byteView(signature);
   return oneShot(() => {
     const rsa = publicKey.asymmetricKeyType === 'rsa' || publicKey.asymmetricKeyType === 'rsa-pss';
+    if (p1363 && publicKey.asymmetricKeyType === 'ec') {
+      if (sig.length !== 2 * scalarSize(publicKey._keyData)) return false;
+      return keyVerify(digest, publicKey._keyData, bytes, signatureToDer(sig));
+    }
     if (!rsa) return keyVerify(digest, publicKey._keyData, bytes, sig);
     const chosen = rsaDigest(digest, options, true);
     return hostRsaVerify(chosen.hash, publicKey._keyData, bytes, sig, chosen.salt);
@@ -581,7 +643,7 @@ function crypt(input: unknown, buffer: Uint8Array, encrypt: boolean): Buffer {
   }
   const oaep = padding !== 1;
   const material = encrypt ? createPublicKey(key) : createPrivateKey(key);
-  const [ok, bytes] = hostRsaCrypt(material._keyData, buffer, encrypt, oaep, oaepHash);
+  const [ok, bytes] = hostRsaCrypt(material._keyData, buffer, encrypt, oaep, oaepHash, new Uint8Array(0));
   if (!ok) throw new Error(encrypt ? 'Encryption failed' : 'Decryption failed');
   return numsToBuf(bytes);
 }
