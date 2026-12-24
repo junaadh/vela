@@ -180,6 +180,12 @@ pub(crate) enum Insn {
     NewObject { dst: u16 },
     /// `sites[site].obj`'s property `sites[site].atom`.
     GetProp { dst: u16, site: u32 },
+    /// A `GetProp` with another right after it, which stays as it is: the handler does both
+    /// when both are own properties where their caches say, and only this one otherwise (see
+    /// `fused_gets`). To everything but the handlers it is a `GetProp` ([Insn::plain]).
+    GetPropGet { dst: u16, site: u32 },
+    /// The same with a `Branch` on `dst` after it.
+    GetPropBranch { dst: u16, site: u32 },
     /// Sets `sites[site].obj`'s property `sites[site].atom` to `src`.
     SetProp { src: u16, site: u32 },
     /// Defines `sites[site].obj`'s property `sites[site].atom` as `src`, a data property
@@ -271,6 +277,15 @@ pub(crate) enum Insn {
 }
 
 impl Insn {
+    /// The instruction without what the one after it adds: what it does by itself.
+    #[inline(always)]
+    pub(crate) fn plain(self) -> Insn {
+        match self {
+            Insn::GetPropGet { dst, site } | Insn::GetPropBranch { dst, site } => Insn::GetProp { dst, site },
+            other => other,
+        }
+    }
+
     /// The operator, destination and operands of `**`, a bitwise operator, or `~` (whose
     /// `b` is unused).
     #[inline(always)]
@@ -373,6 +388,8 @@ impl Insn {
             | HostCall { dst, .. }
             | NewObject { dst }
             | GetProp { dst, .. }
+            | GetPropGet { dst, .. }
+            | GetPropBranch { dst, .. }
             | GetIndex { dst, .. }
             | PrivateGet { dst, .. }
             | ForInStill { dst, .. }
@@ -1605,6 +1622,8 @@ impl Shift {
                 | SetGlobal { cell: _, .. }
                 | GetGlobal { cell: _, .. }
                 | GetProp { site: _, .. }
+                | GetPropGet { site: _, .. }
+                | GetPropBranch { site: _, .. }
                 | WithHas { site: _, .. }
                 | SetProp { site: _, .. }
                 | DefineProp { site: _, .. } => {}
@@ -1952,6 +1971,7 @@ impl<'a> FunctionLowering<'a> {
         }
         latches(&mut self.out.code, entry as usize);
         fused_news(&mut self.out.code, &self.out.operands, entry as usize);
+        fused_gets(&mut self.out.code, entry as usize);
         initializer(&mut self.out.code, &self.out.sites, entry as usize, self.function.blocks[0].params.len());
         let info = FuncInfo {
             entry,
@@ -2992,6 +3012,18 @@ fn fused_news(code: &mut [Insn], operands: &[u32], entry: usize) {
         let call = operands.get(args as usize..args as usize + 2);
         if call == Some(&[u32::from(callee), u32::from(object)]) && value == result && obj == object {
             code[at] = Insn::NewObjectProto { fused: true, dst: object, proto, callee };
+        }
+    }
+}
+
+/// Marks each `GetProp` with another, or a `Branch` on what it got, right after it.
+fn fused_gets(code: &mut [Insn], entry: usize) {
+    for at in entry..code.len().saturating_sub(1) {
+        let Insn::GetProp { dst, site } = code[at] else { continue };
+        match code[at + 1] {
+            Insn::GetProp { .. } => code[at] = Insn::GetPropGet { dst, site },
+            Insn::Branch { cond, .. } if cond == dst => code[at] = Insn::GetPropBranch { dst, site },
+            _ => {}
         }
     }
 }

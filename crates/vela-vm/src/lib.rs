@@ -6766,7 +6766,7 @@ impl Vm {
         let frame = program.frame_at(here).unwrap_or(0) as usize;
         let top = base + frame;
         let scratch = (frame as u32).saturating_sub(1);
-        let (dst, ret) = match program.code.get(here).map(Cell::get) {
+        let (dst, ret) = match program.code.get(here).map(|insn| insn.get().plain()) {
             Some(_) if call.again => {
                 self.await_result(here, base);
                 (scratch, here)
@@ -6955,7 +6955,7 @@ impl Vm {
     }
 
     fn detail_message(&mut self, program: &Program, fault: Fault) -> Option<String> {
-        let insn = program.code.get(self.fault_pc)?.get();
+        let insn = program.code.get(self.fault_pc)?.get().plain();
         // Callee frames start at their caller's `top`.
         let base = self.frames.last().map_or(self.entry_base, |frame| frame.top as usize);
         let reg = |slot: u32| {
@@ -7645,7 +7645,7 @@ impl Vm {
             ReceiverSource::Caller { program, caller, task, awaiting, regs } => {
                 let call_pc = caller_pc(caller, task, awaiting) as usize;
                 let caller_base = caller.base as usize;
-                let insn = program.code.get(call_pc)?.get();
+                let insn = program.code.get(call_pc)?.get().plain();
                 let ops = &program.operands;
                 if let Some(called) = self.converting(caller, task, awaiting, frame_func) {
                     return Some(called);
@@ -9030,7 +9030,7 @@ impl Vm {
                     r!(dst) = self.host_call(program, host, id, top, argc, limits)?;
                 }
                 Insn::NewObject { dst } => r!(dst) = self.heap.new_object(0)?,
-                Insn::GetProp { dst, site: index } => {
+                Insn::GetProp { dst, site: index } | Insn::GetPropGet { dst, site: index } | Insn::GetPropBranch { dst, site: index } => {
                     let site = self.sites[index as usize];
                     let target = r!(site.obj);
                     r!(dst) = match self.heap.value_cached(target, site.ic) {

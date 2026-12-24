@@ -34,7 +34,7 @@ impl Program {
     fn made_at(&self, pc: usize, slot: u16) -> Option<(usize, Insn)> {
         let start = self.entry_of(pc)?;
         let (at, insn) = (start..pc).rev().find_map(|at| {
-            let insn = self.code.get(at)?.get();
+            let insn = self.code.get(at)?.get().plain();
             (insn.dst() == Some(slot)).then_some((at, insn))
         })?;
         // A jump past it: one of several values (`(a ? f : g)()`).

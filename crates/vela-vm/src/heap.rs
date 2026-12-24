@@ -36,6 +36,7 @@ pub(crate) mod date;
 pub(crate) mod json;
 pub(crate) mod locale;
 pub(crate) mod regexp;
+pub(crate) mod targets;
 mod timers;
 mod weak;
 
@@ -1108,6 +1109,8 @@ pub(crate) struct Heap {
     split_cache: SplitCache,
     /// The built-in functions the VM can do itself, by function id.
     direct: Vec<Option<direct::Entry>>,
+    /// Functions called lately.
+    pub(crate) targets: targets::Targets,
     /// The structure of the `Map` or `Set` iterator stepped last, and where it has its
     /// store, position and kind (structures are never freed).
     stepped: (u32, [u32; 3]),
@@ -1442,6 +1445,7 @@ impl Heap {
         self.replace_matches.clear();
         self.text_buf.clear();
         self.direct.clear();
+        self.targets.clear();
         self.stepped = (NO_SHAPE, [0; 3]);
         self.untagged = NO_SHAPE;
         self.failed = None;
@@ -1565,6 +1569,12 @@ impl Heap {
 
     pub(crate) fn closure(&self, index: u32) -> Option<ClosureRec> {
         self.closures.get(index).copied()
+    }
+
+    /// The `len` cells from `start` on.
+    #[inline(always)]
+    pub(crate) fn captures_at(&self, start: u32, len: usize) -> Option<&[u32]> {
+        self.captured.data.get(start as usize..start as usize + len)
     }
 
     /// The cells a closure captured.
@@ -2219,6 +2229,7 @@ impl Heap {
         self.key_atoms.clear();
         self.split_cache.clear();
         self.for_in_cache.entries.clear();
+        self.targets.clear();
         self.stores.forget_memo();
         self.lapsed.1.clear();
         self.collections += 1;

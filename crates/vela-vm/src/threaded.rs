@@ -5,6 +5,7 @@ use vela_ir::Type;
 
 use crate::heap::bigint::Arith;
 use crate::heap::direct::Each;
+use crate::heap::targets::Target;
 
 use crate::{
     Fault, Exit, Host, Limits, Program, RunError, Vm,
@@ -39,6 +40,8 @@ pub(crate) struct Cx<'a> {
     pub leaf: Leaf,
     /// Set by whichever handler ends the run: a final `Return`, or an error.
     pub outcome: Option<Result<Val, RunError>>,
+    /// The program whose code ran before this run, by address (see `Targets::of`).
+    before: usize,
 }
 
 impl<'a> Cx<'a> {
@@ -49,6 +52,7 @@ impl<'a> Cx<'a> {
         host: &'a dyn Host,
         limits: Limits,
     ) -> Self {
+        let before = vm.heap.targets.of(std::ptr::from_ref(program).addr());
         Self {
             vm,
             program,
@@ -61,6 +65,7 @@ impl<'a> Cx<'a> {
             call: Call { callee: Val::UNDEFINED, this: Val::UNDEFINED, args: 0, dst: 0, left: false },
             leaf: |_, _, _, _| Val::UNINIT,
             outcome: None,
+            before,
         }
     }
 
@@ -103,18 +108,27 @@ impl<'a> Cx<'a> {
 }
 
 impl Cx<'_> {
+    /// What the run took from the budget and did not spend goes back, and the functions
+    /// called lately are again those of the program that made this run.
+    #[inline(always)]
+    fn end(&mut self) {
+        self.vm.heap.steps += self.steps;
+        if self.before != 0 {
+            self.vm.heap.targets.of(self.before);
+        }
+    }
+
     /// [Drop] for a run that ended, whose outcome was taken: nothing else is left to drop.
     #[inline(always)]
-    fn close(self) {
-        self.vm.heap.steps += self.steps;
+    fn close(mut self) {
+        self.end();
         core::mem::forget(self);
     }
 }
 
 impl Drop for Cx<'_> {
     fn drop(&mut self) {
-        // What the run took from the budget and did not spend goes back.
-        self.vm.heap.steps += self.steps;
+        self.end();
     }
 }
 
@@ -191,47 +205,58 @@ fn frame(cx: &mut Cx<'_>) -> (*mut Val, usize) {
 #[inline(always)]
 fn enter_fast(
     cx: &mut Cx<'_>,
+    callee: Val,
     func: u32,
     captures: Option<ClosureRec>,
     args: u32,
     ret_pc: usize,
     dst: u32,
 ) -> Option<usize> {
-    let operands = &cx.program.operands;
-    let argc = *operands.get(args as usize)? as usize;
-    let argv = operands.get(args as usize + 1..)?.get(..argc)?;
-    enter_with(cx, func, captures, argv, ret_pc, dst)
+    let program = cx.program;
+    let argv = arguments(program, args)?;
+    enter_with(cx, callee, func, captures, argv, ret_pc, dst)
 }
 
-/// [`enter_fast`] with the arguments in the caller's slots `argv`.
+/// The slots of the arguments listed at `args`: `[len, slots...]`.
+#[inline(always)]
+fn arguments(program: &Program, args: u32) -> Option<&[u32]> {
+    let (&argc, rest) = program.operands.get(args as usize..)?.split_first()?;
+    rest.get(..argc as usize)
+}
+
+/// [`enter_fast`] with the arguments in the caller's slots `argv`. Next time `callee`, which
+/// has no direct way, is found in `Heap::targets`.
 #[inline(always)]
 fn enter_with(
     cx: &mut Cx<'_>,
+    callee: Val,
     func: u32,
     captures: Option<ClosureRec>,
     argv: &[u32],
     ret_pc: usize,
     dst: u32,
 ) -> Option<usize> {
-    let program = cx.program;
-    let vm = &mut *cx.vm;
     // Realms (`vm` contexts) are `enter`'s to switch.
-    if vm.frames.len() >= cx.limits.call_depth || !vm.main_realm(captures) {
+    if !cx.vm.main_realm(captures) {
         return None;
     }
-    let local = program.is_local_func(func)?;
-    let info = program.funcs.get(local as usize)?.get();
-    // A rest parameter allocates, and a callee read needs the function: `enter` does those.
-    if info.rest || info.callee {
+    let local = cx.program.is_local_func(func)?;
+    let target = Target::new(callee, cx.program.funcs.get(local as usize)?.get(), captures)?;
+    cx.vm.heap.targets.remember(target);
+    enter_target(cx, target, argv, ret_pc, dst)
+}
+
+/// [`enter_fast`] of a function called lately. The caller has checked that the main realm runs.
+#[inline(always)]
+fn enter_target(cx: &mut Cx<'_>, target: Target, argv: &[u32], ret_pc: usize, dst: u32) -> Option<usize> {
+    let vm = &mut *cx.vm;
+    if vm.frames.len() >= cx.limits.call_depth {
         return None;
     }
-    let caps = match captures {
-        Some(rec) => vm.heap.captures(rec)?,
-        None => &[],
-    };
+    let caps = vm.heap.captures_at(target.caps_start, target.caps_len.into())?;
     let (base, top) = (cx.base, cx.top);
-    let new_top = top + info.frame as usize;
-    let (locals, params) = (info.cleared as usize, info.params as usize);
+    let new_top = top + usize::from(target.frame);
+    let (locals, params) = (usize::from(target.cleared), usize::from(target.params));
     // The caller's frame and the callee's, side by side. Not there: `enter` grows `regs`.
     let (caller, callee) = vm.regs.get_mut(base..new_top)?.split_at_mut_checked(top - base)?;
     let (callee_params, rest) = callee.split_at_mut_checked(params)?;
@@ -260,19 +285,19 @@ fn enter_with(
     }
     vm.frames
         .push_within_capacity(Frame {
-            closure: captures.map_or(0, |rec| rec.identity),
+            closure: target.identity,
             ret_pc: ret_pc as u32,
             base: base as u32,
             top: top as u32,
             dst,
-            realm: vm.current_realm,
+            realm: Val::UNDEFINED,
         })
         .ok()?;
     // A plain call's receiver. Method and constructor calls set theirs after entering.
     vm.this_arg = Val::UNDEFINED;
     cx.base = top;
     cx.top = new_top;
-    Some(info.entry as usize)
+    Some(target.entry as usize)
 }
 
 /// The `CallThis` after a fused `new` at `pc` (see `load::fused_news`), done without a
@@ -600,6 +625,74 @@ macro_rules! handler {
                         // `handlers!`, so a handler only ever sees its own variant.
                         unsafe { core::hint::unreachable_unchecked() }
                     };
+                };
+            }
+            // Of a `GetProp`, whatever the instruction after it adds.
+            macro_rules! decode_get {
+                ($d dst:ident, $d site:ident) => {
+                    decode!((Insn::GetProp { dst: $d dst, site: $d site }
+                        | Insn::GetPropGet { dst: $d dst, site: $d site }
+                        | Insn::GetPropBranch { dst: $d dst, site: $d site }))
+                };
+            }
+            // The value of a `get.prop` through its site's cache: on a structure match, one
+            // load. Its own: anything else goes on out of line, so this path stays short.
+            macro_rules! own_prop {
+                ($d site:expr) => {{
+                    let Some(&s) = $cx.vm.sites.get($d site as usize) else { slow!(op_get_prop_slow) };
+                    let target = r!(s.obj);
+                    match $cx.vm.heap.own_cached(target, s.ic) {
+                        Some(value) => value,
+                        None if target.as_object().is_none() => slow!(op_get_value_prop),
+                        None => slow!(op_get_prop_other),
+                    }
+                }};
+            }
+            // Goes on at `$d entry` of a function just called on `$d this`: past its
+            // `This`, done here, when it starts with that, as most methods do.
+            macro_rules! next_with_this {
+                ($d entry:expr, $d this:expr) => {{
+                    let entry: usize = $d entry;
+                    if let Some(Insn::This { dst, .. }) = $code.get(entry).map(std::cell::Cell::get) {
+                        w!(dst, $d this);
+                        next!(entry + 1)
+                    }
+                    next!(entry)
+                }};
+            }
+            // Enters `$d callee` on `$d this` with the caller's slots `$d argv`, a step spent for
+            // it, when it was called lately. `$d declined` does it when there is no room.
+            macro_rules! enter_known {
+                ($d callee:expr, $d this:expr, $d argv:expr, $d dst:expr, $d declined:ident) => {
+                    if $cx.vm.current_realm == Val::UNDEFINED
+                        && let Some(known) = $cx.vm.heap.targets.find($d callee)
+                    {
+                        let this = $d this;
+                        let Some(entry) = enter_target($cx, known, $d argv, $pc + 1, $d dst) else { slow!($d declined) };
+                        $cx.vm.this_arg = this;
+                        refresh!();
+                        next_with_this!(entry, this)
+                    }
+                };
+            }
+            // The same for a call instruction: its arguments are listed at `$d args`.
+            macro_rules! call_known {
+                ($d callee:expr, $d this:expr, $d args:expr, $d dst:expr) => {
+                    if $cx.vm.current_realm == Val::UNDEFINED
+                        && let Some(known) = $cx.vm.heap.targets.find($d callee)
+                    {
+                        spend!();
+                        let (this, program) = ($d this, $cx.program);
+                        if let Some(argv) = arguments(program, $d args)
+                            && let Some(entry) = enter_target($cx, known, argv, $pc + 1, $d dst.into())
+                        {
+                            $cx.vm.this_arg = this;
+                            refresh!();
+                            next_with_this!(entry, this)
+                        }
+                        $cx.call = Call { callee: $d callee, this, args: $d args, dst: $d dst, left: false };
+                        slow!(op_make_call)
+                    }
                 };
             }
             macro_rules! check {
@@ -1989,15 +2082,235 @@ handler! {
 }
 
 handler! {
-    /// `get.prop` of anything but an object's own property where the cache says: an
-    /// inherited one, a function's, a `length`, or another structure than last time.
+    /// `call.value` of what was not called lately, a built-in or something else to do first.
     #[inline(never)]
-    fn op_get_prop_other(code, pc, cx) {
-        decode!(Insn::GetProp { dst, site });
+    fn op_call_value_other(code, pc, cx) {
+        decode!(Insn::CallValue { dst, args });
+        let Some(&callee) = cx.program.operands.get(args as usize) else {
+            slow!(op_call_value_slow)
+        };
+        let callee = r!(callee);
+        let (func, captures) = match callee.unpack() {
+            V::Fn(func) => (func, None),
+            V::Closure(index) => match cx.vm.heap.closure(index) {
+                Some(rec) => (rec.func, Some(rec)),
+                None => fail!(RunError::Fault(Fault::ClosureRange)),
+            },
+            // A class, or not a function: the slow path tells them apart.
+            _ => slow!(op_call_value_slow),
+        };
+        spend!();
+        let entered = match cx.vm.heap.direct(func) {
+            None => enter_fast(cx, callee, func, captures, args + 1, pc + 1, dst.into()),
+            Some(Entry { leaf: Some(leaf), .. }) => {
+                cx.call = Call { callee, this: Val::UNDEFINED, args: args + 1, dst, left: false };
+                cx.leaf = leaf;
+                slow!(op_call_leaf)
+            }
+            Some(Entry { direct: Direct::Body, .. }) => {
+                cx.call = Call { callee, this: Val::UNDEFINED, args: args + 1, dst, left: false };
+                slow!(op_call_body)
+            }
+            Some(Entry { direct: Direct::Uncurried, .. }) => {
+                cx.call = Call { callee, this: Val::UNDEFINED, args: args + 1, dst, left: false };
+                slow!(op_call_uncurried)
+            }
+            Some(_) => None,
+        };
+        let Some(entry) = entered else {
+            cx.call = Call { callee, this: Val::UNDEFINED, args: args + 1, dst, left: false };
+            slow!(op_make_call)
+        };
+        refresh!();
+        next!(entry)
+    }
+}
+
+handler! {
+    /// `call.this`, likewise.
+    #[inline(never)]
+    fn op_call_this_other(code, pc, cx) {
+        decode!(Insn::CallThis { dst, args });
+        let ops = &cx.program.operands;
+        let at = args as usize;
+        let (Some(&callee), Some(&this)) = (ops.get(at), ops.get(at + 1)) else {
+            slow!(op_call_this_slow)
+        };
+        let (callee, this) = (r!(callee), r!(this));
+        if cx.vm.heap.class_call(callee) == Some(crate::heap::ClassCall::Construct) {
+            slow!(op_call_this_slow)
+        }
+        let arms = cx.vm.heap.construct_call;
+        let class = cx.vm.heap.constructor(callee);
+        if class.is_some() && !arms {
+            slow!(op_call_this_slow)
+        }
+        // `super()` of a parent that is no class: the slow path checks it is a constructor.
+        if arms
+            && class.is_none()
+            && cx.vm.heap.constructing.is_none_or(|(_, class)| class != callee)
+            && !cx.vm.heap.constructible(cx.program.pool(), callee)
+        {
+            slow!(op_call_this_slow)
+        }
+        let callee = class.unwrap_or(callee);
+        let (func, captures) = match callee.unpack() {
+            V::Fn(func) => (func, None),
+            V::Closure(index) => match cx.vm.heap.closure(index) {
+                Some(rec) => (rec.func, Some(rec)),
+                None => slow!(op_call_this_slow),
+            },
+            _ => slow!(op_call_this_slow),
+        };
+        if let Some(entry) = cx.vm.heap.direct(func) {
+            // A built-in method whose arguments ran code: as in `call.method`.
+            if arms || class.is_some() {
+                slow!(op_call_this_slow)
+            }
+            if ops.get(at + 2) == Some(&1)
+                && cx.vm.heap.is_push(callee)
+                && let Some(&slot) = ops.get(at + 3)
+                && let Some(len) = cx.vm.heap.push_fast(this, r!(slot))
+            {
+                w!(dst, Val::num(f64::from(len)));
+                next!(pc + 1)
+            }
+            spend!();
+            cx.call = Call { callee, this, args: args + 2, dst, left: false };
+            let Some(leaf) = entry.leaf else { slow!(op_make_call) };
+            cx.leaf = leaf;
+            slow!(op_call_leaf)
+        }
+        spend!();
+        // `super(a, b)` of a parent that only stores its parameters: no frame.
+        if cx.vm.current_realm == Val::UNDEFINED
+            && !cx.vm.heap.due()
+            && captures.is_none_or(|rec| rec.realm == Val::UNDEFINED)
+            && let Some(info) = cx.program.is_local_func(func).and_then(|local| cx.program.funcs.get(local as usize))
+            && !info.get().rest
+            && only_stores(cx, info.get().entry, this, args).is_some()
+        {
+            if arms {
+                let _ = cx.vm.heap.take_construct_receiver(this);
+            }
+            w!(dst, Val::UNDEFINED);
+            next!(pc + 1)
+        }
+        let Some(entry) = enter_fast(cx, callee, func, captures, args + 2, pc + 1, dst.into()) else {
+            slow!(op_call_this_slow)
+        };
+        if arms {
+            let _ = cx.vm.heap.take_construct_receiver(this);
+        }
+        cx.vm.this_arg = this;
+        refresh!();
+        next_with_this!(entry, this)
+    }
+}
+
+handler! {
+    /// `call.method`, likewise. `a.push(x)` on an array with room is a store and a length bump.
+    #[inline(never)]
+    fn op_call_method_other(code, pc, cx) {
+        decode!(Insn::CallMethod { dst, args });
+        check!(dst);
+        // `[site, len, slots...]`
+        let ops = &cx.program.operands;
+        let at = args as usize;
+        let Some(&site) = ops.get(at) else { slow!(op_call_method_slow) };
+        let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_call_method_slow) };
+        let target = r!(s.obj);
+        let mut cached = cx.vm.heap.value_cached(target, s.ic);
+        if cached.is_none()
+            && let Some((value, ic)) = cx.vm.heap.get_shared(target, s.atom)
+        {
+            cx.vm.cache(site as usize, ic);
+            cached = Some(value);
+        }
+        // `array.push(item)`, by name in the prelude (see `Vm::calls_by_name`).
+        let pushes = match cached {
+            Some(callee) => cx.vm.heap.is_push(callee),
+            None => s.atom == crate::value::PUSH && (site as usize) < cx.vm.prelude_sites,
+        };
+        if pushes
+            && ops.get(at + 1) == Some(&1)
+            && let Some(&slot) = ops.get(at + 2)
+            && let Some(len) = cx.vm.heap.push_fast(target, r!(slot))
+        {
+            w!(dst, Val::num(f64::from(len)));
+            next!(pc + 1)
+        }
+        let Some(callee) = cached else { slow!(op_call_method_slow) };
+        let (func, captures) = match callee.unpack() {
+            V::Fn(func) => (func, None),
+            V::Closure(index) => match cx.vm.heap.closure(index) {
+                Some(rec) => (rec.func, Some(rec)),
+                None => slow!(op_call_method_slow),
+            },
+            _ => slow!(op_call_method_slow),
+        };
+        spend!();
+        let entered = match cx.vm.heap.direct(func) {
+            None => enter_fast(cx, callee, func, captures, args + 1, pc + 1, dst.into()),
+            Some(Entry { leaf: Some(leaf), .. }) => {
+                cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
+                cx.leaf = leaf;
+                slow!(op_call_leaf)
+            }
+            Some(Entry { direct: Direct::Body, .. }) => {
+                cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
+                slow!(op_call_body)
+            }
+            Some(Entry { direct: Direct::GeneratorNext, .. }) => {
+                cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
+                slow!(op_call_gen_next)
+            }
+            Some(_) => None,
+        };
+        let Some(entry) = entered else {
+            cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
+            slow!(op_make_call)
+        };
+        cx.vm.this_arg = target;
+        refresh!();
+        next_with_this!(entry, target)
+    }
+}
+
+handler! {
+    /// `get.prop` of what is not an object: the `length` of an array or a string, which has
+    /// no cache entry, else what the cache finds for a string, a number, an array or a function.
+    #[inline(never)]
+    fn op_get_value_prop(code, pc, cx) {
+        decode_get!(dst, site);
         check!(dst);
         let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_get_prop_slow) };
         let target = r!(s.obj);
-        // An object's property, or a function's: `F.prototype` at every `new F`.
+        let heap = &cx.vm.heap;
+        let value = match heap.array_length(target, s.atom) {
+            Some(value) => value,
+            None => match heap.string_length(target, s.atom) {
+                Some(value) => value,
+                None => match heap.value_cached(target, s.ic) {
+                    Some(value) => value,
+                    None => slow!(op_get_getter),
+                },
+            },
+        };
+        w!(dst, value);
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    /// `get.prop` of an object's property that is not its own where the cache says: an
+    /// inherited one, or one of another structure than last time.
+    #[inline(never)]
+    fn op_get_prop_other(code, pc, cx) {
+        decode_get!(dst, site);
+        check!(dst);
+        let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_get_prop_slow) };
+        let target = r!(s.obj);
         let value = match cx.vm.heap.value_cached(target, s.ic) {
             Some(value) => value,
             // Another structure than last time.
@@ -2006,14 +2319,7 @@ handler! {
                     cx.vm.cache(site as usize, ic);
                     value
                 }
-                // The `length` of an array or a string, which has no cache entry.
-                None => match cx.vm.heap.array_length(target, s.atom) {
-                    Some(value) => value,
-                    None => match cx.vm.heap.string_length(target, s.atom) {
-                        Some(value) => value,
-                        None => slow!(op_get_getter),
-                    },
-                },
+                None => slow!(op_get_getter),
             },
         };
         w!(dst, value);
@@ -2025,10 +2331,11 @@ handler! {
     /// `get.prop` whose cache finds a getter: enters it. No calls, as the fast handlers.
     #[inline(never)]
     fn op_get_getter(code, pc, cx) {
-        decode!(Insn::GetProp { dst, site });
+        decode_get!(dst, site);
         let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_get_prop_slow) };
         let target = r!(s.obj);
         let Some(getter) = cx.vm.heap.getter_cached(target, s.ic) else { slow!(op_get_prop_slow) };
+        enter_known!(getter, target, &[], dst.into(), op_get_prop_slow);
         let (func, captures) = match getter.unpack() {
             V::Fn(func) => (func, None),
             V::Closure(index) => match cx.vm.heap.closure(index) {
@@ -2042,10 +2349,10 @@ handler! {
         if cx.vm.heap.direct(func).is_some() {
             slow!(op_get_direct)
         }
-        let Some(entry) = enter_with(cx, func, captures, &[], pc + 1, dst.into()) else { slow!(op_get_prop_slow) };
+        let Some(entry) = enter_with(cx, getter, func, captures, &[], pc + 1, dst.into()) else { slow!(op_get_prop_slow) };
         cx.vm.this_arg = target;
         refresh!();
-        next!(entry)
+        next_with_this!(entry, target)
     }
 }
 
@@ -2054,7 +2361,7 @@ handler! {
     /// `TypedArray.prototype.length`, `byteLength`, ...): runs its leaf directly.
     #[inline(never)]
     fn op_get_direct(code, pc, cx) {
-        decode!(Insn::GetProp { dst, site });
+        decode_get!(dst, site);
         check!(dst);
         let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_get_prop_slow) };
         let target = r!(s.obj);
@@ -2087,7 +2394,7 @@ handler! {
     /// that function would make every getter save registers.
     #[inline(never)]
     fn op_get_hosted(code, pc, cx) {
-        decode!(Insn::GetProp { dst, site });
+        decode_get!(dst, site);
         check!(dst);
         let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_get_prop_slow) };
         let target = r!(s.obj);
@@ -2107,10 +2414,10 @@ handler! {
         if cx.vm.heap.direct(func).is_some() {
             slow!(op_get_prop_slow)
         }
-        let Some(entry) = enter_with(cx, func, Some(rec), &[], pc + 1, dst.into()) else { slow!(op_get_prop_slow) };
+        let Some(entry) = enter_with(cx, getter, func, Some(rec), &[], pc + 1, dst.into()) else { slow!(op_get_prop_slow) };
         cx.vm.this_arg = target;
         refresh!();
-        next!(entry)
+        next_with_this!(entry, target)
     }
 }
 
@@ -2119,7 +2426,7 @@ handler! {
     /// property was found.
     #[inline(never)]
     fn op_get_prop_slow(code, pc, cx) {
-        decode!(Insn::GetProp { dst, site });
+        decode_get!(dst, site);
         check!(dst);
         let Some(&s) = cx.vm.sites.get(site as usize) else {
             fail!(RunError::Fault(Fault::SiteRange))
@@ -2208,14 +2515,14 @@ handler! {
                 w!(dst, value);
                 next!(pc + 1)
             }
-            let getter = match cx.vm.heap.getter_cached(global, ic).map(Val::unpack) {
-                Some(V::Fn(func)) => Some((func, None)),
-                Some(V::Closure(index)) => cx.vm.heap.closure(index).map(|rec| (rec.func, Some(rec))),
+            let getter = cx.vm.heap.getter_cached(global, ic).and_then(|getter| match getter.unpack() {
+                V::Fn(func) => Some((getter, func, None)),
+                V::Closure(index) => cx.vm.heap.closure(index).map(|rec| (getter, rec.func, Some(rec))),
                 _ => None,
-            };
-            if let Some((func, captures)) = getter
+            });
+            if let Some((getter, func, captures)) = getter
                 && cx.vm.heap.direct(func).is_none()
-                && let Some(entry) = enter_with(cx, func, captures, &[], pc + 1, dst.into())
+                && let Some(entry) = enter_with(cx, getter, func, captures, &[], pc + 1, dst.into())
             {
                 cx.vm.this_arg = global;
                 refresh!();
@@ -2272,9 +2579,13 @@ handler! {
         decode!(Insn::SetProp { src, site });
         let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_set_prop_slow) };
         let target = r!(s.obj);
-        let (func, captures) = match cx.vm.heap.setter_cached(target, s.ic).map(Val::unpack) {
-            Some(V::Fn(func)) => (func, None),
-            Some(V::Closure(index)) => match cx.vm.heap.closure(index) {
+        let Some(setter) = cx.vm.heap.setter_cached(target, s.ic) else { slow!(op_set_prop_slow) };
+        // What it returns goes to the frame's last register, which nothing reads.
+        let unread = (cx.top - cx.base) as u32 - 1;
+        enter_known!(setter, target, &[src.into()], unread, op_set_prop_slow);
+        let (func, captures) = match setter.unpack() {
+            V::Fn(func) => (func, None),
+            V::Closure(index) => match cx.vm.heap.closure(index) {
                 Some(rec) => (rec.func, Some(rec)),
                 None => slow!(op_set_prop_slow),
             },
@@ -2283,14 +2594,12 @@ handler! {
         if cx.vm.heap.direct(func).is_some() {
             slow!(op_set_prop_slow)
         }
-        // What it returns goes to the frame's last register, which nothing reads.
-        let unread = (cx.top - cx.base) as u32 - 1;
-        let Some(entry) = enter_with(cx, func, captures, &[src.into()], pc + 1, unread) else {
+        let Some(entry) = enter_with(cx, setter, func, captures, &[src.into()], pc + 1, unread) else {
             slow!(op_set_prop_slow)
         };
         cx.vm.this_arg = target;
         refresh!();
-        next!(entry)
+        next_with_this!(entry, target)
     }
 }
 
@@ -2825,11 +3134,35 @@ handlers! {
     /// Through the site's inline cache: on a structure match, one load.
     GetProp { dst, site } => fn op_get_prop(code, pc, cx) {
         check!(dst);
-        let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_get_prop_slow) };
-        let target = r!(s.obj);
-        // Its own: anything else goes on out of line, so this path stays short.
-        let Some(value) = cx.vm.heap.own_cached(target, s.ic) else { slow!(op_get_prop_other) };
+        w!(dst, own_prop!(site));
+        next!(pc + 1)
+    }
+
+    /// Two in a row. The second runs by itself when its cache does not find it.
+    GetPropGet { dst, site } => fn op_get_prop_get(code, pc, cx) {
+        check!(dst);
+        w!(dst, own_prop!(site));
+        if let Some(Insn::GetProp { dst, site } | Insn::GetPropGet { dst, site } | Insn::GetPropBranch { dst, site }) = code.get(pc + 1).map(std::cell::Cell::get)
+            && let Some(&s) = cx.vm.sites.get(site as usize)
+            && let Some(value) = cx.vm.heap.own_cached(r!(s.obj), s.ic)
+        {
+            w!(dst, value);
+            next!(pc + 2)
+        }
+        next!(pc + 1)
+    }
+
+    /// One and the branch on it. A branch backwards runs by itself: it spends a step.
+    GetPropBranch { dst, site } => fn op_get_prop_branch(code, pc, cx) {
+        check!(dst);
+        let value = own_prop!(site);
         w!(dst, value);
+        if let Some(Insn::Branch { on_true, on_false, .. }) = code.get(pc + 1).map(std::cell::Cell::get) {
+            let to = crate::load::target(pc + 1, if value.truthy() { on_true } else { on_false }.into());
+            if to > pc {
+                next!(to)
+            }
+        }
         next!(pc + 1)
     }
 
@@ -3420,7 +3753,7 @@ handlers! {
             slow!(op_call_slow)
         };
         // Push the callee's frame. `pc + 1` is where its `return` comes back to.
-        let Some(entry) = enter_fast(cx, func, None, args + 1, pc + 1, dst.into()) else {
+        let Some(entry) = enter_fast(cx, Val::function(func), func, None, args + 1, pc + 1, dst.into()) else {
             slow!(op_call_slow)
         };
         // Switch to the callee's frame.
@@ -3433,39 +3766,9 @@ handlers! {
         let Some(&callee) = cx.program.operands.get(args as usize) else {
             slow!(op_call_value_slow)
         };
-        let (func, captures) = match r!(callee).unpack() {
-            V::Fn(func) => (func, None),
-            V::Closure(index) => match cx.vm.heap.closure(index) {
-                Some(rec) => (rec.func, Some(rec)),
-                None => fail!(RunError::Fault(Fault::ClosureRange)),
-            },
-            // A class, or not a function: the slow path tells them apart.
-            _ => slow!(op_call_value_slow),
-        };
-        spend!();
-        let entered = match cx.vm.heap.direct(func) {
-            None => enter_fast(cx, func, captures, args + 1, pc + 1, dst.into()),
-            Some(Entry { leaf: Some(leaf), .. }) => {
-                cx.call = Call { callee: r!(callee), this: Val::UNDEFINED, args: args + 1, dst, left: false };
-                cx.leaf = leaf;
-                slow!(op_call_leaf)
-            }
-            Some(Entry { direct: Direct::Body, .. }) => {
-                cx.call = Call { callee: r!(callee), this: Val::UNDEFINED, args: args + 1, dst, left: false };
-                slow!(op_call_body)
-            }
-            Some(Entry { direct: Direct::Uncurried, .. }) => {
-                cx.call = Call { callee: r!(callee), this: Val::UNDEFINED, args: args + 1, dst, left: false };
-                slow!(op_call_uncurried)
-            }
-            Some(_) => None,
-        };
-        let Some(entry) = entered else {
-            cx.call = Call { callee: r!(callee), this: Val::UNDEFINED, args: args + 1, dst, left: false };
-            slow!(op_make_call)
-        };
-        refresh!();
-        next!(entry)
+        let callee = r!(callee);
+        call_known!(callee, Val::UNDEFINED, args + 1, dst);
+        slow!(op_call_value_other)
     }
 
     /// A name nothing declares, by the site's cache of the global object.
@@ -3977,75 +4280,12 @@ handlers! {
         let (Some(&callee), Some(&this)) = (ops.get(at), ops.get(at + 1)) else {
             slow!(op_call_this_slow)
         };
-        let (callee, this) = (r!(callee), r!(this));
-        if cx.vm.heap.class_call(callee) == Some(crate::heap::ClassCall::Construct) {
-            slow!(op_call_this_slow)
+        // Not a `new` nor a `super()`.
+        if !cx.vm.heap.construct_call {
+            let (callee, this) = (r!(callee), r!(this));
+            call_known!(callee, this, args + 2, dst);
         }
-        let arms = cx.vm.heap.construct_call;
-        let class = cx.vm.heap.constructor(callee);
-        if class.is_some() && !arms {
-            slow!(op_call_this_slow)
-        }
-        // `super()` of a parent that is no class: the slow path checks it is a constructor.
-        if arms
-            && class.is_none()
-            && cx.vm.heap.constructing.is_none_or(|(_, class)| class != callee)
-            && !cx.vm.heap.constructible(cx.program.pool(), callee)
-        {
-            slow!(op_call_this_slow)
-        }
-        let callee = class.unwrap_or(callee);
-        let (func, captures) = match callee.unpack() {
-            V::Fn(func) => (func, None),
-            V::Closure(index) => match cx.vm.heap.closure(index) {
-                Some(rec) => (rec.func, Some(rec)),
-                None => slow!(op_call_this_slow),
-            },
-            _ => slow!(op_call_this_slow),
-        };
-        if let Some(entry) = cx.vm.heap.direct(func) {
-            // A built-in method whose arguments ran code: as in `call.method`.
-            if arms || class.is_some() {
-                slow!(op_call_this_slow)
-            }
-            if ops.get(at + 2) == Some(&1)
-                && cx.vm.heap.is_push(callee)
-                && let Some(&slot) = ops.get(at + 3)
-                && let Some(len) = cx.vm.heap.push_fast(this, r!(slot))
-            {
-                w!(dst, Val::num(f64::from(len)));
-                next!(pc + 1)
-            }
-            spend!();
-            cx.call = Call { callee, this, args: args + 2, dst, left: false };
-            let Some(leaf) = entry.leaf else { slow!(op_make_call) };
-            cx.leaf = leaf;
-            slow!(op_call_leaf)
-        }
-        spend!();
-        // `super(a, b)` of a parent that only stores its parameters: no frame.
-        if cx.vm.current_realm == Val::UNDEFINED
-            && !cx.vm.heap.due()
-            && captures.is_none_or(|rec| rec.realm == Val::UNDEFINED)
-            && let Some(info) = cx.program.is_local_func(func).and_then(|local| cx.program.funcs.get(local as usize))
-            && !info.get().rest
-            && only_stores(cx, info.get().entry, this, args).is_some()
-        {
-            if arms {
-                let _ = cx.vm.heap.take_construct_receiver(this);
-            }
-            w!(dst, Val::UNDEFINED);
-            next!(pc + 1)
-        }
-        let Some(entry) = enter_fast(cx, func, captures, args + 2, pc + 1, dst.into()) else {
-            slow!(op_call_this_slow)
-        };
-        if arms {
-            let _ = cx.vm.heap.take_construct_receiver(this);
-        }
-        cx.vm.this_arg = this;
-        refresh!();
-        next!(entry)
+        slow!(op_call_this_other)
     }
 
     /// An instance of a prototype `new` has used before, with room for the properties
@@ -4109,69 +4349,15 @@ handlers! {
         next!(pc + 1)
     }
 
-    /// `a.push(x)` on an array with room: a store and a length bump. Every other method
-    /// call takes the slow path.
+    /// A method the site's cache finds, called lately. Anything else goes on out of line.
     CallMethod { dst, args } => fn op_call_method(code, pc, cx) {
         check!(dst);
         // `[site, len, slots...]`
-        let ops = &cx.program.operands;
-        let at = args as usize;
-        let Some(&site) = ops.get(at) else { slow!(op_call_method_slow) };
+        let Some(&site) = cx.program.operands.get(args as usize) else { slow!(op_call_method_slow) };
         let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_call_method_slow) };
         let target = r!(s.obj);
-        let mut cached = cx.vm.heap.value_cached(target, s.ic);
-        if cached.is_none()
-            && let Some((value, ic)) = cx.vm.heap.get_shared(target, s.atom)
-        {
-            cx.vm.cache(site as usize, ic);
-            cached = Some(value);
-        }
-        // `array.push(item)`, by name in the prelude (see `Vm::calls_by_name`).
-        let pushes = match cached {
-            Some(callee) => cx.vm.heap.is_push(callee),
-            None => s.atom == crate::value::PUSH && (site as usize) < cx.vm.prelude_sites,
-        };
-        if pushes
-            && ops.get(at + 1) == Some(&1)
-            && let Some(&slot) = ops.get(at + 2)
-            && let Some(len) = cx.vm.heap.push_fast(target, r!(slot))
-        {
-            w!(dst, Val::num(f64::from(len)));
-            next!(pc + 1)
-        }
-        let Some(callee) = cached else { slow!(op_call_method_slow) };
-        let (func, captures) = match callee.unpack() {
-            V::Fn(func) => (func, None),
-            V::Closure(index) => match cx.vm.heap.closure(index) {
-                Some(rec) => (rec.func, Some(rec)),
-                None => slow!(op_call_method_slow),
-            },
-            _ => slow!(op_call_method_slow),
-        };
-        spend!();
-        let entered = match cx.vm.heap.direct(func) {
-            None => enter_fast(cx, func, captures, args + 1, pc + 1, dst.into()),
-            Some(Entry { leaf: Some(leaf), .. }) => {
-                cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
-                cx.leaf = leaf;
-                slow!(op_call_leaf)
-            }
-            Some(Entry { direct: Direct::Body, .. }) => {
-                cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
-                slow!(op_call_body)
-            }
-            Some(Entry { direct: Direct::GeneratorNext, .. }) => {
-                cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
-                slow!(op_call_gen_next)
-            }
-            Some(_) => None,
-        };
-        let Some(entry) = entered else {
-            cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
-            slow!(op_make_call)
-        };
-        cx.vm.this_arg = target;
-        refresh!();
-        next!(entry)
+        let Some(callee) = cx.vm.heap.value_cached(target, s.ic) else { slow!(op_call_method_other) };
+        call_known!(callee, target, args + 1, dst);
+        slow!(op_call_method_other)
     }
 }

@@ -1,0 +1,28 @@
+20286000
+[ 'A', 1, 1 ] [ 'B', 'A', 1, 2 ] A1 BA2
+[ 'A', 1, 1 ] [ 'B', 'A', 1, 2 ] A1 BA2
+[ 'A', 1, 1 ] [ 'B', 'A', 1, 2 ] A1 BA2
+[ 'changed', 1, 1 ] [ 'B', 'changed', 1, 2 ]
+[ 'own', 1 ]
+[ 'changed', 1, 1 ]
+A5 BA2
+redefined Bredefined
+[ undefined, undefined, undefined, 0 ] [ 1, undefined, undefined, 1 ] [ 1, 2, 3, 4 ]
+[ undefined, undefined, undefined, 0 ] [ 1, undefined, undefined, 1 ] [ 1, 2, 3, 4 ]
+[ undefined, undefined, undefined, 0 ] [ 1, undefined, undefined, 1 ] [ 1, 2, 3, 4 ]
+true undefined false 1 true
+true undefined false 1 true
+true undefined false 1 true
+[ 0, 'object' ] [ 0, 'undefined', [ 1, 'object' ], 'undefined2' ] object
+[ 1, 'object' ] [ 1, 'undefined', [ 1, 'object' ], 'undefined2' ] object
+[ 2, 'object' ] [ 2, 'undefined', [ 1, 'object' ], 'undefined2' ] object
+[ 1, 2, 0 ] 1
+[ 1, 2, 1 ] 2
+[ 1, 2, 2 ] 3
+true Maximum call stack size exceeded true
+true Maximum call stack size exceeded true
+after
+[ 2, true ] [ 3, true ]
+10
+11
+12

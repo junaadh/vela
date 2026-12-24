@@ -1107,6 +1107,13 @@ fn a_collection_frees_what_variables_let_go_of() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/gc_releases.txt"), "{output:?}");
 }
 
+/// Functions entered through what was remembered of them, or of others before: Node's output.
+#[test]
+fn a_call_enters_the_function_it_names() {
+    let output = vela().args(["--expose-gc", "tests/fixtures/call_targets.cjs"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/call_targets.txt"), "{output:?}");
+}
+
 /// Proxies where only ordinary objects were before: the expected output is Node's.
 #[test]
 fn a_proxy_runs_its_traps_at_a_place_that_met_plain_objects() {

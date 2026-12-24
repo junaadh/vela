@@ -340,6 +340,7 @@ impl<'a> Cx<'a> {
     /// behind what earlier ones held.
     pub fn expose_collection(&mut self) {
         self.program.clear_variables();
+        self.vm.heap.targets.clear();
     }
 
     /// Collect at the safe point immediately after returning from the host.

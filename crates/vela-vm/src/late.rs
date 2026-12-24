@@ -203,7 +203,10 @@ impl Vm {
         }
         for insn in &mut lowered.code {
             match insn {
-                Insn::GetProp { site, .. } | Insn::WithHas { site, .. } | Insn::SetProp { site, .. } | Insn::DefineProp { site, .. } => {
+                Insn::GetProp { site, .. }
+                | Insn::GetPropGet { site, .. }
+                | Insn::GetPropBranch { site, .. }
+                | Insn::WithHas { site, .. } | Insn::SetProp { site, .. } | Insn::DefineProp { site, .. } => {
                     *site += site_base;
                 }
                 Insn::CallMethod { args, .. }

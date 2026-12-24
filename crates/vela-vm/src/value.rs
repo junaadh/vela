@@ -357,6 +357,12 @@ impl Val {
         Val::tagged(TAG_HEAP_STR, u64::from(block) << 24 | u64::from(len))
     }
 
+    /// What tells values of one kind apart: a function's or an object's number.
+    #[inline(always)]
+    pub(crate) fn low(self) -> u32 {
+        self.0 as u32
+    }
+
     #[inline(always)]
     pub(crate) fn function(index: u32) -> Val {
         Val::tagged(TAG_FN, u64::from(index))

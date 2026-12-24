@@ -798,6 +798,7 @@ impl Heap {
             self.direct.resize(at + 1, None);
         }
         self.direct[at] = Some(entry);
+        self.targets.clear();
     }
 
     /// Whether `callee` is `Array.prototype.push`.

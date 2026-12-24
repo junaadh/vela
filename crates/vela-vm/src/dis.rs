@@ -214,7 +214,7 @@ impl Line<'_> {
 
             // objects
             NewObject { dst } => op("new.object", format!("r{dst}")),
-            GetProp { dst, site } => {
+            GetProp { dst, site } | GetPropGet { dst, site } | GetPropBranch { dst, site } => {
                 let site = p.sites[site as usize];
                 let name = if site.new_prototype { "new.prototype" } else { "get.prop" };
                 op(name, format!("r{dst}, r{}.{}", site.obj, p.atom(site.atom)))
