@@ -1028,3 +1028,8 @@ fn type_checks_of_util() {
 fn instanceof_matches_node() {
     agree_with_file("instance_of_plain.cjs");
 }
+
+#[test]
+fn template_literals() {
+    agree_with_file("templates.cjs");
+}

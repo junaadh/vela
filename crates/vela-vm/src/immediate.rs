@@ -17,7 +17,9 @@ const TRUE: u16 = TYPES + 3;
 const NULLISH: u16 = TYPES + 4;
 /// No object, function or class: a primitive, `undefined` or `null`.
 pub(crate) const PRIMITIVE: u16 = TYPES + 5;
-const EMPTY_STRING: u16 = TYPES + 6;
+/// A primitive that is no symbol.
+pub(crate) const PLAIN_PART: u16 = TYPES + 6;
+const EMPTY_STRING: u16 = TYPES + 7;
 /// The number 0: from here on, whole numbers, down to [`LEAST`].
 const ZERO: u16 = 1 << 10;
 const LEAST: f64 = -((ZERO - EMPTY_STRING - 1) as f64);
@@ -75,6 +77,7 @@ pub(crate) fn quick(test: u16, value: Val) -> Option<bool> {
         TRUE => value == Val::bool(true),
         NULLISH => value == Val::UNDEFINED || value == Val::NULL,
         PRIMITIVE => !matches!(value.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)),
+        PLAIN_PART => matches!(value.unpack(), V::Str(_) | V::Num(_) | V::Bool(_) | V::Null | V::Undefined | V::BigInt(_)),
         _ => match value.unpack() {
             V::Object(_) if usize::from(test) == OBJECT || usize::from(test) == FUNCTION => return None,
             _ => type_index(value) == usize::from(test),
@@ -96,6 +99,7 @@ pub(crate) fn text(test: u16, value: &str) -> String {
         TRUE => format!("{value} === true"),
         NULLISH => format!("{value} == null"),
         PRIMITIVE => format!("{value} is primitive"),
+        PLAIN_PART => format!("{value} is primitive and no symbol"),
         EMPTY_STRING => format!("{value} === \"\""),
         _ if test < TYPES => format!("typeof {value} === {:?}", crate::value::TYPE_NAMES[usize::from(test)]),
         _ => format!("{value} === {}", i32::from(test) - i32::from(ZERO)),

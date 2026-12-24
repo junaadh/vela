@@ -414,6 +414,9 @@ pub enum Op {
     Truthy(Reg),
     /// Whether the value is no object: a primitive, `undefined` or `null`.
     Primitive(Reg),
+    /// Whether a template literal takes the value as it is: a primitive that is no symbol, so
+    /// that converting it runs nothing and cannot throw.
+    PlainPart(Reg),
     JsNeg(Reg),
     /// `a <= b`: false when either side converts to NaN, so not `!(b < a)`.
     JsLessEq(Reg, Reg),
@@ -824,7 +827,7 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     Op::ConstBoolean(_) => (vec![], None, Type::Boolean),
                     Op::Undefined | Op::Null => (vec![], None, Type::Value),
                     Op::ToValue(src) => (vec![*src], None, Type::Value),
-                    Op::Truthy(src) | Op::Primitive(src) => (vec![*src], Some(Type::Value), Type::Boolean),
+                    Op::Truthy(src) | Op::Primitive(src) | Op::PlainPart(src) => (vec![*src], Some(Type::Value), Type::Boolean),
                     // A BigInt operand gives a BigInt.
                     Op::JsNeg(src) => (vec![*src], Some(Type::Value), Type::Value),
                     Op::JsUnary(op, src) => {

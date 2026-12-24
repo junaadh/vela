@@ -2496,6 +2496,12 @@ impl<'a> FunctionLowering<'a> {
                 self.emit(Insn::JumpIfIs { value, test: immediate::PRIMITIVE, target: 2 });
                 Insn::Bool { dst, value: false }
             }
+            Op::PlainPart(src) => {
+                let value = r(src);
+                self.emit(Insn::Bool { dst, value: true });
+                self.emit(Insn::JumpIfIs { value, test: immediate::PLAIN_PART, target: 2 });
+                Insn::Bool { dst, value: false }
+            }
             Op::Not(src) => Insn::Not { dst, src: r(src) },
             Op::TypeOf(src) => Insn::TypeOf { dst, src: r(src) },
             Op::JsBitNot(src) => Insn::BitNot { dst, src: r(src) },
@@ -3111,6 +3117,7 @@ fn operands(op: &Op, mut each: impl FnMut(Reg)) {
         Op::ToValue(a)
         | Op::Truthy(a)
         | Op::Primitive(a)
+        | Op::PlainPart(a)
         | Op::JsNeg(a)
         | Op::NumberNeg(a)
         | Op::Not(a)
@@ -3312,6 +3319,7 @@ impl Test {
             test.by = match block.instructions[last].op {
                 Op::Truthy(value) => By::Truth(value),
                 Op::Primitive(value) => By::Is(value, immediate::PRIMITIVE),
+                Op::PlainPart(value) => By::Is(value, immediate::PLAIN_PART),
                 Op::Not(value) => {
                     test.negated = !test.negated;
                     By::Truth(value)
@@ -4029,6 +4037,7 @@ fn foldable(op: &Op) -> Option<Fold> {
         | Op::Not(..)
         | Op::Truthy(..)
         | Op::Primitive(..)
+        | Op::PlainPart(..)
         | Op::TypeOf(..)
         | Op::ConstNumber(..)
         | Op::ConstBigInt(..)

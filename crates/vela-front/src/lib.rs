@@ -8937,14 +8937,21 @@ impl<'a> Builder<'a> {
             // ToString, not an addition's ToPrimitive: an object gets the hint "string".
             // (Without the prelude, nothing in the file can change an object's hint.)
             if value.ty == Type::Value && self.context.global("%template_part").is_some() {
-                let helper = self.read_hidden("%template_part");
-                let op = Op::CallValue {
-                    callee: helper,
-                    args: vec![value.reg],
-                };
                 let outer = self.loc;
                 self.loc = self.context.source.position(expression).unwrap_or(outer);
-                value = self.value(op, Type::Value);
+                // The call reads it in a block of its own.
+                if !self.live.iter().any(|&(reg, _)| reg == value.reg) {
+                    self.live.push((value.reg, value.ty));
+                }
+                let plain = self.emit(Op::PlainPart(value.reg));
+                value = self.left_or_right(plain, false, value, |this| {
+                    let helper = this.read_hidden("%template_part");
+                    let op = Op::CallValue {
+                        callee: helper,
+                        args: vec![value.reg],
+                    };
+                    Ok(this.value(op, Type::Value))
+                })?;
                 self.loc = outer;
             }
             parts.push(value);
