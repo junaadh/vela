@@ -1744,6 +1744,365 @@ impl Heap {
         Ok(true)
     }
 
+    /// Copies `count` bytes from `(src_store, src_off)` to `(dst_store, dst_off)` without
+    /// allocating; overlapping ranges in the same buffer use `copy_within`.
+    fn copy_buffer_bytes(
+        &mut self,
+        src_store: u32,
+        src_off: usize,
+        dst_store: u32,
+        dst_off: usize,
+        count: usize,
+    ) {
+        if count == 0 {
+            return;
+        }
+        let src_idx = src_store as usize;
+        let dst_idx = dst_store as usize;
+        if src_idx == dst_idx {
+            if let Some(Some(buf)) = self.buffers.buffers.get_mut(src_idx) {
+                buf.bytes_mut().copy_within(src_off..src_off + count, dst_off);
+            }
+        } else if src_idx < dst_idx {
+            let (left, right) = self.buffers.buffers.split_at_mut(dst_idx);
+            if let (Some(src), Some(dst)) = (left[src_idx].as_ref(), right[0].as_mut()) {
+                dst.bytes_mut()[dst_off..dst_off + count]
+                    .copy_from_slice(&src.bytes()[src_off..src_off + count]);
+            }
+        } else {
+            let (left, right) = self.buffers.buffers.split_at_mut(src_idx);
+            if let (Some(dst), Some(src)) = (left[dst_idx].as_mut(), right[0].as_ref()) {
+                dst.bytes_mut()[dst_off..dst_off + count]
+                    .copy_from_slice(&src.bytes()[src_off..src_off + count]);
+            }
+        }
+    }
+
+    /// Whether `value.byteLength` resolves to the unpatched `TypedArray.prototype` getter.
+    fn has_plain_byte_length(&mut self, pool: Pool<'_>, value: Val) -> bool {
+        const BYTE_LENGTH: [u16; 10] = [
+            b'b' as u16, b'y' as u16, b't' as u16, b'e' as u16, b'L' as u16,
+            b'e' as u16, b'n' as u16, b'g' as u16, b't' as u16, b'h' as u16,
+        ];
+        let V::Object(mut holder) = value.unpack() else {
+            return false;
+        };
+        let atom = self.atom(pool, &BYTE_LENGTH);
+        while holder != crate::shape::NO_PROTO {
+            let Some(rec) = self.objects.get(holder).copied() else {
+                return false;
+            };
+            if rec.proxy != super::NO_PROXY {
+                return false;
+            }
+            if let Some((slot, flags)) = self.shapes.property(rec.shape, atom) {
+                if flags & crate::shape::ACCESSOR == 0 || flags & crate::shape::EXPORT != 0 {
+                    return false;
+                }
+                let V::Array(pair) = self.slots.data[(rec.start + slot) as usize].unpack() else {
+                    return false;
+                };
+                let Some(&getter) = self.elements(pair).first() else {
+                    return false;
+                };
+                let func = match getter.unpack() {
+                    V::Fn(func) => func,
+                    V::Closure(index) => match self.closure(index) {
+                        Some(rec) => rec.func,
+                        None => return false,
+                    },
+                    _ => return false,
+                };
+                return self
+                    .direct(func)
+                    .is_some_and(|entry| entry.direct == super::direct::Direct::TypedByteLength);
+            }
+            holder = self.shapes.proto(rec.shape);
+        }
+        false
+    }
+
+    /// Reads `Buffer.poolSize >>> 1` when `Buffer.poolSize` is an own plain numeric data
+    /// property on `Buffer` (no proxy, no accessor).
+    fn buffer_half_pool(&mut self, pool: Pool<'_>) -> Option<usize> {
+        const POOL_SIZE: [u16; 8] = [
+            b'p' as u16, b'o' as u16, b'o' as u16, b'l' as u16,
+            b'S' as u16, b'i' as u16, b'z' as u16, b'e' as u16,
+        ];
+        let ctor = self.intrinsics[super::BUFFER_CTOR];
+        let props = match ctor.unpack() {
+            V::Object(index) => index,
+            V::Fn(_) | V::Closure(_) => self.function_props(ctor)?,
+            _ => return None,
+        };
+        let rec = self.objects.get(props).copied()?;
+        if rec.proxy != super::NO_PROXY {
+            return None;
+        }
+        let atom = self.atom(pool, &POOL_SIZE);
+        let (slot, flags) = self.shapes.property(rec.shape, atom)?;
+        if flags & (crate::shape::ACCESSOR | crate::shape::EXPORT) != 0 {
+            return None;
+        }
+        let n = self.slots.data[(rec.start + slot) as usize].as_num()?;
+        Some((crate::native::to_uint32(n) >> 1) as usize)
+    }
+
+    /// Creates a `FastBuffer` view over `buffer` at `offset` with `length` bytes.
+    fn new_fast_buffer(
+        &mut self,
+        buffer: Val,
+        offset: usize,
+        length: usize,
+        shown: bool,
+    ) -> Result<Option<Val>, RunError> {
+        let proto = self.intrinsics[super::FAST_BUFFER_PROTO];
+        if !matches!(proto.unpack(), V::Object(_)) {
+            return Ok(None);
+        }
+        let Some(out) = self.host_view(Some(ElementKind::Uint8), buffer, offset, length, Some(proto))? else {
+            return Ok(None);
+        };
+        if shown {
+            self.view_show(out);
+        }
+        if let Some(func) = self.ctor_func(self.intrinsics[super::FAST_BUFFER_CTOR])
+            && let V::Object(obj_idx) = out.unpack()
+            && let Some(rec) = self.objects.get_mut(obj_idx)
+        {
+            rec.made_func = func;
+        }
+        Ok(Some(out))
+    }
+
+    /// Direct `Buffer.prototype.equals(otherBuffer)` for two live, non-tracking `Uint8Array`s.
+    pub(crate) fn direct_buffer_equals(&self, target: Val, other: Val) -> Option<Val> {
+        let (ov, ok) = self.typed_array(other)?;
+        if ok != ElementKind::Uint8 {
+            return None;
+        }
+        if target == other {
+            return Some(Val::TRUE);
+        }
+        let (tv, tk) = self.typed_array(target)?;
+        if tk != ElementKind::Uint8
+            || tv.tracks
+            || ov.tracks
+            || self.view_out_of_bounds(&tv)
+            || self.view_out_of_bounds(&ov)
+        {
+            return None;
+        }
+        Some(Val::bool(self.view_bytes(&tv) == self.view_bytes(&ov)))
+    }
+
+    /// Direct `Buffer.prototype.copy(target, targetStart, sourceStart, sourceEnd)` for live,
+    /// non-tracking `Uint8Array`s with plain `byteLength` and non-negative safe-integer indices.
+    pub(crate) fn direct_buffer_copy(
+        &mut self,
+        pool: Pool<'_>,
+        source: Val,
+        args: &[Val],
+    ) -> Option<Val> {
+        let target = args.first().copied().unwrap_or(Val::UNDEFINED);
+        let (sv, sk) = self.typed_array(source)?;
+        let (tv, tk) = self.typed_array(target)?;
+        if sk != ElementKind::Uint8
+            || tk != ElementKind::Uint8
+            || sv.tracks
+            || tv.tracks
+            || self.view_out_of_bounds(&sv)
+            || self.view_out_of_bounds(&tv)
+        {
+            return None;
+        }
+        if !self.has_plain_byte_length(pool, source) || !self.has_plain_byte_length(pool, target) {
+            return None;
+        }
+        let source_len = sv.length as usize;
+        let target_len = tv.length as usize;
+        let arg = |i: usize| args.get(i).copied().unwrap_or(Val::UNDEFINED);
+        let safe_nonneg = |v: Val| -> Option<u64> {
+            let n = v.as_num()?;
+            (n.is_finite() && n.fract() == 0.0 && (0.0..=9007199254740991.0).contains(&n)).then_some(n as u64)
+        };
+        let target_start = match arg(1) {
+            v if v == Val::UNDEFINED => 0u64,
+            v => safe_nonneg(v)?,
+        };
+        let source_start = match arg(2) {
+            v if v == Val::UNDEFINED => 0usize,
+            v => {
+                let n = safe_nonneg(v)?;
+                if n > source_len as u64 {
+                    return None;
+                }
+                n as usize
+            }
+        };
+        let source_end = match arg(3) {
+            v if v == Val::UNDEFINED => source_len,
+            v => safe_nonneg(v)?.min(source_len as u64) as usize,
+        };
+        if target_start >= target_len as u64 || source_start >= source_end {
+            return Some(Val::int(0));
+        }
+        let target_start = target_start as usize;
+        let nb = (source_end - source_start).min(target_len - target_start);
+        self.copy_buffer_bytes(
+            sv.store,
+            sv.offset as usize + source_start,
+            tv.store,
+            tv.offset as usize + target_start,
+            nb,
+        );
+        Some(Val::count(nb as u32))
+    }
+
+    /// Direct `Buffer.concat(list, totalLength)` for a packed plain array of live,
+    /// non-tracking `Uint8Array`s. Shares `buffer.ts`'s `poolState` and declines pool
+    /// refills, truncating lengths (`totalLength < sum`), and any unusual input to JS.
+    pub(crate) fn direct_buffer_concat(
+        &mut self,
+        pool: Pool<'_>,
+        args: &[Val],
+    ) -> Result<Option<Val>, RunError> {
+        let list = args.first().copied().unwrap_or(Val::UNDEFINED);
+        let V::Array(list_idx) = list.unpack() else {
+            return Ok(None);
+        };
+        let list_rec = self.array(list_idx)?;
+        if list_rec.flags & (super::HOLEY | super::INDEX_PROPS) != 0 {
+            return Ok(None);
+        }
+        let count = list_rec.len as usize;
+        if count == 0 {
+            let Some(buffer) = self.host_buffer(0, false)? else {
+                return Ok(None);
+            };
+            return self.new_fast_buffer(buffer, 0, 0, false);
+        }
+        let len_arg = args.get(1).copied().unwrap_or(Val::UNDEFINED);
+        let explicit_len = if len_arg == Val::UNDEFINED {
+            None
+        } else {
+            let Some(n) = len_arg.as_num() else {
+                return Ok(None);
+            };
+            if !n.is_finite() || n.fract() != 0.0 || !(0.0..=(1u32 << 30) as f64).contains(&n) {
+                return Ok(None);
+            }
+            Some(n as usize)
+        };
+        let list_start = list_rec.start as usize;
+        let mut sum: usize = 0;
+        for i in 0..count {
+            let item = self.slots.data[list_start + i];
+            let Some((v, k)) = self.typed_array(item) else {
+                return Ok(None);
+            };
+            if k != ElementKind::Uint8 || v.tracks || self.view_out_of_bounds(&v) {
+                return Ok(None);
+            }
+            let Some(next) = sum.checked_add(v.length as usize) else {
+                return Ok(None);
+            };
+            if next > (1 << 30) {
+                return Ok(None);
+            }
+            sum = next;
+        }
+        let total_len = match explicit_len {
+            Some(len) => {
+                // Truncating concat invokes `TypedArrayPrototypeSubarray` (reads Symbol.species).
+                if len < sum {
+                    return Ok(None);
+                }
+                len
+            }
+            None => sum,
+        };
+        if total_len == 0 {
+            let Some(buffer) = self.host_buffer(0, false)? else {
+                return Ok(None);
+            };
+            return self.new_fast_buffer(buffer, 0, 0, false);
+        }
+        let Some(half_pool) = self.buffer_half_pool(pool) else {
+            return Ok(None);
+        };
+        let (dst_store, dst_base, out) = if total_len < half_pool {
+            let V::Array(pool_idx) = self.intrinsics[super::BUFFER_POOL_STATE].unpack() else {
+                return Ok(None);
+            };
+            let pool_rec = self.array(pool_idx)?;
+            if pool_rec.len < 4 {
+                return Ok(None);
+            }
+            let p_start = pool_rec.start as usize;
+            let nonneg = |v: Val| v.as_num().filter(|&n| (0.0..=MAX_BYTES as f64).contains(&n)).map(|n| n as usize);
+            let alloc_pool = self.slots.data[p_start];
+            let (Some(pool_size), Some(pool_base), Some(pool_offset)) = (
+                nonneg(self.slots.data[p_start + 1]),
+                nonneg(self.slots.data[p_start + 2]),
+                nonneg(self.slots.data[p_start + 3]),
+            ) else {
+                return Ok(None);
+            };
+            if pool_offset > pool_size || total_len > pool_size - pool_offset {
+                return Ok(None);
+            }
+            let Some(store) = self.buffer_index(alloc_pool) else {
+                return Ok(None);
+            };
+            if self.buffer_detached(alloc_pool) != Some(false) {
+                return Ok(None);
+            }
+            let offset = pool_base + pool_offset;
+            if self.buffer_len(alloc_pool).is_none_or(|len| offset + total_len > len) {
+                return Ok(None);
+            }
+            let Some(out) = self.new_fast_buffer(alloc_pool, offset, total_len, true)? else {
+                return Ok(None);
+            };
+            let mut next_offset = pool_offset + total_len;
+            if next_offset & 7 != 0 {
+                next_offset = (next_offset | 7) + 1;
+            }
+            self.slots.data[p_start + 3] = Val::count(next_offset as u32);
+            (store, offset, out)
+        } else {
+            let Some(buffer) = self.host_buffer(total_len, false)? else {
+                return Ok(None);
+            };
+            let Some(store) = self.buffer_index(buffer) else {
+                return Ok(None);
+            };
+            let Some(out) = self.new_fast_buffer(buffer, 0, total_len, total_len > 64)? else {
+                return Ok(None);
+            };
+            (store, 0, out)
+        };
+        let mut pos = 0usize;
+        for i in 0..count {
+            let item = self.slots.data[list_start + i];
+            let Some((v, _)) = self.typed_array(item) else {
+                break;
+            };
+            let len = v.length as usize;
+            if len > 0 {
+                self.copy_buffer_bytes(v.store, v.offset as usize, dst_store, dst_base + pos, len);
+                pos += len;
+            }
+        }
+        if pos < total_len
+            && let Some(Some(dst)) = self.buffers.buffers.get_mut(dst_store as usize)
+        {
+            dst.bytes_mut()[dst_base + pos..dst_base + total_len].fill(0);
+        }
+        Ok(Some(out))
+    }
+
     /// `DataView` set of `element`, which the prelude converted for the kind.
     pub(crate) fn data_view_set(
         &mut self,

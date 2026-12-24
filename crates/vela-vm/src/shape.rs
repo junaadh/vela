@@ -289,6 +289,30 @@ impl Shapes {
         self.reverse(shape).find_map(|(slot, key, flags)| (key == atom).then_some((slot, flags)))
     }
 
+    /// The slot of `atom` in `shape` without mutating or building a table: walks small
+    /// shapes (`len <= WALK`) or probes an existing table.
+    #[inline(always)]
+    pub(crate) fn peek_existing(&self, shape: u32, atom: u32) -> Option<u32> {
+        let current = self.shapes.get(shape as usize)?;
+        if current.len <= WALK {
+            let mut at = shape;
+            loop {
+                let s = self.shapes.get(at as usize)?;
+                if s.len == 0 {
+                    return None;
+                }
+                if s.atom == atom {
+                    return Some(s.len - 1);
+                }
+                at = s.parent;
+            }
+        }
+        if current.suffix_of != NONE {
+            return None;
+        }
+        current.table.as_ref()?.get(&atom).map(|&(slot, _)| slot)
+    }
+
     fn build(&self, shape: u32) -> HashMap<u32, (u32, u8)> {
         let mut table = HashMap::with_capacity_and_hasher(self.shapes[shape as usize].len as usize, Default::default());
         for (slot, atom, flags) in self.reverse(shape) {

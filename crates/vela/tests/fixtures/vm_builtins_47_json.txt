@@ -1,0 +1,96 @@
+order ["{\"a\":1,\"b\":{\"c\":[2]},\"g\":3}",["replace  this=","replace a this=a|b|g","toJSON b","replace b this=a|b|g","replace c this=c","replace 0 this=arr","get g","replace g this=a|b|g"]]
+space undefined {"a":[1,{},[]],"b":{}}
+space 0 {"a":[1,{},[]],"b":{}}
+space 2 {
+  "a": [
+    1,
+    {},
+    []
+  ],
+  "b": {}
+}
+space 0.5 {
+"a": [
+1,
+{},
+[]
+],
+"b": {}
+}
+space 20 {
+          "a": [
+                    1,
+                    {},
+                    []
+          ],
+          "b": {}
+}
+space 	 {
+	"a": [
+		1,
+		{},
+		[]
+	],
+	"b": {}
+}
+space -------------- {
+----------"a": [
+--------------------1,
+--------------------{},
+--------------------[]
+----------],
+----------"b": {}
+}
+space  {"a":[1,{},[]],"b":{}}
+space null {"a":[1,{},[]],"b":{}}
+space 2 {
+  "a": [
+    1,
+    {},
+    []
+  ],
+  "b": {}
+}
+space xx {
+xx"a": [
+xxxx1,
+xxxx{},
+xxxx[]
+xx],
+xx"b": {}
+}
+omit ["[null,null,null,null]","{}","undef","undef"]
+boxed [1,"s",false,{},"1970-01-01T00:00:00.000Z",null,0,null]
+boxed patched [7,"z"]
+bigint TypeError : Do not know how to serialize a BigInt
+boxed bigint TypeError : Do not know how to serialize a BigInt
+bigint toJSON ["big1",{"b":"big2"}]
+proto toJSON [1,[2]]
+array toJSON {"x":"A"}
+circle TypeError : Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'a' -> object with constructor 'Object'
+    |     property 'b' -> object with constructor 'Array'
+    --- index 0 closes the circle
+circle long TypeError : Converting circular structure to JSON
+    --> starting at object with constructor 'K'
+    |     property 'x' -> object with constructor 'Object'
+    |     property 'y' -> object with constructor 'Object'
+    |     property 'z' -> object with constructor 'Object'
+    --- property 'w' closes the circle
+mutate {"a":1,"c":30}
+mutate array [1,20,null]
+accessor added {"a":1,"b":"g"}
+holes [1,null,3]
+proxy ["{\"a\":1,\"b\":[2]}","[1,2]",["get toJSON","ownKeys","get a","get b","arr toJSON","arr length","arr 0","arr 1"]]
+arguments {"0":10,"1":2}
+arguments nested {"a":{"0":"changed"}}
+raw {"a":1e+3}
+global toJSON {"a":{},"b":{},"c":{},"d":{"0":0,"1":0},"e":{},"f":{}}
+nested stringify {"a":"{\"b\":1}"}
+throw ["no",["RangeError: no","at Object.rep (vm_builtins_47_json.cjs:31:87)","at JSON.stringify (<anonymous>)","at S (vm_builtins_47_json.cjs:6:29)"]]
+bigint stack ["TypeError: Do not know how to serialize a BigInt","at JSON.stringify (<anonymous>)","at S (vm_builtins_47_json.cjs:6:29)"]
+getter throws Error : gg
+deep RangeError : Maximum call stack size exceeded
+bound {"a":1}
+generator replacer {}

@@ -1,0 +1,19 @@
+basic [[["0","a","b"],[["0",{"value":4,"writable":true,"enumerable":true,"configurable":true}],["a",{"value":2,"writable":true,"enumerable":true,"configurable":true}],["b",{"value":3,"writable":true,"enumerable":true,"configurable":true}]]],5]
+other traps [1,"G"]
+gopd define traps [["gopd a",["def","a","value"],"gopd b",["def","b","value,writable,enumerable,configurable"]],{"a":2,"b":3}]
+trap on proto of handler ["z"]
+late trap [["b"],1,"undef",3]
+Object.prototype trap [["q"],false]
+getter trap 2
+setter true
+proto setter true
+__proto__ [1,[]]
+readonly [["TypeError","Cannot assign to read only property 'a' of object '#<Object>'"],["TypeError","Cannot define property a, object is not extensible"],["TypeError","Cannot assign to read only property 'a' of object '#<Object>'"],["TypeError","Cannot set property a of #<Object> which has only a getter"],["TypeError","Cannot define property a, object is not extensible"]]
+sloppy readonly 1
+reflect [true,true,false,true,{"a":2,"b":3}]
+revoked ["TypeError","Cannot perform 'set' on a proxy that has been revoked"]
+array target [[1],3]
+string object ["TypeError","Cannot assign to read only property '0' of object '[object String]'"]
+function target 1
+arguments 9
+nested {"a":1}

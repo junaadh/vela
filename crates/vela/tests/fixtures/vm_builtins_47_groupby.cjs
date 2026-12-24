@@ -1,0 +1,38 @@
+const util = require('util');
+const assert = require('assert');
+const out = [];
+const show = (v) => typeof v === 'string' ? v : JSON.stringify(v, (k, x) => typeof x === 'bigint' ? x + 'n' : typeof x === 'symbol' ? String(x) : x === undefined ? 'undef' : x);
+const t = (name, f) => { try { out.push(name + ' ' + show(f())); } catch (e) { out.push(name + ' ' + e.constructor.name + ' ' + (e.code || '') + ': ' + e.message); } };
+const show2 = (r) => r instanceof Map ? ['Map', [...r]] : [Object.getPrototypeOf(r), Object.entries(r), Object.getOwnPropertySymbols(r).map(String)];
+const G = (items, f) => [show2(Object.groupBy(items, f)), show2(Map.groupBy(items, f))];
+const s = Symbol('s');
+t('basic', () => G([1, 2, 3, 4, 5, 6, 7], (x) => x % 3));
+t('args', () => { const l = []; G(['a', 'b'], function (...a) { l.push([a, this === undefined]); return 1; }); return l; });
+t('strict this', () => { const l = []; G([1], function () { 'use strict'; l.push(this); return 1; }); return l; });
+t('keys', () => G([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], (x) => [-0, 0, NaN, 'a', s, null, undefined, true, 1n, '__proto__'][x - 1]));
+t('object keys', () => { const o = {}; return G([1, 2, 3], (x) => (x < 3 ? o : [x, x])); });
+t('toString key', () => G([1, 2], () => ({ toString() { return 'T'; } })));
+t('patched toString', () => { const p = Object.prototype.toString; Object.prototype.toString = () => 'P'; const r = show2(Object.groupBy([1], () => ({}))); Object.prototype.toString = p; return r; });
+t('many groups', () => { const r = G(Array.from({ length: 200 }, (_, i) => i), (i) => 'k' + (i % 20)); return r; });
+t('many number groups', () => G(Array.from({ length: 100 }, (_, i) => i), (i) => i % 25));
+t('grow', () => { const a = [1, 2]; return G(a, (x) => { if (a.length < 6) a.push(x + 2); return x & 1; }); });
+t('shrink', () => { const a = [1, 2, 3, 4]; return show2(Map.groupBy(a, (x) => { a.length = 2; return x; })); });
+t('delete ahead', () => { const a = [1, 2, 3, 4]; return G(a, (x) => { delete a[2]; return String(x); }); });
+t('proto element mid', () => { const a = [1, 2, 3]; const r = G(a, (x) => { delete a[1]; Array.prototype[1] = 'proto'; return x; }); delete Array.prototype[1]; return r; });
+t('holes', () => G([1, , 3], (x) => String(x)));
+t('others', () => [G('aab', (c) => c), G(new Set([1, 2]), (x) => x), G({ [Symbol.iterator]: () => [3, 4].values() }, (x) => x)]);
+t('patched values', () => { const p = Array.prototype[Symbol.iterator]; Array.prototype[Symbol.iterator] = function* () { yield 'z'; }; const r = G([1], (x) => x); Array.prototype[Symbol.iterator] = p; return r; });
+t('patched map', () => { const g = Map.prototype.get, st = Map.prototype.set, pu = Array.prototype.push; Map.prototype.get = Map.prototype.set = () => { throw new Error('no'); }; const r = show2(Map.groupBy([1, 1], (x) => x)); Map.prototype.get = g; Map.prototype.set = st; return r; });
+t('class key', () => [G([1, 2], String), G(['1'], Number), G([0, 1], Boolean)]);
+t('not callable', () => [1, undefined, {}].map((f) => { try { Map.groupBy([], f); } catch (e) { return e.constructor.name; } }));
+t('null items', () => { try { Object.groupBy(null, (x) => x); } catch (e) { return e.constructor.name; } });
+t('class throws', () => Map.groupBy([1], class A {}));
+for (const G1 of ['Object', 'Map']) {
+  const F = G1 === 'Object' ? Object : Map;
+  t(G1 + ' close', () => { const l = []; const AIP = Object.getPrototypeOf([][Symbol.iterator]()); try { F.groupBy([1, 2, 3], (x) => { if (x === 2) { AIP.return = function () { l.push(['return', this.next()]); throw new Error('ignored'); }; throw new Error('mine'); } return x; }); } catch (e) { l.push(e.message); } delete AIP.return; return l; });
+  t(G1 + ' stack', () => { try { F.groupBy([1], function key() { throw new Error('in key'); }); } catch (e) { return e.stack.split('\n').slice(0, 3).map((l) => l.trim().replace(/\(?[^ (]*[\\/](vm_builtins_47[^)]*)\)?/, '($1)')); } });
+  t(G1 + ' caught then more', () => { let n = 0; for (let i = 0; i < 100; i++) { try { F.groupBy([1, 2], (x) => { if (x === 2) throw 1; return x; }); } catch { n++; } } return [n, show2(F.groupBy([1], (x) => x))]; });
+  t(G1 + ' reentrant', () => show2(F.groupBy([1, 2], (x) => show2(F.groupBy([x], (y) => y)).length)));
+}
+t('key conversion throws', () => Object.groupBy([1], () => ({ toString() { throw new RangeError('bad'); } })));
+console.log(out.join('\n'));

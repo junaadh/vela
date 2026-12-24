@@ -529,22 +529,7 @@ impl Heap {
                 bufs.list_keys.push(Listed { atom, name: start..bufs.list_names.len(), inherited });
             }
         }
-        match space.unpack() {
-            V::Num(count) => {
-                bufs.gap.bytes(&b"          "[..count.clamp(0.0, 10.0) as usize]);
-                // V8 starts lines for a part of a space, which indents them by nothing.
-                bufs.lines = count > 0.0;
-            }
-            V::Str(text) => {
-                let text = units(pool, self, text);
-                bufs.lines = text.len() != 0;
-                match text.view() {
-                    View::One(text) => bufs.gap.add(Units::One(&text[..text.len().min(10)])),
-                    View::Two(text) => bufs.gap.add(Units::Two(&text[..text.len().min(10)])),
-                }
-            }
-            _ => {}
-        }
+        bufs.init_space(self, pool, space);
         let mut writer = Writer {
             heap: self,
             pool,
@@ -582,6 +567,121 @@ impl Heap {
             None => self.alloc_str(&text.wide()),
         }
     }
+
+    /// Whether `value` is guaranteed to have no callable `toJSON` and reading it has no side effects.
+    pub(crate) fn json_no_to_json(&mut self, value: Val) -> bool {
+        match value.unpack() {
+            V::Null | V::Undefined | V::Bool(_) | V::Num(_) | V::Str(_) | V::Symbol(_) => true,
+            V::Object(index) => {
+                let Some(rec) = self.objects.get(index) else {
+                    return false;
+                };
+                if rec.proxy != super::NO_PROXY
+                    || rec.host != super::NO_HOST
+                    || rec.call != Val::UNDEFINED
+                    || self.shapes.property(rec.shape, TO_JSON).is_some()
+                {
+                    return false;
+                }
+                let proto = self.shapes.proto(rec.shape);
+                if proto == shape::NO_PROTO {
+                    return true;
+                }
+                let V::Object(obj_proto) = self.intrinsics[super::OBJECT_PROTO].unpack() else {
+                    return false;
+                };
+                proto == obj_proto && self.proto_no_to_json(obj_proto, shape::NO_PROTO)
+            }
+            V::Array(index) => {
+                let Some(rec) = self.arrays.get(index) else {
+                    return false;
+                };
+                if rec.props != super::NO_OBJECT || rec.flags & super::CUSTOM_PROTO != 0 {
+                    return false;
+                }
+                let (V::Object(arr_proto), V::Object(obj_proto)) = (
+                    self.intrinsics[super::ARRAY_PROTO].unpack(),
+                    self.intrinsics[super::OBJECT_PROTO].unpack(),
+                ) else {
+                    return false;
+                };
+                self.proto_no_to_json(arr_proto, obj_proto)
+                    && self.proto_no_to_json(obj_proto, shape::NO_PROTO)
+            }
+            _ => false,
+        }
+    }
+
+    #[inline]
+    fn proto_no_to_json(&mut self, index: u32, expected_parent: u32) -> bool {
+        let Some(rec) = self.objects.get(index) else {
+            return false;
+        };
+        rec.proxy == super::NO_PROXY
+            && self.shapes.proto(rec.shape) == expected_parent
+            && self.shapes.property(rec.shape, TO_JSON).is_none()
+    }
+
+    /// Inner primitive of a boxed wrapper (`new Number`, `new String`, `new Boolean`, `Object(1n)`).
+    #[inline]
+    pub(crate) fn json_primitive_of(&mut self, value: Val, primitive_atom: u32) -> Option<Val> {
+        let V::Object(index) = value.unpack() else {
+            return None;
+        };
+        let rec = self.objects.get(index)?;
+        if rec.proxy != super::NO_PROXY {
+            return None;
+        }
+        let (slot, _) = self.shapes.property(rec.shape, primitive_atom)?;
+        Some(self.slots.data[(rec.start + slot) as usize])
+    }
+
+    /// Whether `value` is a `JSON.rawJSON` object.
+    #[inline]
+    pub(crate) fn json_is_raw(&mut self, value: Val, raw_atom: u32) -> bool {
+        let V::Object(index) = value.unpack() else {
+            return false;
+        };
+        let Some(rec) = self.objects.get(index) else {
+            return false;
+        };
+        rec.proxy == super::NO_PROXY
+            && self
+                .shapes
+                .property(rec.shape, raw_atom)
+                .is_some_and(|(slot, _)| self.slots.data[(rec.start + slot) as usize] == Val::TRUE)
+    }
+
+    /// Own non-accessor data property `atom` on a non-proxy, non-host object.
+    #[inline]
+    pub(crate) fn json_own_data(&mut self, value: Val, atom: u32) -> Option<Val> {
+        let V::Object(index) = value.unpack() else {
+            return None;
+        };
+        let rec = self.objects.get(index)?;
+        let (shape, start) = (rec.shape, rec.start);
+        // Some of a sloppy function's `arguments` are its parameters.
+        if rec.proxy != super::NO_PROXY || rec.host != super::NO_HOST || !matches!(self.arguments_map(index), Ok(None)) {
+            return None;
+        }
+        let (slot, flags) = self.shapes.property(shape, atom)?;
+        if flags & (shape::ACCESSOR | shape::EXPORT) != 0 {
+            return None;
+        }
+        let val = self.slots.data[(start + slot) as usize];
+        (val != Val::UNINIT).then_some(val)
+    }
+
+    /// Pops the last element from an internal GC-rooting array.
+    #[inline]
+    pub(crate) fn json_pop(&mut self, array: Val) {
+        if let V::Array(index) = array.unpack()
+            && let Some(rec) = self.arrays.get_mut(index)
+            && rec.len > 0
+        {
+            rec.len -= 1;
+        }
+    }
 }
 
 /// Text being written: a byte a unit until one does not fit.
@@ -599,9 +699,9 @@ impl Default for Out {
 /// Drop retained JSON buffers that grew larger than this (in bytes).
 const MAX_RETAINED: usize = 64 * 1024;
 
-/// Reusable scratch buffers for [`Heap::json_plain`], kept on [`Heap`] between calls.
+/// Reusable scratch buffers for [`Heap::json_plain`] and [`crate::Vm::json_stringify_replacer`].
 #[derive(Default)]
-pub(super) struct JsonBuffers {
+pub(crate) struct JsonBuffers {
     /// The objects and arrays `Writer` is inside.
     stack: Vec<Val>,
     /// By structure, which of `keys` are its, in order. Kept between calls, as a
@@ -633,7 +733,7 @@ impl JsonBuffers {
     }
 
     /// Ends a call.
-    fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.stack.clear();
         if self.stack.capacity() > 64 {
             self.stack = Vec::new();
@@ -652,6 +752,79 @@ impl JsonBuffers {
         }
         self.list_names.clear_or_drop();
         self.has_list = false;
+    }
+
+    /// Sets indentation from primitive `space`, matching `JSON.stringify`.
+    pub(crate) fn init_space(&mut self, heap: &Heap, pool: Pool<'_>, space: Val) {
+        match space.unpack() {
+            V::Num(count) => {
+                self.gap.bytes(&b"          "[..count.clamp(0.0, 10.0) as usize]);
+                // V8 starts lines for a part of a space, which indents them by nothing.
+                self.lines = count > 0.0;
+            }
+            V::Str(text) => {
+                let text = units(pool, heap, text);
+                self.lines = text.len() != 0;
+                match text.view() {
+                    View::One(text) => self.gap.add(Units::One(&text[..text.len().min(10)])),
+                    View::Two(text) => self.gap.add(Units::Two(&text[..text.len().min(10)])),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[inline]
+    pub(crate) fn write_line(&mut self, depth: usize) {
+        if self.lines {
+            let len = self.gap.len();
+            self.out.byte(b'\n');
+            for _ in 0..depth {
+                self.out.add(self.gap.units(0..len));
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn write_byte(&mut self, b: u8) {
+        self.out.byte(b);
+    }
+
+    #[inline]
+    pub(crate) fn write_bytes(&mut self, b: &[u8]) {
+        self.out.bytes(b);
+    }
+
+    #[inline]
+    pub(crate) fn write_quote_units(&mut self, text: Units<'_>) {
+        self.out.quote(text);
+    }
+
+    #[inline]
+    pub(crate) fn write_raw_units(&mut self, text: Units<'_>) {
+        self.out.add(text);
+    }
+
+    #[inline]
+    pub(crate) fn write_number(&mut self, n: f64) {
+        if n.is_finite() {
+            super::number_bytes(n, |digits| self.out.bytes(digits));
+        } else {
+            self.out.bytes(b"null");
+        }
+    }
+
+    #[inline]
+    pub(crate) fn write_key(&mut self, key: Units<'_>) {
+        self.out.quote(key);
+        self.out.byte(b':');
+        if self.lines {
+            self.out.byte(b' ');
+        }
+    }
+
+    pub(crate) fn finish(&self, heap: &mut Heap) -> Result<Val, RunError> {
+        heap.alloc_units(self.out.units(0..self.out.len()))
     }
 }
 

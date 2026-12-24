@@ -55,6 +55,7 @@ let reportUncaught: ((error: unknown, fromPromise: boolean) => boolean) | undefi
 const internalBinding = (function makeInternalBinding(): (name: string) => object {
   const arrowMessagePrivateSymbol = __vela_native("newPrivateSymbol", "node:arrowMessage");
   const decoratedPrivateSymbol = __vela_native("newPrivateSymbol", "node:decorated");
+  let bufferDirectsSet = false;
   const bindings: Record<string, object> = {
     types: {
       // Node's binding: true for async functions and async generators.
@@ -559,6 +560,25 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       setResourceDestroyHook: (destroy: ((asyncId: number) => void) | undefined): void => {
         timerResourceInit.destroy = destroy;
       },
+      setBufferDirects: (
+        equals: unknown,
+        copy: unknown,
+        concat: unknown,
+        bufferCtor: unknown,
+        fastBufferCtor: unknown,
+        fastBufferProto: unknown,
+        poolState: unknown,
+      ): void => {
+        if (bufferDirectsSet) return;
+        bufferDirectsSet = true;
+        __vela_native("setIntrinsic", 139, bufferCtor);
+        __vela_native("setIntrinsic", 140, fastBufferProto);
+        __vela_native("setIntrinsic", 141, fastBufferCtor);
+        __vela_native("setIntrinsic", 142, poolState);
+        __vela_native("setDirect", directFunctions.length + 3, equals);
+        __vela_native("setDirect", directFunctions.length + 4, copy);
+        __vela_native("setDirect", directFunctions.length + 5, concat);
+      },
     },
     // Node's timers binding. Tests replace `getLibuvNow`, so the object stays mutable.
     timers: {
@@ -579,6 +599,11 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
     if (name === "timers") continue;
     Object.freeze(bindings[name as string]);
   }
+  const utilBinding = bindings.util as Properties;
+  const typesBinding = bindings.types as Properties;
+  __vela_native("setDirect", directFunctions.length, utilBinding.getProxyDetails);
+  __vela_native("setDirect", directFunctions.length + 1, utilBinding.getOwnNonIndexProperties);
+  __vela_native("setDirect", directFunctions.length + 2, typesBinding.isArgumentsObject);
   return function internalBinding(name: string): object {
     const binding = bindings[name];
     if (binding === undefined || !Object.prototype.hasOwnProperty.call(bindings, name)) {

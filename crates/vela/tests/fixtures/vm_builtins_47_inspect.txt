@@ -1,0 +1,231 @@
+plain { a: 1, b: 'two', c: [ 1, 2, 3 ], d: { e: true, f: null } }
+nested deep { a: { b: { c: [Object] } } }
+long {
+  text: 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+  list: [
+     0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11,
+    12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+    24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
+    36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47,
+    48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59,
+    60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71,
+    72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83,
+    84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95,
+    96, 97, 98, 99,
+    ... 20 more items
+  ]
+}
+keys { '1': 2, 'a b': 1, __proto__x: 4, 'é': 5, Symbol(s): 3 }
+getter ["{ g: [Getter], s: [Setter] }","{ g: [Getter: 1], s: [Setter] }",1]
+proxy ["Proxy({ a: 1, b: 'two', c: [ 1, 2, 3 ], d: { e: true, f: null } })","Proxy [\n  { a: 1, b: 'two', c: [ 1, 2, 3 ], d: { e: true, f: null } },\n  { get: [Function: get], ownKeys: [Function: ownKeys] }\n]",0]
+custom me
+tag { a: 1, Symbol(Symbol.toStringTag): 'T' }
+ctor [ A { x: 1 }, [Object: null prototype] {}, A {} ]
+patched ["{ a: 1, b: 'two', c: [ 1, 2, 3 ], d: { e: true, f: null } }",0]
+patched proto { a: 1 }
+holes [ 1, <1 empty item>, 3, <2 empty items>, 6 ]
+circular <ref *1> { a: 1, self: [Circular *1] }
+deepStrictEqual same "undef"
+deepStrictEqual diff AssertionError ERR_ASSERTION: Expected values to be strictly deep-equal:
++ actual - expected
+
+  {
+    a: 1,
+    b: 'two',
+    c: [
+      1,
+      2,
++     3
+-     4
+    ],
+    d: {
+      e: true,
+      f: null
+    }
+
+deepStrictEqual loose AssertionError ERR_ASSERTION: Expected values to be strictly deep-equal:
++ actual - expected
+
+  {
++   a: 1
+-   a: '1'
+  }
+
+deepStrictEqual proto AssertionError ERR_ASSERTION: Expected values to be strictly deep-equal:
++ actual - expected
+
++ [Object: null prototype] {}
+- {}
+
+deepStrictEqual order "undef"
+deepStrictEqual holes AssertionError ERR_ASSERTION: Expected values to be strictly deep-equal:
++ actual - expected
+
+  [
+    1,
++   <1 empty item>,
+-   undefined,
+    3
+  ]
+
+deepStrictEqual nan AssertionError ERR_ASSERTION: Expected values to be strictly deep-equal:
++ actual - expected
+
+  [
+    NaN,
++   -0
+-   0
+  ]
+
+calls 2
+deepStrictEqual getter "undef"
+traps constructor,constructor,constructor,Symbol(Symbol.toStringTag),Symbol(Symbol.toStringTag),Symbol(Symbol.toStringTag),Symbol(Symbol.toStringTag),a,a,b,b,c,c,d,d
+deepStrictEqual proxy "undef"
+deepStrictEqual circular "undef"
+deepEqual same "undef"
+deepEqual diff AssertionError ERR_ASSERTION: Expected values to be loosely deep-equal:
+
+{
+  a: 1,
+  b: 'two',
+  c: [
+    1,
+    2,
+    3
+  ],
+  d: {
+    e: true,
+    f: null
+  }
+}
+
+should loosely deep-equal
+
+{
+  a: 1,
+  b: 'two',
+  c: [
+    1,
+    2,
+    4
+  ],
+  d: {
+    e: true,
+    f: null
+  }
+}
+deepEqual loose "undef"
+deepEqual proto "undef"
+deepEqual order "undef"
+deepEqual holes AssertionError ERR_ASSERTION: Expected values to be loosely deep-equal:
+
+[
+  1,
+  <1 empty item>,
+  3
+]
+
+should loosely deep-equal
+
+[
+  1,
+  undefined,
+  3
+]
+deepEqual nan "undef"
+calls 2
+deepEqual getter "undef"
+traps Symbol(Symbol.toStringTag),Symbol(Symbol.toStringTag),Symbol(Symbol.toStringTag),Symbol(Symbol.toStringTag),a,a,b,b,c,c,d,d
+deepEqual proxy "undef"
+deepEqual circular "undef"
+notDeepStrictEqual same AssertionError ERR_ASSERTION: Expected "actual" not to be strictly deep-equal to:
+
+{
+  a: 1,
+  b: 'two',
+  c: [
+    1,
+    2,
+    3
+  ],
+  d: {
+    e: true,
+    f: null
+  }
+}
+
+notDeepStrictEqual diff "undef"
+notDeepStrictEqual loose "undef"
+notDeepStrictEqual proto "undef"
+notDeepStrictEqual order AssertionError ERR_ASSERTION: Expected "actual" not to be strictly deep-equal to:
+
+{
+  a: 1,
+  b: 2
+}
+
+notDeepStrictEqual holes "undef"
+notDeepStrictEqual nan "undef"
+calls 3
+notDeepStrictEqual getter AssertionError ERR_ASSERTION: Expected "actual" not to be strictly deep-equal to:
+
+{
+  a: [Getter: 1]
+}
+
+traps constructor,constructor,constructor,Symbol(Symbol.toStringTag),Symbol(Symbol.toStringTag),Symbol(Symbol.toStringTag),Symbol(Symbol.toStringTag),a,a,b,b,c,c,d,d
+notDeepStrictEqual proxy AssertionError ERR_ASSERTION: Expected "actual" not to be strictly deep-equal to:
+
+Proxy({
+  a: 1,
+  b: 'two',
+  c: [
+    1,
+    2,
+    3
+  ],
+  d: {
+    e: true,
+    f: null
+  }
+})
+
+notDeepStrictEqual circular AssertionError ERR_ASSERTION: Expected "actual" not to be strictly deep-equal to:
+
+<ref *1> {
+  n: 1,
+  s: [Circular *1]
+}
+
+isDeepStrictEqual [true,false,true]
+holey gopd [["1",true,true,true,"undefined"],"undef",["3",true,true,true,"undefined"],"undef",["1",true,true,true,"undefined"],"undef",["3",true,false,false,"undefined"],["4",true,true,true,"undefined"],"undef","undef","undef","undef",["5",true,true,true,"undefined"]]
+holey reflect [1,"undef",3,"undef",1,"undef",3,4,[],"fn","undef","undef",5]
+holey enumerable [true,false,true,false,true,false,false,true,false,false,false,false,true]
+holey symbols [["Symbol(s)"],true,"[ 1, <1 empty item>, 3, [length]: 3, x: 4, Symbol(s): 5 ]"]
+frozen gopd [["1",false,true,false,"undefined"],["2",false,true,false,"undefined"],"undef","undef",["1",false,true,false,"undefined"],["2",false,true,false,"undefined"],["2",false,false,false,"undefined"],"undef","undef","undef","undef","undef","undef"]
+frozen reflect [1,2,"undef","undef",1,2,2,"undef",[],"fn","undef","undef","undef"]
+frozen enumerable [true,true,false,false,true,true,false,false,false,false,false,false,false]
+frozen symbols [[],true,"[ 1, 2, [length]: 2 ]"]
+sealed gopd [["1",true,true,false,"undefined"],"undef","undef","undef",["1",true,true,false,"undefined"],"undef",["1",true,false,false,"undefined"],"undef","undef","undef","undef","undef","undef"]
+sealed reflect [1,"undef","undef","undef",1,"undef",1,"undef",[],"fn","undef","undef","undef"]
+sealed enumerable [true,false,false,false,true,false,false,false,false,false,false,false,false]
+sealed symbols [[],true,"[ 1, [length]: 1 ]"]
+accessorIndex gopd [["\"undef\"","undef",true,true,"function"],["2",true,true,true,"undefined"],"undef","undef",["\"undef\"","undef",true,true,"function"],["2",true,true,true,"undefined"],["2",true,false,false,"undefined"],"undef","undef","undef","undef","undef","undef"]
+accessorIndex reflect ["g",2,"undef","undef","g",2,2,"undef",[],"fn","undef","undef","undef"]
+accessorIndex enumerable [true,true,false,false,true,true,false,false,false,false,false,false,false]
+accessorIndex symbols [[],true,"[ [Getter], 2, [length]: 2 ]"]
+lengthFixed gopd [["1",true,true,true,"undefined"],"undef","undef","undef",["1",true,true,true,"undefined"],"undef",["1",false,false,false,"undefined"],"undef","undef","undef","undef","undef","undef"]
+lengthFixed reflect [1,"undef","undef","undef",1,"undef",1,"undef",[],"fn","undef","undef","undef"]
+lengthFixed enumerable [true,false,false,false,true,false,false,false,false,false,false,false,false]
+lengthFixed symbols [[],true,"[ 1, [length]: 1 ]"]
+subclass gopd [["1",true,true,true,"undefined"],["2",true,true,true,"undefined"],"undef","undef",["1",true,true,true,"undefined"],["2",true,true,true,"undefined"],["2",true,false,false,"undefined"],"undef","undef","undef","undef","undef","undef"]
+subclass reflect [1,2,"undef","undef",1,2,2,"undef",{},"fn","undef","undef","undef"]
+subclass enumerable [true,true,false,false,true,true,false,false,false,false,false,false,false]
+subclass symbols [[],false,"A(2) [ 1, 2, [length]: 2 ]"]
+hole inherited ["inherited","inherited","[ 1, <1 empty item>, 3 ]"]
+hasInstance [true,false,false,true,true,true,true]
+hasInstance nonobject proto TypeError : Function has non-object prototype '1' in instanceof check
+is [false,true,true,true,true]
+proto errors TypeError : Cannot convert undefined or null to object
+symbols errors TypeError : Cannot convert undefined or null to object
+enumerable errors TypeError : Cannot convert undefined or null to object

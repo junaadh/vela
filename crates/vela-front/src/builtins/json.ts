@@ -138,7 +138,7 @@ function enter(state: JsonState, value: unknown, key: string): void {
 }
 
 // The way round a circle, as V8 draws it: from the object at `start` of the stack, by
-// its properties (all but the first and the last are left out when there are many), back
+// its properties (all but the first two and the last are left out when there are many), back
 // to it by `key`.
 function circleText(state: JsonState, start: number, key: string): string {
   const made = (at: number): string => {
@@ -149,13 +149,21 @@ function circleText(state: JsonState, start: number, key: string): string {
   let text = "Converting circular structure to JSON\n    --> starting at " + made(start);
   const last = state.stack.length - 1;
   for (let at = start + 1; at <= last; at++) {
-    if (at === start + 2 && at < last) {
+    if (at === start + 3 && at < last) {
       text += "\n    |     ...";
       at = last;
     }
     text += "\n    |     " + by(at - 1, state.path[at]) + " -> " + made(at);
   }
   return text + "\n    --- " + by(last, key) + " closes the circle";
+}
+
+// Throws the errors of the VM's replacer loop: a circle from `start`, or, below 0, a BigInt.
+function jsonCircleError(stack: unknown[], path: string[], start: number, key: string): never {
+  if (start < 0) {
+    throw new TypeError("Do not know how to serialize a BigInt");
+  }
+  throw new TypeError(circleText({ stack, path, indent: "", gap: "", lines: false, replacer: undefined, keys: undefined }, start, key));
 }
 
 // The members of an object or array, laid out with the indentation.

@@ -364,7 +364,8 @@ fn take_each_given(
         Each::Filter if truth => {
             heap.push_fast(result, item)?;
         }
-        Each::GroupBy => return None,
+        Each::GroupBy => heap.group_add_fast(result, given, item)?,
+        Each::MapGroupBy => heap.map_group_add_fast(result, given, item)?,
         _ => {}
     }
     Some(())
@@ -403,6 +404,14 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
         _ => false,
     };
     let (index, len) = (index.as_int()?, len.as_int()?);
+    let len = if each.is_group_by() {
+        let V::Array(array) = target.unpack() else {
+            return None;
+        };
+        vm.heap.arrays.get(array)?.len as i32
+    } else {
+        len
+    };
     // Before the first element, going back, is past every length.
     let next = if BACK { index.wrapping_sub(1) } else { index.wrapping_add(1) };
     if ends || index < 0 {
@@ -413,6 +422,9 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
             return None;
         }
         take_each_given(&mut vm.heap, each, target, result, item, index as u32, given, truth)?;
+        if each.is_group_by() {
+            vm.handlers.pop();
+        }
         let caller = vm.frames.pop()?;
         cx.base = caller.base as usize;
         cx.top = caller.top as usize;
@@ -505,7 +517,7 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
                 0 => acc,
                 1 => next_item,
                 2 => at_next,
-                3 if each != Each::From => target,
+                3 if !matches!(each, Each::From | Each::GroupBy | Each::MapGroupBy) => target,
                 _ => Val::UNDEFINED,
             };
         }
@@ -1880,6 +1892,8 @@ each_handlers! {
     op_each_find false Each::Find as usize;
     op_each_find_index false Each::FindIndex as usize;
     op_each_reduce false Each::Reduce as usize;
+    op_each_group_by false Each::GroupBy as usize;
+    op_each_map_group_by false Each::MapGroupBy as usize;
     op_each_replace false Each::Replace as usize;
     op_each_other false usize::MAX;
     op_each_back true usize::MAX;
@@ -1894,6 +1908,18 @@ handler! {
         if kind == u16::MAX {
             cx.vm.fault_pc = pc;
             match cx.vm.iter_catch(cx.program, cx.host, cx.limits, cx.base) {
+                Ok((pc, base, top)) => {
+                    cx.base = base;
+                    cx.top = top;
+                    refresh!();
+                    next!(pc)
+                }
+                Err(error) => fail!(error),
+            }
+        }
+        if kind == u16::MAX - 1 {
+            cx.vm.fault_pc = pc;
+            match cx.vm.group_catch(cx.program, cx.host, cx.limits, cx.base) {
                 Ok((pc, base, top)) => {
                     cx.base = base;
                     cx.top = top;
@@ -1920,7 +1946,7 @@ handler! {
                 }
             }
             Ok(crate::EachStep::Done(value)) => {
-                if each.is_iter() {
+                if each.is_iter() || each.is_group_by() {
                     cx.vm.handlers.pop();
                 }
                 // Returns from the loop's frame, as `return` does.
@@ -1937,7 +1963,7 @@ handler! {
             }
             Err(error) => {
                 // The loop's own handler is not for what the loop throws itself.
-                if each.is_iter() {
+                if each.is_iter() || each.is_group_by() {
                     cx.vm.handlers.pop();
                 }
                 fail!(error)
@@ -3820,7 +3846,7 @@ handlers! {
     /// `array.forEach(f)` and its kin: `f` returned into the loop's frame.
     EachNext { kind } => fn op_each_next(code, pc, cx) {
         spend!();
-        if kind == u16::MAX {
+        if kind >= u16::MAX - 1 {
             slow!(op_each_next_slow)
         }
         match Each::ALL[kind as usize % Each::ALL.len()] {
@@ -3832,7 +3858,8 @@ handlers! {
             Each::Find => slow!(op_each_find),
             Each::FindIndex => slow!(op_each_find_index),
             Each::Reduce => slow!(op_each_reduce),
-            Each::GroupBy => slow!(op_each_next_slow),
+            Each::GroupBy => slow!(op_each_group_by),
+            Each::MapGroupBy => slow!(op_each_map_group_by),
             each if each.is_iter() => slow!(op_each_next_slow),
             each if each.replaces() => slow!(op_each_replace),
             each if each.backwards() => slow!(op_each_back),

@@ -505,7 +505,9 @@ const EACH_CODE: usize = Each::ALL.len() * 2;
 const PROMISE_CODE: usize = 3;
 /// One catch cell for iterator helper chains (`Each::Iter*`).
 const ITER_CATCH_CODE: usize = 1;
-const TRAMPOLINE_CODE: usize = EACH_CODE + PROMISE_CODE + ITER_CATCH_CODE;
+/// One catch cell for `Object.groupBy` and `Map.groupBy`.
+const GROUP_CATCH_CODE: usize = 1;
+const TRAMPOLINE_CODE: usize = EACH_CODE + PROMISE_CODE + ITER_CATCH_CODE + GROUP_CATCH_CODE;
 
 /// What the callback of the loop `kind` is called on, from its frame's `THIS`: iterator
 /// loops keep the terminal's function there and call on `undefined`.
@@ -567,6 +569,7 @@ fn put_trampoline_code(code: &[Cell<Insn>], at: usize) {
     code[at + EACH_CODE + 1].set(Insn::PromiseDone { caught: false });
     code[at + EACH_CODE + 2].set(Insn::PromiseDone { caught: true });
     code[at + EACH_CODE + PROMISE_CODE].set(Insn::EachNext { kind: u16::MAX });
+    code[at + EACH_CODE + PROMISE_CODE + ITER_CATCH_CODE].set(Insn::EachNext { kind: u16::MAX - 1 });
 }
 
 /// Functions lowered once and shared by programs lowered after them ([Program::link]):
@@ -828,6 +831,14 @@ impl Program {
         pc == self.iter_catch_pc()
     }
 
+    pub(crate) fn group_catch_pc(&self) -> usize {
+        self.each_at as usize + EACH_CODE + PROMISE_CODE + ITER_CATCH_CODE
+    }
+
+    pub(crate) fn is_group_catch_pc(&self, pc: usize) -> bool {
+        pc == self.group_catch_pc()
+    }
+
     /// The source name of local `slot` in the function holding `pc`.
     fn local_name(&self, pc: usize, slot: u16) -> Option<String> {
         self.with_debug(pc, |debug, pc| debug.local_name(pc, slot).map(str::to_owned))
@@ -945,7 +956,7 @@ impl Program {
     /// The function holding `pc`, by its place in `funcs`. Functions compiled late are out of
     /// order there, so this looks at each: for paths that rarely run.
     fn func_at(&self, pc: usize) -> Option<u32> {
-        if self.each_at_pc(pc).is_some() || self.is_promise_pc(pc) || self.is_iter_catch_pc(pc) {
+        if self.each_at_pc(pc).is_some() || self.is_promise_pc(pc) || self.is_iter_catch_pc(pc) || self.is_group_catch_pc(pc) {
             return None;
         }
         (0u32..)
@@ -966,7 +977,7 @@ impl Program {
 
     /// The frame size of the function holding `pc`.
     fn frame_at(&self, pc: usize) -> Option<u32> {
-        if self.each_at_pc(pc).is_some() || self.is_iter_catch_pc(pc) {
+        if self.each_at_pc(pc).is_some() || self.is_iter_catch_pc(pc) || self.is_group_catch_pc(pc) {
             return Some(each_reg::FRAME as u32);
         }
         if self.is_promise_pc(pc) {
@@ -1450,6 +1461,12 @@ impl<'a> CallSession<'a> {
         self.cx.vm.nested_result(result)
     }
 
+    #[inline(always)]
+    fn call_with_this(&mut self, this: Val, values: &[Val]) -> Result<Val, RunError> {
+        self.this = this;
+        self.call(values)
+    }
+
     /// Returns buffered fuel to `vm.heap.steps` before a nested call outside this session.
     #[cold]
     fn flush_steps(&mut self) {
@@ -1459,12 +1476,418 @@ impl<'a> CallSession<'a> {
     fn vm(&mut self) -> &mut Vm {
         self.cx.vm
     }
+
+    #[inline(always)]
+    fn vm_ref(&self) -> &Vm {
+        self.cx.vm
+    }
 }
 
 #[cfg(feature = "threaded")]
 impl Drop for CallSession<'_> {
     fn drop(&mut self) {
         self.cx.vm.leave_dyn(self.saved);
+    }
+}
+
+/// Calls a `JSON.stringify` replacer function, reusing a `CallSession` when threaded.
+enum ReplacerCall<'a> {
+    #[cfg(feature = "threaded")]
+    Session(CallSession<'a>),
+    Run {
+        vm: &'a mut Vm,
+        program: &'a Program,
+        func: u32,
+        host: &'a dyn Host,
+        limits: Limits,
+        base: usize,
+        callee: Val,
+        captures: Option<ClosureRec>,
+    },
+}
+
+impl ReplacerCall<'_> {
+    /// Has a trace taken during the next call show `callee` as called on `this`.
+    #[inline(always)]
+    fn on(&mut self, callee: Val, this: Val) {
+        if let Some(stack) = self.vm().saved_call_stacks.last_mut() {
+            (stack.callee_val, stack.this) = (callee, this);
+        }
+    }
+
+    #[inline(always)]
+    fn call(&mut self, this: Val, key: Val, val: Val) -> Result<Val, RunError> {
+        match self {
+            #[cfg(feature = "threaded")]
+            Self::Session(session) => session.call_with_this(this, &[key, val]),
+            Self::Run { vm, program, func, host, limits, base, callee, captures } => {
+                vm.run_call(program, *func, *host, *limits, *base, *callee, *captures, this, &[key, val])
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn flush_steps(&mut self) {
+        match self {
+            #[cfg(feature = "threaded")]
+            Self::Session(session) => session.flush_steps(),
+            Self::Run { .. } => {}
+        }
+    }
+
+    #[inline(always)]
+    fn vm(&mut self) -> &mut Vm {
+        match self {
+            #[cfg(feature = "threaded")]
+            Self::Session(session) => session.vm(),
+            Self::Run { vm, .. } => vm,
+        }
+    }
+
+    #[inline(always)]
+    fn vm_ref(&self) -> &Vm {
+        match self {
+            #[cfg(feature = "threaded")]
+            Self::Session(session) => session.vm_ref(),
+            Self::Run { vm, .. } => vm,
+        }
+    }
+}
+
+/// Walks a value for `JSON.stringify` with a replacer function, writing directly into `bufs`.
+struct JsonReplacer<'a> {
+    caller: ReplacerCall<'a>,
+    replacer: Val,
+    current: &'a Program,
+    host: &'a dyn Host,
+    limits: Limits,
+    bufs: &'a mut heap::json::JsonBuffers,
+    stack_arr: Val,
+    path_arr: Val,
+    keep_arr: Val,
+    key_slot: usize,
+    val_slot: usize,
+    call_base: usize,
+    primitive_atom: u32,
+    raw_json_atom: u32,
+    raw_prop_atom: u32,
+}
+
+impl JsonReplacer<'_> {
+    fn call_helper(&mut self, callee: Val, this: Val, args: &[Val]) -> Result<Val, RunError> {
+        if vela_sys::stack::remaining().is_some_and(|left| left < NEST_STACK) {
+            return Err(RunError::CallLimit);
+        }
+        self.caller.flush_steps();
+        let vm = self.caller.vm();
+        let plain = vm
+            .function(callee)
+            .filter(|&(func, _)| vm.heap.direct(func).is_none() && vm.preview_functions.is_none());
+        match plain {
+            Some((func, captures)) => {
+                let (prog, local_func) = vm.foreign(self.current, func)?;
+                vm.run_call(prog, local_func, self.host, self.limits, self.call_base, callee, captures, this, args)
+            }
+            None => {
+                let apply_func = *vm.main_program_ref(self.current).names.get(APPLY).ok_or(Fault::WithoutApply)?;
+                let (prog, local_func) = vm.foreign(self.current, apply_func)?;
+                let list = vm.heap.new_array(args.iter().copied())?;
+                vm.run_call(
+                    prog,
+                    local_func,
+                    self.host,
+                    self.limits,
+                    self.call_base,
+                    Val::function(apply_func),
+                    None,
+                    Val::UNDEFINED,
+                    &[callee, this, list],
+                )
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn call_replacer(&mut self, holder: Val, key: Val, value: Val) -> Result<Val, RunError> {
+        self.caller.on(self.replacer, holder);
+        self.caller.call(holder, key, value)
+    }
+
+    fn accessed(&mut self, given: Result<Val, RunError>) -> Result<Val, RunError> {
+        let pending = self.caller.vm().heap.pending.take_if(|_| given.is_err());
+        let Some(call) = pending else {
+            return given;
+        };
+        // V8 shows a getter without its receiver.
+        self.caller.on(Val::UNDEFINED, Val::UNDEFINED);
+        self.call_helper(call.function, call.this, call.args())
+    }
+
+    fn get_prop(&mut self, holder: Val, key_val: Val) -> Result<Val, RunError> {
+        let pool = self.current.pool();
+        let atom = self.caller.vm().heap.key(pool, key_val)?;
+        if let Some(val) = self.caller.vm().heap.json_own_data(holder, atom) {
+            return Ok(val);
+        }
+        let got = self.caller.vm().heap.get(pool, holder, atom);
+        self.accessed(got)
+    }
+
+    fn apply_to_json(&mut self, val: Val, key: Val) -> Result<Val, RunError> {
+        if self.caller.vm().heap.json_no_to_json(val) {
+            return Ok(val);
+        }
+        {
+            let vm = self.caller.vm();
+            vm.regs[self.val_slot] = val;
+            vm.regs[self.key_slot] = key;
+        }
+        let pool = self.current.pool();
+        let got = self.caller.vm().heap.get(pool, val, value::TO_JSON);
+        let to_json = self.accessed(got)?;
+        if immediate::type_of(&self.caller.vm_ref().heap, to_json) == immediate::FUNCTION {
+            self.caller.on(to_json, val);
+            return self.call_helper(to_json, val, &[key]);
+        }
+        Ok(val)
+    }
+
+    fn unwrap_boxed(&mut self, value: Val) -> Result<Val, RunError> {
+        let Some(boxed) = self.caller.vm().heap.json_primitive_of(value, self.primitive_atom) else {
+            return Ok(value);
+        };
+        match boxed.unpack() {
+            V::Num(_) => {
+                let op = self.caller.vm_ref().heap.intrinsics[heap::OBJECT_OPERATOR];
+                self.call_helper(op, Val::UNDEFINED, &[Val::num(17.0), value, Val::UNDEFINED])
+            }
+            V::Str(_) => {
+                let helper = self.caller.vm_ref().heap.intrinsics[heap::STRING_OF];
+                self.call_helper(helper, Val::UNDEFINED, &[value])
+            }
+            V::Bool(_) | V::BigInt(_) => Ok(boxed),
+            _ => Ok(value),
+        }
+    }
+
+    #[inline]
+    fn is_omitted(&self, value: Val) -> bool {
+        match value.unpack() {
+            V::Undefined | V::Symbol(_) | V::Fn(_) | V::Closure(_) => true,
+            V::Object(_) => immediate::type_of(&self.caller.vm_ref().heap, value) == immediate::FUNCTION,
+            _ => false,
+        }
+    }
+
+    fn to_length(&mut self, value: Val) -> Result<u64, RunError> {
+        let num = match value.unpack() {
+            V::Num(n) => n,
+            V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_) => {
+                let op = self.caller.vm_ref().heap.intrinsics[heap::OBJECT_OPERATOR];
+                let converted = self.call_helper(op, Val::UNDEFINED, &[Val::num(17.0), value, Val::UNDEFINED])?;
+                converted.as_num().unwrap_or(f64::NAN)
+            }
+            _ => value::to_number(self.current.pool(), &self.caller.vm_ref().heap, value)?,
+        };
+        if num.is_nan() || num <= 0.0 {
+            Ok(0)
+        } else if num >= 9_007_199_254_740_991.0 {
+            Ok(9_007_199_254_740_991)
+        } else {
+            Ok(num.trunc() as u64)
+        }
+    }
+
+    fn enter(&mut self, value: Val, key: Val) -> Result<usize, RunError> {
+        if vela_sys::stack::remaining().is_some_and(|left| left < NEST_STACK) {
+            return Err(RunError::CallLimit);
+        }
+        let V::Array(stack_idx) = self.stack_arr.unpack() else {
+            return Err(RunError::Fault(Fault::ArrayRange));
+        };
+        if let Some(start) = self.caller.vm_ref().heap.elements(stack_idx).iter().position(|&v| v == value) {
+            let err_fn = self.caller.vm_ref().heap.intrinsics[heap::JSON_CIRCLE_ERROR];
+            self.call_helper(err_fn, Val::UNDEFINED, &[self.stack_arr, self.path_arr, Val::num(start as f64), key])?;
+            return Err(RunError::Fault(Fault::ObjectRange));
+        }
+        let vm = self.caller.vm();
+        vm.heap.push_item(self.stack_arr, value)?;
+        vm.heap.push_item(self.path_arr, key)?;
+        Ok(vm.heap.array_len(stack_idx) as usize)
+    }
+
+    fn leave(&mut self) {
+        let vm = self.caller.vm();
+        vm.heap.json_pop(self.stack_arr);
+        vm.heap.json_pop(self.path_arr);
+    }
+
+    fn serialize_root(&mut self, wrapper: Val, value: Val) -> Result<bool, RunError> {
+        let key_val = Val::str(value::EMPTY);
+        self.caller.vm().regs[self.key_slot] = key_val;
+        let val = self.apply_to_json(value, key_val)?;
+        let val = self.call_replacer(wrapper, key_val, val)?;
+        let val = self.unwrap_boxed(val)?;
+        if self.is_omitted(val) {
+            return Ok(false);
+        }
+        self.serialize_non_omitted(key_val, val)?;
+        Ok(true)
+    }
+
+    fn serialize_non_omitted(&mut self, key: Val, value: Val) -> Result<(), RunError> {
+        let pool = self.current.pool();
+        match value.unpack() {
+            V::Null => self.bufs.write_bytes(b"null"),
+            V::Bool(b) => self.bufs.write_bytes(if b { b"true" } else { b"false" }),
+            V::Num(n) => self.bufs.write_number(n),
+            V::Str(s) => {
+                let text = value::units(pool, &self.caller.vm_ref().heap, s);
+                self.bufs.write_quote_units(text);
+            }
+            V::BigInt(_) => {
+                // The prelude throws it, so the stack is as from there.
+                let throw = self.caller.vm_ref().heap.intrinsics[heap::JSON_CIRCLE_ERROR];
+                self.call_helper(throw, Val::UNDEFINED, &[Val::UNDEFINED, Val::UNDEFINED, Val::num(-1.0)])?;
+                return Err(RunError::Fault(Fault::ObjectRange));
+            }
+            V::Object(_) | V::Array(_) => {
+                if self.caller.vm().heap.json_is_raw(value, self.raw_json_atom) {
+                    let raw = match self.caller.vm().heap.json_own_data(value, self.raw_prop_atom) {
+                        Some(v) => v,
+                        None => {
+                            let got = self.caller.vm().heap.get(pool, value, self.raw_prop_atom);
+                            self.accessed(got)?
+                        }
+                    };
+                    if let V::Str(s) = raw.unpack() {
+                        let text = value::units(pool, &self.caller.vm_ref().heap, s);
+                        self.bufs.write_raw_units(text);
+                    }
+                    return Ok(());
+                }
+                if self.caller.vm().heap.is_array(value)? {
+                    self.serialize_array(value, key)?;
+                } else {
+                    self.serialize_object(value, key)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn serialize_object_prop(
+        &mut self,
+        holder: Val,
+        key_val: Val,
+        prop_val: Val,
+        depth: usize,
+        comma: &mut bool,
+    ) -> Result<(), RunError> {
+        let val = self.apply_to_json(prop_val, key_val)?;
+        let val = self.call_replacer(holder, key_val, val)?;
+        let val = self.unwrap_boxed(val)?;
+        if self.is_omitted(val) {
+            return Ok(());
+        }
+        if *comma {
+            self.bufs.write_byte(b',');
+        }
+        *comma = true;
+        self.bufs.write_line(depth);
+        if let V::Str(s) = key_val.unpack() {
+            let text = value::units(self.current.pool(), &self.caller.vm_ref().heap, s);
+            self.bufs.write_key(text);
+        }
+        self.serialize_non_omitted(key_val, val)
+    }
+
+    fn serialize_object(&mut self, value: Val, name: Val) -> Result<(), RunError> {
+        let depth = self.enter(value, name)?;
+        self.bufs.write_byte(b'{');
+        let mut comma = false;
+        let pool = self.current.pool();
+        let asks = self.caller.vm_ref().heap.proxy_id(value).is_some() || self.caller.vm_ref().heap.is_global_object(value);
+        let keys_arr = if asks {
+            let keys_fn = self.caller.vm_ref().heap.intrinsics[heap::OBJECT_KEYS];
+            self.call_helper(keys_fn, Val::UNDEFINED, &[value])?
+        } else {
+            self.caller.vm().heap.keys_array(pool, value)?
+        };
+        // Rooted until the object is written; a throw ends the whole walk.
+        self.caller.vm().heap.push_item(self.keep_arr, keys_arr)?;
+        let V::Array(keys) = keys_arr.unpack() else {
+            return Err(RunError::Fault(Fault::ArrayRange));
+        };
+        for i in 0..self.caller.vm_ref().heap.array_len(keys) as usize {
+            let key_val = self.caller.vm_ref().heap.elements(keys).get(i).copied().unwrap_or(Val::UNDEFINED);
+            self.caller.vm().regs[self.key_slot] = key_val;
+            let prop_val = self.get_prop(value, key_val)?;
+            self.serialize_object_prop(value, key_val, prop_val, depth, &mut comma)?;
+        }
+        self.caller.vm().heap.json_pop(self.keep_arr);
+        self.leave();
+        if comma {
+            self.bufs.write_line(depth - 1);
+        }
+        self.bufs.write_byte(b'}');
+        Ok(())
+    }
+
+    fn serialize_array(&mut self, value: Val, name: Val) -> Result<(), RunError> {
+        let depth = self.enter(value, name)?;
+        let pool = self.current.pool();
+        let len: u64 = match value.unpack() {
+            V::Array(idx) => u64::from(self.caller.vm_ref().heap.array_len(idx)),
+            _ => {
+                let got = self.caller.vm().heap.get(pool, value, value::LENGTH);
+                let len_val = self.accessed(got)?;
+                self.to_length(len_val)?
+            }
+        };
+        self.bufs.write_byte(b'[');
+        for i in 0..len {
+            if self.caller.vm_ref().heap.due() {
+                let vm = self.caller.vm();
+                vm.collect_heap(self.call_base, self.limits.heap_bytes)?;
+            }
+            if i > 0 {
+                self.bufs.write_byte(b',');
+            }
+            self.bufs.write_line(depth);
+            let key_val = self.caller.vm().heap.index_string(i as usize)?;
+            self.caller.vm().regs[self.key_slot] = key_val;
+            let elem = match value.unpack() {
+                V::Array(idx) if i <= u64::from(u32::MAX) => {
+                    match self.caller.vm_ref().heap.array_item(idx, i as u32) {
+                        Some(item) => item,
+                        None => {
+                            let got = self.caller.vm().heap.get_index(pool, value, Val::num(i as f64));
+                            self.accessed(got)?
+                        }
+                    }
+                }
+                _ => {
+                    let got = self.caller.vm().heap.get_index(pool, value, Val::num(i as f64));
+                    self.accessed(got)?
+                }
+            };
+            let val = self.apply_to_json(elem, key_val)?;
+            let val = self.call_replacer(value, key_val, val)?;
+            let val = self.unwrap_boxed(val)?;
+            if self.is_omitted(val) {
+                self.bufs.write_bytes(b"null");
+            } else {
+                self.serialize_non_omitted(key_val, val)?;
+            }
+        }
+        self.leave();
+        if len > 0 {
+            self.bufs.write_line(depth - 1);
+        }
+        self.bufs.write_byte(b']');
+        Ok(())
     }
 }
 
@@ -2197,12 +2620,12 @@ impl Vm {
         let mut taken = 0;
         let (target, mut callee, mut second) = if each == Each::From {
             (arg(0), arg(1), arg(2))
-        } else if each == Each::GroupBy {
+        } else if each.is_group_by() {
             (arg(0), arg(1), Val::UNDEFINED)
         } else {
             (target, arg(0), arg(1))
         };
-        let mut this = if each.reduces() || each == Each::GroupBy { Val::UNDEFINED } else { second };
+        let mut this = if each.reduces() || each.is_group_by() { Val::UNDEFINED } else { second };
         if self.function(callee).is_none() {
             let Some(ctor) = self.heap.constructor(callee).filter(|_| {
                 self.heap.class_call(callee) == Some(ClassCall::Constructor)
@@ -2229,7 +2652,7 @@ impl Vm {
             } else {
                 return Ok(None);
             }
-        } else if each == Each::GroupBy {
+        } else if each.is_group_by() {
             if self.heap.spreads_plainly(program.pool(), target)?
                 && let V::Array(array) = target.unpack()
             {
@@ -2266,6 +2689,10 @@ impl Vm {
             Each::Map | Each::From => self.heap.new_array((0..len).map(|_| Val::UNDEFINED))?,
             Each::Filter | Each::FlatMap => self.heap.new_array(std::iter::empty())?,
             Each::GroupBy => self.heap.new_object_proto(Val::NULL)?,
+            Each::MapGroupBy => match self.heap.new_map()? {
+                Some(map) => map,
+                None => return Ok(None),
+            },
             Each::Reduce | Each::ReduceRight => second,
             Each::Some => Val::bool(false),
             Each::Every => Val::bool(true),
@@ -2281,7 +2708,8 @@ impl Vm {
             | Each::IterReduce
             | Each::IterSome
             | Each::IterEvery
-            | Each::IterFind => return Ok(None),
+            | Each::IterFind
+            | Each::JsonStringify => return Ok(None),
         };
         self.each_start(program, host, limits, each, target, result, Val::UNDEFINED, callee, this, len, taken, base, top, ret_pc, dst)
     }
@@ -2438,6 +2866,16 @@ impl Vm {
             dst: dst.into(),
             realm: self.current_realm,
         });
+        if each.is_group_by() {
+            self.handlers.push(Catch {
+                frames: self.frames.len() as u32,
+                base: top as u32,
+                top: (top + FRAME) as u32,
+                pc: program.group_catch_pc() as u32,
+                slot: GIVEN as u16,
+                passes: true,
+            });
+        }
         let step = self.each_next(program, host, limits, each, top, None).and_then(|step| match step {
             EachStep::Call { func, captures, argc } => {
                 let (base, top, pc) = self.each_enter(program, &limits, each, top, func, captures, argc)?;
@@ -2446,6 +2884,9 @@ impl Vm {
             EachStep::Done(value) => Ok(Made::Value(value)),
         });
         if !matches!(step, Ok(Made::Entered { .. })) {
+            if each.is_group_by() {
+                self.handlers.pop();
+            }
             self.frames.pop();
         }
         step.map(Some)
@@ -2529,13 +2970,28 @@ impl Vm {
                 Each::Every if !given.truthy() => return Ok(EachStep::Done(Val::bool(false))),
                 Each::GroupBy => {
                     let key = if given.converts() {
-                        let helper = self.heap.intrinsics[heap::TO_PROPERTY_KEY];
-                        let (func, captures) = self.function(helper).ok_or(Fault::NotFunction)?;
-                        self.call_foreign_values(program, host, limits, at + FRAME, func, helper, captures, Val::UNDEFINED, &[given])?
+                        if let Some(text) = self.heap.array_text(program.pool(), given) {
+                            text
+                        } else if let Some(Conversion::Text(text)) = self.heap.conversion(program.pool(), given, Hint::String)? {
+                            text
+                        } else {
+                            let helper = self.heap.intrinsics[heap::TO_PROPERTY_KEY];
+                            let (func, captures) = self.function(helper).ok_or(Fault::NotFunction)?;
+                            match self.call_foreign_values(program, host, limits, at + FRAME, func, helper, captures, Val::UNDEFINED, &[given]) {
+                                Ok(key) => key,
+                                Err(error) => {
+                                    self.close_group_iterator(program, host, limits, at);
+                                    return Err(error);
+                                }
+                            }
+                        }
                     } else {
                         given
                     };
                     self.heap.group_add(program.pool(), result, key, reg(self, ITEM))?;
+                }
+                Each::MapGroupBy => {
+                    self.heap.map_group_add(program.pool(), result, given, reg(self, ITEM))?;
                 }
                 _ if each.replaces() => {
                     let text = if matches!(given.unpack(), V::Str(_) | V::Num(_) | V::Bool(_) | V::Undefined | V::Null) {
@@ -2559,7 +3015,7 @@ impl Vm {
             }
         }
         let (target, callee) = (reg(self, ARRAY), reg(self, CALLEE));
-        if matches!(each, Each::From | Each::GroupBy) && let V::Array(array) = target.unpack() {
+        if (each == Each::From || each.is_group_by()) && let V::Array(array) = target.unpack() {
             self.regs[at + LEN] = Val::count(self.heap.array_len(array));
         }
         let len = reg(self, LEN).as_num().unwrap_or(0.0) as u32;
@@ -2588,7 +3044,7 @@ impl Vm {
         let Some(mut i) = each.after(index, len) else {
             return Ok(EachStep::Done(reg(self, RESULT)));
         };
-        let item = if matches!(each, Each::From | Each::GroupBy) {
+        let item = if each == Each::From || each.is_group_by() {
             if let V::Array(array) = target.unpack() && let Some(item) = self.heap.array_item(array, i) {
                 item
             } else if each == Each::From && self.heap.is_plain_array_like(target) {
@@ -2625,7 +3081,7 @@ impl Vm {
         let args = at + FRAME;
         let argc = if each.reduces() {
             self.pass_values(&[reg(self, RESULT), item, index, target], args)
-        } else if matches!(each, Each::From | Each::GroupBy) {
+        } else if each == Each::From || each.is_group_by() {
             self.pass_values(&[item, index], args)
         } else {
             self.pass_values(&[item, index, target], args)
@@ -3099,6 +3555,67 @@ impl Vm {
         self.throw_value(program, err, limits)
     }
 
+    /// Closes the implicit `ArrayIterator` of `Object.groupBy` / `Map.groupBy` if a
+    /// `return` property was added to its prototype chain during iteration.
+    fn close_group_iterator(&mut self, program: &Program, host: &dyn Host, limits: Limits, at: usize) {
+        if self.heap.array_iteration_holds() {
+            return;
+        }
+        let proto = self.heap.intrinsics[heap::ARRAY_ITERATOR_PROTO];
+        if proto == Val::UNDEFINED || self.heap.source_return_is_absent(proto) {
+            return;
+        }
+        let target = self.regs[at + each_reg::ARRAY];
+        let index = self.regs[at + each_reg::INDEX].as_num().unwrap_or(0.0);
+        let iter = match self.heap.builtin_array_iterator(program.pool(), target, 0) {
+            Ok(Some(iter)) => {
+                if let Some(obj) = iter.as_object().and_then(|i| self.heap.objects.get(i)) {
+                    let next = (index as i64 + 1).max(0) as u32;
+                    if let Some(slot) = self.heap.slots.data.get_mut(obj.start as usize + 1) {
+                        *slot = Val::count(next);
+                    }
+                }
+                iter
+            }
+            _ => match self.heap.new_object_proto(proto) {
+                Ok(iter) => iter,
+                Err(_) => return,
+            },
+        };
+        let closer = self.heap.intrinsics[heap::HELPER_CLOSE_ABRUPT];
+        if let Some((func, captures)) = self.function(closer) {
+            let saved_thrown = self.thrown.take();
+            let _ = self.call_foreign_values(
+                program,
+                host,
+                limits,
+                at + each_reg::FRAME,
+                func,
+                closer,
+                captures,
+                Val::UNDEFINED,
+                &[iter],
+            );
+            self.thrown = saved_thrown;
+        }
+    }
+
+    /// Handles a throw from `Object.groupBy` or `Map.groupBy`'s callback: closes the
+    /// implicit array iterator if `return` was added mid-loop, then rethrows.
+    pub(crate) fn group_catch(
+        &mut self,
+        program: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        at: usize,
+    ) -> Result<(usize, usize, usize), RunError> {
+        let err = self.regs[at + each_reg::GIVEN];
+        self.close_group_iterator(program, host, limits, at);
+        self.frames.pop();
+        self.restore_realm();
+        self.throw_value(program, err, limits)
+    }
+
     /// Builds the result of a single string-pattern `replace(pattern, fn)` with `TextBuf`.
     fn replace_single(
         &mut self,
@@ -3268,6 +3785,162 @@ impl Vm {
         }
         self.heap.put_elements(index, &items);
         Ok(Some(Val::TRUE))
+    }
+
+    /// `JSON.stringify(value, replacerFn, space)` driven in Rust with `CallSession` for
+    /// `replacerFn`. Decides before any write or call; returns `Ok(None)` for boxed `space`
+    /// or non-plain replacer functions so the prelude runs untouched.
+    // Apart from its caller, whose native frame every nested run would pay for.
+    #[inline(never)]
+    fn json_stringify_replacer(
+        &mut self,
+        current: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        argc: usize,
+        top: usize,
+    ) -> Result<Option<Val>, RunError> {
+        if argc < 2 {
+            return Ok(None);
+        }
+        let value = self.regs[top];
+        let replacer = self.regs[top + 1];
+        let space = if argc >= 3 { self.regs[top + 2] } else { Val::UNDEFINED };
+        if matches!(space.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)) {
+            return Ok(None);
+        }
+        if self.heap.needs_new(replacer)
+            || self.heap.class_call(replacer).is_some()
+            || self.heap.proxy_id(replacer).is_some()
+        {
+            return Ok(None);
+        }
+        let Some((func, captures)) = self.function(replacer) else {
+            return Ok(None);
+        };
+        if self.heap.direct(func).is_some()
+            || self.heap.fn_meta(current.pool(), func).is_some_and(|m| m.generator || m.is_async)
+        {
+            return Ok(None);
+        }
+        if self.heap.intrinsics[heap::IS_RAW_JSON_SLOT] == Val::UNDEFINED
+            || self.heap.intrinsics[heap::JSON_CIRCLE_ERROR] == Val::UNDEFINED
+            || self.heap.intrinsics[heap::OBJECT_KEYS] == Val::UNDEFINED
+            || self.heap.intrinsics[heap::PRIMITIVE_SLOT] == Val::UNDEFINED
+        {
+            return Ok(None);
+        }
+        if vela_sys::stack::remaining().is_some_and(|left| left < NEST_STACK) {
+            return Err(RunError::CallLimit);
+        }
+        let (replacer_prog, replacer_func) = self.foreign(current, func)?;
+        let pool = current.pool();
+        let primitive_atom = self.heap.key(pool, self.heap.intrinsics[heap::PRIMITIVE_SLOT])?;
+        let raw_json_atom = self.heap.key(pool, self.heap.intrinsics[heap::IS_RAW_JSON_SLOT])?;
+        const RAW_JSON_UNITS: [u16; 7] = [
+            b'r' as u16, b'a' as u16, b'w' as u16, b'J' as u16, b'S' as u16, b'O' as u16, b'N' as u16,
+        ];
+        let raw_prop_atom = self.heap.atom(pool, &RAW_JSON_UNITS);
+        let empty_atom = self.heap.atom(pool, &[]);
+
+        let wrapper = self.heap.new_object(1)?;
+        self.heap.define(pool, wrapper, empty_atom, value, shape::DATA)?;
+        let stack_arr = self.heap.new_array_reserving(std::iter::empty(), 8)?;
+        let path_arr = self.heap.new_array_reserving(std::iter::empty(), 8)?;
+        let keep_arr = self.heap.new_array([wrapper].into_iter())?;
+
+        self.reserve(top + argc + 5);
+        self.regs[top + argc] = stack_arr;
+        self.regs[top + argc + 1] = path_arr;
+        self.regs[top + argc + 2] = keep_arr;
+        self.regs[top + argc + 3] = Val::UNDEFINED;
+        self.regs[top + argc + 4] = Val::UNDEFINED;
+        let key_slot = top + argc + 3;
+        let val_slot = top + argc + 4;
+        let call_base = top + argc + 5;
+
+        let mut bufs = std::mem::take(&mut self.heap.json_buffers);
+        bufs.init_space(&self.heap, pool, space);
+
+        // A frame for `JSON.stringify` itself, called from `fault_pc`, for traces.
+        self.frames.push(Frame {
+            closure: 0,
+            ret_pc: self.fault_pc as u32 + 1,
+            base: self.frames.last().map_or(self.entry_base, |frame| frame.top as usize) as u32,
+            top: top as u32,
+            dst: 0,
+            realm: self.current_realm,
+        });
+        let saved = self.interrupt(current, captures, Val::UNDEFINED, Val::UNDEFINED);
+        if let Some(stack) = self.saved_call_stacks.last_mut() {
+            stack.pc = (current.each_pc(Each::JsonStringify) - 1) as u32;
+        }
+        let emitted = {
+            #[cfg(feature = "threaded")]
+            let caller = if !self.counting && self.preview_functions.is_none() {
+                ReplacerCall::Session(CallSession::new(
+                    self,
+                    replacer_prog,
+                    replacer_func,
+                    host,
+                    limits,
+                    call_base,
+                    replacer,
+                    captures,
+                    Val::UNDEFINED,
+                ))
+            } else {
+                ReplacerCall::Run {
+                    vm: self,
+                    program: replacer_prog,
+                    func: replacer_func,
+                    host,
+                    limits,
+                    base: call_base,
+                    callee: replacer,
+                    captures,
+                }
+            };
+            #[cfg(not(feature = "threaded"))]
+            let caller = ReplacerCall::Run {
+                vm: self,
+                program: replacer_prog,
+                func: replacer_func,
+                host,
+                limits,
+                base: call_base,
+                callee: replacer,
+                captures,
+            };
+            let mut walker = JsonReplacer {
+                caller,
+                replacer,
+                current,
+                host,
+                limits,
+                bufs: &mut bufs,
+                stack_arr,
+                path_arr,
+                keep_arr,
+                key_slot,
+                val_slot,
+                call_base,
+                primitive_atom,
+                raw_json_atom,
+                raw_prop_atom,
+            };
+            walker.serialize_root(wrapper, value)
+        };
+        self.restore(saved);
+        self.frames.pop();
+        let result = match emitted {
+            Ok(true) => bufs.finish(&mut self.heap).map(Some),
+            Ok(false) => Ok(Some(Val::UNDEFINED)),
+            Err(error) => Err(error),
+        };
+        bufs.reset();
+        self.heap.json_buffers = bufs;
+        result
     }
 
     /// Sorts `items` without calling `compare` when it is `(a, b) => a - b` or `b - a`
@@ -4297,6 +4970,14 @@ impl Vm {
                     break (func, captures);
                 }
             }
+            if entry.direct == Direct::JsonStringify {
+                if let Some(value) = self.json_stringify_replacer(program, host, limits, argc, top)? {
+                    return Ok(Made::Value(value));
+                }
+                if left {
+                    break (func, captures);
+                }
+            }
             match self.call_direct(program, host, limits, entry, callee, captures, this, argc, top)? {
                 Some(value) => return Ok(Made::Value(value)),
                 None => break (func, captures),
@@ -4733,12 +5414,26 @@ impl Vm {
         if !matches!(program.code.get(pc)?.get(), Insn::SetProp { .. } | Insn::SetIndex { .. }) {
             return None;
         }
-        let local = program.func_at(pc)?;
-        if !self.heap.fn_meta(program.pool(), local + program.func_base)?.sloppy {
+        if !self.sloppy_at(program, pc) {
             return None;
         }
         let base = self.frames.last().map_or(self.entry_base, |frame| frame.top as usize);
         Some((pc + 1, base, base + program.frame_at(pc)? as usize))
+    }
+
+    /// Whether the instruction at `pc` is in sloppy code.
+    fn sloppy_at(&self, program: &Program, pc: usize) -> bool {
+        let func = program.func_at(pc).map(|local| local + program.func_base);
+        func.and_then(|func| self.heap.fn_meta(program.pool(), func)).is_some_and(|meta| meta.sloppy)
+    }
+
+    /// Has the prelude's write to a proxy ignore a refusal when sloppy code at `fault_pc`
+    /// makes it.
+    fn proxy_write_mode(&self, program: &Program, call: &mut heap::Pending) {
+        if self.heap.is_proxy_set(call) && self.sloppy_at(program, self.fault_pc) {
+            call.args[3] = Val::FALSE;
+            call.argc = 4;
+        }
     }
 
     /// Resumes at the innermost `catch` after an error the VM raised itself, which
@@ -5895,9 +6590,10 @@ impl Vm {
     fn resume_accessor(
         &mut self,
         program: &Program,
-        call: heap::Pending,
+        mut call: heap::Pending,
         limits: &Limits,
     ) -> Result<(usize, usize, usize), RunError> {
+        self.proxy_write_mode(program, &mut call);
         let here = self.fault_pc;
         let base = self.frames.last().map_or(self.entry_base, |frame| frame.top as usize);
         let frame = program.frame_at(here).unwrap_or(0) as usize;
@@ -5939,13 +6635,14 @@ impl Vm {
     pub(crate) fn enter_accessor(
         &mut self,
         program: &Program,
-        call: heap::Pending,
+        mut call: heap::Pending,
         dst: u32,
         ret: usize,
         base: usize,
         top: usize,
         limits: &Limits,
     ) -> Result<(usize, usize, usize), RunError> {
+        self.proxy_write_mode(program, &mut call);
         let args = call.args();
         let (base, top, pc) =
             self.enter_spread(program, call.function, call.this, args, base, top, ret, dst, limits)?;
@@ -7364,13 +8061,16 @@ impl Vm {
                 }
                 // What `array.map(f)` and its kin called has returned.
                 Insn::EachNext { kind: u16::MAX } => (pc, base, top) = self.iter_catch(program, host, limits, base)?,
+                Insn::EachNext { kind } if kind == u16::MAX - 1 => {
+                    (pc, base, top) = self.group_catch(program, host, limits, base)?;
+                }
                 Insn::EachNext { kind } => {
                     tick!();
                     let each = Each::ALL[kind as usize % Each::ALL.len()];
                     let given = r!(each_reg::GIVEN);
                     let step = self.each_next(program, host, limits, each, base, Some(given));
-                    // An iterator's loop is over, or threw: its own handler is not for that.
-                    if each.is_iter() && !matches!(step, Ok(EachStep::Call { .. })) {
+                    // An iterator's or groupBy's loop is over, or threw: its own handler is not for that.
+                    if (each.is_iter() || each.is_group_by()) && !matches!(step, Ok(EachStep::Call { .. })) {
                         self.handlers.pop();
                     }
                     match step? {

@@ -151,10 +151,10 @@ function superSet(homeObject: unknown, key: unknown, value: unknown, receiver: u
 // What modules call it by (`%super_set`): a prelude global, which a function is not.
 const superSetGlobal = superSet;
 
-// Strict assignment through a proxy: a refused write throws.
-// `receiver`: the object written to, when the proxy is on its prototype chain.
-function proxySet(this: object, key: PropertyKey, value: unknown, receiver: unknown = this): void {
-  reflectSet(this, key, value, receiver, true);
+// Assignment through a proxy: a refused write throws, unless the VM says that sloppy code
+// makes it. `receiver`: the object written to, when the proxy is on its prototype chain.
+function proxySet(this: object, key: PropertyKey, value: unknown, receiver: unknown = this, strict = true): void {
+  reflectSet(this, key, value, receiver, strict);
 }
 __vela_native("setIntrinsic", 37, proxySet);
 

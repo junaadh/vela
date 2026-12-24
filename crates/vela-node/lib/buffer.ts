@@ -266,10 +266,12 @@ const kMaxAlignment = 2 ** 30;
 const kPoolAlignment = 64;
 
 Buffer.poolSize = 64 * 1024;
-// `poolOffset` is relative to `poolBase`, which is where the pool starts inside
+// The pool offset (`poolState[3]`) is relative to `poolBase`, which is where the pool starts inside
 // `allocPool`. The pool is over-allocated to be able to align it, so `poolBase`
 // is not necessarily 0.
-let poolSize: number, poolOffset: number, poolBase: number, allocPool: ArrayBuffer, allocBuffer: Buffer;
+let poolSize: number, poolBase: number, allocPool: ArrayBuffer, allocBuffer: Buffer;
+// Shared with the VM's direct `Buffer.concat`: `[allocPool, poolSize, poolBase, poolOffset]`.
+const poolState: [ArrayBuffer | undefined, number, number, number] = [undefined, 0, 0, 0];
 
 function createPool(): void {
   poolSize = Buffer.poolSize;
@@ -277,7 +279,10 @@ function createPool(): void {
   allocPool = allocBuffer.buffer;
   poolBase = TypedArrayPrototypeGetByteOffset(allocBuffer);
   markAsUntransferable(allocPool);
-  poolOffset = 0;
+  poolState[0] = allocPool;
+  poolState[1] = poolSize;
+  poolState[2] = poolBase;
+  poolState[3] = 0;
 }
 createPool();
 // Vela: Node makes the pool again when a startup snapshot it is building is deserialized;
@@ -285,9 +290,9 @@ createPool();
 
 function alignPool(): void {
   // Ensure aligned slices
-  if (poolOffset & 0x7) {
-    poolOffset |= 0x7;
-    poolOffset++;
+  if (poolState[3] & 0x7) {
+    poolState[3] |= 0x7;
+    poolState[3]++;
   }
 }
 
@@ -580,10 +585,10 @@ function allocate(size: number): Buffer {
     return new FastBuffer();
   }
   if (size < (Buffer.poolSize >>> 1)) {
-    if (size > (poolSize - poolOffset))
+    if (size > (poolSize - poolState[3]))
       createPool();
-    const b = new FastBuffer(allocPool, poolBase + poolOffset, size);
-    poolOffset += size;
+    const b = new FastBuffer(allocPool, poolBase + poolState[3], size);
+    poolState[3] += size;
     alignPool();
     return b;
   }
@@ -600,11 +605,11 @@ function allocateAligned(size: number, alignment: number): Buffer {
   if (alignment > kPoolAlignment || size >= (Buffer.poolSize >>> 1)) {
     return createUnsafeAlignedBuffer(size, alignment);
   }
-  poolOffset = (poolOffset + alignment - 1) & ~(alignment - 1);
-  if (size > (poolSize - poolOffset))
+  poolState[3] = (poolState[3] + alignment - 1) & ~(alignment - 1);
+  if (size > (poolSize - poolState[3]))
     createPool();
-  const b = new FastBuffer(allocPool, poolBase + poolOffset, size);
-  poolOffset += size;
+  const b = new FastBuffer(allocPool, poolBase + poolState[3], size);
+  poolState[3] += size;
   alignPool();
   return b;
 }
@@ -625,13 +630,13 @@ function fromStringFast(string: string, ops: EncodingOps): Buffer {
   if (length >= maxLength)
     return createFromString(string, ops, length);
 
-  if (length > (poolSize - poolOffset))
+  if (length > (poolSize - poolState[3]))
     createPool();
 
-  const actual = ops.write(allocBuffer, string, poolOffset, length);
-  const b = new FastBuffer(allocPool, poolBase + poolOffset, actual);
+  const actual = ops.write(allocBuffer, string, poolState[3], length);
+  const b = new FastBuffer(allocPool, poolBase + poolState[3], actual);
 
-  poolOffset += actual;
+  poolState[3] += actual;
   alignPool();
   return b;
 }
@@ -689,11 +694,11 @@ function fromArrayLike(obj: ArrayLike<number>): Buffer {
   if (length <= 0)
     return new FastBuffer();
   if (length < (Buffer.poolSize >>> 1)) {
-    if (length > (poolSize - poolOffset))
+    if (length > (poolSize - poolState[3]))
       createPool();
-    const b = new FastBuffer(allocPool, poolBase + poolOffset, length);
+    const b = new FastBuffer(allocPool, poolBase + poolState[3], length);
     TypedArrayPrototypeSet(b, obj, 0);
-    poolOffset += length;
+    poolState[3] += length;
     alignPool();
     return b;
   }
@@ -1086,6 +1091,16 @@ Buffer.prototype.equals = function equals(otherBuffer) {
 
   return len === 0 || _compare(this, otherBuffer) === 0;
 };
+
+internalBinding('vela_loop').setBufferDirects(
+  Buffer.prototype.equals,
+  Buffer.prototype.copy,
+  Buffer.concat,
+  Buffer,
+  FastBuffer,
+  FastBuffer.prototype,
+  poolState,
+);
 
 let INSPECT_MAX_BYTES = 50;
 // Override how buffers are presented by util.inspect().

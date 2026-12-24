@@ -614,6 +614,92 @@ impl Heap {
         Ok(())
     }
 
+    /// Appends `item` to group `key` of a plain `Map` (`Map.groupBy`), using SameValueZero
+    /// with `-0` normalized to `+0`.
+    pub(crate) fn map_group_add(
+        &mut self,
+        pool: Pool<'_>,
+        map: Val,
+        key: Val,
+        item: Val,
+    ) -> Result<(), RunError> {
+        let V::Object(obj_index) = map.unpack() else {
+            return Err(RunError::Fault(Fault::NotObject));
+        };
+        let store = self.slots.data[self.object(obj_index)?.start as usize];
+        let (index, record) = self.store(store)?;
+        let key = normalized(key);
+        if let Ok(at) = self.position(pool, index, record, key) {
+            let arr = self.element_at(index, at * 2 + 1);
+            return self.push_item(arr, item);
+        }
+        let arr = self.new_array_reserving(std::iter::once(item), 4)?;
+        self.collection_set(pool, store, key, arr)
+    }
+
+    /// [`Heap::map_group_add`] without allocating or comparing strings: for an existing
+    /// group whose array has room. `None`, with nothing done, otherwise.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn map_group_add_fast(&mut self, map: Val, key: Val, item: Val) -> Option<()> {
+        let obj_index = map.as_object()?;
+        let store = *self.slots.data.get(self.objects.get(obj_index)?.start as usize)?;
+        let index = store.as_array()?;
+        let record = self.stores.record_of(index)?;
+        let collection = self.stores.get(record);
+        let rec = *self.arrays.get(index)?;
+        let key = normalized(key);
+        let is_str = matches!(key.unpack(), V::Str(_));
+        let at = if collection.table.is_empty() {
+            let start = rec.start as usize;
+            let len = rec.len as usize;
+            let entries = self.slots.data.get(start..start + len)?;
+            let mut found = None;
+            let mut i = 0;
+            while i < len {
+                if *entries.get(i)? == key {
+                    found = Some((i / 2) as u32);
+                    break;
+                }
+                i += 2;
+            }
+            found?
+        } else if is_str {
+            let (memo_record, memo_bits, memo_at) = self.stores.memo;
+            if memo_record == record && memo_bits == key.raw_bits() {
+                memo_at
+            } else {
+                return None;
+            }
+        } else {
+            let seed = self.stores.seed;
+            let hash = match key.unpack() {
+                V::Num(n) if key.as_int().is_none() => {
+                    let h = mix(seed, n.to_bits());
+                    (h ^ h >> 32) as u32
+                }
+                _ => (key.raw_bits().wrapping_mul(seed | 1) >> 32) as u32,
+            };
+            let mask = collection.table.len().checked_sub(1)?;
+            let mut i = hash as usize & mask;
+            loop {
+                let place = *collection.table.get(i)?;
+                if place.at == EMPTY.at {
+                    return None;
+                }
+                if place.hash == hash {
+                    let entry = *self.slots.data.get((rec.start + place.at * 2) as usize)?;
+                    if entry == key {
+                        break place.at;
+                    }
+                }
+                i = (i + 1) & mask;
+            }
+        };
+        let arr = *self.slots.data.get((rec.start + at * 2 + 1) as usize)?;
+        self.push_fast(arr, item).map(|_| ())
+    }
+
     /// `delete(key)`: whether it was there. The entry becomes a hole.
     pub(crate) fn collection_delete(
         &mut self,

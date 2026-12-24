@@ -250,6 +250,16 @@ interface VelaInternalBindings {
     setUncaughtHandledHook(handled: () => void): void;
     uncaughtHandled(): void;
     setResourceDestroyHook(destroy: ((asyncId: number) => void) | undefined): void;
+    /** Registers `Buffer.prototype.equals`, `Buffer.prototype.copy` and `Buffer.concat` as VM directs. */
+    setBufferDirects(
+      equals: unknown,
+      copy: unknown,
+      concat: unknown,
+      bufferCtor: unknown,
+      fastBufferCtor: unknown,
+      fastBufferProto: unknown,
+      poolState: unknown,
+    ): void;
   };
 }
 declare function internalBinding<T extends keyof VelaInternalBindings>(binding: T): VelaInternalBindings[T];

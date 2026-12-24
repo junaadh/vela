@@ -1,0 +1,90 @@
+[
+  'at Object.rep (json_replacer_stacks.cjs:2:43)',
+  'at JSON.stringify (<anonymous>)',
+  'at S (json_replacer_stacks.cjs:3:38)',
+  'at Object.<anonymous> (json_replacer_stacks.cjs:5:13)'
+]
+[
+  'at Object.rep (json_replacer_stacks.cjs:2:43)',
+  'at JSON.stringify (<anonymous>)',
+  'at T (json_replacer_stacks.cjs:4:38)',
+  'at Object.<anonymous> (json_replacer_stacks.cjs:5:44)'
+]
+[
+  'at Object.rep (json_replacer_stacks.cjs:2:43)',
+  'at JSON.stringify (<anonymous>)',
+  'at T (json_replacer_stacks.cjs:4:38)',
+  'at Object.<anonymous> (json_replacer_stacks.cjs:5:75)'
+]
+[
+  'at JSON.stringify (<anonymous>)',
+  'at T (json_replacer_stacks.cjs:4:38)',
+  'at Object.<anonymous> (json_replacer_stacks.cjs:5:115)'
+]
+[
+  'at get a (json_replacer_stacks.cjs:6:33)',
+  'at JSON.stringify (<anonymous>)',
+  'at T (json_replacer_stacks.cjs:4:38)',
+  'at Object.<anonymous> (json_replacer_stacks.cjs:6:13)'
+]
+[
+  'at Object.toJSON (json_replacer_stacks.cjs:6:107)',
+  'at JSON.stringify (<anonymous>)',
+  'at T (json_replacer_stacks.cjs:4:38)',
+  'at Object.<anonymous> (json_replacer_stacks.cjs:6:81)'
+]
+[
+  "--> starting at object with constructor 'Object'",
+  "--- property 'x' closes the circle",
+  'at JSON.stringify (<anonymous>)',
+  'at T (json_replacer_stacks.cjs:4:38)'
+]
+Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'back' closes the circle
+Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'k1' -> object with constructor 'Object'
+    --- property 'back' closes the circle
+Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'k1' -> object with constructor 'Object'
+    |     property 'k2' -> object with constructor 'Object'
+    --- property 'back' closes the circle
+Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'k1' -> object with constructor 'Object'
+    |     property 'k2' -> object with constructor 'Object'
+    |     property 'k3' -> object with constructor 'Object'
+    --- property 'back' closes the circle
+Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'k1' -> object with constructor 'Object'
+    |     property 'k2' -> object with constructor 'Object'
+    |     ...
+    |     property 'k4' -> object with constructor 'Object'
+    --- property 'back' closes the circle
+quiet 1
+quiet
+quiet delete
+Cannot assign to read only property 'a' of object '#<Object>'
+'set' on proxy: trap returned falsish for property 'a'
+Function has non-object prototype '1' in instanceof check
+Function has non-object prototype 'a' in instanceof check
+Function has non-object prototype 'null' in instanceof check
+Function has non-object prototype 'undefined' in instanceof check
+Function has non-object prototype 'true' in instanceof check
+Function has non-object prototype 'Symbol(s)' in instanceof check
+Function has non-object prototype '2' in instanceof check
+Class extends value Symbol(q) is not a constructor or null
+Class extends value Symbol() is not a constructor or null
+Class extends value 5 is not a constructor or null
+inherited quiet undefined
+'set' on proxy: trap returned falsish for property 'z'
+Cannot assign to read only property 'a' of object '#<Object>'
+{"a":[1,{"b":[2,true]}]}
+-1422909188
+{"a":[1],"b":{"d":"x"}}
+367
+RangeError
+300 100

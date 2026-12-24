@@ -440,7 +440,7 @@ const SETTLED_ENTRIES: usize = 61;
 /// Arrays' iteration as the prelude defines it: `Array.prototype.values`, the prototype of
 /// the iterators it makes, their `next`, and `Symbol.iterator`.
 const ARRAY_VALUES: usize = 63;
-const ARRAY_ITERATOR_PROTO: usize = 64;
+pub(crate) const ARRAY_ITERATOR_PROTO: usize = 64;
 const ARRAY_ITERATOR_NEXT: usize = 65;
 const ITERATOR_SYMBOL: usize = 66;
 /// Sets' iteration as the prelude defines it: `Set.prototype`, `Set.prototype.values`,
@@ -502,7 +502,7 @@ const TO_PRIMITIVE_SYMBOL: usize = 97;
 const OBJECT_TO_STRING: usize = 98;
 pub(crate) const TO_PRIMITIVE_REST: usize = 99;
 /// The private symbols a wrapper object and a regular expression keep what they are under.
-const PRIMITIVE_SLOT: usize = 108;
+pub(crate) const PRIMITIVE_SLOT: usize = 108;
 const REGEXP_MATCHER: usize = 109;
 /// The prelude's `withHas` and `Symbol.unscopables`, for `with`.
 const WITH_HAS: usize = 110;
@@ -625,7 +625,16 @@ const ERROR_TO_STRING: usize = 133;
 const ARGUMENTS_TAG: usize = 134;
 /// `TypedArray[Symbol.species]` getter, for `TypedArray.prototype.slice`.
 pub(super) const TYPED_SPECIES_GETTER: usize = 135;
-const INTRINSICS: usize = 136;
+/// `JSON.rawJSON` brand, cycle error helper and `Object.keys`, for `Vm::json_stringify_replacer`.
+pub(crate) const IS_RAW_JSON_SLOT: usize = 136;
+pub(crate) const JSON_CIRCLE_ERROR: usize = 137;
+pub(crate) const OBJECT_KEYS: usize = 138;
+/// `Buffer`, `FastBuffer.prototype`, `FastBuffer` and `poolState`, for direct `Buffer` paths.
+pub(super) const BUFFER_CTOR: usize = 139;
+pub(super) const FAST_BUFFER_PROTO: usize = 140;
+pub(super) const FAST_BUFFER_CTOR: usize = 141;
+pub(super) const BUFFER_POOL_STATE: usize = 142;
+const INTRINSICS: usize = 143;
 /// The most bytes `concat_few` joins on the stack.
 const FEW: usize = 96;
 
@@ -1122,6 +1131,8 @@ pub(crate) struct Heap {
     pub(crate) promises: promise::Promises,
     /// Proxy records, indexed by `ObjectRec::proxy`.
     proxies: Vec<ProxyRec>,
+    /// Cached atoms for `"getOwnPropertyDescriptor"` and `"defineProperty"`.
+    proxy_set_traps: Option<[u32; 2]>,
     /// `setTimeout`'s schedule (see `timers`).
     pub(crate) timers: timers::Timers,
     /// Pending host calls that must not keep the event loop alive (`unref`'d handles).
@@ -1160,8 +1171,8 @@ pub(crate) struct Heap {
     pub(crate) atoms: Atoms,
     /// A computed key's units, kept for its capacity.
     key: Vec<u16>,
-    /// Reusable scratch buffers for `Heap::json_plain`.
-    json_buffers: json::JsonBuffers,
+    /// Reusable scratch buffers for `Heap::json_plain` and `Vm::json_stringify_replacer`.
+    pub(crate) json_buffers: json::JsonBuffers,
     /// The last one-byte string a pattern ran on, as bits, and its units widened for the
     /// pattern engine: a loop over one string's matches widens it once. Until the next
     /// collection, which may give its block to another string.
@@ -1394,6 +1405,7 @@ impl Heap {
         self.tasks.clear();
         self.promises.clear();
         self.proxies.clear();
+        self.proxy_set_traps = None;
         self.timers.clear();
         self.unref_host = 0;
         self.constructing = None;
@@ -2729,15 +2741,28 @@ impl Heap {
                     rec.atom = atom;
                     return Ok(atom);
                 }
-                if self.key_atoms.is_empty() {
-                    // No key is `UNINIT`.
-                    self.key_atoms.resize(1 << KEY_BITS, (Val::UNINIT.raw_bits(), 0));
+                self.remember_key(key, atom);
+                Ok(atom)
+            }
+            V::Num(_) | V::Bool(_) | V::Null | V::Undefined => {
+                if let Some(atom) = self.known_key(key) {
+                    return Ok(atom);
                 }
-                self.key_atoms[key_place(key)] = (key.raw_bits(), atom);
+                let atom = self.name_key(pool, key)?;
+                self.remember_key(key, atom);
                 Ok(atom)
             }
             _ => self.name_key(pool, key),
         }
+    }
+
+    /// Remembers `key -> atom` in `key_atoms` until the next collection.
+    fn remember_key(&mut self, key: Val, atom: u32) {
+        if self.key_atoms.is_empty() {
+            // No key is `UNINIT`.
+            self.key_atoms.resize(1 << KEY_BITS, (Val::UNINIT.raw_bits(), 0));
+        }
+        self.key_atoms[key_place(key)] = (key.raw_bits(), atom);
     }
 
     /// The call that converts `key`, an object: the result of the instruction that asks, or
@@ -2836,12 +2861,20 @@ impl Heap {
     }
 
     fn proxy_set(&mut self, pool: Pool<'_>, target: Val, atom: u32, value: Val) -> Result<Ic, RunError> {
+        if self.try_proxy_set_trapless(pool, target, atom, value)? {
+            return Ok(Ic::EMPTY);
+        }
         // OrdinarySet must retain the proxy as receiver even without a set trap.
         self.proxy_set_for(pool, target, atom, value, target)
     }
 
     /// The proxy's [[Set]], with `receiver` the object written to: the proxy itself, or one
     /// that has it on its prototype chain.
+    /// Whether `call` is the prelude's write to a proxy.
+    pub(crate) fn is_proxy_set(&self, call: &Pending) -> bool {
+        call.argc == 3 && call.function == self.intrinsics[PROXY_SET]
+    }
+
     fn proxy_set_for(&mut self, pool: Pool<'_>, proxy: Val, atom: u32, value: Val, receiver: Val) -> Result<Ic, RunError> {
         let prop = self.atom_to_val(pool, atom)?;
         self.pending = Some(Pending::call(self.intrinsics[PROXY_SET], proxy, &[prop, value, receiver]));
@@ -5549,7 +5582,7 @@ impl Heap {
     }
 
     /// Decimal string for array or string index `i`, without allocating a temporary `Vec`.
-    fn index_string(&mut self, i: usize) -> Result<Val, RunError> {
+    pub(crate) fn index_string(&mut self, i: usize) -> Result<Val, RunError> {
         let mut buf = [0u8; 32];
         let digits = integer(i as i64, &mut buf);
         self.alloc_bytes(digits)
@@ -6293,6 +6326,19 @@ impl Heap {
         })
     }
 
+    /// `value` in a message about a class or its prototype. V8 shows a function's source;
+    /// Vela has no source text for functions.
+    fn shown(&mut self, pool: Pool<'_>, value: Val) -> String {
+        let text = match value.unpack() {
+            V::Symbol(_) if self.symbol_description(value) == Val::UNDEFINED => return "Symbol()".into(),
+            V::Symbol(_) => return format!("Symbol({})", self.private_name(pool, value)),
+            V::Fn(_) | V::Closure(_) => return "function".into(),
+            V::Object(_) | V::Array(_) => return "[object Object]".into(),
+            _ => self.to_units(pool, value),
+        };
+        text.map(|units| String::from_utf16_lossy(&units)).unwrap_or_default()
+    }
+
     /// `class extends parent`: the object the new prototype inherits from, `null` for
     /// `extends null`; a `TypeError` when `parent` is not a constructor or its
     /// `prototype` is neither an object nor `null`.
@@ -6300,20 +6346,13 @@ impl Heap {
         if parent == Val::NULL {
             return Ok(Val::NULL);
         }
-        // V8 shows a function's source; Vela has no source text for functions.
-        let shown = |heap: &mut Self, value: Val| match value.unpack() {
-            V::Symbol(_) => "Symbol()".to_string(),
-            V::Fn(_) | V::Closure(_) => "function".to_string(),
-            V::Object(_) | V::Array(_) => "[object Object]".to_string(),
-            _ => heap.to_units(pool, value).map(|units| String::from_utf16_lossy(&units)).unwrap_or_default(),
-        };
         let callable = match parent.unpack() {
             V::Fn(_) | V::Closure(_) => self.constructible(pool, parent),
             V::Object(_) => self.constructor(parent).is_some(),
             _ => false,
         };
         if !callable {
-            let shown = shown(self, parent);
+            let shown = self.shown(pool, parent);
             return Err(RunError::Detailed {
                 fault: Fault::NotConstructor,
                 message: format!("Class extends value {shown} is not a constructor or null"),
@@ -6325,7 +6364,7 @@ impl Heap {
             V::Null => Ok(proto),
             V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_) => self.prototype_object(pool, proto),
             _ => {
-                let shown = shown(self, proto);
+                let shown = self.shown(pool, proto);
                 Err(RunError::Detailed {
                     fault: Fault::NotConstructor,
                     message: format!("Class extends value does not have valid prototype property {shown}"),
@@ -6349,7 +6388,7 @@ impl Heap {
         })
     }
 
-    /// The name of private symbol `name` (`#x`), for error messages.
+    /// The description of symbol `name` (`#x` for a private one), for error messages.
     fn private_name(&mut self, pool: Pool<'_>, name: Val) -> String {
         let description = self.symbol_description(name);
         self.to_units(pool, description).map(|units| String::from_utf16_lossy(&units)).unwrap_or_default()
@@ -7244,8 +7283,12 @@ impl Heap {
         let prototype = self.get(pool, class, PROTOTYPE)?;
         let target = match self.prototype_object(pool, prototype)?.unpack() {
             V::Object(index) => index,
-            V::Null => return Err(RunError::Fault(Fault::InstanceofNoPrototype)),
-            _ => return Err(RunError::Fault(Fault::InstanceofNoPrototype)),
+            _ => {
+                return Err(RunError::Detailed {
+                    fault: Fault::InstanceofNoPrototype,
+                    message: format!("Function has non-object prototype '{}' in instanceof check", self.shown(pool, prototype)),
+                });
+            }
         };
         // Where the left side's prototype chain starts: arrays at `Array.prototype`,
         // functions at their property object's prototype.

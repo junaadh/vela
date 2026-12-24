@@ -59,7 +59,7 @@ pub(crate) fn type_of(heap: &Heap, value: Val) -> usize {
 }
 
 const OBJECT: usize = 1;
-const FUNCTION: usize = 5;
+pub(crate) const FUNCTION: usize = 5;
 
 /// Whether `value` passes `test`; `None` when that takes a look at the object it is.
 #[inline(always)]

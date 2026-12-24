@@ -93,6 +93,9 @@ __vela_native("setIntrinsic", 131, sampleHelperState);
 __vela_native("setIntrinsic", 132, sampleHelperState.record);
 __vela_native("setIntrinsic", 133, Error.prototype.toString);
 __vela_native("setIntrinsic", 135, typedSpecies);
+__vela_native("setIntrinsic", 136, isRawJSONSlot);
+__vela_native("setIntrinsic", 137, jsonCircleError);
+__vela_native("setIntrinsic", 138, Object.keys);
 
 // The functions the VM can do itself, in the order of `ALL` in heap/direct.rs.
 const sampleResolving = resolvingFunctions(undefined);
@@ -359,5 +362,11 @@ const directFunctions: unknown[] = [
   Reflect.getPrototypeOf,
   TypedArray.prototype.fill,
   TypedArray.prototype.slice,
+  Object.is,
+  Object.getPrototypeOf,
+  Object.getOwnPropertySymbols,
+  Object.prototype.propertyIsEnumerable,
+  functionHasInstance,
+  Map.groupBy,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

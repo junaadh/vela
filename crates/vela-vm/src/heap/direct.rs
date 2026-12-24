@@ -2,15 +2,16 @@
 //! prelude's function, which does the same and the rest, is not entered.
 
 use super::{
-    ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, BUFFER_MAX_BYTES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, GLOBAL_OBJECT, HELPER_NEXT, HELPER_RETURN, HELPER_SLOT, HOLEY, ITERATED_SLOT, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, KIND_SLOT, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NEXT_INDEX_SLOT, NO_HOST, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_ACCESSOR_DESC, PLAIN_ARRAY_ITERATOR, PLAIN_DATA_DESC, PLAIN_DATE, PLAIN_ARGUMENTS, PLAIN_HELPER_STATE, PLAIN_ITER_RECORD, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_REF, PLAIN_WEAK_SET, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_REF_TARGET, WEAK_SET_STORE,
+    ARGUMENTS_TAG, ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, BUFFER_MAX_BYTES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, FROZEN, GLOBAL_OBJECT, HELPER_NEXT, HELPER_RETURN, HELPER_SLOT, HOLEY, ITERATED_SLOT, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, KIND_SLOT, LENGTH_FIXED, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NEXT_INDEX_SLOT, NO_HOST, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_ACCESSOR_DESC, PLAIN_ARRAY_ITERATOR, PLAIN_DATA_DESC, PLAIN_DATE, PLAIN_ARGUMENTS, PLAIN_HELPER_STATE, PLAIN_ITER_RECORD, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_REF, PLAIN_WEAK_SET, ReadonlyProp, SEALED, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_REF_TARGET, WEAK_SET_STORE,
     BOUND_ARROW_TEMPLATE, BOUND_CTOR_TEMPLATE, FUNCTION_PROTO,
     SPREADABLE_SYMBOL, STRING_ITERATOR, STRING_ITERATOR_NEXT, STRING_ITERATOR_PROTO, STRING_PROTO,
+    array_index, index_name,
 };
 use super::buffers::ElementKind;
 use super::collections::SetOp;
 use crate::shape;
 use crate::value::{
-    ADD, CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, POP, NEXT, PUSH, Pool, RETURN, S, SET, Short, SLICE, Units, V, VALUE, VALUE_OF, Val,
+    ADD, CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, POP, NEXT, PROTOTYPE, PUSH, Pool, RETURN, S, SET, Short, SLICE, Units, V, VALUE, VALUE_OF, Val,
     View, WRITABLE, strict_eq, to_number, units,
 };
 use crate::{Fault, RunError, native};
@@ -221,6 +222,21 @@ pub(crate) enum Direct {
     /// `TypedArray.prototype.fill` and `slice`.
     TypedFill,
     TypedSlice,
+    /// `Object.is`, `getPrototypeOf`, `getOwnPropertySymbols` and `propertyIsEnumerable`.
+    ObjectIs,
+    ObjectGetPrototypeOf,
+    ObjectGetOwnPropertySymbols,
+    PropertyIsEnumerable,
+    /// `Function.prototype[Symbol.hasInstance]`.
+    FunctionHasInstance,
+    /// `internalBinding('util').getProxyDetails`, `getOwnNonIndexProperties` and `internalBinding('types').isArgumentsObject`.
+    GetProxyDetails,
+    GetOwnNonIndexProperties,
+    IsArgumentsObject,
+    /// `Buffer.prototype.equals`, `Buffer.prototype.copy` and `Buffer.concat`.
+    BufferEquals,
+    BufferCopy,
+    BufferConcat,
     /// Every function with a native body: see `Vm::call_body`.
     Body,
 }
@@ -244,6 +260,7 @@ impl Direct {
                     | Direct::PromiseResolveFn
                     | Direct::PromiseRejectFn
                     | Direct::GeneratorNext
+                    | Direct::JsonStringify
             )
     }
 
@@ -276,16 +293,19 @@ pub(crate) enum Each {
     FindLast,
     FindLastIndex,
     GroupBy,
+    MapGroupBy,
     IterToArray,
     IterForEach,
     IterReduce,
     IterSome,
     IterEvery,
     IterFind,
+    /// Synthetic stack-trace frame for `JSON.stringify` with a replacer function.
+    JsonStringify,
 }
 
 impl Each {
-    pub(crate) const ALL: [Each; 25] = [
+    pub(crate) const ALL: [Each; 27] = [
         Each::Map,
         Each::Visit,
         Each::Filter,
@@ -305,13 +325,20 @@ impl Each {
         Each::FindLast,
         Each::FindLastIndex,
         Each::GroupBy,
+        Each::MapGroupBy,
         Each::IterToArray,
         Each::IterForEach,
         Each::IterReduce,
         Each::IterSome,
         Each::IterEvery,
         Each::IterFind,
+        Each::JsonStringify,
     ];
+
+    /// Whether it is `Object.groupBy` or `Map.groupBy`.
+    pub(crate) const fn is_group_by(self) -> bool {
+        matches!(self, Each::GroupBy | Each::MapGroupBy)
+    }
 
     /// Whether it walks an iterator helper chain (`Iterator.prototype.*`).
     pub(crate) const fn is_iter(self) -> bool {
@@ -383,18 +410,20 @@ impl Each {
             Each::FindLast => "Array.findLast",
             Each::FindLastIndex => "Array.findLastIndex",
             Each::GroupBy => "Object.groupBy",
+            Each::MapGroupBy => "Map.groupBy",
             Each::IterToArray => "Iterator.toArray",
             Each::IterForEach => "Iterator.forEach",
             Each::IterReduce => "Iterator.reduce",
             Each::IterSome => "Iterator.some",
             Each::IterEvery => "Iterator.every",
             Each::IterFind => "Iterator.find",
+            Each::JsonStringify => "JSON.stringify",
         }
     }
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 262] = [
+const ALL: [Direct; 274] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -657,6 +686,18 @@ const ALL: [Direct; 262] = [
     Direct::ReflectGetPrototypeOf,
     Direct::TypedFill,
     Direct::TypedSlice,
+    Direct::ObjectIs,
+    Direct::ObjectGetPrototypeOf,
+    Direct::ObjectGetOwnPropertySymbols,
+    Direct::PropertyIsEnumerable,
+    Direct::FunctionHasInstance,
+    Direct::Each(Each::MapGroupBy),
+    Direct::GetProxyDetails,
+    Direct::GetOwnNonIndexProperties,
+    Direct::IsArgumentsObject,
+    Direct::BufferEquals,
+    Direct::BufferCopy,
+    Direct::BufferConcat,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -701,6 +742,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239
     240 241 242 243 244 245 246 247 248 249 250 251 252 253 254
     255 256 257 258 259 260 261
+    262 263 264 265 266 267 268 269 270 271 272 273
 );
 
 /// `args` as the fields of a `Date`, when they are all numbers.
@@ -1154,6 +1196,40 @@ impl Heap {
             Direct::ReflectGetPrototypeOf => self.direct_reflect_get_prototype_of(pool, arg(0))?,
             Direct::TypedFill => return self.direct_typed_fill(pool, target, args),
             Direct::TypedSlice => return self.direct_typed_slice(pool, target, args),
+            Direct::ObjectIs => Some(Val::bool(self.same_value(pool, arg(0), arg(1)))),
+            Direct::ObjectGetPrototypeOf => {
+                let target = arg(0);
+                if matches!(target.unpack(), V::Undefined | V::Null | V::Uninit | V::Cell(_))
+                    || self.proxy_id(target).is_some()
+                {
+                    return Ok(None);
+                }
+                Some(self.prototype_of(pool, target)?)
+            }
+            Direct::ObjectGetOwnPropertySymbols => {
+                let target = arg(0);
+                if !matches!(target.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_))
+                    || self.proxy_id(target).is_some()
+                {
+                    return Ok(None);
+                }
+                if let V::Object(index) = target.unpack() {
+                    let shape = self.object(index)?.shape;
+                    if self.shapes.listing(shape).as_ref().is_some_and(|listing| listing.plain) {
+                        return self.new_array(std::iter::empty()).map(Some);
+                    }
+                }
+                let symbols = self.own_symbols(pool, target)?;
+                Some(self.new_array(symbols.into_iter())?)
+            }
+            Direct::PropertyIsEnumerable => self.property_is_enumerable(pool, target, arg(0))?,
+            Direct::FunctionHasInstance => self.direct_has_instance(pool, target, arg(0))?,
+            Direct::GetProxyDetails => self.proxy_id(arg(0)).is_none().then_some(Val::UNDEFINED),
+            Direct::GetOwnNonIndexProperties => self.direct_own_non_index_properties(pool, arg(0), arg(1))?,
+            Direct::IsArgumentsObject => self.direct_is_arguments(arg(0)),
+            Direct::BufferEquals => self.direct_buffer_equals(target, arg(0)),
+            Direct::BufferCopy => self.direct_buffer_copy(pool, target, args),
+            Direct::BufferConcat => return self.direct_buffer_concat(pool, args),
             Direct::StartsWith | Direct::EndsWith => match (target.unpack(), arg(0).unpack(), arg(1).unpack()) {
                 (V::Str(text), V::Str(part), V::Undefined) => {
                     let (text, part) = (units(pool, self, text), units(pool, self, part));
@@ -1387,7 +1463,7 @@ impl Heap {
 
     /// Whether what [Heap::check_array_iteration] found is still so.
     #[inline]
-    fn array_iteration_holds(&self) -> bool {
+    pub(crate) fn array_iteration_holds(&self) -> bool {
         let Some(known) = &self.array_iteration else {
             return false;
         };
@@ -3219,6 +3295,20 @@ impl Heap {
         out.finish(self).map(Some)
     }
 
+    /// A new, empty `Map` with `PLAIN_MAP`'s shape and a fresh stride-2 store.
+    pub(crate) fn new_map(&mut self) -> Result<Option<Val>, RunError> {
+        let made = self.intrinsics[PLAIN_MAP];
+        if !matches!(made.unpack(), V::Object(_)) {
+            return Ok(None);
+        }
+        let out = self.new_object(1)?;
+        let store = self.collection_new(2)?;
+        if !self.fill(out, made, &[store])? {
+            return Ok(None);
+        }
+        Ok(Some(out))
+    }
+
     /// Appends `item` to group `key` of the null-prototype object `groups` (`Object.groupBy`).
     pub(crate) fn group_add(&mut self, pool: Pool<'_>, groups: Val, key: Val, item: Val) -> Result<(), RunError> {
         let atom = self.key(pool, key)?;
@@ -3230,29 +3320,100 @@ impl Heap {
             let arr = self.slots.data[(rec.start + slot) as usize];
             return self.push_item(arr, item);
         }
-        let arr = self.new_array(std::iter::once(item))?;
-        self.define(pool, groups, atom, arr, shape::DATA)
+        let arr = self.new_array_reserving(std::iter::once(item), 4)?;
+        self.add_property(index, atom, arr, shape::DATA).map(drop)
+    }
+
+    /// [`Heap::group_add`] without allocating or interning: for an existing group whose
+    /// key is already cached and whose array has room. `None`, with nothing done, otherwise.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn group_add_fast(&mut self, groups: Val, key: Val, item: Val) -> Option<()> {
+        let atom = self.cheap_key(key)?;
+        let index = groups.as_object()?;
+        let rec = *self.objects.get(index)?;
+        let slot = self.shapes.peek_existing(rec.shape, atom)?;
+        let arr = *self.slots.data.get((rec.start + slot) as usize)?;
+        self.push_fast(arr, item).map(|_| ())
     }
 
     /// `Object.getOwnPropertyDescriptor(target, key)` for an ordinary, non-proxy,
-    /// non-typed-array object and a primitive key, when the property is not an `EXPORT`.
+    /// non-typed-array object or a plain array and a primitive key, when not an `EXPORT`.
     fn direct_own_descriptor(&mut self, pool: Pool<'_>, target: Val, key: Val) -> Result<Option<Val>, RunError> {
-        let V::Object(index) = target.unpack() else {
-            return Ok(None);
-        };
-        let rec = self.object(index)?;
-        // The global object's and host objects' properties are left to the prelude's reads.
-        if rec.proxy != NO_PROXY || rec.host != NO_HOST || self.is_global_object(target) {
-            return Ok(None);
-        }
         if matches!(key.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)) {
             return Ok(None);
         }
-        // Some of a sloppy function's `arguments` are its parameters.
-        if self.arguments_map(index)?.is_some() {
+        match target.unpack() {
+            V::Object(index) => {
+                let rec = self.object(index)?;
+                // The global object's and host objects' properties are left to the prelude's reads.
+                if rec.proxy != NO_PROXY || rec.host != NO_HOST || self.is_global_object(target) {
+                    return Ok(None);
+                }
+                // Some of a sloppy function's `arguments` are its parameters.
+                if self.arguments_map(index)?.is_some() {
+                    return Ok(None);
+                }
+                let atom = self.key(pool, key)?;
+                self.descriptor_on_object(index, atom)
+            }
+            V::Array(index) => {
+                let rec = self.array(index)?;
+                if let Some(i) = array_index(key) {
+                    if rec.flags & INDEX_PROPS != 0 {
+                        return Ok(None);
+                    }
+                    if i >= rec.len {
+                        return Ok(Some(Val::UNDEFINED));
+                    }
+                    let val = self.slots.data[(rec.start + i) as usize];
+                    if val == Val::HOLE {
+                        return Ok(Some(Val::UNDEFINED));
+                    }
+                    let writable = rec.flags & FROZEN == 0;
+                    let configurable = rec.flags & (SEALED | FROZEN) == 0;
+                    return self.data_descriptor(val, writable, true, configurable);
+                }
+                let atom = self.key(pool, key)?;
+                if atom == LENGTH {
+                    let writable = rec.flags & (FROZEN | LENGTH_FIXED) == 0;
+                    return self.data_descriptor(Val::num(f64::from(rec.len)), writable, false, false);
+                }
+                if let Some(i) = index_name(self.atoms.name(pool, atom)) {
+                    if rec.flags & INDEX_PROPS != 0 {
+                        return Ok(None);
+                    }
+                    if i >= rec.len {
+                        return Ok(Some(Val::UNDEFINED));
+                    }
+                    let val = self.slots.data[(rec.start + i) as usize];
+                    if val == Val::HOLE {
+                        return Ok(Some(Val::UNDEFINED));
+                    }
+                    let writable = rec.flags & FROZEN == 0;
+                    let configurable = rec.flags & (SEALED | FROZEN) == 0;
+                    return self.data_descriptor(val, writable, true, configurable);
+                }
+                if rec.props == NO_OBJECT {
+                    return Ok(Some(Val::UNDEFINED));
+                }
+                self.descriptor_on_object(rec.props, atom)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn data_descriptor(&mut self, value: Val, writable: bool, enumerable: bool, configurable: bool) -> Result<Option<Val>, RunError> {
+        let out = self.new_object(4)?;
+        let slots = [value, Val::bool(writable), Val::bool(enumerable), Val::bool(configurable)];
+        if !self.fill(out, self.intrinsics[PLAIN_DATA_DESC], &slots)? {
             return Ok(None);
         }
-        let atom = self.key(pool, key)?;
+        Ok(Some(out))
+    }
+
+    fn descriptor_on_object(&mut self, index: u32, atom: u32) -> Result<Option<Val>, RunError> {
+        let rec = self.object(index)?;
         let Some((slot, flags)) = self.shapes.property(rec.shape, atom) else {
             return Ok(Some(Val::UNDEFINED));
         };
@@ -3263,38 +3424,219 @@ impl Heap {
         if value == Val::UNINIT {
             return Ok(None);
         }
-        let (template, slots) = if flags & shape::ACCESSOR != 0 {
+        if flags & shape::ACCESSOR != 0 {
             let V::Array(pair) = value.unpack() else {
                 return Ok(None);
             };
             let elems = self.elements(pair);
             let get = elems.first().copied().unwrap_or(Val::UNDEFINED);
             let set = elems.get(1).copied().unwrap_or(Val::UNDEFINED);
-            (
-                self.intrinsics[PLAIN_ACCESSOR_DESC],
-                [
-                    get,
-                    set,
-                    Val::bool(flags & shape::ENUMERABLE != 0),
-                    Val::bool(flags & shape::CONFIGURABLE != 0),
-                ],
-            )
-        } else {
-            (
-                self.intrinsics[PLAIN_DATA_DESC],
-                [
-                    value,
-                    Val::bool(flags & shape::WRITABLE != 0),
-                    Val::bool(flags & shape::ENUMERABLE != 0),
-                    Val::bool(flags & shape::CONFIGURABLE != 0),
-                ],
-            )
-        };
-        let out = self.new_object(4)?;
-        if !self.fill(out, template, &slots)? {
+            let slots = [get, set, Val::bool(flags & shape::ENUMERABLE != 0), Val::bool(flags & shape::CONFIGURABLE != 0)];
+            let out = self.new_object(4)?;
+            if !self.fill(out, self.intrinsics[PLAIN_ACCESSOR_DESC], &slots)? {
+                return Ok(None);
+            }
+            return Ok(Some(out));
+        }
+        self.data_descriptor(
+            value,
+            flags & shape::WRITABLE != 0,
+            flags & shape::ENUMERABLE != 0,
+            flags & shape::CONFIGURABLE != 0,
+        )
+    }
+
+    fn property_is_enumerable(&mut self, pool: Pool<'_>, target: Val, key: Val) -> Result<Option<Val>, RunError> {
+        let plain = matches!(target.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_))
+            && matches!(key.unpack(), V::Str(_) | V::Symbol(_) | V::Num(_))
+            && self.proxy_id(target).is_none();
+        if !plain {
             return Ok(None);
         }
-        Ok(Some(out))
+        let atom = self.key(pool, key)?;
+        Ok(Some(Val::bool(self.own_flags(pool, target, atom)?.is_some_and(|flags| flags & shape::ENUMERABLE != 0))))
+    }
+
+    /// `Function.prototype[Symbol.hasInstance](value)` for a non-proxy, non-bound
+    /// callable whose `prototype` is a plain data object and whose chain has no proxies.
+    fn direct_has_instance(&mut self, pool: Pool<'_>, target: Val, value: Val) -> Result<Option<Val>, RunError> {
+        if self.proxy_id(target).is_some() {
+            return Ok(None);
+        }
+        let callable = self.constructor(target).is_some() || matches!(target.unpack(), V::Fn(_) | V::Closure(_));
+        if !callable {
+            return Ok(Some(Val::FALSE));
+        }
+        if matches!(target.unpack(), V::Fn(_) | V::Closure(_)) && self.function_props(target).is_none() {
+            return Ok(None);
+        }
+        // A bound function asks its target.
+        if self.bound_parts(pool, target).is_some() {
+            return Ok(None);
+        }
+        let ReadonlyProp::Value(proto) = self.readonly_prop(target, PROTOTYPE) else {
+            return Ok(None);
+        };
+        let V::Object(proto_idx) = proto.unpack() else {
+            return Ok(None);
+        };
+        let mut current = match value.unpack() {
+            V::Object(index) => {
+                let rec = self.object(index)?;
+                if rec.proxy != NO_PROXY {
+                    return Ok(None);
+                }
+                self.shapes.proto(rec.shape)
+            }
+            V::Array(index) => match self.array_proto(index)?.unpack() {
+                V::Object(proto) => proto,
+                V::Null => shape::NO_PROTO,
+                _ => return Ok(None),
+            },
+            V::Fn(_) | V::Closure(_) => {
+                if self.proxy_id(value).is_some() {
+                    return Ok(None);
+                }
+                let Some(props) = self.function_props(value) else {
+                    return Ok(None);
+                };
+                self.shapes.proto(self.object(props)?.shape)
+            }
+            _ => return Ok(Some(Val::FALSE)),
+        };
+        while current != shape::NO_PROTO {
+            if current == proto_idx {
+                return Ok(Some(Val::TRUE));
+            }
+            let rec = self.object(current)?;
+            if rec.proxy != NO_PROXY {
+                return Ok(None);
+            }
+            current = self.shapes.proto(rec.shape);
+        }
+        Ok(Some(Val::FALSE))
+    }
+
+    /// `internalBinding('types').isArgumentsObject(value)` for non-proxy values.
+    fn direct_is_arguments(&self, value: Val) -> Option<Val> {
+        if self.proxy_id(value).is_some() {
+            return None;
+        }
+        let atom = self.intrinsic_symbol_atom(ARGUMENTS_TAG)?;
+        let is_args = match value.unpack() {
+            V::Object(index) => self.shapes.peek(self.objects.get(index)?.shape, atom).is_some(),
+            V::Array(index) => {
+                let props = self.arrays.get(index)?.props;
+                props != NO_OBJECT && self.shapes.peek(self.objects.get(props)?.shape, atom).is_some()
+            }
+            V::Fn(_) | V::Closure(_) => self
+                .function_props(value)
+                .and_then(|props| self.objects.get(props))
+                .is_some_and(|rec| self.shapes.peek(rec.shape, atom).is_some()),
+            _ => false,
+        };
+        Some(Val::bool(is_args))
+    }
+
+    /// `internalBinding('util').getOwnNonIndexProperties(object, filter)` for a non-proxy
+    /// array or object without `EXPORT` properties.
+    fn direct_own_non_index_properties(&mut self, pool: Pool<'_>, target: Val, filter_val: Val) -> Result<Option<Val>, RunError> {
+        let filter = match filter_val.unpack() {
+            V::Undefined => 0u32,
+            V::Num(n) => native::to_uint32(n),
+            _ => return Ok(None),
+        };
+        let matches_filter = |flags: u8| {
+            (filter & 1 == 0 || flags & shape::WRITABLE != 0)
+                && (filter & 2 == 0 || flags & shape::ENUMERABLE != 0)
+                && (filter & 4 == 0 || flags & shape::CONFIGURABLE != 0)
+        };
+        let skip_strings = filter & 8 != 0;
+        let skip_symbols = filter & 16 != 0;
+        match target.unpack() {
+            V::Array(index) => {
+                let rec = self.array(index)?;
+                let len_flags = if rec.flags & (FROZEN | LENGTH_FIXED) != 0 { 0 } else { shape::WRITABLE };
+                let include_length = !skip_strings && matches_filter(len_flags);
+                if rec.props == NO_OBJECT {
+                    return if include_length {
+                        let len_str = self.alloc_bytes(b"length")?;
+                        self.new_array(std::iter::once(len_str)).map(Some)
+                    } else {
+                        self.new_array(std::iter::empty()).map(Some)
+                    };
+                }
+                let mut keys = Vec::new();
+                if include_length {
+                    keys.push(self.alloc_bytes(b"length")?);
+                }
+                let props_shape = self.object(rec.props)?.shape;
+                if !self.collect_non_index_keys(pool, props_shape, skip_strings, skip_symbols, matches_filter, &mut keys)? {
+                    return Ok(None);
+                }
+                self.new_array(keys.into_iter()).map(Some)
+            }
+            V::Object(index) => {
+                let rec = self.object(index)?;
+                if rec.proxy != NO_PROXY || self.is_global_object(target) {
+                    return Ok(None);
+                }
+                let mut keys = Vec::new();
+                if !self.collect_non_index_keys(pool, rec.shape, skip_strings, skip_symbols, matches_filter, &mut keys)? {
+                    return Ok(None);
+                }
+                self.new_array(keys.into_iter()).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn collect_non_index_keys(
+        &mut self,
+        pool: Pool<'_>,
+        shape: u32,
+        skip_strings: bool,
+        skip_symbols: bool,
+        matches_filter: impl Fn(u8) -> bool,
+        keys: &mut Vec<Val>,
+    ) -> Result<bool, RunError> {
+        let properties = self.shapes.properties(shape);
+        if !skip_strings {
+            let mut buf = Vec::new();
+            for &(atom, flags) in &properties {
+                if self.is_symbol_atom(atom) {
+                    continue;
+                }
+                if flags & shape::EXPORT != 0 {
+                    return Ok(false);
+                }
+                if index_name(self.atoms.name(pool, atom)).is_some() {
+                    continue;
+                }
+                if matches_filter(flags) {
+                    buf.clear();
+                    buf.extend_from_slice(self.atoms.name(pool, atom));
+                    keys.push(self.alloc_str(&buf)?);
+                }
+            }
+        }
+        if !skip_symbols {
+            for &(atom, flags) in &properties {
+                if self.is_private_atom(atom) {
+                    continue;
+                }
+                let Some(sym) = self.atom_symbol(atom) else {
+                    continue;
+                };
+                if flags & shape::EXPORT != 0 {
+                    return Ok(false);
+                }
+                if matches_filter(flags) {
+                    keys.push(sym);
+                }
+            }
+        }
+        Ok(true)
     }
 
     /// `String.prototype.lastIndexOf(searchString, position)` on a primitive string.
@@ -3401,13 +3743,10 @@ impl Heap {
         self.shift_element(index).map(Some)
     }
 
-    /// `Reflect.get(target, key, receiver)` on an ordinary non-proxy, non-host object with
-    /// a primitive key, matching receiver (or omitted), and no accessors/exports on the path.
+    /// `Reflect.get(target, key, receiver)` on an ordinary non-proxy, non-host object or
+    /// plain array with a primitive key, matching receiver (or omitted), and no accessors/exports on the path.
     fn direct_reflect_get(&mut self, pool: Pool<'_>, args: &[Val]) -> Result<Option<Val>, RunError> {
         let target = args.first().copied().unwrap_or(Val::UNDEFINED);
-        let V::Object(index) = target.unpack() else {
-            return Ok(None);
-        };
         if args.len() >= 3 && args[2] != target {
             return Ok(None);
         }
@@ -3415,11 +3754,58 @@ impl Heap {
         if !is_primitive_key(key) {
             return Ok(None);
         }
-        if !self.reflect_plain(index)? {
-            return Ok(None);
-        }
-        let atom = self.key(pool, key)?;
-        let mut holder = index;
+        let (atom, mut holder) = match target.unpack() {
+            V::Object(index) => {
+                if !self.reflect_plain(index)? {
+                    return Ok(None);
+                }
+                (self.key(pool, key)?, index)
+            }
+            V::Array(index) => {
+                let rec = self.array(index)?;
+                if let Some(i) = array_index(key) {
+                    if rec.flags & INDEX_PROPS != 0 {
+                        return Ok(None);
+                    }
+                    if i < rec.len {
+                        let val = self.slots.data[(rec.start + i) as usize];
+                        if val != Val::HOLE {
+                            return Ok(Some(val));
+                        }
+                    } else if !self.proto_indices && rec.flags & CUSTOM_PROTO == 0 {
+                        return Ok(Some(Val::UNDEFINED));
+                    }
+                    return Ok(None);
+                }
+                let atom = self.key(pool, key)?;
+                if atom == LENGTH {
+                    return Ok(Some(Val::num(f64::from(rec.len))));
+                }
+                if index_name(self.atoms.name(pool, atom)).is_some() {
+                    return Ok(None);
+                }
+                if rec.props != NO_OBJECT {
+                    let props = self.object(rec.props)?;
+                    if let Some((slot, flags)) = self.shapes.property(props.shape, atom) {
+                        if flags & (shape::ACCESSOR | shape::EXPORT) != 0 {
+                            return Ok(None);
+                        }
+                        let val = self.slots.data[(props.start + slot) as usize];
+                        if val == Val::UNINIT {
+                            return Ok(None);
+                        }
+                        return Ok(Some(val));
+                    }
+                }
+                let proto = match self.array_proto(index)?.unpack() {
+                    V::Object(proto) => proto,
+                    V::Null => shape::NO_PROTO,
+                    _ => return Ok(None),
+                };
+                (atom, proto)
+            }
+            _ => return Ok(None),
+        };
         while holder != shape::NO_PROTO {
             let rec = self.object(holder)?;
             if self.callable_protos.contains_key(&holder) || !self.reflect_plain(holder)? {
@@ -3453,6 +3839,11 @@ impl Heap {
         let key = args.get(1).copied().unwrap_or(Val::UNDEFINED);
         if !is_primitive_key(key) {
             return Ok(None);
+        }
+        if self.object(index)?.proxy != NO_PROXY {
+            let value = args.get(2).copied().unwrap_or(Val::UNDEFINED);
+            let atom = self.key(pool, key)?;
+            return Ok(self.try_proxy_set_trapless(pool, target, atom, value)?.then_some(Val::TRUE));
         }
         if target == self.intrinsics[ARRAY_PROTO] || target == self.intrinsics[OBJECT_PROTO] || !self.reflect_plain(index)? {
             return Ok(None);
@@ -3554,6 +3945,117 @@ impl Heap {
             && !self.is_global_object(value)
             && self.constructor(value).is_none()
             && self.arguments_map(index)?.is_none())
+    }
+
+    /// Atoms for `"set"`, `"getOwnPropertyDescriptor"`, and `"defineProperty"`, cached per heap.
+    fn proxy_set_trap_atoms(&mut self, pool: Pool<'_>) -> [u32; 3] {
+        let [gopd, def] = match self.proxy_set_traps {
+            Some(atoms) => atoms,
+            None => {
+                const GOPD: &[u16] = &[
+                    b'g' as u16, b'e' as u16, b't' as u16, b'O' as u16, b'w' as u16, b'n' as u16,
+                    b'P' as u16, b'r' as u16, b'o' as u16, b'p' as u16, b'e' as u16, b'r' as u16,
+                    b't' as u16, b'y' as u16, b'D' as u16, b'e' as u16, b's' as u16, b'c' as u16,
+                    b'r' as u16, b'i' as u16, b'p' as u16, b't' as u16, b'o' as u16, b'r' as u16,
+                ];
+                const DEF: &[u16] = &[
+                    b'd' as u16, b'e' as u16, b'f' as u16, b'i' as u16, b'n' as u16, b'e' as u16,
+                    b'P' as u16, b'r' as u16, b'o' as u16, b'p' as u16, b'e' as u16, b'r' as u16,
+                    b't' as u16, b'y' as u16,
+                ];
+                let atoms = [self.atom(pool, GOPD), self.atom(pool, DEF)];
+                self.proxy_set_traps = Some(atoms);
+                atoms
+            }
+        };
+        [SET, gopd, def]
+    }
+
+    /// Direct `[[Set]]` on a non-revoked ordinary `Proxy` whose plain handler has none of
+    /// `set`, `getOwnPropertyDescriptor`, or `defineProperty` on its prototype chain,
+    /// targeting a plain ordinary object. Returns `Ok(true)` when written, or `Ok(false)`
+    /// with nothing changed when the prelude must handle it.
+    pub(super) fn try_proxy_set_trapless(
+        &mut self,
+        pool: Pool<'_>,
+        proxy: Val,
+        atom: u32,
+        value: Val,
+    ) -> Result<bool, RunError> {
+        if self.private_atoms.contains(&atom) {
+            return Ok(false);
+        }
+        let V::Object(proxy_idx) = proxy.unpack() else {
+            return Ok(false);
+        };
+        let proxy_id = self.object(proxy_idx)?.proxy;
+        if proxy_id == NO_PROXY {
+            return Ok(false);
+        }
+        let Some(&proxy_rec) = self.proxies.get(proxy_id as usize) else {
+            return Ok(false);
+        };
+        if proxy_rec.revoked {
+            return Ok(false);
+        }
+        let (target, handler) = (proxy_rec.target, proxy_rec.handler);
+        let V::Object(target_idx) = target.unpack() else {
+            return Ok(false);
+        };
+        if target == self.intrinsics[ARRAY_PROTO]
+            || target == self.intrinsics[OBJECT_PROTO]
+            || self.callable_protos.contains_key(&target_idx)
+            || !self.reflect_plain(target_idx)?
+        {
+            return Ok(false);
+        }
+        let V::Object(handler_idx) = handler.unpack() else {
+            return Ok(false);
+        };
+        if handler == self.intrinsics[ARRAY_PROTO] {
+            return Ok(false);
+        }
+        let traps = self.proxy_set_trap_atoms(pool);
+        let mut holder = handler_idx;
+        while holder != shape::NO_PROTO {
+            if self.callable_protos.contains_key(&holder) || !self.reflect_plain(holder)? {
+                return Ok(false);
+            }
+            let shape = self.object(holder)?.shape;
+            for trap_atom in traps {
+                if self.shapes.property(shape, trap_atom).is_some() {
+                    return Ok(false);
+                }
+            }
+            holder = self.shapes.proto(shape);
+        }
+        let target_rec = self.object(target_idx)?;
+        if let Some((slot, flags)) = self.shapes.property(target_rec.shape, atom) {
+            if flags & (shape::ACCESSOR | shape::EXPORT) != 0 || flags & shape::WRITABLE == 0 {
+                return Ok(false);
+            }
+            self.slots.data[(target_rec.start + slot) as usize] = value;
+            return Ok(true);
+        }
+        let mut proto_holder = self.shapes.proto(target_rec.shape);
+        while proto_holder != shape::NO_PROTO {
+            if self.callable_protos.contains_key(&proto_holder) || !self.reflect_plain(proto_holder)? {
+                return Ok(false);
+            }
+            let proto = self.object(proto_holder)?;
+            if let Some((_, flags)) = self.shapes.property(proto.shape, atom) {
+                if flags & (shape::ACCESSOR | shape::EXPORT) != 0 || flags & shape::WRITABLE == 0 {
+                    return Ok(false);
+                }
+                break;
+            }
+            proto_holder = self.shapes.proto(proto.shape);
+        }
+        if !self.shapes.extensible(target_rec.shape) {
+            return Ok(false);
+        }
+        self.add_own(pool, target_idx, atom, value, shape::DATA)?;
+        Ok(true)
     }
 
     /// Whether the iterator helper intrinsics are registered.
