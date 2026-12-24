@@ -1,0 +1,177 @@
+none 0 ["self"] ["self"] ["self"] ["self"] ["bound none",0,"bound bound none",0,false] [null] false
+none 1 ["self"] ["self"] ["self"] ["self"] ["bound none",0,"bound bound none",0,false] [null] false
+none 2 ["self"] ["self"] ["self"] ["self"] ["bound none",0,"bound bound none",0,false] [null] false
+none 4 ["self"] ["self"] ["self"] ["self"] ["bound none",0,"bound bound none",0,false] [null] false
+two 0 ["self",null,null] ["self","p",null] ["self","p","q"] ["self","x","p"] ["bound two",2,"bound bound two",1,false] [null,"n",null] false
+two 1 ["self",1,null] ["self",1,"p"] ["self",1,"p"] ["self",1,"x"] ["bound two",1,"bound bound two",0,false] [null,1,"n"] false
+two 2 ["self",1,2] ["self",1,2] ["self",1,2] ["self",1,2] ["bound two",0,"bound bound two",0,false] [null,1,2] false
+two 4 ["self",1,2] ["self",1,2] ["self",1,2] ["self",1,2] ["bound two",0,"bound bound two",0,false] [null,1,2] false
+rest 0 ["self",null,[]] ["self","p",[]] ["self","p",["q","r"]] ["self","x",["p"]] ["bound rest",1,"bound bound rest",0,false] [null,"n",[]] false
+rest 1 ["self",1,[]] ["self",1,["p"]] ["self",1,["p","q","r"]] ["self",1,["x","p"]] ["bound rest",0,"bound bound rest",0,false] [null,1,["n"]] false
+rest 2 ["self",1,[2]] ["self",1,[2,"p"]] ["self",1,[2,"p","q","r"]] ["self",1,[2,"x","p"]] ["bound rest",0,"bound bound rest",0,false] [null,1,[2,"n"]] false
+rest 4 ["self",1,[2,3,4]] ["self",1,[2,3,4,"p"]] ["self",1,[2,3,4,"p","q","r"]] ["self",1,[2,3,4,"x","p"]] ["bound rest",0,"bound bound rest",0,false] [null,1,[2,3,4,"n"]] false
+args 0 [0] [1,"p"] [3,"p","q","r"] [2,"x","p"] ["bound args",1,"bound bound args",0,false] [1,"n"] false
+args 1 [1,1] [2,1,"p"] [4,1,"p","q","r"] [3,1,"x","p"] ["bound args",0,"bound bound args",0,false] [2,1,"n"] false
+args 2 [2,1,2] [3,1,2,"p"] [5,1,2,"p","q","r"] [4,1,2,"x","p"] ["bound args",0,"bound bound args",0,false] [3,1,2,"n"] false
+args 4 [4,1,2,3,4] [5,1,2,3,4,"p"] [7,1,2,3,4,"p","q","r"] [6,1,2,3,4,"x","p"] ["bound args",0,"bound bound args",0,false] [5,1,2,3,4,"n"] false
+dflt 0 [null,"b",null] ["p","b","p"] ["p","q","r"] ["x","p","x"] ["bound dflt",1,"bound bound dflt",0,false] ["n","b","n"] false
+dflt 1 [1,"b",1] [1,"p",1] [1,"p","q"] [1,"x","p"] ["bound dflt",0,"bound bound dflt",0,false] [1,"n",1] false
+dflt 2 [1,2,1] [1,2,"p"] [1,2,"p"] [1,2,"x"] ["bound dflt",0,"bound bound dflt",0,false] [1,2,"n"] false
+dflt 4 [1,2,3] [1,2,3] [1,2,3] [1,2,3] ["bound dflt",0,"bound bound dflt",0,false] [1,2,3] false
+captured 0 [[null,null,"self"]] [["p",null,"self"]] [["p","q","self"]] [["x","p","self"]] ["bound captured",2,"bound bound captured",1,false] [["n",null,null]] false
+captured 1 [[1,null,"self"]] [[1,"p","self"]] [[1,"p","self"]] [[1,"x","self"]] ["bound captured",1,"bound bound captured",0,false] [[1,"n",null]] false
+captured 2 [[1,2,"self"]] [[1,2,"self"]] [[1,2,"self"]] [[1,2,"self"]] ["bound captured",0,"bound bound captured",0,false] [[1,2,null]] false
+captured 4 [[1,2,"self"]] [[1,2,"self"]] [[1,2,"self"]] [[1,2,"self"]] ["bound captured",0,"bound bound captured",0,false] [[1,2,null]] false
+arrow 0 [null,null,null] ["p",null,null] ["p","q","r"] ["x","p",null] ["bound arrow",3,"bound bound arrow",2,false] TypeError: b is not a constructor TypeError: b is not a constructor
+arrow 1 [1,null,null] [1,"p",null] [1,"p","q"] [1,"x","p"] ["bound arrow",2,"bound bound arrow",1,false] TypeError: b is not a constructor TypeError: b is not a constructor
+arrow 2 [1,2,null] [1,2,"p"] [1,2,"p"] [1,2,"x"] ["bound arrow",1,"bound bound arrow",0,false] TypeError: b is not a constructor TypeError: b is not a constructor
+arrow 4 [1,2,3] [1,2,3] [1,2,3] [1,2,3] ["bound arrow",0,"bound bound arrow",0,false] TypeError: b is not a constructor TypeError: b is not a constructor
+C 0 TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' ["bound C",2,"bound bound C",1,false] {"a":"n","nt":true} true
+C 1 TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' ["bound C",1,"bound bound C",0,false] {"a":1,"b":"n","nt":true} true
+C 2 TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' ["bound C",0,"bound bound C",0,false] {"a":1,"b":2,"nt":true} true
+C 4 TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' ["bound C",0,"bound bound C",0,false] {"a":1,"b":2,"nt":true} true
+D 0 TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' ["bound D",0,"bound bound D",0,true] {"a":"n","nt":false,"d":1} true
+D 1 TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' ["bound D",0,"bound bound D",0,true] {"a":1,"b":"n","nt":false,"d":1} true
+D 2 TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' ["bound D",0,"bound bound D",0,true] {"a":1,"b":2,"nt":false,"d":1} true
+D 4 TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' ["bound D",0,"bound bound D",0,true] {"a":1,"b":2,"nt":false,"d":1} true
+sloppy 0 "object" "object" "object" "object" ["bound sloppy",0,"bound bound sloppy",0,false] {} true
+sloppy 1 "object" "object" "object" "object" ["bound sloppy",0,"bound bound sloppy",0,false] {} true
+sloppy 2 "object" "object" "object" "object" ["bound sloppy",0,"bound bound sloppy",0,false] {} true
+sloppy 4 "object" "object" "object" "object" ["bound sloppy",0,"bound bound sloppy",0,false] {} true
+ 0 [null,2] ["p",2] ["p",2] ["x",2] ["bound ",1,"bound bound ",0,false] TypeError: b is not a constructor TypeError: b is not a constructor
+ 1 [1,2] [1,2] [1,2] [1,2] ["bound ",0,"bound bound ",0,false] TypeError: b is not a constructor TypeError: b is not a constructor
+ 2 [1,2] [1,2] [1,2] [1,2] ["bound ",0,"bound bound ",0,false] TypeError: b is not a constructor TypeError: b is not a constructor
+ 4 [1,2] [1,2] [1,2] [1,2] ["bound ",0,"bound bound ",0,false] TypeError: b is not a constructor TypeError: b is not a constructor
+none 0 ["self"] ["self"] ["self"] ["self"] ["bound none",0,"bound bound none",0,false] [null] false
+none 1 ["self"] ["self"] ["self"] ["self"] ["bound none",0,"bound bound none",0,false] [null] false
+none 2 ["self"] ["self"] ["self"] ["self"] ["bound none",0,"bound bound none",0,false] [null] false
+none 4 ["self"] ["self"] ["self"] ["self"] ["bound none",0,"bound bound none",0,false] [null] false
+two 0 ["self",null,null] ["self","p",null] ["self","p","q"] ["self","x","p"] ["bound two",2,"bound bound two",1,false] [null,"n",null] false
+two 1 ["self",1,null] ["self",1,"p"] ["self",1,"p"] ["self",1,"x"] ["bound two",1,"bound bound two",0,false] [null,1,"n"] false
+two 2 ["self",1,2] ["self",1,2] ["self",1,2] ["self",1,2] ["bound two",0,"bound bound two",0,false] [null,1,2] false
+two 4 ["self",1,2] ["self",1,2] ["self",1,2] ["self",1,2] ["bound two",0,"bound bound two",0,false] [null,1,2] false
+rest 0 ["self",null,[]] ["self","p",[]] ["self","p",["q","r"]] ["self","x",["p"]] ["bound rest",1,"bound bound rest",0,false] [null,"n",[]] false
+rest 1 ["self",1,[]] ["self",1,["p"]] ["self",1,["p","q","r"]] ["self",1,["x","p"]] ["bound rest",0,"bound bound rest",0,false] [null,1,["n"]] false
+rest 2 ["self",1,[2]] ["self",1,[2,"p"]] ["self",1,[2,"p","q","r"]] ["self",1,[2,"x","p"]] ["bound rest",0,"bound bound rest",0,false] [null,1,[2,"n"]] false
+rest 4 ["self",1,[2,3,4]] ["self",1,[2,3,4,"p"]] ["self",1,[2,3,4,"p","q","r"]] ["self",1,[2,3,4,"x","p"]] ["bound rest",0,"bound bound rest",0,false] [null,1,[2,3,4,"n"]] false
+args 0 [0] [1,"p"] [3,"p","q","r"] [2,"x","p"] ["bound args",1,"bound bound args",0,false] [1,"n"] false
+args 1 [1,1] [2,1,"p"] [4,1,"p","q","r"] [3,1,"x","p"] ["bound args",0,"bound bound args",0,false] [2,1,"n"] false
+args 2 [2,1,2] [3,1,2,"p"] [5,1,2,"p","q","r"] [4,1,2,"x","p"] ["bound args",0,"bound bound args",0,false] [3,1,2,"n"] false
+args 4 [4,1,2,3,4] [5,1,2,3,4,"p"] [7,1,2,3,4,"p","q","r"] [6,1,2,3,4,"x","p"] ["bound args",0,"bound bound args",0,false] [5,1,2,3,4,"n"] false
+dflt 0 [null,"b",null] ["p","b","p"] ["p","q","r"] ["x","p","x"] ["bound dflt",1,"bound bound dflt",0,false] ["n","b","n"] false
+dflt 1 [1,"b",1] [1,"p",1] [1,"p","q"] [1,"x","p"] ["bound dflt",0,"bound bound dflt",0,false] [1,"n",1] false
+dflt 2 [1,2,1] [1,2,"p"] [1,2,"p"] [1,2,"x"] ["bound dflt",0,"bound bound dflt",0,false] [1,2,"n"] false
+dflt 4 [1,2,3] [1,2,3] [1,2,3] [1,2,3] ["bound dflt",0,"bound bound dflt",0,false] [1,2,3] false
+captured 0 [[null,null,"self"]] [["p",null,"self"]] [["p","q","self"]] [["x","p","self"]] ["bound captured",2,"bound bound captured",1,false] [["n",null,null]] false
+captured 1 [[1,null,"self"]] [[1,"p","self"]] [[1,"p","self"]] [[1,"x","self"]] ["bound captured",1,"bound bound captured",0,false] [[1,"n",null]] false
+captured 2 [[1,2,"self"]] [[1,2,"self"]] [[1,2,"self"]] [[1,2,"self"]] ["bound captured",0,"bound bound captured",0,false] [[1,2,null]] false
+captured 4 [[1,2,"self"]] [[1,2,"self"]] [[1,2,"self"]] [[1,2,"self"]] ["bound captured",0,"bound bound captured",0,false] [[1,2,null]] false
+arrow 0 [null,null,null] ["p",null,null] ["p","q","r"] ["x","p",null] ["bound arrow",3,"bound bound arrow",2,false] TypeError: b is not a constructor TypeError: b is not a constructor
+arrow 1 [1,null,null] [1,"p",null] [1,"p","q"] [1,"x","p"] ["bound arrow",2,"bound bound arrow",1,false] TypeError: b is not a constructor TypeError: b is not a constructor
+arrow 2 [1,2,null] [1,2,"p"] [1,2,"p"] [1,2,"x"] ["bound arrow",1,"bound bound arrow",0,false] TypeError: b is not a constructor TypeError: b is not a constructor
+arrow 4 [1,2,3] [1,2,3] [1,2,3] [1,2,3] ["bound arrow",0,"bound bound arrow",0,false] TypeError: b is not a constructor TypeError: b is not a constructor
+C 0 TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' ["bound C",2,"bound bound C",1,false] {"a":"n","nt":true} true
+C 1 TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' ["bound C",1,"bound bound C",0,false] {"a":1,"b":"n","nt":true} true
+C 2 TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' ["bound C",0,"bound bound C",0,false] {"a":1,"b":2,"nt":true} true
+C 4 TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' ["bound C",0,"bound bound C",0,false] {"a":1,"b":2,"nt":true} true
+D 0 TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' ["bound D",0,"bound bound D",0,true] {"a":"n","nt":false,"d":1} true
+D 1 TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' ["bound D",0,"bound bound D",0,true] {"a":1,"b":"n","nt":false,"d":1} true
+D 2 TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' ["bound D",0,"bound bound D",0,true] {"a":1,"b":2,"nt":false,"d":1} true
+D 4 TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' ["bound D",0,"bound bound D",0,true] {"a":1,"b":2,"nt":false,"d":1} true
+sloppy 0 "object" "object" "object" "object" ["bound sloppy",0,"bound bound sloppy",0,false] {} true
+sloppy 1 "object" "object" "object" "object" ["bound sloppy",0,"bound bound sloppy",0,false] {} true
+sloppy 2 "object" "object" "object" "object" ["bound sloppy",0,"bound bound sloppy",0,false] {} true
+sloppy 4 "object" "object" "object" "object" ["bound sloppy",0,"bound bound sloppy",0,false] {} true
+ 0 [null,2] ["p",2] ["p",2] ["x",2] ["bound ",1,"bound bound ",0,false] TypeError: b is not a constructor TypeError: b is not a constructor
+ 1 [1,2] [1,2] [1,2] [1,2] ["bound ",0,"bound bound ",0,false] TypeError: b is not a constructor TypeError: b is not a constructor
+ 2 [1,2] [1,2] [1,2] [1,2] ["bound ",0,"bound bound ",0,false] TypeError: b is not a constructor TypeError: b is not a constructor
+ 4 [1,2] [1,2] [1,2] [1,2] ["bound ",0,"bound bound ",0,false] TypeError: b is not a constructor TypeError: b is not a constructor
+none 0 ["self"] ["self"] ["self"] ["self"] ["bound none",0,"bound bound none",0,false] [null] false
+none 1 ["self"] ["self"] ["self"] ["self"] ["bound none",0,"bound bound none",0,false] [null] false
+none 2 ["self"] ["self"] ["self"] ["self"] ["bound none",0,"bound bound none",0,false] [null] false
+none 4 ["self"] ["self"] ["self"] ["self"] ["bound none",0,"bound bound none",0,false] [null] false
+two 0 ["self",null,null] ["self","p",null] ["self","p","q"] ["self","x","p"] ["bound two",2,"bound bound two",1,false] [null,"n",null] false
+two 1 ["self",1,null] ["self",1,"p"] ["self",1,"p"] ["self",1,"x"] ["bound two",1,"bound bound two",0,false] [null,1,"n"] false
+two 2 ["self",1,2] ["self",1,2] ["self",1,2] ["self",1,2] ["bound two",0,"bound bound two",0,false] [null,1,2] false
+two 4 ["self",1,2] ["self",1,2] ["self",1,2] ["self",1,2] ["bound two",0,"bound bound two",0,false] [null,1,2] false
+rest 0 ["self",null,[]] ["self","p",[]] ["self","p",["q","r"]] ["self","x",["p"]] ["bound rest",1,"bound bound rest",0,false] [null,"n",[]] false
+rest 1 ["self",1,[]] ["self",1,["p"]] ["self",1,["p","q","r"]] ["self",1,["x","p"]] ["bound rest",0,"bound bound rest",0,false] [null,1,["n"]] false
+rest 2 ["self",1,[2]] ["self",1,[2,"p"]] ["self",1,[2,"p","q","r"]] ["self",1,[2,"x","p"]] ["bound rest",0,"bound bound rest",0,false] [null,1,[2,"n"]] false
+rest 4 ["self",1,[2,3,4]] ["self",1,[2,3,4,"p"]] ["self",1,[2,3,4,"p","q","r"]] ["self",1,[2,3,4,"x","p"]] ["bound rest",0,"bound bound rest",0,false] [null,1,[2,3,4,"n"]] false
+args 0 [0] [1,"p"] [3,"p","q","r"] [2,"x","p"] ["bound args",1,"bound bound args",0,false] [1,"n"] false
+args 1 [1,1] [2,1,"p"] [4,1,"p","q","r"] [3,1,"x","p"] ["bound args",0,"bound bound args",0,false] [2,1,"n"] false
+args 2 [2,1,2] [3,1,2,"p"] [5,1,2,"p","q","r"] [4,1,2,"x","p"] ["bound args",0,"bound bound args",0,false] [3,1,2,"n"] false
+args 4 [4,1,2,3,4] [5,1,2,3,4,"p"] [7,1,2,3,4,"p","q","r"] [6,1,2,3,4,"x","p"] ["bound args",0,"bound bound args",0,false] [5,1,2,3,4,"n"] false
+dflt 0 [null,"b",null] ["p","b","p"] ["p","q","r"] ["x","p","x"] ["bound dflt",1,"bound bound dflt",0,false] ["n","b","n"] false
+dflt 1 [1,"b",1] [1,"p",1] [1,"p","q"] [1,"x","p"] ["bound dflt",0,"bound bound dflt",0,false] [1,"n",1] false
+dflt 2 [1,2,1] [1,2,"p"] [1,2,"p"] [1,2,"x"] ["bound dflt",0,"bound bound dflt",0,false] [1,2,"n"] false
+dflt 4 [1,2,3] [1,2,3] [1,2,3] [1,2,3] ["bound dflt",0,"bound bound dflt",0,false] [1,2,3] false
+captured 0 [[null,null,"self"]] [["p",null,"self"]] [["p","q","self"]] [["x","p","self"]] ["bound captured",2,"bound bound captured",1,false] [["n",null,null]] false
+captured 1 [[1,null,"self"]] [[1,"p","self"]] [[1,"p","self"]] [[1,"x","self"]] ["bound captured",1,"bound bound captured",0,false] [[1,"n",null]] false
+captured 2 [[1,2,"self"]] [[1,2,"self"]] [[1,2,"self"]] [[1,2,"self"]] ["bound captured",0,"bound bound captured",0,false] [[1,2,null]] false
+captured 4 [[1,2,"self"]] [[1,2,"self"]] [[1,2,"self"]] [[1,2,"self"]] ["bound captured",0,"bound bound captured",0,false] [[1,2,null]] false
+arrow 0 [null,null,null] ["p",null,null] ["p","q","r"] ["x","p",null] ["bound arrow",3,"bound bound arrow",2,false] TypeError: b is not a constructor TypeError: b is not a constructor
+arrow 1 [1,null,null] [1,"p",null] [1,"p","q"] [1,"x","p"] ["bound arrow",2,"bound bound arrow",1,false] TypeError: b is not a constructor TypeError: b is not a constructor
+arrow 2 [1,2,null] [1,2,"p"] [1,2,"p"] [1,2,"x"] ["bound arrow",1,"bound bound arrow",0,false] TypeError: b is not a constructor TypeError: b is not a constructor
+arrow 4 [1,2,3] [1,2,3] [1,2,3] [1,2,3] ["bound arrow",0,"bound bound arrow",0,false] TypeError: b is not a constructor TypeError: b is not a constructor
+C 0 TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' ["bound C",2,"bound bound C",1,false] {"a":"n","nt":true} true
+C 1 TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' ["bound C",1,"bound bound C",0,false] {"a":1,"b":"n","nt":true} true
+C 2 TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' ["bound C",0,"bound bound C",0,false] {"a":1,"b":2,"nt":true} true
+C 4 TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new' ["bound C",0,"bound bound C",0,false] {"a":1,"b":2,"nt":true} true
+D 0 TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' ["bound D",0,"bound bound D",0,true] {"a":"n","nt":false,"d":1} true
+D 1 TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' ["bound D",0,"bound bound D",0,true] {"a":1,"b":"n","nt":false,"d":1} true
+D 2 TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' ["bound D",0,"bound bound D",0,true] {"a":1,"b":2,"nt":false,"d":1} true
+D 4 TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' TypeError: Class constructor D cannot be invoked without 'new' ["bound D",0,"bound bound D",0,true] {"a":1,"b":2,"nt":false,"d":1} true
+sloppy 0 "object" "object" "object" "object" ["bound sloppy",0,"bound bound sloppy",0,false] {} true
+sloppy 1 "object" "object" "object" "object" ["bound sloppy",0,"bound bound sloppy",0,false] {} true
+sloppy 2 "object" "object" "object" "object" ["bound sloppy",0,"bound bound sloppy",0,false] {} true
+sloppy 4 "object" "object" "object" "object" ["bound sloppy",0,"bound bound sloppy",0,false] {} true
+ 0 [null,2] ["p",2] ["p",2] ["x",2] ["bound ",1,"bound bound ",0,false] TypeError: b is not a constructor TypeError: b is not a constructor
+ 1 [1,2] [1,2] [1,2] [1,2] ["bound ",0,"bound bound ",0,false] TypeError: b is not a constructor TypeError: b is not a constructor
+ 2 [1,2] [1,2] [1,2] [1,2] ["bound ",0,"bound bound ",0,false] TypeError: b is not a constructor TypeError: b is not a constructor
+ 4 [1,2] [1,2] [1,2] [1,2] ["bound ",0,"bound bound ",0,false] TypeError: b is not a constructor TypeError: b is not a constructor
+["self",1,5] ["o",2,6] ["self",1,7] ["self",1,8] [["self","i",1],["self","i",2]]
+mine bound mine ["self",1,2]
+["self",1,2] true
+["self",1,2] 0 [ 'name', 'x' ]
+["self",0,1]
+at 1 true true
+at 1 true true
+at 1 true true
+RangeError true
+5
+{"x":0}
+{"x":0}
+{"x":0}
+{"x":0}
+ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new'
+ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new'
+ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor TypeError: Class constructor C cannot be invoked without 'new' TypeError: Class constructor C cannot be invoked without 'new'
+|,a|a,hé|hé,€|€,abcdefgh|abcdefgh,qqqqqqqqqqqqqqq|qqqqqqqqqqqqqqq,rrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrrr,sssssssssssssssss|sssssssssssssssss,ttttttttttttttttttttttttttttttttt|ttttttttttttttttttttttttttttttttt
+a|a,aa|aa,ahé|héa,a€|€a,aabcdefgh|abcdefgha,aqqqqqqqqqqqqqqq|qqqqqqqqqqqqqqqa,arrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrrra,asssssssssssssssss|sssssssssssssssssa,attttttttttttttttttttttttttttttttt|ttttttttttttttttttttttttttttttttta
+hé|hé,héa|ahé,héhé|héhé,hé€|€hé,héabcdefgh|abcdefghhé,héqqqqqqqqqqqqqqq|qqqqqqqqqqqqqqqhé,hérrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrrrhé,hésssssssssssssssss|ssssssssssssssssshé,héttttttttttttttttttttttttttttttttt|ttttttttttttttttttttttttttttttttthé
+€|€,€a|a€,€hé|hé€,€€|€€,€abcdefgh|abcdefgh€,€qqqqqqqqqqqqqqq|qqqqqqqqqqqqqqq€,€rrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrrr€,€sssssssssssssssss|sssssssssssssssss€,€ttttttttttttttttttttttttttttttttt|ttttttttttttttttttttttttttttttttt€
+abcdefgh|abcdefgh,abcdefgha|aabcdefgh,abcdefghhé|héabcdefgh,abcdefgh€|€abcdefgh,abcdefghabcdefgh|abcdefghabcdefgh,abcdefghqqqqqqqqqqqqqqq|qqqqqqqqqqqqqqqabcdefgh,abcdefghrrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrrrabcdefgh,abcdefghsssssssssssssssss|sssssssssssssssssabcdefgh,abcdefghttttttttttttttttttttttttttttttttt|tttttttttttttttttttttttttttttttttabcdefgh
+qqqqqqqqqqqqqqq|qqqqqqqqqqqqqqq,qqqqqqqqqqqqqqqa|aqqqqqqqqqqqqqqq,qqqqqqqqqqqqqqqhé|héqqqqqqqqqqqqqqq,qqqqqqqqqqqqqqq€|€qqqqqqqqqqqqqqq,qqqqqqqqqqqqqqqabcdefgh|abcdefghqqqqqqqqqqqqqqq,qqqqqqqqqqqqqqqqqqqqqqqqqqqqqq|qqqqqqqqqqqqqqqqqqqqqqqqqqqqqq,qqqqqqqqqqqqqqqrrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrrrqqqqqqqqqqqqqqq,qqqqqqqqqqqqqqqsssssssssssssssss|sssssssssssssssssqqqqqqqqqqqqqqq,qqqqqqqqqqqqqqqttttttttttttttttttttttttttttttttt|tttttttttttttttttttttttttttttttttqqqqqqqqqqqqqqq
+rrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrrr,rrrrrrrrrrrrrrrra|arrrrrrrrrrrrrrrr,rrrrrrrrrrrrrrrrhé|hérrrrrrrrrrrrrrrr,rrrrrrrrrrrrrrrr€|€rrrrrrrrrrrrrrrr,rrrrrrrrrrrrrrrrabcdefgh|abcdefghrrrrrrrrrrrrrrrr,rrrrrrrrrrrrrrrrqqqqqqqqqqqqqqq|qqqqqqqqqqqqqqqrrrrrrrrrrrrrrrr,rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr,rrrrrrrrrrrrrrrrsssssssssssssssss|sssssssssssssssssrrrrrrrrrrrrrrrr,rrrrrrrrrrrrrrrrttttttttttttttttttttttttttttttttt|tttttttttttttttttttttttttttttttttrrrrrrrrrrrrrrrr
+sssssssssssssssss|sssssssssssssssss,sssssssssssssssssa|asssssssssssssssss,ssssssssssssssssshé|hésssssssssssssssss,sssssssssssssssss€|€sssssssssssssssss,sssssssssssssssssabcdefgh|abcdefghsssssssssssssssss,sssssssssssssssssqqqqqqqqqqqqqqq|qqqqqqqqqqqqqqqsssssssssssssssss,sssssssssssssssssrrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrrrsssssssssssssssss,ssssssssssssssssssssssssssssssssss|ssssssssssssssssssssssssssssssssss,sssssssssssssssssttttttttttttttttttttttttttttttttt|tttttttttttttttttttttttttttttttttsssssssssssssssss
+ttttttttttttttttttttttttttttttttt|ttttttttttttttttttttttttttttttttt,ttttttttttttttttttttttttttttttttta|attttttttttttttttttttttttttttttttt,ttttttttttttttttttttttttttttttttthé|héttttttttttttttttttttttttttttttttt,ttttttttttttttttttttttttttttttttt€|€ttttttttttttttttttttttttttttttttt,tttttttttttttttttttttttttttttttttabcdefgh|abcdefghttttttttttttttttttttttttttttttttt,tttttttttttttttttttttttttttttttttqqqqqqqqqqqqqqq|qqqqqqqqqqqqqqqttttttttttttttttttttttttttttttttt,tttttttttttttttttttttttttttttttttrrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrrrttttttttttttttttttttttttttttttttt,tttttttttttttttttttttttttttttttttsssssssssssssssss|sssssssssssssssssttttttttttttttttttttttttttttttttt,tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt
+0|0,0a|a0,0hé|hé0,0€|€0,0abcdefgh|abcdefgh0,0qqqqqqqqqqqqqqq|qqqqqqqqqqqqqqq0,0rrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrrr0,0sssssssssssssssss|sssssssssssssssss0,0ttttttttttttttttttttttttttttttttt|ttttttttttttttttttttttttttttttttt0
+0|0,0a|a0,0hé|hé0,0€|€0,0abcdefgh|abcdefgh0,0qqqqqqqqqqqqqqq|qqqqqqqqqqqqqqq0,0rrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrrr0,0sssssssssssssssss|sssssssssssssssss0,0ttttttttttttttttttttttttttttttttt|ttttttttttttttttttttttttttttttttt0
+7|7,7a|a7,7hé|hé7,7€|€7,7abcdefgh|abcdefgh7,7qqqqqqqqqqqqqqq|qqqqqqqqqqqqqqq7,7rrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrrr7,7sssssssssssssssss|sssssssssssssssss7,7ttttttttttttttttttttttttttttttttt|ttttttttttttttttttttttttttttttttt7
+1.5|1.5,1.5a|a1.5,1.5hé|hé1.5,1.5€|€1.5,1.5abcdefgh|abcdefgh1.5,1.5qqqqqqqqqqqqqqq|qqqqqqqqqqqqqqq1.5,1.5rrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrrr1.5,1.5sssssssssssssssss|sssssssssssssssss1.5,1.5ttttttttttttttttttttttttttttttttt|ttttttttttttttttttttttttttttttttt1.5
+NaN|NaN,NaNa|aNaN,NaNhé|héNaN,NaN€|€NaN,NaNabcdefgh|abcdefghNaN,NaNqqqqqqqqqqqqqqq|qqqqqqqqqqqqqqqNaN,NaNrrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrrrNaN,NaNsssssssssssssssss|sssssssssssssssssNaN,NaNttttttttttttttttttttttttttttttttt|tttttttttttttttttttttttttttttttttNaN
+null|null,nulla|anull,nullhé|hénull,null€|€null,nullabcdefgh|abcdefghnull,nullqqqqqqqqqqqqqqq|qqqqqqqqqqqqqqqnull,nullrrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrrrnull,nullsssssssssssssssss|sssssssssssssssssnull,nullttttttttttttttttttttttttttttttttt|tttttttttttttttttttttttttttttttttnull
+undefined|undefined,undefineda|aundefined,undefinedhé|héundefined,undefined€|€undefined,undefinedabcdefgh|abcdefghundefined,undefinedqqqqqqqqqqqqqqq|qqqqqqqqqqqqqqqundefined,undefinedrrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrrrundefined,undefinedsssssssssssssssss|sssssssssssssssssundefined,undefinedttttttttttttttttttttttttttttttttt|tttttttttttttttttttttttttttttttttundefined
+true|true,truea|atrue,truehé|hétrue,true€|€true,trueabcdefgh|abcdefghtrue,trueqqqqqqqqqqqqqqq|qqqqqqqqqqqqqqqtrue,truerrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrrrtrue,truesssssssssssssssss|ssssssssssssssssstrue,truettttttttttttttttttttttttttttttttt|ttttttttttttttttttttttttttttttttttrue
+12|12,12a|a12,12hé|hé12,12€|€12,12abcdefgh|abcdefgh12,12qqqqqqqqqqqqqqq|qqqqqqqqqqqqqqq12,12rrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrrr12,12sssssssssssssssss|sssssssssssssssss12,12ttttttttttttttttttttttttttttttttt|ttttttttttttttttttttttttttttttttt12
+1e+21|1e+21,1e+21a|a1e+21,1e+21hé|hé1e+21,1e+21€|€1e+21,1e+21abcdefgh|abcdefgh1e+21,1e+21qqqqqqqqqqqqqqq|qqqqqqqqqqqqqqq1e+21,1e+21rrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrrr1e+21,1e+21sssssssssssssssss|sssssssssssssssss1e+21,1e+21ttttttttttttttttttttttttttttttttt|ttttttttttttttttttttttttttttttttt1e+21
+||,||,||,||,||,||,||,||,||,||
+a||,a||,a||,a||,a||,|a|,|a|,|a|,|a|,a||
+hé||,hé||,hé||,é|h|,hé||,é|h|,|hé|é,|hé|é,|hé|é,hé||
+€||,€||,€||,€||,€||,|€|,|€|,|€|,|€|,€||
+abcdefgh||,abcdefgh||,gh|abcdef|bcdef,h|abcdefg|bcdefg,abcdefgh||,bcdefgh|a|,cdefgh|ab|b,|abcdefgh|bcdefgh,|abcdefgh|bcdefgh,abcdefgh||
+qqqqqqqqqqqqqqq||,qqqqqqqqqqqqqqq||,qq|qqqqqqqqqqqqq|qqqqqqqqqqqq,q|qqqqqqqqqqqqqq|qqqqqqqqqqqqq,qqqqqqqqqqqqqqq||,qqqqqqqqqqqqqq|q|,qqqqqqqqqqqqq|qq|q,|qqqqqqqqqqqqqqq|qqqqqqqqqqqqqq,|qqqqqqqqqqqqqqq|qqqqqqqqqqqqqq,qqqqqqqqqqqqqqq||
+rrrrrrrrrrrrrrrr||,rrrrrrrrrrrrrrrr||,rr|rrrrrrrrrrrrrr|rrrrrrrrrrrrr,r|rrrrrrrrrrrrrrr|rrrrrrrrrrrrrr,rrrrrrrrrrrrrrrr||,rrrrrrrrrrrrrrr|r|,rrrrrrrrrrrrrr|rr|r,|rrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrr,|rrrrrrrrrrrrrrrr|rrrrrrrrrrrrrrr,rrrrrrrrrrrrrrrr||
+sssssssssssssssss||,sssssssssssssssss||,ss|sssssssssssssss|ssssssssssssss,s|ssssssssssssssss|sssssssssssssss,sssssssssssssssss||,ssssssssssssssss|s|,sssssssssssssss|ss|s,s|ssssssssssssssss|sssssssssssssss,|sssssssssssssssss|ssssssssssssssss,sssssssssssssssss||
+tttttttttttttttttttt|ttttttttttttt|tttttttttttt,ttttttttttttttttt|tttttttttttttttt|ttttttttttttttt,tt|ttttttttttttttttttttttttttttttt|tttttttttttttttttttttttttttttt,t|tttttttttttttttttttttttttttttttt|ttttttttttttttttttttttttttttttt,ttttttttttttttttttttttttttttttttt||,tttttttttttttttttttttttttttttttt|t|,ttttttttttttttttttttttttttttttt|tt|t,ttttttttttttttttt|tttttttttttttttt|ttttttttttttttt,|ttttttttttttttttttttttttttttttttt|tttttttttttttttttttttttttttttttt,ttttttttttttttttttttttttttttttttt||

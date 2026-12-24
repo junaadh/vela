@@ -7,10 +7,7 @@ TypeError: Class constructor Target cannot be invoked without 'new' TypeError: (
 Below true
 4 true Other
 RangeError Target
-[
-  'at new Traced',
-  'at /Users/moosa.junad/Developer/rust/vela/target/features-tree/crates/vela/tests/fixtures/made_things.cjs:27:184'
-]
+[ 'at new Traced', 'at made_things.cjs:27:206' ]
 bound add 3 10,,,,0 10,a,,,1 10,a,b,c,3
 bound add 2 10,1,,,1 10,1,a,,2 10,1,a,b,4
 bound add 1 10,1,2,,2 10,1,2,a,3 10,1,2,a,5

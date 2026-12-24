@@ -24,7 +24,7 @@ const Other = vm.runInNewContext('(class Other { constructor(a) { this.a = a; th
 console.log(twice(() => new Other(4)).a, new Other(4).array, new Other(4).constructor.name);
 function deep(n) { this.n = n; this.next = new deep(n + 1); }
 console.log(attempt(() => new deep(0)).split(':')[0], twice(() => new Target(9)).target);
-const where = () => { class Traced { constructor() { this.stack = new Error('x').stack.split('\n').slice(1, 3).map((line) => line.trim().replace(/ \(.*/, '')); } } return twice(() => new Traced()).stack; };
+const where = () => { class Traced { constructor() { this.stack = new Error('x').stack.split('\n').slice(1, 3).map((line) => line.trim().replace(/ \(.*/, '').replace(/\/.*\//, '')); } } return twice(() => new Traced()).stack; };
 console.log(where());
 
 // bind

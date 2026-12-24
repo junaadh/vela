@@ -1135,6 +1135,21 @@ fn text_decodes_at_once_and_in_parts() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/decode_at_once.txt"), "{output:?}");
 }
 
+/// What `bind` makes, called and constructed, and the short strings joined and cut on the way:
+/// the expected output is Node's.
+#[test]
+fn bound_functions_call_as_in_node() {
+    let output = vela().arg("tests/fixtures/bound_calls.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/bound_calls.txt"), "{output:?}");
+}
+
+/// Loops over long runs in random patterns, and one of Tailwind's: hashes of Node's matches.
+#[test]
+fn regular_expressions_go_through_long_runs() {
+    let output = vela().arg("tests/fixtures/regexp_runs.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/regexp_runs.txt"), "{output:?}");
+}
+
 /// Proxies where only ordinary objects were before: the expected output is Node's.
 #[test]
 fn a_proxy_runs_its_traps_at_a_place_that_met_plain_objects() {
