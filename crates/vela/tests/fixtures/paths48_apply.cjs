@@ -1,0 +1,17 @@
+const util = require('util');
+const assert = require('assert');
+const out = [];
+const show = (v) => typeof v === 'string' ? v : JSON.stringify(v, (k, x) => typeof x === 'bigint' ? x + 'n' : typeof x === 'symbol' ? String(x) : x === undefined ? 'undef' : x);
+const t = (name, f) => { try { out.push(name + ' ' + show(f())); } catch (e) { out.push(name + ' ' + e.constructor.name + ' ' + (e.code || '') + ': ' + e.message); } };
+const f = function (...a) { return [a.length, a.map(String), 0 in a, 1 in a]; };
+t('apply', () => [f.apply(null, [1, 2]), f.apply(null, [1, , 3]), f.apply(null, []), f.apply(null), f.apply(null, null), Reflect.apply(f, null, [, 2])]);
+t('proto index', () => { Array.prototype[1] = 'P'; const r = f.apply(null, [1, , 3]); delete Array.prototype[1]; return r; });
+t('object proto index', () => { Object.prototype[1] = 'O'; const r = f.apply(null, [1, , 3]); delete Object.prototype[1]; return r; });
+t('own proto', () => { const a = [1, , 3]; Object.setPrototypeOf(a, { 1: 'Q' }); return f.apply(null, a); });
+t('accessor element', () => { const a = [1, 2]; let n = 0; Object.defineProperty(a, 0, { get() { return ++n; } }); return f.apply(null, a); });
+t('arguments', () => [(function () { return f.apply(null, arguments); })(1, 2, 3), (function () { return f.apply(null, arguments); })(), (function (x) { x = 'set'; return f.apply(null, arguments); })('x', 2), (function (x) { 'use strict'; x = 'set'; return f.apply(null, arguments); })('x')]);
+t('arguments changed', () => [(function () { arguments.length = 1; return f.apply(null, arguments); })(1, 2, 3), (function () { arguments.length = 5; return f.apply(null, arguments); })(1), (function () { arguments.length = 2.5; return f.apply(null, arguments); })(1, 2, 3), (function () { delete arguments[0]; return f.apply(null, arguments); })(1, 2), (function () { Object.defineProperty(arguments, 0, { get: () => 'g' }); return f.apply(null, arguments); })(1, 2), (function () { arguments[1] = 'w'; return f.apply(null, arguments); })(1, 2), (function () { arguments[9] = 'w'; return f.apply(null, arguments); })(1)]);
+t('many', () => { const g = function () { return arguments.length; }; return [g.apply(null, new Array(20000)), (function () { return g.apply(null, arguments); }).apply(null, new Array(100))]; });
+t('errors', () => [1, 'ab', true].map((v) => { try { f.apply(null, v); } catch (e) { return [e.name, e.message]; } }));
+t('not function', () => { try { Function.prototype.apply.call(1, null, []); } catch (e) { return [e.name]; } });
+console.log(out.join('\n'));

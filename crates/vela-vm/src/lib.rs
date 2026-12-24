@@ -4883,6 +4883,26 @@ impl Vm {
         if direct == Direct::Apply && (list == Val::UNDEFINED || list == Val::NULL) {
             return Some((target, receiver, 0));
         }
+        // An array's elements, or an `arguments` object's, go straight to the registers.
+        if let Some((index, holey)) = self.heap.apply_array(list) {
+            let len = self.heap.array_len(index) as usize;
+            self.reserve(top + len);
+            if holey {
+                for i in 0..len {
+                    self.regs[top + i] = self.heap.elements(index)[i].unhole();
+                }
+            } else {
+                self.regs[top..top + len].copy_from_slice(self.heap.elements(index));
+            }
+            return Some((target, receiver, len));
+        }
+        if let Some(len) = self.heap.arguments_elements(list).map(<[Val]>::len) {
+            self.reserve(top + len);
+            if let Some(slice) = self.heap.arguments_elements(list) {
+                self.regs[top..top + len].copy_from_slice(slice);
+                return Some((target, receiver, len));
+            }
+        }
         let mut values = std::mem::take(&mut self.native_args);
         values.clear();
         let known = self.heap.list_values(program.pool(), list, &mut values);
@@ -8667,6 +8687,17 @@ impl Vm {
                 Insn::PrivateGet { dst, obj, key } => r!(dst) = self.heap.private_get(pool, r!(obj), r!(key))?,
                 Insn::PrivateSet { obj, key, src } => self.heap.private_set(pool, r!(obj), r!(key), r!(src))?,
                 Insn::PrivateAdd { obj, key, src } => self.heap.private_add(pool, r!(obj), r!(key), r!(src), false)?,
+                Insn::ForInStill { dst, args } => {
+                    let at = args as usize;
+                    let (target, name, deletions) = (r!(ops[at]), r!(ops[at + 1]), r!(ops[at + 2]));
+                    let still = if self.heap.for_in_still_fast(target, deletions) {
+                        true
+                    } else {
+                        let deletions = deletions.as_num().unwrap_or(0.0);
+                        self.heap.for_in_still(pool, target, name, deletions)?
+                    };
+                    r!(dst) = Val::bool(still);
+                }
                 Insn::WithHas { dst, site } => {
                     let site = self.sites[site as usize];
                     r!(dst) = Val::bool(self.heap.with_has(pool, r!(site.obj), site.atom)?);

@@ -7398,6 +7398,17 @@ impl<'a> Builder<'a> {
         self.locals += 1;
         self.emit(Op::LocalDeclare(index));
         self.emit(Op::TypedSet(index, zero));
+        // For `for...in`, `iterable` is a hidden array whose length never changes: read it
+        // once before the loop so `header` is a single comparison and `latches` fuses it.
+        let for_in_len = each_in.map(|_| {
+            let target = self.emit(Op::LocalGet(iterable));
+            let len = self.emit(Op::IterLen(target));
+            let slot = self.locals;
+            self.locals += 1;
+            self.emit(Op::LocalDeclare(slot));
+            self.emit(Op::TypedSet(slot, len));
+            slot
+        });
         let header = self.block();
         let body = self.block();
         let next = self.block();
@@ -7487,8 +7498,13 @@ impl<'a> Builder<'a> {
                 Some(self.reg())
             }
         };
-        let target = self.emit(Op::LocalGet(iterable));
-        let len = self.emit(Op::IterLen(target));
+        let len = match for_in_len {
+            Some(slot) => self.emit(Op::TypedGet(slot, Type::Number)),
+            None => {
+                let target = self.emit(Op::LocalGet(iterable));
+                self.emit(Op::IterLen(target))
+            }
+        };
         let i = self.emit(Op::TypedGet(index, Type::Number));
         let more = self.emit(Op::NumberLess(i, len));
         let array_element = if element.is_some() { self.block() } else { body };
@@ -10728,9 +10744,38 @@ impl<'a> Builder<'a> {
 
     /// `{ a: 1, b, "c": 2, [k]: 3 }`: properties are added in source order.
     fn object_literal(&mut self, literal: &ast::ObjectLit) -> Result<ExprValue> {
-        let object = self.value(Op::NewObject, Type::Value);
+        // `{ __proto__: null, ... }` creates a null-prototype object directly instead of
+        // allocating with `Object.prototype` and invoking the `__proto__` setter.
+        let is_proto_key = |key: &ast::PropName| match key {
+            ast::PropName::Ident(name) => name.sym == "__proto__",
+            ast::PropName::Str(name) => name.value.as_wtf8().to_ill_formed_utf16().eq("__proto__".encode_utf16()),
+            _ => false,
+        };
+        let mut proto_null = None;
+        let mut proto_count = 0usize;
+        for (at, property) in literal.props.iter().enumerate() {
+            if let ast::PropOrSpread::Prop(property) = property
+                && let ast::Prop::KeyValue(pair) = &**property
+                && is_proto_key(&pair.key)
+            {
+                proto_count += 1;
+                if matches!(pair.value.unwrap_parens(), ast::Expr::Lit(ast::Lit::Null(_))) {
+                    proto_null = Some(at);
+                }
+            }
+        }
+        let null_proto = if proto_count == 1 { proto_null } else { None };
+        let object = if null_proto.is_some() {
+            let null = self.emit(Op::Null);
+            self.value(Op::NewObjectProto(null), Type::Value)
+        } else {
+            self.value(Op::NewObject, Type::Value)
+        };
         let home = literal_home(self.context.names, literal);
-        for property in &literal.props {
+        for (at, property) in literal.props.iter().enumerate() {
+            if null_proto == Some(at) {
+                continue;
+            }
             let property = match property {
                 ast::PropOrSpread::Prop(property) => property,
                 ast::PropOrSpread::Spread(spread) => {

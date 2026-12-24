@@ -368,5 +368,6 @@ const directFunctions: unknown[] = [
   Object.prototype.propertyIsEnumerable,
   functionHasInstance,
   Map.groupBy,
+  Object.create,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

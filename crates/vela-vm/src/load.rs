@@ -190,6 +190,8 @@ pub(crate) enum Insn {
     PrivateGet { dst: u16, obj: u16, key: u16 },
     PrivateSet { obj: u16, key: u16, src: u16 },
     PrivateAdd { obj: u16, key: u16, src: u16 },
+    /// Whether `for...in` still visits the current key. `args`: `[obj, key, deletions]`.
+    ForInStill { dst: u16, args: u32 },
     /// `key in obj`.
     HasProp { dst: u16, key: u16, obj: u16 },
     /// Whether a `with`'s object is asked for the site's name.
@@ -366,6 +368,7 @@ impl Insn {
             | GetProp { dst, .. }
             | GetIndex { dst, .. }
             | PrivateGet { dst, .. }
+            | ForInStill { dst, .. }
             | HasProp { dst, .. }
             | WithHas { dst, .. }
             | NewArray { dst, .. }
@@ -1503,6 +1506,7 @@ impl Shift {
                 | SetFree { args: at, .. }
                 | Resume { args: at, .. }
                 | Native { args: at, .. }
+                | ForInStill { args: at, .. }
                 | AsyncStep { args: at, .. }
                 | CallThis { args: at, .. }
                 | CopyProps { args: at, .. }
@@ -2532,6 +2536,12 @@ impl<'a> FunctionLowering<'a> {
                         if used {
                             self.emit(Insn::Undef { dst });
                         }
+                        return Ok(());
+                    }
+                    (crate::native::id::FOR_IN_STILL, [object, key, deletions]) => {
+                        let start = self.out.operands.len() as u32;
+                        self.out.operands.extend([object, key, deletions].map(|reg| u32::from(r(reg))));
+                        self.emit(Insn::ForInStill { dst, args: start });
                         return Ok(());
                     }
                     _ => {}

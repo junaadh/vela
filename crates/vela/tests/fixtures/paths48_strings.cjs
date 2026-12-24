@@ -1,0 +1,18 @@
+const util = require('util');
+const assert = require('assert');
+const out = [];
+const show = (v) => typeof v === 'string' ? v : JSON.stringify(v, (k, x) => typeof x === 'bigint' ? x + 'n' : typeof x === 'symbol' ? String(x) : x === undefined ? 'undef' : x);
+const t = (name, f) => { try { out.push(name + ' ' + show(f())); } catch (e) { out.push(name + ' ' + e.constructor.name + ' ' + (e.code || '') + ': ' + e.message); } };
+const sw = (s) => { switch (s) { case 'a': return 1; case 'bb': return 2; case 'abcdef': return 3; case 'héllo': return 4; case '': return 5; case 'Ā€': return 6; case '12': return 7; case 12: return 8; default: return 0; } };
+const made = ['a', 'b', 'abc', 'def', 'héllo', 'Ā€', ''];
+t('switch literal', () => made.concat([12, '1' + '2', null, new String('a'), 'abc' + 'def', ('xĀ€').slice(1), ('xhéllo').slice(1), 'bbb'.slice(1), 'Āa'.slice(1)]).map(sw));
+t('eval switch', () => eval("((s) => { switch (s) { case 'p': return 1; case 'qrstuvw': return 2; case 'r': return 3; case 's': return 4; } return 0; })")('qrstuv' + 'w'));
+t('append', () => { let s = ''; for (let i = -5; i < 200; i++) s += i; return [s.length, s.slice(0, 40), s.slice(-20)]; });
+t('append short', () => { let r = []; let s = ''; for (const c of 'abcdefgh') { s += c; r.push(s); } return r; });
+t('append wide', () => { let s = 'Āaaaaaaa'; for (let i = 0; i < 100; i++) s += i; return [s.length, s.slice(-10)]; });
+t('append shared', () => { let a = 'abcdefgh'; a += 'i'; const b = a + 1; const c = a + 2; const d = a + -3; return [a, b, c, d]; });
+t('append numbers', () => { let s = 'xxxxxxx'; for (const n of [-0, 1.5, NaN, Infinity, -2147483648, 2147483647, 1e21]) s += n; return s; });
+t('increment', () => { let s = 'abcdefg'; s++; let u = '41'; u++; return [s, u]; });
+t('self', () => { let s = 'abcdefgh'; for (let i = 0; i < 6; i++) s += s; return [s.length, s.slice(-9)]; });
+t('object add', () => { let s = 'abcdefgh'; s += { valueOf: () => 'V' }; s += [1, 2]; try { s += Symbol(); } catch (e) { return [s, e.name, e.message]; } });
+console.log(out.join('\n'));

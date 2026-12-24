@@ -1,0 +1,16 @@
+const util = require('util');
+const assert = require('assert');
+const out = [];
+const show = (v) => typeof v === 'string' ? v : JSON.stringify(v, (k, x) => typeof x === 'bigint' ? x + 'n' : typeof x === 'symbol' ? String(x) : x === undefined ? 'undef' : x);
+const t = (name, f) => { try { out.push(name + ' ' + show(f())); } catch (e) { out.push(name + ' ' + e.constructor.name + ' ' + (e.code || '') + ': ' + e.message); } };
+const all = []; for (let i = 0; i < 0x200; i++) all.push(String.fromCharCode(i));
+const codes = (s) => Array.from(s, (c) => c.codePointAt(0));
+t('each lower', () => all.map((c) => codes(c.toLowerCase())));
+t('each upper', () => all.map((c) => codes(c.toUpperCase())));
+t('padded', () => all.map((c) => { const s = 'abcdefg' + c + 'XYZ'; return s.toUpperCase() + s.toLowerCase(); }).join('|'));
+t('built', () => { let s = ''; for (let i = 0; i < 300; i++) s += all[i % 256]; return [codes(s.toUpperCase()), codes(s.toLowerCase())]; });
+t('short', () => ['', 'a', 'A', 'ÀÉ', 'ß', 'aß', 'ÿ', 'µ', 'abcde', 'ABCDE', 'abcdef', 'İ', 'Σ ΟΔΟΣ'].map((s) => [s.toLowerCase(), s.toUpperCase()]));
+t('receivers', () => [String.prototype.toUpperCase.call(12), String.prototype.toLowerCase.call(new String('AbC')), String.prototype.toUpperCase.call({ toString: () => 'obj' })]);
+t('errors', () => [null, undefined, Symbol('s')].map((v) => { try { String.prototype.toLowerCase.call(v); } catch (e) { return [e.name, e.message]; } }));
+t('patched', () => { const o = String.prototype.toUpperCase; String.prototype.toUpperCase = function () { return 'p'; }; const r = 'a'.toUpperCase(); String.prototype.toUpperCase = o; return r; });
+console.log(out.join('\n'));

@@ -1,0 +1,10 @@
+switch literal [1,0,0,0,4,6,5,8,7,0,0,3,6,4,2,1]
+eval switch 2
+append [500,"-5-4-3-2-1012345678910111213141516171819","93194195196197198199"]
+append short ["a","ab","abc","abcd","abcde","abcdef","abcdefg","abcdefgh"]
+append wide [198,"9596979899"]
+append shared ["abcdefghi","abcdefghi1","abcdefghi2","abcdefghi-3"]
+append numbers xxxxxxx01.5NaNInfinity-214748364821474836471e+21
+increment [null,42]
+self [512,"habcdefgh"]
+object add ["abcdefghV1,2","TypeError","Cannot convert a Symbol value to a string"]

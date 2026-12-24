@@ -1104,6 +1104,13 @@ handler! {
             }
             _ => unreachable!("op_add_slow reached from a non-add instruction"),
         };
+        // In-place append into a growable string block (or two short strings) avoids
+        // `a.converts()`, the `add_slow` call, and `Heap::operate`.
+        if let Some(value) = cx.vm.heap.append(cx.program.pool(), a, b) {
+            w!(dst, value);
+            safepoint!();
+            next!(pc + 1)
+        }
         // A part of a longer string (`addition` in vela-front), usually one already.
         if a == Val::str(crate::value::EMPTY) && matches!(b.unpack(), V::Str(_)) {
             w!(dst, b);
@@ -2316,6 +2323,25 @@ handler! {
 }
 
 handler! {
+    #[inline(never)]
+    fn op_for_in_still_slow(code, pc, cx) {
+        decode!(Insn::ForInStill { dst, args });
+        check!(dst);
+        let ops = &cx.program.operands[..];
+        let at = args as usize;
+        let (target, name, deletions) = (r!(ops[at]), r!(ops[at + 1]), r!(ops[at + 2]));
+        let Some(deletions) = deletions.as_num() else {
+            fail!(RunError::Fault(Fault::NumberRange))
+        };
+        match cx.vm.heap.for_in_still(cx.program.pool(), target, name, deletions) {
+            Ok(still) => w!(dst, Val::bool(still)),
+            Err(error) => accessor_or_fail!(error, u32::from(dst)),
+        }
+        next!(pc + 1)
+    }
+}
+
+handler! {
     /// `set.prop` on an inline cache miss, or when adding the property needs more room.
     #[inline(never)]
     fn op_set_prop_slow(code, pc, cx) {
@@ -2854,6 +2880,18 @@ handlers! {
         if cx.vm.heap.private_put_cached(r!(obj), r!(key), r!(src), true).is_none() {
             slow!(op_private_add_slow)
         }
+        next!(pc + 1)
+    }
+
+    ForInStill { dst, args } => fn op_for_in_still(code, pc, cx) {
+        check!(dst);
+        let Some(&[obj, _, del]) = cx.program.operands.get(args as usize..args as usize + 3) else {
+            slow!(op_for_in_still_slow)
+        };
+        if !cx.vm.heap.for_in_still_fast(r!(obj), r!(del)) {
+            slow!(op_for_in_still_slow)
+        }
+        w!(dst, Val::TRUE);
         next!(pc + 1)
     }
 
@@ -3720,19 +3758,11 @@ handlers! {
             w!(dst, Val::num(cx.vm.heap.deletions as f64));
             next!(pc + 1)
         }
-        // What every pass of a `for...in` asks: direct call without building `native_args`.
-        if ops[at] == crate::native::id::FOR_IN_STILL && len >= 3 {
-            let target = r!(ops[at + 2]);
-            let name = r!(ops[at + 3]);
-            if let Some(deletions) = r!(ops[at + 4]).as_num() {
-                match cx.vm.heap.for_in_still(cx.program.pool(), target, name, deletions) {
-                    Ok(still) => {
-                        w!(dst, Val::bool(still));
-                        next!(pc + 1)
-                    }
-                    Err(error) => accessor_or_fail!(error, u32::from(dst)),
-                }
-            }
+        if ops[at] == crate::native::id::FOR_IN_KEYS && len >= 1
+            && let Some(keys) = cx.vm.heap.for_in_keys_cached(r!(ops[at + 2]))
+        {
+            w!(dst, keys);
+            next!(pc + 1)
         }
         let mut values = core::mem::take(&mut cx.vm.native_args);
         values.clear();
@@ -4005,8 +4035,13 @@ handlers! {
         }
         let made_func = ctor.map_or(crate::heap::NO_MADE_FUNC, |ctor| ctor.func);
         let heap = &mut cx.vm.heap;
-        let Some(root) = heap.instance_root(r!(proto)) else { slow!(op_new_object_proto_slow) };
-        let capacity = heap.shapes.widest(root);
+        let proto_val = r!(proto);
+        let (root, capacity) = if callee == crate::load::NO_CALLEE && proto_val == Val::NULL {
+            (crate::shape::ROOT, 0)
+        } else {
+            let Some(root) = heap.instance_root(proto_val) else { slow!(op_new_object_proto_slow) };
+            (root, heap.shapes.widest(root))
+        };
         let Some(object) = heap.try_new_object_with(root, capacity, made_func) else {
             slow!(op_new_object_proto_slow)
         };

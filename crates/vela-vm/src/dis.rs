@@ -220,6 +220,10 @@ impl Line<'_> {
             PrivateGet { dst, obj, key } => op("private.get", format!("r{dst}, r{obj}.#[r{key}]")),
             PrivateSet { obj, key, src } => op("private.set", format!("r{obj}.#[r{key}], r{src}")),
             PrivateAdd { obj, key, src } => op("private.add", format!("r{obj}.#[r{key}], r{src}")),
+            ForInStill { dst, args } => {
+                let ops = &p.operands[args as usize..];
+                op("for_in.still", format!("r{dst}, r{}, r{}, r{}", ops[0], ops[1], ops[2]))
+            }
             WithHas { dst, site } => {
                 let site = p.sites[site as usize];
                 op("with.has", format!("r{dst}, r{}.{}", site.obj, p.atom(site.atom)))

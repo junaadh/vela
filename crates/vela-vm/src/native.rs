@@ -405,15 +405,8 @@ pub(crate) fn lookup(name: &str) -> Option<u32> {
 
 /// `text.toUpperCase()` (`upper`) or `text.toLowerCase()`.
 pub(crate) fn change_case(heap: &mut Heap, pool: Pool<'_>, text: Val, upper: bool) -> Result<Val, RunError> {
-    if let V::Str(s) = text.unpack()
-        && let Some(ascii) = crate::value::units(pool, heap, s).ascii()
-    {
-        // Most are in that case already.
-        if !ascii.bytes().any(|byte| if upper { byte.is_ascii_lowercase() } else { byte.is_ascii_uppercase() }) {
-            return Ok(text);
-        }
-        let changed = if upper { ascii.to_ascii_uppercase() } else { ascii.to_ascii_lowercase() };
-        return heap.alloc_bytes(changed.as_bytes());
+    if let Some(changed) = heap.change_case_latin1(pool, text, upper)? {
+        return Ok(changed);
     }
     let text = heap.to_units(pool, text)?;
     let out = map_text(&text, |run| if upper { run.to_uppercase() } else { run.to_lowercase() });

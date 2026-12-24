@@ -2,7 +2,7 @@
 //! prelude's function, which does the same and the rest, is not entered.
 
 use super::{
-    ARGUMENTS_TAG, ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, BUFFER_MAX_BYTES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, FROZEN, GLOBAL_OBJECT, HELPER_NEXT, HELPER_RETURN, HELPER_SLOT, HOLEY, ITERATED_SLOT, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, KIND_SLOT, LENGTH_FIXED, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NEXT_INDEX_SLOT, NO_HOST, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_ACCESSOR_DESC, PLAIN_ARRAY_ITERATOR, PLAIN_DATA_DESC, PLAIN_DATE, PLAIN_ARGUMENTS, PLAIN_HELPER_STATE, PLAIN_ITER_RECORD, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_REF, PLAIN_WEAK_SET, ReadonlyProp, SEALED, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_REF_TARGET, WEAK_SET_STORE,
+    ARGUMENTS_TAG, ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, BUFFER_MAX_BYTES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, FROZEN, GLOBAL_OBJECT, HELPER_NEXT, HELPER_RETURN, HELPER_SLOT, HOLEY, ITERATED_SLOT, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, KIND_SLOT, LENGTH_FIXED, LONG_STR, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NEXT_INDEX_SLOT, NO_HOST, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_ACCESSOR_DESC, PLAIN_ARRAY_ITERATOR, PLAIN_DATA_DESC, PLAIN_DATE, PLAIN_ARGUMENTS, PLAIN_HELPER_STATE, PLAIN_ITER_RECORD, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_REF, PLAIN_WEAK_SET, ReadonlyProp, SEALED, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_REF_TARGET, WEAK_SET_STORE,
     BOUND_ARROW_TEMPLATE, BOUND_CTOR_TEMPLATE, FUNCTION_PROTO,
     SPREADABLE_SYMBOL, STRING_ITERATOR, STRING_ITERATOR_NEXT, STRING_ITERATOR_PROTO, STRING_PROTO,
     array_index, index_name,
@@ -11,7 +11,7 @@ use super::buffers::ElementKind;
 use super::collections::SetOp;
 use crate::shape;
 use crate::value::{
-    ADD, CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, POP, NEXT, PROTOTYPE, PUSH, Pool, RETURN, S, SET, Short, SLICE, Units, V, VALUE, VALUE_OF, Val,
+    ADD, CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, MAX_SHORT, POP, NEXT, PROTOTYPE, PUSH, Pool, RETURN, S, SET, Short, SLICE, Units, V, VALUE, VALUE_OF, Val,
     View, WRITABLE, strict_eq, to_number, units,
 };
 use crate::{Fault, RunError, native};
@@ -222,10 +222,11 @@ pub(crate) enum Direct {
     /// `TypedArray.prototype.fill` and `slice`.
     TypedFill,
     TypedSlice,
-    /// `Object.is`, `getPrototypeOf`, `getOwnPropertySymbols` and `propertyIsEnumerable`.
+    /// `Object.is`, `getPrototypeOf`, `getOwnPropertySymbols`, `create` and `propertyIsEnumerable`.
     ObjectIs,
     ObjectGetPrototypeOf,
     ObjectGetOwnPropertySymbols,
+    ObjectCreate,
     PropertyIsEnumerable,
     /// `Function.prototype[Symbol.hasInstance]`.
     FunctionHasInstance,
@@ -423,7 +424,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 274] = [
+const ALL: [Direct; 275] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -692,6 +693,7 @@ const ALL: [Direct; 274] = [
     Direct::PropertyIsEnumerable,
     Direct::FunctionHasInstance,
     Direct::Each(Each::MapGroupBy),
+    Direct::ObjectCreate,
     Direct::GetProxyDetails,
     Direct::GetOwnNonIndexProperties,
     Direct::IsArgumentsObject,
@@ -742,7 +744,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239
     240 241 242 243 244 245 246 247 248 249 250 251 252 253 254
     255 256 257 258 259 260 261
-    262 263 264 265 266 267 268 269 270 271 272 273
+    262 263 264 265 266 267 268 269 270 271 272 273 274
 );
 
 /// `args` as the fields of a `Date`, when they are all numbers.
@@ -1196,6 +1198,20 @@ impl Heap {
             Direct::ReflectGetPrototypeOf => self.direct_reflect_get_prototype_of(pool, arg(0))?,
             Direct::TypedFill => return self.direct_typed_fill(pool, target, args),
             Direct::TypedSlice => return self.direct_typed_slice(pool, target, args),
+            Direct::ObjectCreate => {
+                if arg(1) != Val::UNDEFINED {
+                    return Ok(None);
+                }
+                let proto = arg(0);
+                if proto == Val::NULL {
+                    Some(self.new_object_proto(Val::NULL)?)
+                } else if matches!(proto.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)) {
+                    let proto = self.prototype_object(pool, proto)?;
+                    Some(self.new_object_proto(proto)?)
+                } else {
+                    None
+                }
+            }
             Direct::ObjectIs => Some(Val::bool(self.same_value(pool, arg(0), arg(1)))),
             Direct::ObjectGetPrototypeOf => {
                 let target = arg(0);
@@ -2077,14 +2093,76 @@ impl Heap {
         true
     }
 
+    /// Array index and holey flag when `CreateListFromArrayLike` can read `list` directly
+    /// from its element storage without running user code.
+    #[inline]
+    pub(crate) fn apply_array(&self, list: Val) -> Option<(u32, bool)> {
+        let index = list.as_array()?;
+        let rec = self.arrays.get(index)?;
+        if rec.flags & INDEX_PROPS != 0 {
+            return None;
+        }
+        if rec.flags & HOLEY == 0 {
+            return Some((index, false));
+        }
+        if self.proto_indices || rec.flags & CUSTOM_PROTO != 0 {
+            return None;
+        }
+        let (V::Object(ap), V::Object(op)) =
+            (self.intrinsics[ARRAY_PROTO].unpack(), self.intrinsics[OBJECT_PROTO].unpack())
+        else {
+            return None;
+        };
+        let ap_rec = self.objects.get(ap)?;
+        if ap_rec.proxy != NO_PROXY || self.shapes.proto(ap_rec.shape) != op {
+            return None;
+        }
+        Some((index, true))
+    }
+
+    /// Direct element slice for an unmodified `arguments` object whose shape is cached in
+    /// `arguments_shapes` and whose `length` property still matches its element count.
+    #[inline]
+    pub(crate) fn arguments_elements(&self, list: Val) -> Option<&[Val]> {
+        let index = list.as_object()?;
+        let rec = self.objects.get(index)?;
+        if rec.proxy != NO_PROXY || self.arguments_shapes.is_empty() {
+            return None;
+        }
+        let (slot, flags) = self.shapes.peek(rec.shape, LENGTH)?;
+        if flags & shape::ACCESSOR != 0 {
+            return None;
+        }
+        let len = self.slots.data.get((rec.start + slot) as usize)?.as_num()?;
+        if !(0.0..f64::from(ARGUMENT_SHAPES as u32)).contains(&len) {
+            return None;
+        }
+        let count = len as usize;
+        for place in [count, ARGUMENT_SHAPES + count] {
+            if let Some(&(template, shape)) = self.arguments_shapes.get(place)
+                && shape == rec.shape
+                && template != NO_SHAPE
+            {
+                let own = self.shapes.len(template) as usize;
+                let start = rec.start as usize + own;
+                return self.slots.data.get(start..start + count);
+            }
+        }
+        None
+    }
+
     /// Adds to `out` what CreateListFromArrayLike makes of `list`. False when that may run
     /// code or fail, `out` then being of no use.
     pub(crate) fn list_values(&mut self, pool: Pool<'_>, list: Val, out: &mut Vec<Val>) -> bool {
-        match list.unpack() {
-            V::Array(index) if self.arrays.get(index).is_some_and(|rec| rec.flags & (HOLEY | INDEX_PROPS) == 0) => {
+        if let Some((index, holey)) = self.apply_array(list) {
+            if holey {
+                out.extend(self.elements(index).iter().map(|v| v.unhole()));
+            } else {
                 out.extend_from_slice(self.elements(index));
-                true
             }
+            return true;
+        }
+        match list.unpack() {
             // An `arguments` object, or another with all its elements its own.
             V::Object(index) => {
                 let Some(rec) = self.objects.get(index).copied().filter(|rec| rec.proxy == NO_PROXY) else {
@@ -4249,6 +4327,181 @@ impl Heap {
             Some(val) if kind == 0 => Ok(ArrayIterPull::Item(val)),
             Some(val) => Ok(ArrayIterPull::Item(self.new_array([Val::count(idx), val].into_iter())?)),
             None => Ok(ArrayIterPull::Missing { items, index: idx, kind }),
+        }
+    }
+
+    /// `target.toLowerCase()` or `target.toUpperCase()` for primitive ASCII and Latin-1 strings.
+    /// Declines non-strings, non-Latin-1 units, and `toUpperCase` of U+00B5, U+00DF, or U+00FF.
+    pub(crate) fn change_case_latin1(&mut self, pool: Pool<'_>, target: Val, upper: bool) -> Result<Option<Val>, RunError> {
+        let V::Str(s) = target.unpack() else {
+            return Ok(None);
+        };
+        match s {
+            S::Short(text) => {
+                let bytes = text.bytes();
+                let changed = if upper {
+                    let ascii = bytes.is_ascii();
+                    if !ascii && bytes.iter().any(|&b| is_latin1_upper_special(b)) {
+                        return Ok(None);
+                    }
+                    bytes.iter().any(|&b| if ascii { b.is_ascii_lowercase() } else { is_latin1_lower(b) })
+                } else {
+                    bytes.iter().any(|&b| is_latin1_upper(b))
+                };
+                if !changed {
+                    return Ok(Some(target));
+                }
+                let mut out = [0u8; MAX_SHORT];
+                for (dst, &b) in out[..bytes.len()].iter_mut().zip(bytes) {
+                    *dst = if upper { latin1_to_upper(b) } else { latin1_to_lower(b) };
+                }
+                Ok(Some(Short::new(&out[..bytes.len()]).map_or(Val::str(crate::value::EMPTY), Val::short)))
+            }
+            S::Const(id) => {
+                let words = pool.get(id);
+                let Some(changed) = check_wide_latin1_case(words, upper) else {
+                    return Ok(None);
+                };
+                if !changed {
+                    return Ok(Some(target));
+                }
+                let len = words.len();
+                if len <= MAX_SHORT {
+                    return Ok(Some(short_latin1_case_from_words(words, upper)));
+                }
+                let block = self.new_block(len, false)?;
+                let dst_start = self.blocks.items[block as usize].start as usize;
+                write_latin1_case_from_words(words, &mut self.bytes.data[dst_start..dst_start + len], upper);
+                self.string_prefix(block, len).map(Some)
+            }
+            S::Heap { block: src_block, len } => {
+                let rec = self.blocks.items[src_block as usize];
+                let src_start = rec.start as usize;
+                let len = (if len == LONG_STR { rec.used } else { len }) as usize;
+                if rec.wide() {
+                    let words = &self.units.data[src_start..src_start + len];
+                    let Some(changed) = check_wide_latin1_case(words, upper) else {
+                        return Ok(None);
+                    };
+                    if !changed {
+                        return Ok(Some(target));
+                    }
+                    if len <= MAX_SHORT {
+                        return Ok(Some(short_latin1_case_from_words(words, upper)));
+                    }
+                    let dst_block = self.new_block(len, false)?;
+                    let dst_start = self.blocks.items[dst_block as usize].start as usize;
+                    write_latin1_case_from_words(
+                        &self.units.data[src_start..src_start + len],
+                        &mut self.bytes.data[dst_start..dst_start + len],
+                        upper,
+                    );
+                    self.string_prefix(dst_block, len).map(Some)
+                } else {
+                    let bytes = &self.bytes.data[src_start..src_start + len];
+                    let (first, ascii) = if upper {
+                        let ascii = bytes.is_ascii();
+                        if !ascii && bytes.iter().any(|&b| is_latin1_upper_special(b)) {
+                            return Ok(None);
+                        }
+                        let first = bytes.iter().position(|&b| if ascii { b.is_ascii_lowercase() } else { is_latin1_lower(b) });
+                        (first, ascii)
+                    } else {
+                        (bytes.iter().position(|&b| is_latin1_upper(b)), false)
+                    };
+                    let Some(first) = first else {
+                        return Ok(Some(target));
+                    };
+                    if len <= MAX_SHORT {
+                        let mut out = [0u8; MAX_SHORT];
+                        for (dst, &b) in out[..len].iter_mut().zip(bytes) {
+                            *dst = if upper { latin1_to_upper(b) } else { latin1_to_lower(b) };
+                        }
+                        return Ok(Some(Short::new(&out[..len]).map_or(Val::str(crate::value::EMPTY), Val::short)));
+                    }
+                    let dst_block = self.new_block(len, false)?;
+                    let dst_start = self.blocks.items[dst_block as usize].start as usize;
+                    self.bytes.data.copy_within(src_start..src_start + len, dst_start);
+                    let tail = &mut self.bytes.data[dst_start + first..dst_start + len];
+                    if upper {
+                        if ascii {
+                            tail.make_ascii_uppercase();
+                        } else {
+                            for b in tail {
+                                *b = latin1_to_upper(*b);
+                            }
+                        }
+                    } else {
+                        for b in tail {
+                            *b = latin1_to_lower(*b);
+                        }
+                    }
+                    self.string_prefix(dst_block, len).map(Some)
+                }
+            }
+        }
+    }
+}
+
+#[inline(always)]
+fn is_latin1_upper(b: u8) -> bool {
+    b.is_ascii_uppercase() || (0xC0..=0xDE).contains(&b) && b != 0xD7
+}
+
+#[inline(always)]
+fn is_latin1_lower(b: u8) -> bool {
+    b.is_ascii_lowercase() || (0xE0..=0xFE).contains(&b) && b != 0xF7
+}
+
+/// Latin-1 bytes whose `toUpperCase` leaves 1-to-1 Latin-1:
+/// U+00B5 -> U+039C, U+00DF -> "SS", U+00FF -> U+0178.
+#[inline(always)]
+fn is_latin1_upper_special(b: u8) -> bool {
+    matches!(b, 0xB5 | 0xDF | 0xFF)
+}
+
+#[inline(always)]
+fn latin1_to_lower(b: u8) -> u8 {
+    if is_latin1_upper(b) { b | 0x20 } else { b }
+}
+
+#[inline(always)]
+fn latin1_to_upper(b: u8) -> u8 {
+    if is_latin1_lower(b) { b & !0x20 } else { b }
+}
+
+/// `None` if `words` has a unit above 0xFF or a special `toUpperCase` Latin-1 unit;
+/// otherwise whether any unit changes case.
+fn check_wide_latin1_case(words: &[u16], upper: bool) -> Option<bool> {
+    let or_all = words.iter().fold(0u16, |all, &u| all | u);
+    if or_all >= 256 {
+        return None;
+    }
+    let ascii = or_all < 128;
+    if upper {
+        if !ascii && words.iter().any(|&u| is_latin1_upper_special(u as u8)) {
+            return None;
+        }
+        Some(words.iter().any(|&u| if ascii { (u as u8).is_ascii_lowercase() } else { is_latin1_lower(u as u8) }))
+    } else {
+        Some(words.iter().any(|&u| if ascii { (u as u8).is_ascii_uppercase() } else { is_latin1_upper(u as u8) }))
+    }
+}
+
+fn short_latin1_case_from_words(words: &[u16], upper: bool) -> Val {
+    let mut out = [0u8; MAX_SHORT];
+    write_latin1_case_from_words(words, &mut out[..words.len()], upper);
+    Short::new(&out[..words.len()]).map_or(Val::str(crate::value::EMPTY), Val::short)
+}
+
+fn write_latin1_case_from_words(words: &[u16], dst: &mut [u8], upper: bool) {
+    if upper {
+        for (d, &u) in dst.iter_mut().zip(words) {
+            *d = latin1_to_upper(u as u8);
+        }
+    } else {
+        for (d, &u) in dst.iter_mut().zip(words) {
+            *d = latin1_to_lower(u as u8);
         }
     }
 }

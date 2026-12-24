@@ -1059,6 +1059,7 @@ pub(crate) struct Heap {
     pub(crate) zone_renamed: bool,
     /// How many deletes there were, so that a `for...in` knows when to look for its keys.
     pub(crate) deletions: u64,
+    for_in_cache: ForInCache,
     collators: locale::Collators,
     /// What the prelude registered (see [`ARRAY_PROTO`]); `undefined` before. Roots.
     pub(crate) intrinsics: Intrinsics,
@@ -1365,6 +1366,35 @@ impl SplitCache {
     }
 }
 
+/// The `for...in` key arrays of objects whose prototypes give no keys, by structure, each
+/// with what it assumes of the prototypes. Cleared on collection.
+#[derive(Default)]
+struct ForInCache {
+    entries: Vec<(u32, Chain, Val)>,
+}
+
+impl ForInCache {
+    const BITS: u32 = 8;
+
+    #[inline(always)]
+    fn slot(shape: u32) -> usize {
+        (shape.wrapping_mul(0x9E37_79B1) >> (32 - Self::BITS)) as usize
+    }
+
+    #[inline(always)]
+    fn get(&self, shape: u32) -> Option<(Chain, Val)> {
+        let &(held, chain, keys) = self.entries.get(Self::slot(shape))?;
+        (held == shape).then_some((chain, keys))
+    }
+
+    fn put(&mut self, shape: u32, chain: Chain, keys: Val) {
+        if self.entries.is_empty() {
+            self.entries.resize(1 << Self::BITS, (NO_SHAPE, Chain::NEVER, Val::UNDEFINED));
+        }
+        self.entries[Self::slot(shape)] = (shape, chain, keys);
+    }
+}
+
 impl Heap {
     /// Empties the heap for a new top-level call and creates `globals` uninitialized cells.
     pub(crate) fn reset(&mut self, globals: u32) {
@@ -1380,6 +1410,7 @@ impl Heap {
         self.cached_zone = None;
         self.split_parts.clear();
         self.split_cache.clear();
+        self.for_in_cache.entries.clear();
         self.replace_matches.clear();
         self.text_buf.clear();
         self.direct.clear();
@@ -1915,12 +1946,25 @@ impl Heap {
         Some(len)
     }
 
-    /// `concat` in the common case of building a string: `a` can grow in place and `b`
-    /// is a string. No conversion, no new block, no scratch buffers.
+    /// `concat` in the common case of building a string: `a` can grow in place (or two
+    /// short strings fit inline) and `b` is a string or `i32`. No conversion, no new block.
     #[inline]
-    fn append(&mut self, pool: Pool<'_>, a: Val, b: Val) -> Option<Val> {
-        let V::Str(S::Heap { block, len }) = a.unpack() else {
-            return None;
+    pub(crate) fn append(&mut self, pool: Pool<'_>, a: Val, b: Val) -> Option<Val> {
+        let (block, len) = match a.unpack() {
+            V::Str(S::Heap { block, len }) => (block, len),
+            V::Str(S::Short(head)) => {
+                if let V::Str(S::Short(tail)) = b.unpack() {
+                    let (hl, tl) = (head.len() as usize, tail.len() as usize);
+                    if hl + tl <= MAX_SHORT {
+                        let mut buf = [0u8; MAX_SHORT];
+                        buf[..hl].copy_from_slice(head.bytes());
+                        buf[hl..hl + tl].copy_from_slice(tail.bytes());
+                        return Short::new(&buf[..hl + tl]).map(Val::short);
+                    }
+                }
+                return None;
+            }
+            _ => return None,
         };
         let head = *self.blocks.items.get(block as usize)?;
         if len == LONG_STR || head.used != len {
@@ -1928,63 +1972,78 @@ impl Heap {
         }
         let room = (head.capacity().min(LONG_STR - 1) - len) as usize;
         let at = (head.start + len) as usize;
-        let tail = match b.unpack() {
-            V::Str(S::Const(id)) => {
-                let units = pool.get(id);
-                if units.len() > room {
-                    return None;
-                }
-                if head.wide() {
-                    let dst = self.units.data.get_mut(at..at + units.len())?;
-                    match units {
-                        // One character, the usual case: a store, not a call to `memcpy`.
-                        [unit] => dst[0] = *unit,
-                        _ => dst.copy_from_slice(units),
+        let tail = if let Some(n) = b.as_int() {
+            let mut scratch = [0u8; 32];
+            let digits = integer(i64::from(n), &mut scratch);
+            if digits.len() > room {
+                return None;
+            }
+            if head.wide() {
+                widen(digits, self.units.data.get_mut(at..at + digits.len())?);
+            } else {
+                let dst = self.bytes.data.get_mut(at..at + digits.len())?;
+                dst.iter_mut().zip(digits).for_each(|(to, &from)| *to = from);
+            }
+            digits.len()
+        } else {
+            match b.unpack() {
+                V::Str(S::Const(id)) => {
+                    let units = pool.get(id);
+                    if units.len() > room {
+                        return None;
                     }
-                } else {
-                    let dst = self.bytes.data.get_mut(at..at + units.len())?;
-                    match units {
-                        [unit] => dst[0] = u8::try_from(*unit).ok()?,
-                        _ if is_narrow(units) => narrow(units, dst),
-                        _ => return None,
+                    if head.wide() {
+                        let dst = self.units.data.get_mut(at..at + units.len())?;
+                        match units {
+                            // One character, the usual case: a store, not a call to `memcpy`.
+                            [unit] => dst[0] = *unit,
+                            _ => dst.copy_from_slice(units),
+                        }
+                    } else {
+                        let dst = self.bytes.data.get_mut(at..at + units.len())?;
+                        match units {
+                            [unit] => dst[0] = u8::try_from(*unit).ok()?,
+                            _ if is_narrow(units) => narrow(units, dst),
+                            _ => return None,
+                        }
                     }
+                    units.len()
                 }
-                units.len()
+                V::Str(S::Short(text)) => {
+                    let text = text.bytes();
+                    if text.len() > room {
+                        return None;
+                    }
+                    if head.wide() {
+                        widen(text, self.units.data.get_mut(at..at + text.len())?);
+                    } else {
+                        // A loop, not a call to `memcpy`: at most five.
+                        let dst = self.bytes.data.get_mut(at..at + text.len())?;
+                        dst.iter_mut().zip(text).for_each(|(to, &from)| *to = from);
+                    }
+                    text.len()
+                }
+                V::Str(S::Heap {
+                    block: other,
+                    len: tail,
+                }) => {
+                    let tail = self.str_units(other, tail).len();
+                    if tail > room {
+                        return None;
+                    }
+                    let other = self.blocks.items.get(other as usize)?;
+                    let from = other.start as usize;
+                    // May overlap (`s + s`): `copy_within` allows it.
+                    match (head.wide(), other.wide()) {
+                        (true, true) => self.units.data.copy_within(from..from + tail, at),
+                        (false, false) => self.bytes.data.copy_within(from..from + tail, at),
+                        (true, false) => widen(&self.bytes.data[from..from + tail], &mut self.units.data[at..at + tail]),
+                        (false, true) => return None,
+                    }
+                    tail
+                }
+                _ => return None,
             }
-            V::Str(S::Short(text)) => {
-                let text = text.bytes();
-                if text.len() > room {
-                    return None;
-                }
-                if head.wide() {
-                    widen(text, self.units.data.get_mut(at..at + text.len())?);
-                } else {
-                    // A loop, not a call to `memcpy`: at most five.
-                    let dst = self.bytes.data.get_mut(at..at + text.len())?;
-                    dst.iter_mut().zip(text).for_each(|(to, &from)| *to = from);
-                }
-                text.len()
-            }
-            V::Str(S::Heap {
-                block: other,
-                len: tail,
-            }) => {
-                let tail = self.str_units(other, tail).len();
-                if tail > room {
-                    return None;
-                }
-                let other = self.blocks.items.get(other as usize)?;
-                let from = other.start as usize;
-                // May overlap (`s + s`): `copy_within` allows it.
-                match (head.wide(), other.wide()) {
-                    (true, true) => self.units.data.copy_within(from..from + tail, at),
-                    (false, false) => self.bytes.data.copy_within(from..from + tail, at),
-                    (true, false) => widen(&self.bytes.data[from..from + tail], &mut self.units.data[at..at + tail]),
-                    (false, true) => return None,
-                }
-                tail
-            }
-            _ => return None,
         };
         let total = len + tail as u32;
         let rec = &mut self.blocks.items[block as usize];
@@ -2130,6 +2189,7 @@ impl Heap {
     pub(crate) fn collect(&mut self, roots: &[Val], limit: usize) -> Result<(), RunError> {
         self.key_atoms.clear();
         self.split_cache.clear();
+        self.for_in_cache.entries.clear();
         self.stores.forget_memo();
         self.lapsed.1.clear();
         self.collections += 1;
@@ -5420,7 +5480,9 @@ impl Heap {
                 root
             }
         };
-        let object = self.new_object(self.shapes.widest(root) as usize)?;
+        // `ROOT` is shared by every null-prototype object, so it starts as small as `{}`.
+        let capacity = if root == ROOT { 0 } else { self.shapes.widest(root) as usize };
+        let object = self.new_object(capacity)?;
         if let V::Object(index) = object.unpack() {
             self.objects.items[index as usize].shape = root;
         }
@@ -5741,9 +5803,46 @@ impl Heap {
         Ok(keys)
     }
 
+    /// The key array kept for an object of this structure, if its prototypes are as they
+    /// were. No calls, for the threaded handler.
+    #[inline(always)]
+    pub(crate) fn for_in_keys_cached(&self, value: Val) -> Option<Val> {
+        let rec = self.objects.get(value.as_object()?)?;
+        if rec.proxy != NO_PROXY || rec.host != NO_HOST || self.is_global_object(value) {
+            return None;
+        }
+        let (chain, keys) = self.for_in_cache.get(rec.shape)?;
+        self.chains.holds(chain).then_some(keys)
+    }
+
+    /// Keeps `keys` for `value`'s structure, when they are the structure's alone.
+    fn keep_for_in_keys(&mut self, pool: Pool<'_>, value: Val, keys: Val) -> Result<(), RunError> {
+        let Some((rec, _)) = self.listed(pool, value)? else {
+            return Ok(());
+        };
+        if rec.host != NO_HOST || self.is_global_object(value) || self.chain_has_array(rec.shape) {
+            return Ok(());
+        }
+        let chain = self.chain(rec.shape)?;
+        if chain != Chain::NEVER {
+            self.for_in_cache.put(rec.shape, chain, keys);
+        }
+        Ok(())
+    }
+
+    /// Whether `for...in` over `target` surely visits its current key still: nothing was
+    /// deleted since the loop began, and it is not an array, whose length may have changed.
+    #[inline(always)]
+    pub(crate) fn for_in_still_fast(&self, target: Val, deletions: Val) -> bool {
+        deletions.as_num() == Some(self.deletions as f64) && target.as_array().is_none()
+    }
+
     /// Array of keys for `for (k in value)`: reuses `keys_array` directly when `value` is a
     /// non-proxy object or array whose prototypes are all plain objects with no enumerable keys.
     pub(crate) fn for_in_keys_array(&mut self, pool: Pool<'_>, value: Val) -> Result<Val, RunError> {
+        if let Some(keys) = self.for_in_keys_cached(value) {
+            return Ok(keys);
+        }
         if matches!(value.unpack(), V::Object(_) | V::Array(_)) && self.proxy_id(value).is_none() {
             let mut current = self.prototype_of(pool, value)?;
             let mut empty_protos = true;
@@ -5768,7 +5867,9 @@ impl Heap {
                 }
             }
             if empty_protos {
-                return self.keys_array(pool, value);
+                let keys = self.keys_array(pool, value)?;
+                self.keep_for_in_keys(pool, value, keys)?;
+                return Ok(keys);
             }
         }
         let keys = self.for_in_keys(pool, value)?;
