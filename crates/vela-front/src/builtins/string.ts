@@ -14,10 +14,7 @@ class String {
       return value;
     }
     hide(this, primitiveSlot, value);
-    for (let i = 0; i < value.length; i++) {
-      __vela_native("defineProperty", this, "" + i, value[i], 2);
-    }
-    __vela_native("defineProperty", this, "length", value.length, 0);
+    __vela_native("wrapString", this, value);
   }
   // `String.raw``a${b}``: the strings as written, the values between them.
   static raw(template: { raw: ArrayLike<unknown> }, ...substitutions: unknown[]): string {

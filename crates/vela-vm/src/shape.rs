@@ -142,6 +142,8 @@ pub(crate) struct Shapes {
     suffixes: HashMap<u32, u32>,
     /// The keys of structures something listed (`Heap::listed`). The first is for the empty ones.
     listings: Vec<Option<Listing>>,
+    /// What a structure becomes with a string of some length wrapped (`Heap::wrap_string`).
+    wrappers: HashMap<(u32, u32), u32>,
 }
 
 impl Default for Shapes {
@@ -151,6 +153,7 @@ impl Default for Shapes {
             roots: HashMap::default(),
             suffixes: HashMap::default(),
             listings: Vec::new(),
+            wrappers: HashMap::default(),
         }
     }
 }
@@ -162,6 +165,15 @@ impl Shapes {
         self.roots.clear();
         self.suffixes.clear();
         self.listings.clear();
+        self.wrappers.clear();
+    }
+
+    pub(crate) fn wrapper(&self, shape: u32, len: u32) -> Option<u32> {
+        self.wrappers.get(&(shape, len)).copied()
+    }
+
+    pub(crate) fn set_wrapper(&mut self, shape: u32, len: u32, wrapped: u32) {
+        self.wrappers.insert((shape, len), wrapped);
     }
 
     /// The empty structure of objects whose prototype is object `proto`.

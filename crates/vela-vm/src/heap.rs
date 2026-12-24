@@ -4172,21 +4172,59 @@ impl Heap {
         let slot = self.shapes.len(next) - 1;
         if slot >= rec.capacity {
             // Like a Go slice: double, copy, give the old chunk back.
-            let (start, capacity) = self.slots.alloc(rec.capacity as usize * 2)?;
-            let old = rec.start as usize;
-            self.slots
-                .data
-                .copy_within(old..old + slot as usize, start as usize);
-            self.slots.release(rec.start, rec.capacity);
-            self.allocated += (capacity - rec.capacity) as usize * size_of::<Val>();
-            rec.start = start;
-            rec.capacity = capacity;
-            self.objects.items[index as usize] = rec;
+            rec = self.widen(index, rec, slot, rec.capacity as usize * 2)?;
         }
         self.slots.data[(rec.start + slot) as usize] = value;
         self.restructure(index, next);
         // Only `set` knows what it assumes of the prototypes.
         Ok(Ic { shape: from, slot, next, holder: NO_PROTO, chain: Chain::NEVER })
+    }
+
+    /// Object `index` (`rec`), its first `used` slots moved to a chunk of at least `capacity`.
+    fn widen(&mut self, index: u32, mut rec: ObjectRec, used: u32, capacity: usize) -> Result<ObjectRec, RunError> {
+        let (start, capacity) = self.slots.alloc(capacity)?;
+        let old = rec.start as usize;
+        self.slots.data.copy_within(old..old + used as usize, start as usize);
+        self.slots.release(rec.start, rec.capacity);
+        self.allocated += (capacity - rec.capacity) as usize * size_of::<Val>();
+        rec.start = start;
+        rec.capacity = capacity;
+        self.objects.items[index as usize] = rec;
+        Ok(rec)
+    }
+
+    /// Gives `target`, a new `String` object, the characters of `text` and its length as own
+    /// properties. Sloppy functions called on strings make many of these: what the structure
+    /// becomes is remembered, and then only the values are written.
+    pub(crate) fn wrap_string(&mut self, pool: Pool<'_>, target: Val, text: Val) -> Result<(), RunError> {
+        let (V::Object(index), V::Str(s)) = (target.unpack(), text.unpack()) else {
+            return Err(RunError::Fault(Fault::DefineOnPrimitive));
+        };
+        let rec = self.object(index)?;
+        let from = rec.shape;
+        let len = units(pool, self, s).len() as u32;
+        if let Some(next) = self.shapes.wrapper(from, len) {
+            let used = self.shapes.len(from);
+            let rec = if used + len >= rec.capacity { self.widen(index, rec, used, (used + len + 1) as usize)? } else { rec };
+            let start = rec.start + used;
+            // The collector reads the slots the structure has: it changes when they are written.
+            for i in 0..len {
+                let unit = self.char_at(pool, s, i)?;
+                self.slots.data[(start + i) as usize] = unit;
+            }
+            self.slots.data[(start + len) as usize] = Val::num(f64::from(len));
+            self.restructure(index, next);
+            return Ok(());
+        }
+        for i in 0..len {
+            let unit = self.char_at(pool, s, i)?;
+            let atom = self.key(pool, Val::num(f64::from(i)))?;
+            self.define(pool, target, atom, unit, shape::ENUMERABLE)?;
+        }
+        self.define(pool, target, LENGTH, Val::num(f64::from(len)), 0)?;
+        let next = self.object(index)?.shape;
+        self.shapes.set_wrapper(from, len, next);
+        Ok(())
     }
 
     /// `atom in target`.

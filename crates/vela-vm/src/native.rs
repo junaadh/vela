@@ -283,6 +283,7 @@ natives! {
     APPEND_ELEMENT = "appendElement",
     PROPERTY_KEY = "propertyKey",
     STRUCTURED_CLONE_PLAIN = "structuredClonePlain",
+    WRAP_STRING = "wrapString",
 }
 
 /// The next of `best` and `v` for `Math.max` (`max`) or `Math.min`. NaN wins; of two
@@ -1155,6 +1156,8 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::DELETIONS => Ok(Val::num(heap.deletions as f64)),
         // `argumentsObject(made, values)`: `made`, the one for no arguments, with `values`.
         id::ARGUMENTS_OBJECT => heap.arguments_object(pool, arg(0), arg(1)),
+        // `wrapString(object, text)`: the characters and length of a new `String` object.
+        id::WRAP_STRING => heap.wrap_string(pool, arg(0), arg(1)).map(|()| Val::UNDEFINED),
         id::STRUCTURED_CLONE_PLAIN => heap.structured_clone_plain(pool, arg(0), arg(1)),
         _ => Err(RunError::Fault(Fault::UnknownNativeId)),
     }

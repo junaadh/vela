@@ -1114,6 +1114,13 @@ fn a_call_enters_the_function_it_names() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/call_targets.txt"), "{output:?}");
 }
 
+/// `String` objects, which share their structures by length: the expected output is Node's.
+#[test]
+fn string_objects_have_their_characters() {
+    let output = vela().arg("tests/fixtures/string_wrappers.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/string_wrappers.txt"), "{output:?}");
+}
+
 /// Proxies where only ordinary objects were before: the expected output is Node's.
 #[test]
 fn a_proxy_runs_its_traps_at_a_place_that_met_plain_objects() {
