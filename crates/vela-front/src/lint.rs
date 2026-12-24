@@ -190,6 +190,10 @@ lints! {
     ImplicitAny = "implicit-any" {
         default: Allow, groups: [Strict], tsconfig: Some("noImplicitAny"), typescript_only: true, swc: None,
     }
+    /// A value that is certainly not of the type written for it; the program still runs
+    MismatchedTypes = "mismatched-types" {
+        default: Warn, groups: [], tsconfig: None, typescript_only: true, swc: None,
+    }
     /// this in a plain function, where its type is unknown
     ImplicitThis = "implicit-this" {
         default: Allow, groups: [Strict], tsconfig: Some("noImplicitThis"), typescript_only: true, swc: None,
@@ -664,6 +668,9 @@ pub(crate) fn check(
     let mut checker = Checker::new(typescript, globals, unresolved);
     checker.module(body);
     out.findings.extend(checker.findings);
+    if typescript {
+        types::check(module, &mut out.findings);
+    }
     swc_rules(module, unresolved, top_level, map, &mut out.findings);
     out
 }
@@ -2402,3 +2409,4 @@ impl Checker<'_> {
 }
 
 pub mod repl;
+mod types;

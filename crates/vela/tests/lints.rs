@@ -98,6 +98,37 @@ function outer() { const v = 1; function inner() { const v = 2; return v; } retu
     );
 }
 
+/// Only what is certain: `tsc` reports each of these lines, and none of the others.
+#[test]
+fn values_of_another_type_than_written_warn_and_run() {
+    let source = r#"const wrong: number = "text";
+let later: string = "a"; later = "b" + 5; later = 5;
+const list: number[] = "no";
+const back = (n: number): string => n;
+function gives(): boolean { return "yes"; }
+class Box { ok: string | null = null; size: number = "big"; }
+function area(w: number, h: number = 1, unit?: string): number { return unit ? w : w * h; }
+"" + area("1", 2);
+"" + area(1, 2, 3);
+"" + area(1) + area(1, undefined) + area(...([1, 2] as [number, number]));
+function over(a: string): string;
+function over(a: number): number;
+function over(a: any): any { return a; }
+"" + over("a") + over(1);
+type Name = string;
+const fine: Name = "x", u: string | number = 5, un: unknown = "x", lit: "a" | "b" = "a", cast: number = "5" as unknown as number;
+async function p(): Promise<number> { return 1; }
+function* g(): Generator<number> { yield 1; }
+function narrow(x: string | number) { const s: string = typeof x === "string" ? x : String(x); { const x = 1; const y: number = x; return s + y; } }
+const generic = <T,>(v: T): T => v; const e: number = generic<number>(1);
+"" + [wrong, later, list, back, gives, new Box(), fine, u, un, lit, cast, p, g, narrow, e];
+"#;
+    let expected = [1, 2, 3, 4, 5, 6, 8, 9].map(|line| format!("mismatched-types@{line}"));
+    assert_eq!(lints(source), expected);
+    let mut rt = Rt::new();
+    assert!(rt.run_source("case.ts", source).is_ok());
+}
+
 #[test]
 fn strict_typescript_checks() {
     let source = "function f(a, b: number, c = 1) { return [a, b, c]; }

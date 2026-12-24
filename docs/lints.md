@@ -78,6 +78,7 @@ swc's resolver: a name it resolves is never reported as undeclared. This table i
 | `implicit-return` | allow | pedantic | `noImplicitReturns` | Vela | A function that returns a value on some paths and falls off the end on others |
 | `implicit-any` | allow | strict | `noImplicitAny` | Vela | A parameter with no type annotation and nothing to infer one from (`.ts` only) |
 | `implicit-this` | allow | strict | `noImplicitThis` | Vela | this in a plain function, where its type is unknown (`.ts` only) |
+| `mismatched-types` | warn |  |  | Vela | A value that is certainly not of the type written for it; the program still runs (`.ts` only) |
 | `use-isnan` | warn |  |  | Vela | A comparison with NaN, which is never equal to anything: use Number.isNaN |
 | `valid-typeof` | warn |  |  | swc | typeof compared with a string no type has |
 | `compare-neg-zero` | warn |  |  | swc | A comparison with -0, which equals 0: use Object.is |
@@ -97,5 +98,9 @@ Names starting with `_` are exempt from `unused-*` and `shadowing`. Exported bin
 
 ## Not yet
 
-TypeScript's type checking (`strictNullChecks`, assignability, wrong argument types, missing
-properties) is planned as further lints, grown from the types Vela already infers.
+The rest of TypeScript's type checking. `mismatched-types` compares written primitive, array and
+function types with values whose kind is plain from the code, in one file; named types, generics,
+`null` and `undefined`, missing properties and the types of imports are left to `tsc`.
+
+An import that the other module does not export is no lint: the program cannot link, and it is an
+error as in Node.
