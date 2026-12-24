@@ -2233,6 +2233,25 @@ handler! {
         if class.is_some() && !arms {
             slow!(op_call_this_slow)
         }
+        // `super(a, b)` of a class called lately: a parent that only stores its parameters
+        // needs no frame.
+        if let Some(ctor) = class
+            && cx.vm.current_realm == Val::UNDEFINED
+            && let Some(known) = target_of(cx, ctor)
+            && let Some(argv) = arguments(cx.program, args + 2)
+        {
+            spend!();
+            if !cx.vm.heap.due() && only_stores(cx, known.entry, this, args).is_some() {
+                let _ = cx.vm.heap.take_construct_receiver(this);
+                w!(dst, Val::UNDEFINED);
+                next!(pc + 1)
+            }
+            let Some(entry) = enter_target(cx, known, argv, pc + 1, dst.into()) else { slow!(op_call_this_slow) };
+            let _ = cx.vm.heap.take_construct_receiver(this);
+            cx.vm.this_arg = this;
+            refresh!();
+            next_with_this!(entry, this)
+        }
         // `super()` of a parent that is no class: the slow path checks it is a constructor.
         if arms
             && class.is_none()
