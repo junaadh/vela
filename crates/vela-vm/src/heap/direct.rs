@@ -2880,11 +2880,13 @@ impl Heap {
         if rec.proxy != NO_PROXY {
             return Ok(None);
         }
-        // Fast path for plain `Map` / `Set` / `WeakRef`: store is slot 0 of the template shape.
+        // Fast path for a plain collection or `WeakRef`: the store is slot 0 of the template shape.
         let template = match kind {
             MAP_STORE => self.intrinsics[PLAIN_MAP],
             SET_STORE => self.intrinsics[PLAIN_SET],
             WEAK_REF_TARGET => self.intrinsics[PLAIN_WEAK_REF],
+            WEAK_MAP_STORE => self.intrinsics[PLAIN_WEAK_MAP],
+            WEAK_SET_STORE => self.intrinsics[PLAIN_WEAK_SET],
             _ => Val::UNDEFINED,
         };
         if let V::Object(tmpl) = template.unpack()
