@@ -1,8 +1,8 @@
 // Ported from Node.js v26.12.1, lib/internal/encoding.js
 // (MIT: see crates/vela-node/LICENSE).
 
-import { encodeUtf8, isUtf8, stringLengthUtf8, write } from 'vela:node/buffer';
-import { utf8Slice } from 'vela:node/buffer_binding';
+import { decodeUtf8, encodeUtf8, isUtf8, stringLengthUtf8, write } from 'vela:node/buffer';
+import { nativeError, utf8Slice } from 'vela:node/buffer_binding';
 import { FastBuffer } from 'node:internal/buffer';
 import { codes } from 'node:internal/errors';
 import {
@@ -315,10 +315,24 @@ class TextDecoder {
     if (!(this instanceof TextDecoder)) {
       throw new ERR_INVALID_THIS('TextDecoder');
     }
+    // Most often: all the bytes at once, and no options.
+    if (options === kEmptyObject && this.#encoding === 'utf-8' && !this.#chunk) {
+      const text = decodeUtf8(input, this.#ignoreBOM || this.#bomSeen, this.#fatal);
+      if (text !== undefined) {
+        this.#bomSeen = false;
+        return text;
+      }
+    }
     validateObject(options, 'options', kValidateObjectAllowObjectsAndNull);
 
-    const u0 = parseInput(input);
     const stream = Boolean(options?.stream);
+    // Node's C++ words this its own way where that gets the input first.
+    if (this.#encoding !== 'windows-1252' && !(this.#encoding === 'utf-8' && stream) &&
+        !isAnyArrayBuffer(input) && !isArrayBufferView(input)) {
+      throw nativeError(TypeError, 'ERR_INVALID_ARG_TYPE',
+                        `The "${this.#encoding === 'utf-8' ? 'list' : 'input'}" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.`);
+    }
+    const u0 = parseInput(input);
 
     if (this.#encoding === 'windows-1252') {
       return decodeWindows1252(u0);

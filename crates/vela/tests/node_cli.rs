@@ -1128,6 +1128,13 @@ fn paths_normalize_as_in_node() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/path_normalize.txt"), "{output:?}");
 }
 
+/// `TextDecoder.decode`, of all the bytes and in parts, and what it refuses: Node's output.
+#[test]
+fn text_decodes_at_once_and_in_parts() {
+    let output = vela().arg("tests/fixtures/decode_at_once.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/decode_at_once.txt"), "{output:?}");
+}
+
 /// Proxies where only ordinary objects were before: the expected output is Node's.
 #[test]
 fn a_proxy_runs_its_traps_at_a_place_that_met_plain_objects() {

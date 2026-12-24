@@ -606,6 +606,11 @@ declare module 'vela:node/buffer' {
   export function isAscii(view: Uint8Array): boolean;
   /** Whether the bytes are well-formed UTF-8. */
   export function isUtf8(view: Uint8Array): boolean;
+  /**
+   * The bytes as UTF-8, without a byte order mark unless `keepBom`. `undefined` for what is no
+   * `Uint8Array` with a buffer, and with `fatal` for bytes that are not well-formed.
+   */
+  export function decodeUtf8(view: unknown, keepBom: boolean, fatal: boolean): string | undefined;
   /** Whether each code unit is at most U+00FF. */
   export function isLatin1(string: string): boolean;
   /** The length of the string `utf8Slice` makes of the bytes. */

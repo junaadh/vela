@@ -602,6 +602,17 @@ pub fn install(registry: &mut Registry) {
             })
         })
         .and_then(|module| {
+            module.function("decodeUtf8", |cx: &mut Cx, view: JsValue, keep_bom: bool, fatal: bool| -> Result<Option<String>, Throw> {
+                let Some(view) = cx.as_typed_array::<u8>(view)? else { return Ok(None) };
+                let bytes = cx.slice(view)?;
+                if bytes.len() > MAX_STRING || fatal && std::str::from_utf8(bytes).is_err() {
+                    return Ok(None);
+                }
+                let text = if keep_bom { bytes } else { bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes) };
+                Ok(Some(utf8_text(text).into_owned()))
+            })
+        })
+        .and_then(|module| {
             module.function("isLatin1", |cx: &mut Cx, string: JsString| -> Result<bool, Throw> {
                 Ok(cx.units(string)?.iter().all(|&unit| unit <= 0xFF))
             })

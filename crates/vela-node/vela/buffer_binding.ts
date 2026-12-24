@@ -278,6 +278,7 @@ function arrayBufferAlignedOffset(buffer: ArrayBuffer, alignment: number): numbe
 function setDetachKey(_buffer: ArrayBuffer, _key: symbol): void {}
 
 export {
+  nativeError,
   arrayBufferAlignedOffset,
   asciiSlice,
   asciiWriteStatic,
