@@ -2,7 +2,7 @@
 // `internalBinding('tcp_wrap')`.
 
 import { symbols } from 'node:internal/async_hooks';
-import { ConnectWrap, LibuvStreamWrap, type SocketName } from 'vela:node/stream_wrap';
+import { ConnectWrap, LibuvStreamWrap, kTcp, type SocketName } from 'vela:node/stream_wrap';
 import {
   bind,
   connect,
@@ -41,7 +41,7 @@ class TCP extends LibuvStreamWrap {
   onconnection: ((this: LibuvStreamWrap, status: number, client?: LibuvStreamWrap) => void) | null = null;
 
   constructor(type: number) {
-    super(type === constants.SERVER ? 'TCPSERVERWRAP' : 'TCPWRAP', false);
+    super(type === constants.SERVER ? 'TCPSERVERWRAP' : 'TCPWRAP', kTcp);
   }
 
   accept(): TCP {

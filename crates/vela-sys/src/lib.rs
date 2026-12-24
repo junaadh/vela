@@ -34,6 +34,8 @@ pub mod shared;
 pub mod signal;
 #[cfg(not(target_family = "wasm"))]
 pub mod socket;
+#[cfg(not(target_family = "wasm"))]
+pub mod spawn;
 pub mod stack;
 #[cfg(not(target_family = "wasm"))]
 pub mod tty;

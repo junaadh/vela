@@ -2,7 +2,8 @@
 // `internalBinding('pipe_wrap')`.
 
 import { symbols } from 'node:internal/async_hooks';
-import { ConnectWrap, LibuvStreamWrap } from 'vela:node/stream_wrap';
+import { ConnectWrap, kIpcPipe, kPipe, LibuvStreamWrap } from 'vela:node/stream_wrap';
+import { TCP, constants as tcpConstants } from 'vela:node/tcp_wrap';
 import { bindPath, connectPath, listen, setMode } from 'vela:node/net';
 
 const { owner_symbol } = symbols;
@@ -22,7 +23,18 @@ class Pipe extends LibuvStreamWrap {
   declare [owner_symbol]: object | null;
 
   constructor(type: number) {
-    super(type === constants.SERVER ? 'PIPESERVERWRAP' : 'PIPEWRAP', true);
+    super(type === constants.SERVER ? 'PIPESERVERWRAP' : 'PIPEWRAP', type === constants.IPC ? kIpcPipe : kPipe);
+  }
+
+  protected received(type: number, id: number): TCP | Pipe | undefined {
+    switch (type) {
+      case 0:
+        return LibuvStreamWrap.over(id, () => new TCP(tcpConstants.SOCKET));
+      case 4:
+        return LibuvStreamWrap.over(id, () => new Pipe(constants.SOCKET));
+      default:
+        return undefined;
+    }
   }
 
   accept(): Pipe {

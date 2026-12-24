@@ -1,1259 +1,1354 @@
-// Ported from Node.js v26.12.1, lib/child_process.js and lib/internal/child_process.js
-// (MIT: see crates/vela-node/LICENSE). `node:child_process` re-exports the public surface.
-// The spawn binding is called from here.
+// Ported from Node.js v26.12.1, lib/internal/child_process.js (MIT: see crates/vela-node/LICENSE).
+// The code is Node's; Vela's changes are types, ES module imports and exports in place of
+// `require` and `module.exports`, and what a `Vela:` comment says.
 
-import { Buffer } from 'node:buffer';
-import { closeSync, writeSync } from 'node:fs';
-import dgram from 'node:dgram';
-import EventEmitter from 'node:events';
+import EventEmitter, { type EventEmitter as EventEmitterInstance } from 'node:events';
 import net from 'node:net';
-import { constants as osConstants } from 'node:os';
-import { PassThrough, Readable, Writable } from 'node:stream';
-import { clearTimeout, setTimeout } from 'node:timers';
-import { getSystemErrorName, inspect, promisify } from 'node:util';
-import type { AbortSignal } from 'node:internal/abort_controller';
-import { FrameSplitter } from 'node:internal/channel';
-import { AbortError, codes, ErrnoException } from 'node:internal/errors';
-import { addAbortListener } from 'node:internal/events/abort_listener';
-import { fileURLToPath, isURL } from 'node:internal/url';
-import { kEmptyObject } from 'node:internal/util';
-import { KeepAlive } from 'vela:node/keepalive';
-import { isArrayBufferView } from 'node:internal/util/types';
+import type { Server as NetServer, Socket as NetSocket } from 'node:net';
+import dgram from 'node:dgram';
+import dc from 'node:diagnostics_channel';
+import assert from 'node:internal/assert';
+import { ErrnoException, codes } from 'node:internal/errors';
+import { inspect } from 'node:internal/util/inspect';
 import {
-  validateAbortSignal,
   validateArray,
-  validateBoolean,
-  validateFunction,
-  validateNumber,
   validateObject,
   validateOneOf,
   validateString,
-  validateUint32,
 } from 'node:internal/validators';
+import { SocketListReceive, SocketListSend } from 'node:internal/socket_list';
+import { kDeserialize, kTransfer } from 'node:internal/worker/js_transferable';
+import { symbols } from 'node:internal/async_hooks';
+import { convertToValidSignal } from 'node:internal/util';
+import { isArrayBufferView } from 'node:internal/util/types';
+import { UDP } from 'node:internal/dgram';
+import type { MessageChannelPipe } from 'node:internal/child_process/serialization';
 import {
-  duplicate,
-  endInput,
-  killChild,
-  readStderr,
-  readStdout,
-  spawn as hostSpawn,
-  spawnSync as hostSpawnSync,
-  waitChild,
-  writeInput,
-} from 'vela:node/child_process';
+  UV_EACCES,
+  UV_EAGAIN,
+  UV_EINVAL,
+  UV_EMFILE,
+  UV_ENFILE,
+  UV_ENOENT,
+  UV_ENOSYS,
+  UV_ESRCH,
+} from 'node:internal/uv';
+import {
+  Process,
+  constants as processConstants,
+  spawnSync as spawnSyncBinding,
+  type SpawnSyncOptions as SpawnSyncBindingOptions,
+  type SpawnSyncResult,
+  type StdioEntry,
+} from 'vela:node/process_wrap';
+import {
+  WriteWrap,
+  kReadBytesOrError,
+  kArrayBufferOffset,
+  kLastWriteWasAsync,
+  streamBaseState,
+} from 'vela:node/stream_wrap';
+import { Pipe, constants as PipeConstants } from 'vela:node/pipe_wrap';
+import { TCP } from 'vela:node/tcp_wrap';
 
 const {
-  ArrayFrom,
   ArrayIsArray,
-  ArrayPrototypeConcat,
-  ArrayPrototypeLastIndexOf,
   ArrayPrototypePush,
+  ArrayPrototypeReduce,
   ArrayPrototypeSlice,
-  Error,
-  NumberIsFinite,
-  ObjectAssign,
-  ObjectDefineProperty,
-  ObjectKeys,
-  SafeMap,
-  String,
-  StringPrototypeIncludes,
-  SymbolDispose,
+  FunctionPrototype,
+  FunctionPrototypeCall,
+  ObjectSetPrototypeOf,
+  ReflectApply,
+  StringPrototypeSlice,
+  Symbol,
+  Uint8Array,
 } = primordials;
+const SymbolDispose: typeof globalThis.Symbol.dispose = primordials.SymbolDispose;
+
+const owner_symbol: typeof symbols.owner_symbol = symbols.owner_symbol;
 
 const {
-  ERR_CHILD_PROCESS_IPC_REQUIRED,
-  ERR_CHILD_PROCESS_STDIO_MAXBUFFER,
   ERR_INVALID_ARG_TYPE,
   ERR_INVALID_ARG_VALUE,
   ERR_INVALID_HANDLE_TYPE,
   ERR_INVALID_SYNC_FORK_INPUT,
+  ERR_IPC_CHANNEL_CLOSED,
   ERR_IPC_DISCONNECTED,
   ERR_IPC_ONE_PIPE,
   ERR_IPC_SYNC_FORK,
-  ERR_OUT_OF_RANGE,
-  ERR_UNKNOWN_SIGNAL,
+  ERR_MISSING_ARGS,
 } = codes;
 
+const childProcessChannel = dc.channel('child_process');
+const childProcessSpawn = dc.tracingChannel('child_process.spawn');
+
+// Lazy loaded for startup performance.
+let httpCommon: typeof import('node:_http_common') | undefined;
+
+const MAX_HANDLE_RETRANSMISSIONS = 3;
 const kChannelHandle: unique symbol = Symbol('kChannelHandle') as typeof kChannelHandle;
+const kIsUsedAsStdio: unique symbol = Symbol('kIsUsedAsStdio') as typeof kIsUsedAsStdio;
+const kPendingMessages: unique symbol = Symbol('kPendingMessages') as typeof kPendingMessages;
 
-function isSendableHandle(handle: object): boolean {
-  if (handle instanceof net.Socket || handle instanceof net.Server) return true;
-  if (handle instanceof dgram.Socket) return true;
-  const name = (handle as { constructor?: { name?: string } }).constructor?.name;
-  return name === 'TCP' || name === 'Pipe' || name === 'UDP';
+type SerializationMode = 'json' | 'advanced';
+type SendCallback = (error: Error | null) => void;
+
+interface SendOptions {
+  keepOpen?: boolean;
+  swallowErrors?: boolean;
 }
 
-const MAX_BUFFER = 1024 * 1024;
-const signals: Record<string, number> = osConstants.signals;
-const signalNumberToName: Map<number, string> = new SafeMap();
-for (const name of ObjectKeys(signals)) {
-  const num = signals[name];
-  if (!signalNumberToName.has(num)) {
-    signalNumberToName.set(num, name);
-  }
+/** A handle that can go through a channel. */
+type NativeHandle = TCP | Pipe;
+
+/** A message of Node's own through a channel. The one with a handle has the program's in `msg`. */
+interface InternalMessage {
+  cmd: string;
+  type?: HandleType | null;
+  msg?: unknown;
+  key?: string;
+  dgramType?: 'udp4' | 'udp6';
 }
 
-function convertSignal(signal: string | number | undefined): number {
-  if (signal === undefined) return signals.SIGTERM ?? 15;
-  if (typeof signal === 'number') {
-    validateUint32(signal, 'signal');
-    return signal;
-  }
-  validateString(signal, 'signal');
-  const num = signals[signal];
-  if (num === undefined) {
-    throw new ERR_UNKNOWN_SIGNAL(signal);
-  }
-  return num;
+interface PendingMessage {
+  callback: SendCallback | undefined;
+  message: unknown;
+  handle: NativeHandle;
+  options: SendOptions;
+  retransmissions: number;
 }
 
-function signalNameFromNumber(sig: number): string | null {
-  if (sig <= 0) return null;
-  return signalNumberToName.get(sig) ?? `SIG${sig}`;
+interface QueuedMessage {
+  callback: SendCallback | undefined;
+  handle: object | null;
+  options: SendOptions | boolean | undefined;
+  message: unknown;
 }
 
-/** What `error` says of the program that did not start: Node's own properties, in its order. */
-function spawnError(errno: number, syscall: string, path: string, spawnargs: string[]): Error {
-  const error: ErrnoException & { path?: string; spawnargs?: string[] } = new ErrnoException(errno, `${syscall} ${path}`);
-  error.path = path;
-  error.spawnargs = spawnargs;
-  return error;
-}
-
-// Failures of the system that are told by 'error'. Others are thrown.
-const { EACCES, EAGAIN, EMFILE, ENFILE, ENOENT } = osConstants.errno;
-function isRuntimeError(errno: number): boolean {
-  return errno === -EACCES || errno === -EAGAIN || errno === -EMFILE || errno === -ENFILE || errno === -ENOENT;
-}
-
-function encodeEnv(env: Record<string, string | undefined> | undefined): { pairs: string[]; hasEnv: boolean } {
-  if (env === undefined || env === null) {
-    const pairs: string[] = [];
-    const currentEnv = process.env;
-    for (const key in currentEnv) {
-      const val = currentEnv[key];
-      if (val !== undefined) {
-        ArrayPrototypePush(pairs, `${key}=${val}`);
-      }
-    }
-    return { pairs, hasEnv: true };
-  }
-  validateObject(env, 'options.env');
-  const pairs: string[] = [];
-  for (const key in env) {
-    const val = env[key];
-    if (val !== undefined) {
-      ArrayPrototypePush(pairs, `${key}=${val}`);
-    }
-  }
-  return { pairs, hasEnv: true };
-}
-
-// What a standard stream of a child is, for the host: a descriptor to share, or one of these.
-const kStdioPipe = -1;
-const kStdioIgnore = -2;
-const kStdioIpc = -3;
-
-/** The three standard streams of a child. The channel is not one of them. */
-function stdioModes(stdio: unknown, sync: boolean): [number, number, number] {
-  const entries = getValidStdio(stdio || 'pipe', sync).stdio;
-  const mode = (entry: StdioEntry | undefined): number => {
-    if (entry === undefined || entry.ipc) return kStdioIgnore;
-    if (entry.fd !== undefined) return entry.fd;
-    return entry.type === 'ignore' ? kStdioIgnore : kStdioPipe;
+type Channel = MessageChannelPipe & {
+  /** Object where socket lists will live */
+  sockets: {
+    got: Record<string, SocketListReceive>;
+    send: Record<string, SocketListSend>;
   };
-  return [mode(entries[0]), mode(entries[1]), mode(entries[2])];
+};
+
+/** An end of a channel: `process` or a `ChildProcess`. */
+interface ChannelTarget extends EventEmitterInstance {
+  connected: boolean;
+  channel: Control | null;
+  [kChannelHandle]: Channel | null;
+  _handleQueue: QueuedMessage[] | null;
+  _pendingMessage: PendingMessage | null;
+  send(message: unknown, handle?: unknown, options?: unknown, callback?: SendCallback): boolean;
+  _send(message: unknown, handle?: object | null, options?: SendOptions | boolean, callback?: SendCallback): boolean;
+  disconnect(): void;
+  _disconnect(): void;
 }
 
-function resolveShell(
-  file: string,
-  args: string[],
-  shell: boolean | string | undefined,
-): { file: string; args: string[] } {
-  if (!shell) {
-    return { file, args };
-  }
-  let command = file;
-  if (args.length > 0) {
-    command = `${file} ${args.join(' ')}`;
-  }
-  const shellPath = typeof shell === 'string'
-    ? shell
-    : process.platform === 'win32'
-      ? (process.env.comspec || 'cmd.exe')
-      : '/bin/sh';
-  if (process.platform === 'win32') {
-    return { file: shellPath, args: ['/d', '/s', '/c', `"${command}"`] };
-  }
-  return { file: shellPath, args: ['-c', command] };
+/** What has an exit code and streams that close. */
+interface Closing extends EventEmitterInstance {
+  _closesNeeded: number;
+  _closesGot: number;
+  exitCode: number | null;
+  signalCode: string | null;
 }
 
-function validateTimeout(timeout: unknown): number {
-  if (timeout === undefined) return 0;
-  validateNumber(timeout, 'options.timeout');
-  const num = timeout as number;
-  if (num < 0 || !NumberIsFinite(num)) {
-    throw new ERR_OUT_OF_RANGE('options.timeout', 'a non-negative finite number', timeout);
-  }
-  return num;
+/** Something given as a child's stream that has a handle. */
+interface UsedStream {
+  handle?: object | null;
+  _handle?: object | null;
+  fd?: number;
+  pause(): void;
+  readableFlowing: boolean | null;
+  _readableState: { reading: boolean };
+  [kIsUsedAsStdio]?: boolean;
 }
 
-function validateMaxBuffer(maxBuffer: unknown): number {
-  if (maxBuffer === undefined) return MAX_BUFFER;
-  validateNumber(maxBuffer, 'options.maxBuffer');
-  const num = maxBuffer as number;
-  if (num < 0) {
-    throw new ERR_OUT_OF_RANGE('options.maxBuffer', 'a positive number', maxBuffer);
-  }
-  return num;
+interface ChildStdio extends StdioEntry {
+  handle?: NativeHandle;
+  ipc?: boolean;
+  wrapType?: string;
+  _stdio?: UsedStream;
+  socket?: NetSocket;
 }
 
-function toInputBytes(input: unknown): { bytes: Uint8Array; hasInput: boolean } {
-  if (input === undefined || input === null) {
-    return { bytes: new Uint8Array(0), hasInput: false };
-  }
-  if (typeof input === 'string') {
-    return { bytes: Buffer.from(input, 'utf8'), hasInput: true };
-  }
-  if (isArrayBufferView(input)) {
-    const view = input as ArrayBufferView;
-    return { bytes: new Uint8Array(view.buffer, view.byteOffset, view.byteLength), hasInput: true };
-  }
-  throw new ERR_INVALID_ARG_TYPE('options.input', ['string', 'Buffer', 'TypedArray', 'DataView'], input);
-}
-
-export interface SpawnOptions {
-  serialization?: 'json' | 'advanced';
-  cwd?: string | { href: string };
-  env?: Record<string, string | undefined>;
+interface ChildSpawnOptions {
+  file: string;
+  args?: string[];
+  cwd?: string | null;
+  envPairs?: string[];
   stdio?: string | unknown[];
-  shell?: boolean | string;
-  signal?: AbortSignal;
-  timeout?: number;
-  killSignal?: string | number;
+  serialization?: SerializationMode;
+  detached?: boolean;
+  uid?: number | null;
+  gid?: number | null;
   windowsHide?: boolean;
   windowsVerbatimArguments?: boolean;
-  detached?: boolean;
-  argv0?: string;
 }
 
-export interface SpawnSyncOptions extends SpawnOptions {
-  input?: string | ArrayBufferView;
-  encoding?: string;
-  maxBuffer?: number;
+interface ChildProcess extends Closing {
+  connected: boolean;
+  killed: boolean;
+  spawnfile: string | null;
+  spawnargs: string[];
+  pid: number | undefined;
+  stdin: NetSocket | null;
+  stdout: NetSocket | null;
+  stderr: NetSocket | null;
+  stdio: (NetSocket | null)[];
+  channel?: Control | null;
+  _handle: Process | null;
+  spawn(options: ChildSpawnOptions): number;
+  kill(signal?: string | number): boolean;
+  ref(): void;
+  unref(): void;
+  // With a channel.
+  send?: ChannelTarget['send'];
+  _send?: ChannelTarget['_send'];
+  disconnect?(): void;
+  [SymbolDispose](): void;
 }
 
-export interface SpawnSyncReturns<T = Buffer | string> {
-  pid: number;
-  /** None, nor what follows, when the program did not start. */
-  output: Array<T | null> | null;
-  stdout: T | null | undefined;
-  stderr: T | null | undefined;
-  status: number | null;
-  signal: string | null;
-  error?: Error;
+interface ChildProcessConstructor {
+  new (): ChildProcess;
+  (this: ChildProcess): void;
+  readonly prototype: ChildProcess;
 }
 
-export interface ExecOptions extends SpawnOptions {
-  encoding?: string;
-  maxBuffer?: number;
-}
-
-function resolveCwd(cwd: unknown): string {
-  if (cwd === undefined || cwd === null) return '';
-  if (typeof cwd === 'string') return cwd;
-  if (isURL(cwd)) {
-    return fileURLToPath(cwd);
-  }
-  throw new ERR_INVALID_ARG_TYPE('options.cwd', ['string', 'URL'], cwd);
-}
-
-type ReadableInstance = InstanceType<typeof Readable>;
-type WritableInstance = InstanceType<typeof Writable>;
-
-/** A child's output pipe as a stream: `read` gives its next bytes (none at its end), and
- * `onClosed` runs once, when it ended or was destroyed. */
-function outputStream(read: () => Promise<[number, Uint8Array]>, onClosed: () => void): InstanceType<typeof Readable> {
-  let reading = false;
-  let ended = false;
-  const end = (): void => {
-    reading = false;
-    ended = true;
-    stream.push(null);
-  };
-  const pump = (): void => {
-    reading = true;
-    read().then(({ 0: errno, 1: bytes }) => {
-      if (errno !== 0 || bytes.length === 0) return end();
-      reading = false;
-      if (stream.push(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))) pump();
-    }, end);
-  };
-  const stream = new Readable({
-    read() {
-      if (!reading && !ended) pump();
-    },
-  });
-  stream.once('end', onClosed);
-  stream.once('close', () => {
-    if (!ended) {
-      ended = true;
-      onClosed();
-    }
-  });
-  return stream;
-}
-
-class ChildProcess extends EventEmitter {
-  [kChannelHandle]: unknown = null;
-  pid: number | undefined = undefined;
-  exitCode: number | null = null;
-  signalCode: string | null = null;
-  killed = false;
-  connected = false;
-  spawnfile = '';
-  spawnargs: string[] = [];
-  stdin: WritableInstance | null = null;
-  _channelInput: WritableInstance | null = null;
-  stdout: ReadableInstance | null = null;
-  stderr: ReadableInstance | null = null;
-  stdio: [WritableInstance | null, ReadableInstance | null, ReadableInstance | null] = [null, null, null];
-
-  #handleId = 0;
-  #keep = new KeepAlive();
-  #exited = false;
-  #closed = false;
-  #pendingStreams = 0;
-  #killSignal: number = signals.SIGTERM ?? 15;
-  #timeoutTimer: ReturnType<typeof setTimeout> | undefined;
-  #abortListener: { [Symbol.dispose](): void } | undefined;
-  _ipcSendFn: ((message: unknown, callback?: (err: Error | null) => void) => boolean) | null = null;
-  _ipcDisconnectFn: (() => void) | null = null;
-
-  constructor() {
-    super();
-  }
-
+/** What a handle is sent as, and what is made of it at the other end. `this` is the end's. */
+interface HandleConversion {
+  simultaneousAccepts?: boolean;
   send(
-    message: unknown,
-    sendHandle?: unknown,
-    options?: unknown,
-    callback?: (err: Error | null) => void,
-  ): boolean {
-    let cb: ((err: Error | null) => void) | undefined;
-    if (typeof sendHandle === 'function') {
-      cb = sendHandle as (err: Error | null) => void;
-      sendHandle = undefined;
+    this: ChannelTarget, message: InternalMessage, handle: object, options: SendOptions,
+  ): NativeHandle | null | undefined;
+  postSend?: typeof closeHandleAfterAck;
+  got(
+    this: ChannelTarget, message: InternalMessage, handle: NativeHandle, emit: (handle: object) => void,
+  ): void;
+}
+
+type HandleType = 'net.Native' | 'net.Server' | 'net.BoundSocket' | 'net.Socket' | 'dgram.Native' | 'dgram.Socket';
+
+// Store the handle after successfully sending it, so it can be closed when
+// the NODE_HANDLE_ACK is received. If the handle could not be sent, just
+// close it.
+function closeHandleAfterAck(
+  message: unknown,
+  handle: NativeHandle | null | undefined,
+  options: SendOptions,
+  callback: SendCallback | undefined,
+  target?: ChannelTarget,
+): void {
+  if (handle && !options.keepOpen) {
+    if (target) {
+      // There can only be one _pendingMessage as passing handles are
+      // processed one at a time: handles are stored in _handleQueue while
+      // waiting for the NODE_HANDLE_ACK of the current passing handle.
+      assert(!target._pendingMessage);
+      target._pendingMessage =
+          { callback, message, handle, options, retransmissions: 0 };
+    } else {
+      handle.close();
+    }
+  }
+}
+
+// This object contain function to convert TCP objects to native handle objects
+// and back again.
+const handleConversion: Record<HandleType, HandleConversion> = {
+  'net.Native': {
+    simultaneousAccepts: true,
+
+    send(message, handle, options) {
+      return handle as NativeHandle;
+    },
+
+    got(message, handle, emit) {
+      emit(handle);
+    },
+  },
+
+  'net.Server': {
+    simultaneousAccepts: true,
+
+    send(message, server, options) {
+      return (server as NetServer)._handle;
+    },
+
+    got(message, handle, emit) {
+      const server = new net.Server();
+      server.listen(handle, () => {
+        emit(server);
+      });
+    },
+  },
+
+  'net.BoundSocket': {
+    simultaneousAccepts: true,
+
+    send(message, given, options) {
+      const boundSocket = given as InstanceType<typeof net.BoundSocket>;
+      // Pipe (path) binds cannot be sent over the IPC channel.
+      if (boundSocket.isPipe)
+        throw new ERR_INVALID_HANDLE_TYPE();
+
+      // Reuse the worker_threads transfer protocol: detaches the handle,
+      // leaving the source in the adopted state, and throws if the bound
+      // socket is not in a transferable state.
+      return boundSocket[kTransfer]().data.handle;
+    },
+
+    postSend: closeHandleAfterAck,
+
+    got(message, handle, emit) {
+      const boundSocket = net._TransferredBoundSocket();
+      boundSocket[kDeserialize]({ handle });
+      emit(boundSocket);
+    },
+  },
+
+  'net.Socket': {
+    send(message, given, options) {
+      const socket = given as NetSocket & { parser?: object | null; _httpMessage?: { detachSocket(socket: NetSocket): void } | null };
+      if (!socket._handle)
+        return;
+
+      // If the socket was created by net.Server
+      if (socket.server) {
+        // The worker should keep track of the socket
+        const key = message.key = socket.server._connectionKey!;
+
+        const firstTime = !this[kChannelHandle]!.sockets.send[key];
+        const socketList = getSendList(this, key);
+
+        // The server should no longer expose a .connection property
+        // and when asked to close it should query the socket status from
+        // the workers
+        if (firstTime) socket.server._setupWorker(socketList);
+
+        // Act like socket is detached
+        if (!options.keepOpen)
+          socket.server._connections--;
+      }
+
+      const handle = socket._handle;
+
+      // Remove handle from socket object, it will be closed when the socket
+      // will be sent
+      if (!options.keepOpen) {
+        handle.onread = nop;
+        socket._handle = null;
+        socket.setTimeout(0);
+
+        httpCommon ??= require('node:_http_common') as typeof import('node:_http_common');
+        const { freeParser, HTTPParser } = httpCommon;
+
+        // In case of an HTTP connection socket, release the associated
+        // resources
+        if (socket.parser && socket.parser instanceof HTTPParser) {
+          freeParser(socket.parser as Parameters<typeof freeParser>[0], null, socket as Parameters<typeof freeParser>[2]);
+          if (socket._httpMessage)
+            socket._httpMessage.detachSocket(socket);
+        }
+      }
+
+      return handle as NativeHandle;
+    },
+
+    postSend: closeHandleAfterAck,
+
+    got(message, handle, emit) {
+      const socket = new net.Socket({
+        handle: handle,
+        readable: true,
+        writable: true,
+      });
+
+      // If the socket was created by net.Server we will track the socket
+      if (message.key) {
+
+        // Add socket to connections list
+        const socketList = getReceiveList(this, message.key);
+        socketList.add({
+          socket: socket,
+        });
+      }
+
+      emit(socket);
+    },
+  },
+
+  // Vela: a socket of node:dgram has no handle of the system yet, so the message goes without
+  // it, as Node sends one whose handle is gone.
+  'dgram.Native': {
+    simultaneousAccepts: false,
+
+    send(message, handle, options) {
+      return null;
+    },
+
+    got(message, handle, emit) {
+      emit(handle);
+    },
+  },
+
+  'dgram.Socket': {
+    simultaneousAccepts: false,
+
+    send(message, socket, options) {
+      return null;
+    },
+
+    got(message, handle, emit) {
+      emit(handle);
+    },
+  },
+};
+
+function stdioStringToArray(stdio: string, channel?: 'ipc'): unknown[] {
+  const options: unknown[] = [];
+
+  switch (stdio) {
+    case 'ignore':
+    case 'overlapped':
+    case 'pipe': ArrayPrototypePush(options, stdio, stdio, stdio); break;
+    case 'inherit': ArrayPrototypePush(options, 0, 1, 2); break;
+    default:
+      throw new ERR_INVALID_ARG_VALUE('stdio', stdio);
+  }
+
+  if (channel) ArrayPrototypePush(options, channel);
+
+  return options;
+}
+
+const ChildProcess = function ChildProcess(this: ChildProcess): void {
+  FunctionPrototypeCall(EventEmitter, this);
+
+  this._closesNeeded = 1;
+  this._closesGot = 0;
+  this.connected = false;
+
+  this.signalCode = null;
+  this.exitCode = null;
+  this.killed = false;
+  this.spawnfile = null;
+
+  this._handle = new Process();
+  this._handle[owner_symbol] = this;
+
+  this._handle.onexit = (exitCode, signalCode) => {
+    if (signalCode) {
+      this.signalCode = signalCode;
+    } else {
+      this.exitCode = exitCode;
+    }
+
+    if (this.stdin) {
+      this.stdin.destroy();
+    }
+
+    this._handle!.close();
+    this._handle = null;
+
+    if (exitCode < 0) {
+      const syscall = this.spawnfile ? 'spawn ' + this.spawnfile : 'spawn';
+      const err: SpawnError = new ErrnoException(exitCode, syscall);
+
+      if (this.spawnfile)
+        err.path = this.spawnfile;
+
+      err.spawnargs = ArrayPrototypeSlice(this.spawnargs, 1);
+      this.emit('error', err);
+    } else {
+      this.emit('exit', this.exitCode, this.signalCode);
+    }
+
+    // If any of the stdio streams have not been touched,
+    // then pull all the data through so that it can get the
+    // eof and emit a 'close' event.
+    // Do it on nextTick so that the user has one last chance
+    // to consume the output, if for example they only want to
+    // start reading the data once the process exits.
+    process.nextTick(flushStdio, this);
+
+    maybeClose(this);
+  };
+  if (childProcessChannel.hasSubscribers) {
+    childProcessChannel.publish({
+      process: this,
+    });
+  }
+} as ChildProcessConstructor;
+ObjectSetPrototypeOf(ChildProcess.prototype, EventEmitter.prototype);
+ObjectSetPrototypeOf(ChildProcess, EventEmitter);
+
+type SpawnError = ErrnoException & { path?: string; spawnargs?: string[] };
+
+
+function flushStdio(subprocess: ChildProcess): void {
+  const stdio: (NetSocket & { [kIsUsedAsStdio]?: boolean } | null)[] = subprocess.stdio;
+
+  if (stdio == null) return;
+
+  for (let i = 0; i < stdio.length; i++) {
+    const stream = stdio[i];
+    // TODO(addaleax): This doesn't necessarily account for all the ways in
+    // which data can be read from a stream, e.g. being consumed on the
+    // native layer directly as a StreamBase.
+    if (!stream || !stream.readable || stream[kIsUsedAsStdio]) {
+      continue;
+    }
+    stream.resume();
+  }
+}
+
+
+function createSocket(pipe: NativeHandle | null, readable: boolean): NetSocket {
+  return new net.Socket({ handle: pipe, readable });
+}
+
+
+function getHandleWrapType(stream: unknown): string | false {
+  if (stream instanceof Pipe) return 'pipe';
+  // Vela: a terminal is given by its descriptor until it has a `TTY`.
+  if (stream instanceof TCP) return 'tcp';
+  if (stream instanceof UDP) return 'udp';
+
+  return false;
+}
+
+function closePendingHandle(target: ChannelTarget): void {
+  target._pendingMessage!.handle.close();
+  target._pendingMessage = null;
+}
+
+
+ChildProcess.prototype.spawn = function spawn(this: ChildProcess, options) {
+  let i = 0;
+
+  validateObject(options, 'options');
+
+  // If no `stdio` option was given - use default
+  const { stdio, ipc, ipcFd } = getValidStdio(options.stdio || 'pipe', false);
+  options.stdio = stdio;
+
+
+  validateOneOf(options.serialization, 'options.serialization',
+                [undefined, 'json', 'advanced']);
+  const serialization = options.serialization || 'json';
+
+  if (ipc !== undefined) {
+    // Let child process know about opened IPC channel
+    if (options.envPairs === undefined)
+      options.envPairs = [];
+    else
+      validateArray(options.envPairs, 'options.envPairs');
+
+    ArrayPrototypePush(options.envPairs, `NODE_CHANNEL_FD=${ipcFd}`);
+    ArrayPrototypePush(options.envPairs,
+                       `NODE_CHANNEL_SERIALIZATION_MODE=${serialization}`);
+  }
+
+  validateString(options.file, 'options.file');
+  this.spawnfile = options.file;
+
+  if (options.args === undefined) {
+    this.spawnargs = [];
+  } else {
+    validateArray(options.args, 'options.args');
+    this.spawnargs = options.args;
+  }
+
+  if (childProcessSpawn.hasSubscribers) {
+    childProcessSpawn.start.publish({ process: this, options });
+  }
+
+  let spawnFlags = 0;
+  if (options.detached)
+    spawnFlags |= processConstants.kProcessFlagDetached;
+  if (options.windowsHide)
+    spawnFlags |= processConstants.kProcessFlagWindowsHide;
+  if (options.windowsVerbatimArguments)
+    spawnFlags |= processConstants.kProcessFlagWindowsVerbatimArguments;
+
+  const handle = this._handle!;
+  const err = handle.spawn(
+    options.file,
+    options.args,
+    options.cwd,
+    options.envPairs,
+    stdio,
+    spawnFlags,
+    options.uid,
+    options.gid,
+  );
+
+  // Run-time errors should emit an error, not throw an exception.
+  if (err === UV_EACCES ||
+      err === UV_EAGAIN ||
+      err === UV_EMFILE ||
+      err === UV_ENFILE ||
+      err === UV_ENOENT) {
+    if (childProcessSpawn.hasSubscribers) {
+      childProcessSpawn.error.publish({
+        process: this,
+        error: new ErrnoException(err, 'spawn'),
+      });
+    }
+
+    process.nextTick(onErrorNT, this, err);
+
+    // There is no point in continuing when we've hit EMFILE or ENFILE
+    // because we won't be able to set up the stdio file descriptors.
+    if (err === UV_EMFILE || err === UV_ENFILE)
+      return err;
+  } else if (err) {
+    // Close all opened fds on error
+    for (i = 0; i < stdio.length; i++) {
+      const stream = stdio[i];
+      if (stream.type === 'pipe') {
+        stream.handle!.close();
+      }
+    }
+
+    handle.close();
+    this._handle = null;
+
+    if (childProcessSpawn.hasSubscribers) {
+      childProcessSpawn.error.publish({
+        process: this,
+        error: new ErrnoException(err, 'spawn'),
+      });
+    }
+
+    throw new ErrnoException(err, 'spawn');
+  } else {
+    if (childProcessSpawn.hasSubscribers) {
+      childProcessSpawn.end.publish({ process: this });
+    }
+
+    process.nextTick(onSpawnNT, this);
+  }
+
+  this.pid = handle.pid;
+
+  for (i = 0; i < stdio.length; i++) {
+    const stream = stdio[i];
+    if (stream.type === 'ignore') continue;
+
+    if (stream.ipc) {
+      this._closesNeeded++;
+      continue;
+    }
+
+    // The stream is already cloned and piped, thus stop its readable side,
+    // otherwise we might attempt to read from the stream when at the same time
+    // the child process does.
+    if (stream.type === 'wrap') {
+      const used = stream._stdio!;
+      stream.handle!.reading = false;
+      stream.handle!.readStop();
+      used.pause();
+      used.readableFlowing = false;
+      used._readableState.reading = false;
+      used[kIsUsedAsStdio] = true;
+      continue;
+    }
+
+    if (stream.handle) {
+      stream.socket = createSocket(this.pid !== 0 ?
+        stream.handle : null, i > 0);
+
+      if (i > 0 && this.pid !== 0) {
+        this._closesNeeded++;
+        stream.socket.on('close', () => {
+          maybeClose(this);
+        });
+      }
+    }
+  }
+
+  this.stdin = stdio.length >= 1 && stdio[0].socket !== undefined ?
+    stdio[0].socket : null;
+  this.stdout = stdio.length >= 2 && stdio[1].socket !== undefined ?
+    stdio[1].socket : null;
+  this.stderr = stdio.length >= 3 && stdio[2].socket !== undefined ?
+    stdio[2].socket : null;
+
+  this.stdio = [];
+
+  for (i = 0; i < stdio.length; i++)
+    ArrayPrototypePush(this.stdio,
+                       stdio[i].socket ?? null);
+
+  // Add .send() method and start listening for IPC data
+  if (ipc !== undefined) setupChannel(this, ipc, serialization);
+
+  return err;
+};
+
+
+function onErrorNT(self: ChildProcess, err: number): void {
+  self._handle!.onexit!(err, '');
+}
+
+
+function onSpawnNT(self: ChildProcess): void {
+  self.emit('spawn');
+}
+
+
+ChildProcess.prototype.kill = function kill(this: ChildProcess, sig) {
+
+  const signal = sig === 0 ? sig :
+    convertToValidSignal(sig === undefined ? 'SIGTERM' : sig);
+
+  if (this._handle) {
+    const err = this._handle.kill(signal);
+    if (err === 0) {
+      /* Success. */
+      this.killed = true;
+      return true;
+    }
+    if (err === UV_ESRCH) {
+      /* Already dead. */
+    } else if (err === UV_EINVAL || err === UV_ENOSYS) {
+      /* The underlying platform doesn't support this signal. */
+      throw new ErrnoException(err, 'kill');
+    } else {
+      /* Other error, almost certainly EPERM. */
+      this.emit('error', new ErrnoException(err, 'kill'));
+    }
+  }
+
+  /* Kill didn't succeed. */
+  return false;
+};
+
+ChildProcess.prototype[SymbolDispose] = function(this: ChildProcess) {
+  if (!this.killed) {
+    this.kill();
+  }
+};
+
+
+ChildProcess.prototype.ref = function ref(this: ChildProcess) {
+  if (this._handle) this._handle.ref();
+};
+
+
+ChildProcess.prototype.unref = function unref(this: ChildProcess) {
+  if (this._handle) this._handle.unref();
+};
+
+type PendingEvent = [event: string, message: unknown, handle: object | undefined];
+
+class Control extends EventEmitter {
+  #channel: Channel;
+  #refs = 0;
+  #refExplicitlySet = false;
+  [kPendingMessages]: PendingEvent[];
+
+  constructor(channel: Channel) {
+    super();
+    this.#channel = channel;
+    this[kPendingMessages] = [];
+  }
+
+  // The methods keeping track of the counter are being used to track the
+  // listener count on the child process object as well as when writes are
+  // in progress. Once the user has explicitly requested a certain state, these
+  // methods become no-ops in order to not interfere with the user's intentions.
+  refCounted(): void {
+    if (++this.#refs === 1 && !this.#refExplicitlySet) {
+      this.#channel.ref();
+    }
+  }
+
+  unrefCounted(): void {
+    if (--this.#refs === 0 && !this.#refExplicitlySet) {
+      this.#channel.unref();
+    }
+  }
+
+  ref(): void {
+    this.#refExplicitlySet = true;
+    this.#channel.ref();
+  }
+
+  unref(): void {
+    this.#refExplicitlySet = true;
+    this.#channel.unref();
+  }
+
+  get fd(): number | undefined {
+    return this.#channel ? this.#channel.fd : undefined;
+  }
+}
+
+let serialization: typeof import('node:internal/child_process/serialization') | undefined;
+function setupChannel(end: object, pipe: Pipe, serializationMode: SerializationMode): Control {
+  const target = end as ChannelTarget;
+  const channel = pipe as Channel;
+  const control = new Control(channel);
+  target.channel = control;
+  target[kChannelHandle] = channel;
+
+  target._handleQueue = null;
+  target._pendingMessage = null;
+
+  serialization ??= require('node:internal/child_process/serialization') as typeof import('node:internal/child_process/serialization');
+  const {
+    initMessageChannel,
+    parseChannelMessages,
+    writeChannelMessage,
+  } = serialization[serializationMode];
+
+  let pendingHandle: NativeHandle | null = null;
+  initMessageChannel(channel);
+  channel.pendingHandle = null;
+  channel.onread = function(arrayBuffer) {
+    const recvHandle = channel.pendingHandle;
+    channel.pendingHandle = null;
+    if (arrayBuffer) {
+      const nread = streamBaseState[kReadBytesOrError];
+      const offset = streamBaseState[kArrayBufferOffset];
+      const pool = new Uint8Array(arrayBuffer, offset, nread);
+      if (recvHandle)
+        pendingHandle = recvHandle as NativeHandle;
+
+      for (const message of parseChannelMessages(channel, pool)) {
+        // There will be at most one NODE_HANDLE message in every chunk we
+        // read because SCM_RIGHTS messages don't get coalesced. Make sure
+        // that we deliver the handle with the right message however.
+        if (isInternal(message)) {
+          if (message.cmd === 'NODE_HANDLE') {
+            handleMessage(message, pendingHandle!, true);
+            pendingHandle = null;
+          } else {
+            handleMessage(message, undefined, true);
+          }
+        } else {
+          handleMessage(message, undefined, false);
+        }
+      }
+    } else {
+      channel.buffering = false;
+      target.disconnect();
+      channel.onread = nop;
+      channel.close();
+      target.channel = null;
+      maybeClose(target as ChannelTarget & Closing);
+    }
+  };
+
+  // Object where socket lists will live
+  channel.sockets = { got: {}, send: {} };
+
+  // Handlers will go through this
+  target.on('internalMessage', function(this: ChannelTarget, message: InternalMessage, handle: NativeHandle | undefined) {
+    // Once acknowledged - continue sending handles.
+    if (message.cmd === 'NODE_HANDLE_ACK' ||
+        message.cmd === 'NODE_HANDLE_NACK') {
+
+      if (target._pendingMessage) {
+        if (message.cmd === 'NODE_HANDLE_ACK') {
+          closePendingHandle(target);
+        } else if (target._pendingMessage.retransmissions++ ===
+                   MAX_HANDLE_RETRANSMISSIONS) {
+          closePendingHandle(target);
+          process.emitWarning('Handle did not reach the receiving process ' +
+                              'correctly', 'SentHandleNotReceivedWarning');
+        }
+      }
+
+      assert(ArrayIsArray(target._handleQueue));
+      const queue = target._handleQueue!;
+      target._handleQueue = null;
+
+      if (target._pendingMessage) {
+        target._send(target._pendingMessage.message,
+                     target._pendingMessage.handle,
+                     target._pendingMessage.options,
+                     target._pendingMessage.callback);
+      }
+
+      for (let i = 0; i < queue.length; i++) {
+        const args = queue[i];
+        target._send(args.message, args.handle, args.options, args.callback);
+      }
+
+      // Process a pending disconnect (if any).
+      if (!target.connected && target.channel && !target._handleQueue)
+        target._disconnect();
+
+      return;
+    }
+
+    if (message.cmd !== 'NODE_HANDLE') return;
+
+    // It is possible that the handle is not received because of some error on
+    // ancillary data reception such as MSG_CTRUNC. In this case, report the
+    // sender about it by sending a NODE_HANDLE_NACK message.
+    if (!handle)
+      return target._send({ cmd: 'NODE_HANDLE_NACK' }, null, true);
+
+    // Acknowledge handle receival. Don't emit error events (for example if
+    // the other side has disconnected) because this call to send() is not
+    // initiated by the user and it shouldn't be fatal to be unable to ACK
+    // a message.
+    target._send({ cmd: 'NODE_HANDLE_ACK' }, null, true);
+
+    const obj = handleConversion[message.type!];
+
+    // Convert handle object
+    FunctionPrototypeCall(obj.got, this, message, handle, (handle: object) => {
+      handleMessage(message.msg, handle, isInternal(message.msg));
+    });
+  });
+
+  target.on('newListener', function() {
+
+    process.nextTick(() => {
+      if (!target.channel || !target.listenerCount('message'))
+        return;
+
+      const messages = target.channel[kPendingMessages];
+      const { length } = messages;
+      if (!length) return;
+
+      for (let i = 0; i < length; i++) {
+        ReflectApply(target.emit, target, messages[i]);
+      }
+
+      target.channel[kPendingMessages] = [];
+    });
+  });
+
+  target.send = function(this: ChannelTarget, message, handle, options, callback) {
+    if (typeof handle === 'function') {
+      callback = handle as SendCallback;
+      handle = undefined;
       options = undefined;
     } else if (typeof options === 'function') {
-      cb = options as (err: Error | null) => void;
+      callback = options as SendCallback;
       options = undefined;
-    } else if (typeof callback === 'function') {
-      cb = callback;
-    }
-    if (options !== undefined) {
+    } else if (options !== undefined) {
       validateObject(options, 'options');
     }
-    if (typeof sendHandle !== 'function' && sendHandle !== undefined && sendHandle !== null) {
-      if (typeof sendHandle !== 'object' || !isSendableHandle(sendHandle)) {
+
+    options = { swallowErrors: false, ...options as SendOptions | undefined };
+
+    if (this.connected) {
+      return this._send(message, handle as object | null | undefined, options as SendOptions, callback);
+    }
+    const ex = new ERR_IPC_CHANNEL_CLOSED();
+    if (typeof callback === 'function') {
+      process.nextTick(callback, ex);
+    } else {
+      process.nextTick(() => this.emit('error', ex));
+    }
+    return false;
+  };
+
+  target._send = function(this: ChannelTarget, message, given, givenOptions, callback) {
+    assert(this.connected || this.channel);
+
+    if (message === undefined)
+      throw new ERR_MISSING_ARGS('message');
+
+    // Non-serializable messages should not reach the remote
+    // end point; as any failure in the stringification there
+    // will result in error message that is weakly consumable.
+    // So perform a final check on message prior to sending.
+    if (typeof message !== 'string' &&
+        typeof message !== 'object' &&
+        typeof message !== 'number' &&
+        typeof message !== 'boolean') {
+      throw new ERR_INVALID_ARG_TYPE(
+        'message', ['string', 'object', 'number', 'boolean'], message);
+    }
+
+    // Support legacy function signature
+    const options: SendOptions = typeof givenOptions === 'boolean' ?
+      { swallowErrors: givenOptions } : givenOptions as SendOptions;
+
+    let obj: HandleConversion | undefined;
+    let handle: NativeHandle | null | undefined;
+
+    // Package messages with a handle object
+    if (given) {
+      let type: HandleType;
+      if (given instanceof net.Socket) {
+        type = 'net.Socket';
+      } else if (given instanceof net.Server) {
+        type = 'net.Server';
+      } else if (given instanceof net.BoundSocket) {
+        type = 'net.BoundSocket';
+      } else if (given instanceof TCP || given instanceof Pipe) {
+        type = 'net.Native';
+      } else if (given instanceof dgram.Socket) {
+        type = 'dgram.Socket';
+      } else if (given instanceof UDP) {
+        type = 'dgram.Native';
+      } else {
         throw new ERR_INVALID_HANDLE_TYPE();
       }
-    }
-    if (message === undefined) {
-      throw new ERR_INVALID_ARG_TYPE('message', 'not undefined', message);
-    }
-    if (!this.connected || !this._ipcSendFn) {
-      const err = new Error('Channel closed') as Error & { code?: string };
-      err.code = 'ERR_IPC_CHANNEL_CLOSED';
-      if (cb) {
-        process.nextTick(cb, err);
-      } else {
-        process.nextTick(() => this.emit('error', err));
-      }
-      return false;
-    }
-    return this._ipcSendFn(message, cb);
-  }
 
-  disconnect(): void {
+      // Queue-up message and handle if we haven't received ACK yet.
+      if (this._handleQueue) {
+        ArrayPrototypePush(this._handleQueue, {
+          callback: callback,
+          handle: given,
+          options: options,
+          message: message,
+        });
+        return this._handleQueue.length === 1;
+      }
+
+      // This message will be handled by an internalMessage event handler
+      const packed: InternalMessage = {
+        cmd: 'NODE_HANDLE',
+        type,
+        msg: message,
+      };
+
+      obj = handleConversion[type];
+
+      // convert TCP object to native handle object
+      handle = FunctionPrototypeCall(obj.send, target, packed, given, options);
+
+      // If handle was sent twice, or it is impossible to get native handle
+      // out of it - just send a text without the handle.
+      if (handle)
+        message = packed;
+    } else if (this._handleQueue &&
+               !(message && ((message as InternalMessage).cmd === 'NODE_HANDLE_ACK' ||
+                             (message as InternalMessage).cmd === 'NODE_HANDLE_NACK'))) {
+      // Queue request anyway to avoid out-of-order messages.
+      ArrayPrototypePush(this._handleQueue, {
+        callback: callback,
+        handle: null,
+        options: options,
+        message: message,
+      });
+      return this._handleQueue.length === 1;
+    }
+
+    const req = new WriteWrap();
+
+    const err = writeChannelMessage(channel, req, message, handle);
+    const wasAsyncWrite = streamBaseState[kLastWriteWasAsync];
+
+    if (err === 0) {
+      if (handle) {
+        this._handleQueue ||= [];
+        if (obj?.postSend)
+          obj.postSend(message, handle, options, callback, target);
+      }
+
+      if (wasAsyncWrite) {
+        req.oncomplete = () => {
+          control.unrefCounted();
+          if (typeof callback === 'function')
+            callback(null);
+        };
+        control.refCounted();
+      } else if (typeof callback === 'function') {
+        process.nextTick(callback, null);
+      }
+    } else {
+      // Cleanup handle on error
+      if (obj?.postSend)
+        obj.postSend(message, handle, options, callback);
+
+      if (!options.swallowErrors) {
+        const ex = new ErrnoException(err, 'write');
+        if (typeof callback === 'function') {
+          process.nextTick(callback, ex);
+        } else {
+          process.nextTick(() => this.emit('error', ex));
+        }
+      }
+    }
+
+    /* If the primary is > 2 read() calls behind, please stop sending. */
+    return channel.writeQueueSize < (65536 * 2);
+  };
+
+  // Connected will be set to false immediately when a disconnect() is
+  // requested, even though the channel might still be alive internally to
+  // process queued messages. The three states are distinguished as follows:
+  // - disconnect() never requested: channel is not null and connected
+  //   is true
+  // - disconnect() requested, messages in the queue: channel is not null
+  //   and connected is false
+  // - disconnect() requested, channel actually disconnected: channel is
+  //   null and connected is false
+  target.connected = true;
+
+  target.disconnect = function(this: ChannelTarget) {
     if (!this.connected) {
       this.emit('error', new ERR_IPC_DISCONNECTED());
       return;
     }
+
+    // Do not allow any new messages to be written.
     this.connected = false;
-    if (this._ipcDisconnectFn) {
-      const fn = this._ipcDisconnectFn;
-      this._ipcDisconnectFn = null;
-      fn();
+
+    // If there are no queued messages, disconnect immediately. Otherwise,
+    // postpone the disconnect so that it happens internally after the
+    // queue is flushed.
+    if (!this._handleQueue)
+      this._disconnect();
+  };
+
+  target._disconnect = function(this: ChannelTarget) {
+    assert(this.channel);
+
+    // This marks the fact that the channel is actually disconnected.
+    this.channel = null;
+    this[kChannelHandle] = null;
+
+    if (this._pendingMessage)
+      closePendingHandle(this);
+
+    let fired = false;
+    function finish(): void {
+      if (fired) return;
+      fired = true;
+
+      channel.close();
+      target.emit('disconnect');
     }
-    process.nextTick(() => this.emit('disconnect'));
-  }
 
-  _spawn(
-    file: string,
-    args: string[],
-    options: SpawnOptions,
-  ): void {
-    const cwd = resolveCwd(options.cwd);
-    const { pairs: envPairs, hasEnv } = encodeEnv(options.env);
-    const [stdinMode, stdoutMode, stderrMode] = stdioModes(options.stdio, false);
-    const timeout = validateTimeout(options.timeout);
-    this.#killSignal = convertSignal(options.killSignal);
+    // If a message is being read, then wait for it to complete.
+    if (channel.buffering) {
+      this.once('message', finish);
+      this.once('internalMessage', finish);
 
-    if (options.signal !== undefined) {
-      validateAbortSignal(options.signal, 'options.signal');
-    }
-
-    const resolved = resolveShell(file, args, options.shell);
-    this.spawnfile = resolved.file;
-    this.spawnargs = [resolved.file, ...resolved.args];
-
-    if (options.signal?.aborted) {
-      const reason = options.signal.reason;
-      process.nextTick(() => {
-        this.emit('error', new AbortError(undefined, { cause: reason }));
-      });
       return;
     }
 
-    const ipc = ArrayIsArray(options.stdio) && options.stdio[3] === 'ipc';
-    const [handleId, pid, errno] = hostSpawn(
-      resolved.file,
-      resolved.args,
-      cwd,
-      envPairs,
-      hasEnv,
-      [stdinMode, stdoutMode, stderrMode, ipc ? kStdioIpc : kStdioIgnore],
+    process.nextTick(finish);
+  };
+
+  function emit(event: string, message: unknown, handle: object | undefined): void {
+    if ('internalMessage' === event || target.listenerCount('message')) {
+      target.emit(event, message, handle);
+      return;
+    }
+
+    ArrayPrototypePush(
+      target.channel![kPendingMessages],
+      [event, message, handle],
     );
+  }
 
-    if (errno !== 0) {
-      if (!isRuntimeError(errno)) throw new ErrnoException(errno, 'spawn');
-      const err = spawnError(errno, 'spawn', resolved.file, resolved.args);
-      process.nextTick(() => {
-        this.exitCode = errno;
-        this.emit('error', err);
-        this.emit('close', errno, null);
-      });
+  function handleMessage(message: unknown, handle: object | undefined, internal: boolean): void {
+    if (!target.channel)
       return;
-    }
 
-    this.#handleId = handleId;
-    this.pid = pid;
+    const eventName = (internal ? 'internalMessage' : 'message');
 
-    const inputStream = (channel: boolean): WritableInstance => new Writable({
-      write(chunk: unknown, encoding: string, callback: (err?: Error | null) => void) {
-        const buf = Buffer.isBuffer(chunk)
-          ? chunk
-          : Buffer.from(String(chunk), encoding);
-        writeInput(handleId, channel, buf).then(
-          (writeErrno) => {
-            if (writeErrno !== 0) {
-              callback(new ErrnoException(writeErrno, 'write'));
-            } else {
-              callback(null);
-            }
-          },
-          (err: unknown) => callback(err as Error),
-        );
-      },
-      final(callback: (err?: Error | null) => void) {
-        endInput(handleId, channel);
-        callback(null);
-      },
-    });
-    if (stdinMode === kStdioPipe) this.stdin = inputStream(false);
-    if (ipc) this._channelInput = inputStream(true);
-
-    const onStreamClosed = (): void => {
-      this.#pendingStreams--;
-      this.#maybeEmitClose();
-    };
-
-    if (stdoutMode === kStdioPipe) {
-      this.#pendingStreams++;
-      this.stdout = outputStream(() => readStdout(handleId), onStreamClosed);
-    }
-    if (stderrMode === kStdioPipe) {
-      this.#pendingStreams++;
-      this.stderr = outputStream(() => readStderr(handleId), onStreamClosed);
-    }
-
-    this.stdio = [this.stdin, this.stdout, this.stderr];
-
-    if (timeout > 0) {
-      this.#timeoutTimer = setTimeout(() => {
-        this.kill(this.#killSignal);
-      }, timeout);
-      this.#timeoutTimer.unref();
-    }
-
-    if (options.signal) {
-      const sig = options.signal;
-      this.#abortListener = addAbortListener(sig, () => {
-        this.kill(this.#killSignal);
-        this.emit('error', new AbortError(undefined, { cause: sig.reason }));
-      });
-    }
-
-    process.nextTick(() => {
-      this.emit('spawn');
-    });
-
-    this.#keep.track(waitChild(handleId)).then(([status, sigNum]) => {
-      if (this.#timeoutTimer !== undefined) {
-        clearTimeout(this.#timeoutTimer);
-        this.#timeoutTimer = undefined;
-      }
-      this.#abortListener?.[Symbol.dispose]();
-      this.#abortListener = undefined;
-
-      this.exitCode = status >= 0 ? status : null;
-      this.signalCode = signalNameFromNumber(sigNum);
-      this.#exited = true;
-      this.emit('exit', this.exitCode, this.signalCode);
-      // If nobody is reading stdout/stderr, allow 'close' once drained.
-      if (this.stdout && !this.stdout.readableFlowing && this.stdout.listenerCount('data') === 0 && this.stdout.listenerCount('readable') === 0) {
-        this.stdout.resume();
-      }
-      if (this.stderr && !this.stderr.readableFlowing && this.stderr.listenerCount('data') === 0 && this.stderr.listenerCount('readable') === 0) {
-        this.stderr.resume();
-      }
-      this.#maybeEmitClose();
-    });
+    process.nextTick(emit, eventName, message, handle);
   }
 
-  #maybeEmitClose(): void {
-    if (this.#exited && !this.#closed && this.#pendingStreams <= 0) {
-      this.#closed = true;
-      this.emit('close', this.exitCode, this.signalCode);
-    }
-  }
-
-  kill(signal?: string | number): boolean {
-    const sigNum = convertSignal(signal);
-    if (this.#handleId === 0 || this.#exited) {
-      return false;
-    }
-    const errno = killChild(this.#handleId, sigNum);
-    if (errno === 0) {
-      this.killed = true;
-      return true;
-    }
-    return false;
-  }
-
-  ref(): void {
-    this.#keep.ref();
-  }
-
-  unref(): void {
-    this.#keep.unref();
-  }
-
-  [SymbolDispose](): void {
-    if (!this.killed) {
-      this.kill();
-    }
-  }
+  channel.readStart();
+  return control;
 }
 
-function validateArgumentNullCheck(arg: unknown, propName: string): void {
-  if (typeof arg === 'string' && StringPrototypeIncludes(arg, '\u0000')) {
-    throw new ERR_INVALID_ARG_VALUE(propName, arg, 'must be a string without null bytes');
-  }
+const INTERNAL_PREFIX = 'NODE_';
+function isInternal(message: unknown): message is InternalMessage {
+  if (message === null || typeof message !== 'object') return false;
+  const { cmd } = message as { cmd?: unknown };
+  return (typeof cmd === 'string' &&
+          cmd.length > INTERNAL_PREFIX.length &&
+          StringPrototypeSlice(cmd, 0, INTERNAL_PREFIX.length) ===
+            INTERNAL_PREFIX);
 }
 
-function validateArgumentsNullCheck(args: unknown[], propName: string): void {
-  for (let i = 0; i < args.length; i++) {
-    validateArgumentNullCheck(args[i], `${propName}[${i}]`);
-  }
-}
+const nop = FunctionPrototype as () => void;
 
-function validateOptionsNullCheck(options: SpawnOptions): void {
-  validateArgumentNullCheck(options.cwd, 'options.cwd');
-  validateArgumentNullCheck(options.argv0, 'options.argv0');
-  validateArgumentNullCheck(options.shell, 'options.shell');
-  if (options.env !== undefined && options.env !== null) {
-    for (const key of ObjectKeys(options.env)) {
-      validateArgumentNullCheck(key, `options.env['${key}']`);
-      validateArgumentNullCheck(options.env[key], `options.env['${key}']`);
-    }
-  }
-}
-
-function normalizeSpawnArgs(
-  file: unknown,
-  args?: unknown,
-  options?: unknown,
-): { file: string; args: string[]; options: SpawnOptions } {
-  validateString(file, 'file');
-  validateArgumentNullCheck(file, 'file');
-  if ((file as string).length === 0) {
-    throw new ERR_INVALID_ARG_VALUE('file', file, 'cannot be empty');
-  }
-
-  let resolvedArgs: string[];
-  let resolvedOptions: SpawnOptions;
-
-  if (ArrayIsArray(args)) {
-    resolvedArgs = ArrayPrototypeSlice(args).map((a: unknown) => String(a));
-    resolvedOptions = (options ?? kEmptyObject) as SpawnOptions;
-  } else if (args == null) {
-    resolvedArgs = [];
-    resolvedOptions = (options ?? kEmptyObject) as SpawnOptions;
-  } else if (typeof args === 'object') {
-    resolvedArgs = [];
-    resolvedOptions = args as SpawnOptions;
-  } else {
-    throw new ERR_INVALID_ARG_TYPE('args', 'Array', args);
-  }
-
-  validateObject(resolvedOptions, 'options');
-  validateArgumentsNullCheck(resolvedArgs, 'args');
-  validateOptionsNullCheck(resolvedOptions);
-  if (resolvedOptions.shell !== undefined && typeof resolvedOptions.shell !== 'boolean' && typeof resolvedOptions.shell !== 'string') {
-    throw new ERR_INVALID_ARG_TYPE('options.shell', ['boolean', 'string'], resolvedOptions.shell);
-  }
-  validateOneOf(resolvedOptions.serialization, 'options.serialization', [undefined, 'json', 'advanced']);
-
-  return { file: file as string, args: resolvedArgs, options: resolvedOptions };
-}
-
-function stdioHasIpc(stdio: unknown): boolean {
-  if (!ArrayIsArray(stdio)) return false;
-  for (let i = 0; i < stdio.length; i++) {
-    if (stdio[i] === 'ipc') return true;
-  }
-  return false;
-}
-
-function spawn(file: string, args?: string[] | SpawnOptions, options?: SpawnOptions): ChildProcess {
-  const normalized = normalizeSpawnArgs(file, args, options);
-  const child = new ChildProcess();
-  if (!stdioHasIpc(normalized.options.stdio)) {
-    child._spawn(normalized.file, normalized.args, normalized.options);
-    return child;
-  }
-  const serialization = normalized.options.serialization ?? 'json';
-  const [input, output, error] = stdioModes(normalized.options.stdio, false);
-  // The child has its own copy of a descriptor to write to; here one is kept for what it writes.
-  const shared = output > 2 ? duplicate(output) : output;
-  const childEnv: Record<string, string | undefined> = ObjectAssign(
-    {},
-    normalized.options.env ?? process.env,
-    {
-      __VELA_IPC_CHANNEL: '1',
-      __VELA_IPC_SERIALIZATION: serialization,
-    },
-  );
-  // The child writes IPC frames on stdout, so the parent always pipes stdout and
-  // forwards the program's own output when the caller asked to inherit it.
-  child._spawn(normalized.file, normalized.args, {
-    ...normalized.options,
-    env: childEnv,
-    stdio: [input, 'pipe', error, 'ipc'],
-  });
-  attachIpc(child, serialization, shared);
-  return child;
-}
-
-function attachIpc(child: ChildProcess, serialization: string, output: number): void {
-  const rawStdout = child.stdout;
-  const channelInput = child._channelInput;
-  const stdout = output === kStdioPipe ? new PassThrough() : null;
-  child.stdout = stdout;
-  child.stdio[1] = stdout;
-  child.connected = true;
-  channelInput?.on('error', () => {});
-  const sendFailed = (err: Error, callback?: (err: Error | null) => void): void => {
-    const cause = channelInput?.errored ?? err;
-    if (callback) process.nextTick(callback, cause);
-    else process.nextTick(() => child.emit('error', cause));
-  };
-  child._ipcSendFn = (message: unknown, callback?: (err: Error | null) => void): boolean => {
-    if (!child.connected || !channelInput || channelInput.destroyed) {
-      const err = new Error('Channel closed') as Error & { code?: string };
-      err.code = 'ERR_IPC_CHANNEL_CLOSED';
-      sendFailed(err, callback);
-      return false;
-    }
-    try {
-      const payload = encodeIpcPayload(message, serialization);
-      channelInput.write(`${IPC_PREFIX}M:${payload}\n`, (err?: Error | null) => {
-        if (err) sendFailed(err, callback);
-        else if (callback) callback(null);
-      });
-      return true;
-    } catch (err) {
-      if (callback) process.nextTick(callback, err as Error);
-      return false;
-    }
-  };
-  child._ipcDisconnectFn = (): void => {
-    try {
-      if (channelInput && !channelInput.destroyed) {
-        channelInput.write(`${IPC_PREFIX}D\n`);
-        channelInput.end();
-      }
-    } catch {
-      // ignore
-    }
-  };
-  const writeOutput = (bytes: Buffer): void => {
-    if (stdout) stdout.write(bytes);
-    else if (output === 1) process.stdout.write(bytes);
-    else if (output >= 0) writeSync(output, bytes);
-  };
-  const disconnected = (): void => {
-    if (!child.connected) return;
-    child.connected = false;
-    if (channelInput && !channelInput.destroyed) channelInput.end();
-    child.emit('disconnect');
-  };
-  const frames = new FrameSplitter(IPC_PREFIX, (body) => {
-    if (body === 'D') {
-      disconnected();
-    } else if (body.startsWith('M:')) {
-      let msg: unknown;
-      try {
-        msg = decodeIpcPayload(body.slice(2), serialization);
-      } catch {
-        return;
-      }
-      child.emit('message', msg);
-    }
-  }, writeOutput);
-  rawStdout?.on('data', (chunk: Buffer) => frames.push(chunk));
-  rawStdout?.prependListener('end', () => {
-    frames.end();
-    stdout?.end();
-    if (output > 2) closeSync(output);
-    disconnected();
-  });
-}
-
-function spawnSync(
-  file: string,
-  args?: string[] | SpawnSyncOptions,
-  options?: SpawnSyncOptions,
-): SpawnSyncReturns {
-  const normalized = normalizeSpawnArgs(file, args, options);
-  const opts = normalized.options as SpawnSyncOptions;
-  const cwd = resolveCwd(opts.cwd);
-  const { pairs: envPairs, hasEnv } = encodeEnv(opts.env);
-  const [stdinMode, stdoutMode, stderrMode] = stdioModes(opts.stdio, true);
-  const { bytes: inputBytes, hasInput } = toInputBytes(opts.input);
-  const timeout = validateTimeout(opts.timeout);
-  const maxBuffer = validateMaxBuffer(opts.maxBuffer);
-  const killSignal = convertSignal(opts.killSignal);
-
-  const resolved = resolveShell(normalized.file, normalized.args, opts.shell);
-  const [pid, status, sigNum, stdoutBytes, stderrBytes, errno] = hostSpawnSync(
-    resolved.file,
-    resolved.args,
-    cwd,
-    envPairs,
-    [stdinMode, stdoutMode, stderrMode],
-    inputBytes,
-    [hasEnv ? 1 : 0, hasInput ? 1 : 0, timeout, killSignal],
-  );
-
-  const encoding = opts.encoding;
-  const hasEncoding = encoding !== undefined && encoding !== 'buffer';
-
-  let stdoutVal: Buffer | string | null = null;
-  let stderrVal: Buffer | string | null = null;
-  let error: Error | undefined;
-
-  if (stdoutMode === kStdioPipe) {
-    const buf = Buffer.from(stdoutBytes.buffer, stdoutBytes.byteOffset, stdoutBytes.byteLength);
-    if (buf.length > maxBuffer) {
-      error = new ERR_CHILD_PROCESS_STDIO_MAXBUFFER('stdout');
-    }
-    stdoutVal = hasEncoding ? buf.toString(encoding) : buf;
-  }
-  if (stderrMode === kStdioPipe) {
-    const buf = Buffer.from(stderrBytes.buffer, stderrBytes.byteOffset, stderrBytes.byteLength);
-    if (buf.length > maxBuffer && !error) {
-      error = new ERR_CHILD_PROCESS_STDIO_MAXBUFFER('stderr');
-    }
-    stderrVal = hasEncoding ? buf.toString(encoding) : buf;
-  }
-
-  if (errno !== 0 && !error) {
-    error = spawnError(errno, 'spawnSync', resolved.file, resolved.args);
-  }
-
-  // A program that did not start has no output.
-  const output = pid === 0 ? null : [null, stdoutVal, stderrVal];
-  return {
-    ...(error && { error }),
-    status: status >= 0 ? status : null,
-    signal: signalNameFromNumber(sigNum),
-    output,
-    pid,
-    stdout: output?.[1],
-    stderr: output?.[2],
-  };
-}
-
-type ExecCallback = (error: Error | null, stdout: string | Buffer, stderr: string | Buffer) => void;
-
-function execFile(
-  file: string,
-  args?: string[] | ExecOptions | ExecCallback,
-  options?: ExecOptions | ExecCallback,
-  callback?: ExecCallback,
-): ChildProcess {
-  let resolvedArgs: string[] = [];
-  let resolvedOptions: ExecOptions = {};
-  let cb: ExecCallback | undefined;
-
-  if (ArrayIsArray(args)) {
-    resolvedArgs = ArrayPrototypeSlice(args).map((a: unknown) => String(a));
-    if (typeof options === 'function') {
-      cb = options;
-    } else {
-      resolvedOptions = (options ?? {}) as ExecOptions;
-      cb = callback;
-    }
-  } else if (typeof args === 'function') {
-    cb = args;
-  } else if (args != null && typeof args === 'object') {
-    resolvedOptions = args as ExecOptions;
-    if (typeof options === 'function') {
-      cb = options;
-    } else {
-      cb = callback;
-    }
-  } else if (typeof options === 'function') {
-    cb = options;
-  } else {
-    resolvedOptions = (options ?? {}) as ExecOptions;
-    cb = callback;
-  }
-
-  if (cb !== undefined) {
-    validateFunction(cb, 'callback');
-  }
-
-  const maxBuffer = validateMaxBuffer(resolvedOptions.maxBuffer);
-  const encoding = resolvedOptions.encoding ?? 'utf8';
-
-  const child = spawn(file, resolvedArgs, {
-    ...resolvedOptions,
-    stdio: 'pipe',
-  });
-
-  const stdoutChunks: Buffer[] = [];
-  const stderrChunks: Buffer[] = [];
-  let stdoutLen = 0;
-  let stderrLen = 0;
-  let exited = false;
-  let overflowErr: Error | null = null;
-
-  const finish = (err: Error | null): void => {
-    if (exited) return;
-    exited = true;
-    if (!cb) return;
-    const outBuf = Buffer.concat(stdoutChunks);
-    const errBuf = Buffer.concat(stderrChunks);
-    const out = encoding === 'buffer' ? outBuf : outBuf.toString(encoding);
-    const errOut = encoding === 'buffer' ? errBuf : errBuf.toString(encoding);
-    cb(err, out, errOut);
-  };
-
-  if (encoding !== 'buffer' && Buffer.isEncoding(encoding)) {
-    child.stdout?.setEncoding(encoding);
-    child.stderr?.setEncoding(encoding);
-  }
-
-  child.stdout?.on('data', (chunk: Buffer | string) => {
-    const buf = typeof chunk === 'string' ? Buffer.from(chunk, encoding === 'buffer' ? 'utf8' : encoding) : chunk;
-    stdoutLen += buf.length;
-    if (stdoutLen > maxBuffer) {
-      overflowErr = new ERR_CHILD_PROCESS_STDIO_MAXBUFFER('stdout');
-      child.kill(resolvedOptions.killSignal);
-      return;
-    }
-    ArrayPrototypePush(stdoutChunks, buf);
-  });
-
-  child.stderr?.on('data', (chunk: Buffer | string) => {
-    const buf = typeof chunk === 'string' ? Buffer.from(chunk, encoding === 'buffer' ? 'utf8' : encoding) : chunk;
-    stderrLen += buf.length;
-    if (stderrLen > maxBuffer) {
-      overflowErr = new ERR_CHILD_PROCESS_STDIO_MAXBUFFER('stderr');
-      child.kill(resolvedOptions.killSignal);
-      return;
-    }
-    ArrayPrototypePush(stderrChunks, buf);
-  });
-
-  const cmdStr = resolvedArgs.length > 0 ? `${file} ${resolvedArgs.join(' ')}` : file;
-
-  child.on('error', (err: Error & { cmd?: string }) => {
-    err.cmd ??= cmdStr;
-    finish(err);
-  });
-
-  child.on('close', (code: number | null, signal: string | null) => {
-    if (overflowErr) {
-      finish(overflowErr);
-      return;
-    }
-    if (code === 0 && signal === null) {
-      finish(null);
-      return;
-    }
-    const err = new Error(`Command failed: ${cmdStr}`) as Error & {
-      code?: number | string | null;
-      killed?: boolean;
-      signal?: string | null;
-      cmd?: string;
-    };
-    if (typeof code === 'number' && code < 0) {
-      err.code = getSystemErrorName(code);
-    } else {
-      err.code = code;
-    }
-    err.killed = child.killed;
-    err.signal = signal;
-    err.cmd = cmdStr;
-    finish(err);
-  });
-
-  return child;
-}
-
-ObjectDefineProperty(execFile, promisify.custom, {
-  enumerable: false,
-  value(file: string, args?: string[] | ExecOptions, options?: ExecOptions) {
-    let resolve!: (value: { stdout: string | Buffer; stderr: string | Buffer }) => void;
-    let reject!: (err: unknown) => void;
-    const promise = new Promise<{ stdout: string | Buffer; stderr: string | Buffer }>((res, rej) => {
-      resolve = res;
-      reject = rej;
-    }) as Promise<{ stdout: string | Buffer; stderr: string | Buffer }> & { child?: ChildProcess };
-    const child = execFile(file, args as string[], options as ExecOptions, (err, stdout, stderr) => {
-      if (err) {
-        const augmented = err as Error & { stdout?: string | Buffer; stderr?: string | Buffer };
-        augmented.stdout = stdout;
-        augmented.stderr = stderr;
-        reject(augmented);
-      } else {
-        resolve({ stdout, stderr });
-      }
-    });
-    promise.child = child;
-    return promise;
-  },
-});
-
-function exec(
-  command: string,
-  options?: ExecOptions | ExecCallback,
-  callback?: ExecCallback,
-): ChildProcess {
-  validateString(command, 'command');
-  validateArgumentNullCheck(command, 'command');
-  if (typeof options === 'function') {
-    return execFile(command, [], { shell: true }, options);
-  }
-  const opts: ExecOptions = { shell: true, ...(options ?? {}) };
-  return execFile(command, [], opts, callback);
-}
-
-ObjectDefineProperty(exec, promisify.custom, {
-  enumerable: false,
-  value(command: string, options?: ExecOptions) {
-    let resolve!: (value: { stdout: string | Buffer; stderr: string | Buffer }) => void;
-    let reject!: (err: unknown) => void;
-    const promise = new Promise<{ stdout: string | Buffer; stderr: string | Buffer }>((res, rej) => {
-      resolve = res;
-      reject = rej;
-    }) as Promise<{ stdout: string | Buffer; stderr: string | Buffer }> & { child?: ChildProcess };
-    const child = exec(command, options as ExecOptions, (err, stdout, stderr) => {
-      if (err) {
-        const augmented = err as Error & { stdout?: string | Buffer; stderr?: string | Buffer };
-        augmented.stdout = stdout;
-        augmented.stderr = stderr;
-        reject(augmented);
-      } else {
-        resolve({ stdout, stderr });
-      }
-    });
-    promise.child = child;
-    return promise;
-  },
-});
-
-function execFileSync(
-  file: string,
-  args?: string[] | SpawnSyncOptions,
-  options?: SpawnSyncOptions,
-): Buffer | string {
-  const ret = spawnSync(file, args, options);
-  if (ret.error) {
-    throw ret.error;
-  }
-  if (ret.status !== 0) {
-    const err = new Error(`Command failed: ${file}`) as Error & {
-      status?: number | null;
-      signal?: string | null;
-      output?: unknown[] | null;
-      pid?: number;
-      stdout?: Buffer | string | null;
-      stderr?: Buffer | string | null;
-    };
-    err.status = ret.status;
-    err.signal = ret.signal;
-    err.output = ret.output;
-    err.pid = ret.pid;
-    err.stdout = ret.stdout;
-    err.stderr = ret.stderr;
-    throw err;
-  }
-  return ret.stdout ?? Buffer.alloc(0);
-}
-
-function execSync(command: string, options?: SpawnSyncOptions): Buffer | string {
-  validateString(command, 'command');
-  validateArgumentNullCheck(command, 'command');
-  const opts: SpawnSyncOptions = { shell: true, ...(options ?? {}) };
-  return execFileSync(command, [], opts);
-}
-
-interface ForkOptions extends SpawnOptions {
-  execPath?: string;
-  execArgv?: string[];
-  silent?: boolean;
-  serialization?: 'json' | 'advanced';
-}
-
-const IPC_PREFIX = '\x00__VELA_IPC__:';
-
-function encodeIpcPayload(message: unknown, serialization: string): string {
-  if (serialization === 'advanced') {
-    const v8 = require('node:v8') as { serialize: (v: unknown) => Buffer };
-    return v8.serialize(message).toString('base64');
-  }
-  return Buffer.from(JSON.stringify(message), 'utf8').toString('base64');
-}
-
-function decodeIpcPayload(b64: string, serialization: string): unknown {
-  const buf = Buffer.from(b64, 'base64');
-  if (serialization === 'advanced') {
-    const v8 = require('node:v8') as { deserialize: (b: Buffer) => unknown };
-    return v8.deserialize(buf);
-  }
-  return JSON.parse(buf.toString('utf8'));
-}
-
-/** The options a child program starts with: `given`, else this program's own without the
- * source it evaluates, which Node's `fork` leaves out so the child runs its file. */
-export function childExecArgv(given: string[] | undefined): string[] {
-  const own = process.execArgv;
-  if (given !== undefined && given !== own) return given;
-  const source = process._eval;
-  const at = source === undefined ? -1 : ArrayPrototypeLastIndexOf(own, source);
-  if (at <= 0) return own;
-  return ArrayPrototypeConcat(ArrayPrototypeSlice(own, 0, at - 1), ArrayPrototypeSlice(own, at + 1));
-}
-
-function fork(modulePath: string | { href: string }, args?: string[] | ForkOptions, options?: ForkOptions): ChildProcess {
-  let resolvedPath: string;
-  if (typeof modulePath === 'string') {
-    resolvedPath = modulePath;
-  } else if (isURL(modulePath)) {
-    resolvedPath = fileURLToPath(modulePath);
-  } else {
-    throw new ERR_INVALID_ARG_TYPE('modulePath', ['string', 'URL'], modulePath);
-  }
-  validateArgumentNullCheck(resolvedPath, 'modulePath');
-  let resolvedArgs: string[];
-  let resolvedOptions: ForkOptions;
-  if (ArrayIsArray(args)) {
-    resolvedArgs = ArrayPrototypeSlice(args).map((a: unknown) => String(a));
-    resolvedOptions = options ?? {};
-  } else if (args != null && typeof args === 'object') {
-    resolvedArgs = [];
-    resolvedOptions = args;
-  } else if (args === undefined || args === null) {
-    resolvedArgs = [];
-    resolvedOptions = options ?? {};
-  } else {
-    throw new ERR_INVALID_ARG_TYPE('args', 'Array', args);
-  }
-  validateArgumentsNullCheck(resolvedArgs, 'args');
-  validateObject(resolvedOptions, 'options');
-  validateArgumentNullCheck(resolvedOptions.execPath, 'options.execPath');
-  validateOptionsNullCheck(resolvedOptions);
-  if (resolvedOptions.execArgv !== undefined) {
-    validateArray(resolvedOptions.execArgv, 'options.execArgv');
-    validateArgumentsNullCheck(resolvedOptions.execArgv, 'options.execArgv');
-  }
-  if (resolvedOptions.silent !== undefined) {
-    validateBoolean(resolvedOptions.silent, 'options.silent');
-  }
-  const serialization = resolvedOptions.serialization ?? 'json';
-  if (serialization !== 'json' && serialization !== 'advanced') {
-    throw new ERR_INVALID_ARG_VALUE('options.serialization', serialization);
-  }
-  const execPath = resolvedOptions.execPath ?? process.execPath;
-  const execArgv = childExecArgv(resolvedOptions.execArgv);
-  const fullArgs = ArrayPrototypeConcat(execArgv, [resolvedPath], resolvedArgs);
-
-  const childEnv: Record<string, string | undefined> = ObjectAssign(
-    {},
-    resolvedOptions.env ?? process.env,
-    {
-      __VELA_IPC_CHANNEL: '1',
-      __VELA_IPC_SERIALIZATION: serialization,
-    },
-  );
-
-  // Node's fork: a string or omitted stdio gets an IPC channel appended.
-  // An explicit array must already name 'ipc'.
-  let modes: unknown[];
-  if (typeof resolvedOptions.stdio === 'string') {
-    if (resolvedOptions.stdio !== 'pipe' && resolvedOptions.stdio !== 'ignore' && resolvedOptions.stdio !== 'inherit' && resolvedOptions.stdio !== 'overlapped') {
-      throw new ERR_INVALID_ARG_VALUE('stdio', resolvedOptions.stdio);
-    }
-    modes = resolvedOptions.stdio === 'inherit'
-      ? [0, 1, 2, 'ipc']
-      : [resolvedOptions.stdio, resolvedOptions.stdio, resolvedOptions.stdio, 'ipc'];
-  } else if (!ArrayIsArray(resolvedOptions.stdio)) {
-    modes = resolvedOptions.silent ? ['pipe', 'pipe', 'pipe', 'ipc'] : [0, 1, 2, 'ipc'];
-  } else if (!stdioHasIpc(resolvedOptions.stdio)) {
-    throw new ERR_CHILD_PROCESS_IPC_REQUIRED('options.stdio');
-  } else {
-    modes = ArrayPrototypeSlice(resolvedOptions.stdio);
-  }
-  return spawn(execPath, fullArgs, {
-    ...resolvedOptions,
-    env: childEnv,
-    stdio: modes,
-    serialization,
-  });
-}
-
-function stdioStringToArray(stdio: string): unknown[] {
-  switch (stdio) {
-    case 'ignore':
-    case 'overlapped':
-    case 'pipe': return [stdio, stdio, stdio];
-    case 'inherit': return [0, 1, 2];
-    default:
-      throw new ERR_INVALID_ARG_VALUE('stdio', stdio);
-  }
-}
-
-interface StdioEntry {
-  type: string;
-  fd?: number;
-  readable?: boolean;
-  writable?: boolean;
-  ipc?: boolean;
-}
-
-/** Whether `value` is a stream without a descriptor: a pipe of another child, a socket. */
-function isStream(value: object): boolean {
-  // A file's stream has one, which is null until it is open; Node refuses it until then.
-  if ('fd' in value) return false;
-  return ('pipe' in value && typeof value.pipe === 'function') ||
-    ('write' in value && typeof value.write === 'function');
-}
-
-// Node's, but for the handles: there are none here to make or to share, so the stream of
-// another child or a socket is a pipe of its own.
-function getValidStdio(stdio: unknown, sync?: boolean): {
-  stdio: StdioEntry[];
-  ipc: number | undefined;
+interface ValidStdio {
+  stdio: ChildStdio[];
+  ipc: Pipe | undefined;
   ipcFd: number | undefined;
-} {
-  let list: unknown[];
-  if (typeof stdio === 'string') {
-    list = stdioStringToArray(stdio);
-  } else if (!ArrayIsArray(stdio)) {
-    throw new ERR_INVALID_ARG_VALUE('stdio', stdio);
+}
+
+function getValidStdio(given: unknown, sync: boolean): ValidStdio {
+  let ipc: Pipe | undefined;
+  let ipcFd: number | undefined;
+
+  // Replace shortcut with an array
+  let entries: unknown[];
+  if (typeof given === 'string') {
+    entries = stdioStringToArray(given);
+  } else if (!ArrayIsArray(given)) {
+    throw new ERR_INVALID_ARG_VALUE('stdio', given);
   } else {
-    list = stdio;
-  }
-  while (list.length < 3) {
-    ArrayPrototypePush(list, undefined);
+    entries = given;
   }
 
-  let ipc: number | undefined;
-  const result: StdioEntry[] = [];
-  for (let i = 0; i < list.length; i++) {
-    const entry = list[i] ?? (i < 3 ? 'pipe' : 'ignore');
-    if (entry === 'ignore') {
-      ArrayPrototypePush(result, { type: 'ignore' });
-    } else if (entry === 'pipe' || entry === 'overlapped' || (typeof entry === 'number' && entry < 0)) {
-      ArrayPrototypePush(result, {
-        type: entry === 'overlapped' ? 'overlapped' : 'pipe',
+  // At least 3 stdio will be created
+  // Don't concat() a new Array() because it would be sparse, and
+  // stdio.reduce() would skip the sparse elements of stdio.
+  // See https://stackoverflow.com/a/5501711/3561
+  while (entries.length < 3) ArrayPrototypePush(entries, undefined);
+
+  // Translate stdio into C++-readable form
+  // (i.e. PipeWraps or fds)
+  const stdio = ArrayPrototypeReduce(entries, (acc: ChildStdio[], entry: unknown, i: number) => {
+    function cleanup(): void {
+      for (let i = 0; i < acc.length; i++) {
+        if (acc[i].type === 'pipe' && acc[i].handle)
+          acc[i].handle!.close();
+      }
+    }
+
+    // Defaults
+    const stdio = entry ?? (i < 3 ? 'pipe' : 'ignore');
+    // What it is when it has a handle or a descriptor.
+    const stream = stdio as UsedStream;
+
+    if (stdio === 'ignore') {
+      ArrayPrototypePush(acc, { type: 'ignore' });
+    } else if (stdio === 'pipe' || stdio === 'overlapped' ||
+               (typeof stdio === 'number' && stdio < 0)) {
+      const a: ChildStdio = {
+        type: stdio === 'overlapped' ? 'overlapped' : 'pipe',
         readable: i === 0,
         writable: i !== 0,
+      };
+
+      if (!sync)
+        a.handle = new Pipe(PipeConstants.SOCKET);
+
+      ArrayPrototypePush(acc, a);
+    } else if (stdio === 'ipc') {
+      if (sync || ipc !== undefined) {
+        // Cleanup previously created pipes
+        cleanup();
+        if (!sync)
+          throw new ERR_IPC_ONE_PIPE();
+        else
+          throw new ERR_IPC_SYNC_FORK();
+      }
+
+      ipc = new Pipe(PipeConstants.IPC);
+      ipcFd = i;
+
+      ArrayPrototypePush(acc, {
+        type: 'pipe',
+        handle: ipc,
+        ipc: true,
       });
-    } else if (entry === 'ipc') {
-      if (sync) throw new ERR_IPC_SYNC_FORK();
-      if (ipc !== undefined) throw new ERR_IPC_ONE_PIPE();
-      ipc = i;
-      ArrayPrototypePush(result, { type: 'pipe', ipc: true });
-    } else if (entry === 'inherit') {
-      ArrayPrototypePush(result, { type: 'inherit', fd: i });
-    } else if (typeof entry === 'number') {
-      ArrayPrototypePush(result, { type: 'fd', fd: entry });
-    } else if (typeof entry === 'object' && 'fd' in entry && typeof entry.fd === 'number') {
-      ArrayPrototypePush(result, { type: 'fd', fd: entry.fd });
-    } else if (typeof entry === 'object' && isStream(entry)) {
-      ArrayPrototypePush(result, { type: 'pipe', readable: i === 0, writable: i !== 0 });
-    } else if (isArrayBufferView(entry) || typeof entry === 'string') {
-      if (!sync) throw new ERR_INVALID_SYNC_FORK_INPUT(inspect(entry));
+    } else if (stdio === 'inherit') {
+      ArrayPrototypePush(acc, {
+        type: 'inherit',
+        fd: i,
+      });
+    } else if (typeof stdio === 'number' || typeof stream.fd === 'number') {
+      ArrayPrototypePush(acc, {
+        type: 'fd',
+        fd: typeof stdio === 'number' ? stdio : stream.fd,
+      });
+    } else if (getHandleWrapType(stdio) || getHandleWrapType(stream.handle) ||
+               getHandleWrapType(stream._handle)) {
+      const handle = getHandleWrapType(stdio) ?
+        stdio :
+        getHandleWrapType(stream.handle) ? stream.handle : stream._handle;
+
+      ArrayPrototypePush(acc, {
+        type: 'wrap',
+        wrapType: getHandleWrapType(handle) as string,
+        handle: handle as NativeHandle,
+        _stdio: stream,
+      });
+    } else if (isArrayBufferView(stdio) || typeof stdio === 'string') {
+      if (!sync) {
+        cleanup();
+        throw new ERR_INVALID_SYNC_FORK_INPUT(inspect(stdio));
+      }
     } else {
-      throw new ERR_INVALID_ARG_VALUE('stdio', entry);
+      // Cleanup
+      cleanup();
+      throw new ERR_INVALID_ARG_VALUE('stdio', stdio);
     }
-  }
-  return { stdio: result, ipc, ipcFd: ipc };
+
+    return acc;
+  }, []) as ChildStdio[];
+
+  return { stdio, ipc, ipcFd };
 }
 
-const childProcess = {
-  ChildProcess,
-  exec,
-  execFile,
-  execFileSync,
-  execSync,
-  fork,
-  spawn,
-  spawnSync,
-};
 
-const internalChildProcess = {
+// Vela: Node's `getSocketList`, one for each type.
+function getSendList(worker: ChannelTarget, key: string): SocketListSend {
+  return worker[kChannelHandle]!.sockets.send[key] ??= new SocketListSend(worker, key);
+}
+
+function getReceiveList(worker: ChannelTarget, key: string): SocketListReceive {
+  return worker[kChannelHandle]!.sockets.got[key] ??= new SocketListReceive(worker, key);
+}
+
+
+function maybeClose(subprocess: Closing): void {
+  subprocess._closesGot++;
+
+  if (subprocess._closesGot === subprocess._closesNeeded) {
+    subprocess.emit('close', subprocess.exitCode, subprocess.signalCode);
+  }
+}
+
+interface SpawnSyncOptions extends SpawnSyncBindingOptions {
+  encoding?: string | null;
+}
+
+function spawnSync(options: SpawnSyncOptions): SpawnSyncResult {
+  const result = spawnSyncBinding(options);
+
+  if (result.output && options.encoding && options.encoding !== 'buffer') {
+    for (let i = 0; i < result.output.length; i++) {
+      if (!result.output[i])
+        continue;
+      result.output[i] = (result.output[i] as Buffer).toString(options.encoding);
+    }
+  }
+
+  result.stdout = result.output?.[1];
+  result.stderr = result.output?.[2];
+
+  if (result.error) {
+    const err: SpawnError = new ErrnoException(result.error as number, 'spawnSync ' + options.file);
+    result.error = err;
+    err.path = options.file;
+    err.spawnargs = ArrayPrototypeSlice(options.args, 1);
+  }
+
+  return result;
+}
+
+const childProcessInternal = {
   ChildProcess,
-  exec,
-  execFile,
-  execFileSync,
-  execSync,
-  fork,
-  spawn,
-  spawnSync,
-  getValidStdio,
   kChannelHandle,
+  setupChannel,
+  getValidStdio,
+  stdioStringToArray,
+  spawnSync,
 };
 
-export default childProcess;
+export default childProcessInternal;
 export {
-  internalChildProcess as 'module.exports',
-  childProcess,
   ChildProcess,
-  exec,
-  execFile,
-  execFileSync,
-  execSync,
-  fork,
-  spawn,
-  spawnSync,
-  getValidStdio,
   kChannelHandle,
+  setupChannel,
+  getValidStdio,
+  stdioStringToArray,
+  spawnSync,
+  childProcessInternal as 'module.exports',
 };
+export type { ChildSpawnOptions, ChildStdio, SerializationMode, SpawnSyncOptions, SpawnSyncResult };

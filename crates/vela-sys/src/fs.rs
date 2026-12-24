@@ -300,25 +300,6 @@ pub fn duplicate(fd: i32) -> io::Result<std::os::fd::OwnedFd> {
     Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(duplicate) })
 }
 
-/// Give only this child the read end of a private pipe. Clearing CLOEXEC in
-/// the parent would leak the descriptor into concurrently spawned children.
-pub fn child_channel(command: &mut std::process::Command) -> io::Result<std::fs::File> {
-    use std::os::fd::{AsRawFd, OwnedFd};
-    use std::os::unix::process::CommandExt;
-
-    let (reader, writer) = io::pipe()?;
-    // Keep clear of the standard descriptors even if one was closed.
-    let input = duplicate(reader.as_raw_fd())?;
-    command.env("__VELA_CHANNEL_FD", input.as_raw_fd().to_string());
-    // SAFETY: after fork only call async-signal-safe fcntl and read errno.
-    unsafe {
-        command.pre_exec(move || {
-            check(libc::fcntl(input.as_raw_fd(), libc::F_SETFD, 0)).map(|_| ())
-        });
-    }
-    Ok(std::fs::File::from(OwnedFd::from(writer)))
-}
-
 /// Restore close-on-exec in the child before it starts children of its own.
 pub fn close_on_exec(fd: i32) -> io::Result<()> {
     // SAFETY: fcntl checks the descriptor and takes an integer flags argument.

@@ -33,6 +33,8 @@ fn signals_are_heard_on_the_turns_node_hears_them() {
 /// Node's.
 #[test]
 fn a_childs_streams_are_the_descriptors_given() {
+    let output = vela().arg("tests/fixtures/child_process.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/child_process.txt"), "{output:?}");
     let output = vela().arg("tests/fixtures/child_stdio.cjs").output().unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/child_stdio.txt"), "{output:?}");
     assert_eq!(output.status.code(), Some(0));

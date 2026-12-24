@@ -28,9 +28,11 @@ import {
   readInto,
   readStart,
   readStop,
+  receive,
   setRef,
   shutdown,
   writeBuffer,
+  writePassing,
   writeString,
   writev,
 } from 'vela:node/net';
@@ -336,9 +338,10 @@ const kEventConnectionFailed = 4;
 const kEventConnected = 5;
 const kEventWrote = 6;
 const kEventShutDown = 7;
+const kEventEnded = 8;
 
 // Where an event has its kind, the stream and the outcome.
-const event = new Int32Array(3);
+const event = new Int32Array(4);
 
 // How the host encodes strings.
 const kLatin1 = 0;
@@ -374,10 +377,20 @@ let accepted = 0;
 
 let hooked = false;
 
+/** Told of children that ended (vela/process_wrap.ts). */
+let onEnded: ((id: number, exitCode: number, signal: number) => void) | undefined;
+
+// The kinds of streams the host makes.
+const kTcp = 0;
+const kPipe = 1;
+const kIpcPipe = 2;
+
 /** A handle of a socket: Node's `LibuvStreamWrap`, with `HandleWrap` and `AsyncWrap` under it. */
 abstract class LibuvStreamWrap implements StreamHandle {
   declare reading: boolean;
   declare [owner_symbol]: object | null;
+  /** The handle that came with the bytes `onread` is called with. */
+  declare pendingHandle?: object | null;
   declare onconnection?: ((this: LibuvStreamWrap, status: number, client?: LibuvStreamWrap) => void) | null;
 
   #id: number;
@@ -385,6 +398,7 @@ abstract class LibuvStreamWrap implements StreamHandle {
   #type: string;
   #refed = true;
   #given = false;
+  #receives: boolean;
   #onread: OnRead<StreamHandle> | undefined = undefined;
   #onclose: (() => void) | undefined = undefined;
   #consumer: Consumer | undefined = undefined;
@@ -396,12 +410,10 @@ abstract class LibuvStreamWrap implements StreamHandle {
   #shutdown: ShutdownWrap | null = null;
 
   /** `type` is its name among the async resources. */
-  constructor(type: string, isPipe: boolean) {
-    if (!hooked) {
-      hooked = true;
-      internalBinding('vela_loop').setStreamHooks(LibuvStreamWrap.#serve, LibuvStreamWrap.#finish);
-    }
-    const id = accepted !== 0 ? accepted : openStream(isPipe);
+  constructor(type: string, kind: number) {
+    LibuvStreamWrap.serve();
+    this.#receives = kind === kIpcPipe;
+    const id = accepted !== 0 ? accepted : openStream(kind);
     accepted = 0;
     this.#id = id;
     this.#type = type;
@@ -412,11 +424,34 @@ abstract class LibuvStreamWrap implements StreamHandle {
   /** The handle of a connection that came to this one. */
   abstract accept(): LibuvStreamWrap;
 
+  /** A handle that came through this one: its type, and the host's stream. */
+  protected received(_type: number, _id: number): object | undefined {
+    return undefined;
+  }
+
+  /** Has the event loop tell of what happens, to children too with `ended`. */
+  static serve(ended?: typeof onEnded): void {
+    if (ended !== undefined) onEnded = ended;
+    if (hooked) return;
+    hooked = true;
+    internalBinding('vela_loop').setStreamHooks(LibuvStreamWrap.#serve, LibuvStreamWrap.#finish);
+  }
+
+  /** What `make` makes, for the stream `id` the host has already. */
+  static over<Wrap extends LibuvStreamWrap>(id: number, make: () => Wrap): Wrap {
+    accepted = id;
+    return make();
+  }
+
   /** Takes the next thing that happened to a socket, and makes its callback: false when nothing did. */
   static #serve(this: void): boolean {
     const bytes = nextEvent(event);
     const kind = event[0];
     if (kind === kEventNone) return false;
+    if (kind === kEventEnded) {
+      onEnded?.(event[1] >>> 0, event[2], event[3]);
+      return true;
+    }
     const wrap = wraps[event[1] & kSlots];
     if (wrap === undefined) return true;
     const outcome = event[2];
@@ -497,6 +532,10 @@ abstract class LibuvStreamWrap implements StreamHandle {
         return;
       }
     }
+    if (this.#receives) {
+      const { 0: type, 1: id } = receive(this.#id);
+      if (type !== -1) this.pendingHandle = this.received(type, id);
+    }
     streamBaseState[kReadBytesOrError] = read;
     streamBaseState[kArrayBufferOffset] = 0;
     const onread = this.#onread;
@@ -518,8 +557,8 @@ abstract class LibuvStreamWrap implements StreamHandle {
     enterNativeScope(this.#made, this);
     let client: LibuvStreamWrap | undefined;
     if (came) {
-      accepted = outcome >>> 0;
-      client = defaultTriggerAsyncIdScope(this.#made.asyncId, () => this.accept());
+      client = defaultTriggerAsyncIdScope(
+        this.#made.asyncId, () => LibuvStreamWrap.over(outcome >>> 0, () => this.accept()));
     }
     this.onconnection?.(came ? 0 : outcome, client);
     leaveNativeScope(false);
@@ -625,8 +664,9 @@ abstract class LibuvStreamWrap implements StreamHandle {
     return given === null ? req : 0;
   }
 
-  writeBuffer(req: WriteWrap | null, data: Uint8Array): number | WriteWrap {
-    return this.#wrote(req, writeBuffer(this.#id, data));
+  /** `passed` is a handle for who reads, when this is a pipe for them. */
+  writeBuffer(req: WriteWrap | null, data: Uint8Array, passed?: { readonly fd: number } | null): number | WriteWrap {
+    return this.#wrote(req, passed ? writePassing(this.#id, data, passed.fd) : writeBuffer(this.#id, data));
   }
 
   writev(req: WriteWrap | null, chunks: readonly unknown[], allBuffers?: boolean): number | WriteWrap {
@@ -645,7 +685,8 @@ abstract class LibuvStreamWrap implements StreamHandle {
     return this.#wrote(req, writev(this.#id, encoded, true));
   }
 
-  writeUtf8String(req: WriteWrap | null, data: string): number | WriteWrap {
+  writeUtf8String(req: WriteWrap | null, data: string, passed?: { readonly fd: number } | null): number | WriteWrap {
+    if (passed) return this.writeBuffer(req, Buffer.from(data, 'utf8'), passed);
     return this.#wrote(req, writeString(this.#id, data, kUtf8));
   }
 
@@ -758,5 +799,8 @@ export {
   streamBaseState,
   streamWrap,
   streamWrap as 'module.exports',
+  kTcp,
+  kPipe,
+  kIpcPipe,
 };
 export type { SocketName, StreamHandle, OnRead, WriteCallback };

@@ -4,12 +4,15 @@
 //! side takes what happened with `nextEvent`, one thing for each callback Node makes.
 
 use crate::handles::Handles;
-use crate::{EINVAL, uv_error};
+use crate::{EINVAL, process_wrap, uv_error};
 use rustix::io::Errno;
-use rustix::net::{AddressFamily, SocketType, sockopt};
+use rustix::net::{
+    AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer, SendAncillaryMessage, SendFlags, SocketType, sockopt,
+};
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::io::{self, IoSlice};
+use std::io::{self, IoSlice, IoSliceMut};
+use std::mem::MaybeUninit;
 use std::net::{IpAddr, SocketAddr, SocketAddrV6, TcpStream};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
@@ -51,11 +54,15 @@ const PIPE: u16 = 1 << 8;
 const FED: u16 = 1 << 9;
 /// An HTTP parser takes its reads from `Net::space`.
 const CONSUMED: u16 = 1 << 10;
+/// Descriptors go through it with the bytes.
+const IPC: u16 = 1 << 11;
 
 /// Bytes the kernel did not take yet.
 struct Waiting {
     bytes: Vec<u8>,
     written: usize,
+    /// It goes with the first of them.
+    passed: Option<OwnedFd>,
 }
 
 #[derive(Default)]
@@ -65,6 +72,8 @@ struct Stream {
     /// An error libuv tells of at the next call, or when the loop goes round.
     delayed: i32,
     waiting: VecDeque<Waiting>,
+    /// The descriptors that came with what was read.
+    received: VecDeque<OwnedFd>,
     /// A listening pipe's file, which goes with it.
     path: Option<String>,
     /// What the poller was told last.
@@ -278,9 +287,10 @@ impl Stream {
 
     fn read(&mut self, into: &mut [u8]) -> i32 {
         loop {
-            let read = match self.fd() {
-                Ok(fd) => rustix::io::read(fd, &mut *into),
-                Err(error) => return error,
+            let read = match &self.fd {
+                Some(fd) if self.is & IPC != 0 => receive(fd.as_fd(), into, &mut self.received),
+                Some(fd) => rustix::io::read(fd, &mut *into),
+                None => return uv_error(libc::EBADF).0,
             };
             return match read {
                 Ok(0) => {
@@ -299,14 +309,20 @@ impl Stream {
     }
 
     /// Writes what the kernel takes of `pieces` now, which are then what is left of them: how many
-    /// bytes, or an error when it took none.
-    fn write_now(&self, pieces: &mut &mut [IoSlice<'_>]) -> Result<usize, i32> {
+    /// bytes, or an error when it took none. `passed` goes with the first, and is `None` once it did.
+    fn write_now(&self, pieces: &mut &mut [IoSlice<'_>], passed: &mut Option<OwnedFd>) -> Result<usize, i32> {
         let fd = self.fd()?;
         let mut written = 0;
         // An empty write is still one: it tells of a broken pipe.
         loop {
-            match rustix::io::writev(fd, &pieces[..pieces.len().min(MAX_PIECES)]) {
+            let some = &pieces[..pieces.len().min(MAX_PIECES)];
+            let sent = match passed {
+                Some(passed) => send_with(fd, some, passed.as_fd()),
+                None => rustix::io::writev(fd, some),
+            };
+            match sent {
                 Ok(took) => {
+                    *passed = None;
                     written += took;
                     IoSlice::advance_slices(pieces, took);
                     if pieces.is_empty() || took == 0 {
@@ -325,7 +341,7 @@ impl Stream {
 
     /// Writes `pieces`, keeping what the kernel does not take: twice how many bytes they are, plus
     /// one when some are kept, or an error.
-    fn write(&mut self, mut pieces: &mut [IoSlice<'_>]) -> f64 {
+    fn write(&mut self, mut pieces: &mut [IoSlice<'_>], mut passed: Option<OwnedFd>) -> f64 {
         let total: usize = pieces.iter().map(|piece| piece.len()).sum();
         if self.fd.is_none() {
             return f64::from(uv_error(libc::EBADF).0);
@@ -336,7 +352,7 @@ impl Stream {
         let written = if self.does(CONNECTING) || !self.waiting.is_empty() {
             0
         } else {
-            match self.write_now(&mut pieces) {
+            match self.write_now(&mut pieces, &mut passed) {
                 Ok(written) => written,
                 Err(error) => return f64::from(error),
             }
@@ -348,26 +364,25 @@ impl Stream {
         for piece in pieces.iter() {
             bytes.extend_from_slice(piece);
         }
-        self.waiting.push_back(Waiting { bytes, written: 0 });
+        self.waiting.push_back(Waiting { bytes, written: 0, passed });
         total as f64 * 2.0 + 1.0
     }
 
     /// Goes on with the first write that waits: its outcome, once it has one.
     fn go_on(&mut self) -> Option<i32> {
-        let first = self.waiting.front()?;
-        let result = match self.write_now(&mut &mut [IoSlice::new(&first.bytes[first.written..])][..]) {
+        let mut first = self.waiting.pop_front()?;
+        let mut pieces = [IoSlice::new(&first.bytes[first.written..])];
+        match self.write_now(&mut &mut pieces[..], &mut first.passed) {
             Ok(written) => {
-                let first = self.waiting.front_mut()?;
                 first.written += written;
                 if first.written < first.bytes.len() {
+                    self.waiting.push_front(first);
                     return None;
                 }
-                0
+                Some(0)
             }
-            Err(error) => error,
-        };
-        self.waiting.pop_front();
-        Some(result)
+            Err(error) => Some(error),
+        }
     }
 
     fn queued(&self) -> usize {
@@ -386,6 +401,32 @@ impl Stream {
             }
         }
     }
+}
+
+/// Reads bytes and the descriptors that came with them.
+fn receive(fd: BorrowedFd<'_>, into: &mut [u8], received: &mut VecDeque<OwnedFd>) -> rustix::io::Result<usize> {
+    // As many as libuv has room for.
+    let mut space = [const { MaybeUninit::uninit() }; rustix::cmsg_space!(ScmRights(64))];
+    let mut control = RecvAncillaryBuffer::new(&mut space);
+    let read = rustix::net::recvmsg(fd, &mut [IoSliceMut::new(into)], &mut control, RecvFlags::empty())?.bytes;
+    for message in control.drain() {
+        if let RecvAncillaryMessage::ScmRights(descriptors) = message {
+            for descriptor in descriptors {
+                rustix::io::fcntl_setfd(&descriptor, rustix::io::FdFlags::CLOEXEC)?;
+                received.push_back(descriptor);
+            }
+        }
+    }
+    Ok(read)
+}
+
+/// Writes bytes and a descriptor with them.
+fn send_with(fd: BorrowedFd<'_>, pieces: &[IoSlice<'_>], passed: BorrowedFd<'_>) -> rustix::io::Result<usize> {
+    let mut space = [const { MaybeUninit::uninit() }; rustix::cmsg_space!(ScmRights(1))];
+    let mut control = SendAncillaryBuffer::new(&mut space);
+    let descriptors = [passed];
+    control.push(SendAncillaryMessage::ScmRights(&descriptors));
+    rustix::net::sendmsg(fd, pieces, &mut control, SendFlags::empty())
 }
 
 /// Something to look at.
@@ -570,14 +611,14 @@ pub fn begin() -> bool {
                 net.due.push_back(Due::Write(event.token));
             }
         }
-        !net.due.is_empty() || net.more.is_some()
+        !net.due.is_empty() || net.more.is_some() || process_wrap::due()
     })
 }
 
 /// Whether streams are due without a poll, or closed ones wait for their callbacks, so that the
 /// loop may not sleep.
 pub fn wakes() -> bool {
-    NET.with_borrow(|net| net.closing > 0 || !net.fed.is_empty() || !net.due.is_empty() || net.more.is_some())
+    NET.with_borrow(|net| net.closing > 0 || !net.fed.is_empty() || !net.due.is_empty() || net.more.is_some()) || process_wrap::due()
 }
 
 /// `f` on the bytes read last for a stream that is consumed.
@@ -585,9 +626,19 @@ pub(crate) fn with_read<R>(f: impl FnOnce(&[u8]) -> R) -> R {
     NET.with_borrow(|net| f(&net.space[..net.kept]))
 }
 
-/// Whether streams keep the loop going.
+/// Whether streams or child processes keep the loop going.
 pub fn alive() -> bool {
-    NET.with_borrow(|net| net.held > 0 || net.closing > 0)
+    NET.with_borrow(|net| net.held > 0 || net.closing > 0) || process_wrap::alive()
+}
+
+/// Gives stream `id` this end of a pair of sockets, as `uv_spawn` does for a child's streams.
+pub(crate) fn give(id: u32, fd: OwnedFd) {
+    NET.with_borrow_mut(|net| {
+        net.with(id, |stream| {
+            stream.fd = Some(fd);
+            stream.set(READABLE | WRITABLE, true);
+        })
+    });
 }
 
 /// Whether some were closed, whose callbacks the closing phase makes.
@@ -726,7 +777,11 @@ fn encode(cx: &Cx<'_>, text: JsString, encoding: f64, out: &mut Vec<u8>) -> Resu
 }
 
 fn write(id: f64, pieces: &mut [IoSlice<'_>]) -> f64 {
-    NET.with_borrow_mut(|net| net.with(id as u32, |stream| stream.write(pieces)))
+    write_with(id, pieces, None)
+}
+
+fn write_with(id: f64, pieces: &mut [IoSlice<'_>], passed: Option<OwnedFd>) -> f64 {
+    NET.with_borrow_mut(|net| net.with(id as u32, |stream| stream.write(pieces, passed)))
         .unwrap_or(f64::from(uv_error(libc::EBADF).0))
 }
 
@@ -779,8 +834,12 @@ fn write_all(cx: &mut Cx, id: f64, chunks: Array, encoded: bool) -> Result<f64, 
 }
 
 fn register(module: &mut Module<'_>) -> Result<(), RegistrationError> {
-    module.function("open", |_: &mut Cx, pipe: bool| -> f64 {
-        let is = if pipe { PIPE } else { 0 };
+    module.function("open", |_: &mut Cx, kind: f64| -> f64 {
+        let is = match kind as u8 {
+            1 => PIPE,
+            2 => PIPE | IPC,
+            _ => 0,
+        };
         NET.with_borrow_mut(|net| f64::from(net.streams.insert(Stream { is, ..Stream::default() })))
     })?;
     // `uv_tcp_open` and `uv_pipe_open`.
@@ -836,6 +895,29 @@ fn register(module: &mut Module<'_>) -> Result<(), RegistrationError> {
     })?;
     module.function("writeBuffer", |cx: &mut Cx, id: f64, bytes: TypedArray<u8>| -> Result<f64, Throw> {
         Ok(write(id, &mut [IoSlice::new(cx.slice(bytes)?)]))
+    })?;
+    // As `writeBuffer`, with a descriptor for who reads.
+    module.function("writePassing", |cx: &mut Cx, id: f64, bytes: TypedArray<u8>, fd: f64| -> Result<f64, Throw> {
+        Ok(match vela_sys::fs::duplicate(fd as i32) {
+            Ok(passed) => write_with(id, &mut [IoSlice::new(cx.slice(bytes)?)], Some(passed)),
+            Err(error) => uv_errno(&error),
+        })
+    })?;
+    // The next descriptor that came with what was read: its type (`handle_type`), or -1 for none, and the
+    // stream made of it, or 0 when it is closed for it is no stream.
+    module.function("receive", |_: &mut Cx, id: f64| -> (f64, f64) {
+        NET.with_borrow_mut(|net| {
+            let Some(fd) = net.streams.get(id as u32).and_then(|stream| stream.received.pop_front()) else { return (-1.0, 0.0) };
+            let kind = handle_type(fd.as_raw_fd());
+            let is = match kind {
+                0 => 0,
+                4 => PIPE,
+                _ => return (f64::from(kind), 0.0),
+            };
+            let _ = rustix::io::ioctl_fionbio(&fd, true);
+            let id = net.streams.insert(Stream { fd: Some(fd), is: is | READABLE | WRITABLE, ..Stream::default() });
+            (f64::from(kind), f64::from(id))
+        })
     })?;
     module.function("writeString", write_string)?;
     module.function("writev", write_all)?;
@@ -954,12 +1036,21 @@ fn register(module: &mut Module<'_>) -> Result<(), RegistrationError> {
         })
     })?;
     // The next thing that happened: `told` gets its kind (0: nothing more), the stream's id and an
-    // outcome; the bytes read are the result.
+    // outcome; the bytes read are the result. Children that ended come last, as in libuv: 8, the child's
+    // id, what it returned and the signal.
     module.function("nextEvent", |cx: &mut Cx, told: TypedArray<i32>| -> Result<Option<ArrayBuffer>, Throw> {
         NET.with_borrow_mut(|net| {
             let (id, event) = match net.next() {
                 Some((id, event)) => (id, Some(event)),
-                None => (0, None),
+                None => {
+                    if let Some((child, ended)) = process_wrap::next_ended()
+                        && let [first, second, third, fourth, ..] = cx.slice_mut(told)?
+                    {
+                        (*first, *second, *third, *fourth) = (8, child as i32, ended.code, ended.signal);
+                        return Ok(None);
+                    }
+                    (0, None)
+                }
             };
             let (kind, outcome) = match event {
                 None => (0, 0),

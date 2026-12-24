@@ -1,10 +1,16 @@
-// Vela's own, not a port: the channel between a program and the `fork`, `cluster` or
-// `Worker` child it started. The child is a process; messages are frames on a separate input pipe and its
-// stdout, and what it was told at the start is in variables `process.env` does not show.
+// Vela's own, not a port: the channel between a program and the `Worker` it started. The
+// child is a process; messages are frames on a pipe to it and on its stdout, and what it was
+// told at the start is in variables `process.env` does not show.
 
 import { environment } from 'vela:node/process';
 
-const { ArrayPrototypePush, StringPrototypeStartsWith } = primordials;
+const {
+  ArrayPrototypeLastIndexOf,
+  ArrayPrototypePush,
+  ArrayPrototypeSlice,
+  ArrayPrototypeSplice,
+  StringPrototypeStartsWith,
+} = primordials;
 
 const INTERNAL = '__VELA_';
 
@@ -19,6 +25,19 @@ const pairs = environment();
 for (let i = 0; i < pairs.length; i += 2) {
   if (StringPrototypeStartsWith(pairs[i], INTERNAL)) told[pairs[i]] = pairs[i + 1];
   else ArrayPrototypePush(ownEnvironment, pairs[i], pairs[i + 1]);
+}
+
+/** The options a child starts with: `given`, or the program's own without `-e` and its
+ * source, which the child would run instead of its file. */
+export function childExecArgv(given: string[] | undefined): string[] {
+  const own = process.execArgv;
+  if (given !== undefined && given !== own) return given;
+  const source = process._eval;
+  const at = source === undefined ? -1 : ArrayPrototypeLastIndexOf(own, source);
+  if (at <= 0) return own;
+  const rest = ArrayPrototypeSlice(own);
+  ArrayPrototypeSplice(rest, at - 1, 2);
+  return rest;
 }
 
 // Takes apart what a child writes to its stdout: frames (`prefix`, the body, a newline),

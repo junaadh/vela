@@ -1,0 +1,132 @@
+[
+  '_forkChild',
+  'ChildProcess',
+  'exec',
+  'execFile',
+  'execFileSync',
+  'execSync',
+  'fork',
+  'spawn',
+  'spawnSync'
+]
+exit [ 3, null ] close [ 3, null ]
+{ out: 'hi\n', err: 'err\n' } ChildProcess Socket [ 'sh', '-c', 'cat; echo err >&2; exit 3' ] 3 false
+ChildProcess {
+  _events: [Object: null prototype] {},
+  _eventsCount: 0,
+  _maxListeners: undefined,
+  _closesNeeded: 3,
+  _closesGot: 3,
+  connected: false,
+  signalCode: null,
+  exitCode: 3,
+  killed: false,
+  spawnfile: 'sh',
+  _handle: null,
+  spawnargs: [Array],
+  pid: N,
+  stdin: [Socket],
+  stdout: [Socket],
+  stderr: [Socket],
+  stdio: [Array],
+  Symbol(shapeMode): false,
+  Symbol(kCapture): false
+}
+Command failed: echo a; echo b >&2; exit 2
+b
+ 2 false null echo a; echo b >&2; exit 2 [ 'a\n', 'b\n' ] [ 'code', 'killed', 'signal', 'cmd' ]
+Error spawn no-such-file ENOENT ENOENT -2 spawn no-such-file no-such-file [ '1' ] undefined undefined 0 0 [
+  'errno',     'code',
+  'syscall',   'path',
+  'spawnargs', 'cmd',
+  'stdout',    'stderr'
+]
+RangeError stdout maxBuffer length exceeded ERR_CHILD_PROCESS_STDIO_MAXBUFFER undefined undefined undefined undefined undefined undefined 100 0 [ 'code', 'cmd', 'stdout', 'stderr' ]
+Error Command failed: sleep 5
+ null undefined undefined undefined undefined true SIGTERM 0 0 [ 'code', 'killed', 'signal', 'cmd', 'stdout', 'stderr' ]
+Error Command failed: sleep 5
+ null undefined undefined undefined undefined true SIGKILL 0 0 [ 'code', 'killed', 'signal', 'cmd', 'stdout', 'stderr' ]
+[ null, 'Ã©', '' ]
+[ null, <Buffer 62 0a>, <Buffer > ]
+status,signal,output,pid,stdout,stderr undefined undefined 4 null 3 abc 3
+error,status,signal,output,pid,stdout,stderr spawnSync no-such-file ENOENT ENOENT null null undefined undefined 9
+error,status,signal,output,pid,stdout,stderr spawnSync true ENOENT ENOENT null null undefined undefined 9
+error,status,signal,output,pid,stdout,stderr spawnSync sleep ETIMEDOUT ETIMEDOUT null SIGTERM 3  0
+status,signal,output,pid,stdout,stderr undefined undefined 0 null 3 1
+ 2
+status,signal,output,pid,stdout,stderr undefined undefined 0 null 3 zed
+ 4
+status,signal,output,pid,stdout,stderr undefined undefined 0 null 3 3
+ 2
+status,signal,output,pid,stdout,stderr undefined undefined 0 null 3 1 null text
+ 12
+ENOBUFS null SIGTERM true
+Command failed: echo x; echo bad >&2; exit 9
+bad
+ 9 null x
+ [ 'status', 'signal', 'output', 'pid', 'stdout', 'stderr' ]
+q
+
+json {
+  back: { list: [ 1, 'é', null ], when: '1970-01-01T00:00:00.000Z', map: {} },
+  connected: true,
+  argv: [ 'child', 'z' ],
+  argv0: 'named'
+}
+false
+true
+false [ 0, null ]
+advanced {
+  back: {
+    list: [ 1, 'é', null ],
+    when: 1970-01-01T00:00:00.000Z,
+    missing: undefined,
+    map: Map(1) { 1 => 2 }
+  },
+  connected: true,
+  argv: [ 'child', 'z' ],
+  argv0: 'named'
+}
+false
+true
+false [ 0, null ]
+true
+from the child, a Server: true
+the child has a Socket, readable: true
+a handle TypeError ERR_INVALID_HANDLE_TYPE This handle type cannot be sent
+no message TypeError ERR_MISSING_ARGS The "message" argument must be specified
+options TypeError ERR_INVALID_ARG_TYPE The "options" argument must be of type object. Received type number (5)
+a symbol TypeError ERR_INVALID_ARG_TYPE The "message" argument must be one of type string, object, number, or boolean. Received type symbol (Symbol(a))
+[ 4, null ]
+false
+error event ERR_IPC_DISCONNECTED
+undefined
+callback ERR_IPC_CHANNEL_CLOSED Channel closed
+spawn no file TypeError ERR_INVALID_ARG_VALUE The argument 'file' cannot be empty. Received ''
+spawn num TypeError ERR_INVALID_ARG_TYPE The "file" argument must be of type string. Received type number (5)
+nul TypeError ERR_INVALID_ARG_VALUE The argument 'file' must be a string without null bytes. Received 'a\x00'
+args TypeError ERR_INVALID_ARG_TYPE The "args" argument must be of type object. Received type number (5)
+cwd TypeError ERR_INVALID_ARG_TYPE The "options.cwd" property must be of type string or an instance of Buffer or URL. Received type number (5)
+stdio TypeError ERR_INVALID_ARG_VALUE The argument 'stdio' is invalid. Received 'x'
+stdio2 TypeError ERR_INVALID_ARG_VALUE The argument 'stdio' is invalid. Received {}
+ipc2 Error ERR_IPC_ONE_PIPE Child process can have only one IPC pipe
+sync ipc Error ERR_IPC_SYNC_FORK IPC cannot be used with synchronous forks
+uid TypeError ERR_INVALID_ARG_TYPE The "options.uid" property must be of type number. Received type string ('x')
+timeout RangeError ERR_OUT_OF_RANGE The value of "timeout" is out of range. It must be >= 0 && <= 9007199254740991. Received -1
+maxb TypeError ERR_INVALID_ARG_TYPE The "options.maxBuffer" property must be of type number. Received type string ('x')
+sig TypeError ERR_UNKNOWN_SIGNAL Unknown signal: SIGX
+sig2 TypeError ERR_UNKNOWN_SIGNAL Unknown signal: 500
+input TypeError ERR_INVALID_ARG_TYPE The "options.stdio[0]" property must be of type string or an instance of Buffer, TypedArray, or DataView. Received type number (5)
+fork ipc Error ERR_CHILD_PROCESS_IPC_REQUIRED Forked processes must have an IPC channel, missing value 'ipc' in options.stdio
+fork args TypeError ERR_INVALID_ARG_TYPE The "args" argument must be an instance of Array. Received type number (5)
+exec cb TypeError ERR_INVALID_ARG_TYPE The "callback" argument must be of type function. Received type number (5)
+execfile TypeError ERR_INVALID_ARG_TYPE The "args" argument must be of type object. Received type string ('b')
+env nul TypeError ERR_INVALID_ARG_VALUE The property 'options.env['a']' must be a string without null bytes. Received 'b\x00'
+serialization TypeError ERR_INVALID_ARG_VALUE The property 'options.serialization' must be one of: undefined, 'json', 'advanced'. Received 'x'
+AbortError ABORT_ERR The operation was aborted AbortError
+[ null, 'SIGTERM' ]
+0
+[ null, 'SIGKILL' ] true
+[ 'spawn no-such-file ENOENT', 'ENOENT', undefined ]
+4 null Socket
+disposed [ null, 'SIGTERM' ]

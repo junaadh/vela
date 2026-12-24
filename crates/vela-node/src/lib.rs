@@ -8,8 +8,6 @@
 //! [install] gives a registry both.
 
 mod buffer;
-mod child_process;
-pub use child_process::send_signal;
 mod crypto;
 mod crypto_cipher;
 mod crypto_x509;
@@ -22,6 +20,7 @@ mod http2;
 mod http_parser;
 pub mod net;
 mod pkcs12;
+mod process_wrap;
 mod signal;
 mod temporal;
 mod worker;
@@ -30,6 +29,7 @@ mod url;
 mod wasm;
 mod zlib;
 
+pub use process_wrap::send_signal;
 use std::io::Write;
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -199,7 +199,7 @@ pub fn install(registry: &mut Registry) {
                 let mut values = Vec::new();
                 for (name, value) in std::env::vars_os() {
                     let (Some(name), Some(value)) = (name.to_str(), value.to_str()) else { continue };
-                    if name == "__VELA_CHANNEL_FD" && let Ok(fd) = value.parse::<i32>() {
+                    if matches!(name, "__VELA_CHANNEL_FD" | "NODE_CHANNEL_FD") && let Ok(fd) = value.parse::<i32>() {
                         let _ = vela_sys::fs::close_on_exec(fd);
                     }
                     values.push(cx.string(name)?.value());
@@ -278,6 +278,23 @@ pub fn install(registry: &mut Registry) {
         .and_then(|module| module.function("geteuid", |_: &mut Cx| -> f64 { f64::from(rustix::process::geteuid().as_raw()) }))
         .and_then(|module| module.function("getgid", |_: &mut Cx| -> f64 { f64::from(rustix::process::getgid().as_raw()) }))
         .and_then(|module| module.function("getegid", |_: &mut Cx| -> f64 { f64::from(rustix::process::getegid().as_raw()) }))
+        .and_then(|module| {
+            // The process's groups, the effective one always among them.
+            module.function("getgroups", |_: &mut Cx| -> Vec<f64> {
+                let own = rustix::process::getegid();
+                let mut groups = rustix::process::getgroups().unwrap_or_default();
+                if !groups.contains(&own) {
+                    groups.push(own);
+                }
+                groups.into_iter().map(|group| f64::from(group.as_raw())).collect()
+            })
+        })
+        .and_then(|module| {
+            // What the program was started as, which need not be its path.
+            module.function("argv0", |_: &mut Cx| -> String {
+                std::env::args_os().next().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(exec_path)
+            })
+        })
         .and_then(|module| {
             // Node's process.abort: ends the process at once, as abort(3) does.
             module.function("abort", |_: &mut Cx| -> Result<(), Throw> { std::process::abort() })
@@ -527,7 +544,7 @@ pub fn install(registry: &mut Registry) {
         .expect("vela:node/errors registers once");
     install_os(registry);
     buffer::install(registry);
-    child_process::install(registry);
+    process_wrap::install(registry);
     crypto::install(registry);
     dgram::install(registry);
     dns::install(registry);
@@ -561,7 +578,6 @@ fn fill_context(cx: &mut Cx, ctx: Object, error: &std::io::Error, syscall: &str)
 
 /// EINVAL, the same on Linux and macOS: for an error with no errno.
 const EINVAL: i32 = 22;
-const EPIPE: i32 = 32;
 
 /// A binding's result, as Node's: the value, or `undefined` with `ctx` filled in.
 fn checked<T>(cx: &mut Cx, ctx: Object, result: std::io::Result<T>, syscall: &str) -> Result<Option<T>, Throw> {

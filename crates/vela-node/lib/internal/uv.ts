@@ -3,9 +3,16 @@
 
 const isDarwin = process.platform === 'darwin';
 
+const UV_ENOENT = -2;
+const UV_ESRCH = -3;
 const UV_EBADF = -9;
+const UV_EACCES = -13;
 const UV_EINVAL = -22;
+const UV_ENFILE = -23;
+const UV_EMFILE = -24;
 const UV_EPIPE = -32;
+const UV_EAGAIN = isDarwin ? -35 : -11;
+const UV_ENOSYS = isDarwin ? -78 : -38;
 const UV_EADDRINUSE = isDarwin ? -48 : -98;
 const UV_ENOBUFS = isDarwin ? -55 : -105;
 const UV_ENOTCONN = isDarwin ? -57 : -107;
@@ -15,6 +22,13 @@ const UV_EPROTO = isDarwin ? -100 : -71;
 const UV_EOF = -4095;
 
 export {
+  UV_ENOENT,
+  UV_ESRCH,
+  UV_EACCES,
+  UV_ENFILE,
+  UV_EMFILE,
+  UV_EAGAIN,
+  UV_ENOSYS,
   UV_EBADF,
   UV_EINVAL,
   UV_EPIPE,

@@ -89,6 +89,9 @@ declare module 'vela:node/process' {
   export function geteuid(): number;
   export function getgid(): number;
   export function getegid(): number;
+  export function getgroups(): number[];
+  /** What the program was started as. */
+  export function argv0(): string;
   /** Ends the process at once, as abort(3) does. */
   export function abort(): never;
 }
@@ -167,14 +170,6 @@ interface VelaInternalBindings {
   contextify: {
     startSigintWatchdog(): boolean;
     stopSigintWatchdog(): boolean;
-  };
-  buffer: {
-    /**
-     * Node's `internalBinding('buffer').compare`: the bytes two views cover, as `memcmp`
-     * over the shorter length, then by length: -1, 0 or 1. A TypeError (code
-     * ERR_INVALID_ARG_TYPE, 'argument must be a buffer') unless both are views.
-     */
-    compare(a: unknown, b: unknown): -1 | 0 | 1;
   };
   errors: {
     /** V8's SetPrepareStackTraceCallback. The trace is the frames' record ids. */
@@ -406,7 +401,10 @@ interface VelaHrtime {
 
 /** Node's `process`: the prelude makes the object, Node's bootstrap fills it in. */
 interface VelaProcess extends VelaEmitter {
-  send?: (message: unknown) => boolean;
+  send?: (
+    message: unknown, handle?: unknown, options?: unknown, callback?: (error: Error | null) => void,
+  ) => boolean;
+  channel?: object | null;
   disconnect?: () => void;
   readonly platform: string;
   readonly arch: string;
@@ -454,6 +452,8 @@ interface VelaProcess extends VelaEmitter {
   geteuid(): number;
   getgid(): number;
   getegid(): number;
+  getgroups(): number[];
+  openStdin(): VelaProcess['stdin'];
   abort(): never;
   _rawDebug(...args: unknown[]): void;
   /** Ends the run with `code` without emitting anything (Node's, monkey-patchable). */
@@ -753,8 +753,9 @@ declare function queueMicrotask(callback: () => void): void;
 
 declare module 'vela:node/net' {
   export function isIP(input: string): number;
-  /** A stream with no socket yet: its id, which the calls below take. They give 0 or an error. */
-  export function open(isPipe: boolean): number;
+  /** A stream (0: TCP, 1: a pipe, 2: one that handles go through) with no socket yet: its id, which the
+   * calls below take. They give 0 or an error. */
+  export function open(kind: number): number;
   /** Has the stream use the descriptor `fd`. */
   export function adopt(id: number, fd: number): number;
   export function bind(id: number, host: string, port: number, flags: number): number;
@@ -769,6 +770,10 @@ declare module 'vela:node/net' {
   export function readInto(id: number, memory: Uint8Array): number;
   /** An error, or twice how many bytes it is, plus one when some of them wait. */
   export function writeBuffer(id: number, data: Uint8Array): number;
+  /** As `writeBuffer`, with a copy of the descriptor `fd` for who reads. */
+  export function writePassing(id: number, data: Uint8Array, fd: number): number;
+  /** The next descriptor that came with what was read: its type (-1: none), and the stream made of it. */
+  export function receive(id: number): [type: number, id: number];
   /** As `writeBuffer`; `encoding` is 0 for Latin-1, 1 for UTF-8, 2 for UTF-16. */
   export function writeString(id: number, data: string, encoding: number): number;
   /** As `writeBuffer`; with `encoded`, each chunk is followed by its encoding. */
@@ -792,7 +797,8 @@ declare module 'vela:node/net' {
   export function hasPendingRead(id: number): boolean;
   /**
    * The next thing that happened to a stream: `told` gets what (0: nothing more), the stream's id and the
-   * outcome. The bytes that were read are the result.
+   * outcome; for a child that ended (8), its id, what it returned and the signal. The bytes that were read
+   * are the result.
    */
   export function nextEvent(told: Int32Array): ArrayBuffer | undefined;
   /** Whether the bytes read stay in the host for an HTTP parser: `nextEvent` then has none. */
@@ -838,34 +844,28 @@ declare module 'vela:node/tls' {
   export function rootCertificates(): string[];
 }
 
-declare module 'vela:node/child_process' {
-  export function spawnSync(
-    file: string,
-    args: string[],
-    cwd: string,
-    envPairs: string[],
-    stdioModes: number[],
-    input: Uint8Array,
-    flags: number[],
-  ): [number, number, number, Uint8Array, Uint8Array, number];
-
+declare module 'vela:node/processes' {
+  /**
+   * Starts a program: its id and process id, or an error and 0. `stdio` has two numbers for each stream:
+   * 0 (none), 1 (a pipe, and the id of the stream that gets this end) or 2 (a descriptor). `options`
+   * are whether it is detached, its user and its group (-1: this one's).
+   */
   export function spawn(
-    file: string,
-    args: string[],
-    cwd: string,
-    envPairs: string[],
-    hasEnv: boolean,
-    stdioModes: number[],
-  ): [number, number, number];
-
-  /** Another descriptor of what `fd` is open on, or -1. */
-  export function duplicate(fd: number): number;
-  export function writeInput(id: number, ipc: boolean, data: Uint8Array): Promise<number>;
-  export function endInput(id: number, ipc: boolean): void;
-  export function readStdout(id: number): Promise<[number, Uint8Array]>;
-  export function readStderr(id: number): Promise<[number, Uint8Array]>;
-  export function waitChild(id: number): Promise<[number, number]>;
-  export function killChild(id: number, sig: number): number;
+    file: string, args: string[], cwd: string, env: string[], stdio: number[], options: number[],
+  ): [id: number, pid: number];
+  /**
+   * Runs a program to its end. The number of a pipe says whether the program reads (1) and writes (2) it;
+   * `options` go on with the timeout, how much it may write and the signal that stops it. The result is the
+   * process id, what it returned (-1: it did not run), the signal that ended it, an error, and what it
+   * wrote to each stream.
+   */
+  export function spawnSync(
+    file: string, args: string[], cwd: string, env: string[], stdio: number[],
+    inputs: (Uint8Array | undefined)[], options: number[],
+  ): (number | ArrayBuffer | null)[];
+  export function kill(pid: number, signal: number): number;
+  export function setRef(id: number, refed: boolean): void;
+  export function close(id: number): void;
 }
 
 declare module 'vela:node/dgram' {

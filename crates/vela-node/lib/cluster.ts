@@ -53,7 +53,7 @@ export class Worker extends EventEmitter {
     options?: unknown,
     callback?: (err: Error | null) => void,
   ): boolean {
-    return this.process.send(message, sendHandle, options, callback);
+    return this.process.send!(message, sendHandle, options, callback);
   }
 
   kill(signal?: string | number): void {
@@ -67,7 +67,7 @@ export class Worker extends EventEmitter {
 
   disconnect(): this {
     this.exitedAfterDisconnect = true;
-    this.process.disconnect();
+    this.process.disconnect!();
     return this;
   }
 

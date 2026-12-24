@@ -9,7 +9,7 @@ import { getSourceMapsSupport, setSourceMapsEnabled } from 'node:internal/source
 import { getOptionValue } from 'node:internal/options';
 import EventEmitter from 'node:events';
 import { initializeGlobalConsole } from 'node:internal/console/constructor';
-import { ownEnvironment, readFrames, told } from 'node:internal/channel';
+import { ownEnvironment, told } from 'node:internal/channel';
 import { prepareStackTraceCallback } from 'node:internal/errors';
 import { UVException } from 'node:internal/errors';
 import { defineLazyProperties, isError } from 'node:internal/util';
@@ -32,7 +32,9 @@ import {
   requestGC,
   chdir as hostChdir,
   cwd,
+  argv0,
   getegid,
+  getgroups,
   geteuid,
   getgid,
   getuid,
@@ -40,7 +42,6 @@ import {
   kill as hostKill,
   umask as hostUmask,
   writeString,
-  adjustKeepAlive,
   execPath,
   pid,
   platform,
@@ -54,6 +55,7 @@ const {
   BigIntPrototypeValueOf,
   FunctionPrototypeCall,
   NumberIsNaN,
+  NumberParseInt,
   NumberPrototypeValueOf,
   ObjectCreate,
   ObjectDefineProperty,
@@ -137,6 +139,9 @@ defineValue('getgid', function getgid_(): number {
 });
 defineValue('getegid', function getegid_(): number {
   return getegid();
+});
+defineValue('getgroups', function getgroups_(): number[] {
+  return getgroups();
 });
 defineValue('_kill', function _kill(pid: number, signal: number): number {
   return hostKill(pid, signal);
@@ -223,7 +228,7 @@ ObjectDefineProperty(process, 'sourceMapsEnabled', {
   configurable: true,
 });
 if (getOptionValue('--enable-source-maps')) setSourceMapsEnabled(true);
-defineValue('argv0', args[0]);
+defineValue('argv0', argv0());
 defineValue('execArgv', execArgv());
 defineValue('_eval', evalSource());
 defineValue('execPath', execPath());
@@ -335,129 +340,16 @@ defineValue('addUncaughtExceptionCaptureCallback', function addUncaughtException
   uncaughtExceptionAuxiliaryCallbacks.push(fn);
 });
 
-// IPC channel when spawned via child_process.fork()
-if (told.__VELA_IPC_CHANNEL === '1') {
-  const IPC_PREFIX = '\x00__VELA_IPC__:';
-  const serialization = told.__VELA_IPC_SERIALIZATION || 'json';
-  let ipcConnected = true;
-  let ipcReading = false;
-  // Node starts the child's IPC pipe unref'd and refs it while `message` or
-  // `disconnect` has a listener, so a fork child can exit after it drops them.
-  let ipcRefs = 0;
-  let ipcPending = false;
-  let ipcReleased = false;
-  const ipcKeepAlive = (): void => {
-    const release = ipcPending && ipcRefs === 0;
-    if (release === ipcReleased) return;
-    ipcReleased = release;
-    adjustKeepAlive(release ? -1 : 1);
-  };
-  const channelClosed = (): void => {
-    if (!ipcConnected) return;
-    // Node's child calls `process.disconnect()` when the parent closes the channel.
-    if (process.disconnect !== undefined) process.disconnect();
-  };
-  const startIpcRead = (): void => {
-    if (ipcReading || !ipcConnected) return;
-    ipcReading = true;
-    readFrames(IPC_PREFIX, () => ipcConnected, (body) => {
-      if (body === 'D') {
-        channelClosed();
-      } else if (body.startsWith('M:')) {
-        const raw = Buffer.from(body.slice(2), 'base64');
-        process.emit('message', serialization === 'advanced'
-          ? (require('node:v8') as { deserialize: (b: Buffer) => unknown }).deserialize(raw)
-          : JSON.parse(raw.toString('utf8')));
-      }
-    }, channelClosed, (pending) => {
-      ipcPending = pending;
-      ipcKeepAlive();
-    });
-  };
+// Node's process/pre_execution.js `setupChildProcessIpcChannel`.
+if (process.env.NODE_CHANNEL_FD) {
+  const fd = NumberParseInt(process.env.NODE_CHANNEL_FD, 10);
+  // Make sure it's not accidentally inherited by child processes.
+  delete process.env.NODE_CHANNEL_FD;
 
-  defineValue('connected', true);
-  defineValue('send', function send(
-    message: unknown,
-    sendHandle?: unknown,
-    options?: unknown,
-    callback?: (err: Error | null) => void,
-  ): boolean {
-    let cb: ((err: Error | null) => void) | undefined;
-    if (typeof sendHandle === 'function') {
-      cb = sendHandle as (err: Error | null) => void;
-      sendHandle = undefined;
-      options = undefined;
-    } else if (typeof options === 'function') {
-      cb = options as (err: Error | null) => void;
-      options = undefined;
-    } else if (typeof callback === 'function') {
-      cb = callback;
-    }
-    if (options !== undefined) {
-      const { validateObject } = require('node:internal/validators') as {
-        validateObject: (value: unknown, name: string) => void;
-      };
-      validateObject(options, 'options');
-    }
-    if (typeof sendHandle !== 'function' && sendHandle !== undefined && sendHandle !== null) {
-      const net = require('node:net') as {
-        Socket: abstract new () => object;
-        Server: abstract new () => object;
-      };
-      const dgram = require('node:dgram') as { Socket: abstract new () => object };
-      const handle = sendHandle as object;
-      const name = (handle as { constructor?: { name?: string } }).constructor?.name;
-      const sendable = typeof sendHandle === 'object' && (
-        handle instanceof net.Socket ||
-        handle instanceof net.Server ||
-        handle instanceof dgram.Socket ||
-        name === 'TCP' || name === 'Pipe' || name === 'UDP'
-      );
-      if (!sendable) {
-        const { codes } = require('node:internal/errors') as {
-          codes: Record<string, new () => Error>;
-        };
-        throw new codes.ERR_INVALID_HANDLE_TYPE();
-      }
-    }
-    if (!ipcConnected) {
-      const err = new Error('Channel closed') as Error & { code?: string };
-      err.code = 'ERR_IPC_CHANNEL_CLOSED';
-      if (cb) process.nextTick(cb, err);
-      return false;
-    }
-    try {
-      const payload = serialization === 'advanced'
-        ? (require('node:v8') as { serialize: (v: unknown) => Buffer }).serialize(message).toString('base64')
-        : Buffer.from(JSON.stringify(message), 'utf8').toString('base64');
-      writeString(1, `${IPC_PREFIX}M:${payload}\n`);
-      if (cb) process.nextTick(cb, null);
-      return true;
-    } catch (err) {
-      if (cb) process.nextTick(cb, err as Error);
-      return false;
-    }
-  });
-  defineValue('disconnect', function disconnect(): void {
-    if (!ipcConnected) return;
-    ipcConnected = false;
-    process.connected = false;
-    writeString(1, `${IPC_PREFIX}D\n`);
-    process.nextTick(() => process.emit('disconnect'));
-  });
-  process.on('newListener', (ev: unknown) => {
-    if (ev === 'message' || ev === 'disconnect') {
-      ipcRefs++;
-      ipcKeepAlive();
-      startIpcRead();
-    }
-  });
-  process.on('removeListener', (ev: unknown) => {
-    if ((ev === 'message' || ev === 'disconnect') && ipcRefs > 0) {
-      ipcRefs--;
-      ipcKeepAlive();
-    }
-  });
+  const serializationMode = process.env.NODE_CHANNEL_SERIALIZATION_MODE === 'advanced' ? 'advanced' : 'json';
+  delete process.env.NODE_CHANNEL_SERIALIZATION_MODE;
+
+  (require('node:child_process') as typeof import('node:child_process'))._forkChild(fd, serializationMode);
 }
 
 // Worker threads don't receive signals.
@@ -553,6 +445,11 @@ ObjectDefineProperty(process, 'stdin', {
     }
     return stdin;
   },
+});
+
+defineValue('openStdin', function() {
+  process.stdin.resume();
+  return process.stdin;
 });
 
 // What Node's C++ does when the event loop runs out of work (node.cc's

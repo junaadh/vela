@@ -84,6 +84,7 @@ import {
   genericNodeError,
 } from 'node:internal/errors';
 import { isUint8Array } from 'node:internal/util/types';
+import { kDeserialize, kTransfer } from 'node:internal/worker/js_transferable';
 import { queueMicrotask } from 'node:internal/process/task_queues';
 import {
   guessHandleType,
@@ -153,6 +154,7 @@ const {
   ERR_SOCKET_CLOSED_BEFORE_CONNECTION,
   ERR_SOCKET_CONNECTION_TIMEOUT,
   ERR_SOCKET_HANDLE_ADOPTED,
+  ERR_WORKER_HANDLE_NOT_TRANSFERABLE,
 } = codes;
 
 type DebugImpl = Parameters<DebugLoggerCallback>[0];
@@ -627,6 +629,10 @@ const kSetTOS: unique symbol = Symbol('kSetTOS') as typeof kSetTOS;
 // Marks a Socket whose handle is an adopted, already-bound BoundSocket.
 const kBoundSource: unique symbol = Symbol('kBoundSource') as typeof kBoundSource;
 
+// Passed to the BoundSocket constructor to create an empty shell for
+// deserialization; the transferred handle is installed by [kDeserialize].
+const kBoundSocketDeserialize: unique symbol = Symbol('kBoundSocketDeserialize') as typeof kBoundSocketDeserialize;
+
 // Internal: adopt the underlying handle, transferring ownership to a
 // Server/Socket.
 const kBoundSocketConsume: unique symbol = Symbol('kBoundSocketConsume') as typeof kBoundSocketConsume;
@@ -652,9 +658,13 @@ class BoundSocket {
   #address: SocketName = {};
   #path: string | undefined;
 
-  constructor(options: BoundSocketOptions = kEmptyObject) {
-    // Vela: nothing moves to another thread yet, so Node's transfer hooks are left out
-    // here, in `Socket` and in `Server`.
+  constructor(options: BoundSocketOptions | typeof kBoundSocketDeserialize = kEmptyObject) {
+    // Vela: nothing moves to another thread yet, so `markTransferMode` and `kTransferList`
+    // are left out here, and Node's transfer hooks in `Socket` and in `Server`.
+    if (options === kBoundSocketDeserialize) {
+      return;
+    }
+
     validateObject(options, 'options');
 
     if (options.path !== undefined) {
@@ -798,7 +808,46 @@ class BoundSocket {
   get isPipe(): boolean {
     return this.#path !== undefined;
   }
+
+  // A BoundSocket can be transferred only while it still owns its handle,
+  // i.e. before it has been adopted, closed or already transferred. Only TCP
+  // binds are transferable; pipe handles cannot move between event loops.
+  [kTransfer](): { data: { handle: TCP }; deserializeInfo: string } {
+    const handle = this.#handle;
+    if (handle === null || !(handle instanceof TCP)) {
+      throw new ERR_WORKER_HANDLE_NOT_TRANSFERABLE('net.BoundSocket');
+    }
+    // Detach the handle. Further use on the sending side throws
+    // ERR_SOCKET_HANDLE_ADOPTED, as after adoption.
+    this.#handle = null;
+    return {
+      data: { handle },
+      deserializeInfo: 'net:_TransferredBoundSocket',
+    };
+  }
+
+  [kDeserialize](data: { handle?: object | null }): void {
+    const handle = data?.handle;
+    if (handle == null || !(handle instanceof TCP)) {
+      throw new ERR_WORKER_HANDLE_NOT_TRANSFERABLE('net.BoundSocket');
+    }
+    // Re-derive the bound address from the transferred handle rather than
+    // trusting serialized state.
+    const err = handle.getsockname(this.#address);
+    if (err) {
+      handle.close();
+      throw new ERR_WORKER_HANDLE_NOT_TRANSFERABLE('net.BoundSocket');
+    }
+    this.#handle = handle;
+  }
 }
+
+// Deserialization target for a transferred BoundSocket: constructs an empty
+// shell without binding a new socket. Internal, not part of the public API.
+function _TransferredBoundSocket(): BoundSocket {
+  return new BoundSocket(kBoundSocketDeserialize);
+}
+_TransferredBoundSocket.prototype = BoundSocket.prototype;
 
 const Socket: SocketConstructor = function(this: Socket, options?: SocketOptions | number): Socket | void {
   if (!(this instanceof Socket)) return new Socket(options);
@@ -3136,6 +3185,7 @@ Server.prototype.unref = function() {
 const net = {
   _createServerHandle: createServerHandle,
   _normalizeArgs: normalizeArgs,
+  _TransferredBoundSocket,
   get BlockList(): typeof BlockListInstance {
     return lazyBlockList();
   },
@@ -3163,6 +3213,7 @@ const net = {
 export default net;
 export { net as 'module.exports' };
 export {
+  _TransferredBoundSocket,
   normalizeArgs as _normalizeArgs,
   BoundSocket,
   connect,
@@ -3179,4 +3230,4 @@ export {
   getDefaultAutoSelectFamilyAttemptTimeout,
   setDefaultAutoSelectFamilyAttemptTimeout,
 };
-export type { AddressInfo, ConnectOptions, ListenOptions, ServerOptions, SocketOptions };
+export type { AddressInfo, ConnectOptions, ListenOptions, ServerOptions, SocketList, SocketOptions };

@@ -39,6 +39,7 @@ const {
   StringPrototypeReplace,
   StringPrototypeSlice,
   StringPrototypeToLowerCase,
+  StringPrototypeToUpperCase,
   Symbol,
   SymbolFor,
   SymbolPrototypeGetDescription,
@@ -463,10 +464,40 @@ function pendingDeprecate<F extends DeprecatableFunction>(
 }
 
 let signalsByName: Record<string, number> | undefined;
+/** Node's `internalBinding('constants').os.signals`, from the host. */
+function getSignals(): Record<string, number> {
+  return signalsByName ??= ObjectSetPrototypeOf(osSignals(), null) as Record<string, number>;
+}
+
+let signalsToNamesMapping: Record<number, string> | undefined;
+function getSignalsToNamesMapping(): Record<number, string> {
+  if (signalsToNamesMapping !== undefined)
+    return signalsToNamesMapping;
+
+  signalsToNamesMapping = { __proto__: null } as Record<number, string>;
+  const signals = getSignals();
+  for (const key in signals) {
+    signalsToNamesMapping[signals[key]] = key;
+  }
+
+  return signalsToNamesMapping;
+}
+
+function convertToValidSignal(signal: string | number): number {
+  if (typeof signal === 'number' && getSignalsToNamesMapping()[signal])
+    return signal;
+
+  if (typeof signal === 'string') {
+    const signalName = getSignals()[StringPrototypeToUpperCase(signal)];
+    if (signalName) return signalName;
+  }
+
+  const { ERR_UNKNOWN_SIGNAL } = (require('node:internal/errors') as typeof import('node:internal/errors')).codes;
+  throw new ERR_UNKNOWN_SIGNAL(signal);
+}
 
 function convertProcessSignalToExitCode(signalCode: string): number {
-  // Vela: Node's `internalBinding('constants').os.signals`, from the host.
-  const signals = signalsByName ??= osSignals();
+  const signals = getSignals();
   // Lazy-load to avoid a circular dependency.
   lazyValidators().validateOneOf(signalCode, 'signalCode', ObjectKeys(signals));
 
@@ -772,6 +803,7 @@ export {
   getCIDR,
   WeakReference,
   convertProcessSignalToExitCode,
+  convertToValidSignal,
   customInspectSymbol,
   deprecate,
   deprecateInstantiation,

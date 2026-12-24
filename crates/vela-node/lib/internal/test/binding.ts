@@ -8,6 +8,7 @@ import { UDP } from 'node:internal/dgram';
 import { constants as http2Constants, Http2Session, Http2Stream } from 'node:internal/http2/core';
 import { nghttp2ErrorString } from 'node:internal/http2/util';
 import pipeWrap from 'vela:node/pipe_wrap';
+import processWrap, { spawnSyncBinding } from 'vela:node/process_wrap';
 import tcpWrap from 'vela:node/tcp_wrap';
 import { osBinding } from 'node:os';
 import * as bufferBinding from 'vela:node/buffer_binding';
@@ -71,6 +72,8 @@ function filteredInternalBinding(id: string): object {
   if (id === 'udp_wrap') return udpWrap;
   if (id === 'tcp_wrap') return tcpWrap;
   if (id === 'pipe_wrap') return pipeWrap;
+  if (id === 'process_wrap') return processWrap;
+  if (id === 'spawn_sync') return spawnSyncBinding;
   if (id === 'stream_wrap') return streamWrap;
   if (id === 'http_parser') return httpParser;
   if (id === 'js_stream') return jsStreamBinding;

@@ -253,8 +253,9 @@ fn functions_compile_when_first_called_in_files_with_imports() {
     }
 }
 
+/// The expected line is Node's.
 #[test]
-fn a_forked_child_that_exits_fails_the_sends_and_not_the_parent() {
+fn a_forked_child_that_exits_with_messages_unread_leaves_the_parent_running() {
     let dir = project();
     fs::write(
         dir.path().join("src/fork.cjs"),
@@ -272,7 +273,7 @@ fn a_forked_child_that_exits_fails_the_sends_and_not_the_parent() {
     .unwrap();
     let out = invoke(&dir, VELA, &["fork.cjs"]);
     let text = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(text.lines().next(), Some("0 event EPIPE write, callback EPIPE"), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(text.lines().next(), Some("0 callback undefined"), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 /// What `vela main.cjs` prints, with `files` beside it.

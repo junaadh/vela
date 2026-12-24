@@ -2,10 +2,10 @@
 
 import EventEmitter from 'node:events';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { FrameSplitter, readFrames, told } from 'node:internal/channel';
-import { childExecArgv } from 'node:internal/child_process';
+import { childExecArgv, FrameSplitter, readFrames, told } from 'node:internal/channel';
 import { writeFileSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import type { Socket } from 'node:net';
 import pathModule from 'node:path';
 import { PassThrough, type ReadableInstance as Readable, type WritableInstance as Writable } from 'node:stream';
 import { fileURLToPath, isURL } from 'node:internal/url';
@@ -48,6 +48,7 @@ const {
 
 const {
   ERR_INVALID_ARG_TYPE,
+  ERR_WORKER_INIT_FAILED,
   ERR_WORKER_NOT_RUNNING,
 } = codes;
 
@@ -162,11 +163,13 @@ export interface WorkerOptions {
 
 export class Worker extends EventEmitter {
   threadId: number;
-  stdin: Writable | null = null;
+  stdin: Writable | Socket | null = null;
   stdout: Readable;
   stderr: Readable;
   resourceLimits: Record<string, number> = {};
   #child: ChildProcess | null = null;
+  // What the parent's messages go through.
+  #channel: Socket | null = null;
   #tempFile: string | null = null;
   // The file the worker shares its event loop's times through, until it has opened it,
   // and the number they are read by.
@@ -218,6 +221,7 @@ export class Worker extends EventEmitter {
         ? ObjectAssign({}, opts.env)
         : ObjectAssign({}, process.env);
 
+    childEnv.__VELA_CHANNEL_FD = '3';
     childEnv.__VELA_WORKER_THREAD_ID = String(this.threadId);
     childEnv.__VELA_SHARED = directory();
     childEnv.__VELA_TIME_ORIGIN = String(performance.timeOrigin);
@@ -255,9 +259,19 @@ export class Worker extends EventEmitter {
 
     const child = spawn(process.execPath, args, {
       env: childEnv as Record<string, string>,
-      stdio: [opts.stdin ? 'pipe' : 'ignore', 'pipe', 'pipe', 'ipc'],
+      stdio: [opts.stdin ? 'pipe' : 'ignore', 'pipe', 'pipe', 'pipe'],
     });
     this.#child = child;
+    if (child.stdio === undefined) {
+      // Out of descriptors: the child has only an 'error' to tell.
+      child.on('error', (error: Error & { code?: string }) => {
+        this.emit('error', new ERR_WORKER_INIT_FAILED(error.code ?? ''));
+        this.#ended(1);
+      });
+      return;
+    }
+    const channel = child.stdio[3] as Socket;
+    this.#channel = channel;
     if (opts.stdin && child.stdin) {
       this.stdin = child.stdin;
     }
@@ -280,7 +294,7 @@ export class Worker extends EventEmitter {
         this.emit('online');
       } else if (body === 'C') {
         // The worker waits in a read of its end: closing ours is what lets it exit.
-        child._channelInput?.end();
+        channel.end();
       } else if (body.startsWith('M:')) {
         this.emit('message', decode(body.slice(2)));
       }
@@ -289,7 +303,7 @@ export class Worker extends EventEmitter {
     child.stdout?.on('end', () => frames.end());
 
     // A message for a worker that has gone is dropped, as a port drops it.
-    child._channelInput?.on('error', () => {});
+    channel.on('error', () => {});
 
     let errText = '';
     child.stderr?.on('data', (chunk: Buffer) => {
@@ -303,31 +317,35 @@ export class Worker extends EventEmitter {
 
     // Not 'exit': the worker's last output and messages may still be in the pipe.
     child.on('close', (code: number | null) => {
-      this.#exited = true;
-      this.#online = false;
-      this.#removeLoopFile();
-      unwatchLoop(this.#loop);
-      const finalCode = code ?? 1;
-      this.#exitCode = finalCode;
-      if (this.#tempFile) {
-        try { unlinkSync(this.#tempFile); } catch {}
-        this.#tempFile = null;
-      }
-      outStream.end();
-      errStream.end();
-      if (finalCode !== 0 && errText.length > 0 && this.listenerCount('error') > 0) {
-        this.emit('error', new Error(errText.trim()));
-      }
-      this.emit('exit', finalCode);
-      for (let i = 0; i < this.#exitResolvers.length; i++) {
-        this.#exitResolvers[i](finalCode);
-      }
-      this.#exitResolvers = [];
+      this.#ended(code ?? 1, errText);
     });
 
     child.on('error', (err: Error) => {
       this.emit('error', err);
     });
+  }
+
+  /** The worker's process is gone, or never came to be. */
+  #ended(code: number, errText = ''): void {
+    this.#exited = true;
+    this.#online = false;
+    this.#removeLoopFile();
+    unwatchLoop(this.#loop);
+    this.#exitCode = code;
+    if (this.#tempFile) {
+      try { unlinkSync(this.#tempFile); } catch {}
+      this.#tempFile = null;
+    }
+    (this.stdout as InstanceType<typeof PassThrough>).end();
+    (this.stderr as InstanceType<typeof PassThrough>).end();
+    if (code !== 0 && errText.length > 0 && this.listenerCount('error') > 0) {
+      this.emit('error', new Error(errText.trim()));
+    }
+    this.emit('exit', code);
+    for (let i = 0; i < this.#exitResolvers.length; i++) {
+      this.#exitResolvers[i](code);
+    }
+    this.#exitResolvers = [];
   }
 
   #removeLoopFile(): void {
@@ -351,8 +369,8 @@ export class Worker extends EventEmitter {
   }
 
   postMessage(value: unknown): void {
-    if (this.#exited || !this.#child?._channelInput) return;
-    this.#child._channelInput.write(`${IPC_PREFIX}M:${encode(value)}\n`);
+    if (this.#exited || this.#channel === null) return;
+    this.#channel.write(`${IPC_PREFIX}M:${encode(value)}\n`);
   }
 
   terminate(): Promise<number> {
@@ -367,10 +385,19 @@ export class Worker extends EventEmitter {
 
   ref(): void {
     this.#child?.ref();
+    this.#eachStream((stream) => stream.ref());
   }
 
   unref(): void {
     this.#child?.unref();
+    this.#eachStream((stream) => stream.unref());
+  }
+
+  #eachStream(visit: (stream: Socket) => void): void {
+    const streams = this.#child?.stdio ?? [];
+    for (let i = 0; i < streams.length; i++) {
+      if (streams[i]) visit(streams[i] as Socket);
+    }
   }
 }
 
