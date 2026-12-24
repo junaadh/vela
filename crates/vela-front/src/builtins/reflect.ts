@@ -218,7 +218,7 @@ const Reflect = {
   },
   // `new target(...args)`, the object made from `newTarget.prototype`, which is also
   // the constructor's `new.target`.
-  construct(target: unknown, args: ArrayLike<unknown>, newTarget?: unknown): object {
+  construct(target: unknown, args: ArrayLike<unknown>, newTarget: unknown = undefined): object {
     // Called with the target alone, V8 has no `newTarget` either.
     const made = arguments.length === 2 ? target : newTarget;
     if (!__vela_native("isConstructor", target)) {
@@ -242,7 +242,7 @@ const Reflect = {
       // The prototype a built-in constructor's own objects have, a program's class's being
       // that of the built-in it extends.
       let base: unknown = target;
-      for (let up = objectPrototype(base); typeof up === "function" && up !== Function.prototype; up = objectPrototype(up)) {
+      for (let up = objectPrototype(base); __vela_native("functionSource", base) !== null && typeof up === "function" && up !== Function.prototype; up = objectPrototype(up)) {
         base = up;
       }
       proto = __vela_native("functionSource", base) === null ? (base as { prototype?: unknown }).prototype : Object.prototype;
@@ -260,7 +260,7 @@ const Reflect = {
   deleteProperty(target: unknown, key: PropertyKey): boolean {
     return deleteKey(reflectTarget(target, "deleteProperty"), toPropertyKey(key));
   },
-  get(target: unknown, key: PropertyKey, receiver?: unknown): unknown {
+  get(target: unknown, key: PropertyKey, receiver: unknown = undefined): unknown {
     const object = reflectTarget(target, "get");
     if (arguments.length < 3 || receiver === target) {
       return (object as Record<PropertyKey, unknown>)[key];
@@ -285,7 +285,7 @@ const Reflect = {
   preventExtensions(target: unknown): boolean {
     return preventExtensions(reflectTarget(target, "preventExtensions"));
   },
-  set(target: unknown, key: PropertyKey, value: unknown, receiver?: unknown): boolean {
+  set(target: unknown, key: PropertyKey, value: unknown, receiver: unknown = undefined): boolean {
     const object = reflectTarget(target, "set");
     if (__vela_native("proxyRecord", object) !== undefined) {
       return reflectSet(object, toPropertyKey(key), value, arguments.length < 4 ? object : receiver);

@@ -52,12 +52,12 @@ const generatorMethods = {
   },
 };
 
-// `GeneratorFunction`, which makes generator functions from source text: Vela compiles
-// ahead of time and has no `eval`, so it refuses, as Node does with code generation
-// from strings disallowed.
-const GeneratorFunction = function GeneratorFunction(_source: unknown): never {
-  throw new EvalError("Code generation from strings disallowed for this context");
+// `GeneratorFunction`, which makes generator functions from source text.
+const GeneratorFunction = function GeneratorFunction(...args: unknown[]): unknown {
+  return functionOfSource("function*", args, GeneratorFunction, new.target);
 };
+__vela_native("setPrototype", GeneratorFunction, Function);
+__vela_native("defineProperty", GeneratorFunction, "length", 1, 4);
 
 __vela_native("defineProperty", GeneratorFunction, "prototype", GeneratorFunctionPrototype, 0);
 __vela_native("defineProperty", GeneratorFunctionPrototype, "prototype", GeneratorPrototype, 4);

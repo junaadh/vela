@@ -573,6 +573,43 @@ pub enum ScriptKind {
     /// Indirect `eval` code (and `Function`'s source): its lexical bindings are its own,
     /// and strict code keeps its `var`s and functions as well.
     IndirectEval,
+    /// The one function expression `Function` and its kin make, in parentheses: global code
+    /// as well. Its body starts at this byte of the text.
+    Function(u32),
+}
+
+impl ScriptKind {
+    fn is_global_code(self) -> bool {
+        self != ScriptKind::Vm
+    }
+}
+
+/// Refuses parameters or a body that end the function early, or start its body late: the
+/// text around them would mean something else than it says.
+fn check_function(source: &crate::Source, body_at: u32) -> Result<()> {
+    use std::cmp::Ordering;
+    // The first function in it, which is all there may be.
+    let Some(ast::ModuleItem::Stmt(ast::Stmt::Expr(statement))) = source.body.first() else {
+        return Err(source.error(None, "SyntaxError: Unexpected token '}'"));
+    };
+    let mut first = &*statement.expr;
+    loop {
+        first = match first {
+            ast::Expr::Paren(inner) => &inner.expr,
+            ast::Expr::Seq(list) => &list.exprs[0],
+            ast::Expr::Call(ast::CallExpr { callee: ast::Callee::Expr(callee), .. }) => callee,
+            _ => break,
+        };
+    }
+    let (whole, start) = (statement.expr.span(), statement.span.lo.0);
+    let place = first.as_fn_expr().and_then(|made| made.function.body.as_ref()).map(|body| (body.span.lo.0 - start).cmp(&body_at));
+    let problem = match place {
+        Some(Ordering::Equal) if (whole.hi.0 - whole.lo.0) as usize == source.text.len() && matches!(&*statement.expr, ast::Expr::Paren(inner) if inner.expr.is_fn_expr()) => return Ok(()),
+        Some(Ordering::Greater) => "Unexpected end of arg string",
+        Some(Ordering::Less) => "Arg string terminates parameters early",
+        _ => "Unexpected token '}'",
+    };
+    Err(source.error(None, format!("SyntaxError: {problem}")))
 }
 
 /// Like [compile_eval], and with `script` a classic script: its `var` and function
@@ -660,10 +697,11 @@ fn compile_now(
         ..Default::default()
     };
     compiler.linked_prelude = Some(prelude);
+    let asked = kind;
     // A script or eval code, strict or not, may declare a function twice; a module may not.
     let repeats = kind.is_some();
     // Strict indirect eval code keeps every declaration to itself, as module code does.
-    let kind = kind.filter(|kind| *kind == ScriptKind::Vm || !crate::has_use_strict_directive(text));
+    let kind = kind.filter(|kind| !kind.is_global_code() || !crate::has_use_strict_directive(text));
     let script = kind.is_some();
     let shape = if wrapper { Shape::Wrapper } else if script { Shape::Script } else { Shape::Eval };
     let mut source = compiler.sources.parse_as(shape, path, text.clone(), None, true)?;
@@ -681,6 +719,9 @@ fn compile_now(
         compiler.loaded = Some(modules);
         compiler.keeps = compiler.compiles_later();
     }
+    if let Some(ScriptKind::Function(body_at)) = asked {
+        check_function(&source, body_at)?;
+    }
     // Parsing made a classic script sloppy unless its directive prologue says otherwise.
     source.script = script;
     // Strict eval code has a variable environment of its own: nothing to publish.
@@ -696,7 +737,7 @@ fn compile_now(
         // Hoist before the body so `this.b` sees a function declaration, and so a
         // `var` reads the context property that was already there. `void` keeps this
         // from becoming the completion value.
-        let hoist = script_hoist_source(&source.body, kind == Some(ScriptKind::IndirectEval));
+        let hoist = script_hoist_source(&source.body, kind.is_some_and(ScriptKind::is_global_code));
         if !hoist.is_empty() {
             let mut hoisted: Vec<ast::ModuleItem> = modules::synthesize(&hoist)
                 .into_iter()

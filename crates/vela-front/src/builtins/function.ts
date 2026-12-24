@@ -16,53 +16,6 @@ function argumentList(list: unknown): unknown[] {
   return out;
 }
 
-// True when `body` closes the Function constructor's wrapper before the body ends.
-// Strings, comments, and template literals are skipped so a `}` inside them is not a close.
-function functionBodyEscapes(body: string): boolean {
-  let depth = 1;
-  let i = 0;
-  while (i < body.length) {
-    const ch = body[i];
-    const next = i + 1 < body.length ? body[i + 1] : "";
-    if (ch === "/" && next === "/") {
-      const end = body.indexOf("\n", i);
-      i = end < 0 ? body.length : end;
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      const end = body.indexOf("*/", i + 2);
-      i = end < 0 ? body.length : end + 2;
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === "`") {
-      i += 1;
-      while (i < body.length) {
-        if (body[i] === "\\") {
-          i += 2;
-          continue;
-        }
-        if (body[i] === ch) {
-          i += 1;
-          break;
-        }
-        i += 1;
-      }
-      continue;
-    }
-    if (ch === "{") depth += 1;
-    if (ch === "}") {
-      depth -= 1;
-      if (depth === 0) {
-        let j = i + 1;
-        while (j < body.length && (body[j] === " " || body[j] === "\n" || body[j] === "\t" || body[j] === "\r")) j += 1;
-        return j < body.length;
-      }
-    }
-    i += 1;
-  }
-  return false;
-}
-
 // `Function.prototype` is itself a built-in function: it takes any arguments and returns
 // `undefined`, `new` refuses it, and `typeof` calls it "function". Registered first, so
 // every function made after it inherits from it.
@@ -72,29 +25,34 @@ __vela_native("setIntrinsic", 9, functionPrototype);
 __vela_native("setPrototype", functionPrototype, Object.prototype);
 __vela_native("defineProperty", functionPrototype, "name", "", 4);
 
-// `Function(...args)`, with or without `new`: a function made from source text.
-function Function(...args: unknown[]): Function {
-  const check = globalObject.__velaCheckStringsCodeGen;
-  if (typeof check === "function") (check as () => void)();
-  // A classic script, so the function is sloppy unless its body says "use strict".
-  const evalFn = globalObject.__velaEvalFunction as ((code: string, known: boolean) => unknown) | undefined;
-  if (evalFn === undefined) {
-    throw new EvalError("Function constructor is not available");
-  }
-  const body = args.length > 0 ? stringOf(args[args.length - 1]) : "";
+// CreateDynamicFunction: a function of `kind` made from source text, the last of `args` its
+// body and the others its parameters. `made` is the `new.target` of `constructor`, which
+// asks: a subclass's functions inherit from its `prototype`.
+function functionOfSource(kind: string, args: unknown[], constructor: unknown, made: unknown): unknown {
+  const last = args.length - 1;
   const params: string[] = [];
-  for (let i = 0; i < args.length - 1; i++) {
+  for (let i = 0; i < last; i++) {
     params.push(stringOf(args[i]));
   }
-  const code = "(function anonymous(" + params.join(",") + "\n) {\n" + body + "\n})";
-  const made = evalFn(code, true);
-  if (made !== undefined) return made as Function;
-  // The wrapper is evaluated as a script. A body that closes the function early
-  // would run the rest as top-level code, so reject that the way Node does.
-  if (functionBodyEscapes(body)) {
-    throw new SyntaxError("Unexpected token '}'");
+  const body = last < 0 ? "" : stringOf(args[last]);
+  const check = globalObject.__velaCheckStringsCodeGen;
+  if (typeof check === "function") (check as () => void)();
+  const evaluate = globalObject.__velaEvalFunction as ((kind: string, params: string, body: string) => unknown) | undefined;
+  if (evaluate === undefined) {
+    throw new EvalError("Code generation from strings disallowed for this context");
   }
-  return evalFn(code, false) as Function;
+  const result = evaluate(kind, params.join(","), body);
+  if (made !== undefined && made !== constructor) {
+    const proto = (made as { prototype?: unknown }).prototype;
+    if (isObject(proto)) __vela_native("setPrototype", result, proto);
+  }
+  return result;
+}
+
+// `Function(...args)`, with or without `new`. A classic script, so the function is sloppy
+// unless its body says "use strict".
+function Function(...args: unknown[]): Function {
+  return functionOfSource("function", args, Function, new.target) as Function;
 }
 // `Function.prototype` for the checker; the line below sets it.
 declare namespace Function {
@@ -166,6 +124,7 @@ const functionMethods = {
   }
 };
 __vela_native("defineProperty", Function, "length", 1, 4);
+__vela_native("defineProperty", Object.assign, "length", 2, 4);
 __vela_native("defineProperty", functionPrototype, "constructor", Function, 5);
 
 // `caller` and `arguments` (AddRestrictedFunctionProperties): V8 gives `null` for an

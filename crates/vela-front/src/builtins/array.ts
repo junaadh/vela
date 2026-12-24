@@ -1179,6 +1179,7 @@ __vela_native("defineProperty", Array.prototype, "length", 0, 1);
 for (const [name, length] of [["concat", 1], ["push", 1], ["unshift", 1], ["splice", 2], ["toSpliced", 2]] as const) {
   __vela_native("defineProperty", Array.prototype[name], "length", length, 4);
 }
+__vela_native("defineProperty", Array, "length", 1, 4);
 // What the VM compares to know that `slice` and the like make plain arrays.
 __vela_native("arraySetup", Array, __vela_native("getterOf", Array, Symbol.species), Symbol.species);
 __vela_native("setIntrinsic", 93, Array.prototype.join);

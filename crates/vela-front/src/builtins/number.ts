@@ -92,6 +92,7 @@ function thisNumberValue(value: unknown, method: string): number {
   return boxed;
 }
 // Constants: read-only, not enumerable, not configurable.
+__vela_native("defineProperty", Number, "length", 1, 4);
 __vela_native("defineProperty", Number, "MAX_SAFE_INTEGER", 9007199254740991, 0);
 __vela_native("defineProperty", Number, "MIN_SAFE_INTEGER", -9007199254740991, 0);
 __vela_native("defineProperty", Number, "MAX_VALUE", 1.7976931348623157e308, 0);

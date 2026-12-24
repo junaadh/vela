@@ -1,0 +1,59 @@
+g [ 1, 2 ]
+gs function* anonymous(a
+) {
+yield a
+}
+ags async function* anonymous(a
+) {
+yield a
+}
+afs async function anonymous(a
+) {
+await a
+}
+name [ 'anonymous', 'anonymous', 'anonymous', true ]
+bad SyntaxError
+bad2 SyntaxError
+bad3 SyntaxError
+bad4 SyntaxError
+f 6
+new [ true, [ 1 ] ]
+newf [ true, 1 ]
+proto [ true, 1, 'GeneratorFunction', 1, 1 ]
+super SyntaxError
+strict SyntaxError
+nl 1
+html SyntaxError
+order [ 1, 2 ]
+sym TypeError
+re true
+tpl a}`
+b1 SyntaxError
+b2 SyntaxError
+p2 SyntaxError
+c SyntaxError
+d ))
+u 3
+e function anonymous(
+) {
+
+}
+n function anonymous(a
+) {
+
+}
+tr undefined
+-- SyntaxError
+cmt 5
+SyntaxError undefined
+SyntaxError undefined
+SyntaxError undefined
+SyntaxError undefined
+[Symbol.asyncDispose] 0 undefined
+undefined [ 1 ]
+rej 5
+rej 6
+rej TypeError
+rej TypeError
+closed
+rc true

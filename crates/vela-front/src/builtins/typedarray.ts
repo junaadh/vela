@@ -74,7 +74,7 @@ function sharedLengthOf(value: unknown, method: string): number {
 }
 
 class ArrayBuffer {
-  constructor(byteLength?: unknown, options?: unknown) {
+  constructor(byteLength?: unknown, options: unknown = undefined) {
     if (this === undefined) {
       throw new TypeError("Constructor ArrayBuffer requires 'new'");
     }
@@ -197,7 +197,7 @@ __vela_native("classCall", ArrayBuffer, 1);
 // SharedArrayBuffer uses the same byte storage as ArrayBuffer, so views and `Buffer` can
 // read the bytes through `bufferLength`; `bufferShared` tells them apart.
 class SharedArrayBuffer {
-  constructor(byteLength?: unknown, options?: unknown) {
+  constructor(byteLength?: unknown, options: unknown = undefined) {
     if (this === undefined) {
       throw new TypeError("Constructor SharedArrayBuffer requires 'new'");
     }
@@ -817,17 +817,17 @@ class TypedArray {
 }
 __vela_native("defineProperty", TypedArray.prototype, "toString", Array.prototype.toString, 5);
 // `get [Symbol.species]`: the constructor itself, unless a subclass says otherwise.
-const typedSpecies = function (this: unknown): unknown {
+const typedSpecies = { species(this: unknown): unknown {
   return this;
-};
+} }.species;
 __vela_native("defineProperty", typedSpecies, "name", "get [Symbol.species]", 4);
 __vela_native("defineAccessor", TypedArray, Symbol.species, typedSpecies, undefined, 1, 4);
 __vela_native("defineProperty", TypedArray.prototype, Symbol.iterator, TypedArray.prototype.values, 5);
 // `get [Symbol.toStringTag]`: the constructor's name, or undefined off a typed array.
-const typedTag = function (this: unknown): string | undefined {
+const typedTag = { tag(this: unknown): string | undefined {
   const kind: number = __vela_native("viewKind", this);
   return kind < 0 || kind === DATA_VIEW_KIND ? undefined : typedNames[kind];
-};
+} }.tag;
 __vela_native("defineProperty", typedTag, "name", "get [Symbol.toStringTag]", 4);
 __vela_native("defineAccessor", TypedArray.prototype, Symbol.toStringTag, typedTag, undefined, 1, 4);
 

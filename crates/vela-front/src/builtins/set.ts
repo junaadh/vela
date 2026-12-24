@@ -74,7 +74,7 @@ function eachOtherKey<T>(record: SetRecord<T>, visit: (key: T) => boolean | void
 
 class Set<T> {
   declare [setStore]: Store;
-  constructor(values?: Iterable<T> | null) {
+  constructor(values: Iterable<T> | null | undefined = undefined) {
     hide(this, setStore, __vela_native("collectionNew", 1));
     addEntries(this, values, "add", false);
   }
@@ -97,7 +97,7 @@ class Set<T> {
   get size(): number {
     return __vela_native("collectionSize", storeOf(this, setStore, "Set", "size"));
   }
-  forEach(visit: (value: T, key: T, set: Set<T>) => void, thisArg?: unknown): void {
+  forEach(visit: (value: T, key: T, set: Set<T>) => void, thisArg: unknown = undefined): void {
     const store = storeOf(this, setStore, "Set", "forEach");
     callback(visit);
     eachEntry(store, (at) => __vela_call(visit, thisArg, store[at], store[at], this));
@@ -270,7 +270,7 @@ const weakSetStore: unique symbol = __vela_native("newPrivateSymbol", "WeakSet")
 // `WeakSet`: a value lives in it as long as elsewhere.
 class WeakSet<T extends WeakKey> {
   declare [weakSetStore]: Store;
-  constructor(values?: Iterable<T> | null) {
+  constructor(values: Iterable<T> | null | undefined = undefined) {
     hide(this, weakSetStore, __vela_native("collectionNew", 1, true));
     addEntries(this, values, "add", false);
   }

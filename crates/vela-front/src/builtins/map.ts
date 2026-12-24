@@ -68,7 +68,7 @@ function eachEntry(store: Store, visit: (at: number) => void): void {
 
 class Map<K, V> {
   declare [mapStore]: Store;
-  constructor(entries?: Iterable<readonly [K, V]> | null) {
+  constructor(entries: Iterable<readonly [K, V]> | null | undefined = undefined) {
     hide(this, mapStore, __vela_native("collectionNew", 2));
     addEntries(this, entries, "set", true);
   }
@@ -109,7 +109,7 @@ class Map<K, V> {
   entries(): IterableIterator<[K, V]> {
     return new MapIterator<[K, V]>(storeOf(this, mapStore, "Map", "entries"), 2);
   }
-  forEach(visit: (value: V, key: K, map: Map<K, V>) => void, thisArg?: unknown): void {
+  forEach(visit: (value: V, key: K, map: Map<K, V>) => void, thisArg: unknown = undefined): void {
     const store = storeOf(this, mapStore, "Map", "forEach");
     callback(visit);
     eachEntry(store, (at) => __vela_call(visit, thisArg, store[at * 2 + 1], store[at * 2], this));
@@ -237,7 +237,7 @@ type WeakKey = object | symbol;
 
 class WeakMap<K extends WeakKey, V> {
   declare [weakMapStore]: Store;
-  constructor(entries?: Iterable<readonly [K, V]> | null) {
+  constructor(entries: Iterable<readonly [K, V]> | null | undefined = undefined) {
     hide(this, weakMapStore, __vela_native("collectionNew", 2, true));
     addEntries(this, entries, "set", true);
   }

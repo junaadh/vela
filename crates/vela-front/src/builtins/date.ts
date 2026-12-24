@@ -261,7 +261,7 @@ class Date {
       if (isDateObject(value)) {
         tv = value[dateValue];
       } else {
-        const v = toPrimitive(value, false);
+        const v = toPrimitive(value, false, "default");
         tv = typeof v === "string" ? __vela_native("dateParse", v) : toNumber(v);
       }
       tv = timeClip(tv);

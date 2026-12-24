@@ -342,17 +342,17 @@ impl Rt {
                 evaluate_script(cx, &globals.borrow(), &code, EVAL_FILE, false, script).map_err(|error| compile_error(cx, error))?
             })
             .expect("evalGlobal registers once")
-            // `Function` and its kin, whose `code` is one function expression: nothing at the
-            // top level that two runs would share. `undefined` if `known` and it is not.
-            .function("evalFunction", move |cx: &mut Cx, code: String, known: bool| -> Result<Option<JsValue>, Throw> {
+            // `Function` and its kin: `kind` is `function`, `async function*` and so on. The
+            // code is one function expression: nothing at the top level that two runs would share.
+            .function("evalFunction", move |cx: &mut Cx, kind: String, params: String, body: String| -> Result<JsValue, Throw> {
+                let head = format!("({kind} anonymous({params}\n) ");
+                let body_at = head.len() as u32;
+                let code = head + "{\n" + &body + "\n})";
                 if let Some((loaded, text)) = made.borrow().get(&code).filter(|(loaded, _)| cx.has_loaded(*loaded)).cloned() {
                     vela_vm::note_eval_source(EVAL_FILE.to_string(), text);
-                    return cx.run_loaded(loaded).map(Some);
+                    return cx.run_loaded(loaded);
                 }
-                if known {
-                    return Ok(None);
-                }
-                let kind = Some(ScriptKind::IndirectEval);
+                let kind = Some(ScriptKind::Function(body_at));
                 let compiled = compile_script(cx, &functions.borrow(), &code, EVAL_FILE, false, kind).map_err(|error| compile_error(cx, error))?;
                 vela_vm::note_eval_source(compiled.file, compiled.text.clone());
                 let loaded = cx.load_ir_module(compiled.module, compiled.prelude_globals, compiled.late, compiled.shares)?;
@@ -364,7 +364,7 @@ impl Rt {
                     }
                     made.insert(code, (loaded, compiled.text));
                 }
-                cx.run_loaded(loaded).map(Some)
+                cx.run_loaded(loaded)
             })
             .expect("evalFunction registers once")
             .function("compileWrapper", move |cx: &mut Cx, code: String, filename: String| -> Result<Option<JsValue>, Throw> {

@@ -27,7 +27,7 @@ class Symbol {
   declare static readonly unscopables: unique symbol;
   declare static readonly dispose: unique symbol;
   declare static readonly asyncDispose: unique symbol;
-  constructor(description?: unknown) {
+  constructor(description: unknown = undefined) {
     if (this !== undefined) {
       throw new TypeError("Symbol is not a constructor");
     }
@@ -128,7 +128,7 @@ __vela_native("setIntrinsic", 13, Symbol.toStringTag);
 
 // Symbol.prototype[Symbol.toPrimitive](hint): the symbol, whatever the hint. A wrapper
 // (`Object(symbol)`) converts to the symbol it holds through it.
-const symbolToPrimitive = function (this: unknown, hint: unknown): symbol {
+const symbolToPrimitive = { convert(this: unknown, hint: unknown): symbol {
   if (typeof this === "symbol") {
     return this;
   }
@@ -137,7 +137,7 @@ const symbolToPrimitive = function (this: unknown, hint: unknown): symbol {
     throw new TypeError("Symbol.prototype [ @@toPrimitive ] requires that 'this' be a Symbol");
   }
   return boxed;
-};
+} }.convert;
 __vela_native("defineProperty", symbolToPrimitive, "name", "[Symbol.toPrimitive]", 4);
 __vela_native("defineProperty", Symbol.prototype, Symbol.toPrimitive, symbolToPrimitive, 4);
 __vela_native("defineProperty", Symbol.prototype, Symbol.toStringTag, "Symbol", 4);

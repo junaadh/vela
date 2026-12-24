@@ -110,26 +110,32 @@ __vela_native("defineProperty", Error.prototype, "message", "", 5);
 
 class TypeError extends Error {}
 __vela_native("defineProperty", TypeError.prototype, "name", "TypeError", 5);
+__vela_native("defineProperty", TypeError.prototype, "message", "", 5);
 __vela_native("defineProperty", TypeError, "length", 1, 4);
 
 class RangeError extends Error {}
 __vela_native("defineProperty", RangeError.prototype, "name", "RangeError", 5);
+__vela_native("defineProperty", RangeError.prototype, "message", "", 5);
 __vela_native("defineProperty", RangeError, "length", 1, 4);
 
 class ReferenceError extends Error {}
 __vela_native("defineProperty", ReferenceError.prototype, "name", "ReferenceError", 5);
+__vela_native("defineProperty", ReferenceError.prototype, "message", "", 5);
 __vela_native("defineProperty", ReferenceError, "length", 1, 4);
 
 class SyntaxError extends Error {}
 __vela_native("defineProperty", SyntaxError.prototype, "name", "SyntaxError", 5);
+__vela_native("defineProperty", SyntaxError.prototype, "message", "", 5);
 __vela_native("defineProperty", SyntaxError, "length", 1, 4);
 
 class EvalError extends Error {}
 __vela_native("defineProperty", EvalError.prototype, "name", "EvalError", 5);
+__vela_native("defineProperty", EvalError.prototype, "message", "", 5);
 __vela_native("defineProperty", EvalError, "length", 1, 4);
 
 class URIError extends Error {}
 __vela_native("defineProperty", URIError.prototype, "name", "URIError", 5);
+__vela_native("defineProperty", URIError.prototype, "message", "", 5);
 __vela_native("defineProperty", URIError, "length", 1, 4);
 
 // Several errors at once, as `Promise.any` rejects with: `errors` an own, non-enumerable
@@ -143,6 +149,7 @@ class AggregateError extends Error {
   }
 }
 __vela_native("defineProperty", AggregateError.prototype, "name", "AggregateError", 5);
+__vela_native("defineProperty", AggregateError.prototype, "message", "", 5);
 
 // One error thrown while another was on its way (`using` disposal): `error` the new one,
 // `suppressed` the one before, own and not enumerable after `message`.
@@ -156,6 +163,7 @@ class SuppressedError extends Error {
   }
 }
 __vela_native("defineProperty", SuppressedError.prototype, "name", "SuppressedError", 5);
+__vela_native("defineProperty", SuppressedError.prototype, "message", "", 5);
 
 // `cause` from the options an error is made with: own, not enumerable, when they have one.
 function installCause(error: object, options: unknown): void {

@@ -1556,6 +1556,18 @@ fn proxies_are_called_as_nodes() {
     fixture_agrees("proxy_calls", include_str!("fixtures/proxy_calls.txt"));
 }
 
+/// `Function`, `GeneratorFunction` and their kin. The expected output is Node's.
+#[test]
+fn functions_are_made_from_source_as_nodes() {
+    fixture_agrees("dynamic_functions", include_str!("fixtures/dynamic_functions.txt"));
+}
+
+/// The properties of the built-ins. The expected output is Node's.
+#[test]
+fn builtins_have_nodes_shapes() {
+    fixture_agrees("builtin_shapes", include_str!("fixtures/builtin_shapes.txt"));
+}
+
 /// Collections nothing was put in yet, and built-ins made by `new`. The expected output is
 /// Node's.
 #[test]

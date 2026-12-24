@@ -803,9 +803,9 @@ __vela_native("defineProperty", RegExpStringIterator.prototype, Symbol.toStringT
 __vela_native("classCall", RegExp, 1);
 
 // `get [Symbol.species]`.
-const regexpSpeciesGetter = function (this: unknown): unknown {
+const regexpSpeciesGetter = { species(this: unknown): unknown {
   return this;
-};
+} }.species;
 __vela_native("defineProperty", regexpSpeciesGetter, "name", "get [Symbol.species]", 4);
 __vela_native("defineAccessor", RegExp, Symbol.species, regexpSpeciesGetter, undefined, 1, 4);
 

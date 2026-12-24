@@ -66,7 +66,7 @@ class BigInt {
     const count = bitCount(bits);
     return __vela_native("bigintAsN", count, toBigInt(bigint), false);
   }
-  toString(radix?: number): string {
+  toString(radix: number | undefined = undefined): string {
     const value = thisBigIntValue(this, "toString");
     let base = 10;
     if (radix !== undefined) {

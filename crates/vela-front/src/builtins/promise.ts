@@ -480,15 +480,11 @@ __vela_native("setIntrinsic", 60, asyncReject);
 // %AsyncFunction.prototype%, what async functions inherit from, and `AsyncFunction`,
 // which uses the same host evaluator as `Function` when available.
 const AsyncFunctionPrototype: object = __vela_native("createObject", Function.prototype);
-const AsyncFunction = function AsyncFunction(_source: unknown): unknown {
-  const evalFn = globalObject.__velaEvalFunction as ((code: string, known: boolean) => unknown) | undefined;
-  if (evalFn === undefined) {
-    throw new EvalError("Code generation from strings disallowed for this context");
-  }
-  const parts = Array.from(arguments, stringOf);
-  const body = parts.pop() ?? "";
-  return evalFn("(async function anonymous(" + parts.join(",") + "\n) {\n" + body + "\n})", false);
+const AsyncFunction = function AsyncFunction(...args: unknown[]): unknown {
+  return functionOfSource("async function", args, AsyncFunction, new.target);
 };
+__vela_native("setPrototype", AsyncFunction, Function);
+__vela_native("defineProperty", AsyncFunction, "length", 1, 4);
 __vela_native("defineProperty", AsyncFunction, "prototype", AsyncFunctionPrototype, 0);
 __vela_native("defineProperty", AsyncFunctionPrototype, "constructor", AsyncFunction, 4);
 __vela_native("defineProperty", AsyncFunctionPrototype, Symbol.toStringTag, "AsyncFunction", 4);
@@ -710,9 +706,9 @@ function once(shared: { done: boolean }, act: (value: unknown) => void): (value:
 }
 
 // `get [Symbol.species]`, which `then` need not call while it is still this one.
-const promiseSpeciesGetter = function (this: unknown): unknown {
+const promiseSpeciesGetter = { species(this: unknown): unknown {
   return this;
-};
+} }.species;
 __vela_native("defineProperty", promiseSpeciesGetter, "name", "get [Symbol.species]", 4);
 
 // The VM does `then`, `catch`, `resolve`, `all`, `allSettled` and `race` itself when they run

@@ -1,0 +1,2447 @@
+Object.prototype proto null ext true tag [object Object]
+Object.prototype.__defineGetter__ w-c fn
+Object.prototype.__defineGetter__ proto ? ext true tag [object Function]
+Object.prototype.__defineGetter__.length --c number:2
+Object.prototype.__defineGetter__.name --c string:__defineGetter__
+Object.prototype.__defineSetter__ w-c fn
+Object.prototype.__defineSetter__ proto ? ext true tag [object Function]
+Object.prototype.__defineSetter__.length --c number:2
+Object.prototype.__defineSetter__.name --c string:__defineSetter__
+Object.prototype.__lookupGetter__ w-c fn
+Object.prototype.__lookupGetter__ proto ? ext true tag [object Function]
+Object.prototype.__lookupGetter__.length --c number:1
+Object.prototype.__lookupGetter__.name --c string:__lookupGetter__
+Object.prototype.__lookupSetter__ w-c fn
+Object.prototype.__lookupSetter__ proto ? ext true tag [object Function]
+Object.prototype.__lookupSetter__.length --c number:1
+Object.prototype.__lookupSetter__.name --c string:__lookupSetter__
+Object.prototype.__proto__ --c get set
+Object.prototype.__proto__<get> proto ? ext true tag [object Function]
+Object.prototype.__proto__<get>.length --c number:0
+Object.prototype.__proto__<get>.name --c string:get __proto__
+Object.prototype.__proto__<set> proto ? ext true tag [object Function]
+Object.prototype.__proto__<set>.length --c number:1
+Object.prototype.__proto__<set>.name --c string:set __proto__
+Object.prototype.constructor w-c fn
+Object.prototype.constructor proto ? ext true tag [object Function]
+Object.prototype.constructor.assign w-c fn
+Object.prototype.constructor.assign proto ? ext true tag [object Function]
+Object.prototype.constructor.assign.length --c number:2
+Object.prototype.constructor.assign.name --c string:assign
+Object.prototype.constructor.create w-c fn
+Object.prototype.constructor.create proto ? ext true tag [object Function]
+Object.prototype.constructor.create.length --c number:2
+Object.prototype.constructor.create.name --c string:create
+Object.prototype.constructor.defineProperties w-c fn
+Object.prototype.constructor.defineProperties proto ? ext true tag [object Function]
+Object.prototype.constructor.defineProperties.length --c number:2
+Object.prototype.constructor.defineProperties.name --c string:defineProperties
+Object.prototype.constructor.defineProperty w-c fn
+Object.prototype.constructor.defineProperty proto ? ext true tag [object Function]
+Object.prototype.constructor.defineProperty.length --c number:3
+Object.prototype.constructor.defineProperty.name --c string:defineProperty
+Object.prototype.constructor.entries w-c fn
+Object.prototype.constructor.entries proto ? ext true tag [object Function]
+Object.prototype.constructor.entries.length --c number:1
+Object.prototype.constructor.entries.name --c string:entries
+Object.prototype.constructor.freeze w-c fn
+Object.prototype.constructor.freeze proto ? ext true tag [object Function]
+Object.prototype.constructor.freeze.length --c number:1
+Object.prototype.constructor.freeze.name --c string:freeze
+Object.prototype.constructor.fromEntries w-c fn
+Object.prototype.constructor.fromEntries proto ? ext true tag [object Function]
+Object.prototype.constructor.fromEntries.length --c number:1
+Object.prototype.constructor.fromEntries.name --c string:fromEntries
+Object.prototype.constructor.getOwnPropertyDescriptor w-c fn
+Object.prototype.constructor.getOwnPropertyDescriptor proto ? ext true tag [object Function]
+Object.prototype.constructor.getOwnPropertyDescriptor.length --c number:2
+Object.prototype.constructor.getOwnPropertyDescriptor.name --c string:getOwnPropertyDescriptor
+Object.prototype.constructor.getOwnPropertyDescriptors w-c fn
+Object.prototype.constructor.getOwnPropertyDescriptors proto ? ext true tag [object Function]
+Object.prototype.constructor.getOwnPropertyDescriptors.length --c number:1
+Object.prototype.constructor.getOwnPropertyDescriptors.name --c string:getOwnPropertyDescriptors
+Object.prototype.constructor.getOwnPropertyNames w-c fn
+Object.prototype.constructor.getOwnPropertyNames proto ? ext true tag [object Function]
+Object.prototype.constructor.getOwnPropertyNames.length --c number:1
+Object.prototype.constructor.getOwnPropertyNames.name --c string:getOwnPropertyNames
+Object.prototype.constructor.getOwnPropertySymbols w-c fn
+Object.prototype.constructor.getOwnPropertySymbols proto ? ext true tag [object Function]
+Object.prototype.constructor.getOwnPropertySymbols.length --c number:1
+Object.prototype.constructor.getOwnPropertySymbols.name --c string:getOwnPropertySymbols
+Object.prototype.constructor.getPrototypeOf w-c fn
+Object.prototype.constructor.getPrototypeOf proto ? ext true tag [object Function]
+Object.prototype.constructor.getPrototypeOf.length --c number:1
+Object.prototype.constructor.getPrototypeOf.name --c string:getPrototypeOf
+Object.prototype.constructor.groupBy w-c fn
+Object.prototype.constructor.groupBy proto ? ext true tag [object Function]
+Object.prototype.constructor.groupBy.length --c number:2
+Object.prototype.constructor.groupBy.name --c string:groupBy
+Object.prototype.constructor.hasOwn w-c fn
+Object.prototype.constructor.hasOwn proto ? ext true tag [object Function]
+Object.prototype.constructor.hasOwn.length --c number:2
+Object.prototype.constructor.hasOwn.name --c string:hasOwn
+Object.prototype.constructor.is w-c fn
+Object.prototype.constructor.is proto ? ext true tag [object Function]
+Object.prototype.constructor.is.length --c number:2
+Object.prototype.constructor.is.name --c string:is
+Object.prototype.constructor.isExtensible w-c fn
+Object.prototype.constructor.isExtensible proto ? ext true tag [object Function]
+Object.prototype.constructor.isExtensible.length --c number:1
+Object.prototype.constructor.isExtensible.name --c string:isExtensible
+Object.prototype.constructor.isFrozen w-c fn
+Object.prototype.constructor.isFrozen proto ? ext true tag [object Function]
+Object.prototype.constructor.isFrozen.length --c number:1
+Object.prototype.constructor.isFrozen.name --c string:isFrozen
+Object.prototype.constructor.isSealed w-c fn
+Object.prototype.constructor.isSealed proto ? ext true tag [object Function]
+Object.prototype.constructor.isSealed.length --c number:1
+Object.prototype.constructor.isSealed.name --c string:isSealed
+Object.prototype.constructor.keys w-c fn
+Object.prototype.constructor.keys proto ? ext true tag [object Function]
+Object.prototype.constructor.keys.length --c number:1
+Object.prototype.constructor.keys.name --c string:keys
+Object.prototype.constructor.length --c number:1
+Object.prototype.constructor.name --c string:Object
+Object.prototype.constructor.preventExtensions w-c fn
+Object.prototype.constructor.preventExtensions proto ? ext true tag [object Function]
+Object.prototype.constructor.preventExtensions.length --c number:1
+Object.prototype.constructor.preventExtensions.name --c string:preventExtensions
+Object.prototype.constructor.prototype --- obj
+Object.prototype.constructor.seal w-c fn
+Object.prototype.constructor.seal proto ? ext true tag [object Function]
+Object.prototype.constructor.seal.length --c number:1
+Object.prototype.constructor.seal.name --c string:seal
+Object.prototype.constructor.setPrototypeOf w-c fn
+Object.prototype.constructor.setPrototypeOf proto ? ext true tag [object Function]
+Object.prototype.constructor.setPrototypeOf.length --c number:2
+Object.prototype.constructor.setPrototypeOf.name --c string:setPrototypeOf
+Object.prototype.constructor.values w-c fn
+Object.prototype.constructor.values proto ? ext true tag [object Function]
+Object.prototype.constructor.values.length --c number:1
+Object.prototype.constructor.values.name --c string:values
+Object.prototype.hasOwnProperty w-c fn
+Object.prototype.hasOwnProperty proto ? ext true tag [object Function]
+Object.prototype.hasOwnProperty.length --c number:1
+Object.prototype.hasOwnProperty.name --c string:hasOwnProperty
+Object.prototype.isPrototypeOf w-c fn
+Object.prototype.isPrototypeOf proto ? ext true tag [object Function]
+Object.prototype.isPrototypeOf.length --c number:1
+Object.prototype.isPrototypeOf.name --c string:isPrototypeOf
+Object.prototype.propertyIsEnumerable w-c fn
+Object.prototype.propertyIsEnumerable proto ? ext true tag [object Function]
+Object.prototype.propertyIsEnumerable.length --c number:1
+Object.prototype.propertyIsEnumerable.name --c string:propertyIsEnumerable
+Object.prototype.toLocaleString w-c fn
+Object.prototype.toLocaleString proto ? ext true tag [object Function]
+Object.prototype.toLocaleString.length --c number:0
+Object.prototype.toLocaleString.name --c string:toLocaleString
+Object.prototype.toString w-c fn
+Object.prototype.toString proto ? ext true tag [object Function]
+Object.prototype.toString.length --c number:0
+Object.prototype.toString.name --c string:toString
+Object.prototype.valueOf w-c fn
+Object.prototype.valueOf proto ? ext true tag [object Function]
+Object.prototype.valueOf.length --c number:0
+Object.prototype.valueOf.name --c string:valueOf
+Function.prototype proto Object.prototype ext true tag [object Function]
+Function.prototype.Symbol(Symbol.hasInstance) --- fn
+Function.prototype.Symbol(Symbol.hasInstance) proto Function.prototype ext true tag [object Function]
+Function.prototype.Symbol(Symbol.hasInstance).length --c number:1
+Function.prototype.Symbol(Symbol.hasInstance).name --c string:[Symbol.hasInstance]
+Function.prototype.apply w-c fn
+Function.prototype.apply proto Function.prototype ext true tag [object Function]
+Function.prototype.apply.length --c number:2
+Function.prototype.apply.name --c string:apply
+Function.prototype.arguments --c get set
+Function.prototype.arguments<get> proto Function.prototype ext true tag [object Function]
+Function.prototype.arguments<get>.length --c number:0
+Function.prototype.arguments<get>.name --c string:get arguments
+Function.prototype.arguments<set> proto Function.prototype ext true tag [object Function]
+Function.prototype.arguments<set>.length --c number:1
+Function.prototype.arguments<set>.name --c string:set arguments
+Function.prototype.bind w-c fn
+Function.prototype.bind proto Function.prototype ext true tag [object Function]
+Function.prototype.bind.length --c number:1
+Function.prototype.bind.name --c string:bind
+Function.prototype.call w-c fn
+Function.prototype.call proto Function.prototype ext true tag [object Function]
+Function.prototype.call.length --c number:1
+Function.prototype.call.name --c string:call
+Function.prototype.caller --c get set
+Function.prototype.caller<get> proto Function.prototype ext true tag [object Function]
+Function.prototype.caller<get>.length --c number:0
+Function.prototype.caller<get>.name --c string:get caller
+Function.prototype.caller<set> proto Function.prototype ext true tag [object Function]
+Function.prototype.caller<set>.length --c number:1
+Function.prototype.caller<set>.name --c string:set caller
+Function.prototype.constructor w-c fn
+Function.prototype.constructor proto Function.prototype ext true tag [object Function]
+Function.prototype.constructor.length --c number:1
+Function.prototype.constructor.name --c string:Function
+Function.prototype.constructor.prototype --- fn
+Function.prototype.length --c number:0
+Function.prototype.name --c string:
+Function.prototype.toString w-c fn
+Function.prototype.toString proto Function.prototype ext true tag [object Function]
+Function.prototype.toString.length --c number:0
+Function.prototype.toString.name --c string:toString
+AggregateError proto ? ext true tag [object Function]
+AggregateError.length --c number:2
+AggregateError.name --c string:AggregateError
+AggregateError.prototype --- obj
+AggregateError.prototype proto ? ext true tag [object Object]
+AggregateError.prototype.constructor w-c fn
+AggregateError.prototype.message w-c string:
+AggregateError.prototype.name w-c string:AggregateError
+Array proto Function.prototype ext true tag [object Function]
+Array.Symbol(Symbol.species) --c get
+Array.Symbol(Symbol.species)<get> proto Function.prototype ext true tag [object Function]
+Array.Symbol(Symbol.species)<get>.length --c number:0
+Array.Symbol(Symbol.species)<get>.name --c string:get [Symbol.species]
+Array.from w-c fn
+Array.from proto Function.prototype ext true tag [object Function]
+Array.from.length --c number:1
+Array.from.name --c string:from
+Array.fromAsync w-c fn
+Array.fromAsync proto Function.prototype ext true tag [object Function]
+Array.fromAsync.length --c number:1
+Array.fromAsync.name --c string:fromAsync
+Array.isArray w-c fn
+Array.isArray proto Function.prototype ext true tag [object Function]
+Array.isArray.length --c number:1
+Array.isArray.name --c string:isArray
+Array.length --c number:1
+Array.name --c string:Array
+Array.of w-c fn
+Array.of proto Function.prototype ext true tag [object Function]
+Array.of.length --c number:0
+Array.of.name --c string:of
+Array.prototype --- obj
+Array.prototype proto Object.prototype ext true tag [object Array]
+Array.prototype.Symbol(Symbol.iterator) w-c fn
+Array.prototype.Symbol(Symbol.iterator) proto Function.prototype ext true tag [object Function]
+Array.prototype.Symbol(Symbol.iterator).length --c number:0
+Array.prototype.Symbol(Symbol.iterator).name --c string:values
+Array.prototype.Symbol(Symbol.unscopables) --c obj
+Array.prototype.Symbol(Symbol.unscopables) proto null ext true tag [object Object]
+Array.prototype.Symbol(Symbol.unscopables).at wec boolean:true
+Array.prototype.Symbol(Symbol.unscopables).copyWithin wec boolean:true
+Array.prototype.Symbol(Symbol.unscopables).entries wec boolean:true
+Array.prototype.Symbol(Symbol.unscopables).fill wec boolean:true
+Array.prototype.Symbol(Symbol.unscopables).find wec boolean:true
+Array.prototype.Symbol(Symbol.unscopables).findIndex wec boolean:true
+Array.prototype.Symbol(Symbol.unscopables).findLast wec boolean:true
+Array.prototype.Symbol(Symbol.unscopables).findLastIndex wec boolean:true
+Array.prototype.Symbol(Symbol.unscopables).flat wec boolean:true
+Array.prototype.Symbol(Symbol.unscopables).flatMap wec boolean:true
+Array.prototype.Symbol(Symbol.unscopables).includes wec boolean:true
+Array.prototype.Symbol(Symbol.unscopables).keys wec boolean:true
+Array.prototype.Symbol(Symbol.unscopables).toReversed wec boolean:true
+Array.prototype.Symbol(Symbol.unscopables).toSorted wec boolean:true
+Array.prototype.Symbol(Symbol.unscopables).toSpliced wec boolean:true
+Array.prototype.Symbol(Symbol.unscopables).values wec boolean:true
+Array.prototype.at w-c fn
+Array.prototype.at proto Function.prototype ext true tag [object Function]
+Array.prototype.at.length --c number:1
+Array.prototype.at.name --c string:at
+Array.prototype.concat w-c fn
+Array.prototype.concat proto Function.prototype ext true tag [object Function]
+Array.prototype.concat.length --c number:1
+Array.prototype.concat.name --c string:concat
+Array.prototype.constructor w-c fn
+Array.prototype.copyWithin w-c fn
+Array.prototype.copyWithin proto Function.prototype ext true tag [object Function]
+Array.prototype.copyWithin.length --c number:2
+Array.prototype.copyWithin.name --c string:copyWithin
+Array.prototype.entries w-c fn
+Array.prototype.entries proto Function.prototype ext true tag [object Function]
+Array.prototype.entries.length --c number:0
+Array.prototype.entries.name --c string:entries
+Array.prototype.every w-c fn
+Array.prototype.every proto Function.prototype ext true tag [object Function]
+Array.prototype.every.length --c number:1
+Array.prototype.every.name --c string:every
+Array.prototype.fill w-c fn
+Array.prototype.fill proto Function.prototype ext true tag [object Function]
+Array.prototype.fill.length --c number:1
+Array.prototype.fill.name --c string:fill
+Array.prototype.filter w-c fn
+Array.prototype.filter proto Function.prototype ext true tag [object Function]
+Array.prototype.filter.length --c number:1
+Array.prototype.filter.name --c string:filter
+Array.prototype.find w-c fn
+Array.prototype.find proto Function.prototype ext true tag [object Function]
+Array.prototype.find.length --c number:1
+Array.prototype.find.name --c string:find
+Array.prototype.findIndex w-c fn
+Array.prototype.findIndex proto Function.prototype ext true tag [object Function]
+Array.prototype.findIndex.length --c number:1
+Array.prototype.findIndex.name --c string:findIndex
+Array.prototype.findLast w-c fn
+Array.prototype.findLast proto Function.prototype ext true tag [object Function]
+Array.prototype.findLast.length --c number:1
+Array.prototype.findLast.name --c string:findLast
+Array.prototype.findLastIndex w-c fn
+Array.prototype.findLastIndex proto Function.prototype ext true tag [object Function]
+Array.prototype.findLastIndex.length --c number:1
+Array.prototype.findLastIndex.name --c string:findLastIndex
+Array.prototype.flat w-c fn
+Array.prototype.flat proto Function.prototype ext true tag [object Function]
+Array.prototype.flat.length --c number:0
+Array.prototype.flat.name --c string:flat
+Array.prototype.flatMap w-c fn
+Array.prototype.flatMap proto Function.prototype ext true tag [object Function]
+Array.prototype.flatMap.length --c number:1
+Array.prototype.flatMap.name --c string:flatMap
+Array.prototype.forEach w-c fn
+Array.prototype.forEach proto Function.prototype ext true tag [object Function]
+Array.prototype.forEach.length --c number:1
+Array.prototype.forEach.name --c string:forEach
+Array.prototype.includes w-c fn
+Array.prototype.includes proto Function.prototype ext true tag [object Function]
+Array.prototype.includes.length --c number:1
+Array.prototype.includes.name --c string:includes
+Array.prototype.indexOf w-c fn
+Array.prototype.indexOf proto Function.prototype ext true tag [object Function]
+Array.prototype.indexOf.length --c number:1
+Array.prototype.indexOf.name --c string:indexOf
+Array.prototype.join w-c fn
+Array.prototype.join proto Function.prototype ext true tag [object Function]
+Array.prototype.join.length --c number:1
+Array.prototype.join.name --c string:join
+Array.prototype.keys w-c fn
+Array.prototype.keys proto Function.prototype ext true tag [object Function]
+Array.prototype.keys.length --c number:0
+Array.prototype.keys.name --c string:keys
+Array.prototype.lastIndexOf w-c fn
+Array.prototype.lastIndexOf proto Function.prototype ext true tag [object Function]
+Array.prototype.lastIndexOf.length --c number:1
+Array.prototype.lastIndexOf.name --c string:lastIndexOf
+Array.prototype.length w-- number:0
+Array.prototype.map w-c fn
+Array.prototype.map proto Function.prototype ext true tag [object Function]
+Array.prototype.map.length --c number:1
+Array.prototype.map.name --c string:map
+Array.prototype.pop w-c fn
+Array.prototype.pop proto Function.prototype ext true tag [object Function]
+Array.prototype.pop.length --c number:0
+Array.prototype.pop.name --c string:pop
+Array.prototype.push w-c fn
+Array.prototype.push proto Function.prototype ext true tag [object Function]
+Array.prototype.push.length --c number:1
+Array.prototype.push.name --c string:push
+Array.prototype.reduce w-c fn
+Array.prototype.reduce proto Function.prototype ext true tag [object Function]
+Array.prototype.reduce.length --c number:1
+Array.prototype.reduce.name --c string:reduce
+Array.prototype.reduceRight w-c fn
+Array.prototype.reduceRight proto Function.prototype ext true tag [object Function]
+Array.prototype.reduceRight.length --c number:1
+Array.prototype.reduceRight.name --c string:reduceRight
+Array.prototype.reverse w-c fn
+Array.prototype.reverse proto Function.prototype ext true tag [object Function]
+Array.prototype.reverse.length --c number:0
+Array.prototype.reverse.name --c string:reverse
+Array.prototype.shift w-c fn
+Array.prototype.shift proto Function.prototype ext true tag [object Function]
+Array.prototype.shift.length --c number:0
+Array.prototype.shift.name --c string:shift
+Array.prototype.slice w-c fn
+Array.prototype.slice proto Function.prototype ext true tag [object Function]
+Array.prototype.slice.length --c number:2
+Array.prototype.slice.name --c string:slice
+Array.prototype.some w-c fn
+Array.prototype.some proto Function.prototype ext true tag [object Function]
+Array.prototype.some.length --c number:1
+Array.prototype.some.name --c string:some
+Array.prototype.sort w-c fn
+Array.prototype.sort proto Function.prototype ext true tag [object Function]
+Array.prototype.sort.length --c number:1
+Array.prototype.sort.name --c string:sort
+Array.prototype.splice w-c fn
+Array.prototype.splice proto Function.prototype ext true tag [object Function]
+Array.prototype.splice.length --c number:2
+Array.prototype.splice.name --c string:splice
+Array.prototype.toLocaleString w-c fn
+Array.prototype.toLocaleString proto Function.prototype ext true tag [object Function]
+Array.prototype.toLocaleString.length --c number:0
+Array.prototype.toLocaleString.name --c string:toLocaleString
+Array.prototype.toReversed w-c fn
+Array.prototype.toReversed proto Function.prototype ext true tag [object Function]
+Array.prototype.toReversed.length --c number:0
+Array.prototype.toReversed.name --c string:toReversed
+Array.prototype.toSorted w-c fn
+Array.prototype.toSorted proto Function.prototype ext true tag [object Function]
+Array.prototype.toSorted.length --c number:1
+Array.prototype.toSorted.name --c string:toSorted
+Array.prototype.toSpliced w-c fn
+Array.prototype.toSpliced proto Function.prototype ext true tag [object Function]
+Array.prototype.toSpliced.length --c number:2
+Array.prototype.toSpliced.name --c string:toSpliced
+Array.prototype.toString w-c fn
+Array.prototype.toString proto Function.prototype ext true tag [object Function]
+Array.prototype.toString.length --c number:0
+Array.prototype.toString.name --c string:toString
+Array.prototype.unshift w-c fn
+Array.prototype.unshift proto Function.prototype ext true tag [object Function]
+Array.prototype.unshift.length --c number:1
+Array.prototype.unshift.name --c string:unshift
+Array.prototype.values w-c fn
+Array.prototype.with w-c fn
+Array.prototype.with proto Function.prototype ext true tag [object Function]
+Array.prototype.with.length --c number:2
+Array.prototype.with.name --c string:with
+ArrayBuffer proto Function.prototype ext true tag [object Function]
+ArrayBuffer.Symbol(Symbol.species) --c get
+ArrayBuffer.Symbol(Symbol.species)<get> proto Function.prototype ext true tag [object Function]
+ArrayBuffer.Symbol(Symbol.species)<get>.length --c number:0
+ArrayBuffer.Symbol(Symbol.species)<get>.name --c string:get [Symbol.species]
+ArrayBuffer.isView w-c fn
+ArrayBuffer.isView proto Function.prototype ext true tag [object Function]
+ArrayBuffer.isView.length --c number:1
+ArrayBuffer.isView.name --c string:isView
+ArrayBuffer.length --c number:1
+ArrayBuffer.name --c string:ArrayBuffer
+ArrayBuffer.prototype --- obj
+ArrayBuffer.prototype proto Object.prototype ext true tag [object ArrayBuffer]
+ArrayBuffer.prototype.Symbol(Symbol.toStringTag) --c string:ArrayBuffer
+ArrayBuffer.prototype.byteLength --c get
+ArrayBuffer.prototype.byteLength<get> proto Function.prototype ext true tag [object Function]
+ArrayBuffer.prototype.byteLength<get>.length --c number:0
+ArrayBuffer.prototype.byteLength<get>.name --c string:get byteLength
+ArrayBuffer.prototype.constructor w-c fn
+ArrayBuffer.prototype.detached --c get
+ArrayBuffer.prototype.detached<get> proto Function.prototype ext true tag [object Function]
+ArrayBuffer.prototype.detached<get>.length --c number:0
+ArrayBuffer.prototype.detached<get>.name --c string:get detached
+ArrayBuffer.prototype.maxByteLength --c get
+ArrayBuffer.prototype.maxByteLength<get> proto Function.prototype ext true tag [object Function]
+ArrayBuffer.prototype.maxByteLength<get>.length --c number:0
+ArrayBuffer.prototype.maxByteLength<get>.name --c string:get maxByteLength
+ArrayBuffer.prototype.resizable --c get
+ArrayBuffer.prototype.resizable<get> proto Function.prototype ext true tag [object Function]
+ArrayBuffer.prototype.resizable<get>.length --c number:0
+ArrayBuffer.prototype.resizable<get>.name --c string:get resizable
+ArrayBuffer.prototype.resize w-c fn
+ArrayBuffer.prototype.resize proto Function.prototype ext true tag [object Function]
+ArrayBuffer.prototype.resize.length --c number:1
+ArrayBuffer.prototype.resize.name --c string:resize
+ArrayBuffer.prototype.slice w-c fn
+ArrayBuffer.prototype.slice proto Function.prototype ext true tag [object Function]
+ArrayBuffer.prototype.slice.length --c number:2
+ArrayBuffer.prototype.slice.name --c string:slice
+ArrayBuffer.prototype.transfer w-c fn
+ArrayBuffer.prototype.transfer proto Function.prototype ext true tag [object Function]
+ArrayBuffer.prototype.transfer.length --c number:0
+ArrayBuffer.prototype.transfer.name --c string:transfer
+ArrayBuffer.prototype.transferToFixedLength w-c fn
+ArrayBuffer.prototype.transferToFixedLength proto Function.prototype ext true tag [object Function]
+ArrayBuffer.prototype.transferToFixedLength.length --c number:0
+ArrayBuffer.prototype.transferToFixedLength.name --c string:transferToFixedLength
+AsyncDisposableStack proto Function.prototype ext true tag [object Function]
+AsyncDisposableStack.length --c number:0
+AsyncDisposableStack.name --c string:AsyncDisposableStack
+AsyncDisposableStack.prototype --- obj
+AsyncDisposableStack.prototype proto Object.prototype ext true tag [object AsyncDisposableStack]
+AsyncDisposableStack.prototype.Symbol(Symbol.toStringTag) --c string:AsyncDisposableStack
+AsyncDisposableStack.prototype.adopt w-c fn
+AsyncDisposableStack.prototype.adopt proto Function.prototype ext true tag [object Function]
+AsyncDisposableStack.prototype.adopt.length --c number:2
+AsyncDisposableStack.prototype.adopt.name --c string:adopt
+AsyncDisposableStack.prototype.constructor w-c fn
+AsyncDisposableStack.prototype.defer w-c fn
+AsyncDisposableStack.prototype.defer proto Function.prototype ext true tag [object Function]
+AsyncDisposableStack.prototype.defer.length --c number:1
+AsyncDisposableStack.prototype.defer.name --c string:defer
+AsyncDisposableStack.prototype.disposeAsync w-c fn
+AsyncDisposableStack.prototype.disposed --c get
+AsyncDisposableStack.prototype.disposed<get> proto Function.prototype ext true tag [object Function]
+AsyncDisposableStack.prototype.disposed<get>.length --c number:0
+AsyncDisposableStack.prototype.disposed<get>.name --c string:get disposed
+AsyncDisposableStack.prototype.move w-c fn
+AsyncDisposableStack.prototype.move proto Function.prototype ext true tag [object Function]
+AsyncDisposableStack.prototype.move.length --c number:0
+AsyncDisposableStack.prototype.move.name --c string:move
+AsyncDisposableStack.prototype.use w-c fn
+AsyncDisposableStack.prototype.use proto Function.prototype ext true tag [object Function]
+AsyncDisposableStack.prototype.use.length --c number:1
+AsyncDisposableStack.prototype.use.name --c string:use
+Atomics proto Object.prototype ext true tag [object Atomics]
+Atomics.Symbol(Symbol.toStringTag) --c string:Atomics
+Atomics.add w-c fn
+Atomics.add proto Function.prototype ext true tag [object Function]
+Atomics.add.length --c number:3
+Atomics.add.name --c string:add
+Atomics.and w-c fn
+Atomics.and proto Function.prototype ext true tag [object Function]
+Atomics.and.length --c number:3
+Atomics.and.name --c string:and
+Atomics.compareExchange w-c fn
+Atomics.compareExchange proto Function.prototype ext true tag [object Function]
+Atomics.compareExchange.length --c number:4
+Atomics.compareExchange.name --c string:compareExchange
+Atomics.exchange w-c fn
+Atomics.exchange proto Function.prototype ext true tag [object Function]
+Atomics.exchange.length --c number:3
+Atomics.exchange.name --c string:exchange
+Atomics.isLockFree w-c fn
+Atomics.isLockFree proto Function.prototype ext true tag [object Function]
+Atomics.isLockFree.length --c number:1
+Atomics.isLockFree.name --c string:isLockFree
+Atomics.load w-c fn
+Atomics.load proto Function.prototype ext true tag [object Function]
+Atomics.load.length --c number:2
+Atomics.load.name --c string:load
+Atomics.notify w-c fn
+Atomics.notify proto Function.prototype ext true tag [object Function]
+Atomics.notify.length --c number:3
+Atomics.notify.name --c string:notify
+Atomics.or w-c fn
+Atomics.or proto Function.prototype ext true tag [object Function]
+Atomics.or.length --c number:3
+Atomics.or.name --c string:or
+Atomics.pause w-c fn
+Atomics.pause proto Function.prototype ext true tag [object Function]
+Atomics.pause.length --c number:0
+Atomics.pause.name --c string:pause
+Atomics.store w-c fn
+Atomics.store proto Function.prototype ext true tag [object Function]
+Atomics.store.length --c number:3
+Atomics.store.name --c string:store
+Atomics.sub w-c fn
+Atomics.sub proto Function.prototype ext true tag [object Function]
+Atomics.sub.length --c number:3
+Atomics.sub.name --c string:sub
+Atomics.wait w-c fn
+Atomics.wait proto Function.prototype ext true tag [object Function]
+Atomics.wait.length --c number:4
+Atomics.wait.name --c string:wait
+Atomics.waitAsync w-c fn
+Atomics.waitAsync proto Function.prototype ext true tag [object Function]
+Atomics.waitAsync.length --c number:4
+Atomics.waitAsync.name --c string:waitAsync
+Atomics.xor w-c fn
+Atomics.xor proto Function.prototype ext true tag [object Function]
+Atomics.xor.length --c number:3
+Atomics.xor.name --c string:xor
+BigInt proto Function.prototype ext true tag [object Function]
+BigInt.asIntN w-c fn
+BigInt.asIntN proto Function.prototype ext true tag [object Function]
+BigInt.asIntN.length --c number:2
+BigInt.asIntN.name --c string:asIntN
+BigInt.asUintN w-c fn
+BigInt.asUintN proto Function.prototype ext true tag [object Function]
+BigInt.asUintN.length --c number:2
+BigInt.asUintN.name --c string:asUintN
+BigInt.length --c number:1
+BigInt.name --c string:BigInt
+BigInt.prototype --- obj
+BigInt.prototype proto Object.prototype ext true tag [object BigInt]
+BigInt.prototype.Symbol(Symbol.toStringTag) --c string:BigInt
+BigInt.prototype.constructor w-c fn
+BigInt.prototype.toLocaleString w-c fn
+BigInt.prototype.toLocaleString proto Function.prototype ext true tag [object Function]
+BigInt.prototype.toLocaleString.length --c number:0
+BigInt.prototype.toLocaleString.name --c string:toLocaleString
+BigInt.prototype.toString w-c fn
+BigInt.prototype.toString proto Function.prototype ext true tag [object Function]
+BigInt.prototype.toString.length --c number:0
+BigInt.prototype.toString.name --c string:toString
+BigInt.prototype.valueOf w-c fn
+BigInt.prototype.valueOf proto Function.prototype ext true tag [object Function]
+BigInt.prototype.valueOf.length --c number:0
+BigInt.prototype.valueOf.name --c string:valueOf
+BigInt64Array proto ? ext true tag [object Function]
+BigInt64Array.BYTES_PER_ELEMENT --- number:8
+BigInt64Array.length --c number:3
+BigInt64Array.name --c string:BigInt64Array
+BigInt64Array.prototype --- obj
+BigInt64Array.prototype proto ? ext true tag [object Object]
+BigInt64Array.prototype.BYTES_PER_ELEMENT --- number:8
+BigInt64Array.prototype.constructor w-c fn
+Boolean proto Function.prototype ext true tag [object Function]
+Boolean.length --c number:1
+Boolean.name --c string:Boolean
+Boolean.prototype --- obj
+Boolean.prototype proto Object.prototype ext true tag [object Boolean]
+Boolean.prototype.constructor w-c fn
+Boolean.prototype.toString w-c fn
+Boolean.prototype.toString proto Function.prototype ext true tag [object Function]
+Boolean.prototype.toString.length --c number:0
+Boolean.prototype.toString.name --c string:toString
+Boolean.prototype.valueOf w-c fn
+Boolean.prototype.valueOf proto Function.prototype ext true tag [object Function]
+Boolean.prototype.valueOf.length --c number:0
+Boolean.prototype.valueOf.name --c string:valueOf
+DataView proto Function.prototype ext true tag [object Function]
+DataView.length --c number:1
+DataView.name --c string:DataView
+DataView.prototype --- obj
+DataView.prototype proto Object.prototype ext true tag [object DataView]
+DataView.prototype.Symbol(Symbol.toStringTag) --c string:DataView
+DataView.prototype.buffer --c get
+DataView.prototype.buffer<get> proto Function.prototype ext true tag [object Function]
+DataView.prototype.buffer<get>.length --c number:0
+DataView.prototype.buffer<get>.name --c string:get buffer
+DataView.prototype.byteLength --c get
+DataView.prototype.byteLength<get> proto Function.prototype ext true tag [object Function]
+DataView.prototype.byteLength<get>.length --c number:0
+DataView.prototype.byteLength<get>.name --c string:get byteLength
+DataView.prototype.byteOffset --c get
+DataView.prototype.byteOffset<get> proto Function.prototype ext true tag [object Function]
+DataView.prototype.byteOffset<get>.length --c number:0
+DataView.prototype.byteOffset<get>.name --c string:get byteOffset
+DataView.prototype.constructor w-c fn
+DataView.prototype.getBigInt64 w-c fn
+DataView.prototype.getBigInt64 proto Function.prototype ext true tag [object Function]
+DataView.prototype.getBigInt64.length --c number:1
+DataView.prototype.getBigInt64.name --c string:getBigInt64
+DataView.prototype.getBigUint64 w-c fn
+DataView.prototype.getBigUint64 proto Function.prototype ext true tag [object Function]
+DataView.prototype.getBigUint64.length --c number:1
+DataView.prototype.getBigUint64.name --c string:getBigUint64
+DataView.prototype.getFloat16 w-c fn
+DataView.prototype.getFloat16 proto Function.prototype ext true tag [object Function]
+DataView.prototype.getFloat16.length --c number:1
+DataView.prototype.getFloat16.name --c string:getFloat16
+DataView.prototype.getFloat32 w-c fn
+DataView.prototype.getFloat32 proto Function.prototype ext true tag [object Function]
+DataView.prototype.getFloat32.length --c number:1
+DataView.prototype.getFloat32.name --c string:getFloat32
+DataView.prototype.getFloat64 w-c fn
+DataView.prototype.getFloat64 proto Function.prototype ext true tag [object Function]
+DataView.prototype.getFloat64.length --c number:1
+DataView.prototype.getFloat64.name --c string:getFloat64
+DataView.prototype.getInt16 w-c fn
+DataView.prototype.getInt16 proto Function.prototype ext true tag [object Function]
+DataView.prototype.getInt16.length --c number:1
+DataView.prototype.getInt16.name --c string:getInt16
+DataView.prototype.getInt32 w-c fn
+DataView.prototype.getInt32 proto Function.prototype ext true tag [object Function]
+DataView.prototype.getInt32.length --c number:1
+DataView.prototype.getInt32.name --c string:getInt32
+DataView.prototype.getInt8 w-c fn
+DataView.prototype.getInt8 proto Function.prototype ext true tag [object Function]
+DataView.prototype.getInt8.length --c number:1
+DataView.prototype.getInt8.name --c string:getInt8
+DataView.prototype.getUint16 w-c fn
+DataView.prototype.getUint16 proto Function.prototype ext true tag [object Function]
+DataView.prototype.getUint16.length --c number:1
+DataView.prototype.getUint16.name --c string:getUint16
+DataView.prototype.getUint32 w-c fn
+DataView.prototype.getUint32 proto Function.prototype ext true tag [object Function]
+DataView.prototype.getUint32.length --c number:1
+DataView.prototype.getUint32.name --c string:getUint32
+DataView.prototype.getUint8 w-c fn
+DataView.prototype.getUint8 proto Function.prototype ext true tag [object Function]
+DataView.prototype.getUint8.length --c number:1
+DataView.prototype.getUint8.name --c string:getUint8
+DataView.prototype.setBigInt64 w-c fn
+DataView.prototype.setBigInt64 proto Function.prototype ext true tag [object Function]
+DataView.prototype.setBigInt64.length --c number:2
+DataView.prototype.setBigInt64.name --c string:setBigInt64
+DataView.prototype.setBigUint64 w-c fn
+DataView.prototype.setBigUint64 proto Function.prototype ext true tag [object Function]
+DataView.prototype.setBigUint64.length --c number:2
+DataView.prototype.setBigUint64.name --c string:setBigUint64
+DataView.prototype.setFloat16 w-c fn
+DataView.prototype.setFloat16 proto Function.prototype ext true tag [object Function]
+DataView.prototype.setFloat16.length --c number:2
+DataView.prototype.setFloat16.name --c string:setFloat16
+DataView.prototype.setFloat32 w-c fn
+DataView.prototype.setFloat32 proto Function.prototype ext true tag [object Function]
+DataView.prototype.setFloat32.length --c number:2
+DataView.prototype.setFloat32.name --c string:setFloat32
+DataView.prototype.setFloat64 w-c fn
+DataView.prototype.setFloat64 proto Function.prototype ext true tag [object Function]
+DataView.prototype.setFloat64.length --c number:2
+DataView.prototype.setFloat64.name --c string:setFloat64
+DataView.prototype.setInt16 w-c fn
+DataView.prototype.setInt16 proto Function.prototype ext true tag [object Function]
+DataView.prototype.setInt16.length --c number:2
+DataView.prototype.setInt16.name --c string:setInt16
+DataView.prototype.setInt32 w-c fn
+DataView.prototype.setInt32 proto Function.prototype ext true tag [object Function]
+DataView.prototype.setInt32.length --c number:2
+DataView.prototype.setInt32.name --c string:setInt32
+DataView.prototype.setInt8 w-c fn
+DataView.prototype.setInt8 proto Function.prototype ext true tag [object Function]
+DataView.prototype.setInt8.length --c number:2
+DataView.prototype.setInt8.name --c string:setInt8
+DataView.prototype.setUint16 w-c fn
+DataView.prototype.setUint16 proto Function.prototype ext true tag [object Function]
+DataView.prototype.setUint16.length --c number:2
+DataView.prototype.setUint16.name --c string:setUint16
+DataView.prototype.setUint32 w-c fn
+DataView.prototype.setUint32 proto Function.prototype ext true tag [object Function]
+DataView.prototype.setUint32.length --c number:2
+DataView.prototype.setUint32.name --c string:setUint32
+DataView.prototype.setUint8 w-c fn
+DataView.prototype.setUint8 proto Function.prototype ext true tag [object Function]
+DataView.prototype.setUint8.length --c number:2
+DataView.prototype.setUint8.name --c string:setUint8
+Date proto Function.prototype ext true tag [object Function]
+Date.UTC w-c fn
+Date.UTC proto Function.prototype ext true tag [object Function]
+Date.UTC.length --c number:7
+Date.UTC.name --c string:UTC
+Date.length --c number:7
+Date.name --c string:Date
+Date.now w-c fn
+Date.now proto Function.prototype ext true tag [object Function]
+Date.now.length --c number:0
+Date.now.name --c string:now
+Date.parse w-c fn
+Date.parse proto Function.prototype ext true tag [object Function]
+Date.parse.length --c number:1
+Date.parse.name --c string:parse
+Date.prototype --- obj
+Date.prototype proto Object.prototype ext true tag [object Object]
+Date.prototype.Symbol(Symbol.toPrimitive) --c fn
+Date.prototype.Symbol(Symbol.toPrimitive) proto Function.prototype ext true tag [object Function]
+Date.prototype.Symbol(Symbol.toPrimitive).length --c number:1
+Date.prototype.Symbol(Symbol.toPrimitive).name --c string:[Symbol.toPrimitive]
+Date.prototype.constructor w-c fn
+Date.prototype.getDate w-c fn
+Date.prototype.getDate proto Function.prototype ext true tag [object Function]
+Date.prototype.getDate.length --c number:0
+Date.prototype.getDate.name --c string:getDate
+Date.prototype.getDay w-c fn
+Date.prototype.getDay proto Function.prototype ext true tag [object Function]
+Date.prototype.getDay.length --c number:0
+Date.prototype.getDay.name --c string:getDay
+Date.prototype.getFullYear w-c fn
+Date.prototype.getFullYear proto Function.prototype ext true tag [object Function]
+Date.prototype.getFullYear.length --c number:0
+Date.prototype.getFullYear.name --c string:getFullYear
+Date.prototype.getHours w-c fn
+Date.prototype.getHours proto Function.prototype ext true tag [object Function]
+Date.prototype.getHours.length --c number:0
+Date.prototype.getHours.name --c string:getHours
+Date.prototype.getMilliseconds w-c fn
+Date.prototype.getMilliseconds proto Function.prototype ext true tag [object Function]
+Date.prototype.getMilliseconds.length --c number:0
+Date.prototype.getMilliseconds.name --c string:getMilliseconds
+Date.prototype.getMinutes w-c fn
+Date.prototype.getMinutes proto Function.prototype ext true tag [object Function]
+Date.prototype.getMinutes.length --c number:0
+Date.prototype.getMinutes.name --c string:getMinutes
+Date.prototype.getMonth w-c fn
+Date.prototype.getMonth proto Function.prototype ext true tag [object Function]
+Date.prototype.getMonth.length --c number:0
+Date.prototype.getMonth.name --c string:getMonth
+Date.prototype.getSeconds w-c fn
+Date.prototype.getSeconds proto Function.prototype ext true tag [object Function]
+Date.prototype.getSeconds.length --c number:0
+Date.prototype.getSeconds.name --c string:getSeconds
+Date.prototype.getTime w-c fn
+Date.prototype.getTime proto Function.prototype ext true tag [object Function]
+Date.prototype.getTime.length --c number:0
+Date.prototype.getTime.name --c string:getTime
+Date.prototype.getTimezoneOffset w-c fn
+Date.prototype.getTimezoneOffset proto Function.prototype ext true tag [object Function]
+Date.prototype.getTimezoneOffset.length --c number:0
+Date.prototype.getTimezoneOffset.name --c string:getTimezoneOffset
+Date.prototype.getUTCDate w-c fn
+Date.prototype.getUTCDate proto Function.prototype ext true tag [object Function]
+Date.prototype.getUTCDate.length --c number:0
+Date.prototype.getUTCDate.name --c string:getUTCDate
+Date.prototype.getUTCDay w-c fn
+Date.prototype.getUTCDay proto Function.prototype ext true tag [object Function]
+Date.prototype.getUTCDay.length --c number:0
+Date.prototype.getUTCDay.name --c string:getUTCDay
+Date.prototype.getUTCFullYear w-c fn
+Date.prototype.getUTCFullYear proto Function.prototype ext true tag [object Function]
+Date.prototype.getUTCFullYear.length --c number:0
+Date.prototype.getUTCFullYear.name --c string:getUTCFullYear
+Date.prototype.getUTCHours w-c fn
+Date.prototype.getUTCHours proto Function.prototype ext true tag [object Function]
+Date.prototype.getUTCHours.length --c number:0
+Date.prototype.getUTCHours.name --c string:getUTCHours
+Date.prototype.getUTCMilliseconds w-c fn
+Date.prototype.getUTCMilliseconds proto Function.prototype ext true tag [object Function]
+Date.prototype.getUTCMilliseconds.length --c number:0
+Date.prototype.getUTCMilliseconds.name --c string:getUTCMilliseconds
+Date.prototype.getUTCMinutes w-c fn
+Date.prototype.getUTCMinutes proto Function.prototype ext true tag [object Function]
+Date.prototype.getUTCMinutes.length --c number:0
+Date.prototype.getUTCMinutes.name --c string:getUTCMinutes
+Date.prototype.getUTCMonth w-c fn
+Date.prototype.getUTCMonth proto Function.prototype ext true tag [object Function]
+Date.prototype.getUTCMonth.length --c number:0
+Date.prototype.getUTCMonth.name --c string:getUTCMonth
+Date.prototype.getUTCSeconds w-c fn
+Date.prototype.getUTCSeconds proto Function.prototype ext true tag [object Function]
+Date.prototype.getUTCSeconds.length --c number:0
+Date.prototype.getUTCSeconds.name --c string:getUTCSeconds
+Date.prototype.getYear w-c fn
+Date.prototype.getYear proto Function.prototype ext true tag [object Function]
+Date.prototype.getYear.length --c number:0
+Date.prototype.getYear.name --c string:getYear
+Date.prototype.setDate w-c fn
+Date.prototype.setDate proto Function.prototype ext true tag [object Function]
+Date.prototype.setDate.length --c number:1
+Date.prototype.setDate.name --c string:setDate
+Date.prototype.setFullYear w-c fn
+Date.prototype.setFullYear proto Function.prototype ext true tag [object Function]
+Date.prototype.setFullYear.length --c number:3
+Date.prototype.setFullYear.name --c string:setFullYear
+Date.prototype.setHours w-c fn
+Date.prototype.setHours proto Function.prototype ext true tag [object Function]
+Date.prototype.setHours.length --c number:4
+Date.prototype.setHours.name --c string:setHours
+Date.prototype.setMilliseconds w-c fn
+Date.prototype.setMilliseconds proto Function.prototype ext true tag [object Function]
+Date.prototype.setMilliseconds.length --c number:1
+Date.prototype.setMilliseconds.name --c string:setMilliseconds
+Date.prototype.setMinutes w-c fn
+Date.prototype.setMinutes proto Function.prototype ext true tag [object Function]
+Date.prototype.setMinutes.length --c number:3
+Date.prototype.setMinutes.name --c string:setMinutes
+Date.prototype.setMonth w-c fn
+Date.prototype.setMonth proto Function.prototype ext true tag [object Function]
+Date.prototype.setMonth.length --c number:2
+Date.prototype.setMonth.name --c string:setMonth
+Date.prototype.setSeconds w-c fn
+Date.prototype.setSeconds proto Function.prototype ext true tag [object Function]
+Date.prototype.setSeconds.length --c number:2
+Date.prototype.setSeconds.name --c string:setSeconds
+Date.prototype.setTime w-c fn
+Date.prototype.setTime proto Function.prototype ext true tag [object Function]
+Date.prototype.setTime.length --c number:1
+Date.prototype.setTime.name --c string:setTime
+Date.prototype.setUTCDate w-c fn
+Date.prototype.setUTCDate proto Function.prototype ext true tag [object Function]
+Date.prototype.setUTCDate.length --c number:1
+Date.prototype.setUTCDate.name --c string:setUTCDate
+Date.prototype.setUTCFullYear w-c fn
+Date.prototype.setUTCFullYear proto Function.prototype ext true tag [object Function]
+Date.prototype.setUTCFullYear.length --c number:3
+Date.prototype.setUTCFullYear.name --c string:setUTCFullYear
+Date.prototype.setUTCHours w-c fn
+Date.prototype.setUTCHours proto Function.prototype ext true tag [object Function]
+Date.prototype.setUTCHours.length --c number:4
+Date.prototype.setUTCHours.name --c string:setUTCHours
+Date.prototype.setUTCMilliseconds w-c fn
+Date.prototype.setUTCMilliseconds proto Function.prototype ext true tag [object Function]
+Date.prototype.setUTCMilliseconds.length --c number:1
+Date.prototype.setUTCMilliseconds.name --c string:setUTCMilliseconds
+Date.prototype.setUTCMinutes w-c fn
+Date.prototype.setUTCMinutes proto Function.prototype ext true tag [object Function]
+Date.prototype.setUTCMinutes.length --c number:3
+Date.prototype.setUTCMinutes.name --c string:setUTCMinutes
+Date.prototype.setUTCMonth w-c fn
+Date.prototype.setUTCMonth proto Function.prototype ext true tag [object Function]
+Date.prototype.setUTCMonth.length --c number:2
+Date.prototype.setUTCMonth.name --c string:setUTCMonth
+Date.prototype.setUTCSeconds w-c fn
+Date.prototype.setUTCSeconds proto Function.prototype ext true tag [object Function]
+Date.prototype.setUTCSeconds.length --c number:2
+Date.prototype.setUTCSeconds.name --c string:setUTCSeconds
+Date.prototype.setYear w-c fn
+Date.prototype.setYear proto Function.prototype ext true tag [object Function]
+Date.prototype.setYear.length --c number:1
+Date.prototype.setYear.name --c string:setYear
+Date.prototype.toDateString w-c fn
+Date.prototype.toDateString proto Function.prototype ext true tag [object Function]
+Date.prototype.toDateString.length --c number:0
+Date.prototype.toDateString.name --c string:toDateString
+Date.prototype.toGMTString w-c fn
+Date.prototype.toGMTString proto Function.prototype ext true tag [object Function]
+Date.prototype.toGMTString.length --c number:0
+Date.prototype.toGMTString.name --c string:toUTCString
+Date.prototype.toISOString w-c fn
+Date.prototype.toISOString proto Function.prototype ext true tag [object Function]
+Date.prototype.toISOString.length --c number:0
+Date.prototype.toISOString.name --c string:toISOString
+Date.prototype.toJSON w-c fn
+Date.prototype.toJSON proto Function.prototype ext true tag [object Function]
+Date.prototype.toJSON.length --c number:1
+Date.prototype.toJSON.name --c string:toJSON
+Date.prototype.toLocaleDateString w-c fn
+Date.prototype.toLocaleDateString proto Function.prototype ext true tag [object Function]
+Date.prototype.toLocaleDateString.length --c number:0
+Date.prototype.toLocaleDateString.name --c string:toLocaleDateString
+Date.prototype.toLocaleString w-c fn
+Date.prototype.toLocaleString proto Function.prototype ext true tag [object Function]
+Date.prototype.toLocaleString.length --c number:0
+Date.prototype.toLocaleString.name --c string:toLocaleString
+Date.prototype.toLocaleTimeString w-c fn
+Date.prototype.toLocaleTimeString proto Function.prototype ext true tag [object Function]
+Date.prototype.toLocaleTimeString.length --c number:0
+Date.prototype.toLocaleTimeString.name --c string:toLocaleTimeString
+Date.prototype.toString w-c fn
+Date.prototype.toString proto Function.prototype ext true tag [object Function]
+Date.prototype.toString.length --c number:0
+Date.prototype.toString.name --c string:toString
+Date.prototype.toTemporalInstant w-c fn
+Date.prototype.toTemporalInstant proto Function.prototype ext true tag [object Function]
+Date.prototype.toTemporalInstant.length --c number:0
+Date.prototype.toTemporalInstant.name --c string:toTemporalInstant
+Date.prototype.toTimeString w-c fn
+Date.prototype.toTimeString proto Function.prototype ext true tag [object Function]
+Date.prototype.toTimeString.length --c number:0
+Date.prototype.toTimeString.name --c string:toTimeString
+Date.prototype.toUTCString w-c fn
+Date.prototype.valueOf w-c fn
+Date.prototype.valueOf proto Function.prototype ext true tag [object Function]
+Date.prototype.valueOf.length --c number:0
+Date.prototype.valueOf.name --c string:valueOf
+DisposableStack proto Function.prototype ext true tag [object Function]
+DisposableStack.length --c number:0
+DisposableStack.name --c string:DisposableStack
+DisposableStack.prototype --- obj
+DisposableStack.prototype proto Object.prototype ext true tag [object DisposableStack]
+DisposableStack.prototype.Symbol(Symbol.dispose) w-c fn
+DisposableStack.prototype.Symbol(Symbol.dispose) proto Function.prototype ext true tag [object Function]
+DisposableStack.prototype.Symbol(Symbol.dispose).length --c number:0
+DisposableStack.prototype.Symbol(Symbol.dispose).name --c string:dispose
+DisposableStack.prototype.Symbol(Symbol.toStringTag) --c string:DisposableStack
+DisposableStack.prototype.adopt w-c fn
+DisposableStack.prototype.adopt proto Function.prototype ext true tag [object Function]
+DisposableStack.prototype.adopt.length --c number:2
+DisposableStack.prototype.adopt.name --c string:adopt
+DisposableStack.prototype.constructor w-c fn
+DisposableStack.prototype.defer w-c fn
+DisposableStack.prototype.defer proto Function.prototype ext true tag [object Function]
+DisposableStack.prototype.defer.length --c number:1
+DisposableStack.prototype.defer.name --c string:defer
+DisposableStack.prototype.dispose w-c fn
+DisposableStack.prototype.disposed --c get
+DisposableStack.prototype.disposed<get> proto Function.prototype ext true tag [object Function]
+DisposableStack.prototype.disposed<get>.length --c number:0
+DisposableStack.prototype.disposed<get>.name --c string:get disposed
+DisposableStack.prototype.move w-c fn
+DisposableStack.prototype.move proto Function.prototype ext true tag [object Function]
+DisposableStack.prototype.move.length --c number:0
+DisposableStack.prototype.move.name --c string:move
+DisposableStack.prototype.use w-c fn
+DisposableStack.prototype.use proto Function.prototype ext true tag [object Function]
+DisposableStack.prototype.use.length --c number:1
+DisposableStack.prototype.use.name --c string:use
+Error proto Function.prototype ext true tag [object Function]
+Error.captureStackTrace w-c fn
+Error.captureStackTrace proto Function.prototype ext true tag [object Function]
+Error.captureStackTrace.length --c number:2
+Error.captureStackTrace.name --c string:captureStackTrace
+Error.isError w-c fn
+Error.isError proto Function.prototype ext true tag [object Function]
+Error.isError.length --c number:1
+Error.isError.name --c string:isError
+Error.length --c number:1
+Error.name --c string:Error
+Error.prototype --- obj
+Error.prototype proto Object.prototype ext true tag [object Object]
+Error.prototype.constructor w-c fn
+Error.prototype.message w-c string:
+Error.prototype.name w-c string:Error
+Error.prototype.toString w-c fn
+Error.prototype.toString proto Function.prototype ext true tag [object Function]
+Error.prototype.toString.length --c number:0
+Error.prototype.toString.name --c string:toString
+Error.stackTraceLimit wec number:10
+EvalError proto Error ext true tag [object Function]
+EvalError.length --c number:1
+EvalError.name --c string:EvalError
+EvalError.prototype --- obj
+EvalError.prototype proto Error.prototype ext true tag [object Object]
+EvalError.prototype.constructor w-c fn
+EvalError.prototype.message w-c string:
+EvalError.prototype.name w-c string:EvalError
+FinalizationRegistry proto Function.prototype ext true tag [object Function]
+FinalizationRegistry.length --c number:1
+FinalizationRegistry.name --c string:FinalizationRegistry
+FinalizationRegistry.prototype --- obj
+FinalizationRegistry.prototype proto Object.prototype ext true tag [object FinalizationRegistry]
+FinalizationRegistry.prototype.Symbol(Symbol.toStringTag) --c string:FinalizationRegistry
+FinalizationRegistry.prototype.constructor w-c fn
+FinalizationRegistry.prototype.register w-c fn
+FinalizationRegistry.prototype.register proto Function.prototype ext true tag [object Function]
+FinalizationRegistry.prototype.register.length --c number:2
+FinalizationRegistry.prototype.register.name --c string:register
+FinalizationRegistry.prototype.unregister w-c fn
+FinalizationRegistry.prototype.unregister proto Function.prototype ext true tag [object Function]
+FinalizationRegistry.prototype.unregister.length --c number:1
+FinalizationRegistry.prototype.unregister.name --c string:unregister
+Float64Array proto ? ext true tag [object Function]
+Float64Array.BYTES_PER_ELEMENT --- number:8
+Float64Array.length --c number:3
+Float64Array.name --c string:Float64Array
+Float64Array.prototype --- obj
+Float64Array.prototype proto ? ext true tag [object Object]
+Float64Array.prototype.BYTES_PER_ELEMENT --- number:8
+Float64Array.prototype.constructor w-c fn
+Iterator proto Function.prototype ext true tag [object Function]
+Iterator.concat w-c fn
+Iterator.concat proto Function.prototype ext true tag [object Function]
+Iterator.concat.length --c number:0
+Iterator.concat.name --c string:concat
+Iterator.from w-c fn
+Iterator.from proto Function.prototype ext true tag [object Function]
+Iterator.from.length --c number:1
+Iterator.from.name --c string:from
+Iterator.length --c number:0
+Iterator.name --c string:Iterator
+Iterator.prototype --- obj
+Iterator.prototype proto Object.prototype ext true tag [object Iterator]
+Iterator.prototype.Symbol(Symbol.dispose) w-c fn
+Iterator.prototype.Symbol(Symbol.dispose) proto Function.prototype ext true tag [object Function]
+Iterator.prototype.Symbol(Symbol.dispose).length --c number:0
+Iterator.prototype.Symbol(Symbol.dispose).name --c string:[Symbol.dispose]
+Iterator.prototype.Symbol(Symbol.iterator) w-c fn
+Iterator.prototype.Symbol(Symbol.iterator) proto Function.prototype ext true tag [object Function]
+Iterator.prototype.Symbol(Symbol.iterator).length --c number:0
+Iterator.prototype.Symbol(Symbol.iterator).name --c string:[Symbol.iterator]
+Iterator.prototype.Symbol(Symbol.toStringTag) --c get set
+Iterator.prototype.Symbol(Symbol.toStringTag)<get> proto Function.prototype ext true tag [object Function]
+Iterator.prototype.Symbol(Symbol.toStringTag)<get>.length --c number:0
+Iterator.prototype.Symbol(Symbol.toStringTag)<get>.name --c string:get [Symbol.toStringTag]
+Iterator.prototype.Symbol(Symbol.toStringTag)<set> proto Function.prototype ext true tag [object Function]
+Iterator.prototype.Symbol(Symbol.toStringTag)<set>.length --c number:1
+Iterator.prototype.Symbol(Symbol.toStringTag)<set>.name --c string:set [Symbol.toStringTag]
+Iterator.prototype.constructor --c get set
+Iterator.prototype.constructor<get> proto Function.prototype ext true tag [object Function]
+Iterator.prototype.constructor<get>.length --c number:0
+Iterator.prototype.constructor<get>.name --c string:get constructor
+Iterator.prototype.constructor<set> proto Function.prototype ext true tag [object Function]
+Iterator.prototype.constructor<set>.length --c number:1
+Iterator.prototype.constructor<set>.name --c string:set constructor
+Iterator.prototype.drop w-c fn
+Iterator.prototype.drop proto Function.prototype ext true tag [object Function]
+Iterator.prototype.drop.length --c number:1
+Iterator.prototype.drop.name --c string:drop
+Iterator.prototype.every w-c fn
+Iterator.prototype.every proto Function.prototype ext true tag [object Function]
+Iterator.prototype.every.length --c number:1
+Iterator.prototype.every.name --c string:every
+Iterator.prototype.filter w-c fn
+Iterator.prototype.filter proto Function.prototype ext true tag [object Function]
+Iterator.prototype.filter.length --c number:1
+Iterator.prototype.filter.name --c string:filter
+Iterator.prototype.find w-c fn
+Iterator.prototype.find proto Function.prototype ext true tag [object Function]
+Iterator.prototype.find.length --c number:1
+Iterator.prototype.find.name --c string:find
+Iterator.prototype.flatMap w-c fn
+Iterator.prototype.flatMap proto Function.prototype ext true tag [object Function]
+Iterator.prototype.flatMap.length --c number:1
+Iterator.prototype.flatMap.name --c string:flatMap
+Iterator.prototype.forEach w-c fn
+Iterator.prototype.forEach proto Function.prototype ext true tag [object Function]
+Iterator.prototype.forEach.length --c number:1
+Iterator.prototype.forEach.name --c string:forEach
+Iterator.prototype.map w-c fn
+Iterator.prototype.map proto Function.prototype ext true tag [object Function]
+Iterator.prototype.map.length --c number:1
+Iterator.prototype.map.name --c string:map
+Iterator.prototype.reduce w-c fn
+Iterator.prototype.reduce proto Function.prototype ext true tag [object Function]
+Iterator.prototype.reduce.length --c number:1
+Iterator.prototype.reduce.name --c string:reduce
+Iterator.prototype.some w-c fn
+Iterator.prototype.some proto Function.prototype ext true tag [object Function]
+Iterator.prototype.some.length --c number:1
+Iterator.prototype.some.name --c string:some
+Iterator.prototype.take w-c fn
+Iterator.prototype.take proto Function.prototype ext true tag [object Function]
+Iterator.prototype.take.length --c number:1
+Iterator.prototype.take.name --c string:take
+Iterator.prototype.toArray w-c fn
+Iterator.prototype.toArray proto Function.prototype ext true tag [object Function]
+Iterator.prototype.toArray.length --c number:0
+Iterator.prototype.toArray.name --c string:toArray
+JSON proto Object.prototype ext true tag [object JSON]
+JSON.Symbol(Symbol.toStringTag) --c string:JSON
+JSON.isRawJSON w-c fn
+JSON.isRawJSON proto Function.prototype ext true tag [object Function]
+JSON.isRawJSON.length --c number:1
+JSON.isRawJSON.name --c string:isRawJSON
+JSON.parse w-c fn
+JSON.parse proto Function.prototype ext true tag [object Function]
+JSON.parse.length --c number:2
+JSON.parse.name --c string:parse
+JSON.rawJSON w-c fn
+JSON.rawJSON proto Function.prototype ext true tag [object Function]
+JSON.rawJSON.length --c number:1
+JSON.rawJSON.name --c string:rawJSON
+JSON.stringify w-c fn
+JSON.stringify proto Function.prototype ext true tag [object Function]
+JSON.stringify.length --c number:3
+JSON.stringify.name --c string:stringify
+Map proto Function.prototype ext true tag [object Function]
+Map.Symbol(Symbol.species) --c get
+Map.Symbol(Symbol.species)<get> proto Function.prototype ext true tag [object Function]
+Map.Symbol(Symbol.species)<get>.length --c number:0
+Map.Symbol(Symbol.species)<get>.name --c string:get [Symbol.species]
+Map.groupBy w-c fn
+Map.groupBy proto Function.prototype ext true tag [object Function]
+Map.groupBy.length --c number:2
+Map.groupBy.name --c string:groupBy
+Map.length --c number:0
+Map.name --c string:Map
+Map.prototype --- obj
+Map.prototype proto Object.prototype ext true tag [object Map]
+Map.prototype.Symbol(Symbol.iterator) w-c fn
+Map.prototype.Symbol(Symbol.iterator) proto Function.prototype ext true tag [object Function]
+Map.prototype.Symbol(Symbol.iterator).length --c number:0
+Map.prototype.Symbol(Symbol.iterator).name --c string:entries
+Map.prototype.Symbol(Symbol.toStringTag) --c string:Map
+Map.prototype.clear w-c fn
+Map.prototype.clear proto Function.prototype ext true tag [object Function]
+Map.prototype.clear.length --c number:0
+Map.prototype.clear.name --c string:clear
+Map.prototype.constructor w-c fn
+Map.prototype.delete w-c fn
+Map.prototype.delete proto Function.prototype ext true tag [object Function]
+Map.prototype.delete.length --c number:1
+Map.prototype.delete.name --c string:delete
+Map.prototype.entries w-c fn
+Map.prototype.forEach w-c fn
+Map.prototype.forEach proto Function.prototype ext true tag [object Function]
+Map.prototype.forEach.length --c number:1
+Map.prototype.forEach.name --c string:forEach
+Map.prototype.get w-c fn
+Map.prototype.get proto Function.prototype ext true tag [object Function]
+Map.prototype.get.length --c number:1
+Map.prototype.get.name --c string:get
+Map.prototype.getOrInsert w-c fn
+Map.prototype.getOrInsert proto Function.prototype ext true tag [object Function]
+Map.prototype.getOrInsert.length --c number:2
+Map.prototype.getOrInsert.name --c string:getOrInsert
+Map.prototype.getOrInsertComputed w-c fn
+Map.prototype.getOrInsertComputed proto Function.prototype ext true tag [object Function]
+Map.prototype.getOrInsertComputed.length --c number:2
+Map.prototype.getOrInsertComputed.name --c string:getOrInsertComputed
+Map.prototype.has w-c fn
+Map.prototype.has proto Function.prototype ext true tag [object Function]
+Map.prototype.has.length --c number:1
+Map.prototype.has.name --c string:has
+Map.prototype.keys w-c fn
+Map.prototype.keys proto Function.prototype ext true tag [object Function]
+Map.prototype.keys.length --c number:0
+Map.prototype.keys.name --c string:keys
+Map.prototype.set w-c fn
+Map.prototype.set proto Function.prototype ext true tag [object Function]
+Map.prototype.set.length --c number:2
+Map.prototype.set.name --c string:set
+Map.prototype.size --c get
+Map.prototype.size<get> proto Function.prototype ext true tag [object Function]
+Map.prototype.size<get>.length --c number:0
+Map.prototype.size<get>.name --c string:get size
+Map.prototype.values w-c fn
+Map.prototype.values proto Function.prototype ext true tag [object Function]
+Map.prototype.values.length --c number:0
+Map.prototype.values.name --c string:values
+Math proto Object.prototype ext true tag [object Math]
+Math.E --- number:2.718281828459045
+Math.LN10 --- number:2.302585092994046
+Math.LN2 --- number:0.6931471805599453
+Math.LOG10E --- number:0.4342944819032518
+Math.LOG2E --- number:1.4426950408889634
+Math.PI --- number:3.141592653589793
+Math.SQRT1_2 --- number:0.7071067811865476
+Math.SQRT2 --- number:1.4142135623730951
+Math.Symbol(Symbol.toStringTag) --c string:Math
+Math.abs w-c fn
+Math.abs proto Function.prototype ext true tag [object Function]
+Math.abs.length --c number:1
+Math.abs.name --c string:abs
+Math.acos w-c fn
+Math.acos proto Function.prototype ext true tag [object Function]
+Math.acos.length --c number:1
+Math.acos.name --c string:acos
+Math.acosh w-c fn
+Math.acosh proto Function.prototype ext true tag [object Function]
+Math.acosh.length --c number:1
+Math.acosh.name --c string:acosh
+Math.asin w-c fn
+Math.asin proto Function.prototype ext true tag [object Function]
+Math.asin.length --c number:1
+Math.asin.name --c string:asin
+Math.asinh w-c fn
+Math.asinh proto Function.prototype ext true tag [object Function]
+Math.asinh.length --c number:1
+Math.asinh.name --c string:asinh
+Math.atan w-c fn
+Math.atan proto Function.prototype ext true tag [object Function]
+Math.atan.length --c number:1
+Math.atan.name --c string:atan
+Math.atan2 w-c fn
+Math.atan2 proto Function.prototype ext true tag [object Function]
+Math.atan2.length --c number:2
+Math.atan2.name --c string:atan2
+Math.atanh w-c fn
+Math.atanh proto Function.prototype ext true tag [object Function]
+Math.atanh.length --c number:1
+Math.atanh.name --c string:atanh
+Math.cbrt w-c fn
+Math.cbrt proto Function.prototype ext true tag [object Function]
+Math.cbrt.length --c number:1
+Math.cbrt.name --c string:cbrt
+Math.ceil w-c fn
+Math.ceil proto Function.prototype ext true tag [object Function]
+Math.ceil.length --c number:1
+Math.ceil.name --c string:ceil
+Math.clz32 w-c fn
+Math.clz32 proto Function.prototype ext true tag [object Function]
+Math.clz32.length --c number:1
+Math.clz32.name --c string:clz32
+Math.cos w-c fn
+Math.cos proto Function.prototype ext true tag [object Function]
+Math.cos.length --c number:1
+Math.cos.name --c string:cos
+Math.cosh w-c fn
+Math.cosh proto Function.prototype ext true tag [object Function]
+Math.cosh.length --c number:1
+Math.cosh.name --c string:cosh
+Math.exp w-c fn
+Math.exp proto Function.prototype ext true tag [object Function]
+Math.exp.length --c number:1
+Math.exp.name --c string:exp
+Math.expm1 w-c fn
+Math.expm1 proto Function.prototype ext true tag [object Function]
+Math.expm1.length --c number:1
+Math.expm1.name --c string:expm1
+Math.f16round w-c fn
+Math.f16round proto Function.prototype ext true tag [object Function]
+Math.f16round.length --c number:1
+Math.f16round.name --c string:f16round
+Math.floor w-c fn
+Math.floor proto Function.prototype ext true tag [object Function]
+Math.floor.length --c number:1
+Math.floor.name --c string:floor
+Math.fround w-c fn
+Math.fround proto Function.prototype ext true tag [object Function]
+Math.fround.length --c number:1
+Math.fround.name --c string:fround
+Math.hypot w-c fn
+Math.hypot proto Function.prototype ext true tag [object Function]
+Math.hypot.length --c number:2
+Math.hypot.name --c string:hypot
+Math.imul w-c fn
+Math.imul proto Function.prototype ext true tag [object Function]
+Math.imul.length --c number:2
+Math.imul.name --c string:imul
+Math.log w-c fn
+Math.log proto Function.prototype ext true tag [object Function]
+Math.log.length --c number:1
+Math.log.name --c string:log
+Math.log10 w-c fn
+Math.log10 proto Function.prototype ext true tag [object Function]
+Math.log10.length --c number:1
+Math.log10.name --c string:log10
+Math.log1p w-c fn
+Math.log1p proto Function.prototype ext true tag [object Function]
+Math.log1p.length --c number:1
+Math.log1p.name --c string:log1p
+Math.log2 w-c fn
+Math.log2 proto Function.prototype ext true tag [object Function]
+Math.log2.length --c number:1
+Math.log2.name --c string:log2
+Math.max w-c fn
+Math.max proto Function.prototype ext true tag [object Function]
+Math.max.length --c number:2
+Math.max.name --c string:max
+Math.min w-c fn
+Math.min proto Function.prototype ext true tag [object Function]
+Math.min.length --c number:2
+Math.min.name --c string:min
+Math.pow w-c fn
+Math.pow proto Function.prototype ext true tag [object Function]
+Math.pow.length --c number:2
+Math.pow.name --c string:pow
+Math.random w-c fn
+Math.random proto Function.prototype ext true tag [object Function]
+Math.random.length --c number:0
+Math.random.name --c string:random
+Math.round w-c fn
+Math.round proto Function.prototype ext true tag [object Function]
+Math.round.length --c number:1
+Math.round.name --c string:round
+Math.sign w-c fn
+Math.sign proto Function.prototype ext true tag [object Function]
+Math.sign.length --c number:1
+Math.sign.name --c string:sign
+Math.sin w-c fn
+Math.sin proto Function.prototype ext true tag [object Function]
+Math.sin.length --c number:1
+Math.sin.name --c string:sin
+Math.sinh w-c fn
+Math.sinh proto Function.prototype ext true tag [object Function]
+Math.sinh.length --c number:1
+Math.sinh.name --c string:sinh
+Math.sqrt w-c fn
+Math.sqrt proto Function.prototype ext true tag [object Function]
+Math.sqrt.length --c number:1
+Math.sqrt.name --c string:sqrt
+Math.tan w-c fn
+Math.tan proto Function.prototype ext true tag [object Function]
+Math.tan.length --c number:1
+Math.tan.name --c string:tan
+Math.tanh w-c fn
+Math.tanh proto Function.prototype ext true tag [object Function]
+Math.tanh.length --c number:1
+Math.tanh.name --c string:tanh
+Math.trunc w-c fn
+Math.trunc proto Function.prototype ext true tag [object Function]
+Math.trunc.length --c number:1
+Math.trunc.name --c string:trunc
+Number proto Function.prototype ext true tag [object Function]
+Number.EPSILON --- number:2.220446049250313e-16
+Number.MAX_SAFE_INTEGER --- number:9007199254740991
+Number.MAX_VALUE --- number:1.7976931348623157e+308
+Number.MIN_SAFE_INTEGER --- number:-9007199254740991
+Number.MIN_VALUE --- number:5e-324
+Number.NEGATIVE_INFINITY --- number:-Infinity
+Number.NaN --- number:NaN
+Number.POSITIVE_INFINITY --- number:Infinity
+Number.isFinite w-c fn
+Number.isFinite proto Function.prototype ext true tag [object Function]
+Number.isFinite.length --c number:1
+Number.isFinite.name --c string:isFinite
+Number.isInteger w-c fn
+Number.isInteger proto Function.prototype ext true tag [object Function]
+Number.isInteger.length --c number:1
+Number.isInteger.name --c string:isInteger
+Number.isNaN w-c fn
+Number.isNaN proto Function.prototype ext true tag [object Function]
+Number.isNaN.length --c number:1
+Number.isNaN.name --c string:isNaN
+Number.isSafeInteger w-c fn
+Number.isSafeInteger proto Function.prototype ext true tag [object Function]
+Number.isSafeInteger.length --c number:1
+Number.isSafeInteger.name --c string:isSafeInteger
+Number.length --c number:1
+Number.name --c string:Number
+Number.parseFloat w-c fn
+Number.parseFloat proto Function.prototype ext true tag [object Function]
+Number.parseFloat.length --c number:1
+Number.parseFloat.name --c string:parseFloat
+Number.parseInt w-c fn
+Number.parseInt proto Function.prototype ext true tag [object Function]
+Number.parseInt.length --c number:2
+Number.parseInt.name --c string:parseInt
+Number.prototype --- obj
+Number.prototype proto Object.prototype ext true tag [object Number]
+Number.prototype.constructor w-c fn
+Number.prototype.toExponential w-c fn
+Number.prototype.toExponential proto Function.prototype ext true tag [object Function]
+Number.prototype.toExponential.length --c number:1
+Number.prototype.toExponential.name --c string:toExponential
+Number.prototype.toFixed w-c fn
+Number.prototype.toFixed proto Function.prototype ext true tag [object Function]
+Number.prototype.toFixed.length --c number:1
+Number.prototype.toFixed.name --c string:toFixed
+Number.prototype.toLocaleString w-c fn
+Number.prototype.toLocaleString proto Function.prototype ext true tag [object Function]
+Number.prototype.toLocaleString.length --c number:0
+Number.prototype.toLocaleString.name --c string:toLocaleString
+Number.prototype.toPrecision w-c fn
+Number.prototype.toPrecision proto Function.prototype ext true tag [object Function]
+Number.prototype.toPrecision.length --c number:1
+Number.prototype.toPrecision.name --c string:toPrecision
+Number.prototype.toString w-c fn
+Number.prototype.toString proto Function.prototype ext true tag [object Function]
+Number.prototype.toString.length --c number:1
+Number.prototype.toString.name --c string:toString
+Number.prototype.valueOf w-c fn
+Number.prototype.valueOf proto Function.prototype ext true tag [object Function]
+Number.prototype.valueOf.length --c number:0
+Number.prototype.valueOf.name --c string:valueOf
+Promise proto Function.prototype ext true tag [object Function]
+Promise.Symbol(Symbol.species) --c get
+Promise.Symbol(Symbol.species)<get> proto Function.prototype ext true tag [object Function]
+Promise.Symbol(Symbol.species)<get>.length --c number:0
+Promise.Symbol(Symbol.species)<get>.name --c string:get [Symbol.species]
+Promise.all w-c fn
+Promise.all proto Function.prototype ext true tag [object Function]
+Promise.all.length --c number:1
+Promise.all.name --c string:all
+Promise.allSettled w-c fn
+Promise.allSettled proto Function.prototype ext true tag [object Function]
+Promise.allSettled.length --c number:1
+Promise.allSettled.name --c string:allSettled
+Promise.any w-c fn
+Promise.any proto Function.prototype ext true tag [object Function]
+Promise.any.length --c number:1
+Promise.any.name --c string:any
+Promise.length --c number:1
+Promise.name --c string:Promise
+Promise.prototype --- obj
+Promise.prototype proto Object.prototype ext true tag [object Promise]
+Promise.prototype.Symbol(Symbol.toStringTag) --c string:Promise
+Promise.prototype.catch w-c fn
+Promise.prototype.catch proto Function.prototype ext true tag [object Function]
+Promise.prototype.catch.length --c number:1
+Promise.prototype.catch.name --c string:catch
+Promise.prototype.constructor w-c fn
+Promise.prototype.finally w-c fn
+Promise.prototype.finally proto Function.prototype ext true tag [object Function]
+Promise.prototype.finally.length --c number:1
+Promise.prototype.finally.name --c string:finally
+Promise.prototype.then w-c fn
+Promise.prototype.then proto Function.prototype ext true tag [object Function]
+Promise.prototype.then.length --c number:2
+Promise.prototype.then.name --c string:then
+Promise.race w-c fn
+Promise.race proto Function.prototype ext true tag [object Function]
+Promise.race.length --c number:1
+Promise.race.name --c string:race
+Promise.reject w-c fn
+Promise.reject proto Function.prototype ext true tag [object Function]
+Promise.reject.length --c number:1
+Promise.reject.name --c string:reject
+Promise.resolve w-c fn
+Promise.resolve proto Function.prototype ext true tag [object Function]
+Promise.resolve.length --c number:1
+Promise.resolve.name --c string:resolve
+Promise.try w-c fn
+Promise.try proto Function.prototype ext true tag [object Function]
+Promise.try.length --c number:1
+Promise.try.name --c string:try
+Promise.withResolvers w-c fn
+Promise.withResolvers proto Function.prototype ext true tag [object Function]
+Promise.withResolvers.length --c number:0
+Promise.withResolvers.name --c string:withResolvers
+Proxy proto Function.prototype ext true tag [object Function]
+Proxy.length --c number:2
+Proxy.name --c string:Proxy
+Proxy.revocable w-c fn
+Proxy.revocable proto Function.prototype ext true tag [object Function]
+Proxy.revocable.length --c number:2
+Proxy.revocable.name --c string:revocable
+RangeError proto Error ext true tag [object Function]
+RangeError.length --c number:1
+RangeError.name --c string:RangeError
+RangeError.prototype --- obj
+RangeError.prototype proto Error.prototype ext true tag [object Object]
+RangeError.prototype.constructor w-c fn
+RangeError.prototype.message w-c string:
+RangeError.prototype.name w-c string:RangeError
+Reflect proto Object.prototype ext true tag [object Reflect]
+Reflect.Symbol(Symbol.toStringTag) --c string:Reflect
+Reflect.apply w-c fn
+Reflect.apply proto Function.prototype ext true tag [object Function]
+Reflect.apply.length --c number:3
+Reflect.apply.name --c string:apply
+Reflect.construct w-c fn
+Reflect.construct proto Function.prototype ext true tag [object Function]
+Reflect.construct.length --c number:2
+Reflect.construct.name --c string:construct
+Reflect.defineProperty w-c fn
+Reflect.defineProperty proto Function.prototype ext true tag [object Function]
+Reflect.defineProperty.length --c number:3
+Reflect.defineProperty.name --c string:defineProperty
+Reflect.deleteProperty w-c fn
+Reflect.deleteProperty proto Function.prototype ext true tag [object Function]
+Reflect.deleteProperty.length --c number:2
+Reflect.deleteProperty.name --c string:deleteProperty
+Reflect.get w-c fn
+Reflect.get proto Function.prototype ext true tag [object Function]
+Reflect.get.length --c number:2
+Reflect.get.name --c string:get
+Reflect.getOwnPropertyDescriptor w-c fn
+Reflect.getOwnPropertyDescriptor proto Function.prototype ext true tag [object Function]
+Reflect.getOwnPropertyDescriptor.length --c number:2
+Reflect.getOwnPropertyDescriptor.name --c string:getOwnPropertyDescriptor
+Reflect.getPrototypeOf w-c fn
+Reflect.getPrototypeOf proto Function.prototype ext true tag [object Function]
+Reflect.getPrototypeOf.length --c number:1
+Reflect.getPrototypeOf.name --c string:getPrototypeOf
+Reflect.has w-c fn
+Reflect.has proto Function.prototype ext true tag [object Function]
+Reflect.has.length --c number:2
+Reflect.has.name --c string:has
+Reflect.isExtensible w-c fn
+Reflect.isExtensible proto Function.prototype ext true tag [object Function]
+Reflect.isExtensible.length --c number:1
+Reflect.isExtensible.name --c string:isExtensible
+Reflect.ownKeys w-c fn
+Reflect.ownKeys proto Function.prototype ext true tag [object Function]
+Reflect.ownKeys.length --c number:1
+Reflect.ownKeys.name --c string:ownKeys
+Reflect.preventExtensions w-c fn
+Reflect.preventExtensions proto Function.prototype ext true tag [object Function]
+Reflect.preventExtensions.length --c number:1
+Reflect.preventExtensions.name --c string:preventExtensions
+Reflect.set w-c fn
+Reflect.set proto Function.prototype ext true tag [object Function]
+Reflect.set.length --c number:3
+Reflect.set.name --c string:set
+Reflect.setPrototypeOf w-c fn
+Reflect.setPrototypeOf proto Function.prototype ext true tag [object Function]
+Reflect.setPrototypeOf.length --c number:2
+Reflect.setPrototypeOf.name --c string:setPrototypeOf
+RegExp proto Function.prototype ext true tag [object Function]
+RegExp.$& --c get set
+RegExp.$&<get> proto Function.prototype ext true tag [object Function]
+RegExp.$&<get>.length --c number:0
+RegExp.$&<get>.name --c string:get $&
+RegExp.$&<set> proto Function.prototype ext true tag [object Function]
+RegExp.$&<set>.length --c number:1
+RegExp.$&<set>.name --c string:set $&
+RegExp.$' --c get set
+RegExp.$'<get> proto Function.prototype ext true tag [object Function]
+RegExp.$'<get>.length --c number:0
+RegExp.$'<get>.name --c string:get $'
+RegExp.$'<set> proto Function.prototype ext true tag [object Function]
+RegExp.$'<set>.length --c number:1
+RegExp.$'<set>.name --c string:set $'
+RegExp.$+ --c get set
+RegExp.$+<get> proto Function.prototype ext true tag [object Function]
+RegExp.$+<get>.length --c number:0
+RegExp.$+<get>.name --c string:get $+
+RegExp.$+<set> proto Function.prototype ext true tag [object Function]
+RegExp.$+<set>.length --c number:1
+RegExp.$+<set>.name --c string:set $+
+RegExp.$1 --c get set
+RegExp.$1<get> proto Function.prototype ext true tag [object Function]
+RegExp.$1<get>.length --c number:0
+RegExp.$1<get>.name --c string:get $1
+RegExp.$1<set> proto Function.prototype ext true tag [object Function]
+RegExp.$1<set>.length --c number:1
+RegExp.$1<set>.name --c string:set $1
+RegExp.$2 --c get set
+RegExp.$2<get> proto Function.prototype ext true tag [object Function]
+RegExp.$2<get>.length --c number:0
+RegExp.$2<get>.name --c string:get $2
+RegExp.$2<set> proto Function.prototype ext true tag [object Function]
+RegExp.$2<set>.length --c number:1
+RegExp.$2<set>.name --c string:set $2
+RegExp.$3 --c get set
+RegExp.$3<get> proto Function.prototype ext true tag [object Function]
+RegExp.$3<get>.length --c number:0
+RegExp.$3<get>.name --c string:get $3
+RegExp.$3<set> proto Function.prototype ext true tag [object Function]
+RegExp.$3<set>.length --c number:1
+RegExp.$3<set>.name --c string:set $3
+RegExp.$4 --c get set
+RegExp.$4<get> proto Function.prototype ext true tag [object Function]
+RegExp.$4<get>.length --c number:0
+RegExp.$4<get>.name --c string:get $4
+RegExp.$4<set> proto Function.prototype ext true tag [object Function]
+RegExp.$4<set>.length --c number:1
+RegExp.$4<set>.name --c string:set $4
+RegExp.$5 --c get set
+RegExp.$5<get> proto Function.prototype ext true tag [object Function]
+RegExp.$5<get>.length --c number:0
+RegExp.$5<get>.name --c string:get $5
+RegExp.$5<set> proto Function.prototype ext true tag [object Function]
+RegExp.$5<set>.length --c number:1
+RegExp.$5<set>.name --c string:set $5
+RegExp.$6 --c get set
+RegExp.$6<get> proto Function.prototype ext true tag [object Function]
+RegExp.$6<get>.length --c number:0
+RegExp.$6<get>.name --c string:get $6
+RegExp.$6<set> proto Function.prototype ext true tag [object Function]
+RegExp.$6<set>.length --c number:1
+RegExp.$6<set>.name --c string:set $6
+RegExp.$7 --c get set
+RegExp.$7<get> proto Function.prototype ext true tag [object Function]
+RegExp.$7<get>.length --c number:0
+RegExp.$7<get>.name --c string:get $7
+RegExp.$7<set> proto Function.prototype ext true tag [object Function]
+RegExp.$7<set>.length --c number:1
+RegExp.$7<set>.name --c string:set $7
+RegExp.$8 --c get set
+RegExp.$8<get> proto Function.prototype ext true tag [object Function]
+RegExp.$8<get>.length --c number:0
+RegExp.$8<get>.name --c string:get $8
+RegExp.$8<set> proto Function.prototype ext true tag [object Function]
+RegExp.$8<set>.length --c number:1
+RegExp.$8<set>.name --c string:set $8
+RegExp.$9 --c get set
+RegExp.$9<get> proto Function.prototype ext true tag [object Function]
+RegExp.$9<get>.length --c number:0
+RegExp.$9<get>.name --c string:get $9
+RegExp.$9<set> proto Function.prototype ext true tag [object Function]
+RegExp.$9<set>.length --c number:1
+RegExp.$9<set>.name --c string:set $9
+RegExp.$_ --c get set
+RegExp.$_<get> proto Function.prototype ext true tag [object Function]
+RegExp.$_<get>.length --c number:0
+RegExp.$_<get>.name --c string:get $_
+RegExp.$_<set> proto Function.prototype ext true tag [object Function]
+RegExp.$_<set>.length --c number:1
+RegExp.$_<set>.name --c string:set $_
+RegExp.$` --c get set
+RegExp.$`<get> proto Function.prototype ext true tag [object Function]
+RegExp.$`<get>.length --c number:0
+RegExp.$`<get>.name --c string:get $`
+RegExp.$`<set> proto Function.prototype ext true tag [object Function]
+RegExp.$`<set>.length --c number:1
+RegExp.$`<set>.name --c string:set $`
+RegExp.Symbol(Symbol.species) --c get
+RegExp.Symbol(Symbol.species)<get> proto Function.prototype ext true tag [object Function]
+RegExp.Symbol(Symbol.species)<get>.length --c number:0
+RegExp.Symbol(Symbol.species)<get>.name --c string:get [Symbol.species]
+RegExp.escape w-c fn
+RegExp.escape proto Function.prototype ext true tag [object Function]
+RegExp.escape.length --c number:1
+RegExp.escape.name --c string:escape
+RegExp.input --c get set
+RegExp.input<get> proto Function.prototype ext true tag [object Function]
+RegExp.input<get>.length --c number:0
+RegExp.input<get>.name --c string:get input
+RegExp.input<set> proto Function.prototype ext true tag [object Function]
+RegExp.input<set>.length --c number:1
+RegExp.input<set>.name --c string:set input
+RegExp.lastMatch --c get set
+RegExp.lastMatch<get> proto Function.prototype ext true tag [object Function]
+RegExp.lastMatch<get>.length --c number:0
+RegExp.lastMatch<get>.name --c string:get lastMatch
+RegExp.lastMatch<set> proto Function.prototype ext true tag [object Function]
+RegExp.lastMatch<set>.length --c number:1
+RegExp.lastMatch<set>.name --c string:set lastMatch
+RegExp.lastParen --c get set
+RegExp.lastParen<get> proto Function.prototype ext true tag [object Function]
+RegExp.lastParen<get>.length --c number:0
+RegExp.lastParen<get>.name --c string:get lastParen
+RegExp.lastParen<set> proto Function.prototype ext true tag [object Function]
+RegExp.lastParen<set>.length --c number:1
+RegExp.lastParen<set>.name --c string:set lastParen
+RegExp.leftContext --c get set
+RegExp.leftContext<get> proto Function.prototype ext true tag [object Function]
+RegExp.leftContext<get>.length --c number:0
+RegExp.leftContext<get>.name --c string:get leftContext
+RegExp.leftContext<set> proto Function.prototype ext true tag [object Function]
+RegExp.leftContext<set>.length --c number:1
+RegExp.leftContext<set>.name --c string:set leftContext
+RegExp.length --c number:2
+RegExp.name --c string:RegExp
+RegExp.prototype --- obj
+RegExp.prototype proto Object.prototype ext true tag [object Object]
+RegExp.prototype.Symbol(Symbol.match) w-c fn
+RegExp.prototype.Symbol(Symbol.match) proto Function.prototype ext true tag [object Function]
+RegExp.prototype.Symbol(Symbol.match).length --c number:1
+RegExp.prototype.Symbol(Symbol.match).name --c string:[Symbol.match]
+RegExp.prototype.Symbol(Symbol.matchAll) w-c fn
+RegExp.prototype.Symbol(Symbol.matchAll) proto Function.prototype ext true tag [object Function]
+RegExp.prototype.Symbol(Symbol.matchAll).length --c number:1
+RegExp.prototype.Symbol(Symbol.matchAll).name --c string:[Symbol.matchAll]
+RegExp.prototype.Symbol(Symbol.replace) w-c fn
+RegExp.prototype.Symbol(Symbol.replace) proto Function.prototype ext true tag [object Function]
+RegExp.prototype.Symbol(Symbol.replace).length --c number:2
+RegExp.prototype.Symbol(Symbol.replace).name --c string:[Symbol.replace]
+RegExp.prototype.Symbol(Symbol.search) w-c fn
+RegExp.prototype.Symbol(Symbol.search) proto Function.prototype ext true tag [object Function]
+RegExp.prototype.Symbol(Symbol.search).length --c number:1
+RegExp.prototype.Symbol(Symbol.search).name --c string:[Symbol.search]
+RegExp.prototype.Symbol(Symbol.split) w-c fn
+RegExp.prototype.Symbol(Symbol.split) proto Function.prototype ext true tag [object Function]
+RegExp.prototype.Symbol(Symbol.split).length --c number:2
+RegExp.prototype.Symbol(Symbol.split).name --c string:[Symbol.split]
+RegExp.prototype.compile w-c fn
+RegExp.prototype.compile proto Function.prototype ext true tag [object Function]
+RegExp.prototype.compile.length --c number:2
+RegExp.prototype.compile.name --c string:compile
+RegExp.prototype.constructor w-c fn
+RegExp.prototype.dotAll --c get
+RegExp.prototype.dotAll<get> proto Function.prototype ext true tag [object Function]
+RegExp.prototype.dotAll<get>.length --c number:0
+RegExp.prototype.dotAll<get>.name --c string:get dotAll
+RegExp.prototype.exec w-c fn
+RegExp.prototype.exec proto Function.prototype ext true tag [object Function]
+RegExp.prototype.exec.length --c number:1
+RegExp.prototype.exec.name --c string:exec
+RegExp.prototype.flags --c get
+RegExp.prototype.flags<get> proto Function.prototype ext true tag [object Function]
+RegExp.prototype.flags<get>.length --c number:0
+RegExp.prototype.flags<get>.name --c string:get flags
+RegExp.prototype.global --c get
+RegExp.prototype.global<get> proto Function.prototype ext true tag [object Function]
+RegExp.prototype.global<get>.length --c number:0
+RegExp.prototype.global<get>.name --c string:get global
+RegExp.prototype.hasIndices --c get
+RegExp.prototype.hasIndices<get> proto Function.prototype ext true tag [object Function]
+RegExp.prototype.hasIndices<get>.length --c number:0
+RegExp.prototype.hasIndices<get>.name --c string:get hasIndices
+RegExp.prototype.ignoreCase --c get
+RegExp.prototype.ignoreCase<get> proto Function.prototype ext true tag [object Function]
+RegExp.prototype.ignoreCase<get>.length --c number:0
+RegExp.prototype.ignoreCase<get>.name --c string:get ignoreCase
+RegExp.prototype.multiline --c get
+RegExp.prototype.multiline<get> proto Function.prototype ext true tag [object Function]
+RegExp.prototype.multiline<get>.length --c number:0
+RegExp.prototype.multiline<get>.name --c string:get multiline
+RegExp.prototype.source --c get
+RegExp.prototype.source<get> proto Function.prototype ext true tag [object Function]
+RegExp.prototype.source<get>.length --c number:0
+RegExp.prototype.source<get>.name --c string:get source
+RegExp.prototype.sticky --c get
+RegExp.prototype.sticky<get> proto Function.prototype ext true tag [object Function]
+RegExp.prototype.sticky<get>.length --c number:0
+RegExp.prototype.sticky<get>.name --c string:get sticky
+RegExp.prototype.test w-c fn
+RegExp.prototype.test proto Function.prototype ext true tag [object Function]
+RegExp.prototype.test.length --c number:1
+RegExp.prototype.test.name --c string:test
+RegExp.prototype.toString w-c fn
+RegExp.prototype.toString proto Function.prototype ext true tag [object Function]
+RegExp.prototype.toString.length --c number:0
+RegExp.prototype.toString.name --c string:toString
+RegExp.prototype.unicode --c get
+RegExp.prototype.unicode<get> proto Function.prototype ext true tag [object Function]
+RegExp.prototype.unicode<get>.length --c number:0
+RegExp.prototype.unicode<get>.name --c string:get unicode
+RegExp.prototype.unicodeSets --c get
+RegExp.prototype.unicodeSets<get> proto Function.prototype ext true tag [object Function]
+RegExp.prototype.unicodeSets<get>.length --c number:0
+RegExp.prototype.unicodeSets<get>.name --c string:get unicodeSets
+RegExp.rightContext --c get set
+RegExp.rightContext<get> proto Function.prototype ext true tag [object Function]
+RegExp.rightContext<get>.length --c number:0
+RegExp.rightContext<get>.name --c string:get rightContext
+RegExp.rightContext<set> proto Function.prototype ext true tag [object Function]
+RegExp.rightContext<set>.length --c number:1
+RegExp.rightContext<set>.name --c string:set rightContext
+Set proto Function.prototype ext true tag [object Function]
+Set.Symbol(Symbol.species) --c get
+Set.Symbol(Symbol.species)<get> proto Function.prototype ext true tag [object Function]
+Set.Symbol(Symbol.species)<get>.length --c number:0
+Set.Symbol(Symbol.species)<get>.name --c string:get [Symbol.species]
+Set.length --c number:0
+Set.name --c string:Set
+Set.prototype --- obj
+Set.prototype proto Object.prototype ext true tag [object Set]
+Set.prototype.Symbol(Symbol.iterator) w-c fn
+Set.prototype.Symbol(Symbol.iterator) proto Function.prototype ext true tag [object Function]
+Set.prototype.Symbol(Symbol.iterator).length --c number:0
+Set.prototype.Symbol(Symbol.iterator).name --c string:values
+Set.prototype.Symbol(Symbol.toStringTag) --c string:Set
+Set.prototype.add w-c fn
+Set.prototype.add proto Function.prototype ext true tag [object Function]
+Set.prototype.add.length --c number:1
+Set.prototype.add.name --c string:add
+Set.prototype.clear w-c fn
+Set.prototype.clear proto Function.prototype ext true tag [object Function]
+Set.prototype.clear.length --c number:0
+Set.prototype.clear.name --c string:clear
+Set.prototype.constructor w-c fn
+Set.prototype.delete w-c fn
+Set.prototype.delete proto Function.prototype ext true tag [object Function]
+Set.prototype.delete.length --c number:1
+Set.prototype.delete.name --c string:delete
+Set.prototype.difference w-c fn
+Set.prototype.difference proto Function.prototype ext true tag [object Function]
+Set.prototype.difference.length --c number:1
+Set.prototype.difference.name --c string:difference
+Set.prototype.entries w-c fn
+Set.prototype.entries proto Function.prototype ext true tag [object Function]
+Set.prototype.entries.length --c number:0
+Set.prototype.entries.name --c string:entries
+Set.prototype.forEach w-c fn
+Set.prototype.forEach proto Function.prototype ext true tag [object Function]
+Set.prototype.forEach.length --c number:1
+Set.prototype.forEach.name --c string:forEach
+Set.prototype.has w-c fn
+Set.prototype.has proto Function.prototype ext true tag [object Function]
+Set.prototype.has.length --c number:1
+Set.prototype.has.name --c string:has
+Set.prototype.intersection w-c fn
+Set.prototype.intersection proto Function.prototype ext true tag [object Function]
+Set.prototype.intersection.length --c number:1
+Set.prototype.intersection.name --c string:intersection
+Set.prototype.isDisjointFrom w-c fn
+Set.prototype.isDisjointFrom proto Function.prototype ext true tag [object Function]
+Set.prototype.isDisjointFrom.length --c number:1
+Set.prototype.isDisjointFrom.name --c string:isDisjointFrom
+Set.prototype.isSubsetOf w-c fn
+Set.prototype.isSubsetOf proto Function.prototype ext true tag [object Function]
+Set.prototype.isSubsetOf.length --c number:1
+Set.prototype.isSubsetOf.name --c string:isSubsetOf
+Set.prototype.isSupersetOf w-c fn
+Set.prototype.isSupersetOf proto Function.prototype ext true tag [object Function]
+Set.prototype.isSupersetOf.length --c number:1
+Set.prototype.isSupersetOf.name --c string:isSupersetOf
+Set.prototype.keys w-c fn
+Set.prototype.size --c get
+Set.prototype.size<get> proto Function.prototype ext true tag [object Function]
+Set.prototype.size<get>.length --c number:0
+Set.prototype.size<get>.name --c string:get size
+Set.prototype.symmetricDifference w-c fn
+Set.prototype.symmetricDifference proto Function.prototype ext true tag [object Function]
+Set.prototype.symmetricDifference.length --c number:1
+Set.prototype.symmetricDifference.name --c string:symmetricDifference
+Set.prototype.union w-c fn
+Set.prototype.union proto Function.prototype ext true tag [object Function]
+Set.prototype.union.length --c number:1
+Set.prototype.union.name --c string:union
+Set.prototype.values w-c fn
+SharedArrayBuffer proto Function.prototype ext true tag [object Function]
+SharedArrayBuffer.Symbol(Symbol.species) --c get
+SharedArrayBuffer.Symbol(Symbol.species)<get> proto Function.prototype ext true tag [object Function]
+SharedArrayBuffer.Symbol(Symbol.species)<get>.length --c number:0
+SharedArrayBuffer.Symbol(Symbol.species)<get>.name --c string:get [Symbol.species]
+SharedArrayBuffer.length --c number:1
+SharedArrayBuffer.name --c string:SharedArrayBuffer
+SharedArrayBuffer.prototype --- obj
+SharedArrayBuffer.prototype proto Object.prototype ext true tag [object SharedArrayBuffer]
+SharedArrayBuffer.prototype.Symbol(Symbol.toStringTag) --c string:SharedArrayBuffer
+SharedArrayBuffer.prototype.byteLength --c get
+SharedArrayBuffer.prototype.byteLength<get> proto Function.prototype ext true tag [object Function]
+SharedArrayBuffer.prototype.byteLength<get>.length --c number:0
+SharedArrayBuffer.prototype.byteLength<get>.name --c string:get byteLength
+SharedArrayBuffer.prototype.constructor w-c fn
+SharedArrayBuffer.prototype.grow w-c fn
+SharedArrayBuffer.prototype.grow proto Function.prototype ext true tag [object Function]
+SharedArrayBuffer.prototype.grow.length --c number:1
+SharedArrayBuffer.prototype.grow.name --c string:grow
+SharedArrayBuffer.prototype.growable --c get
+SharedArrayBuffer.prototype.growable<get> proto Function.prototype ext true tag [object Function]
+SharedArrayBuffer.prototype.growable<get>.length --c number:0
+SharedArrayBuffer.prototype.growable<get>.name --c string:get growable
+SharedArrayBuffer.prototype.maxByteLength --c get
+SharedArrayBuffer.prototype.maxByteLength<get> proto Function.prototype ext true tag [object Function]
+SharedArrayBuffer.prototype.maxByteLength<get>.length --c number:0
+SharedArrayBuffer.prototype.maxByteLength<get>.name --c string:get maxByteLength
+SharedArrayBuffer.prototype.slice w-c fn
+SharedArrayBuffer.prototype.slice proto Function.prototype ext true tag [object Function]
+SharedArrayBuffer.prototype.slice.length --c number:2
+SharedArrayBuffer.prototype.slice.name --c string:slice
+String proto Function.prototype ext true tag [object Function]
+String.fromCharCode w-c fn
+String.fromCharCode proto Function.prototype ext true tag [object Function]
+String.fromCharCode.length --c number:1
+String.fromCharCode.name --c string:fromCharCode
+String.fromCodePoint w-c fn
+String.fromCodePoint proto Function.prototype ext true tag [object Function]
+String.fromCodePoint.length --c number:1
+String.fromCodePoint.name --c string:fromCodePoint
+String.length --c number:1
+String.name --c string:String
+String.prototype --- obj
+String.prototype proto Object.prototype ext true tag [object String]
+String.prototype.Symbol(Symbol.iterator) w-c fn
+String.prototype.Symbol(Symbol.iterator) proto Function.prototype ext true tag [object Function]
+String.prototype.Symbol(Symbol.iterator).length --c number:0
+String.prototype.Symbol(Symbol.iterator).name --c string:[Symbol.iterator]
+String.prototype.anchor w-c fn
+String.prototype.anchor proto Function.prototype ext true tag [object Function]
+String.prototype.anchor.length --c number:1
+String.prototype.anchor.name --c string:anchor
+String.prototype.at w-c fn
+String.prototype.at proto Function.prototype ext true tag [object Function]
+String.prototype.at.length --c number:1
+String.prototype.at.name --c string:at
+String.prototype.big w-c fn
+String.prototype.big proto Function.prototype ext true tag [object Function]
+String.prototype.big.length --c number:0
+String.prototype.big.name --c string:big
+String.prototype.blink w-c fn
+String.prototype.blink proto Function.prototype ext true tag [object Function]
+String.prototype.blink.length --c number:0
+String.prototype.blink.name --c string:blink
+String.prototype.bold w-c fn
+String.prototype.bold proto Function.prototype ext true tag [object Function]
+String.prototype.bold.length --c number:0
+String.prototype.bold.name --c string:bold
+String.prototype.charAt w-c fn
+String.prototype.charAt proto Function.prototype ext true tag [object Function]
+String.prototype.charAt.length --c number:1
+String.prototype.charAt.name --c string:charAt
+String.prototype.charCodeAt w-c fn
+String.prototype.charCodeAt proto Function.prototype ext true tag [object Function]
+String.prototype.charCodeAt.length --c number:1
+String.prototype.charCodeAt.name --c string:charCodeAt
+String.prototype.codePointAt w-c fn
+String.prototype.codePointAt proto Function.prototype ext true tag [object Function]
+String.prototype.codePointAt.length --c number:1
+String.prototype.codePointAt.name --c string:codePointAt
+String.prototype.concat w-c fn
+String.prototype.concat proto Function.prototype ext true tag [object Function]
+String.prototype.concat.length --c number:1
+String.prototype.concat.name --c string:concat
+String.prototype.constructor w-c fn
+String.prototype.endsWith w-c fn
+String.prototype.endsWith proto Function.prototype ext true tag [object Function]
+String.prototype.endsWith.length --c number:1
+String.prototype.endsWith.name --c string:endsWith
+String.prototype.fixed w-c fn
+String.prototype.fixed proto Function.prototype ext true tag [object Function]
+String.prototype.fixed.length --c number:0
+String.prototype.fixed.name --c string:fixed
+String.prototype.fontcolor w-c fn
+String.prototype.fontcolor proto Function.prototype ext true tag [object Function]
+String.prototype.fontcolor.length --c number:1
+String.prototype.fontcolor.name --c string:fontcolor
+String.prototype.fontsize w-c fn
+String.prototype.fontsize proto Function.prototype ext true tag [object Function]
+String.prototype.fontsize.length --c number:1
+String.prototype.fontsize.name --c string:fontsize
+String.prototype.includes w-c fn
+String.prototype.includes proto Function.prototype ext true tag [object Function]
+String.prototype.includes.length --c number:1
+String.prototype.includes.name --c string:includes
+String.prototype.indexOf w-c fn
+String.prototype.indexOf proto Function.prototype ext true tag [object Function]
+String.prototype.indexOf.length --c number:1
+String.prototype.indexOf.name --c string:indexOf
+String.prototype.isWellFormed w-c fn
+String.prototype.isWellFormed proto Function.prototype ext true tag [object Function]
+String.prototype.isWellFormed.length --c number:0
+String.prototype.isWellFormed.name --c string:isWellFormed
+String.prototype.italics w-c fn
+String.prototype.italics proto Function.prototype ext true tag [object Function]
+String.prototype.italics.length --c number:0
+String.prototype.italics.name --c string:italics
+String.prototype.lastIndexOf w-c fn
+String.prototype.lastIndexOf proto Function.prototype ext true tag [object Function]
+String.prototype.lastIndexOf.length --c number:1
+String.prototype.lastIndexOf.name --c string:lastIndexOf
+String.prototype.length --- number:0
+String.prototype.link w-c fn
+String.prototype.link proto Function.prototype ext true tag [object Function]
+String.prototype.link.length --c number:1
+String.prototype.link.name --c string:link
+String.prototype.localeCompare w-c fn
+String.prototype.localeCompare proto Function.prototype ext true tag [object Function]
+String.prototype.localeCompare.length --c number:1
+String.prototype.localeCompare.name --c string:localeCompare
+String.prototype.match w-c fn
+String.prototype.match proto Function.prototype ext true tag [object Function]
+String.prototype.match.length --c number:1
+String.prototype.match.name --c string:match
+String.prototype.matchAll w-c fn
+String.prototype.matchAll proto Function.prototype ext true tag [object Function]
+String.prototype.matchAll.length --c number:1
+String.prototype.matchAll.name --c string:matchAll
+String.prototype.normalize w-c fn
+String.prototype.normalize proto Function.prototype ext true tag [object Function]
+String.prototype.normalize.length --c number:0
+String.prototype.normalize.name --c string:normalize
+String.prototype.padEnd w-c fn
+String.prototype.padEnd proto Function.prototype ext true tag [object Function]
+String.prototype.padEnd.length --c number:1
+String.prototype.padEnd.name --c string:padEnd
+String.prototype.padStart w-c fn
+String.prototype.padStart proto Function.prototype ext true tag [object Function]
+String.prototype.padStart.length --c number:1
+String.prototype.padStart.name --c string:padStart
+String.prototype.repeat w-c fn
+String.prototype.repeat proto Function.prototype ext true tag [object Function]
+String.prototype.repeat.length --c number:1
+String.prototype.repeat.name --c string:repeat
+String.prototype.replace w-c fn
+String.prototype.replace proto Function.prototype ext true tag [object Function]
+String.prototype.replace.length --c number:2
+String.prototype.replace.name --c string:replace
+String.prototype.replaceAll w-c fn
+String.prototype.replaceAll proto Function.prototype ext true tag [object Function]
+String.prototype.replaceAll.length --c number:2
+String.prototype.replaceAll.name --c string:replaceAll
+String.prototype.search w-c fn
+String.prototype.search proto Function.prototype ext true tag [object Function]
+String.prototype.search.length --c number:1
+String.prototype.search.name --c string:search
+String.prototype.slice w-c fn
+String.prototype.slice proto Function.prototype ext true tag [object Function]
+String.prototype.slice.length --c number:2
+String.prototype.slice.name --c string:slice
+String.prototype.small w-c fn
+String.prototype.small proto Function.prototype ext true tag [object Function]
+String.prototype.small.length --c number:0
+String.prototype.small.name --c string:small
+String.prototype.split w-c fn
+String.prototype.split proto Function.prototype ext true tag [object Function]
+String.prototype.split.length --c number:2
+String.prototype.split.name --c string:split
+String.prototype.startsWith w-c fn
+String.prototype.startsWith proto Function.prototype ext true tag [object Function]
+String.prototype.startsWith.length --c number:1
+String.prototype.startsWith.name --c string:startsWith
+String.prototype.strike w-c fn
+String.prototype.strike proto Function.prototype ext true tag [object Function]
+String.prototype.strike.length --c number:0
+String.prototype.strike.name --c string:strike
+String.prototype.sub w-c fn
+String.prototype.sub proto Function.prototype ext true tag [object Function]
+String.prototype.sub.length --c number:0
+String.prototype.sub.name --c string:sub
+String.prototype.substr w-c fn
+String.prototype.substr proto Function.prototype ext true tag [object Function]
+String.prototype.substr.length --c number:2
+String.prototype.substr.name --c string:substr
+String.prototype.substring w-c fn
+String.prototype.substring proto Function.prototype ext true tag [object Function]
+String.prototype.substring.length --c number:2
+String.prototype.substring.name --c string:substring
+String.prototype.sup w-c fn
+String.prototype.sup proto Function.prototype ext true tag [object Function]
+String.prototype.sup.length --c number:0
+String.prototype.sup.name --c string:sup
+String.prototype.toLocaleLowerCase w-c fn
+String.prototype.toLocaleLowerCase proto Function.prototype ext true tag [object Function]
+String.prototype.toLocaleLowerCase.length --c number:0
+String.prototype.toLocaleLowerCase.name --c string:toLocaleLowerCase
+String.prototype.toLocaleUpperCase w-c fn
+String.prototype.toLocaleUpperCase proto Function.prototype ext true tag [object Function]
+String.prototype.toLocaleUpperCase.length --c number:0
+String.prototype.toLocaleUpperCase.name --c string:toLocaleUpperCase
+String.prototype.toLowerCase w-c fn
+String.prototype.toLowerCase proto Function.prototype ext true tag [object Function]
+String.prototype.toLowerCase.length --c number:0
+String.prototype.toLowerCase.name --c string:toLowerCase
+String.prototype.toString w-c fn
+String.prototype.toString proto Function.prototype ext true tag [object Function]
+String.prototype.toString.length --c number:0
+String.prototype.toString.name --c string:toString
+String.prototype.toUpperCase w-c fn
+String.prototype.toUpperCase proto Function.prototype ext true tag [object Function]
+String.prototype.toUpperCase.length --c number:0
+String.prototype.toUpperCase.name --c string:toUpperCase
+String.prototype.toWellFormed w-c fn
+String.prototype.toWellFormed proto Function.prototype ext true tag [object Function]
+String.prototype.toWellFormed.length --c number:0
+String.prototype.toWellFormed.name --c string:toWellFormed
+String.prototype.trim w-c fn
+String.prototype.trim proto Function.prototype ext true tag [object Function]
+String.prototype.trim.length --c number:0
+String.prototype.trim.name --c string:trim
+String.prototype.trimEnd w-c fn
+String.prototype.trimEnd proto Function.prototype ext true tag [object Function]
+String.prototype.trimEnd.length --c number:0
+String.prototype.trimEnd.name --c string:trimEnd
+String.prototype.trimLeft w-c fn
+String.prototype.trimLeft proto Function.prototype ext true tag [object Function]
+String.prototype.trimLeft.length --c number:0
+String.prototype.trimLeft.name --c string:trimStart
+String.prototype.trimRight w-c fn
+String.prototype.trimStart w-c fn
+String.prototype.valueOf w-c fn
+String.prototype.valueOf proto Function.prototype ext true tag [object Function]
+String.prototype.valueOf.length --c number:0
+String.prototype.valueOf.name --c string:valueOf
+String.raw w-c fn
+String.raw proto Function.prototype ext true tag [object Function]
+String.raw.length --c number:1
+String.raw.name --c string:raw
+SuppressedError proto Error ext true tag [object Function]
+SuppressedError.length --c number:3
+SuppressedError.name --c string:SuppressedError
+SuppressedError.prototype --- obj
+SuppressedError.prototype proto Error.prototype ext true tag [object Object]
+SuppressedError.prototype.constructor w-c fn
+SuppressedError.prototype.message w-c string:
+SuppressedError.prototype.name w-c string:SuppressedError
+Symbol proto Function.prototype ext true tag [object Function]
+Symbol.asyncDispose --- Symbol(Symbol.asyncDispose)
+Symbol.asyncIterator --- Symbol(Symbol.asyncIterator)
+Symbol.dispose --- Symbol(Symbol.dispose)
+Symbol.for w-c fn
+Symbol.for proto Function.prototype ext true tag [object Function]
+Symbol.for.length --c number:1
+Symbol.for.name --c string:for
+Symbol.hasInstance --- Symbol(Symbol.hasInstance)
+Symbol.isConcatSpreadable --- Symbol(Symbol.isConcatSpreadable)
+Symbol.iterator --- Symbol(Symbol.iterator)
+Symbol.keyFor w-c fn
+Symbol.keyFor proto Function.prototype ext true tag [object Function]
+Symbol.keyFor.length --c number:1
+Symbol.keyFor.name --c string:keyFor
+Symbol.length --c number:0
+Symbol.match --- Symbol(Symbol.match)
+Symbol.matchAll --- Symbol(Symbol.matchAll)
+Symbol.name --c string:Symbol
+Symbol.prototype --- obj
+Symbol.prototype proto Object.prototype ext true tag [object Symbol]
+Symbol.prototype.Symbol(Symbol.toPrimitive) --c fn
+Symbol.prototype.Symbol(Symbol.toPrimitive) proto Function.prototype ext true tag [object Function]
+Symbol.prototype.Symbol(Symbol.toPrimitive).length --c number:1
+Symbol.prototype.Symbol(Symbol.toPrimitive).name --c string:[Symbol.toPrimitive]
+Symbol.prototype.Symbol(Symbol.toStringTag) --c string:Symbol
+Symbol.prototype.constructor w-c fn
+Symbol.prototype.description --c get
+Symbol.prototype.description<get> proto Function.prototype ext true tag [object Function]
+Symbol.prototype.description<get>.length --c number:0
+Symbol.prototype.description<get>.name --c string:get description
+Symbol.prototype.toString w-c fn
+Symbol.prototype.toString proto Function.prototype ext true tag [object Function]
+Symbol.prototype.toString.length --c number:0
+Symbol.prototype.toString.name --c string:toString
+Symbol.prototype.valueOf w-c fn
+Symbol.prototype.valueOf proto Function.prototype ext true tag [object Function]
+Symbol.prototype.valueOf.length --c number:0
+Symbol.prototype.valueOf.name --c string:valueOf
+Symbol.replace --- Symbol(Symbol.replace)
+Symbol.search --- Symbol(Symbol.search)
+Symbol.species --- Symbol(Symbol.species)
+Symbol.split --- Symbol(Symbol.split)
+Symbol.toPrimitive --- Symbol(Symbol.toPrimitive)
+Symbol.toStringTag --- Symbol(Symbol.toStringTag)
+Symbol.unscopables --- Symbol(Symbol.unscopables)
+TypeError proto Error ext true tag [object Function]
+TypeError.length --c number:1
+TypeError.name --c string:TypeError
+TypeError.prototype --- obj
+TypeError.prototype proto Error.prototype ext true tag [object Object]
+TypeError.prototype.constructor w-c fn
+TypeError.prototype.message w-c string:
+TypeError.prototype.name w-c string:TypeError
+Uint8Array proto ? ext true tag [object Function]
+Uint8Array.BYTES_PER_ELEMENT --- number:1
+Uint8Array.fromBase64 w-c fn
+Uint8Array.fromBase64 proto Function.prototype ext true tag [object Function]
+Uint8Array.fromBase64.length --c number:1
+Uint8Array.fromBase64.name --c string:fromBase64
+Uint8Array.fromHex w-c fn
+Uint8Array.fromHex proto Function.prototype ext true tag [object Function]
+Uint8Array.fromHex.length --c number:1
+Uint8Array.fromHex.name --c string:fromHex
+Uint8Array.length --c number:3
+Uint8Array.name --c string:Uint8Array
+Uint8Array.prototype --- obj
+Uint8Array.prototype proto ? ext true tag [object Object]
+Uint8Array.prototype.BYTES_PER_ELEMENT --- number:1
+Uint8Array.prototype.constructor w-c fn
+Uint8Array.prototype.setFromBase64 w-c fn
+Uint8Array.prototype.setFromBase64 proto Function.prototype ext true tag [object Function]
+Uint8Array.prototype.setFromBase64.length --c number:1
+Uint8Array.prototype.setFromBase64.name --c string:setFromBase64
+Uint8Array.prototype.setFromHex w-c fn
+Uint8Array.prototype.setFromHex proto Function.prototype ext true tag [object Function]
+Uint8Array.prototype.setFromHex.length --c number:1
+Uint8Array.prototype.setFromHex.name --c string:setFromHex
+Uint8Array.prototype.toBase64 w-c fn
+Uint8Array.prototype.toBase64 proto Function.prototype ext true tag [object Function]
+Uint8Array.prototype.toBase64.length --c number:0
+Uint8Array.prototype.toBase64.name --c string:toBase64
+Uint8Array.prototype.toHex w-c fn
+Uint8Array.prototype.toHex proto Function.prototype ext true tag [object Function]
+Uint8Array.prototype.toHex.length --c number:0
+Uint8Array.prototype.toHex.name --c string:toHex
+WeakMap proto Function.prototype ext true tag [object Function]
+WeakMap.length --c number:0
+WeakMap.name --c string:WeakMap
+WeakMap.prototype --- obj
+WeakMap.prototype proto Object.prototype ext true tag [object WeakMap]
+WeakMap.prototype.Symbol(Symbol.toStringTag) --c string:WeakMap
+WeakMap.prototype.constructor w-c fn
+WeakMap.prototype.delete w-c fn
+WeakMap.prototype.delete proto Function.prototype ext true tag [object Function]
+WeakMap.prototype.delete.length --c number:1
+WeakMap.prototype.delete.name --c string:delete
+WeakMap.prototype.get w-c fn
+WeakMap.prototype.get proto Function.prototype ext true tag [object Function]
+WeakMap.prototype.get.length --c number:1
+WeakMap.prototype.get.name --c string:get
+WeakMap.prototype.getOrInsert w-c fn
+WeakMap.prototype.getOrInsert proto Function.prototype ext true tag [object Function]
+WeakMap.prototype.getOrInsert.length --c number:2
+WeakMap.prototype.getOrInsert.name --c string:getOrInsert
+WeakMap.prototype.getOrInsertComputed w-c fn
+WeakMap.prototype.getOrInsertComputed proto Function.prototype ext true tag [object Function]
+WeakMap.prototype.getOrInsertComputed.length --c number:2
+WeakMap.prototype.getOrInsertComputed.name --c string:getOrInsertComputed
+WeakMap.prototype.has w-c fn
+WeakMap.prototype.has proto Function.prototype ext true tag [object Function]
+WeakMap.prototype.has.length --c number:1
+WeakMap.prototype.has.name --c string:has
+WeakMap.prototype.set w-c fn
+WeakMap.prototype.set proto Function.prototype ext true tag [object Function]
+WeakMap.prototype.set.length --c number:2
+WeakMap.prototype.set.name --c string:set
+WeakRef proto Function.prototype ext true tag [object Function]
+WeakRef.length --c number:1
+WeakRef.name --c string:WeakRef
+WeakRef.prototype --- obj
+WeakRef.prototype proto Object.prototype ext true tag [object WeakRef]
+WeakRef.prototype.Symbol(Symbol.toStringTag) --c string:WeakRef
+WeakRef.prototype.constructor w-c fn
+WeakRef.prototype.deref w-c fn
+WeakRef.prototype.deref proto Function.prototype ext true tag [object Function]
+WeakRef.prototype.deref.length --c number:0
+WeakRef.prototype.deref.name --c string:deref
+WeakSet proto Function.prototype ext true tag [object Function]
+WeakSet.length --c number:0
+WeakSet.name --c string:WeakSet
+WeakSet.prototype --- obj
+WeakSet.prototype proto Object.prototype ext true tag [object WeakSet]
+WeakSet.prototype.Symbol(Symbol.toStringTag) --c string:WeakSet
+WeakSet.prototype.add w-c fn
+WeakSet.prototype.add proto Function.prototype ext true tag [object Function]
+WeakSet.prototype.add.length --c number:1
+WeakSet.prototype.add.name --c string:add
+WeakSet.prototype.constructor w-c fn
+WeakSet.prototype.delete w-c fn
+WeakSet.prototype.delete proto Function.prototype ext true tag [object Function]
+WeakSet.prototype.delete.length --c number:1
+WeakSet.prototype.delete.name --c string:delete
+WeakSet.prototype.has w-c fn
+WeakSet.prototype.has proto Function.prototype ext true tag [object Function]
+WeakSet.prototype.has.length --c number:1
+WeakSet.prototype.has.name --c string:has
+GeneratorFunction proto Function.prototype.constructor ext true tag [object Function]
+GeneratorFunction.length --c number:1
+GeneratorFunction.name --c string:GeneratorFunction
+GeneratorFunction.prototype --- obj
+GeneratorFunction.prototype proto Function.prototype ext true tag [object GeneratorFunction]
+GeneratorFunction.prototype.Symbol(Symbol.toStringTag) --c string:GeneratorFunction
+GeneratorFunction.prototype.constructor --c fn
+GeneratorFunction.prototype.prototype --c obj
+GeneratorFunction.prototype.prototype proto Iterator.prototype ext true tag [object Generator]
+GeneratorFunction.prototype.prototype.Symbol(Symbol.toStringTag) --c string:Generator
+GeneratorFunction.prototype.prototype.constructor --c obj
+GeneratorFunction.prototype.prototype.next w-c fn
+GeneratorFunction.prototype.prototype.next proto Function.prototype ext true tag [object Function]
+GeneratorFunction.prototype.prototype.next.length --c number:1
+GeneratorFunction.prototype.prototype.next.name --c string:next
+GeneratorFunction.prototype.prototype.return w-c fn
+GeneratorFunction.prototype.prototype.return proto Function.prototype ext true tag [object Function]
+GeneratorFunction.prototype.prototype.return.length --c number:1
+GeneratorFunction.prototype.prototype.return.name --c string:return
+GeneratorFunction.prototype.prototype.throw w-c fn
+GeneratorFunction.prototype.prototype.throw proto Function.prototype ext true tag [object Function]
+GeneratorFunction.prototype.prototype.throw.length --c number:1
+GeneratorFunction.prototype.prototype.throw.name --c string:throw
+AsyncFunction proto Function.prototype.constructor ext true tag [object Function]
+AsyncFunction.length --c number:1
+AsyncFunction.name --c string:AsyncFunction
+AsyncFunction.prototype --- obj
+AsyncFunction.prototype proto Function.prototype ext true tag [object AsyncFunction]
+AsyncFunction.prototype.Symbol(Symbol.toStringTag) --c string:AsyncFunction
+AsyncFunction.prototype.constructor --c fn
+AsyncGeneratorFunction proto Function.prototype.constructor ext true tag [object Function]
+AsyncGeneratorFunction.length --c number:1
+AsyncGeneratorFunction.name --c string:AsyncGeneratorFunction
+AsyncGeneratorFunction.prototype --- obj
+AsyncGeneratorFunction.prototype proto Function.prototype ext true tag [object AsyncGeneratorFunction]
+AsyncGeneratorFunction.prototype.Symbol(Symbol.toStringTag) --c string:AsyncGeneratorFunction
+AsyncGeneratorFunction.prototype.constructor --c fn
+AsyncGeneratorFunction.prototype.prototype --c obj
+AsyncGeneratorFunction.prototype.prototype proto ? ext true tag [object AsyncGenerator]
+AsyncGeneratorFunction.prototype.prototype.Symbol(Symbol.toStringTag) --c string:AsyncGenerator
+AsyncGeneratorFunction.prototype.prototype.constructor --c obj
+AsyncGeneratorFunction.prototype.prototype.next w-c fn
+AsyncGeneratorFunction.prototype.prototype.next proto Function.prototype ext true tag [object Function]
+AsyncGeneratorFunction.prototype.prototype.next.length --c number:1
+AsyncGeneratorFunction.prototype.prototype.next.name --c string:next
+AsyncGeneratorFunction.prototype.prototype.return w-c fn
+AsyncGeneratorFunction.prototype.prototype.return proto Function.prototype ext true tag [object Function]
+AsyncGeneratorFunction.prototype.prototype.return.length --c number:1
+AsyncGeneratorFunction.prototype.prototype.return.name --c string:return
+AsyncGeneratorFunction.prototype.prototype.throw w-c fn
+AsyncGeneratorFunction.prototype.prototype.throw proto Function.prototype ext true tag [object Function]
+AsyncGeneratorFunction.prototype.prototype.throw.length --c number:1
+AsyncGeneratorFunction.prototype.prototype.throw.name --c string:throw
+AsyncGenProto proto Object.prototype ext true tag [object Object]
+AsyncGenProto.Symbol(Symbol.asyncDispose) w-c fn
+AsyncGenProto.Symbol(Symbol.asyncDispose) proto Function.prototype ext true tag [object Function]
+AsyncGenProto.Symbol(Symbol.asyncDispose).length --c number:0
+AsyncGenProto.Symbol(Symbol.asyncDispose).name --c string:[Symbol.asyncDispose]
+AsyncGenProto.Symbol(Symbol.asyncIterator) w-c fn
+AsyncGenProto.Symbol(Symbol.asyncIterator) proto Function.prototype ext true tag [object Function]
+AsyncGenProto.Symbol(Symbol.asyncIterator).length --c number:0
+AsyncGenProto.Symbol(Symbol.asyncIterator).name --c string:[Symbol.asyncIterator]
+ArrayIterator proto Iterator.prototype ext true tag [object Array Iterator]
+ArrayIterator.Symbol(Symbol.toStringTag) --c string:Array Iterator
+ArrayIterator.next w-c fn
+ArrayIterator.next proto Function.prototype ext true tag [object Function]
+ArrayIterator.next.length --c number:0
+ArrayIterator.next.name --c string:next
+MapIterator proto Iterator.prototype ext true tag [object Map Iterator]
+MapIterator.Symbol(Symbol.toStringTag) --c string:Map Iterator
+MapIterator.next w-c fn
+MapIterator.next proto Function.prototype ext true tag [object Function]
+MapIterator.next.length --c number:0
+MapIterator.next.name --c string:next
+SetIterator proto Iterator.prototype ext true tag [object Set Iterator]
+SetIterator.Symbol(Symbol.toStringTag) --c string:Set Iterator
+SetIterator.next w-c fn
+SetIterator.next proto Function.prototype ext true tag [object Function]
+SetIterator.next.length --c number:0
+SetIterator.next.name --c string:next
+StringIterator proto Iterator.prototype ext true tag [object String Iterator]
+StringIterator.Symbol(Symbol.toStringTag) --c string:String Iterator
+StringIterator.next w-c fn
+StringIterator.next proto Function.prototype ext true tag [object Function]
+StringIterator.next.length --c number:0
+StringIterator.next.name --c string:next
+RegExpStringIterator proto Iterator.prototype ext true tag [object RegExp String Iterator]
+RegExpStringIterator.Symbol(Symbol.toStringTag) --c string:RegExp String Iterator
+RegExpStringIterator.next w-c fn
+RegExpStringIterator.next proto Function.prototype ext true tag [object Function]
+RegExpStringIterator.next.length --c number:0
+RegExpStringIterator.next.name --c string:next
+IteratorHelper proto Iterator.prototype ext true tag [object Iterator Helper]
+IteratorHelper.Symbol(Symbol.toStringTag) --c string:Iterator Helper
+IteratorHelper.next w-c fn
+IteratorHelper.next proto Function.prototype ext true tag [object Function]
+IteratorHelper.next.length --c number:0
+IteratorHelper.next.name --c string:next
+IteratorHelper.return w-c fn
+IteratorHelper.return proto Function.prototype ext true tag [object Function]
+IteratorHelper.return.length --c number:0
+IteratorHelper.return.name --c string:return
+WrapForValid proto Iterator.prototype ext true tag [object Iterator]
+WrapForValid.next w-c fn
+WrapForValid.next proto Function.prototype ext true tag [object Function]
+WrapForValid.next.length --c number:0
+WrapForValid.next.name --c string:next
+WrapForValid.return w-c fn
+WrapForValid.return proto Function.prototype ext true tag [object Function]
+WrapForValid.return.length --c number:0
+WrapForValid.return.name --c string:return
+TypedArray proto Function.prototype ext true tag [object Function]
+TypedArray.Symbol(Symbol.species) --c get
+TypedArray.Symbol(Symbol.species)<get> proto Function.prototype ext true tag [object Function]
+TypedArray.Symbol(Symbol.species)<get>.length --c number:0
+TypedArray.Symbol(Symbol.species)<get>.name --c string:get [Symbol.species]
+TypedArray.from w-c fn
+TypedArray.from proto Function.prototype ext true tag [object Function]
+TypedArray.from.length --c number:1
+TypedArray.from.name --c string:from
+TypedArray.length --c number:0
+TypedArray.name --c string:TypedArray
+TypedArray.of w-c fn
+TypedArray.of proto Function.prototype ext true tag [object Function]
+TypedArray.of.length --c number:0
+TypedArray.of.name --c string:of
+TypedArray.prototype --- obj
+TypedArray.prototype proto Object.prototype ext true tag [object Object]
+TypedArray.prototype.Symbol(Symbol.iterator) w-c fn
+TypedArray.prototype.Symbol(Symbol.iterator) proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.Symbol(Symbol.iterator).length --c number:0
+TypedArray.prototype.Symbol(Symbol.iterator).name --c string:values
+TypedArray.prototype.Symbol(Symbol.toStringTag) --c get
+TypedArray.prototype.Symbol(Symbol.toStringTag)<get> proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.Symbol(Symbol.toStringTag)<get>.length --c number:0
+TypedArray.prototype.Symbol(Symbol.toStringTag)<get>.name --c string:get [Symbol.toStringTag]
+TypedArray.prototype.at w-c fn
+TypedArray.prototype.at proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.at.length --c number:1
+TypedArray.prototype.at.name --c string:at
+TypedArray.prototype.buffer --c get
+TypedArray.prototype.buffer<get> proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.buffer<get>.length --c number:0
+TypedArray.prototype.buffer<get>.name --c string:get buffer
+TypedArray.prototype.byteLength --c get
+TypedArray.prototype.byteLength<get> proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.byteLength<get>.length --c number:0
+TypedArray.prototype.byteLength<get>.name --c string:get byteLength
+TypedArray.prototype.byteOffset --c get
+TypedArray.prototype.byteOffset<get> proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.byteOffset<get>.length --c number:0
+TypedArray.prototype.byteOffset<get>.name --c string:get byteOffset
+TypedArray.prototype.constructor w-c fn
+TypedArray.prototype.copyWithin w-c fn
+TypedArray.prototype.copyWithin proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.copyWithin.length --c number:2
+TypedArray.prototype.copyWithin.name --c string:copyWithin
+TypedArray.prototype.entries w-c fn
+TypedArray.prototype.entries proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.entries.length --c number:0
+TypedArray.prototype.entries.name --c string:entries
+TypedArray.prototype.every w-c fn
+TypedArray.prototype.every proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.every.length --c number:1
+TypedArray.prototype.every.name --c string:every
+TypedArray.prototype.fill w-c fn
+TypedArray.prototype.fill proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.fill.length --c number:1
+TypedArray.prototype.fill.name --c string:fill
+TypedArray.prototype.filter w-c fn
+TypedArray.prototype.filter proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.filter.length --c number:1
+TypedArray.prototype.filter.name --c string:filter
+TypedArray.prototype.find w-c fn
+TypedArray.prototype.find proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.find.length --c number:1
+TypedArray.prototype.find.name --c string:find
+TypedArray.prototype.findIndex w-c fn
+TypedArray.prototype.findIndex proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.findIndex.length --c number:1
+TypedArray.prototype.findIndex.name --c string:findIndex
+TypedArray.prototype.findLast w-c fn
+TypedArray.prototype.findLast proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.findLast.length --c number:1
+TypedArray.prototype.findLast.name --c string:findLast
+TypedArray.prototype.findLastIndex w-c fn
+TypedArray.prototype.findLastIndex proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.findLastIndex.length --c number:1
+TypedArray.prototype.findLastIndex.name --c string:findLastIndex
+TypedArray.prototype.forEach w-c fn
+TypedArray.prototype.forEach proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.forEach.length --c number:1
+TypedArray.prototype.forEach.name --c string:forEach
+TypedArray.prototype.includes w-c fn
+TypedArray.prototype.includes proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.includes.length --c number:1
+TypedArray.prototype.includes.name --c string:includes
+TypedArray.prototype.indexOf w-c fn
+TypedArray.prototype.indexOf proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.indexOf.length --c number:1
+TypedArray.prototype.indexOf.name --c string:indexOf
+TypedArray.prototype.join w-c fn
+TypedArray.prototype.join proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.join.length --c number:1
+TypedArray.prototype.join.name --c string:join
+TypedArray.prototype.keys w-c fn
+TypedArray.prototype.keys proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.keys.length --c number:0
+TypedArray.prototype.keys.name --c string:keys
+TypedArray.prototype.lastIndexOf w-c fn
+TypedArray.prototype.lastIndexOf proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.lastIndexOf.length --c number:1
+TypedArray.prototype.lastIndexOf.name --c string:lastIndexOf
+TypedArray.prototype.length --c get
+TypedArray.prototype.length<get> proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.length<get>.length --c number:0
+TypedArray.prototype.length<get>.name --c string:get length
+TypedArray.prototype.map w-c fn
+TypedArray.prototype.map proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.map.length --c number:1
+TypedArray.prototype.map.name --c string:map
+TypedArray.prototype.reduce w-c fn
+TypedArray.prototype.reduce proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.reduce.length --c number:1
+TypedArray.prototype.reduce.name --c string:reduce
+TypedArray.prototype.reduceRight w-c fn
+TypedArray.prototype.reduceRight proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.reduceRight.length --c number:1
+TypedArray.prototype.reduceRight.name --c string:reduceRight
+TypedArray.prototype.reverse w-c fn
+TypedArray.prototype.reverse proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.reverse.length --c number:0
+TypedArray.prototype.reverse.name --c string:reverse
+TypedArray.prototype.set w-c fn
+TypedArray.prototype.set proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.set.length --c number:1
+TypedArray.prototype.set.name --c string:set
+TypedArray.prototype.slice w-c fn
+TypedArray.prototype.slice proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.slice.length --c number:2
+TypedArray.prototype.slice.name --c string:slice
+TypedArray.prototype.some w-c fn
+TypedArray.prototype.some proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.some.length --c number:1
+TypedArray.prototype.some.name --c string:some
+TypedArray.prototype.sort w-c fn
+TypedArray.prototype.sort proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.sort.length --c number:1
+TypedArray.prototype.sort.name --c string:sort
+TypedArray.prototype.subarray w-c fn
+TypedArray.prototype.subarray proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.subarray.length --c number:2
+TypedArray.prototype.subarray.name --c string:subarray
+TypedArray.prototype.toLocaleString w-c fn
+TypedArray.prototype.toLocaleString proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.toLocaleString.length --c number:0
+TypedArray.prototype.toLocaleString.name --c string:toLocaleString
+TypedArray.prototype.toReversed w-c fn
+TypedArray.prototype.toReversed proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.toReversed.length --c number:0
+TypedArray.prototype.toReversed.name --c string:toReversed
+TypedArray.prototype.toSorted w-c fn
+TypedArray.prototype.toSorted proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.toSorted.length --c number:1
+TypedArray.prototype.toSorted.name --c string:toSorted
+TypedArray.prototype.toString w-c fn
+TypedArray.prototype.values w-c fn
+TypedArray.prototype.with w-c fn
+TypedArray.prototype.with proto Function.prototype ext true tag [object Function]
+TypedArray.prototype.with.length --c number:2
+TypedArray.prototype.with.name --c string:with
+hint default
+v
+hint number

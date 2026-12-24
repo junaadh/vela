@@ -39,7 +39,24 @@ const asyncIteratorMethods = {
   [Symbol.asyncIterator](): unknown {
     return this;
   },
+  // Calls `return`, whose result it waits for and drops.
+  [Symbol.asyncDispose](): unknown {
+    const capability = newPromiseCapability(Promise, false);
+    try {
+      const close = (this as Properties).return;
+      if (close === undefined || close === null) {
+        resolveCapability(capability, undefined);
+      } else {
+        const result = __vela_call(close as Callable, this, undefined);
+        invokeThen(promiseResolve(Promise, result), () => resolveCapability(capability, undefined), (reason: unknown) => rejectCapability(capability, reason));
+      }
+    } catch (error) {
+      rejectCapability(capability, error);
+    }
+    return capability.promise;
+  },
 };
+__vela_native("defineProperty", AsyncIteratorPrototype, Symbol.asyncDispose, asyncIteratorMethods[Symbol.asyncDispose], 5);
 __vela_native("defineProperty", AsyncIteratorPrototype, Symbol.asyncIterator, asyncIteratorMethods[Symbol.asyncIterator], 5);
 
 // %AsyncGeneratorPrototype% and %AsyncGeneratorFunction.prototype%.
@@ -454,10 +471,12 @@ const asyncCloseThrowing = (iterator: unknown): unknown => {
   }
 };
 
-// `AsyncGeneratorFunction`, which refuses source text as `GeneratorFunction` does.
-const AsyncGeneratorFunction = function AsyncGeneratorFunction(_source: unknown): never {
-  throw new EvalError("Code generation from strings disallowed for this context");
+// `AsyncGeneratorFunction`, which makes such functions from source text.
+const AsyncGeneratorFunction = function AsyncGeneratorFunction(...args: unknown[]): unknown {
+  return functionOfSource("async function*", args, AsyncGeneratorFunction, new.target);
 };
+__vela_native("setPrototype", AsyncGeneratorFunction, Function);
+__vela_native("defineProperty", AsyncGeneratorFunction, "length", 1, 4);
 
 __vela_native("defineProperty", AsyncGeneratorFunction, "prototype", AsyncGeneratorFunctionPrototype, 0);
 __vela_native("defineProperty", AsyncGeneratorFunctionPrototype, "prototype", AsyncGeneratorPrototype, 4);
