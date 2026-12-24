@@ -114,7 +114,7 @@ function portNumber(port: unknown): number {
 }
 
 /** One datagram of `list`: a single part may be any view, as `socket.send` takes them. */
-function gathered(list: readonly NodeJS.ArrayBufferView[], count: number): Uint8Array {
+function gathered(list: readonly ArrayBufferView[], count: number): Uint8Array {
   const parts: Uint8Array[] = [];
   for (let i = 0; i < count; i++) {
     const part = list[i];
