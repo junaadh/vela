@@ -1359,6 +1359,7 @@ fn http_behaves_as_in_node() {
 #[test]
 fn built_ins_have_the_frames_node_shows() {
     fixture_agrees("builtin_frames", include_str!("fixtures/builtin_frames.txt"));
+    fixture_agrees("library_frames", include_str!("fixtures/library_frames.txt"));
 }
 
 /// `import()` of a name only running tells: one instance of each module whoever asks,

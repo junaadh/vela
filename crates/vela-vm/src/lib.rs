@@ -421,15 +421,29 @@ enum Traced {
     Helper,
     /// See [Shown::Native].
     Native,
+    /// See [Shown::Next]: its frame.
+    Next(u32),
+    /// The loop of an iterator's method.
+    Loop(Each),
 }
 
 /// A built-in on the stack.
 enum Called<'a> {
-    Site { program: &'a Program, made: bool, idx: u32, receiver: ReceiverSource<'a> },
+    /// `own`: called through a value, so by no choice of the library's.
+    Site { program: &'a Program, made: bool, idx: u32, receiver: ReceiverSource<'a>, own: bool },
+    /// The work of a `next`, with that one's frame. `half`: its caller may be the `next`.
+    Pull { frame: u32, half: bool },
     /// The `next` that runs this task, a generator's.
     Next(u32, heap::FrameRecord),
     /// One that has no frame of its own, as the VM does its work.
     Unentered(heap::FrameRecord),
+}
+
+impl Called<'_> {
+    /// Whether it has a frame though another built-in called it.
+    fn is_own(&self) -> bool {
+        matches!(self, Called::Site { own: true, .. } | Called::Pull { half: false, .. } | Called::Next(..))
+    }
 }
 
 /// Two-level stack-frame memo: `(func_base, pc, made, is_async)` -> static site info,
@@ -564,7 +578,8 @@ mod each_reg {
     pub(crate) const THIS: usize = 5;
     /// The element `f` was called for.
     pub(crate) const INDEX: usize = 6;
-    /// The array's length when the loop began.
+    /// The array's length when the loop began. In an iterator's loop, which helper of the
+    /// chain is at work (see [Vm::loop_stages]).
     pub(crate) const LEN: usize = 7;
     pub(crate) const FRAME: usize = 8;
 }
@@ -2925,7 +2940,11 @@ impl Vm {
                 passes: true,
             });
         }
-        let step = self.each_next(program, host, limits, each, top, None).and_then(|step| match step {
+        // What the loop calls is called from here, not from what called the method.
+        let here = std::mem::replace(&mut self.fault_pc, program.each_pc(each) - 1);
+        let step = self.each_next(program, host, limits, each, top, None);
+        self.fault_pc = here;
+        let step = step.and_then(|step| match step {
             EachStep::Call { func, captures, argc } => {
                 let (base, top, pc) = self.each_enter(program, &limits, each, top, func, captures, argc)?;
                 Ok(Made::Entered { pc, base, top })
@@ -3232,7 +3251,11 @@ impl Vm {
             slot: GIVEN as u16,
             passes: true,
         });
-        match self.iter_next(program, host, limits, each, top, None) {
+        // What the loop calls is called from here, not from what called the method.
+        let here = std::mem::replace(&mut self.fault_pc, program.each_pc(each) - 1);
+        let step = self.iter_next(program, host, limits, each, top, None);
+        self.fault_pc = here;
+        match step {
             Ok(EachStep::Done(value)) => {
                 self.handlers.pop();
                 self.frames.pop();
@@ -3241,6 +3264,12 @@ impl Vm {
             Err(error) => {
                 self.handlers.pop();
                 self.frames.pop();
+                // The library's own code says so, with its frame: the argument is back in
+                // place for it, and the iterator done.
+                if matches!(error, RunError::Fault(Fault::ReduceEmpty)) {
+                    self.regs[top] = term_fn;
+                    return Ok(None);
+                }
                 Err(error)
             }
             Ok(EachStep::Call { func, captures, argc }) => match self.each_enter(program, &limits, each, top, func, captures, argc) {
@@ -3374,6 +3403,7 @@ impl Vm {
             ArrayIterPull::Done => Ok(None),
             ArrayIterPull::Item(val) => Ok(Some(val)),
             ArrayIterPull::Missing { items, index, kind } => {
+                self.regs[at + each_reg::LEN] = Val::int(-1);
                 let val = self
                     .missing_item(program, host, limits, at + each_reg::FRAME, items, Val::count(index), true)?
                     .unwrap_or(Val::UNDEFINED);
@@ -3472,6 +3502,7 @@ impl Vm {
                         let kind = self.heap.helper_slot_get(st, KIND).and_then(Val::as_int).unwrap_or(0);
                         if kind == KIND_TAKE && self.heap.helper_slot_get(st, LEFT).and_then(Val::as_num) == Some(0.0) {
                             self.heap.helper_slot_set(st, PHASE, Val::int(PHASE_DONE));
+                            self.regs[at + LEN] = Val::int(k as i32);
                             if let Err(error) = self.iter_close(program, host, limits, at, k, false) {
                                 self.iter_finish_stages(at, k, n);
                                 return Err(error);
@@ -7605,6 +7636,14 @@ impl Vm {
                         let obj = *regs.get(caller_base + site.obj as usize)?;
                         self.resolve_method_receiver(program, obj, site_idx, Val::UNDEFINED, false, true, frame_func)
                     }
+                    // A getter or setter, which has no name as a method.
+                    Insn::GetProp { site, .. } | Insn::SetProp { site, .. } => {
+                        let site = self.sites.get(site as usize).or_else(|| program.sites.get(site as usize))?;
+                        Some((*regs.get(caller_base + site.obj as usize)?, Val::UNINIT))
+                    }
+                    Insn::GetIndex { obj, .. } | Insn::SetIndex { obj, .. } => {
+                        Some((*regs.get(caller_base + obj as usize)?, Val::UNINIT))
+                    }
                     _ => None,
                 }
             }
@@ -7614,10 +7653,16 @@ impl Vm {
     /// The object that the instruction `caller` returns to is converting by the method
     /// `frame_func` of its own, or the handler whose trap that is, and the method.
     fn converting(&self, caller: &Frame, task: usize, awaiting: &[Awaiting], frame_func: u32) -> Option<(Val, Val)> {
-        let Awaiting { method, this, .. } = *awaiting.iter().rev().find(|a| {
-            a.task == task && a.base == caller.base as usize && a.pc == caller.ret_pc as usize && a.method != Val::UNDEFINED
-        })?;
+        let Awaiting { method, this, .. } = *Self::conversion(caller, task, awaiting)?;
         self.callee_is(method, frame_func).then_some((this, method))
+    }
+
+    /// What the instruction that made the frame `caller` waits for, when it called a method
+    /// itself.
+    fn conversion<'a>(caller: &Frame, task: usize, awaiting: &'a [Awaiting]) -> Option<&'a Awaiting> {
+        awaiting.iter().rev().find(|a| {
+            a.task == task && a.base == caller.base as usize && a.pc == caller.ret_pc as usize && a.method != Val::UNDEFINED
+        })
     }
 
     /// The frame of built-in `callee` when it is one, for a call of it that made none:
@@ -7662,18 +7707,49 @@ impl Vm {
         }
         let (func, named) = self.generator_function(program, task)?;
         let name = if named { self.trace_fn_name_by_func(program, func) } else { None };
-        Some(heap::FrameRecord {
-            type_name: Some(name.as_deref().unwrap_or("Generator").into()),
-            function_name: Some("next".into()),
-            method_name: Some("next".into()),
-            file: StackFrame::NO_FILE.into(),
-            line: 0,
-            column: 0,
-            is_constructor: false,
-            is_async: false,
-            is_toplevel: false,
-            is_eval: false,
-        })
+        Some(heap::FrameRecord::method(name.as_deref().unwrap_or("Generator"), "next"))
+    }
+
+    /// Whether the call a receiver was read from is of a value the library was given or
+    /// looked up, with a receiver of its choice: `iterator.next`, a callback.
+    fn called_by_value(&self, receiver: ReceiverSource<'_>) -> bool {
+        if matches!(Self::call_of(receiver), Some(Insn::CallThis { .. } | Insn::EachNext { .. })) {
+            return true;
+        }
+        let ReceiverSource::Caller { caller, task, awaiting, .. } = receiver else { return false };
+        Self::conversion(caller, task, awaiting).is_some()
+    }
+
+    /// Whether the site `idx` is `Array.prototype.toString`, called to convert the array.
+    fn converts_array(&self, memo: &StackMemo, idx: u32, receiver: ReceiverSource<'_>) -> bool {
+        self.called_by_value(receiver)
+            && memo.entries[idx as usize]
+                .func
+                .and_then(|func| self.resolve_receiver(receiver, func))
+                .is_some_and(|(_, callee)| self.heap.is_array_to_string(callee))
+    }
+
+    /// Whether it is of a function by its name.
+    fn called_by_name(receiver: ReceiverSource<'_>) -> bool {
+        matches!(Self::call_of(receiver), Some(Insn::Call { .. }))
+    }
+
+    /// The call instruction a receiver was read from.
+    fn call_of(receiver: ReceiverSource<'_>) -> Option<Insn> {
+        let ReceiverSource::Caller { program, caller, task, awaiting, .. } = receiver else { return None };
+        Some(program.code.get(caller_pc(caller, task, awaiting) as usize)?.get())
+    }
+
+    /// How many helpers the iterator loop called with `receiver` runs through, and which of
+    /// them is at work: that many for the method itself, and -1 for the array's iterator.
+    fn loop_stages(&self, receiver: ReceiverSource<'_>) -> (usize, i32) {
+        let ReceiverSource::Caller { caller, regs, .. } = receiver else { return (0, 0) };
+        let at = caller.top as usize;
+        let stages = match regs.get(at + each_reg::ARRAY).map(|chain| chain.unpack()) {
+            Some(V::Array(chain)) => (self.heap.array_len(chain) as usize).saturating_sub(1) / 2,
+            _ => 0,
+        };
+        (stages, regs.get(at + each_reg::LEN).and_then(|val| val.as_int()).unwrap_or(0))
     }
 
     /// The function called at the site that `receiver` was read from, when the VM converts
@@ -7774,7 +7850,17 @@ impl Vm {
         if let Some(&cached) = memo.known.get(&key) {
             return cached;
         }
+        if let Some(each) = program.each_at_pc(pc).filter(|each| each.is_iter()) {
+            return Traced::Loop(each);
+        }
         let (built_in, raw) = match program.traced(pc) {
+            Some((Shown::Next, Some(raw))) => {
+                let name = raw.function_name.as_deref().unwrap_or_default();
+                let (of, name) = name.split_once('.').unwrap_or(("Iterator", name));
+                let next = Traced::Next(table.intern(heap::FrameRecord::method(of, name)));
+                memo.known.insert(key, next);
+                return next;
+            }
             Some((shown, Some(raw))) => (shown == Shown::BuiltIn, raw),
             Some((Shown::Native, None)) => {
                 memo.known.insert(key, Traced::Native);
@@ -7951,6 +8037,8 @@ impl Vm {
         let pool = program.pool();
         let fn_atoms = memo.entries[site_idx as usize].fn_atoms;
         let method_atom = self.heap.find_method_atom(pool, recv, callee, fn_atoms);
+        // A method with a computed name has it as its `name`.
+        let computed = memo.entries[site_idx as usize].fn_name.is_empty().then(|| self.heap.computed_name(pool, callee)).flatten();
         let generator = self.heap.tasks.items.get(self.heap.task_of(recv) as usize);
         let type_key = match generator.and_then(|task| self.generator_function(program, task)) {
             Some((func, true)) => Ok(heap::ReceiverTypeKey::FnId(func)),
@@ -7959,62 +8047,45 @@ impl Vm {
                     || self.trace_fn_name_by_func(program, func).is_some()
             }),
         };
-        match type_key {
+        let (type_name, method_key) = match type_key {
             Ok(type_key) => {
                 let method_key = (site_idx, type_key, method_atom);
-                if let Some(&id) = memo.methods.get(&method_key) {
+                if computed.is_none() && let Some(&id) = memo.methods.get(&method_key) {
                     return (id, entry_len);
                 }
-                let type_name = self.receiver_type_text(program, type_key);
-                let entry = &memo.entries[site_idx as usize];
-                let method_name = method_atom.map(|a| String::from_utf16_lossy(self.heap.atoms.name(pool, a)).into());
-                let function_name = (!entry.fn_name.is_empty()).then(|| entry.fn_name.clone());
-                let id = table.intern(heap::FrameRecord {
-                    type_name: Some(type_name.into()),
-                    function_name,
-                    method_name,
-                    file: entry.file.clone(),
-                    line: entry.line,
-                    column: entry.column,
-                    is_constructor: false,
-                    is_async: entry.is_async,
-                    is_toplevel: false,
-                    is_eval: entry.is_eval,
-                });
-                memo.methods.insert(method_key, id);
-                (id, entry_len)
+                (self.receiver_type_text(program, type_key), Some(method_key).filter(|_| computed.is_none()))
             }
-            Err(tag_val) => {
-                let type_name = match tag_val.unpack() {
-                    V::Str(s) => units(pool, &self.heap, s).lossy(),
-                    _ => "Object".into(),
-                };
-                let entry = &memo.entries[site_idx as usize];
-                let method_name = method_atom.map(|a| String::from_utf16_lossy(self.heap.atoms.name(pool, a)).into());
-                let function_name = (!entry.fn_name.is_empty()).then(|| entry.fn_name.clone());
-                let id = table.intern(heap::FrameRecord {
-                    type_name: Some(type_name.into()),
-                    function_name,
-                    method_name,
-                    file: entry.file.clone(),
-                    line: entry.line,
-                    column: entry.column,
-                    is_constructor: false,
-                    is_async: entry.is_async,
-                    is_toplevel: false,
-                    is_eval: entry.is_eval,
-                });
-                (id, entry_len)
-            }
+            Err(tag) => match tag.unpack() {
+                V::Str(tag) => (units(pool, &self.heap, tag).lossy(), None),
+                _ => ("Object".into(), None),
+            },
+        };
+        let entry = &memo.entries[site_idx as usize];
+        let id = table.intern(heap::FrameRecord {
+            type_name: Some(type_name.into()),
+            function_name: computed.or_else(|| (!entry.fn_name.is_empty()).then(|| entry.fn_name.clone())),
+            method_name: method_atom.map(|a| String::from_utf16_lossy(self.heap.atoms.name(pool, a)).into()),
+            file: entry.file.clone(),
+            line: entry.line,
+            column: entry.column,
+            is_constructor: false,
+            is_async: entry.is_async,
+            is_toplevel: false,
+            is_eval: entry.is_eval,
+        });
+        if let Some(method_key) = method_key {
+            memo.methods.insert(method_key, id);
         }
+        (id, entry_len)
     }
 
     /// The entry of the built-in that the program's own code called.
     fn called_entry(&self, memo: &mut StackMemo, table: &mut heap::FrameTable, called: Called<'_>) -> (u32, u32) {
         match called {
-            Called::Site { program, made, idx, receiver } => {
+            Called::Site { program, made, idx, receiver, .. } => {
                 self.resolve_frame_id(memo, table, program, made, idx, receiver)
             }
+            Called::Pull { frame, .. } => (frame, 0),
             Called::Next(_, record) | Called::Unentered(record) => (table.intern(record), 0),
         }
     }
@@ -8067,8 +8138,42 @@ impl Vm {
                 continue;
             }
             match self.site_entry(&mut memo, &mut table, site.program, frame_pc, made, false) {
-                Traced::Helper => {}
+                Traced::Helper => {
+                    if let Some(Called::Pull { half, .. }) = &mut called {
+                        *half = false;
+                    }
+                }
                 Traced::Native => called = None,
+                Traced::Next(frame) => {
+                    if let Some(called) = called.take_if(|called| called.is_own()) {
+                        out.push(self.called_entry(&mut memo, &mut table, called));
+                    }
+                    called = Some(Called::Pull { frame, half: Self::called_by_name(site.receiver) });
+                }
+                Traced::Loop(each) => {
+                    if let Some(called) = called.take_if(|called| called.is_own()) {
+                        out.push(self.called_entry(&mut memo, &mut table, called));
+                    }
+                    let (stages, within) = self.loop_stages(site.receiver);
+                    let array_next = (within < 0).then(|| heap::FrameRecord::method("Array Iterator", "next"));
+                    let nexts = stages.saturating_sub(within.max(0) as usize);
+                    let nexts = std::iter::repeat_n(heap::FrameRecord::method("Iterator", "next"), nexts);
+                    for record in array_next.into_iter().chain(nexts) {
+                        if out.len() < limit {
+                            out.push((table.intern(record), 0));
+                        }
+                    }
+                    let of = if stages == 0 { "Array Iterator" } else { "Iterator" };
+                    let name = each.name();
+                    let name = name.split_once('.').map_or(name, |(_, method)| method);
+                    called = Some(Called::Unentered(heap::FrameRecord::method(of, name)));
+                }
+                // V8 turns an array into text itself, unless its `join` is the program's.
+                Traced::Site(idx)
+                    if matches!(&called, Some(Called::Site { own: true, .. })) && self.converts_array(&memo, idx, site.receiver) =>
+                {
+                    called = None;
+                }
                 Traced::Site(idx) if memo.entries[idx as usize].built_in => {
                     // A generator is run by its own `next`, or by what asks that for more,
                     // which has a frame beside it.
@@ -8081,7 +8186,11 @@ impl Vm {
                     {
                         out.push((table.intern(record), 0));
                     }
-                    called = Some(Called::Site { program: site.program, made, idx, receiver: site.receiver });
+                    if let Some(called) = called.take_if(|called| called.is_own() && out.len() + 1 < limit) {
+                        out.push(self.called_entry(&mut memo, &mut table, called));
+                    }
+                    let own = !made && self.called_by_value(site.receiver);
+                    called = Some(Called::Site { program: site.program, made, idx, receiver: site.receiver, own });
                 }
                 Traced::Site(idx) => {
                     if let Some(called) = called.take() {

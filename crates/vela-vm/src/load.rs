@@ -564,6 +564,7 @@ impl Lazy {
                 n if n == Shown::Place as u16 => Shown::Place,
                 n if n == Shown::BuiltIn as u16 => Shown::BuiltIn,
                 n if n == Shown::Native as u16 => Shown::Native,
+                n if n == Shown::Next as u16 => Shown::Next,
                 _ => Shown::Helper,
             };
             debug.label(label, &file, shown);
@@ -769,7 +770,7 @@ impl StackFrame {
         }
         if !is_toplevel && !is_constructor {
             if let Some(f) = function_name {
-                if !f.contains('.') && !f.starts_with('#')
+                if !f.contains('.') && !f.starts_with(['#', '[']) && !f.starts_with("get ") && !f.starts_with("set ")
                     && let Some(ty) = type_name
                 {
                     out.push_str(ty);
@@ -1047,7 +1048,7 @@ impl DebugInfo {
         let (function, file, shown) = self.labels.get(func.checked_sub(1)?)?;
         let (file, loc) = match shown {
             Shown::Place => (&**file, self.locs.get(pc)),
-            Shown::BuiltIn => (StackFrame::NO_FILE, Loc::default()),
+            Shown::BuiltIn | Shown::Next => (StackFrame::NO_FILE, Loc::default()),
             Shown::Helper | Shown::Native => return Some((*shown, None)),
         };
         let label = function.as_ref();

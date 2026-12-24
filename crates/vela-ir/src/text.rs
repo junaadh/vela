@@ -71,6 +71,7 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
                     "builtin" => Shown::BuiltIn,
                     "helper" => Shown::Helper,
                     "native" => Shown::Native,
+                    "next" => Shown::Next,
                     other => return Err(format!("unknown kind of frame `{other}`").into()),
                 };
             }
@@ -950,6 +951,7 @@ pub fn print(module: &Module) -> String {
             Shown::BuiltIn => out.push_str(" shown builtin"),
             Shown::Helper => out.push_str(" shown helper"),
             Shown::Native => out.push_str(" shown native"),
+            Shown::Next => out.push_str(" shown next"),
         }
         if !function.js_name.is_empty() {
             write!(out, " jsname {}", quote(function.js_name.encode_utf16())).unwrap();

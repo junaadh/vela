@@ -26,8 +26,8 @@ t('partly used', () => { const g = a().values().map((v) => v * 2); g.next(); ret
 t('used source', () => { const s = a().values(); s.next(); return s.filter(() => true).toArray(); });
 t('this in callback', () => a().values().map(function () { return this === undefined || this === globalThis; }).toArray());
 t('callback args', () => a().values().map((...x) => x.length).filter((...x) => x.length === 2).reduce((...x) => x.length));
-try { a().values().map((v) => v).forEach(function cb() { throw new Error('in cb'); }); } catch (e) { out.push('stack ' + e.stack.split('\n').filter((l) => !l.includes('Iterator.next')).slice(0, 3).map((l) => l.trim().replace(/\(?[^ (]*[\\/](vm_builtins_46[^)]*)\)?/, '($1)')).join(' | ')); }
-try { a().values().map(function mapper() { throw new Error('in map'); }).toArray(); } catch (e) { out.push('stack map ' + e.stack.split('\n').filter((l) => !l.includes('Iterator.next')).slice(0, 3).map((l) => l.trim().replace(/\(?[^ (]*[\\/](vm_builtins_46[^)]*)\)?/, '($1)')).join(' | ')); }
+try { a().values().map((v) => v).forEach(function cb() { throw new Error('in cb'); }); } catch (e) { out.push('stack ' + e.stack.split('\n').slice(0, 4).map((l) => l.trim().replace(/\(?[^ (]*[\\/](vm_builtins_46[^)]*)\)?/, '($1)')).join(' | ')); }
+try { a().values().map(function mapper() { throw new Error('in map'); }).toArray(); } catch (e) { out.push('stack map ' + e.stack.split('\n').slice(0, 4).map((l) => l.trim().replace(/\(?[^ (]*[\\/](vm_builtins_46[^)]*)\)?/, '($1)')).join(' | ')); }
 t('native mapper', () => a().values().map(Number).toArray());
 t('native mapper throws', () => { const g = ['1', '{'].values().map(JSON.parse); try { g.toArray(); } catch (e) { return [e.constructor.name, g.next()]; } });
 t('native terminal throws', () => { const g = ['{'].values().map((v) => v); try { g.forEach(JSON.parse); } catch (e) { return [e.constructor.name, g.next()]; } });

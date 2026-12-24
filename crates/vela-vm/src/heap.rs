@@ -942,6 +942,22 @@ pub(crate) struct FrameRecord {
 }
 
 impl FrameRecord {
+    /// The frame of built-in `name` called on a `type_name`.
+    pub(crate) fn method(type_name: &str, name: &str) -> Self {
+        Self {
+            type_name: Some(type_name.into()),
+            function_name: Some(name.into()),
+            method_name: Some(name.into()),
+            file: crate::StackFrame::NO_FILE.into(),
+            line: 0,
+            column: 0,
+            is_constructor: false,
+            is_async: false,
+            is_toplevel: false,
+            is_eval: false,
+        }
+    }
+
     pub(crate) fn from_frame(frame: &crate::StackFrame) -> Self {
         Self {
             type_name: frame.type_name.as_deref().map(Box::from),
@@ -7807,6 +7823,19 @@ impl Heap {
     pub(crate) fn is_object_to_string(&self, value: Val) -> bool {
         let orig = self.intrinsics[OBJECT_TO_STRING];
         orig != Val::UNDEFINED && value == orig
+    }
+
+    /// The `name` function `callee` has for a symbol as its key: `[Symbol.iterator]`.
+    pub(crate) fn computed_name(&self, pool: Pool<'_>, callee: Val) -> Option<Box<str>> {
+        let name = self.lookup_atom(pool, &"name".encode_utf16().collect::<Vec<_>>())?;
+        let V::Str(name) = self.data_get_readonly(callee, name)?.unpack() else { return None };
+        let name = units(pool, self, name).lossy();
+        name.contains('[').then(|| name.into())
+    }
+
+    /// Whether `value` is the intrinsic `Array.prototype.toString`.
+    pub(crate) fn is_array_to_string(&self, value: Val) -> bool {
+        value == self.intrinsics[ARRAY_TO_STRING]
     }
 
     /// Whether `value` is the intrinsic `Error.prototype.toString`.

@@ -195,7 +195,7 @@ function timeZoneString(tv: number): string {
   const minutes = pad(Math.floor(Math.abs(offset) % 60), 2);
   if (info[0] !== namedZone) {
     const hook = __vela_native("getIntrinsic", 114);
-    zoneNames = typeof hook === "function" ? (__vela_call(hook, undefined, info[0]) as string[]) : ["", ""];
+    zoneNames = typeof hook === "function" ? (hook(info[0]) as string[]) : ["", ""];
     namedZone = info[0];
   }
   const name = zoneNames[info[2] ? 1 : 0];
@@ -213,7 +213,7 @@ function dateLocaleText(date: unknown, kind: string, pattern: string, locales: u
   if (locales !== undefined || options !== undefined || !isDateObject(date)) {
     const hook = __vela_native("getIntrinsic", 112);
     if (typeof hook === "function") {
-      return __vela_call(hook, undefined, date, kind, locales, options) as string;
+      return hook(date, kind, locales, options) as string;
     }
   }
   const tv = thisTimeValue(date);
@@ -558,7 +558,7 @@ const dateToPrimitive = {
     } else if (hint === "number") {
       order = ["valueOf", "toString"];
     } else {
-      throw new TypeError("Invalid hint: " + shownText(hint));
+      throw new TypeError("Invalid hint: " + (isObject(hint) ? describeReceiver(hint) : shownText(hint)));
     }
     for (const name of order) {
       const method = (this as Properties)[name];

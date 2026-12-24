@@ -4957,11 +4957,33 @@ impl Context<'_> {
         own.get(name).or_else(shared).copied()
     }
 
-    /// The file of function `name`, called `display`, and what traces show of it.
-    fn place_of(&self, name: &str, display: &str, meta: &Meta) -> (String, Shown) {
+    /// The file of function `name`, called `display`, what traces show of it, and the name
+    /// they show.
+    fn place_of(&self, name: &str, display: String, meta: &Meta) -> (String, Shown, String) {
+        // What the built-in iterators' `next` does, without its result object.
+        let next = match display.as_str() {
+            "arrayAdvance" => "Array Iterator.next",
+            "pullHelper" => "Iterator.next",
+            _ => "",
+        };
+        if self.prelude && !next.is_empty() {
+            return (String::new(), Shown::Next, next.into());
+        }
+        let (file, shown) = self.file_of(name, &display, meta);
+        (file, shown, display)
+    }
+
+    fn file_of(&self, name: &str, display: &str, meta: &Meta) -> (String, Shown) {
         let source = self.source;
         let shown = if self.prelude {
             self.shown_built_in(display, meta)
+        } else if source.name.starts_with("host:")
+            && display != "<module>"
+            && !display.starts_with("new ")
+            && meta.source.is_none_or(|span| span.is_dummy())
+        {
+            // A function made for a host export that is read as a value (`host_value_text`).
+            Shown::Native
         } else if source.name == "host:node:internal/intl.ts"
             || source.name.starts_with("host:node:internal/intl/")
             || source.name == "host:node:internal/temporal.ts"
@@ -4978,13 +5000,6 @@ impl Context<'_> {
             Shown::Helper
         } else if source.name == "host:node:internal/bootstrap/node.ts" && display == "eval" {
             Shown::BuiltIn
-        } else if source.name.starts_with("host:")
-            && display != "<module>"
-            && !display.starts_with("new ")
-            && meta.source.is_none_or(|span| span.is_dummy())
-        {
-            // A function made for a host export that is read as a value (`host_value_text`).
-            Shown::Native
         } else {
             Shown::Place
         };
@@ -5044,7 +5059,7 @@ impl Context<'_> {
 
 /// A function to compile when it is called (see [late]): all of it but its code.
 fn stub(name: String, display: String, meta: &Meta, captures: u32, context: &Context<'_>) -> Function {
-    let (file, shown) = context.place_of(&name, &display, meta);
+    let (file, shown, display) = context.place_of(&name, display, meta);
     Function {
         file,
         shown,
@@ -5979,11 +5994,11 @@ impl<'a> Builder<'a> {
     /// The generic copy's function, with the typed copy's blocks placed first as the entry.
     fn into_functions(mut self, mut fast: Vec<Block>, type_slots: Vec<TypeSlot>) -> Vec<Function> {
         fast.append(&mut self.blocks);
-        let (file, shown) = self.context.place_of(&self.name, &self.display, &self.meta);
+        let (file, shown, display) = self.context.place_of(&self.name, self.display, &self.meta);
         let source = self.context.text_of(&self.meta);
         self.children.push(Function {
             name: self.name,
-            display: self.display,
+            display,
             file,
             shown,
             locals: self.locals,

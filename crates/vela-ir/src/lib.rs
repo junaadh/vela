@@ -178,13 +178,17 @@ pub enum Shown {
     #[default]
     Place,
     /// A built-in that programs call (`JSON.parse`): its name and no place, when the
-    /// library did not call it itself.
+    /// library did not call it itself. A call of a value a program can give or replace
+    /// (`iterator.next`) is not one of the library's own.
     BuiltIn,
     /// Nothing: code the library or the compiler calls on the way.
     Helper,
     /// Nothing, and nothing of the built-ins it calls: it stands in for code that Node
     /// has in C++.
     Native,
+    /// The work of a built-in's `next`, which the library also calls in its place: a
+    /// [Shown::BuiltIn] with the name of that `next`, unless the `next` itself called it.
+    Next,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]

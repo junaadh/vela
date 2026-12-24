@@ -174,7 +174,7 @@ class String {
     if (arguments[1] !== undefined || arguments[2] !== undefined) {
       const hook = __vela_native("getIntrinsic", 113);
       if (typeof hook === "function") {
-        return __vela_call(hook, undefined, source, text, arguments[1], arguments[2]) as number;
+        return hook(source, text, arguments[1], arguments[2]) as number;
       }
     }
     return __vela_native("collate", source, text, 0);
