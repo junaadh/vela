@@ -104,11 +104,12 @@ async function failures() {
 
 async function details() {
   let accepted;
+  let ends = 0;
   const server = net.createServer({ allowHalfOpen: true, highWaterMark: 1000 }, (socket) => {
     accepted = socket;
     socket.on('error', (error) => log('there', error.message));
     socket.on('data', () => {});
-    socket.on('end', () => { log('there half open', socket.writable, socket.readyState); socket.end('late'); });
+    socket.on('end', () => { ends++; log('there half open', socket.writable, socket.readyState); socket.end('late'); });
   });
   const { port } = await listen(server, { port: 0, host: '127.0.0.1' });
   const half = net.connect(port, '127.0.0.1').end('x');
@@ -140,9 +141,12 @@ async function details() {
   blockList.addSubnet('127.0.0.0', 8);
   const [blocked] = await once(net.connect({ port, host: '127.0.0.1', blockList }), 'error');
   log(blocked.code, blocked.message);
+  const before = ends;
   const idle = net.connect(port, '127.0.0.1');
   idle.setTimeout(20, () => { log('timeout', idle.timeout); idle.destroy(); });
   await once(idle, 'close');
+  // The other side sees the end in a turn of its own, before or after this one's close.
+  while (ends === before) await new Promise(setImmediate);
   log(idle.setNoDelay() === idle, idle.setKeepAlive(true, 10) === idle, idle.ref() === idle, idle.unref() === idle);
   idle.write('x', (error) => log('write', error.code));
   await new Promise(setImmediate);
