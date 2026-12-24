@@ -11,7 +11,7 @@ use super::buffers::ElementKind;
 use super::collections::SetOp;
 use crate::shape;
 use crate::value::{
-    ADD, CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, MAX_SHORT, POP, NEXT, PROTOTYPE, PUSH, Pool, RETURN, S, SET, Short, SLICE, Units, V, VALUE, VALUE_OF, Val,
+    ADD, CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, MAX_SHORT, NAME, POP, NEXT, PROTOTYPE, PUSH, Pool, RETURN, S, SET, Short, SLICE, Units, V, VALUE, VALUE_OF, Val,
     View, WRITABLE, strict_eq, to_number, units,
 };
 use crate::{Fault, RunError, native};
@@ -275,6 +275,27 @@ impl Direct {
         matches!(self, Direct::Call | Direct::Apply | Direct::ReflectApply | Direct::Bound | Direct::Uncurried)
     }
 }
+
+/// A function the prelude's `bind` made for `Heap::bind_function` to copy. The prelude keeps
+/// it, and the cells it captured with it.
+#[derive(Clone, Copy)]
+pub(crate) struct BoundTemplate {
+    func: u32,
+    /// Of its properties: `length`, `name`, then the parts.
+    pub shape: u32,
+    caps: [u32; BoundTemplate::CAPS],
+    caps_len: usize,
+    /// Which cell has the parts, and for a constructor which the function itself.
+    parts_at: usize,
+    self_at: Option<usize>,
+}
+
+impl BoundTemplate {
+    const CAPS: usize = 8;
+}
+
+/// What the name of a bound function starts with.
+const BOUND: &[u8] = b"bound ";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Each {
@@ -2395,6 +2416,40 @@ impl Heap {
         self.new_array(items.into_iter()).map(Some)
     }
 
+    /// What `bind` copies for a constructor or another function, looked up the first time.
+    fn bound_template(&mut self, pool: Pool<'_>, is_ctor: bool) -> Result<Option<BoundTemplate>, RunError> {
+        if let Some(known) = self.bound_templates[usize::from(is_ctor)] {
+            return Ok(Some(known));
+        }
+        let template = self.intrinsics[if is_ctor { BOUND_CTOR_TEMPLATE } else { BOUND_ARROW_TEMPLATE }];
+        let V::Closure(index) = template.unpack() else {
+            return Ok(None);
+        };
+        let (Some(rec), Some(parts)) = (self.closure(index), self.bound_parts(pool, template)) else {
+            return Ok(None);
+        };
+        let (parts, props) = (Val::array(parts), self.object(rec.props)?);
+        if self.slots.data.get(props.start as usize + 2) != Some(&parts) {
+            return Ok(None);
+        }
+        let mut caps = [0; BoundTemplate::CAPS];
+        let cells = self.captures(rec).unwrap_or(&[]);
+        let Some(room) = caps.get_mut(..cells.len()) else {
+            return Ok(None);
+        };
+        room.copy_from_slice(cells);
+        let holds = |value: Val| cells.iter().position(|&cell| self.cells.get(cell) == Some(&value));
+        let (Some(parts_at), self_at) = (holds(parts), if is_ctor { holds(template) } else { None }) else {
+            return Ok(None);
+        };
+        if is_ctor && self_at.is_none() {
+            return Ok(None);
+        }
+        let made = BoundTemplate { func: rec.func, shape: props.shape, caps, caps_len: cells.len(), parts_at, self_at };
+        self.bound_templates[usize::from(is_ctor)] = Some(made);
+        Ok(Some(made))
+    }
+
     /// `target.bind(thisArg, ...args)` for a plain function or closure with own data
     /// `name` and `length`. Builds the same closure and property object as the prelude.
     fn bind_function(&mut self, pool: Pool<'_>, target: Val, args: &[Val]) -> Result<Option<Val>, RunError> {
@@ -2430,9 +2485,7 @@ impl Heap {
                 if self.intrinsics[FUNCTION_PROTO].as_object() != Some(proto) {
                     return Ok(None);
                 }
-                const NAME_UNITS: [u16; 4] = [b'n' as u16, b'a' as u16, b'm' as u16, b'e' as u16];
-                let name_atom = self.atom(pool, &NAME_UNITS);
-                let Some((name_slot, name_flags)) = self.shapes.property(rec.shape, name_atom) else {
+                let Some((name_slot, name_flags)) = self.shapes.property(rec.shape, NAME) else {
                     return Ok(None);
                 };
                 let Some((len_slot, len_flags)) = self.shapes.property(rec.shape, LENGTH) else {
@@ -2451,43 +2504,10 @@ impl Heap {
         };
 
         let is_ctor = self.constructible(pool, target);
-        let template = self.intrinsics[if is_ctor { BOUND_CTOR_TEMPLATE } else { BOUND_ARROW_TEMPLATE }];
-        let V::Closure(tpl_id) = template.unpack() else {
+        let Some(template) = self.bound_template(pool, is_ctor)? else {
             return Ok(None);
         };
-        let Some(tpl_rec) = self.closure(tpl_id) else {
-            return Ok(None);
-        };
-        let Some(tpl_parts_id) = self.bound_parts(pool, template) else {
-            return Ok(None);
-        };
-        let tpl_parts = Val::array(tpl_parts_id);
-        let tpl_props = self.object(tpl_rec.props)?;
-        if self.slots.data.get(tpl_props.start as usize + 2) != Some(&tpl_parts) {
-            return Ok(None);
-        }
-        let Some(tpl_caps) = self.captures(tpl_rec) else {
-            return Ok(None);
-        };
-        let mut parts_at = None;
-        let mut self_at = None;
-        for (i, &cell_id) in tpl_caps.iter().enumerate() {
-            let Some(&val) = self.cells.get(cell_id) else {
-                return Ok(None);
-            };
-            if val == tpl_parts && parts_at.is_none() {
-                parts_at = Some(i);
-            } else if is_ctor && val == template && self_at.is_none() {
-                self_at = Some(i);
-            }
-        }
-        let Some(parts_at) = parts_at else {
-            return Ok(None);
-        };
-        if is_ctor && self_at.is_none() {
-            return Ok(None);
-        }
-        let mut caps = tpl_caps.to_vec();
+        let mut caps = template.caps;
 
         let this_arg = args.first().copied().unwrap_or(Val::UNDEFINED);
         let bound_args = args.get(1..).unwrap_or(&[]);
@@ -2503,9 +2523,9 @@ impl Heap {
         if let Some(slot) = self.cell_mut(parts_cell_id) {
             *slot = parts;
         }
-        caps[parts_at] = parts_cell_id;
+        caps[template.parts_at] = parts_cell_id;
 
-        let self_cell_id = if let Some(at) = self_at {
+        let self_cell_id = if let Some(at) = template.self_at {
             let cell = self.new_cell();
             let V::Cell(id) = cell.unpack() else {
                 unreachable!("new_cell makes a cell");
@@ -2516,7 +2536,7 @@ impl Heap {
             None
         };
 
-        let made = self.new_closure(tpl_rec.func, &caps)?;
+        let made = self.new_closure(template.func, &caps[..template.caps_len])?;
         if let Some(id) = self_cell_id
             && let Some(slot) = self.cell_mut(id)
         {
@@ -2526,14 +2546,22 @@ impl Heap {
         let bound_name = match target_name {
             TargetName::Meta => {
                 let meta_name = self.fn_meta(pool, func).map(|m| m.name.as_slice()).unwrap_or(&[]);
-                let mut buf = Vec::with_capacity(6 + meta_name.len());
-                buf.extend("bound ".encode_utf16());
-                buf.extend_from_slice(meta_name);
-                self.alloc_str(&buf)?
+                let mut text = [0; 64];
+                text[..BOUND.len()].copy_from_slice(BOUND);
+                let len = BOUND.len() + meta_name.len();
+                match text.get_mut(BOUND.len()..len) {
+                    Some(name) if super::is_narrow(meta_name) => {
+                        super::narrow(meta_name, name);
+                        self.alloc_bytes(&text[..len])?
+                    }
+                    _ => {
+                        let units: Vec<u16> = BOUND.iter().map(|&b| b.into()).chain(meta_name.iter().copied()).collect();
+                        self.alloc_str(&units)?
+                    }
+                }
             }
             TargetName::Val(name_val) => {
-                let prefix = self.alloc_bytes(b"bound ")?;
-                self.concat(pool, prefix, name_val)?
+                self.bound_name(pool, name_val)?
             }
         };
         let raw_len = target_len.trunc() - bound_args.len() as f64;
@@ -2544,7 +2572,7 @@ impl Heap {
         let (V::Object(index), V::Closure(closure)) = (props.unpack(), made.unpack()) else {
             unreachable!("new_object makes an object, new_closure a closure")
         };
-        self.objects.items[index as usize].shape = tpl_props.shape;
+        self.objects.items[index as usize].shape = template.shape;
         let start = self.object(index)?.start as usize;
         self.slots.data[start..start + 3].copy_from_slice(&[Val::num(bound_len), bound_name, parts]);
         self.closures.items[closure as usize].props = index;

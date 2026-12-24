@@ -246,6 +246,23 @@ fn enter_with(
     enter_target(cx, target, argv, ret_pc, dst)
 }
 
+/// How to enter `callee`, looked up and remembered when it was not called lately. The caller
+/// has checked that the main realm runs.
+#[inline(always)]
+fn target_of(cx: &mut Cx<'_>, callee: Val) -> Option<Target> {
+    if let Some(known) = cx.vm.heap.targets.find(callee) {
+        return Some(known);
+    }
+    let (func, captures) = cx.vm.function(callee)?;
+    if cx.vm.heap.direct(func).is_some() || !cx.vm.main_realm(captures) {
+        return None;
+    }
+    let local = cx.program.is_local_func(func)?;
+    let target = Target::new(callee, cx.program.funcs.get(local as usize)?.get(), captures)?;
+    cx.vm.heap.targets.remember(target);
+    Some(target)
+}
+
 /// [`enter_fast`] of a function called lately. The caller has checked that the main realm runs.
 #[inline(always)]
 fn enter_target(cx: &mut Cx<'_>, target: Target, argv: &[u32], ret_pc: usize, dst: u32) -> Option<usize> {
@@ -1787,6 +1804,40 @@ handler! {
 }
 
 handler! {
+    /// Makes `cx.call`, a step spent for it, of what `bind` made: enters the function it is
+    /// bound to, its bound arguments put before those given.
+    #[inline(never)]
+    fn op_call_bound(code, pc, cx) {
+        let call = cx.call;
+        if cx.vm.current_realm == Val::UNDEFINED
+            && let Some(parts) = cx.vm.heap.bound_parts(cx.program.pool(), call.callee)
+            && let &[target, receiver, ref first @ ..] = cx.vm.heap.elements(parts)
+        {
+            let count = first.len();
+            if let Some(target) = target_of(cx, target)
+                && let Some(argv) = arguments(cx.program, call.args)
+                && let Some(entry) = enter_target(cx, target, argv, pc + 1, call.dst.into())
+            {
+                let vm = &mut *cx.vm;
+                let params = usize::from(target.params);
+                let bound = count.min(params);
+                if bound > 0 {
+                    let regs = &mut vm.regs[cx.base..cx.base + params];
+                    for i in (bound..params).rev() {
+                        regs[i] = regs[i - bound];
+                    }
+                    regs[..bound].copy_from_slice(&vm.heap.elements(parts)[2..2 + bound]);
+                }
+                vm.this_arg = receiver;
+                refresh!();
+                next_with_this!(entry, receiver)
+            }
+        }
+        slow!(op_make_call)
+    }
+}
+
+handler! {
     /// Makes `cx.call`, a step spent for it: in Rust for a function that has a way there,
     /// else by entering its code. Its arguments are put in the same place for either.
     #[inline(never)]
@@ -2125,6 +2176,10 @@ handler! {
                 cx.call = Call { callee, this: Val::UNDEFINED, args: args + 1, dst, left: false };
                 slow!(op_call_uncurried)
             }
+            Some(Entry { direct: Direct::Bound, .. }) => {
+                cx.call = Call { callee, this: Val::UNDEFINED, args: args + 1, dst, left: false };
+                slow!(op_call_bound)
+            }
             Some(_) => None,
         };
         let Some(entry) = entered else {
@@ -2274,6 +2329,10 @@ handler! {
             Some(Entry { direct: Direct::GeneratorNext, .. }) => {
                 cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
                 slow!(op_call_gen_next)
+            }
+            Some(Entry { direct: Direct::Bound, .. }) => {
+                cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
+                slow!(op_call_bound)
             }
             Some(_) => None,
         };

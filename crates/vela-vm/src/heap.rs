@@ -1097,6 +1097,8 @@ pub(crate) struct Heap {
     array_iteration: Option<ArrayIteration>,
     /// See [Heap::plain_array_text].
     array_text_guard: Option<ArrayText>,
+    /// What `bind` copies, for an arrow and for a constructor (see `BoundTemplate`).
+    bound_templates: [Option<direct::BoundTemplate>; 2],
     /// See [Heap::set_iterates_plainly].
     set_iteration: Option<CollectionIteration>,
     /// See [Heap::map_iterates_plainly].
@@ -1436,6 +1438,7 @@ impl Heap {
         *self.intrinsics = [Val::UNDEFINED; INTRINSICS];
         self.array_iteration = None;
         self.array_text_guard = None;
+        self.bound_templates = [None; 2];
         self.set_iteration = None;
         self.map_iteration = None;
         self.string_iteration = None;
@@ -1922,6 +1925,12 @@ impl Heap {
     /// [concat_few](Self::concat_few) of two, one of them a string.
     pub(crate) fn concat_two(&mut self, pool: Pool<'_>, a: Val, b: Val) -> Option<Result<Val, RunError>> {
         self.concat_few(pool, &[a, b])
+    }
+
+    /// The name of what `bind` makes of a function called `name`.
+    fn bound_name(&mut self, pool: Pool<'_>, name: Val) -> Result<Val, RunError> {
+        let prefix = [&b"bound"[..], b" "].map(|text| Short::new(text).map_or(Val::UNDEFINED, Val::short));
+        self.concat_all(pool, &[prefix[0], prefix[1], name])
     }
 
     /// `parts`, likewise few, after `text` in its block, when it is the longest there and the
@@ -7431,6 +7440,14 @@ impl Heap {
     pub(crate) fn bound_parts(&mut self, pool: Pool<'_>, value: Val) -> Option<u32> {
         let name = self.intrinsics[BOUND_TARGET];
         let found = if let V::Closure(index) = value.unpack()
+            && let Some(rec) = self.closure(index)
+            && rec.props != NO_OBJECT
+            && let Some(props) = self.objects.get(rec.props)
+            && self.bound_templates.iter().flatten().any(|template| template.shape == props.shape)
+        {
+            // As `bind_function` lays it out.
+            self.slots.data[props.start as usize + 2]
+        } else if let V::Closure(index) = value.unpack()
             && let Some(rec) = self.closure(index)
             && rec.props != NO_OBJECT
             && let Some(parts) = self.private_get_cached(Val::object(rec.props), name)
