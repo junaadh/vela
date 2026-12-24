@@ -51,11 +51,10 @@ pub(crate) fn alive() -> bool {
 pub(crate) fn next_ended() -> Option<(u32, Ended)> {
     CHILDREN.with_borrow_mut(|children| {
         let Children { all, ended, held } = children;
-        if poller::ended() {
+        while let Some(pid) = poller::next_ended() {
+            let Some(how) = spawn::wait(pid, true) else { continue };
             all.for_each_with_id(|id, child| {
-                if !child.ended
-                    && let Some(how) = spawn::wait(child.pid, false)
-                {
+                if !child.ended && child.pid == pid {
                     *held -= usize::from(child.holds());
                     child.ended = true;
                     ended.push_back((id, how));
@@ -246,8 +245,8 @@ fn run(mut program: Program, stdio: &[f64], inputs: Vec<Option<Vec<u8>>>, option
                 stops = uv_error(libc::ENOBUFS).0;
             }
         }
-        if watch.ended() {
-            outcome.ended = spawn::wait(pid, false);
+        if watch.next_ended().is_some() {
+            outcome.ended = spawn::wait(pid, true);
         }
         if stops == 0 && deadline.is_some_and(|deadline| deadline <= Instant::now()) {
             stops = uv_error(libc::ETIMEDOUT).0;

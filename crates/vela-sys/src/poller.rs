@@ -45,8 +45,8 @@ struct Poller {
     interests: Vec<Interest>,
     changed: Vec<i32>,
     found: VecDeque<Event>,
-    /// A child ended, which its parent has yet to ask about.
-    ended: bool,
+    /// The children that ended, which their parent has yet to ask about.
+    ended: VecDeque<i32>,
 }
 
 /// Ends the sleep of one thread's loop, from any thread.
@@ -85,7 +85,12 @@ impl Waker {
 thread_local! {
     static QUEUE: Arc<OnceLock<Queue>> = Arc::default();
     static POLLER: RefCell<Poller> = const {
-        RefCell::new(Poller { interests: Vec::new(), changed: Vec::new(), found: VecDeque::new(), ended: false })
+        RefCell::new(Poller {
+            interests: Vec::new(),
+            changed: Vec::new(),
+            found: VecDeque::new(),
+            ended: VecDeque::new(),
+        })
     };
 }
 
@@ -108,19 +113,20 @@ pub fn watch(fd: i32, token: u32, read: bool, write: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// Has the loop's waits tell of the end of child `pid` ([ended]).
+/// Has the loop's waits tell of the end of child `pid` ([next_ended]).
 pub fn watch_child(pid: i32) -> io::Result<()> {
     POLLER.with_borrow_mut(|poller| with_queue(|queue| queue.watch_child(poller, pid))?)
 }
 
-/// Whether a child ended since this was asked last: which, `waitpid` tells.
-pub fn ended() -> bool {
-    POLLER.with_borrow_mut(|poller| std::mem::take(&mut poller.ended))
+/// The next child that ended. The kernel tells of it a moment before `waitpid` finds it, and only
+/// once: the wait for how it ended has to block.
+pub fn next_ended() -> Option<i32> {
+    POLLER.with_borrow_mut(|poller| poller.ended.pop_front())
 }
 
-/// Whether [ended] would say so.
+/// Whether [next_ended] has one.
 pub fn has_ended() -> bool {
-    POLLER.with_borrow(|poller| poller.ended)
+    POLLER.with_borrow(|poller| !poller.ended.is_empty())
 }
 
 /// A queue apart from the thread's own, for a wait within a call.
@@ -155,8 +161,9 @@ impl Watch {
         self.poller.next()
     }
 
-    pub fn ended(&mut self) -> bool {
-        std::mem::take(&mut self.poller.ended)
+    /// As the loop's [next_ended].
+    pub fn next_ended(&mut self) -> Option<i32> {
+        self.poller.ended.pop_front()
     }
 }
 
@@ -182,9 +189,9 @@ pub fn next() -> Option<Event> {
     POLLER.with_borrow_mut(Poller::next)
 }
 
-/// Whether [next] or [ended] has something.
+/// Whether [next] or [next_ended] has something.
 pub fn found() -> bool {
-    POLLER.with_borrow(|poller| !poller.found.is_empty() || poller.ended)
+    POLLER.with_borrow(|poller| !poller.found.is_empty() || !poller.ended.is_empty())
 }
 
 /// Finds what is ready now, without waiting.
@@ -315,7 +322,7 @@ mod kqueue {
                     return Err(error);
                 }
                 // It ended already.
-                poller.ended = true;
+                poller.ended.push_back(pid);
             }
             Ok(())
         }
@@ -369,7 +376,7 @@ mod kqueue {
                     libc::EVFILT_READ => READ,
                     libc::EVFILT_WRITE => WRITE,
                     libc::EVFILT_PROC => {
-                        poller.ended = true;
+                        poller.ended.push_back(event.ident as i32);
                         continue;
                     }
                     _ => continue,
@@ -397,8 +404,10 @@ mod epoll {
     }
 
     const WAKER: u64 = u64::MAX;
-    /// With it, the descriptor is a child's, which is ready once that ended.
+    /// With it, the descriptor is that of the child whose process id is in the bits above, and
+    /// ready once that ended.
     const CHILD: u64 = 1 << 32;
+    const PID_SHIFT: u32 = 33;
 
     impl Queue {
         pub(super) fn new() -> io::Result<Queue> {
@@ -437,7 +446,8 @@ mod epoll {
                 }
                 OwnedFd::from_raw_fd(fd)
             };
-            self.control(libc::EPOLL_CTL_ADD, child.as_raw_fd(), libc::EPOLLIN as u32, CHILD | child.as_raw_fd() as u64)?;
+            let data = (pid as u64) << PID_SHIFT | CHILD | child.as_raw_fd() as u64;
+            self.control(libc::EPOLL_CTL_ADD, child.as_raw_fd(), libc::EPOLLIN as u32, data)?;
             // The wait that reports it closes it.
             let _ = std::os::fd::IntoRawFd::into_raw_fd(child);
             Ok(())
@@ -476,7 +486,7 @@ mod epoll {
                     poller.report(fd, wanted);
                 }
             }
-            let timeout = if poller.found.is_empty() && !poller.ended {
+            let timeout = if poller.found.is_empty() && poller.ended.is_empty() {
                 // Rounded up: a wait that ends early only comes back.
                 timeout.map_or(-1, |left| left.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32)
             } else {
@@ -495,7 +505,7 @@ mod epoll {
                 if event.u64 & CHILD != 0 {
                     // SAFETY: `watch_child` left it to this, its only report.
                     drop(unsafe { OwnedFd::from_raw_fd(event.u64 as u32 as i32) });
-                    poller.ended = true;
+                    poller.ended.push_back((event.u64 >> PID_SHIFT) as i32);
                     continue;
                 }
                 let events = event.events as i32;
@@ -561,11 +571,11 @@ mod tests {
             watch.watch_child(child.id() as i32).unwrap();
             if !late {
                 watch.wait(Some(Duration::ZERO));
-                assert!(!watch.ended());
+                assert_eq!(watch.next_ended(), None);
                 drop(child.stdin.take());
             }
             watch.wait(if late { Some(Duration::ZERO) } else { LONG });
-            assert!(watch.ended() && !watch.ended());
+            assert_eq!((watch.next_ended(), watch.next_ended()), (Some(child.id() as i32), None));
             assert!(child.wait().unwrap().success());
         }
     }
