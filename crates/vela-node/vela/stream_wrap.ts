@@ -14,6 +14,7 @@ import {
   symbols,
   type NativeResource,
 } from 'node:internal/async_hooks';
+import { addHostClass } from 'node:internal/uncloneable';
 import { UV_ECANCELED } from 'node:internal/uv';
 import {
   adopt,
@@ -328,6 +329,7 @@ abstract class StreamBase implements StreamHandle {
     return this.#write(req, [Buffer.from(data, 'utf16le')]);
   }
 }
+addHostClass(StreamBase);
 
 // What `nextEvent` tells of (`Told` in src/net.rs).
 const kEventNone = 0;

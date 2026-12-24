@@ -360,6 +360,15 @@ impl Buffer {
     }
 }
 
+/// The bytes of a buffer, out of the heap (see [Heap::lend]).
+pub(super) struct Lent(Buffer);
+
+impl Lent {
+    pub(super) fn bytes(&self) -> &[u8] {
+        self.0.bytes()
+    }
+}
+
 /// A typed array or `DataView`.
 #[derive(Clone, Copy)]
 pub(crate) struct View {
@@ -571,6 +580,12 @@ impl Heap {
             });
         }
         words.resize(len.div_ceil(8), 0);
+        self.buffer_own(target, words, len, shared)
+    }
+
+    /// Makes `target` an `ArrayBuffer`, or a `SharedArrayBuffer`, of the first `len` bytes of
+    /// `words`, of which none is unused.
+    fn buffer_own(&mut self, target: Val, words: Vec<u64>, len: usize, shared: bool) -> Result<(), RunError> {
         self.buffers.bytes += words.len() * 8;
         self.allocated += words.len() * 8;
         let buffer = Buffer { words, len, refs: 1, ..Buffer::default() };
@@ -1144,6 +1159,35 @@ impl Heap {
         let buffer = self.new_object_proto(proto)?;
         self.buffer_new(buffer, len as f64, shared)?;
         Ok(Some(buffer))
+    }
+
+    /// `host_buffer` of the first `len` bytes of `words`.
+    pub(super) fn host_buffer_of(&mut self, words: Vec<u64>, len: usize) -> Result<Option<Val>, RunError> {
+        let Some(proto) = self.typed_proto(BUFFER_PROTO) else {
+            return Ok(None);
+        };
+        self.buffers.allow(len)?;
+        let buffer = self.new_object_proto(proto)?;
+        self.buffer_own(buffer, words, len, false)?;
+        Ok(Some(buffer))
+    }
+
+    /// Takes the bytes of `ArrayBuffer` `value` out of the heap, to be read while it changes.
+    /// Nothing may use the buffer until [Heap::give_back].
+    pub(super) fn lend(&mut self, value: Val) -> Lent {
+        let buffer = self.buffer_index(value).and_then(|index| self.buffers.buffers.get_mut(index as usize)?.as_mut());
+        Lent(buffer.map_or_else(Buffer::default, |buffer| Buffer {
+            words: std::mem::take(&mut buffer.words),
+            region: buffer.region.take(),
+            len: buffer.len,
+            ..Buffer::default()
+        }))
+    }
+
+    pub(super) fn give_back(&mut self, value: Val, lent: Lent) {
+        if let Some(buffer) = self.buffer_index(value).and_then(|index| self.buffers.buffers.get_mut(index as usize)?.as_mut()) {
+            (buffer.words, buffer.region) = (lent.0.words, lent.0.region);
+        }
     }
 
     /// A new typed array of `kind`, or `DataView`, of `length` elements at `offset` in

@@ -1,0 +1,80 @@
+workerData [
+  undefined,
+  -0,
+  NaN,
+  12345678901234567890n,
+  '一\ud800é',
+  70000,
+  [ 1, <1 empty item>, 3 ],
+  1970-01-01T00:00:00.005Z,
+  /a+/gi,
+  [String: 's'],
+  Map(1) { { k: 1 } => Set(1) { 1 } },
+  { x: 1 },
+  { bare: true },
+  <ref *1> { name: 'cycle', self: [Circular *1] },
+  [stack of RangeError] { [cause]: { code: 1 } },
+  [stack of TypeError],
+  5,
+  [ Uint8Array(3) [ 0, 0, 0 ], Uint16Array(2) [ 0, 0 ] ],
+  Float64Array(1) [ 1.5 ],
+  DataView { [byteLength]: 2, [byteOffset]: 1, [buffer]: ArrayBuffer { [Uint8Contents]: <00 00 00>, [byteLength]: 3 } },
+  ArrayBuffer { [Uint8Contents]: <00 00>, [byteLength]: 2 },
+  { got: 'by a getter' },
+  [ '一\ud800é', '一\ud800é', '一\ud800é' ]
+]
+worker undefined true
+worker -0 true
+worker NaN true
+worker 12345678901234567890n true
+worker '一\ud800é' true
+worker 70000 true
+worker [ 1, <1 empty item>, 3 ] true
+worker 1970-01-01T00:00:00.005Z true
+worker /a+/gi true
+worker [String: 's'] true
+worker Map(1) { { k: 1 } => Set(1) { 1 } } true
+worker { x: 1 } true
+worker { bare: true } true
+worker <ref *1> { name: 'cycle', self: [Circular *1] } true
+worker [stack of RangeError] { [cause]: { code: 1 } } true
+worker [stack of TypeError] true
+worker 5 true
+worker [ Uint8Array(3) [ 0, 0, 0 ], Uint16Array(2) [ 0, 0 ] ] true
+worker Float64Array(1) [ 1.5 ] true
+worker DataView { [byteLength]: 2, [byteOffset]: 1, [buffer]: ArrayBuffer { [Uint8Contents]: <00 00 00>, [byteLength]: 3 } } true
+worker ArrayBuffer { [Uint8Contents]: <00 00>, [byteLength]: 2 } true
+worker { got: 'by a getter' } true
+worker [ '一\ud800é', '一\ud800é', '一\ud800é' ] true
+true Int32Array(2) [ 0, 5 ]
+DataCloneError 25 () => 1 could not be cloned.
+DataCloneError 25 f() {} could not be cloned.
+DataCloneError 25 Symbol(s) could not be cloned.
+DataCloneError 25 #<WeakMap> could not be cloned.
+DataCloneError 25 #<Promise> could not be cloned.
+true AbortError gone 20
+child -0 true
+child NaN true
+child '一\ud800é' true
+child 70000 true
+child [ 1, <1 empty item>, 3 ] true
+child 1970-01-01T00:00:00.005Z true
+child /a+/gi true
+child [String: 's'] true
+child Map(1) { { k: 1 } => Set(1) { 1 } } true
+child { x: 1 } true
+child { bare: true } true
+child <ref *1> { name: 'cycle', self: [Circular *1] } true
+child [stack of RangeError] { [cause]: { code: 1 } } true
+child [stack of TypeError] true
+child 5 true
+child [ Uint8Array(3) [ 0, 0, 0 ], Uint16Array(2) [ 0, 0 ] ] true
+child Float64Array(1) [ 1.5 ] true
+child ArrayBuffer { [Uint8Contents]: <00 00>, [byteLength]: 2 } true
+child { got: 'by a getter' } true
+child [ '一\ud800é', '一\ud800é', '一\ud800é' ] true
+child <Buffer 61 20 62 75 66 66 65 72> true
+child [ Uint32Array(1) [ 7 ], Uint8Array(3) [ 0, 0, 0 ] ] true
+TypeError ERR_INVALID_ARG_TYPE The "message" argument must be one of type string, object, number, or boolean. Received function 
+Error undefined f() {} could not be cloned.
+Error undefined #<Promise> could not be cloned.

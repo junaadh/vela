@@ -36,6 +36,7 @@ pub(crate) mod date;
 pub(crate) mod json;
 pub(crate) mod locale;
 pub(crate) mod regexp;
+mod serialize;
 pub(crate) mod targets;
 mod timers;
 mod weak;
@@ -1211,6 +1212,7 @@ pub(crate) struct Heap {
     key: Vec<u16>,
     /// Reusable scratch buffers for `Heap::json_plain` and `Vm::json_stringify_replacer`.
     pub(crate) json_buffers: json::JsonBuffers,
+    layouts: serialize::Layouts,
     /// The last one-byte string a pattern ran on, as bits, and its units widened for the
     /// pattern engine: a loop over one string's matches widens it once. Until the next
     /// collection, which may give its block to another string.
@@ -1459,6 +1461,7 @@ impl Heap {
         self.proto_indices = false;
         self.key_atoms.clear();
         self.json_buffers.clear();
+        self.layouts.clear();
         self.handles.clear();
         self.lapsed.1.clear();
         self.arguments_shapes.clear();

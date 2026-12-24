@@ -23,9 +23,9 @@ import {
   createPort,
   enqueueMessageOnPort,
 } from 'node:internal/worker/io';
-import { DOMException } from 'node:internal/per_context/domexception';
-import { DefaultSerializer, deserialize } from 'node:v8';
-import { sendShared } from 'node:internal/atomics';
+import { DOMException, isDOMException } from 'node:internal/per_context/domexception';
+import { Deserializer, kIsHostObject, kReceiveShared, Serializer } from 'node:internal/serdes';
+import { receiveShared, sendShared } from 'node:internal/atomics';
 import { internalEventLoopUtilization, type EventLoopUtilization } from 'node:internal/perf/event_loop_utilization';
 import { validateNumber, validateObject, validateStringArray } from 'node:internal/validators';
 import { directory, joinDirectory } from 'vela:node/shared';
@@ -33,10 +33,13 @@ import { adjustKeepAlive, processCpuUsage, shareLoop, unwatchLoop, watchedLoop, 
 
 const {
   ArrayBufferIsView,
+  ArrayPrototypePush,
+  ArrayPrototypeUnshift,
   Error,
   Number,
   NumberMAX_SAFE_INTEGER,
   ObjectAssign,
+  ObjectDefineProperty,
   Promise,
   PromiseReject,
   PromiseResolve,
@@ -62,20 +65,63 @@ export const threadId = envThreadId ? Number(envThreadId) : 0;
 export const isInternalThread = false;
 export const resourceLimits: Record<string, number> = {};
 
-/** A value as text for a frame or a variable, cloned as `postMessage` clones. */
-const encode = (value: unknown): string => {
-  const serializer = new DefaultSerializer();
-  serializer._getDataCloneError = (message) => new DOMException(message, 'DataCloneError');
-  serializer._getSharedArrayBufferId = (buffer) => {
-    const id = sendShared(buffer);
-    if (id === undefined) throw new DOMException('#<SharedArrayBuffer> could not be cloned.', 'DataCloneError');
-    return id;
-  };
+/** Writes messages as node_messaging.cc does. */
+class MessageSerializer extends Serializer {
+  /** What `sendShared` gave for the shared buffers, which are written as their places here. */
+  shared: number[] = [];
+
+  override _writeHostObject(object: object): void {
+    const { name, message, stack } = object as DOMException;
+    this.writeValue([name, message, stack]);
+  }
+}
+MessageSerializer.prototype._getDataCloneError = (message) => new DOMException(message, 'DataCloneError');
+MessageSerializer.prototype._getSharedArrayBufferId = function(this: MessageSerializer, buffer) {
+  const id = sendShared(buffer);
+  if (id === undefined) throw new DOMException('#<SharedArrayBuffer> could not be cloned.', 'DataCloneError');
+  return ArrayPrototypePush(this.shared, id) - 1;
+};
+MessageSerializer.prototype[kIsHostObject] = isDOMException;
+
+class MessageDeserializer extends Deserializer {
+  shared: number[] = [];
+
+  override _readHostObject(): object {
+    const { 0: name, 1: message, 2: stack } = this.readValue() as [string, string, string];
+    const exception = new DOMException(message, name);
+    ObjectDefineProperty(exception, 'stack', { __proto__: null, value: stack, writable: true, enumerable: false, configurable: true });
+    return exception;
+  }
+}
+MessageDeserializer.prototype[kReceiveShared] = function(this: MessageDeserializer, place) {
+  return receiveShared(this.shared[place]);
+};
+
+/** A value as bytes, cloned as `postMessage` clones: the value, then for each of its shared
+ * buffers the number `sendShared` gave, and how many those are. */
+const serializeMessage = (value: unknown): Buffer => {
+  const serializer = new MessageSerializer();
   serializer.writeHeader();
   serializer.writeValue(value);
-  return serializer.releaseBuffer().toString('base64');
+  const { shared } = serializer;
+  for (let i = 0; i < shared.length; i++) serializer.writeDouble(shared[i]);
+  serializer.writeDouble(shared.length);
+  return serializer.releaseBuffer();
 };
-const decode = (text: string): unknown => deserialize(Buffer.from(text, 'base64'));
+const deserializeMessage = (bytes: Buffer): unknown => {
+  const deserializer = new MessageDeserializer(bytes);
+  let at = bytes.length - 8;
+  for (let left = bytes.readDoubleLE(at); left > 0; left--) {
+    at -= 8;
+    ArrayPrototypeUnshift(deserializer.shared, bytes.readDoubleLE(at));
+  }
+  deserializer.readHeader();
+  return deserializer.readValue();
+};
+
+/** The same as text, for a frame or a variable. */
+const encode = (value: unknown): string => serializeMessage(value).toString('base64');
+const decode = (text: string): unknown => deserializeMessage(Buffer.from(text, 'base64'));
 
 if (told.__VELA_SHARED !== undefined) joinDirectory(told.__VELA_SHARED);
 

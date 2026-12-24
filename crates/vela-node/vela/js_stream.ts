@@ -8,21 +8,38 @@ import {
   enterNativeScope,
   leaveNativeScope,
   newNativeResource,
+  symbols,
 } from 'node:internal/async_hooks';
 import { UV_EOF, UV_EPROTO } from 'node:internal/uv';
 
 const { createExternal } = internalBinding('util');
+const { ObjectDefineProperties } = primordials;
+const { owner_symbol } = symbols;
 
 class JSStream extends StreamBase {
-  /** Node's handle field: a V8 External the inspector test prints as `[External: …]`. */
-  _externalStream: object = createExternal();
-  close: (callback?: () => void) => void = () => {};
+  #external: object | undefined = undefined;
   #made = newNativeResource(this, 'JSSTREAM');
   declare isClosing?: () => boolean;
   declare onreadstart?: () => number;
   declare onreadstop?: () => number;
   declare onshutdown?: (req: ShutdownWrap) => number;
   declare onwrite?: (req: WriteWrap, bufs: Uint8Array[]) => number;
+
+  constructor() {
+    super();
+    // Node's are not on the object.
+    ObjectDefineProperties(this, {
+      reading: { __proto__: null, enumerable: false },
+      [owner_symbol]: { __proto__: null, enumerable: false },
+    });
+  }
+
+  /** A V8 External. */
+  get _externalStream(): object {
+    return this.#external ??= createExternal();
+  }
+
+  close(_callback?: () => void): void {}
 
   readStart(): number {
     return this.onreadstart?.() ?? UV_EPROTO;

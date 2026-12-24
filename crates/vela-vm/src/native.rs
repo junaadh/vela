@@ -284,6 +284,8 @@ natives! {
     PROPERTY_KEY = "propertyKey",
     STRUCTURED_CLONE_PLAIN = "structuredClonePlain",
     WRAP_STRING = "wrapString",
+    SERIALIZE = "serialize",
+    DESERIALIZE = "deserialize",
 }
 
 /// The next of `best` and `v` for `Math.max` (`max`) or `Math.min`. NaN wins; of two
@@ -1158,6 +1160,8 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::ARGUMENTS_OBJECT => heap.arguments_object(pool, arg(0), arg(1)),
         // `wrapString(object, text)`: the characters and length of a new `String` object.
         id::WRAP_STRING => heap.wrap_string(pool, arg(0), arg(1)).map(|()| Val::UNDEFINED),
+        id::SERIALIZE => heap.serialize(pool, num(heap, 0)? as u32, arg(1), arg(2), arg(3)),
+        id::DESERIALIZE => heap.deserialize(pool, num(heap, 0)? as u32, arg(1), arg(2), arg(3)),
         id::STRUCTURED_CLONE_PLAIN => heap.structured_clone_plain(pool, arg(0), arg(1)),
         _ => Err(RunError::Fault(Fault::UnknownNativeId)),
     }

@@ -39,11 +39,11 @@ interface Serialization {
   ): number;
 }
 
-let v8: typeof import('node:v8') | undefined;
+let serdes: typeof import('node:internal/child_process/ipc_serdes') | undefined;
 /** Vela: `internalBinding('ipc_serdes')`, which few programs need. */
-function lazyV8(): typeof import('node:v8') {
-  v8 ??= require('node:v8') as typeof import('node:v8');
-  return v8;
+function lazySerdes(): typeof import('node:internal/child_process/ipc_serdes') {
+  serdes ??= require('node:internal/child_process/ipc_serdes') as typeof import('node:internal/child_process/ipc_serdes');
+  return serdes;
 }
 
 // Messages are parsed in either of the following formats:
@@ -97,17 +97,14 @@ const advanced: Serialization = {
       channel[kMessageBuffer] =
         channel[kMessageBufferSize] !== 0 ? [messageBufferHead] : [];
 
-      yield lazyV8().deserialize(serializedMessage);
+      yield lazySerdes().deserialize(serializedMessage);
     }
 
     channel.buffering = channel[kMessageBufferSize] > 0;
   },
 
   writeChannelMessage(channel, req, message, handle) {
-    const body = lazyV8().serialize(message);
-    const serializedMessage = Buffer.allocUnsafe(body.length + 4);
-    serializedMessage.writeUInt32BE(body.length, 0);
-    serializedMessage.set(body, 4);
+    const serializedMessage = lazySerdes().serialize(message);
 
     const result = channel.writeBuffer(req, serializedMessage, handle) as number;
 

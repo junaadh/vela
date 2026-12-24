@@ -4,6 +4,7 @@
 //! it uses it and puts it back after, so two uses of one value at once are refused
 //! instead of aliased.
 
+use super::serialize::Serial;
 use super::{Heap, NO_HOST, V, Val};
 use crate::api::NativeFn;
 use std::any::{Any, TypeId};
@@ -24,6 +25,8 @@ enum Slot {
     Value(Box<dyn Any>),
     /// The body of a native function.
     Body(NativeFn),
+    /// What a `Serializer` or `Deserializer` is at; the only one that refers to the heap.
+    Serial(Box<Serial>),
     /// Fast getter reading a primitive field from a hosted receiver without entering JS.
     Getter(FastGetter),
 }
@@ -94,6 +97,13 @@ impl Hosted {
 
     pub(crate) fn roots(&self, work: &mut Vec<Val>) {
         work.extend(self.classes.iter().map(|&(_, proto, _)| proto));
+    }
+
+    /// The values that the one in slot `index` refers to.
+    pub(super) fn trace(&self, index: u32, work: &mut Vec<Val>) {
+        if let Some(Slot::Serial(serial)) = self.slots.get(index as usize) {
+            serial.trace(work);
+        }
     }
 
     pub(crate) fn count(&self) -> usize {
@@ -172,6 +182,31 @@ impl Heap {
         true
     }
 
+    pub(super) fn attach_serial(&mut self, object: Val, serial: Serial) -> bool {
+        self.attach_slot(object, Slot::Serial(Box::new(serial)), size_of::<Serial>())
+    }
+
+    /// Takes out what serializer or deserializer `object` is at, for [Heap::put_serial].
+    pub(super) fn take_serial(&mut self, object: Val) -> Option<Box<Serial>> {
+        let slot = self.host_slot(object)?;
+        let entry = self.hosted.slots.get_mut(slot as usize)?;
+        match std::mem::replace(entry, Slot::Taken(TypeId::of::<Serial>())) {
+            Slot::Serial(serial) => Some(serial),
+            other => {
+                *entry = other;
+                None
+            }
+        }
+    }
+
+    pub(super) fn put_serial(&mut self, object: Val, serial: Box<Serial>) {
+        if let Some(slot) = self.host_slot(object)
+            && let Some(entry) = self.hosted.slots.get_mut(slot as usize)
+        {
+            *entry = Slot::Serial(serial);
+        }
+    }
+
     /// The body of a native function `object` carries.
     #[inline(always)]
     pub(crate) fn body(&self, object: Val) -> Option<&NativeFn> {
@@ -219,7 +254,7 @@ impl Heap {
         self.host_slot(object).is_some_and(|slot| match &self.hosted.slots[slot as usize] {
             Slot::Value(value) => value.is::<T>(),
             Slot::Taken(id) => *id == TypeId::of::<T>(),
-            Slot::Free | Slot::Body(_) | Slot::Getter(_) => false,
+            Slot::Free | Slot::Body(_) | Slot::Getter(_) | Slot::Serial(_) => false,
         })
     }
 
@@ -229,7 +264,7 @@ impl Heap {
         match &self.hosted.slots[slot as usize] {
             Slot::Value(value) => Some((**value).type_id()),
             Slot::Taken(id) => Some(*id),
-            Slot::Free | Slot::Body(_) | Slot::Getter(_) => None,
+            Slot::Free | Slot::Body(_) | Slot::Getter(_) | Slot::Serial(_) => None,
         }
     }
 

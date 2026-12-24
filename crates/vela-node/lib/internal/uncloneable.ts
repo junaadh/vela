@@ -1,7 +1,25 @@
 // The objects `structuredClone` refuses because they were marked. A module of its own, as
 // classes that mark themselves load before `internal/structured_clone`.
 
-const { SafeWeakSet } = primordials;
+const { ObjectGetPrototypeOf, SafeWeakSet } = primordials;
+
+// The prototypes of the classes that are C++'s in Node: `v8.Serializer` asks its host how to
+// write their instances. For the VM to ask about one at all, it has a private field or a
+// `Symbol.toStringTag`.
+const hostPrototypes: object[] = [];
+
+export function addHostClass(cls: { prototype: object }): void {
+  hostPrototypes[hostPrototypes.length] = cls.prototype;
+}
+
+export function isHostInstance(value: object): boolean {
+  let proto = ObjectGetPrototypeOf(value);
+  while (proto !== null) {
+    for (let i = 0; i < hostPrototypes.length; i++) if (hostPrototypes[i] === proto) return true;
+    proto = ObjectGetPrototypeOf(proto);
+  }
+  return false;
+}
 
 // What `markAsUncloneable` (worker_threads', and undici's) was called on. A mark
 // only stops an object V8 asks its delegate about: a plain object, an instance,

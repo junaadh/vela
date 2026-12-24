@@ -1,0 +1,338 @@
+undefined ff0f5f
+   undefined
+null ff0f30
+   null
+true ff0f54
+   true
+false ff0f46
+   false
+zero ff0f4900
+   0
+one ff0f4902
+   1
+minus ff0f4901
+   -1
+big ff0f49feffffff07
+   1073741823
+bigger ff0f498080808008
+   1073741824
+most ff0f49feffffff0f
+   2147483647
+past ff0f4e000000000000e041
+   2147483648
+least ff0f49ffffffff0f
+   -2147483648
+minus0 ff0f4e0000000000000080
+   -0
+half ff0f4e000000000000e03f
+   0.5
+nan ff0f4e000000000000f87f
+   NaN
+inf ff0f4e000000000000f0ff
+   -Infinity
+precise ff0f4e9a9999999999b93f
+   0.1
+empty ff0f2200
+   ''
+text ff0f220474657874
+   'text'
+latin ff0f2204636166e9
+   'café'
+wide ff0f630e77006900640065002000004e00d8
+   'wide 一\ud800'
+odd ff0f63046100004e
+   'a一'
+long ff0f22c8017878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878
+   'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+bigint0 ff0f5a00
+   0n
+bigint ff0f5a10d20a1feb8ca954ab
+   12345678901234567890n
+bigintminus ff0f5a110100000000000000
+   -1n
+bigint64 ff0f5a2000000000000000000100000000000000
+   18446744073709551616n
+bigint65 ff0f5a21fdffffffffffffff3f00000000000000
+   -1180591620717411303421n
+boxed ff0f410679786e00000000000014406e00000000000000807322037374727a100700000000000000240006
+   [ [Boolean: true], [Boolean: false], [Number: 5], [Number: -0], [String: 'str'], [BigInt: 7n] ]
+date ff0f4400b04cb01ff77142
+   2009-02-13T23:31:30.123Z
+nodate ff0f44000000000000f87f
+   Invalid Date
+regexp ff0f522207612b5b2f5d5c7713
+   /a+[/]\w/giu
+regexps ff0f4102522204283f3a290052220178af03240002
+   [ /(?:)/, /x/dgimsvy ]
+wideregexp ff0f5200630c77006900640065002000004e00
+   /wide 一/
+object ff0f6f2201614902220162220374776f2201636f22016441002400007b017b03
+   { a: 1, b: 'two', c: { d: [] } }
+keys ff0f6f49044908491449044e0000c0ffffffef4149102201624902220161490622022d31490a22023031490c220a34323934393637323935490e7b08
+   { '2': 4, '10': 2, '4294967294': 8, b: 1, a: 3, '-1': 5, '01': 6, '4294967295': 7 }
+none ff0f6f7b00
+   {}
+widekey ff0f6f00630e77006900640065002000004e00d849022201e949047b02
+   { 'wide 一\ud800': 1, 'é': 2 }
+symbols ff0f6f22016149047b01
+   { a: 2 }
+hidden ff0f6f22016149027b01
+   { a: 1 }
+array ff0f41034902220374776f41014906240001240003
+   [ 1, 'two', [ 3 ] ]
+doubles ff0f41034e000000000000f83f4e00000000000000404e0000000000000840240003
+   [ 1.5, 2, 3 ]
+undefineds ff0f41025f30240002
+   [ undefined, null ]
+holes ff0f61034900490249044906400203
+   [ 1, <1 empty item>, 3 ]
+onlyholes ff0f6103400003
+   [ <3 empty items> ]
+sparse ff0f61892749904e490240018927
+   [ <5000 empty items>, 1 ]
+extra ff0f41024902490422046e616d652201782203372e35220179240202
+   [ 1, 2, name: 'x', '7.5': 'y' ]
+emptyarray ff0f4100240000
+   []
+length ff0f61a08d0649062201784001a08d06
+   [ <3 empty items>, 'x', <99996 empty items> ]
+map ff0f3b49022201612201626f22016349027b014e000000000000f87f3b3a003a06
+   Map(3) { 1 => 'a', 'b' => { c: 1 }, NaN => Map(0) {} }
+set ff0f2749022201622749042c012c03
+   Set(3) { 1, 'b', Set(1) { 2 } }
+mapextra ff0f3b490249043a02
+   Map(1) { 1 => 2 }
+buffer ff0f5c0a06627566666572
+   <Buffer 62 75 66 66 65 72>
+uint8 ff0f5c0103010203
+   Uint8Array(3) [ 1, 2, 3 ]
+int16 ff0f5c03040100feff
+   Int16Array(2) [ 1, -2 ]
+float64 ff0f5c0808000000000000f83f
+   Float64Array(1) [ 1.5 ]
+big64 ff0f5c0b08ffffffffffffffff
+   BigInt64Array(1) [ -1n ]
+dataview ff0f5c09020000
+   DataView { [byteLength]: 2, [byteOffset]: 5, [buffer]: ArrayBuffer { [Uint8Contents]: <ff 0f 5c 09 02 00 00>, [byteLength]: 7 } }
+arraybuffer ff0f4203090807
+   ArrayBuffer { [Uint8Contents]: <09 08 07>, [byteLength]: 3 }
+resizable ff0f7e02080000
+   ArrayBuffer { [Uint8Contents]: <00 00>, [byteLength]: 2 }
+class ff0f6f22017849027b01
+   { x: 1 }
+getter ff0f6f2201612203676f7422016249027b02
+   { a: 'got', b: 1 }
+arguments Error: #<Object> could not be cloned.
+extended ff0f6103400003
+   [ <3 empty items> ]
+date2 ff0f440000000000000000
+   1970-01-01T00:00:00.000Z
+cycle ff0f6f22046e616d6522056379636c6522067368617265646f22017349027b012205616761696e5e0122046c69737441015e01240001220473656c665e0022036d61703b5e005e013a022203736574275e002c012204646174654400000000000014402205646174657341025e055e032400027b09
+   <ref *1> {
+  name: 'cycle',
+  shared: { s: 1 },
+  again: { s: 1 },
+  list: [ { s: 1 } ],
+  self: [Circular *1],
+  map: Map(1) { [Circular *1] => { s: 1 } },
+  set: Set(1) { [Circular *1] },
+  date: 1970-01-01T00:00:00.005Z,
+  dates: [ 1970-01-01T00:00:00.005Z, Map(1) { [Circular *1] => { s: 1 } } ]
+}
+error ff0f726d22076d657373616765732205737461636b2e
+   [stack]
+EvalError ff0f72456d22016d732205737461636b2e
+   [stack]
+RangeError ff0f72526d22016d732205737461636b2e
+   [stack]
+ReferenceError ff0f72466d22016d732205737461636b2e
+   [stack]
+SyntaxError ff0f72536d22016d732205737461636b2e
+   [stack]
+TypeError ff0f72546d22016d732205737461636b2e
+   [stack]
+URIError ff0f72556d22016d732205737461636b2e
+   [stack]
+errorcause ff0f726d22016d732205737461636b636f220377687972546d2205696e6e6572732205737461636b2e7b012e
+   [stack] { [cause]: { why: [stack] } }
+errornomessage ff0f72732205737461636b2e
+   [stack]
+errornamed ff0f72526d22016d732205737461636b2e
+   [stack]
+errorodd ff0f726d22016d732205737461636b2e
+   [stack]
+errornostack ff0f726d22016d2e
+   [Error: m]
+errorclass ff0f72546d22016d732205737461636b2e
+   [stack]
+errormessage ff0f726d2201352e
+   [Error: 5]
+aggregate ff0f726d22016d732205737461636b2e
+   [stack]
+adds ff0f6f220161490222016249047b02
+   { a: 1, b: 2 }
+deletes ff0f6f220161490222016349067b02
+   { a: 1, c: 3 }
+shrinks ff0f610449004902490222017849044906400304
+   [ 1, 'x', 3, <1 empty item> ]
+grows ff0f41026f22016149027b014904240002
+   [ { a: 1 }, 2 ]
+changes ff0f41036f22016149027b0122036e65774906240003
+   [ { a: 1 }, 'new', 3 ]
+mapgrows ff0f3b49026f22016149027b01490449043a04
+   Map(2) { 1 => { a: 1 }, 2 => 2 }
+throws RangeError: mine
+no function Error: function named() {} could not be cloned.
+no arrow Error: () => 1 could not be cloned.
+no symbol Error: Symbol(s) could not be cloned.
+no boxedsymbol Error: [object Symbol] could not be cloned.
+no proxy Error: #<Object> could not be cloned.
+no proxyarray Error: [object Array] could not be cloned.
+no weakmap Error: #<WeakMap> could not be cloned.
+no weakset Error: #<WeakSet> could not be cloned.
+no weakref Error: #<WeakRef> could not be cloned.
+no promise Error: #<Promise> could not be cloned.
+no generator Error: [object Generator] could not be cloned.
+no nested Error: () => 1 could not be cloned.
+no shared Error: #<SharedArrayBuffer> could not be cloned.
+no sharedview ff0f5c010400000000
+   Uint8Array(4) [ 0, 0, 0, 0 ]
+no mapiterator Error: [object Map Iterator] could not be cloned.
+no class Error: class A {} could not be cloned.
+no global Error: #<Object> could not be cloned.
+Error: Unserializable host object Error: Unserializable host object Error: Unserializable host object
+filled ff0f4103490249024902240003
+   [ 1, 1, 1 ]
+partly ff0f61034902490249044902400203
+   [ <1 empty item>, 1, 1 ]
+late date ff0f44000000000000f87f
+   Invalid Date
+short bigint ff0f5a114900000000000000
+   -73n
+plain uint8 ff0f42030102035642000300
+   Uint8Array(3) [ 1, 2, 3 ]
+plain part ff0f420800000000000000005657020400
+   Uint16Array(2) [ 0, 0 ]
+plain dataview ff0f420400000000563f010200
+   DataView { [byteLength]: 2, [byteOffset]: 1, [buffer]: ArrayBuffer { [Uint8Contents]: <00 00 00 00>, [byteLength]: 4 } }
+plain buffer ff0f42020102
+   ArrayBuffer { [Uint8Contents]: <01 02>, [byteLength]: 2 }
+plain twice ff0f410342040000000056420004005e0156620103005e01240003
+   [ Uint8Array(4) [ 0, 0, 0, 0 ], Int8Array(3) [ 0, 0, 0 ], ArrayBuffer { [Uint8Contents]: <00 00 00 00>, [byteLength]: 4 } ]
+plain resizable ff0f7e02080000
+   ArrayBuffer { [Uint8Contents]: <00 00>, [byteLength]: 2 }
+plain tracks ff0f7e020800005642000003
+   Uint8Array(2) [ 0, 0 ]
+plain kinds ff0f41084204000000005666000400420200005668000200420100564300010042080000000000000000565100080042040000000056440004004204000000005664000400420800000000000000005646000800420800000000000000005671000800240008
+   [
+  Float32Array(1) [ 0 ],
+  Float16Array(1) [ 0 ],
+  Uint8ClampedArray(1) [ 0 ],
+  BigUint64Array(1) [ 0n ],
+  Uint32Array(1) [ 0 ],
+  Int32Array(1) [ 0 ],
+  Float64Array(1) [ 0 ],
+  BigInt64Array(1) [ 0n ]
+]
+plain shared Error: #<SharedArrayBuffer> could not be cloned.
+007f8001ffffffff0fffffffff0f058280808010ffffffffffffffffff01000000000000d0bf0000000000001c407261770000 true 
+0 127 128 4294967295 4294967295 5 [ 1, 2 ] [ 4294967295, 4294967295 ] -0.25 7
+raw 49 true 0
+readUint32 Error: ReadUint32() failed
+readUint64 Error: ReadUint64() failed
+readDouble Error: ReadDouble() failed
+_readRawBytes Error: ReadRawBytes() failed
+readRawBytes Error: ReadRawBytes() failed
+readValue Error: Unable to deserialize cloned data.
+readHeader Error: Unable to deserialize cloned data due to invalid or unsupported version.
+undefined TypeError ERR_INVALID_ARG_TYPE: arrayBuffer must be an ArrayBuffer undefined true
+ff0f410274075e01240002
+undefined TypeError ERR_INVALID_ARG_TYPE: arrayBuffer must be an ArrayBuffer or SharedArrayBuffer true true 15
+Error: Unable to deserialize cloned data.
+true RangeError: mine () => 1 could not be cloned.
+ff0f6f2204766965775c0349087b01
+ff0f75cc01
+{ three: 3, length: 4 }
+TypeError: readHostObject must return an object
+Error: function Uint8Array() { [native code] } could not be cloned. Error: [object Uint8Array] could not be cloned.
+             'Error: Unable to deserialize cloned data due to invalid or unsupported version.'
+ff           'Error: Unable to deserialize cloned data due to invalid or unsupported version.'
+ff0f         'Error: Unable to deserialize cloned data.'
+ff10         'Error: Unable to deserialize cloned data due to invalid or unsupported version.'
+ff1030       'Error: Unable to deserialize cloned data due to invalid or unsupported version.'
+ff0e30       null
+ff0f30       null
+ff0030       'Error: Unable to deserialize cloned data due to invalid or unsupported version.'
+30           'Error: Unable to deserialize cloned data due to invalid or unsupported version.'
+ff0d6f2203666f6f5e007b01 <ref *1> { foo: [Circular *1] }
+ff0f5f       undefined
+ff0f54       true
+ff0f46       false
+ff0f4902     1
+ff0f4903     -2
+ff0f55ffffffff0f 4294967295
+ff0f4e000000000000f03f 1
+ff0f4e00     'Error: Unable to deserialize cloned data.'
+ff0f2203616263 'abc'
+ff0f22046162 'Error: Unable to deserialize cloned data.'
+ff0f630400610062 '愀戀'
+ff0f630361006200 'Error: Unable to deserialize cloned data.'
+ff0f5303616263 'abc'
+ff0f5303ff6263 '�bc'
+ff0f006302004e '一'
+ff0f0000004902 1
+ff0f5e00     'Error: Unable to deserialize cloned data.'
+ff0f7a       'Error: Unable to deserialize cloned data.'
+ff0f6f       'Error: Unable to deserialize cloned data.'
+ff0f6f7b01   'Error: Unable to deserialize cloned data.'
+ff0f6f22016149027b05 'Error: Unable to deserialize cloned data.'
+ff0f6f6f7b0049027b01 'Error: Unable to deserialize cloned data.'
+ff0f4103490249044906240003 [ 1, 2, 3 ]
+ff0f410249024904240003 'Error: Unable to deserialize cloned data.'
+ff0f61054902220161400205 'Error: Unable to deserialize cloned data.'
+ff0f6103400003 [ <3 empty items> ]
+ff0f3b490249043a02 Map(1) { 1 => 2 }
+ff0f3b49023a01 'Error: Unable to deserialize cloned data.'
+ff0f2749022c01 Set(1) { 1 }
+ff0f2749022c02 'Error: Unable to deserialize cloned data.'
+ff0f44000000000000f03f 1970-01-01T00:00:00.001Z
+ff0f79       [Boolean: true]
+ff0f78       [Boolean: false]
+ff0f6e0000000000000040 [Number: 2]
+ff0f73220161 [String: 'a']
+ff0f5a00     0n
+ff0f5a100100000000000000 1n
+ff0f5a110100000000000000 -1n
+ff0f5a0801   'Error: Unable to deserialize cloned data.'
+ff0f5a100000000000000000 0n
+ff0f7a100100000000000000 [BigInt: 1n]
+ff0f5222016105 /a/gm
+ff0f52220161ff0f 'Error: Unable to deserialize cloned data.'
+ff0f5222012800 'SyntaxError: Invalid regular expression: /(/: Unterminated group'
+ff0f4203010203 ArrayBuffer { [Uint8Contents]: <01 02 03>, [byteLength]: 3 }
+ff0f42050102 'Error: Unable to deserialize cloned data.'
+ff0f4204010203045642000400 Uint8Array(4) [ 1, 2, 3, 4 ]
+ff0f4204010203045642010300 Uint8Array(3) [ 2, 3, 4 ]
+ff0f4204010203045677020200 Int16Array(1) [ 1027 ]
+ff0f4204010203045642020400 'Error: Unable to deserialize cloned data.'
+ff0f7404     'Error: Unable to deserialize cloned data.'
+ff0f7504     'Error: Unable to deserialize cloned data.'
+ff0f5c       'Error: ReadUint32() failed'
+ff0f5c0a020102 <Buffer 01 02>
+ff0f5c0e020102 "TypeError: Cannot read properties of undefined (reading 'BYTES_PER_ELEMENT')"
+ff0f726d220161732201622e [b]
+ff0f72522e   [RangeError]
+ff0f722e     [Error]
+ff0f72       'Error: Unable to deserialize cloned data.'
+ff0f3f0030   null
+ff0f0030     null
+ff0f000030   null
+ff0f726d220161732201626349022e [b] { [cause]: 1 }
+ff0f726d220161634902732201622e 'Error: Unable to deserialize cloned data.'
+ff0f72732201626d2201612e 'Error: Unable to deserialize cloned data.'
+ff0f726349022e [Error] { [cause]: 1 }
+Serializer 0 writeHeader,writeValue,releaseBuffer,transferArrayBuffer,writeUint32,writeUint64,writeDouble,writeRawBytes,_setTreatArrayBufferViewsAsHostObjects,constructor,_getDataCloneError 10 length,name,prototype 
+Deserializer 1 readHeader,readValue,getWireFormatVersion,transferArrayBuffer,readUint32,readUint64,readDouble,_readRawBytes,constructor,readRawBytes 9 length,name,prototype 
+DefaultSerializer 0 constructor,_writeHostObject 0 length,name,prototype Serializer
+DefaultDeserializer 0 constructor,_readHostObject 0 length,name,prototype Deserializer
+TypeError ERR_CONSTRUCT_CALL_REQUIRED: Class constructor Serializer cannot be invoked without 'new' TypeError ERR_CONSTRUCT_CALL_REQUIRED: Class constructor Deserializer cannot be invoked without 'new' TypeError ERR_INVALID_ARG_TYPE: buffer must be a TypedArray or a DataView TypeError ERR_INVALID_ARG_TYPE: buffer must be a TypedArray or a DataView TypeError ERR_INVALID_ARG_TYPE: source must be a TypedArray or a DataView <Buffer ff 0f 5f> [ 'buffer' ] []

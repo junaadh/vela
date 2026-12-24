@@ -10,6 +10,7 @@ import { ecJwk, okpJwk, publicSpki, rsaJwk } from 'node:internal/crypto/asymmetr
 import { keyAlgorithm, keyExtractable, keyType } from 'node:internal/crypto/cryptokey';
 import type { JsonWebKey } from 'node:internal/crypto/webcrypto_util';
 import { messaging_copy_symbol } from 'node:internal/per_context/domexception';
+import { addHostClass } from 'node:internal/uncloneable';
 import {
   ecCurve as hostEcCurve,
   ecSec1 as hostEcSec1,
@@ -31,6 +32,7 @@ const {
   JSONParse,
   ObjectDefineProperties,
   ObjectSetPrototypeOf,
+  SymbolToStringTag,
   Uint8Array,
 } = primordials;
 
@@ -269,6 +271,10 @@ export class KeyObject {
     return new PrivateKeyObject(raw, Buffer.from(publicSpki(key)), kind);
   }
 }
+ObjectDefineProperties(KeyObject.prototype, {
+  [SymbolToStringTag]: { __proto__: null, configurable: true, value: 'KeyObject' },
+});
+addHostClass(KeyObject);
 
 export class SecretKeyObject extends KeyObject {
   constructor(keyData: Buffer) {

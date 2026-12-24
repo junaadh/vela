@@ -110,6 +110,9 @@ impl Heap {
         }
         if rec.host != NO_HOST {
             self.buffers.trace(rec.host, &mut values);
+            if rec.host & super::buffers::TAG_MASK == 0 {
+                self.hosted.trace(rec.host, &mut values);
+            }
         }
         if rec.proxy != NO_PROXY
             && let Some(proxy) = self.proxies.get(rec.proxy as usize)

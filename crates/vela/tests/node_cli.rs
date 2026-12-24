@@ -1588,6 +1588,18 @@ fn fill_sets_what_was_a_hole() {
     fixture_agrees("array_fill", include_str!("fixtures/array_fill.txt"));
 }
 
+/// The expected output is Node's, its bytes too: they are V8's format.
+#[test]
+fn serialized_values_are_v8s_bytes() {
+    fixture_agrees("serialize", include_str!("fixtures/serialize.txt"));
+}
+
+/// Through a worker's port and an 'advanced' child's channel. The expected output is Node's.
+#[test]
+fn messages_arrive_as_they_were_sent() {
+    fixture_agrees("serialize_messages", include_str!("fixtures/serialize_messages.txt"));
+}
+
 /// Views compare by their bytes, whatever their size. The expected output is Node's.
 #[test]
 fn views_are_equal_by_their_bytes() {
