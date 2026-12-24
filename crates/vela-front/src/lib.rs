@@ -4157,11 +4157,14 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             self.link_import_meta(index, entry);
         }
         for index in 0..self.units.len() {
-            let imports: Vec<(String, Import)> = self.units[index]
+            let mut imports: Vec<(String, Import)> = self.units[index]
                 .imports
                 .iter()
                 .map(|(local, import)| (local.clone(), import.clone()))
                 .collect();
+            // In the order of their local names, as V8 keeps them: the first that is missing
+            // is the one the error names, and namespaces get their functions in this order.
+            imports.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
             for (local, import) in imports {
                 // `import * as m` of a host module: its namespace object.
                 if matches!(import.kind, ImportKind::Namespace)

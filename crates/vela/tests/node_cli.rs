@@ -1127,6 +1127,13 @@ fn subtle_crypto_has_nodes_algorithms() {
     fixture_agrees("webcrypto_algorithms", include_str!("fixtures/webcrypto_algorithms.txt"));
 }
 
+/// Imports are linked in the order of their local names, as in V8, so the error for several
+/// missing ones names the same one every time. The expected output is Node's.
+#[test]
+fn the_missing_import_named_is_v8s() {
+    fixture_agrees("import_missing_order", include_str!("fixtures/import_missing_order.txt"));
+}
+
 /// Published test vectors through `crypto.subtle`.
 #[test]
 fn subtle_crypto_agrees_with_published_vectors() {
