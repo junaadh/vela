@@ -121,6 +121,18 @@ impl Program {
 /// One instruction being printed, collecting notes for its `;` comment.
 struct Line<'p> {
     program: &'p Program,
+#[cfg(all(feature = "pairs", feature = "threaded"))]
+impl Program {
+    pub(crate) fn line(&self, constants: &HashMap<u32, String>, pc: usize) -> String {
+        let insn = self.code[pc].get();
+        // Strings of code loaded at runtime are on the heap: only their place is known here.
+        if let Insn::Str { dst, value } = insn && value as usize >= self.strs.len() {
+            return format!("str r{dst}, #{value}");
+        }
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Line { program: self, constants, pc, notes: Vec::new() }.insn(insn))).unwrap_or_else(|_| format!("{insn:?}"))
+    }
+}
+
     constants: &'p HashMap<u32, String>,
     pc: usize,
     notes: Vec<String>,

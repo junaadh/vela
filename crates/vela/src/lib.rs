@@ -618,6 +618,8 @@ impl Rt {
             result
         });
         self.save_code(true);
+        #[cfg(feature = "pairs")]
+        eprintln!("{}", program.ran());
         result
     }
 

@@ -731,6 +731,8 @@ macro_rules! handler {
                     // SAFETY: just checked.
                     let tag = unsafe { $code.get_unchecked(to) }.get().tag();
                     #[cfg(feature = "pairs")]
+                    crate::pairs::at(to);
+                    #[cfg(feature = "pairs")]
                     crate::pairs::note($code.get($pc).map_or(0, |insn| insn.get().tag()), tag);
                     become TABLE[tag as usize]($code, to, regs, len, $cx)
                 }};

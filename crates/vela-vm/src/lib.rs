@@ -9495,3 +9495,11 @@ fn stack_header(stack: &str, summary: &str) -> Option<String> {
     let message = summary.split_once(": ").map_or(summary, |(_, message)| message);
     (header != summary && !message.is_empty() && header.ends_with(message)).then(|| header.to_string())
 }
+
+#[cfg(all(feature = "pairs", feature = "threaded"))]
+impl Program {
+    /// What ran in it, for the `pairs` feature.
+    pub fn ran(&self) -> String {
+        pairs::functions(self)
+    }
+}
