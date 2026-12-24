@@ -27,7 +27,8 @@ for (const [kind, options, type] of [['rsa', { modulusLength: 2048 }, 'pkcs1'], 
       key.asymmetricKeyType, crypto.verify(algorithm, data, publicKey, crypto.sign(algorithm, data, key)),
       crypto.createPublicKey(key).export({ type: 'spki', format: 'pem' }) === publicKey,
       code(() => crypto.createPrivateKey({ key: privateKey, format, type })),
-      code(() => crypto.createPrivateKey({ key: privateKey, format, type, passphrase: 'wrong' })));
+      // A wrong passphrase mostly gives bytes with bad padding; the rare good padding fails later, with another code.
+      code(() => crypto.createPrivateKey({ key: privateKey, format, type, passphrase: 'wrong' })) !== 'no error');
   }
 }
 

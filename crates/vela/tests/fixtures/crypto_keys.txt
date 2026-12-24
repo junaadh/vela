@@ -3,14 +3,14 @@ hmac 256 32
 aes 128 16
 aes 256 32
 TypeError ERR_INVALID_ARG_VALUE
-rsa pkcs1 pem -----BEGIN RSA PRIVATE KEY----- rsa true true Error ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED Error ERR_OSSL_BAD_DECRYPT
-rsa pkcs8 pem -----BEGIN ENCRYPTED PRIVATE KEY----- rsa true true Error ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED Error ERR_OSSL_BAD_DECRYPT
-rsa pkcs8 der bytes rsa true true TypeError ERR_MISSING_PASSPHRASE Error ERR_OSSL_BAD_DECRYPT
-ec sec1 pem -----BEGIN EC PRIVATE KEY----- ec true true Error ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED Error ERR_OSSL_BAD_DECRYPT
-ec pkcs8 pem -----BEGIN ENCRYPTED PRIVATE KEY----- ec true true Error ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED Error ERR_OSSL_BAD_DECRYPT
-ec pkcs8 der bytes ec true true TypeError ERR_MISSING_PASSPHRASE Error ERR_OSSL_BAD_DECRYPT
-ed25519 pkcs8 pem -----BEGIN ENCRYPTED PRIVATE KEY----- ed25519 true true Error ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED Error ERR_OSSL_BAD_DECRYPT
-ed25519 pkcs8 der bytes ed25519 true true TypeError ERR_MISSING_PASSPHRASE Error ERR_OSSL_BAD_DECRYPT
+rsa pkcs1 pem -----BEGIN RSA PRIVATE KEY----- rsa true true Error ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED true
+rsa pkcs8 pem -----BEGIN ENCRYPTED PRIVATE KEY----- rsa true true Error ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED true
+rsa pkcs8 der bytes rsa true true TypeError ERR_MISSING_PASSPHRASE true
+ec sec1 pem -----BEGIN EC PRIVATE KEY----- ec true true Error ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED true
+ec pkcs8 pem -----BEGIN ENCRYPTED PRIVATE KEY----- ec true true Error ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED true
+ec pkcs8 der bytes ec true true TypeError ERR_MISSING_PASSPHRASE true
+ed25519 pkcs8 pem -----BEGIN ENCRYPTED PRIVATE KEY----- ed25519 true true Error ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED true
+ed25519 pkcs8 der bytes ed25519 true true TypeError ERR_MISSING_PASSPHRASE true
 ec secp521r1 true true true
 ec secp256k1 true true true
 ed25519 undefined true true true

@@ -1,0 +1,9 @@
+ec true true true
+sec1 pem true 138
+sec1 der true 138
+pkcs8 pem true 138
+pkcs8 der true 138
+true
+rsa { modulusLength: 5, publicExponent: 3n }
+rsa { modulusLength: 5, publicExponent: 3n }
+rsa { modulusLength: 5, publicExponent: 3n }

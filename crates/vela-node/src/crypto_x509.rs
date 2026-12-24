@@ -1733,8 +1733,12 @@ pub(crate) fn parse_private_key_and_spki(input: &[u8]) -> Result<(Vec<u8>, Vec<u
 
     // Try PKCS#8 PrivateKeyInfo ::= SEQUENCE { version INTEGER, alg AlgorithmIdentifier, privateKey OCTET STRING }
     if let Ok((spki, key_type)) = pkcs8_priv_to_spki(&der) {
+        let pkcs8 = match pkcs8_parts(&der) {
+            Some((_, _, sec1)) if key_type == "ec" => wrap_pkcs8_ec(sec1, &spki)?,
+            _ => der,
+        };
         return Ok((
-            der,
+            pkcs8,
             spki,
             format!("{{\"asymmetricKeyType\":{}}}", json_escape(key_type)),
         ));
@@ -1762,7 +1766,7 @@ fn wrap_pkcs8_ec(sec1: &[u8], spki: &[u8]) -> Result<Vec<u8>, String> {
     let mut alg_body = encode_oid("1.2.840.10045.2.1").ok_or("Invalid EC OID")?;
     alg_body.extend_from_slice(&curve_tlv);
     let alg = wrap_der_tlv(0x30, &alg_body);
-    let oct = wrap_der_tlv(0x04, sec1);
+    let oct = wrap_der_tlv(0x04, &sec1_without_curve(sec1).ok_or("Invalid EC private key")?);
     let mut body = Vec::new();
     body.extend_from_slice(&ver);
     body.extend_from_slice(&alg);
@@ -1890,6 +1894,20 @@ pub(crate) fn ec_pkcs8_to_sec1(pkcs8: &[u8]) -> Option<Vec<u8>> {
     let (0x04, _, key_octets, _) = parse_tlv(rest)? else { return None };
     let (0x06, curve_tlv, _, _) = parse_tlv(alg_params)? else { return None };
     sec1_with_curve(key_octets, curve_tlv)
+}
+
+/// A SEC1 key as PKCS#8 holds it: the curve is named once, by the algorithm identifier.
+fn sec1_without_curve(sec1: &[u8]) -> Option<Vec<u8>> {
+    let (0x30, _, mut rest, _) = parse_tlv(sec1)? else { return None };
+    let mut body = Vec::with_capacity(rest.len());
+    while !rest.is_empty() {
+        let (tag, tlv, _, next) = parse_tlv(rest)?;
+        rest = next;
+        if tag != 0xA0 {
+            body.extend_from_slice(tlv);
+        }
+    }
+    Some(wrap_der_tlv(0x30, &body))
 }
 
 fn sec1_with_curve(sec1: &[u8], curve_tlv: &[u8]) -> Option<Vec<u8>> {

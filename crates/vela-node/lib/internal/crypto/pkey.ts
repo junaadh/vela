@@ -317,7 +317,12 @@ type Block = { label: string; cipher: string | null; iv: string; data: Uint8Arra
 const kPem = /-----BEGIN ([A-Z0-9 ]+)-----\r?\n([\s\S]*?)-----END \1-----/;
 
 function pemBlock(text: string): Block | null {
-  const found = RegExpPrototypeExec(kPem, text);
+  // `openssl ecparam` writes a block that only names the curve before the key's own.
+  let found = RegExpPrototypeExec(kPem, text);
+  while (found !== null && found[1] === 'EC PARAMETERS') {
+    text = StringPrototypeSlice(text, found.index + found[0].length);
+    found = RegExpPrototypeExec(kPem, text);
+  }
   if (found === null) return null;
   const lines = StringPrototypeSplit(found[2], '\n');
   const body: string[] = [];
@@ -501,7 +506,8 @@ export function parsePrivate(input: KeyInput): KeyObjectHandle {
     if (bytes[0] !== 0x30) throw badDecrypt();
   }
   switch (block.label) {
-    case 'RSA PRIVATE KEY': return decoded(() => rsaPrivate(bytes));
+    // OpenSSL reads what is there, whatever the label says.
+    case 'RSA PRIVATE KEY': return decoded(() => der.isPkcs8(bytes) ? fromPkcs8(bytes) : rsaPrivate(bytes));
     case 'PRIVATE KEY':
     case 'ENCRYPTED PRIVATE KEY':
     case 'EC PRIVATE KEY': return decoded(() => fromPkcs8(bytes));
@@ -517,6 +523,19 @@ function isEncrypted(data: Uint8Array): boolean {
   }
 }
 
+// OpenSSL's old RSA reader takes a BER `SEQUENCE` of no stated length, ended by two zeros.
+function definite(data: Uint8Array): Uint8Array {
+  if (data[0] !== 0x30 || data[1] !== 0x80) return data;
+  const items: Uint8Array[] = [];
+  let rest = der.part(data, 2);
+  while (rest[0] !== 0 || rest[1] !== 0) {
+    const item = der.read(rest);
+    ArrayPrototypePush(items, der.part(rest, 0, item.next));
+    rest = der.part(rest, item.next);
+  }
+  return der.sequence(...items);
+}
+
 /** The public key of `input`, which may be a private key or a certificate. */
 export function parsePublic(input: KeyInput): KeyObjectHandle {
   const { data } = input;
@@ -527,11 +546,13 @@ export function parsePublic(input: KeyInput): KeyObjectHandle {
     if (input.type === 'pkcs1') {
       let numbers: Uint8Array[];
       try {
-        numbers = der.integers(data);
+        numbers = der.integers(definite(data));
       } catch {
         throw unsupported();
       }
       // Node takes a PKCS#1 private key for a public one here too.
+      // An INTEGER of no bytes is taken, as by the OpenSSL 3 that `process.versions` names.
+      if (numbers.length !== 2 && numbers.length < 9) throw unsupported();
       return decoded(() => numbers.length >= 9 ? rsaPrivate(data).publicHandle() : rsaPublic(numbers[0], numbers[1]));
     }
     return parsePrivate(input).publicHandle();

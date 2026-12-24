@@ -1118,6 +1118,13 @@ fn crypto_keys_are_made_written_and_read_as_nodes_are() {
     fixture_agrees("crypto_keys", include_str!("fixtures/crypto_keys.txt"));
 }
 
+/// Key files with more than one block, a label of another structure, or BER. The expected
+/// output is Node's.
+#[test]
+fn crypto_key_files_are_read_as_openssl_reads_them() {
+    fixture_agrees("crypto_key_files", include_str!("fixtures/crypto_key_files.txt"));
+}
+
 /// The expected output is Node's.
 #[test]
 fn subtle_crypto_wraps_and_tells_what_it_supports() {
