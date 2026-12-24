@@ -13,7 +13,7 @@ const {
   Symbol,
   Uint8Array,
 } = primordials;
-const { ERR_ILLEGAL_CONSTRUCTOR } = codes;
+const { ERR_ILLEGAL_CONSTRUCTOR, ERR_INVALID_THIS } = codes;
 
 export type KeyType = 'secret' | 'public' | 'private';
 
@@ -38,6 +38,8 @@ export type KeyAlgorithm = {
 };
 
 const kConstruct: unique symbol = Symbol('kConstruct') as typeof kConstruct;
+
+let hasSlots: (value: unknown) => value is CryptoKey;
 
 /** The key's bytes: a secret key's own, or a PKCS#8 or SPKI structure. */
 export let rawKey: (key: CryptoKey) => Uint8Array;
@@ -66,6 +68,7 @@ export class CryptoKey {
   #publicUsages: KeyUsage[] | undefined;
 
   static {
+    hasSlots = (value): value is CryptoKey => value !== null && typeof value === 'object' && #raw in value;
     rawKey = (key) => key.#raw;
     keyType = (key) => key.#type;
     keyExtractable = (key) => key.#extractable;
@@ -90,18 +93,22 @@ export class CryptoKey {
   }
 
   get type(): KeyType {
+    if (!(#raw in this)) throw new ERR_INVALID_THIS('CryptoKey');
     return this.#type;
   }
 
   get extractable(): boolean {
+    if (!(#raw in this)) throw new ERR_INVALID_THIS('CryptoKey');
     return this.#extractable;
   }
 
   get algorithm(): KeyAlgorithm {
+    if (!(#raw in this)) throw new ERR_INVALID_THIS('CryptoKey');
     return this.#publicAlgorithm ??= copyAlgorithm(this.#algorithm);
   }
 
   get usages(): KeyUsage[] {
+    if (!(#raw in this)) throw new ERR_INVALID_THIS('CryptoKey');
     return this.#publicUsages ??= ArrayPrototypeSlice(this.#usages);
   }
 
@@ -135,7 +142,7 @@ export function createKey(
 }
 
 export function isCryptoKey(value: unknown): value is CryptoKey {
-  return value instanceof CryptoKey;
+  return hasSlots(value);
 }
 
 defineToStringTag(CryptoKey, 'CryptoKey');

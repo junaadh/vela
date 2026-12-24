@@ -414,7 +414,7 @@ export function rsaOaep(encrypt: boolean, key: CryptoKey, data: Uint8Array, algo
     throw invalidAccess('The requested operation is not valid for the provided key');
   }
   const { 0: ok, 1: bytes } = hostRsaCrypt(rawKey(key), data, encrypt, true, hashName(keyAlgorithm(key).hash),
-    algorithm.label ?? new Uint8Array(0));
+    algorithm.label ?? new Uint8Array(0), hashName(keyAlgorithm(key).hash));
   if (!ok) throw operationError();
   return toArrayBuffer(bytes);
 }

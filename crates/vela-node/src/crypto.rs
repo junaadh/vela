@@ -1047,8 +1047,8 @@ pub(crate) fn install(registry: &mut Registry) {
             })
         })
         .and_then(|m| {
-            m.function("rsaCrypt", |cx: &mut Cx, key: TypedArray<u8>, data: TypedArray<u8>, public_key: bool, oaep: bool, hash: String, label: TypedArray<u8>| -> Result<(bool, Typed<u8>), Throw> {
-                Ok(match rsa_crypt(cx.slice(key)?, cx.slice(data)?, public_key, oaep, &hash, cx.slice(label)?) {
+            m.function("rsaCrypt", |cx: &mut Cx, key: TypedArray<u8>, data: TypedArray<u8>, public_key: bool, oaep: bool, hash: String, label: TypedArray<u8>, mgf_hash: String| -> Result<(bool, Typed<u8>), Throw> {
+                Ok(match rsa_crypt(cx.slice(key)?, cx.slice(data)?, public_key, oaep, &hash, cx.slice(label)?, &mgf_hash) {
                     Some(bytes) => (true, Typed(bytes)),
                     None => (false, Typed(Vec::new())),
                 })
@@ -1108,11 +1108,19 @@ fn point_form(leading: f64) -> Option<PointForm> {
 
 /// A new private key as PKCS#8. `kind` is `ed25519`, `x25519` or a curve's name.
 fn generate_private_key(kind: &str) -> Option<Vec<u8>> {
-    use ring::{rand::SystemRandom, signature::*};
+    use ring::{rand::SecureRandom, rand::SystemRandom, signature::*};
     let rng = SystemRandom::new();
     let from_ring = |key: Result<ring::pkcs8::Document, ring::error::Unspecified>| key.ok().map(|key| key.as_ref().to_vec());
     match kind {
-        "ed25519" => from_ring(Ed25519KeyPair::generate_pkcs8(&rng)),
+        // Version 1 around a random seed, as OpenSSL writes it; ring's own is version 2.
+        "ed25519" => {
+            let mut key = [0; 48];
+            key[..16].copy_from_slice(&[
+                0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
+            ]);
+            rng.fill(&mut key[16..]).ok()?;
+            Some(key.to_vec())
+        }
         "x25519" => crate::crypto_x509::x25519_private_pkcs8(&crate::crypto_ec::x25519_generate()),
         _ => match Curve::parse(kind)? {
             Curve::P256 => from_ring(EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng)),
@@ -1247,6 +1255,10 @@ macro_rules! with_rsa_digest {
 
 fn rsa_sign(hash: &str, pkcs8: &[u8], data: &[u8], salt_len: i32) -> Option<Vec<u8>> {
     let key = rsa_private(pkcs8)?;
+    // `privateEncrypt`: the bytes themselves under the private key, padded as a signature is.
+    if hash == "raw" {
+        return key.sign(rsa::Pkcs1v15Sign::new_unprefixed(), data).ok();
+    }
     match hash.strip_prefix("pss-") {
         Some(hash) => with_rsa_digest!(hash, rsa_sign_pss(&key, data, salt_len)),
         None => with_rsa_digest!(hash, rsa_sign_pkcs1(&key, data)),
@@ -1309,12 +1321,31 @@ where
     Some(if label.is_empty() { rsa::Oaep::new::<D>() } else { rsa::Oaep::new_with_label::<D, _>(label) })
 }
 
-fn rsa_crypt(key: &[u8], data: &[u8], public_key: bool, oaep_padding: bool, hash: &str, label: &[u8]) -> Option<Vec<u8>> {
+fn mgf_digest<D>() -> Option<Box<dyn sha2::digest::DynDigest + Send + Sync>>
+where
+    D: 'static + sha2::Digest + sha2::digest::DynDigest + Send + Sync,
+{
+    Some(Box::new(D::new()))
+}
+
+fn rsa_crypt(
+    key: &[u8],
+    data: &[u8],
+    public_key: bool,
+    oaep_padding: bool,
+    hash: &str,
+    label: &[u8],
+    mgf_hash: &str,
+) -> Option<Vec<u8>> {
     use rsa::Pkcs1v15Encrypt;
     let mut rng = rand::thread_rng();
     // The library's label is text, so one that is not UTF-8 is refused.
     let label = std::str::from_utf8(label).ok()?;
-    let padding = || -> Option<rsa::Oaep> { with_rsa_digest!(hash, oaep(label)) };
+    let padding = || -> Option<rsa::Oaep> {
+        let mut padding: rsa::Oaep = with_rsa_digest!(hash, oaep(label))?;
+        padding.mgf_digest = with_rsa_digest!(mgf_hash, mgf_digest())?;
+        Some(padding)
+    };
     if public_key {
         let public = rsa_public(key)?;
         if oaep_padding {

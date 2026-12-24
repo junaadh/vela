@@ -10,10 +10,11 @@ import { validateBoolean, validateObject, validateString } from 'node:internal/v
 import {
   KeyObject,
   PublicKeyObject,
-  createPublicKey,
+  getKeyObjectHandle,
   getKeyObjectType,
   isKeyObject,
 } from 'node:internal/crypto/keys';
+import { parsePublic } from 'node:internal/crypto/pkey';
 import {
   x509CheckEmail as hostX509CheckEmail,
   x509CheckHost as hostX509CheckHost,
@@ -322,7 +323,7 @@ export class X509Certificate {
       throw new Error('decode error');
     }
     const spkiBuf = Buffer.from(state.meta.spkiBase64, 'base64');
-    state.publicKey = createPublicKey(spkiBuf);
+    state.publicKey = new PublicKeyObject(parsePublic({ data: spkiBuf, format: 'der', type: 'spki' }));
     return state.publicKey;
   }
 
@@ -397,7 +398,7 @@ export class X509Certificate {
     if (getKeyObjectType(pkey) !== 'private') {
       throw new ERR_INVALID_ARG_VALUE('pkey', pkey);
     }
-    const spki = (pkey as KeyObject)._spkiDer;
+    const spki = getKeyObjectHandle(pkey as KeyObject).spki;
     if (!spki) return false;
     return hostX509CheckPrivateKey(state.derNums, bufToNums(spki));
   }
@@ -410,7 +411,7 @@ export class X509Certificate {
     if (getKeyObjectType(pkey) !== 'public') {
       throw new ERR_INVALID_ARG_VALUE('pkey', pkey);
     }
-    const spki = (pkey as KeyObject)._spkiDer;
+    const spki = getKeyObjectHandle(pkey as KeyObject).spki;
     if (!spki) return false;
     return hostX509Verify(state.derNums, bufToNums(spki));
   }

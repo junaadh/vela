@@ -1,0 +1,41 @@
+hmac 12 1
+hmac 256 32
+aes 128 16
+aes 256 32
+TypeError ERR_INVALID_ARG_VALUE
+rsa pkcs1 pem -----BEGIN RSA PRIVATE KEY----- rsa true true Error ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED Error ERR_OSSL_BAD_DECRYPT
+rsa pkcs8 pem -----BEGIN ENCRYPTED PRIVATE KEY----- rsa true true Error ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED Error ERR_OSSL_BAD_DECRYPT
+rsa pkcs8 der bytes rsa true true TypeError ERR_MISSING_PASSPHRASE Error ERR_OSSL_BAD_DECRYPT
+ec sec1 pem -----BEGIN EC PRIVATE KEY----- ec true true Error ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED Error ERR_OSSL_BAD_DECRYPT
+ec pkcs8 pem -----BEGIN ENCRYPTED PRIVATE KEY----- ec true true Error ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED Error ERR_OSSL_BAD_DECRYPT
+ec pkcs8 der bytes ec true true TypeError ERR_MISSING_PASSPHRASE Error ERR_OSSL_BAD_DECRYPT
+ed25519 pkcs8 pem -----BEGIN ENCRYPTED PRIVATE KEY----- ed25519 true true Error ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED Error ERR_OSSL_BAD_DECRYPT
+ed25519 pkcs8 der bytes ed25519 true true TypeError ERR_MISSING_PASSPHRASE Error ERR_OSSL_BAD_DECRYPT
+ec secp521r1 true true true
+ec secp256k1 true true true
+ed25519 undefined true true true
+x25519 undefined true true true
+48 true 48 true
+prime256v1 335 381 true true 364 true true true prime256v1 P-256
+secp256k1 311 357 true true 341 true true true secp256k1 secp256k1
+secp384r1 464 528 true true 510 true true true secp384r1 P-384
+secp521r1 609 692 true true 674 true true true secp521r1 P-521
+rsa-pss {
+  modulusLength: 2048,
+  publicExponent: 65537n,
+  hashAlgorithm: 'sha384',
+  mgf1HashAlgorithm: 'sha384',
+  saltLength: 20
+}
+Error ERR_OSSL_DIGEST_NOT_ALLOWED true Error ERR_CRYPTO_JWK_UNSUPPORTED_KEY_TYPE
+vela
+vela Error ERR_OSSL_RSA_OAEP_DECODING_ERROR Error ERR_OSSL_EVP_INVALID_DIGEST
+TypeError ERR_CRYPTO_INVALID_JWK
+Error ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS
+TypeError ERR_INVALID_ARG_VALUE
+Error ERR_OSSL_UNSUPPORTED
+TypeError ERR_INVALID_ARG_VALUE
+secret AES-GCM 128 [ 'encrypt' ]
+private false 2048 true
+public true true
+null secret 8

@@ -1112,6 +1112,12 @@ fn crypto_rsa_has_nodes_hashes_labels_and_jwks() {
     fixture_agrees("crypto_rsa", include_str!("fixtures/crypto_rsa.txt"));
 }
 
+/// Key generation, encrypted, JWK and raw keys, and their errors. The expected output is Node's.
+#[test]
+fn crypto_keys_are_made_written_and_read_as_nodes_are() {
+    fixture_agrees("crypto_keys", include_str!("fixtures/crypto_keys.txt"));
+}
+
 /// The expected output is Node's.
 #[test]
 fn subtle_crypto_wraps_and_tells_what_it_supports() {

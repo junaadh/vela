@@ -1212,7 +1212,7 @@ declare module 'vela:node/crypto' {
   export function rsaSign(hash: string, key: Uint8Array, data: Uint8Array, saltLen: number): Uint8Array;
   export function rsaVerify(hash: string, key: Uint8Array, data: Uint8Array, signature: Uint8Array, saltLen: number): boolean;
   export function rsaCrypt(
-    key: Uint8Array, data: Uint8Array, publicKey: boolean, oaep: boolean, hash: string, label: Uint8Array,
+    key: Uint8Array, data: Uint8Array, publicKey: boolean, oaep: boolean, hash: string, label: Uint8Array, mgfHash: string,
   ): [boolean, Uint8Array];
   export function ecCurve(spki: Uint8Array): string;
   export function ecSec1(pkcs8: Uint8Array): [boolean, Uint8Array];

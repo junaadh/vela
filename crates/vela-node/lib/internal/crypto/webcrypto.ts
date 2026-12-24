@@ -378,6 +378,25 @@ function importSync(
   return key;
 }
 
+/** `KeyObject.prototype.toCryptoKey`: the import of a key's DER, or of a secret's bytes. */
+export function importKeyObject(
+  type: 'secret' | 'public' | 'private',
+  bytes: Uint8Array,
+  algorithm: unknown,
+  extractable: unknown,
+  usages: unknown,
+): CryptoKey {
+  const prefix = "Failed to execute 'toCryptoKey' on 'KeyObject'";
+  const normalized = normalizeAlgorithm(toAlgorithmIdentifier(algorithm, argument(prefix, 0)), 'importKey');
+  const extract = toBoolean(extractable, argument(prefix, 1));
+  const uses = toKeyUsages(usages, argument(prefix, 2));
+  const asymmetricName = ArrayPrototypeIncludes(
+    ['RSASSA-PKCS1-v1_5', 'RSA-PSS', 'RSA-OAEP', 'ECDSA', 'ECDH', 'Ed25519', 'X25519'], normalized.name);
+  if (asymmetricName === (type === 'secret')) throw notSupported('Unrecognized algorithm name');
+  const format = type === 'secret' ? 'raw-secret' : type === 'public' ? 'spki' : 'pkcs8';
+  return importSync(format, new Uint8Array(bytes), normalized, extract, uses);
+}
+
 function importKeyImpl(receiver: unknown, args: ArrayLike<unknown>): CryptoKey {
   const prefix = prepare(receiver, 'importKey', args.length, 5);
   const format = toKeyFormat(args[0], argument(prefix, 0)) as string;

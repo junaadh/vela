@@ -96,8 +96,9 @@ function makeCryptoError(
 }
 
 function toBuffer(data: unknown, name: string, inputEncoding?: string): Buffer {
-  if (data instanceof KeyObject) {
-    return data._keyData;
+  if (isKeyObject(data)) {
+    const { data: bytes } = getKeyObjectHandle(data);
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   }
   if (typeof data === 'string') {
     return Buffer.from(data, inputEncoding ?? 'utf8');
@@ -1267,19 +1268,24 @@ import {
   PublicKeyObject,
   SecretKeyObject,
   createPrivateKey,
-  generateKeyPair,
-  generateKeyPairSync,
-  sign,
-  verify,
   createPublicKey,
   createSecretKey,
+  getKeyObjectHandle,
+  isKeyObject,
+} from 'node:internal/crypto/keys';
+import { generateKey, generateKeyPair, generateKeyPairSync, generateKeySync } from 'node:internal/crypto/keygen';
+import {
+  sign,
+  verify,
   publicEncrypt,
   privateDecrypt,
+  privateEncrypt,
+  publicDecrypt,
   createSign,
   createVerify,
   Sign,
   Verify,
-} from 'node:internal/crypto/keys';
+} from 'node:internal/crypto/sig';
 import { X509Certificate } from 'node:internal/crypto/x509';
 
 // Node's `internalBinding('constants').crypto` (node_constants.cc), plus the
@@ -1395,10 +1401,14 @@ export {
   createPrivateKey,
   generateKeyPair,
   generateKeyPairSync,
+  generateKey,
+  generateKeySync,
   sign,
   verify,
   publicEncrypt,
   privateDecrypt,
+  privateEncrypt,
+  publicDecrypt,
   createSign,
   createVerify,
   Sign,
@@ -1440,10 +1450,14 @@ const cryptoExports = {
   createPrivateKey,
   generateKeyPair,
   generateKeyPairSync,
+  generateKey,
+  generateKeySync,
   sign,
   verify,
   publicEncrypt,
   privateDecrypt,
+  privateEncrypt,
+  publicDecrypt,
   createSign,
   createVerify,
   Sign,

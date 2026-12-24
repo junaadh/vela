@@ -1,6 +1,7 @@
 // The DER that Web Crypto's keys and signatures are written in: what OpenSSL writes.
 
 import { dataError, operationError, part } from 'node:internal/crypto/webcrypto_util';
+export { part };
 
 const { ArrayPrototypePush, ArrayPrototypeUnshift, TypedArrayPrototypeSet, Uint8Array } = primordials;
 
@@ -10,6 +11,7 @@ const kCurveOids: Record<string, number[]> = {
   'P-256': [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07],
   'P-384': [0x2b, 0x81, 0x04, 0x00, 0x22],
   'P-521': [0x2b, 0x81, 0x04, 0x00, 0x23],
+  secp256k1: [0x2b, 0x81, 0x04, 0x00, 0x0a],
 };
 
 export type OkpName = 'Ed25519' | 'X25519';
@@ -47,22 +49,22 @@ export function concat(parts: readonly (Uint8Array | number[])[]): Uint8Array {
   return out;
 }
 
-function tlv(tag: number, ...parts: (Uint8Array | number[])[]): Uint8Array {
+export function tlv(tag: number, ...parts: (Uint8Array | number[])[]): Uint8Array {
   const body = concat(parts);
   return concat([[tag], length(body.length), body]);
 }
 
-function sequence(...parts: Uint8Array[]): Uint8Array {
+export function sequence(...parts: Uint8Array[]): Uint8Array {
   return tlv(0x30, ...parts);
 }
 
 /** A non-negative INTEGER. */
-function integer(bytes: Uint8Array): Uint8Array {
+export function integer(bytes: Uint8Array): Uint8Array {
   const digits = unsigned(bytes);
   return digits[0] & 0x80 ? tlv(0x02, [0], digits) : tlv(0x02, digits);
 }
 
-function bitString(bytes: Uint8Array): Uint8Array {
+export function bitString(bytes: Uint8Array): Uint8Array {
   return tlv(0x03, [0], bytes);
 }
 
@@ -166,8 +168,13 @@ export function okpScalar(pkcs8: Uint8Array): Uint8Array {
   return read(octets).body;
 }
 
+/** The `AlgorithmIdentifier` of an RSA key. */
+export function rsaIdentifier(): Uint8Array {
+  return sequence(tlv(0x06, kRsaEncryption), tlv(0x05));
+}
+
 export function rsaSpki(n: Uint8Array, e: Uint8Array): Uint8Array {
-  return sequence(sequence(tlv(0x06, kRsaEncryption), tlv(0x05)), bitString(sequence(integer(n), integer(e))));
+  return sequence(rsaIdentifier(), bitString(sequence(integer(n), integer(e))));
 }
 
 /** PKCS#1 `RSAPrivateKey` of n, e, d, p, q, dp, dq and qi. */
@@ -181,7 +188,14 @@ export function rsaPkcs1(numbers: readonly Uint8Array[]): Uint8Array {
 export function integers(pkcs1: Uint8Array): Uint8Array[] {
   const kids = children(read(pkcs1).body);
   const out: Uint8Array[] = [];
-  for (let i = 0; i < kids.length; i++) ArrayPrototypePush(out, unsigned(kids[i].body));
+  for (let i = 0; i < kids.length; i++) {
+    if (kids[i].tag !== 0x02) {
+      // A key of more than two primes ends with a SEQUENCE of the others.
+      if (i >= 9) break;
+      throw dataError();
+    }
+    ArrayPrototypePush(out, unsigned(kids[i].body));
+  }
   return out;
 }
 

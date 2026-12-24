@@ -1,823 +1,592 @@
-// Ported from Node.js v26.12.1, lib/internal/crypto/keys.js (MIT: see crates/vela-node/LICENSE).
+// Ported from Node.js v26.12.1, lib/internal/crypto/keys.js, the `KeyObject` part (MIT: see
+// crates/vela-node/LICENSE). The `CryptoKey` part is in cryptokey.ts, and what Node does in
+// C++ with a key's bytes is in pkey.ts.
 
 import { Buffer } from 'node:buffer';
-import { ownedBuffer } from 'node:internal/crypto/util';
 import { codes } from 'node:internal/errors';
 import { isAnyArrayBuffer, isArrayBufferView } from 'node:internal/util/types';
-import { CryptoKey, rawKey } from 'node:internal/crypto/webcrypto';
-import { signatureFromDer, signatureToDer } from 'node:internal/crypto/der';
-import { ecJwk, okpJwk, publicSpki, rsaJwk } from 'node:internal/crypto/asymmetric';
-import { keyAlgorithm, keyExtractable, keyType } from 'node:internal/crypto/cryptokey';
-import type { JsonWebKey } from 'node:internal/crypto/webcrypto_util';
+import { getDeprecationWarningEmitter } from 'node:internal/util';
+import { isURL } from 'node:internal/url';
 import { messaging_copy_symbol } from 'node:internal/per_context/domexception';
 import { addHostClass } from 'node:internal/uncloneable';
+import { validateObject, validateOneOf, validateString } from 'node:internal/validators';
+import { importKeyObject } from 'node:internal/crypto/webcrypto';
 import {
-  ecCurve as hostEcCurve,
-  ecSec1 as hostEcSec1,
-  generateRsaKey as hostGenerateRsaKey,
-  keyExportPem as hostKeyExportPem,
-  keyParsePrivate as hostKeyParsePrivate,
-  keyParsePublic as hostKeyParsePublic,
-  rsaCrypt as hostRsaCrypt,
-  rsaDetails as hostRsaDetails,
-  rsaEncode as hostRsaEncode,
-  rsaSign as hostRsaSign,
-  rsaVerify as hostRsaVerify,
-  timingSafeEqual as hostTimingSafeEqual,
-} from 'vela:node/crypto';
+  CryptoKey, isCryptoKey, keyAlgorithm, keyExtractable, kKeyUsages, keyType, keyUsages, rawKey,
+} from 'node:internal/crypto/cryptokey';
+import {
+  exportJwk, exportPrivate, exportPublic, exportRawPrivate, exportRawPublic, fromJwk, fromRaw,
+  incompatible, keyDetails, KeyObjectHandle, parsePrivate, parsePublic,
+} from 'node:internal/crypto/pkey';
+import type { Jwk, KeyEncodingType, KeyFormat, KeyType } from 'node:internal/crypto/pkey';
+import type { KeyUsage } from 'node:internal/crypto/cryptokey';
 
 const {
   ArrayPrototypeIncludes,
-  Error,
-  JSONParse,
-  ObjectDefineProperties,
-  ObjectSetPrototypeOf,
+  ObjectDefineProperty,
   SymbolToStringTag,
   Uint8Array,
 } = primordials;
 
 const {
+  ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS,
+  ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE,
   ERR_INVALID_ARG_TYPE,
   ERR_INVALID_ARG_VALUE,
+  ERR_INVALID_THIS,
 } = codes;
 
-function bufToNums(buf: Uint8Array): Uint8Array {
-  return buf;
-}
+const emitDEP0203 = getDeprecationWarningEmitter(
+  'DEP0203',
+  'Passing a CryptoKey to node:crypto functions is deprecated.',
+  undefined,
+);
+const maybeEmitDEP0204 = getDeprecationWarningEmitter(
+  'DEP0204',
+  'Passing a non-extractable CryptoKey to KeyObject.from() is deprecated.',
+  undefined,
+  false,
+  (key: unknown) => !keyExtractable(key as CryptoKey),
+);
 
-function numsToBuf(nums: Uint8Array): Buffer {
-  return Buffer.from(nums.buffer, nums.byteOffset, nums.byteLength);
-}
+export const kConsumePublic = 0;
+export const kConsumePrivate = 1;
+export const kCreatePublic = 2;
+export const kCreatePrivate = 3;
+type Context = 0 | 1 | 2 | 3;
 
-function rawEd25519(der: Buffer, privateKey: boolean): Buffer {
-  // PKCS#8 ends with OCTET STRING 0x04 0x20 and the 32-byte seed. SPKI ends
-  // with BIT STRING payload: 0x00 plus the 32-byte public key.
-  if (privateKey) {
-    if (der.length >= 34 && der[der.length - 34] === 0x04 && der[der.length - 33] === 0x20) {
-      return ownedBuffer(der.subarray(der.length - 32));
-    }
-  } else if (der.length >= 32) {
-    return ownedBuffer(der.subarray(der.length - 32));
-  }
-  throw new Error('Key export failed');
-}
-
-function ed25519Pkcs8(seed: Uint8Array): Buffer {
-  return Buffer.concat([
-    Buffer.from([0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20]),
-    Buffer.from(seed),
-  ]);
-}
-
-function ed25519Spki(pub: Uint8Array): Buffer {
-  return Buffer.concat([
-    Buffer.from([0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00]),
-    Buffer.from(pub),
-  ]);
-}
-
-function rawKeyInput(input: unknown): Buffer | null {
-  if (!input || typeof input !== 'object' || input instanceof KeyObject) return null;
-  const obj = input as { key?: unknown; format?: string; asymmetricKeyType?: string };
-  if (obj.format !== 'raw-private' && obj.format !== 'raw-public') return null;
-  if (obj.asymmetricKeyType !== 'ed25519') {
-    throw new ERR_INVALID_ARG_VALUE('asymmetricKeyType', obj.asymmetricKeyType);
-  }
-  const bytes = inputToBytes(obj.key, 'key');
-  if (bytes.length !== 32) throw new ERR_INVALID_ARG_VALUE('key', bytes);
-  return obj.format === 'raw-private' ? ed25519Pkcs8(bytes) : ed25519Spki(bytes);
-}
-
-function inputToBytes(input: unknown, name: string): Buffer {
-  if (typeof input === 'string') {
-    return Buffer.from(input, 'utf8');
-  }
-  if (Buffer.isBuffer(input)) {
-    return input;
-  }
-  if (isArrayBufferView(input)) {
-    return Buffer.from(input.buffer, input.byteOffset, input.byteLength);
-  }
-  if (isAnyArrayBuffer(input)) {
-    return Buffer.from(input);
-  }
-  if (input && typeof input === 'object' && 'key' in (input as Record<string, unknown>)) {
-    const obj = input as { key: unknown; encoding?: string };
-    if (typeof obj.key === 'string') {
-      return Buffer.from(obj.key, obj.encoding || 'utf8');
-    }
-    return inputToBytes(obj.key, name);
-  }
-  throw new ERR_INVALID_ARG_TYPE(
-    name,
-    ['string', 'Buffer', 'TypedArray', 'DataView', 'ArrayBuffer', 'KeyObject', 'Object'],
-    input,
-  );
-}
-
-// What `node:crypto` calls the type of a Web Crypto key's algorithm. An RSA key is a plain
-// one whatever it was made to do.
-function asymmetricTypeOf(name: string): string {
-  switch (name) {
-    case 'ECDSA':
-    case 'ECDH': return 'ec';
-    case 'Ed25519': return 'ed25519';
-    case 'X25519': return 'x25519';
-    default: return 'rsa';
-  }
-}
-
-// The name a JWK has for each curve it can write, by OpenSSL's.
-const kJwkCurves: Record<string, string> = {
-  prime256v1: 'P-256', secp384r1: 'P-384', secp521r1: 'P-521', secp256k1: 'secp256k1',
-};
-
-function asymmetricKeyJwk(key: KeyObject): JsonWebKey {
-  const secret = key.type === 'private';
-  const spki = key._spkiDer ?? key._keyData;
-  switch (key.asymmetricKeyType) {
-    case 'rsa': return rsaJwk(key._keyData, secret);
-    case 'ec': {
-      const curve = hostEcCurve(spki);
-      if (kJwkCurves[curve] === undefined) throw new codes.ERR_CRYPTO_JWK_UNSUPPORTED_CURVE(curve);
-      return ecJwk(kJwkCurves[curve], key._keyData, spki, secret);
-    }
-    case 'ed25519': return okpJwk('Ed25519', key._keyData, spki, secret);
-    case 'x25519': return okpJwk('X25519', key._keyData, spki, secret);
-    default: throw new codes.ERR_CRYPTO_JWK_UNSUPPORTED_KEY_TYPE();
-  }
-}
+export let isKeyObject: (key: unknown) => key is KeyObject;
+export let getKeyObjectHandle: (key: KeyObject) => KeyObjectHandle;
 
 export class KeyObject {
-  // Not enumerable: Node's key shows none of what it holds.
-  declare _keyData: Buffer;
-  declare _spkiDer: Buffer | null;
-  declare readonly type: 'secret' | 'public' | 'private';
-  declare asymmetricKeyType?: string;
+  #handle: KeyObjectHandle;
 
-  constructor(
-    type: 'secret' | 'public' | 'private',
-    keyData: Buffer,
-    spkiDer: Buffer | null = null,
-    asymmetricKeyType?: string,
-  ) {
-    ObjectDefineProperties(this, {
-      _keyData: { __proto__: null, value: keyData },
-      _spkiDer: { __proto__: null, value: spkiDer },
-      type: { __proto__: null, value: type },
-      asymmetricKeyType: { __proto__: null, value: asymmetricKeyType, writable: true },
-    });
+  static {
+    isKeyObject = (key): key is KeyObject => key !== null && typeof key === 'object' && #handle in key;
+    getKeyObjectHandle = (key) => {
+      if (!isKeyObject(key)) throw new ERR_INVALID_THIS('KeyObject');
+      return key.#handle;
+    };
   }
 
-  // The structured clone of a key: its own copy of all it holds. Node clones a key
-  // marked uncloneable, which its copying comes before.
+  constructor(type: KeyType, handle: KeyObjectHandle) {
+    if (type !== 'secret' && type !== 'public' && type !== 'private') throw new ERR_INVALID_ARG_VALUE('type', type);
+    if (typeof handle !== 'object' || !(handle instanceof KeyObjectHandle)) {
+      throw new ERR_INVALID_ARG_TYPE('handle', 'object', handle);
+    }
+    this.#handle = handle;
+  }
+
+  get type(): KeyType {
+    return getKeyObjectHandle(this).type;
+  }
+
+  toCryptoKey(algorithm: unknown, extractable: unknown, keyUsages: readonly KeyUsage[]): CryptoKey {
+    const handle = getKeyObjectHandle(this);
+    return importKeyObject(handle.type, handle.data, algorithm, extractable, keyUsages);
+  }
+
+  static from(key: unknown): KeyObject {
+    if (!isCryptoKey(key)) throw new ERR_INVALID_ARG_TYPE('key', 'CryptoKey', key);
+    maybeEmitDEP0204(key);
+    const handle = cryptoKeyHandle(key);
+    switch (handle.type) {
+      case 'secret': return new SecretKeyObject(handle);
+      case 'public': return new PublicKeyObject(handle);
+      default: return new PrivateKeyObject(handle);
+    }
+  }
+
+  equals(otherKeyObject: unknown): boolean {
+    if (!isKeyObject(otherKeyObject)) {
+      throw new ERR_INVALID_ARG_TYPE('otherKeyObject', 'KeyObject', otherKeyObject);
+    }
+    return getKeyObjectHandle(this).equals(getKeyObjectHandle(otherKeyObject));
+  }
+
+  // The structured clone of a key: its own copy of all it holds.
   [messaging_copy_symbol](): KeyObject | undefined {
-    if (this._keyData === undefined) return undefined;
-    const data = ownedBuffer(this._keyData);
-    if (this.type === 'secret') return new SecretKeyObject(data);
-    if (this.type === 'public') return new PublicKeyObject(data, this.asymmetricKeyType);
-    const spki = this._spkiDer === null ? data : ownedBuffer(this._spkiDer);
-    return new PrivateKeyObject(data, spki, this.asymmetricKeyType);
-  }
-
-  get symmetricKeySize(): number | undefined {
-    return this.type === 'secret' ? this._keyData.length : undefined;
-  }
-
-  get asymmetricKeyDetails(): { modulusLength?: number; publicExponent?: bigint; namedCurve?: string } | undefined {
-    if (this.type === 'secret') {
-      return undefined;
-    }
-    if (this.asymmetricKeyType === 'ec') {
-      const curve = hostEcCurve(bufToNums(this._spkiDer ?? this._keyData));
-      return curve ? { namedCurve: curve } : undefined;
-    }
-    if (this.asymmetricKeyType !== 'rsa' && this.asymmetricKeyType !== 'rsa-pss') {
-      return {};
-    }
-    const spki = this._spkiDer ?? this._keyData;
-    const [ok, bits, exponent] = hostRsaDetails(bufToNums(spki));
-    if (!ok) return undefined;
-    return { modulusLength: bits, publicExponent: BigInt(exponent) };
-  }
-
-  export(options?: { format?: string; type?: string }): Buffer | string | { kty: string; k: string } | JsonWebKey {
-    if (this.type === 'secret') {
-      if (options?.format === 'jwk') {
-        return { kty: 'oct', k: this._keyData.toString('base64url') };
-      }
-      return ownedBuffer(this._keyData);
-    }
-    const format = options?.format ?? 'pem';
-    if (format === 'jwk') return asymmetricKeyJwk(this);
-    const type = options?.type ?? (this.type === 'public' ? 'spki' : 'pkcs8');
-    let der = this.type === 'public' ? (this._spkiDer ?? this._keyData) : this._keyData;
-    let label = this.type === 'public' ? 'PUBLIC KEY' : 'PRIVATE KEY';
-    if (this.asymmetricKeyType === 'rsa' || this.asymmetricKeyType === 'rsa-pss') {
-      const pkcs1 = type === 'pkcs1';
-      if (type !== 'pkcs1' && type !== 'spki' && type !== 'pkcs8') {
-        throw new ERR_INVALID_ARG_VALUE('options.type', type);
-      }
-      const [ok, encoded] = hostRsaEncode(bufToNums(der), this.type === 'public', pkcs1);
-      if (!ok) throw new Error('Key export failed');
-      der = numsToBuf(encoded);
-      if (pkcs1) label = this.type === 'public' ? 'RSA PUBLIC KEY' : 'RSA PRIVATE KEY';
-    } else if (this.asymmetricKeyType === 'ec' && this.type === 'private' && type === 'sec1') {
-      const [ok, encoded] = hostEcSec1(bufToNums(der));
-      if (!ok) throw new Error('Key export failed');
-      der = numsToBuf(encoded);
-      label = 'EC PRIVATE KEY';
-    }
-    if (format === 'raw-public' && this.type === 'public' && this.asymmetricKeyType === 'ed25519') {
-      return rawEd25519(der, false);
-    }
-    if (format === 'raw-private' && this.type === 'private' && this.asymmetricKeyType === 'ed25519') {
-      return rawEd25519(der, true);
-    }
-    if (format === 'der') {
-      return ownedBuffer(der);
-    }
-    if (format === 'pem') {
-      return hostKeyExportPem(bufToNums(der), label);
-    }
-    throw new ERR_INVALID_ARG_VALUE('options.format', format);
-  }
-
-  equals(other: KeyObject): boolean {
-    if (!(other instanceof KeyObject)) {
-      throw new ERR_INVALID_ARG_TYPE('otherKeyObject', 'KeyObject', other);
-    }
-    if (this.type !== other.type || this._keyData.length !== other._keyData.length) {
-      return false;
-    }
-    return hostTimingSafeEqual(bufToNums(this._keyData), bufToNums(other._keyData));
-  }
-
-  static from(key: unknown): SecretKeyObject | PublicKeyObject | PrivateKeyObject {
-    if (!isCryptoKey(key)) {
-      throw new ERR_INVALID_ARG_TYPE('key', 'CryptoKey', key);
-    }
-    if (!keyExtractable(key)) {
-      process.emitWarning(
-        'Passing a non-extractable CryptoKey to KeyObject.from() is deprecated.',
-        'DeprecationWarning',
-        'DEP0204',
-      );
-    }
-    const raw = Buffer.from(rawKey(key));
-    if (keyType(key) === 'secret') return new SecretKeyObject(raw);
-    const kind = asymmetricTypeOf(keyAlgorithm(key).name);
-    if (keyType(key) === 'public') return new PublicKeyObject(raw, kind);
-    return new PrivateKeyObject(raw, Buffer.from(publicSpki(key)), kind);
+    if (!(#handle in this)) return undefined;
+    const { type, data, spki, kind, pss, explicit } = this.#handle;
+    const copy = new Uint8Array(data);
+    const handle = new KeyObjectHandle(type, copy, type === 'public' ? copy : spki && new Uint8Array(spki), kind, pss, explicit);
+    if (type === 'secret') return new SecretKeyObject(handle);
+    return type === 'public' ? new PublicKeyObject(handle) : new PrivateKeyObject(handle);
   }
 }
-ObjectDefineProperties(KeyObject.prototype, {
-  [SymbolToStringTag]: { __proto__: null, configurable: true, value: 'KeyObject' },
+
+ObjectDefineProperty(KeyObject.prototype, SymbolToStringTag, {
+  __proto__: null,
+  configurable: true,
+  value: 'KeyObject',
 });
+// `v8.serialize` refuses one, rather than write it as a plain object.
 addHostClass(KeyObject);
 
+type ExportOptions = {
+  format?: string;
+  type?: string;
+  cipher?: unknown;
+  passphrase?: unknown;
+  encoding?: string;
+};
+
 export class SecretKeyObject extends KeyObject {
-  constructor(keyData: Buffer) {
-    super('secret', keyData, null);
+  constructor(handle: KeyObjectHandle) {
+    super('secret', handle);
+  }
+
+  get symmetricKeySize(): number {
+    const handle = getKeyObjectHandle(this);
+    if (handle.type !== 'secret') throw new ERR_INVALID_THIS('SecretKeyObject');
+    return handle.data.length;
+  }
+
+  export(options?: ExportOptions): Buffer | Jwk {
+    const handle = getKeyObjectHandle(this);
+    if (options !== undefined) {
+      validateObject(options, 'options');
+      validateOneOf(options.format, 'options.format', [undefined, 'buffer', 'jwk']);
+      if (options.format === 'jwk') return exportJwk(handle);
+    }
+    const out = Buffer.allocUnsafeSlow(handle.data.length);
+    out.set(handle.data);
+    return out;
   }
 }
 
-export class PublicKeyObject extends KeyObject {
-  constructor(spkiDer: Buffer, asymmetricKeyType?: string) {
-    super('public', spkiDer, spkiDer, asymmetricKeyType);
+function asymmetricHandle(key: KeyObject): KeyObjectHandle {
+  const handle = getKeyObjectHandle(key);
+  if (handle.type === 'secret') throw new ERR_INVALID_THIS('AsymmetricKeyObject');
+  return handle;
+}
+
+class AsymmetricKeyObject extends KeyObject {
+  get asymmetricKeyType(): string | undefined {
+    return asymmetricHandle(this).kind;
+  }
+
+  get asymmetricKeyDetails(): { [name: string]: unknown } {
+    return keyDetails(asymmetricHandle(this));
   }
 }
 
-export class PrivateKeyObject extends KeyObject {
-  constructor(pkcs8Der: Buffer, spkiDer: Buffer, asymmetricKeyType?: string) {
-    super('private', pkcs8Der, spkiDer, asymmetricKeyType);
+export class PublicKeyObject extends AsymmetricKeyObject {
+  constructor(handle: KeyObjectHandle) {
+    super('public', handle);
+  }
+
+  export(options?: ExportOptions): Buffer | string | Jwk {
+    const handle = asymmetricHandle(this);
+    switch (options?.format) {
+      case 'jwk': return exportJwk(handle);
+      case 'raw-public': {
+        if (handle.kind !== 'ec') return exportRawPublic(handle);
+        const { type = 'uncompressed' } = options;
+        validateOneOf(type, 'options.type', ['compressed', 'uncompressed']);
+        return exportRawPublic(handle, type as 'compressed' | 'uncompressed');
+      }
+      default: {
+        const { format, type } = parsePublicKeyEncoding(options, handle.kind);
+        if (format !== 'pem' && format !== 'der') throw incompatible();
+        return exportPublic(handle, format, type as KeyEncodingType);
+      }
+    }
   }
 }
 
-export function createSecretKey(
-  key: string | ArrayBufferView | ArrayBuffer,
-  encoding?: string,
-): SecretKeyObject {
-  let buf: Buffer;
-  if (typeof key === 'string') {
-    buf = Buffer.from(key, encoding || 'utf8');
-  } else if (Buffer.isBuffer(key)) {
-    buf = Buffer.from(key);
-  } else if (isArrayBufferView(key)) {
-    buf = Buffer.from(key.buffer, key.byteOffset, key.byteLength);
-  } else if (isAnyArrayBuffer(key)) {
-    buf = Buffer.from(new Uint8Array(key));
-  } else {
-    throw new ERR_INVALID_ARG_TYPE(
-      'key',
-      ['string', 'ArrayBuffer', 'Buffer', 'TypedArray', 'DataView'],
-      key,
-    );
+export class PrivateKeyObject extends AsymmetricKeyObject {
+  constructor(handle: KeyObjectHandle) {
+    super('private', handle);
   }
-  return new SecretKeyObject(Buffer.from(buf));
+
+  export(options?: ExportOptions): Buffer | string | Jwk {
+    const handle = asymmetricHandle(this);
+    if (options?.passphrase !== undefined && options.format !== 'pem' && options.format !== 'der') {
+      throw new ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS(options.format, 'does not support encryption');
+    }
+    switch (options?.format) {
+      case 'jwk': return exportJwk(handle);
+      case 'raw-private': return exportRawPrivate(handle);
+      case 'raw-seed': throw incompatible();
+      default: {
+        const { format, type, cipher, passphrase } = parsePrivateKeyEncoding(options, handle.kind);
+        if (format !== 'pem' && format !== 'der') throw incompatible();
+        return exportPrivate(handle, format, type as KeyEncodingType, cipher as string | null | undefined,
+          passphrase as Uint8Array | undefined);
+      }
+    }
+  }
+}
+
+function option(name: string, prefix: string | undefined): string {
+  return prefix === undefined ? `options.${name}` : `${prefix}.${name}`;
+}
+
+function parseKeyFormat(format: unknown, defaultFormat: KeyFormat | undefined, objName?: string): KeyFormat {
+  if (format === undefined && defaultFormat !== undefined) return defaultFormat;
+  switch (format) {
+    case 'pem':
+    case 'der':
+    case 'jwk':
+    case 'raw-public':
+    case 'raw-private':
+    case 'raw-seed': return format;
+    default: throw new ERR_INVALID_ARG_VALUE(option('format', objName), format);
+  }
+}
+
+function parseKeyType(type: unknown, required: boolean, keyKind: string | undefined, isPublic: boolean | undefined,
+  objName?: string): KeyEncodingType | undefined {
+  if (type === undefined && !required) return undefined;
+  if (type === 'pkcs1') {
+    if (keyKind !== undefined && keyKind !== 'rsa') {
+      throw new ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS(type, 'can only be used for RSA keys');
+    }
+    return type;
+  }
+  if (type === 'spki' && isPublic !== false) return type;
+  if (type === 'pkcs8' && isPublic !== true) return type;
+  if (type === 'sec1' && isPublic !== true) {
+    if (keyKind !== undefined && keyKind !== 'ec') {
+      throw new ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS(type, 'can only be used for EC keys');
+    }
+    return type;
+  }
+  throw new ERR_INVALID_ARG_VALUE(option('type', objName), type);
+}
+
+export type KeyEncoding = {
+  format: KeyFormat;
+  /** The structure, or for "raw-public" the form of the point. */
+  type?: KeyEncodingType | 'compressed' | 'uncompressed';
+  cipher?: unknown;
+  passphrase?: unknown;
+};
+
+function parseKeyFormatAndType(enc: ExportOptions, keyKind: string | undefined, isPublic: boolean | undefined,
+  objName?: string): KeyEncoding {
+  const { format: formatStr, type: typeStr } = enc;
+  const isInput = keyKind === undefined;
+  const format = parseKeyFormat(formatStr, isInput ? 'pem' : undefined, objName);
+  if (format === 'raw-public') {
+    if (isPublic === false) throw new ERR_INVALID_ARG_VALUE(option('format', objName), 'raw-public');
+    if (typeStr !== undefined && typeStr !== 'uncompressed' && typeStr !== 'compressed') {
+      throw new ERR_INVALID_ARG_VALUE(option('type', objName), typeStr);
+    }
+    return { format, type: typeStr ?? 'uncompressed' };
+  }
+  if (format === 'raw-private' || format === 'raw-seed') {
+    if (isPublic === true) throw new ERR_INVALID_ARG_VALUE(option('format', objName), format);
+    if (typeStr !== undefined) throw new ERR_INVALID_ARG_VALUE(option('type', objName), typeStr);
+    return { format };
+  }
+  const isRequired = (!isInput || format === 'der') && format !== 'jwk';
+  return { format, type: parseKeyType(typeStr, isRequired, keyKind, isPublic, objName) };
+}
+
+function isStringOrBuffer(value: unknown): boolean {
+  return typeof value === 'string' || isArrayBufferView(value) || isAnyArrayBuffer(value);
+}
+
+function bytesOf(value: unknown, encoding?: string): Uint8Array {
+  if (typeof value === 'string') return Buffer.from(value, encoding === 'buffer' ? 'utf8' : encoding);
+  if (isArrayBufferView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  return new Uint8Array(value as ArrayBuffer);
+}
+
+export function parseKeyEncoding(enc: unknown, keyKind: string | undefined, isPublic: boolean | undefined,
+  objName?: string): KeyEncoding {
+  validateObject(enc, 'options');
+  const options = enc as ExportOptions;
+  const isInput = keyKind === undefined;
+  const { format, type } = parseKeyFormatAndType(options, keyKind, isPublic, objName);
+  let cipher: unknown;
+  let passphrase: unknown;
+  let encoding: string | undefined;
+  if (isPublic !== true) {
+    ({ cipher, passphrase, encoding } = options);
+    if (format === 'raw-private' || format === 'raw-seed') {
+      if (cipher != null || passphrase !== undefined) {
+        throw new ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS('raw format', 'does not support encryption');
+      }
+      return { format, type };
+    }
+    if (!isInput) {
+      if (cipher != null) {
+        if (typeof cipher !== 'string') throw new ERR_INVALID_ARG_VALUE(option('cipher', objName), cipher);
+        if (format === 'der' && (type === 'pkcs1' || type === 'sec1')) {
+          throw new ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS(type, 'does not support encryption');
+        }
+      } else if (passphrase !== undefined) {
+        throw new ERR_INVALID_ARG_VALUE(option('cipher', objName), cipher, 'is required when a passphrase is specified');
+      }
+    }
+    if ((isInput && passphrase !== undefined && !isStringOrBuffer(passphrase)) ||
+        (!isInput && cipher != null && !isStringOrBuffer(passphrase))) {
+      throw new ERR_INVALID_ARG_VALUE(option('passphrase', objName), passphrase);
+    }
+  }
+  if (passphrase !== undefined && passphrase !== null) passphrase = bytesOf(passphrase, encoding);
+  return { format, type, cipher, passphrase };
+}
+
+export function parsePublicKeyEncoding(enc: unknown, keyKind: string | undefined, objName?: string): KeyEncoding {
+  return parseKeyEncoding(enc, keyKind, keyKind ? true : undefined, objName);
+}
+
+export function parsePrivateKeyEncoding(enc: unknown, keyKind: string | undefined, objName?: string): KeyEncoding {
+  return parseKeyEncoding(enc, keyKind, false, objName);
+}
+
+function validateAsymmetricKeyType(type: KeyType, ctx: Context, key: unknown): void {
+  if (ctx === kCreatePrivate) {
+    throw new ERR_INVALID_ARG_TYPE('key', getKeyTypes(false, true), key);
+  }
+  if (type !== 'private') {
+    if (ctx === kConsumePrivate || ctx === kCreatePublic) {
+      throw new ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE(type, 'private');
+    }
+    if (type !== 'public') throw new ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE(type, 'private or public');
+  }
+}
+
+const kKeyTypesBufferOnly = ['ArrayBuffer', 'Buffer', 'TypedArray', 'DataView'];
+
+function getKeyTypes(allowKeyObject: boolean, allowURL = false): string[] {
+  const types = ['ArrayBuffer', 'Buffer', 'TypedArray', 'DataView', 'string'];
+  if (allowKeyObject) types.push('KeyObject', 'CryptoKey');
+  if (allowURL) types.push('URL');
+  return types;
+}
+
+function cryptoKeyHandle(key: CryptoKey): KeyObjectHandle {
+  const raw = new Uint8Array(rawKey(key));
+  switch (keyType(key)) {
+    case 'secret': return new KeyObjectHandle('secret', raw, null);
+    case 'public': return parsePublic({ data: raw, format: 'der', type: 'spki' });
+    default: return parsePrivate({ data: raw, format: 'der', type: 'pkcs8' });
+  }
+}
+
+export type PreparedKey = {
+  data: unknown;
+  format?: KeyFormat;
+  type?: string;
+  cipher?: unknown;
+  passphrase?: unknown;
+  namedCurve?: string | null;
+};
+
+type KeyOptions = {
+  key?: unknown;
+  format?: string;
+  type?: string;
+  passphrase?: unknown;
+  encoding?: string;
+  asymmetricKeyType?: unknown;
+  namedCurve?: unknown;
+  properties?: unknown;
+};
+
+// A `file:` URL names a private key, which OpenSSL's store reads; no other store is here.
+function prepareFileKey(url: URL, passphrase?: unknown, encoding?: string): PreparedKey {
+  if (passphrase !== undefined && !isStringOrBuffer(passphrase)) {
+    throw new ERR_INVALID_ARG_VALUE('key.passphrase', passphrase);
+  }
+  const fs = require('node:fs') as { readFileSync(path: URL): Uint8Array };
+  return {
+    format: 'pem',
+    data: fs.readFileSync(url),
+    passphrase: passphrase === undefined ? undefined : bytesOf(passphrase, encoding),
+  };
+}
+
+export function prepareAsymmetricKey(key: unknown, ctx: Context, name = 'key'): PreparedKey {
+  if (typeof key === 'string') return { format: 'pem', data: Buffer.from(key) };
+  if (isArrayBufferView(key)) return { format: 'pem', data: key };
+  const isPrivateKeyInput = ctx === kConsumePrivate || ctx === kCreatePrivate;
+  if (isKeyObject(key)) {
+    const handle = getKeyObjectHandle(key);
+    validateAsymmetricKeyType(handle.type, ctx, key);
+    return { data: handle };
+  }
+  if (isCryptoKey(key)) {
+    emitDEP0203();
+    validateAsymmetricKeyType(keyType(key), ctx, key);
+    return { data: cryptoKeyHandle(key) };
+  }
+  if (isPrivateKeyInput && isURL(key)) return prepareFileKey(key as URL);
+  if (isAnyArrayBuffer(key)) return { format: 'pem', data: key };
+  if (key !== null && typeof key === 'object') {
+    return prepareAsymmetricKeyOptions(key as KeyOptions, ctx, name, isPrivateKeyInput);
+  }
+  throw new ERR_INVALID_ARG_TYPE(name, getKeyTypes(ctx !== kCreatePrivate, isPrivateKeyInput), key);
+}
+
+function prepareAsymmetricKeyOptions(key: KeyOptions, ctx: Context, name: string,
+  isPrivateKeyInput: boolean): PreparedKey {
+  const { key: data, encoding, format, properties } = key;
+  let isData = typeof data === 'string' || isArrayBufferView(data);
+  if (!isData && isKeyObject(data)) {
+    const handle = getKeyObjectHandle(data);
+    validateAsymmetricKeyType(handle.type, ctx, data);
+    return { data: handle };
+  }
+  if (!isData && isCryptoKey(data)) {
+    emitDEP0203();
+    validateAsymmetricKeyType(keyType(data), ctx, data);
+    return { data: cryptoKeyHandle(data) };
+  }
+  isData ||= isAnyArrayBuffer(data);
+  if (properties !== undefined) validateString(properties, `${name}.properties`);
+  if (!isData && isPrivateKeyInput && isURL(data)) return prepareFileKey(data as URL, key.passphrase, encoding);
+  if (format === 'jwk') {
+    validateObject(data, `${name}.key`);
+    return { data, format };
+  }
+  if (format === 'raw-public' || format === 'raw-private' || format === 'raw-seed') {
+    if (isPrivateKeyInput && format === 'raw-public') {
+      throw new ERR_INVALID_ARG_VALUE(`${name}.format`, format);
+    }
+    if (!isData || typeof data === 'string') {
+      throw new ERR_INVALID_ARG_TYPE(`${name}.key`, kKeyTypesBufferOnly, data);
+    }
+    validateString(key.asymmetricKeyType, `${name}.asymmetricKeyType`);
+    if (key.asymmetricKeyType === 'ec') validateString(key.namedCurve, `${name}.namedCurve`);
+    return {
+      data,
+      format,
+      type: key.asymmetricKeyType as string,
+      namedCurve: (key.namedCurve ?? null) as string | null,
+    };
+  }
+  if (!isData) {
+    throw new ERR_INVALID_ARG_TYPE(`${name}.key`, getKeyTypes(ctx !== kCreatePrivate, isPrivateKeyInput), data);
+  }
+  const keyData = typeof data === 'string' ? bytesOf(data, encoding) : data;
+  const parsed = parseKeyEncoding(key, undefined, isPrivateKeyInput ? false : undefined, name);
+  return {
+    data: keyData,
+    format: parsed.format,
+    type: parsed.type,
+    cipher: parsed.cipher,
+    passphrase: parsed.passphrase,
+  };
+}
+
+/** The key that `key`, in any of the forms `node:crypto` takes, stands for in `ctx`. */
+export function readKey(key: unknown, ctx: Context, name?: string): KeyObjectHandle {
+  const prepared = prepareAsymmetricKey(key, ctx, name);
+  const wantsPrivate = ctx === kConsumePrivate || ctx === kCreatePrivate;
+  const { data, format } = prepared;
+  if (data instanceof KeyObjectHandle) return wantsPrivate ? data : data.publicHandle();
+  if (format === 'jwk') return fromJwk(data as Jwk, wantsPrivate ? 'private' : 'public');
+  if (format === 'raw-public' || format === 'raw-private' || format === 'raw-seed') {
+    const handle = fromRaw(format, bytesOf(data), prepared.type as string, prepared.namedCurve ?? null);
+    return wantsPrivate ? handle : handle.publicHandle();
+  }
+  const input = {
+    data: bytesOf(data),
+    format: format as 'pem' | 'der',
+    type: prepared.type as KeyEncodingType | undefined,
+    passphrase: prepared.passphrase as Uint8Array | undefined,
+  };
+  return wantsPrivate ? parsePrivate(input) : parsePublic(input);
+}
+
+export function preparePrivateKey(key: unknown, name?: string): PreparedKey {
+  return prepareAsymmetricKey(key, kConsumePrivate, name);
+}
+
+export function preparePublicOrPrivateKey(key: unknown, name?: string): PreparedKey {
+  return prepareAsymmetricKey(key, kConsumePublic, name);
+}
+
+export function prepareSecretKey(key: unknown, encoding?: string, bufferOnly = false): unknown {
+  if (!bufferOnly) {
+    if (isKeyObject(key)) {
+      const handle = getKeyObjectHandle(key);
+      if (handle.type !== 'secret') throw new ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE(handle.type, 'secret');
+      return handle;
+    }
+    if (isCryptoKey(key)) {
+      emitDEP0203();
+      if (keyType(key) !== 'secret') throw new ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE(keyType(key), 'secret');
+      return cryptoKeyHandle(key);
+    }
+  }
+  if (typeof key !== 'string' && !isArrayBufferView(key) && !isAnyArrayBuffer(key)) {
+    throw new ERR_INVALID_ARG_TYPE('key', bufferOnly ? kKeyTypesBufferOnly : getKeyTypes(true), key);
+  }
+  return typeof key === 'string' ? Buffer.from(key, encoding) : key;
+}
+
+export function createSecretKey(key: unknown, encoding?: string): SecretKeyObject {
+  const data = prepareSecretKey(key, encoding, true);
+  return new SecretKeyObject(new KeyObjectHandle('secret', new Uint8Array(bytesOf(data)), null));
 }
 
 export function createPublicKey(key: unknown): PublicKeyObject {
-  if (key instanceof PublicKeyObject) {
-    return key;
-  }
-  if (key instanceof PrivateKeyObject && key._spkiDer) {
-    return new PublicKeyObject(Buffer.from(key._spkiDer), key.asymmetricKeyType);
-  }
-  const raw = rawKeyInput(key);
-  const bytes = raw ?? inputToBytes(key, 'key');
-  const [ok, errMsg, spkiNums, metaJson] = hostKeyParsePublic(bufToNums(bytes));
-  if (ok) {
-    let keyType: string | undefined;
-    try {
-      const meta = JSONParse(metaJson) as { asymmetricKeyType?: string };
-      keyType = meta.asymmetricKeyType;
-    } catch {
-      // ignore
-    }
-    return new PublicKeyObject(numsToBuf(spkiNums), keyType);
-  }
-  // Node accepts a private key here and returns the matching public key.
-  const [privOk, , , privSpki, privMeta] = hostKeyParsePrivate(bufToNums(bytes));
-  if (!privOk) {
-    throw new Error(errMsg || 'Invalid public key');
-  }
-  let keyType: string | undefined;
-  try {
-    const meta = JSONParse(privMeta) as { asymmetricKeyType?: string };
-    keyType = meta.asymmetricKeyType;
-  } catch {
-    // ignore
-  }
-  return new PublicKeyObject(numsToBuf(privSpki), keyType);
+  return new PublicKeyObject(readKey(key, kCreatePublic));
 }
 
 export function createPrivateKey(key: unknown): PrivateKeyObject {
-  if (key instanceof PrivateKeyObject) {
-    return key;
+  return new PrivateKeyObject(readKey(key, kCreatePrivate));
+}
+
+export function getKeyObjectType(key: KeyObject): KeyType {
+  return getKeyObjectHandle(key).type;
+}
+
+// What `util.isDeepStrictEqual` reads of a `CryptoKey`.
+export const getCryptoKeyHandle = (key: CryptoKey): KeyObjectHandle => cryptoKeyHandle(key);
+export const getCryptoKeyType = (key: CryptoKey): KeyType => keyType(key);
+export const getCryptoKeyExtractable = (key: CryptoKey): boolean => keyExtractable(key);
+export const getCryptoKeyAlgorithm = (key: CryptoKey): unknown => keyAlgorithm(key);
+export function getCryptoKeyUsagesMask(key: CryptoKey): number {
+  const usages = keyUsages(key);
+  let mask = 0;
+  for (let i = 0; i < kKeyUsages.length; i++) {
+    if (ArrayPrototypeIncludes(usages, kKeyUsages[i])) mask |= 1 << i;
   }
-  const raw = rawKeyInput(key);
-  const bytes = raw ?? inputToBytes(key, 'key');
-  const [ok, errMsg, pkcs8Nums, spkiNums, metaJson] = hostKeyParsePrivate(bufToNums(bytes));
-  if (!ok) {
-    throw opensslKeyError(errMsg || 'Invalid private key');
-  }
-  let keyType: string | undefined;
-  try {
-    const meta = JSONParse(metaJson) as { asymmetricKeyType?: string };
-    keyType = meta.asymmetricKeyType;
-  } catch {
-    // ignore
-  }
-  return new PrivateKeyObject(numsToBuf(pkcs8Nums), numsToBuf(spkiNums), keyType);
+  return mask;
 }
+// Only a hybrid KEM's key has these, and there are none here.
+export const getCryptoKeySecondaryHandle = (_key: CryptoKey): KeyObjectHandle | undefined => undefined;
+export const getCryptoKeySeedData = (_key: CryptoKey): Uint8Array | undefined => undefined;
 
-export function isKeyObject(obj: unknown): obj is KeyObject {
-  return obj instanceof KeyObject;
-}
-
-export function isCryptoKey(obj: unknown): obj is CryptoKey {
-  return obj instanceof CryptoKey;
-}
-
-export function getKeyObjectHandle(key: KeyObject): KeyObject {
-  return key;
-}
-
-export function getKeyObjectType(key: KeyObject): string {
-  return key.type;
-}
+export { CryptoKey, isCryptoKey };
 
 export default {
   KeyObject,
   SecretKeyObject,
   PublicKeyObject,
   PrivateKeyObject,
+  CryptoKey,
   createSecretKey,
   createPublicKey,
   createPrivateKey,
+  parseKeyEncoding,
+  parsePublicKeyEncoding,
+  parsePrivateKeyEncoding,
+  prepareAsymmetricKey,
+  preparePrivateKey,
+  preparePublicOrPrivateKey,
+  prepareSecretKey,
+  kConsumePublic,
+  kConsumePrivate,
+  kCreatePublic,
+  kCreatePrivate,
   isKeyObject,
   isCryptoKey,
   getKeyObjectHandle,
   getKeyObjectType,
+  getCryptoKeyHandle,
+  getCryptoKeyType,
+  getCryptoKeyExtractable,
+  getCryptoKeyAlgorithm,
+  getCryptoKeyUsagesMask,
+  getCryptoKeySecondaryHandle,
+  getCryptoKeySeedData,
 };
-
-// One-shot operations for the PKCS#8 and SPKI keys handled by the host.
-import { generatePrivateKey, keySign, keyVerify } from 'vela:node/crypto';
-import { customPromisifyArgs } from 'node:internal/util';
-import { validateFunction, validateInteger, validateObject, validateString } from 'node:internal/validators';
-import Writable from 'node:internal/streams/writable';
-import type { Writable as WritableStream, WritableOptions } from 'node:internal/streams/writable';
-
-interface KeyEncoding { format?: string; type?: string; cipher?: string; passphrase?: string }
-interface PairOptions {
-  namedCurve?: string;
-  modulusLength?: number;
-  publicExponent?: number;
-  publicKeyEncoding?: KeyEncoding;
-  privateKeyEncoding?: KeyEncoding;
-}
-type PairCallback = (error: unknown, publicKey?: unknown, privateKey?: unknown) => void;
-
-const kEcKeyCurves = ['P-256', 'prime256v1', 'P-384', 'secp384r1', 'P-521', 'secp521r1', 'secp256k1'];
-
-function encodedKey(key: PublicKeyObject | PrivateKeyObject, encoding: KeyEncoding | undefined): unknown {
-  if (encoding === undefined) return key;
-  validateObject(encoding, 'encoding');
-  if (encoding.cipher !== undefined || encoding.passphrase !== undefined) {
-    throw new ERR_INVALID_ARG_VALUE('encoding', encoding);
-  }
-  return key.export({ format: encoding.format ?? 'pem', type: encoding.type });
-}
-
-export function generateKeyPairSync(type: string, options: PairOptions = {}) {
-  validateString(type, 'type');
-  validateObject(options, 'options');
-  let privateKey: PrivateKeyObject;
-  if (type === 'rsa' || type === 'rsa-pss') {
-    validateInteger(options.modulusLength, 'options.modulusLength', 512, 16384);
-    const exponent = options.publicExponent ?? 0x10001;
-    validateInteger(exponent, 'options.publicExponent', 3, 0xffffffff);
-    const bytes = hostGenerateRsaKey(options.modulusLength as number, exponent);
-    if (!bytes) throw new Error('Key generation failed');
-    privateKey = createPrivateKey(bytes);
-  } else {
-    let kind = type;
-    if (type === 'ec') {
-      validateString(options.namedCurve, 'options.namedCurve');
-      const curve = options.namedCurve as string;
-      if (!ArrayPrototypeIncludes(kEcKeyCurves, curve)) {
-        const error = new TypeError('Invalid EC curve name') as TypeError & { code?: string };
-        error.code = 'ERR_CRYPTO_INVALID_CURVE';
-        throw error;
-      }
-      kind = curve;
-    } else if (type !== 'ed25519' && type !== 'x25519') {
-      throw new ERR_INVALID_ARG_VALUE('type', type, 'must be a supported key type');
-    }
-    const bytes = generatePrivateKey(kind);
-    if (!bytes) throw new Error('Key generation failed');
-    privateKey = createPrivateKey(bytes);
-  }
-  const publicKey = createPublicKey(privateKey);
-  return {
-    publicKey: encodedKey(publicKey, options.publicKeyEncoding),
-    privateKey: encodedKey(privateKey, options.privateKeyEncoding),
-  };
-}
-
-export function generateKeyPair(type: string, options: PairOptions | PairCallback, callback?: PairCallback): void {
-  const cb = typeof options === 'function' ? options : callback;
-  validateFunction(cb, 'callback');
-  // Ed25519 and X25519 need no options. RSA, EC, and the other key types do.
-  if (typeof options === 'function' && type !== 'ed25519' && type !== 'x25519') {
-    throw new ERR_INVALID_ARG_TYPE('options', 'object', undefined);
-  }
-  const settings = typeof options === 'function' ? {} : options;
-  process.nextTick(() => {
-    let pair;
-    try { pair = generateKeyPairSync(type, settings); } catch (error) { cb(error); return; }
-    cb(null, pair.publicKey, pair.privateKey);
-  });
-}
-primordials.ObjectDefineProperty(generateKeyPair, customPromisifyArgs, { value: ['publicKey', 'privateKey'] });
-
-// Every hash OpenSSL signs ECDSA with, by its name in lower case without "rsa-".
-const kEcDigests = [
-  'md5', 'sha1', 'sha224', 'sha256', 'sha384', 'sha512', 'sha-1', 'sha-224', 'sha-256', 'sha-384', 'sha-512',
-  'sha512-224', 'sha512-256', 'sha-512/224', 'sha-512/256', 'sha512/224', 'sha512/256',
-  'sha3-224', 'sha3-256', 'sha3-384', 'sha3-512',
-];
-
-// Of those, the ones RSA is not used with here.
-const kNotRsaDigests = ['md5', 'sha512-224', 'sha512-256', 'sha-512/224', 'sha-512/256', 'sha512/224', 'sha512/256'];
-
-function ecDigest(algorithm: string): string | undefined {
-  let digest = primordials.StringPrototypeToLowerCase(algorithm);
-  if (primordials.StringPrototypeStartsWith(digest, 'rsa-')) digest = primordials.StringPrototypeSlice(digest, 4);
-  return ArrayPrototypeIncludes(kEcDigests, digest) ? digest : undefined;
-}
-
-function opensslError(reason: string, library: string, message: string, code: string): Error {
-  return primordials.ObjectAssign(new Error(message), { library, reason, code });
-}
-
-function signatureAlgorithm(algorithm: string | null, key: KeyObject): string {
-  const type = key.asymmetricKeyType;
-  if (type === 'ed25519') {
-    if (algorithm == null) return 'ed25519';
-    throw opensslError('invalid digest', 'Provider routines', 'error:1C80007A:Provider routines::invalid digest',
-      'ERR_OSSL_INVALID_DIGEST');
-  }
-  if (type === 'x25519') {
-    throw opensslError('operation not supported for this keytype', 'digital envelope routines',
-      'error:03000096:digital envelope routines::operation not supported for this keytype',
-      'ERR_OSSL_EVP_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE');
-  }
-  // An EC key signs with SHA-256 unless told otherwise.
-  if (type === 'ec' && algorithm == null) return 'sha256';
-  if (typeof algorithm === 'string' && type === 'ec') {
-    const digest = ecDigest(algorithm);
-    if (digest !== undefined) return digest;
-  }
-  if (typeof algorithm === 'string' && (type === 'rsa' || type === 'rsa-pss')) {
-    const digest = ecDigest(algorithm);
-    if (digest !== undefined && !ArrayPrototypeIncludes(kNotRsaDigests, digest)) return digest;
-  }
-  if (typeof algorithm === 'string') throw new codes.ERR_CRYPTO_INVALID_DIGEST(algorithm);
-  throw new ERR_INVALID_ARG_VALUE('algorithm', algorithm);
-}
-
-function checkSignDigest(algorithm: string): void {
-  if (ecDigest(algorithm) !== undefined) return;
-  const digest = primordials.StringPrototypeToLowerCase(algorithm).replace(/-/g, '');
-  if (digest === 'sha1' || digest === 'sha256' || digest === 'sha384' || digest === 'sha512' || digest === 'sha512256') return;
-  throw new codes.ERR_CRYPTO_INVALID_DIGEST(algorithm);
-}
-
-/** Whether an ECDSA signature is `r` and `s` side by side rather than DER. */
-function isP1363(options: KeyOptions): boolean {
-  const { dsaEncoding } = options;
-  if (dsaEncoding === undefined || dsaEncoding === 'der') return false;
-  if (dsaEncoding === 'ieee-p1363') return true;
-  throw new ERR_INVALID_ARG_VALUE('options.dsaEncoding', dsaEncoding);
-}
-
-// The bytes of `r`, and of `s`, for a key of the curve of `spki`.
-function scalarSize(spki: Uint8Array): number {
-  const curve = hostEcCurve(spki);
-  return curve === 'secp384r1' ? 48 : curve === 'secp521r1' ? 66 : 32;
-}
-
-function oneShot<T>(operation: () => T, callback?: (err: unknown, value?: T) => void): T | undefined {
-  if (callback === undefined) return operation();
-  validateFunction(callback, 'callback');
-  process.nextTick(() => {
-    let result;
-    try { result = operation(); } catch (err) { callback(err); return; }
-    callback(null, result);
-  });
-}
-
-const RSA_PKCS1_PADDING = 1;
-const RSA_PKCS1_PSS_PADDING = 6;
-const RSA_PSS_SALTLEN_DIGEST = -1;
-const RSA_PSS_SALTLEN_MAX_SIGN = -2;
-const RSA_PSS_SALTLEN_AUTO = -2;
-
-interface KeyOptions {
-  key: unknown;
-  padding?: number;
-  saltLength?: number;
-  context?: Uint8Array;
-  dsaEncoding?: unknown;
-}
-
-function rejectUnsupportedContext(options: KeyOptions): void {
-  if (options.context !== undefined && options.context.byteLength > 0) {
-    throw new Error('Context parameter is unsupported');
-  }
-}
-
-function opensslKeyError(message: string): Error {
-  const error = new Error(message) as Error & { library?: string; opensslErrorStack?: string[] };
-  // Node decorates OpenSSL failures with `library` (`error::Decorate`). Assigning it
-  // is observable when `Object.prototype.library` is a setter.
-  error.library = 'rsa routines';
-  error.opensslErrorStack = [message];
-  return error;
-}
-
-function keyOptions(key: unknown): KeyOptions {
-  if (key && typeof key === 'object' && !(key instanceof KeyObject) && 'key' in (key as Record<string, unknown>)) {
-    return key as KeyOptions;
-  }
-  return { key };
-}
-
-function rsaDigest(digest: string, options: KeyOptions, verifyMode: boolean): { hash: string; salt: number } {
-  const padding = options.padding === undefined ? (verifyMode ? undefined : RSA_PKCS1_PADDING) : options.padding;
-  if (padding !== undefined && padding !== RSA_PKCS1_PADDING && padding !== RSA_PKCS1_PSS_PADDING) {
-    if (padding === 4) {
-      const error = new Error('error:1C8000A5:Provider routines::illegal or unsupported padding mode') as Error & { code: string };
-      error.code = 'ERR_OSSL_ILLEGAL_OR_UNSUPPORTED_PADDING_MODE';
-      throw error;
-    }
-    throw new ERR_INVALID_ARG_VALUE('options.padding', padding);
-  }
-  if (options.saltLength !== undefined && (typeof options.saltLength !== 'number' || options.saltLength !== (options.saltLength >> 0))) {
-    throw new ERR_INVALID_ARG_VALUE('options.saltLength', options.saltLength);
-  }
-  if (padding === RSA_PKCS1_PSS_PADDING) {
-    const salt = options.saltLength ?? (verifyMode ? RSA_PSS_SALTLEN_AUTO : RSA_PSS_SALTLEN_MAX_SIGN);
-    return { hash: `pss-${digest}`, salt };
-  }
-  return { hash: digest, salt: RSA_PSS_SALTLEN_DIGEST };
-}
-
-function byteView(data: Uint8Array): Uint8Array {
-  if (data instanceof Uint8Array) return data;
-  if (isArrayBufferView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-  if (isAnyArrayBuffer(data)) return new Uint8Array(data);
-  throw new ERR_INVALID_ARG_TYPE('data', ['Buffer', 'TypedArray', 'DataView', 'ArrayBuffer'], data);
-}
-
-export function sign(algorithm: string | null, data: Uint8Array, key: unknown, callback?: (err: unknown, sig?: Buffer) => void) {
-  if (!key) throw new codes.ERR_CRYPTO_SIGN_KEY_REQUIRED();
-  const options = keyOptions(key);
-  rejectUnsupportedContext(options);
-  // A `KeyObject` given with options is the key; anything else is read with them.
-  const privateKey = createPrivateKey(options.key instanceof KeyObject ? options.key : key);
-  const p1363 = isP1363(options);
-  const digest = signatureAlgorithm(algorithm, privateKey);
-  const bytes = byteView(data);
-  return oneShot(() => {
-    const rsa = privateKey.asymmetricKeyType === 'rsa' || privateKey.asymmetricKeyType === 'rsa-pss';
-    const chosen = rsa ? rsaDigest(digest, options, false) : { hash: digest, salt: 0 };
-    const signature = rsa
-      ? hostRsaSign(chosen.hash, privateKey._keyData, bytes, chosen.salt)
-      : keySign(digest, privateKey._keyData, bytes);
-    if (!signature.length) throw new Error('Signing failed');
-    if (p1363 && privateKey.asymmetricKeyType === 'ec') {
-      return numsToBuf(signatureFromDer(signature, scalarSize(privateKey._spkiDer as Buffer)));
-    }
-    return numsToBuf(signature);
-  }, callback);
-}
-
-export function verify(algorithm: string | null, data: Uint8Array, key: unknown, signature: Uint8Array, callback?: (err: unknown, ok?: boolean) => void) {
-  const options = keyOptions(key);
-  rejectUnsupportedContext(options);
-  const publicKey = createPublicKey(options.key instanceof KeyObject ? options.key : key);
-  const p1363 = isP1363(options);
-  const digest = signatureAlgorithm(algorithm, publicKey);
-  const bytes = byteView(data);
-  const sig = byteView(signature);
-  return oneShot(() => {
-    const rsa = publicKey.asymmetricKeyType === 'rsa' || publicKey.asymmetricKeyType === 'rsa-pss';
-    if (p1363 && publicKey.asymmetricKeyType === 'ec') {
-      if (sig.length !== 2 * scalarSize(publicKey._keyData)) return false;
-      return keyVerify(digest, publicKey._keyData, bytes, signatureToDer(sig));
-    }
-    if (!rsa) return keyVerify(digest, publicKey._keyData, bytes, sig);
-    const chosen = rsaDigest(digest, options, true);
-    return hostRsaVerify(chosen.hash, publicKey._keyData, bytes, sig, chosen.salt);
-  }, callback);
-}
-
-interface CryptOptions {
-  key: unknown;
-  padding?: number;
-  oaepHash?: unknown;
-  oaepLabel?: unknown;
-  encoding?: string;
-}
-
-function oaepLabelBytes(label: unknown, encoding: string | undefined): Uint8Array {
-  if (typeof label === 'string') {
-    return Buffer.from(label, encoding === 'buffer' ? 'utf8' : encoding);
-  }
-  if (isArrayBufferView(label)) return new Uint8Array(label.buffer, label.byteOffset, label.byteLength);
-  if (isAnyArrayBuffer(label)) return new Uint8Array(label);
-  throw new ERR_INVALID_ARG_TYPE('key.oaepLabel', ['string', 'ArrayBuffer', 'Buffer', 'TypedArray', 'DataView'], label);
-}
-
-function crypt(input: unknown, buffer: Uint8Array, encrypt: boolean): Buffer {
-  let key = input;
-  let padding = 4;
-  let oaepHash = 'sha1';
-  let label: Uint8Array = new Uint8Array(0);
-  if (input !== null && typeof input === 'object' && !(input instanceof KeyObject) && 'key' in (input as CryptOptions)) {
-    const options = input as CryptOptions;
-    key = options.key;
-    if (options.padding !== undefined) padding = options.padding;
-    if (options.oaepHash !== undefined) {
-      validateString(options.oaepHash, 'key.oaepHash');
-      oaepHash = options.oaepHash as string;
-    }
-    if (options.oaepLabel !== undefined) label = oaepLabelBytes(options.oaepLabel, options.encoding);
-  }
-  const oaep = padding !== 1;
-  const material = encrypt ? createPublicKey(key) : createPrivateKey(key);
-  const [ok, bytes] = hostRsaCrypt(material._keyData, buffer, encrypt, oaep, oaepHash, label);
-  if (!ok) throw new Error(encrypt ? 'Encryption failed' : 'Decryption failed');
-  return numsToBuf(bytes);
-}
-
-export function publicEncrypt(key: unknown, buffer: Uint8Array): Buffer {
-  return crypt(key, buffer, true);
-}
-
-export function privateDecrypt(key: unknown, buffer: Uint8Array): Buffer {
-  return crypt(key, buffer, false);
-}
-
-interface SignStream extends WritableStream {
-  _algorithm: string;
-  _chunks: Buffer[];
-  update(data: string | Uint8Array, encoding?: string): this;
-  sign(key: unknown, encoding?: string): Buffer | string;
-}
-
-interface VerifyStream extends WritableStream {
-  _algorithm: string;
-  _chunks: Buffer[];
-  update(data: string | Uint8Array, encoding?: string): this;
-  verify(key: unknown, signature: string | Uint8Array, encoding?: string): boolean;
-}
-
-interface SignConstructor {
-  new (algorithm: string, options?: WritableOptions): SignStream;
-  (algorithm: string, options?: WritableOptions): SignStream;
-  readonly prototype: SignStream;
-}
-
-interface VerifyConstructor {
-  new (algorithm: string, options?: WritableOptions): VerifyStream;
-  (algorithm: string, options?: WritableOptions): VerifyStream;
-  readonly prototype: VerifyStream;
-}
-
-function chunkOf(data: string | Uint8Array, encoding?: string): Buffer {
-  if (typeof data === 'string') return Buffer.from(data, encoding || 'utf8');
-  if (Buffer.isBuffer(data)) return data;
-  if (isArrayBufferView(data)) return Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-  throw new ERR_INVALID_ARG_TYPE('data', ['string', 'Buffer', 'TypedArray', 'DataView'], data);
-}
-
-export const Sign: SignConstructor = function (
-  this: SignStream | undefined,
-  algorithm: string,
-  options?: WritableOptions,
-): SignStream {
-  if (!(this instanceof Sign)) return new Sign(algorithm, options);
-  validateString(algorithm, 'algorithm');
-  checkSignDigest(algorithm);
-  Writable.call(this, options);
-  this._algorithm = algorithm;
-  this._chunks = [];
-  return this;
-} as SignConstructor;
-
-ObjectSetPrototypeOf(Sign.prototype, Writable.prototype);
-ObjectSetPrototypeOf(Sign, Writable);
-
-Sign.prototype._write = function _write(this: SignStream, chunk: unknown, encoding: string, callback: (err?: Error | null) => void): void {
-  this.update(chunk as string | Uint8Array, encoding);
-  callback();
-};
-
-Sign.prototype.update = function update(this: SignStream, data: string | Uint8Array, encoding?: string): SignStream {
-  this._chunks.push(chunkOf(data, encoding));
-  return this;
-};
-
-Sign.prototype.sign = function signChunk(this: SignStream, key: unknown, encoding?: string): Buffer | string {
-  const signature = sign(this._algorithm, Buffer.concat(this._chunks), key) as Buffer;
-  if (encoding && encoding !== 'buffer') return signature.toString(encoding);
-  return signature;
-};
-
-export const Verify: VerifyConstructor = function (
-  this: VerifyStream | undefined,
-  algorithm: string,
-  options?: WritableOptions,
-): VerifyStream {
-  if (!(this instanceof Verify)) return new Verify(algorithm, options);
-  validateString(algorithm, 'algorithm');
-  checkSignDigest(algorithm);
-  Writable.call(this, options);
-  this._algorithm = algorithm;
-  this._chunks = [];
-  return this;
-} as VerifyConstructor;
-
-ObjectSetPrototypeOf(Verify.prototype, Writable.prototype);
-ObjectSetPrototypeOf(Verify, Writable);
-
-Verify.prototype._write = function _write(this: VerifyStream, chunk: unknown, encoding: string, callback: (err?: Error | null) => void): void {
-  this.update(chunk as string | Uint8Array, encoding);
-  callback();
-};
-Verify.prototype.update = function update(this: VerifyStream, data: string | Uint8Array, encoding?: string): VerifyStream {
-  this._chunks.push(chunkOf(data, encoding));
-  return this;
-};
-
-Verify.prototype.verify = function verifyChunk(
-  this: VerifyStream,
-  key: unknown,
-  signature: string | Uint8Array,
-  encoding?: string,
-): boolean {
-  const bytes = typeof signature === 'string' ? Buffer.from(signature, encoding || 'utf8') : chunkOf(signature);
-  return verify(this._algorithm, Buffer.concat(this._chunks), key, bytes) as boolean;
-};
-
-export function createSign(algorithm: string, options?: WritableOptions): SignStream {
-  return new Sign(algorithm, options);
-}
-
-export function createVerify(algorithm: string, options?: WritableOptions): VerifyStream {
-  return new Verify(algorithm, options);
-}

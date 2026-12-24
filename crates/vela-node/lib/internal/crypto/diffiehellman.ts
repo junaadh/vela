@@ -11,7 +11,8 @@ import {
   randomBytes as hostRandomBytes,
 } from 'vela:node/crypto';
 import * as der from 'node:internal/crypto/der';
-import { createPrivateKey, createPublicKey, isKeyObject, KeyObject } from 'node:internal/crypto/keys';
+import { isKeyObject, kConsumePrivate, kConsumePublic, readKey } from 'node:internal/crypto/keys';
+import type { KeyObjectHandle } from 'node:internal/crypto/pkey';
 import { deprecate } from 'node:internal/util';
 import { validateFunction, validateObject, validateString } from 'node:internal/validators';
 import { codes } from 'node:internal/errors';
@@ -484,7 +485,7 @@ export function createECDH(curve: string): ECDHObject {
 
 type SecretCallback = (error: unknown, secret?: Buffer) => void;
 
-function agreementKeys(privateKey: unknown, publicKey: unknown): [KeyObject, KeyObject] {
+function agreementKeys(privateKey: unknown, publicKey: unknown): [KeyObjectHandle, KeyObjectHandle] {
   if (privateKey == null) throw new ERR_INVALID_ARG_VALUE('options.privateKey', privateKey);
   if (publicKey == null) throw new ERR_INVALID_ARG_VALUE('options.publicKey', publicKey);
   if (isKeyObject(privateKey) && privateKey.type !== 'private') {
@@ -493,11 +494,11 @@ function agreementKeys(privateKey: unknown, publicKey: unknown): [KeyObject, Key
   if (isKeyObject(publicKey) && publicKey.type !== 'public' && publicKey.type !== 'private') {
     throw new ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE(publicKey.type, 'private or public');
   }
-  const theirs = createPublicKey(publicKey);
-  const ours = createPrivateKey(privateKey);
-  const type = ours.asymmetricKeyType;
-  if (type !== theirs.asymmetricKeyType || (type !== 'ec' && type !== 'x25519')) {
-    throw new ERR_CRYPTO_INCOMPATIBLE_KEY('key types for Diffie-Hellman', `${type} and ${theirs.asymmetricKeyType}`);
+  const theirs = readKey(publicKey, kConsumePublic, 'options.publicKey');
+  const ours = readKey(privateKey, kConsumePrivate, 'options.privateKey');
+  const type = ours.kind;
+  if (type !== theirs.kind || (type !== 'ec' && type !== 'x25519')) {
+    throw new ERR_CRYPTO_INCOMPATIBLE_KEY('key types for Diffie-Hellman', `${type} and ${theirs.kind}`);
   }
   return [ours, theirs];
 }
@@ -509,12 +510,14 @@ export function diffieHellman(
   validateObject(options, 'options');
   if (callback !== undefined) validateFunction(callback, 'callback');
   const { 0: ours, 1: theirs } = agreementKeys(options.privateKey, options.publicKey);
-  const secret = hostKeyAgreement(ours._keyData, theirs._keyData);
+  const secret = hostKeyAgreement(ours.data, theirs.data);
   if (!secret) {
     // Two EC keys of different curves.
     const error = cryptoError(new Error('error:1C8000CB:Provider routines::mismatching domain parameters'),
       'ERR_OSSL_MISMATCHING_DOMAIN_PARAMETERS');
-    throw Object.assign(error, { library: 'Provider routines', reason: 'mismatching domain parameters' });
+    const failure = Object.assign(error, { library: 'Provider routines', reason: 'mismatching domain parameters' });
+    if (callback === undefined) throw failure;
+    return void process.nextTick(() => callback(failure));
   }
   if (callback === undefined) return Buffer.from(secret);
   process.nextTick(() => callback(null, Buffer.from(secret)));
