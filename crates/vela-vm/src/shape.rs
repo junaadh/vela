@@ -29,6 +29,9 @@ const NONE: u32 = u32::MAX;
 pub(crate) const NO_PROTO: u32 = u32::MAX;
 /// Up to this many properties a lookup walks the chain instead of building a table.
 pub(crate) const WALK: u32 = 8;
+/// With more properties than this, a structure is a dictionary's: few others share it, and
+/// its table is worth freeing.
+const WIDE: u32 = 256;
 
 /// Property attributes, as JavaScript's property descriptors have them.
 pub(crate) const WRITABLE: u8 = 1;
@@ -274,8 +277,8 @@ impl Shapes {
         let shape = if current.suffix_of == NONE { shape } else { current.suffix_of };
         let skipped = self.shapes[shape as usize].len - len;
         if self.shapes[shape as usize].table.is_none() {
-            let table = self.build(shape);
-            self.shapes[shape as usize].table = Some(Box::new(table));
+            let table = self.moved(shape).unwrap_or_else(|| Box::new(self.build(shape)));
+            self.shapes[shape as usize].table = Some(table);
         }
         self.shapes[shape as usize]
             .table
@@ -313,6 +316,29 @@ impl Shapes {
         current.table.as_ref()?.get(&atom).map(|&(slot, _)| slot)
     }
 
+    /// The table of the nearest structure `shape` descends from, with what was added since.
+    /// An object that grows along structures another made takes the table with it, where
+    /// one for each of them would cost the square of its properties.
+    fn moved(&mut self, shape: u32) -> Option<Box<HashMap<u32, (u32, u8)>>> {
+        let mut at = shape;
+        while self.shapes[at as usize].table.is_none() {
+            let s = &self.shapes[at as usize];
+            // Beside a suffix, slots are not counted from the root.
+            if s.suffix_of != NONE || s.len <= WALK {
+                return None;
+            }
+            at = s.parent;
+        }
+        let mut table = self.shapes[at as usize].table.take()?;
+        let mut id = shape;
+        while id != at {
+            let s = &self.shapes[id as usize];
+            table.insert(s.atom, (s.len - 1, s.flags));
+            id = s.parent;
+        }
+        Some(table)
+    }
+
     fn build(&self, shape: u32) -> HashMap<u32, (u32, u8)> {
         let mut table = HashMap::with_capacity_and_hasher(self.shapes[shape as usize].len as usize, Default::default());
         for (slot, atom, flags) in self.reverse(shape) {
@@ -335,6 +361,10 @@ impl Shapes {
     /// `flags`.
     pub(crate) fn add_with(&mut self, shape: u32, atom: u32, flags: u8) -> u32 {
         if let Some(child) = self.shapes[shape as usize].transitions.get(atom, flags) {
+            // Each object that grows this far would leave one more large table behind.
+            if self.shapes[child as usize].len > WIDE && self.shapes[child as usize].table.is_some() {
+                self.shapes[shape as usize].table = None;
+            }
             return child;
         }
         let len = self.shapes[shape as usize].len + 1;
@@ -371,9 +401,21 @@ impl Shapes {
 
     /// The structure without its last property, when it is not a suffix and has one.
     #[inline]
-    pub(crate) fn without_last(&self, shape: u32) -> Option<u32> {
-        let s = self.shapes.get(shape as usize)?;
-        (s.suffix_of == NONE && s.parent != NONE).then_some(s.parent)
+    pub(crate) fn without_last(&mut self, shape: u32) -> Option<u32> {
+        let s = self.shapes.get_mut(shape as usize)?;
+        let (parent, atom) = (s.parent, s.atom);
+        if s.suffix_of != NONE || parent == NONE {
+            return None;
+        }
+        // Its table goes back with the object, as it came.
+        if self.shapes[parent as usize].table.is_none()
+            && self.shapes[parent as usize].suffix_of == NONE
+            && let Some(mut table) = self.shapes[shape as usize].table.take()
+        {
+            table.remove(&atom);
+            self.shapes[parent as usize].table = Some(table);
+        }
+        Some(parent)
     }
 
     /// Deleting keys in insertion order would otherwise rebuild every
@@ -494,6 +536,32 @@ mod tests {
             assert_eq!(shapes.slot(shape, 42), Some(42));
         }
         assert_eq!(shapes.shapes.iter().filter(|s| s.table.is_some()).count(), 1);
+    }
+
+    #[test]
+    fn looking_up_others_while_growing_again_keeps_one_table() {
+        let mut shapes = Shapes::default();
+        for _ in 0..9 {
+            let mut shape = ROOT;
+            for atom in 0..2048 {
+                assert_eq!(shapes.property(shape, 5000), None);
+                assert_eq!(shapes.slot(shape, atom / 2), (atom / 2 < atom).then_some(atom / 2));
+                shape = shapes.add_with(shape, atom, DATA);
+            }
+            assert_eq!(shapes.slot(shape, 2047), Some(2047));
+        }
+        assert!(shapes.shapes.iter().filter(|s| s.table.is_some()).count() <= 2);
+        // What branches off keeps to its own names.
+        let mut middle = ROOT;
+        for atom in 0..1000 {
+            middle = shapes.add_with(middle, atom, DATA);
+        }
+        assert_eq!(shapes.slot(middle, 1000), None);
+        let other = shapes.add_with(middle, 7000, ENUMERABLE);
+        assert_eq!(shapes.property(other, 7000), Some((1000, ENUMERABLE)));
+        assert_eq!(shapes.slot(other, 1000), None);
+        assert_eq!(shapes.slot(middle, 7000), None);
+        assert_eq!(shapes.slot(middle, 999), Some(999));
     }
 
     #[test]

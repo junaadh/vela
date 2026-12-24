@@ -1291,6 +1291,7 @@ fn direct_buffers_and_regexps_are_nodes() {
         ("webstreams_edges", include_str!("fixtures/webstreams_edges.txt")),
         ("webstreams_order", include_str!("fixtures/webstreams_order.txt")),
         ("queuingstrategies_edges", include_str!("fixtures/queuingstrategies_edges.txt")),
+        ("wide_objects", include_str!("fixtures/wide_objects.txt")),
         ("from_async_ticks", include_str!("fixtures/from_async_ticks.txt")),
         ("json_replacer_stacks", include_str!("fixtures/json_replacer_stacks.txt")),
         ("date_locale_kept", include_str!("fixtures/date_locale_kept.txt")),
