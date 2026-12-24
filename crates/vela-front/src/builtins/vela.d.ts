@@ -49,6 +49,7 @@ declare function __vela_native(name: "parseFloat", text: unknown): number;
 declare function __vela_native(name: "numberToString", value: unknown, radix: unknown): string;
 declare function __vela_native(name: "toFixed", value: unknown, digits: unknown): string;
 declare function __vela_native(name: "toExponential" | "toPrecision", value: number, digits: number | undefined): string;
+declare function __vela_native(name: "wrapString", target: object, text: string): void;
 declare function __vela_native(name: "charCodeAt", text: unknown, index: unknown): number;
 declare function __vela_native(name: "fromCharCode", code: unknown): string;
 declare function __vela_native(name: "split", text: unknown, separator: unknown, limit: unknown): string[];
