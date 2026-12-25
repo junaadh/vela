@@ -56,11 +56,15 @@ function noAttributes(): ImportAttributes {
   return ObjectCreate(null) as ImportAttributes;
 }
 
+/** The module that Vela loads what `--import` names from: hooks are told its directory, as in Node. */
+const kPreload = '/[preload].mjs';
+
 /** What Node calls evaluated code. */
 const kEvaluated = '[eval1]';
 
 /** The URL of the module in file `path`. Evaluated code, which Vela holds as `[eval1].mjs` or `.mts`, has Node's. */
 function moduleURL(path: string): string {
+  if (StringPrototypeEndsWith(path, kPreload)) { return pathToFileURL(StringPrototypeSlice(path, 0, path.length - kPreload.length + 1)).href; }
   const at = path.length - kEvaluated.length - '.mjs'.length;
   const evaluated = StringPrototypeStartsWith(path, `/${kEvaluated}.m`, at - 1);
   return evaluated ? pathToFileURL(StringPrototypeSlice(path, 0, at)).href + kEvaluated : pathToFileURL(path).href;
@@ -136,6 +140,8 @@ class HookedLoader {
   readonly #asked = new SafeSet<string>();
   /** The files those did `require`. */
   readonly #wanted = new SafeSet<string>();
+  /** The URL of the main file, when it is a CommonJS module. */
+  #commonjsMain: string | undefined;
   /** The hooks of `module.register`, when this is the program's thread. */
   asked: AsyncLoaderHooksProxiedToLoaderHookWorker | undefined;
   /** The same when it is their worker's. */
@@ -263,9 +269,13 @@ class HookedLoader {
     const attributes = noAttributes();
     const found = this.resolve(pathToFileURL(filename).href, undefined, attributes);
     const { url } = found;
+    if (url === this.#commonjsMain) { return undefined; }
+    // A preload imported it, or it runs and calls `Module.runMain`.
+    if (this.#has(url)) { return importMainJob(() => moduleJob(url) ?? this.#evaluate(`import(${JSONStringify(url)})`, '<entry>.mjs', new SafeMap())); }
     const result = this.#load(url, found.format, found.importAttributes ?? attributes);
     const { format, source } = result;
     if (format === 'commonjs' || format === 'commonjs-typescript') {
+      this.#commonjsMain = url;
       return importedMain(convertURLToCJSFilename(url), { url, format, source: source == null ? undefined : textOf(source) });
     }
     return importMainJob(() => {

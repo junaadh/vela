@@ -1,0 +1,37 @@
+$ again.mjs
+dep
+again true
+done
+$ again.cjs
+again true
+$ other.cjs
+MODULE_NOT_FOUND Cannot find module './none.mjs'
+ERR_INVALID_ARG_TYPE The "paths[0]" argument must be of type string. Received type number (1)
+end
+dep
+again true
+done
+$ -r ./hooks.cjs again.mjs
+resolve again.mjs from none
+load again.mjs
+resolve node:module from again.mjs
+load node:module
+resolve dep.mjs from again.mjs
+load dep.mjs
+dep
+again true
+resolve again.mjs from none
+resolve dep.mjs from again.mjs
+done
+$ -r ./hooks.cjs --import ./dep.mjs dep.mjs
+resolve dep.mjs from run_main/
+load dep.mjs
+dep
+resolve dep.mjs from none
+$ -r ./hooks.cjs --import ./plain.cjs plain.cjs
+resolve plain.cjs from run_main/
+load plain.cjs
+plain false
+resolve plain.cjs from none
+$ --import ./dep.mjs dep.mjs
+dep

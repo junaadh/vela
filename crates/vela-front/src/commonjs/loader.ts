@@ -451,7 +451,13 @@ let importedEntry: string | undefined;
 
 /** Node's `Module.runMain`. */
 export function runFile(filename: string): void {
-  if (filename === importedEntry) mainImport = hosted().importMain(filename);
+  if (filename === importedEntry) {
+    mainImport = hosted().importMain(filename);
+    return;
+  }
+  // `_load` says that one is not there.
+  const path = host?.resolve(host.resolvePath(filename), host.cwd());
+  if (path !== undefined && host?.format(path)?.startsWith("module")) mainImport = host.importMain(path);
   else Module._load(filename, null, true);
 }
 

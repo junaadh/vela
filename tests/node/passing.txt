@@ -46,6 +46,7 @@ test/es-module/test-esm-import-text-disabled.mjs
 test/es-module/test-esm-imports.mjs
 test/es-module/test-esm-in-require-cache-2.mjs
 test/es-module/test-esm-in-require-cache.js
+test/es-module/test-esm-initialization.mjs
 test/es-module/test-esm-invalid-data-urls.js
 test/es-module/test-esm-json-cache.mjs
 test/es-module/test-esm-json.mjs

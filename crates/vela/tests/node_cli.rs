@@ -3082,6 +3082,28 @@ fn modules_are_mocked() {
     assert_eq!(run(&[]), "no mock.module\n");
 }
 
+/// `Module.runMain`: a main file that runs, or that a preload imported, is not loaded again.
+/// The expected output is Node's.
+#[test]
+fn the_main_file_is_loaded_once() {
+    let mut shown = String::new();
+    for args in [
+        &["again.mjs"][..],
+        &["again.cjs"],
+        &["other.cjs"],
+        &["-r", "./hooks.cjs", "again.mjs"],
+        &["-r", "./hooks.cjs", "--import", "./dep.mjs", "dep.mjs"],
+        &["-r", "./hooks.cjs", "--import", "./plain.cjs", "plain.cjs"],
+        &["--import", "./dep.mjs", "dep.mjs"],
+    ] {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/run_main");
+        let output = vela().current_dir(dir).arg("--no-warnings").args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        shown.push_str(&format!("$ {}\n{}", args.join(" "), String::from_utf8_lossy(&output.stdout)));
+    }
+    assert_eq!(shown, include_str!("fixtures/run_main.txt"));
+}
+
 /// `node:bench` and `--bench`. The expected output is Node's.
 #[test]
 fn benchmarks_run_as_in_node() {
