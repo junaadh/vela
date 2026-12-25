@@ -1441,6 +1441,11 @@ impl Heap {
                 V::Str(_) => Some(native::change_case(self, pool, target, direct == Direct::ToUpperCase)?),
                 _ => None,
             },
+            // Nothing is in a new one: these need not make its store.
+            Direct::MapSize | Direct::SetSize if self.awaits_store(target, direct == Direct::MapSize) => Some(Val::num(0.0)),
+            Direct::MapHas | Direct::MapDelete if self.awaits_store(target, true) => Some(Val::FALSE),
+            Direct::SetHas | Direct::SetDelete if self.awaits_store(target, false) => Some(Val::FALSE),
+            Direct::MapGet if self.awaits_store(target, true) => Some(Val::UNDEFINED),
             Direct::MapGet => match self.store_of(pool, target, MAP_STORE)? {
                 Some(store) => Some(self.collection_get(pool, store, arg(0))?),
                 None => None,
@@ -3176,6 +3181,19 @@ impl Heap {
         let made = self.collection_new(if kind == MAP_STORE { 2 } else { 1 })?;
         self.slots.data[at] = made;
         Ok(made)
+    }
+
+    /// Whether `target` is a plain `Map` (or a `Set`) that nothing asked for its store yet.
+    #[inline]
+    fn awaits_store(&self, target: Val, map: bool) -> bool {
+        let plain = self.intrinsics[if map { PLAIN_MAP } else { PLAIN_SET }];
+        let (V::Object(index), V::Object(plain)) = (target.unpack(), plain.unpack()) else {
+            return false;
+        };
+        let (Some(rec), Some(plain)) = (self.objects.get(index), self.objects.get(plain)) else {
+            return false;
+        };
+        rec.shape == plain.shape && !rec.is_proxy() && self.slots.data[rec.start as usize] == Val::NULL
     }
 
     /// The store of `Map` or `Set` `value`.
