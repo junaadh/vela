@@ -1,0 +1,11 @@
+real real cjs
+mocked mocked { name: 1 } { own: 1, name: 2 } here here
+true
+Error ERR_INVALID_STATE Invalid state: Cannot mock './real.mjs'. The module is already mocked.
+TypeError ERR_INVALID_ARG_TYPE The "specifier" argument must be of type string or an instance of URL. Received type number (1)
+TypeError ERR_INVALID_ARG_TYPE The "options.cache" property must be of type boolean. Received type number (1)
+TypeError ERR_INVALID_ARG_VALUE The property 'options.exports' cannot be used with 'options.namedExports'. Received {}
+TypeError ERR_INVALID_ARG_TYPE The "options.exports" property must be of type object. Received type number (1)
+Error ERR_MODULE_NOT_FOUND Cannot find module 'main.mjs
+real { own: 1, name: 2 } false
+real cjs

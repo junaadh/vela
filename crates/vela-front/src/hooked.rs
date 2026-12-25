@@ -155,7 +155,8 @@ impl Compiler<'_> {
             return Ok(Some(Dependency::Module(index)));
         }
         let name = url.strip_prefix("node:").unwrap_or(&url);
-        if !packages::BUILTINS.contains(&name) {
+        // `node:test` has no name without `node:`.
+        if !packages::BUILTINS.contains(&name) && !self.loader.host_sources.contains_key(&url) {
             return Err(Box::new(CompileError { source: url.clone(), message: format!("the hooks gave no module {url}"), ..Default::default() }));
         }
         let name = format!("node:{name}");

@@ -3014,3 +3014,14 @@ fn the_program_may_be_a_url() {
     assert_eq!(run("data:text/javascript,console.log(import.meta.main)"), ("true\n".into(), Some(0)));
     assert_eq!(run("none%20.mjs"), (String::new(), Some(1)));
 }
+
+/// `mock.module` of node:test. The expected output is Node's.
+#[test]
+fn modules_are_mocked() {
+    let run = |options: &[&str]| {
+        let output = vela().args(options).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/mock_module/main.mjs")).output().unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(run(&["--no-warnings", "--experimental-test-module-mocks"]), include_str!("fixtures/mock_module.txt"));
+    assert_eq!(run(&[]), "no mock.module\n");
+}

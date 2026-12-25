@@ -528,6 +528,11 @@ export async function registerHere(specifier: string, parentURL: string, data: u
   await initialized;
 }
 
+/** What `specifier` is to a module at `parentURL`, while there are hooks: Node's `resolveSync` of the loader. */
+export function resolveSync(parentURL: string, specifier: string): ModuleResolveResult {
+  return (hookedLoader as HookedLoader).resolve(specifier, parentURL, noAttributes());
+}
+
 /** What the program asks this worker of hooks. */
 export async function answerHooks(method: string, args: unknown[]): Promise<unknown> {
   const hooks = hooksHere(hookedLoader ??= new HookedLoader());

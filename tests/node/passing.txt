@@ -2877,11 +2877,13 @@ test/parallel/test-runner-global-setup-watch-mode.mjs
 test/parallel/test-runner-import-no-scheme.js
 test/parallel/test-runner-log.mjs
 test/parallel/test-runner-misc.js
+test/parallel/test-runner-mock-dual-package.js
 test/parallel/test-runner-mock-timers-date.js
 test/parallel/test-runner-mock-timers-scheduler.js
 test/parallel/test-runner-mock-timers-with-timeout.js
 test/parallel/test-runner-mock-timers.js
 test/parallel/test-runner-mocking.js
+test/parallel/test-runner-module-mocking.js
 test/parallel/test-runner-no-isolation-different-cwd.mjs
 test/parallel/test-runner-no-isolation-filtering.js
 test/parallel/test-runner-no-isolation-hooks.mjs

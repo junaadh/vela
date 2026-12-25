@@ -379,7 +379,7 @@ function deprecateInstantiation<A extends unknown[], T>(target: new (...args: A)
   return ReflectConstruct(target, args) as T;
 }
 
-function deprecateProperty(key: string, msg: string, code: string, isPendingDeprecation?: () => boolean) {
+function deprecateProperty(key: string, msg: string, code?: string, isPendingDeprecation?: () => boolean) {
   const emitDeprecationWarning = getDeprecationWarningEmitter(
     code, msg, undefined, false, isPendingDeprecation,
   );
