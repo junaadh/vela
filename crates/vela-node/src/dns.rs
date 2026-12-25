@@ -11,19 +11,6 @@ const EAI_NONAME: f64 = -3008.0;
 
 type LookupResult = (f64, Vec<String>, Vec<f64>);
 
-fn well_known_service(port: u16) -> Option<&'static str> {
-    match port {
-        22 => Some("ssh"),
-        25 => Some("smtp"),
-        53 => Some("domain"),
-        80 => Some("http"),
-        110 => Some("pop3"),
-        143 => Some("imap"),
-        443 => Some("https"),
-        _ => None,
-    }
-}
-
 pub(crate) fn install(registry: &mut Registry) {
     registry
         .module("vela:node/dns")
@@ -64,27 +51,5 @@ pub(crate) fn install(registry: &mut Registry) {
                 })
             },
         )
-        .and_then(|module| {
-            module.async_function(
-                "lookupService",
-                |address: String, port: f64, resolver: Resolver<(f64, String, String)>| {
-                    let p = port as u16;
-                    resolver.spawn_blocking(move || {
-                        let Ok(ip) = address.parse::<IpAddr>() else {
-                            return Ok::<_, String>((EAI_NONAME, String::new(), String::new()));
-                        };
-                        let host = if ip.is_loopback() {
-                            "localhost".to_string()
-                        } else {
-                            ip.to_string()
-                        };
-                        let service = well_known_service(p)
-                            .map(String::from)
-                            .unwrap_or_else(|| p.to_string());
-                        Ok((0.0, host, service))
-                    })
-                },
-            )
-        })
         .expect("vela:node/dns installs");
 }

@@ -1,0 +1,51 @@
+set ["ERR_INVALID_IP_ADDRESS","Invalid IP address: x"]
+set ["ERR_INVALID_ARG_TYPE","The \"servers\" argument must be an instance of Array. Received type string ('x')"]
+set ["ERR_INVALID_ARG_TYPE","The \"servers[0]\" argument must be of type string. Received type number (1)"]
+set ["ERR_SOCKET_BAD_PORT","Port should be >= 0 and < 65536. Received type number (99999)."]
+get ["8.8.8.8","[::1]:5353","2001:db8::1","::ffff:1.2.3.4","::1"]
+local ["TypeError","ERR_INVALID_ARG_VALUE","Invalid IP address."]
+local ["TypeError","ERR_INVALID_ARG_VALUE","Cannot specify two IPv4 addresses."]
+options ["ERR_OUT_OF_RANGE","The value of \"options.timeout\" is out of range. It must be >= -1 && <= 2147483647. Received -2"]
+options ["ERR_OUT_OF_RANGE","The value of \"options.tries\" is out of range. It must be >= 1 && <= 2147483647. Received 0"]
+options ["ERR_INVALID_ARG_TYPE","The \"options.timeout\" property must be of type number. Received type string ('1')"]
+flags [1024,256,2048,["lookup","lookupService","Resolver","getDefaultResultOrder","setDefaultResultOrder","setServers","ADDRCONFIG","ALL","V4MAPPED","NODATA","FORMERR","SERVFAIL","NOTFOUND","NOTIMP","REFUSED","BADQUERY","BADNAME","BADFAMILY","BADRESP","CONNREFUSED","TIMEOUT","EOF","FILE","NOMEM","DESTRUCTION","BADSTR","BADFLAGS","NONAME","BADHINTS","NOTINITIALIZED","LOADIPHLPAPI","ADDRGETNETWORKPARAMS","CANCELLED","getServers","resolve","resolve4","resolve6","resolveAny","resolveCaa","resolveCname","resolveMx","resolveNaptr","resolveNs","resolvePtr","resolveSoa","resolveSrv","resolveTlsa","resolveTxt","reverse","promises"],["lookup","lookupService","Resolver","getDefaultResultOrder","setDefaultResultOrder","setServers","NODATA","FORMERR","SERVFAIL","NOTFOUND","NOTIMP","REFUSED","BADQUERY","BADNAME","BADFAMILY","BADRESP","CONNREFUSED","TIMEOUT","EOF","FILE","NOMEM","DESTRUCTION","BADSTR","BADFLAGS","NONAME","BADHINTS","NOTINITIALIZED","LOADIPHLPAPI","ADDRGETNETWORKPARAMS","CANCELLED","getServers","resolve","resolve4","resolve6","resolveAny","resolveCaa","resolveCname","resolveMx","resolveNaptr","resolveNs","resolvePtr","resolveSoa","resolveSrv","resolveTlsa","resolveTxt","reverse"]]
+servers ["127.0.0.1:PORT"]
+resolve4 ["1.2.3.4"]
+resolve6 ["2001:db8::1"]
+resolveAny [{"address":"1.2.3.4","ttl":300,"type":"A"},{"address":"2001:db8::1","ttl":600,"type":"AAAA"},{"exchange":"mx.example.org","priority":10,"type":"MX"},{"value":"ns.example.org","type":"NS"},{"entries":["v=spf1","second"],"type":"TXT"},{"name":"srv.example.org","port":8080,"priority":1,"weight":2,"type":"SRV"},{"value":"host.example.org","type":"PTR"},{"flags":"s","service":"SIP+D2U","regexp":"","replacement":"_sip._udp.example.org","order":100,"preference":50,"type":"NAPTR"},{"nsname":"ns.example.org","hostmaster":"admin.example.org","serial":2000000001,"refresh":7200,"retry":3600,"expire":1209600,"minttl":300,"type":"SOA"},"undefined","undefined","undefined","undefined","undefined","undefined","undefined","undefined","undefined",{"certUsage":3,"selector":1,"match":1,"data":[171,205]},{"critical":0,"type":"CAA","issue":"ca.example.net"}]
+resolveCaa [{"critical":0,"type":"CAA","issue":"ca.example.net"}]
+resolveCname ["alias.example.org"]
+resolveMx [{"exchange":"mx.example.org","priority":10,"type":"MX"}]
+resolveNaptr [{"flags":"s","service":"SIP+D2U","regexp":"","replacement":"_sip._udp.example.org","order":100,"preference":50,"type":"undefined"}]
+resolveNs ["ns.example.org"]
+resolvePtr ["host.example.org"]
+resolveSoa {"nsname":"ns.example.org","hostmaster":"admin.example.org","serial":2000000001,"refresh":7200,"retry":3600,"expire":1209600,"minttl":300,"type":"undefined"}
+resolveSrv [{"name":"srv.example.org","port":8080,"priority":1,"weight":2,"type":"SRV"}]
+resolveTlsa [{"certUsage":3,"selector":1,"match":1,"data":[171,205]}]
+resolveTxt [["v=spf1","second"]]
+ttl4 [{"address":"1.2.3.4","ttl":300}]
+ttl6 [{"address":"2001:db8::1","ttl":600}]
+resolve ["1.2.3.4"]
+resolve MX [{"exchange":"mx.example.org","priority":10,"type":"MX"}]
+idna ["1.2.3.4"]
+reverse ["host.example.org"]
+reverse6 ["host.example.org"]
+empty {"name":"Error","message":"queryA ENODATA empty.example.org","code":"ENODATA","errno":"undefined","syscall":"queryA","hostname":"empty.example.org","keys":["errno","code","syscall","hostname"],"ctor":"Error"}
+other {"name":"Error","message":"queryA ENODATA other.example.org","code":"ENODATA","errno":"undefined","syscall":"queryA","hostname":"other.example.org","keys":["errno","code","syscall","hostname"],"ctor":"Error"}
+formerr {"name":"Error","message":"queryA EFORMERR formerr.example.org","code":"EFORMERR","errno":"undefined","syscall":"queryA","hostname":"formerr.example.org","keys":["errno","code","syscall","hostname"],"ctor":"Error"}
+servfail {"name":"Error","message":"queryA ESERVFAIL servfail.example.org","code":"ESERVFAIL","errno":"undefined","syscall":"queryA","hostname":"servfail.example.org","keys":["errno","code","syscall","hostname"],"ctor":"Error"}
+nxdomain {"name":"Error","message":"queryA ENOTFOUND nxdomain.example.org","code":"ENOTFOUND","errno":"undefined","syscall":"queryA","hostname":"nxdomain.example.org","keys":["errno","code","syscall","hostname"],"ctor":"Error"}
+notimp {"name":"Error","message":"queryA ENOTIMP notimp.example.org","code":"ENOTIMP","errno":"undefined","syscall":"queryA","hostname":"notimp.example.org","keys":["errno","code","syscall","hostname"],"ctor":"Error"}
+refused {"name":"Error","message":"queryA EREFUSED refused.example.org","code":"EREFUSED","errno":"undefined","syscall":"queryA","hostname":"refused.example.org","keys":["errno","code","syscall","hostname"],"ctor":"Error"}
+garbled {"name":"Error","message":"queryA EBADRESP garbled.example.org","code":"EBADRESP","errno":"undefined","syscall":"queryA","hostname":"garbled.example.org","keys":["errno","code","syscall","hostname"],"ctor":"Error"}
+reverse nonsense {"name":"Error","message":"getHostByAddr EINVAL nonsense","code":"EINVAL","errno":-22,"syscall":"getHostByAddr","hostname":"nonsense","keys":["errno","code","syscall","hostname"],"ctor":"Error"}
+bad name {"name":"Error","message":"queryA EBADNAME a..b","code":"EBADNAME","errno":"undefined","syscall":"queryA","hostname":"a..b","keys":["errno","code","syscall","hostname"],"ctor":"Error"}
+timeout {"name":"Error","message":"queryA ETIMEOUT silent.example.org","code":"ETIMEOUT","errno":"undefined","syscall":"queryA","hostname":"silent.example.org","keys":["errno","code","syscall","hostname"],"ctor":"Error"}
+while pending ["ERR_DNS_SET_SERVERS_FAILED","c-ares failed to set servers: \"There are pending queries.\" [[ '127.0.0.1:PORT' ]]"]
+cancel {"name":"Error","message":"queryA ECANCELLED silent.example.org","code":"ECANCELLED","errno":"undefined","syscall":"queryA","hostname":"silent.example.org","keys":["errno","code","syscall","hostname"],"ctor":"Error"}
+seen ["example.org 1 256 0","example.org 28 256 0","example.org 255 256 0","example.org 257 256 0","example.org 5 256 0","example.org 15 256 0","example.org 35 256 0","example.org 2 256 0","example.org 12 256 0","example.org 6 256 0","example.org 33 256 0","example.org 52 256 0","example.org 16 256 0","example.org 1 256 0","example.org 28 256 0","example.org 1 256 0","example.org 15 256 0","xn--bcher-kva.example 1 256 0","3.2.1.10.in-addr.arpa 12 256 0","2.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa 12 256 0","empty.example.org 1 256 0","other.example.org 1 256 0","formerr.example.org 1 256 0","servfail.example.org 1 256 0","nxdomain.example.org 1 256 0","notimp.example.org 1 256 0","refused.example.org 1 256 0","garbled.example.org 1 256 0","garbled.example.org 1 256 0","garbled.example.org 1 256 0","garbled.example.org 1 256 0","silent.example.org 1 256 0","silent.example.org 1 256 0","silent.example.org 1 256 0"]
+refused {"name":"Error","message":"queryA ECONNREFUSED example.org","code":"ECONNREFUSED","errno":"undefined","syscall":"queryA","hostname":"example.org","keys":["errno","code","syscall","hostname"],"ctor":"Error"}
+lookup ip [null,"127.0.0.1",4]
+lookup localhost [null,"127.0.0.1",4]
+lookup all [null,[{"address":"127.0.0.1","family":4}]]
+service [null,"localhost","ssh"]

@@ -4,7 +4,7 @@
 // host-backed ones tests stub.
 
 import * as fsEventWrap from 'vela:node/fs_event_wrap';
-import { cares } from 'node:internal/dns/cares';
+import cares from 'vela:node/cares_wrap';
 import udpWrap from 'vela:node/udp_wrap';
 import { constants as http2Constants, Http2Session, Http2Stream } from 'node:internal/http2/core';
 import { nghttp2ErrorString } from 'node:internal/http2/util';

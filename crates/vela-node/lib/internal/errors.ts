@@ -990,6 +990,37 @@ class ErrnoException extends Error {
   }
 }
 
+/** What `node:dns` fails with: a libuv number, or a c-ares code. */
+class DNSException extends Error {
+  declare errno: number | undefined;
+  declare code: string;
+  declare syscall: string;
+  declare hostname: string;
+
+  constructor(code: number | string | { code: string }, syscall: string, hostname?: string) {
+    let errno: number | undefined;
+    let name: string;
+    if (typeof code === 'number') {
+      errno = code;
+      util ??= require('node:util');
+      name = util.getSystemErrorName(code);
+      // Not a POSIX name, but Node has long called these so.
+      if (name === 'EAI_NODATA' || name === 'EAI_NONAME') name = 'ENOTFOUND';
+    } else {
+      name = typeof code === 'string' ? code : code.code;
+    }
+    super(`${syscall} ${name}${hostname ? ` ${hostname}` : ''}`);
+    this.errno = errno;
+    this.code = name;
+    this.syscall = syscall;
+    if (hostname) this.hostname = hostname;
+  }
+
+  get ['constructor'](): ErrorConstructor {
+    return Error;
+  }
+}
+
 /** The errors of several attempts at one thing, with the `code` of the first. */
 class NodeAggregateError extends AggregateError {
   declare code: unknown;
@@ -1155,6 +1186,7 @@ export {
   aggregateTwoErrors,
   codes,
   ConnResetException,
+  DNSException,
   defaultPrepareStackTrace,
   ErrorPrepareStackTrace,
   overrideStackTrace,

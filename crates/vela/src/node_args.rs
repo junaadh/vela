@@ -44,6 +44,9 @@ macro_rules! switches {
             /// Maximum HTTP header size in bytes.
             #[arg(long = "max-http-header-size", alias = "max_http_header_size", value_name = "N")]
             pub max_http_header_size: Option<u32>,
+            /// The order of the addresses `dns.lookup` gives: verbatim, ipv4first or ipv6first.
+            #[arg(long = "dns-result-order", alias = "dns_result_order", value_name = "ORDER")]
+            pub dns_result_order: Option<String>,
         }
 
         impl NodeFlags {
@@ -62,6 +65,9 @@ macro_rules! switches {
                 }
                 if let Some(size) = self.max_http_header_size {
                     values.extend(["--max-http-header-size".into(), size.to_string()]);
+                }
+                if let Some(order) = &self.dns_result_order {
+                    values.extend(["--dns-result-order".into(), order.clone()]);
                 }
                 values
             }

@@ -1024,10 +1024,6 @@ declare module 'vela:node/dns' {
     hostname: string,
     family: number,
   ): Promise<[number, string[], number[]]>;
-  export function lookupService(
-    address: string,
-    port: number,
-  ): Promise<[number, string, string]>;
 }
 
 declare module 'vela:node/zlib' {

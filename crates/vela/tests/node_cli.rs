@@ -1708,6 +1708,12 @@ fn globs_match_as_in_node() {
     fixture_agrees("fs_glob", include_str!("fixtures/fs_glob.txt"));
 }
 
+/// `node:dns` against a name server of the test's own. The expected output is Node's.
+#[test]
+fn name_servers_are_asked_as_node_does() {
+    fixture_agrees("dns_resolve", include_str!("fixtures/dns_resolve.txt"));
+}
+
 /// A response body comes off the socket as it is read. The expected output is Node's.
 #[test]
 fn a_fetch_body_waits_for_its_reader() {

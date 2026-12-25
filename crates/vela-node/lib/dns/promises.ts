@@ -1,20 +1,17 @@
+// Ported from Node.js v26.12.1, lib/dns/promises.js (MIT: see crates/vela-node/LICENSE).
+// `node:dns/promises` is what `node:dns` gives as `promises`.
+
 import { promises } from 'node:dns';
 
+export default promises;
+export { promises as 'module.exports' };
 export const {
   lookup,
   lookupService,
   Resolver,
-  getServers,
-  setServers,
   getDefaultResultOrder,
   setDefaultResultOrder,
-  resolve,
-  resolve4,
-  resolve6,
-  reverse,
-  ADDRCONFIG,
-  V4MAPPED,
-  ALL,
+  setServers,
   NODATA,
   FORMERR,
   SERVFAIL,
@@ -39,6 +36,20 @@ export const {
   LOADIPHLPAPI,
   ADDRGETNETWORKPARAMS,
   CANCELLED,
+  getServers,
+  resolve,
+  resolve4,
+  resolve6,
+  resolveAny,
+  resolveCaa,
+  resolveCname,
+  resolveMx,
+  resolveNaptr,
+  resolveNs,
+  resolvePtr,
+  resolveSoa,
+  resolveSrv,
+  resolveTlsa,
+  resolveTxt,
+  reverse,
 } = promises;
-
-export default promises;
