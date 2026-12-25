@@ -244,7 +244,7 @@ type SessionSocket = Socket & {
   [kBoundSession]?: Http2Session;
   [kServer]?: AnyServer;
   encrypted?: boolean;
-  alpnProtocol?: string | false;
+  alpnProtocol?: string | false | null;
   secureConnecting?: boolean;
   servername?: string | false | null;
   disableRenegotiation?(): void;
@@ -271,7 +271,6 @@ interface SessionOptions extends BindingOptions {
 interface ServerOptions extends SessionOptions, Omit<TLSSocketOptions, 'server'> {
   allowHTTP1?: boolean;
   http1Options?: HttpOptions;
-  ALPNCallback?: unknown;
   Http1IncomingMessage?: HttpOptions['IncomingMessage'];
   Http1ServerResponse?: HttpOptions['ServerResponse'];
   Http2ServerRequest?: typeof Http2ServerRequest;
@@ -1422,7 +1421,7 @@ function closeSession(session: Http2Session, code: number | undefined, error?: E
 class Http2Session extends EventEmitter {
   declare [kState]: SessionState;
   declare [kEncrypted]: boolean | undefined;
-  declare [kAlpnProtocol]: string | false | undefined;
+  declare [kAlpnProtocol]: string | false | null | undefined;
   declare [kType]: number;
   declare [kProxySocket]: Http2Session | null | undefined;
   declare [kSocket]: SessionSocket | undefined;
@@ -1536,7 +1535,7 @@ class Http2Session extends EventEmitter {
   // Returns undefined if the socket is not yet connected, `h2` if the
   // socket is a TLSSocket and the alpnProtocol is `h2`, or `h2c` if the
   // socket is not a TLSSocket.
-  get alpnProtocol(): string | false | undefined {
+  get alpnProtocol(): string | false | null | undefined {
     return this[kAlpnProtocol];
   }
 
