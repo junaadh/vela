@@ -1161,6 +1161,13 @@ enum Part {
 }
 
 impl Unit {
+    /// One of Node's public built-in modules, or its facade: `import * as` of it has no
+    /// `'module.exports'`, unlike that of a CommonJS file.
+    fn is_public_builtin(&self) -> bool {
+        let name = self.host.as_deref().and_then(|name| name.strip_prefix("node:"));
+        name.is_some_and(|name| !name.starts_with("internal/") || name.starts_with("internal/facade/"))
+    }
+
     /// The modules its static imports run first, in order.
     fn dependencies(&self) -> impl Iterator<Item = usize> + '_ {
         self.requests.iter().filter(|(specifier, _)| !self.lazy.contains(specifier)).filter_map(|(specifier, _)| {
@@ -3927,6 +3934,10 @@ impl Compiler<'_> {
         self.export_names(dependency, &mut HashSet::new(), &mut names);
         names.sort();
         names.dedup();
+        // A built-in's is its default export.
+        if self.units[dependency].is_public_builtin() && names.iter().any(|name| name == modules::DEFAULT) {
+            return format!("{namespace}.default");
+        }
         if names.iter().any(|name| name == MODULE_EXPORTS) {
             return format!("{namespace}[{}]", modules::quote(MODULE_EXPORTS));
         }
@@ -4874,7 +4885,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             if let Some(Dependency::Module(dependency)) = unit.resolved.get(specifier) {
                 let mut more = Vec::new();
                 self.export_names(*dependency, visited, &mut more);
-                out.extend(more.into_iter().filter(|name| name != modules::DEFAULT));
+                let public = self.units[*dependency].is_public_builtin();
+                out.extend(more.into_iter().filter(|name| name != modules::DEFAULT && !(public && name == MODULE_EXPORTS)));
             }
         }
     }
@@ -4959,7 +4971,10 @@ const $$vela_cjs_default = $$vela_cjs_exports;
     /// Makes module `index` build its namespace object first thing when it initializes:
     /// an object without prototype whose properties read the module's exports live.
     fn build_namespace(&mut self, index: usize) -> Result<()> {
-        let readable = self.bind_exports(index);
+        let mut readable = self.bind_exports(index);
+        if self.units[index].is_public_builtin() {
+            readable.retain(|(name, _)| name != MODULE_EXPORTS);
+        }
         let global = self.units[index].namespace.expect("asked for");
         let unit = &mut self.units[index];
         unit.globals.insert(modules::NAMESPACE.into(), global);
@@ -4988,6 +5003,9 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         names.sort();
         names.dedup();
         let module = &self.units[index];
+        if module.is_public_builtin() {
+            names.retain(|name| name != MODULE_EXPORTS);
+        }
         let builder = Unit {
             id: format!("{}n", module.id),
             source: Source {

@@ -70,7 +70,7 @@ fn main() {
          if (key.startsWith('internal/') && !getOptionValue('--expose-internals')) return undefined; \
          if (BuiltinModule.isWithheld(key)) return undefined; \
          const mod = builtinLoaders[key]?.(); \
-         return mod?.['module.exports'] ?? mod; });",
+         return (key.startsWith('internal/') ? mod?.['module.exports'] : mod?.default) ?? mod; });",
     );
     // The bootstrap's last step, once the table is there: Node's main mode (the REPL).
     lookup.push_str("\nstartMain();\n");

@@ -1,0 +1,11 @@
+import * as n from 'path';
+import * as fs from 'node:fs';
+import * as d from 'string_decoder';
+export * from 'os';
+import * as self from './builtin_namespaces.mjs';
+const has = (m) => ['module.exports' in m, 'default' in m];
+console.log(has(n), has(fs), has(d), 'module.exports' in self, 'cpus' in self);
+for (const name of ['path', 'util', 'events', 'node:test', 'assert', 'module', 'domain', 'string_decoder']) console.log(name, has(await import(name)), typeof process.getBuiltinModule(name));
+import { createRequire } from 'module';
+const require = createRequire(import.meta.url);
+console.log(typeof require('assert'), typeof require('events'), require('path') === n.default, Object.keys(require('string_decoder')), has(await import('./module_hooks/dep.cjs')));

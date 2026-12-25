@@ -2494,6 +2494,13 @@ fn hooked_sources_are_not_cached_as_the_file() {
     }
 }
 
+/// `import * as` and `import()` of a built-in module have no `'module.exports'`, and `require`
+/// gives the default export. The expected output is Node's.
+#[test]
+fn builtin_namespaces_are_nodes() {
+    file_agrees("builtin_namespaces.mjs", include_str!("fixtures/builtin_namespaces.txt"));
+}
+
 fn module_hooks(args: &[&str]) -> String {
     let output = vela().current_dir("tests/fixtures/module_hooks").arg("--no-warnings").args(args).output().unwrap();
     assert!(output.status.success(), "{output:?}");
