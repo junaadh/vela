@@ -2704,3 +2704,10 @@ fn a_mapped_place_is_not_shown_in_the_generated_code() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("map.ts:2:9") && !stderr.contains(" --> "), "{stderr}");
 }
+
+/// `Object.assign` and object spread of ordinary and exotic sources and targets. The
+/// expected output is Node's.
+#[test]
+fn object_assign_copies_as_in_node() {
+    fixture_agrees("object_assign", include_str!("fixtures/object_assign.txt"));
+}

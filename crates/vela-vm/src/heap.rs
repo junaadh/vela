@@ -856,6 +856,15 @@ fn array_length(value: Val) -> Result<u32, Fault> {
     value.as_num().filter(whole).map(|n| n as u32).ok_or(Fault::ArrayLength)
 }
 
+/// How [`copy_data`](Heap::copy_data) gives the target a property.
+#[derive(Clone, Copy)]
+pub(crate) enum Copying<'a> {
+    /// Object spread and rest: it is defined, unless it is one of these.
+    Define(&'a [u32]),
+    /// `Object.assign`.
+    Set,
+}
+
 /// What an inherited array property does to a write on the receiver.
 enum ArrayProtoSet {
     /// Not an own index or length: keep walking.
@@ -7177,6 +7186,162 @@ impl Heap {
         (z >> 11) as f64 / (1u64 << 53) as f64
     }
 
+    /// Copies the enumerable own properties of object `src` onto `target`, in order. False when
+    /// JavaScript may run or an error come of it, or `src` keeps some elsewhere (a getter, a
+    /// proxy, a typed array, a setter of the target): the caller then does all of them in
+    /// JavaScript, for which those copied by then, plain data, make no difference.
+    #[inline(always)]
+    pub(crate) fn copy_data(&mut self, pool: Pool<'_>, target: Val, src: Val, how: Copying<'_>) -> Result<bool, RunError> {
+        let V::Object(from) = src.unpack() else { return Ok(false) };
+        let (rec, plain) = match self.listed(pool, src)? {
+            Some((rec, listing)) => (rec, listing.plain),
+            None => (self.object(from)?, false),
+        };
+        if !plain && (rec.is_proxy() || self.typed_array(src).is_some()) {
+            return Ok(false);
+        }
+        // A name of a module that has not run to its declaration: reading it throws.
+        let start = rec.start as usize;
+        if matches!(how, Copying::Set) && self.slots.data[start..start + self.shapes.len(rec.shape) as usize].contains(&Val::UNINIT) {
+            return Ok(false);
+        }
+        let excluded = match how {
+            Copying::Define(excluded) => excluded,
+            Copying::Set => &[],
+        };
+        if plain
+            && let V::Object(index) = target.unpack()
+            && self.fillable(index)?
+            && (matches!(how, Copying::Define(_)) || self.fills_plainly(index, rec.shape)?)
+        {
+            self.copy_whole(index, rec, excluded)?;
+            return Ok(true);
+        }
+        let properties = self.shapes.properties(rec.shape);
+        let getter = shape::ACCESSOR | shape::ENUMERABLE;
+        if !plain && properties.iter().any(|&(_, flags)| flags & getter == getter) {
+            return Ok(false);
+        }
+        let order = if plain || properties.len() < 2 {
+            properties.iter().enumerate().map(|(slot, &(atom, _))| (atom, slot)).collect()
+        } else {
+            self.key_order(pool, properties.iter().map(|&(atom, _)| atom))
+        };
+        for (atom, slot) in order {
+            if properties[slot].1 & shape::ENUMERABLE == 0 || excluded.contains(&atom) {
+                continue;
+            }
+            let value = self.slots.data[self.object(from)?.start as usize + slot];
+            match how {
+                // An inherited setter (`__proto__`'s) does not run.
+                Copying::Define(_) => self.define(pool, target, atom, value, shape::DATA)?,
+                Copying::Set => {
+                    if !self.set_plainly(pool, target, atom, value)? {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether setting the properties of structure `from` on the empty object `index` only adds
+    /// them.
+    fn fills_plainly(&mut self, index: u32, from: u32) -> Result<bool, RunError> {
+        let rec = self.object(index)?;
+        if rec.is_host() {
+            return Ok(false);
+        }
+        let proto = self.shapes.proto(rec.shape);
+        if proto == NO_PROTO {
+            return Ok(true);
+        }
+        if Val::object(proto) == self.intrinsics[OBJECT_PROTO] {
+            // Which has no prototype itself: once none of them is there, none is while it keeps
+            // its structure.
+            let inherited = self.object(proto)?.shape;
+            if self.shapes.listing(from).as_ref().is_some_and(|listing| listing.clear_of == inherited) {
+                return Ok(true);
+            }
+            if self.shapes.properties(from).iter().all(|&(atom, _)| self.shapes.property(inherited, atom).is_none()) {
+                if let Some(listing) = self.shapes.listing(from) {
+                    listing.clear_of = inherited;
+                }
+                return Ok(true);
+            }
+        }
+        for (atom, _) in self.shapes.properties(from) {
+            if !self.adds_plainly(proto, atom)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether a set of `atom`, which the receiver lacks, only adds it: no setter, read-only
+    /// property or proxy is among its prototypes, from `holder` (an object index, or `NO_PROTO`).
+    fn adds_plainly(&mut self, mut holder: u32, atom: u32) -> Result<bool, RunError> {
+        while holder != NO_PROTO {
+            let proto = self.object(holder)?;
+            if proto.is_proxy() || self.array_of_proto(holder).is_some() {
+                return Ok(false);
+            }
+            if let Some((_, flags)) = self.shapes.property(proto.shape, atom) {
+                return Ok(flags & (shape::ACCESSOR | shape::WRITABLE) == shape::WRITABLE);
+            }
+            holder = self.shapes.proto(proto.shape);
+        }
+        Ok(true)
+    }
+
+    /// `target[atom] = value` when that writes or adds a data property of an ordinary object, or
+    /// a named one of an array. False, with nothing done, for any other.
+    fn set_plainly(&mut self, pool: Pool<'_>, target: Val, atom: u32, value: Val) -> Result<bool, RunError> {
+        let (own, extensible, proto) = match target.unpack() {
+            V::Object(index) => {
+                let rec = self.object(index)?;
+                if rec.is_host() || rec.is_proxy() || target == self.intrinsics[ARRAY_PROTO] {
+                    return Ok(false);
+                }
+                if self.set_shared(target, atom, value).is_some() {
+                    return Ok(true);
+                }
+                // A parameter's.
+                if index_name(self.atoms.name(pool, atom)).is_some() && self.arguments_map(index)?.is_some() {
+                    return Ok(false);
+                }
+                (self.shapes.property(rec.shape, atom), self.shapes.extensible(rec.shape), self.shapes.proto(rec.shape))
+            }
+            V::Array(index) => {
+                if atom == LENGTH || index_name(self.atoms.name(pool, atom)).is_some() {
+                    return Ok(false);
+                }
+                let rec = self.array(index)?;
+                let proto = match self.array_proto(index)?.unpack() {
+                    V::Object(proto) => proto,
+                    V::Null => NO_PROTO,
+                    _ => return Ok(false),
+                };
+                if rec.props == NO_OBJECT {
+                    (None, rec.flags & INTEGRITY == 0, proto)
+                } else {
+                    let shape = self.object(rec.props)?.shape;
+                    (self.shapes.property(shape, atom), self.shapes.extensible(shape), proto)
+                }
+            }
+            _ => return Ok(false),
+        };
+        let plain = match own {
+            Some((_, flags)) => flags & (shape::ACCESSOR | shape::WRITABLE) == shape::WRITABLE,
+            None => extensible && self.adds_plainly(proto, atom)?,
+        };
+        if plain {
+            let ic = self.set(pool, target, atom, value)?;
+            self.note_written(atom, ic);
+        }
+        Ok(plain)
+    }
+
     /// Copies `src`'s own properties onto `target`, in order, except the atoms in
     /// `excluded`. Arrays and strings have index properties; other primitives none.
     pub(crate) fn copy_props(
@@ -7187,23 +7352,7 @@ impl Heap {
         excluded: &[u32],
     ) -> Result<(), RunError> {
         let src = self.as_object(pool, src)?;
-        if let V::Object(index) = target.unpack()
-            && let Some((rec, Listing { plain: true, .. })) = self.listed(pool, src)?
-        {
-            if self.fillable(index)? {
-                return self.copy_whole(index, rec, excluded);
-            }
-            let V::Object(src_index) = src.unpack() else {
-                unreachable!("listed only returns Some for V::Object");
-            };
-            let names = self.shapes.names(rec.shape);
-            for (slot, atom) in names.into_iter().enumerate() {
-                if !excluded.contains(&atom) {
-                    let start = self.object(src_index)?.start as usize;
-                    let value = self.slots.data[start + slot];
-                    self.define(pool, target, atom, value, 7)?;
-                }
-            }
+        if self.copy_data(pool, target, src, Copying::Define(excluded))? {
             return Ok(());
         }
         // Those with names beside the elements are the prelude's too.
@@ -7217,34 +7366,13 @@ impl Heap {
         let mut props = Vec::new();
         match src.unpack() {
             V::Object(index) => {
-                let rec = self.object(index)?;
-                if rec.is_proxy() {
-                    return Err(RunError::Fault(if self.intrinsics[COPY_PROPERTIES].is_function() {
-                        Fault::SpreadGetters
-                    } else {
-                        Fault::SpreadProxy
-                    }));
-                }
-                let properties = self.shapes.properties(rec.shape);
-                let getter = shape::ACCESSOR | shape::ENUMERABLE;
-                if properties.iter().any(|&(_, flags)| flags & getter == getter) {
-                    return Err(RunError::Fault(if self.intrinsics[COPY_PROPERTIES].is_function() {
-                        Fault::SpreadGetters
-                    } else {
-                        Fault::SpreadGetter
-                    }));
-                }
-                let enumerable = properties
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, (_, flags))| flags & shape::ENUMERABLE != 0)
-                    .map(|(slot, &(atom, _))| (atom, slot))
-                    .collect::<Vec<_>>();
-                let order = self.key_order(pool, enumerable.iter().map(|&(atom, _)| atom));
-                for (atom, at) in order {
-                    let slot = enumerable[at].1;
-                    props.push((atom, self.slots.data[rec.start as usize + slot]));
-                }
+                return Err(RunError::Fault(if self.intrinsics[COPY_PROPERTIES].is_function() {
+                    Fault::SpreadGetters
+                } else if self.object(index)?.is_proxy() {
+                    Fault::SpreadProxy
+                } else {
+                    Fault::SpreadGetter
+                }));
             }
             V::Array(_) | V::Str(_) => {
                 let values = match src.unpack() {

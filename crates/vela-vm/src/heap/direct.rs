@@ -8,13 +8,14 @@ use super::{
     DATE_VALUE, ERROR_DATA, PRIMITIVE_SLOT, REGEXP_MATCHER,
     array_index, index_name,
 };
+use super::Copying;
 use super::buffers::ElementKind;
 use super::collections::SetOp;
 use crate::cache::{self, Chain};
 use crate::shape;
 use crate::value::{
     ADD, CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, MAX_SHORT, NAME, POP, NEXT, PROTOTYPE, PUSH, Pool, RETURN, S, SET, Short, SLICE, Units, V, VALUE, VALUE_OF, Val,
-    View, WRITABLE, strict_eq, to_number, units,
+    View, WRITABLE, to_number, units,
 };
 use crate::{Fault, RunError, native};
 
@@ -3182,95 +3183,18 @@ impl Heap {
         Ok(object)
     }
 
-    /// Whether all of the plain object `source` is ordinary properties that assigning to
-    /// another, `target`, sets: none is in `inherited`, the structure of `Object.prototype`.
-    fn assignable(&mut self, pool: Pool<'_>, target: Val, source: Val, inherited: u32) -> Result<bool, RunError> {
-        if source == target || self.plain_object(source).is_none() {
-            return Ok(false);
-        }
-        let Some((rec, listing)) = self.listed(pool, source)? else {
-            return Ok(false);
-        };
-        if !listing.plain {
-            return Ok(false);
-        }
-        if listing.clear_of != inherited {
-            let properties = self.shapes.properties(rec.shape);
-            if properties.iter().any(|&(atom, _)| self.shapes.property(inherited, atom).is_some()) {
-                return Ok(false);
-            }
-            if let Some(listing) = self.shapes.listing(rec.shape) {
-                listing.clear_of = inherited;
-            }
-        }
-        let start = rec.start as usize;
-        Ok(!self.slots.data[start..start + self.shapes.len(rec.shape) as usize].contains(&Val::UNINIT))
-    }
-
-    /// `Object.assign` among plain objects where no getter or setter would run.
+    /// `Object.assign` onto an ordinary object or an array where no JavaScript would run.
     fn assign(&mut self, pool: Pool<'_>, args: &[Val]) -> Result<Option<Val>, RunError> {
         let Some((&target, sources)) = args.split_first() else {
             return Ok(None);
         };
-        let Some((shape, _)) = self.plain_object(target) else {
+        if !matches!(target.unpack(), V::Object(_) | V::Array(_)) {
             return Ok(None);
-        };
-        let V::Object(proto) = self.intrinsics[OBJECT_PROTO].unpack() else {
-            return Ok(None);
-        };
-        let inherited = self.object(proto)?.shape;
-        // Most are all ordinary properties, which are copied as they lie.
-        let mut plain = self.shapes.all_data(shape) && self.shapes.extensible(shape);
-        for &source in sources {
-            plain = plain && (source == Val::UNDEFINED || source == Val::NULL || self.assignable(pool, target, source, inherited)?);
         }
-        if plain {
-            let V::Object(index) = target.unpack() else {
-                unreachable!("plain_object is an object")
-            };
-            for &source in sources {
-                let V::Object(from) = source.unpack() else { continue };
-                let from = self.object(from)?;
-                if self.fillable(index)? {
-                    self.copy_whole(index, from, &[])?;
-                    continue;
-                }
-                for (slot, (atom, _)) in self.shapes.properties(from.shape).into_iter().enumerate() {
-                    self.set(pool, target, atom, self.slots.data[from.start as usize + slot])?;
-                }
-            }
-            return Ok(Some(target));
-        }
-        let mut props = Vec::new();
         for &source in sources {
-            if source == Val::UNDEFINED || source == Val::NULL {
-                continue;
-            }
-            // One that is the target too is read after the writes before it.
-            let Some((from, start)) = self.plain_object(source).filter(|_| !strict_eq(pool, self, source, target)) else {
+            if source != Val::UNDEFINED && source != Val::NULL && !self.copy_data(pool, target, source, Copying::Set)? {
                 return Ok(None);
-            };
-            let mut found = Vec::new();
-            for (slot, (atom, flags)) in self.shapes.properties(from).into_iter().enumerate() {
-                if flags & shape::ENUMERABLE == 0 {
-                    continue;
-                }
-                let value = self.slots.data[start + slot];
-                let writable = match self.shapes.property(shape, atom) {
-                    Some((_, own)) => own & (shape::WRITABLE | shape::ACCESSOR) == shape::WRITABLE,
-                    None => self.shapes.property(inherited, atom).is_none(),
-                };
-                if flags & shape::ACCESSOR != 0 || value == Val::UNINIT || !writable {
-                    return Ok(None);
-                }
-                found.push((atom, value));
             }
-            for (atom, at) in self.key_order(pool, found.iter().map(|&(atom, _)| atom)) {
-                props.push((atom, found[at].1));
-            }
-        }
-        for (atom, value) in props {
-            self.set(pool, target, atom, value)?;
         }
         Ok(Some(target))
     }

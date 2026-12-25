@@ -1,0 +1,102 @@
+plain: a=1:wec b=2:wec
+plain, again: a=1:wec b=2:wec
+no prototype: a=1:wec b=2:wec
+no prototype, again: a=1:wec b=2:wec
+nullish sources: a=1:wec b=2:wec
+nullish sources, again: a=1:wec b=2:wec
+several: a=3:wec b=5:wec c=4:wec
+several, again: a=3:wec b=5:wec c=4:wec
+symbols and indexes: 1=5:wec 7=3:wec b=2:wec a=6:wec Symbol(s1)=1:wec Symbol(s2)=4:wec
+symbols and indexes, again: 1=5:wec 7=3:wec b=2:wec a=6:wec Symbol(s1)=1:wec Symbol(s2)=4:wec
+the same, spread: 1=5:wec 7=3:wec b=2:wec a=6:wec Symbol(s1)=1:wec Symbol(s2)=4:wec
+the same, spread, again: 1=5:wec 7=3:wec b=2:wec a=6:wec Symbol(s1)=1:wec Symbol(s2)=4:wec
+order of sets:  | 1=5 7=3 b=2 a=6 Symbol(s1)=1 Symbol(s2)=4
+order of sets, again:  | 1=5 7=3 b=2 a=6 Symbol(s1)=1 Symbol(s2)=4
+hidden properties: a=1:wec readOnly=4:wec
+hidden properties, again: a=1:wec readOnly=4:wec
+getters: a=1:wec b=2:wec c=3:wec | b
+getters, again: a=1:wec b=2:wec c=3:wec | b
+getter that removes: a=1:wec c=3:wec
+getter that removes, again: a=1:wec c=3:wec
+getter that throws: a=1:wec | threw
+getter that throws, again: a=1:wec | threw
+inherited is not copied: b=2:wec
+inherited is not copied, again: b=2:wec
+private fields: y=2:wec | false
+private fields, again: y=2:wec | false
+private fields, spread: y=2:wec
+private fields, spread, again: y=2:wec
+listeners: 0=1:wec 1=2:wec length=2:w-- Symbol(s1)=0:wec | 2
+listeners, again: 0=1:wec 1=2:wec length=2:w-- Symbol(s1)=0:wec | 2
+array of names: 0=1:wec 1=2:wec length=2:w-- a=1:wec b=2:wec
+array of names, again: 0=1:wec 1=2:wec length=2:w-- a=1:wec b=2:wec
+array of indexes: 0=1:wec 1=b:wec 3=d:wec length=4:w-- | 4
+array of indexes, again: 0=1:wec 1=b:wec 3=d:wec length=4:w-- | 4
+array length: 0=1:wec length=1:w--
+array length, again: 0=1:wec length=1:w--
+array source: 0=a:wec 2=c:wec
+array source, again: 0=a:wec 2=c:wec
+array source with names: 0=a:wec b=1:wec
+array source with names, again: 0=a:wec b=1:wec
+string source: 0=a:wec 1=b:wec
+string source, again: 0=a:wec 1=b:wec
+string target: 
+string target, again: 
+string target, its index: TypeError: Cannot assign to read only property '0' of object '[object String]'
+number target:  | object 1
+number target, again:  | object 1
+undefined target: TypeError: Cannot convert undefined or null to object
+null target: TypeError: Cannot convert undefined or null to object
+function target:  | 1 2
+function target, again:  | 1 2
+function target, its name: TypeError: Cannot assign to read only property 'name' of function 'function named() {}'
+function source: a=1:wec
+function source, again: a=1:wec
+typed array target: 0=1:wec 1=0:wec 2=5:wec a=1:wec | 1
+typed array target, again: 0=1:wec 1=0:wec 2=5:wec a=1:wec | 1
+typed array source: 0=7:wec 1=8:wec
+typed array source, again: 0=7:wec 1=8:wec
+typed array source with names: 0=7:wec a=1:wec
+typed array source with names, again: 0=7:wec a=1:wec
+setter of the target: a=1:wec b=accessor:-ec c=3:wec | b=2
+setter of the target, again: a=1:wec b=accessor:-ec c=3:wec | b=2
+inherited setter: a=1:wec got=2:wec c=3:wec | b=2
+inherited setter, again: a=1:wec got=2:wec c=3:wec | b=2
+inherited value: a=1:wec b=2:wec
+inherited value, again: a=1:wec b=2:wec
+__proto__ of the source: a=1:wec | 2
+__proto__ of the source, again: a=1:wec | 2
+__proto__, spread: a=1:wec __proto__=[object Object]:wec | undefined
+__proto__, spread, again: a=1:wec __proto__=[object Object]:wec | undefined
+setter that adds to the source: a=accessor:-ec
+setter that adds to the source, again: a=accessor:-ec
+frozen: TypeError: Cannot assign to read only property 'a' of object '#<Object>' | a=0:-e-
+sealed: TypeError: Cannot add property x, object is not extensible | a=1:we- b=0:we-
+not extensible: TypeError: Cannot add property x, object is not extensible | a=1:wec
+empty, not extensible: TypeError: Cannot add property a, object is not extensible | 
+read-only: TypeError: Cannot assign to read only property 'x' of object '#<Object>' | x=0:-e- a=1:wec
+getter only: TypeError: Cannot set property x of #<Object> which has only a getter | x=accessor:-ec a=1:wec
+inherited read-only: TypeError: Cannot assign to read only property 'x' of object '#<Object>' | a=1:wec
+inherited getter only: TypeError: Cannot set property x of #<Object> which has only a getter | a=1:wec
+frozen array: TypeError: Cannot add property a, object is not extensible | 0=1:-e- length=1:---
+sealed array: TypeError: Cannot add property a, object is not extensible | 0=1:we- length=1:w--
+array, inherited read-only: TypeError: Cannot assign to read only property 'x' of object '#<Object>' | 0=1:wec length=1:w-- a=1:wec
+proxy source: a=1:wec Symbol(s1)=2:wec | ownKeys gopd a get a gopd Symbol(s1) get Symbol(s1)
+proxy source, spread: a=1:wec Symbol(s1)=2:wec | ownKeys gopd a get a gopd Symbol(s1) get Symbol(s1)
+proxy target:  | set a gopd a define a set b gopd b define b
+proxy prototype:  | set a
+mapped arguments: 0=x:wec 1=2:wec length=2:w-c callee=accessor:--- c=1:wec Symbol(Symbol.iterator)=function values() { [native code] }:w-c | 1 2
+mapped arguments, again: 0=x:wec 1=2:wec length=2:w-c callee=accessor:--- c=1:wec Symbol(Symbol.iterator)=function values() { [native code] }:w-c | 1 2
+sloppy arguments: a=x:wec
+sloppy arguments, again: a=x:wec
+onto itself: a=1:wec b=2:wec
+onto itself, again: a=1:wec b=2:wec
+many: n=300:wec last=299:wec
+many, again: n=300:wec last=299:wec
+a prototype filled: later=seen:wec
+a setter that came later:  | fresh=1
+Object.prototype: polluted=1:wec
+Object.prototype, an index: hole=five:wec
+Array.prototype setter: length=0:w-- other=2:wec | named=1
+Object.prototype frozen: undefined | a=1:wec x=2:wec b=3:wec
+Object.prototype frozen, toString: TypeError: Cannot assign to read only property 'toString' of object '#<Object>'
