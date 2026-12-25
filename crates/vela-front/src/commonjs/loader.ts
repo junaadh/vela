@@ -740,8 +740,9 @@ function fileURLToPath(url: string | FileURL): string {
 }
 
 // Node's `Module.createRequire(filename)`: a `require` as a module at `filename` would
-// have. `dispatch` and `resolveLinked` are what the compiler saw it asked for, if it did.
-export function createRequire(filename: unknown, dispatch?: Dispatch, resolveLinked?: Resolve): Require {
+// have. `dispatch` and `resolveLinked` are what the compiler saw it asked for, if it did:
+// they are for a file in `directory`, and one elsewhere may find others.
+export function createRequire(filename: unknown, dispatch?: Dispatch, resolveLinked?: Resolve, directory?: string): Require {
   let filepath: string;
   // Hooks see the URL it was given, query and all.
   let url: string | undefined;
@@ -765,6 +766,7 @@ export function createRequire(filename: unknown, dispatch?: Dispatch, resolveLin
   module.filename = proxyPath;
   if (url !== undefined) hooked.set(module, { url });
   module.paths = nodeModulePaths(module.path);
+  if (directory !== undefined && directory !== module.path) return makeRequire(module);
   if (dispatch !== undefined) dispatchers.set(module, dispatch);
   return makeRequire(module, resolveLinked);
 }

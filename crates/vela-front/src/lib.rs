@@ -4700,17 +4700,38 @@ impl Compiler<'_> {
         (dispatch, resolve, bindings)
     }
 
+    /// Whether `require` finds another file than module `index` linked for `specifier`, which it imports.
+    fn requires_another(&mut self, index: usize, specifier: &str) -> bool {
+        let unit = &self.units[index];
+        let imported = !unit.lazy.contains(specifier) || unit.dynamic_only.contains(specifier);
+        let Some(Dependency::Module(linked)) = unit.resolved.get(specifier).filter(|_| imported) else { return false };
+        let Some(linked) = self.units[*linked].path.as_ref() else { return false };
+        if modules::is_relative(specifier) {
+            return false;
+        }
+        match self.sources.resolve(unit, specifier, packages::Mode::Require, self.loader, self.target.require_module()) {
+            Ok(Some((modules::Found::Code(path), _))) => path != *linked,
+            _ => true,
+        }
+    }
+
     /// An ES module's `createRequire`: each `%create_require(filename)` becomes the
     /// loader's `createRequire` over the specifiers its `require`s were seen to ask for.
     fn build_created_require(&mut self, index: usize) {
         let Some(specifiers) = self.units[index].created_requires.clone() else { return };
+        // What is imported too is linked as `import` finds it: `require` may find another file.
+        let specifiers: Vec<String> = specifiers.into_iter().filter(|specifier| !self.requires_another(index, specifier)).collect();
         let (dispatch, resolve, bindings) = self.require_table(index, &specifiers);
+        // Without Node's library a program has no other files to look for.
+        let unit = &self.units[index];
+        let directory = unit.base.as_ref().filter(|_| self.loader.host_sources.contains_key(BOOTSTRAP));
+        let directory = directory.map_or_else(|| "undefined".into(), |base| modules::quote(&base.display().to_string()));
         let text = format!(
             "function $$vela_create_require(filename) {{ return $$vela_cjs_rt_create_require(filename, function (specifier, parent) {{
 {dispatch}  return $$vela_cjs_rt_not_found(specifier, parent);
 }}, function (specifier, parent) {{
 {resolve}  return $$vela_cjs_rt_not_found(specifier, parent, true);
-}}); }}"
+}}, {directory}); }}"
         );
         let mut statements = modules::synthesize(&text);
         rename_internal(&mut statements);

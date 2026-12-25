@@ -3145,6 +3145,13 @@ fn web_workers_run_scripts() {
 
 /// The expected output is Node's.
 #[test]
+fn a_created_require_finds_what_require_does() {
+    let output = vela().arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/created_require/main.mjs")).output().unwrap();
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), include_str!("fixtures/created_require.txt"));
+}
+
+/// The expected output is Node's.
+#[test]
 fn ports_not_in_a_message_arrive_with_it() {
     let output = vela().arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/worker_unnamed_ports.cjs")).output().unwrap();
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "[ 2, true ]\nexit 0\n");

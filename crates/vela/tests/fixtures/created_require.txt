@@ -1,0 +1,2 @@
+imported required index.cjs
+the other the other own other/node_modules/one/index.mjs
