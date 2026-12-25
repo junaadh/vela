@@ -11336,19 +11336,26 @@ impl<'a> Builder<'a> {
             .take()
             .unwrap_or_else(|| "<anonymous>".into());
         // Its private names: a new symbol each per evaluation of the class (`%#x`).
-        let mut private_names: Vec<String> = Vec::new();
+        // A method's or accessor's says whose it is too, for the error where an object is not.
+        let mut private_names: Vec<(String, String)> = Vec::new();
         for member in &class.body {
-            let name = match member {
-                ast::ClassMember::PrivateProp(prop) => &prop.key.name,
-                ast::ClassMember::PrivateMethod(method) => &method.key.name,
+            let (name, owner) = match member {
+                ast::ClassMember::PrivateProp(prop) => (&prop.key.name, String::new()),
+                ast::ClassMember::PrivateMethod(method) => {
+                    let class = inner_name.map(|name| name.sym.as_str());
+                    (&method.key.name, match method.is_static {
+                        true => format!("\0class {}", class.unwrap_or(".")),
+                        false => format!("\0an instance of class {}", class.unwrap_or("anonymous")),
+                    })
+                }
                 _ => continue,
             };
-            if !private_names.iter().any(|known| known == name.as_str()) {
-                private_names.push(name.to_string());
+            if !private_names.iter().any(|(known, _)| known == name.as_str()) {
+                private_names.push((name.to_string(), owner));
             }
         }
-        for name in &private_names {
-            let description = self.emit(Op::ConstString(units(&format!("#{name}"))));
+        for (name, owner) in &private_names {
+            let description = self.emit(Op::ConstString(units(&format!("#{name}{owner}"))));
             let symbol = self.emit(Op::Native {
                 name: "newPrivateSymbol".into(),
                 args: vec![description],

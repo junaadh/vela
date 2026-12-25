@@ -6809,8 +6809,35 @@ impl Heap {
 
     /// The description of symbol `name` (`#x` for a private one), for error messages.
     fn private_name(&mut self, pool: Pool<'_>, name: Val) -> String {
+        self.private_label(pool, name).0
+    }
+
+    /// The name of a private member, and what has it when that is a method or an accessor:
+    /// `class A`, or `an instance of class A`. The compiler writes both in the description.
+    fn private_label(&mut self, pool: Pool<'_>, name: Val) -> (String, Option<String>) {
         let description = self.symbol_description(name);
-        self.to_units(pool, description).map(|units| String::from_utf16_lossy(&units)).unwrap_or_default()
+        let text = self.to_units(pool, description).map(|units| String::from_utf16_lossy(&units)).unwrap_or_default();
+        match text.split_once('\0') {
+            Some((name, owner)) => (name.into(), Some(owner.into())),
+            None => (text, None),
+        }
+    }
+
+    /// The error of `target.#x` where `target` does not have it: V8 checks the brand of the
+    /// class for a method or an accessor, and reports that check.
+    fn private_missing(&mut self, pool: Pool<'_>, target: Val, name: Val, write: bool) -> RunError {
+        let (name, owner) = self.private_label(pool, name);
+        Self::private_error(match (owner, nullish(target)) {
+            (Some(owner), None) => format!("Receiver must be {owner}"),
+            (Some(owner), Some(target)) => match owner.strip_prefix("an instance of class ") {
+                Some(class) => format!("Cannot read properties of {target} (reading '{class}')"),
+                None => format!("Receiver must be {owner}"),
+            },
+            (None, Some(target)) if write => format!("Cannot set properties of {target} (setting '{name}')"),
+            (None, Some(target)) => format!("Cannot read properties of {target} (reading '{name}')"),
+            (None, None) if write => format!("Cannot write private member {name} to an object whose class did not declare it"),
+            (None, None) => format!("Cannot read private member {name} from an object whose class did not declare it"),
+        })
     }
 
     /// A `TypeError` about a private member.
@@ -6874,11 +6901,7 @@ impl Heap {
     /// getter returns; a `TypeError` when `target` does not have it.
     pub(crate) fn private_get(&mut self, pool: Pool<'_>, target: Val, name: Val) -> Result<Val, RunError> {
         let Some((holder, slot, flags)) = self.private_own(pool, target, name)? else {
-            let name = self.private_name(pool, name);
-            return Err(Self::private_error(match nullish(target) {
-                Some(target) => format!("Cannot read properties of {target} (reading '{name}')"),
-                None => format!("Cannot read private member {name} from an object whose class did not declare it"),
-            }));
+            return Err(self.private_missing(pool, target, name, false));
         };
         let value = self.slots.data[(self.object(holder)?.start + slot) as usize];
         if flags & shape::ACCESSOR == 0 {
@@ -6896,11 +6919,7 @@ impl Heap {
     /// `TypeError` for a method, an accessor without a setter, or a member `target` lacks.
     pub(crate) fn private_set(&mut self, pool: Pool<'_>, target: Val, name: Val, value: Val) -> Result<(), RunError> {
         let Some((holder, slot, flags)) = self.private_own(pool, target, name)? else {
-            let name = self.private_name(pool, name);
-            return Err(Self::private_error(match nullish(target) {
-                Some(target) => format!("Cannot set properties of {target} (setting '{name}')"),
-                None => format!("Cannot write private member {name} to an object whose class did not declare it"),
-            }));
+            return Err(self.private_missing(pool, target, name, true));
         };
         let at = (self.object(holder)?.start + slot) as usize;
         if flags & shape::ACCESSOR != 0 {

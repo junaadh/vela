@@ -1,0 +1,80 @@
+f obj TypeError Cannot read private member #f from an object whose class did not declare it
+f null TypeError Cannot read properties of null (reading '#f')
+f undef TypeError Cannot read properties of undefined (reading '#f')
+f num TypeError Cannot read private member #f from an object whose class did not declare it
+f own 1
+m obj TypeError Receiver must be an instance of class A
+m null TypeError Cannot read properties of null (reading 'A')
+m undef TypeError Cannot read properties of undefined (reading 'A')
+m num TypeError Receiver must be an instance of class A
+m own 1
+mr obj TypeError Receiver must be an instance of class A
+mr null TypeError Cannot read properties of null (reading 'A')
+mr undef TypeError Cannot read properties of undefined (reading 'A')
+mr num TypeError Receiver must be an instance of class A
+mr own [Function: #m]
+g obj TypeError Receiver must be an instance of class A
+g null TypeError Cannot read properties of null (reading 'A')
+g undef TypeError Cannot read properties of undefined (reading 'A')
+g num TypeError Receiver must be an instance of class A
+g own 2
+s obj TypeError Receiver must be an instance of class A
+s null TypeError Cannot read properties of null (reading 'A')
+s undef TypeError Cannot read properties of undefined (reading 'A')
+s num TypeError Receiver must be an instance of class A
+s own undefined
+mw obj TypeError Receiver must be an instance of class A
+mw null TypeError Cannot read properties of null (reading 'A')
+mw undef TypeError Cannot read properties of undefined (reading 'A')
+mw num TypeError Receiver must be an instance of class A
+mw own TypeError Private method '#m' is not writable
+gw obj TypeError Receiver must be an instance of class A
+gw null TypeError Cannot read properties of null (reading 'A')
+gw undef TypeError Cannot read properties of undefined (reading 'A')
+gw num TypeError Receiver must be an instance of class A
+gw own TypeError '#g' was defined without a setter
+sr obj TypeError Receiver must be an instance of class A
+sr null TypeError Cannot read properties of null (reading 'A')
+sr undef TypeError Cannot read properties of undefined (reading 'A')
+sr num TypeError Receiver must be an instance of class A
+sr own TypeError '#s' was defined without a getter
+sm obj TypeError Receiver must be class A
+sm null TypeError Receiver must be class A
+sm undef TypeError Receiver must be class A
+sm num TypeError Receiver must be class A
+sm own 3
+sg obj TypeError Receiver must be class A
+sg null TypeError Receiver must be class A
+sg undef TypeError Receiver must be class A
+sg num TypeError Receiver must be class A
+sg own 4
+sf obj TypeError Cannot read private member #sf from an object whose class did not declare it
+sf null TypeError Cannot read properties of null (reading '#sf')
+sf undef TypeError Cannot read properties of undefined (reading '#sf')
+sf num TypeError Cannot read private member #sf from an object whose class did not declare it
+sf own 5
+fw obj TypeError Cannot write private member #f to an object whose class did not declare it
+fw null TypeError Cannot set properties of null (setting '#f')
+fw undef TypeError Cannot set properties of undefined (setting '#f')
+fw num TypeError Cannot write private member #f to an object whose class did not declare it
+fw own undefined
+swf obj TypeError Cannot write private member #sf to an object whose class did not declare it
+swf null TypeError Cannot set properties of null (setting '#sf')
+swf undef TypeError Cannot set properties of undefined (setting '#sf')
+swf num TypeError Cannot write private member #sf to an object whose class did not declare it
+swf own undefined
+smw obj TypeError Receiver must be class A
+smw null TypeError Receiver must be class A
+smw undef TypeError Receiver must be class A
+smw num TypeError Receiver must be class A
+smw own TypeError Private method '#sm' is not writable
+inc obj TypeError Receiver must be an instance of class A
+inc null TypeError Cannot read properties of null (reading 'A')
+inc undef TypeError Cannot read properties of undefined (reading 'A')
+inc num TypeError Receiver must be an instance of class A
+inc own TypeError '#g' was defined without a setter
+B TypeError Receiver must be class .
+E TypeError Receiver must be an instance of class anonymous
+J TypeError Receiver must be an instance of class K
+D TypeError Receiver must be an instance of class D
+o TypeError Receiver must be an instance of class anonymous
