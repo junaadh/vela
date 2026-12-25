@@ -2775,3 +2775,10 @@ fn errors_of_eval_code_say_where_it_is() {
 fn parameters_have_a_scope_of_their_own() {
     fixture_agrees("parameter_scopes", include_str!("fixtures/parameter_scopes.txt"));
 }
+
+/// What runs, by its id, trigger and resource: scopes of callbacks and of `AsyncResource`,
+/// one in the other, and after an error nobody caught. The expected output is Node's.
+#[test]
+fn async_scopes_nest_and_end_as_in_node() {
+    fixture_agrees("async_scopes", include_str!("fixtures/async_scopes.txt"));
+}

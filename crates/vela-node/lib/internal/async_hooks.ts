@@ -47,12 +47,18 @@ const destroySymbol: unique symbol = Symbol('destroy') as typeof destroySymbol;
 const promiseResolveSymbol: unique symbol = Symbol('promiseResolve') as typeof promiseResolveSymbol;
 
 let nextAsyncId = 2;
-const asyncIdStack: number[] = [1];
-const triggerIdStack: number[] = [0];
-// Node's `execution_async_resources`: the resource of each entry of the stacks.
+
+/** What runs: an entry of Node's `async_ids_stack` and `execution_async_resources`. */
+interface Running {
+  readonly asyncId: number;
+  readonly triggerId: number;
+  readonly resource: object;
+}
+
 const topLevelResource = {};
-const resourceStack: object[] = [topLevelResource];
-// Where the top entry is; what is above it is left from before.
+const topLevel: Running = { asyncId: 1, triggerId: 0, resource: topLevelResource };
+const running: Running[] = [topLevel];
+// Where the top entry is; those above it are `topLevel`, to keep nothing alive.
 let depth = 0;
 // A callback can enable or disable hooks. Keep each dispatch on its original snapshot.
 let activeHooks: AsyncHook[] = [];
@@ -60,29 +66,24 @@ let activeHooks: AsyncHook[] = [];
 const resourceById: Map<number, object> = new SafeMap();
 
 function executionAsyncId(): number {
-  return asyncIdStack[depth];
+  return running[depth].asyncId;
 }
 
 function triggerAsyncId(): number {
-  return triggerIdStack[depth];
+  return running[depth].triggerId;
 }
 
 function executionAsyncResource(): object {
-  return resourceStack[depth];
+  return running[depth].resource;
 }
 
-function pushAsyncContext(asyncId: number, triggerId: number, resource: object): void {
-  depth++;
-  asyncIdStack[depth] = asyncId;
-  triggerIdStack[depth] = triggerId;
-  resourceStack[depth] = resource;
+function pushAsyncContext(entry: Running): void {
+  running[++depth] = entry;
 }
 
 function popAsyncContext(): void {
-  // An uncaught exception emptied the stacks meanwhile.
-  if (depth === 0) return;
-  resourceStack[depth] = topLevelResource;
-  depth--;
+  // An uncaught exception emptied the stack meanwhile.
+  if (depth !== 0) running[depth--] = topLevel;
 }
 
 function emitInit(asyncId: number, type: string, triggerId: number, resource: object): void {
@@ -218,8 +219,7 @@ let alsActive = false;
 function onPromiseBefore(promise: object): void {
   const id = promiseIds.get(promise);
   if (id === undefined) return;
-  const triggerId = promiseTriggers.get(promise) ?? id;
-  pushAsyncContext(id, triggerId, promise);
+  pushAsyncContext({ asyncId: id, triggerId: promiseTriggers.get(promise) ?? id, resource: promise });
   emitBefore(id);
 }
 
@@ -267,7 +267,11 @@ function syncTimerAsyncHooks(): void {
         const prevCtx = setAsyncContext(ctx);
         const hasHooks = activeHooks.length > 0 && asyncId !== 0;
         if (hasHooks) {
-          pushAsyncContext(asyncId, triggerAsyncId, resourceById.get(asyncId) ?? topLevelResource);
+          pushAsyncContext({
+            asyncId,
+            triggerId: triggerAsyncId,
+            resource: resourceById.get(asyncId) ?? topLevelResource,
+          });
           emitBefore(asyncId);
         }
         // As Node's InternalCallbackScope: an error that escapes the callback reaches the
@@ -294,17 +298,13 @@ function syncTimerAsyncHooks(): void {
 }
 
 /** What an addon's callbacks run in: Node's `AsyncResource` and `AsyncContext` (src/node_api.cc). */
-interface NativeResource {
-  readonly asyncId: number;
-  readonly triggerId: number;
-  readonly resource: object;
+interface NativeResource extends Running {
   /** The storages' values where it was made. */
   readonly context: unknown;
 }
 
 // Node's `InternalCallbackScope`s (src/api/callback.cc) that are open.
-// Of each its id, and the storages' values to go back to.
-const nativeScopeIds: number[] = [];
+// Of each the storages' values to go back to; what it runs is among `running`.
 const nativeScopeContexts: unknown[] = [];
 let nativeScopeCount = 0;
 
@@ -323,34 +323,26 @@ function destroyNativeResource(made: NativeResource): void {
  * `napi_make_callback` on `receiver` they are those of `made`, which may be none at all.
  */
 function enterNativeScope(made: NativeResource | undefined, receiver: object | undefined): void {
+  const entry = made ?? { asyncId: 0, triggerId: 0, resource: receiver ?? topLevelResource, context: undefined };
   // `pushAsyncContext`, written out: this runs for every callback of the event loop.
-  const at = ++depth;
-  let asyncId = 0;
-  if (made === undefined) {
-    asyncIdStack[at] = 0;
-    triggerIdStack[at] = 0;
-    resourceStack[at] = receiver ?? topLevelResource;
-  } else {
-    asyncId = made.asyncId;
-    asyncIdStack[at] = asyncId;
-    triggerIdStack[at] = made.triggerId;
-    resourceStack[at] = made.resource;
-  }
-  nativeScopeIds[nativeScopeCount] = asyncId;
+  running[++depth] = entry;
   // Without a storage there are no values.
   if (alsActive) {
     nativeScopeContexts[nativeScopeCount] =
       setAsyncContext(made === undefined || receiver === undefined ? undefined : made.context);
   }
   nativeScopeCount++;
-  if (asyncId !== 0 && activeHooks.length > 0) emitBefore(asyncId);
+  if (activeHooks.length > 0 && entry.asyncId !== 0) emitBefore(entry.asyncId);
 }
 
 function leaveNativeScope(failed: boolean): void {
   if (nativeScopeCount === 0) return;
-  const asyncId = nativeScopeIds[--nativeScopeCount];
-  if (!failed && asyncId !== 0 && activeHooks.length > 0) emitAfter(asyncId);
-  if (depth !== 0) resourceStack[depth--] = topLevelResource;
+  nativeScopeCount--;
+  if (activeHooks.length > 0 && !failed) {
+    const { asyncId } = running[depth];
+    if (asyncId !== 0) emitAfter(asyncId);
+  }
+  if (depth !== 0) running[depth--] = topLevel;
   if (alsActive) {
     setAsyncContext(nativeScopeContexts[nativeScopeCount]);
     nativeScopeContexts[nativeScopeCount] = undefined;
@@ -369,13 +361,18 @@ function failNativeScope(): void {
 // The end of `createOnGlobalUncaughtException` (lib/internal/process/execution.js): the
 // `after` hooks of all that ran. An addon's scopes then close, and tell it once more.
 internalBinding('vela_loop').setUncaughtHandledHook(function uncaughtHandled(): void {
+  const scopes: Running[] = [];
+  for (let i = 1; i <= depth; i++) {
+    if ('context' in running[i]) ArrayPrototypePush(scopes, running[i]);
+  }
   while (depth > 0) {
     const asyncId = executionAsyncId();
     if (asyncId !== 0) emitAfter(asyncId);
     popAsyncContext();
   }
   while (nativeScopeCount > 0) {
-    const asyncId = nativeScopeIds[--nativeScopeCount];
+    // Fewer than those that ran: the ones that failed are closed.
+    const { asyncId } = scopes[--nativeScopeCount];
     nativeScopeContexts[nativeScopeCount] = undefined;
     if (asyncId !== 0) emitAfter(asyncId);
   }
@@ -453,8 +450,7 @@ interface AsyncResourceOptions {
 }
 
 class AsyncResource {
-  #asyncId: number;
-  #triggerAsyncId: number;
+  #running: Running;
   #destroyable: Destroyable | undefined = undefined;
   #asyncContext: unknown;
 
@@ -488,8 +484,7 @@ class AsyncResource {
     }
 
     const id = nextAsyncId++;
-    this.#asyncId = id;
-    this.#triggerAsyncId = triggerId;
+    this.#running = { asyncId: id, triggerId, resource: this };
     this.#asyncContext = getAsyncContext();
     emitInit(id, type, triggerId, this);
     if (!requireManualDestroy && destroyHooksExist()) {
@@ -503,9 +498,8 @@ class AsyncResource {
     thisArg?: This,
     ...args: Args
   ): Result {
-    const id = this.#asyncId;
-    const triggerId = this.#triggerAsyncId;
-    pushAsyncContext(id, triggerId, this);
+    const id = this.#running.asyncId;
+    pushAsyncContext(this.#running);
     emitBefore(id);
     const prevContext = setAsyncContext(this.#asyncContext);
     try {
@@ -545,16 +539,16 @@ class AsyncResource {
 
   emitDestroy(): this {
     if (this.#destroyable !== undefined) this.#destroyable.destroyed = true;
-    emitDestroy(this.#asyncId);
+    emitDestroy(this.#running.asyncId);
     return this;
   }
 
   asyncId(): number {
-    return this.#asyncId;
+    return this.#running.asyncId;
   }
 
   triggerAsyncId(): number {
-    return this.#triggerAsyncId;
+    return this.#running.triggerId;
   }
 }
 
@@ -790,7 +784,7 @@ const symbols: {
 let defaultTriggerAsyncId = -1;
 
 function getDefaultTriggerAsyncId(): number {
-  return defaultTriggerAsyncId < 0 ? asyncIdStack[depth] : defaultTriggerAsyncId;
+  return defaultTriggerAsyncId < 0 ? running[depth].asyncId : defaultTriggerAsyncId;
 }
 
 /** The id `object` has as a resource, given to it when it has none. */
