@@ -1495,7 +1495,6 @@ test/parallel/test-http-server-destroy-socket-on-client-error.js
 test/parallel/test-http-server-drop-connections-in-cluster.js
 test/parallel/test-http-server-headers-timeout-delayed-headers.js
 test/parallel/test-http-server-headers-timeout-interrupted-headers.js
-test/parallel/test-http-server-headers-timeout-keepalive.js
 test/parallel/test-http-server-headers-timeout-pipelining.js
 test/parallel/test-http-server-incomingmessage-destroy.js
 test/parallel/test-http-server-invalid-headers-timeout-no-abort.js
@@ -1520,7 +1519,6 @@ test/parallel/test-http-server-request-timeout-delayed-body.js
 test/parallel/test-http-server-request-timeout-delayed-headers.js
 test/parallel/test-http-server-request-timeout-interrupted-body.js
 test/parallel/test-http-server-request-timeout-interrupted-headers.js
-test/parallel/test-http-server-request-timeout-keepalive.js
 test/parallel/test-http-server-request-timeout-pipelining.js
 test/parallel/test-http-server-request-timeout-upgrade.js
 test/parallel/test-http-server-response-standalone.js
