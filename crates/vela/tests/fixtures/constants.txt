@@ -1,0 +1,26 @@
+86401 6.5 1 -1 0.30000000000000004 0.3333333333333333 1024 9007199254740992
+-1 1 5 -6 3 0 -0 -0 -0 Infinity -Infinity NaN Infinity 0
+false false false -Infinity Infinity
+8 -2147483648 1 2 -2147483648 -1 15 4294967295 0 1 -1 -559939584 1 -1 -2147483648 60 6 0
+true true false false true false true true true true false true
+true false true false false true false true false true 2 12 false
+ab a1 1a 3a12 n0 n1.5 n1e+21 n1000000000000000 n-7 ntrue 2 abcde
+number2 number NaN -3 10 9 6 3n -1n
+false true or and
+[ 'x!?.2', undefined, 'yes', 'no', true, false, 'null' ]
+out
+4
+2 2 { value: 'done', done: true }
+thrown 33:38
+3
+135 18
+two
+{ '3': 'key', ab: 'text' } 30 e
+SyntaxError if (false) { let a; let a; }
+SyntaxError if (false) { break; }
+SyntaxError "use strict"; if (false) { delete x; }
+SyntaxError false ? #x : 1
+SyntaxError if (false) { const c; }
+SyntaxError if (true) {} else { 1 = 2; }
+undefined 6 undefined 7 2
+async 2

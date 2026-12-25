@@ -12,6 +12,7 @@ use swc_ecma_parser::{Syntax, parse_file_as_module};
 
 mod apart;
 mod commonjs;
+mod constant;
 mod jsdoc;
 mod late;
 mod packages;
@@ -29,6 +30,7 @@ mod versions;
 pub mod target;
 mod typescript;
 use names::{NameId, NameMap, NameSet, Names, THIS};
+use constant::Constant;
 use vela_ir::*;
 
 pub use lint::{Diagnostic, Level, LintConfig};
@@ -6190,6 +6192,8 @@ struct Builder<'a> {
     /// Typed copy: the copies diverged, so the typed copy is discarded. Plain copy: they
     /// would (see `try_statement`).
     broken: bool,
+    /// A branch had only one way to go, so some of the blocks may be unreachable.
+    decided: bool,
     /// Closure bodies are compiled by the first pass over a function only.
     compile_children: bool,
     /// Enclosing loops and `switch`es, innermost last: where `break` and `continue` go.
@@ -6458,6 +6462,7 @@ fn compile_function<'a>(
             merge_into_predecessor(&mut generic.blocks, resume);
         }
     }
+    generic.decided |= fast.decided;
     Ok(generic.into_functions(fast.blocks, fast.slots))
 }
 
@@ -6509,6 +6514,28 @@ fn literal_cases(statement: &ast::SwitchStmt) -> Option<Vec<(usize, Case)>> {
         }));
     }
     (cases.len() >= TABLE_CASES).then_some(cases)
+}
+
+/// Drops the blocks nothing leads to from the first one. What they hold was compiled all the
+/// same: an error in it is one wherever it stands.
+fn drop_unreachable(blocks: &mut Vec<Block>, type_slots: &mut Vec<TypeSlot>) {
+    let places: HashMap<BlockId, usize> = blocks.iter().enumerate().map(|(at, block)| (block.id, at)).collect();
+    let mut reached = vec![false; blocks.len()];
+    let mut next = vec![0];
+    while let Some(at) = next.pop() {
+        if std::mem::replace(&mut reached[at], true) {
+            continue;
+        }
+        let block = &blocks[at];
+        let handlers = block.instructions.iter().filter_map(|instruction| match instruction.op {
+            Op::TryEnter(handler, _) => Some(handler),
+            _ => None,
+        });
+        next.extend(block.terminator.targets().map(|target| target.block).chain(handlers).map(|id| places[&id]));
+    }
+    type_slots.retain(|slot| reached[places[&slot.block]]);
+    let mut reached = reached.into_iter();
+    blocks.retain(|_| reached.next().expect("one a block"));
 }
 
 /// Undoes the split at a resume point no guard jumps to. The split passes every live value
@@ -6598,6 +6625,7 @@ impl<'a> Builder<'a> {
             typed_slots: 0,
             typeable: Vec::new(),
             broken: false,
+            decided: false,
             compile_children: true,
             loops: vec![],
             pending_labels: vec![],
@@ -6671,6 +6699,17 @@ impl<'a> Builder<'a> {
     }
 
     fn seal(&mut self, terminator: Terminator) {
+        let terminator = match terminator {
+            // `if (false)`, `while (true)`: there is only one way.
+            Terminator::Branch { condition, on_true, on_false }
+                if let Some(&Instruction { dst, op: Op::ConstBoolean(value), .. }) = self.current.instructions.last()
+                    && dst == condition =>
+            {
+                self.decided = true;
+                Terminator::Jump(if value { on_true } else { on_false })
+            }
+            terminator => terminator,
+        };
         self.blocks.push(Block {
             id: self.current.id,
             params: std::mem::take(&mut self.current.params),
@@ -6737,8 +6776,11 @@ impl<'a> Builder<'a> {
     }
 
     /// The generic copy's function, with the typed copy's blocks placed first as the entry.
-    fn into_functions(mut self, mut fast: Vec<Block>, type_slots: Vec<TypeSlot>) -> Vec<Function> {
+    fn into_functions(mut self, mut fast: Vec<Block>, mut type_slots: Vec<TypeSlot>) -> Vec<Function> {
         fast.append(&mut self.blocks);
+        if self.decided {
+            drop_unreachable(&mut fast, &mut type_slots);
+        }
         let (file, shown, display) = self.context.place_of(&self.name, self.display, &self.meta);
         let source = self.context.text_of(&self.meta);
         self.children.push(Function {
@@ -7885,6 +7927,11 @@ impl<'a> Builder<'a> {
 
     /// `&&`, `||` and `!` become jumps: no boolean is made just to be tested again.
     fn decide(&mut self, test: &ast::Expr, yes: &mut Way, no: &mut Way) -> Result<()> {
+        if let Some(value) = constant::truth(test) {
+            let value = self.value(Op::ConstBoolean(value), Type::Boolean);
+            self.decide_value(value, yes, no);
+            return Ok(());
+        }
         match test {
             ast::Expr::Paren(inner) => return self.decide(&inner.expr, yes, no),
             ast::Expr::Unary(unary) if unary.op == ast::UnaryOp::Bang => return self.decide(&unary.arg, no, yes),
@@ -12682,6 +12729,14 @@ impl<'a> Builder<'a> {
     fn expr_at(&mut self, expression: &ast::Expr) -> Result<ExprValue> {
         // Consumed only by anonymous functions/arrows/classes or passed through wrappers.
         let inferred = self.inferred_name.take();
+        if let Some(value) = constant::of_operator(expression) {
+            let (op, ty) = match value {
+                Constant::Number(value) => (Op::ConstNumber(value), Type::Number),
+                Constant::Boolean(value) => (Op::ConstBoolean(value), Type::Boolean),
+                Constant::String(units) => (Op::ConstString(units), Type::String),
+            };
+            return Ok(self.value(op, ty));
+        }
         let (op, ty) = match expression {
             ast::Expr::Ident(ident) => self.read(ident)?,
             ast::Expr::Lit(ast::Lit::Num(value)) => (Op::ConstNumber(value.value), Type::Number),

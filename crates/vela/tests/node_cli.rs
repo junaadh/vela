@@ -128,6 +128,12 @@ fn small_functions_are_called_as_in_node() {
     fixture_agrees("small_functions", include_str!("fixtures/small_functions.txt"));
 }
 
+/// Operators over constants, and branches they decide.
+#[test]
+fn constants_are_worked_out_as_in_node() {
+    fixture_agrees("constants", include_str!("fixtures/constants.txt"));
+}
+
 /// `?.` in every place, and what `(o.f)()` is called with.
 #[test]
 fn optional_chains_are_as_in_node() {

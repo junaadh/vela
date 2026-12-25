@@ -72,3 +72,23 @@ fn calls_read_locals_in_place() {
         assert!(line.contains("(r2, r3, r2)"), "{text}");
     }
 }
+
+#[test]
+fn constants_are_made_where_they_are_used() {
+    // A scanner's loop: most rounds come to one case, so the others' constants stay there.
+    let cases: String = (0..30).map(|n| format!("case {n}: t += k(c, {}); if (c > {}) return {n}; break; ", 1000 + n, 2000 + n)).collect();
+    let text = bytecode(&format!("function run(k) {{ let t = 0; while (true) {{ const c = k(t); switch (c) {{ {cases} }} }} }}"));
+    let before = &text[..text.find("switch ").expect("a table")];
+    assert!(before.matches(" int ").count() < 4, "{text}");
+    // A few are made before the loop, each of them once in the typed copy and the generic.
+    let text = bytecode("function run(a, n, f) { for (let i = 0; i < n; i++) { if (a > 70000) f(70000, null); else f(null, 70000, a); } }");
+    let made = |what: &str| text.lines().filter(|line| line.contains(what)).filter(|line| line.contains(" int ") || line.contains(" null ")).count();
+    assert!((1..=2).contains(&made(", 70000")) && made(", 70000") == made(" null "), "{text}");
+}
+
+#[test]
+fn operators_over_constants_are_not_run() {
+    let text = bytecode(r#"function run() { if (1 > 2) { run(60 * 60); } while (!1) run(); return 60 * 60 * 24 + -1 + "s"; }"#);
+    assert_eq!(text.lines().filter(|line| line.starts_with(|c: char| c.is_ascii_digit() || c == ' ')).count(), 2, "{text}");
+    assert!(text.contains("\"86399s\""), "{text}");
+}
