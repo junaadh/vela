@@ -269,7 +269,24 @@ struct Compile {
     loader: node_args::Loader,
 }
 
+/// Whether `error` was a worker's program that does not compile, and its parent was told.
+#[cfg(feature = "node")]
+fn told_parent(error: &Error) -> bool {
+    if !in_worker() {
+        return false;
+    }
+    let name = worker_code().filter(|(_, module)| !module).map(|_| "[worker eval]");
+    let Some(error) = vela::diagnostic::node_error(error.as_ref(), name) else { return false };
+    let stack = if error.placed { error.place + &error.title } else { error.title };
+    let body = serde_json::json!([error.class, error.message, stack, error.code, error.url]);
+    vela_node::tell_uncompiled(&body.to_string()).is_ok()
+}
+
 fn report_error(error: &Error, style: Style) {
+    #[cfg(feature = "node")]
+    if told_parent(error) {
+        return;
+    }
     eprintln!("{}", vela::diagnostic::render(error.as_ref(), style));
 }
 

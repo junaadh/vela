@@ -16,6 +16,7 @@ import {
   FRAME_OUTPUT,
   FRAME_PORT_CLOSE,
   FRAME_PORT_MESSAGE,
+  FRAME_UNCOMPILED,
   FrameSplitter,
   ParentFrames,
   startupNodeOptions,
@@ -67,6 +68,7 @@ const {
   ArrayPrototypeShift,
   ArrayPrototypeUnshift,
   Error,
+  JSONParse,
   JSONStringify,
   Number,
   NumberMAX_SAFE_INTEGER,
@@ -86,6 +88,7 @@ const {
   StringPrototypeTrim,
   Symbol,
   SymbolFor,
+  TypeError,
 } = primordials;
 
 const {
@@ -204,6 +207,18 @@ MessageDeserializer.prototype[kReceiveShared] = function(this: MessageDeserializ
 
 const noHead = Buffer.alloc(0);
 const frameHead = Buffer.alloc(FRAME_HEAD);
+
+/** The error in a `FRAME_UNCOMPILED`. */
+function uncompiledError(body: Buffer): Error {
+  const { 0: name, 1: message, 2: stack, 3: code, 4: url } =
+    JSONParse(body.toString('utf8')) as [name: string, message: string, stack: string, code: string | null, url: string | null];
+  const made: Error & { code?: string; url?: string } =
+    name === 'SyntaxError' ? new SyntaxError(message) : name === 'TypeError' ? new TypeError(message) : new Error(message);
+  made.stack = stack;
+  if (code !== null) made.code = code;
+  if (url !== null) made.url = url;
+  return made;
+}
 
 /** `head` and a value as bytes, cloned as `postMessage` clones: the value, then for each of its shared
  * buffers the number `sendShared` gave, and how many those are. */
@@ -508,8 +523,7 @@ export class Worker extends EventEmitter {
   // What the parent's messages go through.
   #channel: number | null = null;
   #links = new PortLinks(1, () => {}, () => this.#drain());
-  #frames: FrameSplitter | undefined;
-  // The file the worker shares its event loop's times through, until it has opened it,
+  #frames: FrameSplitter | undefined;  // The file the worker shares its event loop's times through, until it has opened it,
   // and the number they are read by.
   #loopFile: string | null = null;
   #loop = 0;
@@ -730,6 +744,11 @@ export class Worker extends EventEmitter {
         else this.emit('message', value);
       } else if (kind === FRAME_ERROR) {
         this.emit('error', deserializeError(body));
+      } else if (kind === FRAME_UNCOMPILED) {
+        // Node's worker is there before it looks at its program.
+        this.#online = true;
+        this.emit('online');
+        this.emit('error', uncompiledError(body));
       }
     });
     this.#frames = frames;
@@ -770,7 +789,7 @@ export class Worker extends EventEmitter {
 
   /** The worker's process is gone, or never came to be. */
   #ended(code: number, errText = ''): void {
-    // One that never came online could not be compiled, and only its report tells.
+    // One that never came online and did not say why: only its report tells.
     const compiled = this.#online;
     this.#exited = true;
     this.#online = false;
@@ -785,9 +804,7 @@ export class Worker extends EventEmitter {
     this.removeAllListeners('message');
     this.removeAllListeners('messageerror');
     if (!compiled && code !== 0 && errText.length > 0 && this.listenerCount('error') > 0) {
-      const text = StringPrototypeTrim(errText);
-      const found = RegExpPrototypeExec(/^(?:error: )?SyntaxError: (.*)/, text);
-      this.emit('error', found === null ? new Error(text) : new SyntaxError(found[1]));
+      this.emit('error', new Error(StringPrototypeTrim(errText)));
     }
     this.emit('exit', code);
     this.removeAllListeners();

@@ -152,20 +152,45 @@ fn compile_error(error: &CompileError, renderer: &Renderer, style: Style) -> Str
     renderer.render(&[group])
 }
 
-/// Node's report of code that does not compile or link, without the frames of its loader.
-fn compile_error_as_node(error: &CompileError) -> String {
-    let (kind, thrown) = crate::node_error(error);
-    let version = crate::NODE_VERSION;
-    if let Some(code) = thrown.code {
-        let url = thrown.url.map(|url| format!(",\n  url: '{url}'")).unwrap_or_default();
-        return format!("\n{:?} [{code}]: {} {{\n  code: '{code}'{url}\n}}\n\nNode.js {version}", kind, thrown.message);
-    }
-    let place = match (&error.text, thrown.range) {
-        (Some(text), Some(range)) => crate::arrow(&error.shown, text, range, Default::default()),
+/// The error Node throws for code that does not compile or link.
+pub struct NodeError {
+    pub class: String,
+    pub message: String,
+    /// The first line of the `stack`: class, code and message.
+    pub title: String,
+    /// The source line and a caret, for code that has a place.
+    pub place: String,
+    /// That is in the error's `stack` too: not for an ES module that does not parse.
+    pub placed: bool,
+    pub code: Option<&'static str>,
+    pub url: Option<String>,
+}
+
+/// What `error` is to a program, when it is one of the compiler's. `name`: what its file is
+/// called, when that is not its path.
+pub fn node_error(error: &(dyn std::error::Error + 'static), name: Option<&str>) -> Option<NodeError> {
+    let error = error.downcast_ref::<CompileError>().or_else(|| error.downcast_ref::<Box<CompileError>>().map(|error| &**error))?;
+    Some(node_error_of(error, name))
+}
+
+fn node_error_of(error: &CompileError, name: Option<&str>) -> NodeError {
+    let (kind, vela_front::Thrown { code, message, range, linking, url, .. }) = crate::node_error(error);
+    let class = format!("{kind:?}");
+    let shown = code.map_or_else(String::new, |code| format!(" [{code}]"));
+    let place = match (&error.text, range) {
+        (Some(text), Some(range)) if code.is_none() => crate::arrow(name.unwrap_or(&error.shown), text, range, Default::default()) + if linking { "" } else { "\n" },
         _ => String::new(),
     };
-    let gap = if thrown.linking { "" } else { "\n" };
-    format!("{place}{gap}{:?}: {}\n\nNode.js {version}", kind, thrown.message)
+    NodeError { title: format!("{class}{shown}: {message}"), placed: linking || error.shown == error.source, place, class, message, code, url }
+}
+
+/// Node's report of code that does not compile or link, without the frames of its loader.
+fn compile_error_as_node(error: &CompileError) -> String {
+    let NodeError { title, place, code, url, .. } = node_error_of(error, None);
+    let gap = if place.is_empty() { "\n" } else { "" };
+    let url = url.map(|url| format!(",\n  url: '{url}'")).unwrap_or_default();
+    let fields = code.map(|code| format!(" {{\n  code: '{code}'{url}\n}}")).unwrap_or_default();
+    format!("{gap}{place}{title}{fields}\n\nNode.js {}", crate::NODE_VERSION)
 }
 
 /// One error as the report shows it.

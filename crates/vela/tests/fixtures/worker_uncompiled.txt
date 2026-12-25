@@ -1,0 +1,30 @@
+online
+syntax.cjs true SyntaxError SyntaxError Unexpected identifier 'c' undefined undefined 1 ""
+<dir>/syntax.cjs:2
+let b c = 2;
+      ^
+
+SyntaxError: Unexpected identifier 'c'
+online
+syntax.mjs true SyntaxError SyntaxError Unexpected identifier 'c' undefined undefined 1 ""
+SyntaxError: Unexpected identifier 'c'
+online
+name.mjs true SyntaxError SyntaxError The requested module './has.mjs' does not provide an export named 'nope' undefined undefined 1 ""
+<url>/name.mjs:1
+import { nope } from './has.mjs';
+         ^^^^
+SyntaxError: The requested module './has.mjs' does not provide an export named 'nope'
+online
+missing.mjs true Error Error Cannot find module '<dir>/nowhere.mjs' imported from <dir>/missing.mjs ERR_MODULE_NOT_FOUND <url>/nowhere.mjs 1 ""
+Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<dir>/nowhere.mjs' imported from <dir>/missing.mjs
+online
+package.mjs true Error Error Cannot find package 'no-such-package' imported from <dir>/package.mjs ERR_MODULE_NOT_FOUND undefined 1 ""
+Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'no-such-package' imported from <dir>/package.mjs
+online
+eval true SyntaxError SyntaxError Unexpected token ')' undefined undefined 1 ""
+[worker eval]:2
+abc)
+   ^
+
+SyntaxError: Unexpected token ')'
+uncaught SyntaxError Unexpected token ')'

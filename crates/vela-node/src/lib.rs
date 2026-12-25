@@ -52,7 +52,7 @@ pub use channel::finish as finish_channels;
 pub use performance::{Milestone, reached};
 pub use process_wrap::send_signal;
 use permission::{Scope, check};
-pub use worker::{take_start, told, with_start};
+pub use worker::{take_start, tell_uncompiled, told, with_start};
 use std::io::Write;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};

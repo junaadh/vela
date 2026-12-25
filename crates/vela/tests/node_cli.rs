@@ -2959,3 +2959,10 @@ fn modules_that_cannot_be_linked_throw_what_nodes_do() {
 fn heap_snapshots_are_in_v8s_format() {
     fixture_agrees("heap_snapshot", include_str!("fixtures/heap_snapshot.txt"));
 }
+
+/// What the parent of a worker hears when the worker's program does not compile. The expected
+/// output is Node's.
+#[test]
+fn a_worker_that_does_not_compile_tells_its_parent() {
+    fixture_agrees("worker_uncompiled", include_str!("fixtures/worker_uncompiled.txt"));
+}

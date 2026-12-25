@@ -67,6 +67,9 @@ export const FRAME_ERROR = 4;
 export const FRAME_PORT_MESSAGE = 5;
 /** That such a port was closed: its number. */
 export const FRAME_PORT_CLOSE = 6;
+/** That a worker's program does not compile: the error's class, message, stack, code and URL, as
+ * JSON (`tell_uncompiled` in Rust). */
+export const FRAME_UNCOMPILED = 7;
 
 /** Set in a worker by `worker_threads`: tells the parent of an uncaught exception. */
 export const workerHooks: { reportError?: (error: unknown) => void } = {};

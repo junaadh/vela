@@ -129,6 +129,17 @@ pub fn told(name: &str) -> Option<String> {
     with_start(|start| start.variables.chunks_exact(2).find(|pair| pair[0] == name).map(|pair| pair[1].clone()))?
 }
 
+/// Tells the parent of this worker, whose program does not compile, of the error: `body` is what
+/// `internal/channel` says of `FRAME_UNCOMPILED`.
+pub fn tell_uncompiled(body: &str) -> io::Result<()> {
+    const UNCOMPILED: u8 = 7;
+    let fd = told("__VELA_CHANNEL_FD").and_then(|fd| fd.parse().ok()).ok_or(io::ErrorKind::NotFound)?;
+    let mut frame = vec![UNCOMPILED];
+    frame.extend(u32::try_from(body.len()).map_err(io::Error::other)?.to_le_bytes());
+    frame.extend(body.as_bytes());
+    crate::channel::post(crate::channel::open(fd)?, &frame)
+}
+
 thread_local! {
     /// In a worker: what it was given.
     static START: RefCell<Option<Start>> = const { RefCell::new(None) };
