@@ -114,6 +114,31 @@ fn strict_code_in_a_sloppy_file_stays_strict() {
     }
 }
 
+/// `"use strict"` after a `#!` line or another directive makes the file strict, small and so large
+/// that its functions are compiled from their text as they are called (prisma's command, whose
+/// `eval` then found no `%callee`). The expected output is Node's.
+#[test]
+fn a_file_is_strict_after_its_first_line() {
+    let code = r#"
+function plain(a) { a = 2; return [this === undefined, arguments[0]]; }
+async function evaluates(a) { const b = eval('var hidden = 1; hidden + 1'); await 0; return [b, typeof hidden]; }
+console.log(...plain(1));
+try { undeclared = 1; } catch (error) { console.log(error.name); }
+evaluates(1).then((result) => console.log(...result), (error) => console.log(error.message));
+"#;
+    let padding = |i| format!("function pad{i}(a) {{ return a + {i} + 'some text to be long enough'; }}\n");
+    let large: String = (0..6000).map(padding).collect();
+    for start in ["#!/usr/bin/env node\n'use strict';", "'a \\' b'; 'use strict';"] {
+        for (name, rest) in [("small", ""), ("large", &*large)] {
+            let path = std::env::temp_dir().join(format!("vela-first-line-{name}-{}.cjs", std::process::id()));
+            std::fs::write(&path, format!("{start}{code}{rest}")).unwrap();
+            let output = vela().arg(&path).output().unwrap();
+            let _ = std::fs::remove_file(&path);
+            assert_eq!(String::from_utf8_lossy(&output.stdout), "true 1\nReferenceError\n2 undefined\n", "{start} {name}: {output:?}");
+        }
+    }
+}
+
 /// The expected output is Node's.
 #[test]
 fn sorting_compares_the_same_pairs() {

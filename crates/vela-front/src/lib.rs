@@ -5611,10 +5611,10 @@ fn opens_strict(source: &Source, body: Span) -> bool {
         .is_some_and(|text| text.get().strip_prefix('{').is_some_and(has_use_strict_directive))
 }
 
-/// Whether `text` starts with a directive prologue that includes `"use strict"`.
+/// Whether `text` starts, after a `#!` line, with a directive prologue that includes `"use strict"`.
 pub(crate) fn has_use_strict_directive(text: &str) -> bool {
     let bytes = text.as_bytes();
-    let mut index = 0;
+    let mut index = if text.starts_with("#!") { text.find(['\n', '\r', '\u{2028}', '\u{2029}']).unwrap_or(text.len()) } else { 0 };
     let skip = |index: &mut usize| {
         while *index < bytes.len() {
             match bytes[*index] {
@@ -5645,10 +5645,8 @@ pub(crate) fn has_use_strict_directive(text: &str) -> bool {
         let start = index + 1;
         index += 1;
         while index < bytes.len() && bytes[index] != quote {
-            if bytes[index] == b'\\' {
-                return false;
-            }
-            index += 1;
+            // Another directive, which this is no more once it has an escape.
+            index += if bytes[index] == b'\\' { 2 } else { 1 };
         }
         if index >= bytes.len() {
             return false;
