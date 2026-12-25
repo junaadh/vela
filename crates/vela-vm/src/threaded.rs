@@ -1161,8 +1161,7 @@ impl Zero for i32 {
 }
 impl Zero for i8 {
     const ZERO: Self = 0;
-}
-impl Zero for [u8; crate::value::MAX_SHORT] {
+}impl Zero for [u8; crate::value::MAX_SHORT] {
     const ZERO: Self = [0; crate::value::MAX_SHORT];
 }
 impl Zero for bool {
@@ -3648,6 +3647,47 @@ handlers! {
     Int { dst, value } => fn op_int(code, pc, cx) {
         check!(dst);
         w!(dst, Val::int(value));
+        next!(pc + 1)
+    }
+    /// With the comparison and the branch after it. A branch backwards runs by itself: it
+    /// spends a step.
+    IntTest { test, dst, a, imm } => fn op_int_test(code, pc, cx) {
+        check!(dst, a);
+        w!(dst, Val::int(imm.into()));
+        let order = match crate::value::Split::of(rb!(a)) {
+            crate::value::Split::Int(i) => crate::load::order::of(i, imm.into()),
+            crate::value::Split::Float => crate::load::order::of(rf!(a), imm.into()),
+            crate::value::Split::Other => next!(pc + 1),
+        };
+        let Some(Insn::Branch { cond, on_true, on_false }) = code.get(pc + 2).map(std::cell::Cell::get) else { next!(pc + 1) };
+        let passes = test & order != 0;
+        w!(cond, Val::bool(passes));
+        let to = crate::load::target(pc + 2, if passes { on_true } else { on_false }.into());
+        if to > pc {
+            next!(to)
+        }
+        next!(pc + 2)
+    }
+    /// With the comparing jump after it, unless that goes backwards.
+    IntJump { test, dst, a, imm } => fn op_int_jump(code, pc, cx) {
+        check!(dst, a);
+        w!(dst, Val::int(imm.into()));
+        let order = match crate::value::Split::of(rb!(a)) {
+            crate::value::Split::Int(i) => crate::load::order::of(i, imm.into()),
+            crate::value::Split::Float => crate::load::order::of(rf!(a), imm.into()),
+            crate::value::Split::Other => next!(pc + 1),
+        };
+        if test & order != 0 {
+            next!(pc + 2)
+        }
+        if let Some(Insn::JumpIfNotLess { target, .. } | Insn::JumpIfNotGreater { target, .. } | Insn::JumpIfNotLessNum { target, .. }) =
+            code.get(pc + 1).map(std::cell::Cell::get)
+        {
+            let to = crate::load::target(pc + 1, target.into());
+            if to > pc {
+                next!(to)
+            }
+        }
         next!(pc + 1)
     }
     /// `value` indexes `program.bigints`.

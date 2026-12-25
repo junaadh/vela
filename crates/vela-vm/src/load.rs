@@ -56,6 +56,12 @@ pub(crate) enum Insn {
     Num { dst: u16, value: u32 },
     /// A number that is an `i32`, in its integer form.
     Int { dst: u16, value: i32 },
+    /// `Int` of `imm`, which the comparison after it compares `a` with and the `Branch`
+    /// after that asks about: does all three when `a` is a number. `test`: which orders of
+    /// `a` and `imm` pass (see [order]). Else just the `Int`, and those run as they are.
+    IntTest { test: i8, dst: u16, a: u16, imm: i16 },
+    /// The same before a `JumpIfNotLess` or its like.
+    IntJump { test: i8, dst: u16, a: u16, imm: i16 },
     /// `dst = a + imm`, `-`, `*` and `%` as their generic forms: the right operand is a
     /// constant that only they read, so it takes no instruction and no register. `typed`:
     /// folded from the number-only form, whose operands are numbers (for the counters).
@@ -292,6 +298,7 @@ impl Insn {
     pub(crate) fn plain(self) -> Insn {
         match self {
             Insn::GetPropGet { dst, site } | Insn::GetPropBranch { dst, site } => Insn::GetProp { dst, site },
+            Insn::IntTest { dst, imm, .. } | Insn::IntJump { dst, imm, .. } => Insn::Int { dst, value: imm.into() },
             other => other,
         }
     }
@@ -341,6 +348,8 @@ impl Insn {
             | Bool { dst, .. }
             | Num { dst, .. }
             | Int { dst, .. }
+            | IntTest { dst, .. }
+            | IntJump { dst, .. }
             | AddImm { dst, .. }
             | SubImm { dst, .. }
             | MulImm { dst, .. }
@@ -1655,7 +1664,7 @@ impl Shift {
                 | TryExit { .. } | ArmSuper {} | Throw { .. } | NewObject { .. } | GetIndex { .. } | SetIndex { .. }
                 | PrivateGet { .. } | PrivateSet { .. } | PrivateAdd { .. } | HasProp { .. } | IterLen { .. } | ArrayNext { .. } | This { .. } | Callee { .. } | Suspend { .. } | Yield { .. }
                 | ResumeMode { .. } | Stack { .. } | NewObjectProto { .. } | MakeClass { .. }
-                | ConstructResult { .. } | InstanceOf { .. } | ArrayPush { .. } | ArrayExtend { .. } | Int { .. }
+                | ConstructResult { .. } | InstanceOf { .. } | ArrayPush { .. } | ArrayExtend { .. } | Int { .. } | IntTest { .. } | IntJump { .. }
                 | NewGenerator { .. } | LastResult { .. } | StepNext { .. } | StepResult { .. } | AddImm { .. } | SubImm { .. } | MulImm { .. } | RemImm { .. } | StrictEqImm { .. } | AddLoop { .. } | IncLoop { .. } => {}
             }
         }
@@ -1986,6 +1995,7 @@ impl<'a> FunctionLowering<'a> {
         latches(&mut self.out.code, entry as usize);
         fused_news(&mut self.out.code, &self.out.operands, entry as usize);
         fused_gets(&mut self.out.code, entry as usize);
+        fused_tests(&mut self.out.code, entry as usize);
         initializer(self.out, entry as usize, self.function.blocks[0].params.len());
         let info = FuncInfo {
             entry,
@@ -3061,6 +3071,48 @@ fn fused_gets(code: &mut [Insn], entry: usize) {
             Insn::Branch { cond, .. } if cond == dst => code[at] = Insn::GetPropBranch { dst, site },
             _ => {}
         }
+    }
+}
+
+/// How two numbers are ordered, a bit each: none is set when one is NaN.
+pub(crate) mod order {
+    pub(crate) const LESS: i8 = 1;
+    pub(crate) const EQUAL: i8 = 2;
+    pub(crate) const GREATER: i8 = 4;
+
+    #[inline(always)]
+    pub(crate) fn of<T: PartialOrd>(a: T, b: T) -> i8 {
+        i8::from(a < b) * LESS | i8::from(a == b) * EQUAL | i8::from(a > b) * GREATER
+    }
+}
+
+/// Marks each small `Int` that is only there to be compared with, right before the comparison
+/// and the jump that depends on it: `ch >= 65` is then one step.
+fn fused_tests(code: &mut [Insn], entry: usize) {
+    use order::{EQUAL, GREATER, LESS};
+    for at in entry..code.len().saturating_sub(1) {
+        let Insn::Int { dst, value } = code[at] else { continue };
+        let Ok(imm) = i16::try_from(value) else { continue };
+        let (passes, result, a, b) = match code[at + 1] {
+            Insn::Less { dst, a, b } | Insn::LessNum { dst, a, b } => (LESS, Some(dst), a, b),
+            Insn::LessEq { dst, a, b } | Insn::LessEqNum { dst, a, b } => (LESS | EQUAL, Some(dst), a, b),
+            Insn::Greater { dst, a, b } => (GREATER, Some(dst), a, b),
+            Insn::GreaterEq { dst, a, b } => (GREATER | EQUAL, Some(dst), a, b),
+            Insn::JumpIfNotLess { a, b, .. } | Insn::JumpIfNotLessNum { a, b, .. } => (LESS, None, a, b),
+            Insn::JumpIfNotGreater { a, b, .. } => (GREATER, None, a, b),
+            _ => continue,
+        };
+        let (a, test) = match (a == dst, b == dst) {
+            (false, true) => (a, passes),
+            // `65 <= ch`: the other way round.
+            (true, false) => (b, passes & EQUAL | (passes & LESS) << 2 | (passes & GREATER) >> 2),
+            _ => continue,
+        };
+        code[at] = match (result, code.get(at + 2)) {
+            (None, _) => Insn::IntJump { test, dst, a, imm },
+            (Some(result), Some(Insn::Branch { cond, .. })) if *cond == result => Insn::IntTest { test, dst, a, imm },
+            _ => continue,
+        };
     }
 }
 

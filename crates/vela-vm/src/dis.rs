@@ -78,7 +78,7 @@ impl Program {
         let first_free = info.locals + info.params;
         let mut constants: HashMap<u32, String> = HashMap::new();
         let mut loads: HashMap<u32, u32> = HashMap::new();
-        for insn in self.code[range].iter().map(std::cell::Cell::get) {
+        for insn in self.code[range].iter().map(|insn| insn.get().plain()) {
             let (dst, text) = match insn {
                 Insn::Undef { dst } => (dst, "undefined".to_owned()),
                 Insn::Null { dst } => (dst, "null".to_owned()),
@@ -158,6 +158,7 @@ impl Line<'_> {
             Bool { dst, value } => op("bool", format!("r{dst}, {value}")),
             Num { dst, value } => op("num", format!("r{dst}, {}", p.nums[value as usize])),
             Int { dst, value } => op("int", format!("r{dst}, {value}")),
+            IntTest { dst, imm, .. } | IntJump { dst, imm, .. } => op("int", format!("r{dst}, {imm}")),
             AddImm { dst, a, imm, .. } => op("add.imm", format!("r{dst}, r{a}, {imm}")),
             SubImm { dst, a, imm, .. } => op("sub.imm", format!("r{dst}, r{a}, {imm}")),
             MulImm { dst, a, imm, .. } => op("mul.imm", format!("r{dst}, r{a}, {imm}")),

@@ -114,6 +114,13 @@ fn strict_code_in_a_sloppy_file_stays_strict() {
     }
 }
 
+/// Comparisons with a constant and what `&&` and `||` make of them, for operands of all kinds:
+/// numbers take one instruction, the rest the ones it stands for. The expected output is Node's.
+#[test]
+fn comparisons_convert_and_combine_as_in_node() {
+    fixture_agrees("comparisons", include_str!("fixtures/comparisons.txt"));
+}
+
 /// The VM does `codePointAt` itself, and leaves the rest to the prelude. The expected output is
 /// Node's.
 #[test]

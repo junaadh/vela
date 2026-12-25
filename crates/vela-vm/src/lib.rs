@@ -8695,6 +8695,7 @@ impl Vm {
                 Insn::Bool { dst, value } => r!(dst) = Val::bool(value),
                 Insn::Num { dst, value } => r!(dst) = Val::num(program.nums[value as usize]),
                 Insn::Int { dst, value } => r!(dst) = Val::int(value),
+                Insn::IntTest { dst, imm, .. } | Insn::IntJump { dst, imm, .. } => r!(dst) = Val::int(imm.into()),
                 Insn::Str { dst, value } => {
                     r!(dst) = program.string_constant(value).ok_or(Fault::StringRange)?;
                 }

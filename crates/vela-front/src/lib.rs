@@ -6000,6 +6000,20 @@ struct OpenBlock {
     instructions: Vec<Instruction>,
 }
 
+/// Whether `expression` always gives `true` or `false`, if anything.
+fn is_boolean(expression: &ast::Expr) -> bool {
+    use ast::BinaryOp::*;
+    match expression.unwrap_parens() {
+        ast::Expr::Unary(unary) => matches!(unary.op, ast::UnaryOp::Bang | ast::UnaryOp::Delete),
+        ast::Expr::Bin(binary) => match binary.op {
+            EqEq | NotEq | EqEqEq | NotEqEq | Lt | LtEq | Gt | GtEq | In | InstanceOf => true,
+            LogicalAnd | LogicalOr => is_boolean(&binary.left) && is_boolean(&binary.right),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// Whether a constant is truthy, and whether it is `null`.
 fn constant(expression: &ast::Expr) -> Option<(bool, bool)> {
     let expression = expression.unwrap_parens();
@@ -9160,12 +9174,38 @@ impl<'a> Builder<'a> {
 
     /// `a && b`, `a || b` and `a ?? b`: `b` is evaluated only when it decides the result.
     fn logical(&mut self, binary: &ast::BinExpr, inferred: Option<String>) -> Result<ExprValue> {
+        if binary.op != ast::BinaryOp::NullishCoalescing && is_boolean(&binary.left) {
+            return self.either(binary, inferred);
+        }
         self.inferred_name = inferred.clone();
+        let kept = self.live.len();
         let left = self.expr(&binary.left)?;
+        // What the left side worked with is not needed on the right.
+        self.live.truncate(kept);
         self.short_circuit(binary.op, left, |this| {
             this.inferred_name = inferred;
             this.expr(&binary.right)
         })
+    }
+
+    /// `a && b` or `a || b` where `a` is `true` or `false`: `a ? b : false`, `a ? true : b`. The
+    /// tests in `a` are then jumps, and the boolean it decides is a constant.
+    fn either(&mut self, binary: &ast::BinExpr, inferred: Option<String>) -> Result<ExprValue> {
+        let and = binary.op == ast::BinaryOp::LogicalAnd;
+        let (yes, no, join) = (self.block(), self.block(), self.block());
+        let mut arms = Vec::new();
+        for (way, truth) in self.branch_on(&binary.left, yes, no)?.into_iter().zip([true, false]) {
+            let kept = way.live.len();
+            self.follow(way);
+            let value = if truth == and {
+                self.inferred_name = inferred.clone();
+                self.expr(&binary.right)?
+            } else {
+                self.value(Op::ConstBoolean(truth), Type::Boolean)
+            };
+            arms.push(self.arm_end(kept, value, join));
+        }
+        Ok(self.join(join, &arms))
     }
 
     /// `x &&= y`, `x ||= y` and `x ??= y`: assigns only when `x && y` (and so on) would

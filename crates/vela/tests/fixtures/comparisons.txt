@@ -1,0 +1,435 @@
+both 0 false 
+both -0 false 
+both 1 false 
+both 47 false 
+both 48 true 
+both 48.5 true 
+both 57 true 
+both 57.5 false 
+both 58 false 
+both -1 false 
+both NaN false 
+both Infinity false 
+both -Infinity false 
+both 2147483648 false 
+both 50 true 
+both  false 
+both a false 
+both object false 
+both undefined false 
+both true false 
+both 50n true 
+both 1180591620717411303424n false 
+both object true 
+both object false 
+both object false 
+both object true v,v
+both object true number,number
+both symbol TypeError Cannot convert a Symbol value to a number at Object.both (comparisons.cjs:5:18)|at Object.<anonymous> (comparisons.cjs:12:101) 
+both object RangeError no at Object.valueOf (comparisons.cjs:2:299)|at Object.both (comparisons.cjs:5:18) 
+out 0 true 
+out -0 true 
+out 1 true 
+out 47 true 
+out 48 false 
+out 48.5 false 
+out 57 false 
+out 57.5 true 
+out 58 true 
+out -1 true 
+out NaN false 
+out Infinity true 
+out -Infinity true 
+out 2147483648 true 
+out 50 false 
+out  true 
+out a false 
+out object true 
+out undefined false 
+out true true 
+out 50n false 
+out 1180591620717411303424n true 
+out object false 
+out object true 
+out object false 
+out object false v,v
+out object false number,number
+out symbol TypeError Cannot convert a Symbol value to a number at Object.out (comparisons.cjs:5:50)|at Object.<anonymous> (comparisons.cjs:12:101) 
+out object RangeError no at Object.valueOf (comparisons.cjs:2:299)|at Object.out (comparisons.cjs:5:50) 
+flipped 0 false 
+flipped -0 false 
+flipped 1 false 
+flipped 47 false 
+flipped 48 true 
+flipped 48.5 true 
+flipped 57 true 
+flipped 57.5 false 
+flipped 58 false 
+flipped -1 false 
+flipped NaN false 
+flipped Infinity false 
+flipped -Infinity false 
+flipped 2147483648 false 
+flipped 50 true 
+flipped  false 
+flipped a false 
+flipped object false 
+flipped undefined false 
+flipped true false 
+flipped 50n true 
+flipped 1180591620717411303424n false 
+flipped object true 
+flipped object false 
+flipped object false 
+flipped object true v,v
+flipped object true number,number
+flipped symbol TypeError Cannot convert a Symbol value to a number at Object.flipped (comparisons.cjs:5:85)|at Object.<anonymous> (comparisons.cjs:12:101) 
+flipped object RangeError no at Object.valueOf (comparisons.cjs:2:299)|at Object.flipped (comparisons.cjs:5:85) 
+strict 0 false 
+strict -0 false 
+strict 1 false 
+strict 47 false 
+strict 48 false 
+strict 48.5 true 
+strict 57 false 
+strict 57.5 false 
+strict 58 false 
+strict -1 false 
+strict NaN false 
+strict Infinity false 
+strict -Infinity false 
+strict 2147483648 false 
+strict 50 true 
+strict  false 
+strict a false 
+strict object false 
+strict undefined false 
+strict true false 
+strict 50n true 
+strict 1180591620717411303424n false 
+strict object true 
+strict object false 
+strict object false 
+strict object true v,v
+strict object true number,number
+strict symbol TypeError Cannot convert a Symbol value to a number at Object.strict (comparisons.cjs:5:120)|at Object.<anonymous> (comparisons.cjs:12:101) 
+strict object RangeError no at Object.valueOf (comparisons.cjs:2:299)|at Object.strict (comparisons.cjs:5:120) 
+not 0 true 
+not -0 true 
+not 1 true 
+not 47 true 
+not 48 false 
+not 48.5 false 
+not 57 false 
+not 57.5 true 
+not 58 true 
+not -1 true 
+not NaN true 
+not Infinity true 
+not -Infinity true 
+not 2147483648 true 
+not 50 false 
+not  true 
+not a true 
+not object true 
+not undefined true 
+not true true 
+not 50n false 
+not 1180591620717411303424n true 
+not object false 
+not object true 
+not object true 
+not object false v,v
+not object false number,number
+not symbol TypeError Cannot convert a Symbol value to a number at Object.not (comparisons.cjs:6:19)|at Object.<anonymous> (comparisons.cjs:12:101) 
+not object RangeError no at Object.valueOf (comparisons.cjs:2:299)|at Object.not (comparisons.cjs:6:19) 
+mixed 0 true 
+mixed -0 true 
+mixed 1 false 
+mixed 47 false 
+mixed 48 true 
+mixed 48.5 true 
+mixed 57 true 
+mixed 57.5 false 
+mixed 58 false 
+mixed -1 false 
+mixed NaN false 
+mixed Infinity false 
+mixed -Infinity true 
+mixed 2147483648 false 
+mixed 50 true 
+mixed  false 
+mixed a false 
+mixed object false 
+mixed undefined false 
+mixed true false 
+mixed 50n true 
+mixed 1180591620717411303424n false 
+mixed object true 
+mixed object false 
+mixed object false 
+mixed object true v,v
+mixed object true number,number
+mixed symbol TypeError Cannot convert a Symbol value to a number at Object.mixed (comparisons.cjs:6:58)|at Object.<anonymous> (comparisons.cjs:12:101) 
+mixed object RangeError no at Object.valueOf (comparisons.cjs:2:299)|at Object.mixed (comparisons.cjs:6:58) 
+value 0 false,false,false 
+value -0 false,false,false 
+value 1 false,false,true 
+value 47 false,false,false 
+value 48 true,true,true 
+value 48.5 true,true,true 
+value 57 true,true,true 
+value 57.5 true,true,true 
+value 58 true,true,true 
+value -1 false,false,false 
+value NaN false,false,false 
+value Infinity true,true,true 
+value -Infinity false,false,false 
+value 2147483648 true,true,true 
+value 50 true,true,true 
+value  false,false,false 
+value a false,false,false 
+value object false,false,false 
+value undefined false,false,false 
+value true false,false,false 
+value 50n true,true,true 
+value 1180591620717411303424n true,true,true 
+value object true,true,true 
+value object false,false,false 
+value object false,false,false 
+value object true,true,true v
+value object true,true,true number
+value symbol TypeError Cannot convert a Symbol value to a number at Object.value (comparisons.cjs:6:126)|at Object.<anonymous> (comparisons.cjs:12:101) 
+value object RangeError no at Object.valueOf (comparisons.cjs:2:299)|at Object.value (comparisons.cjs:6:126) 
+chosen 0 less 
+chosen -0 less 
+chosen 1 less 
+chosen 47 less 
+chosen 48 same 
+chosen 48.5 more 
+chosen 57 more 
+chosen 57.5 more 
+chosen 58 more 
+chosen -1 less 
+chosen NaN none 
+chosen Infinity more 
+chosen -Infinity less 
+chosen 2147483648 more 
+chosen 50 more 
+chosen  less 
+chosen a none 
+chosen object less 
+chosen undefined none 
+chosen true less 
+chosen 50n more 
+chosen 1180591620717411303424n more 
+chosen object more 
+chosen object less 
+chosen object none 
+chosen object more v
+chosen object more number
+chosen symbol TypeError Cannot convert a Symbol value to a number at Object.chosen (comparisons.cjs:7:20)|at Object.<anonymous> (comparisons.cjs:12:101) 
+chosen object RangeError no at Object.valueOf (comparisons.cjs:2:299)|at Object.chosen (comparisons.cjs:7:20) 
+kept 0 48,false 
+kept -0 48,false 
+kept 1 48,false 
+kept 47 48,false 
+kept 48 true,48 
+kept 48.5 true,48 
+kept 57 true,48 
+kept 57.5 true,48 
+kept 58 true,48 
+kept -1 48,false 
+kept NaN 48,false 
+kept Infinity true,48 
+kept -Infinity 48,false 
+kept 2147483648 true,48 
+kept 50 true,48 
+kept  48,false 
+kept a 48,false 
+kept object 48,false 
+kept undefined 48,false 
+kept true 48,false 
+kept 50n true,48 
+kept 1180591620717411303424n true,48 
+kept object true,48 
+kept object 48,false 
+kept object 48,false 
+kept object true,48 v
+kept object true,48 number
+kept symbol TypeError Cannot convert a Symbol value to a number at Object.kept (comparisons.cjs:7:108)|at Object.<anonymous> (comparisons.cjs:12:101) 
+kept object RangeError no at Object.valueOf (comparisons.cjs:2:299)|at Object.kept (comparisons.cjs:7:108) 
+loop 0 1 
+loop -0 1 
+loop 1 1 
+loop 47 2 
+loop 48 2 
+loop 48.5 2 
+loop 57 2 
+loop 57.5 2 
+loop 58 2 
+loop -1 1 
+loop NaN 1 
+loop Infinity 2 
+loop -Infinity 1 
+loop 2147483648 2 
+loop 50 2 
+loop  2 
+loop a 2 
+loop object 2 
+loop undefined 2 
+loop true 2 
+loop 50n 2 
+loop 1180591620717411303424n 2 
+loop object 2 
+loop object 2 
+loop object 2 
+loop object 2 
+loop object 2 
+loop symbol 2 
+loop object 2 
+assigned 0 false,false 
+assigned -0 false,false 
+assigned 1 false,false 
+assigned 47 false,false 
+assigned 48 true,true 
+assigned 48.5 true,true 
+assigned 57 true,true 
+assigned 57.5 true,true 
+assigned 58 true,true 
+assigned -1 false,false 
+assigned NaN false,false 
+assigned Infinity true,true 
+assigned -Infinity false,false 
+assigned 2147483648 true,true 
+assigned 50 true,true 
+assigned  false,false 
+assigned a false,false 
+assigned object false,false 
+assigned undefined false,false 
+assigned true false,false 
+assigned 50n true,true 
+assigned 1180591620717411303424n true,true 
+assigned object true,true 
+assigned object false,false 
+assigned object false,false 
+assigned object true,true v
+assigned object true,true number
+assigned symbol TypeError Cannot convert a Symbol value to a number at Object.assigned (comparisons.cjs:9:46)|at Object.<anonymous> (comparisons.cjs:12:101) 
+assigned object RangeError no at Object.valueOf (comparisons.cjs:2:299)|at Object.assigned (comparisons.cjs:9:46) 
+large 0 false 
+large -0 false 
+large 1 false 
+large 47 false 
+large 48 false 
+large 48.5 false 
+large 57 false 
+large 57.5 false 
+large 58 false 
+large -1 false 
+large NaN false 
+large Infinity true 
+large -Infinity true 
+large 2147483648 true 
+large 50 false 
+large  false 
+large a false 
+large object false 
+large undefined false 
+large true false 
+large 50n false 
+large 1180591620717411303424n true 
+large object false 
+large object false 
+large object false 
+large object false v,v
+large object false number,number
+large symbol TypeError Cannot convert a Symbol value to a number at Object.large (comparisons.cjs:9:114)|at Object.<anonymous> (comparisons.cjs:12:101) 
+large object RangeError no at Object.valueOf (comparisons.cjs:2:299)|at Object.large (comparisons.cjs:9:114) 
+bang 0 true 
+bang -0 true 
+bang 1 false 
+bang 47 false 
+bang 48 false 
+bang 48.5 false 
+bang 57 false 
+bang 57.5 false 
+bang 58 false 
+bang -1 false 
+bang NaN true 
+bang Infinity false 
+bang -Infinity false 
+bang 2147483648 false 
+bang 50 false 
+bang  true 
+bang a false 
+bang object true 
+bang undefined true 
+bang true false 
+bang 50n false 
+bang 1180591620717411303424n false 
+bang object false 
+bang object false 
+bang object false 
+bang object false v
+bang object false number
+bang symbol TypeError Cannot convert a Symbol value to a number at Object.bang (comparisons.cjs:9:156)|at Object.<anonymous> (comparisons.cjs:12:101) 
+bang object RangeError no at Object.valueOf (comparisons.cjs:2:299)|at Object.bang (comparisons.cjs:9:156) 
+isIn 0 true 
+isIn -0 true 
+isIn 1 true 
+isIn 47 true 
+isIn 48 true 
+isIn 48.5 false 
+isIn 57 false 
+isIn 57.5 false 
+isIn 58 false 
+isIn -1 true 
+isIn NaN false 
+isIn Infinity false 
+isIn -Infinity true 
+isIn 2147483648 false 
+isIn 50 false 
+isIn  true 
+isIn a false 
+isIn object true 
+isIn undefined false 
+isIn true true 
+isIn 50n false 
+isIn 1180591620717411303424n false 
+isIn object false 
+isIn object true 
+isIn object false 
+isIn object false v
+isIn object false number
+isIn symbol TypeError Cannot convert a Symbol value to a number at Object.isIn (comparisons.cjs:10:39)|at Object.<anonymous> (comparisons.cjs:12:101) 
+isIn object RangeError no at Object.valueOf (comparisons.cjs:2:299)|at Object.isIn (comparisons.cjs:10:39) 
+named 0 false 
+named -0 false 
+named 1 false 
+named 47 false 
+named 48  
+named 48.5 false 
+named 57 false 
+named 57.5 false 
+named 58 false 
+named -1 false 
+named NaN false 
+named Infinity false 
+named -Infinity false 
+named 2147483648 false 
+named 50 false 
+named  false 
+named a false 
+named object false 
+named undefined false 
+named true false 
+named 50n false 
+named 1180591620717411303424n false 
+named object false 
+named object false 
+named object false 
+named object false 
+named object false 
+named symbol false 
+named object false 
