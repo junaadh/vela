@@ -777,7 +777,7 @@ fn annotate<'a>(params: impl Iterator<Item = &'a mut ast::Pat>, signature: &Sign
 }
 
 /// How a source file is loaded, before its syntax is known.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum Kind {
     /// An ES module: `.mjs`, `.mts`, or `"type": "module"`.
     Module,

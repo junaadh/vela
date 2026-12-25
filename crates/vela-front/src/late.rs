@@ -445,6 +445,7 @@ impl LateUnit {
             options: self.options,
             prelude: false,
             late: Some(&self.late),
+            added: false,
         };
         let Deferred { display, meta, inherited, binds_this } = deferred;
         let (name, display, meta) = (name.to_string(), display.clone(), meta.clone());

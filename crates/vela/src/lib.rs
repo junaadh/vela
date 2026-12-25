@@ -724,7 +724,7 @@ impl Rt {
     /// [Rt::link] makes a [Program] of.
     pub fn compile(&self, path: impl AsRef<Path>) -> Result<vela_front::Compiled, Error> {
         let path = path.as_ref();
-        let compiled = vela_front::compile(path, None, self.options, &self.lints, &self.target, &self.loader_config())
+        let compiled = vela_front::compile_with(path, None, self.options, &self.lints, &self.target, &self.loader_config(), self.code.as_ref().filter(|_| self.options.use_type_evidence))
             .map_err(|error| error as Error)?;
         self.checked(path, compiled)
     }
@@ -820,8 +820,8 @@ impl Rt {
         self.exit_code.get()
     }
 
-    /// Keeps the compiled code of the files the program with main file `main` `require`s in
-    /// directory `dir`, and uses what an earlier run left there.
+    /// Keeps the compiled code of the files the program with main file `main` loads in
+    /// directory `dir`, and uses what an earlier run left there. To be called before [Rt::compile].
     pub fn cache_code(&mut self, dir: &Path, main: &Path) {
         let cache = vela_front::lint::repl::cache::Cache::open(dir, main, Options { use_type_evidence: true });
         self.code = cache.map(std::rc::Rc::new);

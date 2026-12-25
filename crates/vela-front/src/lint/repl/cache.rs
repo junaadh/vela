@@ -1,11 +1,13 @@
 //! Compiled code kept between runs: one file, a *pack*, for each program, with the code of
-//! the files it `require`d and of their functions that ran. What a file compiles to depends on
-//! its path and text, this build of Vela and the options, and on nothing else (see
-//! `compile_now`), so those are what a pack is checked against. It holds nothing that cannot
-//! be made again: one that does not fit, or is damaged, is left unread and replaced.
+//! the files it `require`d and of their functions that ran, and of the modules it imported (see
+//! [apart](crate::apart)). What a file compiles to depends on its path and text, this build of
+//! Vela and the options (see `compile_now`), and for a module on its package and `tsconfig.json`
+//! (see `Sources::around`), so those are what a pack is checked against. It holds nothing that
+//! cannot be made again: one that does not fit, or is damaged, is left unread and replaced.
 
 use super::{EvalLoader, Evaluated, compile_again, shown};
 use crate::Options;
+use crate::apart::Kept;
 use rustc_hash::{FxHashMap, FxHasher};
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
@@ -17,7 +19,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use vela_ir::{Function, FunctionSource, Module};
 
-const MAGIC: &[u8; 8] = b"VELACOD1";
+const MAGIC: &[u8; 8] = b"VELACOD2";
 /// The magic, the build, the checksum of what follows, and the index's length.
 const HEADER: usize = 8 + 8 + 8 + 4;
 /// Less new code than this is not worth a first pack: small programs leave no files.
@@ -68,9 +70,38 @@ fn hash(bytes: &[u8]) -> u64 {
     hasher.finish()
 }
 
+/// What a file was loaded as: the same file can be more than one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[repr(u8)]
+pub(crate) enum Form {
+    /// By `require`.
+    CommonJs = 0,
+    Esm = 1,
+    /// A CommonJS module that is the main one, or that an ES module imports.
+    LinkedCommonJs = 3,
+}
+
+/// Which code an entry is.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) struct Key {
+    pub(crate) form: Form,
+    pub(crate) path: String,
+    /// See `Unit::query`.
+    pub(crate) query: String,
+}
+
+impl Key {
+    /// Of the file `require` loads from `path`.
+    pub(crate) fn required(path: &Path) -> Self {
+        Self { form: Form::CommonJs, path: shown(path), query: String::new() }
+    }
+}
+
 #[derive(Clone)]
 struct Entry {
     stamp: Stamp,
+    /// Of a module, what else its code depends on; `None` for a file that is code on its own.
+    around: Option<u64>,
     prelude_globals: u32,
     module: Blob,
     /// The functions compiled when they were first called; `None` when the file left none.
@@ -80,8 +111,9 @@ struct Entry {
 /// An [Entry] in a pack's index: its blobs by their places after it.
 #[derive(Serialize, Deserialize)]
 struct Indexed {
-    path: String,
+    key: Key,
     stamp: Stamp,
+    around: Option<u64>,
     prelude_globals: u32,
     module: (u32, u32),
     late: Option<Vec<(String, (u32, u32))>>,
@@ -98,7 +130,7 @@ pub struct Cache {
 
 #[derive(Default)]
 struct State {
-    entries: FxHashMap<String, Entry>,
+    entries: FxHashMap<Key, Entry>,
     /// Bytes of code in the pack as it is on disk, and added since.
     saved: usize,
     added: usize,
@@ -130,16 +162,17 @@ impl Cache {
     /// The code of file `path`, whose text is `text`, when it is here.
     pub(super) fn find(self: &Rc<Self>, path: &Path, text: &Arc<str>, eval: &EvalLoader) -> Option<Evaluated> {
         let file = shown(path);
+        let key = Key::required(path);
         let stamp = Stamp::of(text);
         let (functions, prelude_globals, waits) = {
             let state = self.state.borrow();
-            let entry = state.entries.get(&file).filter(|entry| entry.stamp == stamp)?;
+            let entry = state.entries.get(&key).filter(|entry| entry.stamp == stamp && entry.around.is_none())?;
             (functions(&entry.module, text, &file)?, entry.prelude_globals, entry.late.is_some())
         };
         if prelude_globals != eval.prelude_globals().ok()? {
             return None;
         }
-        let late = waits.then(|| self.late(path, &file, text, stamp, eval, None));
+        let late = waits.then(|| self.late(path, key, text, stamp, eval, None));
         Some(Evaluated {
             module: Module { functions, ..Module::default() },
             prelude_globals,
@@ -160,24 +193,52 @@ impl Cache {
         }
         let Ok(bytes) = postcard::to_stdvec(&made.module.functions) else { return };
         let stamp = Stamp::of(&made.text);
+        let key = Key::required(path);
         let entry = Entry {
             stamp,
+            around: None,
             prelude_globals: made.prelude_globals,
             module: Blob::new(bytes),
             late: made.late.is_some().then(FxHashMap::default),
         };
         let mut state = self.state.borrow_mut();
         state.added += entry.module.get().len();
-        state.entries.insert(made.file.clone(), entry);
+        state.entries.insert(key.clone(), entry);
         if let Some(live) = made.late.take() {
-            made.late = Some(self.late(path, &made.file, &made.text, stamp, eval, Some(live)));
+            made.late = Some(self.late(path, key, &made.text, stamp, eval, Some(live)));
         }
+    }
+
+    /// Whether the code of file `path`, whose text is `text`, is here, as `require` loads it.
+    pub(crate) fn has(&self, path: &Path, text: &str) -> bool {
+        let state = self.state.borrow();
+        state.entries.get(&Key::required(path)).is_some_and(|entry| entry.around.is_none() && entry.stamp == Stamp::of(text))
+    }
+
+    /// The code of the module `key`, whose text is `text`, when it is here, for a program
+    /// whose own globals start at `first_global`. `around`: see `Sources::around`.
+    pub(crate) fn module(&self, key: &Key, text: &str, around: u64, first_global: u32) -> Option<Kept> {
+        let state = self.state.borrow();
+        let entry = state.entries.get(key)?;
+        let fits = entry.around == Some(around) && entry.prelude_globals == first_global && entry.stamp == Stamp::of(text);
+        fits.then(|| postcard::from_bytes(entry.module.get()).ok())?
+    }
+
+    pub(crate) fn keep_module(&self, key: Key, text: &str, around: u64, first_global: u32, made: &Kept) {
+        if !Path::new(&key.path).is_file() {
+            return;
+        }
+        let Ok(bytes) = postcard::to_stdvec(made) else { return };
+        let mut state = self.state.borrow_mut();
+        state.added += bytes.len();
+        let entry = Entry { stamp: Stamp::of(text), around: Some(around), prelude_globals: first_global, module: Blob::new(bytes), late: None };
+        state.entries.insert(key, entry);
     }
 
     fn late(
         self: &Rc<Self>,
         path: &Path,
-        file: &str,
+        key: Key,
         text: &Arc<str>,
         stamp: Stamp,
         eval: &EvalLoader,
@@ -186,7 +247,7 @@ impl Cache {
         Box::new(Stored {
             cache: self.clone(),
             path: path.to_owned(),
-            file: file.to_owned(),
+            key,
             text: text.clone(),
             stamp,
             eval: eval.without_cache(),
@@ -253,8 +314,8 @@ fn read(bytes: Vec<u8>, build: u64) -> Option<State> {
     let blob = |(start, end): (u32, u32)| Blob { of: of.clone(), start: start + blobs as u32, end: end + blobs as u32 };
     let entries = index.into_iter().map(|entry| {
         let late = entry.late.map(|late| late.into_iter().map(|(name, at)| (name, blob(at))).collect());
-        let Indexed { path, stamp, prelude_globals, module, .. } = entry;
-        (path, Entry { stamp, prelude_globals, module: blob(module), late })
+        let Indexed { key, stamp, around, prelude_globals, module, .. } = entry;
+        (key, Entry { stamp, around, prelude_globals, module: blob(module), late })
     });
     Some(State { entries: entries.collect(), saved, added: 0 })
 }
@@ -263,14 +324,14 @@ fn read(bytes: Vec<u8>, build: u64) -> Option<State> {
 pub struct Pack {
     file: PathBuf,
     build: u64,
-    entries: Vec<(String, Entry)>,
+    entries: Vec<(Key, Entry)>,
 }
 
 impl Pack {
     /// Writes it in place of the one there, without the files that are gone. A reader sees
     /// one or the other, whole.
     pub fn write(mut self) -> io::Result<()> {
-        self.entries.retain(|(path, _)| Path::new(path).is_file());
+        self.entries.retain(|(key, _)| Path::new(&key.path).is_file());
         self.entries.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         let mut blobs = Vec::new();
         let mut place = |blob: &Blob| {
@@ -281,9 +342,10 @@ impl Pack {
         let index: Vec<Indexed> = self
             .entries
             .iter()
-            .map(|(path, entry)| Indexed {
-                path: path.clone(),
+            .map(|(key, entry)| Indexed {
+                key: key.clone(),
                 stamp: entry.stamp,
+                around: entry.around,
                 prelude_globals: entry.prelude_globals,
                 module: place(&entry.module),
                 late: entry.late.as_ref().map(|late| late.iter().map(|(name, blob)| (name.clone(), place(blob))).collect()),
@@ -369,7 +431,7 @@ fn sweep(kept: &Path) {
 struct Stored {
     cache: Rc<Cache>,
     path: PathBuf,
-    file: String,
+    key: Key,
     text: Arc<str>,
     stamp: Stamp,
     eval: EvalLoader,
@@ -382,8 +444,8 @@ struct Stored {
 impl Stored {
     fn cached(&self, name: &str) -> Option<Vec<Function>> {
         let state = self.cache.state.borrow();
-        let entry = state.entries.get(&self.file).filter(|entry| entry.stamp == self.stamp)?;
-        functions(entry.late.as_ref()?.get(name)?, &self.text, &self.file)
+        let entry = state.entries.get(&self.key).filter(|entry| entry.stamp == self.stamp)?;
+        functions(entry.late.as_ref()?.get(name)?, &self.text, &self.key.path)
     }
 
     fn add(&self, name: &str, functions: &[Function]) {
@@ -391,7 +453,7 @@ impl Stored {
         let mut state = self.cache.state.borrow_mut();
         let Some(late) = state
             .entries
-            .get_mut(&self.file)
+            .get_mut(&self.key)
             .filter(|entry| entry.stamp == self.stamp)
             .and_then(|entry| entry.late.as_mut())
         else {

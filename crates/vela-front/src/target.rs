@@ -31,7 +31,7 @@ impl fmt::Display for Version {
 }
 
 /// The Node and TypeScript versions whose semantics a compile follows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Target {
     pub node: Version,
     pub typescript: Version,

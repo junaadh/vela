@@ -178,6 +178,23 @@ impl Sources {
         file
     }
 
+    /// What the code of the file at `path` depends on besides its text: how it loads, the
+    /// target, the settings of its `tsconfig.json` and the types in its declaration file.
+    pub fn around(&mut self, path: &Path, kind: modules::Kind, target: crate::target::Target) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = rustc_hash::FxHasher::default();
+        kind.hash(&mut hasher);
+        target.hash(&mut hasher);
+        let dir = path.parent().unwrap_or(Path::new("."));
+        if let Some(config) = self.nearest_config(dir) {
+            let mut options: Vec<_> = self.configs[&config].options.iter().map(|(key, setting)| (key, setting.value.to_string())).collect();
+            options.sort_unstable();
+            options.hash(&mut hasher);
+        }
+        modules::declaration_file(path).and_then(|types| std::fs::read(types).ok()).hash(&mut hasher);
+        hasher.finish()
+    }
+
     pub fn config(&self, file: FileId) -> Option<&Config> {
         self.configs.get(self.owners.get(&file)?)
     }

@@ -171,7 +171,8 @@ fn files_that_are_gone_leave_the_pack() {
     let main = std::fs::read_to_string(program.dir.join("main.cjs")).unwrap();
     program.write("main.cjs", &format!("try {{ require('./extra.js'); }} catch {{}}\n{main}"));
     program.write("extra.js", "exports.extra = () => 1;");
-    let has_extra = || bytes(&program.pack()).windows(8).any(|part| part == b"extra.js");
+    let extra = program.dir.join("extra.js").display().to_string();
+    let has_extra = || bytes(&program.pack()).windows(extra.len()).any(|part| part == extra.as_bytes());
     program.check(0);
     assert!(has_extra());
     std::fs::remove_file(program.dir.join("extra.js")).unwrap();
@@ -209,4 +210,120 @@ fn a_program_ended_by_a_signal_keeps_changed_files() {
     server.wait().unwrap();
     assert!(written);
     program.check(0);
+}
+
+/// A program of modules in a directory of its own, with one of many functions, enough for a
+/// pack.
+fn modules(name: &str, files: &[(&str, &str)]) -> Program {
+    let dir = std::env::temp_dir().join(format!("vela-code-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = Program { dir: dir.canonicalize().unwrap() };
+    let functions = (0..300).map(|i| {
+        format!("export function p{i}(a, b) {{ let s = 0; for (let i = 0; i < a; i++) s += b * i + {i}; return {{ s, a: [a, b, s], t: `x${{s}}` }}; }}\n")
+    });
+    program.write("pad.mjs", &functions.collect::<String>());
+    for (name, text) in files {
+        program.write(name, text);
+    }
+    program
+}
+
+impl Program {
+    fn run_file(&self, file: &str, cache: &str) -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_vela"))
+            .arg(file)
+            .current_dir(&self.dir)
+            .env_remove("NODE_DISABLE_COMPILE_CACHE")
+            .env("VELA_CODE_CACHE", cache)
+            .output()
+            .unwrap();
+        format!("{:?}\n{}{}", out.status.code(), String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+    }
+
+    /// What `file` prints, which is the same without the cache, with what is in it now, and
+    /// with what that run left.
+    fn same(&self, file: &str) -> String {
+        let plain = self.run_file(file, "0");
+        let cache = self.cache();
+        for _ in 0..2 {
+            assert_eq!(self.run_file(file, cache.to_str().unwrap()), plain, "{file}");
+        }
+        plain
+    }
+}
+
+/// Live bindings, cycles, namespaces, top-level `await`, `import()`, `import.meta`,
+/// `createRequire`, JSON and CommonJS modules, and stacks.
+#[test]
+fn modules_run_the_same_from_their_pack() {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/kept-modules");
+    let files: Vec<_> = std::fs::read_dir(from)
+        .unwrap()
+        .map(|file| file.unwrap().path())
+        .map(|path| (path.file_name().unwrap().to_str().unwrap().to_owned(), std::fs::read_to_string(path).unwrap()))
+        .collect();
+    let files: Vec<_> = files.iter().map(|(name, text)| (name.as_str(), text.as_str())).collect();
+    let program = modules("modules", &files);
+    let shown = program.same("main.mjs");
+    assert!(shown.starts_with("Some(0)") && shown.contains("RangeError: deep"), "{shown}");
+    let first = bytes(&program.pack());
+    let has = |name: &str| first.windows(name.len()).any(|part| part == name.as_bytes());
+    assert!(has("/main.mjs") && has("/live.mjs") && has("/lib.cjs"));
+    program.same("main.mjs");
+    assert!(bytes(&program.pack()) == first, "a run with nothing new writes nothing");
+}
+
+/// The code of a module says what each name it imports is, so it is made again when that
+/// changes, though its own text did not.
+#[test]
+fn a_module_is_compiled_again_when_its_imports_change() {
+    let main = "import './pad.mjs'; import { f, n } from './dep.mjs'; console.log(typeof f, n, typeof f === 'function' ? [1, 2].map(f) : f.p1.name, f(1));";
+    let program = modules("imports", &[("main.mjs", main), ("s.mjs", "export function a() { return 'a'; } export function b() { return 'b'; }")]);
+    for (dep, shown) in [
+        ("export const f = (x) => x + 1; export let n = 1;", "function 1 [ 2, 3 ] 2"),
+        ("export function f(x) { return x + 2; } export let n = 1;", "function 1 [ 3, 4 ] 3"),
+        ("export { a as f, b as n } from './s.mjs';", "[Function: b] [ 'a', 'a' ] a"),
+        ("export { b as f, b as n } from './s.mjs';", "[Function: b] [ 'b', 'b' ] b"),
+        ("import * as f from './pad.mjs'; export { f }; export const n = 1;", "TypeError"),
+        ("export const f = 1;", "main.mjs:1:33"),
+    ] {
+        program.write("dep.mjs", dep);
+        let printed = program.same("main.mjs");
+        assert!(printed.contains(shown), "{dep}: {printed}");
+    }
+}
+
+/// How a file loads is its package's to say, and what decorators are its `tsconfig.json`'s.
+#[test]
+fn a_module_is_compiled_again_when_its_settings_change() {
+    let program = modules(
+        "settings",
+        &[
+            ("main.mjs", "import './pad.mjs'; import './kind.js';"),
+            ("kind.js", "console.log(typeof module, this === undefined);"),
+            ("main.ts", "import './pad.mjs'; const log: number[] = []; function dec(...args: any[]) { log.push(args.length); } class A { @dec m() {} } console.log(log, new A() instanceof A);"),
+        ],
+    );
+    for (package, shown) in [(r#"{"type":"module"}"#, "undefined true"), (r#"{"type":"commonjs"}"#, "object false"), ("{}", "object false")] {
+        program.write("package.json", package);
+        assert!(program.same("main.mjs").contains(shown), "{package}");
+    }
+    for (legacy, shown) in [("false", "[ 2 ] true"), ("true", "[ 3 ] true")] {
+        program.write("tsconfig.json", &format!(r#"{{"compilerOptions":{{"experimentalDecorators":{legacy}}}}}"#));
+        assert!(program.same("main.ts").contains(shown), "{legacy}");
+    }
+}
+
+/// A module's function that something assigned to stays what it became, whoever imports the
+/// module after. The output is Node's.
+#[test]
+fn an_import_does_not_reset_a_function() {
+    let program = modules(
+        "reassigned",
+        &[
+            ("main.mjs", "import './pad.mjs'; import { f } from './f.mjs'; console.log(f(), f()); const m = await import('./f.mjs'); console.log(m.f(), f());"),
+            ("f.mjs", "export function f() { f = () => 2; return 1; }"),
+        ],
+    );
+    assert_eq!(program.same("main.mjs"), "Some(0)\n1 2\n2 2\n");
 }

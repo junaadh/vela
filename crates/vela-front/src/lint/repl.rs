@@ -662,16 +662,11 @@ fn compile_again(
     kind: Option<ScriptKind>,
     referrer: Option<&Path>,
 ) -> Result<(Evaluated, bool)> {
-    let mut deferrable = false;
-    compile_now(path, text, eval, wrapper, kind, referrer, false, &mut deferrable).or_else(|error| match deferrable {
-        true => compile_now(path, text, eval, wrapper, kind, referrer, true, &mut deferrable),
-        false => Err(error),
-    })
+    attempts(|attempt, again| compile_now(path, text, eval, wrapper, kind, referrer, attempt, again))
 }
 
 /// [compile_eval] without the cache, and whether what it made depends on nothing but the
 /// file's path and text, the options and this build: no other module was linked in.
-/// `defers`: see `Compiler::defers`; `deferrable` is set when that could make a difference.
 #[allow(clippy::too_many_arguments)]
 fn compile_now(
     path: &Path,
@@ -680,8 +675,8 @@ fn compile_now(
     wrapper: bool,
     kind: Option<ScriptKind>,
     referrer: Option<&Path>,
-    defers: bool,
-    deferrable: &mut bool,
+    attempt: Attempt,
+    again: &mut Again,
 ) -> Result<(Evaluated, bool)> {
     let target = target::Target::default();
     let prelude = Prelude::shared()?;
@@ -692,7 +687,9 @@ fn compile_now(
     let file_name = path.file_name().and_then(|name| name.to_str());
     let origin = kind.map_or_else(Origin::default, ScriptKind::origin);
     let mut compiler = Compiler {
-        defers,
+        defers: attempt.defers,
+        fresh: attempt.fresh,
+        code: eval.cache.clone(),
         asks: origin.imports,
         imports: file_name == Some(IMPORT_EVAL),
         next_global: prelude_globals,
@@ -717,11 +714,19 @@ fn compile_now(
         Some(kind) => Shape::Script(crate::desugar::Script { lexical: !kind.is_global_code() }),
         None => Shape::Eval,
     };
-    let mut source = compiler.sources.parse_as(shape, path, text.clone(), None, true)?;
-    source.origin = origin;
+    // A file `require` loads with `import()`s is kept as modules are, unless its functions wait.
+    let key = (wrapper && kind.is_none() && !compiler.wait).then(|| cache::Key::required(path));
+    let kept = key.as_ref().and_then(|key| compiler.kept(key, text, 0));
+    let mut parsed = match &kept {
+        Some(_) => None,
+        None => Some(compiler.sources.parse_as(shape, path, text.clone(), None, true)?),
+    };
+    if let Some(source) = &mut parsed {
+        source.origin = origin;
+    }
     // It may link to the program's modules, and add to them. A file `require` loads that
     // imports nothing cannot: numbered on its own, its code can be kept for another run.
-    let shares = !wrapper || source.imports;
+    let shares = !wrapper || parsed.as_ref().is_none_or(|source| source.imports);
     if shares {
         let modules = eval.modules.borrow().clone();
         if modules.first_global != 0 {
@@ -733,23 +738,25 @@ fn compile_now(
         compiler.loaded = Some(modules);
         compiler.keeps = compiler.compiles_later();
     }
-    if let Some(ScriptKind::Function(Some(body_at), _)) = asked {
-        check_function(&source, body_at)?;
+    let text = parsed.as_ref().map_or(text, |source| &source.text).clone();
+    if let Some(source) = &mut parsed {
+        if let Some(ScriptKind::Function(Some(body_at), _)) = asked {
+            check_function(source, body_at)?;
+        }
+        if repeats {
+            keep_last_functions(&mut source.body);
+        }
+        // An empty script completes with `undefined`. A script that ends in a declaration
+        // keeps the value before it, which the compiler already tracks.
+        if source.body.is_empty() {
+            source.body.extend(
+                modules::synthesize("void 0;")
+                    .into_iter()
+                    .map(ast::ModuleItem::Stmt),
+            );
+        }
+        source.wants_prelude = true;
     }
-    let text = source.text.clone();
-    if repeats {
-        keep_last_functions(&mut source.body);
-    }
-    // An empty script completes with `undefined`. A script that ends in a declaration
-    // keeps the value before it, which the compiler already tracks.
-    if source.body.is_empty() {
-        source.body.extend(
-            modules::synthesize("void 0;")
-                .into_iter()
-                .map(ast::ModuleItem::Stmt),
-        );
-    }
-    source.wants_prelude = true;
     let location = if path.is_absolute() {
         path.to_owned()
     } else {
@@ -763,8 +770,16 @@ fn compile_now(
         None => file.to_owned(),
     });
     let location = referrer.unwrap_or(location);
-    let entry = compiler.add(None, source, location.parent().map(Path::to_owned));
-    *deferrable = compiler.deferrable;
+    let base = location.parent().map(Path::to_owned);
+    let entry = match (parsed, kept) {
+        (Some(source), _) => {
+            compiler.keeping = key.filter(|_| shares && compiler.code.is_some()).map(|key| (key, 0));
+            compiler.add(None, source, base)
+        }
+        (None, Some(kept)) => compiler.add_kept_as(None, *kept, path, text.clone(), base),
+        (None, None) => unreachable!("parsed when nothing was kept"),
+    };
+    *again = Again { deferrable: compiler.deferrable, kept: compiler.used_kept };
     let entry = entry?;
     // `require()` of an ES module: link the facade (`__esModule` beside a default) before
     // the module runs. A plain `import *` would hand back the namespace without it.
@@ -772,7 +787,9 @@ fn compile_now(
         compiler.link_require_facade(entry);
     }
     compiler.units[entry].path = Some(location);
-    compiler.link_and_compile(entry)?;
+    let linked = compiler.link_and_compile(entry);
+    again.kept = compiler.used_kept;
+    linked?;
     compiler.version_set = true;
     let alone = !shares && compiler.units.len() == 1 && compiler.units[entry].created_requires.is_none();
     let shares = shares.then(|| {
