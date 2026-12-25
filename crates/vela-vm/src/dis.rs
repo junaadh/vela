@@ -116,7 +116,7 @@ impl Program {
         self.names
             .iter()
             .find(|&(_, &i)| i == func)
-            .map_or_else(|| format!("#{func}"), |(name, _)| name.clone())
+            .map_or_else(|| format!("#{func}"), |(name, _)| name.to_string())
     }
 }
 

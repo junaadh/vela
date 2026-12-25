@@ -2205,8 +2205,23 @@ struct LibraryUnit {
     namespace_init: Option<String>,
     /// The library modules it imports, in order: its initializer runs theirs first.
     deps: Vec<String>,
-    /// What it exports, `export *` included, sorted.
-    exports: Vec<(String, LibraryExport)>,
+    exports: LibraryExports,
+}
+
+/// What a [LibraryUnit] exports, `export *` included, sorted. Read from the text the build
+/// wrote only for a module a program imports.
+struct LibraryExports {
+    text: &'static str,
+    read: std::sync::OnceLock<Vec<(String, LibraryExport)>>,
+}
+
+impl LibraryExports {
+    fn get(&self) -> &[(String, LibraryExport)] {
+        self.read.get_or_init(|| {
+            let exports: Option<_> = self.text.lines().map(LibraryExport::from_line).collect();
+            exports.expect("the exports read as the build wrote them")
+        })
+    }
 }
 
 /// What a [LibraryUnit] exports under one name.
@@ -2216,6 +2231,30 @@ enum LibraryExport {
     Host { module: String, export: String },
     /// Another library module's namespace object.
     Namespace(String),
+}
+
+impl LibraryExport {
+    /// One line of what [Library::to_bytes] writes of a module's exports.
+    fn to_line(&self, name: &str) -> String {
+        match self {
+            Self::Function(function) => format!("{name}\tf\t{function}\n"),
+            Self::Global(global) => format!("{name}\tg\t{}\t{}\n", global.slot, u8::from(global.mutable)),
+            Self::Host { module, export } => format!("{name}\th\t{module}\t{export}\n"),
+            Self::Namespace(module) => format!("{name}\tn\t{module}\n"),
+        }
+    }
+
+    fn from_line(line: &str) -> Option<(String, Self)> {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let (name, export) = match fields[..] {
+            [name, "f", function] => (name, Self::Function(function.into())),
+            [name, "g", slot, mutable] => (name, Self::Global(Global { slot: slot.parse().ok()?, mutable: mutable == "1" })),
+            [name, "h", module, export] => (name, Self::Host { module: module.into(), export: export.into() }),
+            [name, "n", module] => (name, Self::Namespace(module.into())),
+            _ => return None,
+        };
+        Some((name.into(), export))
+    }
 }
 
 static SHARED_LIBRARY: std::sync::OnceLock<Library> = std::sync::OnceLock::new();
@@ -2300,7 +2339,7 @@ impl Library {
                 namespace: unit.namespace.expect("every library module has one").slot,
                 namespace_init: namespace_inits[index].take(),
                 deps,
-                exports,
+                exports: LibraryExports { text: "", read: exports.into() },
             });
         }
         hosts.sort();
@@ -2365,7 +2404,7 @@ impl Library {
 
     /// Makes what [Library::to_bytes] wrote the shared library, unless one is already.
     /// Whether `bytes` were such.
-    pub fn preset(bytes: &[u8]) -> bool {
+    pub fn preset(bytes: &'static [u8]) -> bool {
         match Self::from_bytes(bytes) {
             Some(library) => {
                 let _ = SHARED_LIBRARY.set(library);
@@ -2388,9 +2427,9 @@ impl Library {
     }
 
     /// What a program compiled against it needs, as text: one item per line, its fields
-    /// apart by tabs.
+    /// apart by tabs. A module's exports follow their length in bytes.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = format!("vela-library 1\nfingerprint\t{}\nnext\t{}\n", self.fingerprint, self.next_global);
+        let mut out = format!("vela-library 2\nfingerprint\t{}\nnext\t{}\n", self.fingerprint, self.next_global);
         for host in &self.hosts {
             out += &format!("host\t{host}\n");
         }
@@ -2409,26 +2448,14 @@ impl Library {
             for dep in &unit.deps {
                 out += &format!("dep\t{dep}\n");
             }
-            for (name, export) in &unit.exports {
-                out += &match export {
-                    LibraryExport::Function(function) => format!("export\t{name}\tf\t{function}\n"),
-                    LibraryExport::Global(global) => {
-                        format!("export\t{name}\tg\t{}\t{}\n", global.slot, u8::from(global.mutable))
-                    }
-                    LibraryExport::Host { module, export } => format!("export\t{name}\th\t{module}\t{export}\n"),
-                    LibraryExport::Namespace(module) => format!("export\t{name}\tn\t{module}\n"),
-                };
-            }
+            let exports: String = unit.exports.get().iter().map(|(name, export)| export.to_line(name)).collect();
+            out += &format!("exports\t{}\n{exports}", exports.len());
         }
         out.into_bytes()
     }
 
-    fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        let text = std::str::from_utf8(bytes).ok()?;
-        let mut lines = text.lines();
-        if lines.next()? != "vela-library 1" {
-            return None;
-        }
+    fn from_bytes(bytes: &'static [u8]) -> Option<Self> {
+        let mut rest = std::str::from_utf8(bytes).ok()?.strip_prefix("vela-library 2\n")?;
         let mut library = Library {
             module: std::sync::OnceLock::new(),
             units: Vec::new(),
@@ -2437,7 +2464,8 @@ impl Library {
             hosts: Vec::new(),
             fingerprint: 0,
         };
-        for line in lines {
+        while let Some((line, after)) = rest.split_once('\n') {
+            rest = after;
             let fields: Vec<&str> = line.split('\t').collect();
             match fields[..] {
                 ["fingerprint", value] => library.fingerprint = value.parse().ok()?,
@@ -2451,24 +2479,13 @@ impl Library {
                     namespace: namespace.parse().ok()?,
                     namespace_init: (namespace_init != "-").then(|| namespace_init.into()),
                     deps: Vec::new(),
-                    exports: Vec::new(),
+                    exports: LibraryExports { text: "", read: Default::default() },
                 }),
                 ["dep", name] => library.units.last_mut()?.deps.push(name.into()),
-                ["export", name, kind, ref rest @ ..] => {
-                    let export = match (kind, rest) {
-                        ("f", [function]) => LibraryExport::Function((*function).into()),
-                        ("g", [slot, mutable]) => LibraryExport::Global(Global {
-                            slot: slot.parse().ok()?,
-                            mutable: *mutable == "1",
-                        }),
-                        ("h", [module, export]) => LibraryExport::Host {
-                            module: (*module).into(),
-                            export: (*export).into(),
-                        },
-                        ("n", [module]) => LibraryExport::Namespace((*module).into()),
-                        _ => return None,
-                    };
-                    library.units.last_mut()?.exports.push((name.into(), export));
+                ["exports", size] => {
+                    let (text, after) = rest.split_at_checked(size.parse().ok()?)?;
+                    library.units.last_mut()?.exports.text = text;
+                    rest = after;
                 }
                 _ => return None,
             }
@@ -4612,7 +4629,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             return None;
         }
         if let Some(library) = self.units[index].library {
-            let (_, export) = library.exports.iter().find(|(export, _)| export == name)?;
+            let (_, export) = library.exports.get().iter().find(|(export, _)| export == name)?;
             return Some(match export {
                 LibraryExport::Function(function) => Binds::Function(function.clone()),
                 LibraryExport::Global(global) => Binds::Global(*global),
@@ -4676,7 +4693,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         }
         let unit = &self.units[index];
         if let Some(library) = unit.library {
-            out.extend(library.exports.iter().map(|(name, _)| name.clone()));
+            out.extend(library.exports.get().iter().map(|(name, _)| name.clone()));
             return;
         }
         out.extend(unit.exports.keys().cloned());

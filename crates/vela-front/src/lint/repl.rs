@@ -261,7 +261,7 @@ impl Scope {
         }
         let library = Library::shared()?;
         let module = library.units.iter().find(|unit| unit.namespace == slot)?;
-        match &module.exports.iter().find(|(key, _)| key == name)?.1 {
+        match &module.exports.get().iter().find(|(key, _)| key == name)?.1 {
             LibraryExport::Global(global) => Some(ExportBinding::Slot(global.slot)),
             LibraryExport::Function(id) => Some(ExportBinding::Function(id)),
             LibraryExport::Namespace(id) => library
@@ -1028,7 +1028,7 @@ fn collect_exports(
                     .find(|unit| unit.name.strip_prefix("node:") == Some(bare))
             })
         {
-            out.extend(unit.exports.iter().map(|(name, _)| name.clone()));
+            out.extend(unit.exports.get().iter().map(|(name, _)| name.clone()));
         }
         return;
     }

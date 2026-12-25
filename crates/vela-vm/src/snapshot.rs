@@ -121,9 +121,14 @@ impl<'a> Reader<'a> {
         Some(self.u32()? as usize)
     }
 
-    pub fn string(&mut self) -> Option<String> {
+    /// What [Writer::str] wrote, in place.
+    pub fn text(&mut self) -> Option<&'a str> {
         let len = self.len()?;
-        String::from_utf8(self.bytes(len)?.to_vec()).ok()
+        std::str::from_utf8(self.bytes(len)?).ok()
+    }
+
+    pub fn string(&mut self) -> Option<String> {
+        self.text().map(str::to_string)
     }
 
     pub fn units(&mut self) -> Option<Vec<u16>> {

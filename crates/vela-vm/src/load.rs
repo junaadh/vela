@@ -584,7 +584,7 @@ pub(crate) struct Lowered {
     pub funcs: Vec<FuncInfo>,
     /// Per function: what JavaScript sees of it as a value.
     pub meta: Vec<crate::heap::FnMeta>,
-    pub names: crate::FastMap<String, u32>,
+    pub names: crate::Names,
     pub pool: Vec<u16>,
     pub imports: Vec<(String, String)>,
     /// How many module globals the code uses.
@@ -1376,7 +1376,7 @@ impl Lowered {
         })?;
         let mut names = crate::FastMap::with_capacity_and_hasher(funcs.len(), Default::default());
         for index in 0..funcs.len() {
-            names.insert(input.string()?, index as u32);
+            names.insert(input.text()?.into(), index as u32);
         }
         let pool = input.units()?;
         let imports = input.list(|input| Some((input.string()?, input.string()?)))?;
@@ -1512,7 +1512,7 @@ impl Lowered {
 /// which its code may call and name: one program of both.
 pub(crate) fn lower_onto(mut out: Lowered, module: &Module) -> Result<Lowered, RunError> {
     let first = out.funcs.len() as u32;
-    out.names.extend(module.functions.iter().enumerate().map(|(i, f)| (f.name.clone(), first + i as u32)));
+    out.names.extend(module.functions.iter().enumerate().map(|(i, f)| (f.name.clone().into(), first + i as u32)));
     out.funcs.reserve(module.functions.len());
     out.meta.extend(module.functions.iter().map(|function| crate::heap::FnMeta {
         name: function.js_name.encode_utf16().collect(),
@@ -1544,7 +1544,7 @@ pub(crate) fn lower_onto(mut out: Lowered, module: &Module) -> Result<Lowered, R
 /// The first has id `first`. One without blocks stays a stub.
 pub(crate) fn lower_dynamic(
     functions: &[Function],
-    names: &[&crate::FastMap<String, u32>],
+    names: &[&crate::Names],
     first: u32,
 ) -> Result<Lowered, RunError> {
     let mut out = Lowered::fresh();
@@ -1677,7 +1677,7 @@ struct FunctionLowering<'a> {
     function: &'a Function,
     out: &'a mut Lowered,
     import_ids: &'a mut HashMap<(String, String), u32>,
-    names: &'a [&'a crate::FastMap<String, u32>],
+    names: &'a [&'a crate::Names],
     /// The function id `out.meta` starts at.
     first: u32,
     /// Per register: its slot.
@@ -1727,7 +1727,7 @@ impl<'a> FunctionLowering<'a> {
         function: &'a Function,
         out: &'a mut Lowered,
         import_ids: &'a mut HashMap<(String, String), u32>,
-        names: &'a [&'a crate::FastMap<String, u32>],
+        names: &'a [&'a crate::Names],
         first: u32,
     ) -> Result<Self, RunError> {
         let (reg_count, block_count) = numbers(function)?;

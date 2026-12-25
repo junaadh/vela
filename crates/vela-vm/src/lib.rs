@@ -50,6 +50,8 @@ use std::collections::HashMap;
 /// The VM's own hash maps: foldhash, seeded per process, which hashes far faster than
 /// the standard library's SipHash (interning property names is most of it).
 pub(crate) type FastMap<K, V> = HashMap<K, V, foldhash::fast::RandomState>;
+/// Functions' ids by their names in the IR. The base's names are borrowed from its bytes.
+pub(crate) type Names = FastMap<std::borrow::Cow<'static, str>, u32>;
 pub(crate) type FastSet<K> = std::collections::HashSet<K, foldhash::fast::RandomState>;
 use std::fmt;
 use vela_ir::{Module, Shown, Type, VerifyError, verify};
@@ -525,7 +527,7 @@ pub struct Program {
     strs: Box<[Str]>,
     /// Cells: one left for later ([FuncInfo::LATER]) is set when its code comes.
     funcs: Table<Cell<FuncInfo>>,
-    names: FastMap<String, u32>,
+    names: Names,
     pool: Box<[u16]>,
     imports: Table<(String, String)>,
     /// The id of the first of `imports`: the others are its neighbours.

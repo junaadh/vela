@@ -6,7 +6,7 @@
 //! is is known only then.
 
 use crate::{
-    Fault, Added, FastMap, Host, NATIVE_LINK, NATIVE_MODULE, Program, RunError, V, Val, Vm, api,
+    Fault, Added, FastMap, Host, NATIVE_LINK, NATIVE_MODULE, Names, Program, RunError, V, Val, Vm, api,
     heap,
     load::{self, FuncInfo, Insn},
     value,
@@ -24,7 +24,7 @@ pub(crate) struct Late {
     moved: FastMap<u32, u32>,
     /// What the files loaded so far share ([vela_ir::Shares]): functions' ids by name, and
     /// globals' cells.
-    names: FastMap<String, u32>,
+    names: Names,
     cells: FastMap<u32, u32>,
 }
 
@@ -42,7 +42,7 @@ struct File {
     /// Includes nested stubs discovered when compiling another stub.
     pending: usize,
     /// Its functions' ids.
-    names: FastMap<String, u32>,
+    names: Names,
     /// The module's globals from `first_global` on have cells of their own.
     first_global: u32,
     cells: FastMap<u32, u32>,
@@ -78,8 +78,8 @@ impl Vm {
         let mut file = File { source, first_global: prelude_globals, shares: shares.is_some(), ..File::default() };
         self.add_functions(current, host, module.functions, &mut file, None)?;
         for name in shares.iter().flat_map(|shares| &shares.functions) {
-            if let Some(&id) = file.names.get(name) {
-                self.late.names.insert(name.clone(), id);
+            if let Some(&id) = file.names.get(name.as_str()) {
+                self.late.names.insert(name.clone().into(), id);
             }
         }
         for &global in shares.iter().flat_map(|shares| &shares.globals) {
@@ -183,7 +183,7 @@ impl Vm {
         let new = functions.len() - usize::from(stub.is_some());
         file.names.reserve(new);
         for (i, function) in functions[..new].iter().enumerate() {
-            file.names.insert(function.name.clone(), func_base + i as u32);
+            file.names.insert(function.name.clone().into(), func_base + i as u32);
         }
         let mut lowered = load::lower_dynamic(&functions, &[&file.names, if file.shares { &self.late.names } else { &file.names }, &main.names], func_base)?;
 
