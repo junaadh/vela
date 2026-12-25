@@ -379,6 +379,17 @@ function deprecateInstantiation<A extends unknown[], T>(target: new (...args: A)
   return ReflectConstruct(target, args) as T;
 }
 
+function deprecateProperty(key: string, msg: string, code: string, isPendingDeprecation?: () => boolean) {
+  const emitDeprecationWarning = getDeprecationWarningEmitter(
+    code, msg, undefined, false, isPendingDeprecation,
+  );
+  return (options: object): void => {
+    if (key in options) {
+      emitDeprecationWarning();
+    }
+  };
+}
+
 function deprecate<F extends DeprecatableFunction>(
   fn: F,
   msg: string,
@@ -800,6 +811,7 @@ export {
   customInspectSymbol,
   deprecate,
   deprecateInstantiation,
+  deprecateProperty,
   pendingDeprecate,
   getLazy,
   defineLazyProperties,

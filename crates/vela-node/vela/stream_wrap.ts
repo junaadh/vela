@@ -774,6 +774,7 @@ abstract class LibuvStreamWrap implements StreamHandle {
 }
 
 ObjectDefineProperty(LibuvStreamWrap.prototype, 'isStreamBase', { __proto__: null, value: true, writable: true });
+ObjectDefineProperty(StreamBase.prototype, 'isStreamBase', { __proto__: null, value: true, writable: true });
 
 const streamWrap = {
   LibuvStreamWrap,

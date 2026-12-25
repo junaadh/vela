@@ -251,7 +251,8 @@ interface VelaInternalBindings {
     /** Timeout/Immediate init for `async_hooks`. Returns the async id. */
     setResourceInitHook(init: ((resource: object, type: string) => number) | undefined): void;
     /** `TickObject` destroy after `process.nextTick`, for `async_hooks`. */
-    setNativeImmediate(callback: () => void): void;
+    /** Node's `Environment::SetImmediate`: keeps the loop alive unless `unref`. */
+    setNativeImmediate(callback: () => void, unref?: boolean): void;
     /** What the loop runs, before the check phase, once there are garbage collections to take. */
     setCollectionHook(run: () => void): void;
     /** Calls back from the poll phase, where the promise of a host call settled: the callback of a request. */

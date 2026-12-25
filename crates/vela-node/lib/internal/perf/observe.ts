@@ -589,10 +589,16 @@ function stopPerf<Key extends symbol>(
   enqueue(entry);
 }
 
+/** An entry whose times the one who made it took. */
+function emitPerf(type: string, name: string, start: number, duration: number, detail: object): void {
+  if (hasObserver(type)) enqueue(createPerformanceNodeEntry(name, type, start, duration, detail));
+}
+
 export {
   PerformanceObserver,
   PerformanceObserverEntryList,
   enqueue,
+  emitPerf,
   hasObserver,
   clearEntriesFromBuffer,
   filterBufferMapByNameAndType,

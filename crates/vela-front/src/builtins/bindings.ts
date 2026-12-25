@@ -645,8 +645,9 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       setCollectionHook: (run: () => void): void => {
         collectionHook.run = run;
       },
-      setNativeImmediate: (callback: () => void): void => {
+      setNativeImmediate: (callback: () => void, unref?: boolean): void => {
         timerState.native.push(callback);
+        if (unref !== true) timerState.nativeRefed = true;
       },
       setCompleted: (callback: () => void): void => {
         timerState.completed.push(callback);

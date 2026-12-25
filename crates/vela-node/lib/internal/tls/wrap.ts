@@ -855,6 +855,7 @@ class TLSSocket extends NetSocket {
   alpnProtocol: string | false = false;
   servername: string | false = false;
   _secureEstablished = false;
+  secureConnecting = true;
 
   #wrap: TLSWrap;
   #isServer = false;
@@ -1218,6 +1219,7 @@ class TLSSocket extends NetSocket {
 
     this.#wrap.established(tlsId);
     this._secureEstablished = true;
+    this.secureConnecting = false;
     const { handshakeTimeout } = this.#tlsOptions;
     if (handshakeTimeout !== undefined && handshakeTimeout > 0) this.setTimeout(0, this._handleTimeout);
 

@@ -203,10 +203,10 @@ function lazyPercentDecode(input: Uint8Array): Uint8Array {
 const urlComponents = new Uint32Array(9);
 
 /** Node's ThrowInvalidURL: a plain TypeError, whose stack does not have the code. It starts at `binding`'s caller. */
-function invalidURL(input: string, base: string | undefined, binding: Function): TypeError {
+function invalidURL(input: string | undefined, base: string | undefined, binding: Function): TypeError {
   const error: TypeError & { code?: string; input?: string; base?: string } = new TypeError('Invalid URL');
   error.code = 'ERR_INVALID_URL';
-  error.input = input;
+  if (input !== undefined) error.input = input;
   if (base !== undefined) error.base = base;
   ErrorCaptureStackTrace(error, binding);
   return error;
@@ -240,8 +240,11 @@ const bindingUrl = {
   domainToUnicode(input: string): string {
     return bindingDomainToUnicode(input);
   },
-  getOrigin(input: string): string | undefined {
-    return bindingGetOrigin(input);
+  getOrigin(input: string): string {
+    const origin = bindingGetOrigin(input);
+    if (origin === undefined)
+      throw invalidURL(undefined, undefined, bindingUrl.getOrigin);
+    return origin;
   },
 };
 
@@ -1921,7 +1924,7 @@ function toPathIfFileURL<T>(fileURLOrPath: T | URL): T | string {
  * @param {string} url
  * @returns {URL['origin']}
  */
-function getURLOrigin(url: string): string | undefined {
+function getURLOrigin(url: string): string {
   return bindingUrl.getOrigin(url);
 }
 

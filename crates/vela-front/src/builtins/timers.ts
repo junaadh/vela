@@ -48,11 +48,12 @@ const timerState = {
   // Immediates not run yet, in order, and how many of them keep the loop running.
   immediates: [] as Immediate[],
   refedImmediates: 0,
-  // Node's native immediates: run before the others of a check phase, keeping nothing alive.
+  // Node's native immediates: run before the others of a check phase; whether one keeps the loop running.
   native: [] as (() => void)[],
   // What requests of the thread pool call back with, from `completedHead` on.
   completed: [] as ((() => void) | undefined)[],
   completedHead: 0,
+  nativeRefed: false,
   // The timeout whose callback runs: it is off the schedule, but still active.
   running: undefined as Timeout | undefined,
 };
@@ -447,6 +448,7 @@ const runNativeImmediates = (): void => {
   const native = timerState.native;
   if (native.length === 0) return;
   timerState.native = [];
+  timerState.nativeRefed = false;
   for (let i = 0; i < native.length; i++) native[i]();
   runJobs(false);
 };
@@ -589,5 +591,5 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
     runCompleted();
   }
   const native = timerState.native.length > 0;
-  return (native || timerState.immediates.length > 0 ? 1 : 0) + (timerState.refedImmediates > 0 ? 2 : 0) + (native ? 4 : 0);
+  return (native || timerState.immediates.length > 0 ? 1 : 0) + (timerState.refedImmediates > 0 || timerState.nativeRefed ? 2 : 0) + (native ? 4 : 0);
 };

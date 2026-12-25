@@ -141,7 +141,7 @@ function runDestroyHooks(): void {
 
 function emitDestroy(asyncId: number): void {
   if (!destroyHooksExist()) return;
-  if (destroyed.length === 0) internalBinding('vela_loop').setNativeImmediate(runDestroyHooks);
+  if (destroyed.length === 0) internalBinding('vela_loop').setNativeImmediate(runDestroyHooks, true);
   if (destroyed.length === 16384) queueMicrotask(runDestroyHooks);
   ArrayPrototypePush(destroyed, asyncId);
 }

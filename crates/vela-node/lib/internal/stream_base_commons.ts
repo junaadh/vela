@@ -101,11 +101,13 @@ function onWriteComplete(this: WriteWrap, status: number): void {
 function writevGeneric(self: HandleStream, data: WritevChunks, cb: WriteCallback): WriteOutcome {
   const handle = self[kHandle] as StreamHandle;
   const allBuffers = data.allBuffers;
-  const chunks: unknown[] = new Array(allBuffers ? data.length : data.length << 1);
+  let chunks: unknown[];
   if (allBuffers) {
+    chunks = data;
     for (let i = 0; i < data.length; i++)
       chunks[i] = data[i].chunk;
   } else {
+    chunks = new Array(data.length << 1);
     for (let i = 0; i < data.length; i++) {
       const entry = data[i];
       chunks[i * 2] = entry.chunk;
