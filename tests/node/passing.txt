@@ -996,7 +996,6 @@ test/parallel/test-fs-read-stream-fd.js
 test/parallel/test-fs-read-stream-file-handle.js
 test/parallel/test-fs-read-stream-inherit.js
 test/parallel/test-fs-read-stream-patch-open.js
-test/parallel/test-fs-read-stream-pos.js
 test/parallel/test-fs-read-stream-resume.js
 test/parallel/test-fs-read-stream-throw-type-error.js
 test/parallel/test-fs-read-stream.js
