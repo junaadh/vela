@@ -476,13 +476,14 @@ pub(crate) struct LateUnits {
     pub units: Vec<LateUnit>,
     /// Those of modules whose code was kept, by the modules' ids.
     pub kept: HashMap<String, apart::Stubs>,
-    /// The file their functions are said to be from.
-    pub file: String,
+    /// A module whose functions are said to be from another file than theirs.
+    pub file: Option<(String, String)>,
 }
 
 impl FunctionSource for LateUnits {
     fn compile(&mut self, name: &str) -> std::result::Result<Vec<Function>, String> {
-        if let Some(kept) = name.split_once(':').and_then(|(id, _)| self.kept.get_mut(id)) {
+        let id = name.split_once(':').map_or("", |(id, _)| id);
+        if let Some(kept) = self.kept.get_mut(id) {
             let function = kept.read(name).ok_or_else(|| format!("the code kept of `{name}` does not read"))?;
             return Ok(vec![function]);
         }
@@ -490,9 +491,9 @@ impl FunctionSource for LateUnits {
         let mut functions = found
             .ok_or_else(|| format!("no function `{name}` is left to compile"))?
             .map_err(|error| error.to_string())?;
-        for function in &mut functions {
-            if !function.file.is_empty() {
-                function.file.clone_from(&self.file);
+        if let Some((_, file)) = self.file.as_ref().filter(|(module, _)| module == id) {
+            for function in functions.iter_mut().filter(|function| !function.file.is_empty()) {
+                function.file.clone_from(file);
             }
         }
         Ok(functions)
@@ -518,6 +519,8 @@ struct Risks {
 struct Place {
     risky: bool,
     is_async: bool,
+    /// It is a constructor, or an arrow function in one: `super()` can be there.
+    constructs: bool,
     /// How many loops are around, and how many loops and switches.
     loops: u32,
     breakable: u32,
@@ -669,7 +672,9 @@ impl Visit for Risks {
     }
 
     fn visit_arrow_expr(&mut self, arrow: &ast::ArrowExpr) {
+        let constructs = self.here.constructs;
         let risky = self.inside(arrow.is_async, |this| {
+            this.here.constructs = constructs;
             this.risk(arrow.is_generator);
             let statements = match &*arrow.body {
                 ast::ArrowFunctionBody::FunctionBody(body) => &body.stmts[..],
@@ -692,6 +697,7 @@ impl Visit for Risks {
     // The rest of a class is compiled with the code around it, and only its methods wait.
     fn visit_constructor(&mut self, constructor: &ast::Constructor) {
         self.inside(false, |this| {
+            this.here.constructs = true;
             let mut params = Vec::new();
             for param in &constructor.params {
                 match param {
@@ -896,7 +902,11 @@ impl Visit for Risks {
                 call.args.iter().for_each(|arg| self.called(&arg.expr));
             }
         }
-        self.risk(!matches!(&call.callee, ast::Callee::Super(_) | ast::Callee::Expr(_)));
+        self.risk(match &call.callee {
+            ast::Callee::Super(_) => !self.here.constructs,
+            ast::Callee::Expr(_) => false,
+            ast::Callee::Import(_) => true,
+        });
         call.visit_children_with(self);
     }
 
@@ -973,8 +983,19 @@ pub(crate) mod tests {
         Ok(done)
     }
 
+    /// [functions] of a program's main module.
+    fn module_functions(path: &Path, text: &str, alone: bool) -> Result<HashMap<String, Function>, String> {
+        let (lints, target, loader) = Default::default();
+        let waits_from = if alone { 0 } else { usize::MAX };
+        let compiled = crate::compile_with(path, Some(text), Options { use_type_evidence: true }, &lints, &target, &loader, None, waits_from);
+        let compiled = compiled.map_err(|error| error.to_string())?;
+        assert_eq!(compiled.late.is_some(), alone);
+        Ok(compiled.whole()?.module.functions.into_iter().map(|function| (function.name.clone(), function)).collect())
+    }
+
     /// How many functions of `text` came out the same both ways; which did not.
     fn compare(path: &Path, text: &str) -> Result<(usize, Vec<String>), String> {
+        let functions = if path.extension().is_some_and(|extension| extension == "cjs") { functions } else { module_functions };
         let together = functions(path, text, false)?;
         let alone = functions(path, text, true).expect("the file compiled");
         let mut differ: Vec<String> =
@@ -991,9 +1012,7 @@ pub(crate) mod tests {
         Ok((together.len(), differ))
     }
 
-    #[test]
-    fn a_function_read_alone_is_the_same() {
-        let text = r#"
+    const FORMS: &str = r#"
 exports.plain = function named(a, b = a) { return () => [a, b, named, this, arguments.length]; };
 exports.patterns = ({ a, b: [c = 1, ...d] = [], ...e }, [f] = [2]) => { ({ a, x: exports.y } = e); return () => a + c + d + f; };
 /** @param {number} n @param {string} s */
@@ -1026,7 +1045,10 @@ exports.pattern = text => { for (const [, k] of text.matchAll(/(é)\/[/]/gu)) ((
 (function (root, factory) { root.x = factory(); })(exports, function () { return () => function inner() { return inner; }; });
 exports.labels = async function* (xs) { out: for (const x of xs) { try { if (await x) continue out; } catch { break out; } finally { yield x; } } };
 "#;
-        let (count, differ) = compare(Path::new("/alone/corpus.cjs"), text).expect("it compiles");
+
+    #[test]
+    fn a_function_read_alone_is_the_same() {
+        let (count, differ) = compare(Path::new("/alone/corpus.cjs"), FORMS).expect("it compiles");
         assert_eq!(differ, Vec::<String>::new());
         assert!(count > 50, "{count} functions");
 
@@ -1042,6 +1064,31 @@ exports.loop = function (xs) { for (const [k, v] of xs) { exports.x(() => () => 
         let (count, differ) = compare(Path::new("/alone/made.cjs"), text).expect("it compiles");
         assert_eq!(differ, Vec::<String>::new());
         assert!(count > 15, "{count} functions");
+    }
+
+    /// In a program's modules, JavaScript or with types, JSX or decorators.
+    #[test]
+    fn a_function_of_a_module_is_the_same() {
+        let module = format!("const exports = {{}}; export {{ exports }};{}\nexport function shown() {{ return typed(1, 's') + total; }} export default () => () => total++; export let total = 0; function digit(c) {{ return c >= 48 && c <= 57; }} export const digits = c => {{ const next = d => digit(d + 1); return () => digit(c) && next(c); }};", FORMS.replace("010", "8"));
+        let typed = "export class Point { x: number = 1; constructor(private y: number) {} sum(other: Point): number { const add = (a: number) => a + this.y + other.x; return add(this.x); } }
+enum Kind { A, B } export const kind = (at: number): string => { const name = <T,>(value: T) => value as string; return name(Kind[at]); }; export function area(w: number, h: number) { return () => w * h; }";
+        let decorated = "const seen = (value, context) => { const name = () => context.name; return name() && value; }; export class Made { @seen method() { return () => this; } }";
+        let element = "/** @jsxRuntime classic */ const React = { createElement: (...all) => all }; export const Item = ({ name }) => { const inner = () => <b>{name}</b>; return <a title={name}>{inner()}</a>; };";
+        for (name, text, least) in [("a.mjs", &*module, 50), ("b.ts", typed, 5), ("c.mjs", decorated, 5), ("d.jsx", element, 3)] {
+            let (count, differ) = compare(&Path::new("/alone").join(name), text).expect(name);
+            assert_eq!(differ, Vec::<String>::new(), "{name}");
+            assert!(count > least, "{name}: {count} functions");
+        }
+    }
+
+    /// An error in a function that could wait is one of the file.
+    #[test]
+    fn a_misplaced_super_does_not_wait() {
+        let around = |body: &str| format!("class A {{}} exports.B = class extends A {{ {body} }};");
+        for body in ["m() { super(); }", "m() { return () => super(); }", "x = () => super();"] {
+            assert!(functions(Path::new("/alone/super.cjs"), &around(body), true).is_err(), "{body}");
+        }
+        assert!(functions(Path::new("/alone/super.cjs"), &around("constructor() { const f = () => super(); f(); }"), true).is_ok());
     }
 
     /// `import()` links modules of Vela's own in, which are not CommonJS.

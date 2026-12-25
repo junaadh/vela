@@ -819,10 +819,19 @@ impl Rt {
     /// The program at `path` compiled, its functions apart from the prelude's: what
     /// [Rt::link] makes a [Program] of.
     pub fn compile(&self, path: impl AsRef<Path>) -> Result<vela_front::Compiled, Error> {
-        let path = path.as_ref();
+        self.compile_waiting(path.as_ref(), usize::MAX)
+    }
+
+    /// [Rt::compile] for [Rt::run_compiled]: functions of long files are compiled when they
+    /// are first called.
+    pub fn compile_to_run(&self, path: impl AsRef<Path>) -> Result<vela_front::Compiled, Error> {
+        self.compile_waiting(path.as_ref(), self.runtime_loader.borrow().waiting_from())
+    }
+
+    fn compile_waiting(&self, path: &Path, waits_from: usize) -> Result<vela_front::Compiled, Error> {
         // What it is kept as says nothing of the options.
         let code = Some(self.code()).filter(|code| self.options.use_type_evidence && code.is_on());
-        let compiled = vela_front::compile_with(path, None, self.options, &self.lints, &self.target, &self.loader_config(), code.as_ref());
+        let compiled = vela_front::compile_with(path, None, self.options, &self.lints, &self.target, &self.loader_config(), code.as_ref(), waits_from);
         if compiled.is_err() {
             self.save_code(true);
         }
@@ -850,7 +859,7 @@ impl Rt {
     /// Runs the program at `path` and its event loop until nothing keeps it alive: its
     /// entry's result, read once the loop is done.
     pub fn run(&self, path: impl AsRef<Path>) -> Result<Value, Error> {
-        self.run_compiled(self.compile(path)?)
+        self.run_compiled(self.compile_to_run(path)?)
     }
 
     /// [Rt::link] and [Rt::run_program] for a program that runs once: a function is lowered
@@ -873,10 +882,14 @@ impl Rt {
     /// Compiles `source`, shown as `path` (which need not exist): `-e` code, as Node runs
     /// it beside the working directory.
     pub fn compile_source(&self, path: &Path, source: &str) -> Result<vela_front::Compiled, Error> {
+        self.compile_source_waiting(path, source, usize::MAX)
+    }
+
+    fn compile_source_waiting(&self, path: &Path, source: &str, waits_from: usize) -> Result<vela_front::Compiled, Error> {
         self.sources
             .borrow_mut()
             .insert(path.display().to_string(), source.to_string());
-        let compiled = vela_front::compile(path, Some(source), self.options, &self.lints, &self.target, &self.loader_config())
+        let compiled = vela_front::compile_with(path, Some(source), self.options, &self.lints, &self.target, &self.loader_config(), None, waits_from)
             .map_err(|error| error as Error)?;
         self.checked(path, compiled)
     }
@@ -918,7 +931,8 @@ impl Rt {
     }
 
     pub fn run_source(&self, path: impl AsRef<Path>, source: &str) -> Result<Value, Error> {
-        self.run_compiled(self.compile_source(path.as_ref(), source)?)
+        let waits_from = self.runtime_loader.borrow().waiting_from();
+        self.run_compiled(self.compile_source_waiting(path.as_ref(), source, waits_from)?)
     }
 
     /// Runs `entry` of `module`, then its event loop until nothing keeps it alive.

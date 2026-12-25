@@ -693,6 +693,7 @@ impl Sources {
             // JSX first: the lints then see the factory (`h`, `React`) used, and the
             // TypeScript pass keeps the imports the calls use.
             if jsx {
+                source.rewritten = true;
                 use swc_ecma_ast::Pass;
                 let options = lint::jsx_options(config);
                 let mut program = ast::Program::Module(module);
@@ -1523,6 +1524,8 @@ struct Compiler<'a> {
     /// Whether functions may be left as stubs (see [late]), and what those need then, by
     /// the id of their unit. A library's unit has none: it was compiled before.
     wait: bool,
+    /// The same, for each file of at least this length.
+    waits_from: Option<usize>,
     late: HashMap<String, (Visible, Names, late::Late)>,
     /// The functions left out of modules whose code was kept, by the modules' ids.
     stubs: HashMap<String, apart::Stubs>,
@@ -2568,10 +2571,13 @@ pub fn compile(
     target: &TargetConfig,
     loader: &LoaderConfig,
 ) -> Result<Compiled> {
-    compile_with(path, content, options, lints, target, loader, None)
+    compile_with(path, content, options, lints, target, loader, None, usize::MAX)
 }
 
-/// [compile], with the modules' code that `code` has, which gets the others'.
+/// [compile], with the modules' code that `code` has, which gets the others'. Files of at
+/// least `waits_from` bytes whose code is not kept leave their functions for later
+/// ([Compiled::late]).
+#[allow(clippy::too_many_arguments)]
 pub fn compile_with(
     path: &Path,
     content: Option<&str>,
@@ -2580,8 +2586,9 @@ pub fn compile_with(
     target: &TargetConfig,
     loader: &LoaderConfig,
     code: Option<&std::rc::Rc<lint::repl::cache::Cache>>,
+    waits_from: usize,
 ) -> Result<Compiled> {
-    attempts(|attempt, again| compile_program(path, content, options, lints, target, loader, code, attempt, again))
+    attempts(|attempt, again| compile_program(path, content, options, lints, target, loader, code, waits_from, attempt, again))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2593,6 +2600,7 @@ fn compile_program(
     target: &TargetConfig,
     loader: &LoaderConfig,
     code: Option<&std::rc::Rc<lint::repl::cache::Cache>>,
+    waits_from: usize,
     attempt: Attempt,
     again: &mut Again,
 ) -> Result<Compiled> {
@@ -2613,6 +2621,7 @@ fn compile_program(
         defers: attempt.defers,
         fresh: attempt.fresh,
         code: code.cloned(),
+        waits_from: Some(waits_from),
         // The prelude's globals come first (see `Prelude`).
         next_global: Prelude::shared()?.next_global,
         ..Default::default()
@@ -2629,14 +2638,14 @@ fn compile_program(
     made?;
     // The library's code is in the prelude's bytecode: a program using it links with it.
     let library = compiler.library_used.then(|| Box::new((loader.clone(), options)));
-    let kept = std::mem::take(&mut compiler.stubs);
-    let late = (!kept.is_empty()).then(|| Box::new(late::LateUnits { units: Vec::new(), kept, file: String::new() }) as Box<dyn vela_ir::FunctionSource>);
+    let modules = compiler.loaded_modules(None);
+    let late = compiler.left(|unit| !unit.source.typescript && unit.commonjs.is_none(), None);
     Ok(Compiled {
         entry_commonjs: compiler.entry_commonjs,
         prelude: compiler.linked_prelude.is_some() || library.is_some(),
         diagnostics: std::mem::take(&mut compiler.diagnostics),
         library,
-        modules: compiler.loaded_modules(None),
+        modules,
         late,
         module: compiler.finish(),
     })
@@ -2719,6 +2728,27 @@ impl Compiler<'_> {
             self.diagnostics.extend(self.sources.diagnostics(settings));
         }
         Ok(())
+    }
+
+    /// What compiles the functions its modules left for later, if any did. `from_text`: whose
+    /// functions can be read from the file's text alone, unless linking changed it.
+    fn left(&mut self, from_text: impl Fn(&Unit) -> bool, file: Option<(String, String)>) -> Option<Box<dyn vela_ir::FunctionSource>> {
+        let mut left = std::mem::take(&mut self.late);
+        let kept = std::mem::take(&mut self.stubs);
+        let options = self.options;
+        let units: Vec<_> = std::mem::take(&mut self.units)
+            .into_iter()
+            .filter_map(|unit| {
+                let (globals, names, late) = left.remove(&unit.id)?;
+                let from_text = from_text(&unit)
+                    && !unit.source.rewritten
+                    && unit.dynamic.imports.is_empty()
+                    && unit.dynamic.meta.is_none()
+                    && unit.created_requires.is_none();
+                late::LateUnit::new(unit.source, unit.symbols, globals, names, options, late, from_text)
+            })
+            .collect();
+        (!units.is_empty() || !kept.is_empty()).then(|| Box::new(late::LateUnits { units, kept, file }) as _)
     }
 
     /// Whether the host compiles code as the program runs (`vela:eval`, for Node's modules).
@@ -4552,7 +4582,9 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         let mut units = std::mem::take(&mut self.units);
         let mut inits = Vec::with_capacity(units.len());
         for unit in &mut units {
-            inits.push(self.compile_unit(unit, self.wait)?);
+            let long = self.waits_from.is_some_and(|length| unit.source.text.len() >= length);
+            let long = long && unit.host.is_none() && unit.apart.is_none();
+            inits.push(self.compile_unit(unit, self.wait || long)?);
         }
         let mut order = Vec::new();
         let mut visited = HashSet::new();

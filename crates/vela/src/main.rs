@@ -749,7 +749,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     keep_code(&mut rt, eval_source.is_none().then_some(&file_to_run));
     let compiled = match &eval_source {
         Some(source) => rt.compile_source(&file_to_run, source),
-        None => rt.compile(&file_to_run),
+        None => rt.compile_to_run(&file_to_run),
     };
     for diagnostic in rt.take_diagnostics() {
         eprintln!("{}\n", vela::diagnostic::render_lint(&diagnostic, style));
@@ -942,7 +942,10 @@ fn run(
     if matches!(action, Action::Run(_)) {
         keep_code(&mut rt, Some(&compile.file));
     }
-    let compiled = rt.compile(&compile.file);
+    let compiled = match action {
+        Action::Run(_) => rt.compile_to_run(&compile.file),
+        Action::EmitIr | Action::Dis => rt.compile(&compile.file),
+    };
     for diagnostic in rt.take_diagnostics() {
         eprintln!("{}\n", vela::diagnostic::render_lint(&diagnostic, style));
     }

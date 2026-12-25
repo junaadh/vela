@@ -550,6 +550,11 @@ impl EvalLoader {
         self
     }
 
+    /// See [waits_from](Self::waits_from).
+    pub fn waiting_from(&self) -> usize {
+        self.waits_from
+    }
+
     fn library(&self) -> Option<&'static Library> {
         *self
             .library
@@ -705,6 +710,7 @@ fn compile_now(
         target,
         options: eval.options,
         wait: text.len() >= eval.waits_from,
+        waits_from: Some(eval.waits_from),
         ..Default::default()
     };
     compiler.linked_prelude = Some(prelude);
@@ -807,29 +813,11 @@ fn compile_now(
         *eval.modules.borrow_mut() = Arc::new(compiler.loaded_modules(Some(&mut shares)));
         shares
     });
-    let mut left = std::mem::take(&mut compiler.late);
     let entry_id = compiler.units[entry].id.clone();
-    let units: Vec<_> = std::mem::take(&mut compiler.units)
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, unit)| {
-            let (globals, names, late) = left.remove(&unit.id)?;
-            // Linking rewrites only these in a file `require` loads. Vela's own modules,
-            // which may be linked in beside it, are TypeScript.
-            let from_text = wrapper
-                && index == entry
-                && !unit.source.rewritten
-                && unit.dynamic.imports.is_empty()
-                && unit.dynamic.meta.is_none()
-                && unit.created_requires.is_none();
-            late::LateUnit::new(unit.source, unit.symbols, globals, names, eval.options, late, from_text)
-        })
-        .collect();
-    let mut kept = std::mem::take(&mut compiler.stubs);
-    if let Some(stubs) = kept.get_mut(&entry_id) {
+    if let Some(stubs) = compiler.stubs.get_mut(&entry_id) {
         stubs.from_file(&shown);
     }
-    let late = (!units.is_empty() || !kept.is_empty()).then(|| Box::new(late::LateUnits { units, kept, file: shown.clone() }) as Box<dyn FunctionSource>);
+    let late = compiler.left(|unit| wrapper && unit.id == entry_id, Some((entry_id.clone(), shown.clone())));
     let mut module = compiler.finish_with_jobs(Some(JOBS));
     for function in &mut module.functions {
         // Those of modules it loads are in files of their own.
