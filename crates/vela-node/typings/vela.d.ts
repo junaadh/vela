@@ -469,6 +469,7 @@ interface VelaProcess extends VelaEmitter {
   readonly config: object;
   domain?: { listenerCount(event: string): number; emit(event: string, error: unknown): boolean } | null;
   addUncaughtExceptionCaptureCallback(fn: (err: unknown) => boolean | void): void;
+  setUncaughtExceptionCaptureCallback(fn: ((err: unknown) => void) | null): void;
 }
 
 declare const process: VelaProcess;

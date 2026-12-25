@@ -529,14 +529,23 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
     // The queues go on after a throw a listener handled; one that throws again is
     // another uncaught exception, as Node delivers each.
     let last = thrown;
-    let code = hook(last);
+    // A handler that throws ends the process at once (Node's kExceptionInFatalExceptionHandler).
+    const handle = (): number => {
+      try {
+        return hook(last);
+      } catch (error) {
+        last = error;
+        return 7;
+      }
+    };
+    let code = handle();
     while (code < 0) {
       try {
         runJobs(false);
         break;
       } catch (error) {
         last = error;
-        code = hook(last);
+        code = handle();
       }
     }
     // Node prints the error once nothing handled it: read now, so a handler that

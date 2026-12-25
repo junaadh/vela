@@ -83,6 +83,7 @@ switches! {
     experimental_websocket, no_experimental_websocket, "experimental-websocket", "Provide the WebSocket global.", true;
     experimental_webstorage, no_experimental_webstorage, "experimental-webstorage", "Provide the Web Storage globals.", true;
     force_node_api_uncaught_exceptions_policy, no_force_node_api_uncaught_exceptions_policy, "force-node-api-uncaught-exceptions-policy", "Report what thread-safe functions of addons throw as uncaught.", false;
+    abort_on_uncaught_exception, no_abort_on_uncaught_exception, "abort-on-uncaught-exception", "Abort instead of exiting on an uncaught exception.", false;
     insecure_http_parser, no_insecure_http_parser, "insecure-http-parser", "Use an HTTP parser that accepts invalid headers.", false;
     use_system_ca, no_use_system_ca, "use-system-ca", "Use the system CA store.", false;
     use_openssl_ca, no_use_openssl_ca, "use-openssl-ca", "Use OpenSSL's default CA store.", false;

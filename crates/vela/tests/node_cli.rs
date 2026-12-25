@@ -1611,6 +1611,13 @@ fn scripts_share_their_names() {
     fixture_agrees("vm_script_names", include_str!("fixtures/vm_script_names.txt"));
 }
 
+/// Domains around requests, promises, timers and ticks, handlers that throw (exit code 7) and
+/// `--abort-on-uncaught-exception`. The expected output is Node's.
+#[test]
+fn domains_follow_asynchronous_work() {
+    fixture_agrees("domains", include_str!("fixtures/domains.txt"));
+}
+
 /// Scripts of `node:vm`: names shared between them and with the sandbox, places with offsets,
 /// `compileFunction`, cached data and `import()`. The expected output is Node's.
 #[test]

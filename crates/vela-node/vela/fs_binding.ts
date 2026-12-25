@@ -8,6 +8,14 @@
 // reads a tree directory by directory, as Node itself does under the permission model.
 
 import { Buffer } from 'node:buffer';
+import {
+  destroyNativeResource,
+  enterNativeScope,
+  failNativeScope,
+  hidePromises,
+  leaveNativeScope,
+  newNativeResource,
+} from 'node:internal/async_hooks';
 import { UVException, uvErrmapGet } from 'node:internal/errors';
 import { isArrayBufferView, isUint8Array } from 'node:internal/util/types';
 import { validateInt32 } from 'node:internal/validators';
@@ -144,31 +152,54 @@ function call<H, T>(req: Req<T>, site: Site,
     throwIfFailed(ctx, site);
     return map(value as H);
   }
-  const settled = later();
   if (req instanceof UsePromises) {
-    return PromisePrototypeThen(settled, ({ 0: errno, 1: value }) => {
+    return PromisePrototypeThen(later(), ({ 0: errno, 1: value }) => {
       if (errno !== 0) throw uvError(errno, site);
       return map(value as H);
     });
   }
+  const made = newNativeResource(req, 'FSREQCALLBACK');
+  hidePromises(true);
+  let settled: Promise<host.Outcome<H>>;
+  try {
+    settled = later();
+  } catch (error) {
+    hidePromises(false);
+    throw error;
+  }
   PromisePrototypeThen(settled, ({ 0: errno, 1: value }) => callBack(() => {
-    if (errno !== 0) {
-      FunctionPrototypeCall(req.oncomplete, req, uvError(errno, site));
-      return;
-    }
-    let result: T | undefined;
+    enterNativeScope(made, req);
+    let failed = true;
     try {
-      result = map(value as H);
-    } catch (err) {
-      FunctionPrototypeCall(req.oncomplete, req, err as Error);
-      return;
-    }
-    if (result === undefined) {
-      FunctionPrototypeCall(req.oncomplete, req, null);
-    } else {
-      FunctionPrototypeCall(req.oncomplete, req, null, result);
+      complete(req, site, errno, value, map);
+      failed = false;
+    } finally {
+      if (failed) failNativeScope();
+      else leaveNativeScope(false);
+      destroyNativeResource(made);
     }
   }));
+  hidePromises(false);
+}
+
+function complete<H, T>(req: FSReqCallback<T>, site: Site, errno: number, value: H | undefined,
+                        map: (value: H) => T | undefined): void {
+  if (errno !== 0) {
+    FunctionPrototypeCall(req.oncomplete, req, uvError(errno, site));
+    return;
+  }
+  let result: T | undefined;
+  try {
+    result = map(value as H);
+  } catch (err) {
+    FunctionPrototypeCall(req.oncomplete, req, err as Error);
+    return;
+  }
+  if (result === undefined) {
+    FunctionPrototypeCall(req.oncomplete, req, null);
+  } else {
+    FunctionPrototypeCall(req.oncomplete, req, null, result);
+  }
 }
 
 /**

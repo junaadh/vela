@@ -1,0 +1,36 @@
+# fs 0 null 
+init FSREQCALLBACK 1
+before
+in true 2
+error stat false true
+after
+before
+after
+# promise 0 null 
+own true 0
+outside undefined
+then true
+later true
+error tick
+# nested 7 null Error: second
+inner first
+# throws 7 null Error: from the handler
+
+# listener 7 null Error: again
+
+# plain 0 null 
+never
+# --abort-on-uncaught-exception fs 0 null 
+init FSREQCALLBACK 1
+before
+in true 2
+error stat false true
+after
+before
+after
+# --abort-on-uncaught-exception nested aborted Error: second
+inner first
+# --abort-on-uncaught-exception throws aborted Error: from the handler
+
+# --abort-on-uncaught-exception plain aborted Error: first
+

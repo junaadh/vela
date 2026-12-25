@@ -483,17 +483,30 @@ function onGlobalUncaughtException(er: unknown): number {
   // (async_hooks.ts); the loop goes on from the empty ones.
   try {
     const code = handleGlobalUncaughtException(er);
-    if (code < 0) internalBinding('vela_loop').uncaughtHandled();
+    if (code < 0) {
+      // Make sure any ticks get processed by ensuring that the next Immediate cycle isn't empty.
+      (require('node:timers') as { setImmediate(callback: () => void): unknown }).setImmediate(function noop() {});
+      internalBinding('vela_loop').uncaughtHandled();
+    }
     return code;
+  } catch (error) {
+    if (getOptionValue('--abort-on-uncaught-exception')) abortOnUncaught(error);
+    throw error;
   } finally {
     setAsyncContext(undefined);
   }
+}
+function abortOnUncaught(er: unknown): never {
+  runtimeProcess._rawDebug(`Uncaught ${isError(er) ? er.stack : String(er)}`);
+  return hostAbort();
 }
 function handleGlobalUncaughtException(er: unknown): number {
   // Node's process/execution.js `createOnGlobalUncaughtException`: -1 when a listener
   // handled it, else the code to exit with (C++ prints the error after 'exit').
   const type = uncaughtOrigin;
   uncaughtOrigin = 'uncaughtException';
+  // V8 aborts at the throw when nothing would capture it.
+  if (uncaughtExceptionCaptureCallback === null && getOptionValue('--abort-on-uncaught-exception')) abortOnUncaught(er);
   runtimeProcess.emit('uncaughtExceptionMonitor', er, type);
   if (uncaughtExceptionCaptureCallback !== null) {
     uncaughtExceptionCaptureCallback(er);

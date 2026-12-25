@@ -171,11 +171,18 @@ function emitPromiseResolve(asyncId: number): void {
   }
 }
 
+// Set while a binding makes the promises it waits on: Node's has none there.
+let promisesHidden = false;
+
+function hidePromises(hidden: boolean): void {
+  promisesHidden = hidden;
+}
+
 const promiseIds: WeakMap<object, number> = new SafeWeakMap();
 const promiseTriggers: WeakMap<object, number> = new SafeWeakMap();
 
 function onPromiseInit(promise: object, parent?: object): void {
-  if (promiseIds.has(promise)) return;
+  if (promisesHidden || promiseIds.has(promise)) return;
   const id = nextAsyncId++;
   let triggerId = executionAsyncId();
   if (parent !== undefined) {
@@ -207,20 +214,6 @@ function onResourceDestroy(asyncId: number): void {
 }
 
 let alsActive = false;
-
-/** A domain, as `domain.ts` puts it on `process.domain`. */
-interface DomainLike {
-  enter(): void;
-  exit(): void;
-  _errorHandler(err: unknown): boolean;
-}
-
-function activeProcessDomain(): DomainLike | null {
-  const domain: unknown = Reflect.get(process, 'domain');
-  if (domain === null || domain === undefined || typeof domain !== 'object') return null;
-  if (!('enter' in domain) || !('exit' in domain) || !('_errorHandler' in domain)) return null;
-  return domain as DomainLike;
-}
 
 function onPromiseBefore(promise: object): void {
   const id = promiseIds.get(promise);
@@ -265,17 +258,14 @@ function syncTimerAsyncHooks(): void {
       () => {
         const trigger = getDefaultTriggerAsyncId();
         const ctx = getAsyncContext();
-        const domain = activeProcessDomain();
-        return [trigger, ctx, domain];
+        return [trigger, ctx];
       },
       // Named, as Node's `processImmediate` and `listOnTimeout` are (see vm.ts).
       function runInAsyncContext(captured: unknown, asyncId: number, triggerAsyncId: number, fn: () => void): void {
-        const snapshot = Array.isArray(captured) ? captured as [number, unknown, DomainLike | null] : undefined;
+        const snapshot = Array.isArray(captured) ? captured as [number, unknown] : undefined;
         const ctx = snapshot?.[1];
-        const domain = snapshot?.[2] ?? null;
         const prevCtx = setAsyncContext(ctx);
         const hasHooks = activeHooks.length > 0 && asyncId !== 0;
-        if (domain !== null) domain.enter();
         if (hasHooks) {
           pushAsyncContext(asyncId, triggerAsyncId, resourceById.get(asyncId) ?? topLevelResource);
           emitBefore(asyncId);
@@ -283,15 +273,10 @@ function syncTimerAsyncHooks(): void {
         // As Node's InternalCallbackScope: an error that escapes the callback reaches the
         // uncaught-exception handlers while the callback's context and ids are still current
         // (the REPL finds its owner through them); `uncaughtHandled` ends them afterwards.
-        let escaped = false;
+        let escaped = true;
         try {
           fn();
-          if (domain !== null) domain.exit();
-        } catch (err) {
-          if (domain === null || !domain._errorHandler(err)) {
-            escaped = true;
-            throw err;
-          }
+          escaped = false;
         } finally {
           if (!escaped) {
             setAsyncContext(prevCtx);
@@ -370,6 +355,15 @@ function leaveNativeScope(failed: boolean): void {
     setAsyncContext(nativeScopeContexts[nativeScopeCount]);
     nativeScopeContexts[nativeScopeCount] = undefined;
   }
+}
+
+/**
+ * The innermost scope's callback threw (Node's `MarkAsFailed`): its ids stay for the handlers of
+ * the exception, and closing it says nothing.
+ */
+function failNativeScope(): void {
+  if (nativeScopeCount === 0) return;
+  nativeScopeContexts[--nativeScopeCount] = undefined;
 }
 
 // The end of `createOnGlobalUncaughtException` (lib/internal/process/execution.js): the
@@ -850,6 +844,8 @@ export {
   getDefaultTriggerAsyncId,
   defaultTriggerAsyncIdScope,
   getOrSetAsyncId,
+  failNativeScope,
+  hidePromises,
   newNativeResource,
   destroyNativeResource,
   enterNativeScope,

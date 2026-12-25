@@ -1,11 +1,10 @@
 // Ported from Node.js v26.12.1, lib/domain.js (MIT: see crates/vela-node/LICENSE).
-// EventEmitter reports `'error'` to the domain it was created in. Timers and
-// `nextTick` callbacks scheduled inside a domain run there, and a throw is the
-// domain's `'error'` event.
+// Left out: DEP0097, for addons that call back into a domain by the old `MakeCallback`.
 
 import { createHook } from 'node:async_hooks';
 import EventEmitter, { type EventEmitter as Emitter } from 'node:events';
 import { codes } from 'node:internal/errors';
+import { WeakReference } from 'node:internal/util';
 
 const {
   ArrayPrototypeEvery,
@@ -16,7 +15,11 @@ const {
   ArrayPrototypeSplice,
   FunctionPrototypeCall,
   ObjectDefineProperty,
+  Promise,
   ReflectApply,
+  SafeMap,
+  SafeWeakMap,
+  Symbol,
 } = primordials;
 
 const {
@@ -30,25 +33,80 @@ interface DomainError {
   domainThrown?: boolean;
 }
 
-function setUncaughtExceptionCaptureCallback(fn: ((err: unknown) => void) | null): void {
-  const set: unknown = Reflect.get(process, 'setUncaughtExceptionCaptureCallback');
-  if (typeof set === 'function') ReflectApply(set, process, [fn]);
-}
+const kWeak: unique symbol = Symbol('kWeak') as typeof kWeak;
 
 const stack: Domain[] = [];
+// The active domain is always the one that we're currently in.
 let activeDomain: Domain | null | undefined = null;
+let currentDomain: Domain | null | undefined = null;
 
 ObjectDefineProperty(process, 'domain', {
   __proto__: null,
   enumerable: true,
-  configurable: true,
   get(): Domain | null | undefined {
-    return activeDomain;
+    return currentDomain;
   },
   set(arg: Domain | null | undefined): void {
-    activeDomain = arg;
+    currentDomain = arg;
   },
 });
+
+function activate(domain: Domain | null | undefined): void {
+  activeDomain = currentDomain = domain;
+}
+
+const vmPromises: WeakMap<object, Domain> = new SafeWeakMap();
+const pairing: Map<number, WeakReference<Domain>> = new SafeMap();
+const asyncHook = createHook({
+  init(asyncId: number, type: string, triggerAsyncId: number, resource: object): void {
+    if (currentDomain !== null && currentDomain !== undefined) {
+      // If this operation is created while in a domain, let's mark it
+      pairing.set(asyncId, currentDomain[kWeak]);
+      // Promises from other contexts, such as with the VM module, should not
+      // have a domain property as it can be used to escape the sandbox.
+      if (type !== 'PROMISE' || resource instanceof Promise) {
+        ObjectDefineProperty(resource, 'domain', {
+          __proto__: null,
+          configurable: true,
+          enumerable: false,
+          value: currentDomain,
+          writable: true,
+        });
+      // Because promises from other contexts don't get a domain field,
+      // the domain needs to be held alive another way. Stuffing it in a
+      // weakmap connected to the promise lifetime can fix that.
+      } else {
+        vmPromises.set(resource, currentDomain);
+      }
+    }
+  },
+  before(asyncId: number): void {
+    const current = pairing.get(asyncId);
+    if (current !== undefined) { // Enter domain for this cb
+      // We will get the domain through current.get(), because the resource
+      // object's .domain property makes sure it is not garbage collected.
+      // However, we do need to make the reference to the domain non-weak,
+      // so that it cannot be garbage collected before the after() hook.
+      current.incRef();
+      current.get()?.enter();
+    }
+  },
+  after(asyncId: number): void {
+    const current = pairing.get(asyncId);
+    if (current !== undefined) { // Exit domain for this cb
+      const domain = current.get();
+      current.decRef();
+      domain?.exit();
+    }
+  },
+  destroy(asyncId: number): void {
+    pairing.delete(asyncId); // cleaning up
+  },
+});
+
+// Domain uses the stacking capability of setUncaughtExceptionCaptureCallback
+// to coexist with other callbacks (e.g., REPL).
+const { setUncaughtExceptionCaptureCallback } = process;
 
 function updateExceptionCapture(): void {
   setUncaughtExceptionCaptureCallback(null);
@@ -56,15 +114,13 @@ function updateExceptionCapture(): void {
     return;
   }
   setUncaughtExceptionCaptureCallback((er: unknown) => {
-    if (activeDomain != null) {
-      activeDomain._errorHandler(er);
-    }
+    currentDomain?._errorHandler(er);
   });
 }
 
 function domainUncaughtExceptionClear(): void {
   stack.length = 0;
-  activeDomain = null;
+  activate(null);
   updateExceptionCapture();
 }
 
@@ -86,9 +142,19 @@ process.on('removeListener', (name: unknown, listener: unknown) => {
 
 class Domain extends EventEmitter {
   members: Emitter[] = [];
+  [kWeak]: WeakReference<Domain>;
+
+  constructor() {
+    super();
+    this[kWeak] = new WeakReference<Domain>(this);
+    asyncHook.enable();
+
+    this.on('removeListener', updateExceptionCapture);
+    this.on('newListener', updateExceptionCapture);
+  }
 
   enter(): void {
-    activeDomain = this;
+    activate(this);
     ArrayPrototypePush(stack, this);
     updateExceptionCapture();
   }
@@ -97,9 +163,7 @@ class Domain extends EventEmitter {
     const index = ArrayPrototypeLastIndexOf(stack, this);
     if (index === -1) return;
     ArrayPrototypeSplice(stack, index);
-    // Node's `exit` leaves no domain as `undefined`. The emit path's temporary
-    // clear uses `null`, which tests distinguish from this.
-    activeDomain = stack.length === 0 ? undefined : stack[stack.length - 1];
+    activate(stack.length === 0 ? undefined : stack[stack.length - 1]);
     updateExceptionCapture();
   }
 
@@ -134,8 +198,9 @@ class Domain extends EventEmitter {
       } catch (er2) {
         updateExceptionCapture();
         if (stack.length > 0) {
-          activeDomain = stack[stack.length - 1];
-          caught = activeDomain._errorHandler(er2);
+          const outer = stack[stack.length - 1];
+          activate(outer);
+          caught = outer._errorHandler(er2);
         } else {
           throw er2;
         }
@@ -229,11 +294,6 @@ function create(): Domain {
   return new Domain();
 }
 
-// Timers and `nextTick` keep their original functions. The async-hook capture in
-// `async_hooks` enters `process.domain` around a callback that was scheduled inside
-// one, and routes a throw to that domain. An empty hook is enough to install it.
-createHook({}).enable();
-
 EventEmitter.usingDomains = true;
 
 const eventInit = EventEmitter.init;
@@ -245,7 +305,7 @@ EventEmitter.init = function(this: Emitter, opts?: Parameters<typeof eventInit>[
     value: null,
     writable: true,
   });
-  if (activeDomain !== null && !(this instanceof Domain)) {
+  if (activeDomain && !(this instanceof Domain)) {
     this.domain = activeDomain;
   }
   FunctionPrototypeCall(eventInit, this, opts);
@@ -274,9 +334,9 @@ EventEmitter.prototype.emit = function emit(this: Emitter, ...args: unknown[]): 
       error.domainThrown = false;
     }
     const savedStack = ArrayPrototypeSlice(stack);
-    const savedActive = activeDomain;
+    const savedActive = currentDomain;
     let idx = stack.length - 1;
-    while (idx > -1 && activeDomain === stack[idx]) {
+    while (idx > -1 && currentDomain === stack[idx]) {
       idx--;
     }
     if (idx < 0) {
@@ -284,14 +344,14 @@ EventEmitter.prototype.emit = function emit(this: Emitter, ...args: unknown[]): 
     } else {
       ArrayPrototypeSplice(stack, idx + 1);
     }
-    activeDomain = stack.length > 0 ? stack[stack.length - 1] : null;
+    activate(stack.length > 0 ? stack[stack.length - 1] : null);
     updateExceptionCapture();
     domain.emit('error', er);
     stack.length = 0;
     for (let i = 0; i < savedStack.length; i++) {
       ArrayPrototypePush(stack, savedStack[i]);
     }
-    activeDomain = savedActive;
+    activate(savedActive);
     updateExceptionCapture();
     return false;
   }
