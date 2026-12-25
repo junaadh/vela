@@ -12,6 +12,11 @@
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     precompile_prelude();
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        // The kernel then fixes up the addresses of a page when it is first used, and not dyld
+        // all 69,000 at every start.
+        println!("cargo:rustc-link-arg-bins=-Wl,-fixup_chains");
+    }
     if std::env::var_os("CARGO_FEATURE_NAPI").is_none() {
         return;
     }

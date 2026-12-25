@@ -174,9 +174,11 @@ pub fn stop(id: u32) {
 #[cfg(target_os = "macos")]
 mod backend {
     use super::deliver;
-    use std::ffi::{CString, c_char, c_void};
+    use std::ffi::{CStr, CString, c_char, c_void};
     use std::io;
+    use std::mem::transmute;
     use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
 
     type CFIndex = isize;
 
@@ -191,19 +193,24 @@ mod backend {
 
     type Callback = extern "C" fn(*const c_void, *mut c_void, usize, *mut c_void, *const u32, *const u64);
 
-    #[link(name = "CoreServices", kind = "framework")]
-    #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
-        static kCFTypeArrayCallBacks: c_void;
-        fn CFStringCreateWithCString(alloc: *const c_void, string: *const c_char, encoding: u32) -> *const c_void;
-        fn CFArrayCreate(
+        fn dispatch_queue_create(label: *const c_char, attr: *const c_void) -> *mut c_void;
+        fn dispatch_release(object: *mut c_void);
+    }
+
+    /// What is used of CoreServices and CoreFoundation. Loading the two takes a tenth of a
+    /// program's start, so it waits for the first watch.
+    struct Frameworks {
+        type_array_callbacks: *const c_void,
+        string_create: unsafe extern "C" fn(alloc: *const c_void, string: *const c_char, encoding: u32) -> *const c_void,
+        array_create: unsafe extern "C" fn(
             alloc: *const c_void,
             values: *const *const c_void,
             count: CFIndex,
             callbacks: *const c_void,
-        ) -> *const c_void;
-        fn CFRelease(object: *const c_void);
-        fn FSEventStreamCreate(
+        ) -> *const c_void,
+        release: unsafe extern "C" fn(object: *const c_void),
+        stream_create: unsafe extern "C" fn(
             alloc: *const c_void,
             callback: Callback,
             context: *const Context,
@@ -211,14 +218,55 @@ mod backend {
             since: u64,
             latency: f64,
             flags: u32,
-        ) -> *mut c_void;
-        fn FSEventStreamSetDispatchQueue(stream: *mut c_void, queue: *mut c_void);
-        fn FSEventStreamStart(stream: *mut c_void) -> u8;
-        fn FSEventStreamStop(stream: *mut c_void);
-        fn FSEventStreamInvalidate(stream: *mut c_void);
-        fn FSEventStreamRelease(stream: *mut c_void);
-        fn dispatch_queue_create(label: *const c_char, attr: *const c_void) -> *mut c_void;
-        fn dispatch_release(object: *mut c_void);
+        ) -> *mut c_void,
+        stream_set_queue: unsafe extern "C" fn(stream: *mut c_void, queue: *mut c_void),
+        stream_start: unsafe extern "C" fn(stream: *mut c_void) -> u8,
+        stream_stop: unsafe extern "C" fn(stream: *mut c_void),
+        stream_invalidate: unsafe extern "C" fn(stream: *mut c_void),
+        stream_release: unsafe extern "C" fn(stream: *mut c_void),
+    }
+
+    // SAFETY: addresses in libraries that stay loaded, of functions any thread may call and
+    // of a constant.
+    unsafe impl Send for Frameworks {}
+    // SAFETY: as above.
+    unsafe impl Sync for Frameworks {}
+
+    impl Frameworks {
+        fn get() -> io::Result<&'static Self> {
+            static LOADED: OnceLock<Option<Frameworks>> = OnceLock::new();
+            LOADED.get_or_init(Self::load).as_ref().ok_or(io::Error::from_raw_os_error(libc::ENOSYS))
+        }
+
+        fn load() -> Option<Self> {
+            // CoreServices loads CoreFoundation, whose symbols are found through it.
+            let path = c"/System/Library/Frameworks/CoreServices.framework/CoreServices";
+            // SAFETY: a system library, which is never closed.
+            let library = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL) };
+            if library.is_null() {
+                return None;
+            }
+            let symbol = |name: &CStr| {
+                // SAFETY: an open library and a NUL-terminated name.
+                let address = unsafe { libc::dlsym(library, name.as_ptr()) };
+                (!address.is_null()).then_some(address)
+            };
+            // SAFETY: each is the function of that name, with the type its header gives.
+            unsafe {
+                Some(Self {
+                    type_array_callbacks: symbol(c"kCFTypeArrayCallBacks")?,
+                    string_create: transmute::<*mut c_void, _>(symbol(c"CFStringCreateWithCString")?),
+                    array_create: transmute::<*mut c_void, _>(symbol(c"CFArrayCreate")?),
+                    release: transmute::<*mut c_void, _>(symbol(c"CFRelease")?),
+                    stream_create: transmute::<*mut c_void, _>(symbol(c"FSEventStreamCreate")?),
+                    stream_set_queue: transmute::<*mut c_void, _>(symbol(c"FSEventStreamSetDispatchQueue")?),
+                    stream_start: transmute::<*mut c_void, _>(symbol(c"FSEventStreamStart")?),
+                    stream_stop: transmute::<*mut c_void, _>(symbol(c"FSEventStreamStop")?),
+                    stream_invalidate: transmute::<*mut c_void, _>(symbol(c"FSEventStreamInvalidate")?),
+                    stream_release: transmute::<*mut c_void, _>(symbol(c"FSEventStreamRelease")?),
+                })
+            }
+        }
     }
 
     const UTF8: u32 = 0x0800_0100;
@@ -235,6 +283,7 @@ mod backend {
     const LATENCY: f64 = 0.02;
 
     pub(super) struct Backend {
+        api: &'static Frameworks,
         stream: *mut c_void,
         queue: *mut c_void,
     }
@@ -275,6 +324,7 @@ mod backend {
 
     impl Backend {
         pub(super) fn start(id: u32, root: &Path, _recursive: bool) -> io::Result<Backend> {
+            let api = Frameworks::get()?;
             // FSEvents always reports the whole tree: `deliver` drops what is too deep.
             let c_path = CString::new(root.to_string_lossy().as_bytes())
                 .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
@@ -289,16 +339,16 @@ mod backend {
             // string made from it, the stream copies its context, and every object made
             // here is released on every exit.
             unsafe {
-                let string = CFStringCreateWithCString(std::ptr::null(), c_path.as_ptr(), UTF8);
+                let string = (api.string_create)(std::ptr::null(), c_path.as_ptr(), UTF8);
                 if string.is_null() {
                     return Err(io::Error::from_raw_os_error(libc::ENOMEM));
                 }
-                let array = CFArrayCreate(std::ptr::null(), &string, 1, &raw const kCFTypeArrayCallBacks);
-                CFRelease(string);
+                let array = (api.array_create)(std::ptr::null(), &string, 1, api.type_array_callbacks);
+                (api.release)(string);
                 if array.is_null() {
                     return Err(io::Error::from_raw_os_error(libc::ENOMEM));
                 }
-                let stream = FSEventStreamCreate(
+                let stream = (api.stream_create)(
                     std::ptr::null(),
                     callback,
                     &context,
@@ -307,28 +357,28 @@ mod backend {
                     LATENCY,
                     NO_DEFER | FILE_EVENTS,
                 );
-                CFRelease(array);
+                (api.release)(array);
                 if stream.is_null() {
                     return Err(io::Error::from_raw_os_error(libc::ENOMEM));
                 }
                 let queue = dispatch_queue_create(c"vela.fsevents".as_ptr(), std::ptr::null());
-                FSEventStreamSetDispatchQueue(stream, queue);
-                if FSEventStreamStart(stream) == 0 {
-                    FSEventStreamInvalidate(stream);
-                    FSEventStreamRelease(stream);
+                (api.stream_set_queue)(stream, queue);
+                if (api.stream_start)(stream) == 0 {
+                    (api.stream_invalidate)(stream);
+                    (api.stream_release)(stream);
                     dispatch_release(queue);
                     return Err(io::Error::from_raw_os_error(libc::ENOSPC));
                 }
-                Ok(Backend { stream, queue })
+                Ok(Backend { api, stream, queue })
             }
         }
 
         pub(super) fn stop(self) {
             // SAFETY: the stream and queue are ours, started in `start`, released once.
             unsafe {
-                FSEventStreamStop(self.stream);
-                FSEventStreamInvalidate(self.stream);
-                FSEventStreamRelease(self.stream);
+                (self.api.stream_stop)(self.stream);
+                (self.api.stream_invalidate)(self.stream);
+                (self.api.stream_release)(self.stream);
                 dispatch_release(self.queue);
             }
         }
