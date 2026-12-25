@@ -41,18 +41,19 @@ export function resolveImported(specifier: string, parent: string, type: string,
   const key = `${type}\n${specifier}`;
   const found = known.get(key);
   if (found !== undefined && attributes === undefined) { return found; }
-  const url = found ?? resolve(specifier, parent, type);
-  // As in Node, they are looked at when the module is loaded, not when it is there.
-  const module = `${type}\n${url}`;
-  const keys = attributes === undefined || loaded.has(module) ? [] : ObjectKeys(attributes);
+  const keys = attributes === undefined ? [] : ObjectKeys(attributes);
   for (let i = 0; i < keys.length; i++) {
     const name = keys[i];
-    if (name !== 'type') {
+    if (name === 'type') { continue; }
+    // As in Node, they are looked at when the module is loaded, not when it is there.
+    const url = found ?? resolve(specifier, parent);
+    if (!loaded.has(`${type}\n${url}`)) {
       throw new codes.ERR_IMPORT_ATTRIBUTE_UNSUPPORTED(
         `Import attribute "${name}" with value "${attributes?.[name]}" is not supported in ${url}`);
     }
   }
-  loaded.add(module);
+  const url = found ?? resolve(specifier, parent, type);
+  loaded.add(`${type}\n${url}`);
   known.set(key, url);
   return url;
 }

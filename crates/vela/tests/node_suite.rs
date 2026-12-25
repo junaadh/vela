@@ -334,7 +334,9 @@ fn node_suite() {
     let vela = PathBuf::from(env!("CARGO_BIN_EXE_vela"));
     let shim = std::fs::read_to_string(root.join("tests/node/require-shim.js")).expect("the shim");
     patch_common(&suite, &shim);
-    let scratch = std::env::temp_dir().join(format!("vela-node-suite-{}", std::process::id()));
+    // `tmpdir.js` goes by the real path, and --permission by what it is told.
+    let temporary = std::env::temp_dir();
+    let scratch = temporary.canonicalize().unwrap_or(temporary).join(format!("vela-node-suite-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).expect("a scratch directory");
     let passing_path = root.join("tests/node/passing.txt");
     let passing: Vec<String> = std::fs::read_to_string(&passing_path)

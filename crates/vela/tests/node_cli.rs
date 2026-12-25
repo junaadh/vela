@@ -2875,7 +2875,6 @@ fn certificates_are_loaded_by_other_threads() {
     assert_eq!(run(&[], "/no/such", ask), ("0\n".into(), vec![started("bundled"), started("extra"), missing.into()]));
 }
 
-<<<<<<< HEAD
 /// `Error.prepareStackTrace` is a function before the program sets one. The expected output is
 /// Node's.
 #[test]
@@ -2902,12 +2901,12 @@ fn the_loader_flag_says_what_replaces_it() {
     let output = vela().current_dir("tests/fixtures/module_register").args(["--loader", "./second.mjs", "preloaded.mjs"]).output().unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains(r#"register("./second.mjs", pathToFileURL("./"));'"#), "{stderr}");
-=======
+}
+
 /// What a listener of 'exit' throws is an uncaught error like others. The expected output is Node's.
 #[test]
 fn a_listener_of_exit_may_throw() {
     fixture_agrees("exit_listener_throws", include_str!("fixtures/exit_listener_throws.txt"));
->>>>>>> a7685216 (What an 'exit' listener throws is an uncaught error like any other)
 }
 
 /// Diagnostic reports: what is in one, the switches and names of `process.report` and of the
