@@ -35,6 +35,8 @@ import { commonjsNames, evalCode, evalHooked, hasModule, moduleRequests } from '
 
 const {
   ArrayIsArray,
+  ArrayPrototypeJoin,
+  ArrayPrototypeMap,
   ArrayPrototypePush,
   JSONStringify,
   ObjectCreate,
@@ -42,7 +44,9 @@ const {
   SafeMap,
   SafeSet,
   StringPrototypeEndsWith,
+  StringPrototypeSplit,
   StringPrototypeStartsWith,
+  encodeURIComponent,
 } = primordials;
 const { importFrom, importJob, isModuleLinked, moduleJob, setImportHooks } = internalBinding('contextify');
 const { decorateErrorStack } = internalBinding('util');
@@ -420,12 +424,37 @@ export function register(specifier: string | URL, parentURL?: string | URL | Reg
     registerHere(`${specifier}`, from, options?.data);
     return;
   }
+  askHooks().register(`${specifier}`, from, options?.data, options?.transferList);
+}
+
+/** Node's `createModuleLoader` with `--experimental-loader`: the worker registers what it names. */
+export function useLoaders(): void {
+  const replaced = (string: string, from: string, to: string) => ArrayPrototypeJoin(StringPrototypeSplit(string, from), to);
+  // The single quote is the delimiter for the --import flag; the others are decoded to improve readability.
+  const readableURIEncode = (string: string) =>
+    replaced(replaced(replaced(encodeURIComponent(string), "'", '%27'), '%22', '"'), '%2F', '/');
+  process.emitWarning(
+    '`--experimental-loader` may be removed in the future; instead use `register()`:\n' +
+    `--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; ${ArrayPrototypeJoin(
+      ArrayPrototypeMap(
+        getOptionValue('--experimental-loader') as string[],
+        (loader) => `register(${readableURIEncode(JSONStringify(loader))}, pathToFileURL("./"))`,
+      ),
+      '; ',
+    )};'`,
+    'ExperimentalWarning',
+  );
+  askHooks().waitForLoaderHookInitialization();
+}
+
+/** The worker of hooks, which starts with the first of them. */
+function askHooks(): AsyncLoaderHooksProxiedToLoaderHookWorker {
   const loader = hookedLoader ??= new HookedLoader();
   if (loader.asked === undefined) {
     loader.asked = new (hooksModule().AsyncLoaderHooksProxiedToLoaderHookWorker)();
     hooksChanged();
   }
-  loader.asked.register(`${specifier}`, from, options?.data, options?.transferList);
+  return loader.asked;
 }
 
 /** The hooks of this worker. */
@@ -436,7 +465,7 @@ function hooksHere(loader: HookedLoader): AsyncLoaderHooksOnLoaderHookWorker {
 }
 
 /** Node's `AsyncLoaderHooksOnLoaderHookWorker.register`: hooks load through those before them. */
-async function registerHere(specifier: string, parentURL: string, data: unknown): Promise<void> {
+export async function registerHere(specifier: string, parentURL: string, data: unknown): Promise<void> {
   const loader = hookedLoader ??= new HookedLoader();
   const hooks = hooksHere(loader);
   let exports: unknown;

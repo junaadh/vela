@@ -10,7 +10,7 @@ import { getOptionValue } from 'node:internal/options';
 import EventEmitter from 'node:events';
 import { initializeGlobalConsole } from 'node:internal/console/constructor';
 import { ownEnvironment, told, workerHooks } from 'node:internal/channel';
-import { kEnhanceStackBeforeInspector, prepareStackTraceCallback, systemError, UVException } from 'node:internal/errors';
+import { ErrorPrepareStackTrace, kEnhanceStackBeforeInspector, prepareStackTraceCallback, systemError, UVException } from 'node:internal/errors';
 import { BuiltinModule } from 'node:internal/bootstrap/realm';
 import { credentialSetters } from 'node:internal/bootstrap/switches/does_own_process_state';
 import { defineLazyProperties, isError } from 'node:internal/util';
@@ -1150,6 +1150,13 @@ if (getOptionValue('--experimental-webstorage') !== false && getOptionValue('--n
 // (`TypeError [ERR_X]: ...` for its own errors, `Error.prepareStackTrace` honoured).
 const { setPrepareStackTraceCallback } = internalBinding('errors');
 setPrepareStackTraceCallback(prepareStackTraceCallback);
+ObjectDefineProperty(Error, 'prepareStackTrace', {
+  __proto__: null,
+  writable: true,
+  enumerable: false,
+  configurable: true,
+  value: ErrorPrepareStackTrace,
+});
 
 const { checkStrings } = internalBinding('contextify');
 
@@ -1282,6 +1289,7 @@ setLoaderHost({
     mainImported = true;
     return (require('node:internal/modules/esm/hooked_loader') as typeof import('node:internal/modules/esm/hooked_loader')).importMain(filename);
   },
+  useLoaders: () => (require('node:internal/modules/esm/hooked_loader') as typeof import('node:internal/modules/esm/hooked_loader')).useLoaders(),
   addon: (module, filename) => process.dlopen(module, filename),
   inspect: (value) => require('node:internal/util/inspect').inspect(value),
   env: (name) => process.env[name],
@@ -1431,7 +1439,8 @@ function startMain(): void {
           require('node:internal/main/test_runner');
         } else if (told.__VELA_HOOKS_WORKER !== undefined) {
           const { workerData, parentPort } = require('node:internal/worker') as typeof import('node:internal/worker');
-          require('node:internal/modules/esm/worker').setupModuleWorker(workerData, parentPort);
+          const { setupModuleWorker } = require('node:internal/modules/esm/worker') as typeof import('node:internal/modules/esm/worker');
+          setupModuleWorker(workerData as { lock: SharedArrayBuffer }, parentPort as NonNullable<typeof parentPort>);
         } else {
           require('node:internal/main/eval_string');
         }

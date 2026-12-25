@@ -81,7 +81,8 @@ pub fn resolve_import(
         message: problem.text(packages::Mode::Import, parent),
         url: problem.url,
     };
-    let dir = parent.parent().unwrap_or(Path::new("/"));
+    let directory = filename.ends_with('/').then_some(parent);
+    let dir = directory.or(parent.parent()).unwrap_or(Path::new("/"));
     let (path, query) = if modules::is_relative(specifier) {
         match modules::resolve_import(dir, specifier, modules::guesses_extensions(Some(parent))).map_err(failed)? {
             (modules::Found::Code(path), query) => (files.module_path(path, loader.preserve_symlinks), query),
@@ -2891,7 +2892,8 @@ impl Compiler<'_> {
         };
         // Separate roots keep the main module's identity, source positions and
         // resolution base intact. Node runs all requires before the first import.
-        if !loader.require.is_empty() || !loader.import.is_empty() {
+        if !loader.require.is_empty() || !loader.import.is_empty() || loader.hooks {
+            let later = self.compiles_later();
             let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
             let mut preload = |name: &str, code: String| -> Result<()> {
                 let mut source = self.sources.parse(&cwd.join(name), code.into(), None, true)?;
@@ -2908,8 +2910,16 @@ impl Compiler<'_> {
                     .collect();
                 preload("[preload].cjs", code)?;
             }
+            if loader.hooks && later {
+                let runtime = modules::quote(commonjs::RUNTIME_SPECIFIER);
+                preload("[preload].mjs", format!("import {{ useLoaders }} from {runtime};\nuseLoaders();\n"))?;
+            }
+            // What was loaded before one may have registered hooks, which then give it.
+            let mut hooked = later && (loader.hooks || !loader.require.is_empty());
             for specifier in &loader.import {
-                preload("[preload].mjs", format!("import {};", modules::quote(specifier)))?;
+                let specifier = modules::quote(specifier);
+                preload("[preload].mjs", if hooked { format!("await import({specifier});") } else { format!("import {specifier};") })?;
+                hooked = later;
             }
         }
         // Node's bootstrap sets up what the prelude holds (`process`): a program that does not
@@ -3161,7 +3171,7 @@ impl Compiler<'_> {
     /// register hooks, which then give it.
     fn load_after_preloads(&mut self, path: &Path) -> Result<Option<usize>> {
         let loader = self.loader;
-        if loader.require.is_empty() && loader.import.is_empty()
+        if loader.require.is_empty() && loader.import.is_empty() && !loader.hooks
             || loader.preserve_symlinks_main
             || self.target.node != target::Target::default().node
             || !self.compiles_later()
@@ -3176,7 +3186,7 @@ impl Compiler<'_> {
             self.report_lints(&mut source, base.as_deref());
         }
         self.keeping = None;
-        let imported = !loader.import.is_empty() || modules::kind(&path) == modules::Kind::Module;
+        let imported = !loader.import.is_empty() || loader.hooks || modules::kind(&path) == modules::Kind::Module;
         let text = format!(
             "import {{ runMain }} from {};\nconst running = runMain({}, {imported});\nif (running !== undefined) await running;\n",
             modules::quote(commonjs::RUNTIME_SPECIFIER),

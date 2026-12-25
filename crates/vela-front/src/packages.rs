@@ -22,6 +22,8 @@ pub struct LoaderConfig {
     /// Command-line preloads, resolved from the working directory.
     pub require: Vec<String>,
     pub import: Vec<String>,
+    /// `--experimental-loader`: the bootstrap's host starts hooks after `require`.
+    pub hooks: bool,
     /// Allow application imports of Node internal modules.
     pub expose_internals: bool,
     /// The flags given that have built-ins of their own ([`GATED`]).
@@ -58,6 +60,7 @@ static DEFAULT_LOADER: LoaderConfig = LoaderConfig {
     on_load: None,
     require: Vec::new(),
     import: Vec::new(),
+    hooks: false,
     expose_internals: false,
     gates: Gates(0),
     conditions: Vec::new(),

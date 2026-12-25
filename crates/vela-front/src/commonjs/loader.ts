@@ -43,6 +43,8 @@ export interface Host {
   format(filename: string): string | undefined;
   /** Node's `runEntryPointWithESMLoader`: imports the program's main file. */
   importMain(filename: string): Promise<unknown> | undefined;
+  /** Starts the hooks of `--experimental-loader`. */
+  useLoaders(): void;
   addon(module: Module, filename: string): void;
   /** `util.inspect`. */
   inspect(value: unknown): string;
@@ -428,6 +430,11 @@ export function runMain(filename: string, imported: boolean): Promise<unknown> |
   if (imported) return hosted().importMain(filename);
   Module._load(filename, null, true);
   return mainImport;
+}
+
+/** Starts the hooks the command line names. */
+export function useLoaders(): void {
+  hosted().useLoaders();
 }
 
 /** The main file as Node's loader of ES modules runs a CommonJS one. */

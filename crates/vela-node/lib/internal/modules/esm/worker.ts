@@ -5,7 +5,9 @@
 import { isMarkedAsUntransferable } from 'node:internal/buffer';
 import { serializeError } from 'node:internal/error_serdes';
 import { WORKER_TO_MAIN_THREAD_NOTIFICATION, type WorkerMessage } from 'node:internal/modules/esm/hooks';
-import { answerHooks } from 'node:internal/modules/esm/hooked_loader';
+import { answerHooks, registerHere } from 'node:internal/modules/esm/hooked_loader';
+import { getOptionValue } from 'node:internal/options';
+import { pathToFileURL } from 'node:internal/url';
 import { isArrayBuffer, isDataView, isTypedArray } from 'node:internal/util/types';
 import { type MessagePort, receiveMessageOnPort } from 'node:internal/worker/io';
 import { clearImmediate, setImmediate } from 'node:timers';
@@ -186,7 +188,30 @@ export function setupModuleWorker(workerData: { lock: SharedArrayBuffer }, syncC
     notify();
   }
 
-  syncCommPort.on('message', handleMessage);
-  syncCommPort.postMessage(wrapMessage('success'));
-  notify();
+  /** Tells the program that the worker answers now, or what kept it from that. */
+  function ready(message: WorkerMessage): void {
+    syncCommPort.on('message', handleMessage);
+    syncCommPort.postMessage(message);
+    notify();
+  }
+
+  const loaders = getOptionValue('--experimental-loader') as string[];
+  if (loaders.length === 0) {
+    ready(wrapMessage('success'));
+  } else {
+    PromisePrototypeThen(
+      registerAll(loaders),
+      () => ready(wrapMessage('success')),
+      // An error while a user's loader is parsed or run is thrown and printed there.
+      (error: unknown) => ready(wrapMessage('error', error)),
+    );
+  }
+}
+
+/** Registers what `--experimental-loader` names, each through the hooks of those before it. */
+async function registerAll(loaders: string[]): Promise<void> {
+  const parentURL = pathToFileURL(`${process.cwd()}/`).href;
+  for (let i = 0; i < loaders.length; i++) {
+    await registerHere(loaders[i], parentURL, undefined);
+  }
 }

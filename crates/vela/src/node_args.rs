@@ -56,6 +56,9 @@ macro_rules! switches {
             /// Do not print warnings of this code or type.
             #[arg(long = "disable-warning", alias = "disable_warning", value_name = "CODE")]
             pub disable_warning: Vec<String>,
+            /// Use a module's hooks for the modules loaded, as `module.register` does.
+            #[arg(long = "experimental-loader", aliases = ["experimental_loader", "loader"], value_name = "MODULE", value_parser = given::<String>)]
+            pub experimental_loader: Vec<String>,
             /// How long one address is tried before the next, in milliseconds.
             #[arg(long = "network-family-autoselection-attempt-timeout", value_name = "MS")]
             pub network_family_autoselection_attempt_timeout: Option<u32>,
@@ -100,6 +103,9 @@ macro_rules! switches {
                     for path in paths {
                         values.extend([name.into(), path.clone()]);
                     }
+                }
+                for module in &self.experimental_loader {
+                    values.extend(["--experimental-loader".into(), module.clone()]);
                 }
                 for code in &self.disable_warning {
                     values.extend(["--disable-warning".into(), code.clone()]);
@@ -397,9 +403,9 @@ const NODE_ENV_VALUES: &[&str] = &[
     "allow-fs-read", "allow-fs-write", "bench-isolation", "bench-name-pattern", "bench-reporter",
     "bench-reporter-destination", "bench-samples", "bench-warmup", "conditions", "cpu-prof-dir", "cpu-prof-interval",
     "cpu-prof-name", "debug-port", "diagnostic-dir", "disable-proto", "disable-warning", "dns-result-order",
-    "experimental-loader", "experimental-package-map", "experimental-test-isolation", "heap-prof-dir",
+    "experimental-package-map", "experimental-test-isolation", "heap-prof-dir",
     "heap-prof-interval", "heap-prof-name", "heapsnapshot-near-heap-limit", "heapsnapshot-signal", "icu-data-dir",
-    "import", "input-type", "inspect-port", "inspect-publish-uid", "loader", "localstorage-file",
+    "import", "input-type", "inspect-port", "inspect-publish-uid", "localstorage-file",
     "max-http-header-size", "max-old-space-size-percentage", "network-family-autoselection-attempt-timeout",
     "openssl-config", "redirect-warnings", "report-dir", "report-directory", "report-filename", "report-signal",
     "require", "secure-heap", "secure-heap-min", "snapshot-blob", "stack-trace-limit", "test-coverage-branches",

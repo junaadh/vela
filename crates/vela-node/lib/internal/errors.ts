@@ -248,19 +248,19 @@ function prepareStackTraceCallback(globalThis: { Error?: { prepareStackTrace?: u
   // `globalThis` is the global that contains the constructor which
   // created `error`.
   const realmError = globalThis.Error;
-  if (typeof realmError?.prepareStackTrace === 'function') {
+  if (typeof realmError?.prepareStackTrace === 'function' && realmError.prepareStackTrace !== ErrorPrepareStackTrace) {
     return realmError.prepareStackTrace(error, toCallSites(trace));
   }
   // We still have legacy usage that depends on the main context's `Error`
   // being used, even when the error is from a different context.
   // TODO(devsnek): evaluate if this can be eventually deprecated/removed.
   const mainPrepare = (MainContextError as { prepareStackTrace?: unknown }).prepareStackTrace;
-  if (typeof mainPrepare === 'function') {
+  if (typeof mainPrepare === 'function' && mainPrepare !== ErrorPrepareStackTrace) {
     return mainPrepare(error, toCallSites(trace));
   }
 
   // If the Error.prepareStackTrace was not a function, fallback to the
-  // internal implementation.
+  // internal implementation. Vela: so does the default one, which needs no CallSite objects.
   return internalPrepareStackTrace(error, trace);
 }
 

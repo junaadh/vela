@@ -1,0 +1,7 @@
+ErrorPrepareStackTrace false true true
+Error: x
+    at a
+    at b
+number
+Error: z
+TypeError: w

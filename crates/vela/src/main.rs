@@ -759,6 +759,8 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         on_load: watch::reporter().or_else(vela_node::dependency_reporter),
         require,
         import,
+        #[cfg(feature = "node")]
+        hooks: !test && !direct.runtime.flags.experimental_loader.is_empty() && told("__VELA_HOOKS_WORKER").is_none(),
         conditions,
         #[cfg(feature = "node")]
         expose_internals,
@@ -927,6 +929,7 @@ fn run(
     let mut gates = vela::Gates::default();
     #[cfg(feature = "node")]
     let mut no_require_module = false;
+    let mut hooks = false;
     let mut heap_size = None;
     let mut preloads = (Vec::new(), Vec::new());
     let (compile, action) = match command {
@@ -956,6 +959,7 @@ fn run(
                 expose_internals = runtime.flags.expose_internals.is_some();
                 gates = runtime.flags.gates();
                 no_require_module = runtime.flags.refuses_required_modules();
+                hooks = !runtime.flags.experimental_loader.is_empty();
                 vela_node::set_node_flags(runtime.values());
                 vela_node::set_exec_argv(run_exec_argv(invocation), None);
                 enable_permissions(&runtime.flags, &runtime.require, Some(&compile.file.display().to_string()));
@@ -1003,6 +1007,8 @@ fn run(
         on_load: watch::reporter().or_else(vela_node::dependency_reporter),
         require: preloads.0,
         import: preloads.1,
+        #[cfg(feature = "node")]
+        hooks,
         conditions: compile.loader.conditions,
         #[cfg(feature = "node")]
         no_require_module,

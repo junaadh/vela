@@ -1,4 +1,5 @@
-//! Node's own tests (test/parallel and test/sequential of Node 26.12.1) run with `vela`.
+//! Node's own tests (test/parallel, test/sequential, test/es-module and test/module-hooks of
+//! Node 26.12.1) run with `vela`.
 //!
 //! `tests/node/fetch.sh` puts them in `target/node-suite`; without them this test says so
 //! and passes. By default it runs the tests in `tests/node/passing.txt` and fails if one
@@ -134,15 +135,24 @@ mod node_args;
 /// Forward every supported directive, keeping order and original spellings.
 /// Report missing capabilities before launching a partially configured test.
 fn test_flags(text: &str) -> Result<Vec<&str>, String> {
-    let mut parser = node_args::runtime_options();
+    let mut parser = node_args::runtime_options()
+        .arg(clap::Arg::new("import").long("import"))
+        .arg(clap::Arg::new("require").long("require").short('r'));
     let mut args = Vec::new();
     let mut missing = Vec::new();
-    for arg in text.lines().take(30)
+    let mut given = text.lines().take(30)
         .filter_map(|line| line.trim().strip_prefix("// Flags:"))
         .flat_map(str::split_whitespace)
-    {
-        if arg.starts_with("--") && arg != "--" && parser.try_get_matches_from_mut([arg]).is_ok() {
+        .peekable();
+    while let Some(arg) = given.next() {
+        let option = arg.starts_with("--") && arg != "--";
+        if option && parser.try_get_matches_from_mut([arg]).is_ok() {
             args.push(arg);
+        } else if option
+            && let Some(value) = given.next_if(|value| parser.try_get_matches_from_mut([arg, value]).is_ok())
+        {
+            // Its value is the next word.
+            args.extend([arg, value]);
         } else {
             missing.push(arg);
         }
@@ -299,7 +309,7 @@ fn module_of(test: &str) -> String {
 
 fn all_tests(suite: &Path) -> Vec<String> {
     let mut tests = Vec::new();
-    for dir in ["test/parallel", "test/sequential"] {
+    for dir in ["test/parallel", "test/sequential", "test/es-module", "test/module-hooks"] {
         let Ok(entries) = std::fs::read_dir(suite.join(dir)) else { continue };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -533,7 +543,7 @@ fn report(root: &Path, suite: &Path, vela: &Path, scratch: &Path, before: &[Stri
 
     let failed = tests.len() - passed.len() - skipped;
     let mut status = format!(
-        "# Node's test suite under Vela\n\nNode 26.12.1's test/parallel and test/sequential, run by\n`crates/vela/tests/node_suite.rs` (see there for how). Written by its report mode.\n\n\
+        "# Node's test suite under Vela\n\nNode 26.12.1's test/parallel, test/sequential, test/es-module and test/module-hooks, run by\n`crates/vela/tests/node_suite.rs` (see there for how). Written by its report mode.\n\n\
          | | tests |\n|---|---|\n| total | {} |\n| pass | {} |\n| skip | {} |\n| fail | {} |\n\n",
         tests.len(),
         passed.len(),

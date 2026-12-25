@@ -2722,6 +2722,13 @@ fn registered_hooks_answer_as_in_node() {
         (include_str!("fixtures/module_register/require_cjs.txt"), &["--require", "./preload.cjs", "preloaded.cjs"]),
         (include_str!("fixtures/module_register/permitted.txt"), &["--permission", "--allow-fs-read=*", "--allow-worker", "in_worker.mjs"]),
         (include_str!("fixtures/module_register/port_permission.txt"), &["--permission", "--allow-fs-read=*", "--allow-worker", "port_permission.mjs"]),
+        (include_str!("fixtures/module_register/loader_esm.txt"), &["--loader", "./second.mjs", "preloaded.mjs"]),
+        (include_str!("fixtures/module_register/loader_cjs.txt"), &["--experimental-loader=./second.mjs", "preloaded.cjs"]),
+        (include_str!("fixtures/module_register/loader_import.txt"), &["--loader", "./second.mjs", "--import", "./b.mjs", "preloaded.mjs"]),
+        (include_str!("fixtures/module_register/loader_worker.txt"), &["--loader", "./second.mjs", "pid.mjs"]),
+        (include_str!("fixtures/module_register/loader_exits.txt"), &["--loader", "./exits.mjs", "preloaded.mjs"]),
+        (include_str!("fixtures/module_register/loader_throws.txt"), &["--loader", "./throws.mjs", "preloaded.mjs"]),
+        (include_str!("fixtures/module_register/folder.txt"), &["folder.mjs"]),
     ];
     for (expected, args) in cases {
         let output = vela().current_dir("tests/fixtures/module_register").arg("--no-warnings").args(*args).output().unwrap();
@@ -2805,4 +2812,19 @@ fn certificates_are_loaded_by_other_threads() {
     assert_eq!(run(&["--permission"], cert, ask), ("0\n".into(), vec![started("bundled"), started("extra")]));
     let missing = "Warning: Ignoring extra certs from `/no/such`, load failed: error:80000002:system library::No such file or directory";
     assert_eq!(run(&[], "/no/such", ask), ("0\n".into(), vec![started("bundled"), started("extra"), missing.into()]));
+}
+
+/// `Error.prepareStackTrace` is a function before the program sets one. The expected output is
+/// Node's.
+#[test]
+fn error_prepare_stack_trace_has_a_default() {
+    file_agrees("prepare_stack_trace_default.mjs", include_str!("fixtures/prepare_stack_trace_default.txt"));
+}
+
+/// The warning of `--experimental-loader`, with what to write instead.
+#[test]
+fn the_loader_flag_says_what_replaces_it() {
+    let output = vela().current_dir("tests/fixtures/module_register").args(["--loader", "./second.mjs", "preloaded.mjs"]).output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(r#"register("./second.mjs", pathToFileURL("./"));'"#), "{stderr}");
 }
