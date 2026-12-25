@@ -833,6 +833,7 @@ impl Rt {
     /// A compiled program ready to run, linked with the prelude when it uses it. The
     /// prelude is lowered once per process and shared.
     pub fn link(&self, compiled: vela_front::Compiled) -> Result<Program, Error> {
+        let compiled = compiled.whole()?;
         let mut program = if !compiled.prelude {
             return Ok(Program::new(compiled.module)?);
         } else if let Some(base) = vela_vm::Base::from_bytes(PRELUDE_BASE) {
@@ -858,7 +859,7 @@ impl Rt {
         let Some(base) = vela_vm::Base::from_bytes(PRELUDE_BASE).filter(|_| compiled.prelude) else {
             return self.run_program(&self.link(compiled)?, vela_front::ENTRY);
         };
-        let (mut program, waiting) = Program::link_waiting(base, compiled.module)?;
+        let (mut program, waiting) = Program::link_waiting(base, compiled.module, compiled.late)?;
         program.keep(compiled.modules);
         self.vm()?.wait_with(waiting);
         self.run_program(&program, vela_front::ENTRY)

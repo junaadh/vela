@@ -11,7 +11,7 @@
 
 use crate::names::NameId;
 use crate::{
-    Binding, Callee, Context, Inherited, Meta, Options, Result, Source, Visible, ast,
+    Binding, Callee, Context, Inherited, Meta, Options, Result, Source, Visible, apart, ast,
     compile_function,
 };
 use rustc_hash::FxHashSet;
@@ -474,12 +474,18 @@ impl LateUnit {
 /// A program's lowered modules with functions left to compile.
 pub(crate) struct LateUnits {
     pub units: Vec<LateUnit>,
+    /// Those of modules whose code was kept, by the modules' ids.
+    pub kept: HashMap<String, apart::Stubs>,
     /// The file their functions are said to be from.
     pub file: String,
 }
 
 impl FunctionSource for LateUnits {
     fn compile(&mut self, name: &str) -> std::result::Result<Vec<Function>, String> {
+        if let Some(kept) = name.split_once(':').and_then(|(id, _)| self.kept.get_mut(id)) {
+            let function = kept.read(name).ok_or_else(|| format!("the code kept of `{name}` does not read"))?;
+            return Ok(vec![function]);
+        }
         let found = self.units.iter_mut().find_map(|unit| unit.compile(name));
         let mut functions = found
             .ok_or_else(|| format!("no function `{name}` is left to compile"))?

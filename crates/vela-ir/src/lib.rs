@@ -261,6 +261,12 @@ pub trait FunctionSource {
     fn compile(&mut self, name: &str) -> Result<Vec<Function>, String>;
 }
 
+impl fmt::Debug for dyn FunctionSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("FunctionSource")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Block {
     pub id: BlockId,

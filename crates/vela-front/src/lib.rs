@@ -1524,6 +1524,8 @@ struct Compiler<'a> {
     /// the id of their unit. A library's unit has none: it was compiled before.
     wait: bool,
     late: HashMap<String, (Visible, Names, late::Late)>,
+    /// The functions left out of modules whose code was kept, by the modules' ids.
+    stubs: HashMap<String, apart::Stubs>,
     /// Compiled code of earlier runs, for the modules that are files.
     code: Option<std::rc::Rc<lint::repl::cache::Cache>>,
     /// Which code of that the module being added is, and `Sources::around` for it.
@@ -2007,6 +2009,8 @@ pub struct Compiled {
     library: Option<Box<(LoaderConfig, Options)>>,
     /// Its modules, for code compiled while it runs.
     pub modules: lint::repl::LoadedModules,
+    /// The code of the functions that are stubs in `module`, if any is.
+    pub late: Option<Box<dyn vela_ir::FunctionSource>>,
 }
 
 /// The prelude compiled on its own, the same for every program: what a program compiled
@@ -2508,11 +2512,28 @@ impl Library {
 const NODE_VERSION: &str = "__vela_node_version";
 
 impl Compiled {
+    /// It with the code of all its functions.
+    pub fn whole(mut self) -> std::result::Result<Self, String> {
+        let Some(mut late) = self.late.take() else { return Ok(self) };
+        let functions = &mut self.module.functions;
+        let mut at = 0;
+        while at < functions.len() {
+            if functions[at].blocks.is_empty() {
+                let mut made = late.compile(&functions[at].name)?;
+                functions[at] = made.pop().ok_or("a function without code")?;
+                functions.append(&mut made);
+            }
+            at += 1;
+        }
+        Ok(self)
+    }
+
     /// The program's functions with the prelude's, when it uses the prelude: one
     /// module, for `vela_vm::Program::new`.
     pub fn into_module(self) -> Module {
-        let mut module = self.module;
-        if let Some(library) = self.library {
+        let whole = self.whole().expect("code that was checked when it was read");
+        let mut module = whole.module;
+        if let Some(library) = whole.library {
             let (loader, options) = *library;
             let functions = Library::shared()
                 .expect("a program that used the library had it")
@@ -2520,7 +2541,7 @@ impl Compiled {
                 .expect("the library compiled when Vela was built");
             module.functions.splice(0..0, functions.functions.iter().cloned());
         }
-        if self.prelude {
+        if whole.prelude {
             let prelude = Prelude::shared().and_then(Prelude::module).expect("a program that used the prelude compiled it");
             module.functions.splice(0..0, prelude.functions.iter().cloned());
         }
@@ -2608,12 +2629,15 @@ fn compile_program(
     made?;
     // The library's code is in the prelude's bytecode: a program using it links with it.
     let library = compiler.library_used.then(|| Box::new((loader.clone(), options)));
+    let kept = std::mem::take(&mut compiler.stubs);
+    let late = (!kept.is_empty()).then(|| Box::new(late::LateUnits { units: Vec::new(), kept, file: String::new() }) as Box<dyn vela_ir::FunctionSource>);
     Ok(Compiled {
         entry_commonjs: compiler.entry_commonjs,
         prelude: compiler.linked_prelude.is_some() || library.is_some(),
         diagnostics: std::mem::take(&mut compiler.diagnostics),
         library,
         modules: compiler.loaded_modules(None),
+        late,
         module: compiler.finish(),
     })
 }
@@ -4901,7 +4925,9 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             }
         };
         let functions = kept.functions(unit, &unit.source.file_shown());
-        self.module.functions.extend(functions.ok_or_else(|| unit.source.error(None, "its code was made for other imports"))?);
+        let (functions, stubs) = functions.ok_or_else(|| unit.source.error(None, "its code was made for other imports"))?;
+        self.module.functions.extend(functions);
+        self.stubs.extend(stubs.map(|stubs| (unit.id.clone(), stubs)));
         if unit.commonjs.is_none() {
             unit.symbols.insert("%module_body".into(), Callee::Local(apart::Kept::body(&unit.id)));
             unit.source.body.extend(modules::synthesize("$$vela_module_body();").into_iter().map(ast::ModuleItem::Stmt));

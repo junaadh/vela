@@ -797,7 +797,8 @@ impl Program {
 
     /// [Program::link_owned], for one run: the functions of `module` that have source text are
     /// checked and lowered when they are first called. The run gets them from [Vm::wait_with].
-    pub fn link_waiting(base: Base, mut module: Module) -> Result<(Self, Waiting), RunError> {
+    /// `source` has the code of those that are stubs.
+    pub fn link_waiting(base: Base, mut module: Module, source: Option<Box<dyn vela_ir::FunctionSource>>) -> Result<(Self, Waiting), RunError> {
         let (mut functions, waiting): (Vec<_>, Vec<_>) =
             std::mem::take(&mut module.functions).into_iter().partition(|function| function.source.is_none());
         let now = functions.len();
@@ -807,7 +808,7 @@ impl Program {
         vela_ir::verify_first(&module, now, linked).map_err(RunError::InvalidIr)?;
         let program = Self::from_lowered(load::lower_onto(base.lowered, &module, now)?);
         let first = program.own_funcs as u32;
-        Ok((program, Waiting::new(first, module.functions.split_off(now))))
+        Ok((program, Waiting::new(first, module.functions.split_off(now), source)))
     }
 
     /// Reads the code of the base's function holding `pc` from the bytes the base came

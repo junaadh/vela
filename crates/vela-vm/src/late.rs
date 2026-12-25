@@ -18,11 +18,13 @@ pub struct Waiting {
     /// The id of the first. The others' follow.
     first: u32,
     functions: Vec<Option<Function>>,
+    /// Has the code of those that are stubs.
+    source: Option<Box<dyn FunctionSource>>,
 }
 
 impl Waiting {
-    pub(crate) fn new(first: u32, functions: Vec<Function>) -> Self {
-        Self { first, functions: functions.into_iter().map(Some).collect() }
+    pub(crate) fn new(first: u32, functions: Vec<Function>, source: Option<Box<dyn FunctionSource>>) -> Self {
+        Self { first, functions: functions.into_iter().map(Some).collect(), source }
     }
 
     fn take(&mut self, func: u32) -> Option<Function> {
@@ -48,8 +50,13 @@ pub(crate) struct Late {
 }
 
 impl Late {
-    pub(crate) fn new(main: Waiting) -> Self {
-        Self { main: Some(main), ..Self::default() }
+    pub(crate) fn new(mut main: Waiting) -> Self {
+        let file = File {
+            source: main.source.take(),
+            pending: main.functions.iter().flatten().filter(|function| function.blocks.is_empty()).count(),
+            ..File::of_main()
+        };
+        Self { main: Some(main), files: vec![file], ..Self::default() }
     }
 
     /// The id that has `func`'s code.
@@ -74,6 +81,11 @@ struct File {
 }
 
 impl File {
+    /// Of the main program: its globals are the program's own.
+    fn of_main() -> Self {
+        Self { first_global: u32::MAX, ..Self::default() }
+    }
+
     fn cell(&mut self, heap: &mut heap::Heap, global: u32) -> u32 {
         *self.cells.entry(global).or_insert_with(|| {
             let cell = heap.new_cell();
@@ -140,16 +152,16 @@ impl Vm {
         let host = self.active_host.ok_or(MISSING)?;
         // SAFETY: `active_host` is set for the duration of the enclosing `run_any`.
         let host: &dyn Host = unsafe { &*host };
-        if let Some(function) = self.late.main.as_mut().and_then(|main| main.take(func)) {
-            // Its globals are the program's own.
-            let mut file = File { first_global: u32::MAX, ..File::default() };
+        let mut main = self.late.main.as_mut().and_then(|main| main.take(func));
+        if let Some(function) = main.take_if(|function| !function.blocks.is_empty()) {
+            let mut file = File::of_main();
             let compiled = self.add_functions(program, host, vec![function], &mut file, Some((0, func)))?;
             if compiled != func {
                 self.late.moved.insert(func, compiled);
             }
             return Ok(compiled);
         }
-        let (at, name) = self.late.stubs.get(&func).cloned().ok_or(MISSING)?;
+        let (at, name) = main.map(|stub| (0, stub.name)).or_else(|| self.late.stubs.get(&func).cloned()).ok_or(MISSING)?;
         // Taken out: nothing that runs meanwhile calls a function.
         let mut file = std::mem::take(&mut self.late.files[at as usize]);
         let functions = match &mut file.source {

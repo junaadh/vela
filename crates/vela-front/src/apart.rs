@@ -1,12 +1,12 @@
 //! A module's code apart from the program it is in, to be kept for another one (see
 //! [cache](crate::lint::repl::cache)). It names its own functions, its globals and what it
-//! imports by their names in the module; [Kept::functions] gives them this program's numbers,
-//! before anything runs. What else a program adds to a module (its namespace object, what its
+//! imports by their names in the module; [Fit] gives them this program's numbers, for most
+//! functions when they are first called. What else a program adds to a module (its namespace object, what its
 //! `import()`s load, the guard that runs it once) is compiled for each, as its initializer, which
 //! then runs the module's own code.
 
 use crate::commonjs::CommonJs;
-use crate::lint::repl::cache;
+use crate::lint::repl::cache::{self, Blob};
 use crate::modules::Dynamic;
 use crate::sources::{FileId, unmarked};
 use crate::{Callee, Export, Global, Import, ImportKind, MODULE_BODY, Source, Unit};
@@ -231,7 +231,85 @@ pub(crate) struct Kept {
     links: Vec<(String, Link)>,
     /// The names of the globals its functions use.
     cells: Vec<String>,
+    /// Read from [Kept::bytes], those with source text are stubs.
     functions: Vec<Function>,
+    /// Where the code of each stub ends in `code`.
+    ends: Vec<u32>,
+    #[serde(skip)]
+    code: Blob,
+    /// Where the file was when its code was made, and is, if that is elsewhere.
+    #[serde(skip)]
+    moved: Option<(String, String)>,
+}
+
+/// What a module's functions are changed by to be a program's.
+struct Fit {
+    /// What the names of its own functions start with.
+    own: String,
+    /// The functions it imports, by their names in it.
+    imported: HashMap<String, String>,
+    /// The numbers of [Kept::cells].
+    slots: Vec<u32>,
+    text: Arc<str>,
+    file: String,
+    moved: Option<(String, String)>,
+}
+
+impl Fit {
+    /// `None` when the code does not fit the program.
+    fn apply(&self, function: &mut Function) -> Option<()> {
+        let mut fits = true;
+        let mut name = |name: &mut String| {
+            if let Some(local) = name.strip_prefix(IMPORTED) {
+                match self.imported.get(local) {
+                    Some(target) => name.clone_from(target),
+                    None => fits = false,
+                }
+            } else if name.starts_with(OWN) {
+                name.replace_range(..=OWN.len(), &self.own);
+            }
+        };
+        let mut missing = false;
+        each(function, &mut name, &mut |slot| {
+            if *slot >= CELLS {
+                match self.slots.get((*slot - CELLS) as usize) {
+                    Some(&known) => *slot = known,
+                    None => missing = true,
+                }
+            }
+        });
+        if let Some((from, to)) = &self.moved {
+            cache::moved(std::slice::from_mut(function), from, to);
+        }
+        if let Some(source) = &mut function.source {
+            source.text = vela_ir::FileText::Shared(self.text.clone());
+        }
+        if !function.file.is_empty() {
+            self.file.clone_into(&mut function.file);
+        }
+        (fits && !missing).then_some(())
+    }
+}
+
+/// The code of a module's functions that are stubs, read when they are first called.
+pub(crate) struct Stubs {
+    fit: Fit,
+    code: Blob,
+    places: HashMap<String, (u32, u32)>,
+}
+
+impl Stubs {
+    /// The functions are said to be from `file`.
+    pub(crate) fn from_file(&mut self, file: &str) {
+        file.clone_into(&mut self.fit.file);
+    }
+
+    pub(crate) fn read(&mut self, name: &str) -> Option<Function> {
+        let (start, end) = self.places.remove(name)?;
+        let mut function = postcard::from_bytes(self.code.get().get(start as usize..end as usize)?).ok()?;
+        self.fit.apply(&mut function)?;
+        Some(function)
+    }
 }
 
 /// How a module's code is to be compiled, when it is to be kept or was.
@@ -310,57 +388,86 @@ impl Kept {
             });
         }
         let links = declared.imports.iter().filter_map(|(local, ..)| Some((local.clone(), Link::of(unit, local)?))).collect();
-        Self { declared, links, cells: used, functions }
+        Self { declared, links, cells: used, functions, ends: Vec::new(), code: Blob::default(), moved: None }
     }
 
-    /// Its functions in the program `unit` is linked in, said to be from `file`. `None` when its
-    /// code does not fit there: a name it imports has become something else.
-    pub(crate) fn functions(self, unit: &Unit, file: &str) -> Option<Vec<Function>> {
+    /// It for another run: the length of what is read at once, that, and the code of the
+    /// functions that have source text.
+    pub(crate) fn bytes(&self) -> postcard::Result<Vec<u8>> {
+        let (mut code, mut ends) = (Vec::new(), Vec::new());
+        let mut functions = Vec::with_capacity(self.functions.len());
+        for function in &self.functions {
+            if function.source.is_none() {
+                functions.push(function.clone());
+                continue;
+            }
+            code = postcard::to_extend(function, code)?;
+            ends.push(code.len() as u32);
+            functions.push(Function {
+                name: function.name.clone(),
+                display: function.display.clone(),
+                file: function.file.clone(),
+                js_name: function.js_name.clone(),
+                source: function.source.clone(),
+                names: Vec::new(),
+                global_names: Vec::new(),
+                blocks: Vec::new(),
+                type_slots: Vec::new(),
+                ..*function
+            });
+        }
+        let Self { declared, links, cells, .. } = self;
+        let first = postcard::to_stdvec(&(declared, links, cells, functions, ends))?;
+        Ok([&(first.len() as u32).to_le_bytes(), &first[..], &code].concat())
+    }
+
+    pub(crate) fn read(bytes: &Blob) -> Option<Self> {
+        let (length, rest) = bytes.get().split_first_chunk()?;
+        let length = u32::from_le_bytes(*length) as usize;
+        let kept = postcard::from_bytes(rest.get(..length)?).ok()?;
+        Some(Self { code: bytes.after(4 + length), ..kept })
+    }
+
+    /// Its functions in the program `unit` is linked in, said to be from `file`, and the code
+    /// of those that are stubs. `None` when its code does not fit there: a name it imports has
+    /// become something else.
+    pub(crate) fn functions(self, unit: &Unit, file: &str) -> Option<(Vec<Function>, Option<Stubs>)> {
         if self.links.len() != self.declared.imports.iter().filter(|(local, ..)| Link::of(unit, local).is_some()).count()
             || self.links.iter().any(|(local, link)| Link::of(unit, local).as_ref() != Some(link))
         {
             return None;
         }
-        let slots: Vec<u32> = self.cells.iter().map(|name| Some(unit.globals.get(name)?.slot)).collect::<Option<_>>()?;
-        let mut fits = true;
+        let imported = self.links.iter().filter_map(|(local, _)| match unit.symbols.get(local) {
+            Some(Callee::Local(target)) => Some((local.clone(), target.clone())),
+            _ => None,
+        });
+        let fit = Fit {
+            own: format!("{}:", unit.id),
+            imported: imported.collect(),
+            slots: self.cells.iter().map(|name| Some(unit.globals.get(name)?.slot)).collect::<Option<_>>()?,
+            text: unit.source.text.clone(),
+            file: file.to_owned(),
+            moved: self.moved,
+        };
         let mut functions = self.functions;
-        let own = format!("{}:", unit.id);
+        let mut places = HashMap::with_capacity(self.ends.len());
+        let mut ends = self.ends.iter();
+        let mut start = 0;
         for function in &mut functions {
-            let mut name = |name: &mut String| {
-                if let Some(local) = name.strip_prefix(IMPORTED) {
-                    match unit.symbols.get(local) {
-                        Some(Callee::Local(target)) => name.clone_from(target),
-                        _ => fits = false,
-                    }
-                } else if name.starts_with(OWN) {
-                    name.replace_range(..=OWN.len(), &own);
-                }
-            };
-            let mut missing = false;
-            each(function, &mut name, &mut |slot| {
-                if *slot >= CELLS {
-                    match slots.get((*slot - CELLS) as usize) {
-                        Some(&known) => *slot = known,
-                        None => missing = true,
-                    }
-                }
-            });
-            if missing {
-                return None;
-            }
-            if let Some(source) = &mut function.source {
-                source.text = vela_ir::FileText::Shared(unit.source.text.clone());
-            }
-            if !function.file.is_empty() {
-                file.clone_into(&mut function.file);
+            fit.apply(function)?;
+            if function.blocks.is_empty() {
+                let end = *ends.next()?;
+                places.insert(function.name.clone(), (start, end));
+                start = end;
             }
         }
-        fits.then_some(functions)
+        let stubs = (!places.is_empty()).then(|| Stubs { fit, code: self.code, places });
+        Some((functions, stubs))
     }
 
     /// See [cache::moved].
     pub(crate) fn moved(&mut self, from: &str, to: &str) {
-        cache::moved(&mut self.functions, from, to);
+        self.moved = Some((from.to_owned(), to.to_owned()));
     }
 
     /// The function that runs the module's own code, in module `id`.

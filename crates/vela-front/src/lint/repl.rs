@@ -825,7 +825,11 @@ fn compile_now(
             late::LateUnit::new(unit.source, unit.symbols, globals, names, eval.options, late, from_text)
         })
         .collect();
-    let late = (!units.is_empty()).then(|| Box::new(late::LateUnits { units, file: shown.clone() }) as Box<dyn FunctionSource>);
+    let mut kept = std::mem::take(&mut compiler.stubs);
+    if let Some(stubs) = kept.get_mut(&entry_id) {
+        stubs.from_file(&shown);
+    }
+    let late = (!units.is_empty() || !kept.is_empty()).then(|| Box::new(late::LateUnits { units, kept, file: shown.clone() }) as Box<dyn FunctionSource>);
     let mut module = compiler.finish_with_jobs(Some(JOBS));
     for function in &mut module.functions {
         // Those of modules it loads are in files of their own.

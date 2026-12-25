@@ -25,7 +25,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use vela_ir::{Function, FunctionSource, Module};
 
-const MAGIC: &[u8; 8] = b"VELACOD2";
+const MAGIC: &[u8; 8] = b"VELACOD3";
 /// The magic, the build, the checksum of what follows, and the index's length.
 const HEADER: usize = 8 + 8 + 8 + 4;
 /// Less new code than this is not worth a first pack: small programs leave no files.
@@ -39,8 +39,8 @@ const UNUSED: Duration = DAY.saturating_mul(14);
 const PAUSE: Duration = Duration::from_secs(3);
 
 /// Bytes of a pack, or ones made in this run.
-#[derive(Clone)]
-struct Blob {
+#[derive(Clone, Default)]
+pub(crate) struct Blob {
     of: Arc<Vec<u8>>,
     start: u32,
     end: u32,
@@ -52,7 +52,12 @@ impl Blob {
         Self { of: Arc::new(bytes), start: 0, end }
     }
 
-    fn get(&self) -> &[u8] {
+    /// It without the first `length` bytes.
+    pub(crate) fn after(&self, length: usize) -> Self {
+        Self { of: self.of.clone(), start: self.start + length as u32, end: self.end }
+    }
+
+    pub(crate) fn get(&self) -> &[u8] {
         self.of.get(self.start as usize..self.end as usize).unwrap_or_default()
     }
 }
@@ -307,7 +312,7 @@ impl Cache {
     pub(crate) fn module(&self, key: &Key, text: &str, around: u64, first_global: u32) -> Option<Kept> {
         self.take(key, text, |entry| {
             let fits = entry.around == Some(around) && entry.prelude_globals == first_global;
-            let mut kept: Kept = fits.then(|| postcard::from_bytes(entry.module.get()).ok())??;
+            let mut kept = fits.then(|| Kept::read(&entry.module))??;
             if let Some(at) = &entry.at {
                 kept.moved(at, &key.path);
             }
@@ -319,7 +324,7 @@ impl Cache {
         if !Path::new(&key.path).is_file() {
             return;
         }
-        let Ok(bytes) = postcard::to_stdvec(made) else { return };
+        let Ok(bytes) = made.bytes() else { return };
         let entry = Entry { stamp: Stamp::of(text), at: None, around: Some(around), prelude_globals: first_global, module: Blob::new(bytes), late: None };
         self.insert(key, entry);
     }
