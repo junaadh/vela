@@ -191,6 +191,9 @@ pub(crate) enum Direct {
     StringRepeat,
     /// `String.prototype.substring`.
     Substring,
+    /// `String.fromCharCode` and `String.fromCodePoint`.
+    FromCharCode,
+    FromCodePoint,
     /// The array iterators' and string iterators' `next`.
     ArrayNext,
     StringNext,
@@ -466,7 +469,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 296] = [
+const ALL: [Direct; 298] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -749,6 +752,8 @@ const ALL: [Direct; 296] = [
     Direct::Substring,
     Direct::Each(Each::MapVisit),
     Direct::Each(Each::SetVisit),
+    Direct::FromCharCode,
+    Direct::FromCodePoint,
     Direct::GetProxyDetails,
     Direct::GetOwnNonIndexProperties,
     Direct::HasSlot(ARGUMENTS_TAG as u8),
@@ -808,7 +813,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     240 241 242 243 244 245 246 247 248 249 250 251 252 253 254
     255 256 257 258 259 260 261
     262 263 264 265 266 267 268 269 270 271 272 273 274 275 276 277 278
-    279 280 281 282 283 284 285 286 287 288 289 290 291 292 293 294 295
+    279 280 281 282 283 284 285 286 287 288 289 290 291 292 293 294 295 296 297
 );
 
 /// What `codePointAt` gives for `at`, a whole number.
@@ -1018,6 +1023,11 @@ impl Heap {
             Direct::PadEnd => return self.pad_string(pool, target, arg(0), arg(1), false),
             Direct::StringRepeat => return self.repeat_string(pool, target, arg(0)),
             Direct::Substring => self.plain_substring(pool, target, arg(0), arg(1))?,
+            Direct::FromCharCode => self.from_codes(args, |code| Some(native::to_uint32(code) & 0xffff))?,
+            Direct::FromCodePoint => self.from_codes(args, |code| {
+                let point = code as u32;
+                (point <= 0x10ffff && f64::from(point) == code).then_some(point)
+            })?,
             Direct::DateNow => Some(self.date_now()),
             Direct::DateGetTime => self.date_value(target),
             Direct::DateToISOString => match self.date_value(target).and_then(Val::as_num) {
@@ -2798,6 +2808,29 @@ impl Heap {
             Self::tile(&mut self.bytes.data[base..base + total], len);
         }
         self.string_prefix(block, total).map(Some)
+    }
+
+    /// The string of a few `args`, all numbers, each the code point `point` makes of it. One
+    /// it makes none of is the prelude's to throw for.
+    fn from_codes(&mut self, args: &[Val], point: impl Fn(f64) -> Option<u32>) -> Result<Option<Val>, RunError> {
+        const MOST: usize = 8;
+        if args.len() > MOST {
+            return Ok(None);
+        }
+        let mut text = [0u16; 2 * MOST];
+        let mut len = 0;
+        for arg in args {
+            let Some(point) = arg.as_num().and_then(&point) else { return Ok(None) };
+            if let Some(high) = point.checked_sub(0x10000) {
+                text[len] = 0xd800 | (high >> 10) as u16;
+                text[len + 1] = 0xdc00 | (high & 0x3ff) as u16;
+                len += 2;
+            } else {
+                text[len] = point as u16;
+                len += 1;
+            }
+        }
+        self.alloc_str(&text[..len]).map(Some)
     }
 
     /// `String.prototype.substring` of a primitive string, its positions numbers or missing.

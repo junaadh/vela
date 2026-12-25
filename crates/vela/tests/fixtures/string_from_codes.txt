@@ -1,0 +1,34 @@
+string 0 ""
+string 1 "a"
+string 4 "☺b😀"
+string 1 "￿"
+string 1 "A"
+string 1 "\u0000"
+string 1 "\u0000"
+string 1 "\u0000"
+string 1 "A"
+string 1 "B"
+string 1 "￿"
+string 1 "\u0000"
+string 5 "C\u0000\u0000\u0001D"
+string 20 "abcdefghijklmnopqrst"
+string 0 ""
+string 8 "a😀￿𐀀􏿿"
+string 3 "\u0000b\ud800"
+string 18 "😀😁😂😃😄😅😆😇😈"
+RangeError Invalid code point -1
+RangeError Invalid code point 1.5
+RangeError Invalid code point NaN
+RangeError Invalid code point Infinity
+RangeError Invalid code point 1114112
+RangeError Invalid code point 4294967296
+RangeError Invalid code point NaN
+RangeError Invalid code point NaN
+TypeError
+TypeError
+fromCharCode 1 A BC DE
+TypeError
+TypeError
+fromCodePoint 1 A BC DE
+1,2
+300 299 ABCDEFGHIJKLMNOPQRSTUVWXYZ

@@ -38,7 +38,7 @@ class String {
   static fromCharCode(...codes: number[]): string {
     let out = "";
     for (const code of codes) {
-      out += __vela_native("fromCharCode", code);
+      out += __vela_native("fromCharCode", toNumber(code));
     }
     return out;
   }

@@ -193,6 +193,13 @@ fn substring_takes_any_position() {
     fixture_agrees("substring_positions", include_str!("fixtures/substring_positions.txt"));
 }
 
+/// `String.fromCharCode` and `fromCodePoint` with codes of every kind. The expected output is
+/// Node's.
+#[test]
+fn strings_are_made_from_any_codes() {
+    fixture_agrees("string_from_codes", include_str!("fixtures/string_from_codes.txt"));
+}
+
 /// Functions that only return a captured variable, which their calls answer without entering
 /// them. The expected output is Node's.
 #[test]
