@@ -332,7 +332,7 @@ defineValue('features', {
   require_module: getOptionValue('--require-module') as boolean,
   dtls: false,
   quic: false,
-  typescript: 'strip',
+  typescript: getOptionValue('--no-strip-types') === true || getOptionValue('--no-experimental-strip-types') === true ? false : 'strip',
 });
 defineValue('config', ObjectFreeze({ __proto__: null, target_defaults: ObjectFreeze({ __proto__: null }), variables: ObjectFreeze({ __proto__: null }) }));
 defineValue('uptime', function uptime_(): number {

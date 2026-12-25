@@ -3025,3 +3025,15 @@ fn modules_are_mocked() {
     assert_eq!(run(&["--no-warnings", "--experimental-test-module-mocks"]), include_str!("fixtures/mock_module.txt"));
     assert_eq!(run(&[]), "no mock.module\n");
 }
+
+/// The expected output is Node's.
+#[test]
+fn internal_modules_have_a_default_export() {
+    let run = |options: &[&str]| {
+        let output = vela().args(options).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/internal_default.mjs")).output().unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(run(&["--expose-internals"]), "/other.mjs module function strip\n");
+    assert_eq!(run(&["--expose-internals", "--no-strip-types"]), "/other.mjs module function false\n");
+    assert_eq!(run(&[]), "");
+}

@@ -5352,6 +5352,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                     ImportKind::Namespace => Ok(Binds::Namespace(dependency)),
                     ImportKind::Name(name) => match self.export_target(dependency, name, visiting) {
                         Some(target) => Ok(target),
+                        // An internal module of Node's is its `module.exports`, which here has no object.
+                        None if name == modules::DEFAULT && self.is_internal(dependency) && !self.is_internal(index) => Ok(Binds::Namespace(dependency)),
                         None => {
                             Err(self.not_exported(index, dependency, import, name))
                         }
@@ -5374,6 +5376,10 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             ))),
             None => Err(error(format!("cannot find module '{}'", import.specifier))),
         }
+    }
+
+    fn is_internal(&self, index: usize) -> bool {
+        self.units[index].host.as_ref().is_some_and(|name| name.starts_with("node:internal/"))
     }
 
     /// `import` in module `index` asks for `name`, which module `dependency` does not export.

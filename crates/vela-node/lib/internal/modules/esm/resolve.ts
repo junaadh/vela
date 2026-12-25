@@ -7,7 +7,7 @@ import type { ModuleResolveContext, ModuleResolveResult } from 'node:internal/mo
 import { defaultGetFormatWithoutErrors } from 'node:internal/modules/esm/get_format';
 import { fileURLToPath, isURL, URL } from 'node:internal/url';
 import { getOptionValue } from 'node:internal/options';
-import { setOwnProperty } from 'node:internal/util';
+import { kEmptyObject, setOwnProperty } from 'node:internal/util';
 import { resolveImport } from 'vela:eval';
 
 const {
@@ -110,7 +110,10 @@ function isPublicBuiltin(specifier: string): boolean {
 }
 
 /** Node's `defaultResolve`: what a specifier is when no hook says otherwise. */
-export function defaultResolve(specifier: string, context: ModuleResolveContext, defaults: readonly string[]): ModuleResolveResult {
+export function defaultResolve(
+  given: string | URL, context: Partial<ModuleResolveContext> = kEmptyObject, defaults?: readonly string[],
+): ModuleResolveResult {
+  const specifier = `${given}`;
   const { parentURL, conditions } = context;
   if (parentURL !== undefined && typeof parentURL !== 'string' && !isURL(parentURL)) {
     throw new codes.ERR_INVALID_ARG_TYPE('parentURL', ['string', 'URL'], parentURL);
