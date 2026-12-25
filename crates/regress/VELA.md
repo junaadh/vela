@@ -4,7 +4,7 @@ The `regress` crate (https://github.com/ridiculousfish/regress, MIT or Apache-2.
 
 Changes for speed, also marked "Vela": a bracket has a table for the code points below 256 (`insn::Bracket`); a greedy loop over one class remembers where it ended (`Run`), so a long run is gone through once and not from each start in it, and goes back only to places with the character that has to follow.
 
-Also for speed: with `utf16`, the start predicate is the code units a match can start with (`insn::StartUnits`, from `src/startpredicate.rs`), and a search of UTF-16 goes to the first of them or ends at once (`src/api.rs`, `src/exec.rs`).
+Also for speed: with `utf16`, the start predicate is the code units a match can start with (`insn::StartUnits`, from `src/startpredicate.rs`), and a search of UTF-16 goes to the first of them or ends at once (`src/api.rs`, `src/exec.rs`). A pattern that starts with a multiline `^` is tried only where a line starts (`StartUnits::find_line`).
 
 And a fix: going back into a group, it has not ended (`EndCaptureGroup`), so a backreference to it inside it matches nothing.
 

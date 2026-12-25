@@ -1446,6 +1446,12 @@ fn regular_expressions_read_patterns_as_node_does() {
     fixture_agrees("regexp_random", include_str!("fixtures/regexp_random.txt"));
 }
 
+/// A search for `^` with `m` goes from one line to the next. The expected output is Node's.
+#[test]
+fn a_search_for_the_start_of_a_line_skips_the_line() {
+    fixture_agrees("regexp_lines", include_str!("fixtures/regexp_lines.txt"));
+}
+
 /// Plain data of any length is written in one go, and the rest as before. The expected output is
 /// Node's.
 #[test]

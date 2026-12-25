@@ -18,19 +18,20 @@ use memchr::memmem;
 
 /// Check if a node is anchored to the start of the line/string.
 /// Returns true if the node begins with a StartOfLine anchor.
-fn is_start_anchored(n: &Node) -> bool {
+/// Vela: with `lines`, whether it can only match at the start of a line.
+fn is_start_anchored(n: &Node, lines: bool) -> bool {
     match n {
         Node::Anchor {
             anchor_type: ir::AnchorType::StartOfLine,
             multiline,
-        } => !multiline,
+        } => lines || !multiline,
         Node::Cat(nodes) => {
             // For concatenation, check if the first node is start-anchored
-            nodes.first().is_some_and(is_start_anchored)
+            nodes.first().is_some_and(|node| is_start_anchored(node, lines))
         }
-        Node::CaptureGroup { contents, .. } => is_start_anchored(contents),
+        Node::CaptureGroup { contents, .. } => is_start_anchored(contents, lines),
         // For alternation, both arms must be start-anchored
-        Node::Alt(left, right) => is_start_anchored(left) && is_start_anchored(right),
+        Node::Alt(left, right) => is_start_anchored(left, lines) && is_start_anchored(right, lines),
         // Other nodes are not anchored
         _ => false,
     }
@@ -274,7 +275,7 @@ pub fn predicate_for_re(re: &ir::Regex) -> StartPredicate {
     // by avoiding string searching entirely. However, only do this when
     // multiline mode is disabled, since in multiline mode ^ can match
     // at the beginning of any line, not just the string start.
-    if is_start_anchored(&re.node) && !re.flags.multiline {
+    if is_start_anchored(&re.node, false) && !re.flags.multiline {
         return StartPredicate::StartAnchored;
     }
 
@@ -287,10 +288,11 @@ pub fn predicate_for_re(re: &ir::Regex) -> StartPredicate {
 #[cfg(feature = "utf16")]
 pub fn predicate_for_re(re: &ir::Regex) -> StartPredicate {
     // `is_start_anchored` looks at each anchor's own `multiline`, which a group may change.
-    let anchored = is_start_anchored(&re.node);
+    let anchored = is_start_anchored(&re.node, false);
     let mut units = compute_start_predicate(&re.node).unwrap_or(StartUnits::ANY);
     units.anchored = anchored;
-    if !anchored && units.is_any() {
+    units.lines = !anchored && is_start_anchored(&re.node, true);
+    if !anchored && !units.lines && units.is_any() {
         return StartPredicate::Arbitrary;
     }
     units.settle();

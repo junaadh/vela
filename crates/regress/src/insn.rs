@@ -200,15 +200,17 @@ pub struct StartUnits {
     pub others: bool,
     /// Whether a match can only be at the start of the string.
     pub anchored: bool,
+    /// Whether a match can only be at the start of a line.
+    pub lines: bool,
     /// The units, when they are one to three, all below 256.
     few: Option<[u16; 3]>,
 }
 
 #[cfg(feature = "utf16")]
 impl StartUnits {
-    pub const NONE: StartUnits = StartUnits { low: [0; 4], others: false, anchored: false, few: None };
+    pub const NONE: StartUnits = StartUnits { low: [0; 4], others: false, anchored: false, lines: false, few: None };
     /// No unit is ruled out, and the match may take none at all.
-    pub const ANY: StartUnits = StartUnits { low: [!0; 4], others: true, anchored: false, few: None };
+    pub const ANY: StartUnits = StartUnits { low: [!0; 4], others: true, anchored: false, lines: false, few: None };
 
     /// Adds the code points from `first` to `last`, as the units they start with.
     pub fn add(&mut self, first: u32, last: u32) {
@@ -252,21 +254,43 @@ impl StartUnits {
             let possible = self.is_any() || rest.first().is_some_and(|&unit| self.contains(unit));
             return (from == 0 && possible).then_some(0);
         }
+        if self.lines {
+            return self.find_line(text, from);
+        }
         let at = match self.few {
             Some([a, b, c]) => {
-                let is = |unit: u16| (unit == a) | (unit == b) | (unit == c);
-                // Blocks without a branch inside, which the compiler makes vector code of.
-                let skipped = rest
-                    .chunks_exact(16)
-                    .take_while(|chunk| !chunk.iter().fold(false, |found, &unit| found | is(unit)))
-                    .count()
-                    * 16;
-                skipped + rest[skipped..].iter().position(|&unit| is(unit))?
+                after_first(rest, |unit| (unit == a) | (unit == b) | (unit == c))? - 1
             }
             None => rest.iter().position(|&unit| self.contains(unit))?,
         };
         Some(from + at)
     }
+
+    /// `find` for a pattern that starts with a multiline `^`.
+    fn find_line(&self, text: &[u16], mut from: usize) -> Option<usize> {
+        let ends = |unit: u16| (unit == 0x0A) | (unit == 0x0D) | (unit == 0x2028) | (unit == 0x2029);
+        // A match that may take nothing may be at the end too.
+        let any = self.is_any();
+        if from > 0 && !ends(text[from - 1]) {
+            from = after_first(&text[from..], ends)? + from;
+        }
+        while !any && !text.get(from).is_some_and(|&unit| self.contains(unit)) {
+            from = after_first(&text[from..], ends)? + from;
+        }
+        Some(from)
+    }
+}
+
+/// The place after the first unit in `text` that `is` it.
+#[inline(always)]
+fn after_first(text: &[u16], is: impl Fn(u16) -> bool) -> Option<usize> {
+    // Blocks without a branch inside, which the compiler makes vector code of.
+    let skipped = text
+        .chunks_exact(16)
+        .take_while(|chunk| !chunk.iter().fold(false, |found, &unit| found | is(unit)))
+        .count()
+        * 16;
+    Some(skipped + text[skipped..].iter().position(|&unit| is(unit))? + 1)
 }
 
 /// Vela: a bracket, with the answers for the code points below 256.
