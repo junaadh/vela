@@ -3145,9 +3145,32 @@ fn web_workers_run_scripts() {
 
 /// The expected output is Node's.
 #[test]
+fn a_package_map_says_where_packages_are() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/package_map");
+    let run = |args: &[&str]| vela().current_dir(folder).args(args).output().unwrap();
+    let mut shown = run(&["--no-warnings", "--experimental-package-map", "map.json", "app/index.mjs"]).stdout;
+    for map in ["absent", "empty", "host", "json", "missing", "none", "null", "number", "scheme", "twice", "url"] {
+        shown.extend(run(&["--no-warnings", "--experimental-package-map", &format!("bad/{map}.json"), "broken.cjs", map]).stdout);
+    }
+    assert_eq!(String::from_utf8(shown).unwrap(), include_str!("fixtures/package_map.txt"));
+    for args in [["-e", "require('./one/index.cjs')"], ["--input-type=module", "-eimport './one/index.mjs'"]] {
+        let output = run(&[&["--experimental-package-map=map.json"], &args[..]].concat());
+        assert_eq!(String::from_utf8(output.stderr).unwrap().matches("ExperimentalWarning: Package maps").count(), 1, "{args:?}");
+    }
+}
+
+/// The expected output is Node's.
+#[test]
 fn a_created_require_finds_what_require_does() {
     let output = vela().arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/created_require/main.mjs")).output().unwrap();
     assert_eq!(String::from_utf8(output.stdout).unwrap(), include_str!("fixtures/created_require.txt"));
+}
+
+#[test]
+fn the_library_knows_the_loader_s_options() {
+    let options = "for (const name of ['--conditions', '--addons', '--preserve-symlinks']) console.log(require('internal/options').getOptionValue(name))";
+    let output = vela().args(["--expose-internals", "--conditions=a", "--no-addons", "--preserve-symlinks", "-e", options]).output().unwrap();
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "[ 'a' ]\nfalse\ntrue\n");
 }
 
 /// The expected output is Node's.

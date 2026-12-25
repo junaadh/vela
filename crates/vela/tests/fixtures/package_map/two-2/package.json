@@ -1,0 +1,1 @@
+{ "name": "@s/two", "exports": { "./part": "./part.js" } }

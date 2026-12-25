@@ -69,6 +69,7 @@ const defaults: [name: string, value: OptionValue][] = [
   ['--experimental-inspector-network-resource', false],
   ['--experimental-loader', []],
   ['--experimental-network-inspection', false],
+  ['--experimental-package-map', ''],
   ['--experimental-print-required-tla', false],
   ['--experimental-repl-await', true],
   ['--experimental-require-module', true],

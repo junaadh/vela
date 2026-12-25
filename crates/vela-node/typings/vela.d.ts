@@ -1519,6 +1519,8 @@ declare module 'vela:eval' {
   ): [url: string] | [code: string, message: string, missing: string];
   /** The file, nothing when there is none, or the error's code, message and URL. */
   export function resolveRequire(specifier: string, parentDir: string, conditions?: readonly string[], from?: string): string[];
+  /** What the search for modules warns of, since the last call: of each its type, its code or `''`, and its message. */
+  export function takeNotices(): string[];
   /**
    * The static imports of a module with this source: specifier and `type` attribute (`''`
    * without one) in turn. Undefined for a CommonJS module. `format`: Node's, `''` to find out.

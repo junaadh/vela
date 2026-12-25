@@ -4,7 +4,7 @@
 //! names exactly, `require` also tries `.js`, `.json`, `.node` and `index` files.
 //! Errors carry Node's codes and messages.
 
-use std::cell::RefCell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -13,6 +13,7 @@ use swc_ecma_ast as ast;
 use crate::modules;
 
 pub(crate) mod completion;
+pub(crate) mod map;
 
 /// How modules are found, as Node's flags set it.
 #[derive(Clone, Debug, Default)]
@@ -34,6 +35,8 @@ pub struct LoaderConfig {
     pub no_addons: bool,
     /// `--no-require-module`: `require` of an ES module throws, and `module-sync` is no condition.
     pub no_require_module: bool,
+    /// `--experimental-package-map`: the file that says which packages there are.
+    pub package_map: Option<PathBuf>,
     /// `--preserve-symlinks`: a module is known by the path it was found at, not the
     /// file a symbolic link leads to.
     pub preserve_symlinks: bool,
@@ -66,6 +69,7 @@ static DEFAULT_LOADER: LoaderConfig = LoaderConfig {
     conditions: Vec::new(),
     no_addons: false,
     no_require_module: false,
+    package_map: None,
     preserve_symlinks: false,
     preserve_symlinks_main: false,
     hosts: None,
@@ -89,9 +93,54 @@ pub struct Files {
     real: RefCell<HashMap<PathBuf, PathBuf>>,
     /// What `require` found, by directory and specifier (Node's `Module._pathCache`).
     required: RefCell<HashMap<String, HashMap<String, String>>>,
+    /// `LoaderConfig::package_map`, and what it says once a package is looked for.
+    package_map: Option<PathBuf>,
+    packages: OnceCell<map::PackageMap>,
+}
+
+/// What Node warns of as it looks for modules: the warning's type, code and message.
+pub type Notice = (&'static str, Option<&'static str>, String);
+
+thread_local! {
+    static NOTICES: RefCell<Vec<Notice>> = const { RefCell::new(Vec::new()) };
+    /// Whether the use of a package map was warned of.
+    static MAP_USED: Cell<bool> = const { Cell::new(false) };
+}
+
+fn notice(kind: &'static str, code: Option<&'static str>, message: String) {
+    NOTICES.with_borrow_mut(|notices| notices.push((kind, code, message)));
+}
+
+/// The warnings since the last call.
+pub fn take_notices() -> Vec<Notice> {
+    NOTICES.take()
 }
 
 impl Files {
+    pub(crate) fn of(loader: &LoaderConfig) -> Self {
+        Self { package_map: loader.package_map.clone(), ..Self::default() }
+    }
+
+    /// The package map, when there is to be one.
+    fn package_map(&self) -> Result<Option<&map::PackageMap>, Problem> {
+        let Some(path) = &self.package_map else { return Ok(None) };
+        if self.packages.get().is_none() {
+            if !MAP_USED.replace(true) {
+                notice("ExperimentalWarning", None, "Package maps is an experimental feature and might change at any time".into());
+            }
+            // What is wrong with it is said once: from then on it names no package, as in Node.
+            let (map, problem) = match map::PackageMap::load(path) {
+                Ok(map) => (map, None),
+                Err(problem) => (map::PackageMap::empty(path), Some(problem)),
+            };
+            self.packages.get_or_init(|| map);
+            if let Some(problem) = problem {
+                return Err(problem);
+            }
+        }
+        Ok(self.packages.get())
+    }
+
     /// The `package.json` in `dir`, if there is one.
     fn manifest(&self, dir: &Path) -> Result<Option<Rc<Manifest>>, Problem> {
         if let Some(found) = self.manifests.borrow().get(dir) {
@@ -176,6 +225,19 @@ pub(crate) fn module_path(path: &Path, preserve: bool) -> std::io::Result<PathBu
     if !preserve {
         return path.canonicalize();
     }
+    let clean = absolute(path)?;
+    if clean.is_file() || clean.is_dir() {
+        Ok(clean)
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "No such file or directory",
+        ))
+    }
+}
+
+/// `path` from the working directory, without `.` and `..`.
+fn absolute(path: &Path) -> std::io::Result<PathBuf> {
     let absolute = std::path::absolute(path)?;
     let mut clean = PathBuf::new();
     for component in absolute.components() {
@@ -187,14 +249,7 @@ pub(crate) fn module_path(path: &Path, preserve: bool) -> std::io::Result<PathBu
             other => clean.push(other),
         }
     }
-    if clean.is_file() || clean.is_dir() {
-        Ok(clean)
-    } else {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "No such file or directory",
-        ))
-    }
+    Ok(clean)
 }
 
 /// How the specifier is loaded.
@@ -202,6 +257,18 @@ pub(crate) fn module_path(path: &Path, preserve: bool) -> std::io::Result<PathBu
 pub(crate) enum Mode {
     Import,
     Require,
+}
+
+/// Where a message has the importing file.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Naming {
+    /// After it, from `import` only.
+    Import,
+    /// After it, from `require` too.
+    Both,
+    /// Within it.
+    Within,
+    Never,
 }
 
 /// A resolution error as Node throws it. Node names the importing file inside the
@@ -213,14 +280,15 @@ pub(crate) struct Problem {
     pub suffix: String,
     /// Thrown as a `TypeError` (else an `Error`).
     pub type_error: bool,
-    /// Whether `require` names the importing file too (`import` always does).
-    pub require_names_parent: bool,
+    pub naming: Naming,
     /// More than Node says, for a compile error: what to do about it.
     pub help: Option<String>,
     /// Of the file that is not there (the error's `url`).
     pub url: Option<String>,
     /// The package whose file `require` did not find (the error's `path`).
     pub path: Option<String>,
+    /// Of a package map that cannot be read.
+    pub cause: Option<map::Cause>,
 }
 
 impl Problem {
@@ -230,24 +298,24 @@ impl Problem {
             message,
             suffix: String::new(),
             type_error: false,
-            require_names_parent: false,
+            naming: Naming::Import,
             help: None,
             url: None,
             path: None,
+            cause: None,
         }
     }
 
     /// The message, as `import` (`Mode::Import`) or `require` throws it from `parent`.
     pub(crate) fn text(&self, mode: Mode, parent: &Path) -> String {
-        if mode == Mode::Import || self.require_names_parent {
-            format!(
-                "{} imported from {}{}",
-                self.message,
-                parent.display(),
-                self.suffix
-            )
-        } else {
-            format!("{}{}", self.message, self.suffix)
+        let Self { message, suffix, .. } = self;
+        let parent = parent.display();
+        match self.naming {
+            Naming::Within => format!("{message}{parent}{suffix}"),
+            Naming::Import | Naming::Both if mode == Mode::Import || self.naming == Naming::Both => {
+                format!("{message} imported from {parent}{suffix}")
+            }
+            _ => format!("{message}{suffix}"),
         }
     }
 }
@@ -629,6 +697,20 @@ struct Resolver<'a> {
 impl Resolver<'_> {
     /// `name` or `name/sub/path`, `@scope/name` or `@scope/name/sub/path`.
     fn package(&self, specifier: &str, dir: &Path) -> Result<Option<Place>, Problem> {
+        if let Some(map) = self.files.package_map()? {
+            let (name, subpath) = map::split(specifier);
+            // Code from the command line is in `.`.
+            let dir = absolute(dir).unwrap_or_else(|_| dir.into());
+            return match (map.find(specifier, name, &dir)?, self.mode) {
+                (Some(package), _) => self.installed(package, &subpath).map_err(|problem| match problem.code {
+                    // Node's `require` tells its search the file here, and not for `node_modules`.
+                    "ERR_PACKAGE_PATH_NOT_EXPORTED" | "ERR_INVALID_PACKAGE_TARGET" => Problem { naming: Naming::Both, ..problem },
+                    _ => problem,
+                }),
+                (None, Mode::Import) => Err(Problem::new("ERR_MODULE_NOT_FOUND", format!("Cannot find package '{specifier}'"))),
+                (None, Mode::Require) => Ok(None),
+            };
+        }
         let Some((name, subpath)) = split_package(specifier) else {
             return match self.mode {
                 // LOAD_NODE_MODULES still tries the literal file/directory
@@ -673,37 +755,42 @@ impl Resolver<'_> {
             if !(if self.mode == Mode::Import { &package_dir } else { &modules_dir }).is_dir() {
                 continue;
             }
-            let found = self.files.manifest(&package_dir)?;
-            if let Some(found) = &found
-                && let Some(exports) = &found.exports
-            {
-                return self
-                    .exports(found, exports, &subpath)
-                    .and_then(|place| self.finish(place, &found.dir))
-                    .map(Some);
-            }
-            match self.mode {
-                Mode::Import => {
-                    if subpath == "." {
-                        return legacy_main(&package_dir, found.as_deref()).map(|path| Some(path.into()));
-                    }
-                    // TypeScript node and bundler resolution probe extensions for
-                    // legacy deep imports. Never bypass an exports map.
-                    let target = &subpath[2..];
-                    if self.probe_extensions && let Some(modules::Found::Code(path)) = modules::resolve(&package_dir, target) {
-                        return Ok(Some(path.into()));
-                    }
-                    return self.finish(modules::package_target(&package_dir, target, false)?, &package_dir).map(Some);
-                }
-                Mode::Require => {
-                    let target = modules_dir.join(specifier);
-                    if let Some(path) = file_or_directory(self.files, &target)? {
-                        return Ok(Some(path.into()));
-                    }
-                }
+            if let Some(place) = self.installed(&package_dir, &subpath)? {
+                return Ok(Some(place));
             }
         }
         Ok(None)
+    }
+
+    /// `subpath` (`.` or `./x`) of the package in `package_dir`; `None` when `require` finds nothing.
+    fn installed(&self, package_dir: &Path, subpath: &str) -> Result<Option<Place>, Problem> {
+        let found = self.files.manifest(package_dir)?;
+        if let Some(found) = &found
+            && let Some(exports) = &found.exports
+        {
+            return self
+                .exports(found, exports, subpath)
+                .and_then(|place| self.finish(place, &found.dir))
+                .map(Some);
+        }
+        match self.mode {
+            Mode::Import => {
+                if subpath == "." {
+                    return legacy_main(package_dir, found.as_deref()).map(|path| Some(path.into()));
+                }
+                // TypeScript node and bundler resolution probe extensions for
+                // legacy deep imports. Never bypass an exports map.
+                let target = &subpath[2..];
+                if self.probe_extensions && let Some(modules::Found::Code(path)) = modules::resolve(package_dir, target) {
+                    return Ok(Some(path.into()));
+                }
+                self.finish(modules::package_target(package_dir, target, false)?, package_dir).map(Some)
+            }
+            Mode::Require => {
+                let target = subpath.strip_prefix("./").map_or_else(|| package_dir.to_path_buf(), |rest| package_dir.join(rest));
+                Ok(file_or_directory(self.files, &target)?.map(Place::from))
+            }
+        }
     }
 
     /// A file `exports` or `imports` named must exist; `import` takes no directory. `package`:
@@ -821,7 +908,7 @@ impl Resolver<'_> {
                 ),
             );
             problem.type_error = true;
-            problem.require_names_parent = true;
+            problem.naming = Naming::Both;
             return Err(problem);
         }
         let scope = self.files.scope(dir)?;
@@ -846,7 +933,7 @@ impl Resolver<'_> {
             ),
         );
         problem.type_error = true;
-        problem.require_names_parent = true;
+        problem.naming = Naming::Both;
         problem.help = Some(match &scope {
             Some(package) => match &package.imports {
                 Some(Json::Obj(map)) if !map.is_empty() => format!(

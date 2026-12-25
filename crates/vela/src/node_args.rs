@@ -12,9 +12,36 @@ pub struct Loader {
     /// Preserve the symbolic link to the entry file.
     #[arg(long)]
     pub preserve_symlinks_main: bool,
+    /// Take packages from this file, which says where each is, and not from node_modules.
+    #[arg(long = "experimental-package-map", value_name = "FILE")]
+    pub package_map: Option<std::path::PathBuf>,
     /// Disable native addons.
     #[arg(long)]
     pub no_addons: bool,
+}
+
+#[cfg(feature = "node")]
+impl Loader {
+    /// For Node's library, as `NodeFlags::values`.
+    pub fn values(&self) -> Vec<String> {
+        let mut values: Vec<String> = Vec::new();
+        for condition in &self.conditions {
+            values.extend(["--conditions".into(), condition.clone()]);
+        }
+        if let Some(map) = &self.package_map {
+            values.extend(["--experimental-package-map".into(), map.display().to_string()]);
+        }
+        for (name, given, value) in [
+            ("--addons", self.no_addons, "false"),
+            ("--preserve-symlinks", self.preserve_symlinks, "true"),
+            ("--preserve-symlinks-main", self.preserve_symlinks_main, "true"),
+        ] {
+            if given {
+                values.extend([name.into(), value.into()]);
+            }
+        }
+        values
+    }
 }
 
 // Declare both spellings together. Clap handles ordering, including an
@@ -449,7 +476,7 @@ const NODE_ENV_VALUES: &[&str] = &[
     "allow-fs-read", "allow-fs-write", "bench-isolation", "bench-name-pattern", "bench-reporter",
     "bench-reporter-destination", "bench-samples", "bench-warmup", "conditions", "cpu-prof-dir", "cpu-prof-interval",
     "cpu-prof-name", "debug-port", "diagnostic-dir", "disable-proto", "disable-warning", "dns-result-order",
-    "experimental-package-map", "experimental-test-isolation", "heap-prof-dir",
+    "experimental-test-isolation", "heap-prof-dir",
     "heap-prof-interval", "heap-prof-name", "heapsnapshot-near-heap-limit", "heapsnapshot-signal", "icu-data-dir",
     "import", "input-type", "inspect-port", "inspect-publish-uid", "localstorage-file",
     "max-http-header-size", "max-old-space-size-percentage", "network-family-autoselection-attempt-timeout",

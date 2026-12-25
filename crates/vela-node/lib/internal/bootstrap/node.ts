@@ -37,6 +37,7 @@ import {
   resolveRequire as hostResolveRequire,
   runInRealm,
   runScript,
+  takeNotices,
   vmModule,
 } from 'vela:eval';
 import {
@@ -1239,7 +1240,13 @@ ObjectDefineProperty(globalThis, '__velaResolveFromMeta', {
 });
 ObjectDefineProperty(globalThis, '__velaEvalCode', {
   __proto__: null,
-  value: hostEvalCode,
+  value: getOptionValue('--experimental-package-map') === '' ? hostEvalCode : (code: string, filename?: string): unknown => {
+    try {
+      return hostEvalCode(code, filename);
+    } finally {
+      emitNotices();
+    }
+  },
   writable: true,
   enumerable: false,
   configurable: true,
@@ -1321,12 +1328,21 @@ function warnOfRequiredModule(filename: string, from: string | undefined, by: Fu
     by,
   );
 }
+const hasPackageMap = getOptionValue('--experimental-package-map') !== '';
+/** Warns of what the search for modules found. */
+function emitNotices(): void {
+  const notices = takeNotices();
+  if (notices.length > 0) {
+    (require('node:internal/modules/esm/resolve') as typeof import('node:internal/modules/esm/resolve')).emitNotices(notices);
+  }
+}
 /** The main file was loaded as `import()` does. */
 let mainImported = false;
 setLoaderHost({
   builtin: (id) => process.getBuiltinModule(id),
   resolve: (request, directory, conditions, from) => {
     const found = hostResolveRequire(request, directory, conditions, from);
+    if (hasPackageMap) emitNotices();
     if (found.length <= 1) return found[0];
     return (require('node:internal/modules/esm/resolve') as typeof import('node:internal/modules/esm/resolve')).refuse(found, request);
   },
@@ -1492,6 +1508,7 @@ function initializePermission(): void {
 function startMain(): void {
   markBootstrapComplete();
   initializePermission();
+  emitNotices();
   reportDependencies?.();
   // The library's own matches do not show in `RegExp.$1`, `RegExp.lastMatch` and the rest.
   RegExp.prototype.exec.call(/(?:)/, '');

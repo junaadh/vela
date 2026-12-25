@@ -362,7 +362,7 @@ pub(crate) fn file_path(url: &url::Url) -> Option<PathBuf> {
 }
 
 /// The `file:` URL of an absolute path, likewise.
-fn url_of(path: PathBuf) -> Option<url::Url> {
+pub(crate) fn url_of(path: PathBuf) -> Option<url::Url> {
     #[cfg(not(target_family = "wasm"))]
     return url::Url::from_file_path(path).ok();
     #[cfg(target_family = "wasm")]

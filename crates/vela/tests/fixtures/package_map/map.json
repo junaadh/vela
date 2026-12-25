@@ -1,0 +1,25 @@
+{
+  "packages": {
+    "app": {
+      "url": "./app",
+      "dependencies": {
+        "one": "one",
+        "@s/two": "two@2",
+        "gone": "nowhere"
+      }
+    },
+    "one": {
+      "url": "./one/",
+      "dependencies": {
+        "two": "two@1"
+      }
+    },
+    "two@1": {
+      "url": "./two-1",
+      "dependencies": {}
+    },
+    "two@2": {
+      "url": "./two-2"
+    }
+  }
+}

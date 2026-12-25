@@ -1715,6 +1715,9 @@ E('ERR_REQUIRE_ASYNC_MODULE', '%s', Error);
 E('ERR_REQUIRE_CYCLE_MODULE', '%s', Error);
 E('ERR_REQUIRE_ESM', '%s', Error);
 E('ERR_PACKAGE_IMPORT_NOT_DEFINED', '%s', TypeError);
+E('ERR_PACKAGE_MAP_EXTERNAL_FILE', '%s', Error);
+E('ERR_PACKAGE_MAP_INVALID', '%s', SyntaxError);
+E('ERR_PACKAGE_MAP_KEY_NOT_FOUND', '%s', Error);
 E('ERR_PACKAGE_PATH_NOT_EXPORTED', '%s', Error);
 E('ERR_PERFORMANCE_INVALID_TIMESTAMP',
   '%s is not a valid timestamp', TypeError);

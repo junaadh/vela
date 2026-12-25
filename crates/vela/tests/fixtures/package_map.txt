@@ -1,0 +1,73 @@
+one one's two 1 part of two 2 required one's two 1 part of two 2
+package_map/one/index.mjs package_map/one/index.cjs
+Error ERR_MODULE_NOT_FOUND Cannot find package 'two' imported from app/index.mjs
+Error MODULE_NOT_FOUND Cannot find module 'two'
+Error ERR_PACKAGE_MAP_KEY_NOT_FOUND Package key "nowhere" referenced in dependencies but not defined in map.json
+Error ERR_PACKAGE_MAP_KEY_NOT_FOUND Package key "nowhere" referenced in dependencies but not defined in map.json
+Error ERR_PACKAGE_PATH_NOT_EXPORTED Package subpath './hidden' is not defined by "exports" in one/package.json imported from app/index.mjs
+Error ERR_PACKAGE_PATH_NOT_EXPORTED Package subpath './hidden' is not defined by "exports" in one/package.json imported from app/index.mjs
+Error ERR_PACKAGE_PATH_NOT_EXPORTED Package subpath './none' is not defined by "exports" in two-2/package.json imported from app/index.mjs
+Error ERR_PACKAGE_PATH_NOT_EXPORTED Package subpath './none' is not defined by "exports" in two-2/package.json imported from app/index.mjs
+Error ERR_MODULE_NOT_FOUND Cannot find package 'unlisted' imported from app/index.mjs
+Error MODULE_NOT_FOUND Cannot find module 'unlisted'
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "one" from "outside.mjs": file is not within any package defined in map.json
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "one" from "outside.cjs": file is not within any package defined in map.json
+absent
+SyntaxError ERR_PACKAGE_MAP_INVALID Invalid package-map.json at "bad/absent.json": failed to read
+  Error ENOENT: no such file or directory, open 'bad/absent.json'
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/absent.json
+ExperimentalWarning Package maps is an experimental feature and might change at any time
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/absent.json
+empty
+SyntaxError ERR_PACKAGE_MAP_INVALID Invalid package-map.json at "bad/empty.json": package "a" has an empty "url" field
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/empty.json
+ExperimentalWarning Package maps is an experimental feature and might change at any time
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/empty.json
+host
+SyntaxError ERR_PACKAGE_MAP_INVALID Invalid package-map.json at "bad/host.json": package "a" has invalid file url "file:///a%2Fb"
+  TypeError File URL path must not include encoded / characters
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/host.json
+ExperimentalWarning Package maps is an experimental feature and might change at any time
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/host.json
+json
+SyntaxError ERR_PACKAGE_MAP_INVALID Invalid package-map.json at "bad/json.json": invalid JSON
+  SyntaxError Unexpected end of JSON input
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/json.json
+ExperimentalWarning Package maps is an experimental feature and might change at any time
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/json.json
+missing
+SyntaxError ERR_PACKAGE_MAP_INVALID Invalid package-map.json at "bad/missing.json": package "a" is missing "url" field
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/missing.json
+ExperimentalWarning Package maps is an experimental feature and might change at any time
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/missing.json
+none
+SyntaxError ERR_PACKAGE_MAP_INVALID Invalid package-map.json at "bad/none.json": missing "packages" object
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/none.json
+ExperimentalWarning Package maps is an experimental feature and might change at any time
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/none.json
+null
+SyntaxError ERR_PACKAGE_MAP_INVALID Invalid package-map.json at "bad/null.json": package "a" has invalid "url" field: expected string, got object
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/null.json
+ExperimentalWarning Package maps is an experimental feature and might change at any time
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/null.json
+number
+SyntaxError ERR_PACKAGE_MAP_INVALID Invalid package-map.json at "bad/number.json": package "a" has invalid "url" field: expected string, got number
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/number.json
+ExperimentalWarning Package maps is an experimental feature and might change at any time
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/number.json
+scheme
+SyntaxError ERR_PACKAGE_MAP_INVALID Invalid package-map.json at "bad/scheme.json": package "a" has unsupported URL scheme in url "https://x/"; only file: URLs and relative URLs are currently supported
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/scheme.json
+ExperimentalWarning Package maps is an experimental feature and might change at any time
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/scheme.json
+twice
+SyntaxError ERR_PACKAGE_MAP_INVALID Invalid package-map.json at "bad/twice.json": packages "a" and "b" have the same url "./x/"; this will be supported in the future
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/twice.json
+ExperimentalWarning Package maps is an experimental feature and might change at any time
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/twice.json
+url
+SyntaxError ERR_PACKAGE_MAP_INVALID Invalid package-map.json at "bad/url.json": package "a" has invalid url "http://["
+  TypeError Invalid URL
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/url.json
+ExperimentalWarning Package maps is an experimental feature and might change at any time
+Error ERR_PACKAGE_MAP_EXTERNAL_FILE Cannot resolve "x" from "broken.cjs": file is not within any package defined in bad/url.json

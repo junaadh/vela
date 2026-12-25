@@ -485,8 +485,8 @@ const WAITS_FROM: usize = 2048;
 impl EvalLoader {
     pub fn new(loader: LoaderConfig, options: Options) -> Self {
         Self {
+            files: packages::Files::of(&loader),
             loader: loader.into(),
-            files: packages::Files::default(),
             options,
             library: std::cell::OnceCell::new(),
             waits_from: WAITS_FROM,
@@ -532,7 +532,7 @@ impl EvalLoader {
     fn without_cache(&self) -> Self {
         Self {
             loader: self.loader.clone(),
-            files: packages::Files::default(),
+            files: packages::Files::of(&self.loader),
             options: self.options,
             library: self.library.clone(),
             waits_from: self.waits_from,
@@ -572,10 +572,11 @@ impl EvalLoader {
         own.conditions.clone_from(&loader.conditions);
         own.expose_internals = loader.expose_internals;
         own.gates = loader.gates;
+        own.package_map.clone_from(&loader.package_map);
         own.no_addons = loader.no_addons;
         own.no_require_module = loader.no_require_module;
         own.preserve_symlinks = loader.preserve_symlinks;
-        self.files = packages::Files::default();
+        self.files = packages::Files::of(loader);
     }
 
     /// Leaves functions until they are called in files from `length` bytes on: 0 for all,
@@ -755,6 +756,7 @@ fn compile_now(
         waits_from: Some(eval.waits_from),
         ..Default::default()
     };
+    compiler.sources.files = packages::Files::of(&eval.loader);
     compiler.linked_prelude = Some(prelude);
     compiler.version_set = true;
     let asked = kind;

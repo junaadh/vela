@@ -532,7 +532,7 @@ fn compile_error(cx: &mut Cx, error: Box<vela_front::CompileError>, marked: Opti
 /// report of what nothing caught. `imports`: what `import()` loads, where a CommonJS module that
 /// does not parse has its source line in the `stack`, as from `require`.
 fn marked_error(cx: &mut Cx, error: Box<vela_front::CompileError>, marked: Option<Origin>, shown: bool, imports: bool) -> Throw {
-    let (kind, vela_front::Thrown { code, message, range, linking, url, .. }) = node_error(&error);
+    let (kind, vela_front::Thrown { code, message, range, linking, url, cause, .. }) = node_error(&error);
     let vela_front::CompileError { source, text, shown: place, .. } = *error;
     let made = cx.new_error(kind, &message).and_then(|made| {
         if let Some(code) = code {
@@ -542,6 +542,15 @@ fn marked_error(cx: &mut Cx, error: Box<vela_front::CompileError>, marked: Optio
         if let Some(url) = url {
             let url = cx.string(&url)?;
             cx.set(made, "url", url)?;
+        }
+        if let Some(cause) = cause {
+            let kind = match cause {
+                vela_front::Cause::Read(..) => ErrorKind::Error,
+                vela_front::Cause::Json(_) => ErrorKind::SyntaxError,
+                vela_front::Cause::Url(..) | vela_front::Cause::FileUrl(_) => ErrorKind::TypeError,
+            };
+            let cause = cx.new_error(kind, &cause.text())?;
+            cx.set(made, "cause", cause)?;
         }
         if code == Some(vela_front::ACCESS_DENIED) {
             for (name, value) in [("permission", "FileSystemRead"), ("resource", source.as_str())] {
@@ -575,7 +584,7 @@ pub(crate) fn node_error(error: &vela_front::CompileError) -> (ErrorKind, vela_f
         return (ErrorKind::SyntaxError, vela_front::Thrown { code: None, message, type_error: false, range: error.span.clone(), ..Default::default() });
     };
     let kind = match thrown.code {
-        None | Some(vela_front::SOURCE_PHASE) => ErrorKind::SyntaxError,
+        None | Some(vela_front::SOURCE_PHASE | vela_front::INVALID_PACKAGE_MAP) => ErrorKind::SyntaxError,
         Some(_) if thrown.type_error => ErrorKind::TypeError,
         Some(_) => ErrorKind::Error,
     };
@@ -680,7 +689,7 @@ impl Rt {
                 let conditions: Option<Vec<&str>> = conditions.as_ref().map(|given| given.iter().map(String::as_str).collect());
                 match vela_front::resolve_import(loader.config(), loader.files(), &specifier, &filename, kind, conditions.as_deref()) {
                     Ok(url) => vec![url],
-                    Err(problem) => vec![problem.code.into(), problem.message, problem.url.unwrap_or_default()],
+                    Err(problem) => problem.parts(),
                 }
             })
             .expect("resolveImport registers once")
@@ -691,10 +700,16 @@ impl Rt {
                     vela_front::resolve_require(loader.config(), loader.files(), &specifier, &parent_dir, conditions.as_deref(), from.as_deref());
                 match found {
                     Ok(found) => found.into_iter().collect(),
-                    Err(problem) => vec![problem.code.into(), problem.message, problem.url.unwrap_or_default()],
+                    Err(problem) => problem.parts(),
                 }
             })
             .expect("resolveRequire registers once")
+            // What the search for modules warns of, since the last call: each one's type, code and message.
+            .function("takeNotices", || -> Vec<String> {
+                let notices = vela_front::take_notices().into_iter();
+                notices.flat_map(|(kind, code, message)| [kind.into(), code.unwrap_or_default().into(), message]).collect()
+            })
+            .expect("takeNotices registers once")
             // For `module.registerHooks`, which walks the graph of imports itself.
             .function("moduleRequests", |url: String, format: String, source: String| -> Option<Vec<String>> {
                 let format = vela_front::hooked::Format::named(&format)?;

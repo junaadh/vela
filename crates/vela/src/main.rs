@@ -648,7 +648,9 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     // whose `type` says it.
     let input_type = direct.input_type.filter(|_| told("__VELA_HOOKS_WORKER").is_none() && told("__VELA_WEB_WORKER").is_none());
 
-    let node_args::Loader { conditions, no_addons, preserve_symlinks, preserve_symlinks_main } = direct.loader;
+    #[cfg(feature = "node")]
+    let loader_values = direct.loader.values();
+    let node_args::Loader { conditions, package_map, no_addons, preserve_symlinks, preserve_symlinks_main } = direct.loader;
     // Clap leaves the entire script tail intact. Use its length to preserve
     // the original spelling and grouping of options in process.execArgv.
     let mut script_args = direct.args.into_iter();
@@ -723,6 +725,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     #[cfg(feature = "node")]
     {
         let mut flags = direct.runtime.values();
+        flags.extend(loader_values);
         if test {
             flags.extend(["--test".into(), "true".into()]);
             if direct.runtime.watch.enabled() {
@@ -847,6 +850,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         #[cfg(feature = "node")]
         hooks: !test && !direct.runtime.flags.experimental_loader.is_empty() && told("__VELA_HOOKS_WORKER").is_none(),
         conditions,
+        package_map,
         #[cfg(feature = "node")]
         expose_internals,
         #[cfg(feature = "node")]
@@ -1052,7 +1056,7 @@ fn run(
                 gates = runtime.flags.gates();
                 no_require_module = runtime.flags.refuses_required_modules();
                 hooks = !runtime.flags.experimental_loader.is_empty();
-                vela_node::set_node_flags(runtime.values());
+                vela_node::set_node_flags([runtime.values(), compile.loader.values()].concat());
                 vela_node::set_exec_argv(run_exec_argv(invocation), None);
                 enable_permissions(&runtime.flags, &runtime.require, Some(&compile.file.display().to_string()));
             }
@@ -1102,6 +1106,7 @@ fn run(
         #[cfg(feature = "node")]
         hooks,
         conditions: compile.loader.conditions,
+        package_map: compile.loader.package_map,
         #[cfg(feature = "node")]
         no_require_module,
         #[cfg(feature = "node")]

@@ -73,6 +73,14 @@ test/es-module/test-esm-namespace.mjs
 test/es-module/test-esm-no-addons.mjs
 test/es-module/test-esm-non-js.mjs
 test/es-module/test-esm-nowarn-exports.mjs
+test/es-module/test-esm-package-map-basic.mjs
+test/es-module/test-esm-package-map-boundaries.mjs
+test/es-module/test-esm-package-map-errors.mjs
+test/es-module/test-esm-package-map-exports.mjs
+test/es-module/test-esm-package-map-flag.mjs
+test/es-module/test-esm-package-map-paths.mjs
+test/es-module/test-esm-package-map-symlink.mjs
+test/es-module/test-esm-package-map-version-fork.mjs
 test/es-module/test-esm-path-posix.mjs
 test/es-module/test-esm-path-win32.mjs
 test/es-module/test-esm-pkgname.mjs
@@ -2474,6 +2482,7 @@ test/parallel/test-os-userinfo-handles-getter-errors.js
 test/parallel/test-os.js
 test/parallel/test-outgoing-message-destroy.js
 test/parallel/test-outgoing-message-pipe.js
+test/parallel/test-package-map-cli.js
 test/parallel/test-path-basename.js
 test/parallel/test-path-dirname.js
 test/parallel/test-path-extname.js
@@ -2847,6 +2856,7 @@ test/parallel/test-require-invalid-package.js
 test/parallel/test-require-json.js
 test/parallel/test-require-mjs.js
 test/parallel/test-require-nul.js
+test/parallel/test-require-package-map.js
 test/parallel/test-require-process.js
 test/parallel/test-require-resolve-opts-paths-relative.js
 test/parallel/test-require-unicode.js

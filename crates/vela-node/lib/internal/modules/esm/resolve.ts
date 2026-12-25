@@ -8,10 +8,10 @@ import { defaultGetFormatWithoutErrors } from 'node:internal/modules/esm/get_for
 import { fileURLToPath, isURL, URL } from 'node:internal/url';
 import { getOptionValue } from 'node:internal/options';
 import { kEmptyObject, setOwnProperty } from 'node:internal/util';
-import { resolveImport } from 'vela:eval';
+import { resolveImport, takeNotices } from 'vela:eval';
 
 const {
-  ArrayIsArray, ObjectKeys, RegExpPrototypeExec, SafeMap, SafeSet, StringPrototypeIncludes, StringPrototypeSplit,
+  ArrayIsArray, JSONParse, ObjectKeys, RegExpPrototypeExec, SafeMap, SafeSet, StringPrototypeIncludes, StringPrototypeSplit,
   StringPrototypeStartsWith, decodeURIComponent,
 } = primordials;
 
@@ -30,6 +30,7 @@ export function resolve(specifier: string, parent: string, type?: string, condit
     if (RegExpPrototypeExec(/%2F|%5C/i, path) === null) { decodeURIComponent(path); }
   }
   const found = resolveImport(specifier, from, type, conditions);
+  if (hasPackageMap) { emitNotices(takeNotices()); }
   if (found.length === 1) {
     return found[0];
   }
@@ -67,6 +68,29 @@ export function resolveImported(specifier: string, parent: string, type: string,
   return url;
 }
 
+/** The search warns of nothing yet but the use of a package map. */
+const hasPackageMap = getOptionValue('--experimental-package-map') !== '';
+
+/** Emits the warnings that `takeNotices` of `vela:eval` gave. */
+export function emitNotices(notices: readonly string[]): void {
+  for (let i = 0; i < notices.length; i += 3) {
+    process.emitWarning(notices[i + 2], notices[i], notices[i + 1] === '' ? undefined : notices[i + 1]);
+  }
+}
+
+/** Why a package map is not one: what fails once more, `read`, `json`, `url` or `path`, and with what. */
+function packageMapCause(what: string, given: string, base: string): unknown {
+  try {
+    if (what === 'url') { return new URL(given, base); }
+    if (what === 'path') { return fileURLToPath(given); }
+    const { readFileSync } = require('node:fs') as typeof import('node:fs');
+    const text = readFileSync(given, 'utf8') as string;
+    if (what === 'json') { JSONParse(text); }
+  } catch (error) {
+    return error;
+  }
+}
+
 /** Throws what the compiler's search found wrong: the error's code, message and URL, or for
  * `require` of a file a package names that is not there, the package, and of one that may not be
  * read, its path. */
@@ -92,6 +116,7 @@ export function refuse(problem: readonly string[], specifier: string): never {
     throw error;
   }
   const error: Error & { url?: string } = new codes[code](message);
+  if (problem.length > 3) { setOwnProperty(error, 'cause', packageMapCause(problem[3], problem[4], problem[5])); }
   if (missing !== '') { setOwnProperty(error, 'url', missing); }
   throw error;
 }

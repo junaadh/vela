@@ -41,7 +41,7 @@ use vela_ir::*;
 pub use files::{guard_files, read_to_string};
 pub use lint::{Diagnostic, Level, LintConfig};
 pub use modules::EVALUATED;
-pub use packages::{Files, Gates, LoaderConfig};
+pub use packages::{Files, Gates, LoaderConfig, Notice, map::Cause, take_notices};
 pub use sources::Origin;
 
 /// Why Node refuses an `import()`.
@@ -50,7 +50,20 @@ pub struct ImportProblem {
     pub message: String,
     /// Of the file that is not there; the path of one that may not be read.
     pub url: Option<String>,
+    pub cause: Option<Cause>,
 }
+
+impl ImportProblem {
+    /// For the library, which makes the error: its code, its message, the URL or `""`, and what its cause is.
+    pub fn parts(self) -> Vec<String> {
+        let mut parts = vec![self.code.into(), self.message, self.url.unwrap_or_default()];
+        parts.extend(self.cause.into_iter().flat_map(Cause::parts));
+        parts
+    }
+}
+
+/// The code of the `SyntaxError` that a package map which cannot be read is.
+pub const INVALID_PACKAGE_MAP: &str = "ERR_PACKAGE_MAP_INVALID";
 
 /// The code of an error about a file the program may not read.
 pub const ACCESS_DENIED: &str = "ERR_ACCESS_DENIED";
@@ -60,7 +73,7 @@ fn refused(path: &Path) -> std::result::Result<(), ImportProblem> {
     if files::may_read(path) {
         return Ok(());
     }
-    Err(ImportProblem { code: ACCESS_DENIED, message: REFUSED.into(), url: Some(path.display().to_string()) })
+    Err(ImportProblem { code: ACCESS_DENIED, message: REFUSED.into(), url: Some(path.display().to_string()), cause: None })
 }
 
 /// The URL `import(specifier)` in file `filename` loads, by which the registry of modules
@@ -75,7 +88,7 @@ pub fn resolve_import(
     kind: Option<Option<&str>>,
     asked: Option<&[&str]>,
 ) -> std::result::Result<String, ImportProblem> {
-    let problem = |code, message| Err(ImportProblem { code, message, url: None });
+    let problem = |code, message| Err(ImportProblem { code, message, url: None, cause: None });
     let is_host = |name: &str| loader.hosts.as_ref().is_some_and(|hosts| hosts.iter().any(|host| host == name));
     let name = specifier.strip_prefix("node:").unwrap_or(specifier);
     if loader.has_builtin(name) && !is_host(specifier) {
@@ -94,6 +107,7 @@ pub fn resolve_import(
         code: problem.code,
         message: problem.text(packages::Mode::Import, parent),
         url: problem.url,
+        cause: problem.cause,
     };
     let directory = filename.ends_with('/').then_some(parent);
     let dir = directory.or(parent.parent()).unwrap_or(Path::new("/"));
@@ -117,7 +131,7 @@ pub fn resolve_import(
             (Some(_), Some("json")) => problem("ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE", modules::is_not_json(specifier)),
             (Some(_), Some(other)) => problem("ERR_IMPORT_ATTRIBUTE_UNSUPPORTED", modules::unsupported_type(other, specifier)),
             (None, _) => match mime {
-                Some(mime) => Err(ImportProblem { code: "ERR_UNKNOWN_MODULE_FORMAT", message: mime.into(), url: Some(specifier.into()) }),
+                Some(mime) => Err(ImportProblem { code: "ERR_UNKNOWN_MODULE_FORMAT", message: mime.into(), url: Some(specifier.into()), cause: None }),
                 None => problem("ERR_INVALID_URL", "Invalid URL".into()),
             },
         };
@@ -208,7 +222,7 @@ pub fn resolve_require(
                 Ok(None) => return Ok(None),
                 Err(problem) => {
                     let message = problem.text(packages::Mode::Require, Path::new(from.unwrap_or(parent_dir)));
-                    return Err(ImportProblem { code: problem.code, message, url: problem.path });
+                    return Err(ImportProblem { code: problem.code, message, url: problem.path, cause: problem.cause });
                 }
             }
         };
@@ -245,7 +259,7 @@ pub const IMPORT_EVAL: &str = "<import>.mjs";
 /// program that is a URL.
 pub const ENTRY_EVAL: &str = "<entry>.mjs";
 /// What the host module `vela:eval` has.
-pub const EVAL_EXPORTS: [&str; 25] = [
+pub const EVAL_EXPORTS: [&str; 26] = [
     "cacheKey",
     "commonjsNames",
     "compileCacheDirectory",
@@ -269,7 +283,7 @@ pub const EVAL_EXPORTS: [&str; 25] = [
     "runInRealm",
     "runScript",
     "stripTypes",
-    "topLevelAwaits",
+    "takeNotices", "topLevelAwaits",
     "vmModule",
 ];
 /// `APPLY(f, this, args)`: calls `f` with `this` and the array `args`, for the host.
@@ -327,6 +341,7 @@ pub struct Thrown {
     pub linking: bool,
     /// Of the file that is not there: the error's `url`.
     pub url: Option<String>,
+    pub cause: Option<Cause>,
 }
 
 impl Thrown {
@@ -336,6 +351,7 @@ impl Thrown {
             message: problem.text(packages::Mode::Import, parent.unwrap_or(Path::new(""))),
             type_error: problem.type_error,
             url: problem.url.clone(),
+            cause: problem.cause.clone(),
             ..Self::default()
         })
     }
@@ -2966,6 +2982,7 @@ fn compile_program(
     };
     compiler.keeps = compiler.compiles_later();
     compiler.sources.watch = loader.on_load;
+    compiler.sources.files = Files::of(loader);
     // Then the library's, when this program can link against it.
     if let Some(library) = Library::shared().filter(|library| library.fits(loader, options)) {
         compiler.library = Some(library);
@@ -3452,7 +3469,8 @@ impl Compiler<'_> {
         {
             return Err(source.error(Some(span), "SyntaxError: Cannot use 'import.meta' outside a module"));
         }
-        if !dynamic.imports.is_empty() || dynamic.meta.is_some() {
+        // `process` warns of the use of a package map.
+        if !dynamic.imports.is_empty() || dynamic.meta.is_some() || self.loader.package_map.is_some() {
             source.wants_prelude = true;
         }
         // A built-in source `require`s as Node's internal modules do.
@@ -3930,6 +3948,8 @@ impl Compiler<'_> {
                 }
                 Ok(Dependency::Host(specifier.to_string()))
             }
+            // The library makes the error, with its cause, when it runs.
+            Err(problem) if lazy && problem.code == INVALID_PACKAGE_MAP => Ok(Dependency::Missing),
             Err(problem) if lazy => Ok(Dependency::Failed {
                 code: problem.code,
                 message: problem.text(mode, &parent),
