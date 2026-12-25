@@ -12,7 +12,8 @@
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     precompile_prelude();
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+    println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") && chained_fixups() {
         // The kernel then fixes up the addresses of a page when it is first used, and not dyld
         // all 69,000 at every start.
         println!("cargo:rustc-link-arg-bins=-Wl,-fixup_chains");
@@ -28,6 +29,13 @@ fn main() {
     for kind in ["bins", "tests", "examples"] {
         println!("cargo:rustc-link-arg-{kind}={flag}");
     }
+}
+
+/// Whether the oldest macOS the build is for reads chained fixups: 12 does. Not told, it is for
+/// that one (the README says so).
+fn chained_fixups() -> bool {
+    let oldest = std::env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_default();
+    oldest.split('.').next().and_then(|major| major.parse::<u32>().ok()).is_none_or(|major| major >= 12)
 }
 
 fn precompile_prelude() {

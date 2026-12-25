@@ -11,7 +11,9 @@ Vela can be used as an **embedded scripting runtime** for Rust applications or a
 ## Quick start
 
 ```sh
-# Install the CLI (requires the pinned nightly toolchain in rust-toolchain.toml)
+# Install the CLI (requires the pinned nightly toolchain in rust-toolchain.toml).
+# On macOS the binary needs macOS 12 or later. For an older one, set MACOSX_DEPLOYMENT_TARGET
+# (such as 11.0) when building: it then starts a little slower.
 cargo install --path crates/vela
 
 # Run TypeScript, JavaScript, TSX, or JSX directly
