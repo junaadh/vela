@@ -6,7 +6,7 @@
 //! Locals that no closure captures stay in the frame; only captured locals use cells.
 //!
 //! A few peepholes remove instructions from typed code:
-//! - constants are hoisted to the function entry and run once per call;
+//! - constants every round of a loop reads are made once, before it;
 //! - a read of a local known to be initialized, whose value is consumed before the next
 //!   write to the local, uses the local's slot directly;
 //! - an operation whose only use is the write to such a local right after it writes the
@@ -14,7 +14,7 @@
 //! - a comparison, `!` or truth test that only feeds a branch is part of the branch;
 //! - a `switch` on literals is one lookup (see `switch`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::sync::Arc;
 use vela_ir::{
     UnaryOp,
@@ -3541,7 +3541,7 @@ struct Plan {
     hoist: Vec<(usize, usize, usize)>,
     tests: Vec<Option<Test>>,
     /// Per register: for a block parameter that shares the slot of its only incoming
-    /// argument, that argument; else [NONE].
+    /// argument, that argument; for a constant made before, that one; else [NONE].
     coalesce: Vec<u32>,
     returned: Vec<Option<Plain>>,
     /// Per local: whether something may read it before anything sets or declares it.
@@ -3584,16 +3584,6 @@ fn plan(
     let index_of = |target: &Target| index[target.block.0 as usize] as usize;
     let mut initialized = Initialized::new(function, captured, index_of, true);
     plan.unset = dead_stores(function, captured, index, starts, &mut initialized, &mut plan.fates, |reg| used(reg) || param(reg), once);
-    // Blocks are laid out in source order, so a backward edge spans a loop body.
-    let mut in_loop = vec![false; function.blocks.len()];
-    for (from, block) in function.blocks.iter().enumerate() {
-        for target in block.terminator.targets() {
-            let to = index_of(target);
-            if to <= from {
-                in_loop[to..=from].fill(true);
-            }
-        }
-    }
     // A constant made only to be returned, here or by a block that does nothing else.
     for (from, block) in function.blocks.iter().enumerate() {
         let reg = match &block.terminator {
@@ -3618,6 +3608,7 @@ fn plan(
         }
     }
     let preheaders = preheaders(function, index);
+    let mut constants = Vec::new();
     // Per local, while a block is read backwards: the next instruction that touches it.
     let mut next_touch = vec![NONE; function.locals as usize];
     for (index, block) in function.blocks.iter().enumerate() {
@@ -3712,23 +3703,42 @@ fn plan(
                         plan.alias[reg.0 as usize] = slot;
                     }
                 }
-                Op::ConstNumber(_)
-                | Op::ConstString(_)
-                | Op::ConstBigInt(_)
-                | Op::ConstBoolean(_)
-                | Op::Undefined
-                | Op::Null
-                    if in_loop[index]
+                _ if let Some(before) = preheaders[index]
+                        && let Some(constant) = Constant::of(&instruction.op)
                         && plan.fates[starts[index] + i] == Fate::Emit
                         && !param(reg)
                         && used(reg)
                         && plan.alias[reg.0 as usize] == NONE
                         && !held(instruction, instructions.get(i + 1)) =>
                 {
-                    plan.hoist.push((preheaders[index], index, i));
-                    plan.fates[starts[index] + i] = Fate::Skip;
+                    constants.push((before, constant, index, i));
                 }
                 _ => {}
+            }
+        }
+    }
+
+    // Each constant is made once at a place, whoever reads it.
+    let mut some: HashMap<usize, HashSet<&Constant>> = HashMap::new();
+    for (before, constant, ..) in &constants {
+        if let Before::Some { header, .. } = before {
+            some.entry(*header).or_default().insert(constant);
+        }
+    }
+    let mut made: HashMap<(usize, &Constant), Reg> = HashMap::new();
+    for (before, constant, block, i) in &constants {
+        let place = match *before {
+            Before::Always(place) => place,
+            Before::Some { header, place } if some[&header].len() <= FEW => place,
+            Before::Some { .. } => continue,
+        };
+        let reg = function.blocks[*block].instructions[*i].dst;
+        plan.fates[starts[*block] + i] = Fate::Skip;
+        match made.entry((place, constant)) {
+            Entry::Occupied(first) => plan.coalesce[reg.0 as usize] = first.get().0,
+            Entry::Vacant(first) => {
+                first.insert(reg);
+                plan.hoist.push((place, *block, *i));
             }
         }
     }
@@ -3881,56 +3891,221 @@ impl Initialized {
 /// The place in [Plan::hoist] of constants made before the first block.
 const ENTRY: usize = 0;
 
-/// Per block in a loop: the block outside its outermost loop that always runs right before
-/// it, where the constants the loop reads are made. [ENTRY] when there is no such block, or
-/// it is the first.
-fn preheaders(function: &Function, block_index: &[u32]) -> Vec<usize> {
+/// Where the constants a block in a loop reads are made instead, once for all its rounds: at
+/// the end of the block that leads into the loop, or at [ENTRY].
+#[derive(Clone, Copy)]
+enum Before {
+    /// Every round comes to the block.
+    Always(usize),
+    /// Some do, of the loop with this header. Its constants may be made for nothing: that is
+    /// worth it for a [FEW], not for those of every `case` in a scanner's `while (true)`.
+    Some { header: usize, place: usize },
+}
+
+/// How many constants a loop has made before it that a round may not come to.
+const FEW: usize = 16;
+
+/// A constant, to find the same one again.
+#[derive(PartialEq, Eq, Hash)]
+enum Constant<'f> {
+    Number(u64),
+    BigInt(&'f str),
+    String(&'f [u16]),
+    Boolean(bool),
+    Undefined,
+    Null,
+}
+
+impl<'f> Constant<'f> {
+    fn of(op: &'f Op) -> Option<Self> {
+        Some(match op {
+            Op::ConstNumber(value) => Self::Number(value.to_bits()),
+            Op::ConstBigInt(digits) => Self::BigInt(digits),
+            Op::ConstString(units) => Self::String(units),
+            Op::ConstBoolean(value) => Self::Boolean(*value),
+            Op::Undefined => Self::Undefined,
+            Op::Null => Self::Null,
+            _ => return None,
+        })
+    }
+}
+
+/// Per block, where its constants are made; `None` for one in no loop.
+fn preheaders(function: &Function, block_index: &[u32]) -> Vec<Option<Before>> {
+    let count = function.blocks.len();
     let index_of = |target: &Target| block_index[target.block.0 as usize] as usize;
-    let mut before = vec![ENTRY; function.blocks.len()];
-    // Per block, the last one with an edge back to it.
-    let mut latch = vec![0; function.blocks.len()];
-    let edges = || function.blocks.iter().enumerate().flat_map(|(from, block)| block.terminator.targets().map(move |target| (from, index_of(target))));
-    for (from, to) in edges().filter(|(from, to)| to <= from) {
-        latch[to] = latch[to].max(from + 1);
-    }
-    if latch.iter().all(|&latch| latch == 0) {
-        return before;
-    }
-    // Per block, the header of its outermost loop, plus one.
-    let mut header = vec![0; function.blocks.len()];
-    let mut at = 0;
-    while at < latch.len() {
-        let mut end = latch[at];
-        let mut inner = at;
-        while inner < end {
-            end = end.max(latch[inner]);
-            inner += 1;
-        }
-        header[at..end.max(at)].fill(at + 1);
-        at = end.max(at + 1);
-    }
-    // Per header, plus one: the only block that leads to it from outside.
-    let mut only = vec![None; function.blocks.len() + 1];
-    for (from, to) in edges().filter(|&(from, to)| header[to] != 0 && header[from] != header[to]) {
-        let enters = to + 1 == header[to] && from < to && matches!(function.blocks[from].terminator, Terminator::Jump(_));
-        let known = &mut only[header[to]];
-        *known = Some(if enters && known.is_none() { from } else { ENTRY });
-    }
+    // Blocks are laid out in source order, so a backward edge spans a loop. Per block, the
+    // end of the loop it is the header of.
+    let mut end = vec![0; count];
+    let mut loops = false;
     for (from, block) in function.blocks.iter().enumerate() {
-        for instruction in &block.instructions {
-            if let Op::TryEnter(handler, _) = instruction.op
-            {
-                let to = block_index[handler.0 as usize] as usize;
-                if header[to] != header[from] {
-                    only[header[to]] = Some(ENTRY);
-                }
+        for to in block.terminator.targets().map(index_of).filter(|&to| to <= from) {
+            end[to] = end[to].max(from + 1);
+            loops = true;
+        }
+    }
+    if !loops {
+        return vec![None; count];
+    }
+    // Loops nest: one that starts in another ends in it.
+    for header in (0..count).rev() {
+        let mut inner = header + 1;
+        while inner < end[header] {
+            end[header] = end[header].max(end[inner]);
+            inner = end[inner].max(inner + 1);
+        }
+    }
+    // Per block, the header of the innermost loop it is in; per header, of the loop around.
+    let (mut inside, mut around) = (vec![None; count], vec![None; count]);
+    let mut open: Vec<usize> = Vec::new();
+    for block in 0..count {
+        while open.last().is_some_and(|&header| end[header] <= block) {
+            open.pop();
+        }
+        if end[block] > 0 {
+            around[block] = open.last().copied();
+            open.push(block);
+        }
+        inside[block] = open.last().copied();
+    }
+
+    let dominators = Dominators::new(function, block_index);
+    // Per header: the only block that leads to the loop from outside, [ENTRY] when there are
+    // several; and the last block every round comes to.
+    let (mut before, mut always) = (vec![None; count], vec![None; count]);
+    for (from, block) in function.blocks.iter().enumerate() {
+        let jumps = matches!(block.terminator, Terminator::Jump(_));
+        let targets = block.terminator.targets().map(|target| (index_of(target), jumps));
+        for (to, jumps) in targets.chain(handlers(block, block_index).map(|to| (to, false))) {
+            if to <= from && end[to] > 0 {
+                always[to] = Some(always[to].map_or(from, |other| dominators.common(other, from)));
+            }
+            let mut entered = inside[to];
+            while let Some(header) = entered.filter(|&header| from < header || from >= end[header]) {
+                let only = jumps && to == header && from < to && before[header].is_none();
+                before[header] = Some(if only { from } else { ENTRY });
+                entered = around[header];
             }
         }
     }
-    for (before, header) in before.iter_mut().zip(header) {
-        *before = only[header].unwrap_or(ENTRY);
+
+    (0..count)
+        .map(|block| {
+            let (mut place, mut at) = (None, block);
+            while let Some(header) = inside[at]
+                && let Some(last) = always[header]
+                && dominators.dominates(header, last)
+                && dominators.dominates(at, last)
+            {
+                let outside = before[header].unwrap_or(ENTRY);
+                if outside == ENTRY {
+                    // Made on every call: only for a loop every call may come to first.
+                    if around[header].is_none() {
+                        place = Some(ENTRY);
+                    }
+                    break;
+                }
+                (place, at) = (Some(outside), outside);
+            }
+            let header = inside[block]?;
+            Some(match place {
+                Some(place) => Before::Always(place),
+                None if around[header].is_some() && before[header].is_none_or(|place| place == ENTRY) => return None,
+                None => Before::Some { header, place: before[header].unwrap_or(ENTRY) },
+            })
+        })
+        .collect()
+}
+
+/// The blocks where what `block` begins to `try` goes on when it throws.
+fn handlers<'f>(block: &'f Block, block_index: &'f [u32]) -> impl Iterator<Item = usize> + 'f {
+    block.instructions.iter().filter_map(|instruction| match instruction.op {
+        Op::TryEnter(handler, _) => Some(block_index[handler.0 as usize] as usize),
+        _ => None,
+    })
+}
+
+/// Which blocks every way to a block goes through (Cooper, Harvey and Kennedy).
+struct Dominators {
+    /// Per block, the nearest one before it that does; itself for the first.
+    nearest: Vec<usize>,
+    /// Per block, its place in an order where a block comes after what dominates it; [LOST]
+    /// for one nothing leads to.
+    order: Vec<usize>,
+}
+
+const LOST: usize = usize::MAX;
+
+impl Dominators {
+    fn new(function: &Function, block_index: &[u32]) -> Self {
+        let count = function.blocks.len();
+        let next: Vec<Vec<usize>> = function
+            .blocks
+            .iter()
+            .map(|block| block.terminator.targets().map(|target| block_index[target.block.0 as usize] as usize).chain(handlers(block, block_index)).collect())
+            .collect();
+        // Depth first; a block is done after all it leads to.
+        let mut done = Vec::with_capacity(count);
+        let mut seen = vec![false; count];
+        seen[0] = true;
+        let mut path = vec![(0, 0)];
+        while let Some((block, way)) = path.last_mut() {
+            match next[*block].get(*way) {
+                Some(&to) => {
+                    *way += 1;
+                    if !std::mem::replace(&mut seen[to], true) {
+                        path.push((to, 0));
+                    }
+                }
+                None => {
+                    done.push(*block);
+                    path.pop();
+                }
+            }
+        }
+        let mut order = vec![LOST; count];
+        for (place, &block) in done.iter().rev().enumerate() {
+            order[block] = place;
+        }
+        let mut from = vec![Vec::new(); count];
+        for &block in &done {
+            for &to in &next[block] {
+                from[to].push(block);
+            }
+        }
+        let mut all = Self { nearest: vec![LOST; count], order };
+        all.nearest[0] = 0;
+        loop {
+            let mut again = false;
+            for &block in done.iter().rev().skip(1) {
+                let known = from[block].iter().copied().filter(|&before| all.nearest[before] != LOST);
+                let nearest = known.reduce(|a, b| all.common(a, b)).expect("a block before it in the order");
+                again |= std::mem::replace(&mut all.nearest[block], nearest) != nearest;
+            }
+            if !again {
+                return all;
+            }
+        }
     }
-    before
+
+    /// The last block every way to `a` and every way to `b` goes through.
+    fn common(&self, mut a: usize, mut b: usize) -> usize {
+        if self.order[a] == LOST || self.order[b] == LOST {
+            return 0;
+        }
+        while a != b {
+            if self.order[a] > self.order[b] {
+                a = self.nearest[a];
+            } else {
+                b = self.nearest[b];
+            }
+        }
+        a
+    }
+
+    fn dominates(&self, a: usize, b: usize) -> bool {
+        self.order[a] != LOST && self.common(a, b) == a
+    }
 }
 
 /// Marks what a local's declaration or a store to it need not do: a store nothing reads, the
