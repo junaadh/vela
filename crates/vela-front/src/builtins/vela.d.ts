@@ -241,6 +241,7 @@ declare function __vela_native(name: "bufferCopy", source: unknown, from: number
 declare function __vela_native(name: "bufferTransfer", source: unknown, target: unknown, byteLength: number): void;
 declare function __vela_native(name: "viewNew", target: object, kind: number, buffer: unknown, byteOffset: number, length: number, track?: boolean): object;
 declare function __vela_native(name: "viewOutOfBounds", value: unknown): boolean;
+declare function __vela_native(name: "viewTracks", value: unknown): boolean;
 declare function __vela_native(name: "viewKind", value: unknown): number;
 declare function __vela_native(name: "atomicsUpdate", array: unknown, how: number, index: unknown, value: unknown, other: unknown): number | bigint | undefined;
 declare function __vela_native(name: "atomicsWait", array: unknown, index: number, value: number | bigint, ms: number): number;
