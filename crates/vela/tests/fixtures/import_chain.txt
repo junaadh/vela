@@ -1,0 +1,17 @@
+plain static 0 null true
+plain import 0 null true
+plain computed 0 null true
+plain require 0 null true
+namespace static 0 null true
+cycle static 0 null true
+cycle import 0 null true
+cycle computed 0 null true
+cycle require 0 null true
+awaits static 0 null true
+awaits import 0 null true
+awaits computed 0 null true
+throws import 0 null RangeError the last one
+throws computed 0 null RangeError the last one
+throws require 0 null RangeError the last one
+passed static 0 null 0
+star static 0 null 0

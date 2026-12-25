@@ -1480,25 +1480,27 @@ fn deferred_names(
     seen: &mut HashSet<PathBuf>,
     names: &mut Vec<String>,
 ) {
-    let Ok(Some(path)) = resolve_require(loader, files, specifier, &directory.display().to_string(), None, None) else {
-        return;
-    };
-    let path = PathBuf::from(path);
-    if path.extension().is_some_and(|extension| extension == "json" || extension == "node") || !seen.insert(path.clone()) {
-        return;
-    }
-    // A file that does not read or parse says so when it is loaded.
-    let Some(source) = crate::files::read_to_string(&path).ok().and_then(|text| Source::parse(&path, text.into(), None, true).ok()) else {
-        return;
-    };
-    if !source.commonjs {
-        return;
-    }
-    let info = commonjs::CommonJs::read(&source.body, &source.text, source.file.start, target.merve_lexer());
-    names.extend(info.names);
-    let directory = path.parent().unwrap_or(directory);
-    for specifier in &info.reexports {
-        deferred_names(loader, files, target, specifier, directory, seen, names);
+    // What is left to look at, the next one last.
+    let mut left = vec![(specifier.to_owned(), directory.to_owned())];
+    while let Some((specifier, directory)) = left.pop() {
+        let Ok(Some(path)) = resolve_require(loader, files, &specifier, &directory.display().to_string(), None, None) else {
+            continue;
+        };
+        let path = PathBuf::from(path);
+        if path.extension().is_some_and(|extension| extension == "json" || extension == "node") || !seen.insert(path.clone()) {
+            continue;
+        }
+        // A file that does not read or parse says so when it is loaded.
+        let Some(source) = crate::files::read_to_string(&path).ok().and_then(|text| Source::parse(&path, text.into(), None, true).ok()) else {
+            continue;
+        };
+        if !source.commonjs {
+            continue;
+        }
+        let info = commonjs::CommonJs::read(&source.body, &source.text, source.file.start, target.merve_lexer());
+        names.extend(info.names);
+        let directory = path.parent().unwrap_or(&directory);
+        left.extend(info.reexports.into_iter().rev().map(|specifier| (specifier, directory.to_owned())));
     }
 }
 
@@ -1664,6 +1666,13 @@ fn import_computed(parent: &str) -> String {
     format!("(specifier, options) => $$vela_dynamic_import_computed(specifier, options, {})", modules::quote(parent))
 }
 
+/// Where an import's name may lead (see `Compiler::find_export`).
+enum Lead {
+    /// What a module exports by a name.
+    Export(usize, String),
+    Is(Binds),
+}
+
 /// What the `import()`s of one module can run (see `Compiler::build_import_graph`), each with
 /// the positions of what it imports.
 #[derive(Default)]
@@ -1726,13 +1735,26 @@ impl ImportGraph {
 
 /// Module `index` and its dependencies, dependencies first, each once.
 fn evaluation_order(units: &[Unit], index: usize, visited: &mut HashSet<usize>, order: &mut Vec<usize>) {
+    dependencies_first(index, visited, order, |index| units[index].dependencies().collect());
+}
+
+/// Module `index` after what `dependencies` gives for it, and so on down, each once. Imports
+/// can be as deep as there are files: no function here calls itself for one.
+fn dependencies_first(index: usize, visited: &mut HashSet<usize>, order: &mut Vec<usize>, mut dependencies: impl FnMut(usize) -> Vec<usize>) {
     if !visited.insert(index) {
         return;
     }
-    for dependency in units[index].dependencies() {
-        evaluation_order(units, dependency, visited, order);
+    let mut left = vec![(index, dependencies(index).into_iter())];
+    while let Some((index, rest)) = left.last_mut() {
+        match rest.next() {
+            Some(dependency) if visited.insert(dependency) => left.push((dependency, dependencies(dependency).into_iter())),
+            Some(_) => {}
+            None => {
+                order.push(*index);
+                left.pop();
+            }
+        }
     }
-    order.push(index);
 }
 
 /// For each module of `order` ([evaluation_order]'s), the module its import cycle was
@@ -1834,6 +1856,9 @@ struct Compiler<'a> {
     entry_url: String,
     /// The CommonJS loader's module, once a CommonJS module needs it.
     commonjs_runtime: Option<usize>,
+    /// The modules being loaded, each imported by the one before it, and what is left to load
+    /// of what each asks for.
+    loading: Vec<(usize, std::vec::IntoIter<(String, Span)>)>,
     /// Borrowed: it holds all of the host's sources, and a program compiles many times.
     loader: &'a LoaderConfig,
     options: Options,
@@ -2699,13 +2724,12 @@ impl Library {
                     _ => {}
                 }
             }
-            let mut names = Vec::new();
-            compiler.export_names(index, &mut HashSet::new(), &mut names);
+            let mut names = compiler.export_names(index);
             names.sort();
             names.dedup();
             let mut exports = Vec::new();
             for name in names {
-                let export = match compiler.export_target(index, &name, &mut HashSet::new()) {
+                let export = match compiler.export_target(index, &name) {
                     None => continue,
                     Some(Binds::Function(function)) => LibraryExport::Function(function),
                     Some(Binds::Global(global)) => LibraryExport::Global(global),
@@ -3209,17 +3233,32 @@ impl Compiler<'_> {
     fn link_loaded(&mut self, key: &(PathBuf, String)) -> Option<usize> {
         let modules = self.loaded.clone()?;
         let module = modules.get(key)?;
-        let index = module.register(self);
-        for dependency in &module.dependencies {
-            let known = self.by_path.get(dependency).copied();
-            let Some(at) = known.or_else(|| self.link_loaded(dependency)) else { continue };
+        let first = module.register(self);
+        // Each with how many of what it imports were looked at.
+        let mut left = vec![(first, module, 0)];
+        while let Some((index, module, next)) = left.last_mut() {
+            let index = *index;
+            let Some(dependency) = module.dependencies.get(*next).cloned() else {
+                left.pop();
+                continue;
+            };
+            *next += 1;
+            let at = match self.by_path.get(&dependency) {
+                Some(&at) => at,
+                None => {
+                    let Some(module) = modules.get(&dependency) else { continue };
+                    let at = module.register(self);
+                    left.push((at, module, 0));
+                    at
+                }
+            };
             // By a name of its own: only the order of evaluation asks for it.
             let name = format!("{}{}", dependency.0.display(), dependency.1);
             let unit = &mut self.units[index];
             unit.requests.push((name.clone(), DUMMY_SP));
             unit.resolved.insert(name, Dependency::Module(at));
         }
-        Some(index)
+        Some(first)
     }
 
     /// The file at `path` read and parsed, unless it is loaded already.
@@ -3599,7 +3638,6 @@ impl Compiler<'_> {
         // One module asks for one file both ways: the second is looked at when it runs.
         unit.json.extend(dynamic.json.iter().filter(|specifier| unit.dynamic_only.contains(*specifier)).cloned());
         self.deferrable |= !unit.dynamic_only.is_empty();
-        let defers = self.defers && !(self.imports && self.units.is_empty());
         unit.dynamic = dynamic;
         unit.base = base;
         unit.host = self.adding_host.take();
@@ -3613,11 +3651,34 @@ impl Compiler<'_> {
         if let Some(name) = &unit.host {
             self.by_host.insert(name.clone(), index);
         }
-        let requests = unit.requests.clone();
+        let requests = unit.requests.clone().into_iter();
+        let host = unit.host.is_some();
         self.units.push(unit);
-        for (specifier, span) in requests {
+        // What a file imports is loaded by the loop that loads its importer: imports can be as
+        // deep as there are files.
+        let under = self.loading.len();
+        self.loading.push((index, requests));
+        if host || under == 0 {
+            let loaded = self.load_requests(under);
+            self.loading.truncate(under);
+            loaded?;
+        }
+        Ok(index)
+    }
+
+    /// Loads what the modules of `loading` from `under` on still ask for, depth first.
+    fn load_requests(&mut self, under: usize) -> Result<()> {
+        while self.loading.len() > under
+            && let Some((index, requests)) = self.loading.last_mut()
+        {
+            let index = *index;
+            let Some((specifier, span)) = requests.next() else {
+                self.loading.pop();
+                continue;
+            };
             let relative = modules::is_relative(&specifier);
-            let dependency = if defers
+            let dependency = if self.defers
+                && !(self.imports && index == 0)
                 && self.units[index].dynamic_only.contains(&specifier)
                 // Its namespace is the one the imports of `synced_builtins` have.
                 && !(self.units[index].source.text.contains(SYNCS_BUILTINS) && self.loader.is_builtin(&specifier))
@@ -3733,7 +3794,7 @@ impl Compiler<'_> {
             };
             self.units[index].resolved.insert(specifier, dependency);
         }
-        Ok(index)
+        Ok(())
     }
 
     /// The host's source for Node built-in `specifier` (`fs` and `node:fs` are one
@@ -3789,8 +3850,7 @@ impl Compiler<'_> {
         }
         if !every {
             let builtin = self.host_source(name)?;
-            let mut names = Vec::new();
-            self.export_names(builtin, &mut HashSet::new(), &mut names);
+            let names = self.export_names(builtin);
             every = wanted.iter().any(|name| !names.contains(name));
         }
         Ok(every.then_some(facade))
@@ -3836,8 +3896,7 @@ impl Compiler<'_> {
         }
         let facade = url.replacen("node:", FACADE, 1);
         let every = if self.loader.host_sources.contains_key(&facade) { self.host_source(&facade)? } else { builtin };
-        let mut names = Vec::new();
-        self.export_names(every, &mut HashSet::new(), &mut names);
+        let mut names = self.export_names(every);
         names.retain(|name| name != modules::DEFAULT && name != MODULE_EXPORTS);
         names.sort_unstable();
         names.dedup();
@@ -4491,8 +4550,7 @@ impl Compiler<'_> {
     /// added, so code compiled from ES modules finds the default export.
     fn module_for_require(&mut self, dependency: usize, at: usize) -> String {
         let namespace = format!("$$vela_req_{at}");
-        let mut names = Vec::new();
-        self.export_names(dependency, &mut HashSet::new(), &mut names);
+        let mut names = self.export_names(dependency);
         names.sort();
         names.dedup();
         // A built-in's is its default export.
@@ -4507,7 +4565,7 @@ impl Compiler<'_> {
         }
         let mut keys: Vec<String> = names
             .into_iter()
-            .filter(|name| !matches!(self.export_target(dependency, name, &mut HashSet::new()), None | Some(Binds::Host { .. })))
+            .filter(|name| !matches!(self.export_target(dependency, name), None | Some(Binds::Host { .. })))
             .collect();
         keys.push("__esModule".into());
         keys.sort();
@@ -4948,24 +5006,21 @@ const $$vela_cjs_default = $$vela_cjs_exports;
     /// own modules among them. What built-in and
     /// CommonJS modules ask for is theirs to run.
     fn import_order(&self, index: usize) -> (Vec<usize>, Vec<String>) {
-        fn visit(units: &[Unit], index: usize, seen: &mut HashSet<usize>, order: &mut Vec<usize>, hosts: &mut Vec<String>) {
-            if !seen.insert(index) {
-                return;
+        let (mut order, mut hosts) = (Vec::new(), Vec::new());
+        dependencies_first(index, &mut HashSet::new(), &mut order, |index| {
+            let unit = &self.units[index];
+            if unit.host.is_some() || unit.commonjs.is_some() {
+                return Vec::new();
             }
-            let unit = &units[index];
-            if unit.host.is_none() && unit.commonjs.is_none() {
-                for (specifier, _) in unit.requests.iter().filter(|(specifier, _)| !unit.lazy.contains(specifier)) {
-                    match unit.resolved.get(specifier) {
-                        Some(Dependency::Module(dependency)) => visit(units, *dependency, seen, order, hosts),
-                        Some(Dependency::Host(name)) if !hosts.contains(name) => hosts.push(name.clone()),
-                        _ => {}
-                    }
+            for (specifier, _) in unit.requests.iter().filter(|(specifier, _)| !unit.lazy.contains(specifier)) {
+                if let Some(Dependency::Host(name)) = unit.resolved.get(specifier)
+                    && !hosts.contains(name)
+                {
+                    hosts.push(name.clone());
                 }
             }
-            order.push(index);
-        }
-        let (mut order, mut hosts) = (Vec::new(), Vec::new());
-        visit(&self.units, index, &mut HashSet::new(), &mut order, &mut hosts);
+            unit.dependencies().collect()
+        });
         (order, hosts)
     }
 
@@ -5373,7 +5428,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                         continue;
                     }
                 }
-                let target = self.import_target(index, &import, &mut HashSet::new())?;
+                let target = self.import_target(index, &import)?;
                 self.bind(index, local, target);
             }
             self.host_values(index);
@@ -5526,31 +5581,18 @@ const $$vela_cjs_default = $$vela_cjs_exports;
     }
 
     /// What `import` (in module `index`) names.
-    fn import_target(&mut self, index: usize, import: &Import, visiting: &mut HashSet<(usize, String)>) -> Result<Binds> {
+    fn import_target(&mut self, index: usize, import: &Import) -> Result<Binds> {
+        if let Some(target) = self.find_export(self.import_leads(index, &import.specifier, &import.kind)) {
+            return Ok(target);
+        }
         let unit = &self.units[index];
         let error = |message: String| unit.source.error(Some(import.span), message);
         match unit.resolved.get(&import.specifier) {
-            Some(Dependency::Module(dependency)) => {
-                let dependency = *dependency;
-                match &import.kind {
-                    ImportKind::Namespace => Ok(Binds::Namespace(dependency)),
-                    ImportKind::Name(name) => match self.export_target(dependency, name, visiting) {
-                        Some(target) => Ok(target),
-                        // An internal module of Node's is its `module.exports`, which here has no object.
-                        None if name == modules::DEFAULT && self.is_internal(dependency) && !self.is_internal(index) => Ok(Binds::Namespace(dependency)),
-                        None => {
-                            Err(self.not_exported(index, dependency, import, name))
-                        }
-                    },
-                }
-            }
-            Some(Dependency::Host(module)) => match &import.kind {
-                ImportKind::Name(name) if name != modules::DEFAULT => Ok(Binds::Host {
-                    module: module.clone(),
-                    export: name.clone(),
-                }),
-                _ => Err(error("host imports require named functions".into())),
+            Some(&Dependency::Module(dependency)) => match &import.kind {
+                ImportKind::Name(name) => Err(self.not_exported(index, dependency, import, name)),
+                ImportKind::Namespace => Ok(Binds::Namespace(dependency)),
             },
+            Some(Dependency::Host(_)) => Err(error("host imports require named functions".into())),
             Some(Dependency::Missing) => Err(error(format!("cannot find module '{}'", import.specifier))),
             Some(Dependency::Failed { code, message, .. }) => Err(error(format!("{message} [{code}]"))),
             Some(Dependency::Types(path)) => Err(error(format!(
@@ -5608,7 +5650,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         for import in passed {
             if let Some(&Dependency::Module(dependency)) = self.units[index].resolved.get(&import.specifier)
                 && let ImportKind::Name(name) = &import.kind
-                && self.export_target(dependency, name, &mut HashSet::new()).is_none()
+                && self.export_target(dependency, name).is_none()
             {
                 return Err(self.not_exported(index, dependency, &import, name));
             }
@@ -5616,88 +5658,114 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         Ok(())
     }
 
-    /// What module `index` exports as `name`, following re-exports and `export *`.
-    fn export_target(&mut self, index: usize, name: &str, visiting: &mut HashSet<(usize, String)>) -> Option<Binds> {
-        if !visiting.insert((index, name.to_string())) {
-            return None;
-        }
-        if let Some(library) = self.units[index].library {
-            let (_, export) = library.exports.get().iter().find(|(export, _)| export == name)?;
-            return Some(match export {
-                LibraryExport::Function(function) => Binds::Function(function.clone()),
-                LibraryExport::Global(global) => Binds::Global(*global),
-                LibraryExport::Host { module, export } => Binds::Host {
-                    module: module.clone(),
-                    export: export.clone(),
-                },
-                LibraryExport::Namespace(module) => Binds::Namespace(self.host_source(module).ok()?),
-            });
-        }
-        let unit = &self.units[index];
-        match unit.exports.get(name).map(|(export, _)| export.clone()) {
-            Some(Export::Local(local)) => {
-                if let Some(import) = unit.imports.get(&local).cloned() {
-                    return self.import_target(index, &import, visiting).ok();
+    /// Where to look for what an import from `specifier` in module `index` names, first last.
+    fn import_leads(&self, index: usize, specifier: &str, kind: &ImportKind) -> Vec<Lead> {
+        match (self.units[index].resolved.get(specifier), kind) {
+            (Some(&Dependency::Module(dependency)), ImportKind::Namespace) => vec![Lead::Is(Binds::Namespace(dependency))],
+            (Some(&Dependency::Module(dependency)), ImportKind::Name(name)) => {
+                let export = Lead::Export(dependency, name.clone());
+                // An internal module of Node's is its `module.exports`, which here has no object.
+                if name == modules::DEFAULT && self.is_internal(dependency) && !self.is_internal(index) {
+                    return vec![Lead::Is(Binds::Namespace(dependency)), export];
                 }
-                match unit.symbols.get(&local) {
-                    Some(Callee::Local(function)) => return Some(Binds::Function(function.clone())),
-                    Some(Callee::Host { module, export }) => {
-                        return Some(Binds::Host {
-                            module: module.clone(),
-                            export: export.clone(),
-                        });
-                    }
-                    None => {}
-                }
-                unit.globals.get(&local).copied().map(Binds::Global)
+                vec![export]
             }
-            Some(Export::From { specifier, name }) => {
-                let import = Import {
-                    specifier,
-                    kind: ImportKind::Name(name),
-                    span: DUMMY_SP,
-                };
-                self.import_target(index, &import, visiting).ok()
+            (Some(Dependency::Host(module)), ImportKind::Name(name)) if name != modules::DEFAULT => {
+                vec![Lead::Is(Binds::Host { module: module.clone(), export: name.clone() })]
             }
-            Some(Export::Namespace(specifier)) => match unit.resolved.get(&specifier) {
-                Some(Dependency::Module(dependency)) => Some(Binds::Namespace(*dependency)),
-                _ => None,
-            },
-            None if name == modules::DEFAULT => None,
-            None => {
-                let stars: Vec<usize> = unit
-                    .stars
-                    .iter()
-                    .filter_map(|specifier| match unit.resolved.get(specifier) {
-                        Some(Dependency::Module(dependency)) => Some(*dependency),
-                        _ => None,
-                    })
-                    .collect();
-                stars.into_iter().find_map(|star| self.export_target(star, name, visiting))
-            }
+            _ => Vec::new(),
         }
     }
 
-    /// Every name module `index` exports, `export *` included, sorted as a namespace
-    /// object lists them.
-    fn export_names(&self, index: usize, visited: &mut HashSet<usize>, out: &mut Vec<String>) {
-        if !visited.insert(index) {
-            return;
-        }
-        let unit = &self.units[index];
-        if let Some(library) = unit.library {
-            out.extend(library.exports.get().iter().map(|(name, _)| name.clone()));
-            return;
-        }
-        out.extend(unit.exports.keys().cloned());
-        for specifier in &unit.stars {
-            if let Some(Dependency::Module(dependency)) = unit.resolved.get(specifier) {
-                let mut more = Vec::new();
-                self.export_names(*dependency, visited, &mut more);
-                let public = self.units[*dependency].is_public_builtin();
-                out.extend(more.into_iter().filter(|name| name != modules::DEFAULT && !(public && name == MODULE_EXPORTS)));
+    /// What module `index` exports as `name`, following re-exports and `export *`.
+    fn export_target(&mut self, index: usize, name: &str) -> Option<Binds> {
+        self.find_export(vec![Lead::Export(index, name.to_owned())])
+    }
+
+    /// What the last of `leads` that comes to anything comes to.
+    fn find_export(&mut self, mut leads: Vec<Lead>) -> Option<Binds> {
+        let mut seen = HashSet::new();
+        while let Some(lead) = leads.pop() {
+            let (index, name) = match lead {
+                Lead::Is(target) => return Some(target),
+                Lead::Export(index, name) => (index, name),
+            };
+            if !seen.insert((index, name.clone())) {
+                continue;
+            }
+            if let Some(library) = self.units[index].library {
+                let Some((_, export)) = library.exports.get().iter().find(|(export, _)| *export == name) else { continue };
+                return Some(match export {
+                    LibraryExport::Function(function) => Binds::Function(function.clone()),
+                    LibraryExport::Global(global) => Binds::Global(*global),
+                    LibraryExport::Host { module, export } => Binds::Host {
+                        module: module.clone(),
+                        export: export.clone(),
+                    },
+                    LibraryExport::Namespace(module) => match self.host_source(module) {
+                        Ok(module) => Binds::Namespace(module),
+                        Err(_) => continue,
+                    },
+                });
+            }
+            let unit = &self.units[index];
+            match unit.exports.get(&name).map(|(export, _)| export) {
+                Some(Export::Local(local)) => {
+                    if let Some(import) = unit.imports.get(local) {
+                        leads.extend(self.import_leads(index, &import.specifier, &import.kind));
+                        continue;
+                    }
+                    match unit.symbols.get(local) {
+                        Some(Callee::Local(function)) => return Some(Binds::Function(function.clone())),
+                        Some(Callee::Host { module, export }) => {
+                            return Some(Binds::Host {
+                                module: module.clone(),
+                                export: export.clone(),
+                            });
+                        }
+                        None => {}
+                    }
+                    if let Some(&global) = unit.globals.get(local) {
+                        return Some(Binds::Global(global));
+                    }
+                }
+                Some(Export::From { specifier, name }) => leads.extend(self.import_leads(index, specifier, &ImportKind::Name(name.clone()))),
+                Some(Export::Namespace(specifier)) => leads.extend(self.import_leads(index, specifier, &ImportKind::Namespace)),
+                None if name == modules::DEFAULT => {}
+                None => leads.extend(unit.stars.iter().rev().filter_map(|specifier| match unit.resolved.get(specifier) {
+                    Some(&Dependency::Module(dependency)) => Some(Lead::Export(dependency, name.clone())),
+                    _ => None,
+                })),
             }
         }
+        None
+    }
+
+    /// Every name module `index` exports, `export *` included: its own, then those of each module
+    /// it has a star for.
+    fn export_names(&self, index: usize) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        // What is left to look at, the next one last; whether a built-in passes its names on.
+        let mut left = vec![(index, false)];
+        while let Some((at, builtin)) = left.pop() {
+            if !seen.insert(at) {
+                continue;
+            }
+            let unit = &self.units[at];
+            let builtin = builtin || at != index && unit.is_public_builtin();
+            let passes = |name: &String| at == index || name != modules::DEFAULT && !(builtin && name == MODULE_EXPORTS);
+            if let Some(library) = unit.library {
+                out.extend(library.exports.get().iter().map(|(name, _)| name).filter(|name| passes(name)).cloned());
+                continue;
+            }
+            out.extend(unit.exports.keys().filter(|name| passes(name)).cloned());
+            left.extend(unit.stars.iter().rev().filter_map(|specifier| match unit.resolved.get(specifier) {
+                Some(&Dependency::Module(dependency)) => Some((dependency, builtin)),
+                _ => None,
+            }));
+        }
+        out
     }
 
     /// Binds `local` in module `index` to `target`: an imported binding is read-only.
@@ -5760,13 +5828,12 @@ const $$vela_cjs_default = $$vela_cjs_exports;
 
     /// Binds what module `index` exports under `%export:name` in it; the names, with those.
     fn bind_exports(&mut self, index: usize) -> Vec<(String, String)> {
-        let mut names = Vec::new();
-        self.export_names(index, &mut HashSet::new(), &mut names);
+        let mut names = self.export_names(index);
         names.sort();
         names.dedup();
         let mut readable = Vec::new();
         for name in names {
-            let Some(target) = self.export_target(index, &name, &mut HashSet::new()) else {
+            let Some(target) = self.export_target(index, &name) else {
                 continue;
             };
             let alias = format!("%export:{name}");
@@ -5807,8 +5874,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
     /// [Compiler::build_namespace] does: for the [Library], whose programs seldom ask for
     /// one. Its name.
     fn namespace_builder(&mut self, index: usize) -> Result<String> {
-        let mut names = Vec::new();
-        self.export_names(index, &mut HashSet::new(), &mut names);
+        let mut names = self.export_names(index);
         names.sort();
         names.dedup();
         let module = &self.units[index];
@@ -5830,7 +5896,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         self.units.push(builder);
         let mut readable = Vec::new();
         for name in names {
-            let target = match self.export_target(index, &name, &mut HashSet::new()) {
+            let target = match self.export_target(index, &name) {
                 None | Some(Binds::Host { .. }) => continue,
                 Some(target) => target,
             };

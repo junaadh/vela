@@ -3383,3 +3383,13 @@ fn clones_know_the_library_s_classes() {
 fn typed_arrays_ask_for_a_species_as_v8() {
     fixture_agrees("typed_species", include_str!("fixtures/typed_species.txt"));
 }
+
+/// Modules that import one another in a chain, longer than the native stack could follow. The
+/// expected output is Node's, for a chain of 300: it overflows its own stack at a thousand.
+#[test]
+fn a_chain_of_imports_may_be_as_long_as_it_likes() {
+    for count in ["300", "5000"] {
+        let output = vela().args(["tests/fixtures/import_chain.cjs", count]).output().unwrap();
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), include_str!("fixtures/import_chain.txt"), "{count}");
+    }
+}
