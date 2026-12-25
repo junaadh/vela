@@ -208,6 +208,9 @@ pub struct Function {
     /// The last parameter is a rest parameter: it receives the remaining arguments as an
     /// array.
     pub rest: bool,
+    /// The rest parameter holds how many arguments there are in all, and no array is made: the
+    /// function reads nothing of `arguments` but its length.
+    pub counting: bool,
     /// The source name of each local slot, for error messages; empty for slots the
     /// program cannot name. May be shorter than `locals`.
     pub names: Vec<String>,

@@ -3304,3 +3304,10 @@ fn workers_answer_while_their_scripts_run() {
 fn built_ins_do_not_call_replaced_ones() {
     fixture_agrees("replaced_builtins", include_str!("fixtures/replaced_builtins.txt"));
 }
+
+/// `arguments.length` where nothing else of `arguments` is read, and where something is. The
+/// expected output is Node's.
+#[test]
+fn arguments_are_counted() {
+    fixture_agrees("arguments_count", include_str!("fixtures/arguments_count.txt"));
+}

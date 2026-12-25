@@ -6193,6 +6193,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             locals: 0,
             captures: 0,
             rest: false,
+            counting: false,
             names: Vec::new(),
             global_names: Vec::new(),
             derived_this: None,
@@ -6258,6 +6259,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 locals: 0,
                 captures: 0,
                 rest: false,
+                counting: false,
                 names: Vec::new(),
                 global_names: Vec::new(),
                 derived_this: None,
@@ -6297,6 +6299,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 locals: 0,
                 captures: 0,
                 rest: false,
+                counting: false,
                 names: Vec::new(),
                 global_names: Vec::new(),
                 derived_this: None,
@@ -6340,6 +6343,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 locals: 1,
                 captures: 1,
                 rest: true,
+                counting: false,
                 names: Vec::new(),
                 global_names: Vec::new(),
                 derived_this: None,
@@ -6404,6 +6408,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 locals: 0,
                 captures: 0,
                 rest: false,
+                counting: false,
                 names: Vec::new(),
                 global_names: Vec::new(),
                 derived_this: None,
@@ -6615,6 +6620,7 @@ fn stub(name: String, display: String, meta: &Meta, captures: u32, context: &Con
         locals: captures,
         captures,
         rest: false,
+        counting: false,
         names: Vec::new(),
         global_names: Vec::new(),
         derived_this: None,
@@ -7252,6 +7258,8 @@ struct Builder<'a> {
     class_fields: Vec<FieldInit>,
     /// The last parameter is `...rest`.
     rest: bool,
+    /// See `Function::counting`.
+    counting: bool,
 }
 
 /// Locals a `for...of` keeps for the array, plain-`Set` and iterator paths.
@@ -7663,6 +7671,7 @@ impl<'a> Builder<'a> {
             function_scope: 0,
             class_fields: Vec::new(),
             rest: false,
+            counting: false,
         }
     }
 
@@ -7806,6 +7815,7 @@ impl<'a> Builder<'a> {
             locals: self.locals,
             captures: self.captures,
             rest: self.rest,
+            counting: self.counting,
             names: self.local_names,
             global_names: self.global_names,
             derived_this: self.derived_this,
@@ -7954,6 +7964,7 @@ impl<'a> Builder<'a> {
                 ast::Pat::Rest(rest) if i + 1 == parameters.len() => match &*rest.arg {
                     ast::Pat::Ident(binding) => {
                         self.rest = true;
+                        self.counting = binding.id.sym == desugar::COUNT;
                         (binding, None)
                     }
                     _ => return Err(self.error(*parameter, "only simple parameters are supported")),
@@ -7992,7 +8003,12 @@ impl<'a> Builder<'a> {
                 .collect();
             self.guard_parameters(entry, &wanted, &mut regs);
         }
-        for ((&binding, (reg, ty)), default) in bindings.iter().zip(regs).zip(&defaults) {
+        for (i, ((&binding, (reg, ty)), default)) in bindings.iter().zip(regs).zip(&defaults).enumerate() {
+            // Of sloppy parameters by one name, the last is the variable.
+            if bindings[i + 1..].iter().any(|later| later.id.sym == binding.id.sym) {
+                self.locals += 1;
+                continue;
+            }
             let slot = self.declare(&binding.id, annotation(binding), true)?;
             self.binding_mut(binding.id.sym.as_str()).kind = Declared::Variable;
             if default.is_none() && annotation(binding).is_some() {
@@ -8009,7 +8025,7 @@ impl<'a> Builder<'a> {
         self.start_async();
         for (i, (binding, default)) in bindings.iter().zip(&defaults).enumerate() {
             if let Some(default) = default {
-                let later: Vec<&ast::Ident> = bindings[i + 1..].iter().map(|b| &b.id).collect();
+                let later: Vec<&ast::Ident> = bindings[i + 1..].iter().map(|b| &b.id).filter(|name| name.sym != desugar::COUNT).collect();
                 self.default_parameter(binding.id.sym.as_str(), default, &later)?;
             }
         }

@@ -55,6 +55,10 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
             if rest {
                 parts.next();
             }
+            let counting = parts.as_slice().first().is_some_and(|part| *part == "counting");
+            if counting {
+                parts.next();
+            }
             let (mut file, mut display) = (String::new(), String::new());
             if parts.as_slice().first().is_some_and(|part| *part == "file") {
                 parts.next();
@@ -153,6 +157,7 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
                 locals,
                 captures,
                 rest,
+                counting,
                 names,
                 global_names,
                 derived_this,
@@ -942,6 +947,9 @@ pub fn print(module: &Module) -> String {
         }
         if function.rest {
             out.push_str(" rest");
+        }
+        if function.counting {
+            out.push_str(" counting");
         }
         if !function.file.is_empty() {
             write!(out, " file {}", quote(function.file.encode_utf16())).unwrap();

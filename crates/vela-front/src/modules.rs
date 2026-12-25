@@ -1579,9 +1579,15 @@ impl swc_ecma_visit::Visit for EarlyErrors {
     }
     /// A method's: the others are read by the two above.
     fn visit_function(&mut self, function: &ast::Function) {
+        self.distinct(&function.params.iter().map(|param| &param.pat).collect::<Vec<_>>());
         self.visit_named_function(None, function, Super::METHOD);
     }
     fn visit_constructor(&mut self, constructor: &ast::Constructor) {
+        let params = constructor.params.iter().filter_map(|param| match param {
+            ast::ParamOrTsParamProp::Param(param) => Some(&param.pat),
+            ast::ParamOrTsParamProp::TsParamProp(_) => None,
+        });
+        self.distinct(&params.collect::<Vec<_>>());
         let place = Super { calls: self.derived, properties: true };
         self.placed(place, &constructor.params);
         self.placed(place, &constructor.body);
@@ -1802,6 +1808,10 @@ impl EarlyErrors {
         self.strict |= function.body.as_ref().is_some_and(|body| opens_strict(&body.stmts));
         let params: Vec<_> = function.params.iter().map(|param| &param.pat).collect();
         self.names(name, &params);
+        // Only a sloppy function of plain parameters may repeat one.
+        if params.iter().any(|param| !param.is_ident()) {
+            self.distinct(&params);
+        }
         // The name is checked above, under the function's strictness, not as a reference.
         function.visit_children_with(self);
         self.place = around;

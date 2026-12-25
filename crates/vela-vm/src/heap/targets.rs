@@ -19,7 +19,9 @@ pub(crate) struct Target {
     pub entry: u32,
     /// Where its captured cells are in `Heap::captured`.
     pub caps_start: u32,
-    pub caps_len: u16,
+    pub caps_len: u8,
+    /// Its last parameter says how many arguments there are ([FuncInfo::counting]).
+    pub counting: bool,
     pub params: u8,
     /// One more than which captured variable the function returns, when it does nothing else:
     /// the call reads it itself ([Self::returned]). 0 for the rest.
@@ -33,7 +35,7 @@ const _: () = assert!(size_of::<Target>() == 32);
 
 impl Target {
     /// No call has this callee: a variable not set yet is an error to read.
-    const NONE: Target = Target { callee: Val::UNINIT, identity: 0, entry: 0, caps_start: 0, caps_len: 0, params: 0, returns: 0, cleared: 0, frame: 0 };
+    const NONE: Target = Target { callee: Val::UNINIT, identity: 0, entry: 0, caps_start: 0, caps_len: 0, counting: false, params: 0, returns: 0, cleared: 0, frame: 0 };
 
     /// How to enter `callee`, the function `info` with what `rec` captured. `None` when a
     /// call has more to do: a rest parameter allocates, code left for later is made; or
@@ -41,7 +43,7 @@ impl Target {
     /// nothing is known of what it does.
     #[inline(always)]
     pub(crate) fn new(callee: Val, info: FuncInfo, rec: Option<ClosureRec>, code: &[Cell<Insn>]) -> Option<Target> {
-        if info.rest || info.entry == FuncInfo::LATER {
+        if info.rest && !info.counting || info.entry == FuncInfo::LATER {
             return None;
         }
         let body = code.get(info.entry as usize..)?;
@@ -60,12 +62,29 @@ impl Target {
             identity,
             entry: info.entry,
             caps_start,
-            caps_len: small(caps_len)?,
+            caps_len: u8::try_from(caps_len).ok()?,
+            counting: info.counting,
             params: u8::try_from(info.params).ok()?,
             returns,
             cleared: small(info.cleared)?,
             frame: small(info.frame)?,
         })
+    }
+
+    /// How many of its parameters take an argument.
+    #[inline(always)]
+    pub(crate) fn takes(&self) -> usize {
+        usize::from(self.params) - usize::from(self.counting)
+    }
+
+    /// Tells the function, whose parameters are `params`, that it was given `count` arguments.
+    #[inline(always)]
+    pub(crate) fn count(&self, params: &mut [Val], count: usize) {
+        if self.counting
+            && let Some(last) = params.last_mut()
+        {
+            *last = Val::num_compact(count as f64);
+        }
     }
 }
 

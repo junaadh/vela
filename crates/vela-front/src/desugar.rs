@@ -114,6 +114,10 @@ pub(crate) fn param_length<'p>(params: impl IntoIterator<Item = &'p ast::Pat>) -
         .count() as u32
 }
 
+/// The variable that says how many arguments a function was given, where it reads nothing else of
+/// `arguments`: called what it stands for, which no other can be, and errors show.
+pub(crate) const COUNT: &str = "arguments.length";
+
 struct Desugar {
     /// The code being rewritten is strict: its functions' `arguments` map nothing.
     strict: bool,
@@ -669,19 +673,29 @@ impl VisitMut for Desugar {
         if let (Some(mut params), Some(body)) = (plain, &mut constructor.body)
             && let arguments = self.arguments(params.iter_mut().collect(), body)
             && (arguments.is_some() || has_patterns(params.iter()))
+            && let count = arguments.as_ref().and_then(|of| self.count(of, params.iter_mut().collect(), body))
         {
-            let name = self.fresh("params");
-            self.apart_from_params(&params.iter().collect::<Vec<_>>(), false, &mut body.stmts);
-            self.lengths.insert(constructor.span.lo, param_length(params.iter()));
-            let span = params.first().map_or(DUMMY_SP, |param| param.span());
-            let (rest, prologue) = bind_from_rest(params, &name, span);
-            constructor.params = vec![ast::ParamOrTsParamProp::Param(ast::Param {
-                span,
-                decorators: Vec::new(),
-                pat: rest,
-            })];
-            body.stmts.insert(0, prologue);
-            prologue_arguments = self.arguments_from(arguments, body, &name);
+            if let Some(count) = count {
+                for (param, pat) in constructor.params.iter_mut().zip(params) {
+                    if let ast::ParamOrTsParamProp::Param(param) = param {
+                        param.pat = pat;
+                    }
+                }
+                constructor.params.push(ast::ParamOrTsParamProp::Param(ast::Param { span: DUMMY_SP, decorators: Vec::new(), pat: count }));
+            } else {
+                let name = self.fresh("params");
+                self.apart_from_params(&params.iter().collect::<Vec<_>>(), false, &mut body.stmts);
+                self.lengths.insert(constructor.span.lo, param_length(params.iter()));
+                let span = params.first().map_or(DUMMY_SP, |param| param.span());
+                let (rest, prologue) = bind_from_rest(params, &name, span);
+                constructor.params = vec![ast::ParamOrTsParamProp::Param(ast::Param {
+                    span,
+                    decorators: Vec::new(),
+                    pat: rest,
+                })];
+                body.stmts.insert(0, prologue);
+                prologue_arguments = self.arguments_from(arguments, body, &name);
+            }
         }
         let prologue = self.parameters(constructor.params.iter_mut().filter_map(
             |param| match param {
@@ -1051,7 +1065,7 @@ enum ArgumentsUse {
 }
 
 impl ArgumentsUse {
-    fn of(body: &ast::FunctionBody) -> Self {
+    fn of(body: &impl VisitWith<UseFinder>) -> Self {
         let mut finder = UseFinder { other: false, applies: false, arrows: 0 };
         body.visit_with(&mut finder);
         match finder {
@@ -1130,6 +1144,21 @@ impl Visit for UseFinder {
     }
     fn visit_function(&mut self, _: &ast::Function) {}
     fn visit_constructor(&mut self, _: &ast::Constructor) {}
+}
+
+/// Reads `arguments.length` from [COUNT].
+struct FromCount;
+
+impl VisitMut for FromCount {
+    fn visit_mut_expr(&mut self, expr: &mut ast::Expr) {
+        if counted(expr) {
+            *expr = ast::Expr::Ident(ast::Ident::new_no_ctxt(COUNT.into(), expr.span()));
+        } else {
+            expr.visit_mut_children_with(self);
+        }
+    }
+    fn visit_mut_function(&mut self, _: &mut ast::Function) {}
+    fn visit_mut_constructor(&mut self, _: &mut ast::Constructor) {}
 }
 
 /// Reads `arguments` from `list`, the array of them.
@@ -1464,6 +1493,33 @@ impl Desugar {
         Some(Arguments { name, kind })
     }
 
+    /// The parameter for how many arguments there are, when a function with these parameters and
+    /// `body` asks nothing else of its `arguments`, and has it read that. Its own parameters stay.
+    fn count(&mut self, arguments: &Arguments, mut params: Vec<&mut ast::Pat>, body: &mut ast::FunctionBody) -> Option<ast::Pat> {
+        let simple = |param: &&mut ast::Pat| match &**param {
+            ast::Pat::Ident(_) => true,
+            ast::Pat::Assign(assign) => assign.left.is_ident(),
+            _ => false,
+        };
+        let only_length = arguments.name == "arguments"
+            && params.iter().all(simple)
+            && params.iter().all(|param| ArgumentsUse::of(&**param) == ArgumentsUse::Length)
+            && ArgumentsUse::of(body) == ArgumentsUse::Length
+            && !crate::eval::binds_inside(&params.iter().map(|param| &**param).collect::<Vec<_>>(), &body.stmts);
+        if !only_length {
+            return None;
+        }
+        self.apart_from_params(&params.iter().map(|param| &**param).collect::<Vec<_>>(), false, &mut body.stmts);
+        params.iter_mut().for_each(|param| param.visit_mut_with(&mut FromCount));
+        body.visit_mut_with(&mut FromCount);
+        Some(ast::Pat::Rest(ast::RestPat {
+            span: DUMMY_SP,
+            dot3_token: DUMMY_SP,
+            arg: Box::new(binding(COUNT)),
+            type_ann: None,
+        }))
+    }
+
     /// A sloppy function with plain parameters that uses `arguments`: its `arguments` is
     /// mapped, `callee` the function, and its parameters are that object's elements,
     /// `%view[i]` (see `argumentsView` in the prelude). `function f(a, b)` becomes
@@ -1490,6 +1546,10 @@ impl Desugar {
         let Some(arguments) = self.arguments(function.params.iter_mut().map(|param| &mut param.pat).collect(), body) else {
             return false;
         };
+        if let Some(pat) = self.count(&arguments, function.params.iter_mut().map(|param| &mut param.pat).collect(), body) {
+            function.params.push(ast::Param { span: DUMMY_SP, decorators: Vec::new(), pat });
+            return true;
+        }
         let name = self.fresh("params");
         let unique = names.iter().enumerate().all(|(i, name)| !names[..i].contains(name));
         let aliased = !names.is_empty()
@@ -1591,7 +1651,13 @@ impl Desugar {
         let mut prologue_arguments: Option<ast::Stmt> = None;
         let mut kept = false;
         if let Some(body) = &mut function.body {
-            let arguments = self.arguments(function.params.iter_mut().map(|param| &mut param.pat).collect(), body);
+            let mut arguments = self.arguments(function.params.iter_mut().map(|param| &mut param.pat).collect(), body);
+            if let Some(of) = &arguments
+                && let Some(pat) = self.count(of, function.params.iter_mut().map(|param| &mut param.pat).collect(), body)
+            {
+                function.params.push(ast::Param { span: DUMMY_SP, decorators: Vec::new(), pat });
+                arguments = None;
+            }
             kept = crate::eval::binds_inside(&function.params.iter().map(|param| &param.pat).collect::<Vec<_>>(), &body.stmts);
             let name = if arguments.is_some() || kept || has_patterns(function.params.iter().map(|param| &param.pat)) {
                 Some(self.fresh("params"))

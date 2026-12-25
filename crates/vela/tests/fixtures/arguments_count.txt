@@ -1,0 +1,103 @@
+fewer, as many, more [
+  [ 0, undefined, undefined ],
+  [ 1, 1, undefined ],
+  [ 2, 1, 2 ],
+  [ 3, 1, 2 ]
+]
+none [ 0, 1, 3, 0, 2 ]
+a parameter assigned [ [ 9, 0 ], [ 9, 1 ], [ 9, 2 ] ]
+strict [ [ 0, 1, undefined ], [ 3, 1, 5 ] ]
+defaults [ [ undefined, 0, undefined, 0 ], [ 1, 1, 1, 1 ], [ 1, 4, 3, 4 ], 1 ]
+a default that reads the count before its own [ [ 0, 0 ], [ 2, 2 ] ]
+a default before its parameter is there ReferenceError: Cannot access 'b' before initialization
+rest [ [ 0, 0, [] ], [ 1, 0, [] ], [ 3, 2, [ 2, 3 ] ] ]
+patterns [ [ 1, 1, 7 ], [ 3, 1, 2 ] ]
+one name twice [ [ 1, undefined ], [ 2, 2 ] ]
+one name twice, uncounted [ [ 3, 2 ], [ undefined, undefined ], [ 2, 1 ] ]
+"use strict"; (function (a, a) {}) SyntaxError: Duplicate parameter name not allowed in this context
+(a, a) => 1 SyntaxError: Duplicate parameter name not allowed in this context
+(function (a, a) { "use strict"; }) SyntaxError: Duplicate parameter name not allowed in this context
+(function (a, a = 1) {}) SyntaxError: Duplicate parameter name not allowed in this context
+(function (a, ...a) {}) SyntaxError: Duplicate parameter name not allowed in this context
+(function ([a], a) {}) SyntaxError: Duplicate parameter name not allowed in this context
+({ m(a, a) {} }) SyntaxError: Duplicate parameter name not allowed in this context
+(class { constructor(a, a) {} }) SyntaxError: Duplicate parameter name not allowed in this context
+(class { m(a, a) {} }) SyntaxError: Duplicate parameter name not allowed in this context
+(function* (a, a) {}) function
+(async function (a, a) {}) function
+a var by the name of a parameter [ [ 0, undefined ], [ 2, 4 ] ]
+a function by the name of a parameter [ 2, 'function' ]
+arguments assigned [ 4, 1 ]
+the length assigned 7
+the length counted up 2
+the length added to [ 3, [Arguments] { '0': 1 } ]
+the length deleted [ true, undefined ]
+the length a target 6
+the length of a loop 4
+a var 2
+a var with a value 3
+a let 4
+a let in a block 2
+a parameter 5
+a function by that name 3
+a catch 3
+a mapped object [ [ 0, undefined ], [ 1, 5 ] ]
+a prototype length [ 1, true ]
+called TypeError: arguments.length is not a function
+made TypeError: arguments.length is not a constructor
+a tag TypeError: arguments.length is not a function
+a property of it [ '1.0', undefined, undefined, 1 ]
+a method of it TypeError: arguments.length.nope is not a function
+spread TypeError: arguments.length is not iterable
+taken apart TypeError: number 1 is not iterable (cannot read property Symbol(Symbol.iterator))
+called when there TypeError: arguments.length is not a function
+in it TypeError: Cannot use 'in' operator to search for 'a' in 1
+typeof [ 'number', undefined, -1 ]
+arrows [ [ 2, 0 ], [ 2, 3 ], 2 ]
+an arrow later [ 13, 21, 13 ]
+functions inside [ 1, 3, 1 ]
+accessors inside [ 0, 1, 3, 2 ]
+a class inside [ 3, 1, 0, 'key' ]
+eval [ 2, 2 ]
+eval that assigns 9
+eval that declares 3
+eval in an arrow 3
+with [ 1, 4 ]
+Function 4
+a constructor [
+  A { n: 0, a: undefined },
+  A { n: 3, a: 1 },
+  B { n: 3, a: 1, m: 1 },
+  C { n: 2, a: 1 }
+]
+a constructor with a field and a default [ A { x: 1, n: [ 0, 0 ] }, A { x: 1, n: [ 5, 2 ] } ]
+new of a function [ F { n: 0, t: true }, F { n: 2, t: true }, F { n: 0, t: true } ]
+new, only stores [ F { n: 2, a: 39 }, true ]
+callbacks [ [ 3 ], 4, [ 1, 2 ], '3', [ 2 ], '{"a":2}' ]
+callbacks of many [ [ 48, 49 ], false, 200 ]
+call, apply, bind [ 0, 2, 3, 4, 3, 4 ]
+Reflect [ 2, F { n: 3 }, 2 ]
+passed on [ [ 1, 1, undefined ], [ 3, 1, 2 ] ]
+getters and setters [ 0, 1 ]
+a generator [ [ 0, [ 0, 5 ] ], [ 3, [ 3, 5 ] ] ]
+its own calls 16
+many 5000
+loops 3000
+called again and again [
+  'plain',               '0,110,212,312',
+  true,                  'method',
+  '0,312',               true,
+  'spread',              '312,254,556,0',
+  true,                  'bound',
+  '110,215,315,312,412', true,
+  'call',                '0,0,150,356',
+  true,                  'apply',
+  '0,0,140,312',         true,
+  'passed',              '312,140',
+  true,                  'closure',
+  '3',                   true
+]
+hoisted calls 600
+the source function f(a) { return arguments.length; }
+the place of an error Cannot read properties of undefined (reading 'b')    at f (arguments_count.cjs:92:81)
+async [ 0, 0, undefined ] [ 2, 2, 1 ] 3 1

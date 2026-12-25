@@ -5054,6 +5054,8 @@ impl Vm {
             self.reserve(top + argc);
             self.regs.copy_within(base..base + argc, top);
             self.regs[base] = Val::num_compact(argc as f64);
+        } else if info.counting {
+            self.regs[base + fixed] = Val::num_compact(argc as f64);
         } else if info.rest {
             // The function may make nothing else, and then never collect.
             if self.heap.due() {

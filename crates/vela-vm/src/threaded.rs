@@ -300,6 +300,7 @@ fn enter_target(cx: &mut Cx<'_>, target: Target, argv: &[u32], ret_pc: usize, ds
             *reg = Val::UNDEFINED;
         }
     }
+    target.count(callee_params, argv.len());
     vm.frames
         .push_within_capacity(Frame {
             closure: target.identity,
@@ -1794,9 +1795,11 @@ handler! {
             if let Some(entry) = enter_target(cx, target, lead, pc + 1, dst.into()) {
                 let vm = &mut *cx.vm;
                 let params = &mut vm.regs[cx.base..cx.base + usize::from(target.params)];
-                for (param, &value) in params.iter_mut().skip(lead.len()).zip(vm.heap.elements(array)) {
+                let given = vm.heap.elements(array);
+                for (param, &value) in params[..target.takes()].iter_mut().skip(lead.len()).zip(given) {
                     *param = value;
                 }
+                target.count(params, lead.len() + given.len());
                 vm.this_arg = this;
                 refresh!();
                 next_with_this!(entry, this)
@@ -1940,7 +1943,7 @@ handler! {
                 && let Some(entry) = enter_target(cx, target, argv, pc + 1, call.dst.into())
             {
                 let vm = &mut *cx.vm;
-                let params = usize::from(target.params);
+                let params = target.takes();
                 let bound = count.min(params);
                 if bound > 0 {
                     let regs = &mut vm.regs[cx.base..cx.base + params];
@@ -1949,6 +1952,7 @@ handler! {
                     }
                     regs[..bound].copy_from_slice(&vm.heap.elements(parts)[4..4 + bound]);
                 }
+                target.count(&mut vm.regs[cx.base..cx.base + usize::from(target.params)], count + argv.len());
                 vm.this_arg = receiver;
                 refresh!();
                 next_with_this!(entry, receiver)
@@ -2003,9 +2007,10 @@ handler! {
                     None => vm.heap.arguments_elements(list).unwrap_or(&[]),
                 };
                 let params = &mut vm.regs[cx.base..cx.base + usize::from(target.params)];
-                for (param, &value) in params.iter_mut().zip(given) {
+                for (param, &value) in params[..target.takes()].iter_mut().zip(given) {
                     *param = value;
                 }
+                target.count(params, given.len());
                 vm.this_arg = receiver;
                 refresh!();
                 next_with_this!(entry, receiver)

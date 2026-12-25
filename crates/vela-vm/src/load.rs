@@ -565,6 +565,8 @@ pub(crate) struct FuncInfo {
     pub params: u32,
     /// The last parameter collects the remaining arguments into an array.
     pub rest: bool,
+    /// Or says how many arguments there are, and no array is made.
+    pub counting: bool,
     /// Total frame slots, including the move temp.
     pub frame: u32,
     /// It reads its callee (`Insn::Callee`): calls set `Vm::callee` for it.
@@ -599,7 +601,7 @@ impl FuncInfo {
 
     /// One left for later. Its `callee` has calls take the path that looks for that.
     fn later(function: &Function) -> Self {
-        Self { entry: Self::LATER, locals: 0, cleared: 0, captures: function.captures, params: 0, rest: false, frame: 0, callee: true, parent: function.parent_cell.unwrap_or(Self::NO_PARENT), forwarding: function.forwarding }
+        Self { entry: Self::LATER, locals: 0, cleared: 0, captures: function.captures, params: 0, rest: false, counting: false, frame: 0, callee: true, parent: function.parent_cell.unwrap_or(Self::NO_PARENT), forwarding: function.forwarding }
     }
 }
 
@@ -1299,7 +1301,7 @@ impl Lowered {
                 out.u32(value);
             }
             out.u32(f.parent);
-            out.u8(flags(&[f.rest, f.callee, f.forwarding]));
+            out.u8(flags(&[f.rest, f.callee, f.forwarding, f.counting]));
         }
         // Sources: each distinct text once.
         let mut texts: Vec<&vela_ir::FileText> = Vec::new();
@@ -1394,6 +1396,7 @@ impl Lowered {
             rest: func[28] & 1 != 0,
             callee: func[28] & 2 != 0,
             forwarding: func[28] & 4 != 0,
+            counting: func[28] & 8 != 0,
         })?;
         // Borrowed: read as text only where a function's source is asked for.
         let texts: Vec<&'static [u8]> = input.list(|input| {
@@ -2139,6 +2142,7 @@ impl<'a> FunctionLowering<'a> {
             captures: self.function.captures,
             params: self.function.blocks[0].params.len() as u32,
             rest: self.function.rest,
+            counting: self.function.counting,
             parent: self.function.parent_cell.unwrap_or(FuncInfo::NO_PARENT),
             forwarding: self.function.forwarding,
             frame: self.temp + 1,
