@@ -181,6 +181,12 @@ fn collections_visit_their_entries() {
     fixture_agrees("collection_for_each", include_str!("fixtures/collection_for_each.txt"));
 }
 
+/// `for...of` over strings, and values of every kind in templates. The expected output is Node's.
+#[test]
+fn strings_are_iterated_and_put_together() {
+    fixture_agrees("for_of_strings", include_str!("fixtures/for_of_strings.txt"));
+}
+
 /// `substring` with every kind of position. The expected output is Node's.
 #[test]
 fn substring_takes_any_position() {

@@ -5998,6 +5998,12 @@ impl Context<'_> {
         if self.realm_bound() { "arrayIterates" } else { "arrayItself" }
     }
 
+    /// The native that says whether a `for...of` over a value reads it by index: an array, or
+    /// in a program a string too.
+    fn index_check(&self) -> &'static str {
+        if self.realm_bound() { "readsByIndex" } else { "arrayItself" }
+    }
+
     /// The native that says a spread may copy an array by index. Library code keeps
     /// `arrayItself`; user code needs a plain iterator, no index accessor and no hole.
     fn spread_check(&self) -> &'static str {
@@ -9812,7 +9818,7 @@ impl<'a> Builder<'a> {
     fn iterator_setup(&mut self, iterable: u32) -> ForOfHeads {
         let target = self.emit(Op::LocalGet(iterable));
         let array = self.emit(Op::Native {
-            name: self.context.array_check().into(),
+            name: self.context.index_check().into(),
             args: vec![target],
         });
         let array = self.emit(Op::Truthy(array));

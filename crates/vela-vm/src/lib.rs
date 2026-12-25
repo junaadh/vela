@@ -9394,7 +9394,7 @@ impl Vm {
                         .heap
                         .new_array(slots.iter().map(|&slot| regs[base + slot as usize]))?;
                 }
-                Insn::ArrayNext { dst, obj, key } => match self.heap.array_pass(r!(obj), r!(key)) {
+                Insn::ArrayNext { dst, obj, key } => match self.heap.array_pass(r!(obj), r!(key)).or_else(|()| self.heap.string_pass(pool, r!(obj), r!(key))) {
                     Ok(Some((value, next))) => {
                         r!(key) = next;
                         r!(dst) = value;

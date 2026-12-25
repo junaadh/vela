@@ -3130,6 +3130,24 @@ handler! {
 }
 
 handler! {
+    /// `array.next` of a string that is read by index.
+    #[inline(never)]
+    fn op_string_pass(code, pc, cx) {
+        decode!(Insn::ArrayNext { dst, obj, key });
+        check!(dst, obj, key);
+        match cx.vm.heap.string_pass(cx.program.pool(), r!(obj), r!(key)) {
+            Ok(Some((value, next))) => {
+                w!(key, next);
+                w!(dst, value);
+                next!(pc + 3)
+            }
+            Ok(None) => next!(pc + 1),
+            Err(()) => next!(pc + 2),
+        }
+    }
+}
+
+handler! {
     #[inline(never)]
     fn op_new_array_slow(code, pc, cx) {
         decode!(Insn::NewArray { dst, items });
@@ -4643,13 +4661,13 @@ handlers! {
         let at = args as usize;
         let len = ops[at + 1] as usize;
         // What every spread, array pattern and `for...of` asks, of an ordinary array.
-        if matches!(ops[at], crate::native::id::ARRAY_SPREADS | crate::native::id::ARRAY_ITERATES) {
+        if matches!(ops[at], crate::native::id::ARRAY_SPREADS | crate::native::id::ARRAY_ITERATES | crate::native::id::READS_BY_INDEX) {
             let target = r!(ops[at + 2]);
             if cx.vm.heap.surely_spreads_plainly(target) {
                 w!(dst, Val::TRUE);
                 next!(pc + 1)
             }
-            if !target.is_array() {
+            if !target.is_array() && (ops[at] != crate::native::id::READS_BY_INDEX || !matches!(target.unpack(), V::Str(_))) {
                 w!(dst, Val::FALSE);
                 next!(pc + 1)
             }
@@ -4842,6 +4860,7 @@ handlers! {
                 next!(pc + 3)
             }
             Ok(None) => next!(pc + 1),
+            Err(()) if matches!(r!(obj).unpack(), V::Str(_)) => slow!(op_string_pass),
             Err(()) => next!(pc + 2),
         }
     }

@@ -1940,6 +1940,21 @@ impl Heap {
         self.collection_drain(pool, value, stride, limit)
     }
 
+    /// Whether iterating `value` is reading a string by index: one of units of a byte each,
+    /// none of them half a character, while string iteration is the prelude's.
+    pub(crate) fn text_reads_by_index(&mut self, pool: Pool<'_>, value: Val) -> Result<bool, RunError> {
+        let V::Str(text) = value.unpack() else {
+            return Ok(false);
+        };
+        let narrow = match text {
+            S::Const(id) => super::is_narrow(pool.get(id)),
+            _ => matches!(units(pool, self, text).view(), View::One(_)),
+        };
+        Ok(narrow
+            && self.intrinsics[STRING_ITERATOR] != Val::UNDEFINED
+            && (self.string_iteration_holds() || self.check_string_iteration(pool)?))
+    }
+
     /// The code points of primitive string `value`, when string iteration is the prelude's.
     fn plain_string_iterable(&mut self, pool: Pool<'_>, value: Val, limit: Option<usize>) -> Result<Option<Val>, RunError> {
         if self.intrinsics[STRING_ITERATOR] == Val::UNDEFINED {

@@ -1,0 +1,38 @@
+empty 0  true true
+one 1 78 true true
+short 3 61 62 63 true true
+nul 3 61 0 62 true true
+latin 4 63 61 66 e9 true true
+wide 4 17c f3 142 77 true true
+pairs 4 61 1f600 62 d83d true true
+long 330 6c 61 74 69 6e 20 63 61 66 e9 20 6c 61 74 69 6e 20 63 61 66 e9 20 6c 61 74 69 6e true true
+built 10 71 72 73 74 75 76 77 78 79 7a true true
+part 57 69 6e 20 63 61 66 e9 20 6c 61 74 69 6e 20 63 61 66 e9 20 6c 61 74 69 6e 20 63 61 true true
+narrowed 3 61 62 63 true true
+aa aacd żacd d
+x,y,z
+d
+1
+1
+p
+q
+abaabb
+g|e|n
+r undefined ż
+at r
+b
+o
+x
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+3600 truenull undefined atruenullundefined falsex 99
+TypeError
+retal
+patched next 4
+return called
+own
+o
+k

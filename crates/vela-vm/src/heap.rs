@@ -8063,6 +8063,21 @@ impl Heap {
         if value == Val::HOLE { Err(()) } else { Ok(Some((value, Val::int(next)))) }
     }
 
+    /// [array_pass](Self::array_pass) over a string [Heap::text_reads_by_index] answers for.
+    #[inline(always)]
+    pub(crate) fn string_pass(&self, pool: Pool<'_>, target: Val, key: Val) -> Result<Option<(Val, Val)>, ()> {
+        let V::Str(text) = target.unpack() else {
+            return Err(());
+        };
+        let i = array_index(key).ok_or(())?;
+        let next = i32::try_from(i + 1).map_err(drop)?;
+        let Some(unit) = units(pool, self, text).get(i as usize) else {
+            return Ok(None);
+        };
+        let unit = u8::try_from(unit).map_err(drop)?;
+        Ok(Some((Val::short(Short::new(&[unit]).ok_or(())?), Val::int(next))))
+    }
+
     /// Cached read of `target[key]` for a plain object with a known symbol or string key.
     #[inline(always)]
     fn get_computed_cached(&self, target: Val, key: Val) -> Option<Val> {
