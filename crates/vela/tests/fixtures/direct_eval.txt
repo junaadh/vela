@@ -1,0 +1,106 @@
+gen [3,6]
+loop [1,3,5]
+forof [2,4]
+forofconst TypeError: Assignment to constant variable.
+const TypeError: Assignment to constant variable.
+tdz ReferenceError: Cannot access 'z' before initialization
+tdzassign ReferenceError: Cannot access 'z' before initialization
+typeof numberundefined
+ops [26,26]
+destr [1,3,4]
+forin ["q",["p","q"]]
+forofw 3
+closure 2
+nested 6
+nested2 4
+varvis [2,"number",2]
+vardel [true,"undefined"]
+varstrict undefined
+strictarg ReferenceError: undeclared_q is not defined
+strictcode undefined
+func 1
+funcblock 3
+funcblocklet 1
+annexb 5
+shadowparam [9,9]
+args 2
+argsassign 5
+argsassign2 6
+argsarrow 2
+argsvar 3
+with [{"x":2},3]
+withthis true
+withvar [5,"undefined"]
+evalwith 4
+inwithfn 1
+derived [4,1,"A.m4g4A.m4"]
+derivedarrow 4
+derivedthis ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+superset 3
+supernew SyntaxError: 'super' keyword unexpected here
+objsuper h2
+priv ["4m4",true,false]
+privbad TypeError: Cannot read private member #p from an object whose class did not declare it
+field 2
+fieldargs SyntaxError: 'arguments' is not allowed in class field initializer or static initialization block
+fieldnt undefined
+static 4
+nt true
+ntarrow true
+defaults 2
+defaultsvar 3
+defaultsbody [5,3]
+defaultsouter [5,"o"]
+defaultsconf SyntaxError: Identifier 'a' has already been declared
+destrparam 3
+length 1
+switch ReferenceError: Cannot access 's' before initialization
+switch2 ReferenceError: Cannot access 's' before initialization
+catch 6
+catchd SyntaxError: Identifier 'e' has already been declared
+label SyntaxError: Undefined label 'a'
+ret SyntaxError: Illegal return statement
+compl [1,3,4,null,5,6]
+letown 1
+classown undefined
+nonstr true
+noargs undefined
+spread 4
+two [4,[1]]
+paren 4
+indirect ["undefined","undefined"]
+rename undefined
+shadoweval st
+ev var mine1
+fnlen function n(q,w){return a}
+tpl x|y1
+fnname ["f","g2"]
+undefinedcall ReferenceError: nope is not defined
+proto [3,"[object Number]"]
+getter 3
+comma [1,1]
+funcover 2
+outerfn 1
+delfn [true,"undefined"]
+delown false
+delglobal [true,"undefined"]
+awaitname 3
+yieldname 4
+hashbang 5
+proxyeval [2,4]
+module objectfunctionstring
+req true
+req2 true
+req3 true
+iife true
+esmimport SyntaxError: Cannot use import statement outside a module
+regex a-b
+labelfn 4
+objshort {"a":1,"b":2,"c1":2}
+newx 3
+optional undefined
+exc 2
+using [1]
+async 7
+asyncarrow 4
+import /

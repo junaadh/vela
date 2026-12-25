@@ -685,6 +685,8 @@ impl Visit for Risks {
     }
 
     fn visit_ident(&mut self, ident: &ast::Ident) {
+        // What an `eval` is given depends on the code around the function.
+        self.risk(matches!(&*ident.sym, "%direct_eval" | "%direct_eval_call"));
         if crate::desugar::is_made(&ident.sym) {
             self.here.reads.insert(ident.sym.to_string());
         }

@@ -7767,6 +7767,19 @@ impl Vm {
             .find(|file| (file.starts_with('/') || file.starts_with("file:")) && !file.ends_with(">.js"))
     }
 
+    /// Where the innermost code on the stack that traces show is, as one has it:
+    /// `f (/a/b.js:1:2)`.
+    fn caller_place(&self, program: &Program) -> Option<String> {
+        let frame = self.call_sites(program, self.fault_pc as u32).find_map(|site| site.program.frame(site.pc as usize))?;
+        // The function's own name: not that of its class.
+        let name = frame.function_name.as_deref().map_or("<anonymous>", |name| name.rsplit('.').next().unwrap_or(name));
+        Some(match load::eval_origin(&frame.file) {
+            // As in V8: where that code was called, and its top level has no name.
+            Some(origin) => format!("{} ({origin})", if name == "eval" { "<anonymous>" } else { name }),
+            None => format!("{name} ({}:{}:{})", frame.file, frame.line, frame.column),
+        })
+    }
+
     /// The frames of the stack, for a program to be told of.
     fn stack_frames(&mut self, program: &Program, pc: Option<usize>, limit: usize) -> Vec<StackFrame> {
         let entries = self.trace_entries(program, pc, limit, None);

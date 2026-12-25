@@ -96,7 +96,7 @@ impl Vm {
         Some(match insn {
             Insn::Move { src, .. } | Insn::InitLocal { src, .. } | Insn::SetLocal { src, .. } => of(src)?,
             Insn::GetLocal { slot, .. } | Insn::GetCell { slot, .. } => program.named(at, slot)?,
-            Insn::GetGlobal { cell, .. } => program.global_name(at, cell)?,
+            Insn::GetGlobal { cell, .. } => program.global_name(at, cell).filter(|name| !name.starts_with('%'))?,
             Insn::Str { value, .. } => format!("\"{}\"", self.property_name(program, program.string_constant(value)?)),
             Insn::ShortStr { units, .. } => format!("\"{}\"", self.property_name(program, Val::short(Short::from_padded(units)))),
             Insn::NewArray { items, .. } => {
@@ -117,7 +117,11 @@ impl Vm {
             Insn::Int { value, .. } => value.to_string(),
             Insn::GetProp { site, .. } => {
                 let site = self.site(program, site)?;
-                let (object, name) = (of(site.obj)?, self.atom_text(program, site.atom));
+                let name = self.atom_text(program, site.atom);
+                if self.holds_names(program, at, site.obj) {
+                    return Some(name);
+                }
+                let object = of(site.obj)?;
                 // The global object, for a global's name.
                 if object.is_empty() { name } else { format!("{object}.{name}") }
             }
@@ -149,6 +153,17 @@ impl Vm {
             },
             _ => UNNAMED.into(),
         })
+    }
+
+    /// Whether `slot` has an object of the compiler's whose properties are the program's names:
+    /// those an `eval` is given.
+    fn holds_names(&self, program: &Program, pc: usize, slot: u16) -> bool {
+        let name = program.local_name(pc, slot).or_else(|| match program.made_at(pc, slot)? {
+            (at, Insn::GetGlobal { cell, .. }) => program.global_name(at, cell),
+            (at, Insn::GetLocal { slot, .. } | Insn::GetCell { slot, .. }) => program.local_name(at, slot),
+            _ => None,
+        });
+        name.is_some_and(|name| name.starts_with('%'))
     }
 
     /// The method a `CallMethod` whose operands are at `args` calls, as written.

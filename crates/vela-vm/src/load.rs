@@ -1205,10 +1205,15 @@ impl DebugInfo {
             is_constructor,
             false,
             is_toplevel,
-            false,
+            eval_origin(file).is_some(),
         );
         Some((*shown, Some(frame)))
     }
+}
+
+/// Where the `eval` was called whose code traces call `file`, when it has no name of its own.
+pub(crate) fn eval_origin(file: &str) -> Option<&str> {
+    file.strip_suffix(", <anonymous>").filter(|origin| origin.starts_with("eval at "))
 }
 
 /// What traces call a function: its display name, or its IR name without the module.

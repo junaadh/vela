@@ -1,0 +1,39 @@
+paramvar [ 1, 'number' ]
+paramdup SyntaxError: Identifier 'a' has already been declared
+paramarg 1
+arrowarg 1
+lexconf SyntaxError: Identifier 'q' has already been declared
+lexconf2 2
+catch 2
+catch2 SyntaxError: Identifier 'e' has already been declared
+fnname function
+fnname2 number
+withthis true
+mapped 2
+mapped2 2
+delvar [ false, 1 ]
+superbad SyntaxError: 'super' keyword unexpected here
+superbad2 SyntaxError: 'super' keyword unexpected here
+priv SyntaxError: Private field '#zz' must be declared in an enclosing class
+nt undefined
+notfn TypeError: x is not a function
+notfn2 TypeError: Cannot read properties of undefined (reading 'z')
+tdz ReferenceError: Cannot access 'x' before initialization
+await 1
+html 1
+strictthis undefined
+sloppythis true
+name x
+name2 y
+toplevelthis true
+spread 4
+override 3
+top [ 1, 2 ]
+made [ 5, 'undefined' ]
+conflictfn 2
+forlet SyntaxError: Identifier 'i' has already been declared
+nestedfnvars 3
+shadow [ 3, 1, 1 ]
+delshadow [ 3, 1 ]
+importmeta SyntaxError: Cannot use 'import.meta' outside a module
+ret SyntaxError: Illegal return statement

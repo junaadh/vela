@@ -157,15 +157,95 @@ const checkStringsCodeGen = (): void => {
 };
 
 /**
- * A direct `eval(...)` the compiler could not see through. It does not see the caller's
- * scope: Vela runs it as module code, strict, as before indirect `eval` became a sloppy
- * global script. Anything but the real `eval` is an ordinary call.
+ * What the caller of a direct `eval` gives its code, by number: read (`way` 0) or written (1).
+ * For `super`, `value` is the key; for a private name the object, which `way` 2 asks for it.
  */
-const directEvalCall = (fn: (...args: unknown[]) => unknown, ...args: unknown[]): unknown => {
+type EvalAccess = (entry: number, way: number, value?: unknown, other?: unknown) => unknown;
+
+/** For the code about to run, which takes them first: what it is given, and the objects its names are looked up in, each followed by whether it is a `with`'s. */
+const pendingEval = { access: undefined as EvalAccess | undefined, objects: [] as unknown[] };
+
+/**
+ * A direct `eval(...)`. `scope` says what is visible there and `access` gives it (the
+ * compiler's `eval.rs`). Anything but the real `eval` is an ordinary call.
+ */
+const directEvalCall = (fn: (...args: unknown[]) => unknown, scope: string, access: EvalAccess | undefined, ...args: unknown[]): unknown => {
   const code = args[0];
-  if (fn !== evalIntrinsic.value || typeof code !== "string" || code.trim() === "require") return fn(...args);
+  if (fn !== evalIntrinsic.value || typeof code !== "string") return fn(...args);
+  // The global `eval` has a `require` for code that sees none.
+  if (code.trim() === "require" && !scope.includes("require,")) return fn(code);
   checkStringsCodeGen();
-  return (globalObject.__velaEvalCode as (code: string) => unknown)(code);
+  const objects = access !== undefined && scope.includes(",O,") ? access(0, 0) as unknown[] : [];
+  let kinds = "";
+  for (let i = 1; i < objects.length; i += 2) kinds += objects[i] ? "w" : "v";
+  pendingEval.access = access;
+  pendingEval.objects = objects;
+  try {
+    return (globalObject.__velaEvalDirect as (code: string, scope: string, objects: string) => unknown)(code, scope, kinds);
+  } finally {
+    pendingEval.access = undefined;
+    pendingEval.objects = [];
+  }
+};
+
+/** What the caller gives under `entry`. */
+const evalGiven = (entry: number): unknown => (pendingEval.access as EvalAccess)(entry, 0);
+
+const evalObject = (at: number): unknown => pendingEval.objects[at * 2];
+
+const scopeObjects = (...objects: unknown[]): unknown[] => objects;
+
+/** Where a function keeps the `var`s of the `eval`s in it. */
+const evalVars = (): object => ({ __proto__: null });
+
+const evalDeclare = (vars: Record<string, unknown>, names: string[]): void => {
+  for (const name of names) {
+    if (!(name in vars)) vars[name] = undefined;
+  }
+};
+
+const evalVar = (vars: Record<string, unknown>, name: string, value: unknown): void => {
+  vars[name] = value;
+};
+
+/** The object eval code has the names it is given as properties of: `names`, given as `entries`. */
+const evalScope = (names: string[], entries: number[]): object => {
+  const access = pendingEval.access as EvalAccess;
+  const scope = { __proto__: null };
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i];
+    const entry = entries[i];
+    let get = () => access(entry, 0);
+    if (name === "super()") {
+      const construct = (...args: unknown[]) => access(entry, 0, args);
+      get = () => construct;
+    } else if (name === "super") {
+      const parent = new Proxy({}, {
+        get: (_: object, key: PropertyKey) => access(entry, 0, key),
+        set: (_: object, key: PropertyKey, value: unknown) => {
+          access(entry, 1, key, value);
+          return true;
+        },
+      });
+      get = () => parent;
+    } else if (name.startsWith("#")) {
+      const member = (object: unknown) => ({
+        get value(): unknown {
+          return access(entry, 0, object);
+        },
+        set value(value: unknown) {
+          access(entry, 1, object, value);
+        },
+        get has(): unknown {
+          return access(entry, 2, object);
+        },
+        call: (...args: unknown[]): unknown => Reflect.apply(access(entry, 0, object) as (...args: unknown[]) => unknown, object, args),
+      });
+      get = () => member;
+    }
+    __vela_native("defineAccessor", scope, name, get, (value: unknown) => access(entry, 1, value), 3, 3);
+  }
+  return scope;
 };
 
 const directEvalBinding = (fn: (code: string) => unknown, code: string, read: () => unknown): unknown => {

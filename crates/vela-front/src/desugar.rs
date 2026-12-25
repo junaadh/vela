@@ -45,6 +45,7 @@ pub(crate) fn patterns(
     iteration: bool,
     strict: bool,
     script: Option<Script>,
+    given: Option<&crate::eval::Given>,
 ) -> Result<Desugared, (Span, std::borrow::Cow<'static, str>)> {
     let mut desugar = Desugar {
         strict,
@@ -60,7 +61,13 @@ pub(crate) fn patterns(
     // Sloppy global code's block functions are globals too (Annex B.3.2.2).
     if !strict && body.iter().all(|item| matches!(item, ast::ModuleItem::Stmt(_))) {
         let mut statements: Vec<ast::Stmt> = std::mem::take(body).into_iter().filter_map(|item| item.stmt()).collect();
-        desugar.block_functions(&mut statements, &[], false);
+        let around = given.map(crate::eval::Given::lexicals).unwrap_or_default();
+        desugar.block_functions(&mut statements, &around, false);
+        *body = statements.into_iter().map(ast::ModuleItem::Stmt).collect();
+    }
+    if let Some(given) = given {
+        let mut statements: Vec<ast::Stmt> = std::mem::take(body).into_iter().filter_map(|item| item.stmt()).collect();
+        crate::eval::code(&mut statements, given, strict)?;
         *body = statements.into_iter().map(ast::ModuleItem::Stmt).collect();
     }
     if let Some(script) = script {
@@ -566,6 +573,55 @@ impl Desugar {
         ))
     }
 
+    /// For a function whose parameters are about to be bound in `body`: what that declares of
+    /// the names they have or their defaults read is called something else there.
+    /// `f(a = x) { var x, a }` reads the `x` around the function, and the second `a` is another
+    /// variable that starts as the first.
+    fn apart_from_params(&mut self, params: &[&ast::Pat], arrow: bool, body: &mut Vec<ast::Stmt>) {
+        struct Reads(Vec<String>);
+        impl Visit for Reads {
+            fn visit_ident(&mut self, name: &ast::Ident) {
+                self.0.push(name.sym.to_string());
+            }
+        }
+        let mut reads = Reads(Vec::new());
+        params.iter().for_each(|param| param.visit_with(&mut reads));
+        // Plain ones are the body's own variables.
+        if params.iter().all(|param| param.is_ident()) {
+            return;
+        }
+        let bound = param_names(params.iter().copied());
+        let mut names = declared_names(body, true);
+        names.sort();
+        names.dedup();
+        names.retain(|name| {
+            let class = |statement: &ast::Stmt| matches!(statement, ast::Stmt::Decl(ast::Decl::Class(made)) if made.ident.sym == **name);
+            // A function's own `arguments` see to themselves (see [Arguments]).
+            reads.0.contains(name) && !name.starts_with('%') && (arrow || name != "arguments") && !body.iter().any(class)
+        });
+        let mut starts = Vec::new();
+        for name in names {
+            let hidden = format!("{}:{name}", self.fresh("block"));
+            let mut rename = AliasParams { names: std::slice::from_ref(&name), alias: Alias::Rename(&hidden), shadowed: Vec::new() };
+            let mut made = false;
+            for statement in body.iter_mut() {
+                if let ast::Stmt::Decl(ast::Decl::Fn(function)) = statement
+                    && function.ident.sym == *name
+                {
+                    function.ident.sym = hidden.as_str().into();
+                    made = true;
+                }
+                statement.visit_mut_with(&mut rename);
+            }
+            if !made && bound.contains(&name) {
+                starts.push(declarator(binding(&hidden), Some(ident(&name)), DUMMY_SP));
+            }
+        }
+        if !starts.is_empty() {
+            body.insert(0, declaration(ast::VarDeclKind::Var, starts));
+        }
+    }
+
     /// Lifts every pattern parameter and returns the declarations, in order.
     fn parameters<'p>(&mut self, params: impl Iterator<Item = &'p mut ast::Pat>) -> Vec<ast::Stmt> {
         params
@@ -649,6 +705,7 @@ impl VisitMut for Desugar {
             && (arguments.is_some() || has_patterns(params.iter()))
         {
             let name = self.fresh("params");
+            self.apart_from_params(&params.iter().collect::<Vec<_>>(), false, &mut body.stmts);
             self.lengths.insert(constructor.span.lo, param_length(params.iter()));
             let span = params.first().map_or(DUMMY_SP, |param| param.span());
             let (rest, prologue) = bind_from_rest(params, &name, span);
@@ -689,14 +746,22 @@ impl VisitMut for Desugar {
             let params = param_names(arrow.params.iter());
             self.block_functions(&mut body.stmts, &params, true);
         }
-        if has_patterns(arrow.params.iter()) {
+        let kept = matches!(&*arrow.body, ast::ArrowFunctionBody::FunctionBody(body)
+            if crate::eval::binds_inside(&arrow.params.iter().collect::<Vec<_>>(), &body.stmts));
+        if kept || has_patterns(arrow.params.iter()) {
             self.lengths.insert(arrow.span.lo, param_length(arrow.params.iter()));
             let name = self.fresh("params");
             let params = std::mem::take(&mut arrow.params);
+            if let ast::ArrowFunctionBody::FunctionBody(body) = &mut *arrow.body {
+                self.apart_from_params(&params.iter().collect::<Vec<_>>(), true, &mut body.stmts);
+            }
             let span = params.first().map_or(DUMMY_SP, |param| param.span());
             let (rest, prologue) = bind_from_rest(params, &name, span);
             arrow.params = vec![rest];
             block_body(arrow).insert(0, prologue);
+            if kept {
+                crate::eval::make_first(block_body(arrow));
+            }
         }
         let prologue = self.parameters(arrow.params.iter_mut());
         if !prologue.is_empty() {
@@ -927,7 +992,7 @@ pub(crate) fn binding(name: &str) -> ast::Pat {
     ast::Pat::Ident(ast::Ident::new_no_ctxt(name.into(), DUMMY_SP).into())
 }
 
-fn number(value: f64) -> Box<ast::Expr> {
+pub(crate) fn number(value: f64) -> Box<ast::Expr> {
     Box::new(ast::Expr::Lit(ast::Lit::Num(ast::Number {
         span: DUMMY_SP,
         value,
@@ -990,8 +1055,8 @@ fn bind_from_rest(params: Vec<ast::Pat>, name: &str, span: Span) -> (ast::Pat, a
     (rest, prologue)
 }
 
-/// Whether `body` reads `arguments` itself or through an arrow function (or may, in
-/// `eval`); other functions have their own.
+/// Whether `body` reads `arguments` itself or through an arrow function, as what an `eval` is
+/// given does (see [crate::eval]); other functions have their own.
 pub(crate) fn uses_arguments(body: &impl VisitWith<ArgumentsFinder>) -> bool {
     let mut finder = ArgumentsFinder(false);
     body.visit_with(&mut finder);
@@ -1044,7 +1109,7 @@ fn counted(expr: &ast::Expr) -> bool {
         if prop.sym == "length" && matches!(&**obj, ast::Expr::Ident(ident) if ident.sym == "arguments"))
 }
 
-/// Finds what [`ArgumentsUse`] says. Code in `eval` may do anything.
+/// Finds what [`ArgumentsUse`] says.
 struct UseFinder {
     other: bool,
     applies: bool,
@@ -1054,7 +1119,7 @@ struct UseFinder {
 
 impl Visit for UseFinder {
     fn visit_ident(&mut self, ident: &ast::Ident) {
-        self.other |= ident.sym == "arguments" || ident.sym == "eval";
+        self.other |= ident.sym == "arguments";
     }
     fn visit_arrow_expr(&mut self, arrow: &ast::ArrowExpr) {
         self.arrows += 1;
@@ -1150,10 +1215,6 @@ pub(crate) struct ArgumentsFinder(bool);
 impl Visit for ArgumentsFinder {
     fn visit_ident(&mut self, ident: &ast::Ident) {
         self.0 |= ident.sym == "arguments";
-    }
-    fn visit_callee(&mut self, callee: &ast::Callee) {
-        self.0 |= matches!(callee, ast::Callee::Expr(callee) if matches!(&**callee, ast::Expr::Ident(ident) if ident.sym == "eval"));
-        callee.visit_children_with(self);
     }
     fn visit_function(&mut self, _: &ast::Function) {}
     fn visit_constructor(&mut self, _: &ast::Constructor) {}
@@ -1432,7 +1493,7 @@ impl Desugar {
     /// `%view[i]` (see `argumentsView` in the prelude). `function f(a, b)` becomes
     /// `function f(...%p) { let arguments = %mapped_arguments(%p, %callee); let %v =
     /// %arguments_view(arguments, 2); ... }`, every `a` in it `%v[0]`. Where a name
-    /// could mean another binding (`eval`, a `var` or function of the same name),
+    /// could mean another binding (a `var` or function of the same name),
     /// the parameters stay plain bindings. False when the function is not such.
     fn mapped_arguments(&mut self, function: &mut ast::Function) -> bool {
         let Some(body) = &mut function.body else {
@@ -1457,7 +1518,6 @@ impl Desugar {
         let unique = names.iter().enumerate().all(|(i, name)| !names[..i].contains(name));
         let aliased = !names.is_empty()
             && unique
-            && !mentions_eval(&*body)
             && !redeclares(&body.stmts, &names);
         let aliasing = if aliased { aliasing(&*body, &names) } else { Aliasing::None };
         let needs = ArgumentsUse::of(body);
@@ -1553,9 +1613,11 @@ impl Desugar {
         // `arguments` is that list as an object, made before the bindings so a default
         // can read it.
         let mut prologue_arguments: Option<ast::Stmt> = None;
+        let mut kept = false;
         if let Some(body) = &mut function.body {
             let arguments = self.arguments(function.params.iter_mut().map(|param| &mut param.pat).collect(), body);
-            let name = if arguments.is_some() || has_patterns(function.params.iter().map(|param| &param.pat)) {
+            kept = crate::eval::binds_inside(&function.params.iter().map(|param| &param.pat).collect::<Vec<_>>(), &body.stmts);
+            let name = if arguments.is_some() || kept || has_patterns(function.params.iter().map(|param| &param.pat)) {
                 Some(self.fresh("params"))
             } else {
                 None
@@ -1566,6 +1628,7 @@ impl Desugar {
                     param_length(function.params.iter().map(|param| &param.pat)),
                 );
                 let params = std::mem::take(&mut function.params);
+                self.apart_from_params(&params.iter().map(|param| &param.pat).collect::<Vec<_>>(), false, &mut body.stmts);
                 let span = params.first().map_or(DUMMY_SP, |param| param.span);
                 let (rest, prologue) =
                     bind_from_rest(params.into_iter().map(|param| param.pat).collect(), &name, span);
@@ -1582,6 +1645,9 @@ impl Desugar {
         if let Some(body) = &mut function.body {
             body.stmts.splice(0..0, prologue);
             body.stmts.splice(0..0, prologue_arguments);
+            if kept {
+                crate::eval::make_first(&mut body.stmts);
+            }
         }
         self.temps.push(Vec::new());
         function.visit_mut_children_with(self);
@@ -1605,19 +1671,6 @@ pub(crate) fn reads_callee(statements: &[ast::Stmt]) -> bool {
     }
     let mut finder = Finder(false);
     statements.visit_with(&mut finder);
-    finder.0
-}
-
-/// Whether `body` names `eval`: what direct `eval` code does with a name is not known.
-fn mentions_eval(body: &ast::FunctionBody) -> bool {
-    struct Finder(bool);
-    impl Visit for Finder {
-        fn visit_ident(&mut self, ident: &ast::Ident) {
-            self.0 |= ident.sym == "eval";
-        }
-    }
-    let mut finder = Finder(false);
-    body.visit_with(&mut finder);
     finder.0
 }
 

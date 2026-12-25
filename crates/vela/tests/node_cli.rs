@@ -2711,3 +2711,26 @@ fn a_mapped_place_is_not_shown_in_the_generated_code() {
 fn object_assign_copies_as_in_node() {
     fixture_agrees("object_assign", include_str!("fixtures/object_assign.txt"));
 }
+
+/// A direct `eval` sees what the code around it does, and declares its `var`s there. The expected
+/// output is Node's.
+#[test]
+fn a_direct_eval_sees_its_callers_scope() {
+    fixture_agrees("direct_eval", include_str!("fixtures/direct_eval.txt"));
+    fixture_agrees("direct_eval_declares", include_str!("fixtures/direct_eval_declares.txt"));
+    fixture_agrees("direct_eval_scripts", include_str!("fixtures/direct_eval_scripts.txt"));
+    file_agrees("direct_eval.mjs", include_str!("fixtures/direct_eval_module.txt"));
+}
+
+/// The frames of eval code say where it was called, or its `sourceURL`. The expected output is Node's.
+#[test]
+fn errors_of_eval_code_say_where_it_is() {
+    fixture_agrees("direct_eval_stacks", include_str!("fixtures/direct_eval_stacks.txt"));
+}
+
+/// A name a function's body declares is another than the one its parameters read. The expected
+/// output is Node's.
+#[test]
+fn parameters_have_a_scope_of_their_own() {
+    fixture_agrees("parameter_scopes", include_str!("fixtures/parameter_scopes.txt"));
+}

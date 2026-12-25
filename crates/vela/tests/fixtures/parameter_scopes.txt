@@ -1,0 +1,13 @@
+pat ["o",5]
+patlet ["o",5,"o"]
+patfn ["o","z","function","o"]
+patarrow ["o",2,"o",{"z":2}]
+args ["o",5,0]
+same 1
+ctor ["o",1]
+evalbody ["o",2,2]
+own "TypeError: Assignment to constant variable."
+own2 "function"
+own3 "TypeError: Assignment to constant variable."
+with "ReferenceError: nofn is not defined"
+with2 "TypeError: fa is not a function"

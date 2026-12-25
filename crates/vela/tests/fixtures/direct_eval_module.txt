@@ -1,0 +1,13 @@
+imports "function/string"
+assignimport "TypeError: Assignment to constant variable."
+live [9,5]
+fixed "TypeError: Assignment to constant variable."
+strict undefined
+var "undefined"
+this "undefined"
+meta "SyntaxError: Cannot use 'import.meta' outside a module"
+f 3
+tl "undefinedundefined"
+defer 1
+/
+stack "Error: x|    at k (eval at <anonymous> (file:///direct_eval.mjs:17:20), <anonymous>:1:21)|    at eval (eval at <anonymous> (file:///direct_eval.mjs:17:20), <anonymous>:1:37)|    at file:///direct_eval.mjs:17:20"

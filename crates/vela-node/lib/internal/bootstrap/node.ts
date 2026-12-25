@@ -29,6 +29,7 @@ import {
   compileScript,
   compileWrapper,
   evalCode as hostEvalCode,
+  evalDirect as hostEvalDirect,
   evalFunction as hostEvalFunction,
   evalGlobal as hostEvalGlobal,
   packageScope,
@@ -1158,6 +1159,13 @@ ObjectDefineProperty(globalThis, '__velaResolveImport', {
 ObjectDefineProperty(globalThis, '__velaEvalCode', {
   __proto__: null,
   value: hostEvalCode,
+  writable: true,
+  enumerable: false,
+  configurable: true,
+});
+ObjectDefineProperty(globalThis, '__velaEvalDirect', {
+  __proto__: null,
+  value: hostEvalDirect,
   writable: true,
   enumerable: false,
   configurable: true,

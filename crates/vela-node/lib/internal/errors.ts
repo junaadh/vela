@@ -202,15 +202,18 @@ class CallSite {
   getFunction() { return undefined; }
   getFunctionName() { return this.#fnName; }
   getMethodName() { return this.#methodName; }
-  getFileName() { return this.#fileName; }
-  getScriptNameOrSourceURL() { return this.#fileName; }
+  // The code of an `eval` is in no file: its frames say where that was called.
+  getFileName() { return this.#isEval ? undefined : this.#fileName; }
+  getScriptNameOrSourceURL() { return this.#isEval ? undefined : this.#fileName; }
   getScriptHash() { return ''; }
   getLineNumber() { return this.#lineNumber; }
   getColumnNumber() { return this.#columnNumber; }
   getEnclosingLineNumber() { return this.#lineNumber; }
   getEnclosingColumnNumber() { return this.#columnNumber; }
   getPosition() { return 0; }
-  getEvalOrigin() { return undefined; }
+  getEvalOrigin() {
+    return this.#isEval ? StringPrototypeSlice(this.#fileName as string, 0, -', <anonymous>'.length) : undefined;
+  }
   isToplevel() { return this.#isToplevel; }
   isEval() { return this.#isEval; }
   isNative() { return false; }

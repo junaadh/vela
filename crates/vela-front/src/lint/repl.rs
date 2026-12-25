@@ -607,18 +607,21 @@ pub fn compile_eval(
 
 /// What a classic script is, for what its declarations do to the global scope.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ScriptKind {
+pub enum ScriptKind<'a> {
     /// A `vm` script: its `let`, `const` and `class` stay visible to the next script.
     Vm(Origin),
     /// Indirect `eval` code (and `Function`'s source): its lexical bindings are its own,
     /// and strict code keeps its `var`s and functions as well.
     IndirectEval,
+    /// The code of a direct `eval`: what is visible where it is called, as the call says it,
+    /// and what kind the objects names are looked up in there are (see [crate::eval]).
+    DirectEval { scope: &'a str, objects: &'a str },
     /// The one function expression `Function` and its kin make, in parentheses: global code
     /// as well. Its body starts at this byte of the text, when that is to be checked.
     Function(Option<u32>, Origin),
 }
 
-impl ScriptKind {
+impl ScriptKind<'_> {
     fn is_global_code(self) -> bool {
         !matches!(self, ScriptKind::Vm(_))
     }
@@ -626,7 +629,7 @@ impl ScriptKind {
     fn origin(self) -> Origin {
         match self {
             ScriptKind::Vm(origin) | ScriptKind::Function(_, origin) => origin,
-            ScriptKind::IndirectEval => Origin::default(),
+            ScriptKind::IndirectEval | ScriptKind::DirectEval { .. } => Origin::default(),
         }
     }
 }
@@ -668,7 +671,7 @@ pub fn compile_eval_script(
     text: &str,
     eval: &EvalLoader,
     wrapper: bool,
-    script: Option<ScriptKind>,
+    script: Option<ScriptKind<'_>>,
     referrer: Option<&Path>,
 ) -> Result<Evaluated> {
     if wrapper && let Some(on_load) = eval.loader.on_load {
@@ -699,7 +702,7 @@ fn compile_again(
     text: &Arc<str>,
     eval: &EvalLoader,
     wrapper: bool,
-    kind: Option<ScriptKind>,
+    kind: Option<ScriptKind<'_>>,
     referrer: Option<&Path>,
 ) -> Result<(Evaluated, bool)> {
     attempts(|attempt, again| compile_now(path, text, eval, wrapper, kind, referrer, attempt, again))
@@ -713,7 +716,7 @@ fn compile_now(
     text: &Arc<str>,
     eval: &EvalLoader,
     wrapper: bool,
-    kind: Option<ScriptKind>,
+    kind: Option<ScriptKind<'_>>,
     referrer: Option<&Path>,
     attempt: Attempt,
     again: &mut Again,
@@ -750,10 +753,15 @@ fn compile_now(
     // A script or eval code, strict or not, may declare a function twice; a module may not.
     let repeats = kind.is_some();
     // Strict indirect eval code keeps every declaration to itself, as module code does.
-    let kind = kind.filter(|kind| !kind.is_global_code() || !crate::has_use_strict_directive(text));
+    let given = match kind {
+        Some(ScriptKind::DirectEval { scope, objects }) => Some(crate::eval::Given::read(scope, objects)),
+        _ => None,
+    };
+    let kind = kind.filter(|kind| given.is_some() || !kind.is_global_code() || !crate::has_use_strict_directive(text));
     let script = kind.is_some();
     let shape = match kind {
         _ if wrapper => Shape::Wrapper { typescript: eval.typescript.get() },
+        _ if let Some(given) = &given => Shape::Direct(given),
         Some(kind) => Shape::Script(crate::desugar::Script { lexical: !kind.is_global_code() }),
         None => Shape::Eval,
     };

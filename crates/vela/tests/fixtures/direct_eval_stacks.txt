@@ -1,0 +1,68 @@
+m
+Error: m
+    at eval (eval at m (/direct_eval_stacks.cjs:3:13), <anonymous>:1:7)
+    at K.m (/direct_eval_stacks.cjs:3:13)
+    at /direct_eval_stacks.cjs:4:22
+s
+Error: s
+    at eval (eval at s (/direct_eval_stacks.cjs:3:60), <anonymous>:1:7)
+    at K.s (/direct_eval_stacks.cjs:3:60)
+    at /direct_eval_stacks.cjs:4:42
+c
+Error: c
+    at eval (eval at K (/direct_eval_stacks.cjs:3:116), <anonymous>:1:7)
+    at new K (/direct_eval_stacks.cjs:3:116)
+    at /direct_eval_stacks.cjs:4:60
+g
+TypeError: Cannot read properties of null (reading 'x')
+    at eval (eval at get g (/direct_eval_stacks.cjs:3:167), <anonymous>:1:6)
+    at get g (/direct_eval_stacks.cjs:3:167)
+    at /direct_eval_stacks.cjs:4:91
+nested
+Error: 1
+    at eval (eval at <anonymous> (eval at <anonymous> (/direct_eval_stacks.cjs:5:19)), <anonymous>:2:8)
+    at eval (eval at <anonymous> (/direct_eval_stacks.cjs:5:19), <anonymous>:1:1)
+    at /direct_eval_stacks.cjs:5:19
+fn
+ReferenceError: undefinedName is not defined
+    at inner (eval at k (/direct_eval_stacks.cjs:6:29), <anonymous>:1:20)
+    at eval (eval at k (/direct_eval_stacks.cjs:6:29), <anonymous>:1:36)
+    at Object.k (/direct_eval_stacks.cjs:6:29)
+cb
+Error: cb
+    at cb (eval at <anonymous> (/direct_eval_stacks.cjs:7:15), <anonymous>:1:33)
+    at Array.forEach (<anonymous>)
+    at eval (eval at <anonymous> (/direct_eval_stacks.cjs:7:15), <anonymous>:1:5)
+call
+TypeError: u is not a function
+    at eval (eval at <anonymous> (/direct_eval_stacks.cjs:8:24), <anonymous>:1:1)
+    at /direct_eval_stacks.cjs:8:24
+    at show (/direct_eval_stacks.cjs:2:40)
+call2
+TypeError: u.v is not a function
+    at eval (eval at <anonymous> (/direct_eval_stacks.cjs:8:71), <anonymous>:1:3)
+    at /direct_eval_stacks.cjs:8:71
+    at show (/direct_eval_stacks.cjs:2:40)
+prop
+TypeError: Cannot read properties of undefined (reading 'v')
+    at eval (eval at <anonymous> (/direct_eval_stacks.cjs:8:116), <anonymous>:1:3)
+    at /direct_eval_stacks.cjs:8:116
+    at show (/direct_eval_stacks.cjs:2:40)
+const
+TypeError: Assignment to constant variable.
+    at eval (eval at <anonymous> (/direct_eval_stacks.cjs:9:29), <anonymous>:2:5)
+    at /direct_eval_stacks.cjs:9:29
+    at show (/direct_eval_stacks.cjs:2:40)
+new
+TypeError: u is not a constructor
+    at eval (eval at <anonymous> (/direct_eval_stacks.cjs:10:25), <anonymous>:1:1)
+    at /direct_eval_stacks.cjs:10:25
+    at show (/direct_eval_stacks.cjs:2:40)
+url
+Error: u
+    at eval (webpack://a/b.js:1:7)
+    at /direct_eval_stacks.cjs:11:16
+    at show (/direct_eval_stacks.cjs:2:40)
+    at eval (eval at <anonymous> (/direct_eval_stacks.cjs:12:9), <anonymous>:1:1)
+true,eval at outer (/direct_eval_stacks.cjs:14:25),,,eval,1
+false,,/direct_eval_stacks.cjs,/direct_eval_stacks.cjs,outer,14

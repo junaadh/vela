@@ -1524,6 +1524,8 @@ declare module 'vela:eval' {
   export function evalCode(code: string, filename?: string): unknown;
   /** Indirect `eval`: global code, a classic script whose `let` and `const` are its own. */
   export function evalGlobal(code: string): unknown;
+  /** The code of a direct `eval`; `scope` and `objects`: what it sees (vela-front's `eval.rs`). */
+  export function evalDirect(code: string, scope: string, objects: string): unknown;
   /** The function `code`, one function expression, makes; undefined if `known` and that text was not given before. */
   export function evalFunction(code: string, known: boolean): unknown;
   /**

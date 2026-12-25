@@ -130,7 +130,7 @@ fn evaluate_script(
     code: &str,
     file: &str,
     wrapper: bool,
-    script: Option<(ScriptKind, Bounds)>,
+    script: Option<(ScriptKind<'_>, Bounds)>,
 ) -> Result<Result<JsValue, Throw>, Box<vela_front::CompileError>> {
     let compiled = compile_script(cx, loader, code, file, wrapper, script.as_ref().map(|(kind, _)| *kind))?;
     vela_vm::note_eval_source(&compiled.file, &compiled.text, Shift::default());
@@ -152,9 +152,9 @@ fn compile_script(
     code: &str,
     file: &str,
     wrapper: bool,
-    kind: Option<ScriptKind>,
+    kind: Option<ScriptKind<'_>>,
 ) -> Result<vela_front::lint::repl::Evaluated, Box<vela_front::CompileError>> {
-    let evaluated = file == EVAL_FILE && asks_caller(code);
+    let evaluated = (file == EVAL_FILE || matches!(kind, Some(ScriptKind::DirectEval { .. }))) && asks_caller(code);
     let referrer = evaluated.then(|| cx.caller_file()).flatten().map(PathBuf::from);
     vela_front::lint::repl::compile_eval_script(Path::new(file), code, loader, wrapper, kind, referrer.as_deref())
 }
@@ -562,7 +562,7 @@ impl Rt {
         };
         *self.runtime_loader.borrow_mut() = loader;
         let made: RefCell<HashMap<String, (vela_vm::Loaded, std::sync::Arc<str>)>> = RefCell::default();
-        let [known, names, hooked, imports, requires, loader, scripts, globals, functions, wrappers, compiler, enabling, directory, flushing] = std::array::from_fn(|_| self.runtime_loader.clone());
+        let [known, names, hooked, imports, requires, loader, scripts, globals, functions, wrappers, compiler, enabling, directory, flushing, direct] = std::array::from_fn(|_| self.runtime_loader.clone());
         let compiled = std::rc::Rc::new(RefCell::new(Scripts::default()));
         let (run, made_functions, keys) = (compiled.clone(), compiled.clone(), compiled.clone());
         self.host
@@ -711,6 +711,14 @@ impl Rt {
                 evaluate_script(cx, &globals.borrow(), &code, EVAL_FILE, false, script).map_err(|error| compile_error(cx, error, None))?
             })
             .expect("evalGlobal registers once")
+            // Direct `eval`: its frames say where it was called, unless the code has a name.
+            .function("evalDirect", move |cx: &mut Cx, code: String, scope: String, objects: String| -> Result<JsValue, Throw> {
+                let file = magic_comment(&code, "sourceURL")
+                    .unwrap_or_else(|| format!("eval at {}, <anonymous>", cx.caller_place().as_deref().unwrap_or("<anonymous>")));
+                let script = Some((ScriptKind::DirectEval { scope: &scope, objects: &objects }, Bounds::default()));
+                evaluate_script(cx, &direct.borrow(), &code, &file, false, script).map_err(|error| compile_error(cx, error, None))?
+            })
+            .expect("evalDirect registers once")
             // `Function` and its kin: `kind` is `function`, `async function*` and so on. The
             // code is one function expression: nothing at the top level that two runs would share.
             .function("evalFunction", move |cx: &mut Cx, kind: String, params: String, body: String| -> Result<JsValue, Throw> {

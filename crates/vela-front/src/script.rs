@@ -23,13 +23,14 @@ use swc_ecma_ast as ast;
 use swc_ecma_visit::{VisitMut, VisitMutWith};
 
 use crate::desugar::{arg, binding, call, declaration, declarator, ident};
+use crate::eval::{Given, Kind, is_directive};
 use crate::with::{named, sequence, text};
 
 /// Rewrites a script's top level. `lexical`: its `let`, `const` and `class` are the
 /// context's as well; eval code's are its own, and what it declares may be deleted. What the
 /// compiler keeps for the former is a run's own, in a block: the code runs more than once.
 pub(crate) fn lower(statements: &mut Vec<ast::Stmt>, lexical: bool) -> Result<(), (Span, Cow<'static, str>)> {
-    declare(statements, lexical)?;
+    declare(statements, &if lexical { Keeps::Nothing } else { Keeps::Lexicals })?;
     if lexical {
         let directives = statements.iter().take_while(|statement| is_directive(statement)).count();
         let stmts = statements.split_off(directives);
@@ -40,13 +41,40 @@ pub(crate) fn lower(statements: &mut Vec<ast::Stmt>, lexical: bool) -> Result<()
     Ok(())
 }
 
-fn is_directive(statement: &ast::Stmt) -> bool {
-    matches!(statement, ast::Stmt::Expr(statement) if matches!(&*statement.expr, ast::Expr::Lit(ast::Lit::Str(_))))
+/// What of its declarations a script keeps to itself.
+pub(crate) enum Keeps<'g> {
+    /// All are the context's.
+    Nothing,
+    /// Its `let`, `const` and `class`: global eval code.
+    Lexicals,
+    /// Those as well, and the others are the function's whose direct `eval` it is: they are
+    /// among the names given, or go to the object of this name. Without one it keeps them.
+    Given(&'g Given, Option<&'g str>),
+    /// Strict eval code.
+    All,
 }
 
-fn declare(statements: &mut Vec<ast::Stmt>, lexical: bool) -> Result<(), (Span, Cow<'static, str>)> {
+/// Has what the top level declares be where `keeps` says.
+pub(crate) fn declare(statements: &mut Vec<ast::Stmt>, keeps: &Keeps<'_>) -> Result<(), (Span, Cow<'static, str>)> {
     let names = Names::of(statements);
     names.check()?;
+    let (given, object) = match keeps {
+        Keeps::Nothing | Keeps::Lexicals | Keeps::All => (None, None),
+        Keeps::Given(given, object) => (Some(*given), *object),
+    };
+    let own = |name: &str| given.is_some_and(|given| given.kind(name) == Some(Kind::Own));
+    let declared = || names.functions.iter().map(|name| &*name.sym).chain(names.vars.iter().map(String::as_str));
+    let twice = || {
+        let vars = crate::desugar::hoisted_names(statements, false);
+        names.functions.iter().any(|made| vars.iter().any(|name| *made.sym == **name))
+    };
+    let inside = matches!(keeps, Keeps::All | Keeps::Given(..));
+    // They stay as they are when nothing of the function's is among them. A `var` that is a
+    // function too would be refused there.
+    if inside && object.is_none() && !declared().any(own) && !twice() {
+        return Ok(());
+    }
+    let lexical = matches!(keeps, Keeps::Nothing);
     let mut functions: Vec<(ast::Ident, Box<ast::Function>)> = Vec::new();
     for statement in std::mem::take(statements) {
         match statement {
@@ -73,6 +101,32 @@ fn declare(statements: &mut Vec<ast::Stmt>, lexical: bool) -> Result<(), (Span, 
     let lexicals = names.lexicals.iter().filter(|_| lexical).map(|name| &*name.sym);
     let declared = [list(lexicals), list(functions.iter().map(|(name, _)| &*name.sym)), list(names.vars.iter().map(String::as_str)), deletable()];
     if !lexical && functions.is_empty() && names.vars.is_empty() || names.is_empty() {
+        return Ok(());
+    }
+    if inside {
+        let new = |name: &&str| !own(name);
+        let vars: Vec<&str> = names.vars.iter().map(String::as_str).filter(new).collect();
+        let made: Vec<&str> = functions.iter().map(|(name, _)| &*name.sym).filter(new).collect();
+        let mut first = Vec::new();
+        if let Some(object) = object
+            && !vars.is_empty()
+        {
+            first.push(call("%eval_declare", [ident(object), list(vars.iter().copied())]));
+        }
+        let kept: Vec<String> = vars.iter().chain(&made).filter(|_| object.is_none()).map(|name| name.to_string()).collect();
+        for (name, function) in functions {
+            let value = Box::new(ast::Expr::Fn(ast::FnExpr { ident: None, function }));
+            first.push(match object {
+                Some(object) if !own(&name.sym) => call("%eval_var", [ident(object), text(&name.sym), named(&name, value)]),
+                _ => write(DUMMY_SP, ast::Pat::Ident(name.clone().into()), named(&name, value)),
+            });
+        }
+        if !first.is_empty() {
+            statements.insert(0, quiet(first));
+        }
+        if !kept.is_empty() {
+            statements.insert(0, crate::desugar::var_temps(kept));
+        }
         return Ok(());
     }
     let mut first = vec![call("%script_declare", declared)];

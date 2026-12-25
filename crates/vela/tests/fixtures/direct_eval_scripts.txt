@@ -1,0 +1,12 @@
+3
+3,4,undefined,true,undefined
+SyntaxError: Identifier 'gl' has already been declared
+5
+5
+3
+true
+function
+SyntaxError: new.target expression is not allowed here
+7 { x: 4 }
+EvalError Code generation from strings disallowed for this context
+[ 1, 3 ]

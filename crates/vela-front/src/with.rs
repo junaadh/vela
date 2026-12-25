@@ -16,6 +16,7 @@ use swc_ecma_visit::{VisitMut, VisitMutWith};
 use crate::desugar::{
     arg, binding, block_body, call, call_at, cond, declaration, declarator, declare_temps, declared_names, ident, lexical_head, param_names, var_temps,
 };
+use crate::eval::{Given, Kind, is_directive, kept_vars};
 use crate::modules::opens_strict;
 
 /// Rewrites the `with` statements of sloppy code in `body`; whether there were any. Strict
@@ -23,6 +24,16 @@ use crate::modules::opens_strict;
 pub(crate) fn lower(body: &mut Vec<ast::ModuleItem>, strict: bool) -> bool {
     let mut finder = Lowering { strict, next: 0, found: false };
     body.visit_mut_with(&mut finder);
+    // A CommonJS module whose `eval`s declare `var`s: its code is a function's.
+    if let Some(vars) = kept_vars(body.iter().map_while(ast::ModuleItem::as_stmt)) {
+        let mut statements: Vec<ast::Stmt> = std::mem::take(body).into_iter().filter_map(ast::ModuleItem::stmt).collect();
+        let mut names = declared_names(&statements, true);
+        names.extend(["exports", "require", "module", "__filename", "__dirname", "arguments"].map(String::from));
+        let temps = Names::inside(vars, Holder::Vars, &mut finder.next).function(names, |names| statements.visit_mut_with(names));
+        declare(&mut statements, temps);
+        *body = statements.into_iter().map(ast::ModuleItem::Stmt).collect();
+        finder.found = true;
+    }
     finder.found
 }
 
@@ -45,11 +56,24 @@ impl VisitMut for Lowering {
     fn visit_mut_function(&mut self, function: &mut ast::Function) {
         let strict = function.body.as_ref().is_some_and(|body| opens_strict(&body.stmts));
         self.within(strict, |this| function.visit_mut_children_with(this));
+        // The names it does not declare may be `var`s of an `eval` in it.
+        if let Some(vars) = function.body.as_ref().and_then(|body| kept_vars(&body.stmts)) {
+            self.found = true;
+            Names::inside(vars, Holder::Vars, &mut self.next).visit_mut_function(function);
+        }
     }
 
     fn visit_mut_arrow_expr(&mut self, arrow: &mut ast::ArrowExpr) {
         let strict = matches!(&*arrow.body, ast::ArrowFunctionBody::FunctionBody(body) if opens_strict(&body.stmts));
         self.within(strict, |this| arrow.visit_mut_children_with(this));
+        let vars = match &*arrow.body {
+            ast::ArrowFunctionBody::FunctionBody(body) => kept_vars(&body.stmts),
+            ast::ArrowFunctionBody::Expr(_) => None,
+        };
+        if let Some(vars) = vars {
+            self.found = true;
+            Names::inside(vars, Holder::Vars, &mut self.next).visit_mut_arrow_expr(arrow);
+        }
     }
 
     fn visit_mut_class(&mut self, class: &mut ast::Class) {
@@ -65,7 +89,7 @@ impl VisitMut for Lowering {
         self.found = true;
         let object = format!("%with{}", self.next);
         self.next += 1;
-        let mut names = Names { object, next: &mut self.next, shadowed: Vec::new(), nested: false, hoisted: Vec::new(), temps: vec![Vec::new()] };
+        let mut names = Names { nested: false, ..Names::inside(object, Holder::With, &mut self.next) };
         let mut body = *with.body;
         body.visit_mut_with(&mut names);
         let made = call_at(with.obj.span(), "%with_object", [with.obj]);
@@ -78,10 +102,22 @@ impl VisitMut for Lowering {
     }
 }
 
-/// Rewrites the names in one `with`'s body.
-struct Names<'n> {
+/// What the object names are looked up on is.
+#[derive(Clone, Copy)]
+pub(crate) enum Holder<'g> {
+    /// A `with`'s: `this` for the functions called by their names alone.
+    With,
+    /// The one a function keeps the `var`s of its `eval`s in.
+    Vars,
+    /// The one with what eval code is given, which has those names for sure.
+    Given(&'g Given),
+}
+
+/// Rewrites the names in one `with`'s body, or another code whose names an object may have.
+pub(crate) struct Names<'n> {
     /// The `const` that holds the object.
     object: String,
+    holder: Holder<'n>,
     next: &'n mut u32,
     /// The names the scopes between the `with` and here bind, innermost last.
     shadowed: Vec<Vec<String>>,
@@ -93,10 +129,21 @@ struct Names<'n> {
     temps: Vec<Vec<String>>,
 }
 
+impl<'n> Names<'n> {
+    /// For code whose `var`s are its own.
+    pub(crate) fn inside(object: String, holder: Holder<'n>, next: &'n mut u32) -> Self {
+        Names { object, holder, next, shadowed: Vec::new(), nested: true, hoisted: Vec::new(), temps: vec![Vec::new()] }
+    }
+}
+
 impl Names<'_> {
     /// Whether the object is asked for `name`.
     fn asks(&self, name: &ast::Ident) -> bool {
-        !name.sym.starts_with('%') && !self.shadowed.iter().any(|scope| scope.iter().any(|shadow| *shadow == *name.sym))
+        let known = match self.holder {
+            Holder::Given(given) => given.kind(&name.sym).is_some(),
+            Holder::With | Holder::Vars => !name.sym.starts_with('%'),
+        };
+        known && !self.shadowed.iter().any(|scope| scope.iter().any(|shadow| *shadow == *name.sym))
     }
 
     /// The name `expr` is, if the object is asked for it.
@@ -114,7 +161,7 @@ impl Names<'_> {
     }
 
     /// `visit` in a function of its own; the temporaries it needs.
-    fn function(&mut self, names: Vec<String>, visit: impl FnOnce(&mut Self)) -> Vec<String> {
+    pub(crate) fn function(&mut self, names: Vec<String>, visit: impl FnOnce(&mut Self)) -> Vec<String> {
         let nested = std::mem::replace(&mut self.nested, true);
         self.temps.push(Vec::new());
         self.scoped(names, visit);
@@ -147,6 +194,9 @@ impl Names<'_> {
     /// `has(name) ? object.name : name`, each as `make` has it.
     fn either(&self, name: &ast::Ident, make: impl Fn(Box<ast::Expr>) -> ast::Expr) -> ast::Expr {
         let own = make(Box::new(ast::Expr::Member(self.member(name))));
+        if let Holder::Given(_) = self.holder {
+            return own;
+        }
         *cond(self.has(name), Box::new(own), Box::new(make(Box::new(ast::Expr::Ident(name.clone())))))
     }
 
@@ -168,12 +218,19 @@ impl Names<'_> {
     /// `name = held`.
     fn store(&self, span: Span, name: &ast::Ident, held: &str) -> Box<ast::Expr> {
         let own = assign(span, ast::Expr::Member(self.member(name)), ident(held));
+        if let Holder::Given(_) = self.holder {
+            return own;
+        }
         cond(self.has(name), own, assign(span, ast::Expr::Ident(name.clone()), ident(held)))
     }
 
     /// `name op= value`. As in V8, the object is asked again for each read and write, and
     /// for a write after the value is there.
     fn write(&mut self, span: Span, op: ast::AssignOp, name: &ast::Ident, value: Box<ast::Expr>) -> ast::Expr {
+        if let Holder::Given(_) = self.holder {
+            let left = ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(self.member(name)));
+            return ast::Expr::Assign(ast::AssignExpr { span, op, left, right: named(name, value) });
+        }
         let held = self.temp();
         let store = self.store(span, name, &held);
         let Some(op) = op.to_update() else {
@@ -190,11 +247,28 @@ impl Names<'_> {
 
     /// `name++` and the like.
     fn update(&mut self, update: &ast::UpdateExpr, name: &ast::Ident) -> ast::Expr {
+        if let Holder::Given(_) = self.holder {
+            return ast::Expr::Update(ast::UpdateExpr { arg: Box::new(ast::Expr::Member(self.member(name))), ..update.clone() });
+        }
         let (held, old) = (self.temp(), self.temp());
         let span = update.span;
         let read = set(&held, Box::new(self.either(name, |place| *place)));
         let step = set(&old, Box::new(ast::Expr::Update(ast::UpdateExpr { arg: ident(&held), ..update.clone() })));
         sequence(span, vec![read, step, self.store(span, name, &held), ident(&old)])
+    }
+
+    /// `delete name` in eval code, for a name it is given: only the `var` of another `eval`, or
+    /// what a `with` has, goes.
+    fn delete_given(&self, given: &Given, span: Span, name: &ast::Ident) -> ast::Expr {
+        let mut value = Box::new(ast::Expr::Lit(ast::Lit::Bool(ast::Bool { span, value: false })));
+        if given.kind(&name.sym) == Some(Kind::Outside) {
+            for object in given.objects().collect::<Vec<_>>().into_iter().rev() {
+                let member = ast::MemberExpr { span, obj: ident(&object), prop: ast::MemberProp::Ident(ast::IdentName::new(name.sym.clone(), name.span)) };
+                let gone = ast::Expr::Unary(ast::UnaryExpr { span, op: ast::UnaryOp::Delete, arg: Box::new(ast::Expr::Member(member)) });
+                value = cond(call("%with_has", [ident(&object), text(&name.sym)]), Box::new(gone), value);
+            }
+        }
+        *value
     }
 
     /// `var` declarations of the function around the `with`: their names, and the writes.
@@ -268,13 +342,31 @@ impl VisitMut for Names<'_> {
             }
             // `f(x)`: the object is `this` when it has `f`. A direct `eval` stays one.
             ast::Expr::Call(called) => {
+                // An `eval` here looks names up on the object as well (see [crate::eval]).
+                if let ast::Callee::Expr(callee) = &called.callee
+                    && matches!(&**callee, ast::Expr::Ident(name) if name.sym == "%scope_objects")
+                {
+                    let with = match self.holder {
+                        Holder::With => true,
+                        Holder::Vars => false,
+                        Holder::Given(_) => return,
+                    };
+                    let with = Box::new(ast::Expr::Lit(ast::Lit::Bool(ast::Bool { span: DUMMY_SP, value: with })));
+                    called.args.extend([arg(ident(&self.object)), arg(with)]);
+                    return;
+                }
                 if let ast::Callee::Expr(callee) = &called.callee
                     && let Some(name) = self.asked(callee)
                     && name.sym != "eval"
                 {
-                    let found = self.temp();
-                    let function = cond(set(&found, self.has(&name)), Box::new(ast::Expr::Member(self.member(&name))), Box::new(ast::Expr::Ident(name)));
-                    let this = cond(ident(&found), ident(&self.object), ident("undefined"));
+                    let (function, this) = if let Holder::With = self.holder {
+                        let found = self.temp();
+                        let own = Box::new(ast::Expr::Member(self.member(&name)));
+                        let function = cond(set(&found, self.has(&name)), own, Box::new(ast::Expr::Ident(name)));
+                        (function, cond(ident(&found), ident(&self.object), ident("undefined")))
+                    } else {
+                        (Box::new(self.either(&name, |place| *place)), Box::new(void()))
+                    };
                     called.args.visit_mut_with(self);
                     let args = [arg(function), arg(this)].into_iter().chain(std::mem::take(&mut called.args)).collect();
                     called.callee = ast::Callee::Expr(ident("%with_call"));
@@ -293,6 +385,10 @@ impl VisitMut for Names<'_> {
             ast::Expr::Unary(unary) if matches!(unary.op, ast::UnaryOp::TypeOf | ast::UnaryOp::Delete) => {
                 if let Some(name) = self.asked(&unary.arg) {
                     let (span, op) = (unary.span, unary.op);
+                    if let (Holder::Given(given), ast::UnaryOp::Delete) = (self.holder, op) {
+                        *expr = self.delete_given(given, span, &name);
+                        return;
+                    }
                     *expr = self.either(&name, |arg| ast::Expr::Unary(ast::UnaryExpr { span, op, arg }));
                     return;
                 }
@@ -379,9 +475,13 @@ impl VisitMut for Names<'_> {
 
     fn visit_mut_function(&mut self, function: &mut ast::Function) {
         let mut names = param_names(function.params.iter().map(|param| &param.pat));
-        names.extend(function.body.iter().flat_map(|body| declared_names(&body.stmts, true)));
         names.push("arguments".into());
-        let temps = self.function(names, |this| function.visit_mut_children_with(this));
+        let temps = self.function(names, |this| {
+            function.params.visit_mut_with(this);
+            // What the body declares, the parameters do not see.
+            let names = function.body.iter().flat_map(|body| declared_names(&body.stmts, true)).collect();
+            this.scoped(names, |this| function.body.visit_mut_with(this));
+        });
         if let Some(body) = &mut function.body {
             declare(&mut body.stmts, temps);
         }
@@ -401,11 +501,14 @@ impl VisitMut for Names<'_> {
     }
 
     fn visit_mut_arrow_expr(&mut self, arrow: &mut ast::ArrowExpr) {
-        let mut names = param_names(arrow.params.iter());
-        if let ast::ArrowFunctionBody::FunctionBody(body) = &*arrow.body {
-            names.extend(declared_names(&body.stmts, true));
-        }
-        let temps = self.function(names, |this| arrow.visit_mut_children_with(this));
+        let temps = self.function(param_names(arrow.params.iter()), |this| {
+            arrow.params.visit_mut_with(this);
+            let names = match &*arrow.body {
+                ast::ArrowFunctionBody::FunctionBody(body) => declared_names(&body.stmts, true),
+                ast::ArrowFunctionBody::Expr(_) => Vec::new(),
+            };
+            this.scoped(names, |this| arrow.body.visit_mut_with(this));
+        });
         if !temps.is_empty() {
             declare(block_body(arrow), temps);
         }
@@ -470,19 +573,35 @@ impl VisitMut for Names<'_> {
     }
 }
 
+/// The name the program calls, when `callee` may be a property of an object of the compiler's.
+pub(crate) fn called_name(callee: &ast::Expr) -> Option<&str> {
+    match callee {
+        ast::Expr::Cond(either) => match &*either.cons {
+            ast::Expr::Member(ast::MemberExpr { obj, prop: ast::MemberProp::Ident(name), .. }) => {
+                matches!(&**obj, ast::Expr::Ident(object) if object.sym.starts_with('%')).then_some(&*name.sym)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `void 0`: a program may have an `undefined` of its own.
+fn void() -> ast::Expr {
+    let zero = Box::new(ast::Expr::Lit(ast::Lit::Num(ast::Number { span: DUMMY_SP, value: 0.0, raw: None })));
+    ast::Expr::Unary(ast::UnaryExpr { span: DUMMY_SP, op: ast::UnaryOp::Void, arg: zero })
+}
+
 fn empty() -> ast::Stmt {
     ast::Stmt::Empty(ast::EmptyStmt { span: DUMMY_SP })
 }
 
 /// Declares `temps` in a function's body, after its directives.
-fn declare(body: &mut Vec<ast::Stmt>, temps: Vec<String>) {
+pub(crate) fn declare(body: &mut Vec<ast::Stmt>, temps: Vec<String>) {
     if temps.is_empty() {
         return;
     }
-    let directive = |statement: &ast::Stmt| {
-        matches!(statement, ast::Stmt::Expr(statement) if matches!(&*statement.expr, ast::Expr::Lit(ast::Lit::Str(_))))
-    };
-    let at = body.iter().position(|statement| !directive(statement)).unwrap_or(body.len());
+    let at = body.iter().position(|statement| !is_directive(statement)).unwrap_or(body.len());
     body.insert(at, var_temps(temps));
 }
 

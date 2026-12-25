@@ -1533,6 +1533,11 @@ impl Cx<'_> {
         self.vm.caller_file(self.program)
     }
 
+    /// Where the innermost code of the program's is, the way a stack trace says it.
+    pub fn caller_place(&self) -> Option<String> {
+        self.vm.caller_place(self.program)
+    }
+
     /// Loads a dynamically compiled IR module onto this VM and runs its `@init` entry
     /// function, returning its completion value. `late` has the code of the functions that
     /// are stubs in `module`, each compiled when it is first called; `shares` is what modules

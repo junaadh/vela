@@ -19,6 +19,7 @@ mod jsdoc;
 mod late;
 mod packages;
 mod desugar;
+mod eval;
 mod script;
 mod wording;
 mod with;
@@ -201,7 +202,7 @@ pub const IMPORT_EVAL: &str = "<import>.mjs";
 /// The same, for the program's main file, when others are loaded before it.
 pub const ENTRY_EVAL: &str = "<entry>.mjs";
 /// What the host module `vela:eval` has.
-pub const EVAL_EXPORTS: [&str; 19] = [
+pub const EVAL_EXPORTS: [&str; 20] = [
     "cacheKey",
     "commonjsNames",
     "compileCacheDirectory",
@@ -210,6 +211,7 @@ pub const EVAL_EXPORTS: [&str; 19] = [
     "compileWrapper",
     "enableCompileCache",
     "evalCode",
+    "evalDirect",
     "evalFunction",
     "evalGlobal",
     "evalHooked",
@@ -318,7 +320,7 @@ type Result<T> = std::result::Result<T, Box<CompileError>>;
 
 /// What text given to [Sources::parse_as] is.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Shape {
+enum Shape<'a> {
     /// A file, read as its extension and package say.
     File,
     /// A module whose format hooks gave, whatever its name.
@@ -329,6 +331,8 @@ enum Shape {
     Eval,
     /// A classic script (`vm` and `runInThisContext`): parsed sloppily, not as a module.
     Script(desugar::Script),
+    /// The code of a direct `eval`, and what its caller gives it.
+    Direct(&'a eval::Given),
     /// The body of the function Node runs a CommonJS module in, which is the module's one
     /// statement.
     Wrapper { typescript: bool },
@@ -384,6 +388,8 @@ struct Source {
     script: bool,
     /// Text compiled as the program runs, perhaps inside a `vm` context.
     evaluated: bool,
+    /// The code of a direct `eval`.
+    direct: bool,
     /// Tells it from other text by the same name: evaluated code, each time it is, and a
     /// CommonJS module that changed before it was loaded again.
     mark: u64,
@@ -394,11 +400,11 @@ struct Source {
 }
 
 /// [Source::mark] of `text`.
-fn mark(shape: Shape, text: &str) -> u64 {
+fn mark(shape: Shape<'_>, text: &str) -> u64 {
     static EVALUATED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     match shape {
         Shape::Host => 0,
-        Shape::Eval | Shape::Script(_) => EVALUATED.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        Shape::Eval | Shape::Script(_) | Shape::Direct(_) => EVALUATED.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         // The same for the same text, as the code kept on disk has it.
         Shape::File | Shape::Wrapper { .. } | Shape::Given(_) => std::hash::BuildHasher::hash_one(&rustc_hash::FxBuildHasher, text),
     }
@@ -481,13 +487,14 @@ impl Sources {
 
     fn parse_as(
         &mut self,
-        shape: Shape,
+        shape: Shape<'_>,
         path: &Path,
         content: Arc<str>,
         lint: Option<target::Target>,
         iteration: bool,
     ) -> Result<Source> {
         let given = if let Shape::Given(format) = shape { Some(format) } else { None };
+        let direct = if let Shape::Direct(given) = shape { Some(given) } else { None };
         let json = given == Some(hooked::Format::Json) || shape == Shape::File && path.extension().is_some_and(|extension| extension == "json");
         // A native addon arrives as its module's text (`modules::addon_module`).
         let addon = shape == Shape::File && path.extension().is_some_and(|extension| extension == "node");
@@ -506,6 +513,8 @@ impl Sources {
         let syntax = match path.extension().and_then(|ext| ext.to_str()) {
             Some("tsx") if shape == (Shape::Wrapper { typescript: true }) => Syntax::Typescript(swc_ecma_parser::TsSyntax { tsx: true, ..ts }),
             _ if shape == (Shape::Wrapper { typescript: true }) => Syntax::Typescript(ts),
+            // Whether `super` is legal there, its caller says (see [modules::early_error]).
+            _ if direct.is_some() => Syntax::Es(swc_ecma_parser::EsSyntax { allow_super_outside_method: true, ..es }),
             _ if matches!(shape, Shape::Eval | Shape::Script(_) | Shape::Wrapper { .. }) => Syntax::Es(es),
             Some("tsx") if given.is_some_and(hooked::Format::typescript) => Syntax::Typescript(swc_ecma_parser::TsSyntax { tsx: true, ..ts }),
             _ if given.is_some_and(hooked::Format::typescript) => Syntax::Typescript(ts),
@@ -534,7 +543,7 @@ impl Sources {
             origin: Origin::default(),
             typescript,
             // Code compiled as the program runs is linked with the prelude anyway.
-            wants_prelude: matches!(shape, Shape::Eval | Shape::Script(_) | Shape::Wrapper { .. }) || mentions_prelude(&text),
+            wants_prelude: matches!(shape, Shape::Eval | Shape::Script(_) | Shape::Direct(_) | Shape::Wrapper { .. }) || mentions_prelude(&text),
             mark: mark(shape, &text),
             text,
             json,
@@ -552,7 +561,8 @@ impl Sources {
             sloppy: false,
             directive: None,
             script: false,
-            evaluated: matches!(shape, Shape::Eval | Shape::Script(_)),
+            evaluated: matches!(shape, Shape::Eval | Shape::Script(_) | Shape::Direct(_)),
+            direct: direct.is_some(),
             host: shape == Shape::Host,
             native: shape == Shape::Host && native_module(&path.to_string_lossy()),
         };
@@ -634,6 +644,9 @@ impl Sources {
                 Some(&comments),
                 &mut errors,
             )?;
+            if direct.is_some_and(eval::Given::new_target) {
+                errors.retain(|error| !matches!(error.kind(), swc_ecma_parser::error::SyntaxError::InvalidNewTarget));
+            }
             match first_script_error(errors, &script.body) {
                 Some(error) => Err(error),
                 None => Ok(ast::Module {
@@ -648,7 +661,7 @@ impl Sources {
         let mut detected_commonjs = false;
         // Parsed by swc as a script, whose strict mode it does not check.
         let parsed_script = matches!(shape, Shape::Wrapper { .. })
-            || matches!(shape, Shape::Script(_))
+            || matches!(shape, Shape::Script(_) | Shape::Direct(_))
             || (!typescript && matches!(kind, modules::Kind::CommonJs | modules::Kind::Detect));
         let parsed = match kind {
             _ if matches!(shape, Shape::Wrapper { .. }) => {
@@ -660,7 +673,7 @@ impl Sources {
                 source.redeclares = modules::redeclares_wrapper(&script.body) && as_module().is_ok();
                 modules::wrapped(script)
             }
-            _ if matches!(shape, Shape::Script(_)) => as_script().map_err(parse_error)?,
+            _ if matches!(shape, Shape::Script(_) | Shape::Direct(_)) => as_script().map_err(parse_error)?,
             modules::Kind::CommonJs if !typescript => as_commonjs().map_err(parse_error)?,
             modules::Kind::Detect if !typescript => match as_commonjs() {
                 Ok(script) => match Some(()).filter(|()| modules::redeclares_wrapper(&script.body)).and_then(|()| as_module().ok()) {
@@ -702,12 +715,16 @@ impl Sources {
         }
         source.directive = modules::file_directive(&parsed.body, matches!(shape, Shape::Wrapper { .. }));
         // Only a script or CommonJS code is not strict from the start.
-        let strict = !(parsed_script && (!matches!(shape, Shape::File | Shape::Given(_)) || source.commonjs)) || source.directive.is_some();
-        let in_method = matches!(shape, Shape::Script(script) if script.lexical);
+        let strict = !(parsed_script && (!matches!(shape, Shape::File | Shape::Given(_)) || source.commonjs))
+            || source.directive.is_some()
+            || direct.is_some_and(eval::Given::strict);
+        // The compiler knows no caller of a `vm` script's.
+        let lexical = matches!(shape, Shape::Script(script) if script.lexical);
+        let supers = direct.map_or((lexical, lexical), eval::Given::supers);
         if !json
             && !addon
             && shape != Shape::Host
-            && let Some(modules::Early { span, message, report }) = modules::early_error(&parsed.body, strict, typescript, in_method)
+            && let Some(modules::Early { span, message, report }) = modules::early_error(&parsed.body, strict, typescript, supers)
         {
             let Some(report) = report else { return Err(source.error(Some(span), format!("SyntaxError: {message}"))) };
             let mut error = source.error(Some(span), report);
@@ -720,8 +737,8 @@ impl Sources {
         }
         // A function wrapper's and a classic script's code is sloppy unless it says
         // otherwise.
-        if matches!(shape, Shape::Wrapper { .. } | Shape::Script(_)) {
-            source.sloppy = source.directive.is_none();
+        if matches!(shape, Shape::Wrapper { .. } | Shape::Script(_) | Shape::Direct(_)) {
+            source.sloppy = !strict;
         }
         if source.commonjs {
             // Its `require` throws an `Error` for an unknown specifier.
@@ -869,13 +886,23 @@ impl Sources {
         if source.name.starts_with("host:") {
             desugar::lazy_primordials(&mut body);
         }
+        if special.evals && shape != Shape::Host && !json {
+            let top = match shape {
+                Shape::Direct(given) => eval::Top::Eval(given),
+                Shape::Script(script) => eval::Top::Script { lexical: script.lexical },
+                _ if source.commonjs => eval::Top::CommonJs,
+                _ => eval::Top::Module,
+            };
+            source.new_target |= eval::calls(&mut body, top, !source.sloppy, &source.map);
+            source.wants_prelude = true;
+        }
         source.wants_prelude |= with::lower(&mut body, !source.sloppy);
         let script = match shape {
             Shape::Script(script) => Some(script),
             _ => None,
         };
         source.script = script.is_some();
-        let desugared = desugar::patterns(&mut body, iteration, !source.sloppy, script)
+        let desugared = desugar::patterns(&mut body, iteration, !source.sloppy, script, direct)
             .map_err(|(span, message)| source.error(Some(span), message))?;
         source.lengths = desugared.lengths;
         // `for...of`, generators and async functions need the prelude's helpers too.
@@ -912,10 +939,10 @@ impl Source {
         jsdoc::apply(&mut module, &comments);
         let mut body = module.body;
         with::lower(&mut body, !sloppy);
-        desugar::patterns(&mut body, true, !sloppy, None).map_err(|(span, message)| self.error(Some(span), message))?;
-        // What linking rewrites in a file read this way: direct `eval` of a literal.
+        desugar::patterns(&mut body, true, !sloppy, None, None).map_err(|(span, message)| self.error(Some(span), message))?;
+        // What linking rewrites in a file read this way.
         if self.dynamic {
-            modules::dynamic_imports(&mut body, &self.map);
+            modules::dynamic_imports(&mut body);
         }
         Ok(body)
     }
@@ -1750,6 +1777,13 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%super_set", "superSetGlobal"),
     ("%with_object", "withObject"),
     ("%with_target", "withTarget"),
+    ("%eval_vars", "evalVars"),
+    ("%eval_declare", "evalDeclare"),
+    ("%eval_var", "evalVar"),
+    ("%eval_scope", "evalScope"),
+    ("%eval_given", "evalGiven"),
+    ("%eval_object", "evalObject"),
+    ("%scope_objects", "scopeObjects"),
 ];
 
 fn mentions_prelude(text: &str) -> bool {
@@ -3126,7 +3160,7 @@ impl Compiler<'_> {
         let id = format!("{}{}", self.id_prefix, self.next_module);
         self.next_module += 1;
         let dynamic = if source.dynamic {
-            modules::dynamic_imports(&mut source.body, &source.map)
+            modules::dynamic_imports(&mut source.body)
         } else {
             modules::Dynamic::default()
         };
@@ -5292,7 +5326,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             added: part == Part::Added,
         };
         // What a script declares, another may change.
-        if !source.uses.evals && !source.script && !source.evaluated {
+        if !source.script && !source.evaluated {
             let functions = source.body.iter().filter_map(|item| match item {
                 ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Fn(declaration))) => {
                     matches!(symbols.get(declaration.ident.sym.as_str()), Some(Callee::Local(_))).then_some(declaration)
@@ -5334,7 +5368,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         };
         self.module.functions.extend(compile_function(
             init,
-            "<module>".into(),
+            if source.direct { "eval" } else { "<module>" }.into(),
             meta,
             &context,
             None,
@@ -6268,6 +6302,8 @@ enum Declared {
     Function,
     /// One that has, which reads variables.
     Reader,
+    /// A function expression's own name, which sloppy code assigns in vain.
+    OwnName,
 }
 
 /// Module-level bindings by name.
@@ -7231,7 +7267,7 @@ impl<'a> Builder<'a> {
 
     /// Records local `slot`'s source name, unless the program cannot write it.
     fn name_slot(&mut self, slot: u32, name: &str) {
-        if name.starts_with('%') {
+        if name.starts_with('%') && !eval::holds_names(name) {
             return;
         }
         let slot = slot as usize;
@@ -7244,7 +7280,7 @@ impl<'a> Builder<'a> {
     fn name_global(&mut self, slot: u32, name: &str) {
         let source = &self.context.source.name;
         let library = self.context.prelude || ["node:", "vela:", "host:"].iter().any(|scheme| source.starts_with(scheme));
-        if !library && !name.starts_with('%') && !self.global_names.iter().any(|&(known, _)| known == slot) {
+        if !library && (!name.starts_with('%') || eval::holds_names(name)) && !self.global_names.iter().any(|&(known, _)| known == slot) {
             self.global_names.push((slot, name.to_string()));
         }
     }
@@ -7682,7 +7718,7 @@ impl<'a> Builder<'a> {
         let mut declared = HashSet::new();
         // Those a call may be lowered as the body of.
         let mut small: Vec<pure::Candidate> = Vec::new();
-        let fixed = |name: &str| !self.context.source.uses.evals && !self.context.source.uses.assigned.contains(name);
+        let fixed = |name: &str| !self.context.source.uses.assigned.contains(name);
         for statement in statements {
             match statement {
                 ast::Stmt::Decl(ast::Decl::Var(declaration))
@@ -7843,7 +7879,7 @@ impl<'a> Builder<'a> {
                 typed: None,
                 global: false,
                 id: 0,
-                kind: Declared::Plain,
+                kind: Declared::OwnName,
             },
         );
         self.scopes.push(scope);
@@ -12455,7 +12491,8 @@ impl<'a> Builder<'a> {
             }
             // The prelude's iterator helpers, called with `this` undefined.
             "%iterable" | "%get_iterator" | "%arguments_object" | "%mapped_arguments" | "%arguments_view" | "%sync_parameter" | "%with_object"
-            | "%with_target" | "%script_declare" | "%script_function" | "%script_vars" | "%script_let" => {
+            | "%with_target" | "%eval_vars" | "%eval_declare" | "%eval_var" | "%eval_scope" | "%eval_given" | "%eval_object" | "%scope_objects"
+            | "%script_declare" | "%script_function" | "%script_vars" | "%script_let" => {
                 let (op, _) = self.read(name)?;
                 let callee = self.value(op, Type::Value).reg;
                 let this = self.value(Op::Undefined, Type::Value).reg;
@@ -12533,8 +12570,16 @@ impl<'a> Builder<'a> {
                 let [callee, this, rest @ ..] = args else {
                     return Err(self.error(name, "__vela_call needs a function and a receiver"));
                 };
-                let callee = self.expr(&callee.expr)?.reg;
+                let written = with::called_name(&callee.expr);
+                let mut callee = self.expr(&callee.expr)?.reg;
                 let this = self.expr(&this.expr)?.reg;
+                // An error about it says what the program wrote.
+                if let Some(name) = written {
+                    let slot = self.hidden_binding("%called");
+                    self.name_slot(slot, name);
+                    self.emit(Op::LocalInit(slot, callee));
+                    callee = self.emit(Op::LocalGet(slot));
+                }
                 self.call_with_this(callee, this, rest)
             }
             "__vela_native" => {
@@ -12905,7 +12950,9 @@ impl<'a> Builder<'a> {
                 }
                 // The prelude's own binding is fixed; the global object's property is not.
                 Some(binding) if !binding.mutable && !(binding.global && self.live_global(name.sym.as_str())) => {
-                    self.fail_at_runtime("assignConst", &name.sym);
+                    if binding.kind != Declared::OwnName || !self.meta.sloppy {
+                        self.fail_at_runtime("assignConst", &name.sym);
+                    }
                     value
                 }
                 Some(_) => self.store(name.sym.as_str(), value, false),
