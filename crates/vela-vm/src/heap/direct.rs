@@ -56,6 +56,7 @@ pub(crate) enum Direct {
     LocaleCompare,
     CharAt,
     CharCodeAt,
+    CodePointAt,
     ToLowerCase,
     ToUpperCase,
     MapGet,
@@ -440,7 +441,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 291] = [
+const ALL: [Direct; 292] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -454,6 +455,7 @@ const ALL: [Direct; 291] = [
     Direct::EndsWith,
     Direct::CharAt,
     Direct::CharCodeAt,
+    Direct::CodePointAt,
     Direct::ToLowerCase,
     Direct::ToUpperCase,
     Direct::MapGet,
@@ -777,7 +779,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     240 241 242 243 244 245 246 247 248 249 250 251 252 253 254
     255 256 257 258 259 260 261
     262 263 264 265 266 267 268 269 270 271 272 273 274 275 276 277 278
-    279 280 281 282 283 284 285 286 287 288 289 290
+    279 280 281 282 283 284 285 286 287 288 289 290 291
 );
 
 /// `args` as the fields of a `Date`, when they are all numbers.
@@ -1304,7 +1306,7 @@ impl Heap {
                 (V::Str(_), V::Str(_), V::Undefined, V::Undefined) => Some(self.collate(pool, target, arg(0), 0)?),
                 _ => None,
             },
-            Direct::CharAt | Direct::CharCodeAt => {
+            Direct::CharAt | Direct::CharCodeAt | Direct::CodePointAt => {
                 let at = match arg(0).unpack() {
                     V::Num(n) => if n.is_nan() { 0.0 } else { n.trunc() },
                     V::Undefined => 0.0,
@@ -1315,6 +1317,12 @@ impl Heap {
                 };
                 let unit = if at >= 0.0 { units(pool, self, text).get(at as usize) } else { None };
                 Some(match (direct, unit) {
+                    (Direct::CodePointAt, None) => Val::UNDEFINED,
+                    (Direct::CodePointAt, Some(first @ 0xd800..=0xdbff)) => {
+                        let second = units(pool, self, text).get(at as usize + 1).filter(|second| (0xdc00..=0xdfff).contains(second));
+                        let pair = |second: u16| 0x10000 + (i32::from(first) - 0xd800) * 0x400 + (i32::from(second) - 0xdc00);
+                        Val::int(second.map_or(first.into(), pair))
+                    }
                     (Direct::CharAt, Some(_)) => self.substring(pool, text, at as usize, at as usize + 1)?,
                     (Direct::CharAt, None) => Val::str(crate::value::EMPTY),
                     (_, unit) => Val::num(unit.map_or(f64::NAN, f64::from)),

@@ -119,6 +119,7 @@ const directFunctions: unknown[] = [
   String.prototype.endsWith,
   String.prototype.charAt,
   String.prototype.charCodeAt,
+  String.prototype.codePointAt,
   String.prototype.toLowerCase,
   String.prototype.toUpperCase,
   Map.prototype.get,

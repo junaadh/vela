@@ -1,0 +1,33 @@
+[
+  undefined, 97,
+  128512,    56832,
+  98,        55357,
+  99,        56832,
+  55357,     undefined,
+  undefined, undefined
+]
+97
+97
+97
+97
+128512
+97
+128512
+128512
+undefined
+undefined
+undefined
+asked
+56832
+98
+TypeError: Cannot convert a BigInt value to a number     at String.codePointAt (<anonymous>)
+TypeError: Cannot convert a Symbol value to a number     at String.codePointAt (<anonymous>)
+97
+50
+to string
+121
+TypeError: String.prototype.codePointAt called on null or undefined     at codePointAt (<anonymous>)
+113
+128512 128512
+codePointAt 1 function codePointAt() { [native code] }
+mine 0

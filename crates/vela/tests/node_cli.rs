@@ -114,6 +114,13 @@ fn strict_code_in_a_sloppy_file_stays_strict() {
     }
 }
 
+/// The VM does `codePointAt` itself, and leaves the rest to the prelude. The expected output is
+/// Node's.
+#[test]
+fn code_point_at_is_nodes() {
+    fixture_agrees("code_point_at", include_str!("fixtures/code_point_at.txt"));
+}
+
 /// `"use strict"` after a `#!` line or another directive makes the file strict, small and so large
 /// that its functions are compiled from their text as they are called (prisma's command, whose
 /// `eval` then found no `%callee`). The expected output is Node's.

@@ -1,0 +1,14 @@
+const [high, low] = [String.fromCharCode(0xd83d), String.fromCharCode(0xde00)];
+const s = 'a' + high + low + 'b' + high + 'c' + low + high;
+const say = (f) => { try { console.log(f()); } catch (e) { console.log(e.name + ': ' + e.message, e.stack.split('\n')[1].replace(/\(.*[/]/, '(')); } };
+console.log([...Array(12).keys()].map((i) => s.codePointAt(i - 1)));
+for (const i of [undefined, null, NaN, -0, 1.9, -0.5, '1', true, 1e300, -Infinity, Infinity, { valueOf() { console.log('asked'); return 2; } }, [3], 2n, Symbol('x')]) say(() => s.codePointAt(i));
+say(() => s.codePointAt());
+say(() => String.prototype.codePointAt.call(123, 1));
+say(() => String.prototype.codePointAt.call({ toString() { console.log('to string'); return 'xy'; } }, 1));
+say(() => String.prototype.codePointAt.call(null, 0));
+say(() => new String('q').codePointAt(0));
+console.log(('ab' + s).slice(1).codePointAt(2), ('x'.repeat(50) + high + low).codePointAt(50));
+console.log(String.prototype.codePointAt.name, String.prototype.codePointAt.length, String(String.prototype.codePointAt));
+String.prototype.codePointAt = function (i) { return 'mine ' + i; };
+console.log('a'.codePointAt(0));
