@@ -1027,14 +1027,14 @@ impl Writer<'_> {
                 self.bufs.stack.push(value);
                 self.bufs.out.byte(b'[');
                 for (i, &item) in heap.elements(index).iter().enumerate() {
-                    if item == Val::HOLE || self.bufs.out.len() > self.most {
+                    if item == Val::HOLE && heap.proto_indices || self.bufs.out.len() > self.most {
                         return None;
                     }
                     if i != 0 {
                         self.bufs.out.byte(b',');
                     }
                     self.line();
-                    if item == Val::UNDEFINED {
+                    if item == Val::UNDEFINED || item == Val::HOLE {
                         self.bufs.out.bytes(b"null");
                     } else {
                         self.value(item)?;

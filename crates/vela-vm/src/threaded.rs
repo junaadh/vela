@@ -3074,7 +3074,7 @@ handler! {
         check!(dst, key, obj);
         let pool = cx.program.pool();
         let (target, mut key) = (r!(obj), r!(key));
-        if let Some(found) = cx.vm.heap.quick_has(target, key) {
+        if let Some(found) = cx.vm.heap.has_index(target, key).or_else(|| cx.vm.heap.quick_has(target, key)) {
             w!(dst, Val::bool(found));
             next!(pc + 1)
         }

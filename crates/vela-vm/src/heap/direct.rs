@@ -3029,12 +3029,14 @@ impl Heap {
         }
     }
 
-    pub(crate) fn leave_hole(&mut self, made: Val, i: u32) {
-        self.put_item(made, i, Val::HOLE);
+    /// Makes elements `from` to `to` of such an array holes.
+    pub(crate) fn leave_holes(&mut self, made: Val, from: u32, to: u32) {
         if let V::Array(array) = made.unpack()
             && let Some(rec) = self.arrays.get_mut(array)
         {
             rec.flags |= super::HOLEY;
+            let start = rec.start as usize;
+            self.slots.data[start + from as usize..start + to as usize].fill(Val::HOLE);
         }
     }
 

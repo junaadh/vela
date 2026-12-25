@@ -4491,6 +4491,38 @@ impl Heap {
         Ok(props)
     }
 
+    /// Whether what array `rec` has no element for is not there at all: no index of its own
+    /// is kept elsewhere, and its prototypes have none.
+    #[inline(always)]
+    fn holds_all(&self, rec: &ArrayRec) -> bool {
+        rec.flags & (INDEX_PROPS | CUSTOM_PROTO) == 0 && !self.proto_indices
+    }
+
+    /// `key in target` for an index of an array, when its elements tell.
+    pub(crate) fn has_index(&self, target: Val, key: Val) -> Option<bool> {
+        let rec = self.arrays.get(target.as_array()?)?;
+        let i = array_index(key)?;
+        if i < rec.len && self.slots.data[(rec.start + i) as usize] != Val::HOLE {
+            return Some(true);
+        }
+        self.holds_all(rec).then_some(false)
+    }
+
+    /// From element `from` of array `array` on, or down with `back`: the first that is there,
+    /// or `len` (`-1` down). `None` when a hole may have a value elsewhere.
+    pub(crate) fn past_holes(&self, array: u32, from: u32, len: u32, back: bool) -> Option<i64> {
+        let rec = self.arrays.get(array).filter(|rec| self.holds_all(rec))?;
+        let held = &self.slots.data[rec.start as usize..(rec.start + rec.len) as usize];
+        let there = |item: &Val| *item != Val::HOLE;
+        Some(if back {
+            let below = &held[..held.len().min(from as usize + 1)];
+            below.iter().rposition(there).map_or(-1, |at| at as i64)
+        } else {
+            let ahead = held.get(from as usize..held.len().min(len as usize)).unwrap_or_default();
+            ahead.iter().position(there).map_or(i64::from(len), |at| i64::from(from) + at as i64)
+        })
+    }
+
     pub(crate) fn has(&mut self, pool: Pool<'_>, target: Val, atom: u32) -> Result<bool, RunError> {
         let target = self.as_object(pool, target)?;
         if let V::Array(index) = target.unpack() {
@@ -5106,7 +5138,8 @@ impl Heap {
                         if value != Val::HOLE {
                             return Ok(value);
                         }
-                    } else if rec.flags & (INDEX_PROPS | CUSTOM_PROTO) == 0 && !self.proto_indices {
+                    }
+                    if self.holds_all(&rec) {
                         return Ok(Val::UNDEFINED);
                     }
                     // A hole, or an index accessor past `length`: the named lookup.

@@ -2854,6 +2854,12 @@ fn an_indirect_eval_is_global_code() {
     fixture_agrees("eval_values", include_str!("fixtures/eval_values.txt"));
 }
 
+/// Which elements the array methods see where there are holes. The expected output is Node's.
+#[test]
+fn array_methods_skip_holes_as_nodes_do() {
+    fixture_agrees("array_holes", include_str!("fixtures/array_holes.txt"));
+}
+
 /// A name a function's body declares is another than the one its parameters read. The expected
 /// output is Node's.
 #[test]

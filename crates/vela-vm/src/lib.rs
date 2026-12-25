@@ -3336,15 +3336,23 @@ impl Vm {
                 if let Some(item) = self.heap.array_item(array, i) {
                     break item;
                 }
-                match self.missing_item(program, host, limits, at + FRAME, target, at_i, each.finds())? {
-                    Some(item) => break item,
-                    None if each == Each::Map => self.heap.leave_hole(reg(self, RESULT), i),
-                    None => {}
-                }
-                let Some(next) = each.after(i as i64, len) else {
-                    return Ok(EachStep::Done(reg(self, RESULT)));
+                let next = if each.finds() { None } else { self.heap.past_holes(array, i, len, each.backwards()) };
+                let next = match next {
+                    Some(next) => next,
+                    None => {
+                        if let Some(item) = self.missing_item(program, host, limits, at + FRAME, target, at_i, each.finds())? {
+                            break item;
+                        }
+                        i64::from(i) + if each.backwards() { -1 } else { 1 }
+                    }
                 };
-                i = next;
+                if each == Each::Map {
+                    self.heap.leave_holes(reg(self, RESULT), i, next as u32);
+                }
+                if next < 0 || next >= i64::from(len) {
+                    return Ok(EachStep::Done(reg(self, RESULT)));
+                }
+                i = next as u32;
             }
         };
         let index = Val::count(i);
@@ -9410,8 +9418,13 @@ impl Vm {
                 Insn::HasProp { dst, key, obj } => {
                     let (target, key) = (r!(obj), r!(key));
                     let key = if target.converts() { self.index_key(program.pool(), here, base, top, key)? } else { key };
-                    let atom = self.heap.key(pool, key)?;
-                    r!(dst) = Val::bool(self.heap.has(pool, target, atom)?);
+                    r!(dst) = Val::bool(match self.heap.has_index(target, key) {
+                        Some(found) => found,
+                        None => {
+                            let atom = self.heap.key(pool, key)?;
+                            self.heap.has(pool, target, atom)?
+                        }
+                    });
                 }
                 Insn::NewArray { dst, items } => {
                     // `[len, slots...]`
