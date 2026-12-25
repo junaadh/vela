@@ -62,6 +62,12 @@ fn disassembly_shows_typed_ops_constants_and_loops() {
 }
 
 #[test]
+fn joined_values_are_made_where_they_are_read() {
+    let text = bytecode("function run(o, limit) { for (;;) { const next = o.next ? o.a : o.b; const last = next === limit ? o.c : next || o.d; if (last) return [last, next]; } }");
+    assert_eq!(text.matches(" move ").count(), 1, "only `next` is wanted twice:\n{text}");
+}
+
+#[test]
 fn a_comparison_holds_its_constant() {
     let text = bytecode("function run(text) { let n = text.length * 1; for (;;) { n = n * 2; if (n >= 65 && !(n > 90) || n < 65536) { n = n + 1; continue; } return n; } }");
     for held in [">= 65,", "> 90,", "< 65536,"] {

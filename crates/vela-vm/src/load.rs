@@ -1811,6 +1811,9 @@ impl<'a> FunctionLowering<'a> {
         let first_local = function.blocks[0].params.len() as u32;
         let local_slots = param_locals(function, &uses, &captured, &plan.fates, &starts, first_local, &plan.unset);
         let cleared = function.captures + plan.unset.iter().skip(function.captures as usize).filter(|&&unset| unset).count() as u32;
+        // One block has nothing to join, and [plan] has seen to its locals.
+        let joined = if function.blocks.len() > 1 { &function.blocks[..] } else { &[] };
+        let writes = if joined.is_empty() { Vec::new() } else { local_writes(function, &captured, &plan, &block_start) };
         let mut slots = plan.alias;
         for slot in slots.iter_mut().filter(|slot| **slot != NONE) {
             *slot = local_slots[*slot as usize];
@@ -1902,11 +1905,95 @@ impl<'a> FunctionLowering<'a> {
             }
         }
 
+        // A register that a local is read into, or that arrives and is written to a local first
+        // of all, is that local's slot when nothing else writes that while the register lives.
+        let alone = |local: u32, (start, end): (usize, usize), but: usize| {
+            let from = writes.partition_point(|&write| write < (local, start));
+            writes[from..].iter().take_while(|&&(written, at)| written == local && at <= end).all(|&(_, at)| at == but)
+        };
+        let sources = &plan.sources;
+        for (bi, block) in joined.iter().enumerate() {
+            let mut first = true;
+            for (ii, instruction) in block.instructions.iter().enumerate() {
+                let fate = plan.fates[starts[bi] + ii];
+                let (reg, local, but) = match instruction.op {
+                    Op::LocalGet(local) if fate == Fate::Unchecked => (instruction.dst, local, NONE as usize),
+                    Op::TypedGet(local, _) if fate != Fate::Skip => (instruction.dst, local, NONE as usize),
+                    Op::LocalInit(local, src) | Op::LocalSet(local, src) if first && fate == Fate::Unchecked => (src, local, starts[bi] + ii),
+                    Op::TypedSet(local, src) if first && fate == Fate::Emit => (src, local, starts[bi] + ii),
+                    _ => {
+                        first &= fate == Fate::Skip;
+                        continue;
+                    }
+                };
+                let at = reg.0 as usize;
+                let set = but != NONE as usize;
+                // The only one that arrives: another could come from the local.
+                let made = match set {
+                    true => block.params.len() == 1 && block.params[0].0 == reg && sources[at] != NONE,
+                    false => sources[at] == NONE,
+                };
+                let whole = made && canon(reg) == at && slots[at] == NONE && !captured[local as usize];
+                if whole && intervals[at].0 <= intervals[at].1 && alone(local, intervals[at], but) {
+                    slots[at] = local_slots[local as usize];
+                }
+                first &= !set;
+            }
+        }
+
+        // An arm whose last act is to make what such a local gets makes it there, and one that
+        // only passes it on gets it there. From the last block: arms are in arms.
+        for (bi, block) in joined.iter().enumerate().rev() {
+            let Terminator::Jump(target) = &block.terminator else { continue };
+            let ([arg], [(param, _)]) = (&target.args[..], &function.blocks[block_index[target.block.0 as usize] as usize].params[..]) else {
+                continue;
+            };
+            let last = (0..block.instructions.len()).rev().find(|&i| plan.fates[starts[bi] + i] != Fate::Skip);
+            let (slot, at) = (slots[param.0 as usize], arg.0 as usize);
+            if slot == NONE || slots[at] != NONE || uses[at] != 1 || canon(*arg) != at {
+                continue;
+            }
+            let Some(last) = last else {
+                if bi != ENTRY && params[at] == 1 && sources[at] != NONE && matches!(block.params[..], [(only, _)] if only == *arg) {
+                    slots[at] = slot;
+                }
+                continue;
+            };
+            let Instruction { dst, op, .. } = &block.instructions[last];
+            if dst != arg || params[at] != 0 {
+                continue;
+            }
+            let mut reads = false;
+            operands(op, |reg| reads |= slots[canon(reg)] == slot);
+            if foldable(op).is_some_and(|fold| fold == Fold::Shared || !reads) {
+                slots[at] = slot;
+            }
+        }
+
+        let regs = || 0..reg_count as u32;
+        let mut shared = Shared { first: regs().collect(), next: vec![NONE; reg_count] };
+        for target in joined.iter().flat_map(|block| block.terminator.targets()) {
+            for (&arg, &(param, _)) in target.args.iter().zip(&function.blocks[block_index[target.block.0 as usize] as usize].params) {
+                let (from, to) = (canon(arg), canon(param));
+                let free = |reg: usize| slots[reg] == NONE && intervals[reg].0 <= intervals[reg].1;
+                if from != to && !dead[param.0 as usize] && free(from) && free(to) {
+                    shared.join(from, to, &intervals);
+                }
+            }
+        }
+        for reg in 0..reg_count {
+            let first = shared.first[reg] as usize;
+            if first != reg {
+                let (start, end) = intervals[reg];
+                intervals[first] = (intervals[first].0.min(start), intervals[first].1.max(end));
+            }
+        }
+
         // Linear-scan register allocation over live intervals.
         let mut to_alloc: Vec<(usize, usize, usize)> = intervals
             .into_iter()
             .enumerate()
-            .filter(|&(reg, (s, e))| s <= e && slots[reg] == NONE)
+            .filter(|&(reg, (s, e))| s <= e && slots[reg] == NONE && shared.first[reg] as usize == reg)
             .map(|(reg, (s, e))| (s, e, reg))
             .collect();
         to_alloc.sort_unstable();
@@ -1931,6 +2018,12 @@ impl<'a> FunctionLowering<'a> {
             };
             slots[reg] = slot;
             active.push(std::cmp::Reverse((e, slot)));
+        }
+        for reg in 0..reg_count {
+            let first = shared.first[reg] as usize;
+            if first != reg {
+                slots[reg] = slots[first];
+            }
         }
         // Propagate assigned slots to all coalesced registers.
         for (param, &root) in root_of.iter().enumerate().filter(|&(_, &root)| root != NONE) {
@@ -3632,6 +3725,8 @@ struct Plan {
     /// Per register: for a block parameter that shares the slot of its only incoming
     /// argument, that argument; for a constant made before, that one; else [NONE].
     coalesce: Vec<u32>,
+    /// See [sources].
+    sources: Vec<u32>,
     returned: Vec<Option<Plain>>,
     /// Per local: whether something may read it before anything sets or declares it.
     unset: Vec<bool>,
@@ -3654,6 +3749,7 @@ fn plan(
         hoist: Vec::new(),
         tests: vec![None; function.blocks.len()],
         coalesce: vec![NONE; uses.len()],
+        sources: Vec::new(),
         returned: vec![None; uses.len()],
         unset: Vec::new(),
     };
@@ -3896,33 +3992,109 @@ fn plan(
 
     plan.hoist.sort_by_key(|&(before, ..)| before);
 
-    // A block with one incoming edge can keep its parameters in its arguments' slots:
-    // the edge then needs no moves. This is what makes a guard's refined values free.
-    let mut incoming = vec![0usize; function.blocks.len()];
-    let mut defined = vec![false; uses.len()];
-    for block in &function.blocks {
-        for target in block.terminator.targets() {
-            incoming[index_of(target)] += 1;
-        }
-        for instruction in &block.instructions {
-            defined[instruction.dst.0 as usize] = true;
-        }
+    // A parameter that every edge gives the same register, or itself, is that register: the
+    // edges then need no moves. This is what makes a guard's refined values free.
+    if function.blocks.len() > 1 {
+        plan.sources = sources(function, index);
     }
-    for block in &function.blocks {
-        for target in block.terminator.targets() {
-            let to = index_of(target);
-            if to == 0 || incoming[to] != 1 {
-                continue;
-            }
-            for (&arg, &(param, _)) in target.args.iter().zip(&function.blocks[to].params) {
-                let at = param.0 as usize;
-                if arg != param && params[at] == 1 && !defined[at] && plan.alias[arg.0 as usize] == NONE && plan.alias[at] == NONE {
-                    plan.coalesce[at] = arg.0;
-                }
-            }
+    for (at, &source) in plan.sources.iter().enumerate() {
+        if source < MANY && plan.alias[source as usize] == NONE && plan.alias[at] == NONE {
+            plan.coalesce[at] = source;
         }
     }
     plan
+}
+
+/// More than one register, in [sources].
+const MANY: u32 = NONE - 1;
+
+/// Per register: what the edges that make it as a block parameter give it, [MANY] when that
+/// differs or something else makes it too, or [NONE] when no edge does. An edge that passes a
+/// parameter on under its own name makes nothing.
+fn sources(function: &Function, block_index: &[u32]) -> Vec<u32> {
+    let mut sources = vec![NONE; numbers(function).map_or(0, |(regs, _)| regs)];
+    let block = |id: vela_ir::BlockId| &function.blocks[block_index[id.0 as usize] as usize];
+    let arrives = |target: &Target, sources: &mut [u32]| {
+        for (arg, (param, _)) in target.args.iter().zip(&block(target.block).params).filter(|(arg, (param, _))| *arg != param) {
+            let source = &mut sources[param.0 as usize];
+            *source = if *source == NONE || *source == arg.0 { arg.0 } else { MANY };
+        }
+    };
+    function.blocks.iter().flat_map(|block| block.terminator.targets()).for_each(|target| arrives(target, &mut sources));
+    // A call gives those of the entry, and what is thrown those of a handler.
+    let mut given: Vec<&Block> = function.blocks.first().into_iter().collect();
+    for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
+        if let Op::TryEnter(handler, _) = instruction.op {
+            given.push(block(handler));
+        }
+        let source = &mut sources[instruction.dst.0 as usize];
+        if *source != NONE {
+            *source = MANY;
+        }
+    }
+    for (param, _) in given.iter().flat_map(|block| &block.params) {
+        sources[param.0 as usize] = MANY;
+    }
+    sources
+}
+
+/// Where each local not captured is written: `(local, position)`, in order.
+fn local_writes(function: &Function, captured: &[bool], plan: &Plan, block_start: &[usize]) -> Vec<(u32, usize)> {
+    let alias = &plan.alias;
+    let mut writes = Vec::new();
+    for (block, &start) in function.blocks.iter().zip(block_start) {
+        writes.extend(block.params.iter().map(|(param, _)| (alias[param.0 as usize], start)));
+        for (i, instruction) in block.instructions.iter().enumerate() {
+            let at = start + 1 + i;
+            if plan.fates[at] == Fate::Skip {
+                continue;
+            }
+            match instruction.op {
+                Op::LocalGet(_) | Op::TypedGet(..) => {}
+                Op::LocalDeclare(local) | Op::LocalInit(local, _) | Op::LocalSet(local, _) | Op::TypedSet(local, _) => writes.push((local, at)),
+                _ => writes.push((alias[instruction.dst.0 as usize], at)),
+            }
+        }
+    }
+    writes.retain(|&(local, _)| local != NONE && !captured[local as usize]);
+    writes.sort_unstable();
+    writes
+}
+
+/// Registers that share a slot since they are never live at once, and so save the moves of the
+/// edges from one to the other: the arms of `a ? b : c` make their value where it is read.
+struct Shared {
+    /// Per register: the first of those it shares with, and the next; itself and [NONE] alone.
+    first: Vec<u32>,
+    next: Vec<u32>,
+}
+
+impl Shared {
+    /// The most that share one slot: what each edge asks is quick.
+    const MOST: usize = 16;
+
+    fn members(&self, reg: usize) -> impl Iterator<Item = usize> {
+        std::iter::successors(Some(self.first[reg]), |&reg| Some(self.next[reg as usize]).filter(|&next| next != NONE)).map(|reg| reg as usize)
+    }
+
+    /// Has `a` and `b` share, unless some of theirs are live at once.
+    fn join(&mut self, a: usize, b: usize, intervals: &[(usize, usize)]) {
+        if self.first[a] == self.first[b] || self.members(a).chain(self.members(b)).nth(Self::MOST).is_some() {
+            return;
+        }
+        let apart = |a: usize, b: usize| intervals[a].1 < intervals[b].0 || intervals[b].1 < intervals[a].0;
+        if !self.members(a).all(|a| self.members(b).all(|b| apart(a, b))) {
+            return;
+        }
+        let first = self.first[a];
+        let last = self.members(a).last().unwrap_or(a);
+        self.next[last] = self.first[b];
+        let mut at = self.first[b];
+        while at != NONE {
+            self.first[at as usize] = first;
+            at = self.next[at as usize];
+        }
+    }
 }
 
 /// Which locals are initialized wherever control can have come from: reading or assigning

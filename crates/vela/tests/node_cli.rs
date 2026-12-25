@@ -148,6 +148,13 @@ fn code_units_are_read_as_in_node() {
     fixture_agrees("code_units", include_str!("fixtures/code_units.txt"));
 }
 
+/// Values joined from several branches, and ones kept while their variable changes, which may
+/// or may not live in one register. The expected output is Node's.
+#[test]
+fn registers_are_shared_only_apart() {
+    fixture_agrees("shared_registers", include_str!("fixtures/shared_registers.txt"));
+}
+
 /// `?.` in every place, and what `(o.f)()` is called with.
 #[test]
 fn optional_chains_are_as_in_node() {
