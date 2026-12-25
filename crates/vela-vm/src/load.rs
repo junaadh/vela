@@ -1186,6 +1186,10 @@ impl DebugInfo {
             Shown::Helper | Shown::Native => return Some((*shown, None)),
         };
         let label = function.as_ref();
+        // Running a module's imports is no code of the module.
+        if *shown == Shown::Place && loc.line == 0 && label == "<module>" {
+            return Some((Shown::Helper, None));
+        }
         let (is_constructor, fn_name, is_toplevel) = if let Some(rest) = label.strip_prefix("new ") {
             let name = (!rest.is_empty() && rest != "<anonymous>").then(|| rest.to_string());
             (true, name, false)

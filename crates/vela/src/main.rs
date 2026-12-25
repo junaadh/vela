@@ -147,7 +147,7 @@ struct Direct {
     #[cfg_attr(feature = "node", arg(conflicts_with_all = ["watch", "watch_path"]))]
     print_result: bool,
     /// Select the module format for evaluated code or stdin.
-    #[arg(long, value_parser = ["module", "commonjs"])]
+    #[arg(long, value_parser = ["module", "commonjs", "module-typescript", "commonjs-typescript"])]
     input_type: Option<String>,
     #[command(flatten)]
     loader: node_args::Loader,
@@ -280,15 +280,15 @@ fn error_style(flag: Option<&str>, file: Option<&std::path::Path>) -> Result<vel
 
 fn unsettled(error: &Error) -> bool {
     matches!(
-        error.downcast_ref::<vela::RunError>(),
+        error.downcast_ref::<vela::RunError>().map(vela::RunError::inner),
         Some(vela::RunError::Fault(vela::Fault::UnsettledTopLevelAwait))
     )
 }
 
-/// Reports what ended a run whose 'exit' left `code`. Node says nothing of a module still
-/// awaiting when the program chose a code itself.
+/// Reports what ended a run whose 'exit' left `code`. Node only warns of a module still
+/// awaiting, and says nothing when the program chose a code itself.
 fn report_failure(error: &Error, code: i32, style: Style) {
-    if !unsettled(error) || code == 13 {
+    if !unsettled(error) || code == 13 && !style.quiet {
         report_error(error, style);
     }
 }
@@ -302,7 +302,7 @@ fn exit_from_result(res: Result<i32, Error>, style: Style) -> std::process::Exit
             std::process::ExitCode::from(code as u8)
         }
         Err(error) => {
-            report_error(&error, style);
+            report_failure(&error, 13, style);
             // Node's code for a main module still awaiting at its top level.
             if unsettled(&error) { std::process::ExitCode::from(13) } else { std::process::ExitCode::FAILURE }
         }
@@ -531,7 +531,12 @@ fn check_syntax(entry_file: Option<PathBuf>, input_type: Option<&str>) -> Result
             (path, source)
         }
         _ => {
-            let name = if input_type == Some("module") { "[stdin].mjs" } else { "[stdin].cjs" };
+            let name = match input_type {
+                Some("module") => "[stdin].mjs",
+                Some("module-typescript") => "[stdin].mts",
+                Some("commonjs-typescript") => "[stdin].cts",
+                _ => "[stdin].cjs",
+            };
             (PathBuf::from(name), std::io::read_to_string(std::io::stdin())?)
         }
     };
@@ -542,12 +547,18 @@ fn check_syntax(entry_file: Option<PathBuf>, input_type: Option<&str>) -> Result
     Ok(0)
 }
 
-/// What Node's `evalTypeScript` takes evaluated code for, as a file's extension: CommonJS,
-/// else a module if only that parses, else either with types.
-fn eval_extension(code: &str, commonjs: bool) -> &'static str {
+/// What evaluated code is, as a file's extension: what `--input-type` says, else as Node's
+/// `evalTypeScript` takes it: CommonJS, else a module if only that parses, else either with
+/// types.
+fn eval_extension(code: &str, input_type: Option<&str>) -> &'static str {
     let parses = |name: &str| vela_front::check_syntax(std::path::Path::new(name), code.into()).is_ok();
-    if commonjs || parses("[eval].cjs") {
-        return "cjs";
+    match input_type {
+        Some("module") => return "mjs",
+        Some("module-typescript") => return "mts",
+        Some("commonjs") => return "cjs",
+        _ if parses("[eval].cjs") => return "cjs",
+        Some("commonjs-typescript") => return "cts",
+        _ => {}
     }
     ["mjs", "cts", "mts"].into_iter().find(|ext| parses(&format!("[eval].{ext}"))).unwrap_or("cjs")
 }
@@ -556,6 +567,11 @@ fn eval_extension(code: &str, commonjs: bool) -> &'static str {
 const MAIN_STUB: &str = "void globalThis.__velaRunMain();\n";
 
 fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, Error> {
+    #[cfg(feature = "node")]
+    let style = Style {
+        quiet: direct.runtime.flags.no_warnings.is_some() || std::env::var("NODE_NO_WARNINGS").is_ok_and(|value| value == "1"),
+        ..style
+    };
     if direct.node_version {
         println!("{}", vela::NODE_VERSION);
         return Ok(0);
@@ -637,8 +653,10 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     let no_require_module = direct.runtime.flags.refuses_required_modules();
     // Node's SelectLoadMode: `-i` without a script starts Node's REPL, after which the
     // `-e` source, if any, runs. The bootstrap starts it when told `--interactive`.
-    #[cfg(feature = "node")]
-    let node_repl = direct.interactive && entry_file.is_none();
+    let node_repl = cfg!(feature = "node") && direct.interactive && entry_file.is_none();
+    // The REPL refuses `--input-type`; its bootstrap runs only beside a CommonJS entry.
+    let input = if worker_module { Some("module") } else { input_type.as_deref().filter(|_| !node_repl) };
+    let ext = eval_code.as_deref().map_or("cjs", |code| eval_extension(code, input));
     #[cfg(feature = "node")]
     {
         let mut flags = direct.runtime.values();
@@ -658,10 +676,8 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
             flags.extend(["--print".into(), "true".into()]);
         }
         // CommonJS `-e` / `-p` / stdin run as Node's global script, not as a `.cjs` entry.
-        if let Some(code) = &eval_code {
-            let module = worker_module || input_type.as_deref() == Some("module") && !node_repl;
-            let ext = if module { "mjs" } else { eval_extension(code, input_type.is_some()) };
-            if !module && ext == "cjs" {
+        if eval_code.is_some() {
+            if ext == "cjs" {
                 flags.extend(["--vela-eval-script".into(), "true".into()]);
                 flags.extend([
                     "--vela-eval-name".into(),
@@ -692,12 +708,6 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
             .unwrap_or_else(|_| std::env::temp_dir())
             .join(format!("[test{}", vela::diagnostic::EVAL_WRAPPER))
     } else if let Some(code) = eval_code {
-        // The REPL refuses `--input-type`; its bootstrap runs only beside a CommonJS entry.
-        #[cfg(feature = "node")]
-        let module = worker_module || input_type.as_deref() == Some("module") && !node_repl;
-        #[cfg(not(feature = "node"))]
-        let module = input_type.as_deref() == Some("module");
-        let ext = if module { "mjs" } else { eval_extension(&code, input_type.is_some()) };
         let name = if from_stdin { "stdin" } else { "eval" };
         // Node runs `-e` code as `[eval]` in the working directory: `require('./x')`
         // and `node_modules` are found from there.
@@ -705,11 +715,19 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         // The script itself runs after preloads (`internal/main/eval_string`).
         // Code that does not parse is compiled as it is, for the compiler's own report.
         let script_eval = cfg!(feature = "node")
-            && !module
             && ext == "cjs"
             && vela_front::check_syntax(std::path::Path::new("[eval].cjs"), code.clone()).is_ok();
-        let file = if script_eval { format!("[{name}{}", vela::diagnostic::EVAL_WRAPPER) } else { format!("[{name}].{ext}") };
-        let path = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir()).join(file);
+        let dir = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir());
+        // The module's name for the program has no extension.
+        let (path, shown) = if script_eval {
+            let path = dir.join(format!("[{name}{}", vela::diagnostic::EVAL_WRAPPER));
+            (path.clone(), path)
+        } else if matches!(ext, "mjs" | "mts") {
+            (dir.join(format!("{}.{ext}", vela_front::EVALUATED)), dir.join(vela_front::EVALUATED))
+        } else {
+            let path = dir.join(format!("[{name}].{ext}"));
+            (path.clone(), path)
+        };
         let mut full_code = String::new();
         if script_eval {
             full_code.push_str(MAIN_STUB);
@@ -727,7 +745,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         } else {
             full_code.push_str(&code);
         }
-        vela_vm::note_eval_source(&path.display().to_string(), &full_code.as_str().into(), vela_vm::Shift::default());
+        vela_vm::note_eval_source(&shown.display().to_string(), &full_code.as_str().into(), vela_vm::Shift::default());
         eval_source = Some(full_code);
         path
     } else if let Some(file) = entry_file {

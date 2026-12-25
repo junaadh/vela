@@ -38,6 +38,7 @@ use vela_ir::*;
 
 pub use files::{guard_files, read_to_string};
 pub use lint::{Diagnostic, Level, LintConfig};
+pub use modules::EVALUATED;
 pub use packages::{Files, Gates, LoaderConfig};
 pub use sources::Origin;
 
@@ -4811,9 +4812,10 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             }).unwrap_or(entry) } else { entry };
         let has = self.target.import_meta();
         let unit = &self.units[index];
-        let filename = unit.path.as_ref().map_or_else(|| unit.source.name.clone(), |path| path.display().to_string());
-        let dirname = unit.path.as_ref().and_then(|path| path.parent()).map_or_else(|| ".".to_string(), |dir| dir.display().to_string());
-        let url = modules::module_url(Path::new(&filename), &unit.query);
+        let name = unit.path.as_ref().map_or_else(|| unit.source.name.clone(), |path| path.display().to_string());
+        let url = modules::module_url(Path::new(&name), &unit.query);
+        let filename = modules::evaluated(&name).map_or_else(|| name.clone(), str::to_string);
+        let dirname = Path::new(&filename).parent().filter(|dir| dir.is_absolute()).map_or_else(|| ".".to_string(), |dir| dir.display().to_string());
         let in_file = !modules::is_data(Path::new(&filename));
         // What the bare names `import.meta.resolve` is called with resolve to.
         let mut resolved = Vec::new();

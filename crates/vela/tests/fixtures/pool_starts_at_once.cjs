@@ -23,7 +23,11 @@ console.log('written meanwhile', fs.existsSync(file) || 'gone');
 
 function next() {
   const storage = new AsyncLocalStorage();
-  storage.run('kept', () => fs.stat(__filename, () => console.log('storage', storage.getStore())));
+  // One after the other: two at once can end in either order.
+  storage.run('kept', () => fs.stat(__filename, () => { console.log('storage', storage.getStore()); missing(); }));
+}
+
+function missing() {
   fs.stat(__filename + '.none', (error) => {
     process.nextTick(() => console.log('tick'));
     Promise.resolve().then(() => console.log('microtask'));

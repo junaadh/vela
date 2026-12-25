@@ -13,6 +13,8 @@ pub struct Style {
     /// ANSI colors, for a terminal.
     pub color: bool,
     pub errors: Errors,
+    /// Node's `--no-warnings`.
+    pub quiet: bool,
 }
 
 /// How an uncaught error is reported. What a program sees of it is the same.
@@ -170,6 +172,26 @@ fn run_error(error: &RunError, renderer: &Renderer, style: Style, source: &dyn F
                 return as_node(text, report.thrown.as_ref().or(thrown.first()), source);
             }
             reported(report, thrown)
+        }
+        RunError::Fault(Fault::UnsettledTopLevelAwait) if !thrown.is_empty() => {
+            if style.errors == Errors::Node {
+                let each = thrown.iter().map(|frame| {
+                    let place = format!("Warning: Detected unsettled top-level await at {}:{}\n", frame.file, frame.line);
+                    place + &marked(frame, source).unwrap_or_default() + "\n\n"
+                });
+                return each.collect::<Vec<_>>().join("\n");
+            }
+            let each = thrown.iter().map(|frame| Shown {
+                relation: String::new(),
+                name: Some("Warning".into()),
+                message: error.to_string(),
+                frames: vec![frame.clone()],
+                thrown: None,
+                fields: Vec::new(),
+                help: None,
+                innermost: true,
+            });
+            each.collect()
         }
         inner => {
             let (name, message) = match inner {
@@ -421,15 +443,21 @@ fn as_node(text: &str, thrown: Option<&StackFrame>, source: &dyn Fn(&str) -> Opt
         out.push('\n');
     }
     if let Some(frame) = thrown
-        && let Some(code) = source(&path_of(&frame.file))
-        && let Some(line) = code.lines().nth(frame.line.saturating_sub(1) as usize)
+        && let Some(marked) = marked(frame, source)
     {
-        let before = line.chars().take(frame.column.saturating_sub(1) as usize);
-        let caret: String = before.map(|c| if c == '\t' { '\t' } else { ' ' }).collect();
-        out.push_str(&format!("{}:{}\n{line}\n{caret}^\n", frame.file, frame.line));
+        out.push_str(&format!("{}:{}\n{marked}", frame.file, frame.line));
     }
     out.push_str(text);
     out
+}
+
+/// The line `frame` is in and one with a caret under its column.
+fn marked(frame: &StackFrame, source: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let code = source(&path_of(&frame.file))?;
+    let line = code.lines().nth(frame.line.saturating_sub(1) as usize)?;
+    let before = line.chars().take(frame.column.saturating_sub(1) as usize);
+    let caret: String = before.map(|c| if c == '\t' { '\t' } else { ' ' }).collect();
+    Some(format!("{line}\n{caret}^\n"))
 }
 
 /// Advice for runtime errors with a usual cause.

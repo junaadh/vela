@@ -9,7 +9,7 @@ import { fileURLToPath, isURL, URL } from 'node:internal/url';
 import { setOwnProperty } from 'node:internal/util';
 import { resolveImport } from 'vela:eval';
 
-const { ArrayIsArray, ObjectKeys, SafeMap, StringPrototypeStartsWith } = primordials;
+const { ArrayIsArray, ObjectKeys, SafeMap, SafeSet, StringPrototypeStartsWith } = primordials;
 
 /**
  * The URL `import(specifier)` in the file or module `parent` loads. `type` is its `type`
@@ -28,6 +28,8 @@ export function resolve(specifier: string, parent: string, type?: string, condit
 }
 
 const resolved: Map<string, Map<string, string>> = new SafeMap();
+/** The types and URLs of modules that `import()` was let load. */
+const loaded: Set<string> = new SafeSet();
 
 /** What `import()` loads: found once, whatever becomes of the file. */
 export function resolveImported(specifier: string, parent: string, type: string, attributes: Readonly<Record<string, string>> | undefined): string {
@@ -39,16 +41,18 @@ export function resolveImported(specifier: string, parent: string, type: string,
   const key = `${type}\n${specifier}`;
   const found = known.get(key);
   if (found !== undefined && attributes === undefined) { return found; }
-  const keys = attributes === undefined ? [] : ObjectKeys(attributes);
+  const url = found ?? resolve(specifier, parent, type);
+  // As in Node, they are looked at when the module is loaded, not when it is there.
+  const module = `${type}\n${url}`;
+  const keys = attributes === undefined || loaded.has(module) ? [] : ObjectKeys(attributes);
   for (let i = 0; i < keys.length; i++) {
     const name = keys[i];
     if (name !== 'type') {
-      const url = resolve(specifier, parent);
       throw new codes.ERR_IMPORT_ATTRIBUTE_UNSUPPORTED(
         `Import attribute "${name}" with value "${attributes?.[name]}" is not supported in ${url}`);
     }
   }
-  const url = found ?? resolve(specifier, parent, type);
+  loaded.add(module);
   known.set(key, url);
   return url;
 }

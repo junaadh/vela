@@ -1686,6 +1686,40 @@ fn an_unsettled_top_level_await_exits_with_13() {
     assert_eq!(module(&format!("process.on('exit', () => {{ process.exitCode = 5; }});{wait}")).1, Some(5));
 }
 
+/// Node's warning has the place each module waits at, and `--no-warnings` silences it. The
+/// expected text is Node's.
+#[test]
+fn an_unsettled_top_level_await_is_shown_where_it_waits() {
+    let dir = std::path::absolute("tests/fixtures/unsettled").unwrap();
+    let run = |args: &[&str]| {
+        let output = vela().args(args).current_dir(&dir).env("VELA_ERRORS", "node").output().unwrap();
+        assert_eq!(output.status.code(), Some(13), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let shown = |name: &str, line: u32, code: &str, caret: &str| {
+        format!("Warning: Detected unsettled top-level await at file://{}/{name}:{line}\n{code}\n{caret}^\n\n\n\n", dir.display())
+    };
+    let looped = shown("loop.mjs", 1, "for await (const x of [new Promise(() => {})]) {}", "                 ");
+    let value = shown("value.mjs", 2, "\tconst z = [q, await Promise.race([])];", "\t              ");
+    assert_eq!(run(&["main.mjs"]), looped + &value);
+    let code = "await new Promise(() => {})";
+    assert_eq!(run(&["--input-type=module", "-e", code]), shown("[eval1]", 1, code, ""));
+    assert_eq!(run(&["--no-warnings", "main.mjs"]), "");
+    assert_eq!(run(&["--no-warnings", "--input-type=module", "-e", code]), "");
+}
+
+/// A module given as code is `[eval1]` in the working directory, as in Node.
+#[test]
+fn an_evaluated_module_has_nodes_name() {
+    let dir = std::env::current_dir().unwrap();
+    let (dir, code) = (dir.display(), "console.log(import.meta.url, import.meta.filename, import.meta.dirname);");
+    let expected = format!("file://{dir}/[eval1] {dir}/[eval1] {dir}\n");
+    assert_eq!(from_stdin(&["--input-type=module"], code), (expected.clone(), Some(0)));
+    assert_eq!(from_stdin(&["--input-type=module-typescript"], &format!("const a: number = 1; {code}")), (expected, Some(0)));
+    assert_eq!(from_stdin(&["--input-type=commonjs-typescript"], "const a: number = 1; console.log(typeof require, a)"), ("function 1\n".into(), Some(0)));
+}
+
 /// Members a built-in loads only when asked for are named exports for ES modules.
 #[test]
 fn es_modules_import_every_member_of_a_builtin_by_name() {

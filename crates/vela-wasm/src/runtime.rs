@@ -111,7 +111,7 @@ pub enum View {
     Lints,
 }
 
-const STYLE: Style = Style { color: true, errors: diagnostic::Errors::Detailed };
+const STYLE: Style = Style { color: true, errors: diagnostic::Errors::Detailed, quiet: false };
 
 pub struct Runtime {
     rt: Rt,

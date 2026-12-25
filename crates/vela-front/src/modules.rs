@@ -2476,6 +2476,16 @@ pub(crate) fn pattern_files(base: &std::path::Path, parts: &[String]) -> Vec<Str
     found
 }
 
+/// What Node calls a module that is evaluated code or standard input.
+pub const EVALUATED: &str = "[eval1]";
+
+/// What the program sees such a module's `path` as: without the extension that says how it
+/// is read. `None` for other files.
+pub(crate) fn evaluated(path: &str) -> Option<&str> {
+    let name = path.strip_suffix(".mjs").or_else(|| path.strip_suffix(".mts"))?;
+    name.strip_suffix(EVALUATED).is_some_and(|dir| dir.ends_with('/')).then_some(name)
+}
+
 /// The URL of the module that is file `path` (or `data:` URL `path`): see `Unit::query`.
 pub(crate) fn module_url(path: &Path, query: &str) -> String {
     match path.to_str() {
@@ -2557,6 +2567,9 @@ fn base64(text: &[u8]) -> Option<Vec<u8>> {
 
 /// `path` as a `file:` URL, encoded as Node's `pathToFileURL` encodes it.
 pub(crate) fn file_url(path: &str) -> String {
+    if let Some(name) = evaluated(path) {
+        return file_url(&path[..path.len() - path.rsplit('/').next().map_or(0, str::len)]) + &name[name.len() - EVALUATED.len()..];
+    }
     let mut url = String::from("file://");
     if !path.starts_with('/') {
         url.push('/');

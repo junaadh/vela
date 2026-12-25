@@ -2318,7 +2318,10 @@ impl Vm {
             return Ok(held);
         }
         match self.heap.settled(held) {
-            None => Err(RunError::Fault(Fault::UnsettledTopLevelAwait)),
+            None => Err(RunError::Traced {
+                error: Box::new(RunError::Fault(Fault::UnsettledTopLevelAwait)),
+                frames: self.waiting_modules(program),
+            }),
             Some(Ok(boxed)) => {
                 let value = self.heap.element(boxed, Val::num(0.0)).unwrap_or(Val::UNDEFINED);
                 Ok(value)
@@ -2329,6 +2332,13 @@ impl Vm {
                 report: None,
             }),
         }
+    }
+
+    /// Where each module that still awaits at its top level does.
+    fn waiting_modules(&self, program: &Program) -> Vec<StackFrame> {
+        let tasks = self.heap.tasks.items.iter().filter(|task| matches!(task.state, task::TaskState::Start | task::TaskState::Suspended));
+        let places = tasks.filter_map(|task| self.program_by_base(program, task.program_base).frame((task.pc as usize).checked_sub(1)?));
+        places.filter(|place| place.function_name.as_deref() == Some("<module>") && !place.file.starts_with("node:")).collect()
     }
 
     /// Promises from a host's async functions not settled yet. Each keeps a loop alive
