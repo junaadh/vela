@@ -4,13 +4,19 @@
 //! Vela and the options (see `compile_now`), and for a module on its package and `tsconfig.json`
 //! (see `Sources::around`), so those are what a pack is checked against. It holds nothing that
 //! cannot be made again: one that does not fit, or is damaged, is left unread and replaced.
+//! A program can have a [directory] of its own in place of the pack.
+
+mod directory;
+
+pub use directory::{Place, System};
+
+use directory::Directory;
 
 use super::{EvalLoader, Evaluated, compile_again, shown};
-use crate::Options;
 use crate::apart::Kept;
 use rustc_hash::{FxHashMap, FxHasher};
 use serde::{Deserialize, Serialize};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::hash::Hasher;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -81,6 +87,17 @@ pub(crate) enum Form {
     LinkedCommonJs = 3,
 }
 
+impl Form {
+    fn is_esm(self) -> bool {
+        matches!(self, Form::Esm)
+    }
+
+    /// Node's word for it.
+    fn name(self) -> &'static str {
+        if self.is_esm() { "ESM" } else { "CommonJS" }
+    }
+}
+
 /// Which code an entry is.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct Key {
@@ -100,6 +117,8 @@ impl Key {
 #[derive(Clone)]
 struct Entry {
     stamp: Stamp,
+    /// Where the file was when this was made, if it is not known to be there still.
+    at: Option<String>,
     /// Of a module, what else its code depends on; `None` for a file that is code on its own.
     around: Option<u64>,
     prelude_globals: u32,
@@ -113,19 +132,33 @@ struct Entry {
 struct Indexed {
     key: Key,
     stamp: Stamp,
+    at: Option<String>,
     around: Option<u64>,
     prelude_globals: u32,
     module: (u32, u32),
     late: Option<Vec<(String, (u32, u32))>>,
 }
 
-/// One program's pack, and what this run adds to it.
+/// One program's pack, and what this run adds to it, or its directory. Neither at first.
 pub struct Cache {
-    file: PathBuf,
-    build: u64,
+    pack: RefCell<Option<PathBuf>>,
+    build: OnceCell<Option<u64>>,
     state: RefCell<State>,
     /// When this run last wrote it, or began.
     written: Cell<Instant>,
+    directory: RefCell<Option<Directory>>,
+}
+
+impl Default for Cache {
+    fn default() -> Self {
+        Self {
+            pack: RefCell::default(),
+            build: OnceCell::new(),
+            state: RefCell::default(),
+            written: Cell::new(Instant::now()),
+            directory: RefCell::default(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -137,25 +170,79 @@ struct State {
 }
 
 impl Cache {
-    /// The pack in directory `dir` of the program whose main file is `main`. `None` when this
-    /// build of Vela cannot be told from others.
-    pub fn open(dir: &Path, main: &Path, options: Options) -> Option<Self> {
-        let main = std::path::absolute(main).ok()?;
-        let build = build(options)?;
+    /// Uses the pack in directory `dir` of the program whose main file is `main`. It does not
+    /// when this build of Vela cannot be told from others.
+    pub fn open(&self, dir: &Path, main: &Path) {
+        let (Ok(main), Some(build)) = (std::path::absolute(main), self.build()) else { return };
         let file = dir.join(format!("{:016x}.pack", hash(main.as_os_str().as_encoded_bytes())));
-        let state = std::fs::read(&file).ok().and_then(|bytes| read(bytes, build)).unwrap_or_default();
-        Some(Self { file, build, state: RefCell::new(state), written: Cell::new(Instant::now()) })
+        self.state.replace(std::fs::read(&file).ok().and_then(|bytes| read(bytes, build)).unwrap_or_default());
+        self.pack.replace(Some(file));
+    }
+
+    /// Uses the directory `place` for what is compiled from now on, or says why it cannot.
+    pub fn use_directory(&self, place: Place) -> Result<(), String> {
+        let directory = Directory::open(place, self.build())?;
+        self.directory.replace(Some(directory));
+        Ok(())
+    }
+
+    /// The directory asked for, and the one in it that is used.
+    pub fn directory(&self) -> Option<(String, String)> {
+        let directory = self.directory.borrow();
+        let directory = directory.as_ref()?;
+        Some((directory.dir().display().to_string(), directory.path().display().to_string()))
+    }
+
+    /// Writes what is new to the directory, if there is one.
+    pub fn flush(&self) {
+        if let Some(directory) = &mut *self.directory.borrow_mut() {
+            directory.persist();
+        }
+    }
+
+    /// Whether anything is kept.
+    pub fn is_on(&self) -> bool {
+        self.pack.borrow().is_some() || self.in_directory()
+    }
+
+    pub(crate) fn in_directory(&self) -> bool {
+        self.directory.borrow().is_some()
+    }
+
+    fn build(&self) -> Option<u64> {
+        *self.build.get_or_init(build)
+    }
+
+    /// What `take` makes of the code of `key`, whose text is `text`, if there is any.
+    fn take<T>(&self, key: &Key, text: &str, take: impl FnOnce(&Entry) -> Option<T>) -> Option<T> {
+        if let Some(directory) = &mut *self.directory.borrow_mut() {
+            let taken = take(directory.find(key, text)?)?;
+            directory.accepted(key);
+            return Some(taken);
+        }
+        take(self.state.borrow().entries.get(key).filter(|entry| entry.stamp == Stamp::of(text))?)
+    }
+
+    fn insert(&self, key: Key, entry: Entry) {
+        match &mut *self.directory.borrow_mut() {
+            Some(directory) => directory.keep(&key, entry),
+            None => {
+                let mut state = self.state.borrow_mut();
+                state.added += entry.module.get().len();
+                state.entries.insert(key, entry);
+            }
+        }
     }
 
     /// Once a day for each program: marks its pack as used, and removes what is not (see
     /// [sweep]) on another thread.
     pub fn sweep(&self) -> Option<std::thread::JoinHandle<()>> {
-        let pack = std::fs::OpenOptions::new().write(true).open(&self.file).ok()?;
+        let kept = self.pack.borrow().clone()?;
+        let pack = std::fs::OpenOptions::new().write(true).open(&kept).ok()?;
         if !older(pack.metadata().ok()?.modified().ok()?, DAY) {
             return None;
         }
         pack.set_modified(SystemTime::now()).ok()?;
-        let kept = self.file.clone();
         std::thread::Builder::new().name("code cache".into()).spawn(move || sweep(&kept)).ok()
     }
 
@@ -164,14 +251,11 @@ impl Cache {
         let file = shown(path);
         let key = Key::required(path);
         let stamp = Stamp::of(text);
-        let (functions, prelude_globals, waits) = {
-            let state = self.state.borrow();
-            let entry = state.entries.get(&key).filter(|entry| entry.stamp == stamp && entry.around.is_none())?;
-            (functions(&entry.module, text, &file)?, entry.prelude_globals, entry.late.is_some())
-        };
-        if prelude_globals != eval.prelude_globals().ok()? {
-            return None;
-        }
+        let prelude_globals = eval.prelude_globals().ok()?;
+        let (functions, waits) = self.take(&key, text, |entry| {
+            let fits = entry.around.is_none() && entry.prelude_globals == prelude_globals;
+            fits.then(|| Some((functions(entry, &entry.module, text, &file)?, entry.late.is_some())))?
+        })?;
         let late = waits.then(|| self.late(path, key, text, stamp, eval, None));
         Some(Evaluated {
             module: Module { functions, ..Module::default() },
@@ -196,14 +280,13 @@ impl Cache {
         let key = Key::required(path);
         let entry = Entry {
             stamp,
+            at: None,
             around: None,
             prelude_globals: made.prelude_globals,
             module: Blob::new(bytes),
             late: made.late.is_some().then(FxHashMap::default),
         };
-        let mut state = self.state.borrow_mut();
-        state.added += entry.module.get().len();
-        state.entries.insert(key.clone(), entry);
+        self.insert(key.clone(), entry);
         if let Some(live) = made.late.take() {
             made.late = Some(self.late(path, key, &made.text, stamp, eval, Some(live)));
         }
@@ -211,17 +294,25 @@ impl Cache {
 
     /// Whether the code of file `path`, whose text is `text`, is here, as `require` loads it.
     pub(crate) fn has(&self, path: &Path, text: &str) -> bool {
-        let state = self.state.borrow();
-        state.entries.get(&Key::required(path)).is_some_and(|entry| entry.around.is_none() && entry.stamp == Stamp::of(text))
+        let key = Key::required(path);
+        let fits = |entry: &Entry| entry.around.is_none() && entry.stamp == Stamp::of(text);
+        match &mut *self.directory.borrow_mut() {
+            Some(directory) => directory.find(&key, text).is_some_and(fits),
+            None => self.state.borrow().entries.get(&key).is_some_and(fits),
+        }
     }
 
     /// The code of the module `key`, whose text is `text`, when it is here, for a program
     /// whose own globals start at `first_global`. `around`: see `Sources::around`.
     pub(crate) fn module(&self, key: &Key, text: &str, around: u64, first_global: u32) -> Option<Kept> {
-        let state = self.state.borrow();
-        let entry = state.entries.get(key)?;
-        let fits = entry.around == Some(around) && entry.prelude_globals == first_global && entry.stamp == Stamp::of(text);
-        fits.then(|| postcard::from_bytes(entry.module.get()).ok())?
+        self.take(key, text, |entry| {
+            let fits = entry.around == Some(around) && entry.prelude_globals == first_global;
+            let mut kept: Kept = fits.then(|| postcard::from_bytes(entry.module.get()).ok())??;
+            if let Some(at) = &entry.at {
+                kept.moved(at, &key.path);
+            }
+            Some(kept)
+        })
     }
 
     pub(crate) fn keep_module(&self, key: Key, text: &str, around: u64, first_global: u32, made: &Kept) {
@@ -229,10 +320,8 @@ impl Cache {
             return;
         }
         let Ok(bytes) = postcard::to_stdvec(made) else { return };
-        let mut state = self.state.borrow_mut();
-        state.added += bytes.len();
-        let entry = Entry { stamp: Stamp::of(text), around: Some(around), prelude_globals: first_global, module: Blob::new(bytes), late: None };
-        state.entries.insert(key, entry);
+        let entry = Entry { stamp: Stamp::of(text), at: None, around: Some(around), prelude_globals: first_global, module: Blob::new(bytes), late: None };
+        self.insert(key, entry);
     }
 
     fn late(
@@ -246,6 +335,7 @@ impl Cache {
     ) -> Box<dyn FunctionSource> {
         Box::new(Stored {
             cache: self.clone(),
+            in_directory: self.in_directory(),
             path: path.to_owned(),
             key,
             text: text.clone(),
@@ -259,6 +349,7 @@ impl Cache {
     /// What is to be written, when that is due: at the end of a run (`last`) anything new,
     /// before it not much at a time nor often, since a signal may be what ends the run.
     pub fn save(&self, last: bool) -> Option<Pack> {
+        let (file, build) = (self.pack.borrow().clone()?, self.build()?);
         let mut state = self.state.borrow_mut();
         let due = if last && state.saved > 0 {
             state.added > 0
@@ -270,13 +361,16 @@ impl Cache {
         }
         self.written.set(Instant::now());
         state.saved += std::mem::take(&mut state.added);
-        Some(Pack { file: self.file.clone(), build: self.build, entries: state.entries.clone().into_iter().collect() })
+        Some(Pack { file, build, entries: state.entries.clone().into_iter().collect() })
     }
 }
 
-/// The functions of `blob`, in the file `file` with text `text`.
-fn functions(blob: &Blob, text: &Arc<str>, file: &str) -> Option<Vec<Function>> {
+/// The functions of `entry` in `blob`, in the file `file` with text `text`.
+fn functions(entry: &Entry, blob: &Blob, text: &Arc<str>, file: &str) -> Option<Vec<Function>> {
     let mut functions: Vec<Function> = postcard::from_bytes(blob.get()).ok()?;
+    if let Some(at) = &entry.at {
+        moved(&mut functions, at, file);
+    }
     for function in &mut functions {
         if let Some(source) = &mut function.source {
             source.text = vela_ir::FileText::Shared(text.clone());
@@ -288,8 +382,24 @@ fn functions(blob: &Blob, text: &Arc<str>, file: &str) -> Option<Vec<Function>> 
     Some(functions)
 }
 
-/// What tells this build of Vela, with these options, from others: the program file itself.
-fn build(options: Options) -> Option<u64> {
+/// Makes the code of the file at `from` that of the one at `to`: the names of its templates, by
+/// which a tag gets the same strings each time, are in it.
+pub(crate) fn moved(functions: &mut [Function], from: &str, to: &str) {
+    let from: Vec<u16> = from.encode_utf16().collect();
+    for instruction in functions.iter_mut().flat_map(|function| &mut function.blocks).flat_map(|block| &mut block.instructions) {
+        if let vela_ir::Op::ConstString(text) = &mut instruction.op
+            && let Some(rest) = text.strip_prefix(&from[..])
+            // `:`, the hash of the file's text, `:` and a place in it.
+            && rest.first() == Some(&u16::from(b':'))
+            && rest[1..].iter().all(|&unit| unit == u16::from(b':') || (u16::from(b'0')..=u16::from(b'9')).contains(&unit))
+        {
+            *text = to.encode_utf16().chain(rest.iter().copied()).collect();
+        }
+    }
+}
+
+/// What tells this build of Vela from others: the program file itself.
+fn build() -> Option<u64> {
     let program = std::env::current_exe().ok()?;
     let meta = program.metadata().ok()?;
     let changed = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
@@ -297,7 +407,6 @@ fn build(options: Options) -> Option<u64> {
     hasher.write(program.as_os_str().as_encoded_bytes());
     hasher.write_u64(meta.len());
     hasher.write_u128(changed.as_nanos());
-    hasher.write_u8(u8::from(options.use_type_evidence));
     Some(hasher.finish())
 }
 
@@ -314,8 +423,8 @@ fn read(bytes: Vec<u8>, build: u64) -> Option<State> {
     let blob = |(start, end): (u32, u32)| Blob { of: of.clone(), start: start + blobs as u32, end: end + blobs as u32 };
     let entries = index.into_iter().map(|entry| {
         let late = entry.late.map(|late| late.into_iter().map(|(name, at)| (name, blob(at))).collect());
-        let Indexed { key, stamp, around, prelude_globals, module, .. } = entry;
-        (key, Entry { stamp, around, prelude_globals, module: blob(module), late })
+        let Indexed { key, stamp, at, around, prelude_globals, module, .. } = entry;
+        (key, Entry { stamp, at, around, prelude_globals, module: blob(module), late })
     });
     Some(State { entries: entries.collect(), saved, added: 0 })
 }
@@ -333,18 +442,33 @@ impl Pack {
     pub fn write(mut self) -> io::Result<()> {
         self.entries.retain(|(key, _)| Path::new(&key.path).is_file());
         self.entries.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        let out = packed(self.build, &self.entries)?;
+        let dir = self.file.parent().ok_or(io::ErrorKind::NotFound)?;
+        private(std::fs::DirBuilder::new().recursive(true), dir)?;
+        let part = self.file.with_extension(format!("{}.part", std::process::id()));
+        let written = create(&part, std::fs::OpenOptions::new().create(true).truncate(true)).and_then(|mut file| file.write_all(&out)).and_then(|()| std::fs::rename(&part, &self.file));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
+        sweep(&self.file);
+        written
+    }
+}
+
+/// The bytes [read] gives `entries` of.
+fn packed(build: u64, entries: &[(Key, Entry)]) -> io::Result<Vec<u8>> {
         let mut blobs = Vec::new();
         let mut place = |blob: &Blob| {
             let start = blobs.len() as u32;
             blobs.extend_from_slice(blob.get());
             (start, blobs.len() as u32)
         };
-        let index: Vec<Indexed> = self
-            .entries
+        let index: Vec<Indexed> = entries
             .iter()
             .map(|(key, entry)| Indexed {
                 key: key.clone(),
                 stamp: entry.stamp,
+                at: entry.at.clone(),
                 around: entry.around,
                 prelude_globals: entry.prelude_globals,
                 module: place(&entry.module),
@@ -357,24 +481,14 @@ impl Pack {
         }
         let mut out = Vec::with_capacity(HEADER + index.len() + blobs.len());
         out.extend_from_slice(MAGIC);
-        out.extend_from_slice(&self.build.to_le_bytes());
+        out.extend_from_slice(&build.to_le_bytes());
         out.extend_from_slice(&[0; 8]);
         out.extend_from_slice(&(index.len() as u32).to_le_bytes());
         out.extend_from_slice(&index);
         out.extend_from_slice(&blobs);
         let sum = hash(&out[24..]);
         out[16..24].copy_from_slice(&sum.to_le_bytes());
-
-        let dir = self.file.parent().ok_or(io::ErrorKind::NotFound)?;
-        private(std::fs::DirBuilder::new().recursive(true), dir)?;
-        let part = self.file.with_extension(format!("{}.part", std::process::id()));
-        let written = create(&part).and_then(|mut file| file.write_all(&out)).and_then(|()| std::fs::rename(&part, &self.file));
-        if written.is_err() {
-            let _ = std::fs::remove_file(&part);
-        }
-        sweep(&self.file);
-        written
-    }
+        Ok(out)
 }
 
 /// Packs hold a program's code: they are their user's alone.
@@ -389,11 +503,10 @@ fn private(builder: &mut std::fs::DirBuilder, dir: &Path) -> io::Result<()> {
     builder.create(dir)
 }
 
-fn create(path: &Path) -> io::Result<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+fn create(path: &Path, options: &mut std::fs::OpenOptions) -> io::Result<std::fs::File> {
+    options.write(true);
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    std::os::unix::fs::OpenOptionsExt::mode(options, 0o600);
     options.open(path)
 }
 
@@ -430,6 +543,8 @@ fn sweep(kept: &Path) {
 /// The functions a file left for later: from the cache, or compiled and added to it.
 struct Stored {
     cache: Rc<Cache>,
+    /// Its entry is in the directory, not the pack.
+    in_directory: bool,
     path: PathBuf,
     key: Key,
     text: Arc<str>,
@@ -443,25 +558,38 @@ struct Stored {
 
 impl Stored {
     fn cached(&self, name: &str) -> Option<Vec<Function>> {
-        let state = self.cache.state.borrow();
-        let entry = state.entries.get(&self.key).filter(|entry| entry.stamp == self.stamp)?;
-        functions(entry.late.as_ref()?.get(name)?, &self.text, &self.key.path)
+        let (state, directory) = (self.cache.state.borrow(), self.cache.directory.borrow());
+        let entry = match self.in_directory {
+            true => directory.as_ref()?.entry(&self.key),
+            false => state.entries.get(&self.key),
+        };
+        let entry = entry.filter(|entry| entry.stamp == self.stamp)?;
+        functions(entry, entry.late.as_ref()?.get(name)?, &self.text, &self.key.path)
     }
 
     fn add(&self, name: &str, functions: &[Function]) {
-        let Ok(bytes) = postcard::to_stdvec(functions) else { return };
-        let mut state = self.cache.state.borrow_mut();
-        let Some(late) = state
-            .entries
-            .get_mut(&self.key)
-            .filter(|entry| entry.stamp == self.stamp)
-            .and_then(|entry| entry.late.as_mut())
-        else {
-            return;
+        let (mut state, mut directory) = (self.cache.state.borrow_mut(), self.cache.directory.borrow_mut());
+        let State { entries, added, .. } = &mut *state;
+        let entry = match (self.in_directory, &mut *directory) {
+            (true, Some(directory)) => directory.entry_mut(&self.key, self.stamp),
+            (true, None) => None,
+            (false, _) => entries.get_mut(&self.key).filter(|entry| entry.stamp == self.stamp),
         };
-        let added = bytes.len();
+        let Some(Entry { at, late: Some(late), .. }) = entry else { return };
+        let bytes = match at {
+            // As the others in it.
+            Some(at) => {
+                let mut functions = functions.to_vec();
+                moved(&mut functions, &self.key.path, at);
+                postcard::to_stdvec(&functions)
+            }
+            None => postcard::to_stdvec(functions),
+        };
+        let Ok(bytes) = bytes else { return };
+        if !self.in_directory {
+            *added += bytes.len();
+        }
         late.insert(name.to_owned(), Blob::new(bytes));
-        state.added += added;
     }
 }
 

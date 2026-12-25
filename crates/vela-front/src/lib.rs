@@ -1519,6 +1519,8 @@ struct Compiler<'a> {
     /// See [Attempt] and [Again].
     fresh: bool,
     used_kept: bool,
+    /// The file being parsed is the program's main one.
+    entering: bool,
 }
 
 /// How a program is compiled, once more when it failed.
@@ -2761,9 +2763,13 @@ impl Compiler<'_> {
         let kind = modules::kind(path);
         let around = self.sources.around(path, kind, self.target);
         let key = |form| Key { form, path: path.display().to_string(), query: query.clone() };
+        // As a CommonJS file the main one can be Node's loader's to look up.
+        let by_loader = self.entering && self.loads_entry(path, text.len());
         let forms = match kind {
             modules::Kind::Module => &[Form::Esm][..],
+            modules::Kind::CommonJs if by_loader => &[],
             modules::Kind::CommonJs => &[Form::LinkedCommonJs],
+            modules::Kind::Detect if by_loader => &[Form::Esm],
             modules::Kind::Detect => &[Form::LinkedCommonJs, Form::Esm],
         };
         let found = forms.iter().find_map(|&form| self.kept(&key(form), text, around));
@@ -2807,8 +2813,10 @@ impl Compiler<'_> {
         if let Some((path, base)) = self.checked_entry(path) {
             return self.load_by_loader(&path, base);
         }
-        let index_or_source = self.parse_file(path, "", self.loader.preserve_symlinks_main)?;
-        let (path, mut source) = match index_or_source {
+        self.entering = true;
+        let index_or_source = self.parse_file(path, "", self.loader.preserve_symlinks_main);
+        self.entering = false;
+        let (path, mut source) = match index_or_source? {
             Found::Loaded(index) => return Ok(index),
             Found::Kept(key, kept, text) => return self.add_kept(Some(key), *kept, text),
             Found::Parsed((path, _), source) => (path, source),
@@ -2823,7 +2831,9 @@ impl Compiler<'_> {
 
     /// Whether Node's loader runs the entry, a CommonJS file.
     fn loads_entry(&self, path: &Path, length: usize) -> bool {
-        length >= LOADED_ENTRY
+        // What is loaded before it can turn on the code cache, for it too.
+        let after_others = !self.loader.require.is_empty() || !self.loader.import.is_empty();
+        (length >= LOADED_ENTRY || after_others)
             && path.extension().is_none_or(|extension| extension == "js" || extension == "cjs")
             && !self.loader.preserve_symlinks_main
             && self.target.node == target::Target::default().node

@@ -210,13 +210,20 @@ tuning.
 
 ### Compiled code kept between runs
 
-Since 2026-12-19 the `vela` command keeps the compiled code of the files a program loads with `require`, and of their functions that ran, so that the next start need not parse or compile them. Nothing a program can see changes.
+Since 2026-12-19 the `vela` command keeps the compiled code of the files a program loads with `require`, and of their functions that ran, so that the next start need not parse or compile them. Since 2026-12-25 it does so for ES modules, the main file and files with `import()` too. Nothing a program can see changes.
 
 - One file for each main file, in `~/Library/Caches/vela/code` on macOS and `$XDG_CACHE_HOME/vela/code` or `~/.cache/vela/code` elsewhere, readable by its user only. `VELA_CODE_CACHE` names another directory, and `VELA_CODE_CACHE=0` or Node's `NODE_DISABLE_COMPILE_CACHE=1` turns it off.
-- Code is used only for the same path, text and build of Vela. A damaged file, or one that cannot be read or written, is ignored.
+- Code is used only for the same path, text and build of Vela, and that of a module only while its `package.json`, `tsconfig.json` and declaration file say the same and what it imports is of the same kind. A damaged file, or one that cannot be read or written, is ignored.
 - A program with less than 64 KiB of compiled code leaves no file.
 - It cleans up after itself, at most once a day for each program and whenever it writes: files no program used for 14 days go, then those used longest ago while all take more than 512 MiB. Code of source files that are gone is dropped when a program's file is next written.
-- Not kept: the main file and what it `import`s, files with `import()`, and `eval`. `module.enableCompileCache` and `NODE_COMPILE_CACHE` are not supported. Programs that embed Vela turn it on with `Rt::cache_code`.
+- `module.enableCompileCache` is not supported.
+- Not kept: files of 2 KiB or more that are loaded with `require` and have an `import()`, what a run with lints on compiles, `data:` modules, and `eval`. Programs that embed Vela turn it on with `Rt::cache_code`.
+
+Node's compile cache works as in Node, in place of the above: `NODE_COMPILE_CACHE`, `NODE_COMPILE_CACHE_PORTABLE`, `NODE_COMPILE_CACHE_READONLY` and `NODE_DISABLE_COMPILE_CACHE`, and the messages of `NODE_DEBUG_NATIVE=COMPILE_CACHE`. The directory can be the one Node uses: each has its own in it. Differences:
+
+- An entry is for one `vela` binary, not for a version: a new build makes its own.
+- A CommonJS file that is both `import`ed and loaded with `require` has two entries.
+- A file whose functions are first called in a later run is written again with them.
 
 ## Embedding
 

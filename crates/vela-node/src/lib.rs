@@ -174,6 +174,22 @@ pub fn arch() -> &'static str {
     }
 }
 
+/// `path` from the working directory, without `.` and `..`: `path.resolve`.
+pub fn resolved(path: &std::path::Path) -> std::path::PathBuf {
+    let from = std::env::current_dir().unwrap_or_default();
+    cp::lexically_normal(&from.join(path))
+}
+
+/// Makes the directory `path` and those above it, as `fs.mkdirSync` with `recursive`.
+pub fn make_directories(path: &std::path::Path) -> std::io::Result<()> {
+    fs::mkdir(&path.display().to_string(), 0o777, true).map(|_| ())
+}
+
+/// `process.getuid()`.
+pub fn user() -> u32 {
+    rustix::process::getuid().as_raw()
+}
+
 /// Whether this program is a worker (`node:worker_threads`).
 pub fn in_worker() -> bool {
     worker::in_worker()

@@ -302,6 +302,20 @@ fn exit_from_result(res: Result<i32, Error>, style: Style) -> std::process::Exit
     }
 }
 
+/// Has `rt` keep compiled code between runs, and use what is there: in the directory
+/// `NODE_COMPILE_CACHE` names, else in one of Vela's for the program with main file `main`.
+fn keep_code(rt: &mut Rt, main: Option<&std::path::PathBuf>) {
+    #[cfg(feature = "node")]
+    if let Some(dir) = std::env::var("NODE_COMPILE_CACHE").ok().filter(|dir| !dir.is_empty()) {
+        let is_set = |name| std::env::var(name).is_ok_and(|value| value == "1");
+        rt.compile_cache(&dir, is_set("NODE_COMPILE_CACHE_PORTABLE"), is_set("NODE_COMPILE_CACHE_READONLY"));
+        return;
+    }
+    if let (Some(dir), Some(main)) = (code_cache_dir(), main) {
+        rt.cache_code(&dir, main);
+    }
+}
+
 /// Where compiled code is kept between runs: `VELA_CODE_CACHE` (`0` for nowhere), else the
 /// user's cache directory. Node's `NODE_DISABLE_COMPILE_CACHE` turns it off too.
 fn code_cache_dir() -> Option<std::path::PathBuf> {
@@ -491,7 +505,7 @@ const MAIN_STUB: &str = "void globalThis.__velaRunMain();\n";
 
 fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, Error> {
     if direct.node_version {
-        println!("v26.12.1");
+        println!("{}", vela::NODE_VERSION);
         return Ok(0);
     }
     let print_eval = direct.print_result || direct.print.is_some();
@@ -681,11 +695,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         preserve_symlinks_main,
         ..Default::default()
     });
-    if eval_source.is_none()
-        && let Some(dir) = code_cache_dir()
-    {
-        rt.cache_code(&dir, &file_to_run);
-    }
+    keep_code(&mut rt, eval_source.is_none().then_some(&file_to_run));
     let compiled = match &eval_source {
         Some(source) => rt.compile_source(&file_to_run, source),
         None => rt.compile(&file_to_run),
@@ -875,10 +885,8 @@ fn run(
         preserve_symlinks_main: compile.loader.preserve_symlinks_main,
         ..Default::default()
     });
-    if matches!(action, Action::Run(_))
-        && let Some(dir) = code_cache_dir()
-    {
-        rt.cache_code(&dir, &compile.file);
+    if matches!(action, Action::Run(_)) {
+        keep_code(&mut rt, Some(&compile.file));
     }
     let compiled = rt.compile(&compile.file);
     for diagnostic in rt.take_diagnostics() {

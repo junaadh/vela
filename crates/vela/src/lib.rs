@@ -91,9 +91,7 @@ pub struct Rt {
     /// The exit code the last run's program ended with, once its loop ran out of work and
     /// ran Node's 'exit' (see [Rt::exit_code]).
     exit_code: std::cell::Cell<Option<i32>>,
-    /// Compiled code kept between runs (see [Rt::cache_code]), and the thread writing it or
-    /// removing what is old.
-    code: Option<std::rc::Rc<vela_front::lint::repl::cache::Cache>>,
+    /// The thread writing compiled code, or removing what is old (see [Rt::cache_code]).
     writing: RefCell<Option<std::thread::JoinHandle<()>>>,
 }
 
@@ -104,6 +102,9 @@ impl Default for Rt {
 }
 
 /// What code made from text is called when nothing names it.
+/// The Node whose library this is.
+pub const NODE_VERSION: &str = "v26.12.1";
+
 const EVAL_FILE: &str = "<eval>.js";
 
 /// How many texts given to `Function` keep their code, each of at most [KEPT_CODE] bytes.
@@ -292,6 +293,73 @@ fn magic_comment(code: &str, name: &str) -> Option<String> {
     found.map(str::to_string)
 }
 
+/// Node's `CompileCacheEnableStatus`.
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum CompileCacheStatus {
+    Failed = 0,
+    #[cfg(feature = "node")]
+    Enabled = 1,
+    #[cfg(feature = "node")]
+    AlreadyEnabled = 2,
+    Disabled = 3,
+}
+
+fn debugs_compile_cache() -> bool {
+    std::env::var("NODE_DEBUG_NATIVE").is_ok_and(|wanted| wanted.split(',').any(|name| name.eq_ignore_ascii_case("COMPILE_CACHE")))
+}
+
+fn compile_cache_disabled() -> (CompileCacheStatus, String, String) {
+    let message = "Disabled by NODE_DISABLE_COMPILE_CACHE";
+    if debugs_compile_cache() {
+        eprintln!("[compile cache] {message}.");
+    }
+    (CompileCacheStatus::Disabled, message.into(), String::new())
+}
+
+/// Node's `Environment::EnableCompileCache`: its status, message and directory.
+#[cfg(feature = "node")]
+fn enable_compile_cache(
+    code: &vela_front::lint::repl::cache::Cache,
+    dir: &str,
+    portable: bool,
+    read_only: bool,
+) -> (CompileCacheStatus, String, String) {
+    use vela_front::lint::repl::cache::{Place, System};
+    if let Some((_, used)) = code.directory() {
+        return (CompileCacheStatus::AlreadyEnabled, String::new(), used);
+    }
+    let debug = debugs_compile_cache();
+    let enabled = code.use_directory(Place {
+        given: dir.into(),
+        dir: vela_node::resolved(Path::new(dir)),
+        tag: format!("{NODE_VERSION}-{}", vela_node::arch()),
+        user: vela_node::user(),
+        portable,
+        read_only,
+        debug,
+        system: System {
+            crc32: vela_sys::compress::zlib::crc32,
+            mkdir: vela_node::make_directories,
+            describe: |error| vela_sys::errors::uv_error(error.raw_os_error().unwrap_or_default()).2.into(),
+        },
+    });
+    match enabled {
+        Ok(()) => (CompileCacheStatus::Enabled, String::new(), code.directory().map(|(asked, _)| asked).unwrap_or_default()),
+        Err(message) => {
+            if debug {
+                eprintln!("[compile cache] {message}");
+            }
+            (CompileCacheStatus::Failed, message, String::new())
+        }
+    }
+}
+
+#[cfg(not(feature = "node"))]
+fn enable_compile_cache(_: &vela_front::lint::repl::cache::Cache, _: &str, _: bool, _: bool) -> (CompileCacheStatus, String, String) {
+    (CompileCacheStatus::Failed, "This build has no compile cache".into(), String::new())
+}
+
 /// The version of this build and what text it is, in hexadecimal digits.
 fn cache_key(code: &str) -> String {
     use std::hash::{DefaultHasher, Hash, Hasher};
@@ -443,7 +511,6 @@ impl Rt {
             vm: RefCell::new(Vm::new()),
             sources: RefCell::default(),
             exit_code: std::cell::Cell::new(None),
-            code: None,
             writing: RefCell::default(),
         };
         #[cfg(feature = "napi")]
@@ -724,8 +791,13 @@ impl Rt {
     /// [Rt::link] makes a [Program] of.
     pub fn compile(&self, path: impl AsRef<Path>) -> Result<vela_front::Compiled, Error> {
         let path = path.as_ref();
-        let compiled = vela_front::compile_with(path, None, self.options, &self.lints, &self.target, &self.loader_config(), self.code.as_ref().filter(|_| self.options.use_type_evidence))
-            .map_err(|error| error as Error)?;
+        // What it is kept as says nothing of the options.
+        let code = Some(self.code()).filter(|code| self.options.use_type_evidence && code.is_on());
+        let compiled = vela_front::compile_with(path, None, self.options, &self.lints, &self.target, &self.loader_config(), code.as_ref());
+        if compiled.is_err() {
+            self.save_code(true);
+        }
+        let compiled = compiled.map_err(|error| error as Error)?;
         self.checked(path, compiled)
     }
 
@@ -823,18 +895,36 @@ impl Rt {
     /// Keeps the compiled code of the files the program with main file `main` loads in
     /// directory `dir`, and uses what an earlier run left there. To be called before [Rt::compile].
     pub fn cache_code(&mut self, dir: &Path, main: &Path) {
-        let cache = vela_front::lint::repl::cache::Cache::open(dir, main, Options { use_type_evidence: true });
-        self.code = cache.map(std::rc::Rc::new);
-        if let Some(code) = &self.code {
-            *self.writing.borrow_mut() = code.sweep();
-            self.runtime_loader.borrow_mut().set_cache(code.clone());
+        let code = self.code();
+        code.open(dir, main);
+        *self.writing.borrow_mut() = code.sweep();
+    }
+
+    /// Node's `NODE_COMPILE_CACHE`, in place of [Rt::cache_code]: the compiled code of all files
+    /// goes to `dir`, for this program and others. Why it cannot is no error.
+    #[cfg(feature = "node")]
+    pub fn compile_cache(&mut self, dir: &str, portable: bool, read_only: bool) {
+        if std::env::var_os("NODE_DISABLE_COMPILE_CACHE").is_some() {
+            compile_cache_disabled();
+            return;
         }
+        if portable && debugs_compile_cache() {
+            eprintln!("[compile cache] using relative path");
+        }
+        enable_compile_cache(&self.code(), dir, portable, read_only);
+    }
+
+    fn code(&self) -> std::rc::Rc<vela_front::lint::repl::cache::Cache> {
+        self.runtime_loader.borrow().cache().clone()
     }
 
     /// Writes new compiled code, when it is due: beside the program, or at its end
     /// (`last`) before this returns. A cache that cannot be written is no error.
     fn save_code(&self, last: bool) {
-        let Some(code) = &self.code else { return };
+        let code = self.code();
+        if last {
+            code.flush();
+        }
         let mut writing = self.writing.borrow_mut();
         if !last && writing.as_ref().is_some_and(|thread| !thread.is_finished()) {
             return;

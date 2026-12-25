@@ -1974,3 +1974,12 @@ fn perf_hooks_measures_what_nodes_does() {
 fn test_runs_files_as_nodes_does() {
     fixture_agrees("test_runner_cli", include_str!("fixtures/test_runner_cli.txt"));
 }
+
+/// On macOS nothing can be made in `/`, and Node says of a directory there that it does not exist.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_directory_that_cannot_be_made_in_the_root_does_not_exist() {
+    let code = "try { fs.mkdirSync('/vela-none/x', { recursive: true }) } catch (error) { console.log(error.message) }";
+    let output = vela().args(["-e", code]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "ENOENT: no such file or directory, mkdir '/vela-none/x'\n", "{output:?}");
+}

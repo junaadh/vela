@@ -114,7 +114,7 @@ macro_rules! dir_call {
 
 /// `uv_fs_mkdir`, or Node's `MKDirpSync` when `recursive`: then the first directory it
 /// made (none when all were there).
-fn mkdir(path: &str, mode: u32, recursive: bool) -> io::Result<Option<String>> {
+pub(crate) fn mkdir(path: &str, mode: u32, recursive: bool) -> io::Result<Option<String>> {
     if !recursive {
         return std::fs::DirBuilder::new().mode(mode).create(path).map(|()| None);
     }
@@ -143,7 +143,10 @@ fn mkdir(path: &str, mode: u32, recursive: bool) -> io::Result<Option<String>> {
         match std::fs::DirBuilder::new().mode(mode).create(dir) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists && std::fs::metadata(dir).is_ok_and(|m| m.is_dir()) => {}
-            Err(error) => return Err(error),
+            // Node says what `stat` does about any other: on macOS that `/x` is not there, not
+            // that nothing can be made in `/`.
+            Err(error) if matches!(error.raw_os_error(), Some(libc::EACCES | libc::ENOSPC | libc::ENOTDIR | libc::EPERM)) => return Err(error),
+            Err(error) => return Err(std::fs::metadata(dir).err().unwrap_or(error)),
         }
     }
     Ok(first)

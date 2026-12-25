@@ -99,7 +99,7 @@ fn is_inside(dir: &Path, path: &Path) -> bool {
 }
 
 /// `path` without `.` and `..`, by its names alone.
-fn lexically_normal(path: &Path) -> PathBuf {
+pub(crate) fn lexically_normal(path: &Path) -> PathBuf {
     let mut normal = PathBuf::new();
     for part in path.components() {
         match part {

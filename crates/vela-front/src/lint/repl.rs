@@ -449,7 +449,7 @@ pub struct EvalLoader {
     /// Files at least this long leave their functions until they are called.
     waits_from: usize,
     /// Compiled code of earlier runs, for the files `require` loads.
-    cache: Option<std::rc::Rc<cache::Cache>>,
+    cache: std::rc::Rc<cache::Cache>,
     /// The modules of the program that runs, and of what was compiled since.
     modules: std::cell::RefCell<Arc<LoadedModules>>,
 }
@@ -481,15 +481,20 @@ impl EvalLoader {
             options,
             library: std::cell::OnceCell::new(),
             waits_from: WAITS_FROM,
-            cache: None,
+            cache: Default::default(),
             modules: Default::default(),
         }
     }
 
-    /// Keeps what `require`d files compile to in `cache`. Not with another [waits_from](
-    /// Self::waits_from): that is for comparing what is compiled when.
-    pub fn set_cache(&mut self, cache: std::rc::Rc<cache::Cache>) {
-        self.cache = (self.waits_from == WAITS_FROM).then_some(cache);
+    /// Where what files compile to is kept, once it has a place.
+    pub fn cache(&self) -> &std::rc::Rc<cache::Cache> {
+        &self.cache
+    }
+
+    /// The same, if it has one. Not with another [waits_from](Self::waits_from): that is for
+    /// comparing what is compiled when.
+    fn kept(&self) -> Option<&std::rc::Rc<cache::Cache>> {
+        Some(&self.cache).filter(|cache| self.waits_from == WAITS_FROM && cache.is_on())
     }
 
     /// For compiling one of its files again.
@@ -500,7 +505,7 @@ impl EvalLoader {
             options: self.options,
             library: self.library.clone(),
             waits_from: self.waits_from,
-            cache: None,
+            cache: Default::default(),
             modules: Default::default(),
         }
     }
@@ -635,7 +640,7 @@ pub fn compile_eval_script(
         on_load(path);
     }
     let text = sources::unmarked(text.into());
-    let Some(cache) = eval.cache.as_ref().filter(|_| wrapper && script.is_none()) else {
+    let Some(cache) = eval.kept().filter(|_| wrapper && script.is_none()) else {
         return compile_again(path, &text, eval, wrapper, script, referrer).map(|(made, _)| made);
     };
     if let Some(found) = cache.find(path, &text, eval) {
@@ -689,7 +694,7 @@ fn compile_now(
     let mut compiler = Compiler {
         defers: attempt.defers,
         fresh: attempt.fresh,
-        code: eval.cache.clone(),
+        code: eval.kept().cloned(),
         asks: origin.imports,
         imports: file_name == Some(IMPORT_EVAL),
         next_global: prelude_globals,
@@ -715,7 +720,9 @@ fn compile_now(
         None => Shape::Eval,
     };
     // A file `require` loads with `import()`s is kept as modules are, unless its functions wait.
-    let key = (wrapper && kind.is_none() && !compiler.wait).then(|| cache::Key::required(path));
+    // They do not when the program asked for it to be kept.
+    let asked_for = compiler.code.as_ref().is_some_and(|code| code.in_directory());
+    let key = (wrapper && kind.is_none() && (!compiler.wait || asked_for)).then(|| cache::Key::required(path));
     let kept = key.as_ref().and_then(|key| compiler.kept(key, text, 0));
     let mut parsed = match &kept {
         Some(_) => None,
@@ -727,6 +734,9 @@ fn compile_now(
     // It may link to the program's modules, and add to them. A file `require` loads that
     // imports nothing cannot: numbered on its own, its code can be kept for another run.
     let shares = !wrapper || parsed.as_ref().is_none_or(|source| source.imports);
+    if key.is_some() && shares {
+        compiler.wait = false;
+    }
     if shares {
         let modules = eval.modules.borrow().clone();
         if modules.first_global != 0 {

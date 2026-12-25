@@ -358,6 +358,11 @@ impl Kept {
         fits.then_some(functions)
     }
 
+    /// See [cache::moved].
+    pub(crate) fn moved(&mut self, from: &str, to: &str) {
+        cache::moved(&mut self.functions, from, to);
+    }
+
     /// The function that runs the module's own code, in module `id`.
     pub(crate) fn body(id: &str) -> String {
         format!("{id}:{MODULE_BODY}")

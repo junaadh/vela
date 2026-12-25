@@ -230,11 +230,15 @@ fn modules(name: &str, files: &[(&str, &str)]) -> Program {
 
 impl Program {
     fn run_file(&self, file: &str, cache: &str) -> String {
+        self.run_with(file, &[("VELA_CODE_CACHE", cache)])
+    }
+
+    fn run_with(&self, file: &str, variables: &[(&str, &str)]) -> String {
         let out = Command::new(env!("CARGO_BIN_EXE_vela"))
             .arg(file)
             .current_dir(&self.dir)
             .env_remove("NODE_DISABLE_COMPILE_CACHE")
-            .env("VELA_CODE_CACHE", cache)
+            .envs(variables.iter().copied())
             .output()
             .unwrap();
         format!("{:?}\n{}{}", out.status.code(), String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
@@ -326,4 +330,107 @@ fn an_import_does_not_reset_a_function() {
         ],
     );
     assert_eq!(program.same("main.mjs"), "Some(0)\n1 2\n2 2\n");
+}
+
+/// The files of the one directory in the compile cache `dir`.
+fn entries(dir: &Path) -> Vec<PathBuf> {
+    let list = |dir: &Path| {
+        let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|file| file.unwrap().path()).collect();
+        files.sort();
+        files
+    };
+    let tags = list(dir);
+    assert_eq!(tags.len(), 1, "{tags:?}");
+    list(&tags[0])
+}
+
+/// Entries of a `NODE_COMPILE_CACHE` directory that are cut, changed, empty, another file's, or
+/// changed with a header that says they are not: the program does not differ, and they are
+/// written again.
+#[test]
+fn a_damaged_compile_cache_does_not_show() {
+    let program = Program::new("directory");
+    program.write("main.mjs", "import './main.cjs'; import { f } from './f.mjs'; console.log(f(1), f`a${1}`); try { f(-1); } catch (error) { console.log(error.stack); }");
+    program.write("f.mjs", "export function f(x) { if (x < 0) throw new RangeError('less'); return typeof x === 'number' ? x + 1 : x.raw.join(); }");
+    let dir = program.dir.join("node-cache");
+    let run = || program.run_with("main.mjs", &[("NODE_COMPILE_CACHE", "node-cache")]);
+    let plain = program.run_file("main.mjs", "0");
+    assert!(plain.contains("RangeError: less") && plain.contains("a,"), "{plain}");
+    assert_eq!(run(), plain);
+    let good: Vec<(PathBuf, Vec<u8>)> = entries(&dir).into_iter().map(|path| (path.clone(), bytes(&path))).collect();
+    assert!(good.len() >= 5, "{}", good.len());
+    assert_eq!(run(), plain);
+    let same = |what: &str| {
+        for (path, whole) in &good {
+            assert!(bytes(path) == *whole, "{what}: {} was written", path.display());
+        }
+    };
+    same("nothing new");
+
+    type Damage = fn(&[u8], &[u8]) -> Vec<u8>;
+    let damages: [(&str, Damage); 7] = [
+        ("empty", |_, _| Vec::new()),
+        ("cut in its header", |whole, _| whole[..11].to_vec()),
+        ("cut", |whole, _| whole[..whole.len() / 2].to_vec()),
+        ("longer", |whole, _| [whole, b"more"].concat()),
+        ("changed", |whole, _| changed(whole)),
+        ("changed, with the right sum", |whole, _| summed(changed(whole))),
+        ("another's code", |whole, other| summed([&whole[..20], &other[20..]].concat())),
+    ];
+    for (what, damage) in damages {
+        for (at, (path, whole)) in good.iter().enumerate() {
+            std::fs::write(path, damage(whole, &good[(at + 1) % good.len()].1)).unwrap();
+        }
+        assert_eq!(run(), plain, "{what}");
+        assert_eq!(run(), plain, "{what}, again");
+        for (path, whole) in &good {
+            assert_eq!(bytes(path).len(), whole.len(), "{what}: {} is made again", path.display());
+        }
+    }
+    assert_eq!(entries(&dir).len(), good.len(), "nothing else is left there");
+}
+
+fn changed(whole: &[u8]) -> Vec<u8> {
+    let mut bytes = whole.to_vec();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 0x55;
+    bytes
+}
+
+/// `bytes` with the size and hash of its code in its header.
+fn summed(mut bytes: Vec<u8>) -> Vec<u8> {
+    let (size, sum) = (bytes.len() as u32 - 20, vela_sys::compress::zlib::crc32(0, &bytes[20..]));
+    bytes[8..12].copy_from_slice(&size.to_ne_bytes());
+    bytes[16..20].copy_from_slice(&sum.to_ne_bytes());
+    bytes
+}
+
+/// A portable cache goes where its files go: they show their new places, and a template there
+/// is not that of a file now at the old one. The output is Node's.
+#[test]
+fn a_portable_compile_cache_moves_with_its_files() {
+    let program = modules("portable", &[]);
+    let tag = "const tag = (strings) => strings; export const same = () => tag`a${1}b`; export const where = () => new Error('here').stack.split('\\n')[1].trim(); export const url = import.meta.url;";
+    std::fs::create_dir_all(program.dir.join("old/lib")).unwrap();
+    program.write("old/lib/tag.mjs", tag);
+    program.write("old/lib/tag.cjs", "const tag = (strings) => strings; exports.same = () => tag`a${1}b`; exports.file = __filename;");
+    let main = "import { createRequire } from 'node:module'; import * as a from './lib/tag.mjs'; const other = process.argv[2] ?? '../old/lib/tag.mjs'; const load = createRequire(import.meta.url);
+const c = load('./lib/' + 'tag.cjs'); let b = {}, d = {}; try { b = await import(other); d = load(other.replace('mjs', 'cjs')); } catch (error) { console.log(error.code); }
+console.log(a.same() === a.same(), a.same() === b.same?.(), c.same() === c.same(), c.same() === d.same?.()); const cut = (text) => text.replace(/^.*vela-code-portable-\\d+/, ''); console.log(cut(a.where()), cut(a.url), cut(c.file));";
+    program.write("old/main.mjs", main);
+    let run = |file: &str, dir: &str| program.run_with(file, &[("NODE_COMPILE_CACHE", dir), ("NODE_COMPILE_CACHE_PORTABLE", "1")]);
+    let shown = |dir: &str, found: &str| format!("Some(0)\n{found}/{dir}/lib/tag.mjs:1:101) /{dir}/lib/tag.mjs /{dir}/lib/tag.cjs\n");
+    assert_eq!(run("old/main.mjs", "old/cache"), shown("old", "true true true true\n"));
+    let made = entries(&program.dir.join("old/cache"));
+    let kept: Vec<_> = made.iter().map(|path| bytes(path)).collect();
+
+    std::fs::rename(program.dir.join("old"), program.dir.join("new")).unwrap();
+    std::fs::create_dir_all(program.dir.join("old/lib")).unwrap();
+    program.write("old/lib/tag.mjs", tag);
+    std::fs::copy(program.dir.join("new/lib/tag.cjs"), program.dir.join("old/lib/tag.cjs")).unwrap();
+    for _ in 0..2 {
+        assert_eq!(run("new/main.mjs", "new/cache"), shown("new", "true false true false\n"));
+    }
+    let moved: Vec<_> = entries(&program.dir.join("new/cache")).iter().map(|path| bytes(path)).collect();
+    assert!(kept.iter().all(|one| moved.contains(one)), "what moved is used as it is");
 }
