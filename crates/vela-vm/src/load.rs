@@ -3694,6 +3694,12 @@ fn plan(
     }
     let preheaders = preheaders(function, index);
     let mut constants = Vec::new();
+    // Per register of the block at hand: the last instruction that reads it, the terminator
+    // counting as one past the last, or the one that makes it.
+    let mut last_use = vec![0usize; uses.len()];
+    // Per local, while a block is read backwards: the first instruction whose reads come too
+    // late for its value.
+    let mut next_write = vec![usize::MAX; function.locals as usize];
     // Per local, while a block is read backwards: the next instruction that touches it.
     let mut next_touch = vec![NONE; function.locals as usize];
     for (index, block) in function.blocks.iter().enumerate() {
@@ -3771,23 +3777,35 @@ fn plan(
         }
 
         for (i, instruction) in instructions.iter().enumerate() {
+            operands(&instruction.op, |reg| last_use[reg.0 as usize] = i);
+            last_use[instruction.dst.0 as usize] = i;
+        }
+        reads(&block.terminator, |reg| last_use[reg.0 as usize] = instructions.len());
+        // A local is read where it is, if nothing writes it before the last use.
+        writes.sort_by_key(|&(at, ..)| at);
+        let mut after = writes.iter().rev().peekable();
+        for (i, instruction) in instructions.iter().enumerate().rev() {
+            while let Some(&(_, slot, late)) = after.next_if(|&&(at, ..)| at > i) {
+                let next = &mut next_write[slot as usize];
+                *next = late.min(*next);
+            }
+            let slot = match instruction.op {
+                Op::TypedGet(slot, _) => slot,
+                Op::LocalGet(slot) if plan.fates[starts[index] + i] == Fate::Unchecked => slot,
+                _ => continue,
+            };
             let reg = instruction.dst;
-            let unchecked = plan.fates[starts[index] + i] == Fate::Unchecked;
+            if !param(reg) && used(reg) && last_use[reg.0 as usize] < next_write[slot as usize] {
+                plan.alias[reg.0 as usize] = slot;
+            }
+        }
+        for &(_, slot, _) in &writes {
+            next_write[slot as usize] = usize::MAX;
+        }
+
+        for (i, instruction) in instructions.iter().enumerate() {
+            let reg = instruction.dst;
             match instruction.op {
-                // Read where it is, if nothing writes it before the last use.
-                Op::TypedGet(slot, _) | Op::LocalGet(slot)
-                    if (unchecked || matches!(instruction.op, Op::TypedGet(..))) && !param(reg) && used(reg) =>
-                {
-                    let next_write = writes
-                        .iter()
-                        .filter(|&&(at, written, _)| at > i && written == slot)
-                        .map(|&(_, _, late)| late)
-                        .min();
-                    let last_use = last_use(block, i, reg);
-                    if next_write.is_none_or(|late| last_use < late) {
-                        plan.alias[reg.0 as usize] = slot;
-                    }
-                }
                 _ if let Some(before) = preheaders[index]
                         && let Some(constant) = Constant::of(&instruction.op)
                         && plan.fates[starts[index] + i] == Fate::Emit
@@ -4439,29 +4457,6 @@ fn foldable(op: &Op) -> Option<Fold> {
         | Op::ConstructResult(..) => Fold::Apart,
         _ => return None,
     })
-}
-
-/// The index of the last instruction in `block` after `def` that reads `reg`; the
-/// terminator counts as one past the last instruction.
-fn last_use(block: &Block, def: usize, reg: Reg) -> usize {
-    let mut terminator = false;
-    reads(&block.terminator, |operand| terminator |= operand == reg);
-    if terminator {
-        return block.instructions.len();
-    }
-    block
-        .instructions
-        .iter()
-        .enumerate()
-        .skip(def + 1)
-        .rev()
-        .find(|(_, instruction)| {
-            let mut read = false;
-            operands(&instruction.op, |operand| read |= operand == reg);
-            read
-        })
-        .map(|(i, _)| i)
-        .unwrap_or(def)
 }
 
 #[cfg(test)]
