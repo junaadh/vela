@@ -442,7 +442,7 @@ impl<'rt> Run<'rt> {
     /// Calls back for the sockets found ready: whether there were some.
     fn serve_streams(&mut self) -> Result<bool, Error> {
         #[cfg(feature = "node")]
-        if vela_node::net::begin() {
+        if vela_node::net::begin(self.slept) {
             self.turn(8)?;
             return Ok(true);
         }

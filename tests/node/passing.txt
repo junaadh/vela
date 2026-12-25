@@ -1206,6 +1206,7 @@ test/parallel/test-http-agent.js
 test/parallel/test-http-allow-content-length-304.js
 test/parallel/test-http-allow-req-after-204-res.js
 test/parallel/test-http-automatic-headers.js
+test/parallel/test-http-autoselectfamily.js
 test/parallel/test-http-bind-twice.js
 test/parallel/test-http-blank-header.js
 test/parallel/test-http-buffer-sanity.js
@@ -1494,6 +1495,7 @@ test/parallel/test-http-server-destroy-socket-on-client-error.js
 test/parallel/test-http-server-drop-connections-in-cluster.js
 test/parallel/test-http-server-headers-timeout-delayed-headers.js
 test/parallel/test-http-server-headers-timeout-interrupted-headers.js
+test/parallel/test-http-server-headers-timeout-keepalive.js
 test/parallel/test-http-server-headers-timeout-pipelining.js
 test/parallel/test-http-server-incomingmessage-destroy.js
 test/parallel/test-http-server-invalid-headers-timeout-no-abort.js
@@ -1518,6 +1520,7 @@ test/parallel/test-http-server-request-timeout-delayed-body.js
 test/parallel/test-http-server-request-timeout-delayed-headers.js
 test/parallel/test-http-server-request-timeout-interrupted-body.js
 test/parallel/test-http-server-request-timeout-interrupted-headers.js
+test/parallel/test-http-server-request-timeout-keepalive.js
 test/parallel/test-http-server-request-timeout-pipelining.js
 test/parallel/test-http-server-request-timeout-upgrade.js
 test/parallel/test-http-server-response-standalone.js

@@ -596,13 +596,16 @@ fn open_spare() -> Option<OwnedFd> {
     std::fs::File::open("/").ok().map(OwnedFd::from)
 }
 
-/// The loop's poll phase begins, after the poller looked: whether streams are due.
-pub fn begin() -> bool {
-    NET.with_borrow_mut(|net| {
+/// The loop's poll phase begins, after the poller looked: whether streams are due. `slept`: the
+/// loop waited for what the poller found, which was not there before.
+pub fn begin(slept: bool) -> bool {
+    let mut events = 0;
+    let due = NET.with_borrow_mut(|net| {
         net.rounds = 0;
         let fed = net.fed.drain(..).map(Due::Fed);
         net.due.extend(fed);
         while let Some(event) = poller::next() {
+            events += 1;
             if event.readable {
                 net.due.push_back(Due::Read(event.token));
             }
@@ -611,7 +614,14 @@ pub fn begin() -> bool {
             }
         }
         !net.due.is_empty() || net.more.is_some() || process_wrap::due()
-    })
+    });
+    if events > 0 {
+        vela_host::count_loop(|metrics| {
+            metrics.events += events;
+            metrics.waiting += if slept { 0 } else { events };
+        });
+    }
+    due
 }
 
 /// Whether streams are due without a poll, or closed ones wait for their callbacks, so that the

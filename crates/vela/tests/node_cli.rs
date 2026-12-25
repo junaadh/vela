@@ -2499,3 +2499,10 @@ fn module_hooks(args: &[&str]) -> String {
     assert!(output.status.success(), "{output:?}");
     String::from_utf8(output.stdout).unwrap()
 }
+
+/// The events of sockets are among those `performance.nodeTiming.uvMetricsInfo` counts. The
+/// expected output is Node's.
+#[test]
+fn the_loop_counts_the_events_of_sockets() {
+    fixture_agrees("loop_events", include_str!("fixtures/loop_events.txt"));
+}
