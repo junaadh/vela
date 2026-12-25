@@ -6,7 +6,7 @@
 // microtask queue live in the VM (vela-vm src/heap/promise.rs), whose natives do every
 // step that runs no JavaScript; this file keeps the API and the steps that do (handlers,
 // getters, subclasses' capabilities). `runJobs`, which the program's entry calls after
-// the main module, drains the queues as Node's `processTicksAndRejections` does.
+// the main module, drains the queues as Node does (`processTicksAndRejections`).
 
 // What settles the promise `then` made: `resolve` and `reject` functions, or for a
 // `Promise` this file made itself, nothing (`resolve` undefined): its state directly.
@@ -93,10 +93,11 @@ function runMicrotasks(): void {
   }
 }
 
-// The `process.nextTick` queue. Its name is the frame Node's checkpoint leaves on a
-// callback's stack (`at process.processTicksAndRejections`).
-const tickCheckpoint = {
-  "process.processTicksAndRejections"(): void {
+// The `process.nextTick` queue, then the microtasks, until both stay empty; then the
+// rejections nothing handled, which end the program as Node's default (`throw`) does.
+// It is a frame of the callbacks it runs: `at process.processTicksAndRejections`.
+function processTicksAndRejections(this: object): void {
+  do {
     const ticks = jobQueues.ticks;
     while (jobQueues.tickHead < ticks.length) {
       const at = jobQueues.tickHead;
@@ -138,21 +139,24 @@ const tickCheckpoint = {
     }
     ticks.length = 0;
     jobQueues.tickHead = 0;
-  },
-};
-
-// The `process.nextTick` queue, then the microtasks, until both stay empty; then the
-// rejections nothing handled, which end the program as Node's default (`throw`) does.
-// After an ES module its microtasks run first: Node evaluates one inside a microtask.
-const runJobs = (esModule: boolean): void => {
-  mainModule.ran = true;
-  if (esModule) {
-    runMicrotasks();
-  }
-  do {
-    tickCheckpoint["process.processTicksAndRejections"]();
     runMicrotasks();
   } while (jobQueues.ticks.length > 0 || unhandledRejections());
+}
+
+// Its receiver: V8 names the class of Node's `process` in the frame.
+const tickReceiver: object = new (class process {})();
+
+// What Node does when a callback of the event loop, or the main module, has returned:
+// the microtasks run first, on their own, unless a tick is waiting. After an ES module
+// they always do: Node evaluates one inside a microtask.
+const runJobs = (esModule: boolean): void => {
+  mainModule.ran = true;
+  if (esModule || jobQueues.ticks.length === 0) {
+    runMicrotasks();
+  }
+  if (jobQueues.ticks.length > 0 || unhandledRejections()) {
+    __vela_call(processTicksAndRejections, tickReceiver);
+  }
   flushPromiseResolves();
 };
 

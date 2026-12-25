@@ -1,0 +1,41 @@
+made     at Generator.next (<anonymous>)
+inside     at inner.next (<anonymous>)
+written     at written.next (<anonymous>)
+called     at anonymous.next (<anonymous>)
+evaluated     at Generator.next (<anonymous>)
+microtask alone [ ' Timeout _onTimeout false false job_frames.cjs' ]
+tick [
+  '   false true job_frames.cjs',
+  'processTicksAndRejections process  false false task_queues'
+]
+microtask before a tick's [
+  ' Timeout _onTimeout false false job_frames.cjs',
+  'processTicksAndRejections process  false false task_queues'
+]
+microtask of a tick [
+  '   false true job_frames.cjs',
+  'processTicksAndRejections process  false false task_queues'
+]
+after a tick [
+  ' Timeout _onTimeout false false job_frames.cjs',
+  'processTicksAndRejections process  false false task_queues'
+]
+async function [
+  'named   false true job_frames.cjs',
+  'processTicksAndRejections process  false false task_queues',
+  ' Timeout _onTimeout true false job_frames.cjs'
+]
+made [
+  'eval   false true ',
+  ' Timeout _onTimeout false false job_frames.cjs',
+  'processTicksAndRejections process  false false task_queues'
+]
+made, resumed [
+  'eval   false true ',
+  'processTicksAndRejections process  false false task_queues',
+  ' Timeout _onTimeout true false job_frames.cjs'
+]
+then [
+  '   false true job_frames.cjs',
+  'processTicksAndRejections process  false false task_queues'
+]

@@ -2874,6 +2874,12 @@ fn an_indirect_eval_is_global_code() {
     fixture_agrees("eval_values", include_str!("fixtures/eval_values.txt"));
 }
 
+/// The frames under ticks, microtasks and generators. The expected output is Node's.
+#[test]
+fn frames_under_jobs_are_nodes() {
+    fixture_agrees("job_frames", include_str!("fixtures/job_frames.txt"));
+}
+
 /// Which elements the array methods see where there are holes. The expected output is Node's.
 #[test]
 fn array_methods_skip_holes_as_nodes_do() {

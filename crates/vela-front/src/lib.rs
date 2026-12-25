@@ -6468,7 +6468,7 @@ impl Context<'_> {
         // The prelude's that Node has in its library. Its tick checkpoint is a frame which
         // `util.callbackify` checks for.
         let in_node = match display {
-            "process.processTicksAndRejections" | "queueMicrotask" | "nextTick" => "node:internal/process/task_queues",
+            "processTicksAndRejections" | "queueMicrotask" | "nextTick" => "node:internal/process/task_queues",
             "setTimeout" | "setInterval" | "setImmediate" => "node:timers",
             _ => "",
         };

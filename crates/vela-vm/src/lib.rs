@@ -8075,7 +8075,12 @@ impl Vm {
             return None;
         }
         let (func, named) = self.generator_function(program, task)?;
-        let name = if named { self.trace_fn_name_by_func(program, func) } else { None };
+        // The code `GeneratorFunction` makes has no name for V8 (see `site_entry`).
+        let whole = self
+            .program_by_base(program, task.program_base)
+            .frame(task.pc.saturating_sub(1) as usize)
+            .is_some_and(|frame| frame.is_eval && frame.function_name.as_deref() == Some("eval"));
+        let name = if named && !whole { self.trace_fn_name_by_func(program, func) } else { None };
         Some(heap::FrameRecord::method(name.as_deref().unwrap_or("Generator"), "next"))
     }
 
