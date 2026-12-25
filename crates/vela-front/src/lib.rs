@@ -1524,6 +1524,11 @@ fn commonjs_wrapper(name: &str) -> bool {
     function == "@init" || (function.starts_with("%cjs_") && function != "%cjs_body")
 }
 
+/// The symbol of host function `export` in a module that has its module as `local`.
+fn host_method(local: &str, export: &str) -> String {
+    format!("%host_method:{local}.{export}")
+}
+
 /// The most arguments a host function used as a value passes on.
 const HOST_VALUE_ARGS: usize = 10;
 
@@ -5044,6 +5049,24 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         Some(global)
     }
 
+    /// Binds the functions of host module `module`, which built-in module `index` imports as
+    /// `local`, for `local.f(...)` to call them (see `Lowering::direct_callee`). Whether that
+    /// is all it does with `local`, which then needs no namespace object.
+    fn host_methods(&mut self, index: usize, local: &str, module: &str) -> bool {
+        let unit = &mut self.units[index];
+        let Some(exports) = self.loader.host_exports.as_ref().and_then(|exports| exports.get(module)) else {
+            return false;
+        };
+        if !unit.source.host {
+            return false;
+        }
+        for export in exports {
+            let callee = Callee::Host { module: module.to_string(), export: export.clone() };
+            unit.symbols.insert(host_method(local, export), callee);
+        }
+        modules::only_calls_members(&unit.source.body, local, exports)
+    }
+
     /// A function value for each host function module `index` imports, made when the
     /// module starts, for reads that do not call it (`[1, 2].map(hostFn)`): it passes
     /// on as many arguments as it is given (at most `HOST_VALUE_ARGS`).
@@ -5241,11 +5264,15 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                         Some(Dependency::Host(module)) => Some(module.clone()),
                         _ => None,
                     }
-                    && let Some(global) = self.host_namespace(index, &module)
                 {
-                    let global = self.units[index].globals[&global];
-                    self.bind(index, local, Binds::Global(global));
-                    continue;
+                    if self.host_methods(index, &local, &module) {
+                        continue;
+                    }
+                    if let Some(global) = self.host_namespace(index, &module) {
+                        let global = self.units[index].globals[&global];
+                        self.bind(index, local, Binds::Global(global));
+                        continue;
+                    }
                 }
                 let target = self.import_target(index, &import, &mut HashSet::new())?;
                 self.bind(index, local, target);
@@ -9137,9 +9164,17 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    /// The module function `callee` names, unless a local binding shadows its name.
+    /// The module function `callee` names, unless a local binding shadows its name; in a
+    /// built-in module also a host's function named by its module (`host.f`).
     fn direct_callee(&self, callee: &ast::Expr) -> Option<&'a Callee> {
         let context = self.context;
+        if context.source.host
+            && let ast::Expr::Member(ast::MemberExpr { obj, prop: ast::MemberProp::Ident(export), .. }) = callee
+            && let ast::Expr::Ident(module) = &**obj
+            && self.binding(module.sym.as_str()).is_none_or(|binding| binding.global)
+        {
+            return context.symbols.get(&host_method(&module.sym, &export.sym));
+        }
         let name = callee.as_ident().filter(|name| self.binding(name.sym.as_str()).is_none())?;
         context.symbols.get(name.sym.as_str())
     }
@@ -13952,6 +13987,7 @@ impl<'a> Builder<'a> {
                 // themselves.
                 if let ast::Expr::Member(member) = callee
                     && let Some(name) = Self::property_name(member)
+                    && (has_spread(&call.args) || self.direct_callee(callee).is_none())
                 {
                     let object = self.expr(&member.obj)?.reg;
                     let at = self.context.source.call_position(written);

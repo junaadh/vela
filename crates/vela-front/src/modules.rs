@@ -991,6 +991,40 @@ pub(crate) fn value_uses(body: &[ast::ModuleItem], names: &HashSet<String>) -> H
     finder.found
 }
 
+/// Whether all `body` does with `object`, which it imports, is to call its `members`
+/// (`object.f(1)`). Shadowing is not looked at: another `object` counts as a use of it.
+pub(crate) fn only_calls_members(body: &[ast::ModuleItem], object: &str, members: &[String]) -> bool {
+    use swc_ecma_visit::{Visit, VisitWith};
+    struct Finder<'a> {
+        object: &'a str,
+        members: &'a [String],
+        only: bool,
+    }
+    impl Visit for Finder<'_> {
+        fn visit_call_expr(&mut self, call: &ast::CallExpr) {
+            if let ast::Callee::Expr(callee) = &call.callee
+                && let ast::Expr::Member(ast::MemberExpr { obj, prop: ast::MemberProp::Ident(name), .. }) = callee.unwrap_parens()
+                && matches!(&**obj, ast::Expr::Ident(object) if object.sym == self.object)
+                && self.members.iter().any(|member| *member == *name.sym)
+                && call.args.iter().all(|arg| arg.spread.is_none())
+            {
+                call.args.visit_with(self);
+            } else {
+                call.visit_children_with(self);
+            }
+        }
+        fn visit_ident(&mut self, ident: &ast::Ident) {
+            self.only &= ident.sym != self.object;
+        }
+        // Not reads: an import's own names, and property names.
+        fn visit_import_decl(&mut self, _: &ast::ImportDecl) {}
+        fn visit_ident_name(&mut self, _: &ast::IdentName) {}
+    }
+    let mut finder = Finder { object, members, only: true };
+    body.visit_with(&mut finder);
+    finder.only
+}
+
 /// What the code of a file does that decides how others of its code are lowered.
 #[derive(Default)]
 pub(crate) struct Uses {
