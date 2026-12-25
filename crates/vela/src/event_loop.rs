@@ -75,7 +75,7 @@ pub struct Job<'rt> {
 impl Job<'_> {
     /// The task as work for pools that may outlive the run.
     pub(crate) fn detach(self) -> (vela_host::Threads, vela_host::Work) {
-        (self.threads, Box::new(self.resolver.background_task(self.task)))
+        (self.threads, self.resolver.background_task(self.task))
     }
 
     /// Runs the task, on any thread, and settles its promise.
@@ -201,7 +201,15 @@ impl<'rt> Run<'rt> {
     /// detached worker pools for [Resolver::spawn_blocking] so early exits (`process.exit`
     /// or uncaught exceptions) return immediately without waiting on blocked syscalls.
     pub fn run_until_idle(&mut self) -> Result<(), Error> {
-        let pools = vela_host::Pools::default();
+        let before = self.rt.host.run_work(true);
+        let ended = self.run_to_end();
+        if !before {
+            self.rt.host.run_work(false);
+        }
+        ended
+    }
+
+    fn run_to_end(&mut self) -> Result<(), Error> {
         loop {
             let state = match self.poll() {
                 Ok(state) => state,
@@ -210,9 +218,10 @@ impl<'rt> Run<'rt> {
                     Err(error) => return Err(error),
                 },
             };
-            let jobs = std::mem::take(&mut self.jobs);
-            if !jobs.is_empty() {
-                pools.submit(jobs.into_iter().map(Job::detach));
+            // Those asked for before the loop ran by itself.
+            for job in std::mem::take(&mut self.jobs) {
+                let (threads, work) = job.detach();
+                self.rt.host.submit(threads, work);
             }
             if let Poll::Wait(_) = state {
                 self.rt.save_code(false);

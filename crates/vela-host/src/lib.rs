@@ -1400,6 +1400,9 @@ struct Shared {
     /// callbacks that are not `Send`, so it stays there.
     waker: LoopWaker,
     interrupt: AtomicBool,
+    pools: Pools,
+    /// Resolvers' work goes to `pools` at once: see [Registry::run_work].
+    runs_work: AtomicBool,
 }
 
 pub struct Registry {
@@ -1435,6 +1438,8 @@ impl Default for Registry {
                 sender,
                 waker: LoopWaker::current(),
                 interrupt: AtomicBool::new(false),
+                pools: Pools::default(),
+                runs_work: AtomicBool::new(false),
             },
             interrupt_check: None,
             receiver,
@@ -1562,7 +1567,12 @@ impl<'a, R: IntoJs + Send + 'static> Resolver<'a, R> {
     }
 
     fn spawn(mut self, threads: Threads, task: Task) {
-        self.send(Completion::Spawn(self.slot, threads, task));
+        if self.shared.runs_work.load(Ordering::Relaxed) {
+            // At once, as libuv does: the threads work while the program goes on.
+            self.shared.pools.submit(threads, self.background_task(task));
+        } else {
+            self.send(Completion::Spawn(self.slot, threads, task));
+        }
     }
 
     /// Run blocking work on the pool and transfer its result to the loop before
@@ -1680,21 +1690,21 @@ impl<R> Drop for Resolver<'_, R> {
     }
 }
 
-impl Resolver<'_, ()> {
+impl<R> Resolver<'_, R> {
     /// A task that can outlive the current turn (or the interactive session).
     /// Keep only the completion channel, never a borrow of the runtime.
-    pub fn background_task(mut self, task: Task) -> impl FnOnce() + Send + 'static + use<> {
+    pub fn background_task(mut self, task: Task) -> Work {
         let sender = self.shared.sender.clone();
         let waker = self.shared.waker.clone();
         let slot = self.slot;
         self.settled = true;
-        move || {
+        Box::new(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(task))
                 .unwrap_or_else(|_| Box::new(|_| Err(Throw::error("background task panicked"))));
             if sender.send(Completion::Settle(slot, result)).is_ok() {
                 waker.wake();
             }
-        }
+        })
     }
 }
 
@@ -1769,6 +1779,21 @@ impl Registry {
 
     pub fn clear_interrupt(&self) {
         self.shared.interrupt.store(false, Ordering::Relaxed);
+    }
+
+    /// Whether threads of the registry's own do the work of its resolvers, from when it is
+    /// asked for; else [Completion::Spawn] gives it to who runs the loop. Without them, what
+    /// is not begun is dropped. What it was before.
+    pub fn run_work(&self, own: bool) -> bool {
+        if !own {
+            self.shared.pools.abandon();
+        }
+        self.shared.runs_work.swap(own, Ordering::Relaxed)
+    }
+
+    /// Has the registry's threads do `work`.
+    pub fn submit(&self, threads: Threads, work: Work) {
+        self.shared.pools.submit(threads, work);
     }
 
     /// The next completion a resolver sent, without waiting.

@@ -1080,6 +1080,8 @@ impl Rt {
 
     /// Runs `entry` of `program`, then its event loop until nothing keeps it alive.
     pub fn run_program(&self, program: &Program, entry: &str) -> Result<Value, Error> {
+        // What the main module asks for begins while it runs.
+        self.host.run_work(true);
         let result = Run::start(self, program, entry).and_then(|mut run| {
             run.run_until_idle()?;
             let result = run.result();
@@ -1087,6 +1089,7 @@ impl Rt {
             run.enter(|cx| vela_napi::close(cx))?;
             result
         });
+        self.host.run_work(false);
         self.save_code(true);
         #[cfg(feature = "pairs")]
         eprintln!("{}", program.ran());

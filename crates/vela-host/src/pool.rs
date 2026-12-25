@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 pub type Work = Box<dyn FnOnce() + Send>;
 
 const IDLE_TIMEOUT: Duration = Duration::from_secs(5);
+/// About what waking a thread takes, there and back.
+const LOOKOUT: Duration = Duration::from_micros(20);
 
 /// Which threads a [Work] runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,18 +41,19 @@ impl Default for Pools {
 }
 
 impl Pools {
-    /// Runs each of `work`, those of the same threads started in this order.
-    pub fn submit(&self, work: impl IntoIterator<Item = (Threads, Work)>) {
-        let (few, many): (Vec<_>, Vec<_>) = work.into_iter().partition(|(threads, _)| *threads == Threads::Few);
-        for (threads, work) in [(Threads::Few, few), (Threads::Many, many)] {
-            if work.is_empty() {
-                continue;
-            }
-            let pool = match threads {
-                Threads::Few => self.few.get_or_init(|| Pool::new(uv_threads())),
-                Threads::Many => &self.many,
-            };
-            pool.submit(work.into_iter().map(|(_, work)| work));
+    /// Runs `work` on a thread of its kind, after what was submitted for them before.
+    pub fn submit(&self, threads: Threads, work: Work) {
+        let pool = match threads {
+            Threads::Few => self.few.get_or_init(|| Pool::new(uv_threads())),
+            Threads::Many => &self.many,
+        };
+        pool.submit([work]);
+    }
+
+    /// Drops the work not begun; what runs goes on by itself.
+    pub fn abandon(&self) {
+        for pool in self.few.get().into_iter().chain([&self.many]) {
+            pool.shared.queue.lock().unwrap().pending.clear();
         }
     }
 }
@@ -87,12 +90,13 @@ fn uv_size(size: Option<&str>) -> usize {
 /// At most `limit` threads, each started when work finds none idle.
 pub struct Pool {
     shared: Arc<Shared>,
-    limit: usize,
 }
 
-#[derive(Default)]
 struct Shared {
     queue: Mutex<Queue>,
+    limit: usize,
+    /// Counts the submissions, for the thread that looks out for one.
+    submitted: AtomicUsize,
 }
 
 #[derive(Default)]
@@ -102,55 +106,104 @@ struct Queue {
     /// The threads that wait for work, the last to finish on top: it is the one woken
     /// first, while its stack is still in the cache. Whoever wakes one takes it out.
     idle: Vec<Thread>,
+    /// A thread is on its way to the queue. It calls the next one if it leaves work there, so
+    /// that a flood of short work does not wake a thread for each piece only to find it done.
+    coming: bool,
     closed: bool,
+}
+
+/// Who is to come for the work that is left.
+enum Call {
+    Nobody,
+    Idle(Thread),
+    New,
+}
+
+impl Queue {
+    /// One more thread for the work there is, if one can come and none is on its way.
+    fn call(&mut self, limit: usize) -> Call {
+        if self.pending.is_empty() || self.coming {
+            return Call::Nobody;
+        }
+        let call = match self.idle.pop() {
+            Some(thread) => Call::Idle(thread),
+            None if self.running < limit => {
+                self.running += 1;
+                Call::New
+            }
+            None => return Call::Nobody,
+        };
+        self.coming = true;
+        call
+    }
 }
 
 impl Pool {
     pub fn new(limit: usize) -> Pool {
-        Pool {
-            shared: Arc::default(),
-            limit,
-        }
+        Pool { shared: Arc::new(Shared { queue: Mutex::default(), limit, submitted: AtomicUsize::new(0) }) }
     }
 
     /// Runs each of `work` on a thread of the pool, started in this order.
     pub fn submit(&self, work: impl IntoIterator<Item = Work>) {
         let mut queue = self.shared.queue.lock().unwrap();
-        let before = queue.pending.len();
         queue.pending.extend(work);
-        let added = queue.pending.len() - before;
-        // A thread for each, and no more: the others sleep on.
-        let kept = queue.idle.len().saturating_sub(added);
-        let woken = queue.idle.split_off(kept);
-        let started = (added - woken.len()).min(self.limit.saturating_sub(queue.running));
-        queue.running += started;
+        let call = queue.call(self.shared.limit);
         drop(queue);
-
-        for thread in woken {
-            thread.unpark();
-        }
-        for _ in 0..started {
-            let shared = Arc::clone(&self.shared);
-            thread::spawn(move || {
-                while let Some(work) = shared.next() {
-                    work();
-                }
-            });
-        }
+        self.shared.submitted.fetch_add(1, Ordering::Release);
+        self.shared.bring(call);
     }
 }
 
 impl Shared {
-    /// The next work, waited for: none when this thread is to end.
-    fn next(&self) -> Option<Work> {
+    fn bring(self: &Arc<Self>, call: Call) {
+        match call {
+            Call::Nobody => {}
+            Call::Idle(thread) => thread.unpark(),
+            Call::New => {
+                let shared = Arc::clone(self);
+                thread::spawn(move || {
+                    let mut came = true;
+                    while let Some(work) = shared.next(came) {
+                        came = false;
+                        work();
+                    }
+                });
+            }
+        }
+    }
+
+    /// The next work, waited for: none when this thread is to end. `came`: it was called for,
+    /// and is here now.
+    fn next(self: &Arc<Self>, mut came: bool) -> Option<Work> {
+        let mut looked = false;
         let mut queue = self.queue.lock().unwrap();
         loop {
+            if came {
+                queue.coming = false;
+            }
             if let Some(work) = queue.pending.pop_front() {
+                let call = queue.call(self.limit);
+                drop(queue);
+                self.bring(call);
                 return Some(work);
             }
             if queue.closed {
                 queue.running -= 1;
                 return None;
+            }
+            // One thread at a time looks out a moment before it sleeps: a program that waits for
+            // one call and makes the next need not wake it.
+            if !looked && !queue.coming {
+                queue.coming = true;
+                let seen = self.submitted.load(Ordering::Acquire);
+                drop(queue);
+                let until = Instant::now() + LOOKOUT;
+                while self.submitted.load(Ordering::Acquire) == seen && Instant::now() < until {
+                    std::hint::spin_loop();
+                }
+                queue = self.queue.lock().unwrap();
+                (came, looked) = (true, true);
+                continue;
             }
             let this = thread::current();
             let id = this.id();
@@ -161,6 +214,7 @@ impl Shared {
                 thread::park_timeout(until.saturating_duration_since(Instant::now()));
                 queue = self.queue.lock().unwrap();
                 let Some(at) = queue.idle.iter().position(|thread| thread.id() == id) else {
+                    (came, looked) = (true, false);
                     break; // Woken for work, or to end.
                 };
                 if Instant::now() >= until {

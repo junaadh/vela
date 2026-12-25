@@ -72,7 +72,7 @@ Other work is done when Vela is built, or done once, rather than on every start:
   process. They used SipHash before.
 
 `run.run_until_idle()` does that loop itself, sleeping while it waits, with a pool of up
-to four scoped worker threads. `run.result()` then copies out the main module's result.
+to 64 worker threads. `run.result()` then copies out the main module's result.
 When a module awaits at its top level, that is the main module's completion value once it
 has run: a rejection is `RunError::Uncaught`, and a main module still waiting when the loop
 is idle is `RunError::Fault(Fault::UnsettledTopLevelAwait)` (the `vela` CLI exits
@@ -577,7 +577,9 @@ rt.module("fs").async_function("read", |path: String, resolver: Resolver<String>
 
 `spawn_blocking` is for work that may wait as long as it likes (up to 64 threads);
 `spawn_work` is for work that ends by itself, on the 4 threads (`UV_THREADPOOL_SIZE`) that
-`node:fs`, `dns`, `crypto` and `zlib` share, as in Node.
+`node:fs`, `dns`, `crypto` and `zlib` share, as in Node. A run that drives its own loop
+(`Rt::run`, `Run::run_until_idle`) starts both when they are asked for; a host that polls gets
+them from `Run::take_jobs`.
 
 `resolver.resolve(value)`, `reject(message)`, `settle(result)`; dropping it unsettled
 rejects the promise. The value converts on the loop's thread, so `R` only needs `Send`.

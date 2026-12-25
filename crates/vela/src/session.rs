@@ -24,7 +24,6 @@ type AwaitInterrupt = Box<dyn Fn(AwaitStage) -> Result<bool, Error>>;
 
 pub struct Session {
     rt: Rt,
-    background: vela_host::Pools,
     next: std::cell::Cell<Poll>,
     pending_jobs: std::cell::Cell<bool>,
     await_interrupt: Option<AwaitInterrupt>,
@@ -45,6 +44,7 @@ pub struct Session {
 impl Session {
     pub fn new() -> Result<Self, Error> {
         let rt = Rt::new();
+        rt.host.run_work(true);
         let mut code = Interactive::new(Base::from_bytes(PRELUDE_BASE).ok_or("unreadable prelude")?);
         #[cfg(feature = "node")]
         let bootstrap = format!("{FORMATTER}\nlet _, _error;");
@@ -69,7 +69,6 @@ impl Session {
             #[cfg(feature = "node")]
             formatter,
             rt,
-            background: vela_host::Pools::default(),
             next: std::cell::Cell::new(Poll::Idle),
             pending_jobs: std::cell::Cell::new(false),
             await_interrupt: None,
@@ -239,7 +238,6 @@ impl Session {
     fn turn(&self) -> Result<Poll, Error> {
         let mut run = Run::new(&self.rt, &self.program, true);
         let result = run.poll();
-        self.background.submit(run.take_jobs().into_iter().map(event_loop::Job::detach));
         let state = result?;
         self.next.set(state);
         Ok(state)

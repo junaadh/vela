@@ -2389,6 +2389,13 @@ fn a_sync_fs_call_fails_as_nodes_does() {
     fixture_agrees("fs_failures", include_str!("fixtures/fs_failures.txt"));
 }
 
+/// Work for the thread pool runs while the program goes on, and what a request's callback throws
+/// is uncaught. The expected output is Node's.
+#[test]
+fn work_for_the_thread_pool_starts_at_once() {
+    fixture_agrees("pool_starts_at_once", include_str!("fixtures/pool_starts_at_once.txt"));
+}
+
 /// Files and ciphers share as many threads as libuv has, by `UV_THREADPOOL_SIZE`, also when the
 /// program sets it before the first work; watching a file takes none. The expected output is Node's.
 #[test]

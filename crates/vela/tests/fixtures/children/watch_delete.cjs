@@ -6,6 +6,8 @@ function watchDeletion(bigint) {
   const file = path.join(dir, String(bigint));
   fs.writeFileSync(file, 'abc');
   fs.watchFile(file, { interval: 10, bigint }, (curr, prev) => {
+    // A stat that meets the unlink half way sees the file without a link, in Node too.
+    if (Number(curr.nlink) === 0 && Number(curr.size) !== 0) return;
     fs.unwatchFile(file);
     console.log(typeof curr.size, String(curr.size), String(prev.size),
                 String(curr.mtimeMs), String(curr.birthtimeMs));
