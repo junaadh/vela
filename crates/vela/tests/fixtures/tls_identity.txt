@@ -1,0 +1,21 @@
+cn ERR_TLS_CERT_ALTNAME_INVALID | Host: a.com. is not cert's CN: b.com | a.com | true | Hostname/IP does not match certificate's altnames: Host: a.com. is not cert's CN: b.com
+cn list undefined
+no names ERR_TLS_CERT_ALTNAME_INVALID | Cert does not contain a DNS name | a.com | true | Hostname/IP does not match certificate's altnames: Cert does not contain a DNS name
+wildcard undefined
+partial wildcard undefined
+tld wildcard ERR_TLS_CERT_ALTNAME_INVALID | Host: a.com. is not in the cert's altnames: DNS:*.com | a.com | true | Hostname/IP does not match certificate's altnames: Host: a.com. is not in the cert's altnames: DNS:*.com
+fqdn undefined
+quoted ERR_TLS_CERT_ALTNAME_INVALID | Host: a.com. is not in the cert's altnames: DNS:"b.com\u002c a.com", DNS:c.com | a.com | true | Hostname/IP does not match certificate's altnames: Host: a.com. is not in the cert's altnames: DNS:"b.com\u002c a.com", DNS:c.com
+bad quote SyntaxError ERR_TLS_CERT_ALTNAME_FORMAT Invalid subject alternative name string
+ipv4 ERR_TLS_CERT_ALTNAME_INVALID | IP: 8.8.8.8 is not in the cert's list: 8.8.4.4 | 8.8.8.8 | true | Hostname/IP does not match certificate's altnames: IP: 8.8.8.8 is not in the cert's list: 8.8.4.4
+ipv6 spellings undefined
+ipv6 other ERR_TLS_CERT_ALTNAME_INVALID | IP: 2001:DB8::2 is not in the cert's list: 2001:db8::1 | 2001:DB8::2 | true | Hostname/IP does not match certificate's altnames: IP: 2001:DB8::2 is not in the cert's list: 2001:db8::1
+ip as number ERR_TLS_CERT_ALTNAME_INVALID | Host is a non-canonical IP address | 127.1 | true | Hostname/IP does not match certificate's altnames: Host is a non-canonical IP address
+alpn 02683208687474702f312e31
+alpn empty name TypeError ERR_INVALID_ARG_VALUE The argument 'protocols[0]' must be a non-empty string. Received ''
+alpn long name RangeError ERR_OUT_OF_RANGE The byte length of the protocol at index 0 exceeds the maximum length. It must be <= 255. Received 256
+alpn buffer 026832
+alpn truncated TypeError ERR_INVALID_ARG_VALUE The argument 'ALPNProtocols' contains truncated protocol. Received <Buffer 03 68 32>
+alpn zero TypeError ERR_INVALID_ARG_VALUE The argument 'ALPNProtocols' must not contain zero-length protocol. Received <Buffer 00>
+alpn view 0161
+alpn other undefined

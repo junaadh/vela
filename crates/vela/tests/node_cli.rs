@@ -1203,6 +1203,12 @@ fn key_derivations_are_nodes() {
     fixture_agrees("crypto_kdf", include_str!("fixtures/crypto_kdf.txt"));
 }
 
+/// `tls.checkServerIdentity` and `tls.convertALPNProtocols`. The expected output is Node's.
+#[test]
+fn server_identity_is_nodes() {
+    fixture_agrees("tls_identity", include_str!("fixtures/tls_identity.txt"));
+}
+
 /// DSA keys and signatures, and RSA without padding. The expected output is Node's.
 #[test]
 fn dsa_is_nodes() {

@@ -10,6 +10,7 @@ import { validateArray, validateFunction, validateNumber, validateObject, valida
 import { isArrayBufferView } from 'node:internal/util/types';
 import { X509Certificate, normalizeLegacyCert } from 'node:internal/crypto/x509';
 import { kReinitializeHandle } from 'node:internal/net';
+import { checkServerIdentity, convertALPNProtocols } from 'node:internal/tls/identity';
 import { Pipe, constants as PipeConstants, type PipeConnectWrap } from 'vela:node/pipe_wrap';
 import {
   LibuvStreamWrap,
@@ -49,9 +50,7 @@ const {
   SafeSet,
   RegExp,
   String,
-  StringPrototypeSlice,
   StringPrototypeSplit,
-  StringPrototypeToLowerCase,
 } = primordials;
 
 export const CLIENT_RENEG_LIMIT = 3;
@@ -1441,6 +1440,8 @@ export function connect(
     }
   }
 
+  if (opts.ALPNProtocols) convertALPNProtocols(opts.ALPNProtocols, opts);
+
   if (opts.socket) {
     const sock = new TLSSocket(opts.socket, opts);
     if (typeof cb === 'function') {
@@ -1457,52 +1458,6 @@ export function connect(
   return sock;
 }
 
-export function convertALPNProtocols(
-  protocols: unknown,
-  out: { ALPNProtocols?: unknown },
-): void {
-  if (ArrayIsArray(protocols)) {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    for (let i = 0; i < protocols.length; i++) {
-      const p = protocols[i];
-      let buf: Buffer;
-      if (typeof p === 'string') {
-        buf = Buffer.from(p, 'utf8');
-      } else if (Buffer.isBuffer(p)) {
-        buf = p;
-      } else if (ArrayBuffer.isView(p)) {
-        buf = Buffer.from(p.buffer, p.byteOffset, p.byteLength);
-      } else {
-        throw new codes.ERR_INVALID_ARG_TYPE('protocols', ['string', 'Buffer', 'TypedArray'], p);
-      }
-      if (buf.length === 0 || buf.length > 255) {
-        throw new codes.ERR_OUT_OF_RANGE('protocol length', '>= 1 and <= 255', buf.length);
-      }
-      const entry = Buffer.allocUnsafe(1 + buf.length);
-      entry[0] = buf.length;
-      buf.copy(entry, 1);
-      chunks.push(entry);
-      total += entry.length;
-    }
-    out.ALPNProtocols = Buffer.concat(chunks, total);
-  } else if (Buffer.isBuffer(protocols)) {
-    out.ALPNProtocols = Buffer.from(protocols);
-  } else if (ArrayBuffer.isView(protocols)) {
-    out.ALPNProtocols = Buffer.from(
-      protocols.buffer,
-      protocols.byteOffset,
-      protocols.byteLength,
-    );
-  } else {
-    throw new codes.ERR_INVALID_ARG_TYPE(
-      'protocols',
-      ['Array', 'Buffer', 'TypedArray', 'DataView'],
-      protocols,
-    );
-  }
-}
-
 export function getCiphers(): string[] {
   return [
     'tls_aes_256_gcm_sha384',
@@ -1513,168 +1468,6 @@ export function getCiphers(): string[] {
     'ecdhe-ecdsa-aes256-gcm-sha384',
     'ecdhe-ecdsa-aes128-gcm-sha256',
   ];
-}
-
-function splitEscapedAltNames(altNames: string): Array<[string, string]> {
-  const result: Array<[string, string]> = [];
-  let i = 0;
-  const len = altNames.length;
-  while (i < len) {
-    const colon = altNames.indexOf(':', i);
-    if (colon === -1) {
-      throw new codes.ERR_TLS_CERT_ALTNAME_FORMAT();
-    }
-    const kind = StringPrototypeSlice(altNames, i, colon);
-    i = colon + 1;
-    let value: string;
-    if (i < len && altNames[i] === '"') {
-      const start = i;
-      i++;
-      let closed = false;
-      while (i < len) {
-        const ch = altNames[i];
-        if (ch === '\\') {
-          i += 2;
-          continue;
-        }
-        if (ch === '"') {
-          i++;
-          closed = true;
-          break;
-        }
-        i++;
-      }
-      if (!closed) {
-        throw new codes.ERR_TLS_CERT_ALTNAME_FORMAT();
-      }
-      const rawLiteral = StringPrototypeSlice(altNames, start, i);
-      try {
-        value = JSONParse(rawLiteral) as string;
-      } catch {
-        throw new codes.ERR_TLS_CERT_ALTNAME_FORMAT();
-      }
-      if (i < len) {
-        if (altNames[i] !== ',' || altNames[i + 1] !== ' ') {
-          throw new codes.ERR_TLS_CERT_ALTNAME_FORMAT();
-        }
-        i += 2;
-      }
-    } else {
-      const nextSep = altNames.indexOf(', ', i);
-      if (nextSep === -1) {
-        value = StringPrototypeSlice(altNames, i);
-        i = len;
-      } else {
-        value = StringPrototypeSlice(altNames, i, nextSep);
-        i = nextSep + 2;
-      }
-    }
-    result.push([kind, value]);
-  }
-  return result;
-}
-
-function matchHostname(hostname: string, pattern: string): boolean {
-  const host = StringPrototypeToLowerCase(hostname);
-  const pat = StringPrototypeToLowerCase(pattern);
-  if (host === pat) return true;
-  if (pat.startsWith('*.')) {
-    const rest = StringPrototypeSlice(pat, 1);
-    const dot = host.indexOf('.');
-    if (dot > 0 && StringPrototypeSlice(host, dot) === rest) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function checkServerIdentity(
-  hostname: string,
-  cert: Record<string, unknown>,
-): Error | undefined {
-  if (!cert || typeof cert !== 'object') {
-    const err = new Error('Certificate is empty') as Error & { code?: string };
-    err.code = 'ERR_TLS_CERT_ALTNAME_INVALID';
-    return err;
-  }
-  const san = typeof cert.subjectaltname === 'string' ? cert.subjectaltname : '';
-  const dnsNames: string[] = [];
-  const ips: string[] = [];
-
-  if (san) {
-    const parsed = splitEscapedAltNames(san);
-    for (let i = 0; i < parsed.length; i++) {
-      const [kind, val] = parsed[i];
-      if (kind === 'DNS') {
-        dnsNames.push(val);
-      } else if (kind === 'IP Address') {
-        ips.push(val);
-      }
-    }
-  }
-
-  let valid = false;
-  let reason = 'Unknown reason';
-  const isIp = net.isIP(hostname) !== 0;
-
-  if (isIp) {
-    const targetLower = StringPrototypeToLowerCase(hostname);
-    for (let i = 0; i < ips.length; i++) {
-      if (StringPrototypeToLowerCase(ips[i]) === targetLower) {
-        valid = true;
-        break;
-      }
-    }
-    if (!valid) {
-      reason = `IP: ${hostname} is not in the cert's list: ${ips.join(', ')}`;
-    }
-  } else if (dnsNames.length > 0) {
-    for (let i = 0; i < dnsNames.length; i++) {
-      if (matchHostname(hostname, dnsNames[i])) {
-        valid = true;
-        break;
-      }
-    }
-    if (!valid) {
-      reason = `Host: ${hostname}. is not in the cert's altnames: ${san}`;
-    }
-  } else if (cert.subject && typeof cert.subject === 'object') {
-    const cn = (cert.subject as Record<string, unknown>).CN;
-    if (typeof cn === 'string') {
-      if (matchHostname(hostname, cn)) {
-        valid = true;
-      } else {
-        reason = `Host: ${hostname}. is not cert's CN: ${cn}`;
-      }
-    } else if (ArrayIsArray(cn)) {
-      for (let i = 0; i < cn.length; i++) {
-        if (typeof cn[i] === 'string' && matchHostname(hostname, cn[i])) {
-          valid = true;
-          break;
-        }
-      }
-      if (!valid) {
-        reason = `Host: ${hostname}. is not cert's CN: ${String(cn[0] ?? '')}`;
-      }
-    } else {
-      reason = 'Cert does not contain a DNS name';
-    }
-  } else {
-    reason = 'Cert does not contain a DNS name';
-  }
-
-  if (valid) return undefined;
-
-  const err = new codes.ERR_TLS_CERT_ALTNAME_INVALID(reason) as Error & {
-    code?: string;
-    reason?: string;
-    host?: string;
-    cert?: Record<string, unknown>;
-  };
-  err.reason = reason;
-  err.host = hostname;
-  err.cert = cert;
-  return err;
 }
 
 function CallableServer(
@@ -1725,6 +1518,8 @@ const tlsExports = {
 };
 
 export {
+  checkServerIdentity,
+  convertALPNProtocols,
   CallableServer as Server,
   CallableTLSSocket as TLSSocket,
   Server as TlsServerClass,
