@@ -6,7 +6,8 @@
 //! Locals that no closure captures stay in the frame; only captured locals use cells.
 //!
 //! A few peepholes remove instructions from typed code:
-//! - constants every round of a loop reads are made once, before it;
+//! - constants every round of a loop reads are made once, before it, unless an instruction
+//!   holds them (see [preheaders]);
 //! - a read of a local known to be initialized, whose value is consumed before the next
 //!   write to the local, uses the local's slot directly;
 //! - an operation whose only use is the write to such a local right after it writes the
@@ -168,6 +169,10 @@ pub(crate) enum Insn {
     JumpIfNotIs { value: u16, test: u16, target: i16 },
     /// The same for the other layout: jumps when it is.
     JumpIfIs { value: u16, test: u16, target: i16 },
+    /// Jumps on how the number `a` compares with a constant, `imm`: `test` has the orders that
+    /// jump, or with `order::FAILS` those that do not; with `order::PAGES` the constant is
+    /// `imm * 256`.
+    JumpIfOrder { test: i8, a: u16, imm: i16, target: i16 },
     /// To where `table` (see `switch`) says for the value of `src`.
     Switch { src: u16, table: u32 },
     /// A type guard on one value. A guard on several values is a chain of these, each
@@ -459,6 +464,7 @@ impl Insn {
             | JumpIfStrictEq { .. }
             | JumpIfNotIs { .. }
             | JumpIfIs { .. }
+            | JumpIfOrder { .. }
             | Switch { .. }
             | GuardOne { .. }
             | Return { .. }
@@ -1660,7 +1666,7 @@ impl Shift {
                 | InitLocal { .. } | SetLocal { .. } | GetLocal { .. } | NewCell { .. } | InitCell { .. }
                 | SetCell { .. } | GetCell { .. } | Branch { .. } | JumpIfNotLess { .. }
                 | JumpIfNotGreater { .. } | JumpIfNotLessNum { .. } | JumpIfNotStrictEq { .. }
-                | JumpIfStrictEq { .. } | JumpIfNotIs { .. } | JumpIfIs { .. } | GuardOne { .. } | Return { .. } | ReturnIs { .. }
+                | JumpIfStrictEq { .. } | JumpIfNotIs { .. } | JumpIfIs { .. } | JumpIfOrder { .. } | GuardOne { .. } | Return { .. } | ReturnIs { .. }
                 | TryExit { .. } | ArmSuper {} | Throw { .. } | NewObject { .. } | GetIndex { .. } | SetIndex { .. }
                 | PrivateGet { .. } | PrivateSet { .. } | PrivateAdd { .. } | HasProp { .. } | IterLen { .. } | ArrayNext { .. } | This { .. } | Callee { .. } | Suspend { .. } | Yield { .. }
                 | ResumeMode { .. } | Stack { .. } | NewObjectProto { .. } | MakeClass { .. }
@@ -2286,6 +2292,10 @@ impl<'a> FunctionLowering<'a> {
                 let (insn, inverse) = match test.by {
                     By::Is(value, test) if inverse => (Insn::JumpIfIs { value: self.slot(value), test, target }, true),
                     By::Is(value, test) => (Insn::JumpIfNotIs { value: self.slot(value), test, target }, false),
+                    By::Order(value, test, imm) => {
+                        let test = if inverse { test } else { test | order::FAILS };
+                        (Insn::JumpIfOrder { test, a: self.slot(value), imm, target }, inverse)
+                    }
                     By::Compare => match block.instructions[test.from].op {
                         Op::NumberLess(a, b) => (Insn::JumpIfNotLessNum { a: self.slot(a), b: self.slot(b), target }, false),
                         Op::JsLess(a, b) => (Insn::JumpIfNotLess { a: self.slot(a), b: self.slot(b), target }, false),
@@ -3079,6 +3089,36 @@ pub(crate) mod order {
     pub(crate) const LESS: i8 = 1;
     pub(crate) const EQUAL: i8 = 2;
     pub(crate) const GREATER: i8 = 4;
+    /// In `Insn::JumpIfOrder`: it jumps when none of the others hold, so on NaN too.
+    pub(crate) const FAILS: i8 = 8;
+    /// In `Insn::JumpIfOrder`: the constant is that many times 256.
+    pub(crate) const PAGES: i8 = 16;
+
+    /// The orders of `b` and `a` for those of `a` and `b`.
+    pub(crate) fn turned(passes: i8) -> i8 {
+        passes & EQUAL | (passes & LESS) << 2 | (passes & GREATER) >> 2
+    }
+
+    /// The constant of a `JumpIfOrder`.
+    #[inline(always)]
+    pub(crate) fn constant(test: i8, imm: i16) -> i32 {
+        i32::from(imm) << if test & PAGES == 0 { 0 } else { 8 }
+    }
+
+    /// `value` as the constant of a `JumpIfOrder`: `PAGES` or nothing, and `imm`.
+    pub(crate) fn held(value: f64) -> Option<(i8, i16)> {
+        let int = crate::value::Val::num_compact(value).as_int()?;
+        match i16::try_from(int) {
+            Ok(imm) => Some((0, imm)),
+            Err(_) => i16::try_from(int >> 8).ok().filter(|_| int & 0xff == 0).map(|imm| (PAGES, imm)),
+        }
+    }
+
+    /// Whether a `JumpIfOrder` on `a` and its constant jumps.
+    #[inline(always)]
+    pub(crate) fn jumps<T: PartialOrd>(test: i8, a: T, b: T) -> bool {
+        (test & of(a, b) != 0) != (test & FAILS != 0)
+    }
 
     #[inline(always)]
     pub(crate) fn of<T: PartialOrd>(a: T, b: T) -> i8 {
@@ -3105,7 +3145,7 @@ fn fused_tests(code: &mut [Insn], entry: usize) {
         let (a, test) = match (a == dst, b == dst) {
             (false, true) => (a, passes),
             // `65 <= ch`: the other way round.
-            (true, false) => (b, passes & EQUAL | (passes & LESS) << 2 | (passes & GREATER) >> 2),
+            (true, false) => (b, order::turned(passes)),
             _ => continue,
         };
         code[at] = match (result, code.get(at + 2)) {
@@ -3208,7 +3248,8 @@ fn patch(out: &mut Lowered, pc: usize, field: Field, target: usize) -> Result<()
         | (Insn::JumpIfNotStrictEq { target: to, .. }, Field::False)
         | (Insn::JumpIfStrictEq { target: to, .. }, Field::False)
         | (Insn::JumpIfNotIs { target: to, .. }, Field::False)
-        | (Insn::JumpIfIs { target: to, .. }, Field::False) => *to = short()?,
+        | (Insn::JumpIfIs { target: to, .. }, Field::False)
+        | (Insn::JumpIfOrder { target: to, .. }, Field::False) => *to = short()?,
         _ => unreachable!("fixup does not match instruction"),
     }
     Ok(())
@@ -3409,6 +3450,9 @@ enum By {
     /// Whether the register's value passes a test (see `immediate`), which is the
     /// comparison at `from`.
     Is(Reg, u16),
+    /// How the register's number compares with a constant (see `Insn::JumpIfOrder`), which
+    /// is the comparison at `from`.
+    Order(Reg, i8, i16),
 }
 
 impl Test {
@@ -3431,6 +3475,7 @@ impl Test {
                 Op::NumberLess(..) | Op::JsLess(..) | Op::JsGreater(..) | Op::StrictEq(..) => By::Compare,
                 // Only with a constant, which the next loop finds.
                 Op::LooseEq(a, b) if [a, b].into_iter().any(|reg| Self::constant(block, last, reg, true).is_some()) => By::Compare,
+                Op::NumberLessEq(a, b) if [a, b].into_iter().any(|reg| Self::bound(block, last, reg).is_some()) => By::Compare,
                 _ => break,
             };
             test.from = last;
@@ -3445,13 +3490,35 @@ impl Test {
         Some((at, immediate::of_constant(&block.instructions[at].op, loose)?))
     }
 
+    /// The instruction that makes `reg` a constant `Insn::JumpIfOrder` can hold, before the one
+    /// at `from`, and how it holds it.
+    fn bound(block: &Block, from: usize, reg: Reg) -> Option<(usize, (i8, i16))> {
+        let at = block.instructions[..from].iter().rposition(|instruction| instruction.dst == reg)?;
+        let Op::ConstNumber(value) = block.instructions[at].op else { return None };
+        Some((at, order::held(value)?))
+    }
+
     /// Makes a comparison with a constant, or of `typeof`, part of the branch. Returns the
-    /// instructions that only made its operands.
-    fn immediate(&mut self, block: &Block, once: impl Fn(Reg) -> bool) -> [Option<usize>; 2] {
+    /// instructions that only made its operands. `header`: a loop goes back to the block, whose
+    /// `i < n` its latch then makes too, with `n` in a register (see [latches]).
+    fn immediate(&mut self, block: &Block, header: bool, once: impl Fn(Reg) -> bool) -> [Option<usize>; 2] {
         let By::Compare = self.by else { return [None; 2] };
         let (a, b, loose) = match block.instructions[self.from].op {
             Op::StrictEq(a, b) => (a, b, false),
             Op::LooseEq(a, b) => (a, b, true),
+            Op::NumberLess(a, b) | Op::NumberLessEq(a, b) => {
+                let less = matches!(block.instructions[self.from].op, Op::NumberLess(..));
+                let passes = if less { order::LESS } else { order::LESS | order::EQUAL };
+                for (value, other, passes) in [(a, b, passes), (b, a, order::turned(passes))] {
+                    if !(less && header && value == a)
+                        && let Some((at, (pages, imm))) = Self::bound(block, self.from, other)
+                    {
+                        self.by = By::Order(value, passes | pages, imm);
+                        return [once(other).then_some(at), None];
+                    }
+                }
+                return [None; 2];
+            }
             _ => return [None; 2],
         };
         for (value, other) in [(a, b), (b, a)] {
@@ -3581,9 +3648,27 @@ fn plan(
             && matches!(next.map(|next| &next.op), Some(Op::JsAdd(_, b) | Op::NumberAdd(_, b) | Op::JsSub(_, b) | Op::NumberSub(_, b)
                 | Op::JsMul(_, b) | Op::NumberMul(_, b) | Op::JsRem(_, b) | Op::NumberRem(_, b) | Op::StrictEq(_, b)) if *b == constant.dst)
     };
+    // A constant only the block's last comparison reads, as [fused_tests] wants it.
+    let tested = |block: &Block, i: usize, header: bool| {
+        let [constant, next] = &block.instructions[i..] else { return false };
+        let (Op::ConstNumber(value), Terminator::Branch { condition, .. }) = (&constant.op, &block.terminator) else { return false };
+        let reads = match next.op {
+            Op::JsLess(a, b) => a == constant.dst || b == constant.dst && !header,
+            Op::JsLessEq(a, b) | Op::JsGreater(a, b) | Op::JsGreaterEq(a, b) => a == constant.dst || b == constant.dst,
+            _ => false,
+        };
+        reads && once(constant.dst) && *condition == next.dst && matches!(order::held(*value), Some((0, _)))
+    };
     let index_of = |target: &Target| index[target.block.0 as usize] as usize;
     let mut initialized = Initialized::new(function, captured, index_of, true);
     plan.unset = dead_stores(function, captured, index, starts, &mut initialized, &mut plan.fates, |reg| used(reg) || param(reg), once);
+    // Blocks are laid out in source order, so a backward edge leads to a loop's first.
+    let mut header = vec![false; function.blocks.len()];
+    for (from, block) in function.blocks.iter().enumerate() {
+        for to in block.terminator.targets().map(index_of).filter(|&to| to <= from) {
+            header[to] = true;
+        }
+    }
     // A constant made only to be returned, here or by a block that does nothing else.
     for (from, block) in function.blocks.iter().enumerate() {
         let reg = match &block.terminator {
@@ -3626,7 +3711,7 @@ fn plan(
         }
         if let Terminator::Branch { condition, .. } = block.terminator {
             let mut test = Test::new(block, condition, once);
-            for folded in test.immediate(block, once).into_iter().flatten() {
+            for folded in test.immediate(block, header[index], once).into_iter().flatten() {
                 plan.fates[starts[index] + folded] = Fate::Skip;
             }
             plan.tests[index] = Some(test);
@@ -3709,7 +3794,8 @@ fn plan(
                         && !param(reg)
                         && used(reg)
                         && plan.alias[reg.0 as usize] == NONE
-                        && !held(instruction, instructions.get(i + 1)) =>
+                        && !held(instruction, instructions.get(i + 1))
+                        && !tested(block, i, header[index]) =>
                 {
                     constants.push((before, constant, index, i));
                 }

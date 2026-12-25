@@ -1,0 +1,80 @@
+0 abghklmrsvxy
+-0 abghklmrsvxy
+1 abghklmrsvxy
+1.5 abghklmrsvx
+-1 abghklmrsuxy
+64 abghklmrsvx
+64.5 abghklmrsvx
+65 bdfhikmrsvx
+65.5 cdefijmrsvx
+66 cdefijmrsvx
+255 cdefijmrsvx
+256 cdefijmrsvx
+257 cdefijmrsvx
+32767 cdefijmrsvx
+32768 cdefijmrsvx
+65535 cdefijmrvx
+65535.5 cdefijmrvx
+65536 cdefijnprvx
+65536.5 cdefijnoprvx
+65537 cdefijnoprtvx
+-32768 abghklmrsuxyz
+-32769 abghklmrsuxyz
+-65536 abghklmrsuxyz
+-65537 abghklmqsuxyz
+8388352 cdefijnoprtvx
+8388608 cdefijnoprtvw
+2147483647 cdefijnoprtvw
+-2147483648 abghklmqsuxyz
+1e+21 cdefijnoprtvw
+-1e+21 abghklmqsuxyz
+Infinity cdefijnoprtvw
+-Infinity abghklmqsuxyz
+NaN ijkl
+control
+control
+control
+control
+control
+other
+other
+letter
+letter
+letter
+high
+high
+high
+high
+high
+high
+high
+far
+far
+far
+control
+control
+control
+control
+far
+far
+far
+control
+far
+control
+far
+control
+other
+false,false,true,true,true,false,false,false,false,true,true,true,false,false,true,true,false,false,false,true,false,true,true,false,false,false,true,false,valueOf,valueOf,valueOf,valueOf,valueOf,valueOf,valueOf,false,false,true,true,true,false,false,valueOf,valueOf,valueOf,valueOf,valueOf,valueOf,valueOf,false,false,true,true,true,false,false,false,false,true,true,true,false,false,false,false,true,true,true,false,false,true,true,false,false,false,true,false,true,true,false,false,false,true,false,true,true,false,false,false,true,false,true,true,false,false,false,true,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,true,true,true,false,false,false,false,true,true,true,false,false
+Cannot convert a Symbol value to a number
+
+plus,++
+-0,0,100000,0,-0,100000
+null,undefined,true,false,true,false,undefined,null
+500001,500001
+text,,10000000000,10000000000,thrown,caught,200000
+default,400000,small,default,400000,big,default,400000,big
+100001,100000
+12,end,300000
+plus,-0,0,100000,0,-0,100000,null,undefined,true,false,500001,true,false,undefined,null,text,,10000000000,10000000000,thrown,caught,200000,100001,100000,100001,100000,default,400000,small
+[ 300003, 299997, 'long enough2', 'long enough' ] [ 400006, 399994, 'long enough3', 'long enough3' ]
+5002

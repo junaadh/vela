@@ -411,6 +411,21 @@ impl Line<'_> {
             JumpIfStrictEq { a, b, target } => self.jnl("jeq", a, b, target),
             JumpIfNotIs { value, test, target } => self.jump_is("jisnt", value, test, target),
             JumpIfIs { value, test, target } => self.jump_is("jis", value, test, target),
+            JumpIfOrder { test, a, imm, target } => {
+                use crate::load::order;
+                let is = match test & 7 {
+                    order::LESS => "<",
+                    order::EQUAL => "==",
+                    order::GREATER => ">",
+                    3 => "<=",
+                    6 => ">=",
+                    _ => "?",
+                };
+                let name = if test & order::FAILS == 0 { "jord" } else { "jnord" };
+                let a = self.r(u32::from(a));
+                let target = self.at(target);
+                op(name, format!("{a} {is} {}, {target}", order::constant(test, imm)))
+            }
             Switch { src, table } => {
                 let src = self.r(u32::from(src));
                 let table = &p.operands[table as usize..];

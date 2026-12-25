@@ -9616,6 +9616,13 @@ impl Vm {
                         jump!(target(here, offset.into()));
                     }
                 }
+                Insn::JumpIfOrder { test, a, imm, target: offset } => {
+                    count!(typed_ops);
+                    let V::Num(a) = r!(a).unpack() else { return Err(type_violation()) };
+                    if load::order::jumps(test, a, load::order::constant(test, imm).into()) {
+                        jump!(target(here, offset.into()));
+                    }
+                }
                 Insn::Switch { src, table } => {
                     count!(generic_ops);
                     jump!(target(here, switch::find(program, &self.heap, table, r!(src))));

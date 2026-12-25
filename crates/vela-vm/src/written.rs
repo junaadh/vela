@@ -48,7 +48,8 @@ impl Program {
                 | Insn::JumpIfNotStrictEq { target, .. }
                 | Insn::JumpIfStrictEq { target, .. }
                 | Insn::JumpIfNotIs { target, .. }
-                | Insn::JumpIfIs { target, .. } => load::target(from, target.into()),
+                | Insn::JumpIfIs { target, .. }
+                | Insn::JumpIfOrder { target, .. } => load::target(from, target.into()),
                 Insn::Branch { on_true, on_false, .. } => load::target(from, on_true.max(on_false).into()),
                 _ => return false,
             };

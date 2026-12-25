@@ -134,6 +134,13 @@ fn constants_are_worked_out_as_in_node() {
     fixture_agrees("constants", include_str!("fixtures/constants.txt"));
 }
 
+/// Comparisons with a constant, at its edges and on what is no number, and the constants of loops
+/// with a few and with many. The expected output is Node's.
+#[test]
+fn held_constants_compare_as_in_node() {
+    fixture_agrees("held_constants", include_str!("fixtures/held_constants.txt"));
+}
+
 /// `?.` in every place, and what `(o.f)()` is called with.
 #[test]
 fn optional_chains_are_as_in_node() {

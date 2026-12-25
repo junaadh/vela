@@ -4325,6 +4325,20 @@ handlers! {
         }
     }
 
+    JumpIfOrder { test, a, imm, target } => fn op_jump_order(code, pc, cx) {
+        check!(a);
+        let constant = crate::load::order::constant(test, imm);
+        let jumps = match crate::value::Split::of(rb!(a)) {
+            crate::value::Split::Int(i) => crate::load::order::jumps(test, i, constant),
+            crate::value::Split::Float => crate::load::order::jumps(test, rf!(a), constant.into()),
+            crate::value::Split::Other => fail!(crate::type_violation()),
+        };
+        if jumps {
+            jump!(crate::load::target(pc, target.into()))
+        }
+        next!(pc + 1)
+    }
+
     Switch { src, table } => fn op_switch(code, pc, cx) {
         check!(src);
         let offset = crate::switch::find(cx.program, &cx.vm.heap, table, r!(src));

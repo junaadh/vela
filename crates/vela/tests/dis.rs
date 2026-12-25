@@ -62,6 +62,27 @@ fn disassembly_shows_typed_ops_constants_and_loops() {
 }
 
 #[test]
+fn a_comparison_holds_its_constant() {
+    let text = bytecode("function run(text) { let n = text.length * 1; for (;;) { n = n * 2; if (n >= 65 && !(n > 90) || n < 65536) { n = n + 1; continue; } return n; } }");
+    for held in [">= 65,", "> 90,", "< 65536,"] {
+        assert!(text.contains(held), "{held}:\n{text}");
+    }
+    assert!(!text.contains("lte.num") && !text.contains("jnl.num"), "{text}");
+    let text = bytecode("function run() { let s = 0; for (let i = 0; i < 1000; i++) s = s + i; return s; }");
+    assert!(text.contains("loop       r"), "a latch wants its limit in a register:\n{text}");
+}
+
+#[test]
+fn a_loop_makes_ahead_what_its_passes_read() {
+    let before = |text: &str| text.lines().take_while(|line| !line.contains("get.prop")).filter(|line| line.contains(" int ")).count();
+    let arms: String = (0..20).map(|n| format!("case {n}: out.push({}); break;", 100000 + n)).collect();
+    let text = bytecode(&format!("function run(o, out) {{ while (true) {{ const n = o.next; switch (n) {{ {arms} case 20: return out; }} }} }}"));
+    assert_eq!(before(&text), 0, "an arm makes its own:\n{text}");
+    let text = bytecode("function run(o, out) { while (o.next) { out.push(100000, 200000, 100000); out.push(200000); } }");
+    assert_eq!(before(&text), 2, "each once:\n{text}");
+}
+
+#[test]
 fn calls_read_locals_in_place() {
     // A guard after the call resumes the generic copy with every value read so far; the
     // blocks it passes them to never read them, so the reads need no registers of their own.
