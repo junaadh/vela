@@ -55,3 +55,12 @@ t('deleted function', () => { const c = ctx(); return [vm.runInContext('function
 t('declared again', () => { const c = ctx(); return [vm.runInContext('var x = 1; delete x; x', c), vm.runInContext('var x; x', c), 'x' in c]; });
 t('deleted through globalThis', () => vm.runInContext('var x = 1; [delete globalThis.x, typeof x, globalThis.x]', ctx()));
 t('function conflict', () => { const c = ctx(); vm.runInContext('let taken', c); try { vm.runInContext('let fresh; function taken() {}', c); } catch (e) { console.log(e.message); } return vm.runInContext('typeof fresh', c); });
+
+// A name `Object.prototype` has: the main context gets a property of its own.
+{
+  const { runInThisContext, runInContext, createContext } = require('vm');
+  console.log(runInThisContext('var __proto__ = 2; __proto__'), Object.hasOwn(globalThis, '__proto__'));
+  console.log(runInThisContext('var valueOf; typeof valueOf'), Object.hasOwn(globalThis, 'valueOf'));
+  const context = createContext({});
+  console.log(runInContext('var toString = 3; var valueOf; [toString, typeof valueOf]', context), Object.keys(context));
+}

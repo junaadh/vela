@@ -46,5 +46,8 @@ declared again: [ 1, 1, false ]
 deleted through globalThis: [ false, 'number', 1 ]
 Identifier 'taken' has already been declared
 function conflict: THROWS ReferenceError: fresh is not defined
+2 true
+undefined true
+[ 3, 'function' ] [ 'toString' ]
 later async 2 undefined
 later 2 undefined

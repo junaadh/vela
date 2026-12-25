@@ -296,14 +296,16 @@ const declareScriptVar = (scope: Scope, name: string): void => {
 
 /**
  * A classic script's `var`s: the context keeps a property it has, else gets one that is
- * `undefined`, which only eval code's may be deleted from (CreateGlobalVarBinding).
+ * `undefined`, which only eval code's may be deleted from (CreateGlobalVarBinding). A
+ * contextified context also keeps one its object inherits, as V8's interceptor finds it.
  */
 const scriptVars = (names: string[], deletable: boolean): void => {
   const scope = currentScope();
   for (let i = 0; i < names.length; i++) {
     const name = names[i];
     if (!deletable) declareScriptVar(scope, name);
-    if (!isFixedGlobal(scope, name) && !(name in scope.global) && !isKept(scope, name)) {
+    const present = scope.contextified ? name in scope.global : __vela_native("propertyFlags", scope.global, name) >= 0;
+    if (!isFixedGlobal(scope, name) && !present && !isKept(scope, name)) {
       __vela_native("defineProperty", scope.global, name, undefined, globalBindingFlags(scope, deletable));
     }
   }
