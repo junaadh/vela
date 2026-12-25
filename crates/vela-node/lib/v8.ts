@@ -6,12 +6,15 @@ import { Deserializer, Serializer } from 'node:internal/serdes';
 import { inspect } from 'node:internal/util/inspect';
 import { validateString } from 'node:internal/validators';
 import { heapStatistics } from 'vela:node/process';
+import { ignoreCollections, listenToCollections, type GarbageCollection, type HeapSizes } from 'vela:node/collections';
 import promiseHooks from 'node:internal/promise_hooks';
 
 const {
+  ArrayPrototypePush,
   BigInt64Array,
   BigUint64Array,
   DataView,
+  DateNow,
   Error,
   Float16Array,
   Float32Array,
@@ -20,6 +23,7 @@ const {
   Int32Array,
   Int8Array,
   ObjectPrototypeToString,
+  SymbolDispose,
   Uint16Array,
   Uint32Array,
   Uint8Array,
@@ -191,6 +195,82 @@ export function getHeapSpaceStatistics(): Array<Record<string, unknown>> {
   return spaces;
 }
 
+// What a GCProfiler says of the heap: V8's numbers, by the names node_v8.cc gives them.
+function profiledHeap({ total, used, external }: HeapSizes, limit: number) {
+  const heapSpaceStatistics: Array<Record<string, unknown>> = [];
+  for (let i = 0; i < HEAP_SPACES.length; i++) {
+    const whole = HEAP_SPACES[i] === 'old_space';
+    ArrayPrototypePush(heapSpaceStatistics, {
+      spaceName: HEAP_SPACES[i],
+      spaceSize: whole ? total : 0,
+      spaceUsedSize: whole ? used : 0,
+      spaceAvailableSize: whole ? total - used : 0,
+      physicalSpaceSize: whole ? total : 0,
+    });
+  }
+  return {
+    heapStatistics: {
+      totalHeapSize: total,
+      totalHeapSizeExecutable: 0,
+      totalPhysicalSize: total,
+      totalAvailableSize: limit - used,
+      totalGlobalHandlesSize: 0,
+      usedGlobalHandlesSize: 0,
+      usedHeapSize: used,
+      heapSizeLimit: limit,
+      mallocedMemory: 0,
+      externalMemory: external,
+      peakMallocedMemory: 0,
+    },
+    heapSpaceStatistics,
+  };
+}
+
+/** The profile of a GCProfiler that runs. */
+interface GCProfile {
+  startTime: number;
+  collections: GarbageCollection[];
+  listener: (collection: GarbageCollection) => void;
+}
+
+export class GCProfiler {
+  #profiler: GCProfile | null = null;
+
+  start(): void {
+    if (this.#profiler) return;
+    const collections: GarbageCollection[] = [];
+    const listener = (collection: GarbageCollection): void => {
+      ArrayPrototypePush(collections, collection);
+    };
+    this.#profiler = { startTime: DateNow(), collections, listener };
+    listenToCollections(listener);
+  }
+
+  stop(): object | undefined {
+    if (!this.#profiler) return undefined;
+    const { startTime, collections, listener } = this.#profiler;
+    this.#profiler = null;
+    ignoreCollections(listener);
+    const { 5: limit } = heapStatistics();
+    const statistics: object[] = [];
+    for (let i = 0; i < collections.length; i++) {
+      const { took, before, after } = collections[i];
+      ArrayPrototypePush(statistics, {
+        // Vela's collector has one kind: all of the heap.
+        gcType: 'MarkSweepCompact',
+        beforeGC: profiledHeap(before, limit),
+        cost: took / 1e3,
+        afterGC: profiledHeap(after, limit),
+      });
+    }
+    return { version: 1, startTime, statistics, endTime: DateNow() };
+  }
+
+  [SymbolDispose](): void {
+    this.stop();
+  }
+}
+
 export function getHeapCodeStatistics(): Record<string, number> {
   return {
     code_and_metadata_size: 0,
@@ -227,6 +307,7 @@ const v8Exports = {
   deserialize,
   promiseHooks,
   startupSnapshot,
+  GCProfiler,
 };
 
 export { v8Exports as 'module.exports' };

@@ -52,14 +52,18 @@ pub(crate) fn install(registry: &mut Registry) {
             })?
             .function("markBootstrapComplete", |_: &mut Cx| reached(Milestone::BootstrapComplete))?
             .function("trackCollections", |cx: &mut Cx, on: bool| cx.track_collections(on))?
-            // Of each: when it began (as `milestone`), the nanoseconds it took, and 1 if
-            // the program asked for it.
+            // Of each: when it began (as `milestone`), the nanoseconds it took, 1 if the program
+            // asked for it, and the heap's total, used and external bytes before and after.
             .function("takeCollections", |cx: &mut Cx| -> Result<Typed<f64>, Throw> {
                 let collections = cx.take_collections();
-                let numbers = collections
-                    .iter()
-                    .flat_map(|one| [since_start(Some(one.began)), one.took.as_nanos() as f64, f64::from(u8::from(one.requested))]);
-                Ok(Typed(numbers.collect()))
+                let mut numbers = Vec::with_capacity(collections.len() * 9);
+                for one in collections {
+                    numbers.extend([since_start(Some(one.began)), one.took.as_nanos() as f64, f64::from(u8::from(one.requested))]);
+                    for heap in [one.before, one.after] {
+                        numbers.extend([heap.total as f64, heap.used as f64, heap.external as f64]);
+                    }
+                }
+                Ok(Typed(numbers))
             })?;
         Ok::<_, vela_host::RegistrationError>(())
     })();

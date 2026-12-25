@@ -353,7 +353,8 @@ declare module 'vela:node/performance' {
   export function milestone(which: number): number;
   export function markBootstrapComplete(): void;
   export function trackCollections(on: boolean): void;
-  /** Of each garbage collection: when it began (as `milestone`), its nanoseconds, 1 if it was asked for. */
+  /** Of each garbage collection: when it began (as `milestone`), its nanoseconds, 1 if it was asked for,
+   * and the heap's total, used and external bytes before and after it. `vela:node/collections` reads them. */
   export function takeCollections(): Float64Array;
 }
 

@@ -5,11 +5,13 @@
 import { nativeError } from 'vela:node/buffer_binding';
 import * as native from 'vela:node/histogram';
 import { start as startMonitor, stop as stopMonitor } from 'vela:node/loop_delay';
-import { markBootstrapComplete, takeCollections, trackCollections } from 'vela:node/performance';
+import { ignoreCollections, listenToCollections, tellCollections, type GarbageCollection } from 'vela:node/collections';
+import { markBootstrapComplete } from 'vela:node/performance';
 import { constants, loopIdleTime, milestones, now, timeOrigin } from 'vela:node/performance_time';
 import { loopMetrics } from 'vela:node/process';
 
 const {
+  ArrayPrototypePush,
   BigInt,
   BigUint64Array,
   Error,
@@ -268,24 +270,40 @@ function notify(name: string, type: string, startTime: number, duration: number,
   observer?.(name, type, startTime, duration, details);
 }
 
-let hooked = false;
+let listening = false;
+/** Those the observers have not heard of: they do so from the event loop. */
+let untold: GarbageCollection[] = [];
+
+function noteCollection(collection: GarbageCollection): void {
+  // Read by another listener, the loop has none left to tell of.
+  if (untold.length === 0) internalBinding('vela_loop').setNativeImmediate(notifyCollections);
+  ArrayPrototypePush(untold, collection);
+}
+
+function notifyCollections(): void {
+  const collections = untold;
+  untold = [];
+  for (let i = 0; i < collections.length; i++) {
+    if (observerCounts[constants.NODE_PERFORMANCE_ENTRY_TYPE_GC] === 0) return;
+    const { began, took, requested } = collections[i];
+    // Vela's collector has one kind: all of the heap.
+    notify('gc', 'gc', (began - timeOrigin()) / 1e6, took / 1e6, {
+      kind: constants.NODE_PERFORMANCE_GC_MAJOR,
+      flags: requested ? constants.NODE_PERFORMANCE_GC_FLAGS_FORCED : constants.NODE_PERFORMANCE_GC_FLAGS_NO,
+    });
+  }
+}
 
 function updateGarbageCollectionTracking(): void {
-  trackCollections(observerCounts[constants.NODE_PERFORMANCE_ENTRY_TYPE_GC] > 0);
-  if (hooked) return;
-  hooked = true;
-  internalBinding('vela_loop').setCollectionHook(() => {
-    const collections = takeCollections();
-    for (let i = 0; i < collections.length; i += 3) {
-      if (observerCounts[constants.NODE_PERFORMANCE_ENTRY_TYPE_GC] === 0) return;
-      // Vela's collector has one kind: all of the heap.
-      notify('gc', 'gc', (collections[i] - timeOrigin()) / 1e6, collections[i + 1] / 1e6, {
-        kind: constants.NODE_PERFORMANCE_GC_MAJOR,
-        flags: collections[i + 2] === 1 ?
-          constants.NODE_PERFORMANCE_GC_FLAGS_FORCED : constants.NODE_PERFORMANCE_GC_FLAGS_NO,
-      });
-    }
-  });
+  const wanted = observerCounts[constants.NODE_PERFORMANCE_ENTRY_TYPE_GC] > 0;
+  if (wanted === listening) return;
+  listening = wanted;
+  if (!wanted) {
+    ignoreCollections(noteCollection);
+    return;
+  }
+  internalBinding('vela_loop').setCollectionHook(tellCollections);
+  listenToCollections(noteCollection);
 }
 
 const uvMetricsBuffer = new Float64Array(3);

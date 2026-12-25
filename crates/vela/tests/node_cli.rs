@@ -2031,3 +2031,9 @@ fn a_worker_leaves_no_files() {
 fn keys_reach_a_worker() {
     fixture_agrees("worker_keys", include_str!("fixtures/worker_keys.txt"));
 }
+
+/// `v8.GCProfiler`: its shape, two at a time, and beside an observer. The expected output is Node's.
+#[test]
+fn gc_profiler_tells_of_collections() {
+    fixture_agrees("gc_profiler", include_str!("fixtures/gc_profiler.txt"));
+}

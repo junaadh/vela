@@ -1241,6 +1241,9 @@ pub struct Collection {
     pub took: std::time::Duration,
     /// The program asked for it.
     pub requested: bool,
+    /// The heap when it began and when it was done.
+    pub before: HeapStatistics,
+    pub after: HeapStatistics,
 }
 
 /// Reusable output builder for string assembly (`replace`, `replaceAll`): stays in bytes
@@ -2312,10 +2315,13 @@ impl Heap {
         if self.tracked.is_none() {
             return self.collect_now(roots, limit);
         }
-        let (began, requested) = (crate::Instant::now(), self.trigger == 0);
+        let (before, requested) = (self.statistics(), self.trigger == 0);
+        let began = crate::Instant::now();
         let result = self.collect_now(roots, limit);
+        let took = began.elapsed();
+        let after = self.statistics();
         if let Some(tracked) = &mut self.tracked {
-            tracked.push(Collection { began, took: began.elapsed(), requested });
+            tracked.push(Collection { began, took, requested, before, after });
         }
         result
     }
