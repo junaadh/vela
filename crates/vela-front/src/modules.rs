@@ -1108,15 +1108,30 @@ fn news_import(mut callee: &ast::Expr) -> bool {
 
 /// Whether a body's directive prologue, `statements`, has `"use strict"`.
 pub(crate) fn opens_strict(statements: &[ast::Stmt]) -> bool {
+    strict_directive(statements).is_some()
+}
+
+/// The `"use strict"` of a file just parsed; `in_wrapper`: as [wrapped] gives it.
+pub(crate) fn file_directive(body: &[ast::ModuleItem], in_wrapper: bool) -> Option<Span> {
+    if in_wrapper
+        && let [ast::ModuleItem::Stmt(ast::Stmt::Expr(wrapper))] = body
+        && let ast::Expr::Fn(wrapper) = &*wrapper.expr
+    {
+        return strict_directive(&wrapper.function.body.as_ref()?.stmts);
+    }
+    strict_directive(body.iter().map_while(ast::ModuleItem::as_stmt))
+}
+
+fn strict_directive<'a>(statements: impl IntoIterator<Item = &'a ast::Stmt>) -> Option<Span> {
     for statement in statements {
-        let ast::Stmt::Expr(expression) = statement else { return false };
-        let ast::Expr::Lit(ast::Lit::Str(text)) = &*expression.expr else { return false };
+        let ast::Stmt::Expr(expression) = statement else { return None };
+        let ast::Expr::Lit(ast::Lit::Str(text)) = &*expression.expr else { return None };
         // A directive is the literal as written: an escaped `"use\x20strict"` is not one.
         if text.raw.as_deref().is_some_and(|raw| raw.len() == 12 && &raw[1..11] == "use strict") {
-            return true;
+            return Some(text.span);
         }
     }
-    false
+    None
 }
 
 impl Special {

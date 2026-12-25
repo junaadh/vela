@@ -905,13 +905,42 @@ impl Visit for Risks {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::Options;
     use crate::lint::repl::{EvalLoader, compile_eval};
     use crate::packages::LoaderConfig;
     use std::collections::HashMap;
     use std::path::Path;
-    use vela_ir::Function;
+    use vela_ir::{Function, Op};
+
+    thread_local! {
+        /// Files run as sloppy code whatever they say, as a file with a `#!` line once did.
+        pub(crate) static FORGET_STRICT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// A function the passes disagree about says so, at its own place, when it is called.
+    #[test]
+    fn strict_code_compiled_as_sloppy_is_told_apart() {
+        let text = "#!/usr/bin/env node\n'use strict';\nexports.f = 1;\n  function count(a) { return [a, arguments]; }\nexports.f = count;\n";
+        let bugs = || {
+            let functions = functions(Path::new("/alone/strict.cjs"), text, true).expect("it compiles");
+            functions.values().find_map(|function| {
+                let instructions: Vec<_> = function.blocks.iter().flat_map(|block| &block.instructions).collect();
+                let at = instructions.iter().find(|made| matches!(&made.op, Op::Native { name, .. } if &**name == "compilerBug"))?;
+                let Op::Native { args, .. } = &at.op else { return None };
+                let said = instructions.iter().find(|made| args.contains(&made.dst))?;
+                let Op::ConstString(said) = &said.op else { return None };
+                Some((String::from_utf16_lossy(said), at.loc.line, at.loc.column))
+            })
+        };
+        assert_eq!(bugs(), None);
+        FORGET_STRICT.set(true);
+        let found = bugs();
+        FORGET_STRICT.set(false);
+        let said = "internal compiler error: this function is strict code, but was compiled as sloppy code: \
+                    the \"use strict\" on line 2 was not applied to it";
+        assert_eq!(found, Some((said.to_string(), 4, 3)));
+    }
 
     /// The functions of `text` as a CommonJS module, by name: all compiled with the file,
     /// or each from its own text.

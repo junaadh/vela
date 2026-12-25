@@ -97,6 +97,7 @@ natives! {
     // Names
     NOT_DEFINED = "notDefined",
     ASSIGN_CONST = "assignConst",
+    COMPILER_BUG = "compilerBug",
     // Classes
     CLASS_CALL = "classCall",
     WITHOUT_PROTOTYPE = "withoutPrototype",
@@ -627,6 +628,11 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
                 fault: Fault::AssignConst,
                 message: "Assignment to constant variable.".into(),
             })
+        }
+        // `compilerBug(message)`: where the compiler found that it contradicts itself.
+        id::COMPILER_BUG => {
+            let message = String::from_utf16_lossy(&heap.to_units(pool, arg(0))?);
+            Err(RunError::Detailed { fault: Fault::CompilerBug, message })
         }
         // `classCall(class, how)`: a built-in class callable without `new`; `how` is 1 to
         // run its constructor with no `this`, 2 to construct.

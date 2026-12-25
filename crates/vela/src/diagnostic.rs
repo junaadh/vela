@@ -158,6 +158,8 @@ struct Shown {
     thrown: Option<StackFrame>,
     fields: Vec<(String, String)>,
     help: Option<&'static str>,
+    /// What is wrong is the code of the first frame, whoever wrote it.
+    innermost: bool,
 }
 
 fn run_error(error: &RunError, renderer: &Renderer, style: Style, source: &dyn Fn(&str) -> Option<String>) -> String {
@@ -179,7 +181,8 @@ fn run_error(error: &RunError, renderer: &Renderer, style: Style, source: &dyn F
                 inner => (error.kind().map(str::to_string), inner.to_string()),
             };
             let help = runtime_help(inner);
-            vec![Shown { relation: String::new(), name, message, frames: thrown.to_vec(), thrown: None, fields: Vec::new(), help }]
+            let innermost = matches!(inner, RunError::Detailed { fault: Fault::CompilerBug, .. });
+            vec![Shown { relation: String::new(), name, message, frames: thrown.to_vec(), thrown: None, fields: Vec::new(), help, innermost }]
         }
     };
     let mut out = String::new();
@@ -233,6 +236,7 @@ fn reported(report: &Report, thrown: &[StackFrame]) -> Vec<Shown> {
             thrown: place.cloned(),
             fields: error.fields.clone(),
             help: None,
+            innermost: false,
         }
     });
     shown.collect()
@@ -293,7 +297,10 @@ impl Shown {
         let mut out = self.header(style);
         // The program's own code first: where it called what failed, when that was not its.
         let origins: Vec<Origin> = self.frames.iter().map(Origin::of).collect();
-        let nearest = [Origin::Program, Origin::Package].into_iter().find(|origin| origins.contains(origin));
+        let nearest = match origins.first() {
+            Some(&first) if self.innermost => Some(first),
+            _ => [Origin::Program, Origin::Package].into_iter().find(|origin| origins.contains(origin)),
+        };
         let at = nearest.and_then(|nearest| origins.iter().position(|&origin| origin == nearest));
         let spot = at.map(|at| &self.frames[at]);
         let mut group = Group::with_level(Level::ERROR);
@@ -452,6 +459,7 @@ fn runtime_help(error: &RunError) -> Option<&'static str> {
         Fault::NeedsNew => Some("create one with `new`"),
         Fault::NotDefined => Some("nothing in scope declares this name: check its spelling"),
         Fault::AssignConst => Some("declare it with `let` to reassign it"),
+        Fault::CompilerBug => Some("this is a bug in Vela, not in the program: please report it with this code"),
         _ => None,
     }
 }

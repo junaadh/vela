@@ -155,6 +155,7 @@ faults! {
         InternalSlot = "internal slot used as a value",
         ClosureCalledDirectly = "a closure body cannot be called directly",
         FunctionWithoutCode = "a function without code",
+        CompilerBug = "internal compiler error",
         OutermostSuspend = "the outermost function cannot suspend",
         SuspendedNeedsObject = "a suspended frame needs a new object",
         AsyncGeneratorObject = "an async generator needs a new object",

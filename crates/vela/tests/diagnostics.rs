@@ -52,6 +52,52 @@ fn stack(source: &str) -> Vec<String> {
         .collect()
 }
 
+/// What the compiler did wrong is shown where it did, in a package too, not where the program
+/// called that; and the program cannot catch it.
+#[test]
+fn a_compiler_bug_is_shown_at_its_own_place() {
+    let frame = |function: &str, file: &str, line, column, len| vela::StackFrame {
+        function: function.into(),
+        file: file.into(),
+        line,
+        column,
+        len,
+        type_name: None,
+        function_name: Some(function.into()),
+        method_name: None,
+        is_constructor: false,
+        is_async: false,
+        is_toplevel: true,
+        is_eval: false,
+    };
+    let message = "internal compiler error: this function is strict code, but was compiled as sloppy code: \
+                   the \"use strict\" on line 2 was not applied to it";
+    let error = RunError::Traced {
+        error: Box::new(RunError::Detailed { fault: vela::Fault::CompilerBug, message: message.into() }),
+        frames: vec![frame("count", "/app/node_modules/tool/index.js", 3, 1, 21), frame("run", "/app/main.js", 1, 25, 5)],
+    };
+    assert_eq!(error.kind(), None, "nothing catches it");
+    let shown = vela::diagnostic::render_with(&error, Style::default(), &|path| {
+        Some(match path {
+            "/app/main.js" => "function run() { return count(1); }\n".into(),
+            _ => "#!/usr/bin/env node\n'use strict';\nfunction count(a) {\n  return arguments;\n}\n".to_string(),
+        })
+    });
+    assert_eq!(
+        shown,
+        r#"error: internal compiler error: this function is strict code, but was compiled as sloppy code: the "use strict" on line 2 was not applied to it
+ --> /app/node_modules/tool/index.js:3:1
+  |
+1 | #!/usr/bin/env node
+2 | 'use strict';
+3 | function count(a) {
+  | ^^^^^^^^^^^^^^^^^^^
+4 |   return arguments;
+  |
+  = help: this is a bug in Vela, not in the program: please report it with this code"#
+    );
+}
+
 #[test]
 fn compile_errors_show_the_code_and_help() {
     assert_eq!(

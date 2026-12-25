@@ -330,6 +330,8 @@ struct Source {
     /// A CommonJS module or classic script without `"use strict"`. Node runs those
     /// sloppily, so `delete name` is allowed and returns whether the binding went away.
     sloppy: bool,
+    /// The file's `"use strict"`, where the parser found it.
+    directive: Option<Span>,
     /// A classic `vm` script. Its assignments fail silently when the script is sloppy.
     script: bool,
     /// Text compiled as the program runs, perhaps inside a `vm` context.
@@ -493,6 +495,7 @@ impl Sources {
             dynamic: true,
             imports: true,
             sloppy: false,
+            directive: None,
             script: false,
             evaluated: matches!(shape, Shape::Eval | Shape::Script(_)),
             host: shape == Shape::Host,
@@ -633,12 +636,13 @@ impl Sources {
         if let Some((span, reason)) = special.invalid_import {
             return Err(source.error(Some(span), format!("SyntaxError: {reason}")));
         }
+        source.directive = modules::file_directive(&parsed.body, shape == Shape::Wrapper);
         // Only a script or CommonJS code is not strict from the start.
         if !typescript
             && !json
             && !addon
             && shape != Shape::Host
-            && let Some((span, message)) = modules::early_error(&parsed.body, !(parsed_script && (shape != Shape::File || source.commonjs)) || has_use_strict_directive(&source.text))
+            && let Some((span, message)) = modules::early_error(&parsed.body, !(parsed_script && (shape != Shape::File || source.commonjs)) || source.directive.is_some())
         {
             return Err(source.error(Some(span), format!("SyntaxError: {message}")));
         }
@@ -649,13 +653,17 @@ impl Sources {
         // A function wrapper's and a classic script's code is sloppy unless it says
         // otherwise.
         if matches!(shape, Shape::Wrapper | Shape::Script(_)) {
-            source.sloppy = !has_use_strict_directive(&source.text);
+            source.sloppy = source.directive.is_none();
         }
         if source.commonjs {
             // Its `require` throws an `Error` for an unknown specifier.
             source.wants_prelude = true;
             // Node's CommonJS wrapper is sloppy unless the module opts into strict mode.
-            source.sloppy = !has_use_strict_directive(&source.text);
+            source.sloppy = source.directive.is_none();
+        }
+        #[cfg(test)]
+        if late::tests::FORGET_STRICT.get() {
+            source.sloppy = true;
         }
         source.wants_prelude = source.wants_prelude || modules::has_computed_function_key(&parsed.body);
         // What each name means is for the lints, the passes that rewrite syntax, and for
@@ -9068,6 +9076,8 @@ impl<'a> Builder<'a> {
             && !self.context.symbols.contains_key("undefined")
         {
             (Op::Undefined, Type::Value)
+        } else if ident.sym.starts_with('%') {
+            (self.compiler_bug(&ident.sym), Type::Value)
         } else {
             // Nothing declares it: the global object's property (`globalThis.x = 1`
             // then `x`), else a `ReferenceError` if this runs, as in JavaScript.
@@ -9092,6 +9102,27 @@ impl<'a> Builder<'a> {
             };
             (op, Type::Value)
         })
+    }
+
+    /// Code that ends the program when it runs: `name`, which only the compiler writes, has no
+    /// binding here, so two of its passes disagree about this function. The report points at the
+    /// function, and says what they disagree about where that is known.
+    fn compiler_bug(&mut self, name: &str) -> Op {
+        let source = self.context.source;
+        // Only a sloppy function's `arguments` reads its callee (see `desugar`): it was found to
+        // be strict when the file was read.
+        let message = if name == "%callee" && self.meta.sloppy {
+            let directive = source.directive.and_then(|span| source.locate(span));
+            let place = directive.map(|at| format!(": the \"use strict\" on line {} was not applied to it", at.line));
+            format!("this function is strict code, but was compiled as sloppy code{}", place.unwrap_or_default())
+        } else {
+            format!("the compiler's own name `{name}` has no binding in this function")
+        };
+        if let Some(at) = self.meta.source.and_then(|span| source.locate(span)) {
+            self.loc = at;
+        }
+        let message = self.emit(Op::ConstString(format!("internal compiler error: {message}").encode_utf16().collect()));
+        Op::Native { name: "compilerBug".into(), args: vec![message] }
     }
 
     /// Whether `name` resolves to nothing: no binding, no module function.
