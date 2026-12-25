@@ -387,6 +387,8 @@ test/parallel/test-crypto-hmac.js
 test/parallel/test-crypto-jwk-raw-validation.js
 test/parallel/test-crypto-key-objects-ec-jwk-private.js
 test/parallel/test-crypto-key-objects-to-crypto-key.js
+test/parallel/test-crypto-keygen-async-dsa-key-object.js
+test/parallel/test-crypto-keygen-async-dsa.js
 test/parallel/test-crypto-keygen-async-elliptic-curve-jwk-ec.js
 test/parallel/test-crypto-keygen-async-elliptic-curve-jwk-rsa.js
 test/parallel/test-crypto-keygen-async-encrypted-private-key-der.js
@@ -398,9 +400,12 @@ test/parallel/test-crypto-keygen-async-named-elliptic-curve-encrypted-p256.js
 test/parallel/test-crypto-keygen-async-named-elliptic-curve-encrypted.js
 test/parallel/test-crypto-keygen-async-named-elliptic-curve.js
 test/parallel/test-crypto-keygen-async-rsa.js
+test/parallel/test-crypto-keygen-bit-length.js
+test/parallel/test-crypto-keygen-dh-classic.js
 test/parallel/test-crypto-keygen-ec-group-names.js
 test/parallel/test-crypto-keygen-empty-passphrase-no-error.js
 test/parallel/test-crypto-keygen-empty-passphrase-no-prompt.js
+test/parallel/test-crypto-keygen-invalid-parameter-encoding-dsa.js
 test/parallel/test-crypto-keygen-key-object-without-encoding.js
 test/parallel/test-crypto-keygen-key-objects.js
 test/parallel/test-crypto-keygen-missing-oid.js
@@ -2171,6 +2176,7 @@ test/parallel/test-pipe-unref.js
 test/parallel/test-pipe-writev.js
 test/parallel/test-preload-print-process-argv.js
 test/parallel/test-preload-self-referential.js
+test/parallel/test-preload-worker.js
 test/parallel/test-primitive-timer-leak.js
 test/parallel/test-primordials-promise.js
 test/parallel/test-process-abort.js
