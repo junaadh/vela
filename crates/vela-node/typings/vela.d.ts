@@ -1062,7 +1062,8 @@ declare module 'vela:node/processes' {
 declare module 'vela:node/dgram' {
   /** For a report: whether `unref()` was called, and the bytes and datagrams that wait here. */
   export function tell(id: number, unrefed: boolean, bytes: number, count: number): void;
-  export function open(): number;
+  /** `asks`: it is one that asks a name server. */
+  export function open(asks?: boolean): number;
   export function close(id: number): void;
   export function fd(id: number): number;
   export function adopt(id: number, fd: number): number;
@@ -1197,6 +1198,17 @@ declare module 'vela:node/worker_start' {
    */
   export function give(fd: number, variables: string[], args: string[], source: string | undefined, module: boolean,
     data: Uint8Array | undefined, environmentData: Uint8Array | undefined): void;
+  /** Child process `pid` is worker `thread`. `loop` is what `watchLoop` gave, `channel` what `openChannel` did,
+   * `pipes` are the descriptors to it. */
+  export function isWorker(pid: number, thread: number, name: string, loop: number, channel: number, pipes: number[]): void;
+  /** Asks worker process `pid` for what `bits` are (`ASK_*` of internal/channel): false when it cannot be. */
+  export function ask(pid: number, loop: number, bits: number): boolean;
+  /** In a worker: has `answer` hear what the parent asks, also while a script runs, which then is at `places`. */
+  export function answerParent(answer: (bits: number, places?: string[]) => void): void;
+  /** In a worker: the trigger of the report that was asked for. */
+  export function reportTrigger(bits: number): string;
+  /** Gives the parent that report. */
+  export function giveReport(report: string): void;
   /** The writing end of the channel `fd`, by a number, which has a copy of the descriptor. */
   export function openChannel(fd: number): number;
   /** Never waits, and all of it arrives whatever this side does then. Dropped when the other side is gone.
@@ -1610,13 +1622,15 @@ declare module 'vela:node/report' {
   export function snapshotNearHeapLimit(count: number, checked: boolean): void;
   /** The names of V8's heap spaces. */
   export function heapSpaces(): string[];
+  /** Has `kept` tell, when `--process-timeout` ends the program, how many ports keep it alive and `watchedFiles()`. */
+  export function onProcessTimeout(kept: () => [ports: number, watched: string[]]): void;
   /** A `--report-*` switch or name, by its place in the host's `SWITCHES` or `NAMES`. */
   export function isOn(which: number): boolean;
   export function turn(which: number, on: boolean): void;
   export function name(which: number): string;
   export function rename(which: number, name: string): void;
-  /** The text of a report. `error` is the stack, then names and values of properties; `watched` is `watchedFiles()`. */
-  export function make(event: string, trigger: string, error: string[] | undefined, watched: string[], workers: string[]): string;
+  /** The text of a report. `places` are where a script is that was stopped for it. `error` is the stack, then names and values of properties; `watched` is `watchedFiles()`. */
+  export function make(event: string, trigger: string, error: string[] | undefined, watched: string[], places: string[] | undefined): string;
   /** Writes one: its file's name ('' when that failed), and what Node prints of it on stderr. */
   export function write(
     event: string,
@@ -1624,7 +1638,6 @@ declare module 'vela:node/report' {
     file: string | undefined,
     error: string[] | undefined,
     watched: string[],
-    workers: string[],
   ): [filename: string, words: string];
 }
 

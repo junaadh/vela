@@ -87,9 +87,16 @@ impl Runtime {
 
 #[cfg(feature = "node")]
 impl Runtime {
-    /// Whether two options exclude each other, which is said.
+    /// Whether two options exclude each other or one is not valid, which is said. If not, the time
+    /// that `--process-timeout` gives the program runs from here on.
     fn conflicts(&self) -> bool {
-        let Some(message) = self.flags.conflict() else { return false };
+        let timed = || match &self.flags.process_timeout {
+            Some(duration) if !in_worker() => {
+                vela_node::process_timeout::start(duration, self.flags.report_on_process_timeout.is_some()).err()
+            }
+            _ => None,
+        };
+        let Some(message) = self.flags.conflict().map(str::to_owned).or_else(timed) else { return false };
         eprintln!("{}: {message}", std::env::args().next().unwrap_or_default());
         true
     }
@@ -328,8 +335,7 @@ fn report_full_heap(rt: &Rt, error: &Error) {
     if matches!(error.inner(), vela::RunError::HeapLimit)
         && let Some((heap, limit)) = rt.heap_statistics()
     {
-        let frame = |frame: &vela::StackFrame| format!("at {} ({}:{}:{})", frame.function, frame.file, frame.line, frame.column);
-        vela_node::report::out_of_memory(heap, limit, error.frames().iter().map(frame).collect());
+        vela_node::report::out_of_memory(heap, limit, vela_node::report::stack_lines(error.frames()));
     }
 }
 
@@ -349,6 +355,9 @@ fn exit_from_result(res: Result<i32, Error>, style: Style) -> std::process::Exit
         Err(error) if let Some(code) = error.downcast_ref::<vela::RunError>().and_then(vela::RunError::exit_code) => {
             std::process::ExitCode::from(code as u8)
         }
+        // The program was told of already.
+        #[cfg(feature = "node")]
+        Err(_) if vela_node::process_timeout::expired() => std::process::ExitCode::from(vela_node::process_timeout::EXIT_CODE),
         Err(error) => {
             report_failure(&error, 13, style);
             // Node's code for a main module still awaiting at its top level.
@@ -439,6 +448,8 @@ fn import_of(url: &str) -> String {
 
 fn main() -> std::process::ExitCode {
     let code = run_main();
+    #[cfg(feature = "node")]
+    vela_node::process_timeout::stopping();
     #[cfg(feature = "node")]
     vela_node::finish_channels();
     #[cfg(feature = "pairs")]

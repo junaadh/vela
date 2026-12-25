@@ -10,6 +10,7 @@ import { diagnosticName } from 'vela:node/report';
 const {
   MathMin,
   TypedArrayPrototypeGetBuffer,
+  TypedArrayPrototypeGetByteOffset,
   TypedArrayPrototypeGetLength,
   Uint8Array,
 } = primordials;
@@ -56,9 +57,10 @@ export class HeapSnapshotStream extends Readable {
     if (text === undefined) return;
     this.#text = undefined;
     const buffer = TypedArrayPrototypeGetBuffer(text);
+    const start = TypedArrayPrototypeGetByteOffset(text);
     const length = TypedArrayPrototypeGetLength(text);
     for (let at = 0; at < length; at += kChunkSize) {
-      this.push(new FastBuffer(buffer, at, MathMin(kChunkSize, length - at)));
+      this.push(new FastBuffer(buffer, start + at, MathMin(kChunkSize, length - at)));
     }
     this.push(null);
   }

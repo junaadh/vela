@@ -30,6 +30,8 @@ struct Udp {
     /// keeps until the socket takes them.
     told: (bool, f64, f64),
     socket: Option<UdpSocket>,
+    /// It asks a name server: in Node one that c-ares has, which the loop only polls.
+    asks: bool,
     /// The descriptor is an IPv6 one.
     v6: bool,
     connected: bool,
@@ -49,8 +51,8 @@ pub(crate) fn walk(walk: &mut Walk) {
     SOCKETS.with_borrow_mut(|sockets| {
         sockets.for_each_mut(|udp| {
             let (unrefed, bytes, count) = udp.told;
-            walk.handle("udp", udp.receiving || count > 0.0, !unrefed, std::ptr::from_ref(udp).addr(), |walk| {
-                walk.socket(udp.socket.as_ref().map(AsFd::as_fd));
+            walk.handle(if udp.asks { "poll" } else { "udp" }, udp.receiving || count > 0.0, !unrefed, std::ptr::from_ref(udp).addr(), |walk| {
+                walk.socket(udp.socket.as_ref().map(AsFd::as_fd), false);
                 walk.number("writeQueueSize", bytes);
                 walk.number("writeQueueCount", count);
             });
@@ -346,7 +348,9 @@ fn no_name(e: &io::Error) -> Name {
 }
 
 fn register(module: &mut Module<'_>) -> Result<(), RegistrationError> {
-    module.function("open", |_: &mut Cx| -> f64 { f64::from(SOCKETS.with_borrow_mut(|sockets| sockets.insert(Udp::default()))) })?;
+    module.function("open", |_: &mut Cx, asks: Option<bool>| -> f64 {
+        f64::from(SOCKETS.with_borrow_mut(|sockets| sockets.insert(Udp { asks: asks == Some(true), ..Udp::default() })))
+    })?;
     module.function("close", |_: &mut Cx, id: f64| {
         let udp = SOCKETS.with_borrow_mut(|sockets| sockets.remove(id as u32));
         // The descriptor closes once nothing waits for it.

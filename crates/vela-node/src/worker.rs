@@ -6,13 +6,16 @@ use crate::handles::Handles;
 use std::cell::RefCell;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::os::unix::fs::DirBuilderExt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
-use vela_host::{LoopEvent, Registry, Resolver, Typed};
+use std::time::{Duration, Instant};
+use vela_host::{IntoArgs, IntoJs, LoopEvent, LoopWaker, Persistent, Registry, Resolver, Typed};
 use vela_sys::process::{Shared, is_closed, now, receive_ready, receive_whole, replace_environment, send_whole};
 use vela_sys::shared::{SharedBytes, Ticket, directory};
-use vela_vm::{ArrayBuffer, Cx, JsValue, Throw, TypedArray};
+use vela_sys::reactor::{self, Interest};
+use vela_sys::signal::Listener;
+use vela_vm::{ArrayBuffer, Cx, Function, JsValue, RunError, Throw, TypedArray};
 
 /// `Shared`'s words: when the loop started (0: not yet), and [idle_word].
 const STARTED: usize = 0;
@@ -20,6 +23,20 @@ const IDLE: usize = 1;
 /// How many bytes of frames were posted to the worker, and by it: who reads waits for what is on its way.
 const TO_WORKER: usize = 2;
 const TO_PARENT: usize = 3;
+/// What the parent asks of the worker and it has not looked at: bits, as below.
+const ASKED: usize = 4;
+
+/// The worker's part of a diagnostic report, which goes to a file ([reports]). `internal/channel` has the
+/// bits of what else is asked, whose answers come as frames.
+const REPORT: u64 = 1;
+/// Where the place in [TRIGGERS] of what triggered the report is.
+const TRIGGER_AT: u32 = 16;
+const TRIGGERS: [&str; 5] = ["GetReport", "API", "Signal", "Exception", "ProcessTimeout"];
+/// The bits of a request for a report.
+const REPORT_BITS: u64 = REPORT | 0xff << TRIGGER_AT;
+
+/// How often a program looks whether its worker has answered.
+const LOOK: Duration = Duration::from_micros(200);
 
 /// What a program gives its worker, but for messages. It comes first on the worker's channel: other
 /// processes can read a process's environment and arguments, and those it starts inherit them.
@@ -140,7 +157,17 @@ pub fn tell_uncompiled(body: &str) -> io::Result<()> {
     crate::channel::post(crate::channel::open(fd)?, &frame)
 }
 
+/// The JavaScript that answers a worker's parent, and what wakes its loop for that.
+struct Service {
+    answer: Persistent<Function>,
+    /// Hears the signal the parent sends once it has asked.
+    signal: Listener,
+    /// The reactor watches for it.
+    watched: Arc<AtomicBool>,
+}
+
 thread_local! {
+    static SERVICE: RefCell<Option<Service>> = const { RefCell::new(None) };
     /// In a worker: what it was given.
     static START: RefCell<Option<Start>> = const { RefCell::new(None) };
     /// The workers' loops, by the number JavaScript holds.
@@ -182,6 +209,136 @@ pub(crate) fn share_loop(path: &str) {
         OWN.set(Some(shared));
         vela_host::on_loop(tell);
     }
+}
+
+impl Service {
+    /// Has the next signal wake the loop.
+    fn watch(&mut self) {
+        let _ = self.signal.take();
+        if self.watched.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let (watched, waker) = (self.watched.clone(), LoopWaker::current());
+        let came = Box::new(move || {
+            watched.store(false, Ordering::Release);
+            waker.wake();
+        });
+        if reactor::wait(self.signal.fd(), Interest::Read, came).is_err() {
+            self.watched.store(false, Ordering::Release);
+        }
+    }
+}
+
+/// `answerParent(answer)`, in a worker: `answer` is called with what the parent asks, though a script
+/// runs, and then with the places the script is in.
+fn answer_parent(cx: &mut Cx, answer: Function) -> Result<(), Throw> {
+    let signal = Listener::start(rustix::process::Signal::URG.as_raw()).map_err(failed)?;
+    let mut service = Service { answer: Persistent::new(cx, answer)?, signal, watched: Arc::default() };
+    service.watch();
+    SERVICE.set(Some(service));
+    vela_host::on_request(asked, attend);
+    Ok(())
+}
+
+fn asked() -> bool {
+    OWN.with_borrow(|own| own.as_ref().is_some_and(|own| own[ASKED].load(Ordering::Acquire) != 0))
+}
+
+/// What the parent asked, once, and what answers it.
+fn request(cx: &mut Cx) -> Option<(JsValue, u32)> {
+    SERVICE.with_borrow_mut(|service| {
+        let service = service.as_mut()?;
+        service.watch();
+        let bits = OWN.with_borrow(|own| own.as_ref().map(|own| own[ASKED].swap(0, Ordering::AcqRel)))?;
+        if bits == 0 {
+            return None;
+        }
+        Some(((&service.answer).into_js(cx).ok()?, bits as u32))
+    })
+}
+
+/// Between two instructions of the worker's script.
+fn attend(_: &Registry, cx: &mut Cx) -> Result<(), RunError> {
+    let frames: Vec<String> = crate::report::stack_lines(&cx.frames(10));
+    let Some((answer, bits)) = request(cx) else { return Ok(()) };
+    let answered = (|| {
+        let args = (f64::from(bits), frames).into_args(cx)?;
+        let this = cx.undefined();
+        cx.call(answer, this, &args)
+    })();
+    match answered {
+        Err(Throw::Vm(error)) => Err(error),
+        // The parent sees that no answer comes.
+        _ => Ok(()),
+    }
+}
+
+/// For a worker whose loop is awake: what the parent asked, and the function to call with it.
+pub fn idle_request(cx: &mut Cx) -> Option<(JsValue, u32)> {
+    let signalled = SERVICE.with_borrow(|service| service.as_ref().is_some_and(|service| !service.watched.load(Ordering::Acquire)));
+    if signalled || asked() { request(cx) } else { None }
+}
+
+/// A worker of this program that runs.
+#[derive(Clone)]
+pub(crate) struct Running {
+    pub pid: i32,
+    /// The number of its thread and its name.
+    pub thread: u32,
+    pub name: String,
+    /// The numbers of the words it shares and of its channel.
+    pub shared: u32,
+    pub channel: u32,
+    /// The descriptors of the pipes to it.
+    pub pipes: Vec<i32>,
+}
+
+/// Asks the worker `pid`, which shares the words `shared`: false when it cannot be.
+fn ask(pid: i32, shared: u32, bits: u64) -> bool {
+    let told = LOOPS.with_borrow_mut(|loops| {
+        loops.get(shared).map(|words| {
+            if bits & REPORT != 0 {
+                words[ASKED].fetch_and(!REPORT_BITS, Ordering::AcqRel);
+            }
+            words[ASKED].fetch_or(bits, Ordering::AcqRel);
+        })
+    });
+    // One that does not listen yet looks when it starts to.
+    told.is_some()
+        && rustix::process::Pid::from_raw(pid).is_some_and(|pid| rustix::process::kill_process(pid, rustix::process::Signal::URG).is_ok())
+}
+
+fn report_file(pid: u32) -> Result<PathBuf, Throw> {
+    Ok(shared_directory()?.join(format!("report-{pid}")))
+}
+
+/// The reports of this program's workers, of what `trigger` triggered. Waits until they have answered
+/// or ended, or until `end`: then it goes without the others.
+pub(crate) fn reports(trigger: &str, end: Option<Instant>) -> Vec<String> {
+    let at = TRIGGERS.iter().position(|known| *known == trigger).unwrap_or(0);
+    let bits = REPORT | (at as u64) << TRIGGER_AT;
+    let mut asked = Vec::new();
+    crate::process_wrap::workers(|worker| {
+        if let Ok(file) = report_file(worker.pid as u32) {
+            let _ = std::fs::remove_file(&file);
+            if ask(worker.pid, worker.shared, bits) {
+                asked.push((file, worker.channel));
+            }
+        }
+    });
+    let answer = |(file, channel): (PathBuf, u32)| loop {
+        // Looked at first: it may answer, then end.
+        let gone = channel::is_gone(channel);
+        if let Ok(report) = std::fs::read_to_string(&file) {
+            let _ = std::fs::remove_file(&file);
+            return Some(report);
+        }
+        if gone || end.is_some_and(|end| Instant::now() >= end) {
+            return None;
+        }
+        std::thread::sleep(LOOK);
+    };
+    asked.into_iter().filter_map(answer).collect()
 }
 
 /// Whether this program is a worker.
@@ -262,6 +419,25 @@ pub(crate) fn install(registry: &mut Registry) {
                     send_whole(fd, &start.to_bytes()).map(drop).map_err(failed)
                 },
             )?
+            // Child process `pid` is worker `thread`: `shared` is the number of its loop, `channel`
+            // of the channel to it, `pipes` the descriptors of all to it.
+            .function("isWorker", |_: &mut Cx, pid: i32, thread: u32, name: String, shared: u32, channel: u32, pipes: Vec<i32>| {
+                crate::process_wrap::is_worker(Running { pid, thread, name, shared, channel, pipes })
+            })?
+            .function("answerParent", answer_parent)?
+            // Asks the worker `pid` for what `internal/channel` says `bits` are: false when it cannot be.
+            .function("ask", |_: &mut Cx, pid: i32, shared: u32, bits: u32| -> bool { ask(pid, shared, bits.into()) })?
+            // In a worker: gives the parent its report. What cannot be written the parent does not wait
+            // for once this worker has ended.
+            .function("giveReport", |_: &mut Cx, report: String| -> Result<(), Throw> {
+                let file = report_file(std::process::id())?;
+                let made = file.with_extension("new");
+                let _ = std::fs::DirBuilder::new().mode(0o700).create(shared_directory()?);
+                std::fs::write(&made, report).and_then(|()| std::fs::rename(&made, &file)).map_err(failed)
+            })?
+            .function("reportTrigger", |_: &mut Cx, bits: u32| -> String {
+                TRIGGERS.get((bits >> TRIGGER_AT & 0xff) as usize).copied().unwrap_or_default().to_owned()
+            })?
             // The writing end of the channel `fd`, by a number. Nothing `post`ed waits, and all of it
             // arrives whatever this side does then.
             .function("openChannel", |_: &mut Cx, fd: i32| -> Result<u32, Throw> { channel::open(fd).map_err(failed) })?

@@ -329,9 +329,19 @@ impl<'a> Cx<'a> {
         Some((if due < now { -(now.duration_since(due).as_millis() as i64) } else { left }, self.vm.heap.timers_refed()))
     }
 
-    /// Whether the event loop waits for the promise of a host call.
-    pub fn host_calls_alive(&self) -> bool {
-        self.vm.pending_host_promises() as i64 > i64::from(self.vm.unref_host_ops())
+    /// How many promises of host calls the event loop waits for.
+    pub fn host_calls_alive(&self) -> usize {
+        (self.vm.pending_host_promises() as i64 - i64::from(self.vm.unref_host_ops())).max(0) as usize
+    }
+
+    /// The exports whose promises are not settled, as [Host::call_async] was given them.
+    pub fn host_calls(&self) -> Vec<u32> {
+        self.vm.heap.host_calls().collect()
+    }
+
+    /// The program's stack, innermost first, where the host was called: `limit` frames at most.
+    pub fn frames(&mut self, limit: usize) -> Vec<crate::StackFrame> {
+        self.vm.stack_frames(self.program, Some(self.vm.fault_pc), limit)
     }
 
     /// Runs `f`, which calls JavaScript that the host may interrupt ([Host::interrupted])

@@ -163,4 +163,4 @@ export {
   addSignalHandler,
   report,
 };
-export { reportUncaught } from 'vela:node/report_binding';
+export { giveSubreport, reportUncaught } from 'vela:node/report_binding';

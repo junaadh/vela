@@ -2722,6 +2722,7 @@ test/parallel/test-process-setgroups.js
 test/parallel/test-process-setsourcemapsenabled.js
 test/parallel/test-process-threadCpuUsage-main-thread.js
 test/parallel/test-process-threadCpuUsage-worker-threads.js
+test/parallel/test-process-timeout.js
 test/parallel/test-process-uid-gid.js
 test/parallel/test-process-umask-mask.js
 test/parallel/test-process-umask.js
@@ -3983,6 +3984,8 @@ test/parallel/test-worker-exit-from-uncaught-exception.js
 test/parallel/test-worker-exit-heapsnapshot.js
 test/parallel/test-worker-fs-stat-watcher.js
 test/parallel/test-worker-hasref.js
+test/parallel/test-worker-heap-snapshot.js
+test/parallel/test-worker-heapdump-failure.js
 test/parallel/test-worker-http2-generic-streams-terminate.js
 test/parallel/test-worker-http2-stream-terminate.js
 test/parallel/test-worker-init-failure.js
@@ -4166,6 +4169,7 @@ test/report/test-report-fatalerror-oomerror-filename.js
 test/report/test-report-fatalerror-oomerror-not-set.js
 test/report/test-report-fatalerror-oomerror-set.js
 test/report/test-report-getreport.js
+test/report/test-report-process-timeout.js
 test/report/test-report-signal.js
 test/report/test-report-uncaught-exception-compat.js
 test/report/test-report-uncaught-exception-handled.js
@@ -4174,6 +4178,7 @@ test/report/test-report-uncaught-exception-primitives.js
 test/report/test-report-uncaught-exception-symbols.js
 test/report/test-report-uncaught-exception.js
 test/report/test-report-uv-handles.js
+test/report/test-report-worker.js
 test/report/test-report-writereport-exclude-env.js
 test/report/test-report-writereport.js
 test/sequential/test-child-process-emfile.js
@@ -4245,4 +4250,5 @@ test/sequential/test-vm-break-on-sigint.js
 test/sequential/test-vm-timeout-rethrow.js
 test/sequential/test-worker-fshandles-error-on-termination.js
 test/sequential/test-worker-fshandles-open-close-on-termination.js
+test/sequential/test-worker-heapsnapshot-options.js
 test/sequential/test-write-heapsnapshot-options.js

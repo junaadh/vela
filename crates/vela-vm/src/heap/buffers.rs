@@ -14,7 +14,7 @@ use super::{Heap, Kind, ObjectRec, V, Val, number_units};
 use crate::{Fault, RunError};
 use crate::value::{Pool, SMALL_MAX, SMALL_MIN, parse_number, to_number};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use vela_sys::region::Region;
 use vela_sys::shared::{SharedBytes, Ticket, Update, update as atomics};
 
@@ -34,6 +34,17 @@ pub(crate) const DATA_VIEW: u8 = 255;
 const BUFFER_PROTO: u8 = 12;
 const SHARED_PROTO: u8 = 13;
 const DATA_VIEW_PROTO: u8 = 14;
+
+/// For how long `Atomics.wait` sleeps before the run looks whether the host has something for it:
+/// it is woken at once all the same.
+const WAIT_SLICE: Duration = Duration::from_millis(50);
+
+/// An `Atomics.wait` under way.
+pub(crate) struct Waiting {
+    /// Its place in the queue; none when no other thread has the buffer.
+    place: Option<(Arc<SharedBytes>, Ticket)>,
+    end: Option<Instant>,
+}
 
 /// The largest buffer, in bytes.
 const MAX_BYTES: usize = 1 << 31;
@@ -902,6 +913,9 @@ impl Heap {
 
     /// `Atomics.wait` for `ms`: 0 when it was woken, 1 when the element is not `value`, 2
     /// when the time was up. The prelude looked at the element first.
+    ///
+    /// It sleeps for [WAIT_SLICE] at most, and then gives [Fault::StillWaits]: the same call again
+    /// goes on with the wait, or [Heap::stop_waiting] ends it.
     pub(crate) fn atomics_wait(&mut self, pool: Pool<'_>, array: Val, index: f64, value: Val, ms: f64) -> Result<f64, RunError> {
         let (view, _) = self.typed_array(array).ok_or(Fault::NotArrayBuffer)?;
         if cfg!(target_family = "wasm") {
@@ -911,23 +925,43 @@ impl Heap {
                 message: "Atomics.wait cannot be called in this context".into(),
             });
         }
-        let timeout = Duration::try_from_secs_f64(ms / 1000.0).ok();
-        let Some(shared) = self.buffer_shared(view.buffer) else {
-            // No other thread has it: nothing wakes this one, nor changes the element.
-            let Some(timeout) = timeout else {
-                loop {
-                    std::thread::park();
-                }
-            };
-            std::thread::sleep(timeout);
-            return Ok(2.0);
+        let waiting = match self.waiting.take() {
+            Some(waiting) => waiting,
+            None => {
+                let timeout = Duration::try_from_secs_f64(ms / 1000.0).ok();
+                let place = match self.buffer_shared(view.buffer) {
+                    Some(shared) => match self.atomics_enqueue(pool, &shared, array, index, value)? {
+                        Some(ticket) => Some((shared, ticket)),
+                        None => return Ok(1.0),
+                    },
+                    // No other thread has it: nothing wakes this one, nor changes the element.
+                    None => None,
+                };
+                Waiting { place, end: timeout.and_then(|timeout| Instant::now().checked_add(timeout)) }
+            }
         };
-        let ticket = self.atomics_enqueue(pool, &shared, array, index, value)?;
-        Ok(match ticket.map(|ticket| shared.sleep(ticket, timeout)) {
-            None => 1.0,
-            Some(true) => 0.0,
-            Some(false) => 2.0,
-        })
+        let slice = Instant::now() + WAIT_SLICE;
+        let until = waiting.end.map_or(slice, |end| end.min(slice));
+        let woken = match &waiting.place {
+            Some((shared, ticket)) => shared.doze(ticket, Some(until)),
+            None => {
+                std::thread::sleep(until.saturating_duration_since(Instant::now()));
+                false
+            }
+        };
+        if !woken && waiting.end.is_none_or(|end| Instant::now() < end) {
+            self.waiting = Some(waiting);
+            return Err(Fault::StillWaits.into());
+        }
+        let picked = waiting.place.is_some_and(|(shared, ticket)| shared.leave(ticket));
+        Ok(if picked { 0.0 } else { 2.0 })
+    }
+
+    /// Ends the `Atomics.wait` that was under way.
+    pub(crate) fn stop_waiting(&mut self) {
+        if let Some(Waiting { place: Some((shared, ticket)), .. }) = self.waiting.take() {
+            shared.leave(ticket);
+        }
     }
 
     /// `Atomics.notify`: how many it woke.

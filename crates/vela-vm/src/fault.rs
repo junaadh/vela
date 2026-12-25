@@ -119,6 +119,7 @@ faults! {
         ArrayTooDeep = "array nested too deeply",
         TooDeepOrCyclic = "object nested too deeply or cyclic",
         PreviewRunsCode = "preview would execute user code",
+        StillWaits = "Atomics.wait goes on",
     }
     /// The program is more than the VM holds.
     None => {

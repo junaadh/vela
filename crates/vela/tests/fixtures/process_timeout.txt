@@ -1,0 +1,84 @@
+--process-timeout=900ms 124 null "ready\n"
+  | (node:N) Process timed out after 900ms (--process-timeout). Exiting with code 124.
+  | Main thread was executing JavaScript:
+  |     at spin ([eval]:2:C)
+  |     at [eval]:3:C
+  | No resources keeping the event loop alive were found.
+
+true
+--process-timeout=900ms 124 null ""
+  | (node:N) Process timed out after 900ms (--process-timeout). Exiting with code 124.
+  | Main thread was not executing JavaScript.
+  | Resources keeping the event loop alive:
+  |     Timeout x2 (next due in Nms)
+
+--process-timeout=900ms 124 null ""
+  | (node:N) Process timed out after 900ms (--process-timeout). Exiting with code 124.
+  | Main thread was not executing JavaScript.
+  | Resources keeping the event loop alive:
+  |     TCPServerWrap (listening on 127.0.0.1:PORT, fd N)
+  |     TCPSocketWrap (127.0.0.1:PORT -> 127.0.0.1:PORT, fd N)
+  |     TCPSocketWrap (127.0.0.1:PORT -> 127.0.0.1:PORT, fd N)
+  |     UDPWrap (bound to 127.0.0.1:PORT, fd N)
+
+--process-timeout=900ms 124 null ""
+  | (node:N) Process timed out after 900ms (--process-timeout). Exiting with code 124.
+  | Main thread was not executing JavaScript.
+  | Resources keeping the event loop alive:
+  |     Worker (thread 1, name 'poller')
+
+--process-timeout=900ms 124 null ""
+  | (node:N) Process timed out after 900ms (--process-timeout). Exiting with code 124.
+  | The main thread did not respond within 2000ms. It is likely blocked in a synchronous native operation, e.g. child_process.execSync() or a native addon, so no JavaScript stack or resource information is available.
+
+--process-timeout=900ms --report-on-process-timeout 124 null ""
+  | (node:N) Process timed out after 900ms (--process-timeout). Exiting with code 124.
+  | Main thread was executing JavaScript:
+  |     at spin ([eval]:1:C)
+  |     at [eval]:1:C
+  | No resources keeping the event loop alive were found.
+
+  | Writing Node.js report to file: report.N.json
+  | Node.js report completed
+
+Process timed out (--process-timeout) ProcessTimeout at spin ([eval]:1:C)
+--process-timeout 1h 0 null "1\n"
+
+--process-timeout=30m 3 null ""
+
+--process-timeout=9999999h 9 null ""
+  | <node>: invalid value for --process-timeout: '9999999h'. Expected a positive integer followed by a unit (ms, s, m or h), e.g. 30s
+
+--process-timeout=30 9 null ""
+  | <node>: invalid value for --process-timeout: '30'. Expected a positive integer followed by a unit (ms, s, m or h), e.g. 30s
+
+--process-timeout=0s 9 null ""
+  | <node>: invalid value for --process-timeout: '0s'. Expected a positive integer followed by a unit (ms, s, m or h), e.g. 30s
+
+--process-timeout=1.5s 9 null ""
+  | <node>: invalid value for --process-timeout: '1.5s'. Expected a positive integer followed by a unit (ms, s, m or h), e.g. 30s
+
+--process-timeout=-1s 9 null ""
+  | <node>: invalid value for --process-timeout: '-1s'. Expected a positive integer followed by a unit (ms, s, m or h), e.g. 30s
+
+--process-timeout=1d 9 null ""
+  | <node>: invalid value for --process-timeout: '1d'. Expected a positive integer followed by a unit (ms, s, m or h), e.g. 30s
+
+--process-timeout=abc 9 null ""
+  | <node>: invalid value for --process-timeout: 'abc'. Expected a positive integer followed by a unit (ms, s, m or h), e.g. 30s
+
+--process-timeout= 1s 9 null ""
+  | <node>: invalid value for --process-timeout: ' 1s'. Expected a positive integer followed by a unit (ms, s, m or h), e.g. 30s
+
+--process-timeout=99999999999999999999h 9 null ""
+  | <node>: invalid value for --process-timeout: '99999999999999999999h'. Expected a positive integer followed by a unit (ms, s, m or h), e.g. 30s
+
+--report-on-process-timeout 9 null ""
+  | <node>: --report-on-process-timeout must be used with --process-timeout
+
+ 9 null ""
+  | <node>: --process-timeout= is not allowed in NODE_OPTIONS
+
+ 9 null ""
+  | <node>: --report-on-process-timeout is not allowed in NODE_OPTIONS
+

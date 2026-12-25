@@ -97,6 +97,11 @@ pub(crate) fn post(id: u32, bytes: &[u8]) -> io::Result<()> {
     CHANNELS.with_borrow_mut(|channels| channels.get(id).map_or(Ok(()), |channel| channel.post(bytes)))
 }
 
+/// Whether the other side is gone.
+pub(crate) fn is_gone(id: u32) -> bool {
+    CHANNELS.with_borrow_mut(|channels| channels.get(id).is_none_or(|channel| vela_sys::process::is_closed(channel.fd.as_raw_fd())))
+}
+
 pub(crate) fn end(id: u32) -> io::Result<()> {
     CHANNELS.with_borrow_mut(|channels| channels.get(id).map_or(Ok(()), Channel::end))
 }

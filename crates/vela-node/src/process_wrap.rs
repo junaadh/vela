@@ -4,6 +4,7 @@
 use crate::handles::Handles;
 use crate::permission::{Scope, check, check_again, keeping};
 use crate::report::Walk;
+use crate::worker::Running;
 use crate::{EINVAL, net, uv_error};
 use rustix::io::Errno;
 use std::cell::RefCell;
@@ -20,6 +21,8 @@ struct Child {
     pid: i32,
     ended: bool,
     unrefed: bool,
+    /// What it is when it is a thread to the program.
+    worker: Option<Running>,
 }
 
 impl Child {
@@ -40,6 +43,28 @@ thread_local! {
         const { RefCell::new(Children { all: Handles::new(), ended: VecDeque::new(), held: 0 }) };
 }
 
+/// A child is a worker of this program.
+pub(crate) fn is_worker(worker: Running) {
+    let mut worker = Some(worker);
+    CHILDREN.with_borrow_mut(|children| {
+        children.all.for_each_mut(|child| {
+            if !child.ended && worker.as_ref().is_some_and(|worker| worker.pid == child.pid) {
+                child.worker = worker.take();
+            }
+        });
+    });
+}
+
+/// Those that run, in the order they were made.
+pub(crate) fn workers(mut each: impl FnMut(&Running)) {
+    CHILDREN.with_borrow_mut(|children| {
+        let mut running = Vec::new();
+        children.all.for_each_mut(|child| running.extend(child.worker.clone().filter(|_| !child.ended)));
+        running.sort_unstable_by_key(|worker| worker.thread);
+        running.iter().for_each(&mut each);
+    });
+}
+
 /// Whether [next_ended] may have something.
 pub(crate) fn due() -> bool {
     poller::has_ended() || CHILDREN.with_borrow(|children| !children.ended.is_empty())
@@ -54,7 +79,12 @@ pub(crate) fn walk(walk: &mut Walk) {
     CHILDREN.with_borrow_mut(|children| {
         children.all.for_each_mut(|child| {
             if !child.ended {
-                walk.handle("process", true, !child.unrefed, std::ptr::from_ref(child).addr(), |walk| walk.number("pid", child.pid));
+                walk.handle("process", true, !child.unrefed, std::ptr::from_ref(child).addr(), |walk| {
+                    walk.number("pid", child.pid);
+                    if let Some(worker) = &child.worker {
+                        walk.worker(worker.thread, &worker.name);
+                    }
+                });
             }
         });
     });
@@ -142,7 +172,7 @@ fn start(mut program: Program, stdio: &[f64]) -> Result<(u32, i32), i32> {
     poller::watch_child(pid).map_err(|error| code(&error))?;
     Ok(CHILDREN.with_borrow_mut(|children| {
         children.held += 1;
-        (children.all.insert(Child { pid, ended: false, unrefed: false }), pid)
+        (children.all.insert(Child { pid, ended: false, unrefed: false, worker: None }), pid)
     }))
 }
 

@@ -94,6 +94,32 @@ pub fn loop_turned() {
     }
 }
 
+/// All runs of the process are to stop, for good ([stop_scripts]).
+static STOPPED: AtomicBool = AtomicBool::new(false);
+
+/// Has every run of this process fail with `RunError::Interrupted`, as an [Interrupter] does for one.
+/// A loop that sleeps has to be woken for it.
+pub fn stop_scripts() {
+    STOPPED.store(true, Ordering::Relaxed);
+}
+
+/// What another process or thread may ask of this one, though a script runs ([on_request]).
+#[derive(Clone, Copy)]
+struct Requests {
+    asked: fn() -> bool,
+    attend: fn(&Registry, &mut Cx<'_>) -> Result<(), vela_vm::RunError>,
+}
+
+thread_local! {
+    static REQUESTS: std::cell::Cell<Option<Requests>> = const { std::cell::Cell::new(None) };
+}
+
+/// Has `attend` run between two instructions of this thread's script once `asked` says so, which it is
+/// asked every few thousand steps. Its [Cx] is as a host call's.
+pub fn on_request(asked: fn() -> bool, attend: fn(&Registry, &mut Cx<'_>) -> Result<(), vela_vm::RunError>) {
+    REQUESTS.set(Some(Requests { asked, attend }));
+}
+
 /// What stops the script running on this thread, besides an [Interrupter].
 #[derive(Clone, Copy)]
 struct Watch {
@@ -1772,9 +1798,14 @@ impl Registry {
         self.interrupt_check = Some(Box::new(check));
     }
 
+    /// The module of export `id`.
+    pub fn module_of(&self, id: u32) -> Option<&str> {
+        self.modules.iter().find(|(_, exports)| exports.values().any(|export| *export == id)).map(|(name, _)| name.as_str())
+    }
+
     /// Whether an interrupt was asked for since [Registry::clear_interrupt].
     pub fn interrupt_requested(&self) -> bool {
-        self.shared.interrupt.load(Ordering::Relaxed)
+        self.shared.interrupt.load(Ordering::Relaxed) || STOPPED.load(Ordering::Relaxed)
     }
 
     pub fn clear_interrupt(&self) {
@@ -2588,5 +2619,13 @@ impl Host for Registry {
 
     fn interrupted(&self) -> bool {
         self.interrupt_requested() || WATCH.get().stops() || self.interrupt_check.as_ref().is_some_and(|check| check())
+    }
+
+    fn asked(&self) -> bool {
+        REQUESTS.get().is_some_and(|requests| (requests.asked)())
+    }
+
+    fn attend(&self, cx: &mut Cx<'_>) -> Result<(), vela_vm::RunError> {
+        REQUESTS.get().map_or(Ok(()), |requests| (requests.attend)(self, cx))
     }
 }

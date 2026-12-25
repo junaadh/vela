@@ -71,6 +71,17 @@ export const FRAME_PORT_CLOSE = 6;
  * JSON (`tell_uncompiled` in Rust). */
 export const FRAME_UNCOMPILED = 7;
 
+/** What `worker.getHeapSnapshot()` or `getHeapStatistics()` asked for: the bit that asked, then the
+ * text of the snapshot, or the statistics as JSON. */
+export const FRAME_ANSWER = 8;
+
+/** The bits of what a program asks its worker for (`ask`), which answers though its script runs. The first
+ * is the host's: the worker's part of a diagnostic report. */
+export const ASK_REPORT = 1;
+/** With the numbers in the heap, twice this. */
+export const ASK_SNAPSHOT = 2;
+export const ASK_STATISTICS = 8;
+
 /** Set in a worker by `worker_threads`: tells the parent of an uncaught exception. */
 export const workerHooks: { reportError?: (error: unknown) => void } = {};
 

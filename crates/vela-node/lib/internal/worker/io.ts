@@ -127,6 +127,12 @@ let postTo: (port: Port, message: unknown, transferList: unknown[] | undefined, 
 const ready: Port[] = [];
 let running: Port | undefined;
 let made = 0;
+/** How many ports keep the program running now. */
+let holding = 0;
+
+export function holdingPorts(): number {
+  return holding;
+}
 
 /** What `MessagePort` is: the constructor of that name only throws, as Node's does. */
 class Port extends NodeEventTarget {
@@ -354,6 +360,7 @@ class Port extends NodeEventTarget {
     const held = this.#refed && !this.#gone;
     if (held === this.#held) return;
     this.#held = held;
+    holding += held ? 1 : -1;
     adjustKeepAlive(held ? 1 : -1);
   }
 

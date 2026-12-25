@@ -266,6 +266,8 @@ pub(crate) struct Promises {
     /// (`UNDEFINED` when free), and the free slots.
     host: Vec<Val>,
     host_free: Vec<u32>,
+    /// The export each slot's promise is of.
+    host_exports: Vec<u32>,
     /// What a run's entry returned, kept for after its event loop.
     held: Val,
     /// The last value a throw left uncaught, for the host's loop to hand to Node's
@@ -309,6 +311,7 @@ impl Default for Promises {
             guard: None,
             host: Vec::new(),
             host_free: Vec::new(),
+            host_exports: Vec::new(),
             held: Val::UNDEFINED,
             uncaught: Val::UNDEFINED,
             uncaught_report: None,
@@ -559,8 +562,8 @@ impl Heap {
     }
 
     /// A promise for a host's async function and its slot, which keeps it alive until
-    /// `release_host_promise`.
-    pub(crate) fn new_host_promise(&mut self) -> Result<(Val, u32), RunError> {
+    /// `release_host_promise`. `export` is that function.
+    pub(crate) fn new_host_promise(&mut self, export: u32) -> Result<(Val, u32), RunError> {
         if self.promises.proto == Val::UNDEFINED {
             return Err(RunError::Fault(Fault::HostNeedsPromises));
         }
@@ -568,10 +571,12 @@ impl Heap {
         let slot = match self.promises.host_free.pop() {
             Some(slot) => {
                 self.promises.host[slot as usize] = promise;
+                self.promises.host_exports[slot as usize] = export;
                 slot
             }
             None => {
                 self.promises.host.push(promise);
+                self.promises.host_exports.push(export);
                 self.promises.host.len() as u32 - 1
             }
         };
@@ -585,6 +590,12 @@ impl Heap {
     pub(crate) fn release_host_promise(&mut self, slot: u32) {
         self.promises.host[slot as usize] = Val::UNDEFINED;
         self.promises.host_free.push(slot);
+    }
+
+    /// The exports whose promises are not settled.
+    pub(crate) fn host_calls(&self) -> impl Iterator<Item = u32> {
+        let slots = self.promises.host.iter().zip(&self.promises.host_exports);
+        slots.filter(|(promise, _)| **promise != Val::UNDEFINED).map(|(_, export)| *export)
     }
 
     pub(crate) fn pending_host_promises(&self) -> usize {

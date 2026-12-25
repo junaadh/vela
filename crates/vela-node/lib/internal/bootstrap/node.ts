@@ -72,7 +72,7 @@ import {
   setAsyncContext,
   setThreads,
 } from 'vela:node/process';
-import { isOn as reportsOn, snapshotNearHeapLimit, versions as hostVersions } from 'vela:node/report';
+import { isOn as reportsOn, onProcessTimeout, snapshotNearHeapLimit, versions as hostVersions } from 'vela:node/report';
 
 const {
   ArrayIsArray,
@@ -531,6 +531,12 @@ if (env.NODE_UNIQUE_ID && process.argv[1] && told.__VELA_WORKER_THREAD_ID === un
 const kReportsOnSignal = 4;
 // Worker threads don't receive signals.
 if (told.__VELA_WORKER_THREAD_ID === undefined) {
+  if (getOptionValue('--process-timeout') !== '') {
+    onProcessTimeout(() => [
+      (require('node:internal/worker/io') as typeof import('node:internal/worker/io')).holdingPorts(),
+      (require('vela:node/fs_event_wrap') as typeof import('vela:node/fs_event_wrap')).watchedFiles(),
+    ]);
+  }
   process.on('newListener', startListeningIfSignal);
   process.on('removeListener', stopListeningIfSignal);
   // `initializeReportSignalHandlers`.

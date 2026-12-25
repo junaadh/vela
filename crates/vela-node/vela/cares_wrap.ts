@@ -260,7 +260,7 @@ class Query {
 
   #datagram(server: Server, request: Buffer, reply: (bytes: Buffer) => boolean, fail: (failure: string) => void): () => void {
     const v6 = server.family === 6;
-    const socket = open();
+    const socket = open(true);
     let closed = false;
     const release = (): void => {
       if (closed) return;

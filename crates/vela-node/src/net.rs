@@ -648,8 +648,11 @@ pub(crate) fn walk(walk: &mut Walk) {
         net.streams.for_each_mut(|stream| {
             let active = stream.does(READING | LISTENING | CONNECTING | SHUTTING) || !stream.waiting.is_empty();
             let kind = if stream.does(PIPE) { "pipe" } else { "tcp" };
+            if walk.leaves_out(stream.fd.as_ref().map(AsRawFd::as_raw_fd)) {
+                return;
+            }
             walk.handle(kind, active, !stream.does(UNREFED), std::ptr::from_ref(stream).addr(), |walk| {
-                walk.socket(stream.fd.as_ref().map(AsFd::as_fd));
+                walk.socket(stream.fd.as_ref().map(AsFd::as_fd), stream.does(LISTENING));
                 walk.number("writeQueueSize", stream.queued());
                 walk.number("readable", stream.does(READABLE));
                 walk.number("writable", stream.does(WRITABLE));

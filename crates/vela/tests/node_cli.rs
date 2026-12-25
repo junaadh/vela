@@ -3273,3 +3273,15 @@ fn ports_not_in_a_message_arrive_with_it() {
     let output = vela().arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/worker_unnamed_ports.cjs")).output().unwrap();
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "[ 2, true ]\nexit 0\n");
 }
+
+/// `--process-timeout`. The expected output is Node's.
+#[test]
+fn a_program_ends_at_its_process_timeout() {
+    fixture_agrees("process_timeout", include_str!("fixtures/process_timeout.txt"));
+}
+
+/// Reports, heap snapshots and statistics of workers, busy or not. The expected output is Node's.
+#[test]
+fn workers_answer_while_their_scripts_run() {
+    fixture_agrees("worker_asked", include_str!("fixtures/worker_asked.txt"));
+}

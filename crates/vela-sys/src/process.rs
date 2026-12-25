@@ -216,13 +216,17 @@ pub fn end_with(pid: i32, files: Vec<String>) -> io::Result<()> {
     Ok(())
 }
 
-/// Without what a program does as it exits: its other threads still run.
 fn end(files: &[String]) -> ! {
     for file in files {
         let _ = std::fs::remove_file(file);
     }
+    exit_now(1)
+}
+
+/// Without what a program does as it exits: its other threads still run.
+pub fn exit_now(code: i32) -> ! {
     // SAFETY: ends the process, and runs nothing of it.
-    unsafe { libc::_exit(1) }
+    unsafe { libc::_exit(code) }
 }
 
 /// What [wait_for_end] reads: a queue told of the end of `pid`. `ESRCH` once that exits.
@@ -288,9 +292,9 @@ fn wait_for_end(watched: &OwnedFd) -> bool {
     }
 }
 
-const WORDS: usize = 4;
+const WORDS: usize = 5;
 
-/// Four numbers in a file that several processes map: all see what one stores.
+/// A few numbers in a file that several processes map: all see what one stores.
 pub struct Shared {
     words: NonNull<[AtomicU64; WORDS]>,
 }

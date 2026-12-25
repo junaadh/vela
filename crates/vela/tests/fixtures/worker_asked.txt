@@ -1,0 +1,45 @@
+   Worker thread subreport [waits] GetReport null true true No stack. [ 'Unavailable.' ] true true true true
+   Worker thread subreport [spins] GetReport null true true GetReport [
+  'at spin ([worker eval]:3:C)',
+  'at run ([worker eval]:4:23)',
+  'at  ([worker eval]:5:13)'
+] true true true true
+   Worker thread subreport [recurses] GetReport null true true GetReport [ 'at fib ([worker eval]:3:C)' ] true true true true
+   Worker thread subreport [blocked] GetReport null true true GetReport [ 'at  ([worker eval]:3:9)' ] true true true true
+   Worker thread subreport [outer] GetReport null true true No stack. [ 'Unavailable.' ] true true true true
+     Worker thread subreport [inner] GetReport null true true No stack. [ 'Unavailable.' ] true true true true
+undefined undefined
+   Worker thread subreport [waits] GetReport null true true No stack. [ 'Unavailable.' ] true true true true
+[ 'HeapSnapshotStream', true, true, true ] [ 'HeapSnapshotStream', true, true, true ]
+15 true true
+[ 'HeapSnapshotStream', true, true, true ] [ 'HeapSnapshotStream', true, true, true ]
+15 true true
+[ 'HeapSnapshotStream', true, true, true ] [ 'HeapSnapshotStream', true, true, true ]
+15 true true
+[ 'HeapSnapshotStream', true, true, true ] [ 'HeapSnapshotStream', true, true, true ]
+15 true true
+[ 'HeapSnapshotStream', true, true, true ] [ 'HeapSnapshotStream', true, true, true ]
+15 true true
+[ true, false, true ]
+[ 'still there' ]
+TypeError ERR_INVALID_ARG_TYPE The "options" argument must be of type object. Received type number (1)
+TypeError ERR_INVALID_ARG_TYPE The "options" argument must be of type object. Received null
+TypeError ERR_INVALID_ARG_TYPE The "options" argument must be of type object. Received an instance of Array
+TypeError ERR_INVALID_ARG_TYPE The "options.exposeInternals" property must be of type boolean. Received type number (1)
+TypeError ERR_INVALID_ARG_TYPE The "options.exposeNumericValues" property must be of type boolean. Received type string ('x')
+1
+Error ERR_WORKER_NOT_RUNNING Worker instance not running
+Error ERR_WORKER_NOT_RUNNING Worker instance not running
+1
+Error ERR_WORKER_NOT_RUNNING Worker instance not running
+Error ERR_WORKER_NOT_RUNNING Worker instance not running
+1
+Error ERR_WORKER_NOT_RUNNING Worker instance not running
+Error ERR_WORKER_NOT_RUNNING Worker instance not running
+1
+Error ERR_WORKER_NOT_RUNNING Worker instance not running
+Error ERR_WORKER_NOT_RUNNING Worker instance not running
+1
+Error ERR_WORKER_NOT_RUNNING Worker instance not running
+Error ERR_WORKER_NOT_RUNNING Worker instance not running
+[]

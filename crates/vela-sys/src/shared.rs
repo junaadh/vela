@@ -186,16 +186,28 @@ impl SharedBytes {
 
     /// Sleeps until [SharedBytes::notify] picks `ticket`, or for `timeout`: whether it was picked.
     pub fn sleep(&self, ticket: Ticket, timeout: Option<Duration>) -> bool {
+        self.doze(&ticket, timeout.and_then(|timeout| Instant::now().checked_add(timeout)));
+        self.leave(ticket)
+    }
+
+    /// Sleeps until [SharedBytes::notify] picks `ticket`, which keeps its place, or until `end`:
+    /// whether it was picked.
+    pub fn doze(&self, ticket: &Ticket, end: Option<Instant>) -> bool {
         let slot = &self.header().slots[ticket.0];
-        let end = timeout.and_then(|timeout| Instant::now().checked_add(timeout));
         while slot.state.load(SeqCst) == WAITING {
             let left = end.map(|end| end.saturating_duration_since(Instant::now()));
             if left.is_some_and(|left| left.is_zero()) {
-                break;
+                return false;
             }
             // Woken for no reason, or by the end of the time: the loop looks again.
             futex_wait(&slot.state, WAITING, left);
         }
+        true
+    }
+
+    /// Gives up the place of `ticket`: whether it was picked.
+    pub fn leave(&self, ticket: Ticket) -> bool {
+        let slot = &self.header().slots[ticket.0];
         self.locked(|_| slot.state.swap(FREE, SeqCst) == WOKEN)
     }
 

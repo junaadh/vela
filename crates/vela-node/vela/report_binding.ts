@@ -5,6 +5,7 @@
 import { watchedFiles } from 'vela:node/fs_event_wrap';
 import { isOn, make, name, rename, turn, write } from 'vela:node/report';
 import { writeString } from 'vela:node/process';
+import { giveReport, reportTrigger } from 'vela:node/worker_start';
 
 const {
   ArrayPrototypePush,
@@ -70,7 +71,7 @@ function described(error: unknown): string[] | undefined {
 
 /** The file's name, or '' when it could not be written. */
 export function writeReport(event: string, trigger: string, file: string | null | undefined, error: unknown): string {
-  const { 0: filename, 1: words } = write(event, trigger, file ?? undefined, described(error), watchedFiles(), []);
+  const { 0: filename, 1: words } = write(event, trigger, file ?? undefined, described(error), watchedFiles());
   writeString(2, words);
   return filename;
 }
@@ -79,11 +80,16 @@ export function writeReport(event: string, trigger: string, file: string | null 
 export function reportUncaught(error: unknown): string {
   let event = 'Exception';
   if (isObject(error) && !error.stack && error.message !== undefined && error.name !== undefined) event = String(error.message);
-  return write(event, 'Exception', undefined, described(error), watchedFiles(), [])[1];
+  return write(event, 'Exception', undefined, described(error), watchedFiles())[1];
 }
 
 export function getReport(error: unknown): string {
-  return make('JavaScript API', 'GetReport', described(error), watchedFiles(), []);
+  return make('JavaScript API', 'GetReport', described(error), watchedFiles(), undefined);
+}
+
+/** In a worker named `worker`: gives its parent the report that it `asked` for, of a script that runs at `places`. */
+export function giveSubreport(asked: number, worker: string, places: string[] | undefined): void {
+  giveReport(make(`Worker thread subreport [${worker}]`, reportTrigger(asked), undefined, watchedFiles(), places));
 }
 
 export const getCompact = (): boolean => isOn(kCompact);

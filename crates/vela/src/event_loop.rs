@@ -10,7 +10,7 @@
 use crate::{Completion, Cx, Error, FromJs, IntoArgs, IntoJs, Registry, Resolver, Rt, Task, Value};
 #[cfg(feature = "napi")]
 use vela_napi::uv;
-use vela_vm::{Instant, Program, RunError};
+use vela_vm::{Instant, Program, Root, RunError};
 
 /// What [Run::poll] leaves to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -246,34 +246,64 @@ impl<'rt> Run<'rt> {
     /// [crate::Persistent] of one) with `args`, a tuple, then runs the job queues, as
     /// Node does after a callback from its loop. A throw nothing caught is the error.
     pub fn call<R: FromJs>(&mut self, function: impl IntoJs, args: impl IntoArgs) -> Result<R, Error> {
-        let result = {
-            let mut vm = self.rt.vm()?;
-            free_dropped(&mut vm, self.program);
-            let (function, this, args) = {
-                let mut cx = vm.cx(self.program);
-                let function = function.into_js(&mut cx)?;
-                let args = args.into_args(&mut cx)?;
-                (function, cx.undefined(), args)
-            };
-            let result = vm.call_function(
-                self.program,
-                vela_front::APPLY,
-                function,
-                this,
-                &args,
-                &self.rt.host,
-                self.rt.limits,
-            )?;
-            // Kept while the job queues run.
-            vm.cx(self.program).root(result)?
-        };
+        let result = self.apply(function, args)?;
         let jobs = self.turn(2);
+        let result = self.returned(result);
+        jobs?;
+        result
+    }
+
+    /// Calls `function`: its result, for [Run::returned].
+    fn apply(&mut self, function: impl IntoJs, args: impl IntoArgs) -> Result<Root, Error> {
+        let mut vm = self.rt.vm()?;
+        free_dropped(&mut vm, self.program);
+        let (function, this, args) = {
+            let mut cx = vm.cx(self.program);
+            let function = function.into_js(&mut cx)?;
+            let args = args.into_args(&mut cx)?;
+            (function, cx.undefined(), args)
+        };
+        let result = vm.call_function(
+            self.program,
+            vela_front::APPLY,
+            function,
+            this,
+            &args,
+            &self.rt.host,
+            self.rt.limits,
+        )?;
+        // Kept while the job queues run.
+        Ok(vm.cx(self.program).root(result)?)
+    }
+
+    fn returned<R: FromJs>(&mut self, result: Root) -> Result<R, Error> {
         let mut vm = self.rt.vm()?;
         let mut cx = vm.cx(self.program);
         let value = cx.rooted(result);
         cx.unroot(result);
-        jobs?;
         Ok(R::from_js(&mut cx, value?)?)
+    }
+
+    /// Does what this thread is asked for by another process, or by `--process-timeout`, while no
+    /// script runs. The library's functions for it run without the job queues.
+    #[cfg(feature = "node")]
+    fn attend(&mut self) -> Result<(), Error> {
+        if vela_node::in_worker()
+            && let Some((answer, asked)) = self.enter(vela_node::idle_request)?
+        {
+            let result = self.apply(answer, (asked,))?;
+            self.returned::<crate::JsValue>(result)?;
+        }
+        if vela_node::process_timeout::takes_over() {
+            let kept = match self.enter(vela_node::report::tells_kept)? {
+                Some(function) => self.apply(function, ()).and_then(|kept| self.returned(kept)).unwrap_or_default(),
+                None => Default::default(),
+            };
+            let (host, limit) = (&self.rt.host, self.rt.limits.heap_bytes);
+            self.enter(|cx| vela_node::process_timeout::tell(cx, host, &[], kept, limit))?;
+            return Err(Box::new(RunError::Interrupted));
+        }
+        Ok(())
     }
 
     /// Tasks resolvers handed to the worker pool, for a host that runs the loop with
@@ -290,6 +320,8 @@ impl<'rt> Run<'rt> {
             if self.rt.host.interrupt_requested() {
                 return Err(Box::new(RunError::Interrupted));
             }
+            #[cfg(feature = "node")]
+            self.attend()?;
             match self.phase {
                 Phase::Timers => {
                     vela_host::loop_turned();
@@ -337,6 +369,8 @@ impl<'rt> Run<'rt> {
                         }
                     }
                     if self.first || self.rt.vm()?.next_timer().is_some_and(|d| d <= Instant::now()) {
+                        #[cfg(feature = "node")]
+                        let _timers = vela_node::process_timeout::Timers::run();
                         self.turn(0)?;
                     }
                     #[cfg(feature = "napi")]

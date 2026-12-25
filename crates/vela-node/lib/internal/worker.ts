@@ -5,9 +5,13 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { kWorker } from 'node:internal/child_process';
 import { checkWorker } from 'vela:node/permission';
 import {
+  ASK_REPORT,
+  ASK_SNAPSHOT,
+  ASK_STATISTICS,
   asFrame,
   drainFrames,
   childExecArgv,
+  FRAME_ANSWER,
   FRAME_CLOSE,
   FRAME_ERROR,
   FRAME_HEAD,
@@ -52,11 +56,12 @@ import type { KeyParts } from 'node:internal/crypto/keys';
 import { DOMException, isDOMException, messaging_transfer_symbol } from 'node:internal/per_context/domexception';
 import { Deserializer, kIsHostObject, kReceiveShared, Serializer } from 'node:internal/serdes';
 import { receiveShared, sendShared } from 'node:internal/atomics';
+import type { HeapSnapshotOptions } from 'node:internal/heap_utils';
 import { cloneMessage } from 'node:internal/structured_clone';
 import { internalEventLoopUtilization, type EventLoopUtilization } from 'node:internal/perf/event_loop_utilization';
 import { validateArray, validateNumber, validateObject, validateString, validateStringArray } from 'node:internal/validators';
 import { directory, joinDirectory } from 'vela:node/shared';
-import { closeChannel, endChannel, give, isClosed, openChannel, post, take } from 'vela:node/worker_start';
+import { answerParent, ask, closeChannel, endChannel, give, isClosed, isWorker, openChannel, post, take } from 'vela:node/worker_start';
 import { endWith, pid, ppid, processCpuUsage, removeLoopFile, shareLoop, unwatchLoop, watchedLoop, watchLoop } from 'vela:node/process';
 
 const {
@@ -78,6 +83,7 @@ const {
   ObjectEntries,
   ObjectKeys,
   Promise,
+  PromisePrototypeThen,
   PromiseReject,
   PromiseResolve,
   ReflectApply,
@@ -90,6 +96,7 @@ const {
   Symbol,
   SymbolFor,
   TypeError,
+  Uint8Array,
 } = primordials;
 
 const {
@@ -523,6 +530,28 @@ if (!isMainThread) {
   workerHooks.reportError = (error) => {
     writeFrame(asFrame(FRAME_ERROR, Buffer.concat([frameHead, serializeError(error)])));
   };
+  const answer = (bit: number, text: Uint8Array): void => {
+    const frame = Buffer.allocUnsafe(FRAME_HEAD + 1 + text.length);
+    frame[FRAME_HEAD] = bit;
+    frame.set(text, FRAME_HEAD + 1);
+    writeFrame(asFrame(FRAME_ANSWER, frame));
+  };
+  // `places` are where the script is that runs, if one does.
+  answerParent((asked: number, places?: string[]) => {
+    if (asked & ASK_REPORT) {
+      const { giveSubreport } = require('node:internal/process/report') as typeof import('node:internal/process/report');
+      giveSubreport(asked, told.__VELA_WORKER_NAME ?? '', places);
+    }
+    for (let numbers = 0; numbers < 2; numbers++) {
+      if ((asked & (ASK_SNAPSHOT << numbers)) === 0) continue;
+      const { takeHeapSnapshot } = require('vela:node/heap_utils') as typeof import('vela:node/heap_utils');
+      answer(ASK_SNAPSHOT << numbers, takeHeapSnapshot(new Uint8Array([0, numbers])));
+    }
+    if (asked & ASK_STATISTICS) {
+      const { getHeapStatistics } = require('node:v8') as typeof import('node:v8');
+      answer(ASK_STATISTICS, Buffer.from(JSONStringify(getHeapStatistics())));
+    }
+  });
   writeFrame(asFrame(FRAME_ONLINE, Buffer.alloc(FRAME_HEAD)));
 }
 export const parentPort: MessagePort | null = activeParentPort;
@@ -581,6 +610,8 @@ export class Worker extends EventEmitter {
   #exitResolvers: Array<(code: number) => void> = [];
   /** Node's `kPublicPort`, of a web worker only: the others' messages do not go through one. */
   readonly publicPort: MessagePort | undefined;
+  /** Those that wait for a `FRAME_ANSWER`, with the bit they asked with. */
+  #asking: Array<{ bit: number; resolve: (text: Buffer) => void }> = [];
   /** The messages of an internal worker, which are taken and not listened for. */
   #received: unknown[] | undefined;
 
@@ -768,6 +799,9 @@ export class Worker extends EventEmitter {
       return;
     }
     this.#channel = writer;
+    const pipes: number[] = [];
+    this.#eachStream((stream) => ArrayPrototypePush(pipes, (stream as Socket & { _handle: { fd: number } })._handle.fd));
+    isWorker(child.pid ?? 0, this.threadId, name, this.#loop, writer, pipes);
     give(descriptor, variables, args, source, web === undefined && !opts.eval, data, givenEnvironment);
     this.#links.open((frame) => post(writer, this.#loop, frame));
     if (opts.stdin && child.stdin) {
@@ -803,6 +837,13 @@ export class Worker extends EventEmitter {
         if (sink !== undefined) sink.message(value, ports);
         else if (this.#received !== undefined) ArrayPrototypePush(this.#received, value);
         else this.emit('message', value);
+      } else if (kind === FRAME_ANSWER) {
+        const asking = this.#asking;
+        this.#asking = [];
+        for (let i = 0; i < asking.length; i++) {
+          if (asking[i].bit === body[0]) asking[i].resolve(body.subarray(1));
+          else ArrayPrototypePush(this.#asking, asking[i]);
+        }
       } else if (kind === FRAME_ERROR) {
         this.emit('error', deserializeError(body));
       } else if (kind === FRAME_UNCOMPILED) {
@@ -885,6 +926,26 @@ export class Worker extends EventEmitter {
     if (this.#loopFile === null) return;
     removeLoopFile(this.#loopFile);
     this.#loopFile = null;
+  }
+
+  /** What the worker answers when asked with `bit`. As in Node nothing settles it when it ends first. */
+  #ask(bit: number): Promise<Buffer> {
+    const child = this.#exited ? undefined : this.#child?.pid;
+    if (child === undefined || !ask(child, this.#loop, bit)) return PromiseReject(new ERR_WORKER_NOT_RUNNING());
+    return new Promise<Buffer>((resolve) => ArrayPrototypePush(this.#asking, { bit, resolve }));
+  }
+
+  getHeapSnapshot(options?: HeapSnapshotOptions): Promise<ReadableStream> {
+    const {
+      HeapSnapshotStream,
+      getHeapSnapshotOptions,
+    } = require('node:internal/heap_utils') as typeof import('node:internal/heap_utils');
+    const { 1: numbers } = getHeapSnapshotOptions(options);
+    return PromisePrototypeThen(this.#ask(ASK_SNAPSHOT << numbers), (text) => new HeapSnapshotStream(text));
+  }
+
+  getHeapStatistics(): Promise<Record<string, number>> {
+    return PromisePrototypeThen(this.#ask(ASK_STATISTICS), (text) => JSONParse(text.toString()) as Record<string, number>);
   }
 
   cpuUsage(prev?: { user: number; system: number }): Promise<{ user: number; system: number }> {

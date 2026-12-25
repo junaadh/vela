@@ -177,6 +177,15 @@ pub trait Host {
     fn interrupted(&self) -> bool {
         false
     }
+    /// Whether the host has something to do with the heap though the run goes on. Checked where
+    /// [Host::interrupted] is.
+    fn asked(&self) -> bool {
+        false
+    }
+    /// Does it: like [Host::call], between two instructions of the program. An error ends the run.
+    fn attend(&self, _cx: &mut Cx<'_>) -> Result<(), RunError> {
+        Ok(())
+    }
 }
 
 /// A host behind a reference is a host: what lets the threaded interpreter, which holds
@@ -196,6 +205,12 @@ impl<T: Host + ?Sized> Host for &T {
     }
     fn interrupted(&self) -> bool {
         (**self).interrupted()
+    }
+    fn asked(&self) -> bool {
+        (**self).asked()
+    }
+    fn attend(&self, cx: &mut Cx<'_>) -> Result<(), RunError> {
+        (**self).attend(cx)
     }
 }
 
@@ -4519,7 +4534,7 @@ impl Vm {
         let result = if id == NATIVE_LINK {
             self.native_call(program, host, &args, limits, top)
         } else if host.is_async(id) {
-            match self.heap.new_host_promise() {
+            match self.heap.new_host_promise(id) {
                 Ok((promise, slot)) => {
                     let mut cx = Cx {
                         vm: self,
@@ -4881,6 +4896,27 @@ impl Vm {
         let fuel = self.heap.steps.div_ceil(2).min(block);
         self.heap.steps -= fuel;
         Ok(fuel - 1)
+    }
+
+    /// Has the host do what it was asked for ([Host::attend]), before the instruction at `fault_pc`
+    /// of the frame that ends at `top`.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn attend(&mut self, program: &Program, host: &dyn Host, limits: Limits, top: usize) -> Result<(), RunError> {
+        // A `new` under way is not that of what the host calls.
+        let made = (self.heap.constructing.take(), std::mem::take(&mut self.heap.construct_call));
+        let floor = made.0.map(|(object, class)| (self.heap.root(object), self.heap.root(class)));
+        let pc = self.fault_pc;
+        let done = host.attend(&mut Cx { vm: self, program, inside: Some(api::Inside { host, limits, top }) });
+        self.fault_pc = pc;
+        if let Some((object, class)) = floor {
+            self.heap.unroot(object);
+            self.heap.unroot(class);
+        }
+        (self.heap.constructing, self.heap.construct_call) = made;
+        // The call's handles are spent.
+        self.epoch = self.epoch.wrapping_add(1);
+        done
     }
 
     fn import(&mut self, program: &Program, value: &Value, depth: usize) -> Result<Val, RunError> {
@@ -9636,7 +9672,16 @@ impl Vm {
                         self.native_args.push(self.regs[base + slot as usize]);
                     }
                     let args = std::mem::take(&mut self.native_args);
-                    let value = native::call(self, program, ops[at], &args);
+                    let value = loop {
+                        match native::call(self, program, ops[at], &args) {
+                            Err(RunError::Fault(Fault::StillWaits)) if host.interrupted() => {
+                                self.heap.stop_waiting();
+                                break Err(RunError::Interrupted);
+                            }
+                            Err(RunError::Fault(Fault::StillWaits)) => {}
+                            value => break value,
+                        }
+                    };
                     self.native_args = args;
                     r!(dst) = value?;
                 }

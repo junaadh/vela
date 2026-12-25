@@ -2128,6 +2128,36 @@ handler! {
             Ok(left) => cx.steps = left + 1,
             Err(error) => fail!(error),
         }
+        if cx.host.asked() {
+            cx.vm.fault_pc = pc;
+            if let Err(error) = cx.vm.attend(cx.program, cx.host, cx.limits, cx.top) {
+                fail!(error)
+            }
+            refresh!();
+        }
+        next!(pc)
+    }
+}
+
+handler! {
+    /// Where `Atomics.wait` goes when it slept for a while and still waits: looks for what
+    /// `op_refuel` looks for, and runs the instruction again.
+    #[cold]
+    #[inline(never)]
+    fn op_still_waits(code, pc, cx) {
+        cx.vm.fault_pc = pc;
+        let done = if cx.host.interrupted() {
+            Err(RunError::Interrupted)
+        } else if cx.host.asked() {
+            cx.vm.attend(cx.program, cx.host, cx.limits, cx.top)
+        } else {
+            Ok(())
+        };
+        if let Err(error) = done {
+            cx.vm.heap.stop_waiting();
+            fail!(error)
+        }
+        refresh!();
         next!(pc)
     }
 }
@@ -2143,6 +2173,13 @@ handler! {
                 core::mem::forget(cx.outcome.replace(Err(error)));
                 return;
             }
+        }
+        if cx.host.asked() {
+            if let Err(error) = cx.vm.attend(cx.program, cx.host, cx.limits, cx.top) {
+                core::mem::forget(cx.outcome.replace(Err(error)));
+                return;
+            }
+            refresh!();
         }
         next!(pc)
     }
@@ -4703,6 +4740,7 @@ handlers! {
         cx.vm.native_args = values;
         let value = match value {
             Ok(value) => value,
+            Err(RunError::Fault(crate::Fault::StillWaits)) => slow!(op_still_waits),
             Err(error) => accessor_or_fail!(error, u32::from(dst)),
         };
         w!(dst, value);

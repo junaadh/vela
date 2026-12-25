@@ -11,10 +11,11 @@ use std::io::Write as _;
 use std::net::SocketAddr;
 use std::os::fd::{AsRawFd, BorrowedFd};
 use std::path::Path;
+use std::time::Instant;
 
 use rustix::net::{SocketAddrAny, SocketAddrUnix, sockopt};
-use vela_host::Registry;
-use vela_vm::{Cx, HeapStatistics, Throw};
+use vela_host::{IntoJs, Persistent, Registry};
+use vela_vm::{Cx, Function, HeapStatistics, JsValue, StackFrame, Throw};
 
 use crate::permission::{Scope, check};
 
@@ -240,12 +241,126 @@ fn hexadecimal(address: usize) -> String {
     format!("0x{address:016x}")
 }
 
+/// The plain names of the functions of `frames` ("" for one without), as V8's `StackTrace` has them, and
+/// their places. Those of built-in functions are not in it.
+pub(crate) fn stack_places(frames: &[StackFrame]) -> impl Iterator<Item = (&str, String)> {
+    frames.iter().filter(|frame| frame.line != 0).map(|frame| {
+        let name = frame.function_name.as_deref().filter(|name| !name.starts_with('<')).unwrap_or_default();
+        (name, format!("{}:{}:{}", frame.file, frame.line, frame.column))
+    })
+}
+
+/// `frames` as a report has them.
+pub fn stack_lines(frames: &[StackFrame]) -> Vec<String> {
+    stack_places(frames).map(|(name, place)| format!("at {name} ({place})")).collect()
+}
+
 /// Writes the handles of the event loop: libuv's `uv_walk`. Each module that has some calls [handle](Self::handle).
 pub(crate) struct Walk<'a> {
-    json: &'a mut Json,
+    to: To<'a>,
     exclude_network: bool,
     /// Whether one of them keeps the loop going.
     alive: bool,
+    /// The descriptors of the pipes to this program's workers.
+    to_workers: Vec<i32>,
+}
+
+impl Walk<'_> {
+    /// Whether pipe `fd` is one to a worker, of which only the list tells: in Node there is none.
+    pub(crate) fn leaves_out(&self, fd: Option<i32>) -> bool {
+        matches!(&self.to, To::List(_)) && fd.is_some_and(|fd| self.to_workers.contains(&fd))
+    }
+}
+
+/// Where the handles go.
+enum To<'a> {
+    Json(&'a mut Json),
+    /// Those that keep the loop alive.
+    List(&'a mut Vec<Resource>),
+}
+
+/// What keeps the loop alive, as `--process-timeout` tells it: by the name of its class in Node.
+pub(crate) struct Resource {
+    pub name: &'static str,
+    pub details: String,
+    pub count: usize,
+}
+
+/// `ResourceList::Add`: merges those that are alike.
+fn add(list: &mut Vec<Resource>, name: &'static str, details: String, count: usize) {
+    match list.iter_mut().find(|known| known.name == name && known.details == details) {
+        Some(known) => known.count += count,
+        None => list.push(Resource { name, details, count }),
+    }
+}
+
+/// What JavaScript knows of what keeps the loop alive: how many ports do, and the files that
+/// `fs.watchFile` watches, as in [Script::polled].
+pub type Kept = (u32, Vec<String>);
+
+/// What keeps this thread's loop alive. `FormatProcessTimeoutDiagnostics` of src/node_watchdog.cc.
+/// `in_timer`: the callback of a timer runs.
+pub(crate) fn resources(cx: &mut Cx, host: &Registry, (ports, polled): &Kept, in_timer: bool) -> Vec<Resource> {
+    let mut list = Vec::new();
+    // Those that watch with a timer, and those that wait for the file's state.
+    let polling = |how| polled.iter().filter(|polled| polled.starts_with(how)).count();
+    if cx.host_calls_alive() > *ports as usize {
+        let mut stats = polling('1');
+        for id in cx.host_calls() {
+            let name = match host.module_of(id) {
+                Some("vela:node/fs") if stats > 0 => {
+                    stats -= 1;
+                    continue;
+                }
+                Some("vela:node/fs") => "FSReqCallback",
+                Some("vela:node/dns") => "GetAddrInfoReqWrap",
+                // They are of the handles below.
+                Some("vela:node/fs_watch" | "vela:node/signal" | "vela:node/dgram") => continue,
+                // Vela does not know of what class each of the others is in Node.
+                _ => "Pending host call",
+            };
+            add(&mut list, name, String::new(), 1);
+        }
+    }
+    let mut to_workers = Vec::new();
+    crate::process_wrap::workers(|worker| to_workers.extend(&worker.pipes));
+    let mut walk = Walk { to: To::List(&mut list), exclude_network: true, alive: false, to_workers };
+    walk_handles(&mut walk);
+    for path in polled.iter().filter_map(|polled| polled.strip_prefix(['1', '2'])) {
+        add(&mut list, "StatWatcher", format!("watching {path}"), 1);
+    }
+    if *ports > 0 {
+        add(&mut list, "MessagePort", String::new(), *ports as usize);
+    }
+    let timer = cx.next_timer();
+    let refed = timer.map_or(0, |(_, refed)| refed as usize).saturating_sub(polling('2'));
+    match timer {
+        // Node's timer does not run while timers do.
+        _ if in_timer => add(&mut list, "Timeout", String::new(), refed + 1),
+        Some((due, _)) if refed > 0 => add(&mut list, "Timeout", format!("next due in {}ms", due.max(0)), refed),
+        _ => {}
+    }
+    list
+}
+
+thread_local! {
+    /// What tells of [Kept].
+    static KEPT: RefCell<Option<Persistent<Function>>> = const { RefCell::new(None) };
+}
+
+/// The JavaScript function that gives [Kept], as a pair; none without `--process-timeout`.
+pub fn tells_kept(cx: &mut Cx) -> Option<JsValue> {
+    KEPT.with_borrow(|kept| kept.as_ref()?.into_js(cx).ok())
+}
+
+fn walk_handles(walk: &mut Walk) {
+    crate::net::walk(walk);
+    crate::dgram::walk(walk);
+    crate::process_wrap::walk(walk);
+    crate::signal::walk(walk);
+    for (_, path, refed) in vela_sys::watch::all() {
+        walk.handle("fs_event", true, refed, path.as_ptr().addr(), |walk| walk.text("filename", &path));
+    }
 }
 
 impl Walk<'_> {
@@ -253,25 +368,103 @@ impl Walk<'_> {
     /// has it or, of one that JavaScript or another thread keeps, where the report does.
     pub(crate) fn handle(&mut self, kind: &str, active: bool, refed: bool, address: usize, more: impl FnOnce(&mut Self)) {
         self.alive |= active && refed;
-        self.json.open(None, '{');
-        self.json.text("type", kind);
-        self.json.plain("is_active", active);
-        self.json.plain("is_referenced", refed);
-        self.json.text("address", &hexadecimal(address));
+        match &mut self.to {
+            To::Json(json) => {
+                json.open(None, '{');
+                json.text("type", kind);
+                json.plain("is_active", active);
+                json.plain("is_referenced", refed);
+                json.text("address", &hexadecimal(address));
+            }
+            To::List(list) => {
+                if active && refed {
+                    let name = match kind {
+                        "poll" => return add(list, "libuv handle", "poll".to_owned(), 1),
+                        "tcp" => "TCPSocketWrap",
+                        "pipe" => "PipeWrap",
+                        "udp" => "UDPWrap",
+                        "process" => "ProcessWrap",
+                        "fs_event" => "FSEventWrap",
+                        "signal" => "SignalWrap",
+                        _ => "libuv handle",
+                    };
+                    list.push(Resource { name, details: String::new(), count: 1 });
+                    more(self);
+                    if let To::List(list) = &mut self.to
+                        && let Some(Resource { name, details, count }) = list.pop()
+                    {
+                        add(list, name, details, count);
+                    }
+                }
+                return;
+            }
+        }
         more(self);
-        self.json.close('}');
+        if let To::Json(json) = &mut self.to {
+            json.close('}');
+        }
+    }
+
+    /// One more detail of the handle that is told of, when it is for the list.
+    fn detail(&mut self, text: &str) {
+        if let To::List(list) = &mut self.to
+            && let Some(one) = list.last_mut()
+        {
+            one.details = if one.details.is_empty() { text.to_owned() } else { format!("{}, {text}", one.details) };
+        }
+    }
+
+    /// The process is a worker of this program.
+    pub(crate) fn worker(&mut self, thread: u32, name: &str) {
+        if let To::List(list) = &mut self.to
+            && let Some(one) = list.last_mut()
+        {
+            one.name = "Worker";
+            one.details = format!("thread {thread}, name '{name}'");
+        }
     }
 
     pub(crate) fn number(&mut self, key: &str, value: impl Display) {
-        self.json.plain(key, value);
+        match &mut self.to {
+            To::Json(json) => json.plain(key, value),
+            To::List(_) if key == "pid" => self.detail(&format!("pid {value}")),
+            To::List(_) => {}
+        }
     }
 
     pub(crate) fn text(&mut self, key: &str, value: &str) {
-        self.json.text(key, value);
+        match &mut self.to {
+            To::Json(json) => json.text(key, value),
+            To::List(_) if key == "filename" => self.detail(&format!("watching {value}")),
+            To::List(_) => {}
+        }
     }
 
     /// Where a socket is and what it is connected to, its buffers and its descriptor.
-    pub(crate) fn socket(&mut self, fd: Option<BorrowedFd<'_>>) {
+    pub(crate) fn socket(&mut self, fd: Option<BorrowedFd<'_>>, listens: bool) {
+        if let To::List(list) = &mut self.to {
+            let ip = |address: Option<SocketAddrAny>| address.and_then(|address| SocketAddr::try_from(address).ok());
+            let local = ip(fd.and_then(|fd| rustix::net::getsockname(fd).ok()));
+            let remote = ip(fd.and_then(|fd| rustix::net::getpeername(fd).ok().flatten()));
+            let udp = list.last().is_some_and(|one| one.name == "UDPWrap");
+            if listens
+                && let Some(one) = list.last_mut()
+            {
+                if one.name == "TCPSocketWrap" {
+                    one.name = "TCPServerWrap";
+                }
+            }
+            match (local, remote) {
+                (Some(local), _) if udp => self.detail(&format!("bound to {local}")),
+                (Some(local), Some(remote)) => self.detail(&format!("{local} -> {remote}")),
+                (Some(local), None) => self.detail(&format!("{} {local}", if listens { "listening on" } else { "local" })),
+                _ => {}
+            }
+            if let Some(fd) = fd {
+                self.detail(&format!("fd {}", fd.as_raw_fd()));
+            }
+            return;
+        }
         self.endpoint("localEndpoint", fd.and_then(|fd| rustix::net::getsockname(fd).ok()));
         self.endpoint("remoteEndpoint", fd.and_then(|fd| rustix::net::getpeername(fd).ok().flatten()));
         self.number("sendBufferSize", fd.and_then(|fd| sockopt::socket_send_buffer_size(fd).ok()).unwrap_or(0));
@@ -296,7 +489,8 @@ impl Walk<'_> {
         let Ok(address) = SocketAddr::try_from(address) else { return self.number(name, "null") };
         let host = if self.exclude_network { None } else { vela_sys::socket::host_name(address) };
         let ip = address.ip().to_string();
-        self.json.object(name, |json| {
+        let To::Json(json) = &mut self.to else { return };
+        json.object(name, |json| {
             if let Some(host) = &host {
                 json.text("host", host);
             }
@@ -329,8 +523,10 @@ struct Script {
 }
 
 impl Script {
-    fn of(cx: &mut Cx, error: Option<Vec<String>>, polled: Vec<String>, workers: Vec<String>) -> Self {
-        let (heap, timer, pending) = (Some(cx.heap_statistics()), cx.next_timer(), cx.host_calls_alive());
+    /// `trigger` is what the workers' reports say, for which it waits until `end` at most.
+    fn of(cx: &mut Cx, trigger: &str, error: Option<Vec<String>>, polled: Vec<String>, end: Option<Instant>) -> Self {
+        let (heap, timer, pending) = (Some(cx.heap_statistics()), cx.next_timer(), cx.host_calls_alive() > 0);
+        let workers = crate::worker::reports(trigger, end);
         Self { error, frames: None, heap, timer, polled, pending, workers }
     }
 }
@@ -543,7 +739,7 @@ fn resource_usage(json: &mut Json) {
 }
 
 fn handles(json: &mut Json, script: &Script, exclude_network: bool) {
-    let mut walk = Walk { json, exclude_network, alive: script.pending };
+    let mut walk = Walk { to: To::Json(&mut *json), exclude_network, alive: script.pending, to_workers: Vec::new() };
     // Node has one timer for all of JavaScript's, and none of these is for a watched file.
     let polling = script.polled.iter().filter(|polled| polled.starts_with('2')).count();
     if let Some((due, refed)) = script.timer {
@@ -553,13 +749,7 @@ fn handles(json: &mut Json, script: &Script, exclude_network: bool) {
             walk.number("expired", due <= 0);
         });
     }
-    crate::net::walk(&mut walk);
-    crate::dgram::walk(&mut walk);
-    crate::process_wrap::walk(&mut walk);
-    crate::signal::walk(&mut walk);
-    for (_, path, refed) in vela_sys::watch::all() {
-        walk.handle("fs_event", true, refed, path.as_ptr().addr(), |walk| walk.text("filename", &path));
-    }
+    walk_handles(&mut walk);
     for polled in &script.polled {
         let Some((refed, path)) = polled.split_at_checked(1) else { continue };
         walk.handle("fs_poll", true, refed != "0", polled.as_ptr().addr(), |walk| walk.text("filename", path));
@@ -664,6 +854,20 @@ pub fn out_of_memory(heap: HeapStatistics, limit: usize, frames: Vec<String>) {
     eprint!("{}", place.write("Allocation failed - JavaScript heap out of memory", TRIGGER, &script).1);
 }
 
+/// The report of `--report-on-process-timeout`, of a program that was stopped in `frames`. A worker that
+/// has not answered at `end` is left out. `limit` is the most the heap may keep.
+pub(crate) fn timed_out(cx: &mut Cx, frames: Vec<String>, polled: Vec<String>, limit: usize, end: Instant) {
+    const TRIGGER: &str = "ProcessTimeout";
+    let place = Place::new(None);
+    if place.path.as_ref().is_some_and(|path| !crate::permission::may_use(Path::new(path), true)) {
+        return;
+    }
+    let mut script = Script::of(cx, TRIGGER, None, polled, Some(end));
+    script.frames = (!frames.is_empty()).then(|| (TRIGGER.to_owned(), frames));
+    script.heap = script.heap.map(|(heap, _)| (heap, limit));
+    eprint!("{}", place.write("Process timed out (--process-timeout)", TRIGGER, &script).1);
+}
+
 pub(crate) fn install(registry: &mut Registry) {
     let mut module = registry.module("vela:node/report");
     let result = (|| {
@@ -683,25 +887,28 @@ pub(crate) fn install(registry: &mut Registry) {
                 cx.snapshot_near_heap_limit(count, write_full_heap);
                 Ok(())
             })?
+            .function("onProcessTimeout", |_: &mut Cx, kept: Persistent<Function>| KEPT.set(Some(kept)))?
             .function("isOn", |_: &mut Cx, which: u32| -> bool { settings(|settings| settings.switches[which as usize]) })?
             .function("turn", |_: &mut Cx, which: u32, on: bool| settings(|settings| settings.switches[which as usize] = on))?
             .function("name", |_: &mut Cx, which: u32| -> String { settings(|settings| settings.names[which as usize].clone()) })?
             .function("rename", |_: &mut Cx, which: u32, name: String| settings(|settings| settings.names[which as usize] = name))?
             .function(
                 "make",
-                |cx: &mut Cx, event: String, trigger: String, error: Option<Vec<String>>, polled: Vec<String>, workers: Vec<String>| -> String {
-                    let script = Script::of(cx, error, polled, workers);
+                |cx: &mut Cx, event: String, trigger: String, error: Option<Vec<String>>, polled: Vec<String>, frames: Option<Vec<String>>| -> String {
+                    let mut script = Script::of(cx, &trigger, error, polled, None);
+                    script.frames = frames.map(|frames| (trigger.clone(), frames));
                     made(&event, &trigger, None, false, &script)
                 },
             )?
             .function(
                 "write",
-                |cx: &mut Cx, event: String, trigger: String, file: Option<String>, error: Option<Vec<String>>, polled: Vec<String>, workers: Vec<String>| -> Result<(String, String), Throw> {
+                |cx: &mut Cx, event: String, trigger: String, file: Option<String>, error: Option<Vec<String>>, polled: Vec<String>| -> Result<(String, String), Throw> {
                     let place = Place::new(file);
                     if let Some(path) = &place.path {
                         check(cx, Scope::FileSystemWrite, path)?;
                     }
-                    Ok(place.write(&event, &trigger, &Script::of(cx, error, polled, workers)))
+                    let script = Script::of(cx, &trigger, error, polled, None);
+                    Ok(place.write(&event, &trigger, &script))
                 },
             )?;
         Ok::<_, vela_host::RegistrationError>(())

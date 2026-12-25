@@ -1163,6 +1163,8 @@ pub(crate) struct Heap {
     /// The next call with this receiver is `new` or `super()`, so it initializes that
     /// object. `Error.call(this)` is not one: `Error` then makes a new error.
     pub(crate) construct_call: bool,
+    /// The `Atomics.wait` under way, which sleeps for a while at a time.
+    pub(crate) waiting: Option<buffers::Waiting>,
     /// `Math.random`'s state.
     rng: u64,
     /// The getter or setter call the last access needs (see `Fault::AccessorCall`).
@@ -1537,6 +1539,7 @@ impl Heap {
         self.unref_host = 0;
         self.constructing = None;
         self.construct_call = false;
+        self.stop_waiting();
         self.hosted.clear();
         self.dump = None;
         self.near_limit = None;

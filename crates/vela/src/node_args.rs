@@ -98,6 +98,9 @@ macro_rules! switches {
             /// Where diagnostic reports are written; the working directory without it.
             #[arg(long = "report-dir", aliases = ["report_dir", "report-directory", "report_directory"], value_name = "FOLDER", value_parser = given::<String>)]
             pub report_dir: Option<String>,
+            /// End the program when it still runs after this long (30s, 5m), and say what it was doing.
+            #[arg(long = "process-timeout", alias = "process_timeout", value_name = "DURATION")]
+            pub process_timeout: Option<String>,
             /// The name of diagnostic reports, or stdout or stderr.
             #[arg(long = "report-filename", alias = "report_filename", value_name = "FILE", value_parser = given::<String>)]
             pub report_filename: Option<String>,
@@ -166,7 +169,7 @@ macro_rules! switches {
                 }
                 for (name, value) in [("--tls-cipher-list", &self.tls_cipher_list), ("--tls-keylog", &self.tls_keylog),
                     ("--report-dir", &self.report_dir), ("--report-filename", &self.report_filename), ("--report-signal", &self.report_signal),
-                    ("--heapsnapshot-signal", &self.heapsnapshot_signal), ("--diagnostic-dir", &self.diagnostic_dir)] {
+                    ("--heapsnapshot-signal", &self.heapsnapshot_signal), ("--diagnostic-dir", &self.diagnostic_dir), ("--process-timeout", &self.process_timeout)] {
                     if let Some(value) = value {
                         values.extend([name.into(), value.clone()]);
                     }
@@ -181,6 +184,9 @@ macro_rules! switches {
                     (&self.tls_min_v1_3, &self.tls_max_v1_2, "either --tls-min-v1.3 or --tls-max-v1.2 can be used, not both"),
                     (&self.use_openssl_ca, &self.use_system_ca, "either --use-openssl-ca or --use-system-ca can be used, not both"),
                 ];
+                if self.report_on_process_timeout.is_some() && self.process_timeout.is_none() {
+                    return Some("--report-on-process-timeout must be used with --process-timeout");
+                }
                 found.into_iter().find(|(one, other, _)| one.is_some() && other.is_some()).map(|(.., message)| message)
             }
         }
@@ -258,6 +264,7 @@ switches! {
     report_exclude_env, no_report_exclude_env, "report-exclude-env", "Leave the environment out of diagnostic reports.", false;
     report_exclude_network, no_report_exclude_network, "report-exclude-network", "Leave the network interfaces out of diagnostic reports.", false;
     report_on_fatalerror, no_report_on_fatalerror, "report-on-fatalerror", "Write a diagnostic report when the heap is full.", false;
+    report_on_process_timeout, no_report_on_process_timeout, "report-on-process-timeout", "Write a diagnostic report when --process-timeout ends the program.", false;
     report_on_signal, no_report_on_signal, "report-on-signal", "Write a diagnostic report when a signal comes.", false;
     report_uncaught_exception, no_report_uncaught_exception, "report-uncaught-exception", "Write a diagnostic report of an uncaught error.", false;
     strip_types, no_strip_types, "strip-types", "Look for tests in TypeScript files.", true, was "experimental-strip-types";
@@ -488,7 +495,8 @@ pub fn split_node_options(value: &str) -> Result<Vec<String>, &'static str> {
 /// Node reads before `NODE_OPTIONS`. `--stack-size` is V8's and not one of the few V8 options Node lets through.
 const NOT_IN_ENV: &[&str] = &[
     "node_version", "eval", "print", "print_result", "check", "interactive", "test", "bench", "stack_size",
-    "env_file", "env_file_if_exists", "experimental_test_tag_filter", "expose_internals", "no_expose_internals",
+    "env_file", "env_file_if_exists", "process_timeout", "report_on_process_timeout", "no_report_on_process_timeout",
+    "experimental_test_tag_filter", "expose_internals", "no_expose_internals",
     "test_force_exit", "no_test_force_exit", "test_concurrency", "test_timeout", "test_update_snapshots",
     "no_test_update_snapshots", "experimental_test_coverage", "no_experimental_test_coverage",
     "experimental_test_module_mocks", "no_experimental_test_module_mocks",
