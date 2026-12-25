@@ -194,6 +194,12 @@ fn what_inspect_is_made_of() {
     fixture_agrees("inspected_parts", include_str!("fixtures/inspected_parts.txt"));
 }
 
+/// `Object.getOwnPropertyDescriptors` of every kind of object. The expected output is Node's.
+#[test]
+fn own_descriptors_of_every_object() {
+    fixture_agrees("own_descriptors", include_str!("fixtures/own_descriptors.txt"));
+}
+
 /// The slices of a `Buffer`, with plain arguments, and with ones that are converted or refused.
 /// The expected output is Node's.
 #[test]

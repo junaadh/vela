@@ -1,0 +1,93 @@
+mixed true 8
+  2 { value: "two", writable: true, enumerable: true, configurable: true } true
+  10 { value: "ten", writable: true, enumerable: true, configurable: true } true
+  z { value: 1, writable: true, enumerable: true, configurable: true } true
+  a { value: undefined, writable: true, enumerable: true, configurable: true } true
+  g { get: function get g, set: function set g, enumerable: true, configurable: true } true
+  only { get: function get only, set: undefined, enumerable: true, configurable: true } true
+  Symbol(s) { value: 2, writable: true, enumerable: true, configurable: true } true
+  Symbol(Symbol.iterator) { value: null, writable: true, enumerable: true, configurable: true } true
+attributes true 4
+  hidden { value: 1, writable: false, enumerable: false, configurable: false } true
+  fixed { value: 2, writable: false, enumerable: true, configurable: false } true
+  loose { value: 3, writable: true, enumerable: false, configurable: true } true
+  got { get: undefined, set: undefined, enumerable: false, configurable: false } true
+empty true 0
+frozen true 2
+  a { value: 1, writable: false, enumerable: true, configurable: false } true
+  b { get: function get b, set: undefined, enumerable: true, configurable: false } true
+sealed true 1
+  a { value: 1, writable: true, enumerable: true, configurable: false } true
+without prototype true 1
+  a { value: 1, writable: true, enumerable: true, configurable: true } true
+own __proto__ true 2
+  __proto__ { value: 1, writable: true, enumerable: true, configurable: true } true
+  b { value: 2, writable: true, enumerable: true, configurable: true } true
+instance true 1
+  shown { value: 2, writable: true, enumerable: true, configurable: true } true
+class prototype true 2
+  constructor { value: function Kept, writable: true, enumerable: false, configurable: true } true
+  secret { get: function get secret, set: undefined, enumerable: false, configurable: true } true
+class true 4
+  length { value: 0, writable: false, enumerable: false, configurable: true } true
+  name { value: "Kept", writable: false, enumerable: false, configurable: true } true
+  prototype { value: {}, writable: false, enumerable: false, configurable: false } true
+  made { value: 3, writable: true, enumerable: true, configurable: true } true
+function true 3
+  length { value: 2, writable: false, enumerable: false, configurable: true } true
+  name { value: "named", writable: false, enumerable: false, configurable: true } true
+  prototype { value: {}, writable: true, enumerable: false, configurable: false } true
+array true 3
+  0 { value: 1, writable: true, enumerable: true, configurable: true } true
+  2 { value: 3, writable: true, enumerable: true, configurable: true } true
+  length { value: 3, writable: true, enumerable: false, configurable: false } true
+array with names true 3
+  0 { value: 1, writable: true, enumerable: true, configurable: true } true
+  length { value: 1, writable: true, enumerable: false, configurable: false } true
+  name { value: "n", writable: true, enumerable: true, configurable: true } true
+string true 3
+  0 { value: "a", writable: false, enumerable: true, configurable: false } true
+  1 { value: "b", writable: false, enumerable: true, configurable: false } true
+  length { value: 2, writable: false, enumerable: false, configurable: false } true
+String true 3
+  0 { value: "a", writable: false, enumerable: true, configurable: false } true
+  1 { value: "b", writable: false, enumerable: true, configurable: false } true
+  length { value: 2, writable: false, enumerable: false, configurable: false } true
+number true 0
+typed array true 2
+  0 { value: 7, writable: true, enumerable: true, configurable: true } true
+  1 { value: 8, writable: true, enumerable: true, configurable: true } true
+typed array with names true 2
+  0 { value: 0, writable: true, enumerable: true, configurable: true } true
+  name { value: "n", writable: true, enumerable: true, configurable: true } true
+date true 0
+map true 0
+regexp true 1
+  lastIndex { value: 0, writable: true, enumerable: false, configurable: false } true
+strict arguments true 4
+  0 { value: 1, writable: true, enumerable: true, configurable: true } true
+  length { value: 1, writable: true, enumerable: false, configurable: true } true
+  callee { get: function , set: function , enumerable: false, configurable: false } true
+  Symbol(Symbol.iterator) { value: function values, writable: true, enumerable: false, configurable: true } true
+mapped arguments true 5
+  0 { value: 9, writable: true, enumerable: true, configurable: true } true
+  2 { value: 3, writable: true, enumerable: true, configurable: true } true
+  length { value: 3, writable: true, enumerable: false, configurable: true } true
+  callee { value: function anonymous, writable: true, enumerable: false, configurable: true } true
+  Symbol(Symbol.iterator) { value: function values, writable: true, enumerable: false, configurable: true } true
+proxy true 1
+  b { value: 2, writable: true, enumerable: true, configurable: true } true
+proxy without traps true 1
+  a { value: 1, writable: true, enumerable: true, configurable: true } true
+true true
+TypeError Cannot convert undefined or null to object
+TypeError Cannot convert undefined or null to object
+1 1
+8
+true
+{ value: '/', writable: true, enumerable: true, configurable: false } {
+  value: 'Module',
+  writable: false,
+  enumerable: false,
+  configurable: false
+} true

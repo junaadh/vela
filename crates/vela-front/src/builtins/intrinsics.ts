@@ -380,5 +380,6 @@ const directFunctions: unknown[] = [
   Set.prototype.forEach,
   String.fromCharCode,
   String.fromCodePoint,
+  Object.getOwnPropertyDescriptors,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

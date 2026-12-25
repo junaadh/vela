@@ -223,6 +223,8 @@ pub(crate) enum Direct {
     ArrayLastIndexOf,
     /// `Object.getOwnPropertyDescriptor`.
     GetOwnPropertyDescriptor,
+    /// `Object.getOwnPropertyDescriptors`.
+    GetOwnPropertyDescriptors,
     /// `String.prototype.lastIndexOf`.
     StringLastIndexOf,
     /// `WeakRef` constructor and `WeakRef.prototype.deref`.
@@ -469,7 +471,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 298] = [
+const ALL: [Direct; 299] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -754,6 +756,7 @@ const ALL: [Direct; 298] = [
     Direct::Each(Each::SetVisit),
     Direct::FromCharCode,
     Direct::FromCodePoint,
+    Direct::GetOwnPropertyDescriptors,
     Direct::GetProxyDetails,
     Direct::GetOwnNonIndexProperties,
     Direct::HasSlot(ARGUMENTS_TAG as u8),
@@ -813,7 +816,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     240 241 242 243 244 245 246 247 248 249 250 251 252 253 254
     255 256 257 258 259 260 261
     262 263 264 265 266 267 268 269 270 271 272 273 274 275 276 277 278
-    279 280 281 282 283 284 285 286 287 288 289 290 291 292 293 294 295 296 297
+    279 280 281 282 283 284 285 286 287 288 289 290 291 292 293 294 295 296 297 298
 );
 
 /// What `codePointAt` gives for `at`, a whole number.
@@ -1323,6 +1326,7 @@ impl Heap {
             Direct::TypedSet => return self.direct_typed_set(pool, target, arg(0), arg(1)),
             Direct::ArrayLastIndexOf => return self.array_search(pool, target, args, 2),
             Direct::GetOwnPropertyDescriptor => self.direct_own_descriptor(pool, arg(0), arg(1))?,
+            Direct::GetOwnPropertyDescriptors => self.direct_own_descriptors(pool, arg(0))?,
             Direct::StringLastIndexOf => self.string_last_index_of(pool, target, args)?,
             Direct::WeakRefDeref => match self.store_of(pool, target, WEAK_REF_TARGET)? {
                 Some(store) => Some(self.weak_get(store)?),
@@ -3682,6 +3686,32 @@ impl Heap {
         let slots = [value, Val::bool(writable), Val::bool(enumerable), Val::bool(configurable)];
         if !self.fill(out, self.intrinsics[PLAIN_DATA_DESC], &slots)? {
             return Ok(None);
+        }
+        Ok(Some(out))
+    }
+
+    /// `Object.getOwnPropertyDescriptors(target)` of an object that keeps its properties as a
+    /// plain one does.
+    fn direct_own_descriptors(&mut self, pool: Pool<'_>, target: Val) -> Result<Option<Val>, RunError> {
+        let V::Object(index) = target.unpack() else {
+            return Ok(None);
+        };
+        if !self.reflect_plain(index)? || self.typed_array(target).is_some() {
+            return Ok(None);
+        }
+        let properties = self.shapes.properties(self.object(index)?.shape);
+        let out = self.new_object(properties.len())?;
+        let V::Object(to) = out.unpack() else {
+            return Ok(None);
+        };
+        for (atom, _) in self.key_order(pool, properties.iter().map(|&(atom, _)| atom)) {
+            if self.private_atoms.contains(&atom) {
+                continue;
+            }
+            let Some(descriptor) = self.descriptor_on_object(index, atom)? else {
+                return Ok(None);
+            };
+            self.add_property(to, atom, descriptor, shape::DATA)?;
         }
         Ok(Some(out))
     }

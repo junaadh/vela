@@ -795,7 +795,7 @@ class Object {
     const out: Record<PropertyKey, PropertyDescriptor> = {};
     const keys: PropertyKey[] = allOwnKeys(object);
     for (const key of keys) {
-      const descriptor = Object.getOwnPropertyDescriptor(object, key);
+      const descriptor = ownDescriptor(object, key);
       if (descriptor !== undefined) {
         __vela_native("defineProperty", out, key, descriptor, 7);
       }
