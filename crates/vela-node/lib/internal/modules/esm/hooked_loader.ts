@@ -70,8 +70,9 @@ class HookedLoader {
   constructor() {
     const user = getOptionValue('--conditions') as string[];
     const addons = getOptionValue('--no-addons') ? [] : ['node-addons'];
-    this.#conditions = ObjectFreeze(['node', 'import', 'module-sync', ...addons, ...user]);
-    this.#requireConditions = ObjectFreeze(['require', 'node', ...addons, ...user, 'module-sync']);
+    const sync = getOptionValue('--require-module') ? ['module-sync'] : [];
+    this.#conditions = ObjectFreeze(['node', 'import', ...sync, ...addons, ...user]);
+    this.#requireConditions = ObjectFreeze(['require', 'node', ...addons, ...user, ...sync]);
   }
 
   resolve(specifier: string, parentURL: string | undefined, attributes: ImportAttributes): ModuleResolveResult {

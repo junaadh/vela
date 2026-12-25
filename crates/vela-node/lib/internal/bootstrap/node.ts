@@ -305,7 +305,7 @@ defineValue('features', {
   tls: true,
   openssl_is_boringssl: false,
   cached_builtins: false,
-  require_module: false,
+  require_module: getOptionValue('--require-module') as boolean,
   dtls: false,
   quic: false,
   typescript: 'strip',
@@ -1205,7 +1205,11 @@ const reportDependencies = env.WATCH_REPORT_DEPENDENCIES && process.send ? (): v
 // What the CommonJS loader asks for when `require` finds a module only at runtime.
 setLoaderHost({
   builtin: (id) => process.getBuiltinModule(id),
-  resolve: (request, directory, conditions) => hostResolveRequire(request, directory, conditions) || undefined,
+  resolve: (request, directory, conditions, from) => {
+    const found = hostResolveRequire(request, directory, conditions, from);
+    if (found.length <= 1) return found[0];
+    return (require('node:internal/modules/esm/resolve') as typeof import('node:internal/modules/esm/resolve')).refuse(found, request);
+  },
   cwd: () => process.cwd(),
   read: (filename) => require('node:fs').readFileSync(filename, 'utf8'),
   compile: reportDependencies === undefined ? compileWrapper : (source, filename, format) => {
@@ -1219,6 +1223,7 @@ setLoaderHost({
   // links the same facade a static `require` does (`module.exports`, or `__esModule`
   // beside a default). The value is already what `require` returns.
   evaluate: (filename) => hostEvalCode(`import * as ns from ${JSON.stringify('file://' + filename)}; ns;`, '<require-esm>.mjs'),
+  requiresModules: getOptionValue('--require-module') as boolean,
   format: (filename) => (require('node:internal/modules/esm/get_format') as typeof import('node:internal/modules/esm/get_format')).formatOfFile(filename),
   importMain: (filename) => (require('node:internal/modules/esm/hooked_loader') as typeof import('node:internal/modules/esm/hooked_loader')).importMain(filename),
   addon: (module, filename) => process.dlopen(module, filename),

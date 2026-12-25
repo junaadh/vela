@@ -141,10 +141,17 @@ pub fn resolve_main(path: &Path) -> PathBuf {
     packages::resolve_main(path)
 }
 
-/// `asked`: the conditions, when a hook gave them.
-pub fn resolve_require(loader: &LoaderConfig, files: &Files, specifier: &str, parent_dir: &str, asked: Option<&[&str]>) -> Option<String> {
+/// `asked`: the conditions, when a hook gave them. `from`: the file that asks.
+pub fn resolve_require(
+    loader: &LoaderConfig,
+    files: &Files,
+    specifier: &str,
+    parent_dir: &str,
+    asked: Option<&[&str]>,
+    from: Option<&str>,
+) -> std::result::Result<Option<String>, ImportProblem> {
     if loader.is_builtin(specifier) {
-        return None;
+        return Ok(None);
     }
     let find = || {
         let dir = std::path::Path::new(parent_dir);
@@ -157,14 +164,27 @@ pub fn resolve_require(loader: &LoaderConfig, files: &Files, specifier: &str, pa
             let path = match packages::relative_require(files, dir, specifier) {
                 Some(modules::Found::Code(path)) => path,
                 // Also handle exact file paths with non-JS extensions (e.g. `.css`, `.wasm`, `.node`, `.json`).
-                _ => Some(dir.join(specifier)).filter(|candidate| candidate.is_file())?,
+                _ => match Some(dir.join(specifier)).filter(|candidate| candidate.is_file()) {
+                    Some(path) => path,
+                    None => return Ok(None),
+                },
             };
             files.module_path(path, loader.preserve_symlinks)
+        } else if specifier.starts_with('#') && !files.has_imports(dir) {
+            return Ok(None);
         } else {
             let own = packages::conditions(packages::Mode::Require, true, loader);
-            packages::resolve(files, specifier, dir, packages::Mode::Require, asked.unwrap_or(&own), loader.preserve_symlinks, false).ok()??
+            let found = packages::resolve(files, specifier, dir, packages::Mode::Require, asked.unwrap_or(&own), loader.preserve_symlinks, false);
+            match found {
+                Ok(Some(path)) => path,
+                Ok(None) => return Ok(None),
+                Err(problem) => {
+                    let message = problem.text(packages::Mode::Require, Path::new(from.unwrap_or(parent_dir)));
+                    return Err(ImportProblem { code: problem.code, message, url: problem.path });
+                }
+            }
         };
-        Some(found.display().to_string())
+        Ok(Some(found.display().to_string()))
     };
     if asked.is_some() { find() } else { files.required(parent_dir, specifier, find) }
 }
@@ -339,6 +359,8 @@ struct Source {
     /// An ES module with `await` (or `for await`) at its top level: its body runs as an
     /// async function, and the modules that import it wait for it.
     top_level_await: bool,
+    /// A wrapper's code that only its own `require` or the like makes an ES module.
+    redeclares: bool,
     /// Decorators or `using` were lowered, with helpers and names for the whole file: its
     /// functions cannot be read from their text alone.
     rewritten: bool,
@@ -516,6 +538,7 @@ impl Sources {
             json,
             body: Vec::new(),
             top_level_await: false,
+            redeclares: false,
             lints: None,
             lengths: HashMap::new(),
             commonjs: false,
@@ -626,18 +649,25 @@ impl Sources {
             || matches!(shape, Shape::Script(_))
             || (!typescript && matches!(kind, modules::Kind::CommonJs | modules::Kind::Detect));
         let parsed = match kind {
-            _ if matches!(shape, Shape::Wrapper { .. }) => modules::wrapped(as_commonjs().map_err(|error| {
-                let mut error = parse_error(error);
-                error.module_syntax = as_module().is_ok();
-                error
-            })?),
+            _ if matches!(shape, Shape::Wrapper { .. }) => {
+                let script = as_commonjs().map_err(|error| {
+                    let mut error = parse_error(error);
+                    error.module_syntax = as_module().is_ok();
+                    error
+                })?;
+                source.redeclares = modules::redeclares_wrapper(&script.body) && as_module().is_ok();
+                modules::wrapped(script)
+            }
             _ if matches!(shape, Shape::Script(_)) => as_script().map_err(parse_error)?,
             modules::Kind::CommonJs if !typescript => as_commonjs().map_err(parse_error)?,
             modules::Kind::Detect if !typescript => match as_commonjs() {
-                Ok(script) => {
-                    detected_commonjs = true;
-                    script
-                }
+                Ok(script) => match Some(()).filter(|()| modules::redeclares_wrapper(&script.body)).and_then(|()| as_module().ok()) {
+                    Some(module) => module,
+                    None => {
+                        detected_commonjs = true;
+                        script
+                    }
+                },
                 Err(error) => as_module().map_err(|_| parse_error(error))?,
             },
             _ => as_module().map_err(parse_error)?,
@@ -1256,9 +1286,10 @@ fn deferred_names(
     seen: &mut HashSet<PathBuf>,
     names: &mut Vec<String>,
 ) {
-    let Some(path) = resolve_require(loader, files, specifier, &directory.display().to_string(), None).map(PathBuf::from) else {
+    let Ok(Some(path)) = resolve_require(loader, files, specifier, &directory.display().to_string(), None, None) else {
         return;
     };
+    let path = PathBuf::from(path);
     if path.extension().is_some_and(|extension| extension == "json" || extension == "node") || !seen.insert(path.clone()) {
         return;
     }
@@ -1328,6 +1359,8 @@ fn import_commonjs_runtime(unit: &mut Unit) {
         ("%cjs_rt_not_found", "notFound"),
         ("%cjs_rt_module_error", "requireModuleError"),
         ("%cjs_rt_async_module", "requireAsyncModule"),
+        ("%cjs_rt_cycle", "requireCycle"),
+        ("%cjs_rt_check_imports", "checkImports"),
         ("%cjs_rt_failed", "failed"),
         ("%cjs_rt_value", "value"),
         ("%cjs_rt_create_require", "createRequire"),
@@ -1693,7 +1726,10 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%dynamic_import", "dynamicImport"),
     ("%dynamic_import_failed", "dynamicImportFailed"),
     ("%module_job", "moduleJob"),
-    ("%required_modules", "requiredModules"),
+    ("%run_required", "runRequired"),
+    ("%module_enter", "enterModule"),
+    ("%module_begin", "beginModule"),
+    ("%module_check", "checkModule"),
     ("%dynamic_import_computed", "dynamicImportComputed"),
     ("%dynamic_import_asked", "dynamicImportAsked"),
     ("%make_import_meta", "makeImportMeta"),
@@ -3985,37 +4021,88 @@ impl Compiler<'_> {
         text
     }
 
-    /// Tells `import()` that `require` runs ES module `dependency`, and what it imports.
-    fn mark_required(&self, dependency: usize) -> String {
+    /// Runs ES module `dependency` and what it imports for `require`, which gives `run`.
+    fn run_required(&self, dependency: usize, run: &str, cycle: &str) -> String {
         let (order, _) = self.import_order(dependency);
         let modules = order.into_iter().filter(|&module| self.units[module].host.is_none());
         let urls: Vec<String> = modules.map(|module| modules::quote(&self.import_url(module))).collect();
-        format!("$$vela_required_modules([{}]); ", urls.join(", "))
+        format!("$$vela_run_required([{}], () => {{ {run} }}, () => {{ {cycle} }})", urls.join(", "))
+    }
+
+    /// The check that no CommonJS file the ES modules under `dependency` import is still
+    /// loading: each as its file, the specifier and the importing file. `linked`: only those in
+    /// a cycle can be, as all that asks for them is linked.
+    fn commonjs_imports(&self, dependency: usize, linked: bool) -> String {
+        let mut edges = Vec::new();
+        for module in self.import_order(dependency).0 {
+            let unit = &self.units[module];
+            let Some(path) = unit.path.as_ref().filter(|_| unit.commonjs.is_none() && unit.host.is_none()) else { continue };
+            for (specifier, _) in unit.requests.iter().filter(|(specifier, _)| !unit.lazy.contains(specifier)) {
+                if let Some(&Dependency::Module(found)) = unit.resolved.get(specifier)
+                    && self.units[found].commonjs.is_some()
+                    && (!linked || self.reaches(found, module))
+                {
+                    let file = self.commonjs_location(found).0;
+                    edges.push(format!("[{file}, {}, {}]", modules::quote(specifier), modules::quote(&path.display().to_string())));
+                }
+            }
+        }
+        if edges.is_empty() {
+            return String::new();
+        }
+        format!("$$vela_cjs_rt_check_imports({}, [{}]); ", self.commonjs_location(dependency).0, edges.join(", "))
+    }
+
+    /// Whether module `from` asks for module `to`, by itself or through others.
+    fn reaches(&self, from: usize, to: usize) -> bool {
+        let mut seen = HashSet::new();
+        let mut stack = vec![from];
+        while let Some(at) = stack.pop() {
+            if at == to {
+                return true;
+            }
+            if seen.insert(at) {
+                stack.extend(self.units[at].resolved.values().filter_map(|found| match found {
+                    Dependency::Module(module) => Some(*module),
+                    _ => None,
+                }));
+            }
+        }
+        false
     }
 
     /// Dynamic `require` of an ES module (`eval` of `import * as ns`, filename
     /// [`REQUIRE_ESM_EVAL`]) returns the same value as a static `require`: the facade
-    /// from [`Self::module_for_require`], not the raw namespace. The `import *` stays,
-    /// so the module is initialized before the facade reads it.
-    fn link_require_facade(&mut self, entry: usize) {
+    /// from [`Self::module_for_require`], not the raw namespace. The `import *` only names
+    /// the module, which `run_required` runs.
+    fn link_require_facade(&mut self, entry: usize) -> Result<()> {
         let specifier = self.units[entry]
             .imports
             .values()
             .find(|import| matches!(import.kind, ImportKind::Namespace))
             .map(|import| import.specifier.clone());
         let Some(specifier) = specifier else {
-            return;
+            return Ok(());
         };
         let Some(&Dependency::Module(dependency)) = self.units[entry].resolved.get(&specifier) else {
-            return;
+            return Ok(());
         };
-        let text = self.module_for_require(dependency, 0);
-        let mut statements = modules::synthesize(&format!("{}{text};", self.mark_required(dependency)));
+        let runtime = self.commonjs_runtime()?;
+        import_commonjs_runtime(&mut self.units[entry]);
+        self.units[entry].resolved.insert(commonjs::RUNTIME_SPECIFIER.into(), Dependency::Module(runtime));
+        let exports = self.module_for_require(dependency, 0);
+        let file = self.commonjs_location(dependency).0;
+        let edges = self.commonjs_imports(dependency, false);
+        let run = format!("{edges}$$vela_req_init_0(); return {exports};");
+        let mut statements = modules::synthesize(&format!("{};", self.run_required(dependency, &run, &format!("$$vela_cjs_rt_cycle({file});"))));
         rename_internal(&mut statements);
         let Some(statement) = statements.pop() else {
-            return;
+            return Ok(());
         };
-        let marks = statements.pop();
+        self.units[entry].lazy.insert(specifier);
+        self.required_modules.insert(dependency);
+        let init = format!("{}:@init", self.units[dependency].id);
+        self.bind(entry, "%req_init:0".into(), Binds::Function(init));
         let body = &mut self.units[entry].source.body;
         match body.last_mut() {
             Some(item @ ast::ModuleItem::Stmt(ast::Stmt::Expr(_))) => {
@@ -4023,8 +4110,8 @@ impl Compiler<'_> {
             }
             _ => body.push(ast::ModuleItem::Stmt(statement)),
         }
-        body.splice(0..0, marks.map(ast::ModuleItem::Stmt));
         self.bind(entry, "%req:0".into(), Binds::Namespace(dependency));
+        Ok(())
     }
 
     /// Whether ES module `index`, or one it imports, awaits at its top level: `require`
@@ -4078,18 +4165,26 @@ impl Compiler<'_> {
                 Some(Dependency::Module(dependency)) => {
                     let dependency = *dependency;
                     let (dependency_file, dependency_dir, dependency_paths) = self.commonjs_location(dependency);
-                    let value = if self.target.require_module() && self.graph_awaits(dependency) {
+                    let requires = self.target.require_module() && !self.loader.no_require_module;
+                    let value = if requires && self.graph_awaits(dependency) {
                         format!("$$vela_cjs_rt_async_module({dependency_file}, parent)")
-                    } else if self.target.require_module() || self.units[dependency].host.is_some() {
+                    } else if requires || self.units[dependency].host.is_some() {
                         // Built-in modules the host gives as source are `require`d on every target.
                         let init = format!("{}:@init", self.units[dependency].id);
                         bindings.push((local.clone(), Binds::Namespace(dependency)));
                         bindings.push((format!("%req_init:{at}"), Binds::Function(init)));
                         self.required_modules.insert(dependency);
                         let exports = self.module_for_require(dependency, at);
-                        let marks = if self.units[dependency].host.is_none() { self.mark_required(dependency) } else { String::new() };
+                        let run = format!("$$vela_req_init_{at}(); return {exports};");
+                        let run = if self.units[dependency].host.is_none() {
+                            let cycle = format!("$$vela_cjs_rt_cycle({dependency_file}, parent);");
+                            let edges = self.commonjs_imports(dependency, true);
+                            self.run_required(dependency, &format!("{edges}{run}"), &cycle)
+                        } else {
+                            format!("{{ {run} }}")
+                        };
                         format!(
-                            "$$vela_cjs_rt_load_module({dependency_file}, {dependency_dir}, {dependency_paths}, parent, () => {{ {marks}$$vela_req_init_{at}(); return {exports}; }})"
+                            "$$vela_cjs_rt_load_module({dependency_file}, {dependency_dir}, {dependency_paths}, parent, () => {run})"
                         )
                     } else {
                         format!("$$vela_cjs_rt_module_error({dependency_file}, parent)")
@@ -4592,11 +4687,25 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         // its own code is apart.
         let unit = &self.units[index];
         let done = if unit.apart.is_some() && unit.source.top_level_await { "(async () => {})()" } else { "" };
-        let mut text = format!("if ($$vela_evaluated) {{ return {done}; }} $$vela_evaluated = true;");
+        // An ES module that is a file is known by its URL: one that failed fails again.
+        let known = (self.linked_prelude.is_some() || self.library.is_some()) && unit.path.is_some() && unit.host.is_none() && unit.commonjs.is_none();
+        let url = Some(modules::quote(&self.import_url(index))).filter(|_| known && !unit.source.top_level_await);
+        self.units[index].source.wants_prelude |= url.is_some();
+        let check = url.as_ref().map_or_else(String::new, |url| format!("$$vela_module_check({url}); "));
+        let mut text = format!("if ($$vela_evaluated) {{ {check}return {done}; }} $$vela_evaluated = true;");
+        if let Some(url) = url.as_ref().filter(|_| !dependencies.is_empty()) {
+            text.push_str(&format!(" $$vela_module_enter({url});"));
+        }
         for (at, &dependency) in dependencies.iter().enumerate() {
+            if url.is_some() && self.units[dependency].commonjs.is_some() {
+                text.push_str(" $$vela_module_begin('');");
+            }
             let init = format!("{}:@init", self.units[dependency].id);
             self.bind(index, format!("%dep_init_{at}"), Binds::Function(init));
             text.push_str(&format!(" $$vela_dep_init_{at}();"));
+        }
+        if let Some(url) = url {
+            text.push_str(&format!(" $$vela_module_begin({url});"));
         }
         let slot = self.next_global;
         self.next_global += 1;

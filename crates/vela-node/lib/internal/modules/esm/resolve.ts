@@ -23,9 +23,22 @@ export function resolve(specifier: string, parent: string, type?: string, condit
   if (found.length === 1) {
     return found[0];
   }
-  const { 0: code, 1: message, 2: missing } = found;
+  return refuse(found, specifier);
+}
+
+/** Throws what the compiler's search found wrong: the error's code, message and URL, or for
+ * `require` of a file a package names that is not there, the package. */
+export function refuse(problem: readonly string[], specifier: string): never {
+  const { 0: code, 1: message, 2: missing } = problem;
   if (code === 'ERR_UNKNOWN_BUILTIN_MODULE') {
     throw new codes.ERR_UNKNOWN_BUILTIN_MODULE(specifier);
+  }
+  if (code === 'MODULE_NOT_FOUND') {
+    // Node's `finalizeEsmResolution`.
+    const error: Error & { code?: string, path?: string } = new Error(message);
+    error.code = code;
+    error.path = missing;
+    throw error;
   }
   const error: Error & { url?: string } = new codes[code](message);
   if (missing !== '') { error.url = missing; }

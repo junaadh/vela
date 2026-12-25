@@ -2539,6 +2539,24 @@ fn a_missing_import_after_a_preload_shows_its_line() {
     }
 }
 
+/// `require` of ES modules: what it finds and refuses, that one which threw throws the same
+/// again, the cycles Node refuses, and `--no-require-module` with its older name. The expected
+/// output is Node's.
+#[test]
+fn require_of_es_modules_is_nodes() {
+    let run = |args: &[&str]| {
+        let output = vela().current_dir("tests/fixtures/require_esm").arg("--no-warnings").args(args).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(run(&["main.cjs"]), include_str!("fixtures/require_esm/main.txt"));
+    assert_eq!(run(&["--experimental-require-module", "main.cjs"]), include_str!("fixtures/require_esm/main.txt"));
+    for flag in ["--no-require-module", "--no-experimental-require-module"] {
+        assert_eq!(run(&[flag, "refused.cjs"]), include_str!("fixtures/require_esm/refused.txt"), "{flag}");
+    }
+    assert_eq!(run(&["cycle/run.cjs"]), include_str!("fixtures/require_esm/cycle.txt"));
+}
+
 /// An entry that failed is not one still waiting: what a listener handled ends with 0. The
 /// expected output is Node's.
 #[test]

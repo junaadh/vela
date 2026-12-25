@@ -568,6 +568,7 @@ impl EvalLoader {
         own.expose_internals = loader.expose_internals;
         own.gates = loader.gates;
         own.no_addons = loader.no_addons;
+        own.no_require_module = loader.no_require_module;
         own.preserve_symlinks = loader.preserve_symlinks;
         self.files = packages::Files::default();
     }
@@ -831,12 +832,16 @@ fn compile_now(
     // `require()` of an ES module: link the facade (`__esModule` beside a default) before
     // the module runs. A plain `import *` would hand back the namespace without it.
     if file_name == Some(REQUIRE_ESM_EVAL) {
-        compiler.link_require_facade(entry);
+        compiler.link_require_facade(entry)?;
     }
     compiler.units[entry].path = Some(location);
+    let redeclares = compiler.units[entry].source.redeclares;
     let linked = compiler.link_and_compile(entry);
     again.kept = compiler.used_kept;
-    linked?;
+    linked.map_err(|mut error| {
+        error.module_syntax |= redeclares;
+        error
+    })?;
     compiler.version_set = true;
     let alone = !shares && compiler.units.len() == 1 && compiler.units[entry].created_requires.is_none();
     let shares = shares.then(|| {

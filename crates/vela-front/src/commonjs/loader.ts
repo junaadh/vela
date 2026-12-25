@@ -22,13 +22,15 @@ export interface Host {
   /** A built-in module, or undefined when `id` is not one. */
   builtin(id: string): unknown;
   /** The file `request` names for a module in `directory`, or undefined. */
-  resolve(request: string, directory: string, conditions?: string[]): string | undefined;
+  resolve(request: string, directory: string, conditions?: string[], from?: string): string | undefined;
   cwd(): string;
   read(filename: string): string;
   /** The function Node wraps a module in, or undefined when `source` is an ES module. */
   compile(source: string, filename: string, format?: string | null): Wrapper | undefined;
   /** Runs an ES module: what `require` of it gives. */
   evaluate(filename: string): unknown;
+  /** Not with `--no-require-module`: `require` of an ES module throws. */
+  requiresModules: boolean;
   /** Node's format of the file from its name and package. */
   format(filename: string): string | undefined;
   /** Node's `runEntryPointWithESMLoader`: imports the program's main file. */
@@ -270,7 +272,8 @@ export class Module {
     if (format != null) {
       extensions[format === "addon" ? ".node" : format === "json" ? ".json" : ".js"](this, filename);
     } else if (filename.endsWith(".mjs") && !extensions[".mjs"] && hooks === undefined) {
-      this.exports = outsideVmContext(() => hosted().evaluate(filename));
+      if (!hosted().requiresModules) requireModuleError(filename, parents.get(this));
+      this.exports = runRequired(this, () => hosted().evaluate(filename));
     } else {
       extensions[extensionOf(filename)](this, filename);
     }
@@ -298,9 +301,15 @@ export class Module {
         mainImport = outsideVmContext(() => hosted().importMain(filename));
         return undefined;
       }
+      if (!hosted().requiresModules) {
+        // What only its syntax makes an ES module is CommonJS code that does not parse.
+        const known = format ?? hosted().format(filename);
+        if (known === undefined || known.startsWith("commonjs")) hosted().compile(content, filename, "commonjs");
+        requireModuleError(filename, parents.get(this));
+      }
       const given = hooks === undefined ? undefined : hooked.get(this);
       const asked = hooks;
-      this.exports = outsideVmContext(() =>
+      this.exports = runRequired(this, (): unknown =>
         given === undefined || asked === undefined
           ? hosted().evaluate(filename)
           : asked.evaluate(given.url, format === "typescript" ? "module-typescript" : format?.startsWith("module") ? format : "module", content),
@@ -330,9 +339,9 @@ function updateChildren(parent: Module | null | undefined, child: Module, scan: 
 function resolveRequest(request: string, parent?: Module | null, options?: ResolveOptions): string | undefined {
   if (host === undefined) return undefined;
   if (host.builtin(request) !== undefined) return request;
-  if (options?.paths === undefined) return host.resolve(request, parent?.path || host.cwd(), options?.conditions);
+  if (options?.paths === undefined) return host.resolve(request, parent?.path || host.cwd(), options?.conditions, parent?.filename ?? undefined);
   for (const path of options.paths) {
-    const found = host.resolve(request, path, options.conditions);
+    const found = host.resolve(request, path, options.conditions, parent?.filename ?? undefined);
     if (found !== undefined) return found;
   }
   return undefined;
@@ -368,19 +377,13 @@ function resolveHooked(request: string, parent: Module | null | undefined, isMai
 function loadHooked(request: string, parent: Module | null | undefined, isMain: boolean): unknown {
   const earlier = parent ? requested[parent.path]?.[request] : undefined;
   const again = earlier === undefined ? undefined : cache[earlier];
-  if (again !== undefined) {
-    updateChildren(parent, again, true);
-    return again.exports;
-  }
+  if (again !== undefined) return exportsOf(again, parent);
   const asked = hooks;
   if (asked === undefined) return loadPlain(request, parent, isMain);
   const { url = "", format, filename } = resolveHooked(request, parent, isMain, asked);
   let given: Loaded | undefined;
   const cached = request === url && request.startsWith("node:") ? undefined : cache[filename];
-  if (cached !== undefined) {
-    updateChildren(parent, cached, true);
-    return cached.exports;
-  }
+  if (cached !== undefined) return exportsOf(cached, parent);
   const builtin = host?.builtin(url.startsWith("node:") ? url : filename);
   if (builtin !== undefined) {
     given = asked.load(url, format || "builtin", filename);
@@ -429,14 +432,58 @@ export function importedMain(filename: string, given: { url: string; format?: st
   return mainImport;
 }
 
+/** The ES modules `require` runs now. */
+const running = new Set<Module>();
+
+/** Runs ES module `module` for `require`. */
+function runRequired(module: Module, run: () => unknown): unknown {
+  running.add(module);
+  try {
+    return outsideVmContext(run);
+  } finally {
+    running.delete(module);
+  }
+}
+
+/** Node's `getExportsForCircularRequire`, for a module in the cache. */
+function exportsOf(cached: Module, parent: Module | null | undefined): unknown {
+  updateChildren(parent, cached, true);
+  if (!cached.loaded && running.has(cached)) {
+    const from = parents.get(cached);
+    failed("ERR_REQUIRE_CYCLE_MODULE", "Cannot require() ES Module " + cached.filename + " in a cycle." + (from ? " (from " + from.filename + ")" : ""), false);
+  }
+  return cached.exports;
+}
+
+/** `require` of an ES module whose imports are still being run. */
+export function requireCycle(filename: string, parent?: Module | null): never {
+  const required = cache[filename];
+  const from = parent ?? (required && parents.get(required));
+  failed(
+    "ERR_REQUIRE_CYCLE_MODULE",
+    "Cannot require() ES Module " + filename + " in a cycle." + (from ? " (from " + from.filename + ")" : "") +
+      " A cycle involving require(esm) is not allowed to maintain invariants mandated by the ECMAScript specification. Try making at least part of the dependency in the graph lazily loaded.",
+    false,
+  );
+}
+
+/** The CommonJS files the `require`d ES module `required` imports: none may still be loading. */
+export function checkImports(required: string, imports: [filename: string, specifier: string, from: string][]): void {
+  for (const [filename, specifier, from] of imports) {
+    const imported = cache[filename];
+    if (imported?.loaded === false) {
+      // An ES module imports it, whose own turn comes after it.
+      if (!parents.get(imported) && imported !== mainModule) requireCycle(required);
+      failed("ERR_REQUIRE_CYCLE_MODULE", "Cannot import CommonJS Module " + specifier + " in a cycle. (from " + from + ")", false);
+    }
+  }
+}
+
 /** The exports of the module `filename`, which `run` loads unless the cache has it. One
  * that throws while loading is forgotten: the next `require` tries again. */
 function loadOnce(filename: string, parent: Module | null | undefined, isMain: boolean, run: (module: Module) => void): unknown {
   const cached = cache[filename];
-  if (cached !== undefined) {
-    updateChildren(parent, cached, true);
-    return cached.exports;
-  }
+  if (cached !== undefined) return exportsOf(cached, parent);
   const module = new Module(filename, parent);
   if (isMain) {
     mainModule = module;
@@ -684,7 +731,7 @@ export function loadModule(
   return loadOnce(filename, parent, false, (module) => {
     module.filename = filename;
     module.paths = paths;
-    module.exports = outsideVmContext(() => evaluate());
+    module.exports = runRequired(module, evaluate);
     module.loaded = true;
   });
 }
@@ -716,7 +763,7 @@ export function notFound(request: string, parent: Module, resolveOnly?: boolean)
 
 // A resolution error, as Node's internal errors are made: `code` an own property,
 // `toString` giving "Error [CODE]: message".
-export function failed(code: string, message: string, typeError: boolean): never {
+export function failed(code: string, message: string, typeError: boolean, stack?: string[]): never {
   const error: CodedError = typeError ? new TypeError(message) : new Error(message);
   if (code !== "MODULE_NOT_FOUND") {
     Object.defineProperty(error, "toString", {
@@ -728,6 +775,9 @@ export function failed(code: string, message: string, typeError: boolean): never
     });
   }
   error.code = code;
+  if (stack !== undefined) {
+    Object.defineProperty(error, "requireStack", { value: stack, writable: true, configurable: true });
+  }
   throw error;
 }
 
@@ -736,16 +786,49 @@ export function requireAsyncModule(filename: string, parent: Module): never {
   const message =
     "require() cannot be used on an ESM graph with top-level await. Use import() instead. To see where the top-level await comes from, use --experimental-print-required-tla.\nRequired module: " +
     filename;
-  failed("ERR_REQUIRE_ASYNC_MODULE", withStack(message, requireStack(parent)), false);
+  const stack = requireStack(parent);
+  failed("ERR_REQUIRE_ASYNC_MODULE", withStack(message, stack), false, stack);
 }
 
-// Before Node 22.12, `require` of an ES module throws.
-export function requireModuleError(filename: string, parent: Module): never {
-  const error: CodedError = new Error(
-    "require() of ES Module " + filename + " from " + parent.filename + " not supported.\nInstead change the require of " + filename + " to a dynamic import() which is available in all CommonJS modules.",
-  );
-  error.code = "ERR_REQUIRE_ESM";
-  throw error;
+// Before Node 22.12, or with `--no-require-module`, `require` of an ES module throws.
+export function requireModuleError(filename: string, parent?: Module | null): never {
+  const from = parent?.filename;
+  const instead = " to a dynamic import() which is available in all CommonJS modules.";
+  let message = "require() of ES Module " + filename + (from ? " from " + from : "") + " not supported.\n";
+  if (filename.endsWith(".mjs")) {
+    message += "Instead change the require of " + filename + instead;
+  } else {
+    const named = baseOf(filename);
+    const name = from && named === baseOf(from) ? filename : named;
+    let syntax = true;
+    try {
+      syntax = hosted().compile(hosted().read(filename), filename, "") === undefined;
+    } catch {
+      // Neither kind of module.
+    }
+    message += syntax
+      ? "Instead change the require of " + name + " in " + from + instead
+      : name + " is treated as an ES module file as it is a .js file whose nearest parent package.json contains \"type\": \"module\" which declares all .js files in that package scope as ES modules.\nInstead either rename " + name + " to end in .cjs, change the requiring code to use dynamic import() which is available in all CommonJS modules, or change \"type\": \"module\" to \"type\": \"commonjs\" in " + packageOf(filename) + " to treat all .js files as CommonJS (using .mjs for all ES modules instead).\n";
+  }
+  failed("ERR_REQUIRE_ESM", message, false);
+}
+
+function baseOf(filename: string): string {
+  return filename.slice(filename.lastIndexOf("/") + 1);
+}
+
+/** The `package.json` that governs `filename`. */
+function packageOf(filename: string): string {
+  let directory = directoryOf(filename);
+  while (directory !== "/") {
+    try {
+      hosted().read(directory + "/package.json");
+      break;
+    } catch {
+      directory = directoryOf(directory);
+    }
+  }
+  return (directory === "/" ? "" : directory) + "/package.json";
 }
 
 // An export an ES module imports from a CommonJS one: an own property of its

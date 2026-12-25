@@ -1,0 +1,4 @@
+a.mjs 1  Error: Cannot require() ES Module ./a.mjs in a cycle. (from ./b.cjs) A cycle involving require(esm) is not allowed to maintain invariants mandated by the ECMAScript specification. Try making at least part of the dependency in the graph lazily loaded. true
+b.cjs 1  Error: Cannot import CommonJS Module ./b.cjs in a cycle. (from ./a.mjs) true
+requires_a.cjs 1  Error: Cannot require() ES Module ./a.mjs in a cycle. (from ./requires_a.cjs) true
+requires_b.cjs 1  Error: Cannot import CommonJS Module ./b.cjs in a cycle. (from ./a.mjs) true

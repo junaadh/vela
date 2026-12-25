@@ -30,6 +30,8 @@ pub struct LoaderConfig {
     pub conditions: Vec<String>,
     /// `--no-addons`: `node-addons` is not a condition they match.
     pub no_addons: bool,
+    /// `--no-require-module`: `require` of an ES module throws, and `module-sync` is no condition.
+    pub no_require_module: bool,
     /// `--preserve-symlinks`: a module is known by the path it was found at, not the
     /// file a symbolic link leads to.
     pub preserve_symlinks: bool,
@@ -60,6 +62,7 @@ static DEFAULT_LOADER: LoaderConfig = LoaderConfig {
     gates: Gates(0),
     conditions: Vec::new(),
     no_addons: false,
+    no_require_module: false,
     preserve_symlinks: false,
     preserve_symlinks_main: false,
     hosts: None,
@@ -112,11 +115,16 @@ impl Files {
     }
 
     /// What `require(specifier)` in `dir` finds: what it found before, else what `find` does.
-    pub(crate) fn required(&self, dir: &str, specifier: &str, find: impl FnOnce() -> Option<String>) -> Option<String> {
+    pub(crate) fn required<E>(
+        &self,
+        dir: &str,
+        specifier: &str,
+        find: impl FnOnce() -> Result<Option<String>, E>,
+    ) -> Result<Option<String>, E> {
         if let Some(found) = self.required.borrow().get(dir).and_then(|here| here.get(specifier)) {
-            return Some(found.clone());
+            return Ok(Some(found.clone()));
         }
-        let found = find()?;
+        let Some(found) = find()? else { return Ok(None) };
         // Node resolves `#name` and a package's own name anew each time.
         let own = || {
             let (name, _) = split_package(specifier)?;
@@ -125,7 +133,23 @@ impl Files {
         if !specifier.starts_with('#') && own() != Some(true) {
             self.required.borrow_mut().entry(dir.into()).or_default().insert(specifier.into(), found.clone());
         }
-        Some(found)
+        Ok(Some(found))
+    }
+
+    /// The format its package gives the `.js` file at `path`.
+    pub fn format(&self, path: &Path) -> crate::hooked::Format {
+        use crate::hooked::Format;
+        let governs = path.parent().filter(|_| path.extension().is_some_and(|extension| extension == "js"));
+        match governs.and_then(|dir| self.scope(dir).ok().flatten()).map(|manifest| manifest.kind) {
+            Some(modules::Kind::Module) => Format::Module,
+            Some(modules::Kind::CommonJs) => Format::CommonJs,
+            _ => Format::Detect,
+        }
+    }
+
+    /// Whether the `package.json` that governs `dir` has `imports`.
+    pub(crate) fn has_imports(&self, dir: &Path) -> bool {
+        self.scope(dir).ok().flatten().is_some_and(|manifest| manifest.imports.is_some())
     }
 
     /// The `package.json` that governs `dir`: the nearest one, not looking past a
@@ -192,6 +216,8 @@ pub(crate) struct Problem {
     pub help: Option<String>,
     /// Of the file that is not there (the error's `url`).
     pub url: Option<String>,
+    /// The package whose file `require` did not find (the error's `path`).
+    pub path: Option<String>,
 }
 
 impl Problem {
@@ -204,6 +230,7 @@ impl Problem {
             require_names_parent: false,
             help: None,
             url: None,
+            path: None,
         }
     }
 
@@ -357,7 +384,7 @@ pub(crate) fn conditions(mode: Mode, module_sync: bool, loader: &LoaderConfig) -
     if !loader.no_addons {
         conditions.push("node-addons");
     }
-    if module_sync {
+    if module_sync && !loader.no_require_module {
         conditions.push("module-sync");
     }
     conditions.extend(loader.conditions.iter().map(String::as_str));
@@ -498,6 +525,8 @@ impl Json {
 
 /// A `package.json`: where it is and the fields resolution reads.
 struct Manifest {
+    /// What its `"type"` says of a `.js` file.
+    kind: modules::Kind,
     path: PathBuf,
     dir: PathBuf,
     name: Option<String>,
@@ -529,6 +558,11 @@ fn manifest(dir: &Path) -> Result<Option<Manifest>, Problem> {
             .cloned()
     };
     Ok(Some(Manifest {
+        kind: match json.get("type").and_then(Json::string) {
+            Some("module") => modules::Kind::Module,
+            Some("commonjs") => modules::Kind::CommonJs,
+            _ => modules::Kind::Detect,
+        },
         name: field("name"),
         main: field("main"),
         tsconfig: field("tsconfig"),
@@ -596,7 +630,7 @@ impl Resolver<'_> {
         {
             return self
                 .exports(&scope, exports, &subpath)
-                .and_then(|path| self.finish(path))
+                .and_then(|path| self.finish(path, &scope.path))
                 .map(Some);
         }
         for modules_dir in module_roots(dir) {
@@ -612,7 +646,7 @@ impl Resolver<'_> {
             {
                 return self
                     .exports(found, exports, &subpath)
-                    .and_then(|path| self.finish(path))
+                    .and_then(|path| self.finish(path, &found.dir))
                     .map(Some);
             }
             match self.mode {
@@ -626,7 +660,7 @@ impl Resolver<'_> {
                     if self.probe_extensions && let Some(modules::Found::Code(path)) = modules::resolve(&package_dir, target) {
                         return Ok(Some(path));
                     }
-                    return self.finish(package_dir.join(target)).map(Some);
+                    return self.finish(package_dir.join(target), &package_dir).map(Some);
                 }
                 Mode::Require => {
                     let target = modules_dir.join(specifier);
@@ -639,8 +673,9 @@ impl Resolver<'_> {
         Ok(None)
     }
 
-    /// A file `exports` or `imports` named must exist; `import` takes no directory.
-    fn finish(&self, path: PathBuf) -> Result<PathBuf, Problem> {
+    /// A file `exports` or `imports` named must exist; `import` takes no directory. `package`:
+    /// what `require` gives as the error's `path`.
+    fn finish(&self, path: PathBuf, package: &Path) -> Result<PathBuf, Problem> {
         if path.is_file() {
             return Ok(path);
         }
@@ -674,10 +709,10 @@ impl Resolver<'_> {
                     format!("Cannot find module '{}'", path.display()),
                 )
             },
-            Mode::Require => Problem::new(
-                "MODULE_NOT_FOUND",
-                format!("Cannot find module '{}'", path.display()),
-            ),
+            Mode::Require => Problem {
+                path: Some(package.display().to_string()),
+                ..Problem::new("MODULE_NOT_FOUND", format!("Cannot find module '{}'", path.display()))
+            },
         })
     }
 
@@ -758,7 +793,7 @@ impl Resolver<'_> {
             && let Some(Json::Obj(map)) = &package.imports
             && let Target::File(path) = self.mapped(package, map, specifier, true)?
         {
-            return self.finish(path);
+            return self.finish(path, &package.path);
         }
         let place = scope
             .as_ref()
@@ -1061,7 +1096,12 @@ pub(crate) fn relative_require(files: &Files, dir: &Path, specifier: &str) -> Op
     } else {
         file_or_directory(files, &target)
     };
-    found.ok()?.map(modules::Found::Code).or_else(|| modules::resolve(dir, specifier))
+    let guessed = || {
+        // `require` never tries `.mjs`.
+        modules::resolve(dir, specifier)
+            .filter(|found| !matches!(found, modules::Found::Code(path) if path.extension().is_some_and(|extension| extension == "mjs")))
+    };
+    found.ok()?.map(modules::Found::Code).or_else(guessed)
 }
 
 /// `require`'s `LOAD_AS_FILE` then `LOAD_AS_DIRECTORY`.

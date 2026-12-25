@@ -1484,7 +1484,8 @@ declare module 'vela:eval' {
   export function resolveImport(
     specifier: string, filename: string, type?: string, conditions?: readonly string[],
   ): [url: string] | [code: string, message: string, missing: string];
-  export function resolveRequire(specifier: string, parentDir: string, conditions?: readonly string[]): string;
+  /** The file, nothing when there is none, or the error's code, message and URL. */
+  export function resolveRequire(specifier: string, parentDir: string, conditions?: readonly string[], from?: string): string[];
   /**
    * The static imports of a module with this source: specifier and `type` attribute (`''`
    * without one) in turn. Undefined for a CommonJS module. `format`: Node's, `''` to find out.

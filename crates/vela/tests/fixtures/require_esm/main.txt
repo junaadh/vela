@@ -1,0 +1,41 @@
+true
+own 5 undefined
+own require [Module: null prototype] {  }
+own require, computed [Module: null prototype] {  }
+neither kind SyntaxError: Identifier 'exports' has already been declared [] undefined
+scope/uses_module.js ReferenceError
+commonjs/has_import.js SyntaxError
+not exported Error [ERR_PACKAGE_PATH_NOT_EXPORTED]: Package subpath './x' is not defined by "exports" in ./node_modules/only/package.json [ 'code' ] undefined
+not exported, computed Error [ERR_PACKAGE_PATH_NOT_EXPORTED]: Package subpath './y' is not defined by "exports" in ./node_modules/only/package.json [ 'code' ] undefined
+resolve Error [ERR_PACKAGE_PATH_NOT_EXPORTED]: Package subpath './z' is not defined by "exports" in ./node_modules/only/package.json [ 'code' ] undefined
+only Error: Cannot find module './node_modules/only/index.js' [ 'code', 'path' ] undefined
+only/bad Error [ERR_INVALID_PACKAGE_TARGET]: Invalid "exports" target "../bad" defined for './bad' in the package config ./node_modules/only/package.json; targets must start with "./" [ 'code' ] undefined
+#gone Error: Cannot find module './node_modules/only/gone.js' [ 'code', 'path' ] undefined
+#other TypeError [ERR_PACKAGE_IMPORT_NOT_DEFINED]: Package import specifier "#other" is not defined in package ./node_modules/only/package.json imported from ./node_modules/only/own.js [ 'code' ] undefined
+./node_modules/only
+no imports Error: Cannot find module '#nope'
+Require stack:
+- ./main.cjs [ 'code', 'requireStack' ] [ './main.cjs' ]
+no guess of .mjs Error: Cannot find module './waits'
+Require stack:
+- ./main.cjs [ 'code', 'requireStack' ] [ './main.cjs' ]
+waits Error [ERR_REQUIRE_ASYNC_MODULE]: require() cannot be used on an ESM graph with top-level await. Use import() instead. To see where the top-level await comes from, use --experimental-print-required-tla.
+Required module: ./waits.mjs
+Require stack:
+- ./main.cjs [ 'code' ] [ './main.cjs' ]
+waits, computed Error [ERR_REQUIRE_ASYNC_MODULE]: require() cannot be used on an ESM graph with top-level await. Use import() instead. To see where the top-level await comes from, use --experimental-print-required-tla.
+Required module: ./waits.mjs
+Require stack:
+- ./main.cjs [ 'code' ] [ './main.cjs' ]
+throws runs
+throws Error: boom [] undefined
+again Error: boom [] undefined
+true
+throws_too runs
+throws, computed Error: bang [] undefined
+again, computed Error: bang [] undefined
+true
+throws.mjs true false boom
+imports_throws.mjs true false boom
+throws_too.mjs false true bang
+true

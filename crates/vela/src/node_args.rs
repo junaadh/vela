@@ -21,17 +21,17 @@ pub struct Loader {
 // explicit reversal of a default, before we serialize the bootstrap options.
 #[cfg(feature = "node")]
 macro_rules! switches {
-    ($($on:ident, $off:ident, $key:literal, $help:literal, $hide:literal;)*) => {
+    ($($on:ident, $off:ident, $key:literal, $help:literal, $hide:literal $(, was $old:literal)?;)*) => {
         #[derive(Args, Default)]
         pub struct NodeFlags {
             $(
                 // On whatever `=value` follows it, as in Node.
                 #[doc = $help]
-                #[arg(long = $key, alias = stringify!($on), overrides_with = stringify!($off), hide = $hide,
+                #[arg(long = $key, aliases = [stringify!($on) $(, $old)?], overrides_with = stringify!($off), hide = $hide,
                     num_args = 0..=1, require_equals = true, default_missing_value = "", value_name = "VALUE")]
                 pub $on: Option<String>,
                 #[doc = $help]
-                #[arg(long = concat!("no-", $key), alias = stringify!($off), overrides_with = stringify!($on), hide = !$hide,
+                #[arg(long = concat!("no-", $key), aliases = [stringify!($off) $(, concat!("no-", $old))?], overrides_with = stringify!($on), hide = !$hide,
                     num_args = 0..=1, require_equals = true, default_missing_value = "", value_name = "VALUE")]
                 pub $off: Option<String>,
             )*
@@ -127,6 +127,11 @@ macro_rules! switches {
 
 #[cfg(feature = "node")]
 impl NodeFlags {
+    /// `require` of an ES module throws, as before Node 22.12.
+    pub fn refuses_required_modules(&self) -> bool {
+        self.no_require_module.is_some()
+    }
+
     /// The built-ins these flags add.
     pub fn gates(&self) -> vela::Gates {
         vela::Gates::default()
@@ -174,8 +179,8 @@ switches! {
     tls_max_v1_2, no_tls_max_v1_2, "tls-max-v1.2", "Set the default TLS maximum to TLSv1.2.", false;
     tls_max_v1_3, no_tls_max_v1_3, "tls-max-v1.3", "Set the default TLS maximum to TLSv1.3.", false;
     network_family_autoselection, no_network_family_autoselection, "network-family-autoselection", "Try the addresses of both families of a host in turn.", true;
-    strip_types, no_strip_types, "strip-types", "Look for tests in TypeScript files.", true;
-    experimental_strip_types, no_experimental_strip_types, "strip-types", "Look for tests in TypeScript files.", true;
+    require_module, no_require_module, "require-module", "Let require() load ES modules.", true, was "experimental-require-module";
+    strip_types, no_strip_types, "strip-types", "Look for tests in TypeScript files.", true, was "experimental-strip-types";
     test_only, no_test_only, "test-only", "Run only the tests marked with the only option.", false;
     test_force_exit, no_test_force_exit, "test-force-exit", "Exit once every known test has finished.", false;
     test_randomize, no_test_randomize, "test-randomize", "Run tests in a random order.", false;

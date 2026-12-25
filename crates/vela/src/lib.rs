@@ -579,10 +579,15 @@ impl Rt {
                 }
             })
             .expect("resolveImport registers once")
-            .function("resolveRequire", move |specifier: String, parent_dir: String, conditions: Option<Vec<String>>| {
+            .function("resolveRequire", move |specifier: String, parent_dir: String, conditions: Option<Vec<String>>, from: Option<String>| -> Vec<String> {
                 let loader = requires.borrow();
                 let conditions: Option<Vec<&str>> = conditions.as_ref().map(|given| given.iter().map(String::as_str).collect());
-                vela_front::resolve_require(loader.config(), loader.files(), &specifier, &parent_dir, conditions.as_deref()).unwrap_or_default()
+                let found =
+                    vela_front::resolve_require(loader.config(), loader.files(), &specifier, &parent_dir, conditions.as_deref(), from.as_deref());
+                match found {
+                    Ok(found) => found.into_iter().collect(),
+                    Err(problem) => vec![problem.code.into(), problem.message, problem.url.unwrap_or_default()],
+                }
             })
             .expect("resolveRequire registers once")
             // For `module.registerHooks`, which walks the graph of imports itself.
@@ -756,8 +761,12 @@ impl Rt {
             .expect("flushCompileCache registers once")
             .function("compileWrapper", move |cx: &mut Cx, code: String, filename: String, format: Option<String>| -> Result<Option<JsValue>, Throw> {
                 use vela_front::hooked::Format;
-                let format = format.as_deref().and_then(Format::named).unwrap_or(Format::Detect);
                 let loader = wrappers.borrow();
+                let named = format.as_deref().and_then(Format::named);
+                let format = named.unwrap_or_else(|| loader.files().format(std::path::Path::new(&filename)));
+                if format == Format::Module {
+                    return Ok(None);
+                }
                 match loader.with_format(format, || evaluate(cx, &loader, &code, &filename, true)) {
                     Ok(function) => function.map(Some),
                     Err(error) if error.module_syntax && matches!(format, Format::Detect | Format::DetectTypescript) => Ok(None),

@@ -811,9 +811,10 @@ pub(crate) fn kind(path: &Path) -> Kind {
     }
 }
 
-/// The `"type"` of the nearest `package.json` above `dir`.
+/// The `"type"` of the nearest `package.json` above `dir`, not looking past a
+/// `node_modules` directory.
 pub(crate) fn package_type(mut dir: Option<&Path>) -> Option<String> {
-    while let Some(here) = dir {
+    while let Some(here) = dir.filter(|here| here.file_name().is_none_or(|name| name != "node_modules")) {
         let manifest = here.join("package.json");
         if manifest.is_file() {
             return package_field(&manifest, "type");
@@ -1918,13 +1919,29 @@ pub(crate) fn uses_commonjs(body: &[ast::ModuleItem]) -> bool {
     finder.0
 }
 
+/// Whether a `let`, `const` or class of `body` has the name of a parameter of the function
+/// Node runs a CommonJS module in. Such a file is an ES module when it parses as one.
+pub(crate) fn redeclares_wrapper(body: &[ast::ModuleItem]) -> bool {
+    let is_param = |name: &str| WRAPPER_PARAMS.contains(&name);
+    body.iter().any(|item| match item {
+        ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Var(var))) if var.kind != ast::VarDeclKind::Var => {
+            let mut names = Vec::new();
+            var.decls.iter().for_each(|declared| pattern_names(&declared.name, &mut names));
+            names.iter().any(|name| is_param(name))
+        }
+        ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Class(class))) => is_param(&class.ident.sym),
+        _ => false,
+    })
+}
+
+const WRAPPER_PARAMS: [&str; 5] = ["exports", "require", "module", "__filename", "__dirname"];
+
 /// The CommonJS module `module` as the function Node runs it in.
 pub(crate) fn wrapped(module: ast::Module) -> ast::Module {
     let span = module.span;
     let ident = |name: &str| ast::Ident::new(name.into(), DUMMY_SP, Default::default());
-    let params = ["exports", "require", "module", "__filename", "__dirname"];
     let function = ast::Function {
-        params: params.iter().map(|name| ast::Param::from(ast::Pat::from(ident(name)))).collect(),
+        params: WRAPPER_PARAMS.iter().map(|name| ast::Param::from(ast::Pat::from(ident(name)))).collect(),
         span,
         body: Some(ast::FunctionBody {
             span,

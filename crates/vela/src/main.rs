@@ -630,6 +630,8 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     let expose_internals = direct.runtime.flags.expose_internals.is_some();
     #[cfg(feature = "node")]
     let gates = direct.runtime.flags.gates();
+    #[cfg(feature = "node")]
+    let no_require_module = direct.runtime.flags.refuses_required_modules();
     // Node's SelectLoadMode: `-i` without a script starts Node's REPL, after which the
     // `-e` source, if any, runs. The bootstrap starts it when told `--interactive`.
     #[cfg(feature = "node")]
@@ -757,6 +759,8 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         expose_internals,
         #[cfg(feature = "node")]
         gates,
+        #[cfg(feature = "node")]
+        no_require_module,
         #[cfg(feature = "node")]
         no_addons: no_addons || vela_node::permission::refuses_addons(),
         #[cfg(not(feature = "node"))]
@@ -915,6 +919,8 @@ fn run(
     let mut expose_internals = false;
     #[cfg(feature = "node")]
     let mut gates = vela::Gates::default();
+    #[cfg(feature = "node")]
+    let mut no_require_module = false;
     let mut heap_size = None;
     let mut preloads = (Vec::new(), Vec::new());
     let (compile, action) = match command {
@@ -943,6 +949,7 @@ fn run(
                 }
                 expose_internals = runtime.flags.expose_internals.is_some();
                 gates = runtime.flags.gates();
+                no_require_module = runtime.flags.refuses_required_modules();
                 vela_node::set_node_flags(runtime.values());
                 vela_node::set_exec_argv(run_exec_argv(invocation), None);
                 enable_permissions(&runtime.flags, &runtime.require, Some(&compile.file.display().to_string()));
@@ -991,6 +998,8 @@ fn run(
         require: preloads.0,
         import: preloads.1,
         conditions: compile.loader.conditions,
+        #[cfg(feature = "node")]
+        no_require_module,
         #[cfg(feature = "node")]
         no_addons: compile.loader.no_addons || vela_node::permission::refuses_addons(),
         #[cfg(not(feature = "node"))]

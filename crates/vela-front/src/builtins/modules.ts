@@ -21,6 +21,45 @@ const runningModules: Record<string, ModuleWaiter[] | undefined> = {};
 const finishedModules: Record<string, boolean> = {};
 const failedModules: Record<string, [unknown]> = {};
 
+// The module whose own code runs or ran last, and those begun whose imports still run: what
+// has failed when one throws. For the modules that run their own imports (the compiler's
+// `guard_evaluation`).
+let begunModule = "";
+const importingModules: string[] = [];
+const enterModule = (url: string): void => {
+  importingModules.push(url);
+};
+const beginModule = (url: string): void => {
+  begunModule = url;
+  if (url !== "" && importingModules[importingModules.length - 1] === url) {
+    importingModules.pop();
+  }
+};
+// One that failed fails so again, whoever asks.
+const checkModule = (url: string): void => {
+  if (failedModules[url] !== undefined) {
+    throw failedModules[url][0];
+  }
+};
+const runGuarded = (init: Callable): unknown => {
+  const depth = importingModules.length;
+  const outer = begunModule;
+  begunModule = "";
+  try {
+    return init();
+  } catch (error) {
+    if (begunModule !== "") {
+      failedModules[begunModule] = [error];
+    }
+    while (importingModules.length > depth) {
+      failedModules[importingModules.pop() as string] = [error];
+    }
+    throw error;
+  } finally {
+    begunModule = outer;
+  }
+};
+
 // Runs the modules (`inits`, in evaluation order, the main one last; `awaits` says which
 // await at their top level, `dependencies` what each imports, by position). A module
 // none of whose dependencies is still running runs at its turn: to its end, or for one
@@ -50,12 +89,9 @@ const evaluateModules = (inits: unknown[], awaits: boolean[], dependencies: numb
   // Runs module `index`, which does not await. One that failed fails so again, whoever asks.
   const run = (index: number): unknown => {
     const url = urls[index];
-    if (failedModules[url] !== undefined) {
-      throw failedModules[url][0];
-    }
+    checkModule(url);
     try {
-      const init = inits[index] as Callable;
-      return init();
+      return runGuarded(inits[index] as Callable);
     } catch (error) {
       if (url !== "") {
         failedModules[url] = [error];
@@ -245,7 +281,7 @@ interface ModuleJob {
 const moduleJobs: Record<string, ModuleJob> = {};
 // Those whose graph is linked (`ModuleJob.instantiated`), and with `null`, those `require`
 // ran, which `import()` has nothing to wait for.
-const linkedModules: Record<string, Promise<void> | null> = {};
+const linkedModules: Record<string, Promise<void> | null | undefined> = {};
 const linkedAlready = Promise.resolve() as Promise<void>;
 // The promise of each evaluation an `import()` began.
 const evaluations: Record<string, object> = {};
@@ -366,12 +402,29 @@ const moduleJob = (
   return job;
 };
 
-// `require` is about to run these ES modules.
-const requiredModules = (urls: string[]): void => {
+// `require` runs these ES modules, the last of them the one asked for: what `run` gives.
+// `cycle` throws when that one waits for its own imports.
+const runRequired = (urls: string[], run: Callable, cycle: Callable): unknown => {
+  const main = urls[urls.length - 1];
+  checkModule(main);
+  if (importingModules.includes(main)) {
+    cycle();
+  }
+  const marked: string[] = [];
   for (const url of urls) {
     if (linkedModules[url] === undefined) {
       linkedModules[url] = null;
+      marked.push(url);
     }
+  }
+  try {
+    return runGuarded(run);
+  } catch (error) {
+    // `import()` of one of them is to find out itself.
+    for (const url of marked) {
+      linkedModules[url] = undefined;
+    }
+    throw error;
   }
 };
 
