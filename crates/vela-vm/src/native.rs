@@ -77,8 +77,9 @@ natives! {
     CONCAT = "concat",
     FROM_CHAR_CODE = "fromCharCode",
     CHAR_CODE_AT = "charCodeAt",
-    // Of `text` and `at`, and whether a code point: see `Heap::unit_at`.
+    // Of `text` and `at`: `Insn::UnitAt`.
     UNIT_AT = "unitAt",
+    POINT_AT = "pointAt",
     TO_UPPER_CASE = "toUpperCase",
     TO_LOWER_CASE = "toLowerCase",
     NORMALIZE = "normalize",
@@ -543,12 +544,8 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             }
             heap.alloc_str(&text)
         }
-        id::UNIT_AT => {
-            // Another realm has another `String.prototype`.
-            let own = vm.current_realm == Val::UNDEFINED;
-            let unit = own.then(|| heap.unit_at(pool, arg(0), arg(1), arg(2) == Val::TRUE)).flatten();
-            Ok(unit.map_or(Val::UNDEFINED, Val::num))
-        }
+        // The loader makes them an instruction.
+        id::UNIT_AT | id::POINT_AT => Ok(Val::UNDEFINED),
         id::CHAR_CODE_AT => {
             let converted;
             let text = match arg(0).unpack() {

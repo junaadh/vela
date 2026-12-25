@@ -1458,6 +1458,18 @@ handler! {
 }
 
 handler! {
+    #[inline(never)]
+    fn op_unit_at_slow(code, pc, cx) {
+        let Some(Insn::UnitAt { point, dst, text, at }) = code.get(pc).map(std::cell::Cell::get) else {
+            unreachable!("op_unit_at_slow reached from another instruction")
+        };
+        let unit = cx.vm.unit_at(cx.program, r!(text), r!(at), point);
+        w!(dst, unit);
+        next!(pc + 1)
+    }
+}
+
+handler! {
     /// `**`, the bitwise operators and `~` off their fast paths: operands that are not
     /// numbers, or numbers whose ToInt32 needs more than a truncating cast.
     // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
@@ -3711,6 +3723,25 @@ handlers! {
     }
     IncLoop { reg, limit, step, body } => fn op_inc_loop(code, pc, cx) {
         latch!(reg, limit, step, body, op_numeric_unary_slow)
+    }
+    /// With the guard after it, which a unit passes.
+    UnitAt { point, dst, text, at } => fn op_unit_at(code, pc, cx) {
+        check!(dst);
+        let crate::value::Split::Int(index) = crate::value::Split::of(rb!(at)) else { slow!(op_unit_at_slow) };
+        if cx.vm.current_realm != Val::UNDEFINED {
+            slow!(op_unit_at_slow)
+        }
+        let Some(unit) = cx.vm.heap.unit_at_quick(r!(text), index, point) else { slow!(op_unit_at_slow) };
+        w!(dst, Val::int(unit.into()));
+        if let Some(Insn::GuardOne { ty: Type::Number, val, on_match, .. }) = code.get(pc + 1).map(std::cell::Cell::get)
+            && val == dst
+        {
+            let to = crate::load::target(pc + 1, on_match.into());
+            if to > pc {
+                next!(to)
+            }
+        }
+        next!(pc + 1)
     }
     StrictEqImm { dst, a, imm } => fn op_strict_eq_imm(code, pc, cx) {
         check!(dst, a);

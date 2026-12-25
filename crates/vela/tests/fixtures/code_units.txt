@@ -1,0 +1,28 @@
+"" NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined
+"a" 97,97 97,97 NaN,undefined NaN,undefined NaN,undefined 97,97 NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined 97,97 NaN,undefined NaN,undefined 97,97 97,97 NaN,undefined 97,97 NaN,undefined NaN,undefined NaN,undefined
+"short" 115,115 115,115 104,104 104,104 NaN,undefined 115,115 NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined 115,115 NaN,undefined NaN,undefined 115,115 115,115 104,104 115,115 104,104 111,111 114,114
+"ab􏿿" 97,97 97,97 98,98 98,98 NaN,undefined 97,97 NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined 97,97 NaN,undefined NaN,undefined 97,97 97,97 98,98 97,97 98,98 56319,1114111 57343,57343
+"a long text of one byte a unit é" 97,97 97,97 32,32 32,32 NaN,undefined 97,97 103,103 101,101 120,120 116,116 233,233 NaN,undefined NaN,undefined NaN,undefined NaN,undefined 97,97 NaN,undefined NaN,undefined 97,97 97,97 32,32 97,97 32,32 108,108 111,111
+"wide 中文 😀 \ud83d alone \udc00a long text of one byte a unit é" 119,119 119,119 105,105 105,105 NaN,undefined 119,119 20013,20013 55357,128512 56832,56832 32,32 32,32 NaN,undefined NaN,undefined NaN,undefined NaN,undefined 119,119 NaN,undefined NaN,undefined 119,119 119,119 105,105 119,119 105,105 100,100 101,101
+"a long text of one byte a unit é!" 97,97 97,97 32,32 32,32 NaN,undefined 97,97 103,103 101,101 120,120 116,116 233,233 NaN,undefined NaN,undefined NaN,undefined NaN,undefined 97,97 NaN,undefined NaN,undefined 97,97 97,97 32,32 97,97 32,32 108,108 111,111
+"wide 中文 😀 \ud83d alone \udc00a long text of one byte a unit é!" 119,119 119,119 105,105 105,105 NaN,undefined 119,119 20013,20013 55357,128512 56832,56832 32,32 32,32 NaN,undefined NaN,undefined NaN,undefined NaN,undefined 119,119 NaN,undefined NaN,undefined 119,119 119,119 105,105 119,119 105,105 100,100 101,101
+"long text of one b" 108,108 108,108 111,111 111,111 NaN,undefined 108,108 116,116 116,116 32,32 111,111 NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined 108,108 NaN,undefined NaN,undefined 108,108 108,108 111,111 108,108 111,111 110,110 103,103
+"中文 😀 \ud83d" 20013,20013 20013,20013 25991,25991 25991,25991 NaN,undefined 20013,20013 32,32 NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined 20013,20013 NaN,undefined NaN,undefined 20013,20013 20013,20013 25991,25991 20013,20013 25991,25991 32,32 55357,128512
+"\ude00" 56832,56832 56832,56832 NaN,undefined NaN,undefined NaN,undefined 56832,56832 NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined NaN,undefined 56832,56832 NaN,undefined NaN,undefined 56832,56832 56832,56832 NaN,undefined 56832,56832 NaN,undefined NaN,undefined NaN,undefined
+"a long text of one byte a unit éwide 中文 😀 \ud83d alone \udc00a long text of one byte a unit é" 97,97 97,97 32,32 32,32 NaN,undefined 97,97 103,103 101,101 120,120 116,116 233,233 NaN,undefined NaN,undefined NaN,undefined NaN,undefined 97,97 NaN,undefined NaN,undefined 97,97 97,97 32,32 97,97 32,32 108,108 111,111
+0
+194
+1120
+1285506
+5974
+621093
+6040
+621159
+3292
+500383
+113664
+627067
+TypeError: text.charCodeAt is not a function TypeError: Cannot read properties of null (reading 'charCodeAt') TypeError: Cannot read properties of undefined (reading 'codePointAt') TypeError: text.charCodeAt is not a function
+111 own 7 TypeError: Cannot convert a BigInt value to a number TypeError: Cannot convert a Symbol value to a number
+56832,56832,56832,56832,56832,56832,mine 53 9,56832,mine 53 9,56832,56832,56832,56832,got,56832,got,56832,56832,56832,56832,56832,56832,56832,TypeError: text.codePointAt is not a function
+0

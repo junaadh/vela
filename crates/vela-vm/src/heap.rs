@@ -1076,6 +1076,9 @@ pub(crate) struct Heap {
     /// The structure of `String.prototype` when last asked, and the places of the methods
     /// `unit_at` stands for.
     unit_shape: (u32, [u32; 2]),
+    /// Those methods, once seen to be the built-in ones; else, and after each collection,
+    /// `UNINIT`, which no property is.
+    unit_methods: [Val; 2],
     /// See [Heap::set_iterates_plainly].
     set_iteration: Option<CollectionIteration>,
     /// See [Heap::map_iterates_plainly].
@@ -1437,6 +1440,7 @@ impl Heap {
         self.array_text_guard = None;
         self.bind_shape = (NO_SHAPE, 0, 0);
         self.unit_shape = (NO_SHAPE, [0; 2]);
+        self.unit_methods = [Val::UNINIT; 2];
         self.set_iteration = None;
         self.map_iteration = None;
         self.string_iteration = None;
@@ -1851,6 +1855,17 @@ impl Heap {
         let len = if len == LONG_STR { rec.used } else { len };
         let range = start..start + len as usize;
         if rec.wide() { Units::Two(&self.units.data[range]) } else { Units::One(&self.bytes.data[range]) }
+    }
+
+    /// The code unit at `at` of the heap string `text`, which is in `block`.
+    #[inline(always)]
+    fn unit_of(&self, block: u32, len: u32, at: u32) -> Option<u16> {
+        let rec = self.blocks.items.get(block as usize)?;
+        if at >= if len == LONG_STR { rec.used } else { len } {
+            return None;
+        }
+        let at = (rec.start + at) as usize;
+        if rec.wide() { self.units.data.get(at).copied() } else { self.bytes.data.get(at).copied().map(u16::from) }
     }
 
     /// ECMAScript string concatenation of two non-function primitives.
@@ -2335,6 +2350,8 @@ impl Heap {
         self.split_cache.clear();
         self.for_in_cache.entries.clear();
         self.targets.clear();
+        // The place of a closure that is freed may be another's.
+        self.unit_methods = [Val::UNINIT; 2];
         self.stores.forget_memo();
         self.lapsed.1.clear();
         self.collections += 1;

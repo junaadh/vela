@@ -141,6 +141,13 @@ fn held_constants_compare_as_in_node() {
     fixture_agrees("held_constants", include_str!("fixtures/held_constants.txt"));
 }
 
+/// `charCodeAt` and `codePointAt` in small functions, which are one instruction until a program
+/// replaces them. The expected output is Node's.
+#[test]
+fn code_units_are_read_as_in_node() {
+    fixture_agrees("code_units", include_str!("fixtures/code_units.txt"));
+}
+
 /// `?.` in every place, and what `(o.f)()` is called with.
 #[test]
 fn optional_chains_are_as_in_node() {

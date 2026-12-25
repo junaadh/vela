@@ -80,6 +80,9 @@ pub(crate) enum Insn {
     IncLoop { step: i8, reg: u16, limit: u16, body: i16 },
     /// `dst = a === imm`: no slow path, as `===` never converts.
     StrictEqImm { dst: u16, a: u16, imm: i16 },
+    /// `text.charCodeAt(at)`, or `codePointAt` with `point`, where that is the built-in method
+    /// and there is a unit; else `undefined`, and the guard after it leads to the call.
+    UnitAt { point: bool, dst: u16, text: u16, at: u16 },
     /// `value` indexes `Program::strs`.
     Str { dst: u16, value: u32 },
     /// A string that fits here, zeros after it.
@@ -356,6 +359,7 @@ impl Insn {
             | IntTest { dst, .. }
             | IntJump { dst, .. }
             | AddImm { dst, .. }
+            | UnitAt { dst, .. }
             | SubImm { dst, .. }
             | MulImm { dst, .. }
             | RemImm { dst, .. }
@@ -1675,7 +1679,7 @@ impl Shift {
                 | PrivateGet { .. } | PrivateSet { .. } | PrivateAdd { .. } | HasProp { .. } | IterLen { .. } | ArrayNext { .. } | This { .. } | Callee { .. } | Suspend { .. } | Yield { .. }
                 | ResumeMode { .. } | Stack { .. } | NewObjectProto { .. } | MakeClass { .. }
                 | ConstructResult { .. } | InstanceOf { .. } | ArrayPush { .. } | ArrayExtend { .. } | Int { .. } | IntTest { .. } | IntJump { .. }
-                | NewGenerator { .. } | LastResult { .. } | StepNext { .. } | StepResult { .. } | AddImm { .. } | SubImm { .. } | MulImm { .. } | RemImm { .. } | StrictEqImm { .. } | AddLoop { .. } | IncLoop { .. } => {}
+                | NewGenerator { .. } | LastResult { .. } | StepNext { .. } | StepResult { .. } | AddImm { .. } | SubImm { .. } | MulImm { .. } | RemImm { .. } | StrictEqImm { .. } | UnitAt { .. } | AddLoop { .. } | IncLoop { .. } => {}
             }
         }
     }
@@ -2835,6 +2839,11 @@ impl<'a> FunctionLowering<'a> {
                     .ok_or(Fault::UnknownNative)?;
                 // Private fields have instructions of their own.
                 match (native, &args[..]) {
+                    (crate::native::id::UNIT_AT | crate::native::id::POINT_AT, [text, at]) => {
+                        let point = native == crate::native::id::POINT_AT;
+                        self.emit(Insn::UnitAt { point, dst, text: r(text), at: r(at) });
+                        return Ok(());
+                    }
                     (crate::native::id::PRIVATE_GET, [object, key]) => {
                         self.emit(Insn::PrivateGet { dst, obj: r(object), key: r(key) });
                         return Ok(());

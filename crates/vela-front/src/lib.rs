@@ -8230,8 +8230,8 @@ impl<'a> Builder<'a> {
             Unit(point, text, at) => {
                 let text = self.read_value(text, read)?.reg;
                 let at = self.read_value(at, read)?.reg;
-                let point = self.emit(Op::ConstBoolean(*point));
-                let unit = self.value(Op::Native { name: "unitAt".into(), args: vec![text, at, point] }, Type::Value);
+                let name = if *point { "pointAt" } else { "unitAt" };
+                let unit = self.value(Op::Native { name: name.into(), args: vec![text, at] }, Type::Value);
                 read.left = true;
                 return Ok(self.numbers(vec![unit.reg], &mut read.leave)[0]);
             }

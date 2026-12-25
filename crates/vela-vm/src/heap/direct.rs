@@ -865,6 +865,7 @@ impl Heap {
             });
             let [Some((unit, _)), Some((point, _))] = slots else { return None };
             self.unit_shape = (proto.shape, [unit, point]);
+            self.unit_methods = [Val::UNINIT; 2];
         }
         let slot = self.unit_shape.1[usize::from(point)];
         let method = *self.slots.data.get((proto.start + slot) as usize)?;
@@ -876,6 +877,7 @@ impl Heap {
         if self.direct(func)?.direct != if point { Direct::CodePointAt } else { Direct::CharCodeAt } {
             return None;
         }
+        self.unit_methods[usize::from(point)] = method;
         let at = if at.is_nan() { 0.0 } else { at.trunc() };
         let text = units(pool, self, text);
         if point {
@@ -885,6 +887,21 @@ impl Heap {
         } else {
             None
         }
+    }
+
+    /// [Self::unit_at] when it was asked before and nothing changed since, of a string in the
+    /// heap at a whole number. `None`: ask that.
+    #[inline(always)]
+    pub(crate) fn unit_at_quick(&self, text: Val, at: i32, point: bool) -> Option<u16> {
+        let V::Str(S::Heap { block, len }) = text.unpack() else { return None };
+        let proto = self.objects.get(self.intrinsics[STRING_PROTO].as_object()?)?;
+        let (shape, slots) = &self.unit_shape;
+        let method = self.slots.data.get((proto.start + slots[usize::from(point)]) as usize)?;
+        if proto.shape != *shape || *method != self.unit_methods[usize::from(point)] {
+            return None;
+        }
+        let unit = self.unit_of(block, len, u32::try_from(at).ok()?)?;
+        (!point || unit & 0xfc00 != 0xd800).then_some(unit)
     }
 
     /// Whether `callee` is `Array.prototype.push`.

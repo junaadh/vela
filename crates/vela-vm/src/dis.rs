@@ -163,6 +163,7 @@ impl Line<'_> {
             SubImm { dst, a, imm, .. } => op("sub.imm", format!("r{dst}, r{a}, {imm}")),
             MulImm { dst, a, imm, .. } => op("mul.imm", format!("r{dst}, r{a}, {imm}")),
             RemImm { dst, a, imm, .. } => op("rem.imm", format!("r{dst}, r{a}, {imm}")),
+            UnitAt { point, dst, text, at } => self.bin(if point { "point.at" } else { "unit.at" }, dst, text, at),
             StrictEqImm { dst, a, imm } => op("eq.imm", format!("r{dst}, r{a}, {imm}")),
             Str { dst, value } => op(
                 "str",

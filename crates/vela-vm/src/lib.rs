@@ -2195,6 +2195,14 @@ impl Vm {
         self.heap.collections
     }
 
+    /// See `Insn::UnitAt`.
+    pub(crate) fn unit_at(&mut self, program: &Program, text: Val, at: Val, point: bool) -> Val {
+        // Another realm has another `String.prototype`.
+        let own = self.current_realm == Val::UNDEFINED;
+        let unit = own.then(|| self.heap.unit_at(program.pool(), text, at, point)).flatten();
+        unit.map_or(Val::UNDEFINED, Val::num)
+    }
+
     /// Turns execution counters on or off for later calls. See [Stats].
     pub fn set_counting(&mut self, on: bool) {
         self.counting = on;
@@ -8796,6 +8804,10 @@ impl Vm {
                         V::Str(_) | V::Object(_) | V::Array(_) => self.heap.concat(pool, a, b)?,
                         _ => self.heap.operate(pool, Arith::Add, a, b)?,
                     }
+                }
+                Insn::UnitAt { point, dst, text, at } => {
+                    count!(generic_ops);
+                    r!(dst) = self.unit_at(program, r!(text), r!(at), point);
                 }
                 Insn::StrictEqImm { dst, a, imm } => {
                     count!(generic_ops);
