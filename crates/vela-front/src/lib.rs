@@ -2958,9 +2958,21 @@ impl Compiler<'_> {
         let loader = self.loader;
         let entry = match content {
             Some(content) => {
-                let source = self.sources.parse(path, content.into(), Some(self.target), true)?;
+                let source = self.sources.parse(path, content.into(), Some(self.target), true);
                 let base = path.parent().filter(|dir| dir.is_dir()).map(Path::to_path_buf);
-                self.add(None, source, base)?
+                let module = match &source {
+                    Ok(source) => !source.commonjs,
+                    // Said once the preloads ran, as Node does.
+                    Err(_) => path.extension().is_some_and(|extension| extension == "mjs" || extension == "mts"),
+                };
+                if module && self.runs_after_preloads() {
+                    if let Ok(mut source) = source {
+                        self.report_lints(&mut source, base.as_deref());
+                    }
+                    self.evaluate_after_preloads(path, content, base)?
+                } else {
+                    self.add(None, source?, base)?
+                }
             }
             None => self.load_entry(path)?,
         };
@@ -3241,15 +3253,31 @@ impl Compiler<'_> {
         self.load_by_loader(&path, base)
     }
 
+    /// Whether something is loaded before the entry, which may register hooks.
+    fn runs_after_preloads(&self) -> bool {
+        let loader = self.loader;
+        (!loader.require.is_empty() || !loader.import.is_empty() || loader.hooks)
+            && self.target.node == target::Target::default().node
+            && self.compiles_later()
+    }
+
+    /// The same for the ES module `content` (`--eval`), whose imports such hooks are asked for.
+    fn evaluate_after_preloads(&mut self, path: &Path, content: &str, base: Option<PathBuf>) -> Result<usize> {
+        let typescript = path.extension().is_some_and(|extension| extension == "mts");
+        let text = format!(
+            "import {{ runEvaluated }} from {};\nawait runEvaluated({}, {}, {typescript});\n",
+            modules::quote(commonjs::RUNTIME_SPECIFIER),
+            modules::quote(&modules::module_url(path, "")),
+            modules::quote(content),
+        );
+        self.add_main(path, text, base)
+    }
+
     /// With `--require` or `--import`, the entry is loaded once those ran, as in Node: they may
     /// register hooks, which then give it.
     fn load_after_preloads(&mut self, path: &Path) -> Result<Option<usize>> {
         let loader = self.loader;
-        if loader.require.is_empty() && loader.import.is_empty() && !loader.hooks
-            || loader.preserve_symlinks_main
-            || self.target.node != target::Target::default().node
-            || !self.compiles_later()
-        {
+        if loader.preserve_symlinks_main || !self.runs_after_preloads() {
             return Ok(None);
         }
         let Ok(path) = packages::module_path(path, false) else { return Ok(None) };

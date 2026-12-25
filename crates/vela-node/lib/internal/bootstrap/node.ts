@@ -1335,6 +1335,10 @@ setLoaderHost({
     mainImported = true;
     return (require('node:internal/modules/esm/hooked_loader') as typeof import('node:internal/modules/esm/hooked_loader')).importMain(filename);
   },
+  evaluateMain: (url, source, typescript) => {
+    mainImported = true;
+    return (require('node:internal/modules/esm/hooked_loader') as typeof import('node:internal/modules/esm/hooked_loader')).evaluateMain(url, source, typescript);
+  },
   useLoaders: () => (require('node:internal/modules/esm/hooked_loader') as typeof import('node:internal/modules/esm/hooked_loader')).useLoaders(),
   addon: (module, filename) => process.dlopen(module, filename),
   inspect: (value) => require('node:internal/util/inspect').inspect(value),

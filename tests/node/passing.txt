@@ -44,6 +44,7 @@ test/es-module/test-esm-invalid-data-urls.js
 test/es-module/test-esm-json-cache.mjs
 test/es-module/test-esm-json.mjs
 test/es-module/test-esm-loader-cache-clearing.js
+test/es-module/test-esm-loader-chaining.mjs
 test/es-module/test-esm-loader-custom-condition.mjs
 test/es-module/test-esm-loader-dependency.mjs
 test/es-module/test-esm-loader-event-loop.mjs
@@ -51,7 +52,9 @@ test/es-module/test-esm-loader-invalid-format.mjs
 test/es-module/test-esm-loader-invalid-url.mjs
 test/es-module/test-esm-loader-mock.mjs
 test/es-module/test-esm-loader-not-found.mjs
+test/es-module/test-esm-loader-programmatically.mjs
 test/es-module/test-esm-loader-resolve-type.mjs
+test/es-module/test-esm-loader-spawn-promisified.mjs
 test/es-module/test-esm-loader-thenable.mjs
 test/es-module/test-esm-loader-with-source.mjs
 test/es-module/test-esm-loader-with-syntax-error.mjs
@@ -164,10 +167,13 @@ test/module-hooks/test-async-loader-hooks-never-settling-load-cjs.mjs
 test/module-hooks/test-async-loader-hooks-never-settling-race-cjs.mjs
 test/module-hooks/test-async-loader-hooks-never-settling-race-esm.mjs
 test/module-hooks/test-async-loader-hooks-never-settling-resolve-cjs.mjs
+test/module-hooks/test-async-loader-hooks-process-exit-async.mjs
 test/module-hooks/test-async-loader-hooks-process-exit-sync.mjs
 test/module-hooks/test-async-loader-hooks-process-exit-top-level.mjs
 test/module-hooks/test-async-loader-hooks-register-with-cjs.mjs
+test/module-hooks/test-async-loader-hooks-register-with-import.mjs
 test/module-hooks/test-async-loader-hooks-register-with-ports.mjs
+test/module-hooks/test-async-loader-hooks-register-with-require.mjs
 test/module-hooks/test-async-loader-hooks-register-with-url-parenturl.mjs
 test/module-hooks/test-async-loader-hooks-remove-beforeexit-listener.mjs
 test/module-hooks/test-async-loader-hooks-source-maps-cjs.mjs

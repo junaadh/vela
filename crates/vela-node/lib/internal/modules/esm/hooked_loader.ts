@@ -268,6 +268,13 @@ class HookedLoader {
     });
   }
 
+  /** Runs evaluated code: Node's `ModuleLoader.eval`, which asks the hooks for what it imports. */
+  evaluate(url: string, source: string, format: string): unknown {
+    const graph: Graph = new SafeMap();
+    walkNow(this.#add(url, { format, source }, graph));
+    return this.#evaluate(`import(${JSONStringify(url)})`, '<entry>.mjs', graph);
+  }
+
   /** What `require` gives for an ES module with this source. */
   require(given: string, format: string, source: string): unknown {
     // By its file name, as Node does, whatever URL hooks gave it.
@@ -364,6 +371,16 @@ export function importMain(filename: string): Promise<unknown> | undefined {
     }
   }
   return importMainJob(() => evalCode(`import(${JSONStringify(url)})`, '<entry>.mjs'));
+}
+
+/** The same for the ES module `source` that the command line gives. */
+export function evaluateMain(url: string, source: string, typescript: boolean): Promise<unknown> {
+  const format = typescript ? 'module-typescript' : 'module';
+  return importMainJob(() => {
+    if (anyHooks) { return (hookedLoader as HookedLoader).evaluate(url, source, format); }
+    noteCode(url, source);
+    return evalHooked(`import(${JSONStringify(url)})`, '<entry>.mjs', [url, format, source, '0']);
+  });
 }
 
 /** `module.registerHooks` has hooks, or has none left. */

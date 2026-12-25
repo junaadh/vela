@@ -2782,6 +2782,11 @@ fn registered_hooks_answer_as_in_node() {
         (include_str!("fixtures/module_register/loader_exits.txt"), &["--loader", "./exits.mjs", "preloaded.mjs"]),
         (include_str!("fixtures/module_register/loader_throws.txt"), &["--loader", "./throws.mjs", "preloaded.mjs"]),
         (include_str!("fixtures/module_register/folder.txt"), &["folder.mjs"]),
+        (include_str!("fixtures/module_register/eval_hooked.txt"), &["--import", "data:text/javascript,import { registerHooks } from 'node:module'; registerHooks({ resolve(s, c, n) { console.log('asked for', s); return n(s, c); } });", "--input-type=module", "--eval", r#"import { b } from "./b.mjs"; console.log("evaluated", b);"#]),
+        (include_str!("fixtures/module_register/eval_loader.txt"), &["--loader", "./second.mjs", "--input-type=module", "--eval", r#"import * as b from "./b.mjs"; console.log(Object.keys(b)); await import("./b.mjs");"#]),
+        (include_str!("fixtures/module_register/eval_exits.txt"), &["--loader", "./exits.mjs", "--input-type=module", "--eval", r#"import "data:exit"; console.log("never");"#]),
+        (include_str!("fixtures/module_register/eval_unparsed.txt"), &["--import", "./b.mjs", "--input-type=module", "--eval", "let a = ;"]),
+        (include_str!("fixtures/module_register/eval_plain.txt"), &["--require", "./plain.cjs", "--input-type=module", "--eval", r#"import "./b.mjs"; console.log(import.meta.main, import.meta.dirname === process.cwd(), typeof require);"#]),
     ];
     for (expected, args) in cases {
         let output = vela().current_dir("tests/fixtures/module_register").arg("--no-warnings").args(*args).output().unwrap();

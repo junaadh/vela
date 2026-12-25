@@ -1,0 +1,3 @@
+asked for ./b.mjs
+evaluated BEE
+exit 0

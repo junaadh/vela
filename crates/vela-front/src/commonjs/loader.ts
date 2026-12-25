@@ -43,6 +43,8 @@ export interface Host {
   format(filename: string): string | undefined;
   /** Node's `runEntryPointWithESMLoader`: imports the program's main file. */
   importMain(filename: string): Promise<unknown> | undefined;
+  /** The same for evaluated code, the ES module at `url`. */
+  evaluateMain(url: string, source: string, typescript: boolean): Promise<unknown>;
   /** Starts the hooks of `--experimental-loader`. */
   useLoaders(): void;
   addon(module: Module, filename: string): void;
@@ -430,6 +432,11 @@ export function runMain(filename: string, imported: boolean): Promise<unknown> |
   if (imported) return hosted().importMain(filename);
   Module._load(filename, null, true);
   return mainImport;
+}
+
+/** Runs the ES module `source` that the command line gives, after what is loaded before it. */
+export function runEvaluated(url: string, source: string, typescript: boolean): Promise<unknown> {
+  return hosted().evaluateMain(url, source, typescript);
 }
 
 /** Starts the hooks the command line names. */
