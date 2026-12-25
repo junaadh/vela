@@ -2258,3 +2258,10 @@ fn gc_profiler_tells_of_collections() {
 fn functions_are_compiled_when_they_are_first_called() {
     file_agrees("first_calls.mjs", include_str!("fixtures/first_calls.txt"));
 }
+
+/// The validators most calls go through: the errors of a wrong value and the frames shown.
+/// The expected output is Node's.
+#[test]
+fn common_validators_throw_nodes_errors() {
+    fixture_agrees("validators_common", include_str!("fixtures/validators_common.txt"));
+}

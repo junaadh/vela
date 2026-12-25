@@ -9,13 +9,17 @@ const {
   ArrayPrototypeIncludes,
   ArrayPrototypeJoin,
   ArrayPrototypeMap,
+  Error,
+  ErrorCaptureStackTrace,
   NumberIsFinite,
   NumberIsInteger,
   NumberIsNaN,
   NumberMAX_SAFE_INTEGER,
   NumberMIN_SAFE_INTEGER,
   NumberParseInt,
+  ObjectAssign,
   ObjectPrototypeHasOwnProperty,
+  ReflectApply,
   RegExpPrototypeExec,
   String,
   StringPrototypeIncludes,
@@ -56,6 +60,19 @@ interface Validator<T, Extra extends unknown[] = []> {
 interface BufferValidator {
   (buffer: unknown, name?: string): asserts buffer is ArrayBufferView;
   withoutStackTrace(buffer: unknown, name?: string): asserts buffer is ArrayBufferView;
+}
+
+/**
+ * Vela: what is validated in nearly every operation is looked at right where it is called, and only
+ * a value that fails goes on to Node's validator, which throws.
+ */
+function refuse(validator: { withoutStackTrace(...args: never[]): void }, ...args: unknown[]): void {
+  try {
+    ReflectApply(validator.withoutStackTrace, undefined, args);
+  } catch (error) {
+    Error.stackTraceLimit && ErrorCaptureStackTrace(error as object, validator as object as Function);
+    throw error;
+  }
 }
 
 /**
@@ -180,9 +197,13 @@ const validateUint32: Validator<number, [positive?: boolean]> = hideStackFrames(
  */
 
 /** @type {validateString} */
-const validateString: Validator<string> = hideStackFrames((value: any, name: string) => {
-  if (typeof value !== 'string')
-    throw new ERR_INVALID_ARG_TYPE(name, 'string', value);
+const validateString: Validator<string> = ObjectAssign((value: unknown, name: string): void => {
+  if (typeof value !== 'string') refuse(validateString, value, name);
+}, {
+  withoutStackTrace(value: unknown, name: string): void {
+    if (typeof value !== 'string')
+      throw new ERR_INVALID_ARG_TYPE(name, 'string', value);
+  },
 });
 
 /** @type {validateString} */
@@ -203,7 +224,9 @@ const validateStringWithoutNullBytes = hideStackFrames((value: any, name: string
  */
 
 /** @type {validateNumber} */
-const validateNumber = hideStackFrames((value: any, name: string, min: number | undefined = undefined, max?: number) => {
+const validateNumber: Validator<number, [min?: number, max?: number]> = ObjectAssign((value: unknown, name: string, min?: number, max?: number): void => {
+  if (typeof value !== 'number' || min !== undefined || max !== undefined) refuse(validateNumber, value, name, min, max);
+}, { withoutStackTrace: (value: any, name: string, min: number | undefined = undefined, max?: number): void => {
   if (typeof value !== 'number')
     throw new ERR_INVALID_ARG_TYPE(name, 'number', value);
 
@@ -214,7 +237,7 @@ const validateNumber = hideStackFrames((value: any, name: string, min: number | 
       `${min != null ? `>= ${min}` : ''}${min != null && max != null ? ' && ' : ''}${max != null ? `<= ${max}` : ''}`,
       value);
   }
-});
+} });
 
 /**
  * @callback validateOneOf
@@ -267,8 +290,10 @@ const kValidateObjectAllowObjectsAndNull = kValidateObjectAllowNullable |
  */
 
 /** @type {validateObject} */
-const validateObject: Validator<object | null, [options?: number]> = hideStackFrames(
-  (value: any, name: string, options = kValidateObjectNone) => {
+const validateObject: Validator<object | null, [options?: number]> = ObjectAssign((value: unknown, name: string, options?: number): void => {
+  if (options !== undefined || typeof value !== 'object' || value === null || ArrayIsArray(value)) refuse(validateObject, value, name, options);
+}, {
+  withoutStackTrace(value: any, name: string, options = kValidateObjectNone): void {
     if (options === kValidateObjectNone) {
       if (value === null || ArrayIsArray(value)) {
         throw new ERR_INVALID_ARG_TYPE(name, 'Object', value);
@@ -297,7 +322,8 @@ const validateObject: Validator<object | null, [options?: number]> = hideStackFr
         throw new ERR_INVALID_ARG_TYPE(name, 'Object', value);
       }
     }
-  });
+  },
+});
 
 /**
  * @callback validateDictionary - We are using the Web IDL Standard definition
@@ -486,9 +512,13 @@ const validateAbortSignal = hideStackFrames((signal: any, name: string) => {
  */
 
 /** @type {validateFunction} */
-const validateFunction: Validator<(...args: never[]) => unknown> = hideStackFrames((value: any, name: string) => {
-  if (typeof value !== 'function')
-    throw new ERR_INVALID_ARG_TYPE(name, 'Function', value);
+const validateFunction: Validator<(...args: never[]) => unknown> = ObjectAssign((value: unknown, name: string): void => {
+  if (typeof value !== 'function') refuse(validateFunction, value, name);
+}, {
+  withoutStackTrace(value: unknown, name: string): void {
+    if (typeof value !== 'function')
+      throw new ERR_INVALID_ARG_TYPE(name, 'Function', value);
+  },
 });
 
 /**

@@ -1,0 +1,18 @@
+on TypeError ERR_INVALID_ARG_TYPE The "listener" argument must be of type function. Received type number (1) [ 'at checkListener', 'at _addListener' ]
+once TypeError ERR_INVALID_ARG_TYPE The "listener" argument must be of type function. Received undefined [ 'at checkListener', 'at EventEmitter.once' ]
+off TypeError ERR_INVALID_ARG_TYPE The "listener" argument must be of type function. Received an instance of Object [ 'at checkListener', 'at EventEmitter.removeListener' ]
+on, a function fine
+getHeader TypeError ERR_INVALID_ARG_TYPE The "name" argument must be of type string. Received type number (3) [ 'at OutgoingMessage.getHeader', 'at' ]
+setTimeout of a socket TypeError ERR_INVALID_ARG_TYPE The "msecs" argument must be of type number. Received type string ('q') [ 'at getTimerDuration', 'at Socket.setStreamTimeout [as setTimeout]' ]
+setTimeout, negative RangeError ERR_OUT_OF_RANGE The value of "msecs" is out of range. It must be a non-negative finite number. Received -4 [ 'at getTimerDuration', 'at Socket.setStreamTimeout [as setTimeout]' ]
+nextTick TypeError ERR_INVALID_ARG_TYPE The "callback" argument must be of type function. Received type number (3) [ 'at process.nextTick', 'at' ]
+join TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received type number (3) [ 'at Object.join', 'at' ]
+createServer, an array TypeError ERR_INVALID_ARG_TYPE The "options" argument must be of type object. Received an instance of Array [ 'at new Server', 'at Object.createServer' ]
+createServer, a number TypeError ERR_INVALID_ARG_TYPE The "options" argument must be of type object. Received type number (1) [ 'at new Server', 'at Object.createServer' ]
+randomInt TypeError ERR_INVALID_ARG_TYPE The "callback" argument must be of type function. Received type number (3) [ 'at Object.randomInt', 'at' ]
+setMaxListeners RangeError ERR_OUT_OF_RANGE The value of "setMaxListeners" is out of range. It must be >= 0. Received -1 [ 'at EventEmitter.setMaxListeners', 'at' ]
+setMaxListeners, a string TypeError ERR_INVALID_ARG_TYPE The "setMaxListeners" argument must be of type number. Received type string ('1') [ 'at EventEmitter.setMaxListeners', 'at' ]
+setMaxListeners, NaN RangeError ERR_OUT_OF_RANGE The value of "setMaxListeners" is out of range. It must be >= 0. Received NaN [ 'at EventEmitter.setMaxListeners', 'at' ]
+execFile TypeError ERR_INVALID_ARG_TYPE The "options.cwd" property must be of type string or an instance of Buffer or URL. Received type number (1) [ 'at normalizeSpawnArguments', 'at spawn' ]
+parseArgs fine
+no frames TypeError ERR_INVALID_ARG_TYPE The "listener" argument must be of type function. Received type number (1) []
