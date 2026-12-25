@@ -1215,6 +1215,12 @@ fn secure_contexts_are_nodes() {
     fixture_agrees("tls_context", include_str!("fixtures/tls_context.txt"));
 }
 
+/// The chains of certificates that a TLS peer accepts, and the errors of the others. The expected output is Node's.
+#[test]
+fn chains_of_certificates_are_checked_as_in_node() {
+    fixture_agrees("tls_chains", include_str!("fixtures/tls_chains.txt"));
+}
+
 /// DSA keys and signatures, and RSA without padding. The expected output is Node's.
 #[test]
 fn dsa_is_nodes() {

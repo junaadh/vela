@@ -3,6 +3,7 @@
 // prelude already implements the bindings it knows; `cares_wrap` and `uv` are the
 // host-backed ones tests stub.
 
+import { addBlockedSPKIForTesting, clearBlockedSPKIsForTesting } from 'node:internal/tls/native-context';
 import fsBinding from 'vela:node/fs_binding';
 import * as fsEventWrap from 'vela:node/fs_event_wrap';
 import cares from 'vela:node/cares_wrap';
@@ -23,6 +24,7 @@ const {
   ArrayPrototypePush,
   Error,
   Map,
+  ObjectAssign,
   ObjectCreate,
   ObjectDefineProperty,
   StringPrototypeStartsWith,
@@ -67,6 +69,9 @@ function filteredInternalBinding(id: string): object {
     throw error;
   }
   if (id === 'cares_wrap') return cares;
+  if (id === 'crypto') {
+    return ObjectAssign({}, internalBinding(id), { addBlockedSPKIForTesting, clearBlockedSPKIsForTesting });
+  }
   if (id === 'uv') return uvBinding();
   if (id === 'udp_wrap') return udpWrap;
   if (id === 'fs') return fsBinding;

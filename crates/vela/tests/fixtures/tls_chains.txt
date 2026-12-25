@@ -1,0 +1,190 @@
+good
+   true null
+   true null
+   true null
+good, in any order
+   true null
+   true null
+   true null
+good, with the root
+   true null
+   true null
+   true null
+without the intermediate
+   UNABLE_TO_VERIFY_LEAF_SIGNATURE: unable to verify the first certificate; if the root CA is installed locally, try running Node.js with --use-system-ca
+   false UNABLE_TO_VERIFY_LEAF_SIGNATURE
+   false UNABLE_TO_VERIFY_LEAF_SIGNATURE
+the intermediate is trusted, not the root
+   UNABLE_TO_GET_ISSUER_CERT: unable to get issuer certificate; if the root CA is installed locally, try running Node.js with --use-system-ca
+   false UNABLE_TO_GET_ISSUER_CERT
+   false UNABLE_TO_GET_ISSUER_CERT
+a partial chain
+   true null
+   true null
+   false UNABLE_TO_GET_ISSUER_CERT
+a partial chain of one
+   true null
+   true null
+   false UNABLE_TO_VERIFY_LEAF_SIGNATURE
+trusts the leaf only
+   UNABLE_TO_VERIFY_LEAF_SIGNATURE: unable to verify the first certificate; if the root CA is installed locally, try running Node.js with --use-system-ca
+   false UNABLE_TO_VERIFY_LEAF_SIGNATURE
+   false UNABLE_TO_VERIFY_LEAF_SIGNATURE
+the root is not trusted
+   SELF_SIGNED_CERT_IN_CHAIN: self-signed certificate in certificate chain
+   false SELF_SIGNED_CERT_IN_CHAIN
+   false SELF_SIGNED_CERT_IN_CHAIN
+self-signed
+   DEPTH_ZERO_SELF_SIGNED_CERT: self-signed certificate; if the root CA is installed locally, try running Node.js with --use-system-ca
+   false DEPTH_ZERO_SELF_SIGNED_CERT
+   false DEPTH_ZERO_SELF_SIGNED_CERT
+self-signed and trusted
+   true null
+   true null
+   true null
+no CA signed it
+   INVALID_PURPOSE: unsuitable certificate purpose
+   false INVALID_PURPOSE
+   false INVALID_PURPOSE
+no basic constraints
+   INVALID_PURPOSE: unsuitable certificate purpose
+   false INVALID_PURPOSE
+   false INVALID_PURPOSE
+may not sign certificates
+   UNSPECIFIED: key usage does not include certificate signing
+   false UNSPECIFIED
+   false UNSPECIFIED
+path too long
+   PATH_LENGTH_EXCEEDED: path length constraint exceeded
+   false PATH_LENGTH_EXCEEDED
+   false PATH_LENGTH_EXCEEDED
+leaf expired
+   CERT_HAS_EXPIRED: certificate has expired
+   false CERT_HAS_EXPIRED
+   false CERT_HAS_EXPIRED
+leaf not valid yet
+   CERT_NOT_YET_VALID: certificate is not yet valid or the system clock is incorrect
+   false CERT_NOT_YET_VALID
+   false CERT_NOT_YET_VALID
+intermediate expired
+   CERT_HAS_EXPIRED: certificate has expired
+   false CERT_HAS_EXPIRED
+   false CERT_HAS_EXPIRED
+root expired
+   CERT_HAS_EXPIRED: certificate has expired
+   false CERT_HAS_EXPIRED
+   false CERT_HAS_EXPIRED
+expired and unknown
+   CERT_HAS_EXPIRED: certificate has expired
+   false CERT_HAS_EXPIRED
+   false CERT_HAS_EXPIRED
+leaf is for clients
+   INVALID_PURPOSE: unsuitable certificate purpose
+   false INVALID_PURPOSE
+   true null
+leaf is for servers
+   true null
+   true null
+   false INVALID_PURPOSE
+intermediate is for clients
+   INVALID_PURPOSE: unsuitable certificate purpose
+   false INVALID_PURPOSE
+   true null
+leaf is only for signing
+   INVALID_PURPOSE: unsuitable certificate purpose
+   false INVALID_PURPOSE
+   false INVALID_PURPOSE
+unknown critical extension
+   UNSPECIFIED: unhandled critical extension
+   false UNSPECIFIED
+   false UNSPECIFIED
+name not permitted
+   UNSPECIFIED: permitted subtree violation
+   false UNSPECIFIED
+   false UNSPECIFIED
+name permitted
+   true null
+   true null
+   true null
+name excluded
+   UNSPECIFIED: excluded subtree violation
+   false UNSPECIFIED
+   false UNSPECIFIED
+common name excluded, but no host name
+   true null
+   true null
+   true null
+common name permitted
+   true null
+   true null
+   true null
+directory name not permitted
+   UNSPECIFIED: permitted subtree violation
+   false UNSPECIFIED
+   false UNSPECIFIED
+directory name permitted
+   true null
+   true null
+   true null
+address excluded
+   UNSPECIFIED: excluded subtree violation
+   false UNSPECIFIED
+   false UNSPECIFIED
+another root of the name
+   UNABLE_TO_GET_ISSUER_CERT_LOCALLY: unable to get local issuer certificate
+   false UNABLE_TO_GET_ISSUER_CERT_LOCALLY
+   false UNABLE_TO_GET_ISSUER_CERT_LOCALLY
+another root of the name, no key ids
+   CERT_SIGNATURE_FAILURE: certificate signature failure
+   false CERT_SIGNATURE_FAILURE
+   false CERT_SIGNATURE_FAILURE
+SHA-1
+   UNSPECIFIED: CA signature digest algorithm too weak
+   false UNSPECIFIED
+   false UNSPECIFIED
+SHA-1 at level 0
+   true null
+   true null
+   true null
+a small key
+   UNSPECIFIED: CA certificate key too weak
+   false UNSPECIFIED
+   false UNSPECIFIED
+a small key at level 0
+   true null
+   true null
+   true null
+a root of X.509 v1
+   true null
+   true null
+   true null
+not revoked
+   true null
+   true null
+   true null
+revoked
+   CERT_REVOKED: certificate revoked
+   false CERT_REVOKED
+   false CERT_REVOKED
+intermediate revoked
+   CERT_REVOKED: certificate revoked
+   false CERT_REVOKED
+   false CERT_REVOKED
+no list of the intermediate
+   UNABLE_TO_GET_CRL: unable to get certificate CRL
+   false UNABLE_TO_GET_CRL
+   false UNABLE_TO_GET_CRL
+list expired
+   CRL_HAS_EXPIRED: CRL has expired
+   false CRL_HAS_EXPIRED
+   false CRL_HAS_EXPIRED
+list not valid yet
+   CRL_NOT_YET_VALID: CRL is not yet valid
+   false CRL_NOT_YET_VALID
+   false CRL_NOT_YET_VALID
+list of another key
+   CRL_SIGNATURE_FAILURE: CRL signature failure
+   false CRL_SIGNATURE_FAILURE
+   false CRL_SIGNATURE_FAILURE
+ERR_CRYPTO_OPERATION_FAILED Failed to parse CRL
+ERR_CRYPTO_OPERATION_FAILED Failed to parse CRL

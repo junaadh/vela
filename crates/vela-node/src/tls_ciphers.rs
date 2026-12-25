@@ -102,6 +102,13 @@ fn tls12(list: &str) -> Vec<&'static Traits> {
     chosen
 }
 
+/// The security level that `@SECLEVEL=n` sets, or Node's.
+pub(crate) fn security_level(list: &str) -> u8 {
+    let named = list.rsplit("@SECLEVEL=").next().filter(|rest| rest.len() < list.len());
+    let level = named.and_then(|rest| rest.bytes().next()).filter(|digit| (b'0'..=b'5').contains(digit));
+    level.map_or(crate::tls_verify::DEFAULT_LEVEL, |digit| digit - b'0')
+}
+
 /// The suites of `available` to use, best first: `tls13` lists names of TLS 1.3, and
 /// `tls12_list` is a cipher string.
 pub(crate) fn choose(tls13: &str, tls12_list: &str, available: &[SupportedCipherSuite]) -> Vec<SupportedCipherSuite> {
@@ -123,6 +130,14 @@ mod tests {
 
     fn names(list: &str) -> Vec<&'static str> {
         tls12(list).into_iter().map(|suite| suite.name).collect()
+    }
+
+    #[test]
+    fn the_last_security_level_counts() {
+        assert_eq!(super::security_level("ECDHE:!RC4"), 2);
+        assert_eq!(super::security_level("ALL@SECLEVEL=0"), 0);
+        assert_eq!(super::security_level("ALL@SECLEVEL=0:@SECLEVEL=3"), 3);
+        assert_eq!(super::security_level("ALL@SECLEVEL=x"), 2);
     }
 
     #[test]

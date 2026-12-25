@@ -7,7 +7,9 @@ import { codes } from 'node:internal/errors';
 import { X509Certificate } from 'node:internal/crypto/x509';
 import { createPrivateKey } from 'node:internal/crypto/keys';
 import { EMPTY_CA_STORE, cacheDefaultCACertificates, defaultCaPem, pemCertificates } from 'node:internal/tls/ca';
-import { parsePfx as hostParsePfx } from 'vela:node/tls';
+import { isRevocationList, parsePfx as hostParsePfx } from 'vela:node/tls';
+import { getOptionValue } from 'node:internal/options';
+import { isAnyArrayBuffer, isArrayBufferView } from 'node:internal/util/types';
 
 const {
   ArrayPrototypeJoin,
@@ -23,6 +25,8 @@ const {
 const {
   ERR_CRYPTO_OPERATION_FAILED,
   ERR_CRYPTO_UNSUPPORTED_OPERATION,
+  ERR_INVALID_ARG_TYPE,
+  ERR_OUT_OF_RANGE,
   ERR_TLS_INVALID_PROTOCOL_METHOD,
 } = codes;
 
@@ -60,6 +64,22 @@ function opensslError(library: string, reason: string, code: string, number: str
 const noCipherMatch = () =>
   opensslError('SSL routines', 'no cipher match', 'ERR_SSL_NO_CIPHER_MATCH', '0A0000B9');
 
+/** SHA-256 of public keys that no chain may hold, on top of the host's list. */
+let blockedSPKIs: string[] = [];
+
+function addBlockedSPKIForTesting(hash: unknown): void {
+  if (!isArrayBufferView(hash) && !isAnyArrayBuffer(hash)) {
+    throw new ERR_INVALID_ARG_TYPE('SPKI hash', ['ArrayBuffer', 'Buffer', 'TypedArray', 'DataView'], hash);
+  }
+  const bytes = isArrayBufferView(hash) ? Buffer.from(hash.buffer, hash.byteOffset, hash.byteLength) : Buffer.from(hash);
+  if (bytes.length !== 32) throw new ERR_OUT_OF_RANGE('SPKI hash', '32 bytes', bytes.length);
+  ArrayPrototypePush(blockedSPKIs, bytes.toString('hex'));
+}
+
+function clearBlockedSPKIsForTesting(): void {
+  blockedSPKIs = [];
+}
+
 function text(value: unknown): string {
   if (typeof value === 'string') return value;
   const view = value as ArrayBufferView;
@@ -74,6 +94,8 @@ class NativeSecureContext {
   #ciphers = '';
   #rootCerts = false;
   #addedCA: string[] = [];
+  #crls: string[] = [];
+  #partialChain = false;
   /** A certificate chain, with the key that signs for it once one is given. */
   #certs: Identity[] = [];
   /** Keys that have no certificate. */
@@ -147,7 +169,9 @@ class NativeSecureContext {
     for (let i = 0; i < found.length; i++) ArrayPrototypePush(this.#addedCA, found[i]);
   }
 
-  setAllowPartialTrustChain(): void {}
+  setAllowPartialTrustChain(): void {
+    this.#partialChain = true;
+  }
 
   setCert(cert: unknown): void {
     const chain = text(cert);
@@ -217,7 +241,15 @@ class NativeSecureContext {
     return undefined;
   }
 
-  addCRL(_crl: unknown): void {}
+  addCRL(crl: unknown): void {
+    const pem = text(crl);
+    if (!isRevocationList(pem)) {
+      const error = new ERR_CRYPTO_OPERATION_FAILED();
+      error.message = 'Failed to parse CRL';
+      throw error;
+    }
+    ArrayPrototypePush(this.#crls, pem);
+  }
 
   setSessionIdContext(_context: string): void {}
 
@@ -233,10 +265,20 @@ class NativeSecureContext {
   caPem(): string {
     const added = this.#addedCA;
     if (this.#rootCerts) {
-      if (added.length === 0) return defaultCaPem();
+      if (added.length === 0 && this.#crls.length === 0) return defaultCaPem();
       return ArrayPrototypeJoin([...cacheDefaultCACertificates(), ...added], '\n');
     }
     return added.length === 0 ? EMPTY_CA_STORE : ArrayPrototypeJoin(added, '\n');
+  }
+
+  /** How a chain is checked, beyond the trusted certificates. */
+  verification(): [crls: string, partialChain: string, systemCA: string, blockedSPKIs: string] {
+    return [
+      ArrayPrototypeJoin(this.#crls, '\n'),
+      this.#partialChain ? '1' : '0',
+      getOptionValue('--use-system-ca') ? '1' : '0',
+      ArrayPrototypeJoin(blockedSPKIs, ','),
+    ];
   }
 
   /** The certificate chains and their keys, one identity after another. */
@@ -276,4 +318,4 @@ class NativeSecureContext {
   }
 }
 
-export { NativeSecureContext, TLS1_VERSION, TLS1_1_VERSION, TLS1_2_VERSION, TLS1_3_VERSION };
+export { NativeSecureContext, addBlockedSPKIForTesting, clearBlockedSPKIsForTesting, TLS1_VERSION, TLS1_1_VERSION, TLS1_2_VERSION, TLS1_3_VERSION };

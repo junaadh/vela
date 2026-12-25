@@ -966,6 +966,7 @@ declare module 'vela:node/tls' {
   export function abortAcceptor(acceptorId: number): void;
   /** Shuts down a socket whose TLS handshake is still in `upgradeClient`. */
   export function abortHandshake(netSocketId: number): void;
+  export function isRevocationList(pem: string): boolean;
   export function parsePfx(data: Uint8Array, passphrase: string): [boolean, string, string, string, string, string];
   export function read(id: number): Promise<[number, string, Uint8Array]>;
   export function write(id: number, data: Uint8Array): Promise<[number, string]>;

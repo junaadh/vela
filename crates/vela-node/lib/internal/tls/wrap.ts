@@ -137,32 +137,31 @@ function alpnToString(val: unknown): string {
   return '';
 }
 
+/** Whether a peer that is not trusted is sent away, by what Node's `TLSSocket` makes of the options. */
+function rejectsUnauthorized(opts: TLSSocketOptions): boolean {
+  if (opts.isServer) return opts.requestCert === true && opts.rejectUnauthorized !== false;
+  return opts.rejectUnauthorized === undefined ? !getAllowUnauthorized() : opts.rejectUnauthorized !== false;
+}
+
 /** What the host's handshake takes. `context` is the socket's own, or the one SNI chose. */
 function buildTlsCfg(opts: TLSSocketOptions, context: SecureContext): string[] {
   const { certPem, keyPem } = context.context.credentials();
   const [minVersion, maxVersion] = context.context.versions();
   const servername = typeof opts.servername === 'string' ? opts.servername : '';
   const alpn = alpnToString(opts.ALPNProtocols);
-  let rejectUnauthorized: boolean;
-  if (opts.rejectUnauthorized !== undefined) {
-    rejectUnauthorized = Boolean(opts.rejectUnauthorized);
-  } else if (opts.isServer) {
-    rejectUnauthorized = opts.requestCert ? true : false;
-  } else {
-    rejectUnauthorized = !getAllowUnauthorized();
-  }
   return [
     servername,
     context.context.caPem(),
     certPem,
     keyPem,
     alpn,
-    rejectUnauthorized ? '1' : '0',
-    opts.requestCert ? '1' : '0',
+    rejectsUnauthorized(opts) ? '1' : '0',
+    opts.requestCert === true ? '1' : '0',
     minVersion,
     maxVersion,
     String(opts.path ?? opts.socketPath ?? ''),
     context.context.cipherNames(),
+    ...context.context.verification(),
   ];
 }
 
@@ -239,6 +238,7 @@ function parseClientHelloSNI(buf: Buffer): string | null | undefined {
 interface TlsMeta {
   authorized: boolean;
   authorizationError: string | null;
+  authorizationMessage: string | null;
   protocol: string;
   cipherName: string;
   standardCipherName?: string;
@@ -807,65 +807,17 @@ class TLSSocket extends NetSocket {
       this.#onHandshakeError(makeTlsError(errno, errCode, errMsg));
       return;
     }
-    if (metaJson) {
-      try {
-        const meta = JSONParse(metaJson) as TlsMeta;
-        this.authorized = Boolean(meta.authorized);
-        this.authorizationError = meta.authorizationError ?? null;
-        this.#protocol = meta.protocol || null;
-        this.#cipherName = meta.cipherName || '';
-        this.#standardCipherName = meta.standardCipherName || meta.cipherName || '';
-        this.alpnProtocol = meta.alpnProtocol ? meta.alpnProtocol : false;
-        if (meta.servername) {
-          this.servername = meta.servername;
-        }
-        if (meta.peerCertificate) {
-          this.#peerCert = normalizeLegacyCert(meta.peerCertificate);
-        }
-        if (ArrayIsArray(meta.peerCertificatesBase64)) {
-          this.#peerCertChainB64 = meta.peerCertificatesBase64;
-        }
-        if (meta.localCertificate) {
-          this.#localCert = normalizeLegacyCert(meta.localCertificate);
-        }
-        if (typeof meta.localCertificateBase64 === 'string') {
-          this.#localCertB64 = meta.localCertificateBase64;
-        }
-      } catch {
-        // Ignore metadata parse failure.
-      }
+    // Anything that throws in here leaves no connection behind.
+    let refused: Error | null;
+    try {
+      refused = this.#checkPeer(JSONParse(metaJson) as TlsMeta);
+    } catch (error) {
+      refused = error instanceof Error ? error : new Error(String(error));
     }
-
-    if (!this.#isServer && this.authorized && this.#peerCert) {
-      const checkHost =
-        typeof this.#tlsOptions.servername === 'string'
-          ? this.#tlsOptions.servername
-          : typeof this.#tlsOptions.host === 'string' && this.#tlsOptions.host.length > 0
-            ? this.#tlsOptions.host
-            : '';
-      if (checkHost) {
-        const checker =
-          typeof this.#tlsOptions.checkServerIdentity === 'function'
-            ? this.#tlsOptions.checkServerIdentity
-            : checkServerIdentity;
-        let verifyErr: Error | undefined;
-        try {
-          const res = checker(checkHost, this.getPeerCertificate(true));
-          if (res) verifyErr = res instanceof Error ? res : new Error(String(res));
-        } catch (err) {
-          verifyErr = err instanceof Error ? err : new Error(String(err));
-        }
-        if (verifyErr) {
-          this.authorized = false;
-          this.authorizationError =
-            (verifyErr as Error & { code?: string }).code || verifyErr.message;
-          if (this.#tlsOptions.rejectUnauthorized ?? !getAllowUnauthorized()) {
-            hostTlsClose(tlsId);
-            this.#onHandshakeError(verifyErr);
-            return;
-          }
-        }
-      }
+    if (refused !== null) {
+      hostTlsClose(tlsId);
+      this.#onHandshakeError(refused);
+      return;
     }
 
     this.#wrap.established(tlsId);
@@ -883,6 +835,34 @@ class TLSSocket extends NetSocket {
       this.emit('secure');
       this.emit('secureConnect');
     }
+  }
+
+  /** Takes what the handshake came to. The error is why the peer is sent away. */
+  #checkPeer(meta: TlsMeta): Error | null {
+    this.#protocol = meta.protocol || null;
+    this.#cipherName = meta.cipherName || '';
+    this.#standardCipherName = meta.standardCipherName || meta.cipherName || '';
+    this.alpnProtocol = meta.alpnProtocol ? meta.alpnProtocol : false;
+    if (meta.servername) this.servername = meta.servername;
+    if (meta.peerCertificate) this.#peerCert = normalizeLegacyCert(meta.peerCertificate);
+    if (ArrayIsArray(meta.peerCertificatesBase64)) this.#peerCertChainB64 = meta.peerCertificatesBase64;
+    if (meta.localCertificate) this.#localCert = normalizeLegacyCert(meta.localCertificate);
+    if (typeof meta.localCertificateBase64 === 'string') this.#localCertB64 = meta.localCertificateBase64;
+
+    const options = this.#tlsOptions;
+    if (this.#isServer && options.requestCert !== true) return null;
+    let error: Error & { code?: string } | null = null;
+    if (meta.authorized !== true) {
+      error = makeTlsError(0, meta.authorizationError ?? 'UNSPECIFIED', meta.authorizationMessage ?? '');
+    } else if (!this.#isServer) {
+      const host = options.servername || options.host || (options.socket as { _host?: string } | undefined)?._host ||
+        'localhost';
+      error = (options.checkServerIdentity ?? checkServerIdentity)(host, this.getPeerCertificate(true)) || null;
+    }
+    this.authorized = error === null;
+    if (error === null) return null;
+    this.authorizationError = error.code || error.message;
+    return rejectsUnauthorized(options) ? error : null;
   }
 
   getCipher(): { name: string; standardName: string; version: string } {

@@ -2,9 +2,9 @@
 //! Handshakes run on the pool. The loop owns each established connection.
 
 use crate::crypto_x509::{
-    base64_encode, check_issued, json_escape, legacy_cert_json, parse_cert_der, verify_chain_fallback,
-    verify_tls_handshake_sig,
+    base64_encode, check_issued, json_escape, legacy_cert_json, parse_cert_der, verify_tls_handshake_sig,
 };
+use crate::tls_verify::{ChainError, Purpose, TrustStore, verify_chain};
 use crate::handles::Handles;
 use crate::net::{DetachedStream, WriteWait, family_name, take_stream, uv_errno};
 use crate::{EINVAL, uv_error};
@@ -16,8 +16,8 @@ use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::server::{Accepted, Acceptor, ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
 use rustls::{
-    AlertDescription, CipherSuite, ClientConfig, ClientConnection, Connection, DigitallySignedStruct,
-    DistinguishedName, Error as TlsError, ProtocolVersion, RootCertStore, ServerConfig, ServerConnection,
+    AlertDescription, CertificateError, CipherSuite, ClientConfig, ClientConnection, Connection, DigitallySignedStruct,
+    DistinguishedName, Error as TlsError, ProtocolVersion, ServerConfig, ServerConnection,
     SignatureAlgorithm, SignatureScheme, SupportedProtocolVersion,
 };
 use std::cell::RefCell;
@@ -184,6 +184,11 @@ struct TlsCfg {
     max_version: String,
     unix_path: String,
     ciphers: String,
+    crl_pem: String,
+    partial_chain: bool,
+    system_ca: bool,
+    /// SHA-256 of public keys that Node's tests block, in hex.
+    blocked: String,
 }
 
 impl TlsCfg {
@@ -207,6 +212,10 @@ impl TlsCfg {
             max_version: get(8),
             unix_path: get(9),
             ciphers: get(10),
+            crl_pem: get(11),
+            partial_chain: get(12) == "1",
+            system_ca: get(13) == "1",
+            blocked: get(14),
         }
     }
 }
@@ -258,21 +267,33 @@ fn parse_key_pem(pem: &str) -> Result<PrivateKeyDer<'static>, String> {
     }
 }
 
-fn build_root_store(ca_pem: &str) -> Result<(RootCertStore, Vec<Vec<u8>>), String> {
-    let mut roots = RootCertStore::empty();
-    let mut raw_ders = Vec::new();
-    if ca_pem == "vela-empty-ca-store" {
-        // tls.setDefaultCACertificates([]) replaced the default roots.
-    } else if ca_pem.is_empty() {
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    } else {
-        let certs = parse_certs_pem(ca_pem)?;
-        for cert in certs {
-            raw_ders.push(cert.as_ref().to_vec());
-            let _ = roots.add(cert);
-        }
+/// The certificates, trusted roots and revocation lists a peer is checked against.
+fn trust_store(cfg: &TlsCfg) -> Result<TrustStore, String> {
+    let mut store = TrustStore {
+        partial_chain: cfg.partial_chain,
+        system_ca: cfg.system_ca,
+        level: crate::tls_ciphers::security_level(&cfg.ciphers),
+        blocked: cfg.blocked.split(',').filter(|key| !key.is_empty()).map(str::to_string).collect(),
+        crls: parse_crls_pem(&cfg.crl_pem)?,
+        ..TrustStore::default()
+    };
+    if cfg.ca_pem.is_empty() {
+        store.bundled = true;
+    } else if cfg.ca_pem != "vela-empty-ca-store" {
+        store.certificates = parse_certs_pem(&cfg.ca_pem)?.into_iter().map(|cert| cert.to_vec()).collect();
     }
-    Ok((roots, raw_ders))
+    Ok(store)
+}
+
+fn parse_crls_pem(pem: &str) -> Result<Vec<Vec<u8>>, String> {
+    let mut reader = pem.as_bytes();
+    let lists = rustls_pemfile::crls(&mut reader);
+    let lists = lists.map(|list| list.map(|der| der.to_vec())).collect::<Result<Vec<Vec<u8>>, _>>().map_err(|error| error.to_string())?;
+    if lists.iter().all(|der| crate::tls_verify::is_revocation_list(der)) {
+        Ok(lists)
+    } else {
+        Err("invalid revocation list".to_string())
+    }
 }
 
 fn format_tls_err(err: &TlsError) -> String {
@@ -284,22 +305,6 @@ fn format_tls_err(err: &TlsError) -> String {
 
 fn map_tls_error_code(err: &TlsError) -> &'static str {
     match err {
-        TlsError::InvalidCertificate(cert_err) => {
-            let s = format!("{cert_err:?}");
-            if s.contains("Expired") {
-                "CERT_HAS_EXPIRED"
-            } else if s.contains("NotValidYet") {
-                "CERT_NOT_YET_VALID"
-            } else if s.contains("NotValidForName") {
-                "ERR_TLS_CERT_ALTNAME_INVALID"
-            } else if s.contains("UnknownIssuer") || s.contains("UnsupportedCertVersion") {
-                "UNABLE_TO_VERIFY_LEAF_SIGNATURE"
-            } else if s.contains("SelfSigned") {
-                "DEPTH_ZERO_SELF_SIGNED_CERT"
-            } else {
-                "ERR_TLS_CERT_VALIDATION_FAILED"
-            }
-        }
         TlsError::AlertReceived(AlertDescription::HandshakeFailure) => {
             "ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE"
         }
@@ -327,169 +332,76 @@ fn map_tls_error_code(err: &TlsError) -> &'static str {
     }
 }
 
-fn map_cert_error_code(err: &TlsError, end_entity_der: &[u8]) -> &'static str {
-    let base = map_tls_error_code(err);
-    if matches!(
-        base,
-        "UNABLE_TO_VERIFY_LEAF_SIGNATURE" | "ERR_TLS_CERT_VALIDATION_FAILED"
-    ) && let Ok(c) = parse_cert_der(end_entity_der)
-        && c.subject_raw == c.issuer_raw
-    {
-        return "DEPTH_ZERO_SELF_SIGNED_CERT";
+/// `webpki` does not read every certificate that OpenSSL does, X.509 v1 for one: `ring` checks
+/// a signature by the key of such a one, of a scheme that was offered. `error` stands otherwise.
+fn verify_old_signature(
+    error: TlsError,
+    message: &[u8],
+    cert: &CertificateDer<'_>,
+    dss: &DigitallySignedStruct,
+) -> Result<HandshakeSignatureValid, TlsError> {
+    let offered = default_provider().signature_verification_algorithms.supported_schemes();
+    let was_checked = matches!(error, TlsError::InvalidCertificate(CertificateError::BadSignature));
+    if !was_checked && offered.contains(&dss.scheme) && verify_tls_handshake_sig(cert, dss.scheme, message, dss.signature()) {
+        Ok(HandshakeSignatureValid::assertion())
+    } else {
+        Err(error)
     }
-    base
 }
 
-fn match_cn_hostname(hostname: &str, pattern: &str) -> bool {
-    let host = hostname.to_ascii_lowercase();
-    let pat = pattern.to_ascii_lowercase();
-    if host == pat {
-        return true;
-    }
-    if let Some(rest) = pat.strip_prefix("*.")
-        && let Some(dot) = host.find('.')
-    {
-        return &host[dot + 1..] == rest;
-    }
-    false
+/// Checks a peer's chain by OpenSSL's rules, and keeps in `auth_error` what the socket ends the
+/// connection for: a server's handshake goes on whatever comes of it, as in Node.
+#[derive(Debug)]
+struct PeerVerifier {
+    store: TrustStore,
+    /// Who may sign for a client, as told to it.
+    hints: Vec<DistinguishedName>,
+    reject_unauthorized: bool,
+    auth_error: OnceLock<ChainError>,
 }
 
-fn cert_matches_cn_without_san(der: &[u8], server_name: &ServerName<'_>) -> bool {
-    let target = match server_name {
-        ServerName::DnsName(d) => d.as_ref().to_string(),
-        ServerName::IpAddress(ip) => std::net::IpAddr::from(*ip).to_string(),
-        _ => return false,
-    };
-    let Ok((_, cert)) = x509_parser::parse_x509_certificate(der) else {
-        return false;
-    };
-    if let Ok(Some(san)) = cert.subject_alternative_name()
-        && !san.value.general_names.is_empty()
-    {
-        return false;
+impl PeerVerifier {
+    fn new(store: TrustStore, reject_unauthorized: bool) -> Arc<Self> {
+        let name = |der: &Vec<u8>| parse_cert_der(der).ok().map(|cert| DistinguishedName::from(cert.subject_raw.to_vec()));
+        let hints = store.certificates.iter().filter_map(name).collect();
+        Arc::new(Self { store, hints, reject_unauthorized, auth_error: OnceLock::new() })
     }
-    for cn in cert.subject().iter_common_name() {
-        if let Ok(cn_str) = cn.as_str()
-            && match_cn_hostname(&target, cn_str)
-        {
-            return true;
+
+    fn verify(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        purpose: Purpose,
+        now: UnixTime,
+    ) {
+        let chain: Vec<CertificateDer<'_>> = std::iter::once(end_entity).chain(intermediates).cloned().collect();
+        if let Err(error) = verify_chain(&chain, &self.store, purpose, now) {
+            let _ = self.auth_error.set(error);
         }
     }
-    false
-}
 
-fn server_name_to_string(server_name: &ServerName<'_>) -> String {
-    match server_name {
-        ServerName::DnsName(d) => d.as_ref().to_string(),
-        ServerName::IpAddress(ip) => std::net::IpAddr::from(*ip).to_string(),
-        _ => String::new(),
+    /// What is wrong with the peer. One without a certificate is not trusted either.
+    fn error(&self, conn: &Connection) -> Option<ChainError> {
+        let has_certificate = conn.peer_certificates().is_some_and(|certs| !certs.is_empty());
+        if has_certificate { self.auth_error.get().copied() } else { Some(ChainError::NoCertificate) }
     }
 }
 
-#[derive(Debug)]
-struct TrackingServerVerifier {
-    inner: Option<Arc<dyn ServerCertVerifier>>,
-    ca_ders: Vec<Vec<u8>>,
-    reject_unauthorized: bool,
-    auth_error: OnceLock<String>,
-}
-
-impl ServerCertVerifier for TrackingServerVerifier {
+impl ServerCertVerifier for PeerVerifier {
+    // The host's name is for `options.checkServerIdentity`.
     fn verify_server_cert(
         &self,
         end_entity: &CertificateDer<'_>,
         intermediates: &[CertificateDer<'_>],
-        server_name: &ServerName<'_>,
-        ocsp_response: &[u8],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
         now: UnixTime,
     ) -> Result<ServerCertVerified, TlsError> {
-        if let Some(inner) = &self.inner {
-            match inner.verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now)
-            {
-                Ok(v) => {
-                    return Ok(v);
-                }
-                Err(e) => {
-                    let is_name_err = matches!(
-                        &e,
-                        TlsError::InvalidCertificate(
-                            rustls::CertificateError::NotValidForName
-                                | rustls::CertificateError::NotValidForNameContext { .. }
-                        )
-                    );
-                    if is_name_err {
-                        // Chain & dates passed webpki; hostname validation is delegated to Node's
-                        // JS `options.checkServerIdentity(servername, peerCert)`.
-                        let _ = cert_matches_cn_without_san(end_entity.as_ref(), server_name);
-                        return Ok(ServerCertVerified::assertion());
-                    }
-
-                    // Fallback verifier handles X.509 v1 certs & CAs (e.g. Node test fixtures agent2/agent3/ca2).
-                    if !self.ca_ders.is_empty() {
-                        let inter_vecs: Vec<Vec<u8>> =
-                            intermediates.iter().map(|c| c.as_ref().to_vec()).collect();
-                        let _ = server_name_to_string(server_name);
-                        match verify_chain_fallback(
-                            end_entity.as_ref(),
-                            &inter_vecs,
-                            &self.ca_ders,
-                            now.as_secs() as i64,
-                            None,
-                        ) {
-                            Ok(()) => {
-                                return Ok(ServerCertVerified::assertion());
-                            }
-                            Err(fallback_code) => {
-                                let _ = self.auth_error.set(fallback_code.to_string());
-                                if self.reject_unauthorized {
-                                    return Err(e);
-                                }
-                                return Ok(ServerCertVerified::assertion());
-                            }
-                        }
-                    }
-
-                    let code = map_cert_error_code(&e, end_entity.as_ref()).to_string();
-                    let _ = self.auth_error.set(code);
-                    if self.reject_unauthorized {
-                        return Err(e);
-                    }
-                    return Ok(ServerCertVerified::assertion());
-                }
-            }
-        }
-        // No webpki root store built (e.g., all provided CAs were X.509 v1 and rejected by RootCertStore::add).
-        if !self.ca_ders.is_empty() {
-            let inter_vecs: Vec<Vec<u8>> =
-                intermediates.iter().map(|c| c.as_ref().to_vec()).collect();
-            match verify_chain_fallback(
-                end_entity.as_ref(),
-                &inter_vecs,
-                &self.ca_ders,
-                now.as_secs() as i64,
-                None,
-            ) {
-                Ok(()) => {
-                    return Ok(ServerCertVerified::assertion());
-                }
-                Err(code) => {
-                    let _ = self.auth_error.set(code.to_string());
-                    if self.reject_unauthorized {
-                        return Err(TlsError::InvalidCertificate(
-                            rustls::CertificateError::UnknownIssuer,
-                        ));
-                    }
-                    return Ok(ServerCertVerified::assertion());
-                }
-            }
-        }
-        let _ = self.auth_error.set("UNABLE_TO_VERIFY_LEAF_SIGNATURE".to_string());
-        if self.reject_unauthorized {
-            Err(TlsError::InvalidCertificate(
-                rustls::CertificateError::UnknownIssuer,
-            ))
-        } else {
-            Ok(ServerCertVerified::assertion())
+        self.verify(end_entity, intermediates, Purpose::Server, now);
+        // The server is not to think that there is a connection.
+        match self.auth_error.get() {
+            Some(error) if self.reject_unauthorized => Err(TlsError::General(error.message(self.store.system_ca))),
+            _ => Ok(ServerCertVerified::assertion()),
         }
     }
 
@@ -499,21 +411,9 @@ impl ServerCertVerifier for TrackingServerVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, TlsError> {
-        match rustls::crypto::verify_tls12_signature(
-            message,
-            cert,
-            dss,
-            &default_provider().signature_verification_algorithms,
-        ) {
-            Ok(v) => Ok(v),
-            Err(e) => {
-                if verify_tls_handshake_sig(cert.as_ref(), dss.scheme, message, dss.signature()) {
-                    Ok(HandshakeSignatureValid::assertion())
-                } else {
-                    Err(e)
-                }
-            }
-        }
+        let algorithms = default_provider().signature_verification_algorithms;
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &algorithms)
+            .or_else(|error| verify_old_signature(error, message, cert, dss))
     }
 
     fn verify_tls13_signature(
@@ -522,21 +422,16 @@ impl ServerCertVerifier for TrackingServerVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, TlsError> {
-        match rustls::crypto::verify_tls13_signature(
-            message,
-            cert,
-            dss,
-            &default_provider().signature_verification_algorithms,
-        ) {
-            Ok(v) => Ok(v),
-            Err(e) => {
-                if verify_tls_handshake_sig(cert.as_ref(), dss.scheme, message, dss.signature()) {
-                    Ok(HandshakeSignatureValid::assertion())
-                } else {
-                    Err(e)
-                }
+        let algorithms = default_provider().signature_verification_algorithms;
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &algorithms).or_else(|error| {
+            // TLS 1.3 has no PKCS #1 v1.5.
+            match dss.scheme {
+                SignatureScheme::RSA_PKCS1_SHA256
+                | SignatureScheme::RSA_PKCS1_SHA384
+                | SignatureScheme::RSA_PKCS1_SHA512 => Err(error),
+                _ => verify_old_signature(error, message, cert, dss),
             }
-        }
+        })
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
@@ -546,15 +441,7 @@ impl ServerCertVerifier for TrackingServerVerifier {
     }
 }
 
-#[derive(Debug)]
-struct TrackingClientVerifier {
-    inner: Option<Arc<dyn ClientCertVerifier>>,
-    ca_ders: Vec<Vec<u8>>,
-    reject_unauthorized: bool,
-    auth_error: OnceLock<String>,
-}
-
-impl ClientCertVerifier for TrackingClientVerifier {
+impl ClientCertVerifier for PeerVerifier {
     fn offer_client_auth(&self) -> bool {
         true
     }
@@ -564,10 +451,7 @@ impl ClientCertVerifier for TrackingClientVerifier {
     }
 
     fn root_hint_subjects(&self) -> &[DistinguishedName] {
-        match &self.inner {
-            Some(inner) => inner.root_hint_subjects(),
-            None => &[],
-        }
+        &self.hints
     }
 
     fn verify_client_cert(
@@ -576,75 +460,8 @@ impl ClientCertVerifier for TrackingClientVerifier {
         intermediates: &[CertificateDer<'_>],
         now: UnixTime,
     ) -> Result<ClientCertVerified, TlsError> {
-        if let Some(inner) = &self.inner {
-            match inner.verify_client_cert(end_entity, intermediates, now) {
-                Ok(v) => {
-                    return Ok(v);
-                }
-                Err(e) => {
-                    if !self.ca_ders.is_empty() {
-                        let inter_vecs: Vec<Vec<u8>> =
-                            intermediates.iter().map(|c| c.as_ref().to_vec()).collect();
-                        match verify_chain_fallback(
-                            end_entity.as_ref(),
-                            &inter_vecs,
-                            &self.ca_ders,
-                            now.as_secs() as i64,
-                            None,
-                        ) {
-                            Ok(()) => {
-                                return Ok(ClientCertVerified::assertion());
-                            }
-                            Err(fallback_code) => {
-                                let _ = self.auth_error.set(fallback_code.to_string());
-                                if self.reject_unauthorized {
-                                    return Err(e);
-                                }
-                                return Ok(ClientCertVerified::assertion());
-                            }
-                        }
-                    }
-                    let code = map_cert_error_code(&e, end_entity.as_ref()).to_string();
-                    let _ = self.auth_error.set(code);
-                    if self.reject_unauthorized {
-                        return Err(e);
-                    }
-                    return Ok(ClientCertVerified::assertion());
-                }
-            }
-        }
-        if !self.ca_ders.is_empty() {
-            let inter_vecs: Vec<Vec<u8>> =
-                intermediates.iter().map(|c| c.as_ref().to_vec()).collect();
-            match verify_chain_fallback(
-                end_entity.as_ref(),
-                &inter_vecs,
-                &self.ca_ders,
-                now.as_secs() as i64,
-                None,
-            ) {
-                Ok(()) => {
-                    return Ok(ClientCertVerified::assertion());
-                }
-                Err(code) => {
-                    let _ = self.auth_error.set(code.to_string());
-                    if self.reject_unauthorized {
-                        return Err(TlsError::InvalidCertificate(
-                            rustls::CertificateError::UnknownIssuer,
-                        ));
-                    }
-                    return Ok(ClientCertVerified::assertion());
-                }
-            }
-        }
-        let _ = self.auth_error.set("UNABLE_TO_VERIFY_LEAF_SIGNATURE".to_string());
-        if self.reject_unauthorized {
-            Err(TlsError::InvalidCertificate(
-                rustls::CertificateError::UnknownIssuer,
-            ))
-        } else {
-            Ok(ClientCertVerified::assertion())
-        }
+        self.verify(end_entity, intermediates, Purpose::Client, now);
+        Ok(ClientCertVerified::assertion())
     }
 
     fn verify_tls12_signature(
@@ -653,21 +470,9 @@ impl ClientCertVerifier for TrackingClientVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, TlsError> {
-        match rustls::crypto::verify_tls12_signature(
-            message,
-            cert,
-            dss,
-            &default_provider().signature_verification_algorithms,
-        ) {
-            Ok(v) => Ok(v),
-            Err(e) => {
-                if verify_tls_handshake_sig(cert.as_ref(), dss.scheme, message, dss.signature()) {
-                    Ok(HandshakeSignatureValid::assertion())
-                } else {
-                    Err(e)
-                }
-            }
-        }
+        let algorithms = default_provider().signature_verification_algorithms;
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &algorithms)
+            .or_else(|error| verify_old_signature(error, message, cert, dss))
     }
 
     fn verify_tls13_signature(
@@ -676,21 +481,16 @@ impl ClientCertVerifier for TrackingClientVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, TlsError> {
-        match rustls::crypto::verify_tls13_signature(
-            message,
-            cert,
-            dss,
-            &default_provider().signature_verification_algorithms,
-        ) {
-            Ok(v) => Ok(v),
-            Err(e) => {
-                if verify_tls_handshake_sig(cert.as_ref(), dss.scheme, message, dss.signature()) {
-                    Ok(HandshakeSignatureValid::assertion())
-                } else {
-                    Err(e)
-                }
+        let algorithms = default_provider().signature_verification_algorithms;
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &algorithms).or_else(|error| {
+            // TLS 1.3 has no PKCS #1 v1.5.
+            match dss.scheme {
+                SignatureScheme::RSA_PKCS1_SHA256
+                | SignatureScheme::RSA_PKCS1_SHA384
+                | SignatureScheme::RSA_PKCS1_SHA512 => Err(error),
+                _ => verify_old_signature(error, message, cert, dss),
             }
-        }
+        })
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
@@ -862,11 +662,12 @@ fn protocol_name(ver: Option<ProtocolVersion>) -> &'static str {
 fn build_meta_json(
     conn: &Connection,
     stream: &RawStream,
-    authorized: bool,
-    auth_error: Option<&str>,
+    verifier: Option<&PeerVerifier>,
     local_cert_der: Option<&[u8]>,
-    ca_ders: &[Vec<u8>],
 ) -> String {
+    let auth_error = verifier.and_then(|verifier| verifier.error(conn));
+    let authorized = verifier.is_some() && auth_error.is_none();
+    let ca_ders = verifier.map_or(&[][..], |verifier| &verifier.store.certificates);
     let proto = protocol_name(conn.protocol_version());
     let cipher = conn
         .negotiated_cipher_suite()
@@ -928,15 +729,17 @@ fn build_meta_json(
     let local_cert_b64 = local_cert_der
         .map(|d| json_escape(&base64_encode(d)))
         .unwrap_or_else(|| "null".to_string());
-    let auth_err_json = match auth_error {
-        Some(e) => json_escape(e),
-        None => "null".to_string(),
+    let system_ca = verifier.is_some_and(|verifier| verifier.store.system_ca);
+    let (auth_err_json, auth_message_json) = match auth_error {
+        Some(error) => (json_escape(error.code()), json_escape(&error.message(system_ca))),
+        None => ("null".to_string(), "null".to_string()),
     };
     format!(
         concat!(
             "{{",
             "\"authorized\":{},",
             "\"authorizationError\":{},",
+            "\"authorizationMessage\":{},",
             "\"protocol\":{},",
             "\"cipherName\":{},",
             "\"standardCipherName\":{},",
@@ -956,6 +759,7 @@ fn build_meta_json(
         ),
         authorized,
         auth_err_json,
+        auth_message_json,
         json_escape(proto),
         json_escape(&cipher),
         json_escape(&standard_cipher),
@@ -1033,24 +837,10 @@ fn register_tls(result: Handshake) -> TlsOpenResult {
 
 fn do_client_handshake(mut stream: RawStream, host_fallback: &str, cfg: TlsCfg) -> Handshake {
     let provider = Arc::new(provider_for_ciphers(&cfg.ciphers));
-    let (roots, ca_ders) = match build_root_store(&cfg.ca_pem) {
-        Ok(r) => r,
+    let verifier = match trust_store(&cfg) {
+        Ok(store) => PeerVerifier::new(store, cfg.reject_unauthorized),
         Err(e) => return Err(err_open(0.0, "ERR_TLS_INVALID_CA", &e)),
     };
-    let inner_verifier: Option<Arc<dyn ServerCertVerifier>> = if roots.is_empty() {
-        None
-    } else {
-        rustls::client::WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone())
-            .build()
-            .ok()
-            .map(|v| v as Arc<dyn ServerCertVerifier>)
-    };
-    let verifier = Arc::new(TrackingServerVerifier {
-        inner: inner_verifier,
-        ca_ders: ca_ders.clone(),
-        reject_unauthorized: cfg.reject_unauthorized,
-        auth_error: OnceLock::new(),
-    });
     let versions = protocol_versions(&cfg.min_version, &cfg.max_version);
     let builder = match ClientConfig::builder_with_provider(provider.clone()).with_protocol_versions(&versions) {
         Ok(b) => b.dangerous().with_custom_certificate_verifier(verifier.clone()),
@@ -1108,19 +898,10 @@ fn do_client_handshake(mut stream: RawStream, host_fallback: &str, cfg: TlsCfg) 
     };
     let mut conn = Connection::Client(client_conn);
     if let Err(e) = complete_handshake(&mut conn, &mut stream) {
-        let code = map_tls_error_code(&e);
+        let code = verifier.auth_error.get().map_or_else(|| map_tls_error_code(&e), |error| error.code());
         return Err(err_open(0.0, code, &format_tls_err(&e)));
     }
-    let err_opt = verifier.auth_error.get();
-    let authorized = err_opt.is_none();
-    let meta = build_meta_json(
-        &conn,
-        &stream,
-        authorized,
-        err_opt.map(String::as_str),
-        local_cert_der.as_deref(),
-        &ca_ders,
-    );
+    let meta = build_meta_json(&conn, &stream, Some(&verifier), local_cert_der.as_deref());
     Ok((TlsConn { conn, stream, write_wait: WriteWait::default() }, meta))
 }
 
@@ -1129,9 +910,8 @@ fn build_server_config(
 ) -> Result<
     (
         ServerConfig,
-        Option<Arc<TrackingClientVerifier>>,
+        Option<Arc<PeerVerifier>>,
         Arc<MultiCertResolver>,
-        Vec<Vec<u8>>,
     ),
     (String, String),
 > {
@@ -1141,25 +921,10 @@ fn build_server_config(
     let builder = ServerConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&versions)
         .map_err(|e| ("ERR_TLS_INVALID_PROTOCOL_VERSION".to_string(), e.to_string()))?;
-    let mut server_ca_ders = Vec::new();
     let mut client_verifier = None;
     let builder_with_auth = if cfg.request_cert {
-        let (roots, ca_ders) = build_root_store(&cfg.ca_pem).map_err(|e| ("ERR_TLS_INVALID_CA".to_string(), e))?;
-        server_ca_ders = ca_ders.clone();
-        let inner: Option<Arc<dyn ClientCertVerifier>> = if roots.is_empty() {
-            None
-        } else {
-            rustls::server::WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider)
-                .allow_unauthenticated()
-                .build()
-                .ok()
-        };
-        let verifier = Arc::new(TrackingClientVerifier {
-            inner,
-            ca_ders,
-            reject_unauthorized: cfg.reject_unauthorized,
-            auth_error: OnceLock::new(),
-        });
+        let store = trust_store(cfg).map_err(|e| ("ERR_TLS_INVALID_CA".to_string(), e))?;
+        let verifier = PeerVerifier::new(store, cfg.reject_unauthorized);
         client_verifier = Some(verifier.clone());
         builder.with_client_cert_verifier(verifier)
     } else {
@@ -1173,7 +938,7 @@ fn build_server_config(
     if !cfg.alpn.is_empty() {
         server_cfg.alpn_protocols = cfg.alpn.clone();
     }
-    Ok((server_cfg, client_verifier, resolver, server_ca_ders))
+    Ok((server_cfg, client_verifier, resolver))
 }
 
 fn send_handshake_failure_alert(stream: &mut RawStream) {
@@ -1185,7 +950,7 @@ fn send_handshake_failure_alert(stream: &mut RawStream) {
 }
 
 fn do_server_handshake(mut stream: RawStream, cfg: TlsCfg) -> Handshake {
-    let (server_cfg, client_verifier, resolver, ca_ders) = match build_server_config(&cfg) {
+    let (server_cfg, client_verifier, resolver) = match build_server_config(&cfg) {
         Ok(x) => x,
         Err((code, msg)) => {
             if code == "ERR_SSL_NO_CERTIFICATE_SET" {
@@ -1203,24 +968,7 @@ fn do_server_handshake(mut stream: RawStream, cfg: TlsCfg) -> Handshake {
         let code = map_tls_error_code(&e);
         return Err(err_open(0.0, code, &format_tls_err(&e)));
     }
-    let has_peer_cert = conn.peer_certificates().is_some_and(|c| !c.is_empty());
-    let err_opt = client_verifier
-        .as_ref()
-        .and_then(|v| v.auth_error.get());
-    let authorized = if cfg.request_cert {
-        has_peer_cert && err_opt.is_none()
-    } else {
-        false
-    };
-    let local_cert = resolver.selected_leaf();
-    let meta = build_meta_json(
-        &conn,
-        &stream,
-        authorized,
-        err_opt.map(String::as_str),
-        local_cert,
-        &ca_ders,
-    );
+    let meta = build_meta_json(&conn, &stream, client_verifier.as_deref(), resolver.selected_leaf());
     Ok((TlsConn { conn, stream, write_wait: WriteWait::default() }, meta))
 }
 
@@ -1269,7 +1017,7 @@ fn do_finish_server(pending: Option<PendingAcceptor>, cfg: TlsCfg) -> Handshake 
     let Some(PendingAcceptor { accepted, mut stream, .. }) = pending else {
         return Err(err_open(0.0, "ERR_SOCKET_CLOSED", "TLS acceptor already closed"));
     };
-    let (server_cfg, client_verifier, resolver, ca_ders) = match build_server_config(&cfg) {
+    let (server_cfg, client_verifier, resolver) = match build_server_config(&cfg) {
         Ok(x) => x,
         Err((code, msg)) => {
             if code == "ERR_SSL_NO_CERTIFICATE_SET" {
@@ -1292,24 +1040,7 @@ fn do_finish_server(pending: Option<PendingAcceptor>, cfg: TlsCfg) -> Handshake 
         let code = map_tls_error_code(&e);
         return Err(err_open(0.0, code, &format_tls_err(&e)));
     }
-    let has_peer_cert = conn.peer_certificates().is_some_and(|c| !c.is_empty());
-    let err_opt = client_verifier
-        .as_ref()
-        .and_then(|v| v.auth_error.get());
-    let authorized = if cfg.request_cert {
-        has_peer_cert && err_opt.is_none()
-    } else {
-        false
-    };
-    let local_cert = resolver.selected_leaf();
-    let meta = build_meta_json(
-        &conn,
-        &stream,
-        authorized,
-        err_opt.map(String::as_str),
-        local_cert,
-        &ca_ders,
-    );
+    let meta = build_meta_json(&conn, &stream, client_verifier.as_deref(), resolver.selected_leaf());
     Ok((TlsConn { conn, stream, write_wait: WriteWait::default() }, meta))
 }
 
@@ -1679,6 +1410,11 @@ pub(crate) fn install(registry: &mut Registry) {
                     let _ = tc.stream.shutdown(Shutdown::Both);
                     reactor::cancel(fd);
                 }
+            })
+        })
+        .and_then(|module| {
+            module.function("isRevocationList", |_: &mut Cx, pem: String| -> bool {
+                parse_crls_pem(&pem).is_ok_and(|lists| !lists.is_empty())
             })
         })
         .and_then(|module| {

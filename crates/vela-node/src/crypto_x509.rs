@@ -1,6 +1,7 @@
 //! Pure safe Rust X.509 certificate & asymmetric key parsing, inspection, and verification
 //! backing `crypto.X509Certificate`, `KeyObject`, and `node:tls` certificate helpers.
 
+use crate::crypto::HashAlg;
 use crate::crypto_ec::{Curve, PointForm};
 use std::net::IpAddr;
 
@@ -991,6 +992,8 @@ pub(crate) struct ParsedCert<'a> {
     pub(crate) has_basic_constraints: bool,
     pub(crate) sig_alg_oid: String,
     pub(crate) sig_alg_params: &'a [u8],
+    /// Whether the algorithm outside is the one that was signed.
+    pub(crate) sig_algs_agree: bool,
     pub(crate) sig_value: &'a [u8],
 }
 
@@ -1041,7 +1044,7 @@ pub(crate) fn parse_cert_der(der: &[u8]) -> Result<ParsedCert<'_>, String> {
     };
     tbs = rest;
     // signature AlgorithmIdentifier
-    let (0x30, _, _, rest) = parse_tlv(tbs).ok_or("Invalid tbs.signature")? else {
+    let (0x30, _, tbs_sig_alg_seq, rest) = parse_tlv(tbs).ok_or("Invalid tbs.signature")? else {
         return Err("Invalid tbs.signature tag".to_string());
     };
     tbs = rest;
@@ -1156,6 +1159,7 @@ pub(crate) fn parse_cert_der(der: &[u8]) -> Result<ParsedCert<'_>, String> {
         has_basic_constraints,
         sig_alg_oid,
         sig_alg_params,
+        sig_algs_agree: tbs_sig_alg_seq == sig_alg_seq,
         sig_value,
     })
 }
@@ -1410,11 +1414,9 @@ pub(crate) fn legacy_cert_json(der: &[u8]) -> Result<String, String> {
 // Cryptographic verification using `ring`
 // ---------------------------------------------------------------------------
 
-fn parse_pss_hash_oid(params: &[u8]) -> Option<String> {
+/// The hash that the content of `RSASSA-PSS-params` names.
+fn parse_pss_hash_oid(mut content: &[u8]) -> Option<String> {
     // RSASSA-PSS-params ::= SEQUENCE { [0] hashAlgorithm AlgorithmIdentifier DEFAULT sha1 ... }
-    let (0x30, _, mut content, _) = parse_tlv(params)? else {
-        return None;
-    };
     while !content.is_empty() {
         let (tag, _, inner, rest) = parse_tlv(content)?;
         content = rest;
@@ -1436,6 +1438,19 @@ pub(crate) fn verify_cert_signature_with_spki(cert_der: &[u8], spki_der: &[u8]) 
     let Ok(cert) = parse_cert_der(cert_der) else {
         return false;
     };
+    let params = parse_tlv(cert.sig_alg_params).map(|(tag, _, content, _)| (u32::from(tag) & 0x1f, content));
+    cert.sig_algs_agree && verify_signature(spki_der, &cert.sig_alg_oid, params, cert.tbs_raw, cert.sig_value)
+}
+
+/// Whether `signature`, of the algorithm `oid` with the parameters (tag, content), is that
+/// of `message` by the key `spki_der`: for certificates and revocation lists.
+pub(crate) fn verify_signature(
+    spki_der: &[u8],
+    oid: &str,
+    params: Option<(u32, &[u8])>,
+    message: &[u8],
+    signature: &[u8],
+) -> bool {
     let Some(spki) = parse_spki(spki_der) else {
         return false;
     };
@@ -1443,7 +1458,23 @@ pub(crate) fn verify_cert_signature_with_spki(cert_der: &[u8], spki_der: &[u8]) 
         return false;
     }
 
-    let alg: &'static dyn ring::signature::VerificationAlgorithm = match cert.sig_alg_oid.as_str() {
+    let ecdsa_hash = match oid {
+        "1.2.840.10045.4.1" => Some(HashAlg::Sha1),
+        "1.2.840.10045.4.3.1" => Some(HashAlg::Sha224),
+        "1.2.840.10045.4.3.2" => Some(HashAlg::Sha256),
+        "1.2.840.10045.4.3.3" => Some(HashAlg::Sha384),
+        "1.2.840.10045.4.3.4" => Some(HashAlg::Sha512),
+        _ => None,
+    };
+    if let Some(hash) = ecdsa_hash {
+        let curve = spki.param_oid.as_deref().and_then(Curve::from_oid).filter(|_| spki.alg_oid == "1.2.840.10045.2.1");
+        return curve.is_some_and(|curve| {
+            crate::crypto_ec::signature_from_der(curve, signature)
+                .is_some_and(|numbers| curve.verify(&spki.bitstring_bytes, &hash.digest(message), &numbers))
+        });
+    }
+
+    let alg: &'static dyn ring::signature::VerificationAlgorithm = match oid {
         "1.2.840.113549.1.1.5" => {
             if spki.alg_oid != "1.2.840.113549.1.1.1" {
                 return false;
@@ -1472,30 +1503,10 @@ pub(crate) fn verify_cert_signature_with_spki(cert_der: &[u8], spki_der: &[u8]) 
             if spki.alg_oid != "1.2.840.113549.1.1.1" && spki.alg_oid != "1.2.840.113549.1.1.10" {
                 return false;
             }
-            match parse_pss_hash_oid(cert.sig_alg_params).as_deref() {
+            match params.and_then(|(tag, content)| (tag == 0x10).then(|| parse_pss_hash_oid(content))?).as_deref() {
                 Some("2.16.840.1.101.3.4.2.1") => &ring::signature::RSA_PSS_2048_8192_SHA256,
                 Some("2.16.840.1.101.3.4.2.2") => &ring::signature::RSA_PSS_2048_8192_SHA384,
                 Some("2.16.840.1.101.3.4.2.3") => &ring::signature::RSA_PSS_2048_8192_SHA512,
-                _ => return false,
-            }
-        }
-        "1.2.840.10045.4.3.2" => {
-            if spki.alg_oid != "1.2.840.10045.2.1" {
-                return false;
-            }
-            match spki.param_oid.as_deref() {
-                Some("1.2.840.10045.3.1.7") => &ring::signature::ECDSA_P256_SHA256_ASN1,
-                Some("1.3.132.0.34") => &ring::signature::ECDSA_P384_SHA256_ASN1,
-                _ => return false,
-            }
-        }
-        "1.2.840.10045.4.3.3" => {
-            if spki.alg_oid != "1.2.840.10045.2.1" {
-                return false;
-            }
-            match spki.param_oid.as_deref() {
-                Some("1.2.840.10045.3.1.7") => &ring::signature::ECDSA_P256_SHA384_ASN1,
-                Some("1.3.132.0.34") => &ring::signature::ECDSA_P384_SHA384_ASN1,
                 _ => return false,
             }
         }
@@ -1509,7 +1520,7 @@ pub(crate) fn verify_cert_signature_with_spki(cert_der: &[u8], spki_der: &[u8]) 
     };
 
     let pub_key = ring::signature::UnparsedPublicKey::new(alg, &spki.bitstring_bytes);
-    pub_key.verify(cert.tbs_raw, cert.sig_value).is_ok()
+    pub_key.verify(message, signature).is_ok()
 }
 
 /// Verify a TLS 1.2/1.3 handshake signature against a certificate (supports X.509 v1 certs!).
@@ -1562,105 +1573,6 @@ pub(crate) fn check_issued(cert_der: &[u8], issuer_der: &[u8]) -> bool {
         return false;
     }
     verify_cert_signature_with_spki(cert_der, issuer.spki_raw)
-}
-
-/// Fallback X.509 chain verification (handles X.509 v1 certs & CAs that `webpki` rejects).
-/// Returns `Ok(())` on success or `Err(node_error_code)` on failure.
-pub(crate) fn verify_chain_fallback(
-    end_entity: &[u8],
-    intermediates: &[Vec<u8>],
-    trust_anchors: &[Vec<u8>],
-    now_secs: i64,
-    server_hostname: Option<&str>,
-) -> Result<(), &'static str> {
-    let Ok(leaf) = parse_cert_der(end_entity) else {
-        return Err("ERR_TLS_CERT_VALIDATION_FAILED");
-    };
-    let now_ms = now_secs * 1000;
-    if let Some(nb) = leaf.valid_from.unix_ms
-        && now_ms < nb
-    {
-        return Err("CERT_NOT_YET_VALID");
-    }
-    if let Some(na) = leaf.valid_to.unix_ms
-        && now_ms > na
-    {
-        return Err("CERT_HAS_EXPIRED");
-    }
-
-    // Build chain up to a trust anchor (max depth 10).
-    let mut current_der = end_entity;
-    let mut trusted = false;
-    for _depth in 0..10 {
-        let Ok(cur) = parse_cert_der(current_der) else {
-            return Err("ERR_TLS_CERT_VALIDATION_FAILED");
-        };
-        // Direct match to a trust anchor (exact DER match)
-        if trust_anchors.iter().any(|ta| ta.as_slice() == current_der) {
-            trusted = true;
-            break;
-        }
-        // Signed by a trust anchor
-        if let Some(anchor) = trust_anchors.iter().find(|ta| {
-            let Ok(a) = parse_cert_der(ta) else { return false };
-            if a.subject_raw != cur.issuer_raw {
-                return false;
-            }
-            if let Some(nb) = a.valid_from.unix_ms
-                && now_ms < nb
-            {
-                return false;
-            }
-            if let Some(na) = a.valid_to.unix_ms
-                && now_ms > na
-            {
-                return false;
-            }
-            verify_cert_signature_with_spki(current_der, a.spki_raw)
-        }) {
-            let _ = anchor;
-            trusted = true;
-            break;
-        }
-        // Self-signed leaf/cert not in trust store
-        if cur.issuer_raw == cur.subject_raw {
-            return Err("DEPTH_ZERO_SELF_SIGNED_CERT");
-        }
-        // Follow an intermediate
-        if let Some(inter) = intermediates.iter().find(|ic| {
-            ic.as_slice() != current_der
-                && parse_cert_der(ic)
-                    .map(|c| c.subject_raw == cur.issuer_raw)
-                    .unwrap_or(false)
-                && verify_cert_signature_with_spki(
-                    current_der,
-                    parse_cert_der(ic).map(|c| c.spki_raw).unwrap_or(&[]),
-                )
-        }) {
-            current_der = inter.as_slice();
-            continue;
-        }
-        break;
-    }
-
-    if !trusted {
-        return Err("UNABLE_TO_VERIFY_LEAF_SIGNATURE");
-    }
-
-    if let Some(host) = server_hostname {
-        if check_host_or_ip(&leaf, host).is_none() {
-            return Err("ERR_TLS_CERT_ALTNAME_INVALID");
-        }
-    }
-
-    Ok(())
-}
-
-fn check_host_or_ip(cert: &ParsedCert<'_>, target: &str) -> Option<String> {
-    if let Ok(ip) = target.parse::<IpAddr>() {
-        return check_ip_parsed(cert, ip);
-    }
-    check_host_parsed(cert, target, 0)
 }
 
 // ---------------------------------------------------------------------------
