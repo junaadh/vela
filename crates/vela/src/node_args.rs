@@ -222,6 +222,7 @@ switches! {
     require_module, no_require_module, "require-module", "Let require() load ES modules.", true, was "experimental-require-module";
     js_source_phase_imports, no_js_source_phase_imports, "js-source-phase-imports", "V8's flag for import source: always on.", true;
     harmony_import_attributes, no_harmony_import_attributes, "harmony-import-attributes", "V8's flag for import attributes: always on.", true;
+    experimental_web_worker, no_experimental_web_worker, "experimental-web-worker", "Have the browsers' Worker as a global.", false;
     experimental_vm_modules, no_experimental_vm_modules, "experimental-vm-modules", "Have vm.SourceTextModule and vm.SyntheticModule.", false;
     experimental_print_required_tla, no_experimental_print_required_tla, "experimental-print-required-tla", "Show where a module that require() refuses awaits.", false;
     report_compact, no_report_compact, "report-compact", "Write diagnostic reports on one line.", false;

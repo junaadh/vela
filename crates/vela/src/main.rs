@@ -644,8 +644,9 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     // A worker of a test file runs its own script.
     let test = cfg!(feature = "node") && direct.test && !in_worker();
     let eval_code = direct.print.or(direct.eval);
-    // Not for the worker of `module.register`'s hooks, which runs Vela's own.
-    let input_type = direct.input_type.filter(|_| told("__VELA_HOOKS_WORKER").is_none());
+    // Not for the worker of `module.register`'s hooks, which runs Vela's own, nor a web worker,
+    // whose `type` says it.
+    let input_type = direct.input_type.filter(|_| told("__VELA_HOOKS_WORKER").is_none() && told("__VELA_WEB_WORKER").is_none());
 
     let node_args::Loader { conditions, no_addons, preserve_symlinks, preserve_symlinks_main } = direct.loader;
     // Clap leaves the entire script tail intact. Use its length to preserve

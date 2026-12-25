@@ -3843,6 +3843,12 @@ test/parallel/test-webstreams-pipeline.js
 test/parallel/test-webstreams-pipeto-write-request.js
 test/parallel/test-webstreams-queue-wraparound.js
 test/parallel/test-webstreams-writer-closed-abort-pending.js
+test/parallel/test-webworker-blob-module-url.js
+test/parallel/test-webworker-importscripts-conversion.js
+test/parallel/test-webworker-postmessage-lifecycle.js
+test/parallel/test-webworker-postmessage-overloads.js
+test/parallel/test-webworker-ref-unref.js
+test/parallel/test-webworker-typescript-disabled.js
 test/parallel/test-whatwg-encoding-custom-api-basics.js
 test/parallel/test-whatwg-encoding-custom-internals.js
 test/parallel/test-whatwg-encoding-custom-interop.js
@@ -3986,6 +3992,7 @@ test/parallel/test-worker-ref.js
 test/parallel/test-worker-relative-path-double-dot.js
 test/parallel/test-worker-relative-path.js
 test/parallel/test-worker-safe-getters.js
+test/parallel/test-worker-spec-differences.js
 test/parallel/test-worker-stack-overflow.js
 test/parallel/test-worker-stdio-flush-inflight.js
 test/parallel/test-worker-stdio-flush.js

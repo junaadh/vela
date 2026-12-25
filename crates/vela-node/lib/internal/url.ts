@@ -6,7 +6,7 @@
 // is made below and handed to the host functions, which fill it in the same way.
 // `URLPattern` lives in `internal/url_pattern`.
 
-import { Blob, isBlob } from 'node:internal/blob';
+import { Blob, isBlob, kBlobType } from 'node:internal/blob';
 import { codes } from 'node:internal/errors';
 import {
   CHAR_BACKWARD_SLASH,
@@ -1450,7 +1450,7 @@ function resolveObjectURL(url: unknown): Blob | undefined {
   if (key === undefined) return;
   const blob = objectURLs.get(key);
   if (blob !== undefined) {
-    return new Blob([blob], { type: blob.type });
+    return new Blob([blob], { type: blob[kBlobType] });
   }
 }
 

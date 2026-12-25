@@ -800,7 +800,52 @@ function guessHandleType(fd: number): string {
   return handleTypes[handleType(fd)];
 }
 
+let cachedURL: URL | undefined;
+let cachedCWD: string | undefined;
+
+/** The working directory as a URL; the root when it is gone. */
+function getCWDURL(): URL {
+  const { sep } = require('node:path') as typeof import('node:path');
+  const { pathToFileURL } = require('node:internal/url') as typeof import('node:internal/url');
+  let cwd: string | undefined;
+  try {
+    cwd = process.cwd();
+  } catch {
+    cachedURL ??= pathToFileURL(sep);
+  }
+  if (cwd !== undefined && cwd !== cachedCWD) {
+    cachedURL = pathToFileURL(cwd + sep);
+    cachedCWD = cwd;
+  }
+  return cachedURL as URL;
+}
+
+/** https://heycam.github.io/webidl/#define-the-operations */
+function defineOperation(target: object, name: string, method: Function): void {
+  ObjectDefineProperty(target, name, {
+    __proto__: null,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+    value: method,
+  });
+}
+
+/** https://heycam.github.io/webidl/#es-interfaces */
+function exposeInterface(target: object, name: string, interfaceObject: Function): void {
+  ObjectDefineProperty(target, name, {
+    __proto__: null,
+    writable: true,
+    enumerable: false,
+    configurable: true,
+    value: interfaceObject,
+  });
+}
+
 export {
+  defineOperation,
+  exposeInterface,
+  getCWDURL,
   guessHandleType,
   assignFunctionName,
   emitExperimentalWarning,

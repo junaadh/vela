@@ -964,6 +964,9 @@ defineLazyProperties(globalThis, () => require('node:internal/abort_controller')
 defineLazyProperties(globalThis, () => require('node:internal/event_target'), ['Event', 'EventTarget', 'CustomEvent'], false);
 defineLazyProperties(globalThis, () => require('node:internal/encoding') as object, ['TextEncoder', 'TextDecoder'], false);
 defineLazyProperties(globalThis, () => require('node:internal/blob') as object, ['Blob', 'File'], false);
+if (getOptionValue('--experimental-web-worker')) {
+  defineLazyProperties(globalThis, () => require('node:internal/webworker') as object, ['Worker'], false);
+}
 // As Node's exposed-window-or-worker.js: each web stream global from the module that has it.
 defineLazyProperties(
   globalThis,
@@ -1516,6 +1519,8 @@ function startMain(): void {
           const { workerData, parentPort } = require('node:internal/worker') as typeof import('node:internal/worker');
           const { setupModuleWorker } = require('node:internal/modules/esm/worker') as typeof import('node:internal/modules/esm/worker');
           setupModuleWorker(workerData as { lock: SharedArrayBuffer }, parentPort as NonNullable<typeof parentPort>);
+        } else if (told.__VELA_WEB_WORKER !== undefined) {
+          (require('node:internal/webworker') as typeof import('node:internal/webworker')).startWebWorker();
         } else {
           require('node:internal/main/eval_string');
         }

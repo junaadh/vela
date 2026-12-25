@@ -63,6 +63,7 @@ const {
   ArrayBufferIsView,
   ArrayIsArray,
   ArrayPrototypeIncludes,
+  ArrayPrototypeIndexOf,
   ArrayPrototypeMap,
   ArrayPrototypePush,
   ArrayPrototypeShift,
@@ -106,6 +107,9 @@ export const isMainThread = !envThreadId;
 export const threadId = envThreadId ? Number(envThreadId) : 0;
 export const isInternalThread = told.__VELA_HOOKS_WORKER !== undefined;
 export const threadName: string = told.__VELA_WORKER_NAME ?? '';
+/** Of a worker that `globalThis.Worker` started: its script, and the text of one that is no file. */
+export interface WebWorkerData { url: string; name: string; type: string; source?: string }
+export const webWorkerData = told.__VELA_WEB_WORKER === undefined ? undefined : JSONParse(told.__VELA_WEB_WORKER) as WebWorkerData;
 export const resourceLimits: Record<string, number> = {};
 
 // Which object of Node's own a message has: before what is written of it.
@@ -127,6 +131,19 @@ class MessageSerializer extends Serializer {
   links: PortLinks | undefined;
   /** What `sendShared` gave for the shared buffers, which are written as their places here. */
   shared: number[] = [];
+  /** The ports that went across already, and their numbers. */
+  #given: MessagePort[] = [];
+  #numbers: number[] = [];
+
+  /** The number of `port`, which goes across. */
+  give(port: MessagePort, links: PortLinks): number {
+    let at = ArrayPrototypeIndexOf(this.#given, port);
+    if (at === -1) {
+      at = ArrayPrototypePush(this.#given, port) - 1;
+      ArrayPrototypePush(this.#numbers, links.give(port));
+    }
+    return this.#numbers[at];
+  }
 
   override _writeHostObject(object: object): void {
     if (isDOMException(object)) {
@@ -154,7 +171,7 @@ class MessageSerializer extends Serializer {
     if (ArrayPrototypeIncludes(this.transferred, object)) {
       if (this.links !== undefined && isMessagePort(object)) {
         this.writeUint32(HOST_PORT);
-        this.writeUint32(this.links.give(object));
+        this.writeUint32(this.give(object, this.links));
         return;
       }
       // Vela: a worker is a process, which nothing moves to: it gets the reason instead.
@@ -180,8 +197,17 @@ MessageSerializer.prototype[kIsHostObject] = isDOMException;
 class MessageDeserializer extends Deserializer {
   shared: number[] = [];
   links: PortLinks | undefined;
-  /** Those that came with the message. */
-  ports: MessagePort[] = [];
+  #taken = new SafeMap<number, MessagePort>();
+
+  /** The port that came as `id`. */
+  take(id: number, links: PortLinks): MessagePort {
+    let port = this.#taken.get(id);
+    if (port === undefined) {
+      port = links.take(id);
+      this.#taken.set(id, port);
+    }
+    return port;
+  }
 
   override _readHostObject(): object {
     const kind = this.readUint32();
@@ -191,9 +217,7 @@ class MessageDeserializer extends Deserializer {
     }
     if (kind === HOST_CERTIFICATE) return certificates().certificateOf(this.readValue() as Uint8Array[]);
     if (kind === HOST_PORT && this.links !== undefined) {
-      const port = this.links.take(this.readUint32());
-      ArrayPrototypePush(this.ports, port);
-      return port;
+      return this.take(this.readUint32(), this.links);
     }
     const { 0: name, 1: message, 2: stack } = this.readValue() as [string, string, string];
     const exception = new DOMException(message, name);
@@ -220,8 +244,9 @@ function uncompiledError(body: Buffer): Error {
   return made;
 }
 
-/** `head` and a value as bytes, cloned as `postMessage` clones: the value, then for each of its shared
- * buffers the number `sendShared` gave, and how many those are. */
+/** `head` and a value as bytes, cloned as `postMessage` clones: the value, then the number of each port
+ * that goes with it, in it or not, and how many those are, then the same of what `sendShared` gave for its
+ * shared buffers. */
 const serializeMessage = (value: unknown, head: Buffer, transferred?: readonly unknown[], links?: PortLinks): Buffer => {
   const serializer = new MessageSerializer();
   if (transferred !== undefined) serializer.transferred = transferred;
@@ -229,6 +254,16 @@ const serializeMessage = (value: unknown, head: Buffer, transferred?: readonly u
   serializer.writeRawBytes(head);
   serializer.writeHeader();
   serializer.writeValue(value);
+  let count = 0;
+  if (transferred !== undefined && links !== undefined) {
+    for (let i = 0; i < transferred.length; i++) {
+      const port = transferred[i];
+      if (!isMessagePort(port)) continue;
+      serializer.writeDouble(serializer.give(port, links));
+      count++;
+    }
+  }
+  serializer.writeDouble(count);
   const { shared } = serializer;
   for (let i = 0; i < shared.length; i++) serializer.writeDouble(shared[i]);
   serializer.writeDouble(shared.length);
@@ -241,9 +276,17 @@ const deserializeMessage = (bytes: Buffer, links?: PortLinks): { value: unknown;
     at -= 8;
     ArrayPrototypeUnshift(deserializer.shared, bytes.readDoubleLE(at));
   }
+  at -= 8;
+  const ports: MessagePort[] = [];
+  if (links !== undefined) {
+    for (let left = bytes.readDoubleLE(at); left > 0; left--) {
+      at -= 8;
+      ArrayPrototypeUnshift(ports, deserializer.take(bytes.readDoubleLE(at), links));
+    }
+  }
   deserializer.links = links;
   deserializer.readHeader();
-  return { value: deserializer.readValue(), ports: deserializer.ports };
+  return { value: deserializer.readValue(), ports };
 };
 
 /** Takes what `transfer` lists out of `value`, as a port's `postMessage` does: what is sent, and what
@@ -536,6 +579,8 @@ export class Worker extends EventEmitter {
   #refed: boolean | undefined = true;
   #resource: NativeResource | undefined;
   #exitResolvers: Array<(code: number) => void> = [];
+  /** Node's `kPublicPort`, of a web worker only: the others' messages do not go through one. */
+  readonly publicPort: MessagePort | undefined;
   /** The messages of an internal worker, which are taken and not listened for. */
   #received: unknown[] | undefined;
 
@@ -556,8 +601,9 @@ export class Worker extends EventEmitter {
     return this.#exited ? null : this.#name;
   }
 
-  constructor(filename: string | URL, options: WorkerOptions = {}, internal?: typeof kIsInternal) {
+  constructor(filename: string | URL, options: WorkerOptions = {}, internal?: typeof kIsInternal | WebWorkerData) {
     super();
+    const web = typeof internal === 'object' ? internal : undefined;
     if (internal === kIsInternal) this.#received = [];
     if (options !== undefined && options !== null) {
       validateObject(options, 'options');
@@ -575,7 +621,9 @@ export class Worker extends EventEmitter {
     // What the worker runs: a file, or code.
     let targetPath = '';
     let source: string | undefined;
-    if (opts.eval) {
+    if (web !== undefined) {
+      source = '';
+    } else if (opts.eval) {
       if (typeof filename !== 'string') {
         throw new ERR_INVALID_ARG_VALUE('options.eval', opts.eval, 'must be false when \'filename\' is not a string');
       }
@@ -632,6 +680,7 @@ export class Worker extends EventEmitter {
       childEnv.__VELA_EVALUATES = '1';
     }
     if (this.#received !== undefined) childEnv.__VELA_HOOKS_WORKER = '1';
+    if (web !== undefined) childEnv.__VELA_WEB_WORKER = JSONStringify(web);
     childEnv.__VELA_WORKER_THREAD_ID = String(this.threadId);
     childEnv.__VELA_WORKER_PARENT = String(pid());
     childEnv.__VELA_PID = told.__VELA_PID ?? String(pid());
@@ -719,11 +768,22 @@ export class Worker extends EventEmitter {
       return;
     }
     this.#channel = writer;
-    give(descriptor, variables, args, source, !opts.eval, data, givenEnvironment);
+    give(descriptor, variables, args, source, web === undefined && !opts.eval, data, givenEnvironment);
     this.#links.open((frame) => post(writer, this.#loop, frame));
     if (opts.stdin && child.stdin) {
       this.stdin = child.stdin;
     }
+
+    const port = web === undefined ? undefined : createPort({
+      send: (value, moved) => {
+        if (this.#channel !== null) this.#links.post(FRAME_MESSAGE, frameHead, value, moved);
+      },
+      receive() {},
+      drain: () => this.#drain(),
+      close() {},
+    });
+    const sink = port === undefined ? undefined : messagePortSink(port);
+    this.publicPort = port;
 
     const frames = new FrameSplitter((kind, body) => {
       if (kind === FRAME_OUTPUT) {
@@ -739,8 +799,9 @@ export class Worker extends EventEmitter {
       } else if (this.#links.frame(kind, body)) {
         return;
       } else if (kind === FRAME_MESSAGE) {
-        const { value } = deserializeMessage(body, this.#links);
-        if (this.#received !== undefined) ArrayPrototypePush(this.#received, value);
+        const { value, ports } = deserializeMessage(body, this.#links);
+        if (sink !== undefined) sink.message(value, ports);
+        else if (this.#received !== undefined) ArrayPrototypePush(this.#received, value);
         else this.emit('message', value);
       } else if (kind === FRAME_ERROR) {
         this.emit('error', deserializeError(body));
@@ -765,6 +826,7 @@ export class Worker extends EventEmitter {
 
     // Not 'exit': the worker's last output and messages may still be in the pipe.
     child.on('close', (code: number | null) => {
+      sink?.closed();
       this.#ended(code ?? 1, errText);
     });
 
@@ -858,6 +920,7 @@ export class Worker extends EventEmitter {
     if (this.#exited) return;
     this.#refed = true;
     this.#child?.ref();
+    this.publicPort?.ref();
     this.#eachStream((stream) => stream.ref());
   }
 
@@ -865,6 +928,7 @@ export class Worker extends EventEmitter {
     if (this.#exited) return;
     this.#refed = false;
     this.#child?.unref();
+    this.publicPort?.unref();
     this.#eachStream((stream) => stream.unref());
   }
 
@@ -873,6 +937,13 @@ export class Worker extends EventEmitter {
     for (let i = 0; i < streams.length; i++) {
       if (streams[i]) visit(streams[i] as Socket);
     }
+  }
+}
+
+/** The thread of a web worker (`internal/webworker`). */
+export class WebWorkerThread extends Worker {
+  constructor(filename: string | URL, options: WorkerOptions, web: WebWorkerData) {
+    super(filename, options, web);
   }
 }
 

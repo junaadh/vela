@@ -53,7 +53,7 @@ function blobSliceIndex(value: unknown, name: string, fallback: number): number 
 }
 
 const kBlobData: unique symbol = Symbol('kBlobData') as typeof kBlobData;
-const kBlobType: unique symbol = Symbol('kBlobType') as typeof kBlobType;
+export const kBlobType: unique symbol = Symbol('kBlobType') as typeof kBlobType;
 const kBlobFile: unique symbol = Symbol('kBlobFile') as typeof kBlobFile;
 const kBlobParts: unique symbol = Symbol('kBlobParts') as typeof kBlobParts;
 

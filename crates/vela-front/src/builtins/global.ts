@@ -7,7 +7,10 @@
 
 // Named `globalObject` here (TypeScript reserves `globalThis`); programs see it as
 // `globalThis` (see `compile_unit` in vela-front/src/lib.rs).
-const globalObject = __vela_native("createObject", Object.prototype) as Record<string, unknown>;
+// V8's has a prototype of its own.
+const globalPrototype = __vela_native("createObject", Object.prototype) as object;
+__vela_native("defineProperty", globalPrototype, "constructor", Object, 5);
+const globalObject = __vela_native("createObject", globalPrototype) as Record<string, unknown>;
 const global = globalObject;
 
 function installGlobals(values: Record<string, unknown>, flags: number): void {

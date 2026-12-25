@@ -1,0 +1,80 @@
+function [
+  'constructor',
+  'terminate',
+  'postMessage',
+  'onerror',
+  'onmessage',
+  'onmessageerror'
+] [object Worker]
+TypeError ERR_MISSING_ARGS Failed to construct 'Worker': 1 argument required, but only 0 present.
+NotSupportedError 9 Worker scripts must be file:, data: or blob: URLs: http://a/b.js
+SyntaxError 12 Failed to parse URL: https://[
+TypeError ERR_INVALID_ARG_VALUE Failed to construct 'Worker': type in Argument 2 'other' is not a valid enum value of type WorkerType.
+TypeError ERR_INVALID_ARG_TYPE Failed to construct 'Worker': Argument 2 cannot be converted to a dictionary
+[
+  'MessageEvent',
+  {
+    thisIsGlobal: true,
+    declared: 1,
+    require: 'function',
+    name: 'one',
+    has: [
+      'self,true,false',
+      'name,true,false',
+      'importScripts,true,true',
+      'postMessage,true,true',
+      'close,true,true',
+      'location,true,false',
+      'navigator,true,false',
+      'onmessage,true,false',
+      'DedicatedWorkerGlobalScope,true,true'
+    ],
+    scope: [ 'DedicatedWorkerGlobalScope', '[object global]', true, true ],
+    location: [ 'file:', 'classic.mjs', true ],
+    navigator: [ 'WorkerNavigator', true, 'Gecko' ],
+    illegal: [
+      'ERR_ILLEGAL_CONSTRUCTOR',
+      'ERR_ILLEGAL_CONSTRUCTOR',
+      'ERR_ILLEGAL_CONSTRUCTOR'
+    ]
+  },
+  0
+]
+[
+  'MessageEvent',
+  {
+    value: 'imported',
+    thisIs: 'undefined',
+    require: 'undefined',
+    url: true,
+    failed: [
+      'TypeError',
+      'ERR_INVALID_STATE',
+      'Invalid state: importScripts() cannot be used in a module worker'
+    ]
+  },
+  0
+]
+[ 'ErrorEvent', 'no', 'RangeError' ]
+[
+  'ErrorEvent',
+  "Cannot read properties of null (reading 'x')",
+  'TypeError'
+]
+[
+  'ErrorEvent',
+  'Failed to fetch the worker script: data:text/plain,1',
+  undefined
+]
+[ 'MessageEvent', [ 7, true ], 0 ]
+0 [
+  16,
+  [
+    'MessageEvent',
+    ArrayBuffer {
+      [Uint8Contents]: <00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00>,
+      [byteLength]: 16
+    },
+    0
+  ]
+]

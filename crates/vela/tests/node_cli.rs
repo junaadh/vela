@@ -3073,3 +3073,23 @@ fn a_built_in_is_required_and_imported() {
     let output = vela().arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/required_and_imported.cjs")).output().unwrap();
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "true function true function\n");
 }
+
+/// The browsers' `Worker`. The expected output is Node's.
+#[test]
+fn web_workers_run_scripts() {
+    let output = vela()
+        .args(["--no-warnings", "--experimental-web-worker"])
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/web_worker/main.cjs"))
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), include_str!("fixtures/web_worker.txt"));
+    let without = vela().args(["-p", "typeof Worker"]).output().unwrap();
+    assert_eq!(String::from_utf8(without.stdout).unwrap(), "undefined\n");
+}
+
+/// The expected output is Node's.
+#[test]
+fn ports_not_in_a_message_arrive_with_it() {
+    let output = vela().arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/worker_unnamed_ports.cjs")).output().unwrap();
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "[ 2, true ]\nexit 0\n");
+}

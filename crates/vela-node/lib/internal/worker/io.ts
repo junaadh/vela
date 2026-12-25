@@ -117,6 +117,7 @@ let isPort: (value: unknown) => value is Port;
 let isPortOpen: (port: Port) => boolean;
 let leaveContext: (port: Port) => void;
 let sinkOf: (port: Port) => PortSink;
+let portsNow: (port: Port) => MessagePort[] | undefined;
 let sendAway: (port: MessagePort, link: RemoteEnd) => PortSink;
 let drain: (port: Port) => void;
 let postTo: (port: Port, message: unknown, transferList: unknown[] | undefined, group: Port[] | undefined) => void;
@@ -224,6 +225,7 @@ class Port extends NodeEventTarget {
     drain = (port) => {
       if (port.#queue.length === 0 && !port.#closed) port.#remote?.drain();
     };
+    portsNow = (port) => port.#receivingPorts;
     sinkOf = (port) => ({
       message(message, ports) { enqueue(port, { message, ports, failed: false }); },
       closed() { enqueue(port, null); },
@@ -638,6 +640,11 @@ export function isMessagePort(value: unknown): value is MessagePort {
 /** Where what arrives for `port` from another thread goes. */
 export function messagePortSink(port: MessagePort): PortSink {
   return sinkOf(port);
+}
+
+/** The ports that came with the message `port` delivers now. */
+export function receivingPorts(port: MessagePort): MessagePort[] | undefined {
+  return portsNow(port);
 }
 
 /** `port` goes to another thread: what waits on it is sent through `link`, as is all its other end
