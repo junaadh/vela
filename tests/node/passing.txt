@@ -1,5 +1,6 @@
 # Passing tests from Node 26.12.1's suite (written by node_suite.rs in report mode)
 test/es-module/test-cjs-esm-warn.js
+test/es-module/test-cjs-prototype-pollution.js
 test/es-module/test-disable-require-module-with-detection.js
 test/es-module/test-esm-assert-strict.mjs
 test/es-module/test-esm-assertionless-json-import.js
@@ -7,12 +8,18 @@ test/es-module/test-esm-basic-imports.mjs
 test/es-module/test-esm-child-process-fork-main.mjs
 test/es-module/test-esm-cjs-builtins.js
 test/es-module/test-esm-cjs-main.js
+test/es-module/test-esm-custom-exports.mjs
 test/es-module/test-esm-cyclic-dynamic-import.mjs
+test/es-module/test-esm-data-urls.js
 test/es-module/test-esm-default-type.mjs
 test/es-module/test-esm-dns-promises.mjs
 test/es-module/test-esm-double-encoding.mjs
+test/es-module/test-esm-dynamic-import-attribute.js
+test/es-module/test-esm-dynamic-import-attribute.mjs
 test/es-module/test-esm-dynamic-import-commonjs.js
 test/es-module/test-esm-dynamic-import-commonjs.mjs
+test/es-module/test-esm-dynamic-import-mutating-fs.js
+test/es-module/test-esm-dynamic-import-mutating-fs.mjs
 test/es-module/test-esm-encoded-path-native.js
 test/es-module/test-esm-encoded-path.mjs
 test/es-module/test-esm-error-cache.js
@@ -25,9 +32,13 @@ test/es-module/test-esm-import-attributes-2.mjs
 test/es-module/test-esm-import-attributes-3.mjs
 test/es-module/test-esm-import-meta-main.mjs
 test/es-module/test-esm-import-meta.mjs
+test/es-module/test-esm-import-text-disabled.mjs
+test/es-module/test-esm-imports.mjs
 test/es-module/test-esm-in-require-cache-2.mjs
 test/es-module/test-esm-in-require-cache.js
+test/es-module/test-esm-invalid-data-urls.js
 test/es-module/test-esm-json-cache.mjs
+test/es-module/test-esm-json.mjs
 test/es-module/test-esm-loader-cache-clearing.js
 test/es-module/test-esm-loader-custom-condition.mjs
 test/es-module/test-esm-loader-dependency.mjs
@@ -44,6 +55,7 @@ test/es-module/test-esm-loader.mjs
 test/es-module/test-esm-named-exports.mjs
 test/es-module/test-esm-namespace.mjs
 test/es-module/test-esm-no-addons.mjs
+test/es-module/test-esm-non-js.mjs
 test/es-module/test-esm-path-posix.mjs
 test/es-module/test-esm-path-win32.mjs
 test/es-module/test-esm-pkgname.mjs
@@ -51,6 +63,7 @@ test/es-module/test-esm-preserve-symlinks-main.js
 test/es-module/test-esm-preserve-symlinks-not-found-plain.mjs
 test/es-module/test-esm-preserve-symlinks-not-found.mjs
 test/es-module/test-esm-preserve-symlinks.js
+test/es-module/test-esm-prototype-pollution.mjs
 test/es-module/test-esm-recursive-cjs-dependencies.mjs
 test/es-module/test-esm-register-deprecation.mjs
 test/es-module/test-esm-repl-imports.js
@@ -68,6 +81,7 @@ test/es-module/test-esm-type-field-errors-2.js
 test/es-module/test-esm-type-field.mjs
 test/es-module/test-esm-type-main.mjs
 test/es-module/test-esm-undefined-cjs-global-like-variables.js
+test/es-module/test-esm-unknown-extension.js
 test/es-module/test-esm-url-extname.js
 test/es-module/test-esm-util-types.mjs
 test/es-module/test-esm-windows.js
@@ -83,7 +97,10 @@ test/es-module/test-require-module-cached-tla.js
 test/es-module/test-require-module-conditional-exports-module.js
 test/es-module/test-require-module-conditional-exports.js
 test/es-module/test-require-module-cycle-cjs-esm-esm.js
+test/es-module/test-require-module-cycle-esm-cjs-esm-esm.js
 test/es-module/test-require-module-cycle-esm-cjs-esm.js
+test/es-module/test-require-module-cycle-esm-esm-cjs-esm-esm.js
+test/es-module/test-require-module-cycle-esm-esm-cjs-esm.js
 test/es-module/test-require-module-default-extension.js
 test/es-module/test-require-module-defined-esmodule.js
 test/es-module/test-require-module-detect-entry-point-aou.js
@@ -118,11 +135,16 @@ test/es-module/test-require-module-twice.js
 test/es-module/test-require-module-with-detection.js
 test/es-module/test-require-module.js
 test/es-module/test-require-node-modules-warning.js
+test/es-module/test-typescript-commonjs.mjs
+test/es-module/test-typescript-eval.mjs
+test/es-module/test-typescript-module.mjs
+test/es-module/test-typescript.mjs
 test/es-module/test-vm-compile-function-lineoffset.js
 test/es-module/test-vm-main-context-default-loader.js
 test/es-module/test-wasm-memory-out-of-bound.js
 test/es-module/test-wasm-simple.js
 test/module-hooks/test-async-loader-hooks-called-with-expected-args.mjs
+test/module-hooks/test-async-loader-hooks-called-with-register.mjs
 test/module-hooks/test-async-loader-hooks-initialize-invoke.mjs
 test/module-hooks/test-async-loader-hooks-initialize-never-settling.mjs
 test/module-hooks/test-async-loader-hooks-initialize-process-exit.mjs

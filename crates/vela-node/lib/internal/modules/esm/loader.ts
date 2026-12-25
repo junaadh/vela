@@ -5,18 +5,20 @@
 import { fileURLToPath } from 'node:internal/url';
 import { isAbsolute, join, sep } from 'node:path';
 
-const { StringPrototypeEndsWith, StringPrototypeStartsWith } = primordials;
+const { StringPrototypeEndsWith, StringPrototypeIncludes, StringPrototypeStartsWith } = primordials;
 const { importFrom } = internalBinding('contextify');
 
 /**
  * Node's `normalizeReferrerURL` (internal/modules/helpers), as the path Vela's loader starts
  * from: one in the working directory for a name that is neither a path nor a URL, and one in
- * a directory for that directory.
+ * a directory for that directory. One with a query stays a URL.
  */
 export function referrerPath(referrerName: string | undefined): string {
   if (referrerName === undefined) return join(process.cwd(), 'script');
   const path = StringPrototypeStartsWith(referrerName, 'file://') ? fileURLToPath(referrerName) : referrerName;
   if (!isAbsolute(path)) return join(process.cwd(), 'script');
+  // Its query makes it another module, which finds its own imports.
+  if (path !== referrerName && StringPrototypeIncludes(referrerName, '?')) return referrerName;
   return StringPrototypeEndsWith(path, sep) ? join(path, 'script') : path;
 }
 

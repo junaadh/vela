@@ -924,7 +924,7 @@ impl Resolver<'_> {
                 let path = match matched {
                     Some(matched) => {
                         if bad_segments(matched) {
-                            let resolved = text.replace('*', matched);
+                            let resolved = key.replacen('*', matched, 1);
                             let mut problem = Problem::new(
                                 "ERR_INVALID_MODULE_SPECIFIER",
                                 format!(
