@@ -1,0 +1,32 @@
+[
+  'ZipBuffer',
+  'ZipEntry',
+  'ZipFile',
+  'createZipArchive',
+  'createZipArchiveSync',
+  'getMaxZipContentSize',
+  'setMaxZipContentSize',
+  'zipFiles'
+]
+warning ExperimentalWarning The zlib ZIP archive API is an experimental feature and might change at any time
+true ZipEntry
+539 2443175516
+a.txt 8 100 6 2943384164 420 true false false aaaaaaaaaaaa
+dir/ 0 0 0 0 493 false true false 
+dir/b.bin 0 3 3 1438416925 420 true false false 
+s.txt 8 45 14 2773650700 420 true false false streamed str
+link 0 5 5 3253467066 511 false false true a.txt
+the comment 5 true a.txt,dir/,dir/b.bin,s.txt,link
+499
+5 100
+45
+missing Error ERR_ZIP_ENTRY_NOT_FOUND no such entry "nope" in the archive
+a.txt,dir/,s.txt,link,c.txt 50
+not writable TypeError ERR_ZIP_NOT_WRITABLE this archive was not opened for writing
+size lies Error ERR_ZIP_INVALID_ARCHIVE invalid ZIP archive: local and central header crc-32 or sizes disagree
+too large RangeError ERR_ZIP_ENTRY_TOO_LARGE ZIP entry exceeds the allowed size: entry "a.txt" declares 100 bytes, exceeding the 10 byte limit
+module cap RangeError ERR_ZIP_ENTRY_TOO_LARGE ZIP entry exceeds the allowed size: entry "a.txt" declares 100 bytes, exceeding the 20 byte limit
+20
+not an archive Error ERR_ZIP_INVALID_ARCHIVE invalid ZIP archive: no end of central directory record found
+name TypeError ERR_INVALID_ARG_VALUE The argument 'filename' must not be empty. Received ''
+function function

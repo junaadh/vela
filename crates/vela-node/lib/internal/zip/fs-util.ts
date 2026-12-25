@@ -1,0 +1,157 @@
+// Ported from Node.js v26.12.1, lib/internal/zip/fs-util.js (MIT: see crates/vela-node/LICENSE).
+// Promise wrappers over the callback `fs` primitives (`ZipFile` works on a
+// raw fd so one instance can serve both async and `Sync` methods), plus the
+// short-read/short-write loops that guarantee a full transfer.
+
+/** What the ZIP code reads of a `Stats`. */
+export interface FileStats {
+  mode: number;
+  size: number;
+  mtime: Date;
+  isFile(): boolean;
+  isDirectory(): boolean;
+  isSymbolicLink(): boolean;
+}
+import { codes } from 'node:internal/errors';
+import fs from 'node:fs';
+
+const {
+  Promise,
+} = primordials;
+
+const {
+    ERR_INVALID_STATE,
+    ERR_ZIP_INVALID_ARCHIVE,
+  } = codes;
+// Promisified adapters over the callback `fs` primitives; individually trivial,
+// they only exist so the async archive paths can `await` plain fd operations.
+//
+// `ZipFile` operates on a plain numeric file descriptor (rather than an
+// `fs.promises` `FileHandle`) so that a single instance can support both the
+// async and the `Sync` methods: `fs.read`/`fs.write`/`fs.fstat`/
+// `fs.ftruncate`/`fs.close` all accept a raw fd directly, same as their
+// `*Sync` counterparts, so both call sites share one open file underneath.
+function fsOpenAsync(path: string, flag: string): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
+    fs.open(path, flag, (err, fd) => (err ? reject(err) : resolve(fd!)));
+  });
+}
+
+function fsStatAsync(path: string): Promise<FileStats> {
+  return new Promise<FileStats>((resolve, reject) => {
+    fs.stat(path, (err, stats) => (err ? reject(err) : resolve(stats as FileStats)));
+  });
+}
+
+function fsLstatAsync(path: string): Promise<FileStats> {
+  return new Promise<FileStats>((resolve, reject) => {
+    fs.lstat(path, (err, stats) => (err ? reject(err) : resolve(stats as FileStats)));
+  });
+}
+
+function fsReadlinkAsync(path: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    fs.readlink(path, 'utf8', (err, target) => (err ? reject(err) : resolve(target as string)));
+  });
+}
+
+function fsCloseAsync(fd: number) {
+  return new Promise<void>((resolve, reject) => {
+    fs.close(fd, (err) => (err ? reject(err) : resolve()));
+  });
+}
+
+function fsFstatAsync(fd: number): Promise<FileStats> {
+  return new Promise<FileStats>((resolve, reject) => {
+    fs.fstat(fd, (err, stats) => (err ? reject(err) : resolve(stats as FileStats)));
+  });
+}
+
+function fsReadAsync(fd: number, buffer: Buffer, offset: number, length: number, position: number) {
+  return new Promise<number>((resolve, reject) => {
+    fs.read(fd, buffer, offset, length, position, (err: unknown, bytesRead: number) => (err ? reject(err) : resolve(bytesRead)));
+  });
+}
+
+function fsWriteAsync(fd: number, buffer: Buffer, offset: number, length: number, position: number) {
+  return new Promise<number>((resolve, reject) => {
+    fs.write(fd, buffer, offset, length, position, (err: unknown, bytesWritten: number) => (err ? reject(err) : resolve(bytesWritten)));
+  });
+}
+
+function fsFtruncateAsync(fd: number, len: number) {
+  return new Promise<void>((resolve, reject) => {
+    fs.ftruncate(fd, len, (err) => (err ? reject(err) : resolve()));
+  });
+}
+
+// `read(2)` may return fewer bytes than requested without hitting EOF, so loop
+// until `buffer` is entirely filled; a genuine short read (0 bytes) means the
+// archive is truncated where a full header/record was expected.
+async function readFdFully(fd: number, buffer: Buffer, position: number) {
+  let done = 0;
+  while (done < buffer.length) {
+    const bytesRead = await fsReadAsync(fd, buffer, done, buffer.length - done, position + done);
+    if (bytesRead <= 0) {
+      throw new ERR_ZIP_INVALID_ARCHIVE('unexpected end of file');
+    }
+    done += bytesRead;
+  }
+}
+
+// Synchronous counterpart of `readFdFully()`; same short-read loop.
+function readFdFullySync(fd: number, buffer: Buffer, position: number) {
+  let done = 0;
+  while (done < buffer.length) {
+    const bytesRead = fs.readSync(fd, buffer, done, buffer.length - done, position + done);
+    if (bytesRead <= 0) {
+      throw new ERR_ZIP_INVALID_ARCHIVE('unexpected end of file');
+    }
+    done += bytesRead;
+  }
+}
+
+// `write(2)` may write fewer bytes than asked - most notably when an error
+// (ENOSPC, EIO, a full NFS commit) strikes after partial progress, which
+// surfaces as a short, error-free count. Advancing archive offsets by the
+// intended length would then silently corrupt the file, so every archive
+// write loops until the buffer is fully on disk; retrying the remainder
+// re-encounters and surfaces the underlying error.
+async function writeFdFully(fd: number, buffer: Buffer, position: number) {
+  let done = 0;
+  while (done < buffer.length) {
+    const bytesWritten =
+      await fsWriteAsync(fd, buffer, done, buffer.length - done, position + done);
+    if (bytesWritten <= 0) {
+      throw new ERR_INVALID_STATE('a write to the archive made no progress');
+    }
+    done += bytesWritten;
+  }
+}
+
+// Synchronous counterpart of `writeFdFully()`; same short-write loop.
+function writeFdFullySync(fd: number, buffer: Buffer, position: number) {
+  let done = 0;
+  while (done < buffer.length) {
+    const bytesWritten =
+      fs.writeSync(fd, buffer, done, buffer.length - done, position + done);
+    if (bytesWritten <= 0) {
+      throw new ERR_INVALID_STATE('a write to the archive made no progress');
+    }
+    done += bytesWritten;
+  }
+}
+
+export {
+  fsOpenAsync,
+  fsStatAsync,
+  fsLstatAsync,
+  fsReadlinkAsync,
+  fsCloseAsync,
+  fsFstatAsync,
+  fsFtruncateAsync,
+  readFdFully,
+  readFdFullySync,
+  writeFdFully,
+  writeFdFullySync,
+};

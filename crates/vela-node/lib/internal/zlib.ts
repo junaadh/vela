@@ -2,7 +2,7 @@
 // is not here yet. What node_zlib.cc does is in `CompressionStream` and `src/zlib.rs`.
 
 
-import { Buffer, kMaxLength } from 'node:buffer';
+import { Buffer } from 'node:buffer';
 import assert from 'node:internal/assert';
 import asyncHooks from 'node:internal/async_hooks';
 import { FastBuffer } from 'node:internal/buffer';
@@ -30,6 +30,8 @@ const {
   MathMax,
   NumberIsNaN,
   NumberPOSITIVE_INFINITY,
+  TypedArrayPrototypeGetByteLength,
+  NumberIsSafeInteger,
   ObjectDefineProperties,
   ObjectDefineProperty,
   ObjectEntries,
@@ -304,6 +306,16 @@ for (const name of ObjectKeys(codes)) {
   codes[codes[name]] = name;
 }
 
+// Read as this module loads, as Node's zlib reads it: a program may have changed it.
+const { kMaxLength } = (require('node:buffer') as { default: { kMaxLength: number } }).default;
+
+/** node_zlib.cc's out-of-bounds write, for a view whose `byteLength` says more than it has. */
+function outOfBounds(which: 'input' | 'output'): RangeError {
+  const error = new RangeError(`${which} buffer is out of bounds`) as RangeError & { code: string };
+  error.code = 'ERR_OUT_OF_RANGE';
+  return error;
+}
+
 /** node_zlib.cc's `CompressionStream`: the native side of a stream. */
 class CompressionStream {
   declare [owner_symbol]: ZlibBase;
@@ -329,6 +341,7 @@ class CompressionStream {
   }
 
   write(flush: number, input: Uint8Array, inOff: number, inLen: number, out: Uint8Array, outOff: number, outLen: number): void {
+    if (inOff + inLen > TypedArrayPrototypeGetByteLength(input)) throw outOfBounds('input');
     const goesOn = input === this.#held && inOff === this.#heldFrom && inOff + inLen === input.byteLength;
     this.#writing = true;
     this.#held = null;
@@ -747,6 +760,10 @@ function processChunkSync(self: ZlibBase, chunk: Uint8Array, flushFlag: number):
   self.on('error', function onError(er: Error) {
     error = er;
   });
+
+  // What node_zlib.cc checks of each `writeSync`.
+  if (chunk.byteLength > TypedArrayPrototypeGetByteLength(chunk)) throw outOfBounds('input');
+  if (self._outOffset > self._chunkSize) throw outOfBounds('output');
 
   // Vela: one call for all of it, where Node goes on by `_chunkSize` with `writeSync`.
   const { 0: left, 1: output, 2: failure } = handle.writeAll(flushFlag, chunk, self._maxOutputLength);
@@ -1178,8 +1195,25 @@ function checkedDictionary(opts: ZlibOptions | undefined): Uint8Array | undefine
 
 /** A native engine of brotli or zstd, or node_zlib.cc's error. */
 function openEngine(mode: number, params: Uint32Array, opts: ZlibOptions | undefined, size?: number): number {
+  // node_zlib.cc's checks of zstd's `pledgedSrcSize`.
+  if (size !== undefined) {
+    if (typeof size !== 'number') {
+      const error = new TypeError('pledgedSrcSize must be a number') as TypeError & { code: string };
+      error.code = 'ERR_INVALID_ARG_TYPE';
+      throw error;
+    }
+    if (!NumberIsSafeInteger(size) || size < 0) {
+      const error = new RangeError(`pledgedSrcSize must be ${size < 0 && NumberIsSafeInteger(size) ? 'non-negative' : 'a safe integer'}`) as RangeError & { code: string };
+      error.code = 'ERR_OUT_OF_RANGE';
+      throw error;
+    }
+  }
   const { 0: id, 1: failure } = host.open(mode, params, size, checkedDictionary(opts), opts?.rejectGarbageAfterEnd === true);
-  if (failure !== undefined) throw new ERR_ZLIB_INITIALIZATION_FAILED(failure[0]);
+  if (failure !== undefined) {
+    // Brotli's says no more than that in Node.
+    const brotli = mode === BROTLI_DECODE || mode === BROTLI_ENCODE;
+    throw new ERR_ZLIB_INITIALIZATION_FAILED(brotli ? 'Initialization failed' : failure[0]);
+  }
   return id;
 }
 
@@ -1336,6 +1370,25 @@ for (const { 0: key, 1: { value } } of ObjectEntries(ObjectGetOwnPropertyDescrip
     ObjectDefineProperty(zlib, key, { __proto__: null, writable: false, value });
   }
 }
+// The ZIP archive API (experimental), which is loaded when the first of it is asked for.
+type ZipExports = typeof import('node:internal/zip/public').default;
+const zipNames: (keyof ZipExports)[] = [
+  'ZipEntry', 'ZipFile', 'ZipBuffer', 'createZipArchive', 'createZipArchiveSync', 'zipFiles',
+  'getMaxZipContentSize', 'setMaxZipContentSize',
+];
+for (let i = 0; i < zipNames.length; i++) {
+  const name = zipNames[i];
+  ObjectDefineProperty(zlib, name, {
+    __proto__: null,
+    configurable: true,
+    enumerable: true,
+    get(): unknown {
+      const value = (require('node:internal/zip/public') as { default: ZipExports }).default[name];
+      ObjectDefineProperty(zlib, name, { __proto__: null, configurable: true, enumerable: true, writable: false, value });
+      return value;
+    },
+  });
+}
 ObjectDefineProperties(zlib, {
   constants: { __proto__: null, configurable: false, writable: false },
   codes: { __proto__: null, configurable: false, writable: false },
@@ -1355,4 +1408,4 @@ for (const { 0: key, 1: value } of ObjectEntries(constants)) {
 }
 
 export type { Constants };
-export default zlib;
+export default zlib as typeof zlib & ZipExports;

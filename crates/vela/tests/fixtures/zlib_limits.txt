@@ -1,0 +1,14 @@
+large RangeError ERR_BUFFER_TOO_LARGE Cannot create a Buffer larger than 64 bytes
+deflateSync RangeError ERR_OUT_OF_RANGE input buffer is out of bounds
+gunzipSync RangeError ERR_OUT_OF_RANGE input buffer is out of bounds
+brotliCompressSync RangeError ERR_OUT_OF_RANGE input buffer is out of bounds
+zstdDecompressSync RangeError ERR_OUT_OF_RANGE input buffer is out of bounds
+out RangeError ERR_OUT_OF_RANGE output buffer is out of bounds
+brotli Error ERR_ZLIB_INITIALIZATION_FAILED Initialization failed
+pledged 1 TypeError ERR_INVALID_ARG_TYPE pledgedSrcSize must be a number
+pledged null TypeError ERR_INVALID_ARG_TYPE pledgedSrcSize must be a number
+pledged NaN RangeError ERR_OUT_OF_RANGE pledgedSrcSize must be a safe integer
+pledged 1.9 RangeError ERR_OUT_OF_RANGE pledgedSrcSize must be a safe integer
+pledged -1 RangeError ERR_OUT_OF_RANGE pledgedSrcSize must be non-negative
+pledged 5 ok
+large async RangeError ERR_BUFFER_TOO_LARGE

@@ -1994,6 +1994,18 @@ fn certificates_reach_a_worker() {
     fixture_agrees("worker_certificates", include_str!("fixtures/worker_certificates.txt"));
 }
 
+/// `node:zlib`'s limits and node_zlib.cc's errors. The expected output is Node's.
+#[test]
+fn zlib_limits_are_as_in_node() {
+    fixture_agrees("zlib_limits", include_str!("fixtures/zlib_limits.txt"));
+}
+
+/// `node:zlib`'s ZIP archive API. The expected output is Node's.
+#[test]
+fn zip_archives_are_as_in_node() {
+    fixture_agrees("zlib_zip", include_str!("fixtures/zlib_zip.txt"));
+}
+
 /// What V8 says of a proxy whose traps lie. The expected output is Node's.
 #[test]
 fn proxies_say_which_trap_lied() {
