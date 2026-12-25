@@ -60,6 +60,8 @@ import { syncBuiltinESMExports } from 'node:internal/modules/builtin_exports';
 import { constants, enableCompileCache, flushCompileCache, getCompileCacheDir } from 'node:internal/modules/compile_cache';
 import type { ModuleHooks } from 'node:internal/modules/customization_hooks';
 import type { RegisterOptions } from 'node:internal/modules/esm/hooked_loader';
+import { kEmptyObject } from 'node:internal/util';
+import type { StripOptions } from 'node:internal/modules/typescript';
 import { SourceMap } from 'node:internal/source_map/source_map';
 import { findSourceMap, getSourceMapsSupport, setSourceMapsSupport } from 'node:internal/source_map/source_map_cache';
 
@@ -79,13 +81,18 @@ function findPackageJSON(specifier: string | URL, base: string | URL = 'data:'):
   return arguments.length === 0 ? (find as () => string | undefined)() : find(specifier, base);
 }
 
+function stripTypeScriptTypes(code: string, options: StripOptions = kEmptyObject): string {
+  const { stripTypeScriptTypes: strip } = require('node:internal/modules/typescript') as typeof import('node:internal/modules/typescript');
+  return strip(code, options);
+}
+
 function runMain(main = process.argv[1]): void {
   runFile(main);
 }
 
-const NodeModule = ObjectAssign(Module, { builtinModules, isBuiltin, createRequire, constants, enableCompileCache, flushCompileCache, getCompileCacheDir, SourceMap, getSourceMapsSupport, setSourceMapsSupport, findSourceMap, register, registerHooks, runMain, findPackageJSON, syncBuiltinESMExports, Module });
+const NodeModule = ObjectAssign(Module, { builtinModules, isBuiltin, createRequire, constants, enableCompileCache, flushCompileCache, getCompileCacheDir, SourceMap, getSourceMapsSupport, setSourceMapsSupport, findSourceMap, register, registerHooks, runMain, findPackageJSON, stripTypeScriptTypes, syncBuiltinESMExports, Module });
 
 // Vela: Node's ES module facade for a built-in, written out: `module.exports` as the
 // default and `"module.exports"` export, and each of its properties by name.
 export default NodeModule;
-export { NodeModule as 'module.exports', NodeModule as Module, builtinModules, isBuiltin, createRequire, constants, enableCompileCache, flushCompileCache, getCompileCacheDir, SourceMap, getSourceMapsSupport, setSourceMapsSupport, findSourceMap, register, registerHooks, runMain, findPackageJSON, syncBuiltinESMExports };
+export { NodeModule as 'module.exports', NodeModule as Module, builtinModules, isBuiltin, createRequire, constants, enableCompileCache, flushCompileCache, getCompileCacheDir, SourceMap, getSourceMapsSupport, setSourceMapsSupport, findSourceMap, register, registerHooks, runMain, findPackageJSON, stripTypeScriptTypes, syncBuiltinESMExports };

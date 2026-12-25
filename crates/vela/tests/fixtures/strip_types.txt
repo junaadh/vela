@@ -1,0 +1,135 @@
+"let a: number = 1 as any, b = a!, c = <T,>(x: T) => x;"
+   "let a         = 1       , b = a , c =     (x   ) => x;"
+"function f(this: X, a?: number, ...b: any[]): asserts a is 1 {}"
+   "function f(         a         , ...b       )                 {}"
+"function f(a: 1): void; function f(a) {}"
+   "                        function f(a) {}"
+"import type a from \"a\"; import { type b, c } from \"b\"; export { c, type d };"
+   "                        import {         c } from \"b\"; export { c,        };"
+"interface A { a: 1 } declare let b; declare global {} namespace C { type D = 1 }"
+   "                                                                                "
+"let a: \"é日😀\t\" = 1"
+   "let a      ﻿\t  = 1"
+"foo()\ntype A = 1\n(1)"
+   "foo()\n;         \n(1)"
+"foo()\ntype A = 1;\ntype B = 1\n[1]"
+   "foo()\n          ;\n          \n[1]"
+"foo();\ntype A = 1\n(1)"
+   "foo();\n          \n(1)"
+"foo()\ntype A = 1\n++b"
+   "foo()\n          \n++b"
+"x as any\n(1)"
+   "x ;     \n(1)"
+"if (1) type A = 1; else interface B {}"
+   "if (1) ;           else ;             "
+"class A { x\n private *y() {} readonly [z] = 1; public static in }"
+   "class A { x\n ;       *y() {} ;        [z] = 1;        static in }"
+"class A { get: 1\n x?: 2; y!: 3; declare z: 4; [k: string]: any }"
+   "class A { get;  \n x    ; y    ;                                }"
+"abstract class A<T> extends B<T> implements C, D { abstract a(): 1; override b() {} private\n c }"
+   "         class A    extends B                    {                           b() {} private\n c }"
+"(class implements A {})"
+   "(class              {})"
+"let f = (x): \n T => 1"
+   "let f = (x   \n ) => 1"
+"let f = async <\n T>(x) => 1"
+   "let f = async (\n    x) => 1"
+"enum A {}"
+   SyntaxError ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX [ 'code' ]
+   | :1
+   | enum A {}
+   | ^^^^^^^^^
+   | 
+   | SyntaxError [ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX]: TypeScript enum is not supported in strip-only mode
+"let a = 1;\n\n\tenum B {\n\t\tC,\n\t}\nfoo()"
+   SyntaxError ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX [ 'code' ]
+   | :3
+   |     
+   |   >     enum B {
+   |             C,
+   |   >     }
+   |     foo()
+   | 
+   | SyntaxError [ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX]: TypeScript enum is not supported in strip-only mode
+"class A { constructor(private x = 1) {} }"
+   SyntaxError ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX [ 'code' ]
+   | :1
+   | class A { constructor(private x = 1) {} }
+   |                               ^^^^^
+   | 
+   | SyntaxError [ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX]: TypeScript parameter property is not supported in strip-only mode
+"namespace A { let x }"
+   SyntaxError ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX [ 'code' ]
+   | :1
+   | namespace A { let x }
+   | ^^^^^^^^^^^^^^^^^^^^^
+   | 
+   | SyntaxError [ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX]: TypeScript namespace declaration is not supported in strip-only mode
+"enum A {}\nmodule B {}"
+   SyntaxError ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX [ 'code' ]
+   | :2
+   | enum A {}
+   | module B {}
+   | ^^^^^^^^
+   | 
+   | SyntaxError [ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX]: `module` keyword is not supported. Use `namespace` instead.
+"import a = b.c"
+   SyntaxError ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX [ 'code' ]
+   | :1
+   | import a = b.c
+   | ^^^^^^^^^^^^^^
+   | 
+   | SyntaxError [ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX]: TypeScript import equals declaration is not supported in strip-only mode
+"export = a"
+   SyntaxError ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX [ 'code' ]
+   | :1
+   | export = a
+   | ^^^^^^^^^^
+   | 
+   | SyntaxError [ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX]: TypeScript export assignment is not supported in strip-only mode
+"let a = <any>b"
+   SyntaxError ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX [ 'code' ]
+   | :1
+   | let a = <any>b
+   |         ^^^^^^
+   | 
+   | SyntaxError [ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX]: The angle-bracket syntax for type assertions, `<T>expr`, is not supported in type strip mode. Instead, use the 'as' syntax: `expr as T`.
+"let x\nlet x: = 1"
+   SyntaxError ERR_INVALID_TYPESCRIPT_SYNTAX [ 'code' ]
+   | :2
+   | let x
+   | let x: = 1
+   |        ^
+   | 
+   | SyntaxError [ERR_INVALID_TYPESCRIPT_SYNTAX]: Unexpected token `=`. Expected an identifier, void, yield, null, await, break, a string literal, a numeric literal, true, false, `, -, import, this, typeof, {, [, (
+"return 1"
+   SyntaxError ERR_INVALID_TYPESCRIPT_SYNTAX [ 'code' ]
+   | :1
+   | return 1
+   | ^^^^^^^^
+   | 
+   | SyntaxError [ERR_INVALID_TYPESCRIPT_SYNTAX]: Return statement is not allowed here
+"with (a) {}"
+   SyntaxError ERR_INVALID_TYPESCRIPT_SYNTAX [ 'code' ]
+   | :1
+   | with (a) {}
+   | ^^^^
+   | 
+   | SyntaxError [ERR_INVALID_TYPESCRIPT_SYNTAX]: The 'with' statement is not supported. All symbols in a 'with' block will have type 'any'.
+"let 日: any = ;\r\nfoo()\r\n"
+   SyntaxError ERR_INVALID_TYPESCRIPT_SYNTAX [ 'code' ]
+   | :1
+   | let 日: any = ;
+   |               ^
+   | foo()   | 
+   | 
+   | SyntaxError [ERR_INVALID_TYPESCRIPT_SYNTAX]: Expression expected
+"let a   \n\n//# sourceURL=a.ts"
+"let a   "
+SyntaxError ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX TypeScript enum is not supported in strip-only mode a.ts:1
+TypeError ERR_INVALID_ARG_TYPE The "code" argument must be of type string. Received type number (1) TypeError [ERR_INVALID_ARG_TYPE]: The "code" argument must be of type string. Received type number (1)
+TypeError ERR_INVALID_ARG_TYPE The "options" argument must be of type object. Received null TypeError [ERR_INVALID_ARG_TYPE]: The "options" argument must be of type object. Received null
+TypeError ERR_INVALID_ARG_VALUE The property 'options.mode' must be one of: 'strip'. Received 'transform' TypeError [ERR_INVALID_ARG_VALUE]: The property 'options.mode' must be one of: 'strip'. Received 'transform'
+TypeError ERR_INVALID_ARG_VALUE The property 'options.sourceMap' must be one of: false, undefined. Received true TypeError [ERR_INVALID_ARG_VALUE]: The property 'options.sourceMap' must be one of: false, undefined. Received true
+TypeError ERR_INVALID_ARG_TYPE The "options.sourceUrl" property must be of type string. Received type number (1) TypeError [ERR_INVALID_ARG_TYPE]: The "options.sourceUrl" property must be of type string. Received type number (1)
+stripTypeScriptTypes 1

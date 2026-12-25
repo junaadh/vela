@@ -1529,6 +1529,8 @@ declare module 'vela:eval' {
   export function commonjsNames(filename: string): string[];
   /** Whether stacks say the places of source maps: the report of an error shows the code there. */
   export function mapSources(on: boolean): void;
+  /** The code with its types blanked; else what is wrong with it, the message, the line, and the code there. */
+  export function stripTypes(code: string): [code: string] | [kind: 'UnsupportedSyntax' | 'InvalidSyntax', message: string, line: string, snippet: string];
   /** Where the ES module awaits at its top level: line, column and the text of the line in turn. */
   export function topLevelAwaits(url: string, format: string, source: string): string[];
   /** The `package.json` that governs the file, if any, and its `"type"`, if it has one. */

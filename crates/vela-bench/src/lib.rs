@@ -4,9 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use vela::{Limits, Options, Program, Rt, Value};
-
-mod strip;
-pub use strip::strip_types;
+use vela_front::strip::strip_types;
 
 pub struct Workload {
     pub name: &'static str,
@@ -147,7 +145,7 @@ pub fn compile(rt: &Rt, workload: &Workload, config: Config, dir: &Path) -> Resu
 /// Writes the workload's files for `config` and returns the main file's path.
 pub fn write_files(workload: &Workload, config: Config, dir: &Path) -> Result<PathBuf, Error> {
     let mut main = if config == Config::Inferred {
-        strip_types(workload.main)?
+        strip_types(workload.main).map_err(|refused| refused.message)?
     } else {
         workload.main.to_owned()
     };

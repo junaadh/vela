@@ -1776,6 +1776,8 @@ E('ERR_IMPORT_ATTRIBUTE_MISSING', '%s', TypeError);
 E('ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE', '%s', TypeError);
 E('ERR_IMPORT_ATTRIBUTE_UNSUPPORTED', '%s', TypeError);
 E('ERR_INVALID_MODULE_SPECIFIER', '%s', TypeError);
+E('ERR_INVALID_TYPESCRIPT_SYNTAX', '%s', SyntaxError);
+E('ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX', '%s', SyntaxError);
 E('ERR_INVALID_PACKAGE_CONFIG', '%s', Error);
 E('ERR_INVALID_PACKAGE_TARGET', '%s', Error);
 E('ERR_INVALID_PROTOCOL', 'Protocol "%s" not supported. Expected "%s"', TypeError);

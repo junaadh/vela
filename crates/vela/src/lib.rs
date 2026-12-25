@@ -687,6 +687,16 @@ impl Rt {
                 requests.map(|requests| requests.into_iter().flat_map(|(specifier, json)| [specifier, kind(json)]).collect())
             })
             .expect("moduleRequests registers once")
+            .function("stripTypes", |code: String| -> Vec<String> {
+                match vela_front::strip::strip_types(&code) {
+                    Ok(code) => vec![code],
+                    Err(problem) => {
+                        let kind = if problem.unsupported { "UnsupportedSyntax" } else { "InvalidSyntax" };
+                        vec![kind.into(), problem.message, problem.line.to_string(), problem.snippet]
+                    }
+                }
+            })
+            .expect("stripTypes registers once")
             .function("topLevelAwaits", |url: String, format: String, source: String| -> Vec<String> {
                 let awaits = vela_front::hooked::Format::named(&format).and_then(|format| vela_front::hooked::top_level_awaits(&url, format, &source).ok());
                 awaits.into_iter().flatten().flat_map(|(line, column, text)| [line.to_string(), column.to_string(), text]).collect()

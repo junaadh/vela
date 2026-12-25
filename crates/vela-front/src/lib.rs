@@ -27,6 +27,7 @@ mod modules;
 mod names;
 mod pure;
 mod sources;
+pub mod strip;
 use sources::{FileId, Sources};
 pub mod lint;
 mod versions;
@@ -243,7 +244,7 @@ pub const IMPORT_EVAL: &str = "<import>.mjs";
 /// The same, for the program's main file, when others are loaded before it.
 pub const ENTRY_EVAL: &str = "<entry>.mjs";
 /// What the host module `vela:eval` has.
-pub const EVAL_EXPORTS: [&str; 21] = [
+pub const EVAL_EXPORTS: [&str; 22] = [
     "cacheKey",
     "commonjsNames",
     "compileCacheDirectory",
@@ -264,6 +265,7 @@ pub const EVAL_EXPORTS: [&str; 21] = [
     "resolveImport",
     "resolveRequire",
     "runScript",
+    "stripTypes",
     "topLevelAwaits",
 ];
 /// `APPLY(f, this, args)`: calls `f` with `this` and the array `args`, for the host.

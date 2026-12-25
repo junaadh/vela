@@ -2992,3 +2992,9 @@ fn packages_are_found_and_main_can_be_replaced() {
 fn imports_of_built_ins_are_synced() {
     file_agrees("sync_builtins/main.mjs", include_str!("fixtures/sync_builtins.txt"));
 }
+
+/// `module.stripTypeScriptTypes`. The expected output is Node's.
+#[test]
+fn types_are_stripped() {
+    file_agrees("strip_types.cjs", include_str!("fixtures/strip_types.txt"));
+}
