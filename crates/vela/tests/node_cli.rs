@@ -169,6 +169,12 @@ fn arrays_copied_from_collections_and_arrays() {
     fixture_agrees("copied_elements", include_str!("fixtures/copied_elements.txt"));
 }
 
+/// Strings found in arrays however either is held. The expected output is Node's.
+#[test]
+fn arrays_find_strings_however_they_are_held() {
+    fixture_agrees("array_search_strings", include_str!("fixtures/array_search_strings.txt"));
+}
+
 /// Functions that only return a captured variable, which their calls answer without entering
 /// them. The expected output is Node's.
 #[test]

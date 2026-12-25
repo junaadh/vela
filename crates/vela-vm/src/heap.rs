@@ -5774,7 +5774,25 @@ impl Heap {
             V::Undefined if mode == 1 => slice.iter().position(|&v| v == Val::UNDEFINED || v == Val::HOLE),
             V::Str(ns) => {
                 let target = units(pool, self, ns);
+                // The needle as a short string, if it can be one: only that is equal to
+                // those held in their value.
+                let mut text = [0; MAX_SHORT];
+                let short = match (text.get_mut(..target.len()), target.view()) {
+                    (Some(text), View::One(bytes)) => {
+                        text.copy_from_slice(bytes);
+                        Short::new(text)
+                    }
+                    (Some(text), View::Two(wide)) if is_narrow(wide) => {
+                        narrow(wide, text);
+                        Short::new(text)
+                    }
+                    _ => None,
+                };
+                let short = short.map_or(needle, Val::short);
                 let matches = |&v: &Val| {
+                    if v.is_short_str() {
+                        return v == short;
+                    }
                     v == needle
                         || match v.unpack() {
                             V::Str(vs) => crate::value::quick_eq(v, needle).unwrap_or_else(|| units(pool, self, vs) == target),
