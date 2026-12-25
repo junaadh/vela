@@ -1611,6 +1611,12 @@ fn scripts_share_their_names() {
     fixture_agrees("vm_script_names", include_str!("fixtures/vm_script_names.txt"));
 }
 
+/// `s[i]` and `===` of strings kept in every way. The expected output is Node's.
+#[test]
+fn string_units_are_read_and_compared() {
+    fixture_agrees("string_units", include_str!("fixtures/string_units.txt"));
+}
+
 /// Domains around requests, promises, timers and ticks, handlers that throw (exit code 7) and
 /// `--abort-on-uncaught-exception`. The expected output is Node's.
 #[test]

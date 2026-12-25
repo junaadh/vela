@@ -1081,7 +1081,7 @@ pub(crate) fn type_index(v: Val) -> usize {
 /// `a === b`. Numbers compare as IEEE doubles (`NaN` is unequal to itself, `0 === -0`),
 /// strings by their UTF-16 code units, functions by identity.
 pub(crate) fn strict_eq(pool: Pool<'_>, heap: &Heap, a: Val, b: Val) -> bool {
-    quick_eq(a, b).unwrap_or_else(|| match (a.unpack(), b.unpack()) {
+    quick_eq(a, b).or_else(|| heap.same_bytes(a, b)).unwrap_or_else(|| match (a.unpack(), b.unpack()) {
         (V::Str(x), V::Str(y)) => units(pool, heap, x) == units(pool, heap, y),
         _ => false,
     })

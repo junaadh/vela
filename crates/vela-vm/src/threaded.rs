@@ -2138,7 +2138,11 @@ handler! {
     fn op_get_index_other(code, pc, cx) {
         decode!(Insn::GetIndex { dst, obj, key });
         check!(dst, obj, key);
-        let Some(value) = cx.vm.heap.element(r!(obj), r!(key)) else { slow!(op_get_index_slow) };
+        let (target, key) = (r!(obj), r!(key));
+        let heap = &cx.vm.heap;
+        let Some(value) = heap.element(target, key).or_else(|| heap.char_fast(cx.program.pool(), target, key)) else {
+            slow!(op_get_index_slow)
+        };
         w!(dst, value);
         next!(pc + 1)
     }

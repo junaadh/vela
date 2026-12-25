@@ -3163,8 +3163,8 @@ impl Heap {
                 Ok(Val::num(len as f64))
             }
             V::Str(s) => match index_name(self.atoms.name(pool, atom)) {
-                Some(i) => self.char_at(pool, s, i),
-                None => self.inherited_from(pool, STRING_PROTO, atom, target),
+                Some(i) if !self.proto_indices || (i as usize) < units(pool, self, s).len() => self.char_at(pool, s, i),
+                _ => self.inherited_from(pool, STRING_PROTO, atom, target),
             },
             V::Num(_) => self.inherited_from(pool, NUMBER_PROTO, atom, target),
             V::Symbol(_) => self.inherited_from(pool, SYMBOL_PROTO, atom, target),
@@ -3735,7 +3735,8 @@ impl Heap {
         }
         let extensible = self.shapes.extensible(rec.shape);
         // Whatever comes between it and `Object.prototype` may have elements, now or later.
-        if self.intrinsics[ARRAY_PROTO] == Val::object(index) && self.intrinsics[OBJECT_PROTO] != Val::object(proto) {
+        let indexed = [ARRAY_PROTO, STRING_PROTO].iter().any(|&proto| self.intrinsics[proto] == Val::object(index));
+        if indexed && self.intrinsics[OBJECT_PROTO] != Val::object(proto) {
             self.proto_indices = true;
         }
         self.reshape_onto(index, proto, extensible, |_, flags| Some(flags))
@@ -4189,7 +4190,7 @@ impl Heap {
     /// [`proto_indices`](Self::proto_indices).
     fn note_proto_index(&mut self, pool: Pool<'_>, index: u32, atom: u32) {
         let object = Val::object(index);
-        if (object == self.intrinsics[ARRAY_PROTO] || object == self.intrinsics[OBJECT_PROTO])
+        if [ARRAY_PROTO, STRING_PROTO, OBJECT_PROTO].iter().any(|&proto| object == self.intrinsics[proto])
             && index_name(self.atoms.name(pool, atom)).is_some()
         {
             self.proto_indices = true;
@@ -4974,7 +4975,7 @@ impl Heap {
                     }
                     // A hole, or an index accessor past `length`: the named lookup.
                 }
-                V::Str(s) => return self.char_at(pool, s, i),
+                V::Str(s) if !self.proto_indices => return self.char_at(pool, s, i),
                 V::Object(_) => {
                     if let Some(value) = self.typed_get(target, i) {
                         return Ok(value.unwrap_or(Val::UNDEFINED));
@@ -5122,6 +5123,45 @@ impl Heap {
             V::Undefined | V::Null => Err(RunError::Fault(Fault::NullishToObject)),
             _ => Ok(()),
         }
+    }
+
+    /// `s[i]` in range, of a string whose units are a byte each: the character fits in the
+    /// value, so nothing is made.
+    #[inline(always)]
+    pub(crate) fn char_fast(&self, pool: Pool<'_>, target: Val, key: Val) -> Option<Val> {
+        let V::Str(text) = target.unpack() else { return None };
+        let at = usize::try_from(key.as_int()?).ok()?;
+        let unit = match text {
+            S::Heap { block, len } if len != LONG_STR && at < len as usize => {
+                let block = self.blocks.items.get(block as usize)?;
+                if block.wide() {
+                    return None;
+                }
+                *self.bytes.data.get(block.start as usize + at)?
+            }
+            S::Short(text) => *text.bytes().get(at)?,
+            S::Const(id) => u8::try_from(*pool.get(id).get(at)?).ok()?,
+            S::Heap { .. } => return None,
+        };
+        Short::new(&[unit]).map(Val::short)
+    }
+
+    /// Whether two strings of one length, neither too long to say it, have the same units.
+    /// `None` when they are not both a byte a unit.
+    #[inline(always)]
+    pub(crate) fn same_bytes(&self, a: Val, b: Val) -> Option<bool> {
+        let (V::Str(S::Heap { block: a, len }), V::Str(S::Heap { block: b, len: other })) = (a.unpack(), b.unpack()) else {
+            return None;
+        };
+        if len != other || len == LONG_STR {
+            return None;
+        }
+        let bytes = |block: u32| {
+            let block = self.blocks.items.get(block as usize)?;
+            let start = block.start as usize;
+            if block.wide() { None } else { self.bytes.data.get(start..start + len as usize) }
+        };
+        Some(bytes(a)? == bytes(b)?)
     }
 
     /// `s[i]`: a one-unit string, or `undefined` past the end.

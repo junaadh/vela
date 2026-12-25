@@ -1,0 +1,35 @@
+empty [null,null,null,null,null,null,null,null,null,null,null,null] false
+
+short ["a",null,null,"c",null,null,null,"a","b",null,null,null] true
+97 98 99
+literal ["a","i","e","h",null,null,null,"a"," ",null,null,null] true
+97 32 108 105 116 101 114 97 108 32 111 102 32 115 111 109 101 32 108 101 110 103 116 104
+built ["b","l"," ","g",null,null,null,"b","u",null,null,null] true
+98 117 105 108 116 32 97 116 32 114 117 110 32 116 105 109 101 44 32 108 111 110 103
+latin ["c","é","b","g",null,null,null,"c","a",null,null,null] true
+99 97 102 233 32 98 114 233 44 32 97 110 100 32 116 104 105 115 32 105 115 32 108 111
+wide ["s","w","☃","g",null,null,null,"s","n",null,null,null] true
+115 110 111 119 32 9731 32 97 110 100 32 97 32 55357 56832 32 102 97 99 101 44 32 108 111
+part ["p","t","o","t",null,null,null,"p","a",null,null,null] true
+112 97 114 116 32 111 102 32 97 32 108 111 110 103 101 114 32 116
+widePart ["t","n","o","s",null,null,null,"t","h",null,null,null] true
+116 104 101 110 32 111 110 108 121 32 112 108 97 105 110 32 108 101 116 116 101 114 115
+shortLatin ["a",null,null,"b",null,null,null,"a","é",null,null,null] true
+97 233 98
+long ["a","b","b","b",null,null,null,"a","b",null,null,null] true
+97 98 97 98 97 98 97 98 97 98 97 98 97 98 97 98 97 98 97 98 97 98 97 98
+longPart ["b","a","a","b",null,null,null,"b","a",null,null,null] true
+98 97 98 97 98 97 98 97 98 97 98 97 98 97 98 97 98 97 98 97 98 97 98 97
+10000000000 true false false 1
+01000000000 true false false 1
+00100000000 true false false 1
+00010000000 true false false 1
+00001000000 true false false 1
+00000100000 true false false 1
+00000010000 true false false 1
+00000001000 true false false 1
+00000000100 true false false 1
+00000000010 true false false 1
+00000000001 true false false 1
+inherited inherited
+string
