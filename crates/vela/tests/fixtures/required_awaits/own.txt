@@ -1,0 +1,2 @@
+ExperimentalWarning CommonJS module ./warned.cjs is loading ES Module ./ok.mjs using require().
+Support for loading ES Module in require() is an experimental feature and might change at any time

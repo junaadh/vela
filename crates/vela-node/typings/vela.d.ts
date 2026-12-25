@@ -1512,6 +1512,8 @@ declare module 'vela:eval' {
   export function commonjsNames(filename: string): string[];
   /** Whether stacks say the places of source maps: the report of an error shows the code there. */
   export function mapSources(on: boolean): void;
+  /** Where the ES module awaits at its top level: line, column and the text of the line in turn. */
+  export function topLevelAwaits(url: string, format: string, source: string): string[];
   /** The `package.json` that governs the file, if any, and its `"type"`, if it has one. */
   export function packageScope(filename: string): [filename?: string, type?: string];
   /** Whether the program imports the module with this URL before it runs. */

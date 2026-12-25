@@ -2592,6 +2592,25 @@ fn modules_written_as_commonjs_say_so() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/written_as_commonjs.txt"), "{output:?}");
 }
 
+/// `--experimental-print-required-tla` and `--trace-require-module`. The expected output is Node's.
+#[test]
+fn the_flags_that_trace_required_modules() {
+    let run = |args: &[&str]| vela().current_dir("tests/fixtures/required_awaits").args(args).output().unwrap();
+    let shown = |args: &[&str]| String::from_utf8(run(args).stdout).unwrap();
+    assert_eq!(shown(&["--experimental-print-required-tla", "main.cjs"]), include_str!("fixtures/required_awaits/shown.txt"));
+    assert_eq!(shown(&["main.cjs"]), include_str!("fixtures/required_awaits/hidden.txt"));
+    assert_eq!(shown(&["--trace-require-module=all", "warned.cjs"]), include_str!("fixtures/required_awaits/all.txt"));
+    assert_eq!(shown(&["--trace-require-module=no-node-modules", "warned.cjs"]), include_str!("fixtures/required_awaits/own.txt"));
+    assert_eq!(shown(&["--trace-require-module=all", "warned_late.cjs"]), include_str!("fixtures/required_awaits/late.txt"));
+    assert_eq!(shown(&["warned.cjs"]), "");
+    for flag in ["--trace-require-module=1", "--trace-require-module="] {
+        assert_eq!(run(&[flag, "warned.cjs"]).status.code(), Some(9), "{flag}");
+    }
+    let output = run(&["--errors=node", "--experimental-print-required-tla", "fails.cjs"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("c.mjs:1\n\n") && stderr.contains("await q;\n         ^\n\n"), "{stderr}");
+}
+
 /// An entry that failed is not one still waiting: what a listener handled ends with 0. The
 /// expected output is Node's.
 #[test]

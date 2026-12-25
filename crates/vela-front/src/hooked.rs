@@ -90,6 +90,20 @@ pub fn module_requests(url: &str, format: Format, text: &str) -> Result<Option<V
     }).collect()))
 }
 
+/// Where an ES module with this source awaits at its top level: each line and column, from 1, and
+/// the text of the line.
+pub fn top_level_awaits(url: &str, format: Format, text: &str) -> Result<Vec<(usize, usize, String)>> {
+    let mut compiler = Compiler::default();
+    let source = parse(&mut compiler.sources, url, format, text.into())?;
+    Ok(source.awaits.iter().map(|&at| {
+        let at = (at.0 - source.file.start.0) as usize;
+        let start = source.text[..at].rfind('\n').map_or(0, |end| end + 1);
+        let line = source.text[..at].matches('\n').count() + 1;
+        let text = source.text[start..].lines().next().unwrap_or_default();
+        (line, source.text[start..at].encode_utf16().count() + 1, text.to_owned())
+    }).collect())
+}
+
 /// The `package.json` that governs the file at `path`, and its `"type"`.
 pub fn package_scope(path: &str) -> Option<(String, Option<String>)> {
     let manifest = modules::package_file(std::path::Path::new(path).parent())?;

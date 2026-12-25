@@ -1,0 +1,120 @@
+require() cannot be used on an ESM graph with top-level await. Use import() instead.
+Required module: ./a.mjs
+Require stack:
+- ./main.cjs [ 'code' ]
+[
+  [ 'a.mjs', 3, 19, 'export const x = [await 1,' ],
+  [ 'a.mjs', 4, 3, '  await 2]; if (x) { await 3 } // é' ],
+  [ 'a.mjs', 4, 22, '  await 2]; if (x) { await 3 } // é' ],
+  [ 'a.mjs', 6, 23, 'class A { static { } [await 4]() {} }' ],
+  [ 'd.mjs', 1, 1, 'await using z = null;' ],
+  [ 'd.mjs', 2, 17, 'export default (await 5) + (await 6);' ],
+  [ 'd.mjs', 2, 29, 'export default (await 5) + (await 6);' ],
+  [
+    'c.mjs',
+    1,
+    10,
+    '\t/* é */ await 0; for await (const q of []) await q;'
+  ],
+  [
+    'c.mjs',
+    1,
+    19,
+    '\t/* é */ await 0; for await (const q of []) await q;'
+  ],
+  [
+    'c.mjs',
+    1,
+    45,
+    '\t/* é */ await 0; for await (const q of []) await q;'
+  ]
+]
+require() cannot be used on an ESM graph with top-level await. Use import() instead.
+Required module: ./b.mjs
+Require stack:
+- ./main.cjs [ 'code' ]
+[
+  [
+    'c.mjs',
+    1,
+    10,
+    '\t/* é */ await 0; for await (const q of []) await q;'
+  ],
+  [
+    'c.mjs',
+    1,
+    19,
+    '\t/* é */ await 0; for await (const q of []) await q;'
+  ],
+  [
+    'c.mjs',
+    1,
+    45,
+    '\t/* é */ await 0; for await (const q of []) await q;'
+  ]
+]
+require() cannot be used on an ESM graph with top-level await. Use import() instead.
+Required module: ./using.mjs
+Require stack:
+- ./main.cjs [ 'code' ]
+[ [ 'using.mjs', 1, 1, 'await using z = null;' ] ]
+require() cannot be used on an ESM graph with top-level await. Use import() instead.
+Required module: ./a.mjs
+Require stack:
+- ./main.cjs [ 'code' ]
+[
+  [ 'a.mjs', 3, 19, 'export const x = [await 1,' ],
+  [ 'a.mjs', 4, 3, '  await 2]; if (x) { await 3 } // é' ],
+  [ 'a.mjs', 4, 22, '  await 2]; if (x) { await 3 } // é' ],
+  [ 'a.mjs', 6, 23, 'class A { static { } [await 4]() {} }' ],
+  [ 'd.mjs', 1, 1, 'await using z = null;' ],
+  [ 'd.mjs', 2, 17, 'export default (await 5) + (await 6);' ],
+  [ 'd.mjs', 2, 29, 'export default (await 5) + (await 6);' ],
+  [
+    'c.mjs',
+    1,
+    10,
+    '\t/* é */ await 0; for await (const q of []) await q;'
+  ],
+  [
+    'c.mjs',
+    1,
+    19,
+    '\t/* é */ await 0; for await (const q of []) await q;'
+  ],
+  [
+    'c.mjs',
+    1,
+    45,
+    '\t/* é */ await 0; for await (const q of []) await q;'
+  ]
+]
+require() cannot be used on an ESM graph with top-level await. Use import() instead.
+Required module: ./c.mjs
+Require stack:
+- ./main.cjs [ 'code' ]
+[
+  [
+    'c.mjs',
+    1,
+    10,
+    '\t/* é */ await 0; for await (const q of []) await q;'
+  ],
+  [
+    'c.mjs',
+    1,
+    19,
+    '\t/* é */ await 0; for await (const q of []) await q;'
+  ],
+  [
+    'c.mjs',
+    1,
+    45,
+    '\t/* é */ await 0; for await (const q of []) await q;'
+  ]
+]
+require() cannot be used on an ESM graph with top-level await. Use import() instead.
+Required module: ./using.mjs
+Require stack:
+- ./main.cjs [ 'code' ]
+[ [ 'using.mjs', 1, 1, 'await using z = null;' ] ]

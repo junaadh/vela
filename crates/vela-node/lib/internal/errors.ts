@@ -1704,6 +1704,9 @@ E('ERR_UNHANDLED_ERROR',
     if (err === undefined) return msg;
     return `${msg} (${err})`;
   }, Error);
+E('ERR_REQUIRE_ASYNC_MODULE', '%s', Error);
+E('ERR_REQUIRE_CYCLE_MODULE', '%s', Error);
+E('ERR_REQUIRE_ESM', '%s', Error);
 E('ERR_PACKAGE_IMPORT_NOT_DEFINED', '%s', TypeError);
 E('ERR_PACKAGE_PATH_NOT_EXPORTED', '%s', Error);
 E('ERR_PERFORMANCE_INVALID_TIMESTAMP',

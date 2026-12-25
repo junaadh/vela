@@ -41,6 +41,9 @@ macro_rules! switches {
             /// How unhandled promise rejections are reported.
             #[arg(long, alias = "unhandled_rejections", require_equals = true, value_name = "MODE", value_parser = unhandled_rejections_mode)]
             pub unhandled_rejections: Option<String>,
+            /// Warn when require() loads an ES module: all, or no-node-modules.
+            #[arg(long, alias = "trace_require_module", value_name = "MODE", value_parser = traced_requires)]
+            pub trace_require_module: Option<String>,
             /// Maximum HTTP header size in bytes.
             #[arg(long = "max-http-header-size", alias = "max_http_header_size", value_name = "N")]
             pub max_http_header_size: Option<u32>,
@@ -83,6 +86,9 @@ macro_rules! switches {
                 }
                 if let Some(mode) = &self.unhandled_rejections {
                     values.extend(["--unhandled-rejections".into(), mode.clone()]);
+                }
+                if let Some(mode) = &self.trace_require_module {
+                    values.extend(["--trace-require-module".into(), mode.clone()]);
                 }
                 if let Some(size) = self.max_http_header_size {
                     values.extend(["--max-http-header-size".into(), size.to_string()]);
@@ -180,6 +186,7 @@ switches! {
     tls_max_v1_3, no_tls_max_v1_3, "tls-max-v1.3", "Set the default TLS maximum to TLSv1.3.", false;
     network_family_autoselection, no_network_family_autoselection, "network-family-autoselection", "Try the addresses of both families of a host in turn.", true;
     require_module, no_require_module, "require-module", "Let require() load ES modules.", true, was "experimental-require-module";
+    experimental_print_required_tla, no_experimental_print_required_tla, "experimental-print-required-tla", "Show where a module that require() refuses awaits.", false;
     strip_types, no_strip_types, "strip-types", "Look for tests in TypeScript files.", true, was "experimental-strip-types";
     test_only, no_test_only, "test-only", "Run only the tests marked with the only option.", false;
     test_force_exit, no_test_force_exit, "test-force-exit", "Exit once every known test has finished.", false;
@@ -265,6 +272,15 @@ fn given<T: std::str::FromStr<Err: std::fmt::Display>>(value: &str) -> Result<T,
         return Err("requires an argument".to_owned());
     }
     value.parse().map_err(|error: T::Err| error.to_string())
+}
+
+#[cfg(feature = "node")]
+fn traced_requires(value: &str) -> Result<String, String> {
+    match value {
+        "all" | "no-node-modules" => Ok(value.to_owned()),
+        "" => Err("requires an argument".to_owned()),
+        _ => Err("invalid value for --trace-require-module".to_owned()),
+    }
 }
 
 #[cfg(feature = "node")]

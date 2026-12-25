@@ -31,6 +31,12 @@ export interface Host {
   evaluate(filename: string): unknown;
   /** Not with `--no-require-module`: `require` of an ES module throws. */
   requiresModules: boolean;
+  /** One of Node's internal errors. */
+  error(code: string, argument: string): Error & { code?: string };
+  /** Tells of a `require` of an ES module (`--trace-require-module`): `by` is the function that was called. */
+  required: ((filename: string, from: string | undefined, by: Function) => void) | undefined;
+  /** Where the graph of the ES module awaits at its top level (`--experimental-print-required-tla`). */
+  awaits: ((filename: string) => unknown[]) | undefined;
   /** The `package.json` that governs the file. */
   packageOf(filename: string): string | undefined;
   /** Node's format of the file from its name and package. */
@@ -368,7 +374,7 @@ function resolveHooked(request: string, parent: Module | null | undefined, isMai
   const parentURL = parent ? (hooked.get(parent)?.url ?? (parent.filename ? asked.url(parent.filename) : undefined)) : undefined;
   return asked.resolve(request, parentURL, (request, conditions) => {
     if (options === undefined && request.startsWith("node:")) {
-      if (host?.builtin(request) === undefined) failed("ERR_UNKNOWN_BUILTIN_MODULE", "No such built-in module: " + request, false);
+      if (host?.builtin(request) === undefined) unknownBuiltin(request);
       return { url: request, format: "builtin", filename: request.slice(5) };
     }
     return { filename: String(Module._resolveFilename(request, parent, isMain, conditions === undefined ? options : { ...options, conditions })) };
@@ -410,7 +416,7 @@ function loadFile(request: string, parent: Module | null | undefined, isMain: bo
   const builtin = host?.builtin(request);
   if (builtin !== undefined) return builtin;
   // `require.resolve` of one says only that it is not found.
-  if (request.startsWith("node:")) failed("ERR_UNKNOWN_BUILTIN_MODULE", "No such built-in module: " + request, false);
+  if (request.startsWith("node:")) unknownBuiltin(request);
   const filename = Module._resolveFilename(request, parent, isMain);
   // Resolved by the program's own `_resolveFilename`, it may be a built-in after all.
   return host?.builtin(filename) ?? loadOnce(filename, parent, isMain, (module) => module.load(filename));
@@ -439,6 +445,7 @@ const running = new Set<Module>();
 
 /** Runs ES module `module` for `require`. */
 function runRequired(module: Module, run: () => unknown): unknown {
+  if (host?.required !== undefined && module.filename !== null) host.required(module.filename, parents.get(module)?.filename ?? undefined, Module.prototype.require);
   running.add(module);
   try {
     return outsideVmContext(run);
@@ -763,11 +770,12 @@ export function notFound(request: string, parent: Module, resolveOnly?: boolean)
   return resolveOnly ? Module._resolveFilename(request, parent) : loadFile(request, parent, false);
 }
 
-// A resolution error, as Node's internal errors are made: `code` an own property,
-// `toString` giving "Error [CODE]: message".
-export function failed(code: string, message: string, typeError: boolean, stack?: string[]): never {
+/** An error of Node's library: `argument` is what its class makes `message` of. */
+function codedError(code: string, argument: string, message: string, typeError: boolean): CodedError {
+  const plain = code === "MODULE_NOT_FOUND";
+  if (host !== undefined && !plain) return host.error(code, argument);
   const error: CodedError = typeError ? new TypeError(message) : new Error(message);
-  if (code !== "MODULE_NOT_FOUND") {
+  if (!plain) {
     Object.defineProperty(error, "toString", {
       value: function (this: Error) {
         return this.name + " [" + code + "]: " + this.message;
@@ -777,20 +785,39 @@ export function failed(code: string, message: string, typeError: boolean, stack?
     });
   }
   error.code = code;
+  return error;
+}
+
+function unknownBuiltin(request: string): never {
+  throw codedError("ERR_UNKNOWN_BUILTIN_MODULE", request, "No such built-in module: " + request, false);
+}
+
+// A resolution error.
+export function failed(code: string, message: string, typeError: boolean, stack?: string[], awaits?: unknown[]): never {
+  const error = codedError(code, message, message, typeError);
   if (stack !== undefined) {
     Object.defineProperty(error, "requireStack", { value: stack, writable: true, configurable: true });
+  }
+  if (awaits !== undefined) {
+    Object.defineProperty(error, "topLevelAwaitLocations", { value: awaits, writable: true, configurable: true });
   }
   throw error;
 }
 
 // `require` of an ES module that awaits at its top level (or imports one that does).
 export function requireAsyncModule(filename: string, parent?: Module | null): never {
-  const message =
-    "require() cannot be used on an ESM graph with top-level await. Use import() instead. To see where the top-level await comes from, use --experimental-print-required-tla.\nRequired module: " +
-    filename;
   const required = cache[filename];
-  const stack = requireStack(parent ?? (required && parents.get(required)));
-  failed("ERR_REQUIRE_ASYNC_MODULE", withStack(message, stack), false, stack);
+  const from = parent ?? (required && parents.get(required));
+  // One that is known to await is not loaded.
+  if (parent != null) host?.required?.(filename, parent.filename ?? undefined, Module.prototype.require);
+  const awaits = host?.awaits?.(filename);
+  const message =
+    "require() cannot be used on an ESM graph with top-level await. Use import() instead." +
+    (awaits === undefined ? " To see where the top-level await comes from, use --experimental-print-required-tla." : "") +
+    "\nRequired module: " +
+    filename;
+  const stack = requireStack(from);
+  failed("ERR_REQUIRE_ASYNC_MODULE", withStack(message, stack), false, stack, awaits);
 }
 
 // Before Node 22.12, or with `--no-require-module`, `require` of an ES module throws.

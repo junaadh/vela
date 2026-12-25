@@ -71,6 +71,7 @@ import {
 } from 'vela:node/process';
 
 const {
+  ArrayIsArray,
   BigIntPrototypeValueOf,
   FunctionPrototypeCall,
   NumberIsNaN,
@@ -758,7 +759,11 @@ internalBinding('vela_loop').setReportHooks(function reportField(value: unknown)
         // The report goes without where the event was emitted.
       }
     }
-    return `${isError(thrown) ? '\n' : ''}${inspect(thrown)}\n${footer}`;
+    const awaits: unknown = Reflect.get(thrown, 'topLevelAwaitLocations');
+    const before = ArrayIsArray(awaits) && getOptionValue('--experimental-print-required-tla') === true ?
+      (require('node:internal/modules/esm/module_job') as typeof import('node:internal/modules/esm/module_job')).showTopLevelAwaits(awaits) :
+      isError(thrown) ? '\n' : '';
+    return `${before}${inspect(thrown)}\n${footer}`;
   }
   return `${typeof thrown === 'symbol' ? '' : String(thrown)}\n(Use \`node --trace-uncaught ...\` to show where the exception was thrown)\n${footer}`;
 });
@@ -1223,6 +1228,20 @@ const reportDependencies = env.WATCH_REPORT_DEPENDENCIES && process.send ? (): v
 } : undefined;
 
 // What the CommonJS loader asks for when `require` finds a module only at runtime.
+let warnedOfRequired = false;
+/** As `loadESMFromCJS` in Node's lib/internal/modules/cjs/loader.js: once. */
+function warnOfRequiredModule(filename: string, from: string | undefined, by: Function): void {
+  if (warnedOfRequired) return;
+  if (getOptionValue('--trace-require-module') === 'no-node-modules' && from !== undefined && StringPrototypeIncludes(from, '/node_modules/')) return;
+  warnedOfRequired = true;
+  process.emitWarning(
+    `${from === undefined ? '' : `CommonJS module ${from} is loading `}ES Module ${filename}${from === undefined ? ' is loaded' : ''} using require().\n` +
+    'Support for loading ES Module in require() is an experimental feature and might change at any time',
+    'ExperimentalWarning',
+    undefined,
+    by,
+  );
+}
 /** The main file was loaded as `import()` does. */
 let mainImported = false;
 setLoaderHost({
@@ -1235,6 +1254,14 @@ setLoaderHost({
   cwd: () => process.cwd(),
   read: (filename) => require('node:fs').readFileSync(filename, 'utf8'),
   packageOf: (filename) => packageScope(filename)[0],
+  error: (code, argument) => {
+    const { codes } = require('node:internal/errors') as typeof import('node:internal/errors');
+    return new codes[code](argument);
+  },
+  required: getOptionValue('--trace-require-module') === '' ? undefined : warnOfRequiredModule,
+  awaits: getOptionValue('--experimental-print-required-tla') === true ?
+    (filename) => (require('node:internal/modules/esm/module_job') as typeof import('node:internal/modules/esm/module_job')).findTopLevelAwaits(filename) :
+    undefined,
   compile: (source, filename, format) => {
     noteCode(filename, source);
     if (reportDependencies === undefined) return compileWrapper(source, filename, format);

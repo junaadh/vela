@@ -1,12 +1,19 @@
 // From Node's lib/internal/modules/esm/module_job.js: the graphs themselves are linked and run by
 // the compiler and the prelude (vela-front's `builtins/modules.ts`).
 
-import { fileURLToPath } from 'node:internal/url';
-import { packageScope } from 'vela:eval';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:internal/modules/esm/resolve';
+import { fileURLToPath, pathToFileURL } from 'node:internal/url';
+import { moduleRequests, packageScope, topLevelAwaits } from 'vela:eval';
 
 const {
   ArrayPrototypeFind,
+  ArrayPrototypePush,
+  Number,
   RegExpPrototypeExec,
+  SafeSet,
+  StringPrototypeEndsWith,
+  StringPrototypeRepeat,
   StringPrototypeReplace,
   StringPrototypeStartsWith,
 } = primordials;
@@ -74,4 +81,54 @@ export function explainCommonJSGlobalLikeNotDefinedError(e: unknown, url: string
     }
   }
   setMessage(e, message);
+}
+
+export interface AwaitLocation {
+  __proto__: null;
+  url: string;
+  line: number;
+  column: number;
+  sourceLine: string;
+}
+
+/** Where the modules that `require` of the file loads await at their top level: its own first,
+ * then those of what it imports, and so on. */
+export function findTopLevelAwaits(filename: string): AwaitLocation[] {
+  const locations: AwaitLocation[] = [];
+  const first = pathToFileURL(filename).href;
+  const seen = new SafeSet<string>([first]);
+  const waiting = [first];
+  for (let i = 0; i < waiting.length; i++) {
+    const url = waiting[i];
+    const path = fileURLToPath(url);
+    const format = StringPrototypeEndsWith(path, 'ts') || StringPrototypeEndsWith(path, 'tsx') ? 'typescript' : '';
+    const source = readFileSync(path, 'utf8') as string;
+    const requests = moduleRequests(url, format, source);
+    // A CommonJS module's own are no part of the graph.
+    if (requests === undefined) { continue; }
+    const places = topLevelAwaits(url, format, source);
+    for (let at = 0; at < places.length; at += 3) {
+      ArrayPrototypePush(locations, {
+        __proto__: null, url, line: Number(places[at]), column: Number(places[at + 1]), sourceLine: places[at + 2],
+      });
+    }
+    for (let at = 0; at < requests.length; at += 2) {
+      const next = resolve(requests[at], url, requests[at + 1]);
+      if (StringPrototypeStartsWith(next, 'file:') && !seen.has(next)) {
+        seen.add(next);
+        ArrayPrototypePush(waiting, next);
+      }
+    }
+  }
+  return locations;
+}
+
+/** What Node prints of them before the error. */
+export function showTopLevelAwaits(locations: readonly AwaitLocation[]): string {
+  let shown = '';
+  for (let i = 0; i < locations.length; i++) {
+    const { url, line, column, sourceLine } = locations[i];
+    shown += `${fileURLToPath(url)}:${line}\n\n${sourceLine}\n${StringPrototypeRepeat(' ', column - 1)}^\n\n`;
+  }
+  return shown;
 }

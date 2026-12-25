@@ -598,6 +598,11 @@ impl Rt {
                 requests.map(|requests| requests.into_iter().flat_map(|(specifier, json)| [specifier, kind(json)]).collect())
             })
             .expect("moduleRequests registers once")
+            .function("topLevelAwaits", |url: String, format: String, source: String| -> Vec<String> {
+                let awaits = vela_front::hooked::Format::named(&format).and_then(|format| vela_front::hooked::top_level_awaits(&url, format, &source).ok());
+                awaits.into_iter().flatten().flat_map(|(line, column, text)| [line.to_string(), column.to_string(), text]).collect()
+            })
+            .expect("topLevelAwaits registers once")
             .function("packageScope", |filename: String| -> Vec<String> {
                 vela_front::hooked::package_scope(&filename).map_or_else(Vec::new, |(file, kind)| std::iter::once(file).chain(kind).collect())
             })

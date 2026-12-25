@@ -882,16 +882,25 @@ pub(crate) fn has_module_syntax(body: &[ast::ModuleItem]) -> bool {
 }
 
 /// Whether `body` has `await` or `for await` outside every function: a top-level await.
-pub(crate) fn has_top_level_await(body: &[ast::ModuleItem]) -> bool {
+pub(crate) fn top_level_awaits(body: &[ast::ModuleItem]) -> Vec<BytePos> {
     use swc_ecma_visit::{Visit, VisitWith};
-    struct Finder(bool);
+    struct Finder(Vec<BytePos>);
     impl Visit for Finder {
-        fn visit_await_expr(&mut self, _: &ast::AwaitExpr) {
-            self.0 = true;
+        fn visit_await_expr(&mut self, expression: &ast::AwaitExpr) {
+            self.0.push(expression.span.lo);
+            expression.visit_children_with(self);
         }
         fn visit_for_of_stmt(&mut self, statement: &ast::ForOfStmt) {
-            self.0 |= statement.is_await;
+            if statement.is_await {
+                self.0.push(statement.span.lo);
+            }
             statement.visit_children_with(self);
+        }
+        fn visit_using_decl(&mut self, declaration: &ast::UsingDecl) {
+            if declaration.is_await {
+                self.0.push(declaration.span.lo);
+            }
+            declaration.visit_children_with(self);
         }
         // Their bodies are functions of their own.
         fn visit_function(&mut self, _: &ast::Function) {}
@@ -905,7 +914,7 @@ pub(crate) fn has_top_level_await(body: &[ast::ModuleItem]) -> bool {
         fn visit_private_prop(&mut self, _: &ast::PrivateProp) {}
         fn visit_static_block(&mut self, _: &ast::StaticBlock) {}
     }
-    let mut finder = Finder(false);
+    let mut finder = Finder(Vec::new());
     body.visit_with(&mut finder);
     finder.0
 }

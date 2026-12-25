@@ -202,7 +202,7 @@ pub const IMPORT_EVAL: &str = "<import>.mjs";
 /// The same, for the program's main file, when others are loaded before it.
 pub const ENTRY_EVAL: &str = "<entry>.mjs";
 /// What the host module `vela:eval` has.
-pub const EVAL_EXPORTS: [&str; 20] = [
+pub const EVAL_EXPORTS: [&str; 21] = [
     "cacheKey",
     "commonjsNames",
     "compileCacheDirectory",
@@ -223,6 +223,7 @@ pub const EVAL_EXPORTS: [&str; 20] = [
     "resolveImport",
     "resolveRequire",
     "runScript",
+    "topLevelAwaits",
 ];
 /// `APPLY(f, this, args)`: calls `f` with `this` and the array `args`, for the host.
 pub const APPLY: &str = "@apply";
@@ -365,6 +366,8 @@ struct Source {
     /// An ES module with `await` (or `for await`) at its top level: its body runs as an
     /// async function, and the modules that import it wait for it.
     top_level_await: bool,
+    /// Where those are.
+    awaits: Vec<BytePos>,
     /// A wrapper's code that only its own `require` or the like makes an ES module.
     redeclares: bool,
     /// Decorators or `using` were lowered, with helpers and names for the whole file: its
@@ -549,6 +552,7 @@ impl Sources {
             json,
             body: Vec::new(),
             top_level_await: false,
+            awaits: Vec::new(),
             redeclares: false,
             lints: None,
             lengths: HashMap::new(),
@@ -695,7 +699,7 @@ impl Sources {
             // syntax; a top-level `await` is module syntax too.
             modules::Kind::Detect => {
                 !modules::has_module_syntax(&parsed.body)
-                    && !modules::has_top_level_await(&parsed.body)
+                    && modules::top_level_awaits(&parsed.body).is_empty()
                     && modules::uses_commonjs(&parsed.body)
             }
         };
@@ -731,9 +735,10 @@ impl Sources {
             error.thrown = Some(Thrown { code: None, message: message.into(), type_error: false, range: error.span.clone() });
             return Err(error);
         }
-        if !source.commonjs && modules::has_top_level_await(&parsed.body) {
-            source.top_level_await = true;
-            source.wants_prelude = true;
+        if !source.commonjs {
+            source.awaits = modules::top_level_awaits(&parsed.body);
+            source.top_level_await = !source.awaits.is_empty();
+            source.wants_prelude |= source.top_level_await;
         }
         // A function wrapper's and a classic script's code is sloppy unless it says
         // otherwise.
