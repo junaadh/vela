@@ -2,7 +2,7 @@
 
 import type { UnitData } from 'node:internal/intl/data';
 
-const { ArrayPrototypeMap, ObjectCreate } = primordials;
+const { ArrayPrototypeMap, ObjectCreate, StringFromCharCode } = primordials;
 
 export type UnitChanges = Record<string, Partial<UnitData> | undefined>;
 export type Names = Record<string, string[] | undefined>;
@@ -26,8 +26,8 @@ export interface NumberRegion {
   lakh: boolean;
 }
 
-const NBSP = String.fromCharCode(160);
-const NNBSP = String.fromCharCode(8239);
+const NBSP = StringFromCharCode(160);
+const NNBSP = StringFromCharCode(8239);
 const ENGLISH_UNITS: UnitChanges = {
   centimeter: { longOne: 'centimetre', longOther: 'centimetres' },
   'fluid-ounce': { short: 'US fl oz', shortOther: 'US fl oz', longOne: 'US fluid ounce', longOther: 'US fluid ounces', narrow: 'US fl oz' },

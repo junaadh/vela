@@ -101,7 +101,7 @@ const asyncGeneratorRun = (generator: object, value: unknown, mode: number): voi
 
 // AsyncGeneratorCompleteStep: settles the request at the head of the queue.
 function asyncGeneratorCompleteStep(record: AsyncGeneratorRecord, thrown: boolean, value: unknown, done: boolean): void {
-  const request = record.queue.shift() as AsyncGeneratorRequest;
+  const request = __vela_call(arrayShift, record.queue) as AsyncGeneratorRequest;
   if (thrown) {
     rejectPromise(request.promise, value);
   } else {

@@ -1,0 +1,78 @@
+Object.defineProperties { a: 1 } [ 'Object.defineProperties' ]
+Object.create { a: 1 } [ 'Object.create' ]
+Object.keys [ 'b', 'a' ] [ 'Object.keys' ]
+Object.groupBy [Object: null prototype] { '0': [ 2 ], '1': [ 1, 3 ] } [ 'Object.groupBy', 'Array.prototype.symbol' ]
+Map.groupBy 2 [ 'Map.groupBy', 'Array.prototype.symbol' ]
+Object.freeze Proxy({ a: 1 }) [ 'Object.freeze' ]
+Reflect.getOwnPropertyDescriptor { value: 7, writable: true, enumerable: true, configurable: true } [ 'Reflect.getOwnPropertyDescriptor' ]
+Reflect.getPrototypeOf true [ 'Reflect.getPrototypeOf' ]
+Reflect.isExtensible [ true, true ] [ 'Reflect.isExtensible', 'Reflect.isExtensible' ]
+Reflect.construct { n: 1 } [ 'Reflect.construct' ]
+new of a proxy { n: 1 } []
+new of a bound function { sum: 3 } [ 'Function.prototype.bind' ]
+a class of arrays [ Numbers(2) [ 1, 2 ], true ] []
+an array pattern [ 1, [ 2, 3 ] ] [ 'Array.prototype.symbol' ]
+a pattern of a Set [ 1, [ 2, 3 ] ] [
+  'Array.prototype.symbol',
+  'Set.prototype.add',
+  'Set.prototype.add',
+  'Set.prototype.add',
+  'Set.prototype.symbol'
+]
+a pattern of a string [ 'a', [ 'b', 'c' ] ] [ 'String.prototype.symbol' ]
+rest in a parameter [ 1, [ undefined, 3 ] ] [ 'Array.prototype.symbol' ]
+for in [ 'b', 'a' ] []
+a symbol as a weak key 1 [ 'WeakMap.prototype.set', 'WeakMap.prototype.get' ]
+Number.isSafeInteger [ true, false, false ] [
+  'Number.isSafeInteger',
+  'Number.isSafeInteger',
+  'Number.isSafeInteger'
+]
+JSON.stringify {
+ "a": [
+  1,
+  {
+   "b": 2
+  }
+ ]
+} [ 'JSON.stringify' ]
+JSON.parse with a reviver { a: [ 1, 2 ], b: -0 } [ 'JSON.parse' ]
+JSON.parse of what is not JSON SyntaxError [ 'JSON.parse' ]
+escape and unescape [ '%E9%u20AC%20a', '€é%u12', '😀' ] []
+decodeURIComponent [ 'é/😀', '%C3%A9%2F%F0%9F%98%80' ] []
+String.prototype.split [ 'a', 'b' ] [
+  'String.prototype.split',
+  'RegExp.prototype.symbol',
+  'RegExp.prototype.exec',
+  'RegExp.prototype.exec',
+  'RegExp.prototype.exec'
+]
+String.prototype.replace ab-c-b-b2 [
+  'String.prototype.replace',
+  'RegExp.prototype.symbol',
+  'RegExp.prototype.exec'
+]
+String.prototype.search 2 [
+  'String.prototype.search',
+  'RegExp.prototype.symbol',
+  'RegExp.prototype.exec'
+]
+RegExp.escape \x61\.b\x2d\u2028é [ 'RegExp.escape' ]
+Date [ '1970-01-01T00:00:00.000Z', 1585785600000, 'string' ] [
+  'Date.prototype.toISOString',
+  'Date.UTC',
+  'Date.prototype.setUTCMonth',
+  'Date.prototype.toString'
+]
+a resizable ArrayBuffer [ true, 8 ] []
+DataView 6 []
+Uint8Array.fromHex Uint8Array(2) [ 1, 255 ] []
+BigInt.prototype.toLocaleString -1,234,567 [ 'BigInt.prototype.toLocaleString' ]
+indirect eval 2 []
+a copy of a typed array is of its own kind [
+  Uint8Array(3) [ 1, 2, 3 ],
+  Uint8Array(3) [ 9, 1, 2 ],
+  Uint8Array(3) [ 2, 1, 3 ],
+  Uint16Array(3) [ 3, 1, 2 ]
+] [ 'Array.prototype.symbol' ]
+an async generator [ 1, 2, 3 ] false

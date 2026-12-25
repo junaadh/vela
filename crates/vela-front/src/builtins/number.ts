@@ -1,6 +1,10 @@
 // `Number` and its constants.
 // Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
 
+function isIntegral(value: unknown): value is number {
+  return typeof value === "number" && value - value === 0 && __vela_native("trunc", value) === value;
+}
+
 class Number {
   // Defined below, once the class exists.
   declare static readonly MAX_SAFE_INTEGER: number;
@@ -36,10 +40,10 @@ class Number {
     return typeof value === "number" && value - value === 0;
   }
   static isInteger(value: unknown): boolean {
-    return typeof value === "number" && value - value === 0 && __vela_native("trunc", value) === value;
+    return isIntegral(value);
   }
   static isSafeInteger(value: unknown): boolean {
-    return Number.isInteger(value) && __vela_native("abs", value) <= 9007199254740991;
+    return isIntegral(value) && __vela_native("abs", value) <= 9007199254740991;
   }
   toFixed(fractionDigits?: number): string {
     const value = thisNumberValue(this, "toFixed");

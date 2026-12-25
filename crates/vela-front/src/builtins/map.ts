@@ -81,9 +81,9 @@ class Map<K, V> {
     eachOf(items, (value, i) => {
       const item = value as T;
       const key = keyOf(item, i);
-      const group = groups.get(key);
+      const group = __vela_call(mapGet, groups, key);
       if (group === undefined) {
-        groups.set(key, [item]);
+        __vela_call(mapSet, groups, key, [item]);
       } else {
         group.push(item);
       }
@@ -198,6 +198,9 @@ function stepCollection<T>(iterator: CollectionIterator<T>, stride: number, tag:
   return { value: result as T, done: false };
 }
 
+// The methods the prelude calls on collections of its own.
+const { get: mapGet, set: mapSet } = Map.prototype;
+
 class MapIterator<T> extends CollectionIterator<T> {
   constructor(store: Store, kind: number) {
     super(store, kind, 2);
@@ -223,7 +226,7 @@ function canonicalKey<K>(key: K): K {
 // Whether `value` can be a weak key: an object, or a symbol `Symbol.for` did not make.
 function canBeHeldWeakly(value: unknown): boolean {
   if (typeof value === "symbol") {
-    return Symbol.keyFor(value) === undefined;
+    return registeredKey(value) === undefined;
   }
   return value !== null && (typeof value === "object" || typeof value === "function");
 }
@@ -285,4 +288,5 @@ class WeakMap<K extends WeakKey, V> {
     return value;
   }
 }
+const { get: weakMapGet, set: weakMapSet, has: weakMapHas } = WeakMap.prototype;
 __vela_native("defineProperty", WeakMap.prototype, Symbol.toStringTag, "WeakMap", 4);

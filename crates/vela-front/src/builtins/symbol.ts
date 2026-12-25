@@ -10,6 +10,17 @@ function newSymbol(description?: unknown): symbol {
   return __vela_native("newSymbol", description === undefined ? undefined : stringOf(description));
 }
 
+// The key `Symbol.for` made `symbol` of.
+function registeredKey(symbol: symbol): string | undefined {
+  const description: string | undefined = __vela_native("symbolDescription", symbol);
+  return description !== undefined && symbolRegistry.byKey[description] === symbol ? description : undefined;
+}
+
+function symbolText(symbol: symbol): string {
+  const description: string | undefined = __vela_native("symbolDescription", symbol);
+  return "Symbol(" + (description === undefined ? "" : description) + ")";
+}
+
 class Symbol {
   // Defined below, once the class exists.
   declare static readonly iterator: unique symbol;
@@ -45,16 +56,13 @@ class Symbol {
     if (typeof symbol !== "symbol") {
       throw new TypeError(shownText(symbol) + " is not a symbol");
     }
-    const description: string | undefined = __vela_native("symbolDescription", symbol);
-    const table = symbolRegistry.byKey;
-    return description !== undefined && table[description] === symbol ? description : undefined;
+    return registeredKey(symbol);
   }
   get description(): string | undefined {
     return __vela_native("symbolDescription", thisSymbolValue(this, "description"));
   }
   toString(): string {
-    const description: string | undefined = __vela_native("symbolDescription", thisSymbolValue(this, "toString"));
-    return "Symbol(" + (description === undefined ? "" : description) + ")";
+    return symbolText(thisSymbolValue(this, "toString"));
   }
   valueOf(): symbol {
     return thisSymbolValue(this, "valueOf");

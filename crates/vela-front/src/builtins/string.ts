@@ -403,6 +403,13 @@ function thisStringValue(value: unknown, method: string): string {
 // What `padStart` and `padEnd` add to `text`.
 // `String.prototype.repeat`, whatever a program puts there.
 const repeatText = String.prototype.repeat;
+const textOfCodePoint = String.fromCodePoint;
+const { lastIndexOf: stringLastIndexOf, codePointAt: stringCodePointAt } = String.prototype;
+
+// `text.startsWith(start)`, whatever a program puts in its place.
+function beginsWith(text: string, start: string): boolean {
+  return text.slice(0, start.length) === start;
+}
 
 function padding(text: string, maxLength: number, fillString: string | undefined): string {
   const target = toInteger(maxLength);
@@ -418,7 +425,7 @@ function padding(text: string, maxLength: number, fillString: string | undefined
     throw new RangeError("Invalid string length");
   }
   const missing = target - text.length;
-  const count = Math.floor(missing / filler.length);
+  const count = __vela_native("floor", missing / filler.length);
   const rem = missing - count * filler.length;
   const filled = count > 0 ? (__vela_call(repeatText, filler, count) as string) : "";
   return rem > 0 ? filled + filler.slice(0, rem) : filled;
@@ -432,7 +439,7 @@ function templateObject(site: string, ...parts: (string | undefined)[]): readonl
   if (templateObjects === undefined) {
     templateObjects = new Map();
   }
-  const known = templateObjects.get(site);
+  const known = __vela_call(mapGet, templateObjects, site);
   if (known !== undefined) {
     return known;
   }
@@ -442,10 +449,10 @@ function templateObject(site: string, ...parts: (string | undefined)[]): readonl
     cooked.push(parts[i]);
     raw.push(parts[i + 1] as string);
   }
-  Object.freeze(raw);
+  setIntegrity(raw, true);
   __vela_native("defineProperty", cooked, "raw", raw, 0);
-  Object.freeze(cooked);
-  templateObjects.set(site, cooked);
+  setIntegrity(cooked, true);
+  __vela_call(mapSet, templateObjects, site, cooked);
   return cooked;
 }
 // What modules call it by (`%template_object`): a prelude global, which a function is not.

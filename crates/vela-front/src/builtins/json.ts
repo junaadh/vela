@@ -44,7 +44,7 @@ function internalize(holder: Properties, name: string, reviver: Reviver, record:
       }
     } else {
       const records = isObject(record) && !__vela_native("isArray", record) ? (record as Properties) : undefined;
-      for (const key of Object.keys(target)) {
+      for (const key of enumerableKeys(target)) {
         const element = internalize(target, key, reviver, records === undefined ? undefined : records[key]);
         if (element === undefined) {
           try { delete target[key]; } catch (e) { if (!(e instanceof TypeError)) throw e; }
@@ -53,7 +53,7 @@ function internalize(holder: Properties, name: string, reviver: Reviver, record:
         }
       }
     }
-  } else if (__vela_native("isArray", record) && Object.is((record as unknown[])[1], val)) {
+  } else if (__vela_native("isArray", record) && sameValue((record as unknown[])[1], val)) {
     context.source = (record as unknown[])[0];
   }
   // The `context` argument is Node 21's.
@@ -183,7 +183,7 @@ function serializeObject(state: JsonState, value: Properties, name: string): str
   enter(state, value, name);
   const stepback = state.indent;
   state.indent += state.gap;
-  const keys = state.keys !== undefined ? state.keys : Object.keys(value);
+  const keys = state.keys !== undefined ? state.keys : enumerableKeys(value);
   const partial: string[] = [];
   for (const key of keys) {
     const text = serializeProperty(state, key, value);
@@ -221,7 +221,7 @@ const JSON = {
     const withReviver = typeof reviver === "function";
     const result: unknown[] | string = __vela_native("jsonParse", stringOf(text), withReviver);
     if (typeof result === "string") {
-      if (result.startsWith("RangeError: ")) {
+      if (beginsWith(result, "RangeError: ")) {
         throw new RangeError(result.slice(12));
       }
       throw new SyntaxError(result.slice(13));
@@ -287,8 +287,8 @@ const JSON = {
   // A primitive's JSON text that `stringify` writes as it is.
   rawJSON(text: unknown): object {
     const json = stringOf(text);
-    const first = json.charCodeAt(0);
-    const last = json.charCodeAt(json.length - 1);
+    const first = __vela_native("charCodeAt", json, 0);
+    const last = __vela_native("charCodeAt", json, json.length - 1);
     const white = (c: number): boolean => c === 9 || c === 10 || c === 13 || c === 32;
     if (json === "" || white(first) || white(last)) {
       throw new SyntaxError("Invalid value for JSON.rawJSON");
@@ -303,12 +303,14 @@ const JSON = {
     const raw = __vela_native("createObject", null) as Properties;
     __vela_native("defineProperty", raw, "rawJSON", json, 7);
     hide(raw, isRawJSONSlot, true);
-    Object.freeze(raw);
+    setIntegrity(raw, true);
     return raw;
   },
   isRawJSON(value: unknown): boolean {
     return isObject(value) && (value as Properties)[isRawJSONSlot] === true;
   },
 };
+// For the prelude, whatever a program puts in its place.
+const jsonText = JSON.stringify;
 hideOwnFunctions(JSON);
 __vela_native("defineProperty", JSON, Symbol.toStringTag, "JSON", 4);

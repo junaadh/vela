@@ -82,7 +82,7 @@ class ArrayBuffer {
     __vela_native("bufferNew", this, len);
     const max = maxByteLengthOption(options, len);
     if (max !== undefined) {
-      bufferMaxBytes.set(this, max);
+      __vela_call(weakMapSet, bufferMaxBytes, this, max);
     }
   }
   static get [Symbol.species](): unknown {
@@ -124,15 +124,15 @@ class ArrayBuffer {
   get maxByteLength(): number {
     const len = bufferLengthOf(this, "get ArrayBuffer.prototype.maxByteLength");
     // A detached buffer stays resizable, with nothing left to grow to.
-    return __vela_native("bufferDetached", this) === 1 ? 0 : (bufferMaxBytes.get(this) ?? len);
+    return __vela_native("bufferDetached", this) === 1 ? 0 : (__vela_call(weakMapGet, bufferMaxBytes, this) ?? len);
   }
   get resizable(): boolean {
     bufferLengthOf(this, "get ArrayBuffer.prototype.resizable");
-    return bufferMaxBytes.has(this);
+    return __vela_call(weakMapHas, bufferMaxBytes, this);
   }
   resize(newLength: unknown): void {
     bufferLengthOf(this, "ArrayBuffer.prototype.resize");
-    const max = bufferMaxBytes.get(this);
+    const max = __vela_call(weakMapGet, bufferMaxBytes, this);
     if (max === undefined) {
       throw new TypeError("Method ArrayBuffer.prototype.resize called on incompatible receiver " + describeReceiver(this));
     }
@@ -177,7 +177,7 @@ function transferBuffer(buffer: ArrayBuffer, newLength: unknown, keepMax: boolea
   if (__vela_native("bufferMoves", buffer) === MOVES_NOWHERE) {
     throw new TypeError("ArrayBuffer is not detachable and could not be cloned.");
   }
-  const max = bufferMaxBytes.get(buffer);
+  const max = __vela_call(weakMapGet, bufferMaxBytes, buffer);
   if (keepMax && max !== undefined && len > max) {
     throw new RangeError("Invalid array buffer length");
   }
@@ -185,7 +185,7 @@ function transferBuffer(buffer: ArrayBuffer, newLength: unknown, keepMax: boolea
   const out = new ArrayBuffer(len === __vela_native("bufferLength", buffer) ? 0 : len);
   __vela_native("bufferTransfer", buffer, out, len);
   if (keepMax && max !== undefined) {
-    bufferMaxBytes.set(out, max);
+    __vela_call(weakMapSet, bufferMaxBytes, out, max);
   }
   return out;
 }
@@ -205,7 +205,7 @@ class SharedArrayBuffer {
     __vela_native("bufferNew", this, len, true);
     const max = maxByteLengthOption(options, len);
     if (max !== undefined) {
-      bufferMaxBytes.set(this, max);
+      __vela_call(weakMapSet, bufferMaxBytes, this, max);
     }
   }
   static get [Symbol.species](): unknown {
@@ -216,15 +216,15 @@ class SharedArrayBuffer {
   }
   get maxByteLength(): number {
     const len = sharedLengthOf(this, "get SharedArrayBuffer.prototype.maxByteLength");
-    return bufferMaxBytes.get(this) ?? len;
+    return __vela_call(weakMapGet, bufferMaxBytes, this) ?? len;
   }
   get growable(): boolean {
     sharedLengthOf(this, "get SharedArrayBuffer.prototype.growable");
-    return bufferMaxBytes.has(this);
+    return __vela_call(weakMapHas, bufferMaxBytes, this);
   }
   grow(newLength: unknown): void {
     const old = sharedLengthOf(this, "SharedArrayBuffer.prototype.grow");
-    const max = bufferMaxBytes.get(this);
+    const max = __vela_call(weakMapGet, bufferMaxBytes, this);
     if (max === undefined) {
       throw new TypeError("Method SharedArrayBuffer.prototype.grow called on incompatible receiver " + describeReceiver(this));
     }
@@ -305,13 +305,18 @@ function typedSpeciesOf(like: unknown): (new (...args: unknown[]) => TypedArray)
 function typedCreate(like: unknown, count: number): TypedArray {
   const S = typedSpeciesOf(like);
   if (S === undefined) {
-    return new typedClasses[__vela_native("viewKind", like)](count);
+    return typedCreateSame(like, count);
   }
   const made = new S(count);
   if (typedLength(made) < count) {
     throw new TypeError("Derived TypedArray constructor created an array which was too small");
   }
   return made;
+}
+
+// TypedArrayCreateSameType: a new typed array of `count` zeros and `like`'s kind, whatever its class.
+function typedCreateSame(like: unknown, count: number): TypedArray {
+  return new typedClasses[__vela_native("viewKind", like)](count);
 }
 
 // Makes `target` a typed array of `kind` over a new buffer of `count` elements.
@@ -347,7 +352,7 @@ function typedInit(target: object, kind: number, source: unknown, byteOffset: un
     }
     let elements = 0;
     // Without a length, a view of a resizable buffer follows the buffer's.
-    const track = count === undefined && bufferMaxBytes.has(source);
+    const track = count === undefined && __vela_call(weakMapHas, bufferMaxBytes, source);
     if (count === undefined) {
       if (!track && total % size !== 0) {
         throw new RangeError("byte length of " + typedNames[kind] + " should be a multiple of " + size);
@@ -355,7 +360,7 @@ function typedInit(target: object, kind: number, source: unknown, byteOffset: un
       if (offset > total) {
         throw new RangeError("Start offset " + offset + " is outside the bounds of the buffer");
       }
-      elements = Math.floor((total - offset) / size);
+      elements = __vela_native("floor", (total - offset) / size);
     } else {
       elements = isIndex(count) ? count : toIndex(count, "Invalid typed array length: " + shownText(count));
       if (offset + elements * size > total) {
@@ -783,7 +788,7 @@ class TypedArray {
   }
   toReversed(): TypedArray {
     const len = typedLength(this, "toReversed");
-    const out = typedCreate(this, len);
+    const out = typedCreateSame(this, len);
     for (let i = 0; i < len; i++) {
       (out as unknown as Elements)[i] = (this as unknown as Elements)[len - 1 - i];
     }
@@ -792,7 +797,7 @@ class TypedArray {
   toSorted(compare: unknown): TypedArray {
     checkComparator(compare);
     const len = typedLength(this, "toSorted");
-    const out = typedCreate(this, len);
+    const out = typedCreateSame(this, len);
     __vela_native("typedCopy", this, 0, out, 0, len);
     typedSortBy(out, len, compare);
     return out;
@@ -805,7 +810,7 @@ class TypedArray {
     if (k < 0 || k >= len) {
       throw new RangeError("Invalid typed array index");
     }
-    const out = typedCreate(this, len);
+    const out = typedCreateSame(this, len);
     __vela_native("typedCopy", this, 0, out, 0, len);
     (out as unknown as Elements)[k] = number;
     return out;
@@ -1007,8 +1012,8 @@ function decodeHex(text: string, maxLength: number): Decoded {
     return { read, bytes, ok: false };
   }
   while (read < text.length && bytes.length < maxLength) {
-    const high = hexValue(text.charCodeAt(read));
-    const low = hexValue(text.charCodeAt(read + 1));
+    const high = hexValue(__vela_native("charCodeAt", text, read));
+    const low = hexValue(__vela_native("charCodeAt", text, read + 1));
     if (high < 0 || low < 0) {
       return { read, bytes, ok: false };
     }
@@ -1066,15 +1071,16 @@ class Uint8Array extends TypedArray {
     const url = base64Url(given);
     const padded = !(given as { omitPadding?: unknown }).omitPadding;
     uint8Attached(bytes, "toBase64");
+    const length = __vela_native("viewLength", bytes);
     const digits = url ? base64Digits.slice(0, 62) + "-_" : base64Digits;
     let out = "";
     let i = 0;
-    for (; i + 2 < bytes.length; i += 3) {
+    for (; i + 2 < length; i += 3) {
       const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
       out += digits[n >> 18] + digits[(n >> 12) & 63] + digits[(n >> 6) & 63] + digits[n & 63];
     }
-    if (i < bytes.length) {
-      const two = i + 1 < bytes.length;
+    if (i < length) {
+      const two = i + 1 < length;
       const n = (bytes[i] << 16) | (two ? bytes[i + 1] << 8 : 0);
       out += digits[n >> 18] + digits[(n >> 12) & 63] + (two ? digits[(n >> 6) & 63] : "");
       if (padded) {
@@ -1090,13 +1096,14 @@ class Uint8Array extends TypedArray {
     const url = base64Url(given);
     const lastChunk = base64LastChunk(given);
     uint8Attached(target, "setFromBase64");
-    return setDecoded(target, decodeBase64(text, url, lastChunk, target.length), "base64");
+    return setDecoded(target, decodeBase64(text, url, lastChunk, __vela_native("viewLength", target)), "base64");
   }
   toHex(): string {
     const bytes = uint8Receiver(this, "toHex");
     uint8Attached(bytes, "toHex");
+    const length = __vela_native("viewLength", bytes);
     let out = "";
-    for (let i = 0; i < bytes.length; i++) {
+    for (let i = 0; i < length; i++) {
       out += lowerHex[bytes[i] >> 4] + lowerHex[bytes[i] & 15];
     }
     return out;
@@ -1105,7 +1112,7 @@ class Uint8Array extends TypedArray {
     const target = uint8Receiver(this, "setFromHex");
     const text = base64Input(string);
     uint8Attached(target, "setFromHex");
-    return setDecoded(target, decodeHex(text, target.length), "hex");
+    return setDecoded(target, decodeHex(text, __vela_native("viewLength", target)), "hex");
   }
 }
 class Uint8ClampedArray extends TypedArray {
@@ -1237,7 +1244,7 @@ class DataView {
     if (offset + count > total) {
       throw new RangeError("Invalid DataView length " + count);
     }
-    const track = byteLength === undefined && bufferMaxBytes.has(buffer as object);
+    const track = byteLength === undefined && __vela_call(weakMapHas, bufferMaxBytes, buffer as object);
     __vela_native("viewNew", this, DATA_VIEW_KIND, buffer, offset, count, track);
     __vela_native("viewShow", this);
   }
@@ -1342,8 +1349,8 @@ const ATOMICS_COMPARE_EXCHANGE = 8;
 type AtomicsValue = number | bigint;
 
 function atomicsShown(value: unknown): string {
-  return Array.isArray(value) || __vela_native("viewKind", value) >= 0 && !(value instanceof DataView)
-    ? Object.prototype.toString.call(value) as string
+  return __vela_native("isArray", value) || __vela_native("viewKind", value) >= 0 && !(value instanceof DataView)
+    ? __vela_call(objectToString, value) as string
     : describeReceiver(value);
 }
 
@@ -1400,7 +1407,7 @@ function atomicsWaiting(
     throw new TypeError(atomicsShown(typedArray) + " is not a shared typed array.");
   }
   const i = atomicsIndex(typedArray, index, method);
-  const want = kind >= BIGINT_KIND ? BigInt.asIntN(64, toBigInt(value)) : toNumber(value) | 0;
+  const want = kind >= BIGINT_KIND ? __vela_native("bigintAsN", 64, toBigInt(value), true) : toNumber(value) | 0;
   const time = timeout === undefined ? Infinity : toNumber(timeout);
   const ms = time !== time ? Infinity : time < 0 ? 0 : time;
   if (__vela_native("atomicsUpdate", typedArray, ATOMICS_LOAD, i, undefined, undefined) !== want) {
@@ -1479,7 +1486,7 @@ const Atomics = {
   },
   pause(...hints: unknown[]): void {
     const hint = hints[0];
-    if (hint !== undefined && !Number.isInteger(hint)) {
+    if (hint !== undefined && !isIntegral(hint)) {
       throw new TypeError("Atomics.pause argument must be undefined or an integer");
     }
   },

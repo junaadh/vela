@@ -5,7 +5,7 @@
 
 use crate::{Fault, RunError, ieee754};
 use crate::heap::{Heap, Names, array_index, number_units};
-use crate::value::{Pool, S, Units, V, Val, View, to_number};
+use crate::value::{Pool, S, SLICE, Units, V, Val, View, to_number};
 
 /// Every native, by the name the prelude calls it with, and the id the loader turns that
 /// name into: its index in `NATIVES`.
@@ -130,6 +130,8 @@ natives! {
     ARRAY_DIRECT = "arrayDirect",
     ARRAY_SETUP = "arraySetup",
     ARRAY_BUILTIN = "arrayBuiltin",
+    // `elementsAfter(array, from)`: what a pattern's `...rest` takes.
+    ELEMENTS_AFTER = "elementsAfter",
     FUNCTION_SOURCE = "functionSource",
     NEW_TARGET = "newTarget",
     ARM_NEW_TARGET = "armNewTarget",
@@ -1101,6 +1103,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             };
             Ok(heap.call_builtin_direct(pool, arg(0), atom, &values)?.unwrap_or(Val::UNDEFINED))
         }
+        id::ELEMENTS_AFTER => Ok(heap.call_builtin_direct(pool, arg(0), SLICE, &[arg(1)])?.unwrap_or(Val::UNDEFINED)),
         // `derivedReturn(value)`: what a derived constructor's `return value` may give: an
         // object, or `undefined` for its `this`.
         id::DERIVED_RETURN => match arg(0).unpack() {

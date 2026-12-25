@@ -171,7 +171,7 @@ const evaluateModules = (inits: unknown[], awaits: boolean[], dependencies: numb
     moduleCompletion.value = undefined;
     const ready: number[] = [];
     gather(index, ready);
-    ready.sort((a: number, b: number): number => a - b);
+    __vela_call(arraySort, ready, (a: number, b: number): number => a - b);
     for (const module of ready) {
       if (state[module] === 3) {
         continue;
@@ -268,7 +268,7 @@ const evaluateModules = (inits: unknown[], awaits: boolean[], dependencies: numb
         // Nothing after it runs. What imports it failed too, for good.
         state[i] = 3;
         for (let at = i + 1; at < count; at++) {
-          if (dependencies[at].some((dependency: number): boolean => dependency < at && state[dependency] === 3)) {
+          if (__vela_call(arraySome, dependencies[at], (dependency: number): boolean => dependency < at && state[dependency] === 3)) {
             state[at] = 3;
             if (urls[at] !== "") {
               failedModules[urls[at]] = [error];
@@ -460,7 +460,8 @@ const linkJob = async (job: ModuleJob, index: number, seen: boolean[]): Promise<
   }
   seen[index] = true;
   // The loader Vela links in is no import of the program's.
-  const dependencies = job.dependencies[index].filter((dependency: number): boolean => job.urls[dependency] !== "");
+  const dependencies: number[] = [];
+  for (const dependency of job.dependencies[index]) if (job.urls[dependency] !== "") dependencies.push(dependency);
   const all = newPromise();
   let pending = dependencies.length;
   if (pending === 0) {
@@ -583,7 +584,7 @@ const importAttributes = (options: unknown): Properties | undefined => {
     throw new TypeError("The 'with' option must be an object");
   }
   const found = __vela_native("createObject", null) as Properties;
-  for (const key of Object.keys(attributes as object)) {
+  for (const key of enumerableKeys(attributes)) {
     const value = (attributes as Properties)[key];
     if (typeof value !== "string") {
       throw new TypeError("Import attribute value must be a string");
@@ -600,11 +601,11 @@ let askedImport: AskedImport | undefined;
 const importOptions: symbol[] = [];
 const importOptionIds = new Map<symbol, number>();
 const importOptionId = (option: symbol): number => {
-  let id = importOptionIds.get(option);
+  let id = __vela_call(mapGet, importOptionIds, option);
   if (id === undefined) {
     id = importOptions.length;
     importOptions.push(option);
-    importOptionIds.set(option, id);
+    __vela_call(mapSet, importOptionIds, option, id);
   }
   return id;
 };
@@ -663,7 +664,7 @@ const dynamicImportComputed = (specifier: unknown, options: unknown, parent: str
     }
     const url = resolve(name, parent, type, attributes) as string;
     const given = type === "" ? "" : ", { with: { type: 'json' } }";
-    return moduleJobs[url] ?? evaluate("import(" + JSON.stringify(url) + given + ")", "<import>.mjs") as ModuleJob;
+    return moduleJobs[url] ?? evaluate("import(" + jsonText(url) + given + ")", "<import>.mjs") as ModuleJob;
   });
 };
 
@@ -686,7 +687,7 @@ const dynamicImportSource = (specifier: unknown, options: unknown, parent: strin
       throw new Error("import.source('" + name + "'): this host loads modules before the program runs");
     }
     const url = (resolve(name, parent) as string) + "\0source";
-    return moduleJobs[url] ?? evaluate("import(" + JSON.stringify(url) + ")", "<import>.mjs") as ModuleJob;
+    return moduleJobs[url] ?? evaluate("import(" + jsonText(url) + ")", "<import>.mjs") as ModuleJob;
   }, true);
 };
 
@@ -715,7 +716,7 @@ const makeImportMeta = (
         return importHooks.resolve(specifier, parentURL, url);
       }
       // A name the compiler resolved may be one of the `paths` of a tsconfig, which only it knows.
-      if (parentURL === undefined && typeof specifier === "string" && Object.prototype.hasOwnProperty.call(resolved, specifier)) {
+      if (parentURL === undefined && typeof specifier === "string" && ownFlags(resolved, specifier) >= 0) {
         return resolved[specifier];
       }
       const host = globalObject.__velaResolveFromMeta;
@@ -731,14 +732,14 @@ const makeImportMeta = (
 // `import.meta.resolve(specifier)` without Node's library: a URL as is, a path against the module's URL
 // (whether or not the file exists, as in Node), a bare name as the loader resolved it.
 function resolveModuleUrl(specifier: string, base: string, resolved: Record<string, string>, filename: string): string {
-  if (Object.prototype.hasOwnProperty.call(resolved, specifier)) {
+  if (ownFlags(resolved, specifier) >= 0) {
     return resolved[specifier];
   }
   if (hasScheme(specifier)) {
     return specifier;
   }
-  const relative = specifier === "." || specifier === ".." || specifier.startsWith("./") || specifier.startsWith("../");
-  if (!relative && !specifier.startsWith("/")) {
+  const relative = specifier === "." || specifier === ".." || beginsWith(specifier, "./") || beginsWith(specifier, "../");
+  if (!relative && !beginsWith(specifier, "/")) {
     const resolve = globalObject.__velaResolveImport;
     if (typeof resolve === "function") {
       return resolve(specifier, filename) as string;
@@ -756,9 +757,9 @@ function resolveModuleUrl(specifier: string, base: string, resolved: Record<stri
   }
   const path = specifier.slice(0, end);
   const basePath = base.slice("file://".length);
-  const joined = path.startsWith("/") ? path : basePath.slice(0, basePath.lastIndexOf("/") + 1) + path;
+  const joined = beginsWith(path, "/") ? path : basePath.slice(0, __vela_call(stringLastIndexOf, basePath, "/") + 1) + path;
   const segments: string[] = [];
-  const parts = joined.split("/");
+  const parts = __vela_native("split", joined, "/", undefined);
   for (let i = 1; i < parts.length; i++) {
     const part = parts[i];
     const last = i === parts.length - 1;
@@ -785,7 +786,7 @@ function hasScheme(text: string): boolean {
     return false;
   }
   for (let i = 0; i < colon; i++) {
-    const c = text.charCodeAt(i);
+    const c = __vela_native("charCodeAt", text, i);
     const letter = (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
     if (!letter && (i === 0 || !((c >= 48 && c <= 57) || c === 43 || c === 45 || c === 46))) {
       return false;
@@ -800,7 +801,7 @@ function urlEncode(text: string, path: boolean): string {
   const special = path ? " \"<>`{}" : " \"<>`";
   let out = "";
   for (const char of text) {
-    const code = char.codePointAt(0) as number;
+    const code = __vela_call(stringCodePointAt, char, 0) as number;
     if (code > 32 && code < 127 && !special.includes(char)) {
       out += char;
       continue;

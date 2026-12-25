@@ -13146,6 +13146,12 @@ impl<'a> Builder<'a> {
                 };
                 Ok(self.value(op, Type::Value))
             }
+            "%elements_after" => {
+                let list = self.expr(&args[0].expr)?.reg;
+                let from = self.expr(&args[1].expr)?.reg;
+                let op = Op::Native { name: "elementsAfter".into(), args: vec![list, from] };
+                Ok(self.value(op, Type::Value))
+            }
             "%spread_array" => {
                 let value = self.expr(&args[0].expr)?.reg;
                 let op = Op::Native {

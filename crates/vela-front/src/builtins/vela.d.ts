@@ -262,6 +262,7 @@ declare function __vela_native(name: "dataGet", view: unknown, kind: number, byt
 declare function __vela_native(name: "dataSet", view: unknown, kind: number, byteOffset: number, value: number, littleEndian: boolean): void;
 
 /** `f` called with `this` = `thisArg`. */
+declare function __vela_call<A extends unknown[], R>(f: (...args: A) => R, thisArg: unknown, ...args: A): R;
 declare function __vela_call(f: unknown, thisArg: unknown, ...args: unknown[]): unknown;
 /** Registers the classes the VM itself needs, in the order it expects. */
 declare function __vela_intrinsics(...classes: unknown[]): void;
@@ -328,6 +329,9 @@ interface IArguments {
   [index: number]: unknown;
 }
 interface RegExp {}
+interface PromiseLike<T> {
+  then(onfulfilled: (value: T) => unknown, onrejected?: (reason: unknown) => unknown): unknown;
+}
 // What `strictBindCallApply` types `call`, `apply` and `bind` against.
 interface CallableFunction extends Function {}
 interface NewableFunction extends Function {}

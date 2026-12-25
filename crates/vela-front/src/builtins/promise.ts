@@ -193,15 +193,15 @@ function notePromiseInit(promise: object, parent?: object): void {
   const hook = promiseAsyncHooks.init;
   if (hook !== undefined) {
     hook(promise, parent);
-    trackedPromises.add(promise);
+    __vela_call(weakSetAdd, trackedPromises, promise);
   }
 }
 
 function notePromiseResolve(promise: unknown): void {
   const hook = promiseAsyncHooks.resolve;
-  if (hook === undefined || !isObject(promise) || resolvedPromises.has(promise)) return;
+  if (hook === undefined || !isObject(promise) || __vela_call(weakSetHas, resolvedPromises, promise)) return;
   if (__vela_native("promiseState", promise) === 0) return;
-  resolvedPromises.add(promise);
+  __vela_call(weakSetAdd, resolvedPromises, promise);
   hook(promise);
 }
 
@@ -211,7 +211,7 @@ function flushPromiseResolves(): void {
   for (;;) {
     const promise = __vela_native("takeSettled");
     if (promise === undefined) return;
-    if (trackedPromises.has(promise)) notePromiseResolve(promise);
+    if (__vela_call(weakSetHas, trackedPromises, promise)) notePromiseResolve(promise);
   }
 }
 
@@ -277,7 +277,7 @@ function unhandledRejections(): boolean {
     // A listener may have queued work: the job queues run before the next one.
     return true;
   }
-  if (reason !== null && typeof reason === "object" && Object.prototype.hasOwnProperty.call(reason, "stack")) {
+  if (reason !== null && typeof reason === "object" && ownFlags(reason, "stack") >= 0) {
     throw reason;
   }
   const error = new Error(

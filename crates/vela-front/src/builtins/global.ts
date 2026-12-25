@@ -14,7 +14,7 @@ const globalObject = __vela_native("createObject", globalPrototype) as Record<st
 const global = globalObject;
 
 function installGlobals(values: Record<string, unknown>, flags: number): void {
-  for (const name of Object.keys(values)) {
+  for (const name of enumerableKeys(values)) {
     __vela_native("defineProperty", globalObject, name, values[name], flags);
   }
 }
@@ -176,7 +176,7 @@ const directEvalCall = (fn: (...args: unknown[]) => unknown, scope: string, acce
   const code = args[0];
   if (fn !== evalIntrinsic.value || typeof code !== "string") return fn(...args);
   // The global `eval` has a `require` for code that sees none.
-  if (code.trim() === "require" && !scope.includes("require,")) return fn(code);
+  if (__vela_native("trim", code) === "require" && !scope.includes("require,")) return fn(code);
   checkStringsCodeGen();
   const objects = access !== undefined && scope.includes(",O,") ? access(0, 0) as unknown[] : [];
   let kinds = "";
@@ -231,7 +231,7 @@ const evalScope = (names: string[], entries: number[]): object => {
         },
       });
       get = () => parent;
-    } else if (name.startsWith("#")) {
+    } else if (beginsWith(name, "#")) {
       const member = (object: unknown) => ({
         get value(): unknown {
           return access(entry, 0, object);
@@ -242,7 +242,7 @@ const evalScope = (names: string[], entries: number[]): object => {
         get has(): unknown {
           return access(entry, 2, object);
         },
-        call: (...args: unknown[]): unknown => Reflect.apply(access(entry, 0, object) as (...args: unknown[]) => unknown, object, args),
+        call: (...args: unknown[]): unknown => __vela_call(access(entry, 0, object), object, ...args),
       });
       get = () => member;
     }
@@ -277,17 +277,18 @@ const vmBuiltinNames = [
   "SharedArrayBuffer", "WebAssembly",
 ];
 const vmBuiltins = new Set<string>();
-for (let at = 0; at < vmBuiltinNames.length; at++) vmBuiltins.add(vmBuiltinNames[at]);
+for (let at = 0; at < vmBuiltinNames.length; at++) __vela_call(setAdd, vmBuiltins, vmBuiltinNames[at]);
 
 const contextScopes = new WeakMap<object, Scope>();
 
 /** Gives the global object of a context that is not contextified the built-ins. */
 const defineBuiltins = (global: Record<string, unknown>): void => {
-  vmBuiltinNames.forEach((name) => {
+  for (let i = 0; i < vmBuiltinNames.length; i++) {
+    const name = vmBuiltinNames[i];
     const value = name === "globalThis" ? global : globalObject[name];
     const fixed = name === "undefined" || name === "NaN" || name === "Infinity";
     if (value !== undefined || fixed) __vela_native("defineProperty", global, name, value, fixed ? 0 : 5);
-  });
+  }
 };
 
 /** Node's `makeContext`: `object`, or a new one, is the global object of a context from here on. */
@@ -296,12 +297,12 @@ const makeContext = (
 ): Record<string, unknown> => {
   const global = object ?? {};
   if (object === undefined) defineBuiltins(global);
-  contextScopes.set(global, new Scope(global, object !== undefined, strings, wasm, ownQueue));
+  __vela_call(weakMapSet, contextScopes, global, new Scope(global, object !== undefined, strings, wasm, ownQueue));
   return global;
 };
 
 /** The context made with `object`, for the host to run code in. */
-const contextScope = (object: object): Scope | undefined => contextScopes.get(object);
+const contextScope = (object: object): Scope | undefined => __vela_call(weakMapGet, contextScopes, object);
 
 /** The names a contextified context cannot redeclare: V8's own global object has them. */
 const isFixedGlobal = (scope: Scope, name: string): boolean =>
@@ -323,7 +324,7 @@ const isLexical = (scope: Scope, name: string): boolean => scope.lexicals !== un
 const abandonScript = (scope: Scope | undefined): void => {
   const pending = (scope ?? mainScope).pending;
   if (pending === undefined) return;
-  for (const name of Object.keys(pending)) pending[name] = false;
+  for (const name of enumerableKeys(pending)) pending[name] = false;
 };
 
 /**
@@ -337,11 +338,15 @@ const declareScript = (lexicals: string[], functions: string[], vars: string[], 
   const global = scope.global;
   const declared = (name: string): string => "Identifier '" + name + "' has already been declared";
   const isDeclared = (name: string): boolean => isLexical(scope, name) || isPending(scope, name);
+  const firstDeclared = (names: string[]): string | undefined => {
+    for (let i = 0; i < names.length; i++) if (isDeclared(names[i])) return names[i];
+    return undefined;
+  };
   for (let i = 0; i < lexicals.length; i++) {
     const name = lexicals[i];
     const flags: number = __vela_native("propertyFlags", global, name);
     // A contextified context's `var`s are behind V8's interceptor, and never conflict.
-    const taken = !scope.contextified && scope.vars?.has(name) === true;
+    const taken = !scope.contextified && scope.vars !== undefined && __vela_call(setHas, scope.vars, name) as boolean;
     if (isDeclared(name) || taken || isFixedGlobal(scope, name) || (flags >= 0 && (flags & 4) === 0)) {
       throw new SyntaxError(declared(name));
     }
@@ -355,7 +360,7 @@ const declareScript = (lexicals: string[], functions: string[], vars: string[], 
     }
   }
   // V8 looks at these once it has made the script's own `let`s, which then never get a value.
-  const conflict = functions.find(isDeclared) ?? vars.find(isDeclared);
+  const conflict = firstDeclared(functions) ?? firstDeclared(vars);
   if (lexicals.length === 0) {
     if (conflict !== undefined) throw new SyntaxError(declared(conflict));
     return;
@@ -392,7 +397,7 @@ const globalBindingFlags = (scope: Scope, deletable: boolean): number => deletab
 
 const declareScriptVar = (scope: Scope, name: string): void => {
   if (scope.vars === undefined) scope.vars = new Set();
-  scope.vars.add(name);
+  __vela_call(setAdd, scope.vars, name);
 };
 
 /**
@@ -447,12 +452,12 @@ const contextGlobal = (scope: Scope): unknown => {
   const proxy = new Proxy(scope.global, {
     get(target: Record<string, unknown>, key: PropertyKey, receiver: unknown): unknown {
       if (typeof key === "string" && isKept(scope, key) && !(key in target)) return (scope.kept as Record<string, unknown>)[key];
-      const value = Reflect.get(target, key, receiver);
+      const value = reflectRead(target, key, receiver);
       // A property that stores the object is observed as the global proxy.
       return value === target ? proxy : value;
     },
     set(target: Record<string, unknown>, key: PropertyKey, value: unknown): boolean {
-      if (Reflect.set(target, key, value)) return true;
+      if (reflectWrite(target, key, value)) return true;
       // Node's contextified global reports a rejected write this way. The trap
       // cannot see sloppy mode, so a sloppy write to the proxy throws too.
       throw new TypeError("Cannot redefine property: " + shownText(key));
@@ -461,10 +466,10 @@ const contextGlobal = (scope: Scope): unknown => {
       return key in target || (typeof key === "string" && isKept(scope, key));
     },
     deleteProperty(target: Record<string, unknown>, key: PropertyKey): boolean {
-      return typeof key === "string" ? deleteGlobal(scope, key) : Reflect.deleteProperty(target, key);
+      return typeof key === "string" ? deleteGlobal(scope, key) : deleteKey(target, key);
     },
     defineProperty(target: Record<string, unknown>, key: PropertyKey, descriptor: PropertyDescriptor): boolean {
-      Object.defineProperty(target, key, descriptor);
+      defineOrThrow(target, key, readDescriptor(descriptor));
       return true;
     },
   });
@@ -496,7 +501,7 @@ const globalGet = (name: string): unknown => {
   if (isKept(scope, name)) return (scope.kept as Record<string, unknown>)[name];
   if (scope !== mainScope) {
     if (name === "globalThis") return contextGlobal(scope);
-    if (vmBuiltins.has(name) && name in globalObject) return globalObject[name];
+    if (__vela_call(setHas, vmBuiltins, name) && name in globalObject) return globalObject[name];
   }
   throw new ReferenceError(name + " is not defined");
 };
@@ -506,7 +511,7 @@ const globalPeek = (name: string): unknown => {
   const scope = currentScope();
   if (isLexical(scope, name) || isPending(scope, name) || name in scope.global || isKept(scope, name)) return globalGet(name);
   if (scope === mainScope) return undefined;
-  return name === "globalThis" || vmBuiltins.has(name) ? globalGet(name) : undefined;
+  return name === "globalThis" || __vela_call(setHas, vmBuiltins, name) ? globalGet(name) : undefined;
 };
 
 // The same for the built-in modules, which a `vm` context may call: the names are the
@@ -548,7 +553,7 @@ const assignGlobal = (name: string, value: unknown, strict: boolean): unknown =>
     else sloppyAssign(global, name, value);
     return value;
   }
-  if (!(name in global) && (scope === mainScope || !vmBuiltins.has(name))) {
+  if (!(name in global) && (scope === mainScope || !__vela_call(setHas, vmBuiltins, name))) {
     throw new ReferenceError(name + " is not defined");
   }
   global[name] = value;
@@ -564,7 +569,7 @@ const sloppyGlobalSet = (name: string, value: unknown): unknown => assignGlobal(
  */
 const deleteGlobal = (scope: Scope, name: string): boolean => {
   const global = scope.global;
-  if (!scope.contextified || scope.vars?.has(name) !== true) return __vela_native("deleteProperty", global, name);
+  if (!scope.contextified || scope.vars === undefined || !__vela_call(setHas, scope.vars, name)) return __vela_native("deleteProperty", global, name);
   if (__vela_native("propertyFlags", global, name) >= 0) {
     const value = global[name];
     if (!__vela_native("deleteProperty", global, name)) return false;
@@ -580,7 +585,7 @@ const deleteName = (name: string): boolean => {
   const scope = currentScope();
   if (isLexical(scope, name) || isPending(scope, name)) return false;
   if (name in scope.global || isKept(scope, name)) return deleteGlobal(scope, name);
-  return scope === mainScope || !vmBuiltins.has(name);
+  return scope === mainScope || !__vela_call(setHas, vmBuiltins, name);
 };
 
 // Captured here: a vm sandbox may hide `Object` from a free lookup.

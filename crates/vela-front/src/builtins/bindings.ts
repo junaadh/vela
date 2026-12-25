@@ -6,13 +6,20 @@ const externalValues = new WeakMap<object, bigint>();
 const interceptedObjects = new WeakSet<object>();
 const proxyParts = (value: unknown): [object | null, object | null] | undefined => {
   const pair = __vela_native("proxyRecord", value);
-  return pair === undefined || interceptedObjects.has(value as object) ? undefined : pair;
+  return pair === undefined || __vela_call(weakSetHas, interceptedObjects, value as object) ? undefined : pair;
 };
 let nextExternal = 1n;
 
+function sameBytes(a: Elements, b: Elements): boolean {
+  const length = __vela_native("viewLength", a);
+  if (length !== __vela_native("viewLength", b)) return false;
+  for (let i = 0; i < length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 function createExternal(): object {
   const external = {};
-  externalValues.set(external, nextExternal);
+  __vela_call(weakMapSet, externalValues, external, nextExternal);
   nextExternal += 1n;
   return external;
 }
@@ -102,7 +109,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
     } else if (given !== undefined) {
       const own = key();
       const bytes = new Uint8Array(given.buffer, given.byteOffset, given.byteLength);
-      target.cachedDataRejected = own.length !== bytes.length || own.some((byte: number, at: number) => byte !== bytes.at(at));
+      target.cachedDataRejected = !sameBytes(own as unknown as Elements, bytes as unknown as Elements);
     }
     if (produce) {
       target.cachedData = key();
@@ -169,11 +176,13 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
     cachedData: Bytes | undefined, produceCachedData: boolean, parsingContext: object | undefined,
     extensions: object[], params: string[] | undefined, option: symbol,
   ): object => {
+    const given: object[] = [];
+    for (let i = 0; i < extensions.length; i++) if (extensions[i] !== null) given.push(extensions[i]);
     let made: [Properties, string | undefined, string | undefined];
     try {
       made = scripts.compileFunction(
         code, params ?? [], filename, lineOffset, columnOffset, importOptionId(option), scopeOf(parsingContext),
-        extensions.filter((extension) => extension !== null),
+        given,
       );
     } catch (error) {
       decorateErrorStack(error);
@@ -234,7 +243,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       isSharedArrayBuffer: (value: unknown): boolean => __vela_native("bufferShared", value),
       isProxy: (value: unknown): boolean => proxyParts(value) !== undefined,
       isExternal: (value: unknown): boolean =>
-        value !== null && typeof value === "object" && externalValues.has(value as object),
+        value !== null && typeof value === "object" && __vela_call(weakMapHas, externalValues, value as object),
       // A generator object, sync or async: one the VM runs as a task.
       isGeneratorObject: (value: unknown): boolean =>
         __vela_native("taskState", value) !== undefined || __vela_native("asyncGeneratorRecord", value) !== undefined,
@@ -251,7 +260,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         value !== null &&
         typeof value === "object" &&
         __vela_native("prototypeOf", value) === null &&
-        !Object.isExtensible(value) &&
+        !extensible(value) &&
         (value as Properties)[Symbol.toStringTag] === "Module",
     },
     errors: {
@@ -297,7 +306,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         const keys: PropertyKey[] = [];
         if (proxyParts(object) !== undefined) {
           // Its traps, as V8 asks them: with no filter, only `ownKeys`, and indices too.
-          const all = Reflect.ownKeys(object);
+          const all = allOwnKeys(object);
           for (let i = 0; i < all.length; i++) {
             const key = all[i];
             if (typeof key === "symbol" ? (filter & 16) !== 0 : (filter & 8) !== 0) continue;
@@ -308,7 +317,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
               continue;
             }
             if (index) continue;
-            const found = Reflect.getOwnPropertyDescriptor(object, key);
+            const found = ownDescriptor(object, key);
             if (found === undefined) continue;
             if ((filter & 1) !== 0 && found.writable !== true) continue;
             if ((filter & 2) !== 0 && found.enumerable !== true) continue;
@@ -361,7 +370,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       // V8's ArrayBufferView::HasBuffer. A view of at most 64 bytes that allocated
       // its own storage has no buffer until `.buffer` is read.
       arrayBufferViewHasBuffer: (view: unknown): boolean => {
-        if (!ArrayBuffer.isView(view)) {
+        if (__vela_native("viewKind", view) < 0) {
           throw new TypeError("arrayBufferViewHasBuffer expects an ArrayBufferView");
         }
         return __vela_native("viewHasBuffer", view);
@@ -373,14 +382,14 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       },
       // Node's `uv_sleep`: blocks the thread for `msec` milliseconds.
       sleep: (msec: number): void => {
-        const end = Date.now() + msec;
-        while (Date.now() < end) {
+        const end = __vela_native("dateNow") + msec;
+        while (__vela_native("dateNow") < end) {
           // Busy wait: the prelude has no host sleep of its own.
         }
       },
       // Proxy `value` is an object with interceptors from here on.
       markIntercepted: (value: object): void => {
-        interceptedObjects.add(value);
+        __vela_call(weakSetAdd, interceptedObjects, value);
       },
       // Node's `getProxyDetails`: undefined unless `value` is a proxy. `full` is the
       // `[target, handler]` pair (both null once revoked); otherwise only the target.
@@ -398,12 +407,12 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       // node_modules directory; `defaultValue` when none is. The frames are read as the
       // VM keeps them, so no `Error.prepareStackTrace` runs (it may call back in here).
       isInsideNodeModules: (frameLimit: number, defaultValue?: boolean): boolean => {
-        const frames = __vela_stack().split("\n    at ");
+        const frames = __vela_native("split", __vela_stack(), "\n    at ", undefined);
         for (let i = 1; i < frames.length && i <= frameLimit; i++) {
           const frame = frames[i];
-          const open = frame.lastIndexOf(" (");
-          const location = open >= 0 && frame.endsWith(")") ? frame.slice(open + 2, -1) : frame;
-          if (!(location.startsWith("/") || location.startsWith("file:") || location.includes("\\"))) {
+          const open = __vela_call(stringLastIndexOf, frame, " (");
+          const location = open >= 0 && frame[frame.length - 1] === ")" ? frame.slice(open + 2, -1) : frame;
+          if (!(beginsWith(location, "/") || beginsWith(location, "file:") || location.includes("\\"))) {
             continue;
           }
           return location.includes("/node_modules/") || location.includes("\\node_modules\\");
@@ -456,7 +465,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       // only when the closer exists, `\n` escapes inside double quotes. A null prototype,
       // as `ToObject` builds one. Later lines win.
       parseEnv: (content: string): Record<string, string> => {
-        const result = Object.create(null) as Record<string, string>;
+        const result = __vela_native("createObject", null) as Record<string, string>;
         const trim = (input: string): string => {
           let start = 0;
           let end = input.length;
@@ -476,7 +485,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
           }
           return input.slice(start, end);
         };
-        let rest = trim(content.split("\r").join(""));
+        let rest = trim(__vela_native("split", content, "\r", undefined).join(""));
         while (rest !== "") {
           if (rest[0] === "\n" || rest[0] === "#") {
             const newline = rest.indexOf("\n");
@@ -502,7 +511,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
           if (key === "") {
             continue;
           }
-          if (key.startsWith("export ")) {
+          if (beginsWith(key, "export ")) {
             key = trim(key.slice(7));
           }
           if (rest === "") {
@@ -512,7 +521,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
           if (rest[0] === '"') {
             const closing = rest.indexOf('"', 1);
             if (closing >= 0) {
-              result[key] = rest.slice(1, closing).split("\\n").join("\n");
+              result[key] = __vela_native("split", rest.slice(1, closing), "\\n", undefined).join("\n");
               const newline = rest.indexOf("\n", closing + 1);
               rest = trim(newline < 0 ? "" : rest.slice(newline + 1));
               continue;
@@ -563,7 +572,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
           if (flags >= 0) {
             const ctor = (object as Properties).constructor;
             if (typeof ctor === "function") {
-              const name: unknown = Reflect.get(ctor, "name");
+              const name: unknown = (ctor as { name?: unknown }).name;
               if (typeof name === "string" && name !== "") {
                 return name;
               }
@@ -575,7 +584,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       },
       getExternalValue: (value: unknown): bigint => {
         if (value === null || typeof value !== "object") return 0n;
-        return externalValues.get(value as object) ?? 0n;
+        return __vela_call(weakMapGet, externalValues, value as object) ?? 0n;
       },
       createExternal,
       // V8's PreviewEntries: what a Map, Set, WeakMap or WeakSet, or an iterator over a
@@ -821,9 +830,9 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       allowsWasm: (): boolean => currentScope().wasm,
     },
   };
-  for (const name of Reflect.ownKeys(bindings)) {
+  for (const name of allOwnKeys(bindings)) {
     if (name === "timers") continue;
-    Object.freeze(bindings[name as string]);
+    setIntegrity(bindings[name as string], true);
   }
   const utilBinding = bindings.util as Properties;
   const typesBinding = bindings.types as Properties;
@@ -837,7 +846,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
   ].forEach((test, i) => __vela_native("setDirect", directFunctions.length + 6 + i, test));
   return function internalBinding(name: string): object {
     const binding = bindings[name];
-    if (binding === undefined || !Object.prototype.hasOwnProperty.call(bindings, name)) {
+    if (binding === undefined || ownFlags(bindings, name) < 0) {
       throw new Error("No such binding: " + name);
     }
     if (bindingsUsed[name] === undefined) {

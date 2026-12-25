@@ -80,14 +80,14 @@ class BigInt {
   // As the `en-US` locale writes it: digits in groups of three.
   toLocaleString(): string {
     const digits: string = __vela_native("bigintToString", thisBigIntValue(this, "toLocaleString"), 10);
-    const sign = digits.charAt(0) === "-" ? "-" : "";
+    const sign = digits[0] === "-" ? "-" : "";
     const body = sign === "" ? digits : digits.slice(1);
     let out = "";
     for (let i = 0; i < body.length; i++) {
       if (i > 0 && (body.length - i) % 3 === 0) {
         out += ",";
       }
-      out += body.charAt(i);
+      out += body[i];
     }
     return sign + out;
   }

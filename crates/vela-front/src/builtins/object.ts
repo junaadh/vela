@@ -168,7 +168,7 @@ function checkDescriptor(old: PropertyDescriptor | undefined, desc: PropertyDesc
   if (desc.configurable || ("enumerable" in desc && desc.enumerable !== old.enumerable)) incompatible();
   if ("value" in old) {
     if ("get" in desc || "set" in desc ||
-        (!old.writable && (desc.writable || ("value" in desc && !Object.is(old.value, desc.value))))) {
+        (!old.writable && (desc.writable || ("value" in desc && !sameValue(old.value, desc.value))))) {
       incompatible();
     }
     if (old.writable && desc.writable === false) {
@@ -262,7 +262,7 @@ function defineOwn(value: object, key: PropertyKey, desc: PropertyDescriptor, st
 
 /** An object with interceptors, V8's or one that stands for it, refuses in V8's words. */
 function refuseIntercepted(value: unknown, how: string): void {
-  if (interceptedObjects.has(value as object)) throw new TypeError("Cannot " + how);
+  if (__vela_call(weakSetHas, interceptedObjects, value as object)) throw new TypeError("Cannot " + how);
 }
 
 function setIntegrity<T>(value: T, frozen: boolean): T {
@@ -507,8 +507,8 @@ function allOwnKeys(value: unknown): (string | symbol)[] {
   for (let i = 0; i < length; i++) {
     const key = list[i];
     if (typeof key !== "string" && typeof key !== "symbol") throw new TypeError(shownReceiver(key) + " is not a valid property name");
-    if (seen.has(key)) twice = true;
-    seen.add(key);
+    if (__vela_call(setHas, seen, key)) twice = true;
+    __vela_call(setAdd, seen, key);
     keys.push(key);
   }
   if (twice) trapLied("ownKeys", "trap returned duplicate entries");
@@ -516,12 +516,35 @@ function allOwnKeys(value: unknown): (string | symbol)[] {
   const actual = allOwnKeys(target);
   for (const key of actual) {
     const flags = ownFlags(target, key);
-    if (!seen.has(key) && (!open || (flags >= 0 && (flags & 4) === 0))) {
+    if (!__vela_call(setHas, seen, key) && (!open || (flags >= 0 && (flags & 4) === 0))) {
       trapLied("ownKeys", "trap result did not include '" + shownText(key) + "'");
     }
   }
   if (!open && keys.length !== actual.length) trapLied("ownKeys", "trap returned extra keys but proxy target is non-extensible");
   return keys;
+}
+
+// `NaN` is `NaN`, `0` is not `-0`.
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return a !== 0 || 1 / (a as number) === 1 / (b as number);
+  return a !== a && b !== b;
+}
+
+// ObjectDefineProperties: every own enumerable key of `descriptors`, symbols too, each
+// descriptor read and checked (ToPropertyDescriptor) before any is defined.
+function defineAll<T extends object>(target: T, descriptors: unknown): T {
+  const props = toObject(descriptors) as Properties;
+  const keys: PropertyKey[] = allOwnKeys(props);
+  const pending: [PropertyKey, PropertyDescriptor][] = [];
+  for (const key of keys) {
+    const flags = ownFlags(props, key);
+    if (flags < 0 || (flags & 2) === 0) {
+      continue;
+    }
+    createDataProperty(pending, pending.length, [key, readDescriptor(props[key])]);
+  }
+  for (let i = 0; i < pending.length; i++) defineOrThrow(target, pending[i][0], pending[i][1]);
+  return target;
 }
 
 function enumerableKeys(value: unknown): string[] {
@@ -729,12 +752,8 @@ class Object {
   valueOf(): this {
     return this;
   }
-  // SameValue: `NaN` is `NaN`, `0` is not `-0`.
   static is(a: unknown, b: unknown): boolean {
-    if (a === b) {
-      return a !== 0 || 1 / (a as number) === 1 / (b as number);
-    }
-    return a !== a && b !== b;
+    return sameValue(a, b);
   }
   static assign(value: unknown, ...sources: unknown[]): Properties {
     const target = toObject(value) as Properties;
@@ -780,26 +799,11 @@ class Object {
     const desc = readDescriptor(descriptor);
     return defineOrThrow(target, name, desc);
   }
-  // ObjectDefineProperties: every own enumerable key of `descriptors`, symbols too, each
-  // descriptor read and checked (ToPropertyDescriptor) before any is defined.
   static defineProperties<T>(target: T, descriptors: Record<PropertyKey, PropertyDescriptor>): T {
     if ((typeof target !== "object" && typeof target !== "function") || target === null) {
       throw new TypeError("Object.defineProperties called on non-object");
     }
-    const props = toObject(descriptors) as Properties;
-    const keys: PropertyKey[] = allOwnKeys(props);
-    const pending: [PropertyKey, PropertyDescriptor][] = [];
-    for (const key of keys) {
-      const flags = ownFlags(props, key);
-      if (flags < 0 || (flags & 2) === 0) {
-        continue;
-      }
-      createDataProperty(pending, pending.length, [key, readDescriptor(props[key])]);
-    }
-    for (const [key, descriptor] of pending) {
-      Object.defineProperty(target, key, descriptor);
-    }
-    return target;
+    return defineAll(target, descriptors);
   }
   static getOwnPropertyDescriptors(target: unknown): Record<PropertyKey, PropertyDescriptor> {
     const object = toObject(target);
@@ -848,7 +852,7 @@ class Object {
     if (proto !== null && !isObject(proto)) throw new TypeError("Object prototype may only be an Object or null: " + shownText(proto));
     const object = __vela_native("createObject", proto);
     if (descriptors !== undefined) {
-      Object.defineProperties(object, descriptors);
+      defineAll(object, descriptors);
     }
     return object;
   }
@@ -895,10 +899,10 @@ const enumerateProperties = (value: unknown): string[] => {
   let current: unknown = value;
   while (current !== null) {
     for (const key of allOwnKeys(current)) {
-      if (typeof key !== "string" || seen.has(key)) continue;
+      if (typeof key !== "string" || __vela_call(setHas, seen, key)) continue;
       const flags = ownFlags(current, key);
       if (flags < 0) continue;
-      seen.add(key);
+      __vela_call(setAdd, seen, key);
       if ((flags & 2) !== 0) out.push(key);
     }
     current = objectPrototype(current);

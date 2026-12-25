@@ -10,7 +10,7 @@ function stringOf(value: unknown): string {
 // `value` as an error message shows it, and what `String(value)` gives: ToString,
 // but a symbol is `"Symbol(desc)"`.
 function shownText(value: unknown): string {
-  return typeof value === "symbol" ? value.toString() : stringOf(value);
+  return typeof value === "symbol" ? symbolText(value) : stringOf(value);
 }
 
 // SpeciesConstructor, from the object's `constructor`: the constructor its

@@ -65,7 +65,7 @@ function reflectGet(target: object, key: PropertyKey, receiver: unknown): unknow
       const result = __vela_call(trap, handler, inner, key, receiver);
       const fixed = fixedDescriptor(inner, key);
       if (fixed !== undefined) {
-        if ("value" in fixed ? !fixed.writable && !Object.is(result, fixed.value)
+        if ("value" in fixed ? !fixed.writable && !sameValue(result, fixed.value)
             : fixed.get === undefined && result !== undefined) {
           trapAnswerRefused(0, inner, key, result, true);
         }
@@ -121,7 +121,7 @@ function reflectSet(target: object, key: PropertyKey, value: unknown, receiver: 
       if (!__vela_call(trap, handler, inner, key, value, receiver)) return strict ? trapFalsish("set", key) : false;
       const fixed = fixedDescriptor(inner, key);
       if (fixed !== undefined) {
-        if ("value" in fixed ? !fixed.writable && !Object.is(value, fixed.value) : fixed.set === undefined) {
+        if ("value" in fixed ? !fixed.writable && !sameValue(value, fixed.value) : fixed.set === undefined) {
           trapAnswerRefused(1, inner, key, value, true);
         }
       }
@@ -253,7 +253,7 @@ const Reflect = {
       proto = __vela_native("functionSource", base) === null ? (base as { prototype?: unknown }).prototype : Object.prototype;
       if (!isObject(proto)) proto = Object.prototype;
     }
-    const object: object = Object.create(proto as object);
+    const object: object = __vela_native("createObject", proto as object);
     __vela_native("noteConstructor", object, made);
     __vela_native("armNewTarget", object, made);
     const result = __vela_call(target, object, ...list);
@@ -273,16 +273,16 @@ const Reflect = {
     return reflectGet(object, toPropertyKey(key), receiver);
   },
   getOwnPropertyDescriptor(target: unknown, key: PropertyKey): PropertyDescriptor | undefined {
-    return Object.getOwnPropertyDescriptor(reflectTarget(target, "getOwnPropertyDescriptor"), key);
+    return getOwnPropertyDescriptor(reflectTarget(target, "getOwnPropertyDescriptor"), key);
   },
   getPrototypeOf(target: unknown): object | null {
-    return Object.getPrototypeOf(reflectTarget(target, "getPrototypeOf"));
+    return objectPrototype(reflectTarget(target, "getPrototypeOf"));
   },
   has(target: unknown, key: PropertyKey): boolean {
     return key in reflectTarget(target, "has");
   },
   isExtensible(target: unknown): boolean {
-    return Object.isExtensible(reflectTarget(target, "isExtensible"));
+    return extensible(reflectTarget(target, "isExtensible"));
   },
   ownKeys(target: unknown): (string | symbol)[] {
     return allOwnKeys(reflectTarget(target, "ownKeys"));
@@ -313,6 +313,8 @@ const Reflect = {
     return changePrototype(reflectTarget(target, "setPrototypeOf"), proto);
   },
 };
+// For the prelude, whatever a program puts in their place.
+const { construct: constructAs, get: reflectRead, set: reflectWrite } = Reflect;
 hideOwnFunctions(Reflect);
 __vela_native("defineProperty", Reflect, Symbol.toStringTag, "Reflect", 4);
 
@@ -328,7 +330,7 @@ function invokeProxy(proxy: object, receiver: unknown, args: unknown[], ctor?: o
     return __vela_call(trap, handler, target, receiver, args);
   }
   const trap = handler.construct;
-  if (trap === undefined || trap === null) return Reflect.construct(target, args, ctor);
+  if (trap === undefined || trap === null) return constructAs(target, args, ctor);
   if (typeof trap !== "function") trapRefused(trap, handler, "construct");
   const result = __vela_call(trap, handler, target, args, ctor);
   if (!isObject(result)) throw new TypeError("'construct' on proxy: trap returned non-object ('" + shownReceiver(result) + "')");

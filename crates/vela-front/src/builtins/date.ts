@@ -29,7 +29,7 @@ function thisTimeValue(value: unknown): number {
 }
 
 function floorDiv(a: number, b: number): number {
-  return Math.floor(a / b);
+  return __vela_native("floor", a / b);
 }
 
 function positiveModulo(a: number, b: number): number {
@@ -55,7 +55,7 @@ function dayFromYear(y: number): number {
 
 function yearFromTime(t: number): number {
   const day = dayOf(t);
-  let y = Math.floor(day / 365.2425) + 1970;
+  let y = __vela_native("floor", day / 365.2425) + 1970;
   while (dayFromYear(y) > day) {
     y--;
   }
@@ -120,11 +120,11 @@ function makeTime(hour: number, min: number, sec: number, ms: number): number {
 // MakeDay.
 function makeDay(year: number, month: number, date: number): number {
   // The limits are V8's.
-  if (!(Math.abs(year) <= 1000000 && Math.abs(month) <= 10000000) || !finite(date)) {
+  if (!(__vela_native("abs", year) <= 1000000 && __vela_native("abs", month) <= 10000000) || !finite(date)) {
     return NaN;
   }
   const m = integerPart(month);
-  const ym = integerPart(year) + Math.floor(m / 12);
+  const ym = integerPart(year) + __vela_native("floor", m / 12);
   const mn = positiveModulo(m, 12);
   const day = dayFromYear(ym) + DAYS_BEFORE[mn] + (mn > 1 && isLeapYear(ym) ? 1 : 0);
   return day + integerPart(date) - 1;
@@ -141,7 +141,7 @@ function makeDate(day: number, time: number): number {
 
 // TimeClip.
 function timeClip(time: number): number {
-  if (!finite(time) || Math.abs(time) > 8.64e15) {
+  if (!finite(time) || __vela_native("abs", time) > 8.64e15) {
     return NaN;
   }
   return integerPart(time);
@@ -169,7 +169,7 @@ function pad(n: number, width: number): string {
 
 // The parts of DateString, TimeString and TimeZoneString.
 function yearString(year: number): string {
-  return (year < 0 ? "-" : "") + pad(Math.abs(year), 4);
+  return (year < 0 ? "-" : "") + pad(__vela_native("abs", year), 4);
 }
 
 function dateString(tv: number): string {
@@ -191,8 +191,8 @@ function timeZoneString(tv: number): string {
   const info = __vela_native("zoneInfo", undefined, tv, true);
   const offset = info[1] / 60000;
   const sign = offset >= 0 ? "+" : "-";
-  const hours = pad(Math.floor(Math.abs(offset) / 60), 2);
-  const minutes = pad(Math.floor(Math.abs(offset) % 60), 2);
+  const hours = pad(__vela_native("floor", __vela_native("abs", offset) / 60), 2);
+  const minutes = pad(__vela_native("floor", __vela_native("abs", offset) % 60), 2);
   if (info[0] !== namedZone) {
     const hook = __vela_native("getIntrinsic", 114);
     zoneNames = typeof hook === "function" ? (hook(info[0]) as string[]) : ["", ""];
@@ -294,7 +294,7 @@ class Date {
   }
   getTimezoneOffset(): number {
     const t = thisTimeValue(this);
-    return t !== t ? NaN : Math.trunc((t - localTime(t)) / 60000) + 0;
+    return t !== t ? NaN : __vela_native("trunc", (t - localTime(t)) / 60000) + 0;
   }
   getFullYear(): number {
     const t = thisTimeValue(this);

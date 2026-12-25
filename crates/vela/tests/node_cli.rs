@@ -3297,3 +3297,10 @@ fn a_program_ends_at_its_process_timeout() {
 fn workers_answer_while_their_scripts_run() {
     fixture_agrees("worker_asked", include_str!("fixtures/worker_asked.txt"));
 }
+
+/// Built-ins that ask for no method a program put in the place of another. The expected output
+/// is Node's.
+#[test]
+fn built_ins_do_not_call_replaced_ones() {
+    fixture_agrees("replaced_builtins", include_str!("fixtures/replaced_builtins.txt"));
+}

@@ -110,10 +110,10 @@ class StringIterator extends IteratorBase<string> {
       this[iteratedSlot] = undefined;
       return { value: undefined, done: true };
     }
-    const first = text.charCodeAt(index);
+    const first = __vela_native("charCodeAt", text, index);
     let size = 1;
     if (first >= 0xd800 && first <= 0xdbff && index + 1 < text.length) {
-      const second = text.charCodeAt(index + 1);
+      const second = __vela_native("charCodeAt", text, index + 1);
       if (second >= 0xdc00 && second <= 0xdfff) {
         size = 2;
       }

@@ -178,7 +178,7 @@ function defineItem<U>(made: U[], index: number, value: U): void {
   if (__vela_native("proxyRecord", made) === undefined) {
     __vela_native("defineProperty", made, index, value, 7);
   } else {
-    Object.defineProperty(made, index, { value, writable: true, enumerable: true, configurable: true });
+    defineOrThrow(made, toPropertyKey(index), { __proto__: null, value, writable: true, enumerable: true, configurable: true } as PropertyDescriptor);
   }
 }
 
@@ -334,9 +334,9 @@ class Array<T> {
       out.length = items[0];
     }
     // `super()` from a subclass: the array is an instance of it (`new.target`'s).
-    const proto: unknown = this === undefined ? undefined : Object.getPrototypeOf(this);
+    const proto: unknown = this === undefined ? undefined : objectPrototype(this);
     if (proto !== undefined && proto !== Array.prototype) {
-      Object.setPrototypeOf(out, proto as object);
+      changePrototype(out, proto as object, "");
     }
     return out;
   }
@@ -1198,7 +1198,7 @@ __vela_native("defineProperty", Array, "length", 1, 4);
 __vela_native("arraySetup", Array, __vela_native("getterOf", Array, Symbol.species), Symbol.species);
 __vela_native("setIntrinsic", 93, Array.prototype.join);
 __vela_native("setIntrinsic", 94, Array.prototype.toString);
-const arrayValues = Array.prototype.values;
+const { values: arrayValues, shift: arrayShift, sort: arraySort, some: arraySome } = Array.prototype;
 __vela_native("defineProperty", Array.prototype, Symbol.iterator, arrayValues, 5);
 
 // The `arguments` object: indexed and `length` like the parameter list, not an array.

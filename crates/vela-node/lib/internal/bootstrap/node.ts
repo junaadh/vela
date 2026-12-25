@@ -87,6 +87,7 @@ const {
   ObjectSetPrototypeOf,
   ReflectApply,
   StringPrototypeIncludes,
+  StringPrototypeTrim,
   SymbolFor,
   SymbolToStringTag,
   TypeError,
@@ -1280,7 +1281,7 @@ ObjectDefineProperty(globalThis, 'eval', {
     // (webpack's `__non_webpack_require__`, ncc's `__nccwpck_require__`); what they load
     // is an absolute path or a package, so a `require` rooted at the working directory
     // serves.
-    if (code.trim() === 'require') {
+    if (StringPrototypeTrim(code) === 'require') {
       const { createRequire } = require('node:module') as {
         createRequire: (from: string) => unknown;
       };

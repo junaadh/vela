@@ -49,7 +49,7 @@ function uriEncode(text: string, extraUnescaped: string): string {
   let out = "";
   const length = text.length;
   for (let k = 0; k < length; k++) {
-    const unit = text.charCodeAt(k);
+    const unit = __vela_native("charCodeAt", text, k);
     if (uriUnreserved(unit) || (extraUnescaped.length > 0 && extraUnescaped.indexOf(text[k]) !== -1)) {
       out += text[k];
       continue;
@@ -59,7 +59,7 @@ function uriEncode(text: string, extraUnescaped: string): string {
       uriMalformed();
     }
     if (unit >= 0xd800 && unit <= 0xdbff) {
-      const next = k + 1 < length ? text.charCodeAt(k + 1) : 0;
+      const next = k + 1 < length ? __vela_native("charCodeAt", text, k + 1) : 0;
       if (next < 0xdc00 || next > 0xdfff) {
         uriMalformed();
       }
@@ -100,11 +100,11 @@ function percentByte(text: string, at: number): number {
   if (at + 2 >= text.length) {
     return -1;
   }
-  if (text.charCodeAt(at) !== 0x25) {
+  if (__vela_native("charCodeAt", text, at) !== 0x25) {
     return -1;
   }
-  const high = hexValue(text.charCodeAt(at + 1));
-  const low = hexValue(text.charCodeAt(at + 2));
+  const high = hexValue(__vela_native("charCodeAt", text, at + 1));
+  const low = hexValue(__vela_native("charCodeAt", text, at + 2));
   return high < 0 || low < 0 ? -1 : high * 16 + low;
 }
 
@@ -114,7 +114,7 @@ function uriDecode(text: string, preserve: string): string {
   let out = "";
   const length = text.length;
   for (let k = 0; k < length; k++) {
-    if (text.charCodeAt(k) !== 0x25) {
+    if (__vela_native("charCodeAt", text, k) !== 0x25) {
       out += text[k];
       continue;
     }
@@ -125,7 +125,7 @@ function uriDecode(text: string, preserve: string): string {
     }
     k += 2;
     if (first < 0x80) {
-      const c = String.fromCharCode(first);
+      const c = __vela_native("fromCharCode", first);
       out += preserve.indexOf(c) === -1 ? c : text.slice(start, k + 1);
       continue;
     }
@@ -160,7 +160,7 @@ function uriDecode(text: string, preserve: string): string {
     if (codePoint < least || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)) {
       uriMalformed();
     }
-    out += String.fromCodePoint(codePoint);
+    out += textOfCodePoint(codePoint);
   }
   return out;
 }
@@ -186,7 +186,7 @@ const escape = { escape(string: string): string {
   const text = stringOf(string);
   let out = "";
   for (let k = 0; k < text.length; k++) {
-    const unit = text.charCodeAt(k);
+    const unit = __vela_native("charCodeAt", text, k);
     if (
       (unit >= 0x61 && unit <= 0x7a) || (unit >= 0x41 && unit <= 0x5a) || (unit >= 0x30 && unit <= 0x39) ||
       "@*_+-./".indexOf(text[k]) !== -1
@@ -210,18 +210,22 @@ const unescape = { unescape(string: string): string {
     const c = text[k];
     if (c === "%") {
       if (k + 6 <= length && text[k + 1] === "u") {
-        const digits = [2, 3, 4, 5].map((at) => hexValue(text.charCodeAt(k + at)));
-        if (digits.every((digit) => digit >= 0)) {
-          out += String.fromCharCode(digits[0] * 4096 + digits[1] * 256 + digits[2] * 16 + digits[3]);
+        let unit = 0;
+        for (let at = 2; at < 6 && unit >= 0; at++) {
+          const digit = hexValue(__vela_native("charCodeAt", text, k + at));
+          unit = digit < 0 ? -1 : unit * 16 + digit;
+        }
+        if (unit >= 0) {
+          out += __vela_native("fromCharCode", unit);
           k += 5;
           continue;
         }
       }
       if (k + 3 <= length) {
-        const high = hexValue(text.charCodeAt(k + 1));
-        const low = hexValue(text.charCodeAt(k + 2));
+        const high = hexValue(__vela_native("charCodeAt", text, k + 1));
+        const low = hexValue(__vela_native("charCodeAt", text, k + 2));
         if (high >= 0 && low >= 0) {
-          out += String.fromCharCode(high * 16 + low);
+          out += __vela_native("fromCharCode", high * 16 + low);
           k += 2;
           continue;
         }

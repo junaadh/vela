@@ -297,28 +297,7 @@ impl Desugar {
                     match element {
                         None => {}
                         Some(ast::Pat::Rest(rest)) => {
-                            // `[...src].slice(i)`: an array, also when `src` is a string.
-                            let copy = Box::new(ast::Expr::Array(ast::ArrayLit {
-                                span: DUMMY_SP,
-                                elems: vec![Some(ast::ExprOrSpread {
-                                    spread: Some(DUMMY_SP),
-                                    expr: ident(&name),
-                                })],
-                            }));
-                            let slice = Box::new(ast::Expr::Call(ast::CallExpr {
-                                span: rest.span,
-                                ctxt: SyntaxContext::empty(),
-                                callee: ast::Callee::Expr(Box::new(member(
-                                    copy,
-                                    ast::MemberProp::Ident(ast::IdentName::new(
-                                        "slice".into(),
-                                        DUMMY_SP,
-                                    )),
-                                ))),
-                                args: vec![arg(number(i as f64))],
-                                type_args: None,
-                            }));
-                            self.expand_named(&rest.arg, slice, steps);
+                            self.expand_named(&rest.arg, elements_after(&name, i, rest.span), steps);
                         }
                         Some(element) => {
                             let value = member(
@@ -497,24 +476,7 @@ impl Desugar {
                 }
                 Some(ast::Pat::Rest(pattern)) => {
                     rest = true;
-                    let copy = Box::new(ast::Expr::Array(ast::ArrayLit {
-                        span: DUMMY_SP,
-                        elems: vec![Some(ast::ExprOrSpread {
-                            spread: Some(DUMMY_SP),
-                            expr: ident(&source),
-                        })],
-                    }));
-                    let slice = Box::new(ast::Expr::Call(ast::CallExpr {
-                        span: pattern.span,
-                        ctxt: SyntaxContext::empty(),
-                        callee: ast::Callee::Expr(Box::new(member(
-                            copy,
-                            ast::MemberProp::Ident(ast::IdentName::new("slice".into(), DUMMY_SP)),
-                        ))),
-                        args: vec![arg(number(i as f64))],
-                        type_args: None,
-                    }));
-                    let remaining = cond(indexed(&record), slice, call("%pattern_rest", [ident(&record)]));
+                    let remaining = cond(indexed(&record), elements_after(&source, i, pattern.span), call("%pattern_rest", [ident(&record)]));
                     self.expand_named(&pattern.arg, remaining, steps);
                 }
                 Some(element) => self.expand_named(element, step, steps),
@@ -1065,6 +1027,16 @@ pub(crate) fn uses_arguments(body: &impl VisitWith<ArgumentsFinder>) -> bool {
     let mut finder = ArgumentsFinder(false);
     body.visit_with(&mut finder);
     finder.0
+}
+
+/// The elements of `list`, a string or what a pattern reads by index, from `from`: an array of
+/// its own.
+fn elements_after(list: &str, from: usize, span: Span) -> Box<ast::Expr> {
+    let copy = Box::new(ast::Expr::Array(ast::ArrayLit {
+        span: DUMMY_SP,
+        elems: vec![Some(ast::ExprOrSpread { spread: Some(DUMMY_SP), expr: ident(list) })],
+    }));
+    call_at(span, "%elements_after", [copy, number(from as f64)])
 }
 
 /// What a body does with `arguments`.

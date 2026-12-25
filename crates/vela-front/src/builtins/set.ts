@@ -115,7 +115,7 @@ class Set<T> {
     const record = setRecord(other, "union");
     const out = copySet<T | U>(store);
     eachOtherKey(record, (key) => {
-      out.add(key);
+      __vela_call(setAdd, out, key);
     });
     return out;
   }
@@ -127,13 +127,13 @@ class Set<T> {
       eachEntry(store, (at) => {
         const value = store[at] as T & U;
         if (__vela_call(record.has, record.other, value)) {
-          out.add(value);
+          __vela_call(setAdd, out, value);
         }
       });
     } else {
       eachOtherKey(record, (key) => {
         if (__vela_native("collectionHas", store, key)) {
-          out.add(key as T & U);
+          __vela_call(setAdd, out, key as T & U);
         }
       });
     }
@@ -147,12 +147,12 @@ class Set<T> {
       eachEntry(store, (at) => {
         const value = store[at] as T;
         if (__vela_call(record.has, record.other, value)) {
-          out.delete(value);
+          __vela_call(setDelete, out, value);
         }
       });
     } else {
       eachOtherKey(record, (key) => {
-        out.delete(key as unknown as T);
+        __vela_call(setDelete, out, key as unknown as T);
       });
     }
     return out;
@@ -163,9 +163,9 @@ class Set<T> {
     const out = copySet<T | U>(store);
     eachOtherKey(record, (key) => {
       if (__vela_native("collectionHas", store, key)) {
-        out.delete(key);
+        __vela_call(setDelete, out, key);
       } else {
-        out.add(key);
+        __vela_call(setAdd, out, key);
       }
     });
     return out;
@@ -231,10 +231,12 @@ __vela_native("defineProperty", Set.prototype, Symbol.toStringTag, "Set", 4);
 function copySet<T>(store: Store): Set<T> {
   const out = new Set<T>();
   eachEntry(store, (at) => {
-    out.add(store[at] as T);
+    __vela_call(setAdd, out, store[at] as T);
   });
   return out;
 }
+
+const { add: setAdd, has: setHas, delete: setDelete } = Set.prototype;
 
 class SetIterator<T> extends CollectionIterator<T> {
   constructor(store: Store, kind: number) {
@@ -289,4 +291,5 @@ class WeakSet<T extends WeakKey> {
     return __vela_native("collectionDelete", storeOf(this, weakSetStore, "WeakSet", "delete"), value);
   }
 }
+const { add: weakSetAdd, has: weakSetHas } = WeakSet.prototype;
 __vela_native("defineProperty", WeakSet.prototype, Symbol.toStringTag, "WeakSet", 4);

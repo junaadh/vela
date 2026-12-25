@@ -79,11 +79,11 @@ function advanceStringIndex(text: string, index: number, unicode: boolean): numb
   if (!unicode || index + 1 >= text.length) {
     return index + 1;
   }
-  const first = text.charCodeAt(index);
+  const first = __vela_native("charCodeAt", text, index);
   if (first < 0xd800 || first > 0xdbff) {
     return index + 1;
   }
-  const second = text.charCodeAt(index + 1);
+  const second = __vela_native("charCodeAt", text, index + 1);
   return second >= 0xdc00 && second <= 0xdfff ? index + 2 : index + 1;
 }
 
@@ -271,13 +271,13 @@ function getSubstitution(
       i += 2;
     } else if (next >= "0" && next <= "9") {
       let digits = 1;
-      let index = next.charCodeAt(0) - 48;
+      let index = __vela_native("charCodeAt", next, 0) - 48;
       if (i + 2 < n && replacement[i + 2] >= "0" && replacement[i + 2] <= "9") {
         digits = 2;
-        index = index * 10 + replacement.charCodeAt(i + 2) - 48;
+        index = index * 10 + __vela_native("charCodeAt", replacement, i + 2) - 48;
         if (index > captures.length) {
           digits = 1;
-          index = next.charCodeAt(0) - 48;
+          index = __vela_native("charCodeAt", next, 0) - 48;
         }
       }
       if (index >= 1 && index <= captures.length) {
@@ -314,12 +314,12 @@ function isRegExpEscapeSpace(cp: number): boolean {
 }
 
 function hex2(n: number): string {
-  const hex = n.toString(16);
+  const hex = __vela_native("numberToString", n, 16);
   return hex.length < 2 ? "0" + hex : hex;
 }
 
 function hex4(n: number): string {
-  let hex = n.toString(16);
+  let hex = __vela_native("numberToString", n, 16);
   while (hex.length < 4) hex = "0" + hex;
   return hex;
 }
@@ -327,8 +327,8 @@ function hex4(n: number): string {
 // EncodeForRegExpEscape: one code point as pattern text that matches only itself.
 function encodeForRegExpEscape(cp: number): string {
   const syntax = "^$\\.*+?()[]{}|/";
-  if (cp <= 0x7e && syntax.indexOf(String.fromCharCode(cp)) >= 0) {
-    return "\\" + String.fromCharCode(cp);
+  if (cp <= 0x7e && syntax.indexOf(__vela_native("fromCharCode", cp)) >= 0) {
+    return "\\" + __vela_native("fromCharCode", cp);
   }
   if (cp === 0x09) return "\\t";
   if (cp === 0x0a) return "\\n";
@@ -336,15 +336,15 @@ function encodeForRegExpEscape(cp: number): string {
   if (cp === 0x0c) return "\\f";
   if (cp === 0x0d) return "\\r";
   const punctuators = ",-=<>#&!%:;@~'`\"";
-  const punctuator = cp <= 0x7e && punctuators.indexOf(String.fromCharCode(cp)) >= 0;
+  const punctuator = cp <= 0x7e && punctuators.indexOf(__vela_native("fromCharCode", cp)) >= 0;
   const surrogate = cp >= 0xd800 && cp <= 0xdfff;
   if (punctuator || isRegExpEscapeSpace(cp) || surrogate) {
     if (cp <= 0xff) return "\\x" + hex2(cp);
     if (cp <= 0xffff) return "\\u" + hex4(cp);
   }
-  if (cp <= 0xffff) return String.fromCharCode(cp);
+  if (cp <= 0xffff) return __vela_native("fromCharCode", cp);
   const rest = cp - 0x10000;
-  return String.fromCharCode(0xd800 + (rest >> 10), 0xdc00 + (rest & 0x3ff));
+  return __vela_native("fromCharCode", 0xd800 + (rest >> 10)) + __vela_native("fromCharCode", 0xdc00 + (rest & 0x3ff));
 }
 
 class RegExp {
@@ -563,12 +563,12 @@ class RegExp {
     const rx = regexpReceiver(this, "[Symbol.search]");
     const S = stringOf(string);
     const previousLastIndex = rx.lastIndex;
-    if (!Object.is(previousLastIndex, 0)) {
+    if (!sameValue(previousLastIndex, 0)) {
       rx.lastIndex = 0;
     }
     const result = regexpExec(rx, S);
     const currentLastIndex = rx.lastIndex;
-    if (!Object.is(currentLastIndex, previousLastIndex)) {
+    if (!sameValue(currentLastIndex, previousLastIndex)) {
       rx.lastIndex = previousLastIndex;
     }
     return result === null ? -1 : result.index;
@@ -596,7 +596,7 @@ class RegExp {
     }
     // The native matcher already searches forward. For an ordinary splitter,
     // skip failed sticky positions in one search. Custom exec must see each try.
-    const search = (C as unknown) === RegExp && Object.getOwnPropertyDescriptor(RegExp.prototype, "exec")?.value === originalRegExpExec;
+    const search = (C as unknown) === RegExp && ownDescriptor(RegExp.prototype, "exec")?.value === originalRegExpExec;
     let p = 0;
     let q = p;
     while (q < size) {
@@ -681,9 +681,9 @@ const regexpStatic = {
     }
     let escaped = "";
     for (let i = 0; i < string.length; i++) {
-      let cp = string.charCodeAt(i);
+      let cp = __vela_native("charCodeAt", string, i);
       if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < string.length) {
-        const low = string.charCodeAt(i + 1);
+        const low = __vela_native("charCodeAt", string, i + 1);
         if (low >= 0xdc00 && low <= 0xdfff) {
           cp = 0x10000 + ((cp - 0xd800) << 10) + (low - 0xdc00);
           i += 1;
@@ -714,7 +714,7 @@ function regexpHasFlag(R: unknown, flag: string, name: string): boolean | undefi
 }
 
 // The escapes `source` writes line terminators as.
-const BACKSLASH = String.fromCharCode(92);
+const BACKSLASH = __vela_native("fromCharCode", 92);
 const LINE_ESCAPES: Properties = {
   "\n": BACKSLASH + "n",
   "\r": BACKSLASH + "r",

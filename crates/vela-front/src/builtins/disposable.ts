@@ -138,9 +138,11 @@ class AsyncDisposableStack {
       method = function (this: unknown): unknown {
         try {
           __vela_call(sync, this);
-          return Promise.resolve();
+          return promiseResolve(Promise, undefined);
         } catch (error) {
-          return Promise.reject(error);
+          const promise = newPromise();
+          rejectPromise(promise, error);
+          return promise;
         }
       };
     }

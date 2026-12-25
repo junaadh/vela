@@ -31,7 +31,7 @@ const timerResourceInit: {
 } = { hook: undefined, destroy: undefined };
 
 function capturedTrigger(captured: unknown): number {
-  return Array.isArray(captured) && typeof captured[0] === "number" ? captured[0] : 1;
+  return __vela_native("isArray", captured) && typeof captured[0] === "number" ? captured[0] : 1;
 }
 
 function destroyTimerResource(asyncId: number): void {
@@ -420,13 +420,13 @@ const uncaughtReport = (thrown: unknown): unknown[] => {
     const name = (own === undefined || own === "Error") && typeof maker === "string" && maker !== "" ? maker : own;
     const message = read("message");
     const entry = [relation, typeof name === "string" ? name : "Error", typeof message === "string" ? message : "", (guarded(() => hiddenArrow(error)) ?? "") + stack];
-    for (const key of guarded(() => Object.keys(error as object)) ?? []) {
+    for (const key of guarded(() => enumerableKeys(error)) ?? []) {
       if (!reportedKeys.includes(key)) entry.push(key, field(read(key)));
     }
     errors.push(entry);
-    if (guarded(() => Object.hasOwn(error as object, "cause"))) add(read("cause"), "caused by");
+    if (guarded(() => ownFlags(error, "cause") >= 0)) add(read("cause"), "caused by");
     const gathered = read("errors");
-    if (__vela_native("isArray", gathered)) (gathered as unknown[]).forEach((item, at) => add(item, "errors[" + at + "]"));
+    if (__vela_native("isArray", gathered)) for (let at = 0; at < gathered.length; at++) if (at in gathered) add(gathered[at], "errors[" + at + "]");
   };
   add(thrown, "");
   const whole = reportHooks.whole;
@@ -539,7 +539,9 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
         // As Node's processImmediate: after a throw, the ones not run yet stay at the
         // head of the queue, ahead of those queued since, for the next check phase.
         if (next < queue.length) {
-          timerState.immediates = queue.slice(next).concat(timerState.immediates);
+          const left = queue.slice(next);
+          for (const queued of timerState.immediates) left.push(queued);
+          timerState.immediates = left;
         }
       }
     }

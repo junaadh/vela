@@ -70,7 +70,7 @@ function boundConstructor(...args: unknown[]): unknown {
   const target = parts[0] as Function;
   if (new.target !== undefined) {
     const list = parts.length === 4 ? args : [...copyRange(parts, 4, parts.length), ...args];
-    return Reflect.construct(target, list, new.target === made ? target : new.target);
+    return constructAs(target, list, new.target === made ? target : new.target);
   }
   return __vela_call(target, parts[1], ...copyRange(parts, 4, parts.length), ...args);
 }
@@ -120,7 +120,7 @@ const functionMethods = {
       return source;
     }
     const name: unknown = (this as { name?: unknown }).name;
-    const shown = typeof name === "string" && !name.startsWith("bound ") ? name : "";
+    const shown = typeof name === "string" && !beginsWith(name, "bound ") ? name : "";
     return "function " + shown + "() { [native code] }";
   }
 };
