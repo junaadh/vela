@@ -6,9 +6,9 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | | tests |
 |---|---|
 | total | 52505 |
-| pass | 45238 |
+| pass | 45655 |
 | skip | 1125 |
-| fail or not run | 6142 |
+| fail or not run | 5725 |
 
 ## Commonest failures under test/built-ins/String (last report)
 
@@ -33,7 +33,7 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | area | pass | skip | of |
 |---|---|---|---|
 | annexB/built-ins | 192 | 35 | 229 |
-| annexB/language | 524 | 26 | 845 |
+| annexB/language | 810 | 26 | 845 |
 | built-ins/AbstractModuleSource | 0 | 8 | 8 |
 | built-ins/AggregateError | 21 | 0 | 25 |
 | built-ins/Array | 3054 | 0 | 3094 |
@@ -146,10 +146,10 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | language/computed-property-names | 44 | 0 | 48 |
 | language/destructuring | 15 | 0 | 19 |
 | language/directive-prologue | 46 | 0 | 62 |
-| language/eval-code | 210 | 0 | 347 |
+| language/eval-code | 258 | 0 | 347 |
 | language/export | 3 | 0 | 3 |
-| language/expressions | 8931 | 415 | 11241 |
-| language/function-code | 204 | 0 | 217 |
+| language/expressions | 8952 | 415 | 11241 |
+| language/function-code | 208 | 0 | 217 |
 | language/future-reserved-words | 55 | 0 | 55 |
 | language/global-code | 31 | 0 | 42 |
 | language/identifier-resolution | 8 | 0 | 14 |
@@ -164,6 +164,6 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | language/rest-parameters | 21 | 0 | 21 |
 | language/source-text | 1 | 0 | 1 |
 | language/statementList | 80 | 0 | 80 |
-| language/statements | 7819 | 32 | 9457 |
+| language/statements | 7877 | 32 | 9457 |
 | language/types | 104 | 0 | 113 |
 | language/white-space | 67 | 0 | 67 |
