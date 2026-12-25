@@ -1040,6 +1040,27 @@ callback_types! {
 }
 
 impl<F: CallbackFn> Callback<F> {
+    /// A function whose body is `body`, for JavaScript to call: as an arrow function, it is no
+    /// constructor. Its arguments come as a tuple, converted as those of a host function are.
+    pub fn new(
+        cx: &mut Cx<'_>,
+        body: impl Fn(&mut Cx<'_>, F::Args) -> Result<F::Result, Throw> + 'static,
+    ) -> Result<Self, Throw>
+    where
+        F::Args: FromArgs,
+        F::Result: IntoJs,
+    {
+        let function = cx.new_method("", F::Args::COUNT, move |cx, call| {
+            let mut args = [cx.undefined(); 8];
+            for (index, arg) in args.iter_mut().enumerate().take(F::Args::COUNT as usize) {
+                *arg = cx.argument(call.args, index)?;
+            }
+            let args = F::Args::from_args(cx, &args)?;
+            body(cx, args)?.into_js(cx)
+        })?;
+        Ok(Callback { function: Persistent::new(cx, function)?, kind: PhantomData })
+    }
+
     /// Calls it with `args`, a tuple. What it throws is the error, and so is a result of
     /// another type. As with [Cx::call], handles made before are spent.
     pub fn call(&self, cx: &mut Cx<'_>, args: F::Args) -> Result<F::Result, Throw> {
@@ -2247,8 +2268,22 @@ pub trait IntoArgs {
     fn into_args(self, cx: &mut Cx<'_>) -> Result<Vec<JsValue>, Throw>;
 }
 
+/// The arguments of a call from JavaScript: a tuple of [FromJs] types.
+pub trait FromArgs: Sized {
+    const COUNT: u32;
+    fn from_args(cx: &mut Cx<'_>, args: &[JsValue]) -> Result<Self, Throw>;
+}
+
 macro_rules! into_args {
     ($(($($arg:ident $index:tt),*);)*) => {$(
+        impl<$($arg: FromJs),*> FromArgs for ($($arg,)*) {
+            const COUNT: u32 = 0 $(+ { let _ = $index; 1 })*;
+            #[allow(unused_variables, clippy::unused_unit)]
+            fn from_args(cx: &mut Cx<'_>, args: &[JsValue]) -> Result<Self, Throw> {
+                Ok(($(argument::<$arg>(cx, args, $index)?,)*))
+            }
+        }
+
         impl<$($arg: IntoJs),*> IntoArgs for ($($arg,)*) {
             #[allow(unused_variables)]
             fn into_args(self, cx: &mut Cx<'_>) -> Result<Vec<JsValue>, Throw> {

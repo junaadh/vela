@@ -8,7 +8,7 @@ use vela_vm::Shift;
 use vela_front::lint::repl::ScriptKind;
 use vela_host::{Completion, Registry};
 pub use vela_host::{
-    Array, ArrayBuffer, ArrayExt, Callback, CallbackFn, Cx, Element, ElementKind, Declarations, ErrorKind, Export, FromJs, Function, HostClass, HostError, HostFn, Interrupter,
+    Array, ArrayBuffer, ArrayExt, Callback, CallbackFn, Cx, Element, ElementKind, Declarations, ErrorKind, Export, FromArgs, FromJs, Function, HostClass, HostError, HostFn, Interrupter,
     IntoArgs, IntoJs, JsString, JsValue, Kind, Member, MemberKind, Methods, Module, Object, ObjectExt, Persistent,
     RegistrationError, Resolver, Task,
     Throw, Typed, TypedArray,

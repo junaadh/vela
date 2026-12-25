@@ -159,6 +159,26 @@ mod shapes {
         change
     }
 
+    /// Multiplies by `by`, and counts how often it did.
+    pub fn scaler(cx: &mut Cx, by: f64) -> Result<Callback<fn(value: f64) -> f64>, Throw> {
+        let calls = std::cell::Cell::new(0.0);
+        Callback::new(cx, move |_, (value,)| {
+            calls.set(calls.get() + 1.0);
+            Ok(value * by + calls.get() / 10.0)
+        })
+    }
+    /// First `first`, then `second`.
+    pub fn compose(
+        cx: &mut Cx,
+        first: Callback<fn(text: String) -> f64>,
+        second: Callback<fn(size: f64) -> bool>,
+    ) -> Result<Callback<fn(text: String) -> bool>, Throw> {
+        Callback::new(cx, move |cx, (text,)| {
+            let size = first.call(cx, (text,))?;
+            second.call(cx, (size,))
+        })
+    }
+
     #[deprecated(note = "use total")]
     #[vela(name = "sum2")]
     pub fn add(a: f64, b: f64) -> f64 {
@@ -205,7 +225,7 @@ fn exports_are_pub_items() {
     "#;
     assert_eq!(
         text(source),
-        "6|total|0,2|DECIMALS,NumberStack,Rect,Shape,Tag,chosen,filter,fold,later,origin,same,scale,sum2,tag,total,unitName,watch|2|cm|t|{\"x\":0,\"y\":0}|3|6|3|1"
+        "6|total|0,2|DECIMALS,NumberStack,Rect,Shape,Tag,chosen,compose,filter,fold,later,origin,same,scale,scaler,sum2,tag,total,unitName,watch|2|cm|t|{\"x\":0,\"y\":0}|3|6|3|1"
     );
 }
 
@@ -268,6 +288,29 @@ fn callbacks_have_their_types() {
          TypeError: The value the callback returned must be of type boolean. Received type number (1)|\
          TypeError: The \"step\" argument must be of type function. Received null|\
          TypeError: The \"watch.onItem\" property must be of type function. Received type number (3)"
+    );
+}
+
+#[test]
+fn rust_closures_are_functions() {
+    let source = r#"
+        import { compose, fold, same, scaler } from "shapes";
+        const said = (f) => { try { return f(); } catch (e) { return e.name + ": " + e.message; } };
+        const twice = scaler(2), thrice = scaler(3);
+        const long = compose((text) => text.length, (size) => { if (size === 9) throw new RangeError("nine"); return size > 2; });
+        const junk = []; for (let i = 0; i < 200000; i++) junk.push({ i });
+        [
+            twice(1), twice(1), thrice(1), [1, 2].map(thrice).join(), typeof twice, twice.length, twice.name === "",
+            long("ab"), long("abc"), said(() => long("123456789")), said(() => long(1)), said(() => twice()),
+            said(() => new twice(1)), same(twice) === twice, fold([1, 2], (a, b) => a + twice(b)), junk.length,
+        ].join("|");
+    "#;
+    assert_eq!(
+        text(source),
+        "2.1|2.2|3.1|3.2,6.3|function|1|true|false|true|RangeError: nine|\
+         TypeError: The \"arg0\" argument must be of type string. Received type number (1)|\
+         TypeError: The \"arg0\" argument must be of type number. Received undefined|\
+         TypeError: twice is not a constructor|true|6.7|200000"
     );
 }
 

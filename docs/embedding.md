@@ -496,6 +496,18 @@ export function each(items: number[], visit: (item: number) => void): void;
 - It can be called any number of times, and kept after the call as a `Persistent` can
   (`run.call(&callback, ("click",))` between turns). Plain `Function` is a handle, spent once
   JavaScript has run.
+- `Callback::new(cx, |cx, (a, b)| Ok(..))` is a function whose body is a Rust closure, to
+  return or pass on:
+
+  ```rust
+  pub fn scaler(cx: &mut Cx, by: f64) -> Result<Callback<fn(value: f64) -> f64>, Throw> {
+      Callback::new(cx, move |_, (value,)| Ok(value * by))
+  }
+  // export function scaler(by: number): (value: number) => number;
+  ```
+
+  As an arrow function it is no constructor. A closure that keeps a `Callback` of the
+  function it belongs to keeps both for the whole run.
 - Parameters own what they hold (`String`, not `&str`), up to eight of them.
 - A call takes about 42 ns, 39 of them the call itself.
 

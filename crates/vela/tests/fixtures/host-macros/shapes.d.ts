@@ -42,6 +42,8 @@ declare module "shapes" {
   export const DECIMALS: number;
   export const unitName: string;
   export function chosen(): number;
+  /** First `first`, then `second`. */
+  export function compose(first: (text: string) => number, second: (size: number) => boolean): (text: string) => boolean;
   export function filter(items: string[], keep: Keep): string[];
   export function fold(items: number[], step: (soFar: number, item: number) => number, done?: ((arg0: number) => void) | undefined | null): number;
   export function later(...parts: string[]): Promise<string>;
@@ -49,6 +51,8 @@ declare module "shapes" {
   /** The same function. */
   export function same(change: (value: number) => number): (value: number) => number;
   export function scale(by: number, times?: number | undefined | null): number;
+  /** Multiplies by `by`, and counts how often it did. */
+  export function scaler(by: number): (value: number) => number;
   /** @deprecated use total */
   export function sum2(a: number, b: number): number;
   export function tag(text: string): Tag;

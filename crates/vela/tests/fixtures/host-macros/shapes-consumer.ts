@@ -1,4 +1,4 @@
-import { DECIMALS, filter, fold, same, watch, Rect, Shape, NumberStack, chosen, later, origin, scale, tag, total, unitName, type Keep, type Named, type Point, type Watch } from "shapes";
+import { DECIMALS, compose, filter, fold, same, scaler, watch, Rect, Shape, NumberStack, chosen, later, origin, scale, tag, total, unitName, type Keep, type Named, type Point, type Watch } from "shapes";
 
 const rect = new Rect(2, 3);
 const shape: Shape = rect;
@@ -12,6 +12,7 @@ const kept: string[] = filter(["a"], keep);
 const options: Watch = { label: "l", onItem: (name) => name.length };
 const point: Point = origin();
 const folded: number = fold([point.x], (soFar, item) => soFar + item, (total) => total.toFixed()) + same((n) => n + 1)(2);
+const long: (text: string) => boolean = compose((text) => text.length + scaler(2)(1), (size) => size > 2);
 const said: string = watch(kept, options) + rect.measure((w, h) => w * h + folded);
 
 // @ts-expect-error A constant.
@@ -30,3 +31,5 @@ filter(["a"], (item) => item);
 filter(["a"], (item: number) => true);
 // @ts-expect-error Readonly.
 options.label = said;
+// @ts-expect-error It takes a string.
+long(1);
