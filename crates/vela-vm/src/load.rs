@@ -1488,49 +1488,56 @@ pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
 impl Lowered {
     /// Nothing lowered yet: the atoms and strings every program has.
     pub(crate) fn fresh() -> Self {
-        let mut out = Lowered {
+        // An `eval` starts from them each time.
+        static START: std::sync::LazyLock<(AtomTable, Vec<Str>, Vec<u16>)> = std::sync::LazyLock::new(Lowered::start);
+        let (atoms, strs, pool) = &*START;
+        Lowered {
             code: Vec::new(),
             operands: Vec::new(),
             nums: Vec::new(),
             bigints: Vec::new(),
-            strs: Vec::new(),
+            strs: strs.clone(),
             str_ids: Default::default(),
             funcs: Vec::new(),
             meta: Vec::new(),
             names: Default::default(),
-            pool: Vec::new(),
+            pool: pool.clone(),
             imports: Vec::new(),
             globals: 0,
-            atoms: AtomTable::default(),
+            atoms: atoms.clone(),
             sites: Vec::new(),
             prelude_sites: 0,
             debug: DebugInfo::default(),
             lazy: None,
-        };
+        }
+    }
+
+    fn start() -> (AtomTable, Vec<Str>, Vec<u16>) {
+        let (mut atoms, mut strs, mut pool) = (AtomTable::default(), Vec::new(), Vec::new());
         for name in ATOM_NAMES {
             let units: Vec<u16> = name.encode_utf16().collect();
-            out.atom(&units);
+            atoms.intern(&units);
         }
-        out.strs.push(Str { start: 0, len: 0 });
-        debug_assert_eq!(out.strs.len() as u32, EMPTY + 1);
-        debug_assert_eq!(out.strs.len() as u32, TYPE_NAME_IDS);
+        strs.push(Str { start: 0, len: 0 });
+        debug_assert_eq!(strs.len() as u32, EMPTY + 1);
+        debug_assert_eq!(strs.len() as u32, TYPE_NAME_IDS);
         for name in TYPE_NAMES {
-            out.strs.push(Str {
-                start: out.pool.len() as u32,
+            strs.push(Str {
+                start: pool.len() as u32,
                 len: name.len() as u32,
             });
-            out.pool.extend(name.encode_utf16());
+            pool.extend(name.encode_utf16());
         }
-        debug_assert_eq!(out.strs.len() as u32, OBJECT_STRING);
+        debug_assert_eq!(strs.len() as u32, OBJECT_STRING);
         for text in ["[object Object]", "default"] {
-            out.strs.push(Str {
-                start: out.pool.len() as u32,
+            strs.push(Str {
+                start: pool.len() as u32,
                 len: text.len() as u32,
             });
-            out.pool.extend(text.encode_utf16());
+            pool.extend(text.encode_utf16());
         }
-        debug_assert_eq!(out.strs.len() as u32, DEFAULT_STRING + 1);
-        out
+        debug_assert_eq!(strs.len() as u32, DEFAULT_STRING + 1);
+        (atoms, strs, pool)
     }
 }
 

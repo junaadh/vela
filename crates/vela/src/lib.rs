@@ -107,7 +107,11 @@ pub const NODE_VERSION: &str = "v26.12.1";
 
 const EVAL_FILE: &str = "<eval>.js";
 
-/// How many texts given to `Function` keep their code, each of at most [KEPT_CODE] bytes.
+/// The code direct `eval`s compiled, by its text, what they gave it, and its name in frames, which
+/// says where they are. Only what makes new bindings each time it runs.
+type KeptEvals = HashMap<(String, String, String, String), (vela_vm::Loaded, std::sync::Arc<str>)>;
+
+/// How many texts given to `Function`, and to `eval`, keep their code, each of at most [KEPT_CODE] bytes.
 const KEPT_FUNCTIONS: usize = 256;
 const KEPT_CODE: usize = 64 << 10;
 
@@ -562,6 +566,7 @@ impl Rt {
         };
         *self.runtime_loader.borrow_mut() = loader;
         let made: RefCell<HashMap<String, (vela_vm::Loaded, std::sync::Arc<str>)>> = RefCell::default();
+        let evals: RefCell<KeptEvals> = RefCell::default();
         let [known, names, hooked, imports, requires, loader, scripts, globals, functions, wrappers, compiler, enabling, directory, flushing, direct] = std::array::from_fn(|_| self.runtime_loader.clone());
         let compiled = std::rc::Rc::new(RefCell::new(Scripts::default()));
         let (run, made_functions, keys) = (compiled.clone(), compiled.clone(), compiled.clone());
@@ -720,8 +725,24 @@ impl Rt {
             .function("evalDirect", move |cx: &mut Cx, code: String, scope: String, objects: String| -> Result<JsValue, Throw> {
                 let file = magic_comment(&code, "sourceURL")
                     .unwrap_or_else(|| format!("eval at {}, <anonymous>", cx.caller_place().as_deref().unwrap_or("<anonymous>")));
-                let script = Some((ScriptKind::DirectEval { scope: &scope, objects: &objects }, Bounds::default()));
-                evaluate_script(cx, &direct.borrow(), &code, &file, false, script).map_err(|error| compile_error(cx, error, None))?
+                let key = (code, scope, objects, file);
+                if let Some((loaded, text)) = evals.borrow().get(&key).filter(|(loaded, _)| cx.has_loaded(*loaded)).cloned() {
+                    vela_vm::note_eval_source(&key.3, &text, Shift::default());
+                    return cx.run_loaded(loaded);
+                }
+                let (code, scope, objects, file) = &key;
+                let compiled = compile_script(cx, &direct.borrow(), code, file, false, Some(ScriptKind::DirectEval { scope, objects }))
+                    .map_err(|error| compile_error(cx, error, None))?;
+                vela_vm::note_eval_source(&compiled.file, &compiled.text, Shift::default());
+                let loaded = cx.load_ir_module(compiled.module, compiled.prelude_globals, compiled.late, compiled.shares)?;
+                if compiled.again && code.len() <= KEPT_CODE {
+                    let mut evals = evals.borrow_mut();
+                    if evals.len() >= KEPT_FUNCTIONS {
+                        evals.clear();
+                    }
+                    evals.insert(key, (loaded, compiled.text));
+                }
+                cx.run_loaded(loaded)
             })
             .expect("evalDirect registers once")
             // `Function` and its kin: `kind` is `function`, `async function*` and so on. The

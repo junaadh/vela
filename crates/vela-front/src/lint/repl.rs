@@ -434,7 +434,7 @@ impl Scope {
         };
         // finish() emits a one-time initialization of the target Node version.
         compiler.version_set = !first;
-        Ok((scope, compiler.finish_with_jobs((!first).then_some(JOBS))))
+        Ok((scope, compiler.finish_with_jobs(if first { Jobs::Last } else { Jobs::Apart(JOBS) })))
     }
 }
 
@@ -470,6 +470,8 @@ pub struct Evaluated {
     /// Its functions and globals that code compiled later may name. `None`: it is numbered
     /// on its own, not after the program's modules ([LoadedModules]).
     pub shares: Option<Shares>,
+    /// Running it once more is what compiling its text again and running that is.
+    pub again: bool,
 }
 
 pub use vela_ir::Shares;
@@ -749,6 +751,7 @@ fn compile_now(
         ..Default::default()
     };
     compiler.linked_prelude = Some(prelude);
+    compiler.version_set = true;
     let asked = kind;
     // A script or eval code, strict or not, may declare a function twice; a module may not.
     let repeats = kind.is_some();
@@ -813,7 +816,11 @@ fn compile_now(
         }
         source.wants_prelude = true;
     }
-    let location = if path.is_absolute() {
+    let imports = parsed.as_ref().is_none_or(|source| source.imports);
+    // A template's strings belong to the one text that has it.
+    let runs_again = !imports && !text.contains('`') && parsed.as_ref().is_some_and(|source| source.each_run);
+    // Only what it imports is looked for from there.
+    let location = if path.is_absolute() || !imports {
         path.to_owned()
     } else {
         std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
@@ -850,7 +857,6 @@ fn compile_now(
         error.module_syntax |= redeclares;
         error
     })?;
-    compiler.version_set = true;
     let alone = !shares && compiler.units.len() == 1 && compiler.units[entry].created_requires.is_none();
     let shares = shares.then(|| {
         let mut shares = Shares::default();
@@ -862,7 +868,18 @@ fn compile_now(
         stubs.from_file(&shown);
     }
     let late = compiler.left(|unit| wrapper && unit.id == entry_id, Some((entry_id.clone(), shown.clone())));
-    let mut module = compiler.finish_with_jobs(Some(JOBS));
+    let mut module = compiler.finish_with_jobs(Jobs::None);
+    // Nothing else names the code of a script that imports nothing: it is the entry itself.
+    if script
+        && !imports
+        && let Some(entry) = module.functions.pop_if(|entry| matches!(entry.blocks.as_slice(), [block] if matches!(block.instructions.as_slice(), [Instruction { op: Op::Call { .. }, .. }])))
+        && let Op::Call { function: name, .. } = &entry.blocks[0].instructions[0].op
+    {
+        match module.functions.iter_mut().find(|function| function.name == *name) {
+            Some(function) => function.name = ENTRY.into(),
+            None => module.functions.push(entry),
+        }
+    }
     for function in &mut module.functions {
         // Those of modules it loads are in files of their own.
         let own = function.name.split_once(':').is_none_or(|(unit, _)| unit == entry_id);
@@ -870,7 +887,7 @@ fn compile_now(
             function.file = shown.clone();
         }
     }
-    Ok((Evaluated { module, prelude_globals, late, file: shown, text, shares }, alone))
+    Ok((Evaluated { module, prelude_globals, late, file: shown, text, shares, again: runs_again }, alone))
 }
 
 /// Drops the top-level functions that a later one of the same name replaces before any

@@ -110,7 +110,7 @@ pub(crate) enum Holder<'g> {
     /// The one a function keeps the `var`s of its `eval`s in.
     Vars,
     /// The one with what eval code is given, which has those names for sure.
-    Given(&'g Given),
+    Given(&'g Given<'g>),
 }
 
 /// Rewrites the names in one `with`'s body, or another code whose names an object may have.
@@ -193,10 +193,10 @@ impl Names<'_> {
 
     /// `has(name) ? object.name : name`, each as `make` has it.
     fn either(&self, name: &ast::Ident, make: impl Fn(Box<ast::Expr>) -> ast::Expr) -> ast::Expr {
-        let own = make(Box::new(ast::Expr::Member(self.member(name))));
-        if let Holder::Given(_) = self.holder {
-            return own;
+        if let Holder::Given(given) = self.holder {
+            return make(crate::eval::read(given, &name.sym, name.span));
         }
+        let own = make(Box::new(ast::Expr::Member(self.member(name))));
         *cond(self.has(name), Box::new(own), Box::new(make(Box::new(ast::Expr::Ident(name.clone())))))
     }
 
@@ -259,7 +259,7 @@ impl Names<'_> {
 
     /// `delete name` in eval code, for a name it is given: only the `var` of another `eval`, or
     /// what a `with` has, goes.
-    fn delete_given(&self, given: &Given, span: Span, name: &ast::Ident) -> ast::Expr {
+    fn delete_given(&self, given: &Given<'_>, span: Span, name: &ast::Ident) -> ast::Expr {
         let mut value = Box::new(ast::Expr::Lit(ast::Lit::Bool(ast::Bool { span, value: false })));
         if given.kind(&name.sym) == Some(Kind::Outside) {
             for object in given.objects().collect::<Vec<_>>().into_iter().rev() {

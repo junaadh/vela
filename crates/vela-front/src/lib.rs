@@ -345,7 +345,7 @@ enum Shape<'a> {
     /// A classic script (`vm` and `runInThisContext`): parsed sloppily, not as a module.
     Script(desugar::Script),
     /// The code of a direct `eval`, and what its caller gives it.
-    Direct(&'a eval::Given),
+    Direct(&'a eval::Given<'a>),
     /// The body of the function Node runs a CommonJS module in, which is the module's one
     /// statement.
     Wrapper { typescript: bool },
@@ -405,6 +405,8 @@ struct Source {
     evaluated: bool,
     /// The code of a direct `eval`.
     direct: bool,
+    /// See `desugar::Desugared`.
+    each_run: bool,
     /// Tells it from other text by the same name: evaluated code, each time it is, and a
     /// CommonJS module that changed before it was loaded again.
     mark: u64,
@@ -585,6 +587,7 @@ impl Sources {
             script: false,
             evaluated: matches!(shape, Shape::Eval | Shape::Script(_) | Shape::Direct(_)),
             direct: direct.is_some(),
+            each_run: false,
             host: shape == Shape::Host,
             native: shape == Shape::Host && native_module(&path.to_string_lossy()),
         };
@@ -928,6 +931,7 @@ impl Sources {
         let desugared = desugar::patterns(&mut body, iteration, !source.sloppy, script, direct)
             .map_err(|(span, message)| source.error(Some(span), message))?;
         source.lengths = desugared.lengths;
+        source.each_run = desugared.each_run;
         // `for...of`, generators and async functions need the prelude's helpers too.
         // `arguments` does as well: it is the prelude's `argumentsObject`.
         source.wants_prelude |= desugared.arguments || (iteration && desugared.iterates);
@@ -1116,6 +1120,8 @@ impl Source {
 /// Whether `object` is, or is read from, what a call gave.
 fn after_call(object: &ast::Expr) -> bool {
     match object {
+        // A name an `eval` is given is none of the program's.
+        ast::Expr::Call(ast::CallExpr { callee: ast::Callee::Expr(callee), .. }) => !matches!(&**callee, ast::Expr::Ident(name) if eval::holds_names(&name.sym)),
         ast::Expr::Call(_) | ast::Expr::OptChain(_) => true,
         ast::Expr::Member(member) => after_call(&member.obj),
         _ => false,
@@ -1715,6 +1721,17 @@ struct Compiler<'a> {
     used_kept: bool,
     /// The file being parsed is the program's main one.
     entering: bool,
+}
+
+/// When the job queues run.
+#[derive(Clone, Copy)]
+enum Jobs {
+    /// Once the program's entry is done.
+    Last,
+    /// In a function of this name, which the host calls.
+    Apart(&'static str),
+    /// Not by this code: that of a program that runs.
+    None,
 }
 
 /// How a program is compiled, once more when it failed.
@@ -5079,7 +5096,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         self.initializers.append(&mut self.namespace_inits);
         self.initializers.extend(order.into_iter().map(|index| inits[index].clone()));
         self.units = units;
-        if !self.entry_commonjs {
+        if !self.entry_commonjs && !self.version_set {
             self.entry_url = self.import_url(entry);
             if self.entry_url.is_empty() {
                 // Code of the command line is in no file.
@@ -5583,10 +5600,10 @@ const $$vela_cjs_default = $$vela_cjs_exports;
     }
 
     fn finish(self) -> Module {
-        self.finish_with_jobs(None)
+        self.finish_with_jobs(Jobs::Last)
     }
 
-    fn finish_with_jobs(mut self, separate_jobs: Option<&str>) -> Module {
+    fn finish_with_jobs(mut self, jobs: Jobs) -> Module {
         // Every module's `var` globals are `undefined` from the start, as JavaScript makes
         // them at instantiation: a module required lazily (CommonJS) or read in a cycle
         // before its body ran sees them so.
@@ -5737,12 +5754,11 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         // Then the job queues, as Node runs them once the main module is done: the
         // prelude's `runJobs`, when a module needed the prelude. The event loop's turns
         // come after, from the host, through `TURN`.
-        if let Some(run_jobs) = self.linked_prelude.and_then(|prelude| prelude.globals.get("runJobs")) {
-            let mut jobs = Vec::new();
-            let (body, callee, es_module, done) = if separate_jobs.is_some() {
-                (&mut jobs, Reg(0), Reg(1), Reg(2))
-            } else {
-                (&mut instructions, reg(), reg(), reg())
+        if !matches!(jobs, Jobs::None) && let Some(run_jobs) = self.linked_prelude.and_then(|prelude| prelude.globals.get("runJobs")) {
+            let mut apart = Vec::new();
+            let (body, callee, es_module, done) = match jobs {
+                Jobs::Apart(_) => (&mut apart, Reg(0), Reg(1), Reg(2)),
+                _ => (&mut instructions, reg(), reg(), reg()),
             };
             body.push(Instruction {
                 dst: callee,
@@ -5762,8 +5778,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 },
                 loc: Loc::default(),
             });
-            if let Some(name) = separate_jobs {
-                self.module.functions.push(entry(name, jobs, done));
+            if let Jobs::Apart(name) = jobs {
+                self.module.functions.push(entry(name, apart, done));
             }
         }
         self.module.functions.push(entry(ENTRY, instructions, result));

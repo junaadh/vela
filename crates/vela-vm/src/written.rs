@@ -132,6 +132,10 @@ impl Vm {
             },
             Insn::Call { args, .. } => format!("{}(...)", program.function_text(op(args))?),
             Insn::Fn { func, .. } => program.function_text(func).unwrap_or_else(|| UNNAMED.into()),
+            // `[callee, len, slots...]`: what gives an `eval` the names it reads, asked for the third's.
+            Insn::CallValue { args, .. } if op(args + 1) == 3 && self.holds_names(program, at, op(args) as u16) => {
+                of(op(args + 4) as u16)?.trim_matches('"').to_string()
+            }
             Insn::CallValue { args, .. } | Insn::CallThis { args, .. } | Insn::CallSpread { args, .. } => {
                 format!("{}(...)", of(op(args) as u16)?)
             }

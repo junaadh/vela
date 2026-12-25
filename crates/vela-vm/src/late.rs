@@ -238,7 +238,9 @@ impl Vm {
 
         // Remap atoms into main_program + vm.heap.atoms.
         let pool = main.pool();
-        let atom_map: Vec<u32> = lowered.atoms.iter().map(|utf16| self.heap.atom(pool, utf16)).collect();
+        // The first are every program's.
+        let known = value::ATOM_NAMES.len();
+        let atom_map: Vec<u32> = (0..known as u32).chain(lowered.atoms.iter().skip(known).map(|utf16| self.heap.atom(pool, utf16))).collect();
         for site in &mut lowered.sites {
             site.atom = atom_map[site.atom as usize];
         }
@@ -281,13 +283,9 @@ impl Vm {
         // String constants are on the heap, so they are valid across all programs; those
         // every program starts with are the main program's.
         let mut strs = Vec::with_capacity(lowered.strs.len());
-        for (i, s) in lowered.strs.iter().enumerate() {
-            let units = &lowered.pool[s.start as usize..(s.start + s.len) as usize];
-            strs.push(if i as u32 <= value::DEFAULT_STRING {
-                Val::str(i as u32)
-            } else {
-                self.heap.literal(units)?
-            });
+        strs.extend((0..=value::DEFAULT_STRING).map(Val::str));
+        for s in &lowered.strs[strs.len()..] {
+            strs.push(self.heap.literal(&lowered.pool[s.start as usize..(s.start + s.len) as usize])?);
         }
 
         let mut meta = lowered.meta;

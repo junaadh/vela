@@ -269,6 +269,7 @@ impl Cache {
             file,
             text: text.clone(),
             shares: None,
+            again: false,
         })
     }
 

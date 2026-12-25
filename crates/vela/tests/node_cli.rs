@@ -2815,6 +2815,7 @@ fn a_direct_eval_sees_its_callers_scope() {
     fixture_agrees("direct_eval", include_str!("fixtures/direct_eval.txt"));
     fixture_agrees("direct_eval_declares", include_str!("fixtures/direct_eval_declares.txt"));
     fixture_agrees("direct_eval_scripts", include_str!("fixtures/direct_eval_scripts.txt"));
+    fixture_agrees("direct_eval_again", include_str!("fixtures/direct_eval_again.txt"));
     file_agrees("direct_eval.mjs", include_str!("fixtures/direct_eval_module.txt"));
 }
 

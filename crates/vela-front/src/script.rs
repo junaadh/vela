@@ -49,7 +49,7 @@ pub(crate) enum Keeps<'g> {
     Lexicals,
     /// Those as well, and the others are the function's whose direct `eval` it is: they are
     /// among the names given, or go to the object of this name. Without one it keeps them.
-    Given(&'g Given, Option<&'g str>),
+    Given(&'g Given<'g>, Option<&'g str>),
     /// Strict eval code.
     All,
 }

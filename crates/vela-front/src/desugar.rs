@@ -27,6 +27,8 @@ use swc_ecma_visit::{Visit, VisitMut, VisitMutWith, VisitWith};
 pub(crate) struct Desugared {
     pub lengths: std::collections::HashMap<swc_common::BytePos, u32>,
     pub iterates: bool,
+    /// All of the code is in a block, whose bindings are new each time it runs.
+    pub each_run: bool,
     /// A function reads `arguments`, so the module needs the prelude's `argumentsObject`.
     pub arguments: bool,
 }
@@ -45,7 +47,7 @@ pub(crate) fn patterns(
     iteration: bool,
     strict: bool,
     script: Option<Script>,
-    given: Option<&crate::eval::Given>,
+    given: Option<&crate::eval::Given<'_>>,
 ) -> Result<Desugared, (Span, std::borrow::Cow<'static, str>)> {
     let mut desugar = Desugar {
         strict,
@@ -65,9 +67,10 @@ pub(crate) fn patterns(
         desugar.block_functions(&mut statements, &around, false);
         *body = statements.into_iter().map(ast::ModuleItem::Stmt).collect();
     }
+    let mut each_run = matches!(script, Some(Script { lexical: true }));
     if let Some(given) = given {
         let mut statements: Vec<ast::Stmt> = std::mem::take(body).into_iter().filter_map(|item| item.stmt()).collect();
-        crate::eval::code(&mut statements, given, strict)?;
+        each_run = crate::eval::code(&mut statements, given, strict)?;
         *body = statements.into_iter().map(ast::ModuleItem::Stmt).collect();
     }
     if let Some(script) = script {
@@ -80,7 +83,7 @@ pub(crate) fn patterns(
         return Err((span, message.into()));
     }
     let temps = desugar.temps.pop().unwrap_or_default();
-    if let (Some(crate::desugar::Script { lexical: true }), Some(ast::ModuleItem::Stmt(ast::Stmt::Block(run))), false) = (script, body.last_mut(), temps.is_empty()) {
+    if let (true, Some(ast::ModuleItem::Stmt(ast::Stmt::Block(run))), false) = (each_run, body.last_mut(), temps.is_empty()) {
         // Each run has its own.
         run.stmts.insert(0, declare_temps(ast::VarDeclKind::Let, temps));
     } else if !temps.is_empty() {
@@ -96,6 +99,7 @@ pub(crate) fn patterns(
         body.insert(at, ast::ModuleItem::Stmt(var_temps(temps)));
     }
     Ok(Desugared {
+        each_run,
         lengths: desugar.lengths,
         iterates: desugar.iterates,
         arguments: desugar.arguments,

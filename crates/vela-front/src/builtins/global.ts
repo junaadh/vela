@@ -188,8 +188,8 @@ const directEvalCall = (fn: (...args: unknown[]) => unknown, scope: string, acce
   }
 };
 
-/** What the caller gives under `entry`. */
-const evalGiven = (entry: number): unknown => (pendingEval.access as EvalAccess)(entry, 0);
+/** What gives eval code the names it reads. */
+const evalGiven = (): EvalAccess => pendingEval.access as EvalAccess;
 
 const evalObject = (at: number): unknown => pendingEval.objects[at * 2];
 

@@ -18,8 +18,9 @@
 //! made from that arrow: `const %scope0 = %eval_scope(["x"], [1])`, and `x` is `%scope0.x`.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
+use rustc_hash::FxHashMap;
 use swc_common::{DUMMY_SP, Span};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitMut, VisitMutWith, VisitWith};
@@ -33,13 +34,15 @@ use crate::with::{Holder, Names, declare, text};
 
 /// The object the names given to eval code are properties of.
 const SCOPE: &str = "%scope0";
+/// The `const` of eval code with what gives it those: [read].
+const ACCESS: &str = "%given0";
 /// The object the caller's function keeps the `var`s of eval code in, in that code.
 const OUTER: &str = "%outer0";
 
 /// Whether the program's names are properties of the compiler's variable `name`: an error
 /// about one says its name alone.
 pub(crate) fn holds_names(name: &str) -> bool {
-    name == SCOPE || name.starts_with("%object")
+    name == SCOPE || name == ACCESS || name.starts_with("%object")
 }
 
 type Problem = (Span, Cow<'static, str>);
@@ -115,21 +118,24 @@ impl Place {
 
 /// What eval code is given, as its caller wrote it down.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Given {
+pub(crate) struct Given<'a> {
     place: Place,
-    names: HashMap<String, Kind>,
+    names: FxHashMap<&'a str, Kind>,
     /// Each entry's number: names, `#private` ones, `this`, `super` and so on.
-    entries: HashMap<String, usize>,
+    entries: FxHashMap<&'a str, usize>,
     /// The objects names are looked up in, innermost first: whether each is a `with`'s.
     objects: Vec<bool>,
 }
 
-impl Given {
+impl<'a> Given<'a> {
     /// `scope` as [Calls::describe] has it; `objects` has a `w` for each `with`'s object and
     /// a `v` for each function's.
-    pub(crate) fn read(scope: &str, objects: &str) -> Self {
+    pub(crate) fn read(scope: &'a str, objects: &str) -> Self {
         let (flags, list) = scope.split_once(',').unwrap_or((scope, ""));
-        let (mut names, mut entries) = (HashMap::new(), HashMap::new());
+        let (mut names, mut entries) = (FxHashMap::default(), FxHashMap::default());
+        let count = list.bytes().filter(|byte| *byte == b',').count();
+        names.reserve(count);
+        entries.reserve(count);
         for (at, entry) in list.split(',').filter(|entry| !entry.is_empty()).enumerate() {
             let name = match entry {
                 "T" => "this",
@@ -141,11 +147,11 @@ impl Given {
                 entry => {
                     let kind = Kind::ALL.iter().find(|(letter, _)| entry.starts_with(*letter));
                     let Some((_, kind)) = kind else { continue };
-                    names.insert(entry[1..].to_string(), *kind);
+                    names.insert(&entry[1..], *kind);
                     &entry[1..]
                 }
             };
-            entries.insert(name.to_string(), at);
+            entries.insert(name, at);
         }
         Self { place: Place::read(flags), names, entries, objects: objects.chars().map(|kind| kind == 'w').collect() }
     }
@@ -165,7 +171,7 @@ impl Given {
 
     /// The names a function in a block of the code is no `var` for (Annex B.3.2.3).
     pub(crate) fn lexicals(&self) -> Vec<String> {
-        self.names.iter().filter(|(_, kind)| **kind == Kind::Lexical).map(|(name, _)| name.clone()).collect()
+        self.names.iter().filter(|(_, kind)| **kind == Kind::Lexical).map(|(name, _)| name.to_string()).collect()
     }
 
     pub(crate) fn kind(&self, name: &str) -> Option<Kind> {
@@ -184,7 +190,7 @@ pub(crate) enum Top<'a> {
     CommonJs,
     /// A classic script; `lexical`: its `let`s are the context's too.
     Script { lexical: bool },
-    Eval(&'a Given),
+    Eval(&'a Given<'a>),
 }
 
 /// The names a CommonJS module's function has besides its own.
@@ -214,7 +220,7 @@ pub(crate) fn calls(body: &mut Vec<ast::ModuleItem>, top: Top<'_>, strict: bool,
         Top::Eval(given) => {
             calls.place = Place { strict, ..given.place.clone() };
             calls.objects = given.objects.len() as u32;
-            calls.scopes.push(Scope { names: given.names.iter().map(|(name, kind)| (name.clone(), *kind)).collect(), function: false });
+            calls.scopes.push(Scope { names: given.names.iter().map(|(name, kind)| (name.to_string(), *kind)).collect(), function: false });
             calls.privates.push(given.entries.keys().filter_map(|name| name.strip_prefix('#')).map(str::to_string).collect());
             if given.place.vars == Vars::Global && !strict {
                 names.retain(|(_, kind)| *kind == Kind::Lexical);
@@ -846,8 +852,9 @@ fn has_eval(arrow: &ast::ArrowExpr) -> bool {
 }
 
 /// Rewrites the top level of a direct `eval`'s code: what it declares goes where its caller's
-/// `var`s are, and what it is given is read from there.
-pub(crate) fn code(statements: &mut Vec<ast::Stmt>, given: &Given, strict: bool) -> Result<(), Problem> {
+/// `var`s are, and what it is given is read from there. Whether the rest is in a block, so that
+/// each run has bindings of its own: not when some are `var`s of the code.
+pub(crate) fn code(statements: &mut Vec<ast::Stmt>, given: &Given<'_>, strict: bool) -> Result<bool, Problem> {
     let mut receiver = Receiver { given, inside: false, privates: Vec::new(), error: None };
     statements.visit_mut_with(&mut receiver);
     if let Some(error) = receiver.error {
@@ -882,16 +889,19 @@ pub(crate) fn code(statements: &mut Vec<ast::Stmt>, given: &Given, strict: bool)
     declare(statements, temps);
     let used = Used::of(statements);
     let mut first = Vec::new();
+    if used.reads || used.others.contains_key(OUTER) {
+        first.push(declarator(binding(ACCESS), Some(call("%eval_given", [])), DUMMY_SP));
+    }
     if !used.given.is_empty() {
         let names = used.given.iter().map(|name| Some(arg(text(name)))).collect();
-        let places = used.given.iter().map(|name| Some(arg(number(given.entries.get(name).copied().unwrap_or_default() as f64)))).collect();
+        let places = used.given.iter().map(|name| Some(arg(number(given.entries.get(name.as_str()).copied().unwrap_or_default() as f64)))).collect();
         let list = |elems| Box::new(ast::Expr::Array(ast::ArrayLit { span: DUMMY_SP, elems }));
         first.push(declarator(binding(SCOPE), Some(call("%eval_scope", [list(names), list(places)])), DUMMY_SP));
     }
     if used.others.contains_key(OUTER)
         && let Some(at) = given.entries.get(OUTER)
     {
-        first.push(declarator(binding(OUTER), Some(call("%eval_given", [number(*at as f64)])), DUMMY_SP));
+        first.push(declarator(binding(OUTER), Some(called(DUMMY_SP, ident(ACCESS), [number(*at as f64), number(0.0)])), DUMMY_SP));
     }
     for (at, name) in given.objects().enumerate().filter(|(_, name)| used.others.contains_key(name)) {
         first.push(declarator(binding(&name), Some(call("%eval_object", [number(at as f64)])), DUMMY_SP));
@@ -900,7 +910,16 @@ pub(crate) fn code(statements: &mut Vec<ast::Stmt>, given: &Given, strict: bool)
         let at = statements.iter().take_while(|statement| is_directive(statement)).count();
         statements.insert(at, declaration(ast::VarDeclKind::Const, first));
     }
-    Ok(())
+    if statements.is_empty() || !hoisted_names(statements, false).is_empty() || own_functions(statements).next().is_some() {
+        return Ok(false);
+    }
+    let at = statements.iter().take_while(|statement| is_directive(statement)).count();
+    let stmts = statements.split_off(at);
+    if stmts.is_empty() {
+        return Ok(true);
+    }
+    statements.push(ast::Stmt::Block(ast::BlockStmt { span: DUMMY_SP, stmts, ..Default::default() }));
+    Ok(true)
 }
 
 /// The functions declared directly in `statements`.
@@ -911,6 +930,13 @@ fn own_functions(statements: &[ast::Stmt]) -> impl Iterator<Item = String> {
     })
 }
 
+/// `%given0(entry, 0, "name")`: `name`, where it is only read. An error reads what it is called
+/// from there (`written.rs` of the VM).
+pub(crate) fn read(given: &Given<'_>, name: &str, span: Span) -> Box<ast::Expr> {
+    let entry = given.entries.get(name).copied().unwrap_or_default();
+    called(span, ident(ACCESS), [number(entry as f64), number(0.0), text(name)])
+}
+
 /// `%scope0[name]`.
 fn scope_member(name: &str, span: Span) -> ast::MemberExpr {
     ast::MemberExpr { span, obj: ident(SCOPE), prop: ast::MemberProp::Ident(ast::IdentName::new(name.into(), span)) }
@@ -919,7 +945,10 @@ fn scope_member(name: &str, span: Span) -> ast::MemberExpr {
 /// What of its scope code uses.
 #[derive(Default)]
 struct Used {
+    /// Those that are more than read.
     given: Vec<String>,
+    /// Whether some are only read.
+    reads: bool,
     others: BTreeMap<String, ()>,
 }
 
@@ -944,6 +973,7 @@ impl Visit for Used {
         member.visit_children_with(self);
     }
     fn visit_ident(&mut self, name: &ast::Ident) {
+        self.reads |= name.sym == ACCESS;
         if name.sym.starts_with("%o") {
             self.others.insert(name.sym.to_string(), ());
         }
@@ -952,7 +982,7 @@ impl Visit for Used {
 
 /// Has the `this`, `new.target`, `super` and private names of eval code be its caller's.
 struct Receiver<'g> {
-    given: &'g Given,
+    given: &'g Given<'g>,
     /// In a function or class member, which has its own but for the private names.
     inside: bool,
     /// The private names the classes around declare.
@@ -971,7 +1001,7 @@ impl Receiver<'_> {
     fn private(&self, name: &ast::PrivateName) -> Option<Box<ast::Expr>> {
         let own = self.privates.iter().any(|names| names.iter().any(|known| *known == *name.name));
         let entry = format!("#{}", name.name);
-        (!own && self.given.entries.contains_key(&entry)).then(|| Box::new(ast::Expr::Member(scope_member(&entry, name.span))))
+        (!own && self.given.entries.contains_key(&*entry)).then(|| Box::new(ast::Expr::Member(scope_member(&entry, name.span))))
     }
 
     /// `%scope0.super.x` for `super.x`.
@@ -989,11 +1019,11 @@ impl VisitMut for Receiver<'_> {
     fn visit_mut_expr(&mut self, expr: &mut ast::Expr) {
         match expr {
             ast::Expr::This(this) if !self.inside => {
-                *expr = ast::Expr::Member(scope_member("this", this.span));
+                *expr = *read(self.given, "this", this.span);
                 return;
             }
             ast::Expr::MetaProp(meta) if !self.inside && meta.kind == ast::MetaPropKind::NewTarget => {
-                *expr = ast::Expr::Member(scope_member("new.target", meta.span));
+                *expr = *read(self.given, "new.target", meta.span);
                 return;
             }
             ast::Expr::SuperProp(member) if !self.inside => {
@@ -1006,7 +1036,7 @@ impl VisitMut for Receiver<'_> {
                 {
                     binary.right.visit_mut_with(self);
                     let object = std::mem::replace(&mut binary.right, ident("undefined"));
-                    *expr = ast::Expr::Member(ast::MemberExpr { span: binary.span, obj: called(binary.span, place, object), prop: property("has") });
+                    *expr = ast::Expr::Member(ast::MemberExpr { span: binary.span, obj: called(binary.span, place, [object]), prop: property("has") });
                     return;
                 }
             }
@@ -1020,7 +1050,7 @@ impl VisitMut for Receiver<'_> {
                         && !self.inside
                     {
                         let method = Box::new(ast::Expr::Member(self.super_member(member)));
-                        let this = Box::new(ast::Expr::Member(scope_member("this", DUMMY_SP)));
+                        let this = read(self.given, "this", DUMMY_SP);
                         call.args.visit_mut_with(self);
                         call.args.splice(0..0, [arg(method), arg(this)]);
                         call.callee = ast::Callee::Expr(ident("%with_call"));
@@ -1031,7 +1061,7 @@ impl VisitMut for Receiver<'_> {
                         && let Some(place) = self.private(name)
                     {
                         member.obj.visit_mut_with(self);
-                        member.obj = called(member.span, place, std::mem::replace(&mut member.obj, ident("undefined")));
+                        member.obj = called(member.span, place, [std::mem::replace(&mut member.obj, ident("undefined"))]);
                         member.prop = property("call");
                         call.args.visit_mut_with(self);
                         return;
@@ -1058,7 +1088,7 @@ impl VisitMut for Receiver<'_> {
         if let ast::MemberProp::PrivateName(name) = &member.prop
             && let Some(place) = self.private(name)
         {
-            member.obj = called(member.span, place, std::mem::replace(&mut member.obj, ident("undefined")));
+            member.obj = called(member.span, place, [std::mem::replace(&mut member.obj, ident("undefined"))]);
             member.prop = property("value");
         }
     }
@@ -1109,6 +1139,7 @@ fn property(name: &str) -> ast::MemberProp {
 }
 
 /// `function(argument)`.
-fn called(span: Span, function: Box<ast::Expr>, argument: Box<ast::Expr>) -> Box<ast::Expr> {
-    Box::new(ast::Expr::Call(ast::CallExpr { span, callee: ast::Callee::Expr(function), args: vec![arg(argument)], ..Default::default() }))
+fn called(span: Span, function: Box<ast::Expr>, args: impl IntoIterator<Item = Box<ast::Expr>>) -> Box<ast::Expr> {
+    let args = args.into_iter().map(arg).collect();
+    Box::new(ast::Expr::Call(ast::CallExpr { span, callee: ast::Callee::Expr(function), args, ..Default::default() }))
 }

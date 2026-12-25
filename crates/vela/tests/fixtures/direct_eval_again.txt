@@ -1,0 +1,32 @@
+closures [ 3, 6, 9 ]
+recursion [3,[2,[1,"end",1],2],3]
+let [ 3, 1 ]
+objects [ 1, 2, false, false ]
+classes [ false, 1, 2, 1, 2 ]
+loop 0,1|1,2|2,3
+template false
+writes [ 2, 6 ]
+dead zone ReferenceError: Cannot access 'late' before initialization
+dead zone again ReferenceError: Cannot access 'late' before initialization
+throws 0 n1     at eval (<anonymous>:1:14) 0 n2     at eval (<anonymous>:1:14)
+functions 1,2|5,6
+this [ 1, 2 ]
+arguments [ 2, 4 ]
+private [ 1, 2 ]
+generators [ 1, 5, 2, 6 ]
+indirect [ 'undefined', 'function' ]
+"1" [ 1, 1 ]
+"1;" [ 1, 1 ]
+"{ 2 }" [ 2, 2 ]
+"let q = 3" [ undefined, undefined ]
+";" [ undefined, undefined ]
+"" [ undefined, undefined ]
+"if (0) 1" [ undefined, undefined ]
+"const { a, b = 2 } = { a: 1 }; a + b" [ 3, 3 ]
+"try { 5 } finally { 6 }" [ 5, 5 ]
+"lab: { 7; break lab; }" [ 7, 7 ]
+"\"use strict\"" [ 'use strict', 'use strict' ]
+"\"use strict\"; 8" [ 8, 8 ]
+var [ 1, 2 ]
+function [ 1, 2, false ]
+with [ 1, 2 ]
