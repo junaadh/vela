@@ -5,7 +5,7 @@
 //! Errors carry Node's codes and messages.
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use swc_ecma_ast as ast;
@@ -109,6 +109,62 @@ thread_local! {
 
 fn notice(kind: &'static str, code: Option<&'static str>, message: String) {
     NOTICES.with_borrow_mut(|notices| notices.push((kind, code, message)));
+}
+
+/// What Node warns of when a package is found some way: it names the file that asks, so a
+/// lookup made once for a directory is told of for each of them.
+#[derive(Clone)]
+pub(crate) struct Warning {
+    code: &'static str,
+    before: String,
+    /// `require` does not say which file asks for a package in `node_modules`.
+    names_parent: bool,
+    after: &'static str,
+}
+
+thread_local! {
+    /// Those of the lookup under way.
+    static WARNINGS: RefCell<Vec<Warning>> = const { RefCell::new(Vec::new()) };
+    /// What Node says once only.
+    static SAID: RefCell<HashSet<String>> = RefCell::default();
+}
+
+const TRAILING_SLASH: &str = "DEP0155";
+
+fn warn(code: &'static str, before: String, after: &'static str) {
+    WARNINGS.with_borrow_mut(|warnings| warnings.push(Warning { code, before, names_parent: true, after }));
+}
+
+/// The warnings of the last lookup.
+pub(crate) fn take_warnings() -> Vec<Warning> {
+    WARNINGS.take()
+}
+
+/// Gives the warnings of the lookup of `specifier` for the file `parent`. `import` looks each up
+/// once for a file.
+pub(crate) fn tell(warnings: &[Warning], specifier: &str, parent: &Path, mode: Mode) {
+    let once = |what: String| SAID.with_borrow_mut(|said| said.insert(what));
+    if warnings.is_empty() || mode == Mode::Import && !once(format!("{specifier}\0{}", parent.display())) {
+        return;
+    }
+    for warning in warnings {
+        if warning.code != TRAILING_SLASH || once(warning.before.clone()) {
+            warning.tell(parent);
+        }
+    }
+}
+
+impl Warning {
+    fn tell(&self, parent: &Path) {
+        let Self { code, before, names_parent, after } = self;
+        let parent = if *names_parent { format!(" imported from {}", parent.display()) } else { String::new() };
+        notice("DeprecationWarning", Some(code), format!("{before}{parent}{after}"));
+    }
+}
+
+/// Whether there is something to warn of.
+pub(crate) fn has_notices() -> bool {
+    NOTICES.with_borrow(|notices| !notices.is_empty())
 }
 
 /// The warnings since the last call.
@@ -283,6 +339,8 @@ pub(crate) struct Problem {
     pub naming: Naming,
     /// More than Node says, for a compile error: what to do about it.
     pub help: Option<String>,
+    /// What Node adds to the message: what `require` would have found.
+    pub hint: Option<String>,
     /// Of the file that is not there (the error's `url`).
     pub url: Option<String>,
     /// The package whose file `require` did not find (the error's `path`).
@@ -300,6 +358,7 @@ impl Problem {
             type_error: false,
             naming: Naming::Import,
             help: None,
+            hint: None,
             url: None,
             path: None,
             cause: None,
@@ -317,6 +376,12 @@ impl Problem {
             }
             _ => format!("{message}{suffix}"),
         }
+    }
+
+    /// The same with Node's hint: what a program sees.
+    pub(crate) fn full_text(&self, mode: Mode, parent: &Path) -> String {
+        let hint = self.hint.as_ref().map(|hint| format!("\n{hint}")).unwrap_or_default();
+        self.text(mode, parent) + &hint
     }
 }
 
@@ -482,6 +547,7 @@ pub(crate) fn resolve(
     preserve_symlinks: bool,
     probe_extensions: bool,
 ) -> Result<Option<(modules::Found, String)>, Problem> {
+    take_warnings();
     let resolver = Resolver { files, mode, conditions, probe_extensions };
     // `require` finds a package named so where the `package.json` has no `imports`.
     let found = if specifier.starts_with('#') && (mode == Mode::Import || files.has_imports(dir)) {
@@ -709,11 +775,7 @@ impl Resolver<'_> {
             // Code from the command line is in `.`.
             let dir = absolute(dir).unwrap_or_else(|_| dir.into());
             return match (map.find(specifier, name, &dir)?, self.mode) {
-                (Some(package), _) => self.installed(package, &subpath).map_err(|problem| match problem.code {
-                    // Node's `require` tells its search the file here, and not for `node_modules`.
-                    "ERR_PACKAGE_PATH_NOT_EXPORTED" | "ERR_INVALID_PACKAGE_TARGET" => Problem { naming: Naming::Both, ..problem },
-                    _ => problem,
-                }),
+                (Some(package), _) => self.installed(package, &subpath).map_err(with_parent),
                 (None, Mode::Import) => Err(Problem::new("ERR_MODULE_NOT_FOUND", format!("Cannot find package '{specifier}'"))),
                 (None, Mode::Require) => Ok(None),
             };
@@ -753,7 +815,8 @@ impl Resolver<'_> {
             return self
                 .exports(&scope, exports, &subpath)
                 .and_then(|place| self.finish(place, &scope.path))
-                .map(Some);
+                .map(Some)
+                .map_err(with_parent);
         }
         for modules_dir in module_roots(dir) {
             let package_dir = modules_dir.join(name);
@@ -762,7 +825,11 @@ impl Resolver<'_> {
             if !(if self.mode == Mode::Import { &package_dir } else { &modules_dir }).is_dir() {
                 continue;
             }
-            if let Some(place) = self.installed(&package_dir, &subpath)? {
+            let found = self.installed(&package_dir, &subpath);
+            if self.mode == Mode::Require {
+                WARNINGS.with_borrow_mut(|warnings| warnings.iter_mut().for_each(|warning| warning.names_parent = false));
+            }
+            if let Some(place) = found? {
                 return Ok(Some(place));
             }
         }
@@ -783,7 +850,7 @@ impl Resolver<'_> {
         match self.mode {
             Mode::Import => {
                 if subpath == "." {
-                    return legacy_main(package_dir, found.as_deref()).map(|path| Some(path.into()));
+                    return self.legacy_main(package_dir, found.as_deref()).map(|path| Some(path.into()));
                 }
                 // TypeScript node and bundler resolution probe extensions for
                 // legacy deep imports. Never bypass an exports map.
@@ -800,6 +867,41 @@ impl Resolver<'_> {
         }
     }
 
+    /// `import` of a package without `exports`: its `main` (with `.js`, `.json`, `.node`
+    /// or an `index` file), else its `index.js`.
+    fn legacy_main(&self, dir: &Path, manifest: Option<&Manifest>) -> Result<PathBuf, Problem> {
+        const INDEXES: [&str; 3] = ["index.js", "index.json", "index.node"];
+        let main = manifest.and_then(|manifest| manifest.main.as_deref()).filter(|main| !main.is_empty());
+        let mut candidates = Vec::new();
+        if let Some(main) = main.map(|main| dir.join(main)) {
+            candidates.push(main.clone());
+            candidates.extend([".js", ".json", ".node"].map(|extension| with_suffix(&main, extension)));
+            candidates.extend(INDEXES.map(|index| main.join(index)));
+        }
+        candidates.extend(INDEXES.map(|index| dir.join(index)));
+        let Some(path) = candidates.into_iter().find(|path| path.is_file()) else {
+            return Err(Problem::new("ERR_MODULE_NOT_FOUND", format!("Cannot find package '{}/'", dir.display())));
+        };
+        let path = absolute(&path).unwrap_or(path);
+        let named = main.and_then(|main| absolute(&dir.join(main)).ok());
+        if named.as_ref() != Some(&path) && self.files.format(&path) == crate::hooked::Format::Module {
+            let (package, file) = (dir.display(), path.strip_prefix(dir).unwrap_or(&path).display());
+            match main {
+                None => warn(
+                    "DEP0151",
+                    format!("No \"main\" or \"exports\" field defined in the package.json for {package}/ resolving the main entry point \"{file}\","),
+                    ".\nDefault \"index\" lookups for the main are deprecated for ES modules.",
+                ),
+                Some(main) => warn(
+                    "DEP0151",
+                    format!("Package {package}/ has a \"main\" field set to \"{main}\", excluding the full filename and extension to the resolved file at \"{file}\","),
+                    ".\n Automatic extension resolution of the \"main\" field is deprecated for ES modules.",
+                ),
+            }
+        }
+        Ok(path)
+    }
+
     /// A file `exports` or `imports` named must exist; `import` takes no directory. `package`:
     /// what `require` gives as the error's `path`.
     fn finish(&self, place: Place, package: &Path) -> Result<Place, Problem> {
@@ -808,16 +910,8 @@ impl Resolver<'_> {
         }
         let Place { path, query } = place;
         let url = || Some(crate::modules::file_url(&path.display().to_string()) + &query);
-        // What `require` would have found, which `import` must be given exactly.
-        let suggestion = || {
-            file_or_directory(self.files, &path).ok().flatten().map(|found| {
-                format!(
-                    "`import` takes a file's exact name, extension included: {}",
-                    found.display()
-                )
-            })
-        };
-        if self.mode == Mode::Import && path.is_dir() {
+        // Node takes any path with a slash at its end for a directory.
+        if self.mode == Mode::Import && (path.is_dir() || path.as_os_str().as_encoded_bytes().ends_with(b"/")) {
             let mut problem = Problem::new(
                 "ERR_UNSUPPORTED_DIR_IMPORT",
                 format!(
@@ -825,13 +919,11 @@ impl Resolver<'_> {
                     path.display()
                 ),
             );
-            problem.help = suggestion();
             problem.url = url();
             return Err(problem);
         }
         Err(match self.mode {
             Mode::Import => Problem {
-                help: suggestion(),
                 url: url(),
                 ..Problem::new(
                     "ERR_MODULE_NOT_FOUND",
@@ -982,6 +1074,16 @@ impl Resolver<'_> {
                 continue;
             }
             let (base, trailer) = (&pattern[..star], &pattern[star + 1..]);
+            if key.ends_with('/') && key.starts_with(base) {
+                warn(
+                    TRAILING_SLASH,
+                    format!(
+                        "Use of deprecated trailing slash pattern mapping \"{key}\" in the \"exports\" field module resolution of the package at {}",
+                        package.path.display()
+                    ),
+                    ". Mapping specifiers ending in \"/\" is no longer supported.",
+                );
+            }
             if key.starts_with(base)
                 && key.len() >= pattern.len()
                 && key.ends_with(trailer)
@@ -1035,6 +1137,29 @@ impl Resolver<'_> {
                 if bad_segments(&text[2..]) {
                     return Err(invalid_target(package, target, imports, key));
                 }
+                // What Node still takes, and warns of.
+                let empty_segment = |of_target: bool| {
+                    let request = matched.map_or_else(|| key.to_string(), |matched| key.replacen('*', matched, 1));
+                    if request.ends_with('/') {
+                        return;
+                    }
+                    let target = matched.map_or_else(|| text.clone(), |matched| text.replace('*', matched));
+                    let double = if of_target { &target } else { &request }.as_bytes().windows(2).any(|two| two.iter().all(|byte| matches!(byte, b'/' | b'\\')));
+                    let kind = if double { "double slash" } else { "leading or trailing slash matching" };
+                    let by = if request == key { String::new() } else { format!("matched to \"{key}\" ") };
+                    let field = if imports { "imports" } else { "exports" };
+                    warn(
+                        "DEP0166",
+                        format!(
+                            "Use of deprecated {kind} resolving \"{target}\" for module request \"{request}\" {by}in the \"{field}\" field module resolution of the package at {}",
+                            package.path.display()
+                        ),
+                        ".",
+                    );
+                };
+                if has_empty_segment(&text[2..]) {
+                    empty_segment(true);
+                }
                 let path = match matched {
                     Some(matched) => {
                         if bad_segments(matched) {
@@ -1051,6 +1176,9 @@ impl Resolver<'_> {
                             );
                             problem.type_error = true;
                             return Err(problem);
+                        }
+                        if has_empty_segment(matched) {
+                            empty_segment(false);
                         }
                         text.replace('*', matched)
                     }
@@ -1100,6 +1228,62 @@ impl Resolver<'_> {
             _ => Err(invalid_target(package, target, imports, key)),
         }
     }
+}
+
+/// Node's `require` tells its search of a map, or of the package it is in, which file asks; not
+/// that of `node_modules`.
+fn with_parent(problem: Problem) -> Problem {
+    match problem.code {
+        "ERR_PACKAGE_PATH_NOT_EXPORTED" | "ERR_INVALID_PACKAGE_TARGET" => Problem { naming: Naming::Both, ..problem },
+        _ => problem,
+    }
+}
+
+/// `problem` of `import` with Node's hint: what `require` finds for `specifier` in `parent`, which is in `dir`.
+pub(crate) fn hinted(problem: Problem, files: &Files, specifier: &str, dir: &Path, parent: &Path, loader: &LoaderConfig) -> Problem {
+    if !matches!(problem.code, "ERR_MODULE_NOT_FOUND" | "ERR_UNSUPPORTED_DIR_IMPORT") {
+        return problem;
+    }
+    let file = specifier.starts_with("file:").then(|| modules::file_path(&url::Url::parse(specifier).ok()?)).flatten();
+    let shown = file.as_ref().map(|file| file.display().to_string());
+    let specifier = shown.as_deref().unwrap_or(specifier);
+    let hint = as_required(files, specifier, dir, parent, loader)
+        .filter(|found| found != specifier)
+        .map(|found| format!("Did you mean to import {}?", modules::quote(&found)));
+    Problem { help: hint.clone().or(problem.help), hint, ..problem }
+}
+
+/// How `import` would name the file that `require(specifier)` finds.
+fn as_required(files: &Files, specifier: &str, dir: &Path, parent: &Path, loader: &LoaderConfig) -> Option<String> {
+    let encoded = |path: &Path| modules::file_url(&path.display().to_string());
+    if modules::is_relative(specifier) {
+        let found = files.module_path(file_or_directory(files, &dir.join(specifier)).ok()??, loader.preserve_symlinks);
+        if specifier.starts_with('/') {
+            return Some(found.display().to_string());
+        }
+        // From one folder to the other, both as in a URL.
+        let (from, to) = (encoded(dir), encoded(&found));
+        let (from, to): (Vec<&str>, Vec<&str>) = (from.trim_end_matches('/').split('/').collect(), to.split('/').collect());
+        let shared = from.iter().zip(&to).take_while(|(from, to)| from == to).count();
+        let up = if shared == from.len() { "./".into() } else { "../".repeat(from.len() - shared) };
+        return Some(up + &to[shared..].join("/"));
+    }
+    // Node looks from a module without a file name, which has no `imports`.
+    if specifier.starts_with('#') {
+        return None;
+    }
+    let own = conditions(Mode::Require, true, loader);
+    let found = resolve(files, specifier, dir, Mode::Require, &own, loader.preserve_symlinks, false);
+    // That lookup warns too, once.
+    tell(&take_warnings(), &format!("{specifier}\0require"), parent, Mode::Import);
+    let (modules::Found::Code(found), _) = found.ok()?? else { return None };
+    // Within its package; Node takes a scope for one.
+    let package = specifier.split('/').next().unwrap_or(specifier);
+    let shown = found.display().to_string();
+    let needle = format!("/node_modules/{package}/");
+    let Some(at) = shown.rfind(&needle) else { return Some(encoded(&found)) };
+    let parts = shown[at + needle.len()..].split('/').map(modules::encode_component);
+    Some(std::iter::once(package.to_string()).chain(parts).collect::<Vec<_>>().join("/"))
 }
 
 /// Whether pattern `next` beats `current`: a longer part before `*`, then the longer key.
@@ -1167,9 +1351,22 @@ fn exported_help(package: &Manifest, exports: &Json) -> String {
 /// warns about).
 fn bad_segments(path: &str) -> bool {
     path.split(['/', '\\']).any(|segment| {
-        let segment = segment.to_ascii_lowercase().replace("%2e", ".");
-        segment == "." || segment == ".." || segment == "node_modules"
+        let mut rest = segment.as_bytes();
+        let decoded = std::iter::from_fn(|| {
+            let hex = |at: usize| rest.get(at).and_then(|digit| (*digit as char).to_digit(16));
+            let (byte, length) = match (rest.first()?, hex(1), hex(2)) {
+                (b'%', Some(high), Some(low)) => ((high * 16 + low) as u8, 3),
+                (byte, ..) => (*byte, 1),
+            };
+            rest = &rest[length..];
+            Some(byte.to_ascii_lowercase())
+        });
+        matches!(&*decoded.collect::<Vec<_>>(), b"." | b".." | b"node_modules")
     })
+}
+
+fn has_empty_segment(path: &str) -> bool {
+    path.split(['/', '\\']).any(str::is_empty)
 }
 
 pub(crate) fn module_roots(dir: &Path) -> impl Iterator<Item = PathBuf> + '_ {
@@ -1194,34 +1391,6 @@ fn split_package(specifier: &str) -> Option<(&str, String)> {
         name,
         format!(".{}", end.map_or("", |end| &specifier[end..])),
     ))
-}
-
-/// `import` of a package without `exports`: its `main` (with `.js`, `.json`, `.node`
-/// or an `index` file), else its `index.js`.
-fn legacy_main(dir: &Path, manifest: Option<&Manifest>) -> Result<PathBuf, Problem> {
-    let mut candidates = Vec::new();
-    if let Some(main) = manifest.and_then(|manifest| manifest.main.as_deref()) {
-        let main = dir.join(main);
-        candidates.push(main.clone());
-        for extension in [".js", ".json", ".node"] {
-            candidates.push(with_suffix(&main, extension));
-        }
-        for index in ["index.js", "index.json", "index.node"] {
-            candidates.push(main.join(index));
-        }
-    }
-    for index in ["index.js", "index.json", "index.node"] {
-        candidates.push(dir.join(index));
-    }
-    candidates
-        .into_iter()
-        .find(|path| path.is_file())
-        .ok_or_else(|| {
-            Problem::new(
-                "ERR_MODULE_NOT_FOUND",
-                format!("Cannot find package '{}/'", dir.display()),
-            )
-        })
 }
 
 /// Relative CommonJS paths consult package.json main before index files.

@@ -2644,6 +2644,19 @@ pub(crate) fn file_url(path: &str) -> String {
     url
 }
 
+/// `encodeURIComponent`.
+pub(crate) fn encode_component(text: &str) -> String {
+    let mut encoded = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
 /// Where the plain functions that are an `if` statement's branches start: sloppy code may
 /// have them (Annex B.3.3), which swc's parser reports.
 pub(crate) fn if_functions(statements: &[ast::Stmt]) -> Vec<swc_common::BytePos> {

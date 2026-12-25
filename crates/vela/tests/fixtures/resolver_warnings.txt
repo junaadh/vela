@@ -1,0 +1,53 @@
+(node) [DEP0151] DeprecationWarning: No "main" or "exports" field defined in the package.json for /node_modules/nomain/ resolving the main entry point "index.js", imported from /two.mjs.
+Default "index" lookups for the main are deprecated for ES modules.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+(node) [DEP0166] DeprecationWarning: Use of deprecated double slash resolving "./in//y.js" for module request "./x//y.js" matched to "./x/*" in the "exports" field module resolution of the package at /node_modules/maps/package.json imported from /two.mjs.
+(node) [DEP0151] DeprecationWarning: No "main" or "exports" field defined in the package.json for /node_modules/nomain/ resolving the main entry point "index.js", imported from /run.mjs.
+Default "index" lookups for the main are deprecated for ES modules.
+(node) [DEP0151] DeprecationWarning: Package /node_modules/shortmain/ has a "main" field set to "lib/m", excluding the full filename and extension to the resolved file at "lib/m.js", imported from /run.mjs.
+ Automatic extension resolution of the "main" field is deprecated for ES modules.
+(node) [DEP0151] DeprecationWarning: Package /node_modules/dirmain/ has a "main" field set to "./lib", excluding the full filename and extension to the resolved file at "lib/index.js", imported from /run.mjs.
+ Automatic extension resolution of the "main" field is deprecated for ES modules.
+(node) [DEP0166] DeprecationWarning: Use of deprecated double slash resolving "./in//y.js" for module request "./x//y.js" matched to "./x/*" in the "exports" field module resolution of the package at /node_modules/maps/package.json imported from /run.mjs.
+(node) [DEP0166] DeprecationWarning: Use of deprecated double slash resolving "./in///z.js" for module request "./lead//z.js" matched to "./lead/*" in the "exports" field module resolution of the package at /node_modules/maps/package.json imported from /run.mjs.
+(node) [DEP0166] DeprecationWarning: Use of deprecated double slash resolving "./in///z.js" for module request "./lead//z.js" matched to "./lead/*" in the "exports" field module resolution of the package at /node_modules/maps/package.json imported from /run.mjs.
+(node) [DEP0166] DeprecationWarning: Use of deprecated double slash resolving "./in//y.js" for module request "./doubled" in the "exports" field module resolution of the package at /node_modules/maps/package.json imported from /run.mjs.
+(node) [DEP0166] DeprecationWarning: Use of deprecated leading or trailing slash matching resolving "./in/t.js/" for module request "./pat/t.js" matched to "./pat/*" in the "exports" field module resolution of the package at /node_modules/maps/package.json imported from /run.mjs.
+(node) [DEP0166] DeprecationWarning: Use of deprecated leading or trailing slash matching resolving "./in/t.js/" for module request "./pat/t.js" matched to "./pat/*" in the "exports" field module resolution of the package at /node_modules/maps/package.json.
+(node) [DEP0155] DeprecationWarning: Use of deprecated trailing slash pattern mapping "./trail/" in the "exports" field module resolution of the package at /node_modules/maps/package.json imported from /run.mjs. Mapping specifiers ending in "/" is no longer supported.
+(node) [DEP0166] DeprecationWarning: Use of deprecated double slash resolving "./in//b.js" for module request "./a//b.js" matched to "./a/*" in the "exports" field module resolution of the package at /package.json imported from /run.mjs.
+(node) [DEP0166] DeprecationWarning: Use of deprecated double slash resolving "./in//b.js" for module request "#in//b.js" matched to "#in/*" in the "imports" field module resolution of the package at /package.json imported from /run.mjs.
+(node) [DEP0166] DeprecationWarning: Use of deprecated double slash resolving "./in//y.js" for module request "./x//y.js" matched to "./x/*" in the "exports" field module resolution of the package at /node_modules/maps/package.json.
+(node) [DEP0166] DeprecationWarning: Use of deprecated double slash resolving "./in//y.js" for module request "./doubled" in the "exports" field module resolution of the package at /node_modules/maps/package.json.
+(node) [DEP0166] DeprecationWarning: Use of deprecated double slash resolving "./in//b.js" for module request "./a//b.js" matched to "./a/*" in the "exports" field module resolution of the package at /package.json imported from /run.mjs.
+(node) [DEP0166] DeprecationWarning: Use of deprecated double slash resolving "./in//b.js" for module request "#in//b.js" matched to "#in/*" in the "imports" field module resolution of the package at /package.json imported from /run.mjs.
+Error ERR_UNSUPPORTED_DIR_IMPORT Directory import '/node_modules/maps/in/t.js/' is not supported resolving ES modules imported from /run.mjs
+Error ERR_PACKAGE_PATH_NOT_EXPORTED Package subpath './trail/' is not defined by "exports" in /node_modules/maps/package.json imported from /run.mjs
+Error ERR_PACKAGE_PATH_NOT_EXPORTED Package subpath './trail/' is not defined by "exports" in /node_modules/maps/package.json imported from /run.mjs
+Error ERR_PACKAGE_PATH_NOT_EXPORTED Package subpath './trail/' is not defined by "exports" in /node_modules/maps/package.json
+Error ERR_PACKAGE_PATH_NOT_EXPORTED Package subpath './none' is not defined by "exports" in /package.json imported from /run.mjs
+end
+Error ERR_UNSUPPORTED_DIR_IMPORT Directory import '/in' is not supported resolving ES modules imported from /hint.mjs
+Error ERR_MODULE_NOT_FOUND Cannot find module '/in/b' imported from /hint.mjs
+Did you mean to import "./in/b.js"?
+Error ERR_MODULE_NOT_FOUND Cannot find module '/in/none' imported from /hint.mjs
+Error ERR_MODULE_NOT_FOUND Cannot find module '/in/b' imported from /hint.mjs
+Did you mean to import "./in/b.js"?
+Error ERR_PACKAGE_PATH_NOT_EXPORTED Package subpath './in/y' is not defined by "exports" in /node_modules/maps/package.json imported from /hint.mjs
+Error ERR_MODULE_NOT_FOUND Cannot find module '/node_modules/nomain/index' imported from /hint.mjs
+Did you mean to import "nomain/index.js"?
+Error ERR_MODULE_NOT_FOUND Cannot find module '/node_modules/nomain/gone' imported from /hint.mjs
+Error ERR_MODULE_NOT_FOUND Cannot find package 'lone.js' imported from /hint.mjs
+Did you mean to import "file:///node_modules/lone.js"?
+Error ERR_MODULE_NOT_FOUND Cannot find package 'gone' imported from /hint.mjs
+Error ERR_MODULE_NOT_FOUND Cannot find module '/node_modules/@s/p/index' imported from /hint.mjs
+Did you mean to import "@s/p/index.js"?
+URIError undefined URI malformed
+Error ERR_UNSUPPORTED_DIR_IMPORT Directory import '/in' is not supported resolving ES modules imported from /hint.mjs
+Error ERR_MODULE_NOT_FOUND Cannot find module '/in/b' imported from /hint.mjs
+Did you mean to import "/in/b.js"?
+Error ERR_MODULE_NOT_FOUND Cannot find module '/in/b' imported from /hint.mjs
+Did you mean to import "./in/b.js"?
+Error ERR_MODULE_NOT_FOUND Cannot find module '/node_modules/nomain/index' imported from /hint.mjs
+Did you mean to import "nomain/index.js"?
+Error ERR_MODULE_NOT_FOUND Cannot find package 'gone' imported from /hint.mjs

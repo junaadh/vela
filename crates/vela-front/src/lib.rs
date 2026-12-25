@@ -103,14 +103,17 @@ pub fn resolve_import(
         return problem("ERR_UNKNOWN_BUILTIN_MODULE", format!("No such built-in module: {specifier}"));
     }
     let parent = Path::new(filename);
-    let failed = |problem: packages::Problem| ImportProblem {
-        code: problem.code,
-        message: problem.text(packages::Mode::Import, parent),
-        url: problem.url,
-        cause: problem.cause,
-    };
     let directory = filename.ends_with('/').then_some(parent);
     let dir = directory.or(parent.parent()).unwrap_or(Path::new("/"));
+    let failed = |problem: packages::Problem| {
+        let problem = packages::hinted(problem, files, specifier, dir, parent, loader);
+        ImportProblem {
+            code: problem.code,
+            message: problem.full_text(packages::Mode::Import, parent),
+            url: problem.url,
+            cause: problem.cause,
+        }
+    };
     let (path, query) = if modules::is_relative(specifier) {
         match modules::resolve_import(dir, specifier, modules::guesses_extensions(Some(parent))).map_err(failed)? {
             (modules::Found::Code(path), query) => (files.module_path(path, loader.preserve_symlinks), query),
@@ -142,12 +145,13 @@ pub fn resolve_import(
     } else {
         let own = packages::conditions(packages::Mode::Import, true, loader);
         let found = packages::resolve(files, specifier, dir, packages::Mode::Import, asked.unwrap_or(&own), loader.preserve_symlinks, false);
+        packages::tell(&packages::take_warnings(), specifier, Path::new(filename), packages::Mode::Import);
         match found.map_err(failed)? {
             Some((modules::Found::Code(path) | modules::Found::Types(path), query)) => (path, query),
             Some((modules::Found::Builtin(name), _)) => return Ok(format!("node:{}", name.strip_prefix("node:").unwrap_or(&name))),
             None => {
-                let message = format!("Cannot find package '{}' imported from {filename}", packages::package_name(specifier));
-                return problem("ERR_MODULE_NOT_FOUND", message);
+                let message = format!("Cannot find package '{}'", packages::package_name(specifier));
+                return Err(failed(packages::Problem::new("ERR_MODULE_NOT_FOUND", message)));
             }
         }
     };
@@ -215,6 +219,7 @@ pub fn resolve_require(
         } else {
             let own = packages::conditions(packages::Mode::Require, true, loader);
             let found = packages::resolve(files, specifier, dir, packages::Mode::Require, asked.unwrap_or(&own), loader.preserve_symlinks, false);
+            packages::tell(&packages::take_warnings(), specifier, Path::new(from.unwrap_or(parent_dir)), packages::Mode::Require);
             match found {
                 Ok(Some((modules::Found::Code(path) | modules::Found::Types(path), _))) => path,
                 // The loader knows it by its name.
@@ -348,7 +353,7 @@ impl Thrown {
     fn of(problem: &packages::Problem, parent: Option<&Path>) -> Option<Self> {
         Some(Self {
             code: Some(problem.code),
-            message: problem.text(packages::Mode::Import, parent.unwrap_or(Path::new(""))),
+            message: problem.full_text(packages::Mode::Import, parent.unwrap_or(Path::new(""))),
             type_error: problem.type_error,
             url: problem.url.clone(),
             cause: problem.cause.clone(),
@@ -3469,8 +3474,7 @@ impl Compiler<'_> {
         {
             return Err(source.error(Some(span), "SyntaxError: Cannot use 'import.meta' outside a module"));
         }
-        // `process` warns of the use of a package map.
-        if !dynamic.imports.is_empty() || dynamic.meta.is_some() || self.loader.package_map.is_some() {
+        if !dynamic.imports.is_empty() || dynamic.meta.is_some() {
             source.wants_prelude = true;
         }
         // A built-in source `require`s as Node's internal modules do.
@@ -3687,7 +3691,12 @@ impl Compiler<'_> {
                     None if unit.lazy.contains(&specifier) => Dependency::Missing,
                     None => {
                         let mut error = unit.source.error(Some(span), format!("cannot find module '{specifier}'"));
-                        error.thrown = problem.and_then(|problem| Thrown::of(&problem, unit.path.as_deref()));
+                        if let Some(problem) = problem {
+                            let parent = unit.path.as_deref().unwrap_or(&base);
+                            let problem = packages::hinted(problem, &self.sources.files, &specifier, &base, parent, self.loader);
+                            error.thrown = Thrown::of(&problem, unit.path.as_deref());
+                            error.help = problem.help.or(error.help);
+                        }
                         return Err(error);
                     }
                 }
@@ -3917,7 +3926,13 @@ impl Compiler<'_> {
         let mode = if lazy && !unit.dynamic_only.contains(specifier) { packages::Mode::Require } else { packages::Mode::Import };
         let base = unit.base.clone().unwrap_or_default();
         let parent = unit.path.clone().unwrap_or_default();
-        match self.sources.resolve(unit, specifier, mode, self.loader, self.target.require_module()) {
+        let found = self.sources.resolve(unit, specifier, mode, self.loader, self.target.require_module());
+        if packages::has_notices() {
+            // `process` is who warns.
+            self.units[index].source.wants_prelude = true;
+        }
+        let unit = &self.units[index];
+        match found {
             Ok(Some((modules::Found::Code(path), query))) => self.load_found(index, specifier, span, &path, &query),
             Ok(Some((modules::Found::Types(path), _))) => Ok(Dependency::Types(path)),
             Ok(Some((modules::Found::Builtin(builtin), _))) => match self.builtin_source(index, &builtin) {
@@ -3939,7 +3954,9 @@ impl Compiler<'_> {
                     base.display()
                 ));
                 let problem = packages::Problem::new("ERR_MODULE_NOT_FOUND", format!("Cannot find package '{name}'"));
+                let problem = packages::hinted(problem, &self.sources.files, specifier, &base, &parent, self.loader);
                 error.thrown = Thrown::of(&problem, Some(&parent));
+                error.help = problem.help.or(error.help);
                 Err(error)
             }
             Ok(None) => {
@@ -3950,12 +3967,12 @@ impl Compiler<'_> {
             }
             // The library makes the error, with its cause, when it runs.
             Err(problem) if lazy && problem.code == INVALID_PACKAGE_MAP => Ok(Dependency::Missing),
-            Err(problem) if lazy => Ok(Dependency::Failed {
-                code: problem.code,
-                message: problem.text(mode, &parent),
-                type_error: problem.type_error,
-            }),
+            Err(problem) if lazy => {
+                let problem = packages::hinted(problem, &self.sources.files, specifier, &base, &parent, self.loader);
+                Ok(Dependency::Failed { code: problem.code, message: problem.full_text(mode, &parent), type_error: problem.type_error })
+            }
             Err(problem) => {
+                let problem = packages::hinted(problem, &self.sources.files, specifier, &base, &parent, self.loader);
                 let mut error = unit
                     .source
                     .error(Some(span), format!("{} [{}]", problem.text(mode, &parent), problem.code));

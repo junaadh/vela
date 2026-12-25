@@ -124,7 +124,7 @@ pub(crate) struct Sources {
     problems: Vec<lint::Finding>,
     directories: HashMap<PathBuf, DirectoryId>,
     specifiers: HashMap<String, SpecifierId>,
-    resolutions: HashMap<(DirectoryId, Option<FileId>, SpecifierId, packages::Mode), Resolution>,
+    resolutions: HashMap<(DirectoryId, Option<FileId>, SpecifierId, packages::Mode), (Resolution, Vec<packages::Warning>)>,
     pub files: packages::Files,
     pub watch: Option<fn(&Path)>,
 }
@@ -281,9 +281,7 @@ impl Sources {
             self.specifiers.insert(specifier.to_owned(), id);
             id
         });
-        self.resolutions
-            .entry((dir, config, name, mode))
-            .or_insert_with(|| {
+        let find = || {
                 let paths = config.map(|id| &self.configs[&id].paths);
                 if let Some(found) = paths.and_then(|paths| paths.lookup(specifier)) {
                     let found = match found {
@@ -302,8 +300,13 @@ impl Sources {
                     loader.preserve_symlinks,
                     paths.is_some_and(|paths| paths.probe_extensions),
                 )
-            })
-            .clone()
+        };
+        let (found, warnings) = self.resolutions.entry((dir, config, name, mode)).or_insert_with(|| (find(), packages::take_warnings()));
+        // `require` looks for it again when it runs, and warns then.
+        if mode == packages::Mode::Import {
+            packages::tell(warnings, specifier, unit.path.as_deref().unwrap_or(base), mode);
+        }
+        found.clone()
     }
 
     fn load(&mut self, path: PathBuf, via: Option<Span>) -> Option<FileId> {

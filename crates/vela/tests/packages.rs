@@ -160,11 +160,11 @@ fn import_errors_say_what_to_do() {
         ),
         (
             "e_noext",
-            "extension included: DIR/node_modules/plain/lib/extra.js",
+            "Did you mean to import \"plain/lib/extra.js\"?",
         ),
         (
             "e_dir",
-            "extension included: DIR/node_modules/plain/lib/index.js",
+            "Did you mean to import \"plain/lib/index.js\"?",
         ),
         ("e_hash", "defines `#dep`, `#ext`, `#pat/*`"),
         ("e_nope", "install it (`npm install nope-pkg-xyz`)"),

@@ -1240,7 +1240,7 @@ ObjectDefineProperty(globalThis, '__velaResolveFromMeta', {
 });
 ObjectDefineProperty(globalThis, '__velaEvalCode', {
   __proto__: null,
-  value: getOptionValue('--experimental-package-map') === '' ? hostEvalCode : (code: string, filename?: string): unknown => {
+  value: (code: string, filename?: string): unknown => {
     try {
       return hostEvalCode(code, filename);
     } finally {
@@ -1328,7 +1328,6 @@ function warnOfRequiredModule(filename: string, from: string | undefined, by: Fu
     by,
   );
 }
-const hasPackageMap = getOptionValue('--experimental-package-map') !== '';
 /** Warns of what the search for modules found. */
 function emitNotices(): void {
   const notices = takeNotices();
@@ -1342,7 +1341,7 @@ setLoaderHost({
   builtin: (id) => process.getBuiltinModule(id),
   resolve: (request, directory, conditions, from) => {
     const found = hostResolveRequire(request, directory, conditions, from);
-    if (hasPackageMap) emitNotices();
+    emitNotices();
     if (found.length <= 1) return found[0];
     return (require('node:internal/modules/esm/resolve') as typeof import('node:internal/modules/esm/resolve')).refuse(found, request);
   },

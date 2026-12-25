@@ -3219,6 +3219,22 @@ fn a_created_require_finds_what_require_does() {
     assert_eq!(String::from_utf8(output.stdout).unwrap(), include_str!("fixtures/created_require.txt"));
 }
 
+/// The expected output is Node's.
+#[test]
+fn the_resolver_warns_and_hints_as_node_does() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/resolver_warnings");
+    let run = |args: &[&str]| vela().current_dir(folder).args(args).output().unwrap();
+    let mut shown = String::new();
+    for line in String::from_utf8(run(&["run.mjs"]).stderr).unwrap().lines() {
+        let line = line.strip_prefix("(node:").and_then(|line| line.split_once(')')).map_or(line.into(), |(_, line)| format!("(node){line}"));
+        shown += &format!("{}\n", line.replace("`vela --", "`node --"));
+    }
+    for file in ["run.mjs", "hint.mjs"] {
+        shown += &String::from_utf8(run(&["--no-warnings", file]).stdout).unwrap();
+    }
+    assert_eq!(shown.replace(&format!("{folder}/"), "/"), include_str!("fixtures/resolver_warnings.txt"));
+}
+
 #[test]
 fn the_library_knows_the_loader_s_options() {
     let options = "for (const name of ['--conditions', '--addons', '--preserve-symlinks']) console.log(require('internal/options').getOptionValue(name))";

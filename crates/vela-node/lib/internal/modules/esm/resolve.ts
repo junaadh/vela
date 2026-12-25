@@ -30,7 +30,7 @@ export function resolve(specifier: string, parent: string, type?: string, condit
     if (RegExpPrototypeExec(/%2F|%5C/i, path) === null) { decodeURIComponent(path); }
   }
   const found = resolveImport(specifier, from, type, conditions);
-  if (hasPackageMap) { emitNotices(takeNotices()); }
+  emitNotices(takeNotices());
   if (found.length === 1) {
     return found[0];
   }
@@ -67,9 +67,6 @@ export function resolveImported(specifier: string, parent: string, type: string,
   known.set(key, url);
   return url;
 }
-
-/** The search warns of nothing yet but the use of a package map. */
-const hasPackageMap = getOptionValue('--experimental-package-map') !== '';
 
 /** Emits the warnings that `takeNotices` of `vela:eval` gave. */
 export function emitNotices(notices: readonly string[]): void {

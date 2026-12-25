@@ -29,6 +29,9 @@ test/es-module/test-esm-error-cache.js
 test/es-module/test-esm-example-loader.mjs
 test/es-module/test-esm-experimental-warnings.mjs
 test/es-module/test-esm-export-not-found.mjs
+test/es-module/test-esm-exports-deprecations.mjs
+test/es-module/test-esm-exports.mjs
+test/es-module/test-esm-extension-lookup-deprecation.mjs
 test/es-module/test-esm-extensionless-esm-and-wasm.mjs
 test/es-module/test-esm-forbidden-globals.mjs
 test/es-module/test-esm-fs-promises.mjs
@@ -43,6 +46,7 @@ test/es-module/test-esm-import-meta-resolve-hooks.mjs
 test/es-module/test-esm-import-meta-resolve.mjs
 test/es-module/test-esm-import-meta.mjs
 test/es-module/test-esm-import-text-disabled.mjs
+test/es-module/test-esm-imports-deprecations.mjs
 test/es-module/test-esm-imports.mjs
 test/es-module/test-esm-in-require-cache-2.mjs
 test/es-module/test-esm-in-require-cache.js
@@ -967,6 +971,7 @@ test/parallel/test-diagnostics-channel-tracing-channel-sync-run-stores.js
 test/parallel/test-diagnostics-channel-tracing-channel-sync.js
 test/parallel/test-diagnostics-channel-udp.js
 test/parallel/test-diff.js
+test/parallel/test-directory-import.js
 test/parallel/test-dns-cancel-reverse-lookup.js
 test/parallel/test-dns-channel-cancel-promise.js
 test/parallel/test-dns-channel-cancel.js
