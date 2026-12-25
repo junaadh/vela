@@ -39,8 +39,6 @@ p521 = { version = "0.13.3", default-features = false, features = ["std", "ecdsa
 k256 = { version = "0.13", default-features = false, features = ["std", "ecdsa", "ecdh"] }
 argon2 = { version = "0.5", default-features = false, features = ["alloc", "std"] }
 x25519-dalek = { version = "2", default-features = false, features = ["zeroize"] }
-# HPACK for node:http2. Framing stays in this crate; the table codec is the spec one.
-hpack = "0.3"
 rsa = { version = "0.9", features = ["sha1", "sha2"] }
 rand = "0.8"
 # The dates, times and time zones under `Temporal`: what V8 uses.

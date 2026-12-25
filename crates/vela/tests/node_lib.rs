@@ -99,6 +99,30 @@ fn http2_streams_outlive_their_session_quietly() {
     prints_as_node("http2_finished_session");
 }
 
+#[cfg(feature = "cli")]
+#[test]
+fn http2_frames_get_nghttp2s_answers() {
+    prints_as_node("http2_frames");
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn http2_sessions_between_both_ends() {
+    prints_as_node("http2_session");
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn http2_statistics_outlive_the_connection() {
+    prints_as_node("http2_statistics");
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn http2_over_streams_of_javascripts() {
+    prints_as_node("http2_streams");
+}
+
 #[test]
 fn stopped_vm_scripts() {
     prints_as_node("vm_limits");

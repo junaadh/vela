@@ -10,9 +10,8 @@ import {
   getDefaultSettings,
   getPackedSettings,
   getUnpackedSettings,
+  performServerHandshake,
   sensitiveHeaders,
-  Http2Server,
-  Http2SecureServer,
   Http2ServerRequest,
   Http2ServerResponse,
 } from 'node:internal/http2/core';
@@ -25,11 +24,10 @@ const http2 = {
   getDefaultSettings,
   getPackedSettings,
   getUnpackedSettings,
+  performServerHandshake,
   sensitiveHeaders,
   Http2ServerRequest,
   Http2ServerResponse,
-  Http2Server,
-  Http2SecureServer,
 };
 
 export {
@@ -40,9 +38,8 @@ export {
   getDefaultSettings,
   getPackedSettings,
   getUnpackedSettings,
+  performServerHandshake,
   sensitiveHeaders,
-  Http2Server,
-  Http2SecureServer,
   Http2ServerRequest,
   Http2ServerResponse,
 };

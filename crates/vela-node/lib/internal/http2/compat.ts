@@ -1,493 +1,1064 @@
 // Ported from Node.js v26.12.1, lib/internal/http2/compat.js (MIT: see crates/vela-node/LICENSE).
-// The HTTP/1-shaped request and response that `internal/http2/core` puts on a stream.
-// The stream and the session live in core, which calls the Rust `vela:node/http2` binding.
 
-import { Buffer } from 'node:buffer';
-import EventEmitter from 'node:events';
-import { Readable } from 'node:stream';
-import type { Socket as NetSocket } from 'node:net';
-import { codes } from 'node:internal/errors';
-
-type HeaderObject = Record<string, string | number | string[]>;
-
-interface CompatSession {
-  socket: NetSocket;
-  rst(stream: number, code: number): void;
-  sendHeaders(stream: number, names: string[], values: string[], end: boolean): void;
-  sendData(stream: number, data: Buffer, end: boolean): void;
-}
-
-interface CompatStream {
-  incoming: Array<[string, string]>;
-  destroyed: boolean;
-  writableEnded: boolean;
-  writableEndedLocal: boolean;
-  endStreamSent: boolean;
-  headersSent: boolean;
-  headRequest: boolean;
-  id: number;
-  session: CompatSession;
-  on(event: 'data', listener: (chunk: unknown) => void): void;
-  on(event: 'end' | 'close', listener: () => void): void;
-  once(event: 'finish', listener: () => void): void;
-  end(): void;
-  destroy(): void;
-  pushStream?(
-    headers: HeaderObject,
-    options: Record<string, never>,
-    callback: (err: Error | null, stream?: CompatStream) => void,
-  ): void;
-}
+import { _checkIsHttpToken as checkIsHttpToken } from 'node:_http_common';
+import assert from 'node:internal/assert';
+import { codes, hideStackFrames } from 'node:internal/errors';
+import type { Http2Session, ServerHttp2Stream } from 'node:internal/http2/core';
+import {
+  assertValidPseudoHeader,
+  getAuthority,
+  kProxySocket,
+  kRequest,
+  kSocket,
+  type HeaderMap,
+} from 'node:internal/http2/util';
+import {
+  validateFunction,
+  validateLinkHeaderValue,
+  validateObject,
+  validateString,
+} from 'node:internal/validators';
+import Stream, { Readable, type ReadableOptions } from 'node:stream';
+import { http2Binding } from 'vela:node/http2';
 
 const {
   ArrayIsArray,
-  ArrayPrototypePush,
-  ObjectCreate,
+  Boolean,
+  ObjectAssign,
+  ObjectPrototypeHasOwnProperty: ObjectHasOwn,
   ObjectKeys,
-  SafeMap,
+  Proxy,
+  ReflectGet,
+  ReflectGetPrototypeOf,
+  ReflectSet,
+  Symbol,
 } = primordials;
 
 const {
+  HTTP2_HEADER_AUTHORITY,
+  HTTP2_HEADER_CONNECTION,
+  HTTP2_HEADER_METHOD,
+  HTTP2_HEADER_PATH,
+  HTTP2_HEADER_SCHEME,
+  HTTP2_HEADER_STATUS,
+
+  HTTP_STATUS_CONTINUE,
+  HTTP_STATUS_EARLY_HINTS,
+  HTTP_STATUS_EXPECTATION_FAILED,
+  HTTP_STATUS_METHOD_NOT_ALLOWED,
+  HTTP_STATUS_OK,
+} = http2Binding.constants;
+const {
+  ERR_HTTP2_HEADERS_SENT,
+  ERR_HTTP2_INFO_STATUS_NOT_ALLOWED,
+  ERR_HTTP2_INVALID_HEADER_VALUE,
   ERR_HTTP2_INVALID_STREAM,
-  ERR_INVALID_ARG_TYPE,
+  ERR_HTTP2_NO_SOCKET_MANIPULATION,
+  ERR_HTTP2_PSEUDOHEADER_NOT_ALLOWED,
+  ERR_HTTP2_STATUS_INVALID,
   ERR_INVALID_ARG_VALUE,
   ERR_INVALID_HTTP_TOKEN,
   ERR_STREAM_WRITE_AFTER_END,
 } = codes;
 
-const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
-const NGHTTP2_NO_ERROR = 0;
-const NGHTTP2_INTERNAL_ERROR = 2;
+const kBeginSend: unique symbol = Symbol('begin-send') as typeof kBeginSend;
+const kState: unique symbol = Symbol('state') as typeof kState;
+const kStream: unique symbol = Symbol('stream') as typeof kStream;
+const kResponse: unique symbol = Symbol('response') as typeof kResponse;
+const kHeaders: unique symbol = Symbol('headers') as typeof kHeaders;
+const kRawHeaders: unique symbol = Symbol('rawHeaders') as typeof kRawHeaders;
+const kTrailers: unique symbol = Symbol('trailers') as typeof kTrailers;
+const kRawTrailers: unique symbol = Symbol('rawTrailers') as typeof kRawTrailers;
+const kSetHeader: unique symbol = Symbol('setHeader') as typeof kSetHeader;
+const kAppendHeader: unique symbol = Symbol('appendHeader') as typeof kAppendHeader;
+const kAborted: unique symbol = Symbol('aborted') as typeof kAborted;
 
-interface CodedError extends Error {
-  code: string;
+/** A stream, with the request and the response on it. */
+type CompatStream = ServerHttp2Stream & {
+  [kRequest]?: Http2ServerRequest | null;
+  [kResponse]?: Http2ServerResponse;
+  [kProxySocket]?: object | null;
+};
+
+type Fail = (error?: Error | null) => void;
+
+interface RequestState {
+  closed: boolean;
+  didRead: boolean;
 }
 
-function coded(Ctor: new (message: string) => Error, code: string, message: string): CodedError {
-  const err = new Ctor(message) as CodedError;
-  err.code = code;
-  return err;
+interface ResponseState {
+  closed: boolean;
+  ending: boolean;
+  destroyed: boolean;
+  headRequest: boolean;
+  sendDate: boolean;
+  statusCode: number;
 }
 
-function headerName(name: unknown): string {
-  if (typeof name !== 'string') {
-    throw new ERR_INVALID_ARG_TYPE('name', 'string', name);
-  }
-  const trimmed = name.trim();
-  if (trimmed.startsWith(':')) {
-    throw coded(TypeError, 'ERR_HTTP2_PSEUDOHEADER_NOT_ALLOWED', 'Cannot set HTTP/2 pseudo-headers');
-  }
-  if (!HTTP_TOKEN.test(trimmed)) {
-    throw new ERR_INVALID_HTTP_TOKEN('Header name', trimmed);
-  }
-  return trimmed.toLowerCase();
+/** What of a server `onServerStream` needs. */
+interface CompatServer {
+  emit(event: string, ...args: unknown[]): boolean;
+  listenerCount(event: string): number;
 }
 
-export class Http2ServerRequest extends Readable {
-  headers: HeaderObject;
-  url: string;
-  scheme: string;
-  httpVersion = '2.0';
-  httpVersionMajor = 2;
-  httpVersionMinor = 0;
-  #stream: CompatStream;
-  #method: string;
-  #timeout: VelaTimeout | undefined;
+let statusMessageWarned = false;
+let statusConnectionHeaderWarned = false;
 
-  constructor(stream: CompatStream, headers: HeaderObject) {
-    super();
-    this.#stream = stream;
-    this.headers = headers;
-    this.#method = String(headers[':method'] ?? 'GET');
-    this.url = String(headers[':path'] ?? '/');
-    this.scheme = String(headers[':scheme'] ?? '');
-    stream.on('data', (chunk: unknown) => {
-      this.push(chunk);
-    });
-    stream.on('end', () => {
-      this.push(null);
-    });
-    stream.on('close', () => {
-      if (this.#timeout !== undefined) clearTimeout(this.#timeout);
-      // If the handler never read the request, dump it so 'end' fires.
-      if (this.readableFlowing == null) this.resume();
-    });
+// Defines and implements an API compatibility layer on top of the core
+// HTTP/2 implementation, intended to provide an interface that is as
+// close as possible to the current require('http') API
+
+const assertValidHeader = hideStackFrames((name: string, value: unknown): void => {
+  if (name === '' ||
+      typeof name !== 'string' ||
+      name.includes(' ')) {
+    throw new ERR_INVALID_HTTP_TOKEN.HideStackFramesError('Header name', name);
+  }
+  if (isPseudoHeader(name)) {
+    throw new ERR_HTTP2_PSEUDOHEADER_NOT_ALLOWED.HideStackFramesError();
+  }
+  if (value === undefined || value === null) {
+    throw new ERR_HTTP2_INVALID_HEADER_VALUE.HideStackFramesError(value, name);
+  }
+  if (!isConnectionHeaderAllowed(name, value)) {
+    connectionHeaderMessageWarn();
+  }
+});
+
+function isPseudoHeader(name: string): boolean {
+  switch (name) {
+    case HTTP2_HEADER_STATUS:    // :status
+    case HTTP2_HEADER_METHOD:    // :method
+    case HTTP2_HEADER_PATH:      // :path
+    case HTTP2_HEADER_AUTHORITY: // :authority
+    case HTTP2_HEADER_SCHEME:    // :scheme
+      return true;
+    default:
+      return false;
+  }
+}
+
+function statusMessageWarn(): void {
+  if (statusMessageWarned === false) {
+    process.emitWarning(
+      'Status message is not supported by HTTP/2 (RFC7540 8.1.2.4)',
+      'UnsupportedWarning',
+    );
+    statusMessageWarned = true;
+  }
+}
+
+function isConnectionHeaderAllowed(name: string, value: unknown): boolean {
+  return name !== HTTP2_HEADER_CONNECTION ||
+         value === 'trailers';
+}
+
+function connectionHeaderMessageWarn(): void {
+  if (statusConnectionHeaderWarned === false) {
+    process.emitWarning(
+      'The provided connection header is not valid, ' +
+      'the value will be dropped from the header and ' +
+      'will never be in use.',
+      'UnsupportedWarning',
+    );
+    statusConnectionHeaderWarned = true;
+  }
+}
+
+function onStreamData(this: CompatStream, chunk: unknown): void {
+  const request = this[kRequest];
+  if (request != null && !request.push(chunk))
+    this.pause();
+}
+
+function onStreamTrailers(this: CompatStream, trailers: HeaderMap, flags: number, rawTrailers: string[]): void {
+  const request = this[kRequest];
+  if (request != null) {
+    ObjectAssign(request[kTrailers], trailers);
+    request[kRawTrailers].push(...rawTrailers);
+  }
+}
+
+function onStreamEnd(this: CompatStream): void {
+  // Cause the request stream to end as well.
+  const request = this[kRequest];
+  if (request !== undefined)
+    this[kRequest]!.push(null);
+}
+
+function onStreamError(error: Error): void {
+  // This is purposefully left blank
+  //
+  // errors in compatibility mode are
+  // not forwarded to the request
+  // and response objects.
+}
+
+function onRequestPause(this: Http2ServerRequest): void {
+  this[kStream].pause();
+}
+
+function onRequestResume(this: Http2ServerRequest): void {
+  this[kStream].resume();
+}
+
+function onStreamDrain(this: CompatStream): void {
+  const response = this[kResponse];
+  if (response !== undefined)
+    response.emit('drain');
+}
+
+function onStreamAbortedRequest(this: CompatStream): void {
+  const request = this[kRequest];
+  if (request != null && request[kState].closed === false) {
+    request[kAborted] = true;
+    request.emit('aborted');
+  }
+}
+
+function onStreamAbortedResponse(): void {
+  // non-op for now
+}
+
+function resumeStream(stream: CompatStream): void {
+  stream.resume();
+}
+
+const proxySocketHandler: ProxyHandler<CompatStream> = {
+  has(stream, prop) {
+    const ref = stream.session !== undefined ? stream.session[kSocket]! : stream;
+    return (prop in stream) || (prop in ref);
+  },
+
+  get(stream, prop) {
+    switch (prop) {
+      case 'on':
+      case 'once':
+      case 'end':
+      case 'emit':
+      case 'destroy':
+        return stream[prop].bind(stream);
+      case 'writable':
+      case 'destroyed':
+        return stream[prop];
+      case 'readable': {
+        if (stream.destroyed)
+          return false;
+        const request = stream[kRequest];
+        return request ? request.readable : stream.readable;
+      }
+      case 'setTimeout': {
+        const session = stream.session;
+        if (session !== undefined)
+          return session.setTimeout.bind(session);
+        return stream.setTimeout.bind(stream);
+      }
+      case 'write':
+      case 'read':
+      case 'pause':
+      case 'resume':
+        throw new ERR_HTTP2_NO_SOCKET_MANIPULATION();
+      default: {
+        const ref = stream.session !== undefined ?
+          stream.session[kSocket]! : stream;
+        const value: unknown = ReflectGet(ref, prop);
+        return typeof value === 'function' ?
+          value.bind(ref) :
+          value;
+      }
+    }
+  },
+  getPrototypeOf(stream) {
+    if (stream.session !== undefined)
+      return ReflectGetPrototypeOf(stream.session[kSocket]!);
+    return ReflectGetPrototypeOf(stream);
+  },
+  set(stream, prop, value) {
+    switch (prop) {
+      case 'writable':
+      case 'readable':
+      case 'destroyed':
+      case 'on':
+      case 'once':
+      case 'end':
+      case 'emit':
+      case 'destroy':
+        ReflectSet(stream, prop, value);
+        return true;
+      case 'setTimeout': {
+        const session = stream.session;
+        if (session !== undefined)
+          session.setTimeout = value;
+        else
+          stream.setTimeout = value;
+        return true;
+      }
+      case 'write':
+      case 'read':
+      case 'pause':
+      case 'resume':
+        throw new ERR_HTTP2_NO_SOCKET_MANIPULATION();
+      default: {
+        const ref = stream.session !== undefined ?
+          stream.session[kSocket]! : stream;
+        ReflectSet(ref, prop, value);
+        return true;
+      }
+    }
+  },
+};
+
+function onStreamCloseRequest(this: CompatStream): void {
+  const req = this[kRequest];
+
+  if (req == null)
+    return;
+
+  const state = req[kState];
+  state.closed = true;
+
+  req.push(null);
+  // If the user didn't interact with incoming data and didn't pipe it,
+  // dump it for compatibility with http1
+  if (!state.didRead && !req._readableState.resumeScheduled)
+    req.resume();
+
+  this[kProxySocket] = null;
+  this[kRequest] = undefined;
+
+  req.emit('close');
+}
+
+function onStreamTimeoutRequest(this: CompatStream): void {
+  this[kRequest]!.emit('timeout');
+}
+
+function onStreamTimeoutResponse(this: CompatStream): void {
+  this[kResponse]!.emit('timeout');
+}
+
+class Http2ServerRequest extends Readable {
+  declare [kState]: RequestState;
+  declare [kHeaders]: HeaderMap;
+  declare [kRawHeaders]: string[];
+  declare [kTrailers]: HeaderMap;
+  declare [kRawTrailers]: string[];
+  declare [kStream]: CompatStream;
+  declare [kAborted]: boolean;
+
+  constructor(stream: CompatStream, headers: HeaderMap, options: ReadableOptions | undefined, rawHeaders: string[]) {
+    super({ autoDestroy: false, ...options });
+    this[kState] = {
+      closed: false,
+      didRead: false,
+    };
+    // Headers in HTTP/1 are not initialized using Object.create(null) which,
+    // although preferable, would simply break too much code. Ergo header
+    // initialization using Object.create(null) in HTTP/2 is intentional.
+    this[kHeaders] = headers;
+    this[kRawHeaders] = rawHeaders;
+    this[kTrailers] = {};
+    this[kRawTrailers] = [];
+    this[kStream] = stream;
+    this[kAborted] = false;
+    stream[kProxySocket] = null;
+    stream[kRequest] = this;
+
+    // Pause the stream..
+    stream.on('trailers', onStreamTrailers);
+    stream.on('end', onStreamEnd);
+    stream.on('error', onStreamError);
+    stream.on('aborted', onStreamAbortedRequest);
+    stream.on('close', onStreamCloseRequest);
+    stream.on('timeout', onStreamTimeoutRequest);
+    this.on('pause', onRequestPause);
+    this.on('resume', onRequestResume);
+  }
+
+  get aborted(): boolean {
+    return this[kAborted];
   }
 
   get complete(): boolean {
-    return this.readableEnded || this.destroyed || this.#stream.destroyed;
+    return this[kAborted] ||
+           this.readableEnded ||
+           this[kState].closed ||
+           this[kStream].destroyed;
   }
 
   get stream(): CompatStream {
-    return this.#stream;
+    return this[kStream];
   }
 
-  get method(): string {
-    return this.#method;
-  }
-
-  set method(value: string) {
-    if (typeof value !== 'string') {
-      throw new ERR_INVALID_ARG_TYPE('method', 'string', value);
-    }
-    if (!HTTP_TOKEN.test(value)) {
-      throw new ERR_INVALID_ARG_VALUE('method', value);
-    }
-    this.#method = value;
-  }
-
-  get authority(): string {
-    const fromPseudo = this.headers[':authority'];
-    if (typeof fromPseudo === 'string') return fromPseudo;
-    const host = this.headers['host'];
-    return typeof host === 'string' ? host : '';
+  get headers(): HeaderMap {
+    return this[kHeaders];
   }
 
   get rawHeaders(): string[] {
-    const pairs = this.#stream.incoming;
-    const out: string[] = [];
-    for (let i = 0; i < pairs.length; i++) {
-      ArrayPrototypePush(out, pairs[i][0], pairs[i][1]);
-    }
-    return out;
+    return this[kRawHeaders];
   }
 
-  get socket(): NetSocket {
-    return this.#stream.session.socket;
+  get trailers(): HeaderMap {
+    return this[kTrailers];
   }
 
-  get connection(): NetSocket {
+  get rawTrailers(): string[] {
+    return this[kRawTrailers];
+  }
+
+  get httpVersionMajor(): number {
+    return 2;
+  }
+
+  get httpVersionMinor(): number {
+    return 0;
+  }
+
+  get httpVersion(): string {
+    return '2.0';
+  }
+
+  get socket(): object | undefined {
+    const stream = this[kStream];
+    const proxySocket = stream[kProxySocket];
+    if (proxySocket === null)
+      return stream[kProxySocket] = new Proxy(stream, proxySocketHandler);
+    return proxySocket;
+  }
+
+  get connection(): object | undefined {
     return this.socket;
   }
 
+  _read(nread: number): void {
+    const state = this[kState];
+    assert(!state.closed);
+    if (!state.didRead) {
+      state.didRead = true;
+      this[kStream].on('data', onStreamData);
+    } else {
+      process.nextTick(resumeStream, this[kStream]);
+    }
+  }
+
+  get method(): unknown {
+    return this[kHeaders][HTTP2_HEADER_METHOD];
+  }
+
+  set method(method: string) {
+    validateString(method, 'method');
+    if (method.trim() === '')
+      throw new ERR_INVALID_ARG_VALUE('method', method);
+
+    this[kHeaders][HTTP2_HEADER_METHOD] = method;
+  }
+
+  get authority(): unknown {
+    return getAuthority(this[kHeaders]);
+  }
+
+  get scheme(): unknown {
+    return this[kHeaders][HTTP2_HEADER_SCHEME];
+  }
+
+  get url(): unknown {
+    return this[kHeaders][HTTP2_HEADER_PATH];
+  }
+
+  set url(url: unknown) {
+    this[kHeaders][HTTP2_HEADER_PATH] = url;
+  }
+
   setTimeout(msecs: number, callback?: () => void): this {
-    if (this.destroyed || this.#stream.destroyed || this.#stream.writableEndedLocal) return this;
-    if (this.#timeout !== undefined) clearTimeout(this.#timeout);
-    if (callback) this.once('timeout', callback);
-    this.#timeout = setTimeout(() => {
-      this.#timeout = undefined;
-      this.emit('timeout');
-    }, msecs);
-    this.#timeout.unref();
+    if (!this[kState].closed)
+      this[kStream].setTimeout(msecs, callback);
     return this;
   }
-
-  _read(): void {}
 }
 
-export class Http2ServerResponse extends EventEmitter {
-  statusCode = 200;
-  sendDate = true;
-  headersSent = false;
-  req: Http2ServerRequest | null = null;
-  #stream: CompatStream;
-  #headers = new SafeMap<string, string | string[]>();
-  #trailers: Array<[string, string]> = [];
-  #finished = false;
-  #destroyed = false;
-  #closed = false;
-  #timeout: VelaTimeout | undefined;
+function onStreamTrailersReady(this: CompatStream): void {
+  this.sendTrailers(this[kResponse]![kTrailers]);
+}
 
-  constructor(stream: CompatStream) {
-    super();
-    this.#stream = stream;
-    stream.on('close', () => {
-      if (this.#closed) return;
-      this.#closed = true;
-      this.emit('finish');
-      this.emit('close');
-    });
+function onStreamCloseResponse(this: CompatStream): void {
+  const res = this[kResponse];
+
+  if (res === undefined)
+    return;
+
+  const state = res[kState];
+
+  if (this.headRequest !== state.headRequest)
+    return;
+
+  state.closed = true;
+
+  this[kProxySocket] = null;
+
+  this.removeListener('wantTrailers', onStreamTrailersReady);
+  this[kResponse] = undefined;
+
+  res.emit('finish');
+  res.emit('close');
+}
+
+class Http2ServerResponse extends Stream {
+  declare [kState]: ResponseState;
+  declare [kHeaders]: HeaderMap;
+  declare [kTrailers]: HeaderMap;
+  declare [kStream]: CompatStream;
+  declare writable: boolean;
+  declare req: Http2ServerRequest | null | undefined;
+
+  constructor(stream: CompatStream, options?: object) {
+    super(options);
+    this[kState] = {
+      closed: false,
+      ending: false,
+      destroyed: false,
+      headRequest: false,
+      sendDate: true,
+      statusCode: HTTP_STATUS_OK,
+    };
+    this[kHeaders] = { __proto__: null };
+    this[kTrailers] = { __proto__: null };
+    this[kStream] = stream;
+    stream[kProxySocket] = null;
+    stream[kResponse] = this;
+    this.writable = true;
+    this.req = stream[kRequest];
+    stream.on('drain', onStreamDrain);
+    stream.on('aborted', onStreamAbortedResponse);
+    stream.on('close', onStreamCloseResponse);
+    stream.on('wantTrailers', onStreamTrailersReady);
+    stream.on('timeout', onStreamTimeoutResponse);
   }
 
-  get socket(): NetSocket | undefined {
-    if (this.#closed) return undefined;
-    return this.#stream.session.socket;
+  // User land modules such as finalhandler just check truthiness of this
+  // but if someone is actually trying to use this for more than that
+  // then we simply can't support such use cases
+  get _header(): boolean {
+    return this.headersSent;
   }
 
-  get connection(): NetSocket | undefined {
+  get writableEnded(): boolean {
+    const state = this[kState];
+    return state.ending;
+  }
+
+  get finished(): boolean {
+    const state = this[kState];
+    return state.ending;
+  }
+
+  get socket(): object | undefined {
+    // This is compatible with http1 which removes socket reference
+    // only from ServerResponse but not IncomingMessage
+    if (this[kState].closed)
+      return undefined;
+
+    const stream = this[kStream];
+    const proxySocket = stream[kProxySocket];
+    if (proxySocket === null)
+      return stream[kProxySocket] = new Proxy(stream, proxySocketHandler);
+    return proxySocket;
+  }
+
+  get connection(): object | undefined {
     return this.socket;
   }
 
   get stream(): CompatStream {
-    return this.#stream;
+    return this[kStream];
   }
 
-  get writableEnded(): boolean {
-    return this.#finished;
+  get headersSent(): boolean {
+    return this[kStream].headersSent;
   }
 
-  get finished(): boolean {
-    return this.#finished;
+  get sendDate(): boolean {
+    return this[kState].sendDate;
   }
 
-  createPushResponse(
-    headers: HeaderObject,
-    callback?: (err: Error | null, response?: Http2ServerResponse) => void,
-  ): void {
-    if (typeof callback !== 'function') {
-      throw new ERR_INVALID_ARG_TYPE('callback', 'function', callback);
+  set sendDate(bool: unknown) {
+    this[kState].sendDate = Boolean(bool);
+  }
+
+  get statusCode(): number {
+    return this[kState].statusCode;
+  }
+
+  get writableCorked(): number {
+    return this[kStream].writableCorked;
+  }
+
+  get writableHighWaterMark(): number {
+    return this[kStream].writableHighWaterMark;
+  }
+
+  get writableObjectMode(): boolean {
+    return this[kStream].writableObjectMode;
+  }
+
+  get writableFinished(): boolean {
+    return this[kStream].writableFinished;
+  }
+
+  get writableLength(): number {
+    return this[kStream].writableLength;
+  }
+
+  get writableNeedDrain(): boolean {
+    return this[kStream].writableNeedDrain;
+  }
+
+  set statusCode(code: number) {
+    code |= 0;
+    if (code >= 100 && code < 200)
+      throw new ERR_HTTP2_INFO_STATUS_NOT_ALLOWED();
+    if (code < 100 || code > 599)
+      throw new ERR_HTTP2_STATUS_INVALID(code);
+    this[kState].statusCode = code;
+  }
+
+  setTrailer(name: string, value: unknown): void {
+    validateString(name, 'name');
+    name = name.trim().toLowerCase();
+    assertValidHeader(name, value);
+    this[kTrailers][name] = value;
+  }
+
+  addTrailers(headers: Record<string, unknown>): void {
+    const keys = ObjectKeys(headers);
+    let key = '';
+    for (let i = 0; i < keys.length; i++) {
+      key = keys[i];
+      this.setTrailer(key, headers[key]);
     }
-    if (this.#closed || this.#stream.destroyed) {
-      process.nextTick(callback, coded(Error, 'ERR_HTTP2_INVALID_STREAM', 'The stream has been destroyed'));
-      return;
-    }
-    const push = this.#stream.pushStream;
-    if (push === undefined) {
-      process.nextTick(callback, coded(Error, 'ERR_HTTP2_INVALID_STREAM', 'The stream has been destroyed'));
-      return;
-    }
-    push.call(this.#stream, headers, {}, (err, pushed) => {
-      if (err) {
-        callback(err);
-        return;
-      }
-      if (pushed === undefined) {
-        callback(coded(Error, 'ERR_HTTP2_INVALID_STREAM', 'The stream has been destroyed'));
-        return;
-      }
-      callback(null, new Http2ServerResponse(pushed));
-    });
   }
 
-  #sent(): void {
-    if (this.headersSent) {
-      throw coded(Error, 'ERR_HTTP2_HEADERS_SENT', 'Response has already been initiated.');
-    }
-  }
-
-  setHeader(name?: string, value?: unknown): void {
-    this.#sent();
-    const key = headerName(name);
-    if (value === undefined || value === null || typeof value === 'boolean') {
-      throw coded(TypeError, 'ERR_HTTP2_INVALID_HEADER_VALUE', `Invalid value "${String(value)}" for header "${key}"`);
-    }
-    if (ArrayIsArray(value)) {
-      const copy: string[] = [];
-      for (let i = 0; i < value.length; i++) ArrayPrototypePush(copy, String(value[i]));
-      this.#headers.set(key, copy);
-      return;
-    }
-    this.#headers.set(key, String(value));
-  }
-
-  appendHeader(name?: string, value?: unknown): void {
-    this.#sent();
-    const key = headerName(name);
-    if (value === undefined || value === null) {
-      throw coded(TypeError, 'ERR_HTTP2_INVALID_HEADER_VALUE', `Invalid value "${String(value)}" for header "${key}"`);
-    }
-    const prev = this.#headers.get(key);
-    const next = String(value);
-    if (prev === undefined) this.#headers.set(key, next);
-    else if (ArrayIsArray(prev)) ArrayPrototypePush(prev, next);
-    else this.#headers.set(key, [prev, next]);
-  }
-
-  getHeader(name?: string): string | string[] | undefined {
-    return this.#headers.get(headerName(name));
-  }
-
-  hasHeader(name?: string): boolean {
-    return this.#headers.has(headerName(name));
-  }
-
-  removeHeader(name?: string): void {
-    this.#sent();
-    const key = headerName(name);
-    if (key === 'date') this.sendDate = false;
-    this.#headers.delete(key);
-  }
-
-  writeHead(statusCode: number, statusMessage?: string | HeaderObject, headers?: HeaderObject): this {
-    this.#sent();
-    this.statusCode = statusCode;
-    let fields = headers;
-    if (statusMessage !== undefined && typeof statusMessage !== 'string') fields = statusMessage;
-    if (fields !== undefined) {
-      const keys = ObjectKeys(fields);
-      for (let i = 0; i < keys.length; i++) this.setHeader(keys[i], fields[keys[i]]);
-    }
-    this.#emitHeaders(false);
-    return this;
+  getHeader(name: string): unknown {
+    validateString(name, 'name');
+    name = name.trim().toLowerCase();
+    return this[kHeaders][name];
   }
 
   getHeaderNames(): string[] {
-    return Array.from(this.#headers.keys());
+    return ObjectKeys(this[kHeaders]);
   }
 
-  getHeaders(): HeaderObject {
-    const out: HeaderObject = ObjectCreate(null);
-    for (const [key, value] of this.#headers) out[key] = value;
-    return out;
-  }
-
-  #emitHeaders(end: boolean): void {
-    if (this.#stream.headRequest || this.#stream.writableEndedLocal) end = true;
-    const names: string[] = [':status'];
-    const values: string[] = [String(this.statusCode)];
-    if (this.sendDate && !this.#headers.has('date')) {
-      ArrayPrototypePush(names, 'date');
-      ArrayPrototypePush(values, new Date().toUTCString());
+  getHeaders(): HeaderMap {
+    const headers: HeaderMap = { __proto__: null };
+    const source = this[kHeaders];
+    const keys = ObjectKeys(source);
+    for (let index = 0; index < keys.length; index++) {
+      const key = keys[index];
+      headers[key] = source[key];
     }
-    for (const [key, value] of this.#headers) {
-      if (ArrayIsArray(value)) {
-        for (let i = 0; i < value.length; i++) {
-          ArrayPrototypePush(names, key);
-          ArrayPrototypePush(values, value[i]);
+    return headers;
+  }
+
+  hasHeader(name: string): boolean {
+    validateString(name, 'name');
+    name = name.trim().toLowerCase();
+    return ObjectHasOwn(this[kHeaders], name);
+  }
+
+  removeHeader(name: string): void {
+    validateString(name, 'name');
+    if (this[kStream].headersSent)
+      throw new ERR_HTTP2_HEADERS_SENT();
+
+    name = name.trim().toLowerCase();
+
+    if (name === 'date') {
+      this[kState].sendDate = false;
+
+      return;
+    }
+
+    delete this[kHeaders][name];
+  }
+
+  setHeader(name: string, value: unknown): void {
+    validateString(name, 'name');
+    if (this[kStream].headersSent)
+      throw new ERR_HTTP2_HEADERS_SENT();
+
+    this[kSetHeader](name, value);
+  }
+
+  [kSetHeader](name: string, value: unknown): void {
+    name = name.trim().toLowerCase();
+    assertValidHeader(name, value);
+
+    if (!isConnectionHeaderAllowed(name, value)) {
+      return;
+    }
+
+    if (name[0] === ':')
+      assertValidPseudoHeader(name);
+    else if (!checkIsHttpToken(name))
+      this.destroy(new ERR_INVALID_HTTP_TOKEN('Header name', name));
+
+    this[kHeaders][name] = value;
+  }
+
+  appendHeader(name: string, value: unknown): void {
+    validateString(name, 'name');
+    if (this[kStream].headersSent)
+      throw new ERR_HTTP2_HEADERS_SENT();
+
+    this[kAppendHeader](name, value);
+  }
+
+  [kAppendHeader](name: string, value: unknown): void {
+    name = name.trim().toLowerCase();
+    assertValidHeader(name, value);
+
+    if (!isConnectionHeaderAllowed(name, value)) {
+      return;
+    }
+
+    if (name[0] === ':')
+      assertValidPseudoHeader(name);
+    else if (!checkIsHttpToken(name))
+      this.destroy(new ERR_INVALID_HTTP_TOKEN('Header name', name));
+
+    // Handle various possible cases the same as OutgoingMessage.appendHeader:
+    const headers = this[kHeaders];
+    if (headers === null || !headers[name]) {
+      return this.setHeader(name, value);
+    }
+
+    if (!ArrayIsArray(headers[name])) {
+      headers[name] = [headers[name]];
+    }
+
+    const existingValues = headers[name] as unknown[];
+    if (ArrayIsArray(value)) {
+      for (let i = 0, length = value.length; i < length; i++) {
+        existingValues.push(value[i]);
+      }
+    } else {
+      existingValues.push(value);
+    }
+  }
+
+  get statusMessage(): string {
+    statusMessageWarn();
+
+    return '';
+  }
+
+  set statusMessage(msg: string) {
+    statusMessageWarn();
+  }
+
+  flushHeaders(): void {
+    const state = this[kState];
+    if (!state.closed && !this[kStream].headersSent)
+      this.writeHead(state.statusCode);
+  }
+
+  writeHead(statusCode: number, statusMessage?: unknown, headers?: unknown): this {
+    const state = this[kState];
+
+    if (state.closed || this.stream.destroyed || this.stream.closed)
+      return this;
+    if (this[kStream].headersSent)
+      throw new ERR_HTTP2_HEADERS_SENT();
+
+    if (typeof statusMessage === 'string')
+      statusMessageWarn();
+
+    if (headers === undefined && typeof statusMessage === 'object')
+      headers = statusMessage;
+
+    let i: number;
+    if (ArrayIsArray(headers)) {
+      if (this[kHeaders]) {
+        // Headers in obj should override previous headers but still
+        // allow explicit duplicates. To do so, we first remove any
+        // existing conflicts, then use appendHeader. This is the
+        // slow path, which only applies when you use setHeader and
+        // then pass headers in writeHead too.
+
+        // We need to handle both the tuple and flat array formats, just
+        // like the logic further below.
+        if (headers.length && ArrayIsArray(headers[0])) {
+          for (let n = 0; n < headers.length; n += 1) {
+            const key = headers[n + 0][0];
+            this.removeHeader(key);
+          }
+        } else {
+          for (let n = 0; n < headers.length; n += 2) {
+            const key = headers[n + 0];
+            this.removeHeader(key);
+          }
+        }
+      }
+
+      // Append all the headers provided in the array:
+      if (headers.length && ArrayIsArray(headers[0])) {
+        for (i = 0; i < headers.length; i++) {
+          const header = headers[i];
+          this[kAppendHeader](header[0], header[1]);
         }
       } else {
-        ArrayPrototypePush(names, key);
-        ArrayPrototypePush(values, value);
+        if (headers.length % 2 !== 0) {
+          throw new ERR_INVALID_ARG_VALUE('headers', headers);
+        }
+
+        for (i = 0; i < headers.length; i += 2) {
+          this[kAppendHeader](headers[i], headers[i + 1]);
+        }
+      }
+    } else if (typeof headers === 'object') {
+      const keys = ObjectKeys(headers!);
+      let key = '';
+      for (i = 0; i < keys.length; i++) {
+        key = keys[i];
+        this[kSetHeader](key, (headers as HeaderMap)[key]);
       }
     }
-    this.#stream.session.sendHeaders(this.#stream.id, names, values, end);
-    this.#stream.headersSent = true;
-    if (end) this.#stream.writableEndedLocal = true;
-    this.headersSent = true;
+
+    state.statusCode = statusCode;
+    this[kBeginSend]();
+
+    return this;
   }
 
-  write(
-    chunk: string | Buffer,
-    encoding?: string | ((err?: Error | null) => void),
-    cb?: (err?: Error | null) => void,
-  ): boolean {
+  cork(): void {
+    this[kStream].cork();
+  }
+
+  uncork(): void {
+    this[kStream].uncork();
+  }
+
+  write(chunk: unknown, encoding?: string | Fail | null, cb?: Fail): boolean {
+    const state = this[kState];
+
     if (typeof encoding === 'function') {
       cb = encoding;
       encoding = 'utf8';
     }
+
     let err: Error | undefined;
-    if (this.#finished) err = new ERR_STREAM_WRITE_AFTER_END();
-    else if (this.#closed) err = new ERR_HTTP2_INVALID_STREAM();
-    else if (this.#destroyed) return false;
-    else if (this.#stream.destroyed) err = new ERR_HTTP2_INVALID_STREAM();
-    if (err !== undefined) {
-      if (typeof cb === 'function') {
-        // A socket read completes after nextTick. The test destroys the client
-        // in this callback, and a read that finishes after destroy is dropped.
-        setTimeout(cb, 0, err);
-      }
+    if (state.ending) {
+      err = new ERR_STREAM_WRITE_AFTER_END();
+    } else if (state.closed) {
+      err = new ERR_HTTP2_INVALID_STREAM();
+    } else if (state.destroyed) {
+      return false;
+    }
+
+    if (err) {
+      if (typeof cb === 'function')
+        process.nextTick(cb, err);
       this.destroy(err);
       return false;
     }
-    if (!this.#stream.headRequest) {
-      const buf = typeof chunk === 'string' ? Buffer.from(chunk, encoding ?? 'utf8') : chunk;
-      if (!this.headersSent) this.#emitHeaders(false);
-      this.#stream.session.sendData(this.#stream.id, buf, false);
-    }
-    if (typeof cb === 'function') process.nextTick(cb);
-    return true;
+
+    const stream = this[kStream];
+    if (!stream.headersSent)
+      this.writeHead(state.statusCode);
+    return stream.write(chunk, encoding, cb);
   }
 
-  end(
-    chunk?: string | Buffer | (() => void) | null,
-    encoding?: string | (() => void),
-    cb?: () => void,
-  ): this {
+  end(chunk?: unknown, encoding?: string | Fail | null, cb?: Fail): this {
+    const stream = this[kStream];
+    const state = this[kState];
+
     if (typeof chunk === 'function') {
-      cb = chunk;
+      cb = chunk as Fail;
       chunk = null;
     } else if (typeof encoding === 'function') {
       cb = encoding;
       encoding = 'utf8';
     }
-    if (this.#closed || this.#finished) {
-      if (typeof cb === 'function') process.nextTick(cb);
+
+    if ((state.closed || state.ending) &&
+        state.headRequest === stream.headRequest) {
+      if (typeof cb === 'function') {
+        process.nextTick(cb);
+      }
       return this;
     }
-    if (typeof chunk === 'string' || Buffer.isBuffer(chunk)) {
-      this.write(chunk, typeof encoding === 'string' ? encoding : 'utf8');
-    }
-    this.#finished = true;
+
+    if (chunk !== null && chunk !== undefined)
+      this.write(chunk, encoding);
+
+    state.headRequest = stream.headRequest;
+    state.ending = true;
+
     if (typeof cb === 'function') {
-      if (this.#stream.writableEnded) this.once('finish', cb);
-      else this.#stream.once('finish', cb);
+      if (stream.writableEnded)
+        this.once('finish', cb);
+      else
+        stream.once('finish', cb);
     }
-    const trailers = this.#trailers.length > 0;
-    if (!this.headersSent) {
-      this.#emitHeaders(!trailers);
-    } else if (!trailers && !this.#stream.endStreamSent) {
-      this.#stream.session.sendData(this.#stream.id, Buffer.alloc(0), true);
+
+    if (!stream.headersSent)
+      this.writeHead(this[kState].statusCode);
+
+    if (this[kState].closed || stream.destroyed)
+      onStreamCloseResponse.call(stream);
+    else
+      stream.end();
+
+    return this;
+  }
+
+  destroy(err?: Error | null): void {
+    if (this[kState].destroyed)
+      return;
+
+    this[kState].destroyed = true;
+    this[kStream].destroy(err);
+  }
+
+  setTimeout(msecs: number, callback?: () => void): void {
+    if (this[kState].closed)
+      return;
+    this[kStream].setTimeout(msecs, callback);
+  }
+
+  createPushResponse(headers: HeaderMap, callback: (error: Error | null, response?: Http2ServerResponse) => void): void {
+    validateFunction(callback, 'callback');
+    if (this[kState].closed) {
+      process.nextTick(callback, new ERR_HTTP2_INVALID_STREAM());
+      return;
     }
-    if (trailers) {
-      const names: string[] = [];
-      const values: string[] = [];
-      for (let i = 0; i < this.#trailers.length; i++) {
-        ArrayPrototypePush(names, this.#trailers[i][0]);
-        ArrayPrototypePush(values, this.#trailers[i][1]);
+    this[kStream].pushStream(headers, {}, (err, stream, headers, options) => {
+      if (err) {
+        callback(err);
+        return;
       }
-      this.#stream.session.sendHeaders(this.#stream.id, names, values, true);
+      callback(null, new Http2ServerResponse(stream!));
+    });
+  }
+
+  [kBeginSend](): void {
+    const state = this[kState];
+    const headers = this[kHeaders];
+    headers[HTTP2_HEADER_STATUS] = state.statusCode;
+    const options = {
+      endStream: state.ending,
+      waitForTrailers: true,
+      sendDate: state.sendDate,
+    };
+    this[kStream].respond(headers, options);
+  }
+
+  writeInformation(statusCode: number, headers?: HeaderMap | null): boolean {
+    if (typeof statusCode !== 'number' ||
+        statusCode < 100 || statusCode > 199) {
+      throw new ERR_HTTP2_STATUS_INVALID(statusCode);
     }
-    this.#stream.writableEndedLocal = true;
-    this.headersSent = true;
-    if (this.#timeout !== undefined) clearTimeout(this.#timeout);
-    if (!this.#stream.writableEnded) this.#stream.end();
-    return this;
-  }
-
-  setTimeout(msecs: number, callback?: () => void): this {
-    if (this.#finished || this.#destroyed || this.#stream.destroyed) return this;
-    if (this.#timeout !== undefined) clearTimeout(this.#timeout);
-    if (callback) this.once('timeout', callback);
-    this.#timeout = setTimeout(() => {
-      this.#timeout = undefined;
-      this.emit('timeout');
-    }, msecs);
-    this.#timeout.unref();
-    return this;
-  }
-
-  addTrailers(headers: HeaderObject): void {
-    const keys = ObjectKeys(headers);
-    for (let i = 0; i < keys.length; i++) this.setTrailer(keys[i], headers[keys[i]]);
-  }
-
-  setTrailer(name?: string, value?: unknown): void {
-    const key = headerName(name);
-    if (value === undefined || value === null || typeof value === 'boolean') {
-      throw coded(TypeError, 'ERR_HTTP2_INVALID_HEADER_VALUE', `Invalid value "${String(value)}" for header "${key}"`);
+    if (statusCode === 101) {
+      throw new ERR_HTTP2_STATUS_INVALID(statusCode);
     }
-    ArrayPrototypePush(this.#trailers, [key, String(value)]);
-  }
 
-  writeEarlyHints(hints: HeaderObject): void {
-    if (hints === null || typeof hints !== 'object' || ArrayIsArray(hints)) {
-      throw new ERR_INVALID_ARG_TYPE('hints', 'Object', hints);
-    }
-    const link = hints['link'];
-    if (ArrayIsArray(link) && link.length === 0) return;
-    const names: string[] = [':status'];
-    const values: string[] = ['103'];
-    const keys = ObjectKeys(hints);
-    for (let i = 0; i < keys.length; i++) {
-      const value = hints[keys[i]];
-      if (ArrayIsArray(value)) {
-        if (value.length === 0) continue;
-        ArrayPrototypePush(names, keys[i].toLowerCase());
-        ArrayPrototypePush(values, value.join(', '));
-      } else if (value !== undefined) {
-        ArrayPrototypePush(names, keys[i].toLowerCase());
-        ArrayPrototypePush(values, String(value));
+    const stream = this[kStream];
+
+    if (stream.headersSent || this[kState].closed)
+      return false;
+
+    const outHeaders: HeaderMap = { __proto__: null };
+    if (headers !== undefined && headers !== null) {
+      validateObject(headers, 'headers');
+      const keys = ObjectKeys(headers);
+      for (let i = 0; i < keys.length; i++) {
+        outHeaders[keys[i]] = headers[keys[i]];
       }
     }
-    this.#stream.session.sendHeaders(this.#stream.id, names, values, false);
+    outHeaders[HTTP2_HEADER_STATUS] = statusCode;
+
+    stream.additionalHeaders(outHeaders);
+    return true;
   }
 
-  destroy(err?: Error | string): this {
-    if (this.#destroyed) return this;
-    this.#destroyed = true;
-    if (this.#timeout !== undefined) clearTimeout(this.#timeout);
-    // close() already sent the RST. A second RST, especially an error code,
-    // arrives before the peer delivers 'end' and turns a clean close into a
-    // stream error.
-    if (this.#closed || this.#stream.destroyed) return this;
-    const code = err !== undefined ? NGHTTP2_INTERNAL_ERROR : NGHTTP2_NO_ERROR;
-    this.#stream.session.rst(this.#stream.id, code);
-    this.#stream.writableEndedLocal = true;
-    this.#stream.destroy();
-    return this;
+  // TODO doesn't support callbacks
+  writeContinue(): boolean {
+    return this.writeInformation(HTTP_STATUS_CONTINUE);
+  }
+
+  writeEarlyHints(hints: Record<string, unknown>): boolean {
+    validateObject(hints, 'hints');
+
+    const headers: HeaderMap = { __proto__: null };
+
+    const linkHeaderValue = validateLinkHeaderValue(hints.link);
+
+    for (const key of ObjectKeys(hints)) {
+      if (key !== 'link') {
+        const name = key.trim().toLowerCase();
+        assertValidHeader(name, hints[key]);
+        if (!checkIsHttpToken(name))
+          throw new ERR_INVALID_HTTP_TOKEN('Header name', name);
+        headers[name] = hints[key];
+      }
+    }
+
+    if (linkHeaderValue.length === 0) {
+      return false;
+    }
+
+    headers.Link = linkHeaderValue;
+
+    return this.writeInformation(HTTP_STATUS_EARLY_HINTS, headers);
   }
 }
 
-const compat = { Http2ServerRequest, Http2ServerResponse };
-export default compat;
-export { compat as 'module.exports' };
+function onServerStream(
+  this: CompatServer,
+  ServerRequest: typeof Http2ServerRequest,
+  ServerResponse: typeof Http2ServerResponse,
+  stream: CompatStream,
+  headers: HeaderMap,
+  flags: number,
+  rawHeaders: string[],
+): void {
+  const server = this;
+  const request = new ServerRequest(stream, headers, undefined, rawHeaders);
+  const response = new ServerResponse(stream);
+
+  // Check for the CONNECT method
+  const method = headers[HTTP2_HEADER_METHOD];
+  if (method === 'CONNECT') {
+    if (!server.emit('connect', request, response)) {
+      response.statusCode = HTTP_STATUS_METHOD_NOT_ALLOWED;
+      response.end();
+    }
+    return;
+  }
+
+  // Check for Expectations
+  if (headers.expect !== undefined) {
+    if (headers.expect === '100-continue') {
+      if (server.listenerCount('checkContinue')) {
+        server.emit('checkContinue', request, response);
+      } else {
+        response.writeContinue();
+        server.emit('request', request, response);
+      }
+    } else if (server.listenerCount('checkExpectation')) {
+      server.emit('checkExpectation', request, response);
+    } else {
+      response.statusCode = HTTP_STATUS_EXPECTATION_FAILED;
+      response.end();
+    }
+    return;
+  }
+
+  server.emit('request', request, response);
+}
+
+export {
+  onServerStream,
+  Http2ServerRequest,
+  Http2ServerResponse,
+};

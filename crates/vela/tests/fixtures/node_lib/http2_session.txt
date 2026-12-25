@@ -1,0 +1,88 @@
+compat
+  request POST /compat 2.0 example.org http
+  body given true {}
+  hints true
+  ended true true
+  finish
+  close
+server
+  remoteSettings true 65535
+  stream {":path":"/core",":authority":"example.org",":method":"GET",":scheme":"http"} true
+  pushed null 2
+  refused ERR_HTTP2_STREAM_ERROR
+  ping 12345678
+  remoteSettings false 100000
+  goaway 0 2 undefined
+  goaway 0 2 bye
+  goaway 0 2 undefined
+  session close
+client
+  remote 50 h2c false 1
+  localSettings
+  /compat
+    headers {":status":103,"link":"</style.css>; rel=preload"}
+    response 4 {":status":201,"x-one":"a, b, c","x-two":"2"} 
+    trailers {"x-end":"yes"}
+    end 9
+    close 0 1 part rest
+  push /pushed 4
+  push response {":status":200,"x-pushed":"1"}
+  push data pushed body
+  /core
+    headers {":status":103,"x-info":"i"}
+    response 4 {":status":200,"x-core":"yes","cookie":"a=1; b=2","x-secret":"s"} cookie,cookie,x-secret
+    trailers {"x-trailer":"t"}
+    end 9
+    close 0 1 core body
+  /file
+    response 4 {":status":200,"x-file":"1","x-size":"933","content-length":"20"} 
+    end 20
+    close 0 3 What a stream still 
+  /fd
+    response 4 {":status":200,"x-fd":"1"} 
+    end 933
+    close 0 5 933
+  /nofile
+    response 4 {":status":404} 
+    end 6
+    close 0 7 ENOENT
+  /big
+    response 4 {":status":200} 
+    end 300000
+    close 0 9 300000
+  /refuse
+    error ERR_HTTP2_STREAM_ERROR Stream closed with error code NGHTTP2_REFUSED_STREAM
+    close 7 11 
+  /abort
+    error ABORT_ERR The operation was aborted
+    close 8 undefined 
+  pong null number 12345678
+  acknowledged null 100000 false
+  localSettings
+  session close
+calls
+  settings RangeError ERR_HTTP2_INVALID_SETTING_VALUE Invalid value for setting "initialWindowSize": -1
+  ping RangeError ERR_HTTP2_PING_LENGTH HTTP2 ping payload must be 8 bytes
+  setHeader pseudo TypeError ERR_HTTP2_PSEUDOHEADER_NOT_ALLOWED Cannot set HTTP/2 pseudo-headers
+  setHeader undefined TypeError ERR_HTTP2_INVALID_HEADER_VALUE Invalid value "undefined" for header "a"
+  statusCode RangeError ERR_HTTP2_STATUS_INVALID Invalid status code: 700
+  writeInformation RangeError ERR_HTTP2_STATUS_INVALID Invalid status code: 101
+  setHeader sent Error ERR_HTTP2_HEADERS_SENT Response has already been initiated.
+  respond twice Error ERR_HTTP2_HEADERS_SENT Response has already been initiated.
+  info late Error ERR_HTTP2_HEADERS_AFTER_RESPOND Cannot specify additional headers after response initiated
+  nested push Error ERR_HTTP2_NESTED_PUSH A push stream cannot initiate another push stream.
+  trailers twice Error ERR_HTTP2_TRAILERS_ALREADY_SENT Trailing headers have already been sent
+  connection header TypeError ERR_HTTP2_INVALID_CONNECTION_HEADERS HTTP/1 Connection specific headers are forbidden: "connection"
+  two paths TypeError ERR_HTTP2_HEADER_SINGLE_VALUE Header field ":path" must only have a single value
+  unknown pseudo TypeError ERR_HTTP2_INVALID_PSEUDOHEADER ":nothing" is an invalid pseudoheader or is used incorrectly
+  socket Error ERR_HTTP2_NO_SOCKET_MANIPULATION HTTP/2 sockets should not be directly manipulated (e.g. read and written)
+  goaway closed ok
+  ping destroyed Error ERR_HTTP2_INVALID_SESSION The session has been destroyed
+000100000001000200000000270f00000005
+{
+  headerTableSize: 1,
+  enablePush: false,
+  maxFrameSize: 16384,
+  customSettings: { '10000': 10 }
+}
+connect,constants,createServer,createSecureServer,getDefaultSettings,getPackedSettings,getUnpackedSettings,performServerHandshake,sensitiveHeaders,Http2ServerRequest,Http2ServerResponse

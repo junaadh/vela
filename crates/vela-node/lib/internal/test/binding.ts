@@ -7,14 +7,13 @@ import fsBinding from 'vela:node/fs_binding';
 import * as fsEventWrap from 'vela:node/fs_event_wrap';
 import cares from 'vela:node/cares_wrap';
 import udpWrap from 'vela:node/udp_wrap';
-import { constants as http2Constants, Http2Session, Http2Stream } from 'node:internal/http2/core';
-import { nghttp2ErrorString } from 'node:internal/http2/util';
 import pipeWrap from 'vela:node/pipe_wrap';
 import processWrap, { spawnSyncBinding } from 'vela:node/process_wrap';
 import tcpWrap from 'vela:node/tcp_wrap';
 import { osBinding } from 'node:os';
 import * as bufferBinding from 'vela:node/buffer_binding';
 import { jsStreamBinding } from 'vela:node/js_stream';
+import { http2Binding } from 'vela:node/http2';
 import { httpParser } from 'vela:node/http_parser';
 import { streamWrap } from 'vela:node/stream_wrap';
 import * as performanceBinding from 'vela:node/performance_binding';
@@ -33,8 +32,6 @@ process.emitWarning(
   'These APIs are for internal testing only. Do not use them.',
   'internal/test/binding',
 );
-
-const http2Binding = { Http2Session, Http2Stream, constants: http2Constants, nghttp2ErrorString };
 
 let uv: object | undefined;
 

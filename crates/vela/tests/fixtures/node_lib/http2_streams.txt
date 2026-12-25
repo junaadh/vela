@@ -1,0 +1,26 @@
+plain [ 'data one', 'response 200', 'data three', 'end', 'close 0' ]
+client writes 24,9,9,16393,3650,9,4
+server writes 9,9,10,9,3,9,5
+aligned [ 'data one', 'response 200', 'data three', 'end', 'close 0' ]
+client writes 24,9,9,16393,3650,9,1,4,2
+server writes 9,9,16,9,1,3,3,9,1,5,1
+long request
+  frameError 1,6,1
+  error Stream closed with error code NGHTTP2_REFUSED_STREAM
+  close 7
+long push
+  server frameError 5,6,1
+  pushed error Stream closed with error code NGHTTP2_INTERNAL_ERROR
+  pushed close 2
+  response 200
+  close 0
+origin
+  TypeError ERR_INVALID_URL Invalid URL undefined
+  origin https://example.org/a
+  TypeError ERR_HTTP2_INVALID_ORIGIN HTTP/2 ORIGIN frames require a valid origin undefined
+  response 200
+  close 0
+throws
+  response 200
+  close 0
+[ 'in response', 'in data', 'in end' ]

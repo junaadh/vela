@@ -1215,25 +1215,53 @@ declare module 'vela:node/wasm' {
   export function exceptionGet(target: object, tag: number, index: number): [same: boolean, value: unknown];
 }
 
-declare module 'vela:node/http2' {
-  export function http2Open(server: boolean): number;
-  export function http2Preface(id: number, settings: Uint8Array): Uint8Array;
-  export function http2Feed(id: number, data: Uint8Array): string;
-  export function http2Request(id: number, names: string[], values: string[], end: boolean): string;
-  export function http2Push(id: number, parent: number, names: string[], values: string[]): string;
-  export function http2Respond(
-    id: number,
-    stream: number,
-    names: string[],
-    values: string[],
-    end: boolean,
-  ): string;
-  export function http2Data(id: number, stream: number, data: Uint8Array, end: boolean): string;
-  export function http2Ping(id: number, payload: Uint8Array): string;
-  export function http2Goaway(id: number): string;
-  export function http2Rst(id: number, stream: number, code: number): string;
-  export function http2Pending(id: number, stream: number): boolean;
-  export function http2Close(id: number): void;
+/** The connections of vela/http2.ts, by id (src/http2.rs): for one that is closed nothing happens. */
+declare module 'vela:node/nghttp2' {
+  export function create(server: boolean, options: Uint32Array, customSettings: Uint32Array): number;
+  export function close(id: number): void;
+  /**
+   * Goes on with `data` until there is an event, which `info` has: how far it was read, the event, three
+   * numbers about it, how many headers there are, and what is wanted next. The result has the rest of it.
+   */
+  export function receive(id: number, info: Uint32Array, data: Uint8Array): ArrayBuffer | string[] | undefined;
+  /** As `receive`, on the bytes the event loop read last. */
+  export function receiveRead(id: number, info: Uint32Array): ArrayBuffer | string[] | undefined;
+  /** Goes on with what is to be sent until there is an event. The last one comes with the bytes. */
+  export function send(id: number, info: Uint32Array): ArrayBuffer | undefined;
+  /** From now on `pieces` has where the pieces of those bytes end that nghttp2 gives one by one. */
+  export function cutPieces(id: number): void;
+  export function pieces(id: number): number[];
+  /** The streams whose writes are in those bytes, once for each write. */
+  export function finished(id: number): number[];
+  /** Whether it wants to read (1) and to write (2). */
+  export function wants(id: number): number;
+  export function setClosing(id: number, closing: boolean): void;
+  export function request(id: number, headers: string, isEmpty: boolean, trailers: boolean): number;
+  export function respond(id: number, stream: number, headers: string, isEmpty: boolean, trailers: boolean): number;
+  export function inform(id: number, stream: number, headers: string): void;
+  export function sendTrailers(id: number, stream: number, headers: string): number;
+  export function push(id: number, stream: number, headers: string, isEmpty: boolean, trailers: boolean): number;
+  export function write(id: number, stream: number, data: Uint8Array, isLast: boolean): void;
+  export function endWrites(id: number, stream: number): void;
+  export function setReading(id: number, stream: number, reading: boolean): void;
+  export function reset(id: number, stream: number, code: number): void;
+  export function destroyStream(id: number, stream: number): void;
+  export function forgetStream(id: number, stream: number): void;
+  export function goaway(id: number, code: number, lastStream: number, data?: Uint8Array): void;
+  export function terminate(id: number, code: number): void;
+  export function settings(id: number, settings: Uint32Array): number;
+  export function packSettings(settings: Uint32Array): ArrayBuffer | undefined;
+  export function ping(id: number, payload: Uint8Array): void;
+  export function altsvc(id: number, stream: number, origin: string, value: string): void;
+  export function origin(id: number, origins: string): void;
+  export function setWindow(id: number, size: number): number;
+  export function setNextStream(id: number, stream: number): boolean;
+  export function state(id: number, state: Float64Array): void;
+  export function streamState(id: number, stream: number, state: Float64Array): void;
+  export function streamStats(id: number, stream: number, stats: Float64Array): void;
+  /** How many frames were received and sent. */
+  export function frames(id: number): number[];
+  export function readSettings(id: number, local: boolean, buffer: Uint32Array): void;
 }
 
 declare module 'vela:node/crypto' {
