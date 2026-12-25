@@ -1177,7 +1177,7 @@ impl swc_ecma_visit::Visit for Special {
 /// The early errors swc's script parser leaves out, in code parsed as a script or as
 /// CommonJS: those of strict code (a `"use strict"` directive does not make swc check
 /// them) and a few of sloppy code. The first, as its place and message.
-pub(crate) fn early_error(body: &[ast::ModuleItem], strict: bool) -> Option<(swc_common::Span, &'static str)> {
+pub(crate) fn early_error(body: &[ast::ModuleItem], strict: bool) -> Option<(swc_common::Span, std::borrow::Cow<'static, str>)> {
     use swc_ecma_visit::VisitWith;
     let mut check = EarlyErrors { strict, error: None };
     body.visit_with(&mut check);
@@ -1186,7 +1186,7 @@ pub(crate) fn early_error(body: &[ast::ModuleItem], strict: bool) -> Option<(swc
 
 struct EarlyErrors {
     strict: bool,
-    error: Option<(swc_common::Span, &'static str)>,
+    error: Option<(swc_common::Span, std::borrow::Cow<'static, str>)>,
 }
 
 /// Names strict code may not bind or assign.
@@ -1195,7 +1195,7 @@ fn restricted(name: &str) -> bool {
 }
 
 /// Words reserved in strict code only.
-fn strict_reserved(name: &str) -> bool {
+pub(crate) fn strict_reserved(name: &str) -> bool {
     matches!(
         name,
         "implements" | "interface" | "let" | "package" | "private" | "protected" | "public" | "static" | "yield"
@@ -1275,8 +1275,8 @@ fn starts_with_let_bracket(mut expression: &ast::Expr) -> bool {
 }
 
 impl EarlyErrors {
-    fn fail(&mut self, span: swc_common::Span, message: &'static str) {
-        self.error.get_or_insert((span, message));
+    fn fail(&mut self, span: swc_common::Span, message: impl Into<std::borrow::Cow<'static, str>>) {
+        self.error.get_or_insert_with(|| (span, message.into()));
     }
 
     /// A function's `name` and `params`, under its own strictness.
@@ -1289,14 +1289,38 @@ impl EarlyErrors {
         {
             self.fail(name.span, "Unexpected eval or arguments in strict mode");
         }
+        self.distinct(params);
+    }
+
+    fn distinct(&mut self, params: &[&ast::Pat]) {
         let mut seen = Vec::new();
-        for param in params {
-            for ident in crate::lint::pattern_names(param) {
-                if seen.contains(&ident.sym) {
-                    self.fail(ident.span, "Duplicate parameter name not allowed in this context");
-                }
-                seen.push(ident.sym.clone());
+        for ident in params.iter().flat_map(|param| crate::lint::pattern_names(param)) {
+            if seen.contains(&ident.sym) {
+                self.fail(ident.span, "Duplicate parameter name not allowed in this context");
             }
+            seen.push(ident.sym.clone());
+        }
+    }
+
+    /// A class may declare a private name once, or as one getter and one setter that are both
+    /// static or both not.
+    fn private_names(&mut self, class: &ast::Class) {
+        let mut seen: Vec<(&str, Option<(ast::MethodKind, bool)>)> = Vec::new();
+        for member in &class.body {
+            let (key, accessor) = match member {
+                ast::ClassMember::PrivateMethod(method) if method.kind != ast::MethodKind::Method => (&method.key, Some((method.kind, method.is_static))),
+                ast::ClassMember::PrivateMethod(method) => (&method.key, None),
+                ast::ClassMember::PrivateProp(prop) => (&prop.key, None),
+                _ => continue,
+            };
+            let clash = seen.iter().any(|(name, other)| {
+                *name == &*key.name
+                    && !matches!((other, &accessor), (Some((one, one_static)), Some((two, two_static))) if one != two && one_static == two_static)
+            });
+            if clash {
+                self.fail(key.span, format!("Identifier '#{}' has already been declared", key.name));
+            }
+            seen.push((&*key.name, accessor));
         }
     }
 
@@ -1326,12 +1350,14 @@ impl swc_ecma_visit::Visit for EarlyErrors {
         }
         let params: Vec<_> = arrow.params.iter().collect();
         self.names(None, &params);
+        self.distinct(&params);
         arrow.visit_children_with(self);
         self.strict = outer;
     }
     fn visit_class(&mut self, class: &ast::Class) {
         use swc_ecma_visit::VisitWith;
         let outer = std::mem::replace(&mut self.strict, true);
+        self.private_names(class);
         class.visit_children_with(self);
         self.strict = outer;
     }
@@ -1346,6 +1372,21 @@ impl swc_ecma_visit::Visit for EarlyErrors {
         let outer = std::mem::replace(&mut self.strict, true);
         expression.visit_children_with(self);
         self.strict = outer;
+    }
+    fn visit_object_lit(&mut self, object: &ast::ObjectLit) {
+        use swc_ecma_visit::VisitWith;
+        let mut protos = object.props.iter().filter_map(|prop| match prop {
+            ast::PropOrSpread::Prop(prop) => prop.as_key_value().filter(|prop| match &prop.key {
+                ast::PropName::Ident(name) => &*name.sym == "__proto__",
+                ast::PropName::Str(name) => name.value.as_str() == Some("__proto__"),
+                _ => false,
+            }),
+            ast::PropOrSpread::Spread(_) => None,
+        });
+        if let Some(second) = protos.nth(1) {
+            self.fail(second.key.span(), "Duplicate __proto__ fields are not allowed in object literals");
+        }
+        object.visit_children_with(self);
     }
     fn visit_str(&mut self, text: &ast::Str) {
         if self.strict && text.raw.as_deref().is_some_and(legacy_escape) {
@@ -1412,7 +1453,7 @@ impl swc_ecma_visit::Visit for EarlyErrors {
             self.fail(statement.span, "Strict mode code may not include a with statement");
         }
         if let ast::Stmt::Decl(ast::Decl::Fn(function)) = &*statement.body {
-            self.fail(function.ident.span, "In sloppy mode code, functions can only be declared at top level, inside a block, or as the body of an if statement.");
+            self.fail(function.ident.span, "In non-strict mode code, functions can only be declared at top level, inside a block, or as the body of an if statement.");
         }
         self.body(&statement.body);
         statement.visit_children_with(self);
@@ -1473,30 +1514,15 @@ impl EarlyErrors {
     }
 }
 
-/// Why `/pattern/flags` is not a regular expression, if it is not.
 fn regex_error(pattern: &str, flags: &str) -> Option<String> {
-    let mut engine = regress::Flags::default();
     let mut seen = String::new();
     for flag in flags.chars() {
-        if !"dgimsuvy".contains(flag) || seen.contains(flag) {
-            return Some(format!("Invalid regular expression flags '{flags}'"));
+        if !"dgimsuvy".contains(flag) || seen.contains(flag) || (matches!(flag, 'u' | 'v') && seen.contains(['u', 'v'])) {
+            return Some("Invalid regular expression flags".into());
         }
         seen.push(flag);
-        match flag {
-            'i' => engine.icase = true,
-            'm' => engine.multiline = true,
-            's' => engine.dot_all = true,
-            'u' => engine.unicode = true,
-            'v' => engine.unicode_sets = true,
-            _ => {}
-        }
     }
-    if engine.unicode && engine.unicode_sets {
-        return Some(format!("Invalid regular expression flags '{flags}': 'u' and 'v' exclude each other"));
-    }
-    regress::Regex::from_utf16(&pattern.encode_utf16().collect::<Vec<_>>(), engine)
-        .err()
-        .map(|error| format!("Invalid regular expression: /{pattern}/{flags}: {}", error.text))
+    regress::v8::compile(&pattern.encode_utf16().collect::<Vec<_>>(), flags).err()
 }
 
 /// Whether `specifier` names a file relative to the module (or an absolute path), as

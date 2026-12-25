@@ -615,7 +615,9 @@ pub(super) const PLAIN_RESOLVERS: usize = 143;
 /// The prelude's `proxyConstructor` and `proxyMethod`.
 const PROXY_CONSTRUCTOR: usize = 144;
 const PROXY_METHOD: usize = 145;
-const INTRINSICS: usize = 146;
+/// The private symbol an error has its source line and caret under: Node's `arrow_message_private_symbol`.
+pub(crate) const ARROW_MESSAGE: usize = 146;
+const INTRINSICS: usize = 147;
 /// The most bytes `concat_few` joins on the stack.
 const FEW: usize = 96;
 
@@ -7164,6 +7166,15 @@ impl Heap {
             self.private_add(pool, object, error_data, Val::TRUE, false)?;
         }
         Ok(true)
+    }
+
+    /// The same with an array of interned frame record ids.
+    pub(crate) fn set_frame_ids(&mut self, pool: Pool<'_>, object: Val, frames: Val) -> Result<(), RunError> {
+        let slot = self.intrinsics[STACK_FRAMES];
+        if slot != Val::UNDEFINED && self.private_has(pool, object, slot)? {
+            self.private_set(pool, object, slot, frames)?;
+        }
+        Ok(())
     }
 
     /// Sets the frames of an error `install_stack` set up; false for any other value.

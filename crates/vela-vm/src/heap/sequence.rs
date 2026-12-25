@@ -323,7 +323,7 @@ mod tests {
             let flags = ["", "i", "g", "s"][next(4)];
             let wide: Vec<u16> = source.encode_utf16().collect();
             let Some(sequence) = Sequence::of(&wide, flags) else { continue };
-            let engine = super::super::regexp::compile(&wide, flags).expect("a pattern this takes is one");
+            let engine = regress::v8::compile(&wide, flags).expect("a pattern this takes is one");
             let mut text: Vec<u16> = (0..next(9)).map(|_| units[next(units.len())]).collect();
             if flags == "i" {
                 // The Kelvin sign and the long s are no `k` and `s` (Node's answer, as here: see

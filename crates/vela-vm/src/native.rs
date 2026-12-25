@@ -431,9 +431,9 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
     let arg = |i: usize| args.get(i).copied().unwrap_or(Val::UNDEFINED);
     let num = |heap: &Heap, i: usize| to_number(pool, heap, arg(i));
     match id {
-        id::CAPTURE_FRAMES => vm.capture_frames(program, arg(0)),
+        id::CAPTURE_FRAMES => vm.capture_frames(program, None, arg(0)),
         id::ERROR_INIT => {
-            let frames = vm.capture_frames(program, arg(1))?;
+            let frames = vm.capture_frames(program, None, arg(1))?;
             vm.heap.install_stack(pool, arg(0), frames)?;
             Ok(Val::UNDEFINED)
         }

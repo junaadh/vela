@@ -189,6 +189,7 @@ fn reported(report: &Report, thrown: &[StackFrame]) -> Vec<Shown> {
     let mut outer: Vec<StackFrame> = Vec::new();
     let shown = report.errors.iter().enumerate().map(|(at, error)| {
         let mut frames = StackFrame::parse_stack(&error.stack);
+        frames.splice(0..0, unparsed(&error.stack));
         let mut place = None;
         if at == 0 {
             place = report.thrown.as_ref().filter(|place| Origin::of(place) == Origin::Program);
@@ -223,6 +224,22 @@ fn reported(report: &Report, thrown: &[StackFrame]) -> Vec<Shown> {
         }
     });
     shown.collect()
+}
+
+/// Where the code is that does not parse, when `stack` starts with its line and a caret
+/// (Node's `DecorateErrorStack`).
+fn unparsed(stack: &str) -> Option<StackFrame> {
+    let mut lines = stack.lines();
+    let (file, line) = lines.next()?.rsplit_once(':')?;
+    let caret = lines.nth(1)?;
+    let column = caret.find('^')?;
+    let bare = caret.trim_matches(|c: char| c.is_whitespace() || c == '^').is_empty();
+    if !bare || !lines.next()?.is_empty() {
+        return None;
+    }
+    let mut frame = StackFrame::parse_stack(&format!("\n    at {file}:{line}:{}", column + 1)).pop()?;
+    frame.len = (caret.trim_end().len() - column) as u32;
+    Some(frame)
 }
 
 /// How the entry that runs `-e` code or standard input is named, after `[eval]` or

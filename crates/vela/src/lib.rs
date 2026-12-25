@@ -218,31 +218,43 @@ fn bounded(cx: &mut Cx, bounds: Bounds, run: impl FnOnce(&mut Cx) -> Result<JsVa
 }
 
 /// What code that does not compile throws: Node's error for a module that is not there, else
-/// a `SyntaxError` of what is wrong, then where.
-fn compile_error(cx: &mut Cx, error: Box<vela_front::CompileError>) -> Throw {
-    let Some(thrown) = error.thrown else { return syntax_error(error) };
-    let kind = match thrown.code {
-        None => ErrorKind::SyntaxError,
-        Some(_) if thrown.type_error => ErrorKind::TypeError,
-        Some(_) => ErrorKind::Error,
+/// a `SyntaxError` with V8's message. For what Node compiles itself (`marked`: scripts and
+/// modules, not `eval` or `Function`) also where it is, under Node's private symbol.
+fn compile_error(cx: &mut Cx, error: Box<vela_front::CompileError>, marked: bool) -> Throw {
+    let vela_front::CompileError { source, message, span, text, thrown, .. } = *error;
+    let (kind, code, message, range) = match thrown {
+        None => (ErrorKind::SyntaxError, None, message.strip_prefix("SyntaxError: ").unwrap_or(&message).to_string(), span),
+        Some(thrown) => {
+            let kind = match thrown.code {
+                None => ErrorKind::SyntaxError,
+                Some(_) if thrown.type_error => ErrorKind::TypeError,
+                Some(_) => ErrorKind::Error,
+            };
+            (kind, thrown.code, thrown.message, thrown.range)
+        }
     };
-    let Some(code) = thrown.code else { return Throw::Error { kind, message: thrown.message } };
-    let made = cx.new_error(kind, &thrown.message).and_then(|made| {
-        let code = cx.string(code)?;
-        cx.set(made, "code", code)?;
+    let made = cx.new_error(kind, &message).and_then(|made| {
+        if let Some(code) = code {
+            let code = cx.string(code)?;
+            cx.set(made, "code", code)?;
+        } else if marked && let (Some(text), Some(range)) = (text, range) {
+            cx.set_arrow(made, &arrow(&source, &text, range))?;
+        }
         Ok(Throw::Value(made.value()))
     });
     made.unwrap_or_else(|failed| failed)
 }
 
-/// The `SyntaxError` for code that does not compile: what is wrong, then where.
-fn syntax_error(error: Box<vela_front::CompileError>) -> Throw {
-    let message = error.message.strip_prefix("SyntaxError: ").unwrap_or(&error.message);
-    let message = match error.line {
-        0 => message.to_string(),
-        line => format!("{message} ({}:{line}:{})", error.source, error.column),
-    };
-    Throw::Error { kind: ErrorKind::SyntaxError, message }
+/// Node's `GetErrorSource`: where `range` of `text` is, its line, and a caret under each
+/// character.
+fn arrow(file: &str, text: &str, range: std::ops::Range<usize>) -> String {
+    let start = text[..range.start].rfind('\n').map_or(0, |at| at + 1);
+    let line = text[start..].lines().next().unwrap_or_default();
+    let number = text[..start].matches('\n').count() + 1;
+    let (from, to) = ((range.start - start).min(line.len()), (range.end - start).min(line.len()));
+    let blank: String = line[..from].chars().map(|c| if c == '\t' { '\t' } else { ' ' }).collect();
+    let carets = "^".repeat(line[from..to].chars().count());
+    format!("{file}:{number}\n{line}\n{blank}{carets}\n")
 }
 
 impl Rt {
@@ -317,7 +329,7 @@ impl Rt {
             .expect("resolveRequire registers once")
             .function("evalCode", move |cx: &mut Cx, code: String, filename: Option<String>| -> Result<JsValue, Throw> {
                 let file = filename.as_deref().unwrap_or(EVAL_FILE);
-                evaluate(cx, &loader.borrow(), &code, file, false).map_err(|error| compile_error(cx, error))?
+                evaluate(cx, &loader.borrow(), &code, file, false).map_err(|error| compile_error(cx, error, filename.is_some()))?
             })
             .expect("evalCode registers once")
             .function(
@@ -334,7 +346,7 @@ impl Rt {
                     let bounds = Bounds { timeout, sigint: sigint.unwrap_or(false), checkpoint };
                     let realm = realm.unwrap_or_else(|| cx.undefined());
                     cx.in_realm(realm, |cx| {
-                        evaluate_script(cx, &scripts.borrow(), &code, file, false, Some((ScriptKind::Vm, bounds))).map_err(syntax_error)
+                        evaluate_script(cx, &scripts.borrow(), &code, file, false, Some((ScriptKind::Vm, bounds))).map_err(|error| compile_error(cx, error, true))
                     })??
                 },
             )
@@ -343,7 +355,7 @@ impl Rt {
             // lexical bindings are its own.
             .function("evalGlobal", move |cx: &mut Cx, code: String| -> Result<JsValue, Throw> {
                 let script = Some((ScriptKind::IndirectEval, Bounds::default()));
-                evaluate_script(cx, &globals.borrow(), &code, EVAL_FILE, false, script).map_err(|error| compile_error(cx, error))?
+                evaluate_script(cx, &globals.borrow(), &code, EVAL_FILE, false, script).map_err(|error| compile_error(cx, error, false))?
             })
             .expect("evalGlobal registers once")
             // `Function` and its kin: `kind` is `function`, `async function*` and so on. The
@@ -357,7 +369,7 @@ impl Rt {
                     return cx.run_loaded(loaded);
                 }
                 let kind = Some(ScriptKind::Function(body_at));
-                let compiled = compile_script(cx, &functions.borrow(), &code, EVAL_FILE, false, kind).map_err(|error| compile_error(cx, error))?;
+                let compiled = compile_script(cx, &functions.borrow(), &code, EVAL_FILE, false, kind).map_err(|error| compile_error(cx, error, false))?;
                 vela_vm::note_eval_source(compiled.file, compiled.text.clone());
                 let loaded = cx.load_ir_module(compiled.module, compiled.prelude_globals, compiled.late, compiled.shares)?;
                 // A template's strings belong to the one function that has it.
@@ -375,7 +387,7 @@ impl Rt {
                 match evaluate(cx, &wrappers.borrow(), &code, &filename, true) {
                     Ok(function) => function.map(Some),
                     Err(error) if error.module_syntax => Ok(None),
-                    Err(error) => Err(compile_error(cx, error)),
+                    Err(error) => Err(compile_error(cx, error, true)),
                 }
             })
             .expect("vela:eval registers once");
@@ -390,7 +402,7 @@ impl Rt {
         let scripts = self.runtime_loader.clone();
         let script: vela_napi::Script = std::rc::Rc::new(move |cx, code| {
             let kind = Some((ScriptKind::Vm, Bounds::default()));
-            evaluate_script(cx, &scripts.borrow(), &code, "<anonymous>", false, kind).map_err(syntax_error)?
+            evaluate_script(cx, &scripts.borrow(), &code, "<anonymous>", false, kind).map_err(|error| compile_error(cx, error, false))?
         });
         self.host
             .module("vela:addons")

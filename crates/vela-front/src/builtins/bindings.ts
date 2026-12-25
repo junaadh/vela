@@ -38,6 +38,16 @@ let reportUncaught: ((error: unknown, fromPromise: boolean) => boolean) | undefi
 const internalBinding = (function makeInternalBinding(): (name: string) => object {
   const arrowMessagePrivateSymbol = __vela_native("newPrivateSymbol", "node:arrowMessage");
   const decoratedPrivateSymbol = __vela_native("newPrivateSymbol", "node:decorated");
+  __vela_native("setIntrinsic", 146, arrowMessagePrivateSymbol);
+  /** Node's `DecorateErrorStack`: an error's source line and caret go above its stack, once. */
+  const decorateErrorStack = (error: unknown): void => {
+    if (!isObject(error)) return;
+    const marked = error as { stack?: unknown; [key: symbol]: unknown };
+    const arrow = marked[arrowMessagePrivateSymbol];
+    if (typeof arrow !== "string" || marked[decoratedPrivateSymbol] === true || typeof marked.stack !== "string") return;
+    marked.stack = arrow + "\n" + marked.stack;
+    marked[decoratedPrivateSymbol] = true;
+  };
   let bufferDirectsSet = false;
   const bindings: Record<string, object> = {
     types: {
@@ -173,6 +183,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         const state = __vela_native("promiseState", promise);
         return state === 0 ? [state] : [state, __vela_native("promiseResult", promise)];
       },
+      decorateErrorStack,
       markPromiseAsHandled: (promise: unknown): void => {
         __vela_native("promiseMarkHandled", promise);
       },

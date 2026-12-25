@@ -191,15 +191,7 @@ function SideEffectFreeRegExpPrototypeSymbolSplit(regex: RegExp, string: string,
 
 /** Node's `decorateErrorStack`: put a syntax error's source and caret above its stack, once. */
 function decorateErrorStack(err: unknown): void {
-  if (!isError(err) || !err.stack) return;
-  const symbols = internalBinding('util').privateSymbols;
-  const marked = err as Error & { [key: symbol]: unknown };
-  if (marked[symbols.decorated_private_symbol]) return;
-  const arrow = marked[symbols.arrow_message_private_symbol];
-  if (typeof arrow === 'string' && arrow.length > 0) {
-    err.stack = arrow + err.stack;
-    marked[symbols.decorated_private_symbol] = true;
-  }
+  if (isError(err)) internalBinding('util').decorateErrorStack(err);
 }
 
 /** Node's `DOMException` (internal/per_context/domexception). */

@@ -7527,7 +7527,7 @@ impl Vm {
         }
     }
 
-    fn capture_frames(&mut self, program: &Program, constructor: Val) -> Result<Val, RunError> {
+    pub(crate) fn capture_frames(&mut self, program: &Program, pc: Option<usize>, constructor: Val) -> Result<Val, RunError> {
         let Some(limit) = self.heap.stack_limit(program.pool()) else {
             return Ok(Val::UNDEFINED);
         };
@@ -7537,7 +7537,7 @@ impl Vm {
             V::Fn(func) => Some((func, 0)),
             _ => None,
         };
-        let entries = self.trace_entries(program, None, limit, skip);
+        let entries = self.trace_entries(program, pc, limit, skip);
         self.heap
             .new_array(entries.into_iter().map(|(id, _)| Val::num(f64::from(id))))
     }

@@ -1611,6 +1611,13 @@ fn scripts_share_their_names() {
     fixture_agrees("vm_script_names", include_str!("fixtures/vm_script_names.txt"));
 }
 
+/// Code that does not parse: V8's messages, and the source line with a caret above the
+/// stack of what `require` throws. The expected output is Node's.
+#[test]
+fn syntax_errors_read_as_in_node() {
+    fixture_agrees("syntax_errors", include_str!("fixtures/syntax_errors.txt"));
+}
+
 /// Arrays of rest parameters count towards a collection, and one there keeps the call.
 #[test]
 fn rest_arrays_are_collected() {

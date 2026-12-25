@@ -98,6 +98,8 @@ export interface UtilBinding {
    * allocated its own storage and whose `.buffer` has not been read.
    */
   arrayBufferViewHasBuffer(view: ArrayBufferView): boolean;
+  /** Puts the source line and caret of a syntax error above its stack, once. */
+  decorateErrorStack(error: unknown): void;
   /** Node's private symbols the library stores on objects without listing them. */
   readonly privateSymbols: {
     readonly arrow_message_private_symbol: symbol;

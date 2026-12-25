@@ -240,7 +240,7 @@ fn functions_compile_when_first_called_in_files_with_imports() {
         src.join("start.cjs"),
         "const lib = './lib.mjs', bad = './bad.cjs';
          const { Box, all } = require(lib);
-         let early = 'no error'; try { require(bad); } catch (e) { early = /already declared/.test(e.message); }
+         let early = 'no error'; try { require(bad); } catch (e) { early = /already been declared/.test(e.message); }
          console.log(new Box().show(), all(), early);",
     )
     .unwrap();
@@ -310,7 +310,7 @@ fn code_that_does_not_parse_at_runtime_is_a_syntax_error() {
             "main.cjs",
             "const bad = './' + 'bad.cjs';
              for (const run of [() => eval('{'), () => new Function('a b', ''), () => require(bad)]) {
-                 try { run(); } catch (e) { console.log(e instanceof SyntaxError, e.name, /bad\\.cjs:2:\\d+/.test(e.message)); }
+                 try { run(); } catch (e) { console.log(e instanceof SyntaxError, e.name, /bad\\.cjs:2\\n/.test(e.stack)); }
              }",
         ),
         ("bad.cjs", "let a;\nlet a;\n"),

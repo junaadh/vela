@@ -757,6 +757,13 @@ impl<'a> Cx<'a> {
     pub fn new_error(&mut self, kind: ErrorKind, message: &str) -> Result<Object, Throw> {
         let pool = self.program.pool();
         let val = self.vm.heap.error_value(pool, kind.heap(), message)?;
+        // Between runs nothing is on the stack.
+        if self.inside.is_some() {
+            let frames = self.vm.capture_frames(self.program, Some(self.vm.fault_pc), Val::UNDEFINED)?;
+            if frames != Val::UNDEFINED {
+                self.vm.heap.set_frame_ids(pool, val, frames)?;
+            }
+        }
         Ok(Object(self.handle(val)))
     }
 
@@ -1207,6 +1214,21 @@ impl<'a> Cx<'a> {
         let result = self.vm.heap.set(pool, target, atom, value);
         self.vm.heap.pending = None;
         result.map_err(|error| accessor(error, name))?;
+        Ok(())
+    }
+
+    /// Gives `error` the source line and caret that are shown above its stack (Node's
+    /// `arrow_message_private_symbol`). Nothing where there are no Node bindings.
+    pub fn set_arrow(&mut self, error: Object, arrow: &str) -> Result<(), Throw> {
+        let symbol = self.vm.heap.intrinsics[crate::heap::ARROW_MESSAGE];
+        if symbol == Val::UNDEFINED {
+            return Ok(());
+        }
+        let text = self.string(arrow)?;
+        let (target, value) = (self.val(error)?, self.val(text)?);
+        let pool = self.program.pool();
+        let atom = self.vm.heap.key(pool, symbol).map_err(Throw::Vm)?;
+        self.vm.heap.set(pool, target, atom, value).map_err(Throw::Vm)?;
         Ok(())
     }
 

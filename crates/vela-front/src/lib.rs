@@ -15,6 +15,7 @@ mod late;
 mod packages;
 mod desugar;
 mod script;
+mod wording;
 mod with;
 mod modules;
 mod names;
@@ -205,6 +206,8 @@ pub struct Thrown {
     pub code: Option<&'static str>,
     pub message: String,
     pub type_error: bool,
+    /// Byte offsets of what is wrong in the text, for a `SyntaxError`.
+    pub range: Option<Range<usize>>,
 }
 
 impl Thrown {
@@ -213,6 +216,7 @@ impl Thrown {
             code: Some(problem.code),
             message: problem.text(packages::Mode::Import, parent.unwrap_or(Path::new(""))),
             type_error: problem.type_error,
+            range: None,
         })
     }
 }
@@ -523,7 +527,10 @@ impl Sources {
         };
         // Code that does not parse is a `SyntaxError`, as in JavaScript.
         let parse_error = |error: swc_ecma_parser::error::Error| {
-            source.error(Some(error.span()), format!("SyntaxError: {}", error.kind().msg()))
+            let mut problem = source.error(Some(error.span()), format!("SyntaxError: {}", error.kind().msg()));
+            let strict = has_use_strict_directive(&source.text);
+            problem.thrown = wording::thrown(&error, source.file.start.0, &source.text, strict);
+            problem
         };
         let as_script = || {
             let mut errors = Vec::new();
@@ -593,8 +600,12 @@ impl Sources {
         if let Some((span, reason)) = special.invalid_import {
             return Err(source.error(Some(span), format!("SyntaxError: {reason}")));
         }
-        if parsed_script
-            && let Some((span, message)) = modules::early_error(&parsed.body, has_use_strict_directive(&source.text))
+        // Only a script or CommonJS code is not strict from the start.
+        if !typescript
+            && !json
+            && !addon
+            && shape != Shape::Host
+            && let Some((span, message)) = modules::early_error(&parsed.body, !(parsed_script && (shape != Shape::File || source.commonjs)) || has_use_strict_directive(&source.text))
         {
             return Err(source.error(Some(span), format!("SyntaxError: {message}")));
         }
@@ -4324,7 +4335,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                             let text = format!("the module '{}' has no export named '{name}'", import.specifier);
                             let mut error = self.units[index].source.error(Some(import.span), text);
                             let message = format!("The requested module '{}' does not provide an export named '{name}'", import.specifier);
-                            error.thrown = Some(Thrown { code: None, message, type_error: false });
+                            error.thrown = Some(Thrown { code: None, message, type_error: false, range: None });
                             Err(error)
                         }
                     },
@@ -6152,6 +6163,17 @@ impl<'a> Builder<'a> {
         self.context.source.error(Some(node.span()), message)
     }
 
+    /// An error the program sees with V8's `message`.
+    fn error_as(&self, node: &impl Spanned, message: impl Into<String>, said: String) -> Box<CompileError> {
+        let mut error = self.error(node, message);
+        error.thrown = Some(Thrown { code: None, message: said, type_error: false, range: error.span.clone() });
+        error
+    }
+
+    fn no_super(&self, call: &ast::CallExpr) -> Box<CompileError> {
+        self.error_as(call, "super outside a derived class", "'super' keyword unexpected here".into())
+    }
+
     fn reg(&mut self) -> Reg {
         let reg = Reg(self.next_reg);
         self.next_reg += 1;
@@ -6322,7 +6344,8 @@ impl<'a> Builder<'a> {
         // An inner scope may reuse an outer name (shadowing); one scope may not declare
         // a name twice.
         if self.scopes.last().is_some_and(|scope| scope.contains_key(&id)) {
-            return Err(self.error(name, format!("`{symbol}` is already declared in this scope")));
+            let said = format!("Identifier '{symbol}' has already been declared");
+            return Err(self.error_as(name, format!("`{symbol}` is already declared in this scope"), said));
         }
         let slot = self.locals;
         self.locals += 1;
@@ -10098,9 +10121,9 @@ impl<'a> Builder<'a> {
     /// `setPrototypeOf` in an argument is the constructor `super()` runs.
     fn super_call(&mut self, call: &ast::CallExpr) -> Result<ExprValue> {
         if self.binding("%parent").is_none() {
-            return Err(self.error(call, "super outside a derived class"));
+            return Err(self.no_super(call));
         }
-        let receiver = self.binding("%receiver").ok_or_else(|| self.error(call, "super outside a derived class"))?;
+        let receiver = self.binding("%receiver").ok_or_else(|| self.no_super(call))?;
         let receiver = self.emit(Op::LocalGet(receiver.slot));
         let result = self.super_construct(receiver, &call.args)?.reg;
         let this = self.super_result(receiver, result);
@@ -12023,6 +12046,10 @@ impl<'a> Builder<'a> {
                     },
                 };
                 (op, Type::Value)
+            }
+            ast::Expr::PrivateName(name) => {
+                let said = format!("Private field '#{}' must be declared in an enclosing class", name.name);
+                return Err(self.error_as(name, said.clone(), said));
             }
             _ => return Err(self.error(expression, "unsupported expression")),
         };

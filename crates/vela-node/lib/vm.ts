@@ -384,7 +384,12 @@ export function attachSyntaxDecoration(
   const start = Math.max(0, Math.min(column, source.length));
   const end = Math.max(start + 1, endColumn);
   const caret = `${' '.repeat(start)}${'^'.repeat(end - start)}`;
-  marked[symbols.arrow_message_private_symbol] = `${filename}:${line}\n${source}\n${caret}\n\n`;
+  marked[symbols.arrow_message_private_symbol] = `${filename}:${line}\n${source}\n${caret}\n`;
+}
+
+function hasArrow(err: Error): boolean {
+  const marked = err as Error & { [key: symbol]: unknown };
+  return typeof marked[internalBinding('util').privateSymbols.arrow_message_private_symbol] === 'string';
 }
 
 function rewriteVmStack(err: Error, filename: string | undefined, lineOffset: number, columnOffset: number): void {
@@ -474,12 +479,6 @@ function statementCaret(code: string, line: number, column: number): number {
 }
 
 /** Line and column Vela puts in a syntax error message, or the start of the script. */
-function syntaxPosition(err: Error): { line: number; column: number } {
-  const match = /:(\d+):(\d+)\)?\s*$/.exec(err.message);
-  if (match === null) return { line: 1, column: 0 };
-  return { line: Number(match[1]), column: Math.max(0, Number(match[2]) - 1) };
-}
-
 /** Whether `err` says that a script was stopped, not what one threw: it names no line. */
 function wasStopped(err: Error & { code?: unknown }): boolean {
   return err.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT' || err.code === 'ERR_SCRIPT_EXECUTION_INTERRUPTED';
@@ -505,13 +504,8 @@ function evalInObject(
     // stack itself, so that prefix must stay off.
     // A compile error of this script names the script in the message. A
     // SyntaxError thrown while the script runs, including `eval()`, does not.
-    if (
-      err instanceof SyntaxError &&
-      filename !== undefined &&
-      err.message.includes(`(${filename}:`)
-    ) {
-      const pos = syntaxPosition(err);
-      attachSyntaxDecoration(err, code, filename, pos.line + lineOffset, pos.column + (pos.line === 1 ? columnOffset : 0), pos.column + 1 + (pos.line === 1 ? columnOffset : 0));
+    if (err instanceof SyntaxError && hasArrow(err)) {
+      if (displayErrors) internalBinding('util').decorateErrorStack(err);
     } else if (displayErrors && err instanceof Error && !wasStopped(err) && typeof err.stack === 'string') {
       // Not for the REPL: it filters the frames itself, and reading `stack` fixes its text.
       rewriteVmStack(err, filename, lineOffset, columnOffset);
@@ -583,9 +577,7 @@ export class Script {
         }
       }
       if (err instanceof SyntaxError) {
-        const filename = scriptOpts?.filename ?? (typeof options === 'string' ? options : '<anonymous>');
-        const pos = syntaxPosition(err);
-        attachSyntaxDecoration(err, str, filename, pos.line, pos.column, pos.column + 1);
+        internalBinding('util').decorateErrorStack(err);
       }
       throw err;
     }

@@ -79,23 +79,6 @@ function hosted(): Host {
   return host;
 }
 
-/** Node's `AppendExceptionLine`: a compile error carries the source line tests read. */
-function decorateSyntaxError(err: unknown, filename: string): void {
-  if (err === null || (typeof err !== "object" && typeof err !== "function")) return;
-  const symbol = internalBinding("util").privateSymbols.arrow_message_private_symbol;
-  const error = err as { message?: unknown; [arrow: symbol]: unknown };
-  if (typeof error[symbol] === "string") return;
-  const message = typeof error.message === "string" ? error.message : "";
-  let line = 1;
-  const marker = filename + ":";
-  const at = message.lastIndexOf(marker);
-  if (at >= 0) {
-    const parsed = parseInt(message.slice(at + marker.length), 10);
-    if (parsed > 0) line = parsed;
-  }
-  error[symbol] = filename + ":" + line;
-}
-
 const extensions: Record<string, Extension> = Object.create(null);
 extensions[".js"] = (module, filename) => {
   module._compile(hosted().read(filename), filename);
@@ -241,7 +224,7 @@ export class Module {
       // Outside it too: the function belongs to the context it is made in.
       wrapper = outsideVmContext(() => hosted().compile(content, filename));
     } catch (err) {
-      decorateSyntaxError(err, filename);
+      internalBinding("util").decorateErrorStack(err);
       throw err;
     }
     if (wrapper === undefined) {

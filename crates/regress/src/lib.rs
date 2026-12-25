@@ -191,6 +191,8 @@ mod startpredicate;
 mod types;
 mod unicode;
 mod unicodetables;
+#[cfg(feature = "utf16")]
+pub mod v8;
 
 #[cfg(feature = "backend-pikevm")]
 mod pikevm;
