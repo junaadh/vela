@@ -2604,6 +2604,8 @@ fn message_ports_cross_to_workers() {
     file_agrees("port_to_worker.mjs", include_str!("fixtures/port_to_worker.txt"));
     file_agrees("port_between_workers.mjs", include_str!("fixtures/port_between_workers.txt"));
     file_agrees("port_transfer_list.mjs", include_str!("fixtures/port_transfer_list.txt"));
+    // Larger than a socket holds, while who sent it, or who gets it, blocks.
+    file_agrees("port_large_messages.mjs", include_str!("fixtures/port_large_messages.txt"));
 }
 
 /// What `--permission` refuses, in each form of a call, and what its channels tell of it. The

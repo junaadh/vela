@@ -55,7 +55,7 @@ import { cloneMessage } from 'node:internal/structured_clone';
 import { internalEventLoopUtilization, type EventLoopUtilization } from 'node:internal/perf/event_loop_utilization';
 import { validateArray, validateNumber, validateObject, validateString, validateStringArray } from 'node:internal/validators';
 import { directory, joinDirectory } from 'vela:node/shared';
-import { give, take } from 'vela:node/worker_start';
+import { closeChannel, endChannel, give, openChannel, post, take } from 'vela:node/worker_start';
 import { endWith, pid, processCpuUsage, removeLoopFile, shareLoop, unwatchLoop, watchedLoop, watchLoop } from 'vela:node/process';
 
 const {
@@ -418,9 +418,9 @@ if (!isMainThread) {
   if (told.__VELA_WORKER_LOOP !== undefined) shareLoop(told.__VELA_WORKER_LOOP);
   // Each write reaches the parent as a chunk of its own, as Node's worker stdio does over
   // its message port; a pipe alone would join two written close together.
+  const channel = openChannel(1);
+  const writeFrame = (frame: Buffer): void => post(channel, 0, frame);
   const rawWrite = process.stdout.write;
-  const writeFrame = (frame: Buffer, callback?: unknown): boolean =>
-    ReflectApply(rawWrite, process.stdout, [frame, callback]) as boolean;
   process.stdout.write = function write(chunk: unknown, encoding?: unknown, callback?: unknown): boolean {
     const done = typeof encoding === 'function' ? encoding : callback;
     const bytes = typeof chunk === 'string'
@@ -428,9 +428,12 @@ if (!isMainThread) {
       : ArrayBufferIsView(chunk) ? Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength) : undefined;
     // Not something a stream takes: its own error.
     if (bytes === undefined) return ReflectApply(rawWrite, process.stdout, [chunk, encoding, callback]) as boolean;
+    // What the stream does but for writing: it refuses when it has ended, and calls back.
+    if (!ReflectApply(rawWrite, process.stdout, ['', done])) return false;
     const frame = Buffer.allocUnsafe(FRAME_HEAD + bytes.length);
     bytes.copy(frame, FRAME_HEAD);
-    return writeFrame(asFrame(FRAME_OUTPUT, frame), done);
+    writeFrame(asFrame(FRAME_OUTPUT, frame));
+    return true;
   } as typeof process.stdout.write;
   const frames = new ParentFrames((kind, body) => {
     if (parentLinks.frame(kind, body) || kind !== FRAME_MESSAGE) return;
@@ -496,7 +499,7 @@ export class Worker extends EventEmitter {
   #child: ChildProcess | null = null;
   #name: string;
   // What the parent's messages go through.
-  #channel: Socket | null = null;
+  #channel: number | null = null;
   #links = new PortLinks(1, () => {}, () => this.#drain());
   #frames: FrameSplitter | undefined;
   // The file the worker shares its event loop's times through, until it has opened it,
@@ -662,9 +665,21 @@ export class Worker extends EventEmitter {
       return;
     }
     const channel = child.stdio[3] as Socket;
-    this.#channel = channel;
-    give((channel as Socket & { _handle: { fd: number } })._handle.fd, variables, args, source, !opts.eval, data, givenEnvironment);
-    this.#links.open((frame) => channel.write(frame));
+    const descriptor = (channel as Socket & { _handle: { fd: number } })._handle.fd;
+    let writer: number;
+    try {
+      writer = openChannel(descriptor);
+    } catch {
+      child.kill('SIGKILL');
+      process.nextTick(() => {
+        this.emit('error', new ERR_WORKER_INIT_FAILED('EMFILE'));
+        this.#ended(1);
+      });
+      return;
+    }
+    this.#channel = writer;
+    give(descriptor, variables, args, source, !opts.eval, data, givenEnvironment);
+    this.#links.open((frame) => post(writer, this.#loop, frame));
     if (opts.stdin && child.stdin) {
       this.stdin = child.stdin;
     }
@@ -681,8 +696,8 @@ export class Worker extends EventEmitter {
         this.emit('online');
       } else if (kind === FRAME_CLOSE) {
         // Its other ports still read what comes.
-        if (this.#links.size === 0) channel.end();
-        else this.#links.onEmpty = () => channel.end();
+        if (this.#links.size === 0) endChannel(writer);
+        else this.#links.onEmpty = () => endChannel(writer);
       } else if (this.#links.frame(kind, body)) {
         return;
       } else if (kind === FRAME_MESSAGE) {
@@ -719,7 +734,7 @@ export class Worker extends EventEmitter {
   /** Takes what the worker has sent, without waiting. */
   #drain(): void {
     const stdout = this.#child?.stdout as (Socket & { _handle: { fd: number } | null }) | null | undefined;
-    if (stdout?._handle && this.#frames !== undefined) drainFrames(stdout._handle.fd, this.#frames);
+    if (stdout?._handle && this.#frames !== undefined) drainFrames(stdout._handle.fd, this.#loop, this.#frames);
   }
 
   /** The worker's process is gone, or never came to be. */
@@ -732,6 +747,8 @@ export class Worker extends EventEmitter {
     this.#removeLoopFile();
     unwatchLoop(this.#loop);
     this.#links.end();
+    if (this.#channel !== null) closeChannel(this.#channel);
+    this.#channel = null;
     this.stdout.push(null);
     this.stderr.push(null);
     this.removeAllListeners('message');

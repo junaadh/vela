@@ -4,7 +4,7 @@
 
 import { Buffer } from 'node:buffer';
 import { environment } from 'vela:node/process';
-import { arrived } from 'vela:node/worker_start';
+import { arrived, posted } from 'vela:node/worker_start';
 
 const {
   ArrayPrototypeLastIndexOf,
@@ -95,10 +95,8 @@ export class FrameSplitter {
     this.#onOutput = onOutput;
   }
 
-  /** Whether it keeps bytes it was given. */
-  get holds(): boolean {
-    return this.#size > 0;
-  }
+  /** How many bytes of frames it has taken. */
+  taken = 0;
 
   push(chunk: Buffer): void {
     ArrayPrototypePush(this.#held, chunk);
@@ -124,6 +122,7 @@ export class FrameSplitter {
       }
       // Before the listener runs, which may throw.
       this.#hold(bytes.subarray(end), 0);
+      this.taken += end;
       let delivered = false;
       try {
         this.#onFrame(bytes[PREFIX.length], bytes.subarray(FRAME_HEAD, end));
@@ -191,13 +190,16 @@ export class ParentFrames {
 
   /** Reads what is there, without waiting. */
   drain(): void {
-    drainFrames(Number(told.__VELA_CHANNEL_FD), this.#frames);
+    drainFrames(Number(told.__VELA_CHANNEL_FD), 0, this.#frames);
   }
 }
 
-/** Gives `frames` what has arrived on `fd`, without waiting for more. */
-export function drainFrames(fd: number, frames: FrameSplitter): void {
-  for (let bytes = arrived(fd); bytes !== undefined; bytes = arrived(fd)) {
+/** Gives `frames` all that the other side has posted by now, waiting for what is on its way: its sender
+ * goes on whatever its program does. `loop` is as `post` takes it. */
+export function drainFrames(fd: number, loop: number, frames: FrameSplitter): void {
+  for (;;) {
+    const bytes = arrived(fd, frames.taken < posted(loop) ? -1 : 0);
+    if (bytes === undefined) return;
     frames.push(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
   }
 }

@@ -1,6 +1,7 @@
 //! What a program sees of its `Worker`s, which are processes: how long their event loops
 //! ran and slept, and `SharedArrayBuffer`s, in memory both share.
 
+use crate::channel;
 use crate::handles::Handles;
 use std::cell::RefCell;
 use std::io;
@@ -11,11 +12,14 @@ use std::time::Duration;
 use vela_host::{LoopEvent, Registry, Resolver, Typed};
 use vela_sys::process::{Shared, now, receive_ready, receive_whole, replace_environment, send_whole};
 use vela_sys::shared::{SharedBytes, Ticket, directory};
-use vela_vm::{ArrayBuffer, Cx, JsValue, Throw};
+use vela_vm::{ArrayBuffer, Cx, JsValue, Throw, TypedArray};
 
 /// `Shared`'s words: when the loop started (0: not yet), and [idle_word].
 const STARTED: usize = 0;
 const IDLE: usize = 1;
+/// How many bytes of frames were posted to the worker, and by it: who reads waits for what is on its way.
+const TO_WORKER: usize = 2;
+const TO_PARENT: usize = 3;
 
 /// What a program gives its worker, but for messages. It comes first on the worker's channel: other
 /// processes can read a process's environment and arguments, and those it starts inherit them.
@@ -209,6 +213,19 @@ fn shared_directory() -> Result<PathBuf, Throw> {
     })
 }
 
+/// What `with` makes of the words this program shares with the worker of loop `id`, or in a worker (0)
+/// with its parent, and whether it is the parent.
+fn with_shared<R>(id: u32, with: impl FnOnce(&Shared, bool) -> R) -> Option<R> {
+    if id == 0 {
+        return OWN.with_borrow(|own| own.as_ref().map(|shared| with(shared, false)));
+    }
+    LOOPS.with_borrow_mut(|loops| loops.get(id).map(|shared| with(shared, true)))
+}
+
+fn failed(error: io::Error) -> Throw {
+    Throw::error(error.to_string())
+}
+
 pub(crate) fn install(registry: &mut Registry) {
     let mut module = registry.module("vela:node/worker_start");
     let result = (|| {
@@ -231,13 +248,32 @@ pub(crate) fn install(registry: &mut Registry) {
                     let data = [data, environment].map(|bytes| bytes.map_or_else(Vec::new, |bytes| bytes.to_vec()));
                     let start = Start { variables, args, source, data };
                     // One that has ended already tells of it as any does.
-                    send_whole(fd, &start.to_bytes()).map(drop).map_err(|error| Throw::error(error.to_string()))
+                    send_whole(fd, &start.to_bytes()).map(drop).map_err(failed)
                 },
             )?
-            // What has arrived on the channel `fd` and was not read, up to 64 KiB of it.
-            .function("arrived", |_: &mut Cx, fd: i32| -> Option<Typed<u8>> {
+            // The writing end of the channel `fd`, by a number. Nothing `post`ed waits, and all of it
+            // arrives whatever this side does then.
+            .function("openChannel", |_: &mut Cx, fd: i32| -> Result<u32, Throw> { channel::open(fd).map_err(failed) })?
+            .function("post", |cx: &mut Cx, id: u32, shared: u32, bytes: TypedArray<u8>| -> Result<(), Throw> {
+                let bytes = cx.slice(bytes)?;
+                channel::post(id, bytes).map_err(failed)?;
+                with_shared(shared, |words, parent| {
+                    words[if parent { TO_WORKER } else { TO_PARENT }].fetch_add(bytes.len() as u64, Ordering::Release)
+                });
+                Ok(())
+            })?
+            // How many bytes the other side has posted, on their way or read.
+            .function("posted", |_: &mut Cx, shared: u32| -> f64 {
+                let count = |words: &Shared, parent: bool| words[if parent { TO_PARENT } else { TO_WORKER }].load(Ordering::Acquire);
+                with_shared(shared, count).unwrap_or(0) as f64
+            })?
+            .function("endChannel", |_: &mut Cx, id: u32| -> Result<(), Throw> { channel::end(id).map_err(failed) })?
+            .function("closeChannel", |_: &mut Cx, id: u32| channel::close(id))?
+            // What has arrived on the channel `fd` and was not read, up to 64 KiB of it: after `ms`
+            // milliseconds at most when there is nothing yet (-1: whenever it comes).
+            .function("arrived", |_: &mut Cx, fd: i32, ms: i32| -> Option<Typed<u8>> {
                 let mut bytes = vec![0; 64 << 10];
-                let count = receive_ready(fd, &mut bytes);
+                let count = receive_ready(fd, &mut bytes, ms);
                 bytes.truncate(count);
                 (!bytes.is_empty()).then_some(Typed(bytes))
             })?

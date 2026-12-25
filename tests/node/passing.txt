@@ -2255,6 +2255,7 @@ test/parallel/test-permission-fs-filehandle-utimes.js
 test/parallel/test-permission-fs-read.js
 test/parallel/test-permission-fs-relative-path.js
 test/parallel/test-permission-fs-repeat-path.js
+test/parallel/test-permission-fs-require.js
 test/parallel/test-permission-fs-supported.js
 test/parallel/test-permission-fs-symlink-relative.js
 test/parallel/test-permission-fs-symlink-target-write.js

@@ -382,6 +382,8 @@ fn worker_code() -> Option<(String, bool)> {
 
 fn main() -> std::process::ExitCode {
     let code = run_main();
+    #[cfg(feature = "node")]
+    vela_node::finish_channels();
     #[cfg(feature = "pairs")]
     eprint!("{}", vela_vm::pairs::report(40));
     code

@@ -111,12 +111,41 @@ pub fn receive_whole(fd: i32, bytes: &mut [u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// Reads into `bytes` what `fd` has now, without waiting: how much that is.
-pub fn receive_ready(fd: i32, bytes: &mut [u8]) -> usize {
+/// Writes what socket `fd` takes of `bytes` at once: how much that is. All of them when its other end closed.
+pub fn send_ready(fd: i32, bytes: &[u8]) -> io::Result<usize> {
+    let mut sent = 0;
+    while sent < bytes.len() {
+        let rest = &bytes[sent..];
+        // SAFETY: the call reads no more than `rest` has.
+        let took = unsafe { libc::send(fd, rest.as_ptr().cast(), rest.len(), libc::MSG_DONTWAIT) };
+        if took >= 0 {
+            sent += took as usize;
+            continue;
+        }
+        let error = io::Error::last_os_error();
+        match (error.kind(), error.raw_os_error()) {
+            (io::ErrorKind::Interrupted, _) => {}
+            // macOS says the latter of a full Unix socket.
+            (io::ErrorKind::WouldBlock, _) | (_, Some(libc::ENOBUFS)) => return Ok(sent),
+            (io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset | io::ErrorKind::NotConnected, _) => return Ok(bytes.len()),
+            _ => return Err(error),
+        }
+    }
+    Ok(sent)
+}
+
+/// The other end of socket `fd` reads the end after what was written.
+pub fn end_writes(fd: i32) {
+    // SAFETY: a call without memory. It fails for a socket whose other end is gone, which has read it.
+    unsafe { libc::shutdown(fd, libc::SHUT_WR) };
+}
+
+/// Reads into `bytes` what `fd` has, waiting `ms` for it (-1: as long as it takes): how much that is.
+pub fn receive_ready(fd: i32, bytes: &mut [u8], ms: i32) -> usize {
     let mut ready = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
     // SAFETY: one descriptor, which lives through the call, and a read of no more than `bytes` takes.
     let count = unsafe {
-        if libc::poll(&raw mut ready, 1, 0) != 1 || ready.revents & libc::POLLIN == 0 {
+        if libc::poll(&raw mut ready, 1, ms) != 1 || ready.revents & (libc::POLLIN | libc::POLLHUP) == 0 {
             return 0;
         }
         libc::read(fd, bytes.as_mut_ptr().cast(), bytes.len())
@@ -252,9 +281,9 @@ fn wait_for_end(watched: &OwnedFd) -> bool {
     }
 }
 
-const WORDS: usize = 2;
+const WORDS: usize = 4;
 
-/// Two numbers in a file that several processes map: all see what one stores.
+/// Four numbers in a file that several processes map: all see what one stores.
 pub struct Shared {
     words: NonNull<[AtomicU64; WORDS]>,
 }

@@ -8,6 +8,7 @@
 //! [install] gives a registry both.
 
 mod buffer;
+mod channel;
 mod cp;
 mod crypto;
 mod crypto_cipher;
@@ -45,6 +46,7 @@ mod wasm;
 mod width;
 mod zlib;
 
+pub use channel::finish as finish_channels;
 pub use performance::{Milestone, reached};
 pub use process_wrap::send_signal;
 use permission::{Scope, check};
