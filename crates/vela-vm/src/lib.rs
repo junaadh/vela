@@ -7268,6 +7268,16 @@ impl Vm {
                 let (object, key) = (show(reg(obj.into())), self.property_name(program, reg(key.into())));
                 format!("Cannot set properties of {object} (setting '{key}')")
             }
+            (Fault::ReadOnly | Fault::GetterOnly | Fault::NotExtensible, Insn::SetProp { site: at, .. })
+                if self.heap.is_namespace(program.pool(), reg(site(at)?.obj.into())) =>
+            {
+                format!("Cannot assign to property '{}' of [object Module]", name(site(at)?))
+            }
+            (Fault::ReadOnly | Fault::GetterOnly | Fault::NotExtensible, Insn::SetIndex { obj, key, .. })
+                if self.heap.is_namespace(program.pool(), reg(obj.into())) =>
+            {
+                format!("Cannot assign to property '{}' of [object Module]", self.property_name(program, reg(key.into())))
+            }
             (Fault::ReadOnly, Insn::SetProp { site: at, .. }) => {
                 let site = site(at)?;
                 format!(

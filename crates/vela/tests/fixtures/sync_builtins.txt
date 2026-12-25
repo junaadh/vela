@@ -1,0 +1,22 @@
+syncBuiltinESMExports 0 true
+true true true true [object Module]
+before true true true
+returns undefined
+after mocked mocked mocked true true
+others function true / /
+| | mocked undefined true false false
+1 1 1
+RangeError from the getter
+true
+TypeError Cannot assign to property 'readFile' of [object Module]
+true true
+variable TypeError Cannot assign to property 'count' of [object Module]
+function TypeError Cannot assign to property 'named' of [object Module]
+missing TypeError Cannot assign to property 'nope' of [object Module]
+computed TypeError Cannot assign to property 'count' of [object Module]
+counted TypeError Cannot assign to property 'count' of [object Module]
+tag TypeError Cannot assign to property 'Symbol(Symbol.toStringTag)' of [object Module]
+deleted TypeError Cannot delete property 'count' of [object Module]
+absent true
+defined TypeError Cannot redefine property: count
+reflected false

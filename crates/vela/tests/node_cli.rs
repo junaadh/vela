@@ -2986,3 +2986,9 @@ fn import_meta_resolve_is_nodes() {
 fn packages_are_found_and_main_can_be_replaced() {
     fixture_agrees("find_package_json", include_str!("fixtures/find_package_json.txt"));
 }
+
+/// `module.syncBuiltinESMExports`. The expected output is Node's.
+#[test]
+fn imports_of_built_ins_are_synced() {
+    file_agrees("sync_builtins/main.mjs", include_str!("fixtures/sync_builtins.txt"));
+}

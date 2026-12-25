@@ -1318,7 +1318,7 @@ impl Unit {
     /// `'module.exports'`, unlike that of a CommonJS file.
     fn is_public_builtin(&self) -> bool {
         let name = self.host.as_deref().and_then(|name| name.strip_prefix("node:"));
-        name.is_some_and(|name| !name.starts_with("internal/") || name.starts_with("internal/facade/"))
+        name.is_some_and(|name| !name.starts_with("internal/") || name.starts_with("internal/facade/") || name.starts_with("internal/synced/"))
     }
 
     /// The modules its static imports run first, in order.
@@ -1568,8 +1568,16 @@ fn check_json(name: &str, text: &str) -> Result<()> {
 /// `name` is a facade's.
 fn builtin_url(name: &str) -> String {
     let name = name.strip_prefix("node:").unwrap_or(name);
-    format!("node:{}", name.strip_prefix("internal/facade/").unwrap_or(name))
+    let name = name.strip_prefix("internal/facade/").or_else(|| name.strip_prefix("internal/synced/")).unwrap_or(name);
+    format!("node:{name}")
 }
+
+/// What a program that needs [`Compiler::synced_builtins`] mentions.
+const SYNCS_BUILTINS: &str = "syncBuiltinESMExports";
+/// What the names of its modules start with.
+const SYNCED: &str = "node:internal/synced/";
+/// The library's module that keeps their exports.
+const BUILTIN_EXPORTS: &str = "node:internal/modules/builtin_exports";
 
 /// The callee of an `import(x)` in `parent` that is resolved when it runs.
 fn import_computed(parent: &str) -> String {
@@ -3522,7 +3530,11 @@ impl Compiler<'_> {
         self.units.push(unit);
         for (specifier, span) in requests {
             let relative = modules::is_relative(&specifier);
-            let dependency = if defers && self.units[index].dynamic_only.contains(&specifier) {
+            let dependency = if defers
+                && self.units[index].dynamic_only.contains(&specifier)
+                // Its namespace is the one the imports of `synced_builtins` have.
+                && !(self.units[index].source.text.contains(SYNCS_BUILTINS) && self.loader.is_builtin(&specifier))
+            {
                 Dependency::Missing
             } else if let Some(specifier) = specifier.strip_suffix(wasm::SOURCE) {
                 self.source_phase(index, specifier, span)?
@@ -3678,6 +3690,70 @@ impl Compiler<'_> {
             every = wanted.iter().any(|name| !names.contains(name));
         }
         Ok(every.then_some(facade))
+    }
+
+    /// In a program that calls `module.syncBuiltinESMExports`, what its modules import from the
+    /// built-ins changes with it: they get a module between whose exports are its variables.
+    fn synced_builtins(&mut self) -> Result<()> {
+        let own = |unit: &Unit| unit.host.is_none() && unit.library.is_none() && !unit.loaded;
+        let calls = |unit: &Unit| {
+            unit.requests.iter().any(|(specifier, _)| matches!(&**specifier, "module" | "node:module")) && unit.source.text.contains(SYNCS_BUILTINS)
+        };
+        if !self.loader.host_sources.contains_key(BUILTIN_EXPORTS) || !self.units.iter().any(|unit| own(unit) && calls(unit)) {
+            return Ok(());
+        }
+        for index in 0..self.units.len() {
+            if !own(&self.units[index]) {
+                continue;
+            }
+            let unit = &self.units[index];
+            let mut found: Vec<(String, usize)> = (unit.resolved.iter())
+                .filter(|(specifier, _)| !unit.lazy.contains(*specifier) || unit.dynamic_only.contains(*specifier))
+                .filter_map(|(specifier, dependency)| match dependency {
+                    Dependency::Module(dependency) if self.units[*dependency].is_public_builtin() => Some((specifier.clone(), *dependency)),
+                    _ => None,
+                })
+                .collect();
+            found.sort_unstable();
+            for (specifier, builtin) in found {
+                let synced = self.synced_builtin(builtin)?;
+                self.units[index].resolved.insert(specifier, Dependency::Module(synced));
+            }
+        }
+        Ok(())
+    }
+
+    /// The module between for the built-in, or the facade, that unit `builtin` is.
+    fn synced_builtin(&mut self, builtin: usize) -> Result<usize> {
+        let url = builtin_url(self.units[builtin].host.as_deref().unwrap_or_default());
+        let name = url.replacen("node:", SYNCED, 1);
+        if let Some(&index) = self.by_host.get(&name) {
+            return Ok(index);
+        }
+        let facade = url.replacen("node:", "node:internal/facade/", 1);
+        let every = if self.loader.host_sources.contains_key(&facade) { self.host_source(&facade)? } else { builtin };
+        let mut names = Vec::new();
+        self.export_names(every, &mut HashSet::new(), &mut names);
+        names.retain(|name| name != modules::DEFAULT && name != MODULE_EXPORTS);
+        names.sort_unstable();
+        names.dedup();
+        let mut text = format!(
+            "import builtin from {};\nimport {{ getOwn, keepSynced }} from {};\nexport {{ builtin as default, builtin as 'module.exports' }};\n",
+            modules::quote(&url),
+            modules::quote(BUILTIN_EXPORTS),
+        );
+        let mut update = String::new();
+        for (at, name) in names.iter().enumerate() {
+            let name = modules::quote(name);
+            text.push_str(&format!("let $${at};\nexport {{ $${at} as {name} }};\n"));
+            update.push_str(&format!("$${at} = getOwn(builtin, {name});\n"));
+        }
+        text.push_str(&format!("keepSynced(() => {{\n{update}}});\n"));
+        let source = self.sources.parse_as(Shape::Host, Path::new(&format!("host:{name}.ts")), text.into(), None, true)?;
+        self.adding_host = Some(name.clone());
+        let index = self.add(None, source, None)?;
+        self.by_host.insert(name, index);
+        Ok(index)
     }
 
     /// Whether host module `name` may need the prelude (async functions settle its
@@ -4858,7 +4934,13 @@ const $$vela_cjs_default = $$vela_cjs_exports;
     fn dynamic_callee(&mut self, index: usize, at: &str, specifier: &str, parent_name: &str) -> String {
         match self.units[index].resolved.get(specifier) {
             Some(Dependency::Module(dependency)) => {
-                let dependency = *dependency;
+                let mut dependency = *dependency;
+                // One specifier can be a `require`'s too, which has the built-in itself.
+                if self.units[dependency].is_public_builtin()
+                    && let Some(&synced) = self.by_host.get(&self.import_url(dependency).replacen("node:", SYNCED, 1))
+                {
+                    dependency = synced;
+                }
                 self.bind(index, format!("%dimp_{at}"), Binds::Namespace(dependency));
                 let url = self.import_url(dependency);
                 let job = format!(
@@ -5072,6 +5154,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
     fn link_and_compile(&mut self, entry: usize) -> Result<()> {
         self.entry = Some(entry);
         self.entry_commonjs |= self.units[entry].source.commonjs;
+        self.synced_builtins()?;
         self.link_reexports();
         if self.loaded.is_none() {
             self.mark_linked(entry);

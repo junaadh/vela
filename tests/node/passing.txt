@@ -47,6 +47,7 @@ test/es-module/test-esm-in-require-cache.js
 test/es-module/test-esm-invalid-data-urls.js
 test/es-module/test-esm-json-cache.mjs
 test/es-module/test-esm-json.mjs
+test/es-module/test-esm-live-binding.mjs
 test/es-module/test-esm-loader-cache-clearing.js
 test/es-module/test-esm-loader-chaining.mjs
 test/es-module/test-esm-loader-custom-condition.mjs

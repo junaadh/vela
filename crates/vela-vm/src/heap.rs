@@ -2856,6 +2856,16 @@ impl Heap {
         Ok(target)
     }
 
+    /// Whether `value` is one: no prototype, not extensible, and its own tag is `"Module"`.
+    pub(crate) fn is_namespace(&self, pool: Pool<'_>, value: Val) -> bool {
+        let V::Object(index) = value.unpack() else { return false };
+        let Ok(object) = self.object(index) else { return false };
+        let tag = self.intrinsic_symbol_atom(TO_STRING_TAG).and_then(|atom| self.own_slot_val(value, atom));
+        self.shapes.proto(object.shape) == NO_PROTO
+            && !self.shapes.extensible(object.shape)
+            && matches!(tag.map(Val::unpack), Some(V::Str(tag)) if units(pool, self, tag).lossy() == "Module")
+    }
+
     /// A new symbol with `description` (a string or `undefined`).
     pub(crate) fn new_symbol(
         &mut self,
