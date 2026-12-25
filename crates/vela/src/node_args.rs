@@ -53,6 +53,9 @@ macro_rules! switches {
             /// Do not print warnings of this code or type.
             #[arg(long = "disable-warning", alias = "disable_warning", value_name = "CODE")]
             pub disable_warning: Vec<String>,
+            /// How long one address is tried before the next, in milliseconds.
+            #[arg(long = "network-family-autoselection-attempt-timeout", value_name = "MS")]
+            pub network_family_autoselection_attempt_timeout: Option<u32>,
         }
 
         impl NodeFlags {
@@ -77,6 +80,9 @@ macro_rules! switches {
                 }
                 for code in &self.disable_warning {
                     values.extend(["--disable-warning".into(), code.clone()]);
+                }
+                if let Some(wait) = self.network_family_autoselection_attempt_timeout {
+                    values.extend(["--network-family-autoselection-attempt-timeout".into(), wait.to_string()]);
                 }
                 if let Some(order) = &self.dns_result_order {
                     values.extend(["--dns-result-order".into(), order.clone()]);
@@ -105,6 +111,7 @@ switches! {
     insecure_http_parser, no_insecure_http_parser, "insecure-http-parser", "Use an HTTP parser that accepts invalid headers.", false;
     use_system_ca, no_use_system_ca, "use-system-ca", "Use the system CA store.", false;
     use_openssl_ca, no_use_openssl_ca, "use-openssl-ca", "Use OpenSSL's default CA store.", false;
+    network_family_autoselection, no_network_family_autoselection, "network-family-autoselection", "Try the addresses of both families of a host in turn.", true;
     strip_types, no_strip_types, "strip-types", "Look for tests in TypeScript files.", true;
     experimental_strip_types, no_experimental_strip_types, "strip-types", "Look for tests in TypeScript files.", true;
     test_only, no_test_only, "test-only", "Run only the tests marked with the only option.", false;

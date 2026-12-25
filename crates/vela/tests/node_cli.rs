@@ -1727,6 +1727,12 @@ fn process_members_are_as_in_node() {
     fixture_agrees("process_parts", include_str!("fixtures/process_parts.txt"));
 }
 
+/// The options of `net`'s family autoselection. The expected output is Node's.
+#[test]
+fn family_autoselection_takes_node_options() {
+    fixture_agrees("net_family_flags", include_str!("fixtures/net_family_flags.txt"));
+}
+
 /// A response body comes off the socket as it is read. The expected output is Node's.
 #[test]
 fn a_fetch_body_waits_for_its_reader() {

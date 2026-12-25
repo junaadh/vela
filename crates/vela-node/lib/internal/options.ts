@@ -109,7 +109,7 @@ const defaults: [name: string, value: OptionValue][] = [
   ['--max-http-header-size', 16384],
   ['--max-old-space-size-percentage', ''],
   ['--network-family-autoselection', true],
-  ['--network-family-autoselection-attempt-timeout', 250],
+  ['--network-family-autoselection-attempt-timeout', 500],
   ['--no-addons', false],
   ['--no-allow-addons', true],
   ['--no-allow-child-process', true],
