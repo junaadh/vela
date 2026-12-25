@@ -69,7 +69,7 @@ impl Interactive {
                 }
             }
         }
-        self.base.lowered = load::lower_onto(out, &module)?;
+        self.base.lowered = load::lower_onto(out, &module, module.functions.len())?;
         if first {
             self.bootstrap_functions = self.base.lowered.funcs.len();
             self.base.lowered.prelude_sites = self.base.lowered.sites.len();

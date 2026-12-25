@@ -680,6 +680,11 @@ pub fn verify(module: &Module) -> Result<(), Vec<VerifyError>> {
 /// [`verify`] for a module whose code may also call `linked`: functions of another
 /// module it is lowered after, by name and capture count.
 pub fn verify_linked<'a>(module: &'a Module, linked: impl IntoIterator<Item = (&'a str, u32)>) -> Result<(), Vec<VerifyError>> {
+    verify_first(module, module.functions.len(), linked)
+}
+
+/// [`verify_linked`], but only the code of the module's first `count` functions.
+pub fn verify_first<'a>(module: &'a Module, count: usize, linked: impl IntoIterator<Item = (&'a str, u32)>) -> Result<(), Vec<VerifyError>> {
     let mut errors = Vec::new();
     if module.version != IR_VERSION {
         errors.push(VerifyError {
@@ -700,7 +705,7 @@ pub fn verify_linked<'a>(module: &'a Module, linked: impl IntoIterator<Item = (&
             errors.push(error(function, None, "duplicate function name"));
         }
     }
-    for function in &module.functions {
+    for function in &module.functions[..count] {
         verify_function(function, &names, &mut errors);
     }
     if errors.is_empty() {

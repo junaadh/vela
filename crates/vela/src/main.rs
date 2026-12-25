@@ -776,7 +776,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
                 argv.extend(script_args);
                 vela_node::set_argv(argv);
             }
-            match rt.run_program(&rt.link(compiled)?, vela_front::ENTRY) {
+            match rt.run_compiled(compiled) {
                 Ok(_) => Ok(rt.exit_code().unwrap_or(0)),
                 Err(error) if error.downcast_ref::<vela::RunError>().and_then(vela::RunError::exit_code).is_none() => {
                     if let Some(code) = rt.exit_code() {
@@ -956,7 +956,7 @@ fn run(
                 std::path::absolute(&compile.file).unwrap_or_else(|_| compile.file.clone()).display().to_string(),
             ].into_iter().chain(args).collect());
             let print_value = !compiled.entry_commonjs;
-            match rt.run_program(&rt.link(compiled)?, vela_front::ENTRY) {
+            match rt.run_compiled(compiled) {
                 Ok(result) if print_value => print_result(result),
                 Ok(_) => {}
                 // A throw nothing caught, after Node's 'exit': with the code it left.

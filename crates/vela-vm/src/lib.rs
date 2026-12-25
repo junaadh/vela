@@ -26,6 +26,7 @@ mod immediate;
 mod interactive;
 pub use interactive::{Inspection, Interactive};
 mod late;
+pub use late::Waiting;
 mod load;
 mod snapshot;
 mod sort;
@@ -784,14 +785,29 @@ impl Program {
     pub fn link(base: &Base, module: Module) -> Result<Self, RunError> {
         let linked = base.externs.iter().map(|(name, captures)| (name.as_str(), *captures));
         vela_ir::verify_linked(&module, linked).map_err(RunError::InvalidIr)?;
-        Ok(Self::from_lowered(load::lower_onto(base.lowered.clone(), &module)?))
+        Ok(Self::from_lowered(load::lower_onto(base.lowered.clone(), &module, module.functions.len())?))
     }
 
     /// [Program::link], with a base of its own: nothing copied.
     pub fn link_owned(base: Base, module: Module) -> Result<Self, RunError> {
         let linked = base.externs.iter().map(|(name, captures)| (name.as_str(), *captures));
         vela_ir::verify_linked(&module, linked).map_err(RunError::InvalidIr)?;
-        Ok(Self::from_lowered(load::lower_onto(base.lowered, &module)?))
+        Ok(Self::from_lowered(load::lower_onto(base.lowered, &module, module.functions.len())?))
+    }
+
+    /// [Program::link_owned], for one run: the functions of `module` that have source text are
+    /// checked and lowered when they are first called. The run gets them from [Vm::wait_with].
+    pub fn link_waiting(base: Base, mut module: Module) -> Result<(Self, Waiting), RunError> {
+        let (mut functions, waiting): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut module.functions).into_iter().partition(|function| function.source.is_none());
+        let now = functions.len();
+        functions.extend(waiting);
+        module.functions = functions;
+        let linked = base.externs.iter().map(|(name, captures)| (name.as_str(), *captures));
+        vela_ir::verify_first(&module, now, linked).map_err(RunError::InvalidIr)?;
+        let program = Self::from_lowered(load::lower_onto(base.lowered, &module, now)?);
+        let first = program.own_funcs as u32;
+        Ok((program, Waiting::new(first, module.functions.split_off(now))))
     }
 
     /// Reads the code of the base's function holding `pc` from the bytes the base came
@@ -1139,7 +1155,9 @@ impl Program {
         }
         put_trampoline_code(&code, each_at);
         drop(lowered.code);
-        let own_funcs = lowered.funcs.len();
+        // Those left for later come last.
+        let later = lowered.funcs.iter().rev().take_while(|info| info.entry == FuncInfo::LATER).count();
+        let own_funcs = lowered.funcs.len() - later;
         Self {
             code,
             operands: Table::growing(lowered.operands, room::OPERANDS),
@@ -1438,6 +1456,8 @@ pub struct Vm {
     function_room: u32,
     /// The functions of that code which are compiled when they are first called.
     late: late::Late,
+    /// Those of the program the next [Vm::start] is of.
+    waiting: Option<Waiting>,
     /// The host of the innermost running `run_any`, for calls across programs.
     active_host: Option<*const (dyn Host + 'static)>,
     /// Outer program call stacks saved across nested/foreign calls, for complete stack traces.
@@ -2197,6 +2217,11 @@ impl Vm {
         self.export(program, result, 0)
     }
 
+    /// The functions the program that starts next left for later.
+    pub fn wait_with(&mut self, functions: Waiting) {
+        self.waiting = Some(functions);
+    }
+
     /// Starts a program for an event loop: calls `name` (its entry) in a fresh heap and
     /// keeps the result, which [Vm::result] reads once the loop is done. The step budget
     /// is for the whole run, the loop's turns included.
@@ -2373,7 +2398,7 @@ impl Vm {
             self.run = self.run.wrapping_add(1);
             self.dynamic_programs.clear();
             self.fills_main = false;
-            self.late = late::Late::default();
+            self.late = self.waiting.take().map(late::Late::new).unwrap_or_default();
             self.saved_call_stacks.clear();
             self.number_dynamic_functions(program);
             self.main_program = Some(program as *const Program);

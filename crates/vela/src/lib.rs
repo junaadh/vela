@@ -849,7 +849,19 @@ impl Rt {
     /// Runs the program at `path` and its event loop until nothing keeps it alive: its
     /// entry's result, read once the loop is done.
     pub fn run(&self, path: impl AsRef<Path>) -> Result<Value, Error> {
-        self.run_program(&self.load(path)?, vela_front::ENTRY)
+        self.run_compiled(self.compile(path)?)
+    }
+
+    /// [Rt::link] and [Rt::run_program] for a program that runs once: a function is lowered
+    /// when it is first called.
+    pub fn run_compiled(&self, compiled: vela_front::Compiled) -> Result<Value, Error> {
+        let Some(base) = vela_vm::Base::from_bytes(PRELUDE_BASE).filter(|_| compiled.prelude) else {
+            return self.run_program(&self.link(compiled)?, vela_front::ENTRY);
+        };
+        let (mut program, waiting) = Program::link_waiting(base, compiled.module)?;
+        program.keep(compiled.modules);
+        self.vm()?.wait_with(waiting);
+        self.run_program(&program, vela_front::ENTRY)
     }
 
     /// Compiles `source`, shown as `path`, to [Rt::start] it.
@@ -905,7 +917,7 @@ impl Rt {
     }
 
     pub fn run_source(&self, path: impl AsRef<Path>, source: &str) -> Result<Value, Error> {
-        self.run_program(&self.load_source(path, source)?, vela_front::ENTRY)
+        self.run_compiled(self.compile_source(path.as_ref(), source)?)
     }
 
     /// Runs `entry` of `module`, then its event loop until nothing keeps it alive.

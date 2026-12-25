@@ -1560,7 +1560,11 @@ fn es_modules_import_every_member_of_a_builtin_by_name() {
 }
 
 fn fixture_agrees(name: &str, expected: &str) {
-    let output = vela().args(["--no-warnings", &format!("tests/fixtures/{name}.cjs")]).output().unwrap();
+    file_agrees(&format!("{name}.cjs"), expected);
+}
+
+fn file_agrees(file: &str, expected: &str) {
+    let output = vela().args(["--no-warnings", &format!("tests/fixtures/{file}")]).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{output:?}");
     assert!(output.status.code().is_some(), "it was killed: {output:?}");
 }
@@ -2245,4 +2249,12 @@ fn keys_reach_a_worker() {
 #[test]
 fn gc_profiler_tells_of_collections() {
     fixture_agrees("gc_profiler", include_str!("fixtures/gc_profiler.txt"));
+}
+
+/// Functions first called in each way there is, which is when a module's are compiled: by a
+/// call, a built-in, a class, a generator, a promise and a timer; and the places in their
+/// errors. The expected output is Node's.
+#[test]
+fn functions_are_compiled_when_they_are_first_called() {
+    file_agrees("first_calls.mjs", include_str!("fixtures/first_calls.txt"));
 }

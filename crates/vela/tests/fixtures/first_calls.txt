@@ -1,0 +1,57 @@
+before [
+  'declared',
+  1,
+  'function declared(a, b = 2, ...rest) { return a + b + rest.length; }',
+  []
+]
+call 4
+again 3
+recursive 50
+mutual [ true, false ]
+map [ 6, 2, 4 ]
+sort [ 1, 2, 3 ]
+replace aBc
+from [ 0, 1 ]
+json {"a":1}
+valueOf 8
+toString text
+apply 5
+bind [ 1, 2, 3 ]
+class [ 8, 8, 9, 8, true ]
+default constructor 6
+new Made { at: 'Made' }
+proxy got any
+yielded 1
+closed true
+spread [ 1, 2 ]
+places [
+  'TypeError: thrown)',
+  '    at thrower (first_calls.mjs:44:28)',
+  '    at outer (first_calls.mjs:45:20)',
+  '    at (first_calls.mjs:46:7)'
+]
+places again [
+  'TypeError: thrown)',
+  '    at thrower (first_calls.mjs:44:28)',
+  '    at outer (first_calls.mjs:45:20)',
+  '    at (first_calls.mjs:47:7)'
+]
+in forEach [
+  "TypeError: Cannot read properties of null (reading 'x')",
+  '    at each (first_calls.mjs:48:42)',
+  '    at Array.forEach (<anonymous>)',
+  '    at (first_calls.mjs:48:11)'
+]
+class call Class constructor Base cannot be invoked without 'new'
+deep true
+counted 1000
+closures [ 1, 2, 3 ]
+made anew [ false, true ]
+eval 21
+part 1
+part 2
+all [ 1, 2 ]
+rejected [ 'TypeError: thrown)', '    at thrower (first_calls.mjs:44:28)' ]
+microtask true
+timer     at Timeout.timer [as _onTimeout] (first_calls.mjs:68:45)
+exit 0

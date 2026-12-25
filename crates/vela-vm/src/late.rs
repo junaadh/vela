@@ -13,9 +13,28 @@ use crate::{
 };
 use vela_ir::{Function, FunctionSource, Module, Shares};
 
+/// The functions a program left for later ([Program::link_waiting]).
+pub struct Waiting {
+    /// The id of the first. The others' follow.
+    first: u32,
+    functions: Vec<Option<Function>>,
+}
+
+impl Waiting {
+    pub(crate) fn new(first: u32, functions: Vec<Function>) -> Self {
+        Self { first, functions: functions.into_iter().map(Some).collect() }
+    }
+
+    fn take(&mut self, func: u32) -> Option<Function> {
+        self.functions.get_mut(func.checked_sub(self.first)? as usize)?.take()
+    }
+}
+
 /// What is left of the files loaded so far.
 #[derive(Default)]
 pub(crate) struct Late {
+    /// The main program's.
+    main: Option<Waiting>,
     files: Vec<File>,
     /// Per stub, by id: its file, and its name there.
     stubs: FastMap<u32, (u32, String)>,
@@ -29,6 +48,10 @@ pub(crate) struct Late {
 }
 
 impl Late {
+    pub(crate) fn new(main: Waiting) -> Self {
+        Self { main: Some(main), ..Self::default() }
+    }
+
     /// The id that has `func`'s code.
     pub(crate) fn home(&self, func: u32) -> u32 {
         self.moved.get(&func).copied().unwrap_or(func)
@@ -117,6 +140,15 @@ impl Vm {
         let host = self.active_host.ok_or(MISSING)?;
         // SAFETY: `active_host` is set for the duration of the enclosing `run_any`.
         let host: &dyn Host = unsafe { &*host };
+        if let Some(function) = self.late.main.as_mut().and_then(|main| main.take(func)) {
+            // Its globals are the program's own.
+            let mut file = File { first_global: u32::MAX, ..File::default() };
+            let compiled = self.add_functions(program, host, vec![function], &mut file, Some((0, func)))?;
+            if compiled != func {
+                self.late.moved.insert(func, compiled);
+            }
+            return Ok(compiled);
+        }
         let (at, name) = self.late.stubs.get(&func).cloned().ok_or(MISSING)?;
         // Taken out: nothing that runs meanwhile calls a function.
         let mut file = std::mem::take(&mut self.late.files[at as usize]);
@@ -185,7 +217,7 @@ impl Vm {
         for (i, function) in functions[..new].iter().enumerate() {
             file.names.insert(function.name.clone().into(), func_base + i as u32);
         }
-        let mut lowered = load::lower_dynamic(&functions, &[&file.names, if file.shares { &self.late.names } else { &file.names }, &main.names], func_base)?;
+        let mut lowered = load::lower_dynamic(&functions, &[&file.names, if file.shares { &self.late.names } else { &file.names }, &main.names], &main.fn_meta, func_base)?;
 
         // Remap atoms into main_program + vm.heap.atoms.
         let pool = main.pool();
