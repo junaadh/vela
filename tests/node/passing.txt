@@ -475,6 +475,7 @@ test/parallel/test-crypto-x509-brand-check.js
 test/parallel/test-crypto-x509-clone-transfer.js
 test/parallel/test-crypto-x509-hidden-slots.js
 test/parallel/test-crypto-x509-name-non-string.js
+test/parallel/test-crypto-x509.js
 test/parallel/test-cwd-enoent-preload.js
 test/parallel/test-cwd-enoent-repl.js
 test/parallel/test-cwd-enoent.js
@@ -3406,6 +3407,7 @@ test/parallel/test-wrap-js-stream-destroy.js
 test/parallel/test-wrap-js-stream-duplex.js
 test/parallel/test-wrap-js-stream-exceptions.js
 test/parallel/test-wrap-js-stream-read-stop.js
+test/parallel/test-x509-escaping.js
 test/parallel/test-zlib-brotli-16GB.js
 test/parallel/test-zlib-brotli-dictionary.js
 test/parallel/test-zlib-brotli-flush-invalid-kind.js

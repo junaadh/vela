@@ -2,6 +2,7 @@
 // certificates of tls_chains.json were made with openssl(1) and are valid until 2120.
 'use strict';
 const tls = require('tls');
+const { X509Certificate } = require('crypto');
 const { once } = require('events');
 const { certs, keys, crls } = require('./tls_chains.json');
 
@@ -35,6 +36,17 @@ const chains = [
   ['intermediate is for clients', 'leafIntClient intClient', 'root'],
   ['leaf is only for signing', 'leafCertsign int', 'root'],
   ['unknown critical extension', 'leafCritical int', 'root'],
+  ['critical subject key id', 'leafCritSkid int', 'root'],
+  ['critical authority key id', 'leafCritAkid int', 'root'],
+  ['critical issuer alternative name', 'leafCritIan int', 'root'],
+  ['critical alternative name', 'leafCritSan int', 'root'],
+  ['critical authority information', 'leafCritAia int', 'root'],
+  ['authority information cut short', 'leafBadAia int', 'root'],
+  ['an alternative name that is not text', 'leafLatinSan int', 'root'],
+  ['alternative names cut short', 'leafCutSan int', 'root'],
+  ['not text, not permitted', 'leafLatinPermit intPermit', 'root'],
+  ['not text, excluded', 'leafLatinExclude intExclude', 'root'],
+  ['a path length below zero', 'leafNegative intNegative', 'root'],
   ['name not permitted', 'leafPermit intPermit', 'root'],
   ['name permitted', 'leafPermitOk intPermit', 'root'],
   ['name excluded', 'leafExclude intExclude', 'root'],
@@ -103,6 +115,11 @@ async function ofClient([, chain, ca, more]) {
     console.log('  ', await ofServer(chain, true));
     console.log('  ', await ofServer(chain, false));
     console.log('  ', await ofClient(chain));
+  }
+  const all = Object.entries(certs).map(([name, text]) => [name, new X509Certificate(text)]);
+  for (const [name, cert] of all) {
+    const issuers = all.filter(([, issuer]) => cert.checkIssued(issuer)).map(([issuer]) => issuer);
+    console.log(name, cert.ca, cert.toLegacyObject().ca, issuers.join());
   }
   for (const crl of ['nothing', certs.root]) {
     try {

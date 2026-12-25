@@ -490,7 +490,7 @@ pub(crate) fn install(registry: &mut Registry) {
             m.function(
                 "x509CheckIssued",
                 |cx: &mut Cx, cert_der: TypedArray<u8>, issuer_der: TypedArray<u8>| -> Result<bool, Throw> {
-                    Ok(crate::crypto_x509::check_issued(cx.slice(cert_der)?, cx.slice(issuer_der)?))
+                    Ok(crate::tls_verify::check_issued(cx.slice(cert_der)?, cx.slice(issuer_der)?))
                 },
             )
         })

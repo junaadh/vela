@@ -98,6 +98,50 @@ unknown critical extension
    UNSPECIFIED: unhandled critical extension
    false UNSPECIFIED
    false UNSPECIFIED
+critical subject key id
+   UNSPECIFIED: unhandled critical extension
+   false UNSPECIFIED
+   false UNSPECIFIED
+critical authority key id
+   UNSPECIFIED: unhandled critical extension
+   false UNSPECIFIED
+   false UNSPECIFIED
+critical issuer alternative name
+   UNSPECIFIED: unhandled critical extension
+   false UNSPECIFIED
+   false UNSPECIFIED
+critical alternative name
+   true null
+   true null
+   true null
+critical authority information
+   UNSPECIFIED: unhandled critical extension
+   false UNSPECIFIED
+   false UNSPECIFIED
+authority information cut short
+   true null
+   true null
+   true null
+an alternative name that is not text
+   true null
+   true null
+   true null
+alternative names cut short
+   UNABLE_TO_VERIFY_LEAF_SIGNATURE: unable to verify the first certificate; if the root CA is installed locally, try running Node.js with --use-system-ca
+   false UNABLE_TO_VERIFY_LEAF_SIGNATURE
+   false UNABLE_TO_VERIFY_LEAF_SIGNATURE
+not text, not permitted
+   UNSPECIFIED: permitted subtree violation
+   false UNSPECIFIED
+   false UNSPECIFIED
+not text, excluded
+   UNSPECIFIED: excluded subtree violation
+   false UNSPECIFIED
+   false UNSPECIFIED
+a path length below zero
+   UNABLE_TO_VERIFY_LEAF_SIGNATURE: unable to verify the first certificate; if the root CA is installed locally, try running Node.js with --use-system-ca
+   false UNABLE_TO_VERIFY_LEAF_SIGNATURE
+   false UNABLE_TO_VERIFY_LEAF_SIGNATURE
 name not permitted
    UNSPECIFIED: permitted subtree violation
    false UNSPECIFIED
@@ -186,5 +230,64 @@ list of another key
    CRL_SIGNATURE_FAILURE: CRL signature failure
    false CRL_SIGNATURE_FAILURE
    false CRL_SIGNATURE_FAILURE
+impostor true true impostor,root
+int true true root
+intClient true true root
+intDir true true root
+intExclude true true root
+intExpired true true root
+intIp true true root
+intNokid true true impostor,root
+intPermit true true root
+intSha1 true true root
+intSmall true true root
+leaf false false int
+leafCertsign false false int
+leafClient false false int
+leafCn false false intPermit
+leafCnOk false false intPermit
+leafCritical false false int
+leafDir false false intDir
+leafDirOk false false intDir
+leafExclude false false intExclude
+leafExcludeCn false false intExclude
+leafExpired false false int
+leafFuture false false int
+leafIntClient false false intClient
+leafIntExpired false false intExpired
+leafIp false false intIp
+leafNobasic false false nobasic
+leafNokid false false intNokid
+leafNosign false false 
+leafNotca false false notca
+leafPath false false path1
+leafPermit false false intPermit
+leafPermitOk false false intPermit
+leafRootExpired false false rootExpired
+leafServer false false int
+leafSha1 false false intSha1
+leafSmall false false intSmall
+leafV1 false false rootV1
+nobasic false false root
+nosign false false root
+notca false false root
+path0 true true root
+path1 true true path0
+root true true impostor,root
+rootExpired true true rootExpired
+rootV1 false false rootV1
+selfsigned false false leaf,leafCertsign,leafClient,leafCritical,leafDir,leafExclude,leafExpired,leafFuture,leafIntClient,leafIntExpired,leafIp,leafNobasic,leafNokid,leafNosign,leafNotca,leafPath,leafPermit,leafRootExpired,leafServer,leafSha1,leafSmall,leafV1,selfsigned,leafCritSkid,leafCritAkid,leafCritIan,leafCritSan,leafCritAia,leafBadAia,leafLatinSan,leafLatinExclude,leafNegative
+leafCritSkid false false int
+leafCritAkid false false int
+leafCritIan false false int
+leafCritSan false false int
+leafCritAia false false int
+leafBadAia false false int
+leafLatinSan false false int
+leafCutSan false false 
+leafLatinPermit false false intPermit
+leafLatinExclude false false intExclude
+intNegative false false 
+leafNegative false false 
 ERR_CRYPTO_OPERATION_FAILED Failed to parse CRL
 ERR_CRYPTO_OPERATION_FAILED Failed to parse CRL

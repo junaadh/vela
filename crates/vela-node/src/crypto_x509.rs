@@ -847,14 +847,21 @@ fn parse_eku_extension(extn_value: &[u8]) -> Option<Vec<String>> {
     }
 }
 
+/// Whether basic constraints are those of an authority: a path length below zero is not.
 fn parse_basic_constraints_ca(extn_value: &[u8]) -> bool {
     let Some((0x30, _, seq_content, _)) = parse_tlv(extn_value) else {
         return false;
     };
-    if let Some((0x01, _, val, _)) = parse_tlv(seq_content) {
-        return val.first().copied().unwrap_or(0) != 0;
-    }
-    false
+    let Some((0x01, _, val, rest)) = parse_tlv(seq_content) else {
+        return false;
+    };
+    let negative = matches!(parse_tlv(rest), Some((0x02, _, [first, ..], _)) if first & 0x80 != 0);
+    val.first().is_some_and(|&val| val != 0) && !negative
+}
+
+/// Whether a key usage has `keyCertSign`.
+fn may_sign_certificates(extn_value: &[u8]) -> bool {
+    matches!(parse_tlv(extn_value), Some((0x03, _, [_, usage, ..], _)) if usage & 0x04 != 0)
 }
 
 // ---------------------------------------------------------------------------
@@ -989,7 +996,6 @@ pub(crate) struct ParsedCert<'a> {
     pub(crate) aia: Vec<(String, String)>,
     pub(crate) eku: Option<Vec<String>>,
     pub(crate) is_ca: bool,
-    pub(crate) has_basic_constraints: bool,
     pub(crate) sig_alg_oid: String,
     pub(crate) sig_alg_params: &'a [u8],
     /// Whether the algorithm outside is the one that was signed.
@@ -1083,7 +1089,7 @@ pub(crate) fn parse_cert_der(der: &[u8]) -> Result<ParsedCert<'_>, String> {
     let mut aia = Vec::new();
     let mut eku = None;
     let mut is_ca = false;
-    let mut has_basic_constraints = false;
+    let mut signs = true;
 
     while !tbs.is_empty() {
         let Some((etag, _, econtent, rest)) = parse_tlv(tbs) else {
@@ -1124,9 +1130,9 @@ pub(crate) fn parse_cert_der(der: &[u8]) -> Result<ParsedCert<'_>, String> {
                             eku = parse_eku_extension(extn_value);
                         }
                         "2.5.29.19" => {
-                            has_basic_constraints = true;
                             is_ca = parse_basic_constraints_ca(extn_value);
                         }
+                        "2.5.29.15" => signs = may_sign_certificates(extn_value),
                         _ => {}
                     }
                 }
@@ -1134,10 +1140,7 @@ pub(crate) fn parse_cert_der(der: &[u8]) -> Result<ParsedCert<'_>, String> {
         }
     }
 
-    // OpenSSL X509_check_ca: for X.509 v1 certs with no BasicConstraints, self-signed v1 is CA
-    if !has_basic_constraints && version == 0 && issuer_raw == subject_raw {
-        is_ca = true;
-    }
+    is_ca &= signs;
 
     Ok(ParsedCert {
         der,
@@ -1156,7 +1159,6 @@ pub(crate) fn parse_cert_der(der: &[u8]) -> Result<ParsedCert<'_>, String> {
         aia,
         eku,
         is_ca,
-        has_basic_constraints,
         sig_alg_oid,
         sig_alg_params,
         sig_algs_agree: tbs_sig_alg_seq == sig_alg_seq,
@@ -1363,10 +1365,11 @@ pub(crate) fn legacy_cert_json(der: &[u8]) -> Result<String, String> {
                 fields.push(format!("\"exponent\":{}", json_escape(&exp_str)));
             }
         } else if cert.spki.alg_oid == "1.2.840.113549.1.1.10" {
-            // RSA-PSS: Node puts SPKI DER in `pubkey` (OpenSSL 3 i2d_PUBKEY)
             fields.push(format!(
                 "\"pubkeyBase64\":{}",
-                json_escape(&base64_encode(cert.spki_raw))
+                json_escape(&base64_encode(
+                    pss_legacy_pubkey(cert.spki_raw).as_deref().unwrap_or(cert.spki_raw)
+                ))
             ));
             if let Some(bits) = cert.spki.rsa_bits {
                 fields.push(format!("\"bits\":{bits}"));
@@ -1413,6 +1416,39 @@ pub(crate) fn legacy_cert_json(der: &[u8]) -> Result<String, String> {
 // ---------------------------------------------------------------------------
 // Cryptographic verification using `ring`
 // ---------------------------------------------------------------------------
+
+/// An RSA-PSS key as `i2d_RSA_PUBKEY` writes it for `toLegacyObject`: named rsaEncryption,
+/// its parameters encoded again without the NULLs of their hashes.
+fn pss_legacy_pubkey(spki: &[u8]) -> Option<Vec<u8>> {
+    let (0x30, _, content, _) = parse_tlv(spki)? else {
+        return None;
+    };
+    let (0x30, _, algorithm, key) = parse_tlv(content)? else {
+        return None;
+    };
+    let (0x06, _, _, params) = parse_tlv(algorithm)? else {
+        return None;
+    };
+    let mut named = encode_oid("1.2.840.113549.1.1.1")?;
+    named.extend(without_nulls(params)?);
+    let mut out = wrap_der_tlv(0x30, &named);
+    out.extend_from_slice(key);
+    Some(wrap_der_tlv(0x30, &out))
+}
+
+fn without_nulls(mut content: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(content.len());
+    while !content.is_empty() {
+        let (tag, whole, inner, rest) = parse_tlv(content)?;
+        content = rest;
+        if tag & 0x20 != 0 {
+            out.extend(wrap_der_tlv(tag, &without_nulls(inner)?));
+        } else if tag != 0x05 {
+            out.extend_from_slice(whole);
+        }
+    }
+    Some(out)
+}
 
 /// The hash that the content of `RSASSA-PSS-params` names.
 fn parse_pss_hash_oid(mut content: &[u8]) -> Option<String> {
@@ -1552,27 +1588,6 @@ pub(crate) fn verify_tls_handshake_sig(
     };
     let pub_key = ring::signature::UnparsedPublicKey::new(alg, &cert.spki.bitstring_bytes);
     pub_key.verify(message, sig).is_ok()
-}
-
-/// Check if `issuer_der` issued `cert_der` (issuer DN matches subject DN, basic checks, and signature verifies).
-pub(crate) fn check_issued(cert_der: &[u8], issuer_der: &[u8]) -> bool {
-    let Ok(cert) = parse_cert_der(cert_der) else {
-        return false;
-    };
-    let Ok(issuer) = parse_cert_der(issuer_der) else {
-        return false;
-    };
-    if cert.issuer_raw != issuer.subject_raw {
-        return false;
-    }
-    if !issuer.spki.valid {
-        return false;
-    }
-    // OpenSSL X509_check_issued also requires issuer to be allowed to sign certs (CA or v1)
-    if issuer.has_basic_constraints && !issuer.is_ca {
-        return false;
-    }
-    verify_cert_signature_with_spki(cert_der, issuer.spki_raw)
 }
 
 // ---------------------------------------------------------------------------

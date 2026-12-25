@@ -3,7 +3,7 @@
 //! All of it runs on the loop's thread, as OpenSSL does in Node.
 
 use crate::crypto_x509::{
-    base64_encode, check_issued, parse_cert_der, verify_tls_handshake_sig,
+    base64_encode, parse_cert_der, verify_tls_handshake_sig,
 };
 use crate::handles::Handles;
 use crate::tls_errors::SslError;
@@ -560,7 +560,7 @@ fn complete_chain_from_ca(
         let next = ca_certs.iter().find(|cand| {
             cand.as_ref() != last.as_ref()
                 && !certs.iter().any(|c| c.as_ref() == cand.as_ref())
-                && check_issued(last.as_ref(), cand.as_ref())
+                && crate::tls_verify::check_issued(last.as_ref(), cand.as_ref())
         });
         if let Some(issuer) = next {
             certs.push(issuer.clone());
@@ -905,7 +905,7 @@ fn in_order(sent: Vec<CertificateDer<'static>>) -> Vec<CertificateDer<'static>> 
         return others;
     }
     let mut chain = vec![others.remove(0)];
-    while let Some(at) = others.iter().position(|other| check_issued(&chain[chain.len() - 1], other)) {
+    while let Some(at) = others.iter().position(|other| crate::tls_verify::check_issued(&chain[chain.len() - 1], other)) {
         chain.push(others.remove(at));
     }
     chain

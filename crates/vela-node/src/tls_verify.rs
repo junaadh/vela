@@ -226,6 +226,22 @@ fn is_well_formed(mut der: &[u8], depth: usize) -> bool {
     true
 }
 
+/// `X509_check_issued`: whether by its names, key identifiers and usages `issuer` may have issued
+/// `cert`. As in OpenSSL the signature is not looked at: that is for `X509Certificate.verify`.
+pub(crate) fn check_issued(cert: &[u8], issuer: &[u8]) -> bool {
+    let (Some(cert), Some(issuer)) = (Certificate::parse(cert), Certificate::parse(issuer)) else {
+        return false;
+    };
+    cert.may_be_issued_by(&issuer)
+        && issuer.usage.is_none_or(|usage| usage.key_cert_sign())
+        && issuer.may_make_signature_of(&cert)
+}
+
+/// Whether `der` is one sequence, well formed to its end.
+fn is_sequence(der: &[u8]) -> bool {
+    matches!(crate::crypto_x509::parse_tlv(der), Some((0x30, _, _, []))) && is_well_formed(der, 0)
+}
+
 /// A certificate, and what its extensions say.
 struct Certificate<'a> {
     der: &'a [u8],
@@ -233,6 +249,8 @@ struct Certificate<'a> {
     /// An extension that is there twice, or cannot be read.
     invalid: bool,
     unhandled_critical: bool,
+    /// Its alternative names are whole, but not text: no name constraint lets them through.
+    unread_names: bool,
     proxy: bool,
     basic: Option<(bool, Option<u32>)>,
     usage: Option<KeyUsage>,
@@ -255,6 +273,7 @@ impl<'a> Certificate<'a> {
             der,
             invalid: x509.tbs_certificate.extensions_map().is_err(),
             unhandled_critical: false,
+            unread_names: false,
             proxy: false,
             basic: None,
             usage: None,
@@ -276,20 +295,32 @@ impl<'a> Certificate<'a> {
                 ParsedExtension::KeyUsage(usage) => out.usage = Some(*usage),
                 ParsedExtension::ExtendedKeyUsage(usage) => out.extended = Some((usage.server_auth, usage.client_auth)),
                 ParsedExtension::NSCertType(kinds) => out.netscape = Some(*kinds),
-                ParsedExtension::SubjectKeyIdentifier(id) => out.subject_key = Some(id.0),
+                ParsedExtension::SubjectKeyIdentifier(id) => {
+                    out.unhandled_critical |= extension.critical;
+                    out.subject_key = Some(id.0);
+                }
                 ParsedExtension::AuthorityKeyIdentifier(id) => {
+                    out.unhandled_critical |= extension.critical;
                     out.authority_key = id.key_identifier.as_ref().map(|id| id.0);
                     out.authority_serial = id.authority_cert_serial;
                 }
                 ParsedExtension::NameConstraints(names) => out.constraints = Some(names.clone()),
                 ParsedExtension::SubjectAlternativeName(_)
-                | ParsedExtension::IssuerAlternativeName(_)
                 | ParsedExtension::CertificatePolicies(_)
                 | ParsedExtension::PolicyMappings(_)
                 | ParsedExtension::PolicyConstraints(_)
                 | ParsedExtension::InhibitAnyPolicy(_)
                 | ParsedExtension::CRLDistributionPoints(_) => {}
-                ParsedExtension::ParseError { .. } => out.invalid = true,
+                ParsedExtension::ParseError { .. } => match extension.oid.to_id_string().as_str() {
+                    // OpenSSL takes names of any bytes, so only their encoding is looked at here.
+                    "2.5.29.17" if is_sequence(extension.value) => out.unread_names = true,
+                    // What OpenSSL does not read when it checks a chain: authorityInfoAccess,
+                    // subjectInfoAccess and issuerAltName.
+                    "1.3.6.1.5.5.7.1.1" | "1.3.6.1.5.5.7.1.11" | "2.5.29.18" => {
+                        out.unhandled_critical |= extension.critical;
+                    }
+                    _ => out.invalid = true,
+                },
                 _ => {
                     // proxyCertInfo
                     out.proxy |= extension.oid.to_id_string() == "1.3.6.1.5.5.7.1.14";
@@ -328,7 +359,22 @@ impl<'a> Certificate<'a> {
 
     /// By the names: whether `issuer` may sign, and did, is for `check_signatures`.
     fn may_be_issued_by(&self, issuer: &Self) -> bool {
-        self.x509.tbs_certificate.issuer.as_raw() == issuer.subject() && self.names_key_of(issuer)
+        !self.invalid
+            && !issuer.invalid
+            && self.x509.tbs_certificate.issuer.as_raw() == issuer.subject()
+            && self.names_key_of(issuer)
+    }
+
+    /// Whether its key is of the kind that `cert` is signed with.
+    fn may_make_signature_of(&self, cert: &Self) -> bool {
+        let key = self.spki().algorithm.algorithm.to_id_string();
+        let signature = cert.x509.signature_algorithm.algorithm.to_id_string();
+        match key.as_str() {
+            "1.2.840.113549.1.1.1" => signature.starts_with("1.2.840.113549.1.1."),
+            "1.2.840.113549.1.1.10" => signature == key,
+            "1.2.840.10045.2.1" => signature.starts_with("1.2.840.10045.4."),
+            _ => signature == key,
+        }
     }
 
     fn is_signed_by(&self, issuer: &Self) -> bool {
@@ -679,6 +725,10 @@ fn check_names(chain: &[&Certificate<'_>], look: &mut Look<'_>) {
 }
 
 fn names_are_within(one: &Certificate<'_>, constraints: &NameConstraints<'_>, leaf: bool) -> Result<(), ChainError> {
+    if one.unread_names {
+        let permits = constraints.permitted_subtrees.is_some();
+        return Err(if permits { ChainError::PermittedViolation } else { ChainError::ExcludedViolation });
+    }
     let tbs = &one.x509.tbs_certificate;
     let mut names = Vec::new();
     if tbs.subject.iter().next().is_some() {
