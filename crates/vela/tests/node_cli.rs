@@ -2886,6 +2886,12 @@ fn failed_deletes_are_nodes() {
     fixture_agrees("delete_failures", include_str!("fixtures/delete_failures.txt"));
 }
 
+/// The frames of generators' `next`, `throw` and `return`. The expected output is Node's.
+#[test]
+fn generators_are_named_as_in_node() {
+    fixture_agrees("generator_names", include_str!("fixtures/generator_names.txt"));
+}
+
 /// `push` and `pop` of arrays that refuse. The expected output is Node's.
 #[test]
 fn refused_pushes_and_pops_are_nodes() {

@@ -403,6 +403,8 @@ const asyncFromSyncMethods = {
 __vela_native("defineProperty", AsyncFromSyncIteratorPrototype, "next", asyncFromSyncMethods.next, 5);
 __vela_native("defineProperty", AsyncFromSyncIteratorPrototype, "return", asyncFromSyncMethods.return, 5);
 __vela_native("defineProperty", AsyncFromSyncIteratorPrototype, "throw", asyncFromSyncMethods.throw, 5);
+// No program sees the object; stack traces name it.
+__vela_native("defineProperty", AsyncFromSyncIteratorPrototype, Symbol.toStringTag, "Async-from-Sync Iterator", 4);
 
 // GetIterator(value, async): its `Symbol.asyncIterator` method's iterator, else its sync
 // iterator wrapped (CreateAsyncFromSyncIterator).

@@ -1,0 +1,56 @@
+named at named (generator_names.cjs:5:27) < at named.next (<anonymous>) < at generator_names.cjs:17:29 < at show (generator_names.cjs:4:47)
+expr at expr (generator_names.cjs:6:35) < at expr.next (<anonymous>) < at generator_names.cjs:18:27 < at show (generator_names.cjs:4:47)
+method at Object.method (generator_names.cjs:7:31) < at method.next (<anonymous>) < at generator_names.cjs:19:33 < at show (generator_names.cjs:4:47)
+computed at Object.computed (generator_names.cjs:7:79) < at computed.next (<anonymous>) < at generator_names.cjs:20:37 < at show (generator_names.cjs:4:47)
+symbol at [Symbol.iterator] (generator_names.cjs:7:127) < at [Symbol.iterator].next (<anonymous>) < at generator_names.cjs:21:43 < at show (generator_names.cjs:4:47)
+class at C.m (generator_names.cjs:8:24) < at m.next (<anonymous>) < at generator_names.cjs:22:33 < at show (generator_names.cjs:4:47)
+static at C.s (generator_names.cjs:8:62) < at s.next (<anonymous>) < at generator_names.cjs:23:28 < at show (generator_names.cjs:4:47)
+private at #p (generator_names.cjs:8:94) < at #p.next (<anonymous>) < at generator_names.cjs:24:35 < at show (generator_names.cjs:4:47)
+derived at D.m (generator_names.cjs:8:24) < at m.next (<anonymous>) < at generator_names.cjs:25:35 < at show (generator_names.cjs:4:47)
+GF at eval (generator_names.cjs:26:18), <anonymous>:3:7) < at Generator.next (<anonymous>) < at generator_names.cjs:26:47 < at show (generator_names.cjs:4:47)
+own next at named (generator_names.cjs:5:27) < at named.next (<anonymous>) < at generator_names.cjs:27:28 < at show (generator_names.cjs:4:47)
+reproto at named (generator_names.cjs:5:27) < at named.next (<anonymous>) < at generator_names.cjs:28:54 < at show (generator_names.cjs:4:47)
+protoed at protoed (generator_names.cjs:13:29) < at protoed.next (<anonymous>) < at generator_names.cjs:29:33 < at show (generator_names.cjs:4:47)
+nullproto at nullproto (generator_names.cjs:14:31) < at nullproto.next (<anonymous>) < at generator_names.cjs:30:37 < at show (generator_names.cjs:4:47)
+renamed at other.next (<anonymous>)
+tagged at named (generator_names.cjs:5:27) < at named.next (<anonymous>) < at generator_names.cjs:32:29 < at show (generator_names.cjs:4:47)
+call at named (generator_names.cjs:5:27) < at named.next (<anonymous>) < at generator_names.cjs:33:73 < at show (generator_names.cjs:4:47)
+alias at named (generator_names.cjs:5:27) < at named.next (<anonymous>) < at generator_names.cjs:34:71 < at show (generator_names.cjs:4:47)
+for-of at named (generator_names.cjs:5:27) < at named.next (<anonymous>) < at generator_names.cjs:35:35 < at show (generator_names.cjs:4:47)
+spread at named (generator_names.cjs:5:27) < at named.next (<anonymous>) < at generator_names.cjs:36:26 < at show (generator_names.cjs:4:47)
+Array.from at named (generator_names.cjs:5:27) < at named.next (<anonymous>) < at Array.from (<anonymous>) < at generator_names.cjs:37:32
+Map threw at new Map (<anonymous>) < at generator_names.cjs:38:57 < at show (generator_names.cjs:4:47) < at Object.<anonymous> (generator_names.cjs:38:1)
+yield* at named (generator_names.cjs:5:27) < at named.next (<anonymous>) < at outer (generator_names.cjs:39:51) < at outer.next (<anonymous>)
+yield* deep at named (generator_names.cjs:5:27) < at named.next (<anonymous>) < at a (generator_names.cjs:40:52) < at a.next (<anonymous>)
+throw at g (generator_names.cjs:41:70) < at g.throw (<anonymous>) < at generator_names.cjs:41:129 < at show (generator_names.cjs:4:47)
+return at g (generator_names.cjs:42:73) < at g.return (<anonymous>) < at generator_names.cjs:42:133 < at show (generator_names.cjs:4:47)
+threw next threw at g (generator_names.cjs:43:50) < at g.next (<anonymous>) < at generator_names.cjs:43:79 < at show (generator_names.cjs:4:47)
+rethrow threw at generator_names.cjs:44:82 < at show (generator_names.cjs:4:47) < at Object.<anonymous> (generator_names.cjs:44:1)
+bad receiver threw at Object.next (<anonymous>) < at generator_names.cjs:45:59 < at show (generator_names.cjs:4:47) < at Object.<anonymous> (generator_names.cjs:45:1)
+bad receiver throw threw at Number.throw (<anonymous>) < at generator_names.cjs:46:66 < at show (generator_names.cjs:4:47) < at Object.<anonymous> (generator_names.cjs:46:1)
+running threw at g.next (<anonymous>) < at g (generator_names.cjs:47:50) < at g.next (<anonymous>) < at generator_names.cjs:47:78
+helper at named (generator_names.cjs:5:27) < at named.next (<anonymous>) < at Iterator.next (<anonymous>) < at generator_names.cjs:48:44
+helper cb at generator_names.cjs:49:48 < at Iterator.next (<anonymous>) < at generator_names.cjs:49:64 < at show (generator_names.cjs:4:47)
+take at named (generator_names.cjs:5:27) < at named.next (<anonymous>) < at Iterator.next (<anonymous>) < at Iterator.toArray (<anonymous>)
+bound at named (generator_names.cjs:5:27) < at named.next (<anonymous>) < at generator_names.cjs:51:63 < at show (generator_names.cjs:4:47)
+Reflect at named (generator_names.cjs:5:27) < at named.next (<anonymous>) < at generator_names.cjs:52:31 < at show (generator_names.cjs:4:47)
+changed at one.next (<anonymous>),at two.next (<anonymous>),at one.next (<anonymous>)
+named again throw at one.throw (<anonymous>),at two.throw (<anonymous>)
+proxy proto threw at Generator.next (<anonymous>) < at generator_names.cjs:55:50 < at show (generator_names.cjs:4:47) < at Object.<anonymous> (generator_names.cjs:55:1)
+u(all(function* () { @@yield* I; }));
+u(all(function* () { const i = I; @@yield* i; }));
+const all = (g) => () => g().@@next();
+u(all(function* () { yield* I.@@g; }));
+u(all(function* () { yield* I.@@m(); }));
+const all = (g) => () => g().@@next();
+const all = (g) => () => g().@@next();
+u(all(function* () { const x = @@yield* I; }));
+const all = (g) => () => g().@@next();
+u(all(function* () { @@return yield* I; }));
+const all = (g) => () => g().@@next();
+async gen at ag (generator_names.cjs:56:30) < at ag.next (<anonymous>) < at generator_names.cjs:58:25 < at Object.<anonymous> (generator_names.cjs:66:3)
+for await at ag (generator_names.cjs:56:30) < at ag.next (<anonymous>) < at generator_names.cjs:59:20
+for await sync at named (generator_names.cjs:5:27) < at named.next (<anonymous>) < at Async-from-Sync Iterator.next (<anonymous>) < at generator_names.cjs:60:20
+async later at later (generator_names.cjs:61:47) < at async generator_names.cjs:62:34
+async method at A.m (generator_names.cjs:63:32) < at m.next (<anonymous>) < at generator_names.cjs:64:53
+async bad Method [AsyncGenerator].prototype.next called on incompatible receiver #<Object> at Object.next (<anonymous>) < at generator_names.cjs:65:56

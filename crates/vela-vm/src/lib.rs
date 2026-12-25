@@ -7745,6 +7745,10 @@ impl Vm {
                 };
                 task::TaskReceiver::Direct { this, callee }
             }
+            Insn::CallValue { args, .. } => match ops.get(args as usize).and_then(|&slot| self.regs.get(caller_base + slot as usize)) {
+                Some(&callee) => task::TaskReceiver::Direct { this: Val::UNDEFINED, callee },
+                None => task::TaskReceiver::None,
+            },
             Insn::EachNext { kind } => {
                 let (Some(&callee), Some(&this)) = (
                     self.regs.get(caller_base + each_reg::CALLEE),
@@ -8065,12 +8069,21 @@ impl Vm {
         })
     }
 
-    /// The generator function whose body `task` runs, and whether it has a name.
-    fn generator_function(&self, program: &Program, task: &task::Task) -> Option<(u32, bool)> {
+    /// What V8 calls the generator that runs `task`: its function's `name`. `None` when the
+    /// function has none, or it is no generator.
+    fn generator_name(&self, program: &Program, task: &task::Task) -> Option<String> {
         let made_by = self.program_by_base(program, task.program_base);
-        let func = made_by.func_at(task.pc.saturating_sub(1) as usize)? + made_by.func_base;
-        let meta = self.heap.fn_meta(program.pool(), func)?;
-        meta.generator.then_some((func, !meta.name.units(program.pool().units).is_empty()))
+        let pc = task.pc.saturating_sub(1) as usize;
+        let func = made_by.func_at(pc)? + made_by.func_base;
+        let pool = program.pool();
+        // The code `GeneratorFunction` makes has no name for V8 (see `site_entry`).
+        if !self.heap.fn_meta(pool, func)?.generator
+            || made_by.frame(pc).is_some_and(|frame| frame.is_eval && frame.function_name.as_deref() == Some("eval"))
+        {
+            return None;
+        }
+        let function = self.resolve_receiver(self.task_receiver_source(program, task), func).map_or(Val::function(func), |(_, callee)| callee);
+        self.heap.function_own_name_readonly(pool, function).filter(|name| !name.is_empty())
     }
 
     /// The frame of the `next` that runs `task`, when it is a generator's: the VM runs those
@@ -8079,13 +8092,7 @@ impl Vm {
         if task.asynchronous || task.by_job {
             return None;
         }
-        let (func, named) = self.generator_function(program, task)?;
-        // The code `GeneratorFunction` makes has no name for V8 (see `site_entry`).
-        let whole = self
-            .program_by_base(program, task.program_base)
-            .frame(task.pc.saturating_sub(1) as usize)
-            .is_some_and(|frame| frame.is_eval && frame.function_name.as_deref() == Some("eval"));
-        let name = if named && !whole { self.trace_fn_name_by_func(program, func) } else { None };
+        let name = self.generator_name(program, task);
         Some(heap::FrameRecord::method(name.as_deref().unwrap_or("Generator"), "next"))
     }
 
@@ -8432,22 +8439,24 @@ impl Vm {
         // A method with a computed name has it as its `name`.
         let computed = memo.entries[site_idx as usize].fn_name.is_empty().then(|| self.heap.computed_name(pool, callee)).flatten();
         let generator = self.heap.tasks.items.get(self.heap.task_of(recv) as usize);
-        let type_key = match generator.and_then(|task| self.generator_function(program, task)) {
-            Some((func, true)) => Ok(heap::ReceiverTypeKey::FnId(func)),
-            _ => self.heap.receiver_type_key(pool, recv, |func| {
+        // By the name its function has now, which another of the same code may not have.
+        let generator = generator.and_then(|task| self.generator_name(program, task));
+        let type_key = || {
+            self.heap.receiver_type_key(pool, recv, |func| {
                 self.heap.fn_meta(pool, func).is_some_and(|meta| !meta.name.units(pool.units).is_empty())
                     || self.trace_fn_name_by_func(program, func).is_some()
-            }),
+            })
         };
-        let (type_name, method_key) = match type_key {
-            Ok(type_key) => {
+        let (type_name, method_key) = match generator.map_or_else(|| Err(type_key()), Ok) {
+            Ok(name) => (name, None),
+            Err(Ok(type_key)) => {
                 let method_key = (site_idx, type_key, method_atom);
                 if computed.is_none() && let Some(&id) = memo.methods.get(&method_key) {
                     return (id, entry_len);
                 }
                 (self.receiver_type_text(program, type_key), Some(method_key).filter(|_| computed.is_none()))
             }
-            Err(tag) => match tag.unpack() {
+            Err(Err(tag)) => match tag.unpack() {
                 V::Str(tag) => (units(pool, &self.heap, tag).lossy(), None),
                 _ => ("Object".into(), None),
             },
