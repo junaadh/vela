@@ -371,7 +371,7 @@ fn only_stores(cx: &mut Cx<'_>, entry: u32, object: Val, args: u32) -> Option<()
         let mut insn = insn.get();
         let mut made = None;
         // The usual one, a parameter's, first.
-        if !matches!(insn, Insn::SetProp { .. }) {
+        if !matches!(insn, Insn::SetProp { .. } | Insn::DefineProp { .. }) {
             made = Some(match insn {
                 Insn::Int { value, .. } => Val::int(value),
                 Insn::Num { value, .. } => Val::num(*program.nums.get(value as usize)?),
@@ -386,7 +386,7 @@ fn only_stores(cx: &mut Cx<'_>, entry: u32, object: Val, args: u32) -> Option<()
             });
             insn = body.next()?.get();
         }
-        let Insn::SetProp { src, site } = insn else { return None };
+        let (Insn::SetProp { src, site } | Insn::DefineProp { src, site }) = insn else { return None };
         let value = match (made, slots.get(src as usize)) {
             (Some(made), _) => made,
             (None, Some(&slot)) => *frame.get(slot as usize)?,
@@ -2946,7 +2946,7 @@ handler! {
         match cx.vm.heap.define_data(cx.program.pool(), target, s.atom, value) {
             Ok(Some(ic)) => cx.vm.cache(site as usize, ic),
             Ok(None) => {}
-            Err(error) => fail!(error),
+            Err(error) => accessor_or_fail!(error, (cx.top - cx.base) as u32 - 1),
         }
         // Growing the object's storage allocated.
         safepoint!();

@@ -929,6 +929,22 @@ impl Source {
             ast::Expr::Member(member) => self.locate(member.prop.span()),
             ast::Expr::Assign(assignment) => self.operator_after(assignment.left.span()),
             ast::Expr::Call(ast::CallExpr { callee: ast::Callee::Expr(callee), .. }) => self.call_position(callee),
+            ast::Expr::OptChain(chain) => match &*chain.base {
+                // At the `?.`.
+                ast::OptChainBase::Member(member) if chain.optional && member.prop.is_ident() => {
+                    let at = member.obj.span().hi.0.checked_sub(self.file.start.0)?;
+                    Some(self.place(at, at + 2))
+                }
+                ast::OptChainBase::Member(member) => self.locate(member.prop.span()),
+                ast::OptChainBase::Call(call) => match &*call.callee {
+                    ast::Expr::OptChain(method) => match &*method.base {
+                        ast::OptChainBase::Member(member) => self.locate(member.prop.span()),
+                        ast::OptChainBase::Call(_) => self.position(&call.callee),
+                    },
+                    callee if chain.optional => self.operator_after(callee.span()),
+                    callee => self.call_position(callee),
+                },
+            },
             _ => self.locate(expression.span()),
         }
     }
@@ -10434,6 +10450,21 @@ impl<'a> Builder<'a> {
         });
     }
 
+    /// The public `field` of a class defined on `object`. What goes wrong is where its value is
+    /// written, or its key without one.
+    fn define_field(&mut self, object: Reg, key: Key, value: Reg, field: &ast::ClassProp) {
+        let source = &self.context.source;
+        let at = match (&field.value, &field.key) {
+            (Some(value), _) => source.position(value),
+            (None, ast::PropName::Computed(key)) => source.position(&key.expr),
+            (None, key) => source.locate(key.span()),
+        };
+        let outer = self.loc;
+        self.loc = at.unwrap_or(outer);
+        self.define_with(object, key, value, 7);
+        self.loc = outer;
+    }
+
     /// `object[key]` defined as an accessor: its getter or setter (the other one, if
     /// already there, stays), with attributes `flags` (enumerable 2, configurable 4).
     fn define_accessor(&mut self, object: Reg, key: Key, getter: Option<Reg>, setter: Option<Reg>, flags: u8) {
@@ -10449,14 +10480,6 @@ impl<'a> Builder<'a> {
             name: "defineAccessor".into(),
             args: vec![object, key, getter.unwrap_or(undefined), setter.unwrap_or(undefined), which, flags],
         });
-    }
-
-    /// `object[key] = value`, for literals and classes.
-    fn define(&mut self, object: Reg, key: Key, value: Reg) {
-        match key {
-            Key::Name(name) => self.emit(Op::SetProp(object, name, value)),
-            Key::Value(key) => self.emit(Op::SetIndex(object, key, value)),
-        };
     }
 
     /// `{ value, done: true }`, a generator's last.
@@ -11266,7 +11289,7 @@ impl<'a> Builder<'a> {
                         None => self.emit(Op::Undefined),
                     };
                     let this = self.this_value();
-                    self.define(this, key, value);
+                    self.define_field(this, key, value, field);
                 }
                 FieldInit::Private(prop) => {
                     let value = match &prop.value {
@@ -11663,7 +11686,7 @@ impl<'a> Builder<'a> {
                     }
                     // Defined, not set: `static name` replaces the class's read-only own
                     // `name`, and an inherited setter does not run.
-                    self.define_with(cls, key, value, 7);
+                    self.define_field(cls, key, value, field);
                 }
                 StaticElement::Private(prop) => {
                     let value = self.static_value(cls, static_home, prop.value.as_deref(), Some(format!("#{}", prop.key.name)))?;

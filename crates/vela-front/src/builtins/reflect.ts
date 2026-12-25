@@ -187,6 +187,13 @@ function proxySet(this: object, key: PropertyKey, value: unknown, receiver: unkn
 }
 __vela_native("setIntrinsic", 37, proxySet);
 
+// A class field defined on a proxy, which the constructor of the parent class returned, or as
+// an element of a typed array.
+function proxyDefine(this: object, key: PropertyKey, value: unknown): void {
+  defineOwn(this, key, { value, writable: true, enumerable: true, configurable: true }, true);
+}
+__vela_native("setIntrinsic", 147, proxyDefine);
+
 function proxyGet(this: object, key: PropertyKey, receiver: unknown): unknown {
   return reflectGet(this, key, receiver);
 }

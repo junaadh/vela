@@ -1,0 +1,504 @@
+0 true 0 define ok
+0 true 0 reflect true
+0 true 0 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+0 true 1 define ok
+0 true 1 reflect true
+0 true 1 get {"value":2,"writable":true,"enumerable":true,"configurable":true}
+0 true 2 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+0 true 2 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+0 true 2 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+0 true 3 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+0 true 3 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+0 true 3 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+0 true 4 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+0 true 4 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+0 true 4 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+0 true 5 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+0 true 5 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+0 true 5 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+0 true 6 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+0 true 6 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+0 true 6 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+0 true 7 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+0 true 7 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+0 true 7 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+0 true 8 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+0 true 8 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+0 true 8 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+0 true 9 define ok
+0 true 9 reflect true
+0 true 9 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+0 true 10 define ok
+0 true 10 reflect true
+0 true 10 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+0 true 11 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+0 true 11 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+0 true 11 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+0 true 12 define ok
+0 true 12 reflect true
+0 true 12 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+0 true 13 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+0 true 13 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+0 true 13 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+0 false 0 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 0 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 0 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+0 false 1 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 1 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 1 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+0 false 2 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 2 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 2 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+0 false 3 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 3 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 3 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+0 false 4 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 4 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 4 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+0 false 5 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 5 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 5 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+0 false 6 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 6 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 6 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+0 false 7 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 7 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 7 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+0 false 8 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 8 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 8 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+0 false 9 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 9 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 9 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+0 false 10 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 10 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 10 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+0 false 11 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 11 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 11 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+0 false 12 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 12 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 12 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+0 false 13 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 13 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  to the non-extensible proxy target
+0 false 13 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+1 true 0 define ok
+1 true 0 reflect true
+1 true 0 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 true 1 define ok
+1 true 1 reflect true
+1 true 1 get {"value":2,"writable":true,"enumerable":true,"configurable":true}
+1 true 2 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 true 2 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 true 2 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 true 3 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 true 3 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 true 3 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 true 4 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 true 4 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 true 4 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 true 5 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 true 5 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 true 5 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 true 6 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 true 6 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 true 6 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 true 7 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 true 7 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 true 7 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 true 8 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 true 8 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 true 8 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 true 9 define ok
+1 true 9 reflect true
+1 true 9 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 true 10 define ok
+1 true 10 reflect true
+1 true 10 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 true 11 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 true 11 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 true 11 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 true 12 define ok
+1 true 12 reflect true
+1 true 12 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 true 13 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 true 13 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 true 13 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 false 0 define ok
+1 false 0 reflect true
+1 false 0 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 false 1 define ok
+1 false 1 reflect true
+1 false 1 get {"value":2,"writable":true,"enumerable":true,"configurable":true}
+1 false 2 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 false 2 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 false 2 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 false 3 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 false 3 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 false 3 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 false 4 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 false 4 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 false 4 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 false 5 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 false 5 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 false 5 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 false 6 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 false 6 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 false 6 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 false 7 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 false 7 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 false 7 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 false 8 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 false 8 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 false 8 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 false 9 define ok
+1 false 9 reflect true
+1 false 9 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 false 10 define ok
+1 false 10 reflect true
+1 false 10 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 false 11 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 false 11 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 false 11 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 false 12 define ok
+1 false 12 reflect true
+1 false 12 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+1 false 13 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 false 13 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+1 false 13 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+2 true 0 define ok
+2 true 0 reflect true
+2 true 0 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+2 true 1 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 true 1 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 true 1 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+2 true 2 define ok
+2 true 2 reflect true
+2 true 2 get {"value":2,"writable":true,"enumerable":true,"configurable":false}
+2 true 3 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.
+2 true 3 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.
+2 true 3 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurable and non-writable for property 'p' which is non-configurable, writable in the proxy target
+2 true 4 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.
+2 true 4 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.
+2 true 4 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurable and non-writable for property 'p' which is non-configurable, writable in the proxy target
+2 true 5 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 true 5 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 true 5 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+2 true 6 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 true 6 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 true 6 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+2 true 7 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 true 7 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 true 7 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+2 true 8 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 true 8 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 true 8 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+2 true 9 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 true 9 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 true 9 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+2 true 10 define ok
+2 true 10 reflect true
+2 true 10 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+2 true 11 define ok
+2 true 11 reflect true
+2 true 11 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+2 true 12 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.
+2 true 12 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.
+2 true 12 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+2 true 13 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.
+2 true 13 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.
+2 true 13 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+2 false 0 define ok
+2 false 0 reflect true
+2 false 0 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+2 false 1 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 false 1 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 false 1 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+2 false 2 define ok
+2 false 2 reflect true
+2 false 2 get {"value":2,"writable":true,"enumerable":true,"configurable":false}
+2 false 3 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.
+2 false 3 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.
+2 false 3 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurable and non-writable for property 'p' which is non-configurable, writable in the proxy target
+2 false 4 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.
+2 false 4 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.
+2 false 4 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurable and non-writable for property 'p' which is non-configurable, writable in the proxy target
+2 false 5 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 false 5 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 false 5 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+2 false 6 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 false 6 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 false 6 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+2 false 7 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 false 7 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 false 7 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+2 false 8 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 false 8 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 false 8 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+2 false 9 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 false 9 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+2 false 9 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+2 false 10 define ok
+2 false 10 reflect true
+2 false 10 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+2 false 11 define ok
+2 false 11 reflect true
+2 false 11 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+2 false 12 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.
+2 false 12 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.
+2 false 12 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+2 false 13 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.
+2 false 13 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.
+2 false 13 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 true 0 define ok
+3 true 0 reflect true
+3 true 0 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 true 1 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 true 1 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 true 1 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 true 2 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 true 2 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 true 2 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 true 3 define ok
+3 true 3 reflect true
+3 true 3 get {"value":1,"writable":false,"enumerable":true,"configurable":false}
+3 true 4 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 true 4 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 true 4 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 true 5 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 true 5 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 true 5 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 true 6 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 true 6 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 true 6 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 true 7 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 true 7 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 true 7 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 true 8 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 true 8 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 true 8 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 true 9 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 true 9 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 true 9 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 true 10 define ok
+3 true 10 reflect true
+3 true 10 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 true 11 define ok
+3 true 11 reflect true
+3 true 11 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 true 12 define ok
+3 true 12 reflect true
+3 true 12 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 true 13 define ok
+3 true 13 reflect true
+3 true 13 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 false 0 define ok
+3 false 0 reflect true
+3 false 0 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 false 1 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 false 1 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 false 1 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 false 2 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 false 2 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 false 2 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 false 3 define ok
+3 false 3 reflect true
+3 false 3 get {"value":1,"writable":false,"enumerable":true,"configurable":false}
+3 false 4 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 false 4 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 false 4 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 false 5 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 false 5 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 false 5 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 false 6 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 false 6 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 false 6 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 false 7 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 false 7 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 false 7 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 false 8 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 false 8 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 false 8 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 false 9 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 false 9 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+3 false 9 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 false 10 define ok
+3 false 10 reflect true
+3 false 10 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 false 11 define ok
+3 false 11 reflect true
+3 false 11 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 false 12 define ok
+3 false 12 reflect true
+3 false 12 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+3 false 13 define ok
+3 false 13 reflect true
+3 false 13 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 true 0 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 0 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 0 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 true 1 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 1 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 1 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 true 2 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 2 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 2 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 true 3 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 3 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 3 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 true 4 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 4 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 4 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 true 5 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 5 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 5 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 true 6 define ok
+4 true 6 reflect true
+4 true 6 get {"enumerable":true,"configurable":false}
+4 true 7 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 7 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 7 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 true 8 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 8 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 8 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 true 9 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 9 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 9 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 true 10 define ok
+4 true 10 reflect true
+4 true 10 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 true 11 define ok
+4 true 11 reflect true
+4 true 11 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 true 12 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 12 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 12 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 true 13 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 13 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 true 13 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 false 0 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 0 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 0 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 false 1 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 1 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 1 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 false 2 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 2 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 2 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 false 3 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 3 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 3 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 false 4 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 4 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 4 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 false 5 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 5 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 5 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 false 6 define ok
+4 false 6 reflect true
+4 false 6 get {"enumerable":true,"configurable":false}
+4 false 7 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 7 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 7 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 false 8 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 8 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 8 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 false 9 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 9 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 9 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 false 10 define ok
+4 false 10 reflect true
+4 false 10 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 false 11 define ok
+4 false 11 reflect true
+4 false 11 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 false 12 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 12 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 12 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+4 false 13 define TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 13 reflect TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'p'  that is incompatible with the existing property in the proxy target
+4 false 13 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'p' that is incompatible with the existing property in the proxy target
+5 true 0 define ok
+5 true 0 reflect true
+5 true 0 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 true 1 define ok
+5 true 1 reflect true
+5 true 1 get {"value":2,"writable":true,"enumerable":true,"configurable":true}
+5 true 2 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 true 2 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 true 2 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 true 3 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 true 3 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 true 3 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 true 4 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 true 4 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 true 4 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 true 5 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 true 5 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 true 5 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 true 6 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 true 6 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 true 6 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 true 7 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 true 7 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 true 7 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 true 8 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 true 8 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 true 8 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 true 9 define ok
+5 true 9 reflect true
+5 true 9 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 true 10 define ok
+5 true 10 reflect true
+5 true 10 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 true 11 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 true 11 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 true 11 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 true 12 define ok
+5 true 12 reflect true
+5 true 12 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 true 13 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 true 13 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 true 13 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 false 0 define ok
+5 false 0 reflect true
+5 false 0 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 false 1 define ok
+5 false 1 reflect true
+5 false 1 get {"value":2,"writable":true,"enumerable":true,"configurable":true}
+5 false 2 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 false 2 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 false 2 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 false 3 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 false 3 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 false 3 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 false 4 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 false 4 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 false 4 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 false 5 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 false 5 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 false 5 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 false 6 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 false 6 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 false 6 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 false 7 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 false 7 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 false 7 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 false 8 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 false 8 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 false 8 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 false 9 define ok
+5 false 9 reflect true
+5 false 9 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 false 10 define ok
+5 false 10 reflect true
+5 false 10 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 false 11 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 false 11 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 false 11 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 false 12 define ok
+5 false 12 reflect true
+5 false 12 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target
+5 false 13 define TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 false 13 reflect TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'p' which is either non-existent or configurable in the proxy target
+5 false 13 get TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'p' which is either non-existent or configurable in the proxy target

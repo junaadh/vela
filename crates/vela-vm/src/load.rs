@@ -3182,7 +3182,7 @@ pub(crate) const NO_INIT: i8 = -1;
 /// Counts, in `This::stores`, the instructions of a function that is `this.a = p; this.b = 0;
 /// this.c = []; ...; return undefined` for parameters, constants, `{}` and `[]`: a constructor
 /// a fused `new` may run without a frame. A value that is not a parameter is made right
-/// before the `SetProp` that stores it.
+/// before the `SetProp` or `DefineProp` that stores it.
 fn initializer(out: &mut Lowered, entry: usize, params: usize) {
     let Some(&Insn::This { dst: this, .. }) = out.code.get(entry) else { return };
     let mut start = entry + 1;
@@ -3196,7 +3196,9 @@ fn initializer(out: &mut Lowered, entry: usize, params: usize) {
     loop {
         let Some(&insn) = out.code.get(end) else { return };
         made = match insn {
-            Insn::SetProp { src, site } if out.sites.get(site as usize).is_some_and(|s| s.obj == this) => {
+            Insn::SetProp { src, site } | Insn::DefineProp { src, site }
+                if out.sites.get(site as usize).is_some_and(|s| s.obj == this) =>
+            {
                 if made.map_or(usize::from(src) >= params, |made| made != src) {
                     return;
                 }

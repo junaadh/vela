@@ -2389,3 +2389,16 @@ fn common_validators_throw_nodes_errors() {
 fn objects_outgrow_their_room() {
     fixture_agrees("object_growth", include_str!("fixtures/object_growth.txt"));
 }
+
+/// A class's fields are defined, whatever is there or inherited, and what stops that is told at
+/// the field's value. The expected output is Node's.
+#[test]
+fn class_fields_are_defined() {
+    fixture_agrees("class_fields", include_str!("fixtures/class_fields.txt"));
+}
+
+/// The rules for what a proxy's traps say of a property. The expected output is Node's.
+#[test]
+fn proxies_descriptors_are_checked() {
+    fixture_agrees("proxy_descriptors", include_str!("fixtures/proxy_descriptors.txt"));
+}

@@ -6948,7 +6948,7 @@ impl Vm {
                 | Insn::Native { dst, .. }
                 | Insn::InstanceOf { dst, .. },
             ) => (u32::from(dst), here + 1),
-            Some(Insn::SetProp { .. } | Insn::SetIndex { .. } | Insn::PrivateSet { .. }) => (scratch, here + 1),
+            Some(Insn::SetProp { .. } | Insn::DefineProp { .. } | Insn::SetIndex { .. } | Insn::PrivateSet { .. }) => (scratch, here + 1),
             Some(Insn::CallMethod { .. } | Insn::CallMethodSpread { .. }) => {
                 self.await_result(here, base);
                 (scratch, here)
@@ -7370,6 +7370,9 @@ impl Vm {
                     return None;
                 };
                 format!("Cannot redefine property: {}", self.property_name(program, reg(op(key_at))))
+            }
+            (Fault::NotExtensible, Insn::DefineProp { site: at, .. }) => {
+                format!("Cannot define property {}, object is not extensible", name(site(at)?))
             }
             (Fault::NotConfigurable, Insn::DefineProp { site: at, .. }) => {
                 format!("Cannot redefine property: {}", name(site(at)?))

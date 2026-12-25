@@ -617,7 +617,8 @@ const PROXY_CONSTRUCTOR: usize = 144;
 const PROXY_METHOD: usize = 145;
 /// The private symbol an error has its source line and caret under: Node's `arrow_message_private_symbol`.
 pub(crate) const ARROW_MESSAGE: usize = 146;
-const INTRINSICS: usize = 147;
+const PROXY_DEFINE: usize = 147;
+const INTRINSICS: usize = 148;
 /// The most bytes `concat_few` joins on the stack.
 const FEW: usize = 96;
 
@@ -4285,6 +4286,7 @@ impl Heap {
             && let Ok(rec) = self.object(index)
             && !rec.is_proxy()
             && self.shapes.property(rec.shape, atom).is_none()
+            && self.typed_index(pool, target, atom).is_none()
         {
             let ic = self.add_property(index, atom, value, shape::DATA)?;
             return Ok(Some(Ic { chain: Chain::ALWAYS, ..ic }));
@@ -6585,6 +6587,12 @@ impl Heap {
     /// new one, or a change to one that is configurable (or only made read-only, or
     /// written while writable), as JavaScript allows.
     pub(crate) fn define(&mut self, pool: Pool<'_>, target: Val, atom: u32, value: Val, flags: u8) -> Result<(), RunError> {
+        // Only a class field's: the prelude asks a proxy, and writes a typed array, itself.
+        if flags == shape::DATA && (self.proxy_id(target).is_some() || self.typed_index(pool, target, atom).is_some()) {
+            let prop = self.atom_to_val(pool, atom)?;
+            self.pending = Some(Pending::call(self.intrinsics[PROXY_DEFINE], target, &[prop, value]));
+            return Err(RunError::Fault(Fault::AccessorCall));
+        }
         let target = self.descriptor_target(pool, target)?;
         let redefine = || RunError::Fault(Fault::NotConfigurable);
         match target.unpack() {
