@@ -3,6 +3,7 @@
 // prelude already implements the bindings it knows; `cares_wrap` and `uv` are the
 // host-backed ones tests stub.
 
+import * as fsBinding from 'vela:node/fs_binding';
 import * as fsEventWrap from 'vela:node/fs_event_wrap';
 import cares from 'vela:node/cares_wrap';
 import udpWrap from 'vela:node/udp_wrap';
@@ -71,6 +72,8 @@ function filteredInternalBinding(id: string): object {
   if (id === 'cares_wrap') return cares;
   if (id === 'uv') return uvBinding();
   if (id === 'udp_wrap') return udpWrap;
+  if (id === 'fs') return fsBinding;
+  if (id === 'constants') return { fs: fsBinding.constants };
   if (id === 'fs_event_wrap') return fsEventWrap;
   if (id === 'tcp_wrap') return tcpWrap;
   if (id === 'pipe_wrap') return pipeWrap;

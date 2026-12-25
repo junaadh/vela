@@ -158,28 +158,34 @@ function call<H, T>(req: Req<T>, site: Site,
       return map(value as H);
     });
   }
+  runAsRequest(req, later, ({ 0: errno, 1: value }) => complete(req, site, errno, value, map));
+}
+
+/**
+ * Starts a call on the pool. `finish` runs as Node's FSReqCallback calls back: from the loop, as
+ * the FSREQCALLBACK async_hooks see in `req`, so that what it throws is an uncaught exception.
+ * Inside the promise reaction it would only reject a promise nobody holds.
+ */
+function runAsRequest<O>(req: object, start: () => Promise<O>, finish: (outcome: O) => void): void {
   const made = newNativeResource(req, 'FSREQCALLBACK');
+  // Node's requests wait on no promise.
   hidePromises(true);
-  let settled: Promise<host.Outcome<H>>;
   try {
-    settled = later();
-  } catch (error) {
+    PromisePrototypeThen(start(), (outcome) => queueMicrotask(() => {
+      enterNativeScope(made, req);
+      let failed = true;
+      try {
+        finish(outcome);
+        failed = false;
+      } finally {
+        if (failed) failNativeScope();
+        else leaveNativeScope(false);
+        destroyNativeResource(made);
+      }
+    }));
+  } finally {
     hidePromises(false);
-    throw error;
   }
-  PromisePrototypeThen(settled, ({ 0: errno, 1: value }) => callBack(() => {
-    enterNativeScope(made, req);
-    let failed = true;
-    try {
-      complete(req, site, errno, value, map);
-      failed = false;
-    } finally {
-      if (failed) failNativeScope();
-      else leaveNativeScope(false);
-      destroyNativeResource(made);
-    }
-  }));
-  hidePromises(false);
 }
 
 function complete<H, T>(req: FSReqCallback<T>, site: Site, errno: number, value: H | undefined,
@@ -200,15 +206,6 @@ function complete<H, T>(req: FSReqCallback<T>, site: Site, errno: number, value:
   } else {
     FunctionPrototypeCall(req.oncomplete, req, null, result);
   }
-}
-
-/**
- * Calls back as Node's FSReqCallback does, from the loop: a throw from the callback is
- * an uncaught exception, in the async context the request was made in. Inside the
- * promise reaction it would only reject a promise nobody holds.
- */
-function callBack(fn: () => void): void {
-  queueMicrotask(fn);
 }
 
 function same<T>(value: T): T {
@@ -941,10 +938,8 @@ export class WriteFileJob {
   run(path: PathArg): undefined {
     void path;
     const site: Site = { syscall: 'open', path: this.#path };
-    PromisePrototypeThen(host.writeFileAsync(pathString(this.#path), this.#data, this.#flags, this.#mode),
-                         ({ 0: errno }) => callBack(() => {
-                           this.ondone(errno === 0 ? null : uvError(errno, site));
-                         }));
+    runAsRequest(this, () => host.writeFileAsync(pathString(this.#path), this.#data, this.#flags, this.#mode),
+                 ({ 0: errno }) => this.ondone(errno === 0 ? null : uvError(errno, site)));
     return undefined;
   }
 }

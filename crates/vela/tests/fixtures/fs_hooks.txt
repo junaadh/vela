@@ -1,0 +1,4 @@
+readFile true init,before
+stat true init,before
+writeFile true init,before
+true

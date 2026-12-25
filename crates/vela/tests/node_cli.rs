@@ -1714,6 +1714,12 @@ fn name_servers_are_asked_as_node_does() {
     fixture_agrees("dns_resolve", include_str!("fixtures/dns_resolve.txt"));
 }
 
+/// The callbacks of `node:fs` run as their requests. The expected output is Node's.
+#[test]
+fn fs_callbacks_run_as_their_requests() {
+    fixture_agrees("fs_hooks", include_str!("fixtures/fs_hooks.txt"));
+}
+
 /// A response body comes off the socket as it is read. The expected output is Node's.
 #[test]
 fn a_fetch_body_waits_for_its_reader() {
