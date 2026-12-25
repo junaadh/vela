@@ -2225,6 +2225,13 @@ fn a_worker_ends_with_a_parent_that_is_exiting() {
     fixture_agrees("worker_parent_exits", include_str!("fixtures/worker_parent_exits.txt"));
 }
 
+/// `super` where there is none is an error when the text is compiled, also in a function that is
+/// never called. The expected output is Node's.
+#[test]
+fn a_misplaced_super_is_an_early_error() {
+    fixture_agrees("misplaced_super", include_str!("fixtures/misplaced_super.txt"));
+}
+
 /// `workerData`, environment data, arguments, variables and code reach a worker, and are not in its
 /// environment, its command line or a file, nor in what a program it starts gets. The expected
 /// output is Node's.

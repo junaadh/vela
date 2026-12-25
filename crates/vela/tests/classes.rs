@@ -144,6 +144,10 @@ fn errors() {
         "class A { m() { return function () { return super.m(); }; } }",
         "super outside a method",
     );
+    fails(
+        "class A {} class B extends A { constructor() { super(); function f() { super(); } } }",
+        "super outside a derived class",
+    );
 }
 
 #[test]

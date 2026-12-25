@@ -1,0 +1,41 @@
+asMethodDefault script ok | sloppy ok | eval ok
+setterParam script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+methodKeyProp script ok | sloppy ok | eval ok
+methodKeyTop script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+heritageTop script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+privateField script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+fnInCtor script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+fnExpr script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+arrow script ok | sloppy ok | eval ok
+arrowInFn script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+fnParam script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+gen script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+asyncFn script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+objMethod script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+getter script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+method script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+field script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+fieldInner script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+fieldArrow script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+staticBlock script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+computedKey script ok | sloppy ok | eval ok
+heritage script ok | sloppy ok | eval ok
+innerBase script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+innerDerived script ok | sloppy ok | eval ok
+base script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+ctorParam script ok | sloppy ok | eval ok
+topFn script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+top script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+propInFn script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+propInFnInMethod script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+propSetInFn script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+propCallInFn script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+propIndexInFn script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+propInArrow script ok | sloppy ok | eval ok
+propInObjMethod script ok | sloppy ok | eval ok
+propInFnInObj script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+propInObjFnValue script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+propInField script ok | sloppy ok | eval ok
+propInFnInField script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+propInStatic script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here
+propTop script SyntaxError: 'super' keyword unexpected here | sloppy SyntaxError: 'super' keyword unexpected here | eval SyntaxError: 'super' keyword unexpected here

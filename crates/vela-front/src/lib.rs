@@ -642,13 +642,17 @@ impl Sources {
         }
         source.directive = modules::file_directive(&parsed.body, shape == Shape::Wrapper);
         // Only a script or CommonJS code is not strict from the start.
-        if !typescript
-            && !json
+        let strict = !(parsed_script && (shape != Shape::File || source.commonjs)) || source.directive.is_some();
+        let in_method = matches!(shape, Shape::Script(script) if script.lexical);
+        if !json
             && !addon
             && shape != Shape::Host
-            && let Some((span, message)) = modules::early_error(&parsed.body, !(parsed_script && (shape != Shape::File || source.commonjs)) || source.directive.is_some())
+            && let Some(modules::Early { span, message, report }) = modules::early_error(&parsed.body, strict, typescript, in_method)
         {
-            return Err(source.error(Some(span), format!("SyntaxError: {message}")));
+            let Some(report) = report else { return Err(source.error(Some(span), format!("SyntaxError: {message}"))) };
+            let mut error = source.error(Some(span), report);
+            error.thrown = Some(Thrown { code: None, message: message.into(), type_error: false, range: error.span.clone() });
+            return Err(error);
         }
         if !source.commonjs && modules::has_top_level_await(&parsed.body) {
             source.top_level_await = true;

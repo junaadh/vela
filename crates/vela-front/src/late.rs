@@ -519,8 +519,6 @@ struct Risks {
 struct Place {
     risky: bool,
     is_async: bool,
-    /// It is a constructor, or an arrow function in one: `super()` can be there.
-    constructs: bool,
     /// How many loops are around, and how many loops and switches.
     loops: u32,
     breakable: u32,
@@ -672,9 +670,7 @@ impl Visit for Risks {
     }
 
     fn visit_arrow_expr(&mut self, arrow: &ast::ArrowExpr) {
-        let constructs = self.here.constructs;
         let risky = self.inside(arrow.is_async, |this| {
-            this.here.constructs = constructs;
             this.risk(arrow.is_generator);
             let statements = match &*arrow.body {
                 ast::ArrowFunctionBody::FunctionBody(body) => &body.stmts[..],
@@ -697,7 +693,6 @@ impl Visit for Risks {
     // The rest of a class is compiled with the code around it, and only its methods wait.
     fn visit_constructor(&mut self, constructor: &ast::Constructor) {
         self.inside(false, |this| {
-            this.here.constructs = true;
             let mut params = Vec::new();
             for param in &constructor.params {
                 match param {
@@ -903,8 +898,7 @@ impl Visit for Risks {
             }
         }
         self.risk(match &call.callee {
-            ast::Callee::Super(_) => !self.here.constructs,
-            ast::Callee::Expr(_) => false,
+            ast::Callee::Super(_) | ast::Callee::Expr(_) => false,
             ast::Callee::Import(_) => true,
         });
         call.visit_children_with(self);

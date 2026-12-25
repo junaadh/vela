@@ -1290,19 +1290,49 @@ impl swc_ecma_visit::Visit for Special {
     }
 }
 
-/// The early errors swc's script parser leaves out, in code parsed as a script or as
-/// CommonJS: those of strict code (a `"use strict"` directive does not make swc check
-/// them) and a few of sloppy code. The first, as its place and message.
-pub(crate) fn early_error(body: &[ast::ModuleItem], strict: bool) -> Option<(swc_common::Span, std::borrow::Cow<'static, str>)> {
+/// An early error.
+pub(crate) struct Early {
+    pub span: swc_common::Span,
+    /// V8's, which a program sees.
+    pub message: std::borrow::Cow<'static, str>,
+    /// What our report says instead.
+    pub report: Option<&'static str>,
+}
+
+/// The early errors swc's parser leaves out: a `super` where there can be none, and in code
+/// parsed as a script or as CommonJS those of strict code (a `"use strict"` directive does not
+/// make swc check them) and a few of sloppy code. The first.
+/// `in_method`: the text of a direct `eval`, whose `super` is that of the code around it.
+pub(crate) fn early_error(body: &[ast::ModuleItem], strict: bool, typescript: bool, in_method: bool) -> Option<Early> {
     use swc_ecma_visit::VisitWith;
-    let mut check = EarlyErrors { strict, error: None };
+    let place = Super { calls: in_method, properties: in_method };
+    let mut check = EarlyErrors { strict, typescript, place, derived: false, error: None };
     body.visit_with(&mut check);
     check.error
 }
 
 struct EarlyErrors {
     strict: bool,
-    error: Option<(swc_common::Span, std::borrow::Cow<'static, str>)>,
+    /// Only `super` is checked: swc finds the others there.
+    typescript: bool,
+    place: Super,
+    /// The class around extends another.
+    derived: bool,
+    error: Option<Early>,
+}
+
+/// Whether `super()` and `super.x` can be at a place.
+#[derive(Clone, Copy)]
+struct Super {
+    calls: bool,
+    properties: bool,
+}
+
+impl Super {
+    /// In a function that is no method.
+    const NONE: Self = Self { calls: false, properties: false };
+    /// In a method, an accessor, a field's value or a static block.
+    const METHOD: Self = Self { calls: false, properties: true };
 }
 
 /// Names strict code may not bind or assign.
@@ -1392,7 +1422,20 @@ fn starts_with_let_bracket(mut expression: &ast::Expr) -> bool {
 
 impl EarlyErrors {
     fn fail(&mut self, span: swc_common::Span, message: impl Into<std::borrow::Cow<'static, str>>) {
-        self.error.get_or_insert_with(|| (span, message.into()));
+        if !self.typescript {
+            self.error.get_or_insert_with(|| Early { span, message: message.into(), report: None });
+        }
+    }
+
+    fn unexpected_super(&mut self, span: swc_common::Span, report: &'static str) {
+        self.error.get_or_insert_with(|| Early { span, message: "'super' keyword unexpected here".into(), report: Some(report) });
+    }
+
+    /// Reads `node`, where `super` can be what `place` says.
+    fn placed(&mut self, place: Super, node: &impl swc_ecma_visit::VisitWith<Self>) {
+        let outer = std::mem::replace(&mut self.place, place);
+        node.visit_with(self);
+        self.place = outer;
     }
 
     /// A function's `name` and `params`, under its own strictness.
@@ -1450,13 +1493,55 @@ impl EarlyErrors {
 
 impl swc_ecma_visit::Visit for EarlyErrors {
     fn visit_fn_decl(&mut self, declaration: &ast::FnDecl) {
-        self.visit_named_function(Some(&declaration.ident), &declaration.function);
+        self.visit_named_function(Some(&declaration.ident), &declaration.function, Super::NONE);
     }
     fn visit_fn_expr(&mut self, expression: &ast::FnExpr) {
-        self.visit_named_function(expression.ident.as_ref(), &expression.function);
+        self.visit_named_function(expression.ident.as_ref(), &expression.function, Super::NONE);
     }
+    /// A method's: the others are read by the two above.
     fn visit_function(&mut self, function: &ast::Function) {
-        self.visit_named_function(None, function);
+        self.visit_named_function(None, function, Super::METHOD);
+    }
+    fn visit_constructor(&mut self, constructor: &ast::Constructor) {
+        let place = Super { calls: self.derived, properties: true };
+        self.placed(place, &constructor.params);
+        self.placed(place, &constructor.body);
+    }
+    fn visit_class_prop(&mut self, field: &ast::ClassProp) {
+        use swc_ecma_visit::VisitWith;
+        field.key.visit_with(self);
+        field.decorators.visit_with(self);
+        self.placed(Super::METHOD, &field.value);
+    }
+    fn visit_private_prop(&mut self, field: &ast::PrivateProp) {
+        use swc_ecma_visit::VisitWith;
+        field.decorators.visit_with(self);
+        self.placed(Super::METHOD, &field.value);
+    }
+    fn visit_auto_accessor(&mut self, accessor: &ast::AutoAccessor) {
+        use swc_ecma_visit::VisitWith;
+        accessor.key.visit_with(self);
+        accessor.decorators.visit_with(self);
+        self.placed(Super::METHOD, &accessor.value);
+    }
+    fn visit_static_block(&mut self, block: &ast::StaticBlock) {
+        self.placed(Super::METHOD, &block.body);
+    }
+    fn visit_callee(&mut self, callee: &ast::Callee) {
+        use swc_ecma_visit::VisitWith;
+        if let ast::Callee::Super(call) = callee
+            && !self.place.calls
+        {
+            self.unexpected_super(call.span, "super outside a derived class");
+        }
+        callee.visit_children_with(self);
+    }
+    fn visit_super_prop_expr(&mut self, member: &ast::SuperPropExpr) {
+        use swc_ecma_visit::VisitWith;
+        if !self.place.properties {
+            self.unexpected_super(member.obj.span, "super outside a method");
+        }
+        member.visit_children_with(self);
     }
     fn visit_arrow_expr(&mut self, arrow: &ast::ArrowExpr) {
         use swc_ecma_visit::VisitWith;
@@ -1474,7 +1559,9 @@ impl swc_ecma_visit::Visit for EarlyErrors {
         use swc_ecma_visit::VisitWith;
         let outer = std::mem::replace(&mut self.strict, true);
         self.private_names(class);
+        let outside = std::mem::replace(&mut self.derived, class.super_class.is_some());
         class.visit_children_with(self);
+        self.derived = outside;
         self.strict = outer;
     }
     fn visit_class_decl(&mut self, declaration: &ast::ClassDecl) {
@@ -1618,14 +1705,16 @@ impl swc_ecma_visit::Visit for EarlyErrors {
 }
 
 impl EarlyErrors {
-    fn visit_named_function(&mut self, name: Option<&ast::Ident>, function: &ast::Function) {
+    fn visit_named_function(&mut self, name: Option<&ast::Ident>, function: &ast::Function, place: Super) {
         use swc_ecma_visit::VisitWith;
         let outer = self.strict;
+        let around = std::mem::replace(&mut self.place, place);
         self.strict |= function.body.as_ref().is_some_and(|body| opens_strict(&body.stmts));
         let params: Vec<_> = function.params.iter().map(|param| &param.pat).collect();
         self.names(name, &params);
         // The name is checked above, under the function's strictness, not as a reference.
         function.visit_children_with(self);
+        self.place = around;
         self.strict = outer;
     }
 }
