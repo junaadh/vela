@@ -2603,6 +2603,8 @@ fn require_of_es_modules_is_nodes() {
 fn modules_are_found_as_in_node() {
     let output = vela().current_dir("tests/fixtures/module_resolution").args(["--no-warnings", "main.cjs"]).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/module_resolution/main.txt"), "{output:?}");
+    let output = vela().arg("tests/fixtures/module_resolution/then.mjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "1 1 0\n", "{output:?}");
 }
 
 /// Why an ES module that uses `require`, `module` and the like failed, that `require` of one that

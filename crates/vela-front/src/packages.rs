@@ -403,7 +403,8 @@ pub(crate) fn resolve(
     probe_extensions: bool,
 ) -> Result<Option<modules::Found>, Problem> {
     let resolver = Resolver { files, mode, conditions, probe_extensions };
-    let found = if specifier.starts_with('#') {
+    // `require` finds a package named so where the `package.json` has no `imports`.
+    let found = if specifier.starts_with('#') && (mode == Mode::Import || files.has_imports(dir)) {
         match resolver.imports(specifier, dir)? {
             Imported::Builtin(name) => return Ok(Some(modules::Found::Builtin(name))),
             Imported::File(path) => Some(path),

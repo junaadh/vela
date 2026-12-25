@@ -127,7 +127,7 @@ const evaluateModules = (inits: unknown[], awaits: boolean[], dependencies: numb
     state[index] = 2;
     if (index === main) {
       // Boxed: a thenable completion value is the result, not followed.
-      resolvePromise(top, [value]);
+      resolvePromise(top, fatal ? [value] : undefined);
     }
   };
   // AsyncModuleExecutionRejected: the module and every module waiting for it fail.
@@ -411,7 +411,8 @@ const moduleJob = (
 ): ModuleJob => {
   const [urls, inits, awaits, dependencies] = graphFrom(graph, root);
   const url = urls[inits.length - 1];
-  const job = { synthetic, namespace, urls, inits, awaits, dependencies };
+  // Awaited: it has no `then`, whatever the program gave `Object.prototype`.
+  const job = { __proto__: null, synthetic, namespace, urls, inits, awaits, dependencies };
   if (url !== "") {
     moduleJobs[url] = job;
     if (linked && linkedModules[url] === undefined) {

@@ -128,8 +128,7 @@ pub fn resolve_import(
         None | Some("js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts" | "tsx" | "node") => false,
         Some("json") => true,
         Some(other) => {
-            let message = format!("Unknown file extension \".{other}\" for {}", path.display());
-            return refused("ERR_UNKNOWN_FILE_EXTENSION", message);
+            return refused("ERR_UNKNOWN_FILE_EXTENSION", unknown_extension(other, &path));
         }
     };
     match kind {
@@ -182,8 +181,6 @@ pub fn resolve_require(
                 },
             };
             files.module_path(path, loader.preserve_symlinks)
-        } else if specifier.starts_with('#') && !files.has_imports(dir) {
-            return Ok(None);
         } else {
             let own = packages::conditions(packages::Mode::Require, true, loader);
             let found = packages::resolve(files, specifier, dir, packages::Mode::Require, asked.unwrap_or(&own), loader.preserve_symlinks, false);
@@ -540,11 +537,17 @@ impl Sources {
             Some("json") => Syntax::Es(Default::default()),
             Some("js" | "mjs" | "cjs" | "node") | None => Syntax::Es(es),
             Some("jsx") => Syntax::Es(swc_ecma_parser::EsSyntax { jsx: true, ..es }),
-            _ => return Err(Box::new(CompileError {
-                source: path.display().to_string(),
-                message: "expected a .js, .mjs, .cjs, .jsx, .ts, .mts, .cts or .tsx source file".into(),
-                ..Default::default()
-            })),
+            // CommonJS code, whatever the file is called; a module's says what it is.
+            _ if modules::package_type(path.parent()).as_deref() != Some("module") => Syntax::Es(es),
+            Some(extension) => {
+                let message = unknown_extension(extension, path);
+                return Err(Box::new(CompileError {
+                    source: path.display().to_string(),
+                    message: format!("{message} [ERR_UNKNOWN_FILE_EXTENSION]"),
+                    thrown: Some(Thrown { code: Some("ERR_UNKNOWN_FILE_EXTENSION"), message, type_error: true, range: None }),
+                    ..Default::default()
+                }));
+            }
         };
         let typescript = matches!(syntax, Syntax::Typescript(_));
         let jsx = (matches!(shape, Shape::File | Shape::Host) || typescript) && matches!(path.extension().and_then(|ext| ext.to_str()), Some("jsx" | "tsx"));
@@ -1471,6 +1474,10 @@ fn rename_host_value(statements: &mut [ast::Stmt], global: &str, callee: &str) {
     for statement in statements {
         statement.visit_mut_with(&mut Rename(global, callee));
     }
+}
+
+fn unknown_extension(extension: &str, path: &Path) -> String {
+    format!("Unknown file extension \".{extension}\" for {}", path.display())
 }
 
 /// JSON that a module is to be: an error before anything runs, as in Node.
@@ -3725,12 +3732,15 @@ impl Compiler<'_> {
             // or conditional `require(...)` should not fail AOT compilation; defer to runtime.
             Some(ext)
                 if lazy
-                    && !matches!(
-                        ext,
-                        "js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts" | "tsx" | "json" | "node"
-                    ) =>
+                    && !modules::is_source(ext) =>
             {
                 Ok(Dependency::Missing)
+            }
+            Some(extension) if !lazy && !modules::is_source(extension) => {
+                let message = unknown_extension(extension, path);
+                let mut error = unit.source.error(Some(span), format!("{message} [ERR_UNKNOWN_FILE_EXTENSION]"));
+                error.thrown = Some(Thrown { code: Some("ERR_UNKNOWN_FILE_EXTENSION"), message, type_error: true, range: None });
+                Err(error)
             }
             _ => Ok(Dependency::Module(self.load(path, query)?)),
         }

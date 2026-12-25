@@ -74,7 +74,7 @@ export function refuse(problem: readonly string[], specifier: string): never {
     throw error;
   }
   const error: Error & { url?: string } = new codes[code](message);
-  if (missing !== '') { error.url = missing; }
+  if (missing !== '') { setOwnProperty(error, 'url', missing); }
   throw error;
 }
 

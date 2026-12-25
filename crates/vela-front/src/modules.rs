@@ -426,6 +426,8 @@ fn encoded_separator(module: &str) -> Problem {
 /// The file in `dir` that `target` of its `package.json` names: a URL, as in Node, so `%20` is a
 /// space. `require` names the file by its URL when it refuses one.
 pub(crate) fn package_target(dir: &Path, target: &str, require: bool) -> std::result::Result<PathBuf, Problem> {
+    // Of `.//file`, a deprecated spelling.
+    let target = target.trim_start_matches('/');
     if !target.contains('%') {
         return Ok(dir.join(target));
     }
@@ -809,6 +811,11 @@ pub(crate) enum Kind {
     /// or `export` is a module; one that uses `require`, `module` or `exports` and
     /// neither is CommonJS.
     Detect,
+}
+
+/// Whether a file with `extension` is one Vela knows how to load.
+pub(crate) fn is_source(extension: &str) -> bool {
+    matches!(extension, "js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts" | "tsx" | "json" | "node")
 }
 
 /// How `path` loads: by extension, then the nearest `package.json`'s `"type"`. A
