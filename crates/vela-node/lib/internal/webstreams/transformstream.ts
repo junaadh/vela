@@ -1,9 +1,7 @@
 // Ported from Node.js v26.12.1, lib/internal/webstreams/transformstream.js (MIT: see crates/vela-node/LICENSE).
 // The code is Node's; Vela's changes are types, ES module imports and exports in place of
-// `require` and `module.exports`.
-// Streams are not transferred between threads yet: Node's `markTransferMode` (in the constructor),
-// `[kTransfer]`, `[kTransferList]`, `[kDeserialize]`, `InternalTransferredTransformStream` and
-// `TransferredTransformStream` are left out.
+// `require` and `module.exports`, and `[kReceiver]` in place of `markTransferMode`
+// (see internal/worker/js_transferable).
 
 const {
   FunctionPrototypeCall,
@@ -13,6 +11,7 @@ const {
   PromiseReject,
   PromiseResolve,
   PromiseWithResolvers,
+  ReflectConstruct,
   Symbol,
   SymbolToStringTag,
 } = primordials;
@@ -53,6 +52,14 @@ import {
   type WritableStream,
   type QueuingStrategy,
 } from 'node:internal/webstreams/writablestream';
+import { DOMException } from 'node:internal/per_context/domexception';
+import {
+  kDeserialize,
+  kReceiver,
+  kTransfer,
+  kTransferList,
+  type Transferred,
+} from 'node:internal/worker/js_transferable';
 import assert from 'node:internal/assert';
 
 const {
@@ -206,6 +213,46 @@ class TransformStream {
       backpressure: this[kState].backpressure,
     });
   }
+
+  [kTransfer](): Transferred {
+    if (!isTransformStream(this))
+      throw new ERR_INVALID_THIS('TransformStream');
+    const {
+      readable,
+      writable,
+    } = this[kState];
+    if (readable!.locked) {
+      throw new DOMException(
+        'Cannot transfer a locked ReadableStream',
+        'DataCloneError');
+    }
+    if (writable!.locked) {
+      throw new DOMException(
+        'Cannot transfer a locked WritableStream',
+        'DataCloneError');
+    }
+    return {
+      data: {
+        readable,
+        writable,
+      },
+      deserializeInfo:
+        'internal/webstreams/transformstream:TransferredTransformStream',
+    };
+  }
+
+  [kTransferList](): unknown[] {
+    return [ this[kState].readable, this[kState].writable ];
+  }
+
+  [kDeserialize]({ readable, writable }: { readable: ReadableStream; writable: WritableStream }): void {
+    this[kState].readable = readable;
+    this[kState].writable = writable;
+  }
+
+  [kReceiver](): TransformStream | undefined {
+    return isTransformStream(this) ? transferredTransformStream() : undefined;
+  }
 }
 
 ObjectDefineProperties(TransformStream.prototype, {
@@ -239,6 +286,23 @@ class TransformStreamControllerState {
 }
 ObjectSetPrototypeOf(TransformStreamControllerState.prototype, null);
 
+
+function InternalTransferredTransformStream(this: TransformStream): void {
+  ObjectSetPrototypeOf(this, TransformStream.prototype);
+  this[kType] = 'TransformStream';
+  this[kState] = new TransformStreamState();
+}
+
+ObjectSetPrototypeOf(InternalTransferredTransformStream.prototype, TransformStream.prototype);
+ObjectSetPrototypeOf(InternalTransferredTransformStream, TransformStream);
+
+function transferredTransformStream(): TransformStream {
+  const stream = ReflectConstruct(InternalTransferredTransformStream, []) as TransformStream;
+
+  stream.constructor = TransformStream;
+
+  return stream;
+}
 
 class TransformStreamDefaultController {
   [kType] = 'TransformStreamDefaultController';

@@ -1,0 +1,52 @@
+const { inspect } = require('util');
+const say = (n, f) => { try { console.log(n, inspect(f(), { depth: 0 })); } catch (e) { console.log(n, e.name, e.code, e.message); } };
+say('plain rs', () => structuredClone(new ReadableStream()));
+say('nested ws', () => structuredClone({ a: new WritableStream() }));
+say('ts', () => structuredClone(new TransformStream()));
+say('signal', () => structuredClone(new AbortController().signal));
+const { transferableAbortController, transferableAbortSignal } = require('util');
+say('tsignal', () => structuredClone(transferableAbortController().signal));
+say('usignal listed', () => { const s = new AbortController().signal; return structuredClone(s, { transfer: [s] }); });
+say('dup', () => { const s = new ReadableStream(); return structuredClone(s, { transfer: [s, s] }); });
+say('locked', () => { const s = new ReadableStream(); s.getReader(); return structuredClone(s, { transfer: [s] }); });
+say('locked ts', () => { const s = new TransformStream(); s.writable.getWriter(); return structuredClone(s, { transfer: [s] }); });
+say('fail first', () => { const s = new ReadableStream(); try { structuredClone([s, () => 1], { transfer: [s] }); } catch (e) { return [e.name, s.locked]; } });
+say('ok', () => { const s = new ReadableStream(); const c = structuredClone(s, { transfer: [s] }); return [s.locked, c.locked, c]; });
+say('ok ts', () => { const s = new TransformStream(); const c = structuredClone(s, { transfer: [s] }); return [s.readable.locked, c.readable.locked, c, Object.keys(c), c.constructor === TransformStream]; });
+say('proto', () => structuredClone(Object.create(ReadableStream.prototype)));
+const { port1, port2 } = new MessageChannel();
+port1.onmessage = (e) => { console.log('ports', e.ports.length, inspect(e.data, { depth: 0 })); port1.close(); };
+const rs = new ReadableStream({ start(c) { c.enqueue('a'); c.enqueue({ b: 1 }); c.close(); } });
+port2.postMessage(rs, [rs]);
+const ac = transferableAbortController();
+const s2 = structuredClone(ac.signal, { transfer: [ac.signal] });
+s2.addEventListener('abort', () => console.log('aborted', s2.reason, s2.aborted));
+ac.abort('why');
+const gone = AbortSignal.abort(5);
+const s3 = structuredClone(transferableAbortSignal(gone), { transfer: [gone] });
+console.log(s3.aborted, s3.reason, s3 instanceof AbortSignal);
+(async () => {
+  const src = new ReadableStream({ start(c) { c.enqueue('x'); c.enqueue({ y: [1] }); c.close(); } });
+  const got = structuredClone(src, { transfer: [src] });
+  const all = []; for await (const c of got) all.push(c);
+  console.log(all);
+  const t = new TransformStream({ transform(c, k) { k.enqueue(c + '!'); } });
+  const u = structuredClone(t, { transfer: [t] });
+  const w = u.writable.getWriter(); const r = u.readable.getReader();
+  w.write('hi').then(() => console.log('written')); w.close().then(() => console.log('closed'));
+  console.log(await r.read(), await r.read());
+  const errs = new ReadableStream({ start(c) { c.error(new RangeError('bad')); } });
+  const e2 = structuredClone(errs, { transfer: [errs] });
+  await e2.getReader().read().catch((e) => console.log(e.name, e.message));
+})();
+// An untransferable buffer cannot be moved by a program either.
+{
+  const { markAsUntransferable } = require('worker_threads');
+  const b = new ArrayBuffer(8);
+  markAsUntransferable(b);
+  say('transfer', () => b.transfer());
+  say('toFixedLength', () => b.transferToFixedLength());
+  say('length', () => b.byteLength);
+  say('listed', () => structuredClone(b, { transfer: [b] }));
+  say('pool', () => Buffer.from('abc').buffer.transfer());
+}

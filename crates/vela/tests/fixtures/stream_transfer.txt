@@ -1,0 +1,26 @@
+plain rs DataCloneError 25 Object that needs transfer was found in message but not listed in transferList
+nested ws DataCloneError 25 Object that needs transfer was found in message but not listed in transferList
+ts DataCloneError 25 Object that needs transfer was found in message but not listed in transferList
+signal {}
+tsignal DataCloneError 25 Object that needs transfer was found in message but not listed in transferList
+usignal listed DataCloneError 25 Found invalid value in transferList.
+dup DataCloneError 25 Transfer list contains duplicate ReadableStream
+locked DataCloneError 25 Cannot transfer a locked ReadableStream
+locked ts DataCloneError 25 Cannot transfer a locked WritableStream
+fail first [ 'DataCloneError', false ]
+ok [ true, false, undefined ]
+ok ts [ true, false, undefined, [Array], true ]
+proto {}
+true 5 true
+transfer TypeError undefined ArrayBuffer is not detachable and could not be cloned.
+toFixedLength TypeError undefined ArrayBuffer is not detachable and could not be cloned.
+length 8
+listed DataCloneError 25 Cannot transfer object of unsupported type.
+pool TypeError undefined ArrayBuffer is not detachable and could not be cloned.
+ports 1 ReadableStream [Object]
+aborted why true
+[ 'x', { y: [ 1 ] } ]
+written
+closed
+{ done: false, value: 'hi!' } { done: true, value: undefined }
+RangeError bad

@@ -1,9 +1,7 @@
 // Ported from Node.js v26.12.1, lib/internal/abort_controller.js (MIT: see
 // crates/vela-node/LICENSE). The code is Node's; Vela's changes are types and ES module
-// imports and exports, and one thing Vela lacks: nothing can transfer a signal, so the
-// transfer hooks (`kTransfer`, `kTransferList`, `kDeserialize`, `markTransferMode`) are
-// left out; `transferableAbortSignal` and `transferableAbortController` validate and give
-// out the signal as it is.
+// imports and exports, and `[kReceiver]` in place of `ClonedAbortSignal`'s place in the
+// clone (see internal/worker/js_transferable).
 // `DOMException`, Node's `internalBinding('messaging').DOMException`, is the class of
 // internal/per_context/domexception.
 
@@ -44,6 +42,15 @@ import {
   clearTimeout,
   setTimeout,
 } from 'node:timers';
+import {
+  kDeserialize,
+  kReceiver,
+  kTransfer,
+  kTransferList,
+  markTransferMode,
+  type Transferred,
+} from 'node:internal/worker/js_transferable';
+import type { MessageChannel, MessagePort } from 'node:internal/worker/io';
 import assert from 'node:internal/assert';
 
 const {
@@ -54,8 +61,10 @@ const {
   ObjectSetPrototypeOf,
   PromiseResolve,
   PromiseWithResolvers,
+  ReflectConstruct,
   SafeFinalizationRegistry,
   SafeSet,
+  SafeWeakSet,
   SafeWeakRef,
   Symbol,
   SymbolToStringTag,
@@ -118,6 +127,20 @@ const kFollowing: unique symbol = Symbol('kFollowing') as typeof kFollowing;
 const kResultSignalWeakRef: unique symbol = Symbol('kResultSignalWeakRef') as typeof kResultSignalWeakRef;
 const kSourceSignals: unique symbol = Symbol('kSourceSignals') as typeof kSourceSignals;
 const kDependantSignals: unique symbol = Symbol('kDependantSignals') as typeof kDependantSignals;
+const kCloneData: unique symbol = Symbol('kCloneData') as typeof kCloneData;
+
+function lazyMessageChannel(): MessageChannel {
+  const { MessageChannel } = require('node:internal/worker/io') as typeof import('node:internal/worker/io');
+  return ReflectConstruct(MessageChannel, []) as MessageChannel;
+}
+
+// The signals `[kTransfer]` may move.
+const transferableSignals = new SafeWeakSet<AbortSignal>();
+
+function markTransferable(signal: AbortSignal): void {
+  transferableSignals.add(signal);
+  markTransferMode(signal, false, true);
+}
 
 function customInspect(self: AbortSignal | AbortController, obj: object, depth: number,
                        options: InspectOptions): AbortSignal | AbortController | string {
@@ -242,6 +265,7 @@ class AbortSignal extends EventTarget {
   declare [kResultSignalWeakRef]?: WeakRef<AbortSignal>;
   declare [kSourceSignals]?: Set<WeakRef<AbortSignal>>;
   declare [kDependantSignals]?: Set<WeakRef<AbortSignal>>;
+  declare [kCloneData]?: MessageChannel;
   declare onabort: ((this: AbortSignal, event: Event) => unknown) | null;
 
   static {
@@ -272,11 +296,12 @@ class AbortSignal extends EventTarget {
       aborted = false,
       reason = undefined,
       composite = false,
+      transferable = false,
     } = init;
     this[kAborted] = aborted;
     this[kReason] = reason;
     this[kComposite] = composite;
-    // Vela: `if (transferable) markTransferMode(this, false, true);` (nothing transfers).
+    if (transferable) markTransferable(this);
   }
 
   /**
@@ -439,6 +464,66 @@ class AbortSignal extends EventTarget {
       gcPersistentSignals.delete(this);
     }
   }
+
+  [kTransfer](): Transferred {
+    validateThisAbortSignal(this);
+    const aborted = this.aborted;
+    if (aborted) {
+      const reason = this.reason;
+      return {
+        data: { aborted, reason },
+        deserializeInfo: 'internal/abort_controller:ClonedAbortSignal',
+      };
+    }
+
+    const { port1, port2 } = this[kCloneData]!;
+    this[kCloneData] = undefined;
+
+    this.addEventListener('abort', () => {
+      port1.postMessage(this.reason);
+      port1.close();
+    }, { once: true });
+
+    return {
+      data: { port: port2 },
+      deserializeInfo: 'internal/abort_controller:ClonedAbortSignal',
+    };
+  }
+
+  [kTransferList](): unknown[] {
+    if (!this.aborted) {
+      const { port1, port2 } = lazyMessageChannel();
+      port1.unref();
+      port2.unref();
+      this[kCloneData] = {
+        port1,
+        port2,
+      };
+      return [port2];
+    }
+    return [];
+  }
+
+  [kDeserialize]({ aborted, reason, port }: { aborted?: boolean; reason?: unknown; port?: MessagePort }): void {
+    if (aborted) {
+      this[kAborted] = aborted;
+      this[kReason] = reason;
+      return;
+    }
+
+    port!.onmessage = ({ data }) => {
+      abortSignal(this, data);
+      port!.close();
+      port!.onmessage = null;
+    };
+    // The receiving port, by itself, should never keep the event loop open.
+    // The unref() has to be called *after* setting the onmessage handler.
+    port!.unref();
+  }
+
+  [kReceiver](): AbortSignal | undefined {
+    return transferableSignals.has(this) ? ClonedAbortSignal() : undefined;
+  }
 }
 
 converters['sequence<AbortSignal>'] = createSequenceConverter(converters.AbortSignal);
@@ -567,7 +652,7 @@ class AbortController {
 function transferableAbortSignal(signal: AbortSignal): AbortSignal {
   if ((signal as MaybeAbortSignal | null | undefined)?.[kAborted] === undefined)
     throw new ERR_INVALID_ARG_TYPE('signal', 'AbortSignal', signal);
-  // Vela: `markTransferMode(signal, false, true);` (nothing transfers).
+  markTransferable(signal);
   return signal;
 }
 

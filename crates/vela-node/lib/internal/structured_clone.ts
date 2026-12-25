@@ -9,6 +9,7 @@ import {
   messaging_transfer_symbol,
 } from 'node:internal/per_context/domexception';
 import type { MessagePort, PortTransfer } from 'node:internal/worker/io';
+import { exists as builtinExists } from 'vela:node/builtins';
 import * as temporal from 'vela:node/temporal';
 import { cloneBlob, isBlob } from 'node:internal/blob';
 import { isMarkedAsUntransferable } from 'node:internal/buffer';
@@ -20,7 +21,20 @@ import { isHeaders } from 'node:internal/fetch';
 import { isUncloneableHere } from 'node:internal/events/websocket';
 import { codes } from 'node:internal/errors';
 import { exoticProxies } from 'node:internal/util';
-import { isMarkedUncloneable, programMarked } from 'node:internal/uncloneable';
+import { cloneWasm, isMarkedUncloneable, programMarked } from 'node:internal/uncloneable';
+import {
+  kClone,
+  kCloneable,
+  kDeserialize,
+  kTransfer,
+  kTransferable,
+  kTransferList,
+  receiverOf,
+  transferMode,
+  type Receiver,
+  type Transferable,
+  type Transferred,
+} from 'node:internal/worker/js_transferable';
 import {
   isArgumentsObject,
   isArrayBuffer,
@@ -113,6 +127,8 @@ const {
   String,
   StringIteratorPrototype,
   StringPrototypeCharCodeAt,
+  StringPrototypeSlice,
+  StringPrototypeSplit,
   StringPrototypeValueOf,
   SymbolIterator,
   SymbolPrototypeToString,
@@ -208,6 +224,10 @@ export function cloneLabel(value: unknown): string {
   if (isDisposable(value)) return '#<DisposableStack>';
   const intl = intlClass(value);
   if (intl !== undefined) return intl;
+  if (typeof value === 'object' && value !== null && cloneWasm(value) !== undefined) {
+    // `[object WebAssembly.Memory]`: V8 names the class.
+    return `#<${StringPrototypeSlice(ObjectPrototypeToString(value), 20, -1)}>`;
+  }
   const text = ObjectPrototypeToString(value);
   return text === '[object Object]' ? '#<Object>' : text;
 }
@@ -441,7 +461,7 @@ export function isUncloneable(obj: object, kind: string): boolean {
     hasDirectProto(obj, RegExpStringIteratorPrototype) || hasDirectProto(obj, IteratorHelperPrototype) ||
     hasDirectProto(obj, WrapForValidIteratorPrototype) || segmentLabel(obj) !== undefined || isArgumentsObject(obj) ||
     isModuleNamespaceObject(obj) ||
-    isDisposable(obj) || intlClass(obj) !== undefined || temporal.kind(obj) !== 0 ||
+    isDisposable(obj) || intlClass(obj) !== undefined || cloneWasm(obj) === null || temporal.kind(obj) !== 0 ||
     obj === globalThis
   );
 }
@@ -486,6 +506,40 @@ interface HostObject {
   [messaging_transfer_symbol](): PortTransfer | undefined;
 }
 
+// What Node's receiving end cannot make again, thrown where it is sent.
+const unreadable = new SafeWeakSet<object>();
+
+/** Whether `error` is one that Node has on the receiving end, where it is a 'messageerror'. */
+export function isUnreadable(error: unknown): error is Error {
+  return typeof error === 'object' && error !== null && unreadable.has(error);
+}
+
+// Node's names for the classes whose instances move.
+const transferredClasses = new SafeSet([
+  'internal/abort_controller:ClonedAbortSignal',
+  'internal/fs/promises:FileHandle',
+  'internal/webstreams/readablestream:TransferredReadableStream',
+  'internal/webstreams/transformstream:TransferredTransformStream',
+  'internal/webstreams/writablestream:TransferredWritableStream',
+]);
+
+/** The error Node's receiving end has for a class it does not know. */
+function unknownClass(spec: string): never {
+  const module = StringPrototypeSplit(spec, ':', 2)[0];
+  const error = new Error(builtinExists(module) ? `Unknown deserialize spec ${spec}` : `Missing internal module '${module}'`);
+  unreadable.add(error);
+  throw error;
+}
+
+function cloneMarked(obj: object, mode: number): never {
+  if ((mode & kCloneable) !== 0) {
+    unknownClass((obj as { [kClone](): Transferred })[kClone]().deserializeInfo);
+  }
+  throw dataCloneError((mode & kTransferable) !== 0
+    ? 'Object that needs transfer was found in message but not listed in transferList'
+    : 'Cannot clone object of unsupported type.');
+}
+
 function cloneValue(val: unknown, seen: Map<object, unknown>): unknown {
   if (val === null || val === undefined) return val;
   const t = typeof val;
@@ -508,6 +562,16 @@ function cloneValue(val: unknown, seen: Map<object, unknown>): unknown {
   if ((kind === 'object' || kind === 'error') && isMarkedUncloneable(obj) && !isUncloneable(obj, kind) &&
       (obj as Partial<HostObject>)[messaging_copy_symbol] === undefined) {
     throw dataCloneError('Cannot clone object of unsupported type.');
+  }
+
+  if (kind === 'object') {
+    const wasm = cloneWasm(obj);
+    if (wasm) {
+      seen.set(obj, wasm);
+      return wasm;
+    }
+    const mode = transferMode(obj);
+    if (mode !== undefined) cloneMarked(obj, mode);
   }
 
   // A Blob itself, not an object that inherits from one.
@@ -616,14 +680,20 @@ function invalidArg(name: string, expected: string, actual: unknown, message: st
   throw err;
 }
 
+// For an object marked as one that moves which is none of Node's own.
+const noReceiver: Receiver = { [kDeserialize]() {} };
+
 interface Transfer {
   buffers: ArrayBuffer[];
   ports: Array<{ from: object; move: PortTransfer }>;
+  hosts: Array<{ from: Transferable; to: Receiver }>;
+  /** Why something an object moves with cannot move, for when the object has been asked for its data. */
+  refused?: Error;
 }
 
 function readTransfer(options: object): Transfer {
   const transfer = ReflectGet(options, 'transfer');
-  if (transfer === undefined) return { buffers: [], ports: [] };
+  if (transfer === undefined) return { buffers: [], ports: [], hosts: [] };
   if (transfer === null || (typeof transfer !== 'object' && typeof transfer !== 'function')) {
     invalidArg(
       'options.transfer',
@@ -652,6 +722,10 @@ function readTransfer(options: object): Transfer {
   const seen = new SafeSet<unknown>();
   const buffers: ArrayBuffer[] = [];
   const ports: Transfer['ports'] = [];
+  const hosts: Transfer['hosts'] = [];
+  // What an object moves with comes after it.
+  const listed = items.length;
+  let refused: Error | undefined;
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (item === null || (typeof item !== 'object' && typeof item !== 'function')) {
@@ -669,9 +743,26 @@ function readTransfer(options: object): Transfer {
     if (move !== undefined) {
       if (seen.has(item)) throw dataCloneError('Transfer list contains duplicate MessagePort');
       if (move.remote) throw dataCloneError('Found invalid value in transferList.');
-      if (move.closed) throw dataCloneError('MessagePort in transfer list is already detached');
+      if (move.closed) {
+        const error = dataCloneError('MessagePort in transfer list is already detached');
+        if (i < listed) throw error;
+        refused ??= error;
+        continue;
+      }
       seen.add(item);
       ports[ports.length] = { from: item as object, move };
+      continue;
+    }
+    const to = receiverOf(item) ?? (((transferMode(item) ?? 0) & kTransferable) !== 0 ? noReceiver : undefined);
+    if (to !== undefined) {
+      if (seen.has(item)) {
+        throw dataCloneError(`Transfer list contains duplicate ${StringPrototypeSlice(ObjectPrototypeToString(item), 8, -1)}`);
+      }
+      seen.add(item);
+      const from = item as Transferable;
+      const nested = from[kTransferList]();
+      for (let j = 0; j < nested.length; j++) items[items.length] = nested[j];
+      hosts[hosts.length] = { from, to };
       continue;
     }
     if (!isArrayBuffer(item)) throw dataCloneError('Found invalid value in transferList.');
@@ -682,7 +773,7 @@ function readTransfer(options: object): Transfer {
     seen.add(item);
     buffers[buffers.length] = item;
   }
-  return { buffers, ports };
+  return { buffers, ports, hosts, refused };
 }
 
 export function structuredClone<T>(value: T, options?: StructuredSerializeOptions): T {
@@ -710,26 +801,38 @@ export function structuredClone<T>(value: T, options?: StructuredSerializeOption
   return cloneTransferring(value, transferred);
 }
 
-/** A message for a port: the clone, and the ports that came with it. */
-export function cloneMessage(value: unknown, transfer: Iterable<unknown>): { message: unknown; ports: MessagePort[] } {
+/** A message for a port: the clone, and the ports that came with it. A `remote` one's cannot move. */
+export function cloneMessage(value: unknown, transfer: Iterable<unknown>, remote: boolean): { message: unknown; ports: MessagePort[]; hosts: Receiver[] } {
   const transferred = readTransfer({ transfer });
+  if (remote && transferred.ports.length > 0) throw dataCloneError('Found invalid value in transferList.');
   const message = cloneTransferring(value, transferred);
   const ports: MessagePort[] = [];
   for (let i = 0; i < transferred.ports.length; i++) ports[i] = transferred.ports[i].move.port;
-  return { message, ports };
+  const hosts: Receiver[] = [];
+  for (let i = 0; i < transferred.hosts.length; i++) hosts[i] = transferred.hosts[i].to;
+  return { message, ports, hosts };
 }
 
 function cloneTransferring<T>(value: T, transferred: Transfer | undefined): T {
   const seen = new SafeMap<object, unknown>();
   if (transferred !== undefined) {
-    const { ports } = transferred;
+    const { ports, hosts } = transferred;
     for (let i = 0; i < ports.length; i++) seen.set(ports[i].from, ports[i].move.port);
+    for (let i = 0; i < hosts.length; i++) seen.set(hosts[i].from, hosts[i].to);
   }
   const cloned = cloneValue(value, seen) as T;
   if (transferred !== undefined) {
-    const { buffers, ports } = transferred;
+    const { buffers, ports, hosts } = transferred;
+    const sent: object[] = [];
+    for (let i = 0; i < hosts.length; i++) {
+      const { data, deserializeInfo } = hosts[i].from[kTransfer]();
+      if (transferred.refused !== undefined) throw transferred.refused;
+      if (!transferredClasses.has(deserializeInfo)) unknownClass(deserializeInfo);
+      sent[i] = cloneValue(data, seen) as object;
+    }
     for (let i = 0; i < buffers.length; i++) __vela_native('bufferDetach', buffers[i]);
     for (let i = 0; i < ports.length; i++) ports[i].move.commit();
+    for (let i = 0; i < hosts.length; i++) hosts[i].to[kDeserialize](sent[i]);
   }
   return cloned;
 }

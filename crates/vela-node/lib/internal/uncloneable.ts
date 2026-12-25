@@ -27,6 +27,24 @@ export function isHostInstance(value: object): boolean {
 const uncloneableObjects = new SafeWeakSet<object>();
 let marked = false;
 
+/** The copy of one of WebAssembly's objects, `null` for one that has none, else `undefined`. */
+type WasmClone = (value: object) => object | null | undefined;
+// Set as WebAssembly loads: before that there is no such object.
+let wasmClone: WasmClone | undefined;
+
+export function setWasmClone(clone: WasmClone): void {
+  wasmClone = clone;
+}
+
+export function cloneWasm(value: object): object | null | undefined {
+  return wasmClone?.(value);
+}
+
+/** A program can hold a marked object now: see `programMarked`. */
+export function noteMark(): void {
+  marked = true;
+}
+
 export function markAsUncloneable(value: unknown): void {
   marked = true;
   addUncloneable(value);

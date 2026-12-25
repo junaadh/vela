@@ -63,6 +63,7 @@ import type {
   TimeLike,
   ValidatedPath,
 } from 'node:internal/fs/utils';
+import { DOMException } from 'node:internal/per_context/domexception';
 import { isIterable } from 'node:internal/streams/utils';
 import {
   getLazy,
@@ -72,6 +73,13 @@ import {
   promisify,
 } from 'node:internal/util';
 import { isArrayBufferView } from 'node:internal/util/types';
+import {
+  kDeserialize,
+  kReceiver,
+  kTransfer,
+  kTransferList,
+  type Transferred,
+} from 'node:internal/worker/js_transferable';
 import {
   kValidateObjectAllowNullable,
   parseFileMode,
@@ -491,6 +499,37 @@ class FileHandle extends EventEmitter {
 
   async [SymbolAsyncDispose](): Promise<void> {
     await this.close();
+  }
+
+  [kTransfer](): Transferred {
+    if (this[kClosePromise] || this[kRefs] > 1) {
+      throw new DOMException('Cannot transfer FileHandle while in use',
+                             'DataCloneError');
+    }
+
+    const handle = this[kHandle];
+    this[kFd] = -1;
+    this[kCloseReason] = 'The FileHandle has been transferred';
+    this[kHandle] = undefined;
+    this[kRefs] = 0;
+
+    return {
+      data: { handle },
+      deserializeInfo: 'internal/fs/promises:FileHandle',
+    };
+  }
+
+  [kTransferList](): unknown[] {
+    return [ this[kHandle] ];
+  }
+
+  [kDeserialize]({ handle }: { handle: FileHandleBinding }): void {
+    this[kHandle] = handle;
+    this[kFd] = handle.fd;
+  }
+
+  [kReceiver](): FileHandle | undefined {
+    return #brandCheck in this ? new FileHandle(undefined) : undefined;
   }
 
   readableWebStream(options: ReadableWebStreamOptions = kEmptyObject): unknown {

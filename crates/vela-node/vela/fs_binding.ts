@@ -19,6 +19,7 @@ import {
 import { UVException, systemError, uvErrmapGet } from 'node:internal/errors';
 import { isArrayBufferView, isUint8Array } from 'node:internal/util/types';
 import { validateInt32 } from 'node:internal/validators';
+import { kDeserialize, kDiscard, kReceiver, kTransfer, kTransferList, type Transferred } from 'node:internal/worker/js_transferable';
 import * as host from 'vela:node/fs';
 
 const {
@@ -335,6 +336,20 @@ export class FileHandle {
   }
   closeSync(): void {
     close(this.fd);
+  }
+  // It moves as it is, with the FileHandle of `fs/promises` that has it.
+  [kReceiver](): FileHandle {
+    return this;
+  }
+  [kTransferList](): unknown[] {
+    return [];
+  }
+  [kTransfer](): Transferred {
+    return { data: {}, deserializeInfo: 'internal/fs/promises:FileHandle' };
+  }
+  [kDeserialize](): void {}
+  [kDiscard](): void {
+    this.closeSync();
   }
 }
 

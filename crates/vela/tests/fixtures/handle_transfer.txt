@@ -1,0 +1,16 @@
+not listed DataCloneError 25 Object that needs transfer was found in message but not listed in transferList
+-1
+FileHandle // A FileHandl
+EBADF The FileHandle has been transferred
+Unknown deserialize spec net:NotARealTransferable
+module true
+instance DataCloneError 25 #<Instance> could not be cloned.
+memory DataCloneError 25 #<Memory> could not be cloned.
+table DataCloneError 25 #<Table> could not be cloned.
+global DataCloneError 25 #<Global> could not be cloned.
+tag DataCloneError 25 #<Tag> could not be cloned.
+shared 65536
+inherits []
+messageerror Error ERR_MESSAGE_TARGET_CONTEXT_UNAVAILABLE A message object could not be deserialized successfully in the target vm.Context
+closed Error EBADF EBADF: bad file descriptor, fstat
+next

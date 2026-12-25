@@ -1,8 +1,7 @@
 // Ported from Node.js v26.12.1, lib/internal/webstreams/writablestream.js (MIT: see crates/vela-node/LICENSE).
 // The code is Node's; Vela's changes are types, ES module imports and exports in place of
-// `require` and `module.exports`.
-// Streams are not transferred between threads yet: Node's `markTransferMode`, `[kTransfer]`,
-// `[kTransferList]`, `[kDeserialize]`, `TransferredWritableStream` and `state.transfer` are left out.
+// `require` and `module.exports`, and `[kReceiver]` in place of `markTransferMode` and
+// `TransferredWritableStream` (see internal/worker/js_transferable).
 
 const {
   FunctionPrototypeBind,
@@ -14,6 +13,7 @@ const {
   PromiseReject,
   PromiseResolve,
   PromiseWithResolvers,
+  ReflectConstruct,
   Symbol,
   SymbolToStringTag,
 } = primordials;
@@ -58,6 +58,16 @@ import {
 import { kIsClosedPromise, kIsErrored, kIsWritable, kControllerErrorFunction } from 'node:internal/streams/utils';
 import { AbortController } from 'node:internal/abort_controller';
 import { queueMicrotask } from 'node:internal/process/task_queues';
+import { DOMException } from 'node:internal/per_context/domexception';
+import type { ReadableStream } from 'node:internal/webstreams/readablestream';
+import {
+  kDeserialize,
+  kReceiver,
+  kTransfer,
+  kTransferList,
+  type Transferred,
+} from 'node:internal/worker/js_transferable';
+import type { MessageChannel, MessagePort } from 'node:internal/worker/io';
 import assert from 'node:internal/assert';
 
 const {
@@ -67,6 +77,21 @@ const {
   ERR_INVALID_STATE,
   ERR_INVALID_THIS,
 } = codes;
+
+/** The ports a transfer goes over, made by `[kTransferList]`, and what carries it. */
+interface StreamTransfer {
+  port1: MessagePort | undefined;
+  port2: MessagePort | undefined;
+  readable: ReadableStream | undefined;
+  promise: Promise<unknown> | undefined;
+}
+
+type TransferModule = typeof import('node:internal/webstreams/transfer');
+type PortModule = typeof import('node:internal/worker/io');
+
+function lazyTransfer(): TransferModule {
+  return require('node:internal/webstreams/transfer') as TransferModule;
+}
 
 export interface UnderlyingSink {
   type?: unknown;
@@ -327,6 +352,59 @@ class WritableStream {
     });
   }
 
+  [kTransfer](): Transferred {
+    if (!isWritableStream(this))
+      throw new ERR_INVALID_THIS('WritableStream');
+    const transfer = this[kState].transfer;
+    if (this.locked) {
+      transfer?.port1?.close();
+      this[kState].transfer = undefined;
+      throw new DOMException(
+        'Cannot transfer a locked WritableStream',
+        'DataCloneError');
+    }
+
+    const {
+      readable,
+      promise,
+    } = lazyTransfer().newCrossRealmReadableStream(
+      this,
+      transfer!.port1!);
+
+    transfer!.readable = readable;
+    transfer!.promise = promise;
+
+    return {
+      data: { port: transfer!.port2 },
+      deserializeInfo:
+        'internal/webstreams/writablestream:TransferredWritableStream',
+    };
+  }
+
+  [kTransferList](): unknown[] {
+    const { MessageChannel } = require('node:internal/worker/io') as PortModule;
+    const { port1, port2 } = ReflectConstruct(MessageChannel, []) as MessageChannel;
+    this[kState].transfer = { port1, port2, readable: undefined, promise: undefined };
+    return [ port2 ];
+  }
+
+  [kDeserialize]({ port }: { port: MessagePort }): void {
+    const transfer = lazyTransfer();
+    setupWritableStreamDefaultControllerFromSink(
+      this,
+      // The MessagePort is set to be referenced when reading.
+      // After two MessagePorts are closed, there is a problem with
+      // lingering promise not being properly resolved.
+      // https://github.com/nodejs/node/issues/51486
+      new transfer.CrossRealmTransformWritableSink(port, true),
+      1,
+      defaultSizeAlgorithm);
+  }
+
+  // Vela: Node's `TransferredWritableStream`, called by the clone.
+  [kReceiver](): WritableStream | undefined {
+    return isWritableStream(this) ? new WritableStream(kSkipThrow) : undefined;
+  }
 }
 
 ObjectDefineProperties(WritableStream.prototype, {
@@ -571,6 +649,7 @@ class WritableStreamState {
   // no request storage.
   writeRequests: Queue<Request> = kEmptyQueue as Queue<Request>;
   writer: WritableStreamDefaultWriter | undefined = undefined;
+  transfer: StreamTransfer | undefined = undefined;
 }
 ObjectSetPrototypeOf(WritableStreamState.prototype, null);
 

@@ -15,10 +15,11 @@ import { isMarkedAsUntransferable, markAsUntransferable } from 'node:internal/bu
 import { inspect } from 'node:internal/util/inspect';
 import { adjustKeepAlive } from 'vela:node/process';
 import { createMessageEvent, type MessageEvent } from 'node:internal/events/websocket';
-import { cloneMessage, structuredClone } from 'node:internal/structured_clone';
+import { cloneMessage, isUnreadable, structuredClone } from 'node:internal/structured_clone';
 import { addHostClass, markAsUncloneable } from 'node:internal/uncloneable';
 import { messaging_transfer_symbol } from 'node:internal/per_context/domexception';
 import { codes } from 'node:internal/errors';
+import { kDiscard, type Receiver } from 'node:internal/worker/js_transferable';
 import {
   destroyNativeResource,
   enterNativeScope,
@@ -47,6 +48,7 @@ const {
 
 const {
   ERR_CLOSED_MESSAGE_PORT,
+  ERR_MESSAGE_TARGET_CONTEXT_UNAVAILABLE,
   ERR_CONSTRUCT_CALL_INVALID,
   ERR_INVALID_ARG_TYPE,
   ERR_INVALID_THIS,
@@ -89,7 +91,9 @@ export interface PortTransfer {
 }
 
 /** What waits on a port: a message with the ports that came with it, or that its other end closed. */
-type Item = { message: unknown; ports: MessagePort[] } | null;
+type Item = Message | null;
+/** `failed`: it could not be read, and `message` is the error of its 'messageerror'. */
+interface Message { message: unknown; ports: MessagePort[]; failed: boolean; hosts?: Receiver[] }
 
 let entangle: (port1: MessagePort, port2: MessagePort) => void;
 let enqueue: (port: MessagePort, item: Item) => void;
@@ -99,6 +103,7 @@ let deliver: () => void;
 let move: (from: MessagePort, to: MessagePort) => void;
 let isPort: (value: unknown) => value is Port;
 let isPortOpen: (port: Port) => boolean;
+let leaveContext: (port: Port) => void;
 let postTo: (port: Port, message: unknown, transferList: unknown[] | undefined, group: Port[] | undefined) => void;
 
 // Ports with something to deliver. As libuv runs the handles that woke: in the order they were
@@ -116,6 +121,7 @@ class Port extends NodeEventTarget {
     };
     isPort = (value): value is Port => typeof value === 'object' && value !== null && #closed in value;
     isPortOpen = (port) => !port.#closed;
+    leaveContext = (port) => { port.#moved = true; };
     const wake = (port: Port): void => {
       if (!ArrayPrototypeIncludes(ready, port)) ArrayPrototypePush(ready, port);
       // A callback for each, so that ticks and promise jobs run in between.
@@ -129,6 +135,11 @@ class Port extends NodeEventTarget {
     take = (port) => {
       const item = ArrayPrototypeShift(port.#queue);
       if (item === null) closePort(port);
+      // Node's own objects cannot be made in another context.
+      if (port.#moved && item?.hosts !== undefined && item.hosts.length > 0) {
+        for (let i = 0; i < item.hosts.length; i++) item.hosts[i][kDiscard]?.();
+        return { message: new ERR_MESSAGE_TARGET_CONTEXT_UNAVAILABLE(), ports: [], failed: true };
+      }
       return item;
     };
     const next = (): Port | undefined => {
@@ -166,7 +177,7 @@ class Port extends NodeEventTarget {
         enterNativeScope(port.#resource, port);
         let failed = true;
         try {
-          port[kHybridDispatch](item.message, 'message');
+          port[kHybridDispatch](item.message, item.failed ? 'messageerror' : 'message');
           failed = false;
         } finally {
           port.#delivering = false;
@@ -214,6 +225,16 @@ class Port extends NodeEventTarget {
       if (port.#delivering && port.#queue.length > 0) port.#draining = true;
       else finishClose(port);
     };
+    const copy = (message: unknown, transferList: unknown[] | undefined, remote: boolean): Message => {
+      try {
+        if (transferList === undefined) return { message: structuredClone(message), ports: [], failed: false };
+        const cloned = cloneMessage(message, transferList, remote);
+        return { message: cloned.message, ports: cloned.ports, failed: false, hosts: cloned.hosts };
+      } catch (error) {
+        if (!isUnreadable(error)) throw error;
+        return { message: error, ports: [], failed: true };
+      }
+    };
     postTo = (port, message, transferList, group) => {
       // Sent to its own other end: the channel is gone, and the message with it.
       let lost = false;
@@ -222,22 +243,17 @@ class Port extends NodeEventTarget {
           const item = transferList[i];
           if (item === port) throw new DOMException('Transfer list contains source port', 'DataCloneError');
           if (port.#peer !== null && item === port.#peer) lost = true;
-          // A port cannot move to another thread, which is a process.
-          if (port.#remote !== null && isPort(item)) {
-            throw new DOMException('Found invalid value in transferList.', 'DataCloneError');
-          }
         }
       }
-      const cloned: Item = transferList === undefined
-        ? { message: structuredClone(message), ports: [] }
-        : cloneMessage(message, transferList);
+      // A port cannot move to another thread, which is a process.
+      const cloned = copy(message, transferList, port.#remote !== null);
       if (port.#closed) return;
       if (lost) {
         process.emitWarning('The target port was posted to itself, and the communication channel was lost');
         closePort(port);
       } else if (group !== undefined) {
         for (let i = 0; i < group.length; i++) {
-          if (group[i] !== port) enqueue(group[i], i === 0 ? cloned : { message: structuredClone(message), ports: [] });
+          if (group[i] !== port) enqueue(group[i], i === 0 ? cloned : copy(message, undefined, false));
         }
       } else if (port.#remote !== null) {
         port.#remote.send(cloned.message);
@@ -257,6 +273,8 @@ class Port extends NodeEventTarget {
   // Its 'close' event has come: until then it keeps what it kept.
   #gone = false;
   #delivering = false;
+  // To another context, by `moveMessagePortToContext`.
+  #moved = false;
   // Closed by one of its messages, with more to deliver.
   #draining = false;
   #receiving = false;
@@ -544,16 +562,17 @@ export class BroadcastChannel extends EventTarget {
   }
 }
 
-// Vela: a port stays in the context it was made in.
+// Vela: a port stays in the context it was made in, but refuses what Node's would there.
 export function moveMessagePortToContext(port: MessagePort): MessagePort {
   if (!isPort(port)) throw new ERR_INVALID_ARG_TYPE('port', 'MessagePort', port);
   if (!isPortOpen(port)) throw new ERR_CLOSED_MESSAGE_PORT();
+  leaveContext(port);
   return port;
 }
 
 /** Puts `message`, from its remote end, on `port`. */
 export function enqueueMessageOnPort(port: MessagePort, message: unknown): void {
-  enqueue(port, { message, ports: [] });
+  enqueue(port, { message, ports: [], failed: false });
 }
 
 /** Closes `port`, whose remote end is gone. */

@@ -1,9 +1,7 @@
 // Ported from Node.js v26.12.1, lib/internal/webstreams/readablestream.js (MIT: see crates/vela-node/LICENSE).
 // The code is Node's; Vela's changes are types, ES module imports and exports in place of
-// `require` and `module.exports`.
-// Streams are not transferred between threads yet: Node's `markTransferMode` (in the
-// `ReadableStream` constructor), `[kTransfer]`, `[kTransferList]`, `[kDeserialize]`,
-// `TransferredReadableStream` and `state.transfer` are left out.
+// `require` and `module.exports`, and `[kReceiver]` in place of `markTransferMode` and
+// `TransferredReadableStream` (see internal/worker/js_transferable).
 
 const {
   ArrayBuffer,
@@ -25,6 +23,7 @@ const {
   PromiseReject,
   PromiseResolve,
   PromiseWithResolvers,
+  ReflectConstruct,
   SafePromiseAll,
   Symbol,
   SymbolToStringTag,
@@ -114,6 +113,14 @@ import {
   type WriteRequest,
 } from 'node:internal/webstreams/writablestream';
 import { Buffer } from 'node:buffer';
+import {
+  kDeserialize,
+  kReceiver,
+  kTransfer,
+  kTransferList,
+  type Transferred,
+} from 'node:internal/worker/js_transferable';
+import type { MessageChannel, MessagePort } from 'node:internal/worker/io';
 import assert from 'node:internal/assert';
 
 const {
@@ -337,6 +344,21 @@ function lazyReadableReleasingError() {
  *   autoAllocateChunkSize? : number
  * }} UnderlyingSource
  */
+
+/** The ports a transfer goes over, made by `[kTransferList]`, and what carries it. */
+interface StreamTransfer {
+  port1: MessagePort | undefined;
+  port2: MessagePort | undefined;
+  writable: WritableStream | undefined;
+  promise: Promise<unknown> | undefined;
+}
+
+type TransferModule = typeof import('node:internal/webstreams/transfer');
+type PortModule = typeof import('node:internal/worker/io');
+
+function lazyTransfer(): TransferModule {
+  return require('node:internal/webstreams/transfer') as TransferModule;
+}
 
 /** `values`, installed below; declared for the types only. */
 interface ReadableStream {
@@ -615,6 +637,59 @@ class ReadableStream {
         // eslint-disable-next-line no-use-before-define
         this[kState].controller instanceof ReadableByteStreamController,
     });
+  }
+
+  [kTransfer](): Transferred {
+    if (!isReadableStream(this))
+      throw new ERR_INVALID_THIS('ReadableStream');
+    const transfer = this[kState].transfer;
+    if (this.locked) {
+      transfer?.port1?.close();
+      this[kState].transfer = undefined;
+      throw new DOMException(
+        'Cannot transfer a locked ReadableStream',
+        'DataCloneError');
+    }
+
+    const {
+      writable,
+      promise,
+    } = lazyTransfer().newCrossRealmWritableSink(
+      this,
+      transfer!.port1!);
+
+    transfer!.writable = writable;
+    transfer!.promise = promise;
+
+    return {
+      data: { port: transfer!.port2 },
+      deserializeInfo:
+        'internal/webstreams/readablestream:TransferredReadableStream',
+    };
+  }
+
+  [kTransferList](): unknown[] {
+    const { MessageChannel } = require('node:internal/worker/io') as PortModule;
+    const { port1, port2 } = ReflectConstruct(MessageChannel, []) as MessageChannel;
+    this[kState].transfer = { port1, port2, writable: undefined, promise: undefined };
+    return [ port2 ];
+  }
+
+  [kDeserialize]({ port }: { port: MessagePort }): void {
+    const transfer = lazyTransfer();
+    setupReadableStreamDefaultControllerFromSource(
+      this,
+      // The MessagePort is set to be referenced when reading.
+      // After two MessagePorts are closed, there is a problem with
+      // lingering promise not being properly resolved.
+      // https://github.com/nodejs/node/issues/51486
+      new transfer.CrossRealmTransformReadableSource(port, true),
+      0, defaultSizeAlgorithm);
+  }
+
+  // Vela: Node's `TransferredReadableStream`, called by the clone.
+  [kReceiver](): ReadableStream | undefined {
+    return isReadableStream(this) ? new ReadableStream(kSkipThrow) : undefined;
   }
 }
 
@@ -1473,6 +1548,7 @@ class ReadableStreamState {
   state: 'readable' | 'closed' | 'errored' = 'readable';
   storedError: unknown = undefined;
   controller: ReadableStreamDefaultController | ReadableByteStreamController | undefined = undefined;
+  transfer: StreamTransfer | undefined = undefined;
 }
 ObjectSetPrototypeOf(ReadableStreamState.prototype, null);
 

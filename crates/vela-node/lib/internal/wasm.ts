@@ -28,6 +28,7 @@ import {
   tagNew,
   validate as hostValidate,
 } from 'vela:node/wasm';
+import { setWasmClone } from 'node:internal/uncloneable';
 import { makeEnumerable } from 'node:internal/util';
 import { isArrayBuffer, isTypedArray } from 'node:internal/util/types';
 
@@ -83,6 +84,8 @@ let globalIdOf: (value: unknown) => number;
 let tableIdOf: (value: unknown) => number;
 let tagIdOf: (value: unknown) => number;
 let moduleIdOf: (value: unknown) => number;
+let hasExports: (value: object) => boolean;
+let wasMade: (value: object) => boolean;
 let isException: (value: unknown) => boolean;
 
 /** `id`, the number of a method's `this`; `where` names the method. */
@@ -379,6 +382,10 @@ class Exception {
   #made = made(this, 'Exception', true);
   #stack: string | undefined;
 
+  static {
+    wasMade = (value) => #made in value;
+  }
+
   constructor(tag?: unknown, values?: unknown, options?: unknown) {
     if (tag === adopt) return;
     const where = 'WebAssembly.Exception()';
@@ -596,6 +603,10 @@ class Instance {
     this.#exports = instantiateFor(where, moduleId(where, module), imports);
   }
 
+  static {
+    hasExports = (value) => #exports in value;
+  }
+
   get exports(): object {
     if (!(#exports in this)) {
       throw new TypeError('WebAssembly.Instance.exports(): Receiver is not a WebAssembly.Instance');
@@ -712,5 +723,15 @@ for (const [name, value] of [['compileStreaming', compileStreaming], ['instantia
   ObjectDefineProperty(WebAssembly, name, { ...shown, value });
 }
 ObjectDefineProperty(WebAssembly, SymbolToStringTag, { __proto__: null, value: 'WebAssembly', configurable: true });
+
+// A module and a shared memory are the same one behind another object.
+setWasmClone((value) => {
+  const module = moduleIdOf(value);
+  if (module >= 0) return new Module(adopt, module);
+  const memory = memoryIdOf(value);
+  if (memory >= 0) return memoryLimit(memory)[1] ? new Memory(adopt, memory) : null;
+  return tableIdOf(value) >= 0 || globalIdOf(value) >= 0 || tagIdOf(value) >= 0 || hasExports(value) || wasMade(value)
+    ? null : undefined;
+});
 
 export default { WebAssembly };
