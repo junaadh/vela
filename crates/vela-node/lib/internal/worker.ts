@@ -420,7 +420,7 @@ if (!isMainThread) {
   if (told.__VELA_WORKER_LOOP !== undefined) shareLoop(told.__VELA_WORKER_LOOP);
   // Each write reaches the parent as a chunk of its own, as Node's worker stdio does over
   // its message port; a pipe alone would join two written close together.
-  const channel = openChannel(1);
+  const channel = openChannel(Number(told.__VELA_CHANNEL_FD));
   const writeFrame = (frame: Buffer): void => post(channel, 0, frame);
   const rawWrite = process.stdout.write;
   process.stdout.write = function write(chunk: unknown, encoding?: unknown, callback?: unknown): boolean {
@@ -532,8 +532,8 @@ export class Worker extends EventEmitter {
       return messages.length === 0 ? undefined : { message: ArrayPrototypeShift(messages) };
     };
     isGone = (worker) => {
-      const stdout = worker.#child?.stdout as (Socket & { _handle: { fd: number } | null }) | null | undefined;
-      return !stdout?._handle || isClosed(stdout._handle.fd);
+      const fd = worker.#descriptor();
+      return fd === undefined || isClosed(fd);
     };
   }
 
@@ -678,7 +678,9 @@ export class Worker extends EventEmitter {
     const child = spawn(process.execPath, [], {
       [kWorker]: true,
       env: systemEnv,
-      stdio: [opts.stdin ? 'pipe' : 'ignore', 'pipe', 'pipe', 'pipe'],
+      // What its `process.stdout` writes comes over the channel: descriptor 1 is the program's, as
+      // it is in Node's threads.
+      stdio: [opts.stdin ? 'pipe' : 'ignore', 'inherit', 'pipe', 'pipe'],
     });
     this.#child = child;
     if (child.stdio === undefined) {
@@ -709,12 +711,9 @@ export class Worker extends EventEmitter {
       this.stdin = child.stdin;
     }
 
-    const writeOutput = (bytes: Buffer): void => {
-      outStream.push(bytes);
-    };
     const frames = new FrameSplitter((kind, body) => {
       if (kind === FRAME_OUTPUT) {
-        writeOutput(body);
+        outStream.push(body);
       } else if (kind === FRAME_ONLINE) {
         this.#online = true;
         this.#removeLoopFile();
@@ -732,10 +731,9 @@ export class Worker extends EventEmitter {
       } else if (kind === FRAME_ERROR) {
         this.emit('error', deserializeError(body));
       }
-    }, writeOutput);
+    });
     this.#frames = frames;
-    child.stdout?.on('data', (chunk: Buffer) => frames.push(chunk));
-    child.stdout?.on('end', () => frames.end());
+    channel.on('data', (chunk: Buffer) => frames.push(chunk));
 
     // A message for a worker that has gone is dropped, as a port drops it.
     channel.on('error', () => {});
@@ -758,10 +756,16 @@ export class Worker extends EventEmitter {
     process.nextTick(() => process.emit('worker', this));
   }
 
+  /** The parent's end of the channel, while it is open. */
+  #descriptor(): number | undefined {
+    const channel = this.#child?.stdio?.[3] as (Socket & { _handle: { fd: number } | null }) | null | undefined;
+    return channel?._handle?.fd;
+  }
+
   /** Takes what the worker has sent, without waiting. */
   #drain(): void {
-    const stdout = this.#child?.stdout as (Socket & { _handle: { fd: number } | null }) | null | undefined;
-    if (stdout?._handle && this.#frames !== undefined) drainFrames(stdout._handle.fd, this.#loop, this.#frames);
+    const fd = this.#descriptor();
+    if (fd !== undefined && this.#frames !== undefined) drainFrames(fd, this.#loop, this.#frames);
   }
 
   /** The worker's process is gone, or never came to be. */

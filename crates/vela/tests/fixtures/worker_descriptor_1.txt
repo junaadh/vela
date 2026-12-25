@@ -1,0 +1,7 @@
+main waits
+worker, straight
+its child
+main goes on
+from stdout: streamed
+message [ undefined, 300000 ]
+exit 0

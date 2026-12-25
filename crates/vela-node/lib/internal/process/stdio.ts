@@ -12,6 +12,7 @@ const {
 import EventEmitter from 'node:events';
 import type SyncWriteStreamClass from 'node:internal/fs/sync_write_stream';
 import type { isIdle as isIdleType } from 'node:internal/streams/writable';
+import { told } from 'node:internal/channel';
 import { codes } from 'node:internal/errors';
 import { guessHandleType } from 'node:internal/util';
 import { validateFunction } from 'node:internal/validators';
@@ -35,7 +36,7 @@ class StdioWriteStream extends EventEmitter {
   declare columns?: number;
   declare rows?: number;
 
-  constructor(fd: number) {
+  constructor(fd: number, terminal: boolean = isatty(fd)) {
     super();
     this.fd = fd;
     this._isStdio = true;
@@ -43,7 +44,7 @@ class StdioWriteStream extends EventEmitter {
     this.destroyed = false;
     this.writableEnded = false;
     this.writableFinished = false;
-    if (isatty(fd)) {
+    if (terminal) {
       this._type = 'tty';
       // tty.WriteStream's own property.
       ObjectDefineProperty(this, 'isTTY', { __proto__: null, value: true, writable: true, enumerable: true, configurable: true });
@@ -246,6 +247,8 @@ function dummyDestroy(this: FileStdio, err: Error | null, cb: (error?: Error | n
 }
 
 function createWritableStdioStream(fd: number): StdioStream {
+  // A worker's goes to its parent, whatever the descriptor is (`internal/worker`).
+  if (fd === 1 && told.__VELA_WORKER_THREAD_ID !== undefined) return new StdioWriteStream(fd, false);
   if (guessHandleType(fd) !== 'FILE') return new StdioWriteStream(fd);
   const SyncWriteStream = (require('node:internal/fs/sync_write_stream') as { default: typeof SyncWriteStreamClass }).default;
   const stream = new SyncWriteStream(fd, { autoClose: false }) as FileStdio;

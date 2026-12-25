@@ -144,7 +144,7 @@ test/es-module/test-vm-main-context-default-loader.js
 test/es-module/test-wasm-memory-out-of-bound.js
 test/es-module/test-wasm-simple.js
 test/module-hooks/test-async-loader-hooks-called-with-expected-args.mjs
-test/module-hooks/test-async-loader-hooks-called-with-register.mjs
+test/module-hooks/test-async-loader-hooks-initialize-in-sequence.mjs
 test/module-hooks/test-async-loader-hooks-initialize-invoke.mjs
 test/module-hooks/test-async-loader-hooks-initialize-never-settling.mjs
 test/module-hooks/test-async-loader-hooks-initialize-process-exit.mjs
@@ -802,6 +802,8 @@ test/parallel/test-dgram-udp6-link-local-address.js
 test/parallel/test-dgram-udp6-send-default-host.js
 test/parallel/test-dgram-unref-in-cluster.js
 test/parallel/test-dgram-unref.js
+test/parallel/test-diagnostic-channel-http-request-created.js
+test/parallel/test-diagnostic-channel-http-response-created.js
 test/parallel/test-diagnostics-channel-bind-store.js
 test/parallel/test-diagnostics-channel-bounded-channel-run-transform-error.js
 test/parallel/test-diagnostics-channel-bounded-channel-run.js
@@ -865,6 +867,7 @@ test/parallel/test-diagnostics-channel-tracing-channel-sync-early-exit.js
 test/parallel/test-diagnostics-channel-tracing-channel-sync-error.js
 test/parallel/test-diagnostics-channel-tracing-channel-sync-run-stores.js
 test/parallel/test-diagnostics-channel-tracing-channel-sync.js
+test/parallel/test-diagnostics-channel-udp.js
 test/parallel/test-diff.js
 test/parallel/test-dns-cancel-reverse-lookup.js
 test/parallel/test-dns-channel-cancel-promise.js
@@ -950,6 +953,7 @@ test/parallel/test-duplex-error.js
 test/parallel/test-emit-after-uncaught-exception.js
 test/parallel/test-env-var-no-warnings.js
 test/parallel/test-error-aggregateTwoErrors.js
+test/parallel/test-error-prepare-stack-trace.js
 test/parallel/test-error-reporting.js
 test/parallel/test-errors-aborterror.js
 test/parallel/test-errors-hide-stack-frames.js
@@ -3660,6 +3664,7 @@ test/parallel/test-vm-timeout-escape-promise-2.js
 test/parallel/test-vm-timeout-escape-promise.js
 test/parallel/test-vm-timeout.js
 test/parallel/test-vm-util-lazy-properties.js
+test/parallel/test-watch-file-shared-dependency.mjs
 test/parallel/test-watch-mode-kill-signal-default.mjs
 test/parallel/test-weakref.js
 test/parallel/test-webapi-sharedarraybuffer-rejection.js

@@ -1,6 +1,6 @@
 // Vela's own, not a port: the channel between a program and the `Worker` it started. The
-// child is a process; messages are frames on a pipe to it and on its stdout, and what it was
-// told at the start is in variables `process.env` does not show.
+// child is a process; messages are frames on a socket, both ways, and what it was told at the
+// start is in variables `process.env` does not show.
 
 import { Buffer } from 'node:buffer';
 import { environment } from 'vela:node/process';
@@ -52,13 +52,13 @@ export function childExecArgv(given: string[] | undefined): string[] {
   return rest;
 }
 
-// A frame: the prefix, a byte for its kind, how long its body is, the body.
-const PREFIX = Buffer.from('\x00__VELA_WT_IPC__:', 'latin1');
-const LENGTH_AT = PREFIX.length + 1;
+// A frame: a byte for its kind, how long its body is, the body.
+const LENGTH_AT = 1;
 export const FRAME_HEAD: number = LENGTH_AT + 4;
 
 export const FRAME_ONLINE = 0;
 export const FRAME_CLOSE = 1;
+/** What it wrote to `process.stdout`. */
 export const FRAME_OUTPUT = 2;
 export const FRAME_MESSAGE = 3;
 /** A worker's uncaught exception, as `serializeError` writes it. */
@@ -73,26 +73,22 @@ export const workerHooks: { reportError?: (error: unknown) => void } = {};
 
 /** Makes `frame`, whose body starts at `FRAME_HEAD`, one of kind `kind`. */
 export function asFrame(kind: number, frame: Buffer): Buffer {
-  PREFIX.copy(frame);
-  frame[PREFIX.length] = kind;
+  frame[0] = kind;
   frame.writeUInt32LE(frame.length - FRAME_HEAD, LENGTH_AT);
   return frame;
 }
 
-// Takes apart what a child writes to its stdout: frames, which can start anywhere, and the
-// program's own output between them, byte for byte.
+/** Takes apart what the other side sent: frames, whose ends can be in a later chunk. */
 export class FrameSplitter {
   #onFrame: (kind: number, body: Buffer) => void;
-  #onOutput: (bytes: Buffer) => void;
-  // What came of a frame whose end is not here yet, or of what may be the start of one.
+  // What came of a frame whose end is not here yet.
   #held: Buffer[] = [];
   #size = 0;
   // From how many bytes on there is more to do.
-  #needed = 0;
+  #needed = FRAME_HEAD;
 
-  constructor(onFrame: (kind: number, body: Buffer) => void, onOutput: (bytes: Buffer) => void) {
+  constructor(onFrame: (kind: number, body: Buffer) => void) {
     this.#onFrame = onFrame;
-    this.#onOutput = onOutput;
   }
 
   /** How many bytes of frames it has taken. */
@@ -101,67 +97,32 @@ export class FrameSplitter {
   push(chunk: Buffer): void {
     ArrayPrototypePush(this.#held, chunk);
     this.#size += chunk.length;
-    if (this.#size < this.#needed) return;
-    let bytes = this.#take();
-    while (bytes.length > 0) {
-      const at = frameStart(bytes);
-      if (at > 0) {
-        this.#onOutput(bytes.subarray(0, at));
-        bytes = bytes.subarray(at);
-        continue;
-      }
-      if (bytes.length < FRAME_HEAD) {
-        // The next byte may show that it is no frame.
-        this.#hold(bytes, 0);
-        return;
-      }
+    while (this.#size >= this.#needed) {
+      const bytes = this.#held.length === 1 ? this.#held[0] : Buffer.concat(this.#held);
       const end = FRAME_HEAD + bytes.readUInt32LE(LENGTH_AT);
       if (bytes.length < end) {
         this.#hold(bytes, end);
         return;
       }
       // Before the listener runs, which may throw.
-      this.#hold(bytes.subarray(end), 0);
+      this.#hold(bytes.subarray(end), FRAME_HEAD);
       this.taken += end;
       let delivered = false;
       try {
-        this.#onFrame(bytes[PREFIX.length], bytes.subarray(FRAME_HEAD, end));
+        this.#onFrame(bytes[0], bytes.subarray(FRAME_HEAD, end));
         delivered = true;
       } finally {
         // The throw is the program's to handle; the frames after this one still arrive.
         if (!delivered) setImmediate(() => this.push(Buffer.alloc(0)));
       }
-      bytes = this.#take();
     }
   }
 
-  // No more is coming: what is held was output after all.
-  end(): void {
-    const bytes = this.#take();
-    if (bytes.length > 0) this.#onOutput(bytes);
-  }
-
   #hold(bytes: Buffer, needed: number): void {
-    this.#held = bytes.length > 0 ? [bytes] : [];
+    this.#held = [bytes];
     this.#size = bytes.length;
     this.#needed = needed;
   }
-
-  #take(): Buffer {
-    const held = this.#held;
-    const bytes = held.length === 1 ? held[0] : Buffer.concat(held);
-    this.#hold(bytes.subarray(0, 0), 0);
-    return bytes;
-  }
-}
-
-/** Where the first frame of `bytes` starts, or what may be one at their end. */
-function frameStart(bytes: Buffer): number {
-  const at = bytes.indexOf(PREFIX);
-  if (at >= 0) return at;
-  const start = bytes.lastIndexOf(PREFIX[0]);
-  if (start < 0 || bytes.length - start >= PREFIX.length) return bytes.length;
-  return bytes.compare(PREFIX, 0, bytes.length - start, start) === 0 ? start : bytes.length;
 }
 
 /** Reads what the parent sends on the worker's channel, once told to start. */
@@ -172,7 +133,7 @@ export class ParentFrames {
 
   /** `onEnd` hears that the parent closed its end. */
   constructor(onFrame: (kind: number, body: Buffer) => void, onEnd: () => void) {
-    this.#frames = new FrameSplitter(onFrame, () => {});
+    this.#frames = new FrameSplitter(onFrame);
     this.#onEnd = onEnd;
   }
 

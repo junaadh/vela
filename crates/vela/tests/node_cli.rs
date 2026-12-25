@@ -2868,6 +2868,13 @@ fn error_prepare_stack_trace_has_a_default() {
     file_agrees("prepare_stack_trace_default.mjs", include_str!("fixtures/prepare_stack_trace_default.txt"));
 }
 
+/// What a worker writes to descriptor 1 is there at once, as is what a program it starts writes,
+/// while its parent waits. The expected output is Node's.
+#[test]
+fn a_worker_has_the_programs_stdout() {
+    file_agrees("worker_descriptor_1.mjs", include_str!("fixtures/worker_descriptor_1.txt"));
+}
+
 /// `process.moduleLoadList` names a built-in module once it ran. The expected output is Node's.
 #[test]
 fn module_load_list_names_what_ran() {
