@@ -1,0 +1,75 @@
+\w 63 6e51dc35 | 63 6e51dc35 | 63 6e51dc35 | 65 e4982523 | 63 6e51dc35 | 65 e4982523
+\W 131008 695dd501 | 131008 695dd501 | 131008 695dd501 | 131006 27b4405d | 131008 695dd501 | 131006 27b4405d
+[\w] 63 6e51dc35 | 63 6e51dc35 | 63 6e51dc35 | 65 e4982523 | 63 6e51dc35 | 65 e4982523
+[^\w] 131008 695dd501 | 131008 695dd501 | 131008 695dd501 | 131006 27b4405d | 131008 695dd501 | 131006 27b4405d
+[\W] 131008 695dd501 | 131008 695dd501 | 131008 695dd501 | 131006 27b4405d | 131008 695dd501 | 131006 27b4405d
+[^\W] 63 6e51dc35 | 63 6e51dc35 | 63 6e51dc35 | 65 e4982523 | 63 6e51dc35 | 65 e4982523
+\d 10 ab06b4a6 | 10 ab06b4a6 | 10 ab06b4a6 | 10 ab06b4a6 | 10 ab06b4a6 | 10 ab06b4a6
+[^\s\d] 65501 2201efae | 65501 2201efae | 65501 2201efae | 65501 2201efae | 65501 2201efae | 65501 2201efae
+[a-z] 26 3b49b4c9 | 52 abbf4487 | 26 3b49b4c9 | 54 37f89b70 | 26 3b49b4c9 | 54 37f89b70
+[^a-z] 131045 a9b0ae05 | 131019 40740a48 | 131045 a9b0ae05 | 131017 74fb33a4 | 131045 a9b0ae05 | 131017 74fb33a4
+[A-Z] 26 56a48b92 | 52 abbf4487 | 26 56a48b92 | 54 37f89b70 | 26 56a48b92 | 54 37f89b70
+[ſK] 2 6750f98e | 3 695b4c58 | 2 6750f98e | 6 30bbf2c1 | 2 6750f98e | 6 30bbf2c1
+[^ſK] 131069 1641c258 | 131068 9e626c9d | 131069 1641c258 | 131065 8604f7a7 | 131069 1641c258 | 131065 8604f7a7
+[s] 1 a0eaec5a | 2 9ea5e69b | 1 a0eaec5a | 3 07789a79 | 1 a0eaec5a | 3 07789a79
+[^s] 131070 179a0235 | 131069 09550051 | 131070 179a0235 | 131068 1f8b0232 | 131070 179a0235 | 131068 1f8b0232
+[µÿ] 2 278660e7 | 5 ce454dc2 | 2 278660e7 | 5 ce454dc2 | 2 278660e7 | 5 ce454dc2
+[İıi] 3 e6eb78d3 | 4 15fd885c | 3 e6eb78d3 | 4 15fd885c | 3 e6eb78d3 | 4 15fd885c
+[à-þ] 31 63e5a7e9 | 61 a37b6e3e | 31 63e5a7e9 | 62 f79575d9 | 31 63e5a7e9 | 62 f79575d9
+[^à-þ] 131040 31e90081 | 131010 06b04a55 | 131040 31e90081 | 131009 1d4ca4c8 | 131040 31e90081 | 131009 1d4ca4c8
+[Ā-ɏ] 336 3eec2c3e | 363 63bd3de6 | 336 3eec2c3e | 365 4a15c381 | 336 3eec2c3e | 365 4a15c381
+[Ͱ-Ͽ] 144 5732c667 | 147 97d61d76 | 144 5732c667 | 150 4be34af2 | 144 5732c667 | 150 4be34af2
+[^Ͱ-Ͽ] 130927 e272598b | 130924 289af1b5 | 130927 e272598b | 130921 6d1ffe13 | 130927 e272598b | 130921 6d1ffe13
+[Ꭰ-Ᏽ] 86 5747d05e | 172 752a35f4 | 86 5747d05e | 172 752a35f4 | 86 5747d05e | 172 752a35f4
+[ꭰ-ꮿ] 80 4eee435b | 160 40cc2870 | 80 4eee435b | 160 40cc2870 | 80 4eee435b | 160 40cc2870
+[ᾀ-ᾯ] 48 3771fdc0 | 48 3771fdc0 | 48 3771fdc0 | 48 3771fdc0 | 48 3771fdc0 | 48 3771fdc0
+[ⴀ-ⴥ] 38 e76b9632 | 76 6dc1393e | 38 e76b9632 | 76 6dc1393e | 38 e76b9632 | 76 6dc1393e
+ſ 1 04222ea3 | 1 04222ea3 | 1 04222ea3 | 3 07789a79 | 1 04222ea3 | 3 07789a79
+ı 1 01ce4b29 | 1 01ce4b29 | 1 01ce4b29 | 1 01ce4b29 | 1 01ce4b29 | 1 01ce4b29
+K 1 9ae2bdd7 | 2 a1af71bf | 1 9ae2bdd7 | 3 7c22abae | 1 9ae2bdd7 | 3 7c22abae
+Ω 1 952795a1 | 2 f050681c | 1 952795a1 | 3 59e9ca16 | 1 952795a1 | 3 59e9ca16
+ß 1 75c3e223 | 1 75c3e223 | 1 75c3e223 | 2 101c2b34 | 1 75c3e223 | 2 101c2b34
+ǆ 1 5e61b431 | 3 15e27cf5 | 1 5e61b431 | 3 15e27cf5 | 1 5e61b431 | 3 15e27cf5
+\w\b 63 6e51dc35 | 63 6e51dc35 | 63 6e51dc35 | 65 e4982523 | 63 6e51dc35 | 65 e4982523
+\W\b 63 7040b8ad | 63 7040b8ad | 63 7040b8ad | 65 69a1fe4e | 63 7040b8ad | 65 69a1fe4e
+\b. 126 5a8fc3d1 | 126 5a8fc3d1 | 126 5a8fc3d1 | 130 3310746e | 126 5a8fc3d1 | 130 3310746e
+[\w--[a-z]] x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x | SyntaxError | SyntaxError | x,1,x,x,1,x,x,x,x,1,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x
+[^\w--k] x,x,x,1,x,x,1,x,x,x,1,1,x,x | x,x,x,1,x,x,1,x,x,x,1,1,x,x | SyntaxError | SyntaxError | x,x,1,1,x,1,1,x,x,x,2,1,x,x | x,1,1,x,x,1,1,x,x,x,2,1,x,x
+[[a-z]&&[j-l]] x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x | SyntaxError | SyntaxError | x,x,1,x,x,x,x,x,x,x,x,x,x,x | x,1,1,x,x,x,x,x,x,x,x,x,x,x
+[[a-z]--K] x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x | SyntaxError | SyntaxError | 1,x,1,x,x,x,x,1,1,x,x,x,1,x | 1,x,x,1,1,x,x,1,1,1,x,x,1,x
+[K--k] SyntaxError | SyntaxError | SyntaxError | SyntaxError | x,1,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x
+[^[\w--K]b] x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x | SyntaxError | SyntaxError | x,1,x,1,x,1,1,x,x,x,2,1,x,x | x,1,1,x,x,1,1,x,x,x,2,1,x,x
+[\W&&[^😀]] x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x | SyntaxError | SyntaxError | x,x,x,1,x,1,1,x,x,x,x,1,x,x | x,x,x,x,x,1,1,x,x,x,x,1,x,x
+[\p{Lu}--[A-C]] SyntaxError | SyntaxError | SyntaxError | SyntaxError | x,1,x,x,x,x,x,x,x,x,x,x,x,x | x,1,1,1,x,x,x,x,x,x,x,x,1,x
+\p{Lu} x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,1,x,x,1,x,x,x,x,1,x,x,x,x | 1,1,1,1,1,x,x,1,1,1,x,x,1,x | x,1,x,x,1,x,x,x,x,1,x,x,x,x | 1,1,1,1,1,x,x,1,1,1,x,x,1,x
+\P{Lu} x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x | 1,x,1,1,x,1,1,1,1,x,2,1,1,x | 1,1,1,1,1,1,1,1,1,1,2,1,1,x | 1,x,1,1,x,1,1,1,1,x,2,1,1,x | x,x,x,x,x,1,1,x,x,x,2,1,x,x
+[^\p{Lu}] 1,1,1,1,1,1,x,1,1,1,1,1,x,x | 1,1,1,1,1,1,x,1,1,1,1,1,x,x | 1,x,1,1,x,1,1,1,1,x,2,1,1,x | x,x,x,x,x,1,1,x,x,x,2,1,x,x | 1,x,1,1,x,1,1,1,1,x,2,1,1,x | x,x,x,x,x,1,1,x,x,x,2,1,x,x
+[^\P{Lu}] 1,1,1,1,1,1,x,1,1,1,1,1,x,x | 1,1,1,1,1,1,x,1,1,1,1,1,x,x | x,1,x,x,1,x,x,x,x,1,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,1,x,x,1,x,x,x,x,1,x,x,x,x | 1,1,1,1,1,x,x,1,1,1,x,x,1,x
+[a-c--b] 1,1,x,x,1,1,x,1,1,1,x,x,x,x | 1,1,1,x,1,1,x,1,1,1,x,x,1,x | 1,1,x,x,1,1,x,1,1,1,x,x,x,x | 1,1,1,1,1,1,x,1,1,1,x,x,1,x | SyntaxError | SyntaxError
+[\q{abc|ab|}] 1,x,x,x,x,x,1,1,1,x,x,x,x,x | 1,x,x,x,1,x,1,1,1,1,x,x,x,x | SyntaxError | SyntaxError | 0,0,0,0,0,0,0,3,2,0,0,0,0,0 | 0,0,0,0,0,0,0,3,2,2,0,0,0,0
+[\q{}] x,x,x,x,x,x,1,x,x,x,x,x,x,x | x,x,x,x,x,x,1,x,x,x,x,x,x,x | SyntaxError | SyntaxError | 0,0,0,0,0,0,0,0,0,0,0,0,0,0 | 0,0,0,0,0,0,0,0,0,0,0,0,0,0
+[\q{abc|ab}--\q{abc}] SyntaxError | SyntaxError | SyntaxError | SyntaxError | x,x,x,x,x,x,x,2,2,x,x,x,x,x | x,x,x,x,x,x,x,2,2,2,x,x,x,x
+[\q{abc|ab}&&\q{AB}] 1,x,x,x,1,x,1,1,1,1,x,x,x,x | 1,x,x,x,1,x,1,1,1,1,x,x,x,x | SyntaxError | SyntaxError | x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,2,2,2,x,x,x,x
+[^\q{ab}] x,1,1,1,1,1,x,1,x,1,1,1,1,x | x,1,1,1,x,1,x,1,x,x,1,1,1,x | SyntaxError | SyntaxError | SyntaxError | SyntaxError
+[^\q{-}] 1,1,1,1,1,1,x,1,1,1,1,1,1,x | 1,1,1,1,1,1,x,1,1,1,1,1,1,x | SyntaxError | SyntaxError | SyntaxError | SyntaxError
+\b* SyntaxError | SyntaxError | SyntaxError | SyntaxError | SyntaxError | SyntaxError
+(?=a)*b x,x,x,x,x,x,x,1,1,x,x,x,x,x | x,x,x,x,1,x,x,1,1,1,x,x,x,x | SyntaxError | SyntaxError | SyntaxError | SyntaxError
+(?<=a)*b SyntaxError | SyntaxError | SyntaxError | SyntaxError | SyntaxError | SyntaxError
+[^\p{RGI_Emoji}&&😀] 1,1,1,1,1,1,x,1,1,1,x,x,1,x | 1,1,1,1,1,1,x,1,1,1,x,x,1,x | SyntaxError | SyntaxError | 1,1,1,1,1,1,1,1,1,1,x,1,1,x | 1,1,1,1,1,1,1,1,1,1,x,1,1,x
+[^\p{RGI_Emoji}] 1,1,1,1,1,1,x,1,1,1,1,1,1,x | 1,1,1,1,1,1,x,1,1,1,1,1,1,x | SyntaxError | SyntaxError | SyntaxError | SyntaxError
+[\p{RGI_Emoji}--\q{😀}] SyntaxError | SyntaxError | SyntaxError | SyntaxError | x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x
+[\&\-\!\#] x,x,x,x,x,1,x,x,x,x,x,x,x,x | x,x,x,x,x,1,x,x,x,x,x,x,x,x | SyntaxError | SyntaxError | x,x,x,x,x,1,x,x,x,x,x,x,x,x | x,x,x,x,x,1,x,x,x,x,x,x,x,x
+[a&&b--c] SyntaxError | SyntaxError | SyntaxError | SyntaxError | SyntaxError | SyntaxError
+[(] x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x | SyntaxError | SyntaxError
+\- x,x,x,x,x,1,x,x,x,x,x,x,x,x | x,x,x,x,x,1,x,x,x,x,x,x,x,x | SyntaxError | SyntaxError | SyntaxError | SyntaxError
+\u{61} x,x,x,x,x,x,x,x,x,x,x,x,61,x | x,x,x,x,x,x,x,x,x,x,x,x,61,x | 1,x,x,x,x,x,x,1,1,x,x,x,x,x | 1,x,x,x,x,x,x,1,1,1,x,x,x,x | 1,x,x,x,x,x,x,1,1,x,x,x,x,x | 1,x,x,x,x,x,x,1,1,1,x,x,x,x
+[\u{61}] x,x,x,x,x,x,1,x,x,x,x,x,1,x | x,x,x,x,x,x,1,x,x,x,x,x,1,x | 1,x,x,x,x,x,x,1,1,x,x,x,x,x | 1,x,x,x,x,x,x,1,1,1,x,x,x,x | 1,x,x,x,x,x,x,1,1,x,x,x,x,x | 1,x,x,x,x,x,x,1,1,1,x,x,x,x
+\u+061 x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x | SyntaxError | SyntaxError | SyntaxError | SyntaxError
+\ud83d\ude00 x,x,x,x,x,x,x,x,x,x,2,x,x,x | x,x,x,x,x,x,x,x,x,x,2,x,x,x | x,x,x,x,x,x,x,x,x,x,2,x,x,x | x,x,x,x,x,x,x,x,x,x,2,x,x,x | x,x,x,x,x,x,x,x,x,x,2,x,x,x | x,x,x,x,x,x,x,x,x,x,2,x,x,x
+[\ud83d\ude00] x,x,x,x,x,x,x,x,x,x,1,1,x,x | x,x,x,x,x,x,x,x,x,x,1,1,x,x | x,x,x,x,x,x,x,x,x,x,2,x,x,x | x,x,x,x,x,x,x,x,x,x,2,x,x,x | x,x,x,x,x,x,x,x,x,x,2,x,x,x | x,x,x,x,x,x,x,x,x,x,2,x,x,x
+\ud83d*\ude00 x,x,x,x,x,x,x,x,x,x,2,1,x,x | x,x,x,x,x,x,x,x,x,x,2,1,x,x | x,x,x,x,x,x,x,x,x,x,x,1,x,x | x,x,x,x,x,x,x,x,x,x,x,1,x,x | x,x,x,x,x,x,x,x,x,x,x,1,x,x | x,x,x,x,x,x,x,x,x,x,x,1,x,x
+\ud83d\u0061 x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x
+\1 x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x | SyntaxError | SyntaxError | SyntaxError | SyntaxError
+(a)\2 x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x | SyntaxError | SyntaxError | SyntaxError | SyntaxError
+\2(a) x,x,x,x,x,x,x,x,x,x,x,x,x,x | x,x,x,x,x,x,x,x,x,x,x,x,x,x | SyntaxError | SyntaxError | SyntaxError | SyntaxError
+\k<b>(?<b>a) 1,x,x,x,x,x,x,1,1,x,x,x,x,x | 1,x,x,x,x,x,x,1,1,1,x,x,x,x | 1,x,x,x,x,x,x,1,1,x,x,x,x,x | 1,x,x,x,x,x,x,1,1,1,x,x,x,x | 1,x,x,x,x,x,x,1,1,x,x,x,x,x | 1,x,x,x,x,x,x,1,1,1,x,x,x,x

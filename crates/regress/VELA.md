@@ -10,6 +10,17 @@ And a fix: going back into a group, it has not ended (`EndCaptureGroup`), so a b
 
 More fixes: a loop in a loop keeps its count when matching goes back into an earlier round (`EnterLoop`), without which some patterns never ended; a pattern in UTF-16 without `u` is read by code units (`Regex::from_utf16`); with `u` a search also tries the places between the halves of a pair, where only empty matches are and no backreference ends (`splits_pair`), and a backreference in its own group is nothing, all as in V8; and the groups of a lookbehind, which are read from right to left, keep their names (`src/emit.rs`).
 
+What a pattern means, as in V8 (`src/parse.rs`, `src/unicode.rs`, `src/v8.rs`):
+
+- `v` is `u` with other classes, so it sets both flags.
+- Without `u` the characters of a class have their other cases by uppercase, as literal ones do, and no character past ASCII is one of ASCII (`TO_UPPERCASE` has no `ı` and no `ſ`).
+- With `i` a class gets all cases before it is inverted (`[\W]`) and before `&&` and `--` (`ClassSet`). `\q{a|}` matches the empty string last, and `[^\q{ab}]` is refused.
+- Without `u`, `\u{61}` is 61 times `u` and two escaped halves are two characters.
+- `\b` and `\B` take no quantifier.
+- The parser's errors are V8's words.
+
+Where V8 differs from the specification, Vela does not follow it. With Node 26: after a group with modifiers, a class can have the group's `i` instead of its own (`/(?-i:)[s-z]/iu` does not match `ſ`, `/(?-i:)\P{Lu}/iv` matches `a`); with `iv`, a single character in `\q{}` matches only some of its cases (`/[\q{ba|k}]/iv` does not match `K`), and so does `[^\q{B}]`. The tables are of an older Unicode than Node's 18, so characters that are new in it differ (`/ß/iu` does not match U+1DF95).
+
 The workspace uses it through `[patch.crates-io]`.
 
 To update: copy the new version here and make these changes again.

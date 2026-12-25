@@ -1,0 +1,164 @@
+(?=a)* ok | Invalid quantifier | Invalid quantifier
+(?<=a)* Invalid quantifier | Invalid quantifier | Invalid quantifier
+(?<=a)? Invalid quantifier | Invalid quantifier | Invalid quantifier
+(?!a){2} ok | Invalid quantifier | Invalid quantifier
+a{ ok | Incomplete quantifier | Incomplete quantifier
+a{1 ok | Incomplete quantifier | Incomplete quantifier
+a{2,1} numbers out of order in {} quantifier | numbers out of order in {} quantifier | numbers out of order in {} quantifier
+{1} Nothing to repeat | Nothing to repeat | Nothing to repeat
+x{1}{2} Nothing to repeat | Nothing to repeat | Nothing to repeat
+** Nothing to repeat | Nothing to repeat | Nothing to repeat
+a** Nothing to repeat | Nothing to repeat | Nothing to repeat
++ Nothing to repeat | Nothing to repeat | Nothing to repeat
+(?:*) Nothing to repeat | Nothing to repeat | Nothing to repeat
+[b-a] Range out of order in character class | Range out of order in character class | Range out of order in character class
+[a-\d] ok | Invalid character class | Invalid character class
+[\d-a] ok | Invalid character class | Invalid character class
+[(] ok | ok | Invalid character in character class
+[a&&&b] ok | ok | Invalid character in character class
+[a--b&&c] Range out of order in character class | Range out of order in character class | Invalid set operation in character class
+[a Unterminated character class | Unterminated character class | Unterminated character class
+[[a] ok | ok | Unterminated character class
+\00 ok | Invalid decimal escape | Invalid decimal escape
+\01 ok | Invalid decimal escape | Invalid decimal escape
+\1 ok | Invalid escape | Invalid escape
+\2(a) ok | Invalid escape | Invalid escape
+\c ok | Invalid Unicode escape | Invalid Unicode escape
+\c1 ok | Invalid Unicode escape | Invalid Unicode escape
+[\c] ok | Invalid Unicode escape | Invalid Unicode escape
+\a ok | Invalid escape | Invalid escape
+\- ok | Invalid escape | Invalid escape
+[\a] ok | Invalid escape | Invalid escape
+\u ok | Invalid Unicode escape | Invalid Unicode escape
+\u{ ok | Invalid Unicode escape | Invalid Unicode escape
+\u{110000} ok | Invalid Unicode escape | Invalid Unicode escape
+\x1 ok | Invalid escape | Invalid escape
+\p{x} ok | Invalid property name | Invalid property name
+\pL ok | Invalid property name | Invalid property name
+(?<a Invalid capture group name | Invalid capture group name | Invalid capture group name
+(?<1>a) Invalid capture group name | Invalid capture group name | Invalid capture group name
+(?<a>)(?<a>) Duplicate capture group name | Duplicate capture group name | Duplicate capture group name
+\k<b>(?<a>) Invalid named capture referenced | Invalid named capture referenced | Invalid named capture referenced
+\k ok | Invalid named reference | Invalid named reference
+(?<a>)\k Invalid named reference | Invalid named reference | Invalid named reference
+( Unterminated group | Unterminated group | Unterminated group
+a) Unmatched ')' | Unmatched ')' | Unmatched ')'
+(?i Invalid group | Invalid group | Invalid group
+(?ii:a) Repeated flag in flag group | Repeated flag in flag group | Repeated flag in flag group
+(?-:a) Invalid flag group | Invalid flag group | Invalid flag group
+(?z:a) Invalid group | Invalid group | Invalid group
+] ok | Lone quantifier brackets | Lone quantifier brackets
+} ok | Lone quantifier brackets | Lone quantifier brackets
+{ ok | Lone quantifier brackets | Lone quantifier brackets
+[^\q{ab}] ok | Invalid escape | Negated character class may contain strings
+[^\q{a}] ok | Invalid escape | ok
+[^\p{RGI_Emoji}] ok | Invalid property name in character class | Negated character class may contain strings
+\P{RGI_Emoji} ok | Invalid property name | Invalid property name
+[\q{a] ok | Invalid escape | Invalid character in character class
+\q{a} ok | Invalid escape | Invalid escape
+[!!] ok | ok | Invalid set operation in character class
+[a-b-c] ok | ok | Invalid character class
+\ \ at end of pattern | \ at end of pattern | \ at end of pattern
+[\P{RGI_Emoji}] ok | Invalid property name in character class | Invalid property name in character class
+[\8] ok | Invalid escape | Invalid escape
+[\9] ok | Invalid escape | Invalid escape
+\9 ok | Invalid escape | Invalid escape
+(a)\k ok | Invalid named reference | Invalid named reference
+\k<a> ok | Invalid named capture referenced | Invalid named capture referenced
+\k<a>(?<b>) Invalid named capture referenced | Invalid named capture referenced | Invalid named capture referenced
+[ab Unterminated character class | Unterminated character class | Unterminated character class
+[a&&b Unterminated character class | Unterminated character class | Unterminated character class
+[a--b Range out of order in character class | Range out of order in character class | Unterminated character class
+[a-b--c] ok | ok | Invalid set operation in character class
+[\d--c-d] ok | Invalid character class | Invalid set operation in character class
+[[a]-b] ok | Lone quantifier brackets | Invalid character class
+[a[b]-c] ok | Lone quantifier brackets | Invalid character class
+[a-]b ok | ok | Invalid character in character class
+[a&&&&b] ok | ok | Invalid character in character class
+[a---b] Range out of order in character class | Range out of order in character class | Invalid character in character class
+{1,2} Nothing to repeat | Nothing to repeat | Nothing to repeat
+{2,1} Nothing to repeat | Nothing to repeat | Nothing to repeat
+{,1} ok | Lone quantifier brackets | Lone quantifier brackets
+a{1}{ ok | Lone quantifier brackets | Lone quantifier brackets
+(?<=a){2} Invalid quantifier | Invalid quantifier | Invalid quantifier
+\b? Nothing to repeat | Nothing to repeat | Nothing to repeat
+x{0}{0} Nothing to repeat | Nothing to repeat | Nothing to repeat
+\b* Nothing to repeat | Nothing to repeat | Nothing to repeat
+\B{2} Nothing to repeat | Nothing to repeat | Nothing to repeat
+^* Nothing to repeat | Nothing to repeat | Nothing to repeat
+$+ Nothing to repeat | Nothing to repeat | Nothing to repeat
+[\p{x}] ok | Invalid property name in character class | Invalid property name in character class
+[^\p{x}] ok | Invalid property name in character class | Invalid property name in character class
+[\00] ok | Invalid decimal escape | Invalid decimal escape
+[\1] ok | Invalid decimal escape | Invalid decimal escape
+[\u] ok | Invalid Unicode escape | Invalid Unicode escape
+[\u{1] ok | Invalid Unicode escape | Invalid Unicode escape
+[\x1] ok | Invalid escape | Invalid escape
+[\k] ok | Invalid escape | Invalid escape
+[\c1] ok | Invalid Unicode escape | Invalid Unicode escape
+[-a] ok | ok | Invalid character in character class
+[a-] ok | ok | Invalid character in character class
+[a--] Range out of order in character class | Range out of order in character class | Invalid character in character class
+[a&&] ok | ok | Invalid character in character class
+[&&a] ok | ok | Invalid set operation in character class
+[a&&b&] ok | ok | Invalid set operation in character class
+[a&&b-c] ok | ok | Invalid set operation in character class
+[a&&b--c] Range out of order in character class | Range out of order in character class | Invalid set operation in character class
+[ab--c] Range out of order in character class | Range out of order in character class | Invalid set operation in character class
+[ab&&c] ok | ok | Invalid set operation in character class
+[a--b-c] Range out of order in character class | Range out of order in character class | Invalid set operation in character class
+[a-z--b] ok | ok | Invalid set operation in character class
+[&&] ok | ok | Invalid set operation in character class
+[--] ok | ok | Invalid character in character class
+[\q{a Unterminated character class | Invalid escape | Unterminated character class
+[\q] ok | Invalid escape | Invalid escape
+[\q{(}] ok | Invalid escape | Invalid character in character class
+[|] ok | ok | Invalid character in character class
+[a- Unterminated character class | Unterminated character class | Unterminated character class
+[a&& Unterminated character class | Unterminated character class | Unterminated character class
+[a-- Range out of order in character class | Range out of order in character class | Unterminated character class
+[\ \ at end of pattern | \ at end of pattern | \ at end of pattern
+[\w-a] ok | Invalid character class | Invalid character class
+[a-[b]] Range out of order in character class | Range out of order in character class | Invalid character class
+[z-a&&b] Range out of order in character class | Range out of order in character class | Range out of order in character class
+(?i-i:a) Repeated flag in flag group | Repeated flag in flag group | Repeated flag in flag group
+(?i--m:a) Multiple dashes in flag group | Multiple dashes in flag group | Multiple dashes in flag group
+(?i-:a) ok | ok | ok
+(?- Invalid group | Invalid group | Invalid group
+(?i Invalid group | Invalid group | Invalid group
+(?i) Invalid group | Invalid group | Invalid group
+(? Invalid group | Invalid group | Invalid group
+(?a Invalid group | Invalid group | Invalid group
+(?#a) Invalid group | Invalid group | Invalid group
+(?<n Invalid capture group name | Invalid capture group name | Invalid capture group name
+(?<>a) Invalid capture group name | Invalid capture group name | Invalid capture group name
+(?<=a Unterminated group | Unterminated group | Unterminated group
+a{99999999999} ok | ok | ok
+a{1, ok | Incomplete quantifier | Incomplete quantifier
+a{1,2 ok | Incomplete quantifier | Incomplete quantifier
+a{,2} ok | Incomplete quantifier | Incomplete quantifier
+\P{x} ok | Invalid property name | Invalid property name
+\p{ ok | Invalid property name | Invalid property name
+\p ok | Invalid property name | Invalid property name
+\p{RGI_Emoji} ok | Invalid property name | ok
+[^[\q{ab}]] ok | Invalid escape | Negated character class may contain strings
+[^\q{ab}--a] Range out of order in character class | Invalid escape | Negated character class may contain strings
+[^a--\q{ab}] Range out of order in character class | Range out of order in character class | ok
+[^\q{ab}&&a] ok | Invalid escape | ok
+{1,2 ok | Lone quantifier brackets | Lone quantifier brackets
+{a ok | Lone quantifier brackets | Lone quantifier brackets
+x} ok | Lone quantifier brackets | Lone quantifier brackets
+x] ok | Lone quantifier brackets | Lone quantifier brackets
+a** Nothing to repeat | Nothing to repeat | Nothing to repeat
+a{2}{3} Nothing to repeat | Nothing to repeat | Nothing to repeat
+a|* Nothing to repeat | Nothing to repeat | Nothing to repeat
+(?=a)+ ok | Invalid quantifier | Invalid quantifier
+[}] ok | ok | Invalid character in character class
+[a}] ok | ok | Invalid character in character class
+[!] ok | ok | ok
+[a!!b] ok | ok | Invalid set operation in character class
+[^^^a] ok | ok | Invalid set operation in character class
+\8 ok | Invalid escape | Invalid escape
+(a)\8 ok | Invalid escape | Invalid escape
+\k<a ok | Invalid capture group name | Invalid capture group name
+\k<> ok | Invalid capture group name | Invalid capture group name

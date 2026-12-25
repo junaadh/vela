@@ -1302,6 +1302,15 @@ fn lookbehinds_have_their_groups_by_name() {
     fixture_agrees("regexp_lookbehinds", include_str!("fixtures/regexp_lookbehinds.txt"));
 }
 
+/// Classes with every flag, what is said of patterns that are none, and hashes of what 3000 random
+/// patterns find. The expected output is Node's.
+#[test]
+fn regular_expressions_read_patterns_as_node_does() {
+    fixture_agrees("regexp_classes", include_str!("fixtures/regexp_classes.txt"));
+    fixture_agrees("regexp_messages", include_str!("fixtures/regexp_messages.txt"));
+    fixture_agrees("regexp_random", include_str!("fixtures/regexp_random.txt"));
+}
+
 /// Long strings that share their storage stay as they were. The expected output is Node's.
 #[test]
 fn long_strings_made_of_each_other_do_not_change() {
