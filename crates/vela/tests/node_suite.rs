@@ -203,6 +203,8 @@ fn run_one(vela: &Path, suite: &Path, test: &str, scratch: &Path, worker_id: usi
         .env_remove("FORCE_COLOR")
         .env_remove("NO_COLOR")
         .env_remove("NODE_DISABLE_COLORS")
+        // Certificates of this machine's own, which tests that count them do not know of.
+        .env_remove("NODE_EXTRA_CA_CERTS")
         .env("TERM", "xterm-256color")
         .stdin(Stdio::null())
         .stdout(file.try_clone().expect("the output file"))

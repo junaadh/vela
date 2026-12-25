@@ -520,6 +520,9 @@ class TLSWrap extends StreamBase {
     const written = this._parent.writeBuffer(null, output);
     if (typeof written === 'number') {
       if (written !== 0) {
+        // It is over: what a callback writes now fails as well, and does not wait for it.
+        this.#writing = false;
+        this.#sending = 0;
         this.#invokeQueued(written);
         return;
       }

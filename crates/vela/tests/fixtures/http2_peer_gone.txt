@@ -1,0 +1,27 @@
+plain session closed true
+server closed
+tls session closed true
+server closed
+tls session closed true
+server closed
+tls session closed true
+server closed
+tls session closed true
+server closed
+tls session closed true
+server closed
+tls session closed true
+server closed
+tls session closed true
+server closed
+tls session closed true
+server closed
+tls session closed true
+server closed
+tls session closed true
+server closed
+tls session closed true
+server closed
+tls session closed true
+server closed
+done

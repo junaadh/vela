@@ -1573,6 +1573,7 @@ test/parallel/test-http-write-information.js
 test/parallel/test-http-zero-length-write.js
 test/parallel/test-http-zerolengthbuffer.js
 test/parallel/test-http2-allow-http1.js
+test/parallel/test-http2-alpn.js
 test/parallel/test-http2-altsvc.js
 test/parallel/test-http2-async-local-storage.js
 test/parallel/test-http2-autoselect-protocol.js
@@ -1584,9 +1585,11 @@ test/parallel/test-http2-byteswritten-server.js
 test/parallel/test-http2-cancel-while-client-reading.js
 test/parallel/test-http2-capture-rejection.js
 test/parallel/test-http2-clean-output.js
+test/parallel/test-http2-client-connection-tunnelling.js
 test/parallel/test-http2-client-data-end.js
 test/parallel/test-http2-client-destroy.js
 test/parallel/test-http2-client-http1-server.js
+test/parallel/test-http2-client-jsstream-destroy.js
 test/parallel/test-http2-client-onconnect-errors.js
 test/parallel/test-http2-client-port-80.js
 test/parallel/test-http2-client-priority-before-connect.js
@@ -1809,6 +1812,7 @@ test/parallel/test-http2-session-cleanup-on-nghttp2-goaway.js
 test/parallel/test-http2-session-destroy-stream-handler.js
 test/parallel/test-http2-session-gc-while-write-scheduled.js
 test/parallel/test-http2-session-graceful-close.js
+test/parallel/test-http2-session-reuse-different-authority.js
 test/parallel/test-http2-session-settings.js
 test/parallel/test-http2-session-stream-state.js
 test/parallel/test-http2-session-timeout.js

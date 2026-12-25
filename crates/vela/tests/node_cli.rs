@@ -1221,6 +1221,13 @@ fn chains_of_certificates_are_checked_as_in_node() {
     fixture_agrees("tls_chains", include_str!("fixtures/tls_chains.txt"));
 }
 
+/// A session of HTTP/2 closes when its peer is gone and its writes fail at once, over TLS as well.
+/// The expected output is Node's.
+#[test]
+fn an_http2_session_closes_without_its_peer() {
+    fixture_agrees("http2_peer_gone", include_str!("fixtures/http2_peer_gone.txt"));
+}
+
 /// Sessions, tickets, protocols, certificates by name, clients' certificates, and data around the
 /// end, for both versions. The expected output is Node's.
 #[test]
