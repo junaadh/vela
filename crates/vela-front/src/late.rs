@@ -331,8 +331,8 @@ pub(crate) struct Late {
 }
 
 impl Late {
-    pub(crate) fn new(body: &[ast::ModuleItem], symbols: &HashMap<String, Callee>) -> Self {
-        Self { now: Risks::of(body, symbols), deferred: RefCell::default(), passing: false }
+    pub(crate) fn new(body: &[ast::ModuleItem]) -> Self {
+        Self { now: Risks::of(body), deferred: RefCell::default(), passing: false }
     }
 
     /// Whether `node` can wait. `names`: the module's, which recorded its own functions
@@ -425,7 +425,7 @@ impl LateUnit {
         let body = text.parse(&self.source, deferred.meta.sloppy)?;
         let node = text.find(&body).unwrap_or_else(|| panic!("{}: `{name}` is not where it was", self.source.name));
         self.names.read_again(&body);
-        self.late.now = Risks::of(&body, &self.symbols);
+        self.late.now = Risks::of(&body);
         // SAFETY: the node is in `body`, which outlives the call. What the call defers is
         // kept as text only (`passing`).
         let functions = unsafe { self.compile_node(name, deferred, node) };
@@ -503,7 +503,6 @@ impl FunctionSource for LateUnits {
 #[derive(Default)]
 struct Risks {
     found: FxHashSet<usize>,
-    host_calls: bool,
     /// Of the function being read.
     here: Place,
 }
@@ -523,11 +522,8 @@ struct Place {
 }
 
 impl Risks {
-    fn of(body: &[ast::ModuleItem], symbols: &HashMap<String, Callee>) -> FxHashSet<usize> {
-        let mut risks = Self {
-            host_calls: symbols.values().any(|callee| matches!(callee, Callee::Host { .. })),
-            ..Self::default()
-        };
+    fn of(body: &[ast::ModuleItem]) -> FxHashSet<usize> {
+        let mut risks = Self::default();
         body.visit_with(&mut risks);
         risks.found
     }
@@ -893,14 +889,7 @@ impl Visit for Risks {
                 call.args.iter().for_each(|arg| self.called(&arg.expr));
             }
         }
-        self.risk(match &call.callee {
-            ast::Callee::Super(_) => false,
-            // A name may be a host function's, which takes no spread.
-            ast::Callee::Expr(callee) => {
-                self.host_calls && callee.is_ident() && call.args.iter().any(|arg| arg.spread.is_some())
-            }
-            _ => true,
-        });
+        self.risk(!matches!(&call.callee, ast::Callee::Super(_) | ast::Callee::Expr(_)));
         call.visit_children_with(self);
     }
 

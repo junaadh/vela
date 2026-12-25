@@ -1076,6 +1076,9 @@ pub struct Export {
     signature: fn(&mut Declarations) -> (Vec<String>, String),
     /// Left out of the declaration: a class's members, which its class declares.
     hidden: bool,
+    /// The last parameter may be left out, or takes the arguments that remain.
+    optional: bool,
+    rest: bool,
 }
 
 /// An export once registered, its types known.
@@ -1091,6 +1094,27 @@ struct Registered {
     /// export may name a type it mentions (`Module::class_as`).
     signature: fn(&mut Declarations) -> (Vec<String>, String),
     hidden: bool,
+    optional: bool,
+    rest: bool,
+}
+
+/// A constant of a module: made by a hidden export, once, when the module is first run.
+struct Constant {
+    name: String,
+    export: String,
+    doc: &'static str,
+    signature: fn(&mut Declarations) -> (Vec<String>, String),
+}
+
+/// `args` with those from `fixed` on in an array.
+fn gather(cx: &mut Cx<'_>, args: &[JsValue], fixed: usize) -> Result<Vec<JsValue>, Throw> {
+    let rest = cx.array_of(args.get(fixed..).unwrap_or_default())?;
+    let mut out: Vec<JsValue> = args.iter().take(fixed).copied().collect();
+    while out.len() < fixed {
+        out.push(cx.undefined());
+    }
+    out.push(rest.into());
+    Ok(out)
 }
 
 impl Export {
@@ -1104,6 +1128,8 @@ impl Export {
             doc: "",
             signature: F::signature,
             hidden: false,
+            optional: false,
+            rest: false,
         }
     }
 
@@ -1117,6 +1143,8 @@ impl Export {
             doc: "",
             signature: F::signature,
             hidden: false,
+            optional: false,
+            rest: false,
         }
     }
 
@@ -1129,6 +1157,13 @@ impl Export {
     /// A doc comment for the declaration.
     pub fn doc(mut self, doc: &'static str) -> Export {
         self.doc = doc;
+        self
+    }
+
+    #[doc(hidden)]
+    pub fn last_parameter(mut self, optional: bool, rest: bool) -> Export {
+        self.optional = optional;
+        self.rest = rest;
         self
     }
 
@@ -1198,6 +1233,8 @@ pub struct Registry {
     exports: Vec<Registered>,
     /// Each module's classes.
     classes: BTreeMap<String, Vec<ClassInfo>>,
+    /// Each module's constants, in the order they were given.
+    constants: BTreeMap<String, Vec<Constant>>,
     /// The interfaces the exports' types name.
     declarations: Declarations,
     shared: Shared,
@@ -1221,6 +1258,7 @@ impl Default for Registry {
             modules: BTreeMap::new(),
             exports: Vec::new(),
             classes: BTreeMap::new(),
+            constants: BTreeMap::new(),
             declarations: Declarations::default(),
             shared: Shared {
                 sender,
@@ -1506,6 +1544,7 @@ pub struct Module<'a> {
     exports: &'a mut Vec<Registered>,
     declarations: &'a mut Declarations,
     classes: &'a mut Vec<ClassInfo>,
+    constants: &'a mut Vec<Constant>,
 }
 
 #[derive(Debug)]
@@ -1526,7 +1565,8 @@ impl Registry {
             names: self.modules.entry(name.clone()).or_default(),
             exports: &mut self.exports,
             declarations: &mut self.declarations,
-            classes: self.classes.entry(name).or_default(),
+            classes: self.classes.entry(name.clone()).or_default(),
+            constants: self.constants.entry(name).or_default(),
         }
     }
 
@@ -1637,35 +1677,41 @@ impl Registry {
         // A class's members are hidden exports of its module, covered above; its source
         // may name the types too. A module's class source replaces its text.
         for name in &self.buffer_texts {
-            if !self.classes.get(name).is_some_and(|classes| !classes.is_empty()) {
+            if !self.is_written(name) {
                 modules.insert(name.clone());
             }
         }
-        for (name, classes) in &self.classes {
-            if !classes.is_empty() && mentions_buffers(&self.class_source(name, classes)) {
+        for name in self.classes.keys() {
+            if self.is_written(name) && mentions_buffers(&self.written_source(name)) {
                 modules.insert(name.clone());
             }
         }
         modules
     }
 
-    /// The modules that are TypeScript source over their host functions, by name: those
-    /// with classes, whose source declares them.
+    /// Whether module `name` is TypeScript source over its host functions: one with classes
+    /// or constants, which that source declares.
+    fn is_written(&self, name: &str) -> bool {
+        self.classes.get(name).is_some_and(|classes| !classes.is_empty())
+            || self.constants.get(name).is_some_and(|constants| !constants.is_empty())
+    }
+
+    /// The modules that are TypeScript source, by name: those given as text, and those of
+    /// [is_written](Self::is_written).
     /// Built-in sources are borrowed (`&'static str`), so this copies no text.
     pub fn sources(&self) -> BTreeMap<String, Cow<'static, str>> {
         let mut sources = self.texts.clone();
-        for (name, classes) in &self.classes {
-            if !classes.is_empty() {
-                sources.insert(name.clone(), Cow::Owned(self.class_source(name, classes)));
-            }
+        for name in self.classes.keys().filter(|name| self.is_written(name)) {
+            sources.insert(name.clone(), Cow::Owned(self.written_source(name)));
         }
         sources
     }
 
-    /// The source of module `name`, which has `classes`: its exports, and the classes
-    /// declared over their hidden members.
-    fn class_source(&self, name: &str, classes: &[ClassInfo]) -> String {
+    /// The source of module `name`: its exports, and its classes and constants declared
+    /// over their hidden exports.
+    fn written_source(&self, name: &str) -> String {
         let exports = &self.modules[name];
+        let classes = self.classes.get(name).map(Vec::as_slice).unwrap_or_default();
         let mut hidden = Vec::new();
         let mut public = Vec::new();
         for (export, &id) in exports {
@@ -1683,6 +1729,10 @@ impl Registry {
         classes::bases(&mut source, classes);
         for class in classes {
             class.source(&mut source);
+        }
+        // After the classes: a constant may be an object of one.
+        for constant in self.constants.get(name).into_iter().flatten() {
+            writeln!(source, "export const {} = {}();", constant.name, constant.export).unwrap();
         }
         source
     }
@@ -1719,6 +1769,11 @@ impl Registry {
         for class in classes {
             class.declare(&mut output, &mut scratch);
         }
+        for constant in self.constants.get(name).into_iter().flatten() {
+            write_doc(&mut output, constant.doc, "  ");
+            let (_, ty) = (constant.signature)(&mut scratch);
+            writeln!(output, "  export const {}: {ty};", constant.name).unwrap();
+        }
         for (index, (name, &id)) in exports.iter().enumerate() {
             let export = &self.exports[id as usize];
             if export.hidden {
@@ -1728,9 +1783,14 @@ impl Registry {
             let params: Vec<String> = types
                 .iter()
                 .enumerate()
-                .map(|(i, ty)| match export.names.get(i) {
-                    Some(name) => format!("{name}: {ty}"),
-                    None => format!("arg{i}: {ty}"),
+                .map(|(i, ty)| {
+                    let last = i + 1 == types.len();
+                    let dots = if last && export.rest { "..." } else { "" };
+                    let optional = if last && export.optional { "?" } else { "" };
+                    match export.names.get(i) {
+                        Some(name) => format!("{dots}{name}{optional}: {ty}"),
+                        None => format!("{dots}arg{i}{optional}: {ty}"),
+                    }
                 })
                 .collect();
             write_doc(&mut output, export.doc, "  ");
@@ -1738,8 +1798,14 @@ impl Registry {
                 Call::Sync(_) => result,
                 Call::Async(_) => format!("Promise<{result}>"),
             };
-            writeln!(output, "  function __vela_{index}({}): {result};", params.join(", ")).unwrap();
-            writeln!(output, "  export {{ __vela_{index} as {} }};", quote(name)).unwrap();
+            let params = params.join(", ");
+            if classes::validate_binding(name).is_ok() {
+                writeln!(output, "  export function {name}({params}): {result};").unwrap();
+            } else {
+                // No name for a declaration: `delete`, `a-b`.
+                writeln!(output, "  function __vela_{index}({params}): {result};").unwrap();
+                writeln!(output, "  export {{ __vela_{index} as {} }};", quote(name)).unwrap();
+            }
         }
         output.push_str("}\n");
         Some(output)
@@ -2077,11 +2143,45 @@ impl Module<'_> {
         Ok(self)
     }
 
+    /// Registers a constant: `export` takes nothing, and is called once, when the module
+    /// is first run, for the value of `export const`.
+    pub fn constant(&mut self, export: Export) -> Result<&mut Self, RegistrationError> {
+        let name = export.name.clone();
+        classes::validate_binding(&name)?;
+        if self.names.contains_key(&name) || self.classes.iter().any(|class| class.declares(&name)) {
+            return Err(RegistrationError(format!("host export {name} already registered")));
+        }
+        let constant = Constant {
+            export: format!("${name}$const"),
+            doc: export.doc,
+            signature: export.signature,
+            name,
+        };
+        self.add(Export { name: constant.export.clone(), ..export }.hidden())?;
+        self.constants.push(constant);
+        Ok(self)
+    }
+
     /// Registers one export.
     pub fn add(&mut self, export: Export) -> Result<&mut Self, RegistrationError> {
+        if self.constants.iter().any(|constant| constant.name == export.name) {
+            return Err(RegistrationError(format!("host constant {} already registered", export.name)));
+        }
         let (params, result) = (export.signature)(self.declarations);
         let names = export.names;
+        let fixed = params.len().saturating_sub(1);
         let call = match export.call {
+            Call::Sync(call) if export.rest => Call::Sync(Box::new(move |cx, args| {
+                let args = gather(cx, args, fixed)?;
+                call(cx, &args)
+            })),
+            Call::Async(call) if export.rest => Call::Async(Box::new(move |cx, args, resolver| {
+                let args = gather(cx, args, fixed)?;
+                call(cx, &args, resolver)
+            })),
+            call => call,
+        };
+        let call = match call {
             Call::Sync(call) if !names.is_empty() => {
                 let call: Box<Callback> = Box::new(move |cx, args| call(cx, args).map_err(|thrown| rename_argument(thrown, names)));
                 Call::Sync(call)
@@ -2101,6 +2201,8 @@ impl Module<'_> {
             result,
             signature: export.signature,
             hidden: export.hidden,
+            optional: export.optional,
+            rest: export.rest,
         };
         match self.names.entry(export.name) {
             std::collections::btree_map::Entry::Occupied(entry) => Err(RegistrationError(format!(

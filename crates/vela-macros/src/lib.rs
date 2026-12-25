@@ -69,8 +69,8 @@ pub fn function(args: TokenStream, item: TokenStream) -> TokenStream {
     let mut options = Options::default();
     let parser = syn::meta::parser(|meta| options.parse(meta));
     parse_macro_input!(args with parser);
-    let function = parse_macro_input!(item as syn::ItemFn);
-    match function_export(&function, options) {
+    let mut function = parse_macro_input!(item as syn::ItemFn);
+    match function_export(&mut function, options) {
         Ok(export) => {
             let ident = &function.sig.ident;
             let vis = &function.vis;
@@ -80,6 +80,7 @@ pub fn function(args: TokenStream, item: TokenStream) -> TokenStream {
                 #vis mod #ident {
                     #[allow(unused_imports)]
                     use super::*;
+                    #[allow(deprecated)]
                     pub fn export() -> ::vela::Export {
                         #export
                     }
@@ -95,7 +96,8 @@ pub fn function(args: TokenStream, item: TokenStream) -> TokenStream {
 }
 
 /// The `Export` a `#[vela::function]` registers.
-fn function_export(function: &syn::ItemFn, options: Options) -> syn::Result<Tokens> {
+fn function_export(function: &mut syn::ItemFn, options: Options) -> syn::Result<Tokens> {
+    let (optional, rest) = classes::last_parameter(&mut function.sig)?;
     let sig = &function.sig;
     let ident = &sig.ident;
     let name = options.rename.unwrap_or_else(|| camel(&ident.to_string()));
@@ -107,7 +109,7 @@ fn function_export(function: &syn::ItemFn, options: Options) -> syn::Result<Toke
     }
     let future = sig.asyncness.is_some();
     let lowered = lower(sig.inputs.iter(), future)?;
-    let doc = tsdoc_text(&function.attrs);
+    let doc = classes::docs(&function.attrs);
     let names = &lowered.names;
     let call = {
         let args = &lowered.args;
@@ -133,7 +135,7 @@ fn function_export(function: &syn::ItemFn, options: Options) -> syn::Result<Toke
             quote!(::vela::Export::new(#name, |cx: &mut ::vela::Cx<'_>, #(#params),*| -> ::core::result::Result<#result, ::vela::Throw> { #body }))
         }
     };
-    Ok(quote!(#export.params(&[#(#names),*]).doc(#doc)))
+    Ok(quote!(#export.params(&[#(#names),*]).doc(#doc).last_parameter(#optional, #rest)))
 }
 
 /// What a function's or method's parameters become in the closure that wraps it: the
@@ -373,6 +375,22 @@ fn future_body(lowered: &Lowered, this: Option<&Type>, call: Tokens) -> Tokens {
 }
 
 mod classes;
+mod module;
+
+/// A Rust module as a TypeScript one: `rt` gets what it exports from the `register` this
+/// adds to it. Its `pub` functions and constants are exported, and every `#[vela::class]`;
+/// `#[vela(skip)]` leaves one out, `#[vela(name = "...")]` renames one. The traits a class
+/// implements in the module need not be listed.
+#[proc_macro_attribute]
+pub fn module(args: TokenStream, item: TokenStream) -> TokenStream {
+    let mut options = Options::default();
+    let parser = syn::meta::parser(|meta| options.parse(meta));
+    parse_macro_input!(args with parser);
+    let mut input = parse_macro_input!(item as syn::ItemMod);
+    module::expand(&mut input, options.rename)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
 
 /// A struct whose values JavaScript holds as objects of a class: see the crate's
 /// documentation. A generic class's type parameters must be `'static`; register each

@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 use vela_front::Origin;
 use vela_vm::Shift;
 use vela_front::lint::repl::ScriptKind;
-use vela_host::{Completion, Module, Registry};
+use vela_host::{Completion, Registry};
 pub use vela_host::{
     Array, ArrayBuffer, ArrayExt, Cx, Element, ElementKind, Declarations, ErrorKind, Export, FromJs, Function, HostClass, HostError, HostFn, Interrupter,
-    IntoArgs, IntoJs, JsString, JsValue, Kind, Member, MemberKind, Methods, Object, ObjectExt, Persistent, Resolver, Task,
+    IntoArgs, IntoJs, JsString, JsValue, Kind, Member, MemberKind, Methods, Module, Object, ObjectExt, Persistent,
+    RegistrationError, Resolver, Task,
     Throw, Typed, TypedArray,
 };
 pub use vela_vm::{BigInt, Fault, Limits, Program, RunError, StackFrame, Stats, Vm};
@@ -22,7 +23,7 @@ pub mod diagnostic;
 pub mod session;
 
 /// Rust bindings and TypeScript declarations for values, functions, classes and traits.
-pub use vela_macros::{abstract_class, class, function, interface, methods, object};
+pub use vela_macros::{abstract_class, class, function, interface, methods, module, object};
 
 #[doc(hidden)]
 pub use vela_host::__class;

@@ -39,7 +39,7 @@ fn mixed_modules_use_host_and_preserve_fallbacks() {
     let declaration = rt.declaration("example").unwrap();
     assert!(declaration.contains("declare module \"example\""));
     assert!(declaration.contains("(arg0: string): void"));
-    assert!(declaration.contains("as \"capture\""));
+    assert!(declaration.contains("export function capture("));
     assert!(
         rt.run_source(
             Path::new("main.ts"),

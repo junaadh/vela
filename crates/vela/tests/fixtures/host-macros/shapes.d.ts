@@ -1,0 +1,46 @@
+declare module "shapes" {
+  interface Point {
+    x: number;
+    y: number;
+  }
+  export interface Named {
+    get name(): string;
+  }
+  export abstract class Shape implements Named {
+    protected constructor();
+    abstract get name(): string;
+    abstract area(): number;
+    describe(): string;
+  }
+  /** A rectangle. */
+  export class Rect extends Shape {
+    #private;
+    readonly id: number;
+    width: number;
+    constructor(width: number, height: number);
+    get name(): string;
+    area(): number;
+    override describe(): string;
+  }
+  /** Nothing but a field. */
+  export class Tag {
+    private constructor();
+    text: string;
+  }
+  export class NumberStack {
+    constructor();
+    push(item: number): number;
+  }
+  /** How many decimals a size has. */
+  export const DECIMALS: number;
+  export const unitName: string;
+  export function chosen(): number;
+  export function later(...parts: string[]): Promise<string>;
+  export function origin(): Point;
+  export function scale(by: number, times?: number | undefined | null): number;
+  /** @deprecated use total */
+  export function sum2(a: number, b: number): number;
+  export function tag(text: string): Tag;
+  /** The sum of all. */
+  export function total(first: number, ...others: number[]): number;
+}

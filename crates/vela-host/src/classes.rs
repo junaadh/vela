@@ -234,6 +234,11 @@ fn heritage(base: Option<&str>, interfaces: &[&str], interface: bool) -> String 
 }
 
 impl ClassInfo {
+    /// Whether `name` is this class's or one of its contracts'.
+    pub(super) fn declares(&self, name: &str) -> bool {
+        self.name == name || self.contracts.iter().any(|contract| contract.name == name)
+    }
+
     pub(super) fn declare(&self, out: &mut String, d: &mut Declarations) {
         write_doc(out, self.doc, "  ");
         let mut concrete = |name: &str| {
@@ -426,7 +431,7 @@ pub(super) fn bases(out: &mut String, classes: &[ClassInfo]) {
     }
 }
 
-fn validate_binding(name: &str) -> Result<(), RegistrationError> {
+pub(super) fn validate_binding(name: &str) -> Result<(), RegistrationError> {
     validate(name)?;
     if matches!(
         name,
@@ -658,10 +663,8 @@ impl Module<'_> {
     pub fn class_as<T: Methods>(&mut self, name: &str) -> Result<&mut Self, RegistrationError> {
         validate_binding(name)?;
         if self.names.contains_key(name)
-            || self
-                .classes
-                .iter()
-                .any(|c| c.name == name || c.contracts.iter().any(|p| p.name == name))
+            || self.classes.iter().any(|class| class.declares(name))
+            || self.constants.iter().any(|constant| constant.name == name)
         {
             return Err(RegistrationError(format!("host class {name} already registered")));
         }

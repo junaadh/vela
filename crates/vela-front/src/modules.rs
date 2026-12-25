@@ -913,7 +913,12 @@ pub(crate) fn value_uses(body: &[ast::ModuleItem], names: &HashSet<String>) -> H
     impl Visit for Finder<'_> {
         fn visit_call_expr(&mut self, call: &ast::CallExpr) {
             match &call.callee {
-                ast::Callee::Expr(callee) if matches!(&**callee, ast::Expr::Ident(_)) => call.args.visit_with(self),
+                // Spread arguments are passed to the value.
+                ast::Callee::Expr(callee)
+                    if matches!(&**callee, ast::Expr::Ident(_)) && call.args.iter().all(|arg| arg.spread.is_none()) =>
+                {
+                    call.args.visit_with(self)
+                }
                 _ => call.visit_children_with(self),
             }
         }

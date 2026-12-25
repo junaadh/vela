@@ -136,6 +136,13 @@ impl MemberOptions {
     }
 }
 
+/// Whether the last parameter of a function is `#[vela(optional)]` or `#[vela(rest)]`.
+pub(super) fn last_parameter(sig: &mut syn::Signature) -> syn::Result<(bool, bool)> {
+    let mut options = MemberOptions::default();
+    options.parameters(sig)?;
+    Ok((options.optional, options.rest))
+}
+
 pub(super) fn fields(input: &mut DeriveInput, generics: &mut syn::Generics) -> syn::Result<Vec<Tokens>> {
     let mut out = vec![];
     let Data::Struct(data) = &mut input.data else {

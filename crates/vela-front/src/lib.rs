@@ -1266,19 +1266,21 @@ fn host_value_text(callee: &str, export: &str) -> String {
     )
 }
 
-/// Names `%host_value` (from `$$vela_host_value`) `global`.
-fn rename_host_value(statements: &mut [ast::Stmt], global: &str) {
+/// Names `%host_value` (from `$$vela_host_value`) `global`, and `%host_callee` `callee`.
+fn rename_host_value(statements: &mut [ast::Stmt], global: &str, callee: &str) {
     use swc_ecma_visit::{VisitMut, VisitMutWith};
-    struct Rename<'a>(&'a str);
+    struct Rename<'a>(&'a str, &'a str);
     impl VisitMut for Rename<'_> {
         fn visit_mut_ident(&mut self, ident: &mut ast::Ident) {
             if ident.sym == "%host_value" {
                 ident.sym = self.0.into();
+            } else if ident.sym == "%host_callee" {
+                ident.sym = self.1.into();
             }
         }
     }
     for statement in statements {
-        statement.visit_mut_with(&mut Rename(global));
+        statement.visit_mut_with(&mut Rename(global, callee));
     }
 }
 
@@ -4093,8 +4095,14 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         let used = modules::value_uses(&self.units[index].source.body, &names);
         hosts.retain(|(local, _)| used.contains(local));
         hosts.sort();
+        self.make_host_values(index, hosts);
+    }
+
+    /// Makes the function values of `hosts` (the name module `index` calls each by, and
+    /// its own) first thing when the module starts.
+    fn make_host_values(&mut self, index: usize, hosts: Vec<(String, String)>) {
         for (local, export) in hosts {
-            let text = format!("$$vela_host_value = {};", host_value_text(&local, &export));
+            let text = format!("$$vela_host_value = {};", host_value_text("$$vela_host_callee", &export));
             let slot = self.next_global;
             self.next_global += 1;
             self.var_slots.push(slot);
@@ -4102,7 +4110,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             let unit = &mut self.units[index];
             unit.globals.insert(global.clone(), Global { slot, mutable: true });
             let mut statements = modules::synthesize(&text);
-            rename_host_value(&mut statements, &global);
+            rename_host_value(&mut statements, &global, &local);
             for (at, statement) in statements.into_iter().enumerate() {
                 unit.source.body.insert(at, ast::ModuleItem::Stmt(statement));
             }
@@ -4555,13 +4563,10 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             let Some(target) = self.export_target(index, &name, &mut HashSet::new()) else {
                 continue;
             };
-            let host = matches!(target, Binds::Host { .. });
             let alias = format!("%export:{name}");
-            self.bind(index, alias.clone(), target);
             // `bind` makes globals read-only; these only read.
-            if !host {
-                readable.push((name, alias));
-            }
+            self.bind(index, alias.clone(), target);
+            readable.push((name, alias));
         }
         readable
     }
@@ -4577,6 +4582,15 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         for (at, statement) in statements.into_iter().enumerate() {
             unit.source.body.insert(at, ast::ModuleItem::Stmt(statement));
         }
+        // A host function it passes on is a property as any other: a function value.
+        let hosts = readable
+            .iter()
+            .filter_map(|(_, alias)| match self.units[index].symbols.get(alias) {
+                Some(Callee::Host { export, .. }) => Some((alias.clone(), export.clone())),
+                _ => None,
+            })
+            .collect();
+        self.make_host_values(index, hosts);
         Ok(())
     }
 
@@ -4657,7 +4671,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         }
         let globals = Visible { own: globals, prelude };
         let names = Names::of(&source.body);
-        let late = wait.then(|| late::Late::new(&source.body, symbols));
+        let late = wait.then(|| late::Late::new(&source.body));
         let context = Context {
             source,
             symbols,
@@ -12177,12 +12191,7 @@ impl<'a> Builder<'a> {
                     return self.call_with_this(method, object, &call.args);
                 }
                 if has_spread(&call.args) {
-                    if let ast::Expr::Ident(ident) = &**callee
-                        && self.binding(ident.sym.as_str()).is_none()
-                        && let Some(Callee::Host { .. }) = self.context.symbols.get(ident.sym.as_str())
-                    {
-                        return Err(self.error(call, "spread arguments to host functions are unsupported"));
-                    }
+                    // A host function's value takes them (`value_uses` had it made).
                     let function = self.expr(callee)?.reg;
                     let this = self.value(Op::Undefined, Type::Value).reg;
                     self.loc = self.context.source.call_position(callee).unwrap_or(self.loc);

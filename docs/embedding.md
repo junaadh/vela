@@ -110,6 +110,92 @@ add(1, 2);
 - **Declarations**: `rt.declaration("math")` writes the module's `.d.ts` from the Rust
   types (`function add(arg0: number, arg1: number): number`).
 
+## A TypeScript module in Rust: `#[vela::module]`
+
+A Rust `mod` can be the whole module. What is `pub` in it is exported, and nothing is listed
+a second time:
+
+```rust
+#[vela::module]
+mod shapes {
+    /// How many decimals a size has.
+    pub const DECIMALS: u32 = 2;
+
+    #[vela::interface]
+    pub trait Named {
+        #[vela(getter)]
+        fn name(&self) -> String;
+    }
+
+    #[vela::abstract_class]
+    pub trait Shape: Named {
+        fn area(&self) -> f64;
+        fn describe(&self) -> String { format!("{} of {}", self.name(), self.area()) }
+    }
+
+    #[vela::class]
+    pub struct Rect { #[ro] pub id: u32, pub width: f64, height: f64 }
+
+    #[vela::methods]
+    impl Rect {
+        #[vela(constructor)]
+        pub fn new(width: f64, height: f64) -> Self { Self { id: 1, width, height } }
+    }
+    impl Named for Rect { fn name(&self) -> String { "rect".into() } }
+    impl Shape for Rect { fn area(&self) -> f64 { self.width * self.height } }
+
+    pub fn total(first: f64, #[vela(rest)] others: Vec<f64>) -> f64 { first + others.iter().sum::<f64>() }
+    pub fn scale(by: f64, #[vela(optional)] times: Option<u32>) -> f64 { by * f64::from(times.unwrap_or(1)) }
+    pub async fn load(name: String) -> String { name }
+    fn helper() {}                       // Rust only
+}
+
+shapes::register(&mut rt)?;              // `import { Rect, total } from "shapes"`
+```
+
+```ts
+// rt.declaration("shapes"):
+declare module "shapes" {
+  export interface Named { get name(): string; }
+  export abstract class Shape implements Named {
+    protected constructor();
+    abstract get name(): string;
+    abstract area(): number;
+    describe(): string;
+  }
+  export class Rect extends Shape {
+    #private;
+    readonly id: number;
+    width: number;
+    constructor(width: number, height: number);
+    get name(): string;
+    area(): number;
+  }
+  /** How many decimals a size has. */
+  export const DECIMALS: number;
+  export function load(name: string): Promise<string>;
+  export function scale(by: number, times?: number | undefined | null): number;
+  export function total(first: number, ...others: number[]): number;
+}
+```
+
+| Rust | TypeScript |
+| --- | --- |
+| `pub fn`, `pub async fn` | `export function`, returning a promise when async |
+| `pub const` | `export const`, made once, when the module first runs |
+| `#[vela::class] struct` | `export class` |
+| `#[vela::class] type NumberStack = Stack<f64>;` | `export class NumberStack`, an instance of a generic class |
+| `impl Shape for Rect` | `extends` or `implements`, by what the trait is |
+| no `pub`, or `#[vela(skip)]` | nothing: Rust only |
+
+- `#[vela::module(name = "@app/shapes")]` names the module, `#[vela(name = "...")]` a function or
+  constant. A function without `pub` is exported when it has `#[vela::function]`.
+- `register` returns the `Module`, for what is added by hand: `shapes::register(&mut rt)?.function(..)?`.
+- Traits are found when the block that implements them is in the module: those declared there,
+  and others whose `impl` has `#[vela::methods]`. List any others in `traits(..)` as before.
+- A `#[cfg]` on an exported item holds for its export too.
+- Only the module's own items are looked at, not those of modules inside it.
+
 ## Handles instead of copies
 
 A function that takes `&mut Cx` first can take handles (`JsValue`, `Object`, `Array`,
@@ -196,7 +282,8 @@ argument must be ...`). A `&mut Cx` parameter is the context; an `async fn`, or 
 `&[u8]` or `&mut [f32]` over a typed array, other `&[T]` over an array, and `&Class` or
 `&mut Class` borrowing a class object for the call. Next to the function it makes a
 hidden module of the same name, which holds the registration (functions and modules do
-not share a namespace).
+not share a namespace). The last parameter may be `#[vela(optional)] by: Option<T>` (`by?: T`)
+or `#[vela(rest)] all: Vec<T>` (`...all: T[]`), and `#[deprecated]` becomes `@deprecated`.
 
 **Typed array slices.** A `&[T]` or `&mut [T]` of `u8`, `i8`, `u16`, `i16`, `u32`,
 `i32`, `f32`, `f64`, `i64` or `u64` takes a typed array of that kind (`&mut [f32]` is a
@@ -519,5 +606,6 @@ fn ramp(n: u32) -> Typed<u8> {
   embedder's binary must export its symbols: link it with `-Wl,-export_dynamic` on
   macOS or `-Wl,--export-dynamic` on Linux, as `crates/vela/build.rs` does for Vela's
   own.
-- Host imports are called directly (`add(1, 2)`); one used as a value (`const f = add`)
-  is not supported yet.
+- Host imports are called directly (`add(1, 2)`). One used as a value (`const f = add`), read
+  from `import * as m` or called with a spread (`add(...pair)`) is a function that passes on
+  at most ten arguments, and throws a `RangeError` for more.

@@ -325,9 +325,9 @@ fn functions_keep_their_names() {
     for expected in [
         "/** Adds two prices, in cents. */",
         "(firstPrice: number, secondPrice: number): number;",
-        "as \"addPrices\"",
+        "function addPrices(",
         "(users: unknown[], wantedId: number): string | undefined;",
-        "as \"lookup\"",
+        "function lookup(",
         "(text: string): Promise<string>;",
         "/** The area of a rectangle. */",
         "(width: number, height: number): number;",
