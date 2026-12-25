@@ -20,7 +20,7 @@ mod cache;
 mod dis;
 mod fault;
 pub use fault::Fault;
-pub use heap::HeapStatistics;
+pub use heap::{Collection, HeapStatistics};
 mod ieee754;
 mod immediate;
 mod interactive;
@@ -2295,6 +2295,11 @@ impl Vm {
     /// unless [Vm::adjust_unref_host] said it belongs to an `unref`'d handle.
     pub fn pending_host_promises(&self) -> usize {
         self.heap.pending_host_promises()
+    }
+
+    /// Whether there are collections the host has not taken ([Cx::take_collections]).
+    pub fn has_collections(&self) -> bool {
+        self.heap.tracked.as_ref().is_some_and(|tracked| !tracked.is_empty())
     }
 
     /// Whether targets of `FinalizationRegistry`s died whose callbacks have not run.

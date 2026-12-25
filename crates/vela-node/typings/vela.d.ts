@@ -240,6 +240,8 @@ interface VelaInternalBindings {
     setResourceInitHook(init: ((resource: object, type: string) => number) | undefined): void;
     /** `TickObject` destroy after `process.nextTick`, for `async_hooks`. */
     setNativeImmediate(callback: () => void): void;
+    /** What the loop runs, before the check phase, once there are garbage collections to take. */
+    setCollectionHook(run: () => void): void;
     /** What serves the sockets that are ready, and the handles that were closed: one callback a call. */
     setStreamHooks(ready: () => boolean, closed: () => boolean): void;
     /** What to do once listeners took an uncaught exception, which `uncaughtHandled` does. */
@@ -321,6 +323,76 @@ interface VelaUVContext {
   code?: string;
   message?: string;
   syscall?: string;
+}
+
+declare module 'vela:node/performance' {
+  /** Microseconds from 1970 to this process's start. */
+  export function startedAt(): number;
+  /**
+   * Nanoseconds from this process's start to when it read its command line (0), had a VM (1),
+   * began a program (2), had Node's library ready (3), and to its loop's start (4) and exit
+   * (5); -1 for what has not come.
+   */
+  export function milestone(which: number): number;
+  export function markBootstrapComplete(): void;
+  export function trackCollections(on: boolean): void;
+  /** Of each garbage collection: when it began (as `milestone`), its nanoseconds, 1 if it was asked for. */
+  export function takeCollections(): Float64Array;
+}
+
+/** What the event loop records in histograms of `vela:node/histogram`. */
+declare module 'vela:node/loop_delay' {
+  /** Every `resolution` milliseconds, or each iteration when undefined: a number for `stop`. */
+  export function start(histogram: object, resolution: number | undefined): number;
+  export function stop(monitor: number): void;
+}
+
+/** The histograms, each attached to an object: `histogram` is one that has it, `bare` one to give it to. */
+declare module 'vela:node/histogram' {
+  type Integer = number | bigint;
+  type Columns<Keys> = [Keys, BigInt64Array];
+  /** False when no histogram can have the options, undefined when a BigInt does not fit. */
+  export function create(bare: object, lowest: Integer, highest: Integer, figures: number, halfLife: number, threshold: number): boolean | undefined;
+  export function share(bare: object, histogram: object): void;
+  export function measure(histogram: object, which: number): number;
+  export function measureBigInt(histogram: object, which: number): bigint;
+  /** Whether `value` is in range. */
+  export function record(histogram: object, value: Integer): boolean;
+  /** 0, or which argument is out of range: 1 or 2. */
+  export function recordCorrected(histogram: object, value: Integer, expectedInterval: Integer): number;
+  export function recordDelta(histogram: object): void;
+  export function reset(histogram: object): void;
+  export function add(histogram: object, other: object): number;
+  export function subtract(histogram: object, other: object): number;
+  export function cdf(histogram: object, value: number): number;
+  export function countAt(histogram: object, value: number): number;
+  export function percentile(histogram: object, percentile: number): number;
+  export function percentileBigInt(histogram: object, percentile: number): bigint;
+  export function percentiles(histogram: object): Columns<Float64Array>;
+  export function percentilesAt(histogram: object, sorted: Float64Array): BigInt64Array;
+  export function linearBuckets(histogram: object, step: number): Columns<BigInt64Array>;
+  export function logBuckets(histogram: object, first: number, base: number): Columns<BigInt64Array>;
+  export function meanCI(histogram: object, confidence: number): number[];
+  export function percentileCI(histogram: object, percentile: number, confidence: number): number[];
+  export function ksTest(histogram: object, other: object): number;
+  export function welchTest(histogram: object, other: object, confidence: number): number[];
+  export function mannWhitneyTest(histogram: object, other: object): number[];
+  export function cohensD(histogram: object, other: object): number;
+  export function cliffsD(histogram: object, other: object): number;
+  export function exportBytes(histogram: object): Uint8Array;
+  export function importBytes(bare: object, data: Uint8Array): boolean;
+  export function snapshot(bare: object, histogram: object): void;
+  /** 0, or 1: other options, 2: values were removed since, 3: `other` is no earlier copy. */
+  export function diff(bare: object, histogram: object, other: object): 0 | 1 | 2 | 3;
+  /** Gives `bare` the buckets for `qrde`: how many values and buckets there are. */
+  export function buckets(bare: object, histogram: object, keep: boolean): [bigint, number];
+  export function qrde(buckets: object, probabilities: Float64Array, mode: number): Promise<[quantiles: Float64Array, densities: Float64Array, corrections: number]>;
+  export function createWindow(
+    bare: object, lowest: Integer, highest: Integer, figures: number, chunks: number, timeBased: boolean, rotateAt: bigint,
+  ): boolean | undefined;
+  export function recordInWindow(window: object, value: Integer): boolean;
+  export function windowSnapshot(bare: object, window: object): void;
+  export function resetWindow(window: object): void;
 }
 
 declare module 'vela:node/path' {

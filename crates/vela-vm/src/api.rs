@@ -359,6 +359,23 @@ impl<'a> Cx<'a> {
         self.vm.heap.request_collection();
     }
 
+    /// Has the heap note each collection, for [Cx::take_collections], or no longer.
+    pub fn track_collections(&mut self, on: bool) {
+        let tracked = &mut self.vm.heap.tracked;
+        *tracked = on.then(|| tracked.take().unwrap_or_default());
+    }
+
+    /// The collections noted since the last call.
+    pub fn take_collections(&mut self) -> Vec<heap::Collection> {
+        self.vm.heap.tracked.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    /// The host took `bytes` of memory for what an object carries ([Cx::attach]): enough of
+    /// them make a collection due.
+    pub fn count_outside(&mut self, bytes: usize) {
+        self.vm.heap.count_outside(bytes);
+    }
+
     fn heap(&mut self) -> &mut Heap {
         &mut self.vm.heap
     }

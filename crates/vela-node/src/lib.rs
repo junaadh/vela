@@ -20,10 +20,13 @@ mod encoding;
 mod fs;
 mod fs_watch;
 mod handles;
+mod histogram;
 mod http2;
 mod http_parser;
+pub mod loop_delay;
 pub mod net;
 mod path;
+mod performance;
 mod pkcs12;
 mod process_wrap;
 mod signal;
@@ -34,10 +37,11 @@ mod url;
 mod wasm;
 mod zlib;
 
+pub use performance::{Milestone, reached};
 pub use process_wrap::send_signal;
 use std::io::Write;
 use std::sync::OnceLock;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use vela_host::Registry;
 use vela_sys::errors::{UV_ERRORS, uv_code, uv_error};
 use vela_sys::reactor;
@@ -63,8 +67,14 @@ pub fn set_node_flags(flags: Vec<String>) {
 /// Original arguments before the script and optional eval source.
 static EXEC_ARGV: OnceLock<(Vec<String>, Option<String>)> = OnceLock::new();
 
-/// When this process's `process.hrtime` and `process.uptime` count from.
-static ORIGIN: OnceLock<Instant> = OnceLock::new();
+/// When this process's `process.hrtime` and `process.uptime` count from, and the time since
+/// 1970 then.
+static ORIGIN: OnceLock<(Instant, Duration)> = OnceLock::new();
+
+/// The process began, unless it is known when: the first thing a program calls.
+pub fn started() -> Instant {
+    ORIGIN.get_or_init(|| (Instant::now(), vela_sys::clock::since_epoch())).0
+}
 
 /// Sets `process.argv`: the program (`process.execPath`), the entry file's absolute path,
 /// then the program's own arguments, as Node's are. Once per process, before a run; without
@@ -182,7 +192,8 @@ pub fn registry() -> Registry {
 
 /// Registers Node's built-in modules and the host functions they call.
 pub fn install(registry: &mut Registry) {
-    ORIGIN.get_or_init(Instant::now);
+    started();
+    reached(Milestone::V8Start);
     for &(name, source) in SOURCES {
         registry.add_source(name, source);
     }
@@ -390,7 +401,7 @@ pub fn install(registry: &mut Registry) {
         .and_then(|module| {
             module.function("loopTimes", |cx: &mut Cx| -> Result<JsValue, Throw> {
                 let metrics = vela_host::loop_metrics();
-                let origin = *ORIGIN.get_or_init(Instant::now);
+                let origin = started();
                 let since = |at: Option<Instant>| at.map_or(-1.0, |at| at.saturating_duration_since(origin).as_secs_f64() * 1e3);
                 let times = [since(metrics.started), since(metrics.ended), metrics.idle.as_secs_f64() * 1e3].map(|time| cx.number(time));
                 Ok(cx.array_of(&times)?.value())
@@ -452,13 +463,13 @@ pub fn install(registry: &mut Registry) {
         .and_then(|module| {
             // Seconds and nanoseconds since an arbitrary point, as Node's `process.hrtime()`.
             module.function("hrtime", |cx: &mut Cx| -> Result<JsValue, Throw> {
-                let elapsed = ORIGIN.get_or_init(Instant::now).elapsed();
+                let elapsed = started().elapsed();
                 let parts = [cx.number(elapsed.as_secs() as f64), cx.number(f64::from(elapsed.subsec_nanos()))];
                 Ok(cx.array_of(&parts)?.value())
             })
         })
         .and_then(|module| {
-            module.function("uptime", |_: &mut Cx| -> f64 { ORIGIN.get_or_init(Instant::now).elapsed().as_secs_f64() })
+            module.function("uptime", |_: &mut Cx| -> f64 { started().elapsed().as_secs_f64() })
         })
         .and_then(|module| {
             module.function("getAsyncContext", |cx: &mut Cx| -> JsValue { cx.get_async_context() })
@@ -558,8 +569,11 @@ pub fn install(registry: &mut Registry) {
     dns::install(registry);
     fs::install(registry);
     fs_watch::install(registry);
+    histogram::install(registry);
     http2::install(registry);
+    loop_delay::install(registry);
     net::install(registry);
+    performance::install(registry);
     http_parser::install(registry);
     signal::install(registry);
     tls::install(registry);

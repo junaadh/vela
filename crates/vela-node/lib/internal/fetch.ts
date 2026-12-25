@@ -11,6 +11,8 @@ import { TransformStream } from 'node:internal/webstreams/transformstream';
 import { codes } from 'node:internal/errors';
 import { isAnyArrayBuffer } from 'node:internal/util/types';
 import { ReadableStream, type ReadableStreamDefaultReader } from 'node:internal/webstreams/readablestream';
+import { now } from 'node:internal/perf/utils';
+import type { FetchTimingInfo } from 'node:internal/perf/resource_timing';
 
 const {
   ArrayIsArray,
@@ -1638,7 +1640,9 @@ function inflateChoice(): ByteTransform & { push(chunk: Uint8Array, done: boolea
 // How much of a body waits, unread, before the socket stops being read.
 const kBodyBuffered = 64 * 1024;
 
-function responseBody(res: Incoming, codings: string[] | null, signal: AbortSignal, clientReq: ClientReq): ReadableStream {
+function responseBody(
+  res: Incoming, codings: string[] | null, signal: AbortSignal, clientReq: ClientReq, timing: ResourceTiming,
+): ReadableStream {
   let controller: StreamController | null = null;
   let failed = false;
   let failReason: unknown;
@@ -1652,11 +1656,13 @@ function responseBody(res: Incoming, codings: string[] | null, signal: AbortSign
     if (failed) return;
     failed = true;
     failReason = reason;
+    if (!signal.aborted) timing.report();
     stop();
     controller?.error(reason);
   };
   const give = (chunk: Uint8Array): void => {
     if (controller === null) return;
+    timing.info.decodedBodySize += chunk.byteLength;
     controller.enqueue(chunk);
     const room = controller.desiredSize;
     if (room !== null && room <= 0) res.pause();
@@ -1674,6 +1680,7 @@ function responseBody(res: Incoming, codings: string[] | null, signal: AbortSign
   const finish = (): void => {
     if (failed) return;
     complete = true;
+    timing.report();
     controller?.close();
   };
 
@@ -1708,6 +1715,7 @@ function responseBody(res: Incoming, codings: string[] | null, signal: AbortSign
       res.on('data', (chunk) => {
         if (failed) return;
         const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+        timing.info.encodedBodySize += bytes.byteLength;
         if (input) input(bytes);
         else give(new Uint8Array(bytes));
       });
@@ -1725,6 +1733,7 @@ function responseBody(res: Incoming, codings: string[] | null, signal: AbortSign
     cancel() {
       if (!failed) {
         failed = true;
+        timing.report();
         stop();
       }
     },
@@ -1734,7 +1743,7 @@ function responseBody(res: Incoming, codings: string[] | null, signal: AbortSign
 // One request. The promise settles when the headers arrive; the body is read after.
 function roundTrip(
   url: URL, method: string, headers: Record<string, string>, body: Uint8Array | null,
-  signal: AbortSignal, redirectMode: string,
+  signal: AbortSignal, redirectMode: string, timing: ResourceTiming,
 ): Promise<RoundTrip> {
   // Loaded with the first request: `Headers` is used without one.
   const transport = url.protocol === 'https:' ?
@@ -1760,12 +1769,14 @@ function roundTrip(
       }
       const list = headerListOf(res.headers);
       const status = res.statusCode ?? 200;
+      timing.info.finalNetworkResponseStartTime = now();
       const redirect = status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
       const empty = method === 'HEAD' || isNullBodyStatus(status);
       const location = list.get('location');
       // undici follows only when Location is present, and does not decode that body.
       const willFollow = redirect && redirectMode === 'follow' && location !== null && location !== '';
       const drop = empty || willFollow || (redirect && redirectMode === 'error');
+      if (!willFollow) timing.status = status;
       let codings: string[] | null = [];
       if (!willFollow && !drop) {
         try {
@@ -1778,8 +1789,15 @@ function roundTrip(
           return;
         }
       }
+      if (willFollow) {
+        // undici counts what a redirect carries.
+        res.on('data', (chunk) => {
+          const { length } = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+          timing.info.encodedBodySize += length;
+        });
+      }
       if (drop) res.resume();
-      const stream = drop ? null : responseBody(res, willFollow ? [] : codings, signal, clientReq as ClientReq);
+      const stream = drop ? null : responseBody(res, willFollow ? [] : codings, signal, clientReq as ClientReq, timing);
       settled = true;
       signal.removeEventListener('abort', onAbort);
       resolve({
@@ -1813,6 +1831,58 @@ function roundTrip(
     }
     clientReq.end();
   });
+}
+
+/** What a fetch tells `performance` of, once. */
+class ResourceTiming {
+  readonly info: FetchTimingInfo;
+  readonly #name: string;
+  /** The response's, once there is one: 0 until then. */
+  status = 0;
+  #reported = false;
+
+  constructor(name: string) {
+    this.#name = name;
+    const startTime = now();
+    this.info = {
+      startTime,
+      redirectStartTime: 0,
+      redirectEndTime: 0,
+      postRedirectStartTime: startTime,
+      finalServiceWorkerStartTime: 0,
+      finalNetworkRequestStartTime: 0,
+      finalNetworkResponseStartTime: 0,
+      endTime: 0,
+      encodedBodySize: 0,
+      decodedBodySize: 0,
+      finalConnectionTimingInfo: null,
+    };
+  }
+
+  /** A redirect is followed. */
+  redirected(): void {
+    const { info } = this;
+    info.redirectEndTime = info.postRedirectStartTime = now();
+    if (info.redirectStartTime === 0) info.redirectStartTime = info.startTime;
+  }
+
+  report(): void {
+    if (this.#reported) return;
+    this.#reported = true;
+    const { info } = this;
+    info.endTime = now();
+    // undici's, which does not time the connection.
+    const at = info.postRedirectStartTime;
+    info.finalConnectionTimingInfo = {
+      domainLookupStartTime: at,
+      domainLookupEndTime: at,
+      connectionStartTime: at,
+      connectionEndTime: at,
+      secureConnectionStartTime: at,
+    };
+    const { markResourceTiming } = require('node:internal/perf/resource_timing') as typeof import('node:internal/perf/resource_timing');
+    markResourceTiming(info, this.#name, 'fetch', globalThis, '', undefined, this.status);
+  }
 }
 
 // The URL a redirect names, against the one that gave it, or null if it names none.
@@ -1890,6 +1960,16 @@ function withDefaultHeaders(headers: Record<string, string>, url: URL, mode: str
 
 // Fetch's HTTP fetch, with its redirects, as undici does them.
 async function httpFetch(req: Request, first: URL): Promise<Response> {
+  const timing = new ResourceTiming(first.href);
+  try {
+    return await followedFetch(req, first, timing);
+  } catch (error) {
+    if (!req.signal.aborted) timing.report();
+    throw error;
+  }
+}
+
+async function followedFetch(req: Request, first: URL, timing: ResourceTiming): Promise<Response> {
   const own = requestOwner(req);
   // A streamed body cannot be sent a second time.
   const streamed = own.body !== null && own.body.source === null;
@@ -1908,7 +1988,8 @@ async function httpFetch(req: Request, first: URL): Promise<Response> {
   while (true) {
     if (req.signal.aborted) throw req.signal.reason;
     const sent = withDefaultHeaders(headers, url, req.mode);
-    const result = await roundTrip(url, method, sent, body, req.signal, req.redirect);
+    timing.info.finalNetworkRequestStartTime = now();
+    const result = await roundTrip(url, method, sent, body, req.signal, req.redirect, timing);
     const { status } = result;
     let next: URL | null = null;
     if (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) {
@@ -1919,6 +2000,7 @@ async function httpFetch(req: Request, first: URL): Promise<Response> {
       if (req.redirect === 'follow') next = redirectTarget(result.headers.get('location'), url);
     }
     if (next === null) {
+      if (result.body === null) timing.report();
       // The response's URL is without its fragment.
       const final = new URL(url.href);
       final.hash = '';
@@ -1955,6 +2037,7 @@ async function httpFetch(req: Request, first: URL): Promise<Response> {
       if (req.mode === 'same-origin') throw networkError('request mode cannot be "same-origin"');
       tainted = true;
     }
+    timing.redirected();
     url = next;
   }
 }

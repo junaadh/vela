@@ -93,6 +93,8 @@ impl<'rt> Run<'rt> {
         if let Some(modules) = program.kept() {
             rt.runtime_loader.borrow().starts(modules);
         }
+        #[cfg(feature = "node")]
+        vela_node::reached(vela_node::Milestone::Environment);
         let started = rt.vm()?.start(program, entry, &[], &rt.host, rt.limits);
         let mut run = Self::new(rt, program, false);
         // Node runs a worker's program when its loop polls, so the check phase comes next.
@@ -301,6 +303,8 @@ impl<'rt> Run<'rt> {
                         }
                         return Ok(Poll::Idle);
                     }
+                    #[cfg(feature = "node")]
+                    vela_node::loop_delay::timers();
                     // Those of addons that are due before the program's.
                     #[cfg(feature = "napi")]
                     {
@@ -317,6 +321,8 @@ impl<'rt> Run<'rt> {
                         self.addon_phase(phase)?;
                     }
                     self.first = false;
+                    #[cfg(feature = "node")]
+                    self.monitor_poll()?;
                     self.phase = Phase::Poll;
                 }
                 Phase::Poll => {
@@ -366,6 +372,8 @@ impl<'rt> Run<'rt> {
                         (false, until) => deadline.into_iter().chain(until).min(),
                     };
                     #[cfg(feature = "node")]
+                    let deadline = deadline.into_iter().chain(vela_node::loop_delay::next()).min();
+                    #[cfg(feature = "node")]
                     let deadline = if vela_node::net::wakes() { Some(Instant::now()) } else { deadline };
                     match deadline {
                         Some(deadline) if deadline <= Instant::now() => {
@@ -385,6 +393,11 @@ impl<'rt> Run<'rt> {
                     }
                 }
                 Phase::Check => {
+                    #[cfg(feature = "node")]
+                    vela_node::loop_delay::check();
+                    if self.turns && self.rt.vm()?.has_collections() {
+                        self.turn(10)?;
+                    }
                     #[cfg(feature = "napi")]
                     while let Some(finalize) = self.enter(|cx| vela_napi::finalizing(cx))? {
                         self.call::<crate::JsValue>(finalize, ())?;
@@ -408,6 +421,22 @@ impl<'rt> Run<'rt> {
                 }
             }
         }
+    }
+
+    /// Tells the event loop's monitors for how long it may poll.
+    #[cfg(feature = "node")]
+    fn monitor_poll(&mut self) -> Result<(), Error> {
+        if !vela_node::loop_delay::watched() {
+            return Ok(());
+        }
+        let until = self.rt.vm()?.next_timer().into_iter().chain(vela_node::loop_delay::next()).min();
+        let immediates = self.left & REFED_IMMEDIATES != 0;
+        vela_node::loop_delay::prepare(if immediates {
+            Some(std::time::Duration::ZERO)
+        } else {
+            until.map(|until| until.saturating_duration_since(Instant::now()))
+        });
+        Ok(())
     }
 
     /// Calls back for the sockets found ready: whether there were some.

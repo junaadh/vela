@@ -1,0 +1,107 @@
+toJSON {"count":100,"min":3,"max":300,"mean":151.5,"exceeds":0,"stddev":86.59821014,"skewness":0,"kurtosis":-1.200240024,"ewmaMean":0,"ewmaStddev":0,"ewmaErrorRate":0,"percentiles":{"0":3,"50":150,"75":225,"100":300,"87.5":264,"93.75":282,"96.875":291,"98.4375":297,"99.21875":300}}
+percentiles [[0,"1n"],[50,"1600n"],[75,"3600n"],[87.5,"4900n"],[93.75,"5624n"],[96.875,"6084n"],[98.4375,"6240n"],[99.21875,"6400n"],[100,"6400n"]]
+percentilesAt [[1,1],[50,1600],[99,6243]]
+linear [[1000,31],[2000,13],[3000,10],[4000,9],[5000,7],[6000,7],[7000,3]]
+log [[4,2],[8,0],[16,2],[32,1],[64,3],[128,3],[256,5],[512,6],[1024,10],[2048,13],[4096,19],[8192,16]]
+cdf [0,0.125,0.875,1]
+countAt [1,0,0,0]
+meanCI [{"mean":151.5,"lower":134.2304717,"upper":168.7695283},{"mean":151.5,"lower":145.607975,"upper":157.392025}]
+percentileCI [{"value":150,"lower":120,"upper":183},{"value":6243,"lower":6243,"upper":6403}]
+welch {"tStatistic":-9.30233736,"degreesOfFreedom":79.25365284,"pValue":2.43124376e-14,"confidenceInterval":{"lower":-2455.163241,"upper":-1589.711759}}
+mannWhitney {"uStatistic":1111.5,"zScore":-8.315336545,"pValue":9.149226366e-17}
+effects [0.7875,-1.560437988,-0.722125,0]
+wide [9223372036854776000,"9223372036854775807n",6149665291174412000,2171846620331288300,4]
+coarse [0,511,256,1,0]
+exceeds [0,1]
+ewma [4.482202253,1.342786834,0.8705505633,87.05505633]
+export "ac00020101021b001fffffffffffff0303040205010605070008fb3ff00000000000000919b0000a84010104010ba500fb3fc091cc94907b8001fb4011edc66d6df09002fb3ffcd966b949961e03fb3febdb8cdadbe1200403"
+import {"count":2,"min":1,"max":5,"mean":3,"exceeds":0,"stddev":2,"skewness":0,"kurtosis":0,"ewmaMean":4.482202253,"ewmaStddev":1.342786834,"ewmaErrorRate":0.8705505633,"percentiles":{"0":1,"50":1,"75":5,"100":5}}
+cut 0 "TypeError ERR_INVALID_ARG_VALUE Invalid histogram export data"
+cut 1 "TypeError ERR_INVALID_ARG_VALUE Invalid histogram export data"
+cut 7 "TypeError ERR_INVALID_ARG_VALUE Invalid histogram export data"
+cut 88 "TypeError ERR_INVALID_ARG_VALUE Invalid histogram export data"
+damaged 0 "TypeError ERR_INVALID_ARG_VALUE Invalid histogram export data"
+damaged 1 "TypeError ERR_INVALID_ARG_VALUE Invalid histogram export data"
+damaged 4 "TypeError ERR_INVALID_ARG_VALUE Invalid histogram export data"
+damaged 20 "TypeError ERR_INVALID_ARG_VALUE Invalid histogram export data"
+damaged 27 {"count":2,"min":1,"max":5,"mean":3,"exceeds":0,"stddev":2,"skewness":0,"kurtosis":0,"ewmaMean":4.482202253,"ewmaStddev":1.342786834,"ewmaErrorRate":0.8705505633,"percentiles":{"0":1,"50":1,"75":5,"100":5}}
+diff {"count":2,"min":1000,"max":2000,"mean":1500,"exceeds":0,"stddev":500,"skewness":0,"kurtosis":0,"ewmaMean":0,"ewmaStddev":0,"ewmaErrorRate":0,"percentiles":{"0":1000,"50":1000,"75":2000,"100":2000}}
+not earlier "TypeError ERR_INVALID_ARG_VALUE other contains values that are not in the histogram"
+other options "TypeError ERR_INVALID_ARG_VALUE other must have the same configuration as the histogram"
+subtract {"count":97,"min":3,"max":2000,"mean":182.0103093,"exceeds":0,"stddev":221.3468377,"skewness":6.17310976,"kurtosis":45.89212848,"ewmaMean":0,"ewmaStddev":0,"ewmaErrorRate":0,"percentiles":{"0":3,"50":159,"75":234,"100":2000,"87.5":270,"93.75":288,"96.875":297,"98.4375":1000,"99.21875":2000}}
+removed "Error ERR_INVALID_STATE Values were removed from the histogram after other was taken"
+corrected [107,2000]
+out of range "RangeError ERR_OUT_OF_RANGE value is out of range"
+bad options "TypeError ERR_INVALID_ARG_VALUE Invalid histogram options"
+window {"count":3,"min":3,"max":5,"mean":4,"exceeds":0,"stddev":0.8164965809,"skewness":0,"kurtosis":0,"ewmaMean":0,"ewmaStddev":0,"ewmaErrorRate":0,"percentiles":{"0":3,"50":4,"75":5,"100":5}}
+reset 0
+clone "DataCloneError 25 Cannot clone object of unsupported type."
+RecordableHistogram Histogram Histogram {
+  min: 1,
+  max: 6403,
+  mean: 2173.9375,
+  exceeds: 0,
+  stddev: 1930.8489346900626,
+  skewness: 0.6320031368704507,
+  kurtosis: -0.8654812078064098,
+  count: 80,
+  percentiles: Map(9) {
+    0 => 1,
+    50 => 1600,
+    75 => 3600,
+    87.5 => 4900,
+    93.75 => 5624,
+    96.875 => 6084,
+    98.4375 => 6240,
+    99.21875 => 6400,
+    100 => 6400
+  }
+}
+name,entryType,startTime,duration,nodeStart,v8Start,environment,loopStart,loopExit,bootstrapComplete,idleTime,uvMetricsInfo
+NODE_PERFORMANCE_GC_MAJOR=4
+NODE_PERFORMANCE_GC_MINOR=1
+NODE_PERFORMANCE_GC_MINOR_MARK_SWEEP=2
+NODE_PERFORMANCE_GC_INCREMENTAL=8
+NODE_PERFORMANCE_GC_WEAKCB=16
+NODE_PERFORMANCE_GC_FLAGS_NO=0
+NODE_PERFORMANCE_GC_FLAGS_CONSTRUCT_RETAINED=2
+NODE_PERFORMANCE_GC_FLAGS_FORCED=4
+NODE_PERFORMANCE_GC_FLAGS_SYNCHRONOUS_PHANTOM_PROCESSING=8
+NODE_PERFORMANCE_GC_FLAGS_ALL_AVAILABLE_GARBAGE=16
+NODE_PERFORMANCE_GC_FLAGS_ALL_EXTERNAL_MEMORY=32
+NODE_PERFORMANCE_GC_FLAGS_SCHEDULE_IDLE=64
+NODE_PERFORMANCE_ENTRY_TYPE_GC=0*
+NODE_PERFORMANCE_ENTRY_TYPE_HTTP=1*
+NODE_PERFORMANCE_ENTRY_TYPE_HTTP2=2*
+NODE_PERFORMANCE_ENTRY_TYPE_NET=3*
+NODE_PERFORMANCE_ENTRY_TYPE_DNS=4*
+NODE_PERFORMANCE_ENTRY_TYPE_QUIC=5*
+NODE_PERFORMANCE_MILESTONE_TIME_ORIGIN_TIMESTAMP=0*
+NODE_PERFORMANCE_MILESTONE_TIME_ORIGIN=1*
+NODE_PERFORMANCE_MILESTONE_ENVIRONMENT=2*
+NODE_PERFORMANCE_MILESTONE_NODE_START=3*
+NODE_PERFORMANCE_MILESTONE_V8_START=4*
+NODE_PERFORMANCE_MILESTONE_LOOP_START=5*
+NODE_PERFORMANCE_MILESTONE_LOOP_EXIT=6*
+NODE_PERFORMANCE_MILESTONE_BOOTSTRAP_COMPLETE=7*
+observed ["dns","function","gc","http","http2","mark","measure","net","quic","resource"]
+qrde none [[1,434.9674797,1659.922572,3675.690146,6402],[0.000576080033,0.0002040891144,0.0001240222351,0.00009169904134],{"probabilities":[0,0.25,0.5,0.75,1],"count":"80n","bucketCount":80,"corrections":0,"dequantize":"none"}]
+qrde hdr [[1,434.9674797,1659.922572,3675.690146,6402],[0.000576080033,0.0002040891144,0.0001240222351,0.00009169904134],{"probabilities":[0,0.25,0.5,0.75,1],"count":"80n","bucketCount":80,"corrections":0,"dequantize":"hdr"}]
+qrde all [[1,434.9674797,1659.922572,3675.690146,6402],[0.000576080033,0.0002040891144,0.0001240222351,0.00009169904134],{"probabilities":[0,0.25,0.5,0.75,1],"count":"80n","bucketCount":80,"corrections":0,"dequantize":"all"}]
+shared [81,9003007]
+Point { x: 7 } true timerified Point 1 1
+refused "TypeError ERR_INVALID_ARG_VALUE The argument 'name' is invalid. Received 'nodeStart'"
+refused "TypeError ERR_PERFORMANCE_INVALID_TIMESTAMP -1 is not a valid timestamp"
+refused "SyntaxError 12 The \"missing\" performance mark has not been set"
+refused "TypeError ERR_PERFORMANCE_MEASURE_INVALID_OPTIONS Must not have options.start, options.end, and options.duration specified"
+refused "TypeError ERR_PERFORMANCE_MEASURE_INVALID_OPTIONS endMark must not be specified"
+m measure { why: 'test' }
+Point function [ 7 ]
+later function [ 1 ]
+/text#part fetch 200 true 1000 300 false true true true
+/moved fetch 200 true 1000 300 true true true true
+/none fetch 204 false 0 300 false true true true
+fetch failed
+/lost fetch 0 false 0 300 false false true true
+true false
+true true false 0

@@ -637,6 +637,9 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         streamHooks.ready = ready;
         streamHooks.closed = closed;
       },
+      setCollectionHook: (run: () => void): void => {
+        collectionHook.run = run;
+      },
       setNativeImmediate: (callback: () => void): void => {
         timerState.native.push(callback);
       },

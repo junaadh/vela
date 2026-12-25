@@ -332,6 +332,8 @@ fn main() -> std::process::ExitCode {
 
 fn run_main() -> std::process::ExitCode {
     use std::io::IsTerminal;
+    #[cfg(feature = "node")]
+    vela_node::started();
     #[cfg(all(unix, feature = "node"))]
     vela_sys::signal::reset();
     let mut style = Style {
@@ -344,6 +346,8 @@ fn run_main() -> std::process::ExitCode {
     let explicit = raw_args.first().is_some_and(|arg| arg == "run");
     let invocation = &raw_args[usize::from(explicit)..];
     let program = std::env::args().next().unwrap_or_else(|| "vela".into());
+    #[cfg(feature = "node")]
+    vela_node::reached(vela_node::Milestone::NodeStart);
     if let [name, args @ ..] = invocation
         && (explicit || direct)
     {

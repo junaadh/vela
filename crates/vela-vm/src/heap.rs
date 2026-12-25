@@ -1230,6 +1230,17 @@ pub(crate) struct Heap {
     /// Marking's to-do list, kept for its capacity.
     work: Vec<Val>,
     pub(crate) collections: u64,
+    /// The collections since the host took them last, when it wants to hear of them.
+    pub(crate) tracked: Option<Vec<Collection>>,
+}
+
+/// One collection, as the host hears of it ([crate::Cx::track_collections]).
+#[derive(Clone, Copy, Debug)]
+pub struct Collection {
+    pub began: crate::Instant,
+    pub took: std::time::Duration,
+    /// The program asked for it.
+    pub requested: bool,
 }
 
 /// Reusable output builder for string assembly (`replace`, `replaceAll`): stays in bytes
@@ -1498,6 +1509,7 @@ impl Heap {
         self.trigger = MIN_TRIGGER;
         self.block_limit = block_budget(0);
         self.collections = 0;
+        self.tracked = None;
     }
 
     pub(crate) fn take_text_buf(&mut self, reserve: usize) -> TextBuf {
@@ -1530,6 +1542,11 @@ impl Heap {
 
     pub(crate) fn request_collection(&mut self) {
         self.trigger = 0;
+    }
+
+    /// The host took `bytes` for what an object carries.
+    pub(crate) fn count_outside(&mut self, bytes: usize) {
+        self.allocated += bytes;
     }
 
     /// Whether a collection is due at the next safe point.
@@ -2292,6 +2309,18 @@ impl Heap {
     /// Marks everything reachable from `roots` and the globals, frees the rest, and sets
     /// the next trigger. Fails if more than `limit` bytes stay live.
     pub(crate) fn collect(&mut self, roots: &[Val], limit: usize) -> Result<(), RunError> {
+        if self.tracked.is_none() {
+            return self.collect_now(roots, limit);
+        }
+        let (began, requested) = (crate::Instant::now(), self.trigger == 0);
+        let result = self.collect_now(roots, limit);
+        if let Some(tracked) = &mut self.tracked {
+            tracked.push(Collection { began, took: began.elapsed(), requested });
+        }
+        result
+    }
+
+    fn collect_now(&mut self, roots: &[Val], limit: usize) -> Result<(), RunError> {
         self.key_atoms.clear();
         self.split_cache.clear();
         self.for_in_cache.entries.clear();

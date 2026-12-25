@@ -1875,3 +1875,10 @@ fn branches_reach_across_a_long_function() {
     };
     assert_eq!(run(&source), run(short));
 }
+
+/// Histograms and their export, user timing, timerified functions, what `fetch` reports and a
+/// monitor that keeps nothing alive. The expected output is Node's.
+#[test]
+fn perf_hooks_measures_what_nodes_does() {
+    fixture_agrees("perf_hooks", include_str!("fixtures/perf_hooks.txt"));
+}

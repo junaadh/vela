@@ -18,6 +18,8 @@ pub mod errors;
 pub mod fs;
 #[cfg(not(target_family = "wasm"))]
 mod os;
+#[cfg(not(target_family = "wasm"))]
+pub mod math;
 pub mod pages;
 #[cfg_attr(target_family = "wasm", path = "poller_none.rs")]
 pub mod poller;

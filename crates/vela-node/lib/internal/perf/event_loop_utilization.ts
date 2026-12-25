@@ -2,6 +2,9 @@
 // Vela: takes how long the loop has run, not when it started: a worker's is on another
 // process's clock.
 
+import { loopIdleTime } from 'vela:node/performance_time';
+import { loopTimes, uptime } from 'vela:node/process';
+
 export interface EventLoopUtilization {
   idle: number;
   active: number;
@@ -42,4 +45,9 @@ export function internalEventLoopUtilization(
     active: activeDelta,
     utilization: activeDelta / (idleDelta + activeDelta),
   };
+}
+
+export function eventLoopUtilization(util1?: EventLoopUtilization, util2?: EventLoopUtilization): EventLoopUtilization {
+  const started = loopTimes()[0];
+  return internalEventLoopUtilization(started < 0 ? -1 : uptime() * 1e3 - started, loopIdleTime(), util1, util2);
 }

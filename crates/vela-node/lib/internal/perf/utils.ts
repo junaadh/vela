@@ -1,19 +1,32 @@
-// Ported from Node.js v26.12.1, lib/internal/perf/utils.js (MIT: see
-// crates/vela-node/LICENSE), the part the ported modules use: `now`. Node's comes from
-// `internalBinding('performance')`: milliseconds since the time origin, when the process
-// started. Vela's counts from where `process.uptime` does, the process's start.
-// (`getMilestoneTimestamp` and `getTimeOriginTimestamp` wait for perf_hooks.)
+// Ported from Node.js v26.12.1, lib/internal/perf/utils.js (MIT: see crates/vela-node/LICENSE).
+// The code is Node's; Vela's changes are types, ES module imports and exports in place of
+// `require` and `module.exports`, and what a `Vela:` comment says.
 
-import { uptime } from 'vela:node/process';
+import { constants, milestones, now } from 'vela:node/performance_time';
 
-/** Milliseconds, with fractions, since the process started. */
-function now(): number {
-  return uptime() * 1000;
+const {
+  NODE_PERFORMANCE_MILESTONE_TIME_ORIGIN,
+  NODE_PERFORMANCE_MILESTONE_TIME_ORIGIN_TIMESTAMP,
+} = constants;
+
+function getTimeOrigin(): number {
+  return milestones[NODE_PERFORMANCE_MILESTONE_TIME_ORIGIN] / 1e6;
 }
 
-export default {
-  now,
-};
+// Returns the milestone relative to the process start time in milliseconds.
+function getMilestoneTimestamp(milestoneIdx: keyof typeof milestones): number {
+  const ns = milestones[milestoneIdx];
+  if (ns === -1)
+    return ns;
+  return ns / 1e6 - getTimeOrigin();
+}
+
+function getTimeOriginTimestamp(): number {
+  return milestones[NODE_PERFORMANCE_MILESTONE_TIME_ORIGIN_TIMESTAMP] / 1e3;
+}
+
 export {
   now,
+  getMilestoneTimestamp,
+  getTimeOriginTimestamp,
 };

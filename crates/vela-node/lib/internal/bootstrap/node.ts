@@ -19,6 +19,7 @@ import { getStderr, getStdout, type StdioStream } from 'node:internal/process/st
 import { setHost as setLoaderHost } from 'node:internal/modules/cjs/loader';
 import { emitWarning, onWarning } from 'node:internal/process/warning';
 import { parseFileMode, validateInteger, validateString } from 'node:internal/validators';
+import { markBootstrapComplete } from 'vela:node/performance';
 import { load as hostLoadAddon, setLibrary, version as napiVersion } from 'vela:addons';
 import {
   cacheKey,
@@ -1073,6 +1074,7 @@ if (typeof process._eval === 'string') {
 // says so with `--interactive`. It runs before the entry (the `-e` source, if any).
 // build.rs calls this last, after the built-in table `getBuiltinModule` reads.
 function startMain(): void {
+  markBootstrapComplete();
   // The library's own matches do not show in `RegExp.$1`, `RegExp.lastMatch` and the rest.
   RegExp.prototype.exec.call(/(?:)/, '');
   if (getOptionValue('--interactive') === true) {
