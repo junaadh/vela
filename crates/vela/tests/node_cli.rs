@@ -175,6 +175,12 @@ fn arrays_find_strings_however_they_are_held() {
     fixture_agrees("array_search_strings", include_str!("fixtures/array_search_strings.txt"));
 }
 
+/// `forEach` of a `Map` and a `Set`, which may change under it. The expected output is Node's.
+#[test]
+fn collections_visit_their_entries() {
+    fixture_agrees("collection_for_each", include_str!("fixtures/collection_for_each.txt"));
+}
+
 /// `substring` with every kind of position. The expected output is Node's.
 #[test]
 fn substring_takes_any_position() {

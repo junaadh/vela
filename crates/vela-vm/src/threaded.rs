@@ -469,16 +469,18 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
         _ => false,
     };
     let (index, len) = (index.as_int()?, len.as_int()?);
-    let len = if each.is_group_by() {
-        let V::Array(array) = target.unpack() else {
-            return None;
-        };
-        vm.heap.arrays.get(array)?.len as i32
-    } else {
-        len
-    };
     // Before the first element, going back, is past every length.
     let next = if BACK { index.wrapping_sub(1) } else { index.wrapping_add(1) };
+    // The next entry of a collection's store.
+    let mut entry = None;
+    let (next, len) = if let Some(stride) = each.stride() {
+        entry = vm.heap.entry_from(target.as_array()?, stride, next as u32);
+        entry.map_or((0, 0), |(at, ..)| (at as i32, i32::MAX))
+    } else if each.is_group_by() {
+        (next, vm.heap.arrays.get(target.as_array()?)?.len as i32)
+    } else {
+        (next, len)
+    };
     if ends || index < 0 {
         return None;
     }
@@ -487,8 +489,11 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
             return None;
         }
         take_each_given(&mut vm.heap, each, target, result, item, index as u32, given, truth)?;
-        if each.is_group_by() {
+        if each.guarded() {
             vm.handlers.pop();
+        }
+        if each.stride().is_some() {
+            vm.heap.unpin_store(target);
         }
         let caller = vm.frames.pop()?;
         cx.base = caller.base as usize;
@@ -505,7 +510,14 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
     }
     let (index, at_next, next) = (index as u32, Val::int(next), next as u32);
     let mut replace_slice = (0u32, 0usize, 0usize);
-    let next_item = if replaces {
+    // What it is called with, and what stays in the frame.
+    let mut second = at_next;
+    let mut third = target;
+    let mut kept = None;
+    let next_item = if let Some((_, key, value)) = entry {
+        (second, third, kept) = (key, item, Some(item));
+        value
+    } else if replaces {
         if !matches!(given.unpack(), V::Str(_) | V::Num(_)) {
             return None;
         }
@@ -566,7 +578,7 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
     // In range, checked above. Not `[]`: a panic is a call.
     let (held, frame) = vm.regs.get_mut(at..new_top)?.split_first_chunk_mut::<FRAME>()?;
     held[RESULT] = acc;
-    held[ITEM] = next_item;
+    held[ITEM] = kept.unwrap_or(next_item);
     held[INDEX] = at_next;
     let (callee_params, rest) = frame.split_at_mut_checked(params)?;
     if replaces {
@@ -581,8 +593,8 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
             *reg = match i + first {
                 0 => acc,
                 1 => next_item,
-                2 => at_next,
-                3 if !matches!(each, Each::From | Each::GroupBy | Each::MapGroupBy) => target,
+                2 => second,
+                3 if !matches!(each, Each::From | Each::GroupBy | Each::MapGroupBy) => third,
                 _ => Val::UNDEFINED,
             };
         }
@@ -2234,6 +2246,8 @@ each_handlers! {
     op_each_group_by false Each::GroupBy as usize;
     op_each_map_group_by false Each::MapGroupBy as usize;
     op_each_replace false Each::Replace as usize;
+    op_each_map_visit false Each::MapVisit as usize;
+    op_each_set_visit false Each::SetVisit as usize;
     op_each_other false usize::MAX;
     op_each_back true usize::MAX;
 }
@@ -2285,7 +2299,7 @@ handler! {
                 }
             }
             Ok(crate::EachStep::Done(value)) => {
-                if each.is_iter() || each.is_group_by() {
+                if each.guarded() {
                     cx.vm.handlers.pop();
                 }
                 // Returns from the loop's frame, as `return` does.
@@ -2302,7 +2316,7 @@ handler! {
             }
             Err(error) => {
                 // The loop's own handler is not for what the loop throws itself.
-                if each.is_iter() || each.is_group_by() {
+                if each.guarded() {
                     cx.vm.handlers.pop();
                 }
                 fail!(error)
@@ -4797,6 +4811,8 @@ handlers! {
             Each::Reduce => slow!(op_each_reduce),
             Each::GroupBy => slow!(op_each_group_by),
             Each::MapGroupBy => slow!(op_each_map_group_by),
+            Each::MapVisit => slow!(op_each_map_visit),
+            Each::SetVisit => slow!(op_each_set_visit),
             each if each.is_iter() => slow!(op_each_next_slow),
             each if each.replaces() => slow!(op_each_replace),
             each if each.backwards() => slow!(op_each_back),

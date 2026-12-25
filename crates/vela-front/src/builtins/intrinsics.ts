@@ -376,5 +376,7 @@ const directFunctions: unknown[] = [
   proxyMethod,
   TypedArray.prototype.subarray,
   String.prototype.substring,
+  Map.prototype.forEach,
+  Set.prototype.forEach,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

@@ -324,10 +324,13 @@ pub(crate) enum Each {
     IterFind,
     /// Synthetic stack-trace frame for `JSON.stringify` with a replacer function.
     JsonStringify,
+    /// `forEach` of a `Map` and a `Set`, over the entries of its store.
+    MapVisit,
+    SetVisit,
 }
 
 impl Each {
-    pub(crate) const ALL: [Each; 27] = [
+    pub(crate) const ALL: [Each; 29] = [
         Each::Map,
         Each::Visit,
         Each::Filter,
@@ -355,11 +358,27 @@ impl Each {
         Each::IterEvery,
         Each::IterFind,
         Each::JsonStringify,
+        Each::MapVisit,
+        Each::SetVisit,
     ];
 
     /// Whether it is `Object.groupBy` or `Map.groupBy`.
     pub(crate) const fn is_group_by(self) -> bool {
         matches!(self, Each::GroupBy | Each::MapGroupBy)
+    }
+
+    /// Elements per entry of the store it goes over, when that is a collection's.
+    pub(crate) const fn stride(self) -> Option<u32> {
+        match self {
+            Each::MapVisit => Some(2),
+            Each::SetVisit => Some(1),
+            _ => None,
+        }
+    }
+
+    /// Whether a handler of its own sees what its function throws.
+    pub(crate) const fn guarded(self) -> bool {
+        self.is_iter() || self.is_group_by() || self.stride().is_some()
     }
 
     /// Whether it walks an iterator helper chain (`Iterator.prototype.*`).
@@ -440,12 +459,14 @@ impl Each {
             Each::IterEvery => "Iterator.every",
             Each::IterFind => "Iterator.find",
             Each::JsonStringify => "JSON.stringify",
+            Each::MapVisit => "Map.forEach",
+            Each::SetVisit => "Set.forEach",
         }
     }
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 294] = [
+const ALL: [Direct; 296] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -726,6 +747,8 @@ const ALL: [Direct; 294] = [
     Direct::CallProxy,
     Direct::TypedSubarray,
     Direct::Substring,
+    Direct::Each(Each::MapVisit),
+    Direct::Each(Each::SetVisit),
     Direct::GetProxyDetails,
     Direct::GetOwnNonIndexProperties,
     Direct::HasSlot(ARGUMENTS_TAG as u8),
@@ -785,7 +808,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     240 241 242 243 244 245 246 247 248 249 250 251 252 253 254
     255 256 257 258 259 260 261
     262 263 264 265 266 267 268 269 270 271 272 273 274 275 276 277 278
-    279 280 281 282 283 284 285 286 287 288 289 290 291 292 293
+    279 280 281 282 283 284 285 286 287 288 289 290 291 292 293 294 295
 );
 
 /// What `codePointAt` gives for `at`, a whole number.

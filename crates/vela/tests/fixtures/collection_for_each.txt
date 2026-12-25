@@ -1,0 +1,47 @@
+1 a true 3 this
+2 b true 3 this
+3 c true 3 this
+x x true 3 true
+y y true 3 true
+undefined undefined undefined
+1a,3c,4d,3again
+1,2,9 1
+1 3000
+xx1 xx2 xx3 xy1 xy2 xy3 yx1 yx2 yx3 yy1 yy2 yy3
+RangeError at 1
+TypeError undefined is not a function
+TypeError number 5 is not a function
+TypeError object is not a function
+TypeError Method Map.prototype.forEach called on incompatible receiver [object Array]
+RangeError at x
+TypeError undefined is not a function
+TypeError number 5 is not a function
+TypeError object is not a function
+TypeError Method Set.prototype.forEach called on incompatible receiver [object Array]
+b,c y
+bound y y Set(1) { 'y' }
+proxy 2 b
+proxy 3 c
+a method 2,4
+a method 5,6
+a built-in 2,1,[object Map],4,3,[object Map]
+a built-in 5,5,[object Set],6,6,[object Set]
+bound #2,#4
+bound #5,#6
+async 2,4
+async 5,6
+generator 
+generator 
+rest 3,3
+rest 3,3
+defaults d,d
+defaults d,d
+arguments 3,3
+arguments 3,3
+class TypeError
+class TypeError
+at visit (collection_for_each.cjs:59:46) | at Map.forEach (<anonymous>) | at where (collection_for_each.cjs:59:13)
+at visit (collection_for_each.cjs:59:46) | at Set.forEach (<anonymous>) | at where (collection_for_each.cjs:59:13)
+RangeError
+50 2450 0,1,2,3,4
+22890

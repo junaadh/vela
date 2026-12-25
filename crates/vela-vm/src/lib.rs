@@ -2829,6 +2829,21 @@ impl Vm {
             return self.iter_begin(program, host, limits, each, target, argc, base, top, ret_pc, dst);
         }
         let arg = |i: usize| if i < argc { self.regs[top + i] } else { Val::UNDEFINED };
+        if let Some(stride) = each.stride() {
+            let (callee, this) = (arg(0), arg(1));
+            if self.function(callee).is_none() {
+                return Ok(None);
+            }
+            if self.frames.len() >= limits.call_depth {
+                return Err(RunError::CallLimit);
+            }
+            let Some(store) = self.heap.pinned_store(program.pool(), target, stride)? else {
+                return Ok(None);
+            };
+            return self.each_start(
+                program, host, limits, each, store, Val::UNDEFINED, target, callee, this, 0, 0, base, top, ret_pc, dst,
+            );
+        }
         // How many elements the loop starts past.
         let mut taken = 0;
         let (target, mut callee, mut second) = if each == Each::From {
@@ -2922,7 +2937,9 @@ impl Vm {
             | Each::IterSome
             | Each::IterEvery
             | Each::IterFind
-            | Each::JsonStringify => return Ok(None),
+            | Each::JsonStringify
+            | Each::MapVisit
+            | Each::SetVisit => return Ok(None),
         };
         self.each_start(program, host, limits, each, target, result, Val::UNDEFINED, callee, this, len, taken, base, top, ret_pc, dst)
     }
@@ -3079,7 +3096,7 @@ impl Vm {
             dst: dst.into(),
             realm: self.current_realm,
         });
-        if each.is_group_by() {
+        if each.guarded() {
             self.handlers.push(Catch {
                 frames: self.frames.len() as u32,
                 base: top as u32,
@@ -3101,8 +3118,11 @@ impl Vm {
             EachStep::Done(value) => Ok(Made::Value(value)),
         });
         if !matches!(step, Ok(Made::Entered { .. })) {
-            if each.is_group_by() {
+            if each.guarded() {
                 self.handlers.pop();
+            }
+            if step.is_err() && each.stride().is_some() {
+                self.heap.unpin_store(target);
             }
             self.frames.pop();
         }
@@ -3232,6 +3252,17 @@ impl Vm {
             }
         }
         let (target, callee) = (reg(self, ARRAY), reg(self, CALLEE));
+        if let Some(stride) = each.stride() {
+            let entry = target.as_array().and_then(|store| self.heap.entry_from(store, stride, (index + 1) as u32));
+            let Some((i, key, value)) = entry else {
+                self.heap.unpin_store(target);
+                return Ok(EachStep::Done(Val::UNDEFINED));
+            };
+            self.regs[at + INDEX] = Val::count(i);
+            let (func, captures) = self.function(callee).ok_or(Fault::NotFunction)?;
+            let argc = self.pass_values(&[value, key, reg(self, ITEM)], at + FRAME);
+            return Ok(EachStep::Call { func, captures, argc });
+        }
         if (each == Each::From || each.is_group_by()) && let V::Array(array) = target.unpack() {
             self.regs[at + LEN] = Val::count(self.heap.array_len(array));
         }
@@ -3829,8 +3860,9 @@ impl Vm {
         }
     }
 
-    /// Handles a throw from `Object.groupBy` or `Map.groupBy`'s callback: closes the
-    /// implicit array iterator if `return` was added mid-loop, then rethrows.
+    /// Handles a throw from the callback of `Object.groupBy` or `Map.groupBy`: closes the
+    /// implicit array iterator if `return` was added mid-loop, then rethrows. And of a
+    /// collection's `forEach`, whose store is let go.
     pub(crate) fn group_catch(
         &mut self,
         program: &Program,
@@ -3839,6 +3871,8 @@ impl Vm {
         at: usize,
     ) -> Result<(usize, usize, usize), RunError> {
         let err = self.regs[at + each_reg::GIVEN];
+        // Nothing for the array of a `groupBy`, which is no store.
+        self.heap.unpin_store(self.regs[at + each_reg::ARRAY]);
         self.close_group_iterator(program, host, limits, at);
         self.frames.pop();
         self.restore_realm();
@@ -8722,7 +8756,7 @@ impl Vm {
                     let given = r!(each_reg::GIVEN);
                     let step = self.each_next(program, host, limits, each, base, Some(given));
                     // An iterator's or groupBy's loop is over, or threw: its own handler is not for that.
-                    if (each.is_iter() || each.is_group_by()) && !matches!(step, Ok(EachStep::Call { .. })) {
+                    if each.guarded() && !matches!(step, Ok(EachStep::Call { .. })) {
                         self.handlers.pop();
                     }
                     match step? {

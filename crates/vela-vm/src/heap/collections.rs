@@ -980,6 +980,38 @@ impl Heap {
         Ok(result)
     }
 
+    /// The first live entry at or after `from` of array `index`, a store of `stride`
+    /// elements an entry: its position, key and value.
+    #[inline(always)]
+    pub(crate) fn entry_from(&self, index: u32, stride: u32, from: u32) -> Option<(u32, Val, Val)> {
+        let elements = self.elements(index);
+        let mut at = from;
+        loop {
+            let first = at as usize * stride as usize;
+            let key = *elements.get(first)?;
+            if key != Val::HOLE {
+                return Some((at, key, *elements.get(first + stride as usize - 1)?));
+            }
+            at += 1;
+        }
+    }
+
+    /// The store of `target`, a `Map` or, of `stride` 1, a `Set`: pinned, for a loop over it.
+    pub(crate) fn pinned_store(&mut self, pool: Pool<'_>, target: Val, stride: u32) -> Result<Option<Val>, RunError> {
+        let Some(store) = self.store_of(pool, target, if stride == 2 { MAP_STORE } else { SET_STORE })? else {
+            return Ok(None);
+        };
+        self.collection_pin(store, Val::num(1.0))?;
+        Ok(Some(store))
+    }
+
+    /// A loop over `store` is over. Nothing when it is not a store.
+    pub(crate) fn unpin_store(&mut self, store: Val) {
+        if let Ok((_, record)) = self.store(store) {
+            self.unpin(record);
+        }
+    }
+
     /// An array of the live items of `store` from position `from`, as an iterator of `kind`
     /// gives them, at most `limit` of them. The position after the last item given, or `-1`
     /// when the store ended.
