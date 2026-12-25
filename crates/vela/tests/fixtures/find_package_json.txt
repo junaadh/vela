@@ -1,0 +1,46 @@
+none throws TypeError ERR_MISSING_ARGS The "specifier" argument must be specified
+base object throws TypeError ERR_INVALID_ARG_TYPE The "base" argument must be of type string. Received null
+base object throws TypeError ERR_INVALID_ARG_TYPE The "base" argument must be of type string. Received an instance of Object
+base object throws TypeError ERR_INVALID_ARG_TYPE The "base" argument must be of type string. Received an instance of Array
+base symbol throws TypeError ERR_INVALID_ARG_TYPE The "base" argument must be of type string. Received type symbol (Symbol())
+base number throws TypeError ERR_INVALID_ARG_TYPE The "base" argument must be of type string. Received type number (1)
+base boolean throws TypeError ERR_INVALID_ARG_TYPE The "base" argument must be of type string. Received type boolean (true)
+symbol throws TypeError ERR_INVALID_ARG_TYPE The "specifier" argument must be of type string. Received type symbol (Symbol(s))
+"plain" ROOT/node_modules/plain/package.json
+"plain/lib" ROOT/node_modules/plain/package.json
+"plain/not/there" ROOT/node_modules/plain/package.json
+"@s/p" ROOT/node_modules/@s/p/package.json
+"@s/p/x" ROOT/node_modules/@s/p/package.json
+"@s" throws TypeError ERR_INVALID_MODULE_SPECIFIER Invalid module "@s" is not a valid package name imported from ROOT/a.js
+".hidden" throws TypeError ERR_INVALID_MODULE_SPECIFIER Invalid module ".hidden" is not a valid package name imported from ROOT/a.js
+"a%b" throws TypeError ERR_INVALID_MODULE_SPECIFIER Invalid module "a%b" is not a valid package name imported from ROOT/a.js
+"self" ROOT/package.json
+"nope" throws Error ERR_MODULE_NOT_FOUND Cannot find package 'nope' imported from ROOT/a.js
+"bare" ROOT/node_modules/bare/package.json
+"fs" throws Error ERR_MODULE_NOT_FOUND Cannot find package 'fs' imported from ROOT/a.js
+"." ROOT/package.json
+"./" ROOT/package.json
+"./a.js" ROOT/package.json
+"./sub" ROOT/package.json
+"./sub/" ROOT/sub/package.json
+"./sub/c.js" ROOT/sub/package.json
+"./sub/deep" ROOT/sub/package.json
+"./sub/deep/d.js" ROOT/sub/package.json
+"./nope.js" throws Error ERR_MODULE_NOT_FOUND Cannot find module 'ROOT/nope.js' imported from ROOT/a.js
+"./node_modules/bare/index.js" ROOT/node_modules/bare/index.js
+"node:fs" throws TypeError ERR_INVALID_URL_SCHEME The URL must be of scheme file
+"http://a/b" throws TypeError ERR_INVALID_URL_SCHEME The URL must be of scheme file
+path ROOT/sub/package.json
+URL ROOT/package.json
+nearer ROOT/sub/node_modules/plain/package.json
+no base throws TypeError ERR_INVALID_URL Invalid URL
+no base, relative throws TypeError ERR_UNSUPPORTED_RESOLVE_REQUEST Failed to resolve module specifier "./x" from "data:": Invalid relative URL or base scheme is not hierarchical.
+no URL throws TypeError ERR_INVALID_URL Invalid URL
+http base throws TypeError ERR_INVALID_URL Invalid URL
+--require ROOT/patch.cjs ROOT/a.js 0 patched 1 true
+main true 2 
+--require ROOT/patch.cjs ROOT/b.mjs 0 patched 1 true
+module true 
+--import file://ROOT/patch.cjs ROOT/a.js 0 main true 2 
+ROOT/own.cjs ROOT/a.js 0 main true 2 
+ROOT/own.cjs ROOT/nope.js 1  Error: Cannot find module 'ROOT/nope.js'

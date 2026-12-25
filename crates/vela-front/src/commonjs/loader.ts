@@ -196,6 +196,8 @@ export class Module {
   children: Module[];
   declare paths: string[];
 
+  /** `node:module`'s, once that is loaded. */
+  declare static runMain?: (main?: string) => void;
   static _cache = cache;
   static _extensions = extensions;
   static _nodeModulePaths = nodeModulePaths;
@@ -435,10 +437,22 @@ function loadFile(request: string, parent: Module | null | undefined, isMain: bo
 
 /** Runs the program's main file, after what is loaded before it. `imported`: by the loader of
  * ES modules, as Node does after an `--import`. A promise when it is one. */
-export function runMain(filename: string, imported: boolean): Promise<unknown> | undefined {
-  if (imported) return hosted().importMain(filename);
-  Module._load(filename, null, true);
+export function runMain(filename: string, imported: boolean, replaced: boolean): Promise<unknown> | undefined {
+  if (imported) importedEntry = filename;
+  // What `--require` loads may have put its own in the place of `Module.runMain`: what
+  // `--import` does comes too late in Node.
+  if (replaced && Module.runMain !== undefined) Module.runMain(filename);
+  else runFile(filename);
   return mainImport;
+}
+
+/** The main file, when the loader of ES modules has it. */
+let importedEntry: string | undefined;
+
+/** Node's `Module.runMain`. */
+export function runFile(filename: string): void {
+  if (filename === importedEntry) mainImport = hosted().importMain(filename);
+  else Module._load(filename, null, true);
 }
 
 /** Runs the ES module `source` that the command line gives, after what is loaded before it. */

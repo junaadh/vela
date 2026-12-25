@@ -2980,3 +2980,9 @@ fn wasm_files_are_modules() {
 fn import_meta_resolve_is_nodes() {
     file_agrees("import_meta_resolve.mjs", include_str!("fixtures/import_meta_resolve.txt"));
 }
+
+/// `module.findPackageJSON` and `module.runMain`. The expected output is Node's.
+#[test]
+fn packages_are_found_and_main_can_be_replaced() {
+    fixture_agrees("find_package_json", include_str!("fixtures/find_package_json.txt"));
+}

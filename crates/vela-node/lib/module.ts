@@ -3,7 +3,7 @@
 // Where the compiler sees `createRequire(import.meta.url)` it links what the result is
 // called with; any other use finds modules when it runs.
 
-import { createRequire as createRequireAt, Module, type Require } from 'node:internal/modules/cjs/loader';
+import { createRequire as createRequireAt, Module, runFile, type Require } from 'node:internal/modules/cjs/loader';
 import { BuiltinModule } from 'node:internal/bootstrap/realm';
 
 const {
@@ -73,9 +73,18 @@ function register(specifier: string | URL, parentURL: string | URL | RegisterOpt
   start(specifier, parentURL, options);
 }
 
-const NodeModule = ObjectAssign(Module, { builtinModules, isBuiltin, createRequire, constants, enableCompileCache, flushCompileCache, getCompileCacheDir, SourceMap, getSourceMapsSupport, setSourceMapsSupport, findSourceMap, register, registerHooks, Module });
+function findPackageJSON(specifier: string | URL, base: string | URL = 'data:'): string | undefined {
+  const { findPackageJSON: find } = require('node:internal/modules/package_json_reader') as typeof import('node:internal/modules/package_json_reader');
+  return arguments.length === 0 ? (find as () => string | undefined)() : find(specifier, base);
+}
+
+function runMain(main = process.argv[1]): void {
+  runFile(main);
+}
+
+const NodeModule = ObjectAssign(Module, { builtinModules, isBuiltin, createRequire, constants, enableCompileCache, flushCompileCache, getCompileCacheDir, SourceMap, getSourceMapsSupport, setSourceMapsSupport, findSourceMap, register, registerHooks, runMain, findPackageJSON, Module });
 
 // Vela: Node's ES module facade for a built-in, written out: `module.exports` as the
 // default and `"module.exports"` export, and each of its properties by name.
 export default NodeModule;
-export { NodeModule as 'module.exports', NodeModule as Module, builtinModules, isBuiltin, createRequire, constants, enableCompileCache, flushCompileCache, getCompileCacheDir, SourceMap, getSourceMapsSupport, setSourceMapsSupport, findSourceMap, register, registerHooks };
+export { NodeModule as 'module.exports', NodeModule as Module, builtinModules, isBuiltin, createRequire, constants, enableCompileCache, flushCompileCache, getCompileCacheDir, SourceMap, getSourceMapsSupport, setSourceMapsSupport, findSourceMap, register, registerHooks, runMain, findPackageJSON };

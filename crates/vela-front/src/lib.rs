@@ -3320,9 +3320,10 @@ impl Compiler<'_> {
         self.keeping = None;
         let imported = !loader.import.is_empty() || loader.hooks || exists && modules::kind(&path) == modules::Kind::Module;
         let text = format!(
-            "import {{ runMain }} from {};\nconst running = runMain({}, {imported});\nif (running !== undefined) await running;\n",
+            "import {{ runMain }} from {};\nconst running = runMain({}, {imported}, {});\nif (running !== undefined) await running;\n",
             modules::quote(commonjs::RUNTIME_SPECIFIER),
             modules::quote(&path.display().to_string()),
+            loader.import.is_empty(),
         );
         self.add_main(&path, text, base).map(Some)
     }

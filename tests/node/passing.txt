@@ -1092,6 +1092,7 @@ test/parallel/test-filehandle-autoclose.mjs
 test/parallel/test-filehandle-close.js
 test/parallel/test-filehandle-readablestream.js
 test/parallel/test-finalization-registry-shutdown.js
+test/parallel/test-find-package-json.js
 test/parallel/test-fixed-queue.js
 test/parallel/test-force-repl-with-eval.js
 test/parallel/test-force-repl.js
@@ -2286,6 +2287,7 @@ test/parallel/test-module-loading-error.js
 test/parallel/test-module-main-extension-lookup.js
 test/parallel/test-module-nodemodulepaths.js
 test/parallel/test-module-relative-lookup.js
+test/parallel/test-module-run-main-monkey-patch.js
 test/parallel/test-module-setsourcemapssupport.js
 test/parallel/test-module-symlinked-peer-modules.js
 test/parallel/test-navigator.js
