@@ -345,7 +345,7 @@ impl Line<'_> {
             GetCell { dst, slot } | GetCellGet { dst, slot } | GetCellInc { dst, slot } => op("get.cell", format!("r{dst}, l{slot}")),
             InitGlobal { src, cell } => op("init.global", format!("g{cell}, r{src}")),
             SetGlobal { src, cell } => op("set.global", format!("g{cell}, r{src}")),
-            GetGlobal { dst, cell } => op("get.global", format!("r{dst}, g{cell}")),
+            GetGlobal { dst, cell } | GetGlobalIndex { dst, cell } | GetGlobalProp { dst, cell } => op("get.global", format!("r{dst}, g{cell}")),
 
             // calls: an operand list
             // Each list leads with what it calls: `[head, len, items...]`.

@@ -152,6 +152,11 @@ pub(crate) enum Insn {
     InitGlobal { src: u16, cell: u32 },
     SetGlobal { src: u16, cell: u32 },
     GetGlobal { dst: u16, cell: u32 },
+    /// A `GetGlobal` with a `GetIndex` under it right after, which stays as it is, as with
+    /// `GetPropGet`: the handler does both when the global is a symbol (see `fused_globals`).
+    GetGlobalIndex { dst: u16, cell: u32 },
+    /// The same with a `GetProp` of it.
+    GetGlobalProp { dst: u16, cell: u32 },
     /// `caps`: `[func, len, slots...]`, each slot holding a cell the closure captures.
     Closure { dst: u16, caps: u32 },
     /// `args`: `[func, len, slots...]`.
@@ -312,6 +317,7 @@ impl Insn {
         match self {
             Insn::GetPropGet { dst, site } | Insn::GetPropBranch { dst, site } => Insn::GetProp { dst, site },
             Insn::GetCellGet { dst, slot } | Insn::GetCellInc { dst, slot } => Insn::GetCell { dst, slot },
+            Insn::GetGlobalIndex { dst, cell } | Insn::GetGlobalProp { dst, cell } => Insn::GetGlobal { dst, cell },
             Insn::IntTest { dst, imm, .. } | Insn::IntJump { dst, imm, .. } => Insn::Int { dst, value: imm.into() },
             other => other,
         }
@@ -418,6 +424,8 @@ impl Insn {
             | GetCellGet { dst, .. }
             | GetCellInc { dst, .. }
             | GetGlobal { dst, .. }
+            | GetGlobalIndex { dst, .. }
+            | GetGlobalProp { dst, .. }
             | Closure { dst, .. }
             | Call { dst, .. }
             | CallValue { dst, .. }
@@ -1651,6 +1659,8 @@ impl Shift {
                 | InitGlobal { cell: _, .. }
                 | SetGlobal { cell: _, .. }
                 | GetGlobal { cell: _, .. }
+                | GetGlobalIndex { cell: _, .. }
+                | GetGlobalProp { cell: _, .. }
                 | GetProp { site: _, .. }
                 | GetPropGet { site: _, .. }
                 | GetPropBranch { site: _, .. }
@@ -2100,6 +2110,7 @@ impl<'a> FunctionLowering<'a> {
         fused_news(&mut self.out.code, &self.out.operands, entry as usize);
         fused_gets(&mut self.out.code, entry as usize);
         fused_cells(&mut self.out.code, entry as usize);
+        fused_globals(&mut self.out.code, &self.out.sites, entry as usize);
         fused_tests(&mut self.out.code, entry as usize);
         initializer(self.out, entry as usize, self.function.blocks[0].params.len());
         let info = FuncInfo {
@@ -3203,6 +3214,21 @@ fn fused_cells(code: &mut [Insn], entry: usize) {
                 {
                     code[at] = Insn::GetCellInc { dst, slot };
                 }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Marks each `GetGlobal` whose value is the key of a `GetIndex` right after it
+/// (`state[kState]`), or the object of a `GetProp`.
+fn fused_globals(code: &mut [Insn], sites: &[Site], entry: usize) {
+    for at in entry..code.len().saturating_sub(1) {
+        let Insn::GetGlobal { dst, cell } = code[at] else { continue };
+        match code[at + 1].plain() {
+            Insn::GetIndex { key, obj, .. } if key == dst && obj != dst => code[at] = Insn::GetGlobalIndex { dst, cell },
+            Insn::GetProp { site, .. } if sites.get(site as usize).is_some_and(|site| site.obj == dst) => {
+                code[at] = Insn::GetGlobalProp { dst, cell };
             }
             _ => {}
         }

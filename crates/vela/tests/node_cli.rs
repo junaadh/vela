@@ -2620,3 +2620,10 @@ fn the_permission_model_refuses_what_nodes_does() {
 fn the_flags_of_the_permission_model_grant_what_nodes_do() {
     fixture_agrees("permission_flags", include_str!("fixtures/permission_flags.txt"));
 }
+
+/// `object[symbol]` and `object.name` where the symbol or the object is a module's own name.
+/// The expected output is Node's.
+#[test]
+fn module_names_are_read_with_the_access_after_them() {
+    fixture_agrees("module_symbols", include_str!("fixtures/module_symbols.txt"));
+}

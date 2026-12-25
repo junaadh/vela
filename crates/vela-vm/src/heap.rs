@@ -6895,17 +6895,19 @@ impl Heap {
 
     /// Where object `target` has private member `name`, or would add it (`holder` is then
     /// `ABSENT`), if an access of its structure met it lately. In the cache all sites share:
-    /// nothing else asks it for a private name. No calls.
+    /// nothing else asks it for a private name. Another symbol's own property is found the
+    /// same way. No calls.
     #[inline(always)]
     fn private_ic(&self, target: Val, name: Val) -> Option<Ic> {
         let V::Symbol(id) = name.unpack() else { return None };
         self.shared.get(self.objects.get(target.as_object()?)?.shape, self.symbols.get(id as usize)?.1)
     }
 
-    /// `target.#x` of a field or a method, if `private_ic` has it.
+    /// `target.#x` of a field or a method, or `target[symbol]` of an own data property, if
+    /// the cache all sites share has it.
     #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
     #[inline(always)]
-    pub(crate) fn private_get_cached(&self, target: Val, name: Val) -> Option<Val> {
+    pub(crate) fn symbol_cached(&self, target: Val, name: Val) -> Option<Val> {
         self.own_cached(target, self.private_ic(target, name)?)
     }
 

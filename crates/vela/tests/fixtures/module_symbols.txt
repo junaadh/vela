@@ -1,0 +1,33 @@
+own 1
+changed 2
+another structure 3
+inherited inherited
+inherited, changed inherited, changed
+getter getter true
+absent undefined
+array on an array
+function on a function
+string undefined
+undefined TypeError: Cannot read properties of undefined (reading 'Symbol(kState)')
+null TypeError: Cannot read properties of null (reading 'Symbol(kState)')
+proxy Symbol(kState)
+proxy of nothing 2
+deleted undefined
+again again
+key state
+another symbol other
+a number one
+a number, of an array one
+a string by name
+an object by name
+table 1
+table, changed changed
+table, deleted undefined
+table, accessor accessor
+another holder second
+a string undefined
+no holder TypeError: Cannot read properties of undefined (reading 'a')
+object before its declaration ReferenceError: Cannot access 'late' before initialization
+key before its declaration ReferenceError: Cannot access 'kLate' before initialization
+object after it late
+key after it other

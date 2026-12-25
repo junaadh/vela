@@ -3559,7 +3559,7 @@ handlers! {
     }
 
     PrivateGet { dst, obj, key } => fn op_private_get(code, pc, cx) {
-        let Some(value) = cx.vm.heap.private_get_cached(r!(obj), r!(key)) else { slow!(op_private_get_slow) };
+        let Some(value) = cx.vm.heap.symbol_cached(r!(obj), r!(key)) else { slow!(op_private_get_slow) };
         w!(dst, value);
         next!(pc + 1)
     }
@@ -4173,6 +4173,50 @@ handlers! {
         }
         let value = *entry;
         w!(dst, value);
+        next!(pc + 1)
+    }
+
+    /// It and the read under it. Any key but a symbol, and what is no own property where the
+    /// cache all sites share says, is left to the `GetIndex`.
+    GetGlobalIndex { dst, cell } => fn op_get_global_index(code, pc, cx) {
+        check!(dst);
+        let Some(entry) = heap!().cell_mut(cell) else {
+            fail!(RunError::Fault(Fault::GlobalRange))
+        };
+        if *entry == Val::UNINIT {
+            fail!(RunError::Fault(Fault::GlobalUnset));
+        }
+        let key = *entry;
+        w!(dst, key);
+        if let Some(Insn::GetIndex { dst, obj, .. }) = code.get(pc + 1).map(std::cell::Cell::get)
+            && let Some(value) = cx.vm.heap.symbol_cached(r!(obj), key)
+        {
+            check!(dst);
+            w!(dst, value);
+            next!(pc + 2)
+        }
+        next!(pc + 1)
+    }
+
+    /// It and the property read of it, when that is its own and where the site's cache says.
+    GetGlobalProp { dst, cell } => fn op_get_global_prop(code, pc, cx) {
+        check!(dst);
+        let Some(entry) = heap!().cell_mut(cell) else {
+            fail!(RunError::Fault(Fault::GlobalRange))
+        };
+        if *entry == Val::UNINIT {
+            fail!(RunError::Fault(Fault::GlobalUnset));
+        }
+        let target = *entry;
+        w!(dst, target);
+        if let Some(Insn::GetProp { dst, site } | Insn::GetPropGet { dst, site } | Insn::GetPropBranch { dst, site }) = code.get(pc + 1).map(std::cell::Cell::get)
+            && let Some(&s) = cx.vm.sites.get(site as usize)
+            && let Some(value) = cx.vm.heap.own_cached(target, s.ic)
+        {
+            check!(dst);
+            w!(dst, value);
+            next!(pc + 2)
+        }
         next!(pc + 1)
     }
 

@@ -9059,7 +9059,7 @@ impl Vm {
                     }
                     *entry = value;
                 }
-                Insn::GetGlobal { dst, cell } => {
+                Insn::GetGlobal { dst, cell } | Insn::GetGlobalIndex { dst, cell } | Insn::GetGlobalProp { dst, cell } => {
                     let value = match self.heap.cell_mut(cell) {
                         Some(value) if *value == Val::UNINIT => {
                             return Err(RunError::Fault(Fault::GlobalUnset));
