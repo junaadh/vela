@@ -58,6 +58,7 @@ import {
 
 const {
   ArrayIsArray,
+  ArrayPrototypeEvery,
   ArrayPrototypeFilter,
   ArrayPrototypeFind,
   ArrayPrototypeForEach,
@@ -168,11 +169,12 @@ function createTestFileList(patterns: string[] | undefined, cwd: string): string
   }
   const glob = new Glob(patterns, {
     cwd,
-    exclude: (name) => name === 'node_modules',
+    exclude: (name: string) => name === 'node_modules',
   });
   const results = glob.globSync() as string[];
 
-  if (hasUserSuppliedPattern && results.length === 0 && !glob.hasMagic()) {
+  if (hasUserSuppliedPattern && results.length === 0 &&
+      ArrayPrototypeEvery(glob.matchers, (matcher) => !matcher.hasMagic())) {
     console.error(`Could not find '${ArrayPrototypeJoin(patterns, ', ')}'`);
     process.exit(kGenericUserError);
   }

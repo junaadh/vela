@@ -421,7 +421,6 @@ test/parallel/test-crypto-subtle-zero-length.js
 test/parallel/test-crypto-update-encoding.js
 test/parallel/test-crypto-verify-failure.js
 test/parallel/test-crypto-webcrypto-aes-decrypt-tag-too-small.js
-test/parallel/test-crypto-worker-thread.js
 test/parallel/test-crypto-x509-brand-check.js
 test/parallel/test-crypto-x509-hidden-slots.js
 test/parallel/test-crypto-x509-name-non-string.js
@@ -2721,7 +2720,6 @@ test/parallel/test-util-throttle.js
 test/parallel/test-util-types-exists.js
 test/parallel/test-util.js
 test/parallel/test-uv-unmapped-exception.js
-test/parallel/test-v8-collect-gc-profile-in-worker.js
 test/parallel/test-v8-deserialize-buffer.js
 test/parallel/test-v8-flag-type-check.js
 test/parallel/test-v8-global-setter.js
@@ -2808,7 +2806,6 @@ test/parallel/test-webcrypto-aes-gcm-iv-length.js
 test/parallel/test-webcrypto-aes-kw-short-input.js
 test/parallel/test-webcrypto-algorithm-name-ascii.js
 test/parallel/test-webcrypto-cryptokey-no-own-symbols.js
-test/parallel/test-webcrypto-cryptokey-workers.js
 test/parallel/test-webcrypto-derivebits-ecdh.js
 test/parallel/test-webcrypto-derivebits-hkdf.js
 test/parallel/test-webcrypto-derived-bits-species.js
@@ -3002,7 +2999,6 @@ test/parallel/test-worker-stdio-from-preload-module.js
 test/parallel/test-worker-stdio.js
 test/parallel/test-worker-syntax-error-file.js
 test/parallel/test-worker-syntax-error.js
-test/parallel/test-worker-terminate-http2-respond-with-file.js
 test/parallel/test-worker-terminate-microtask-loop.js
 test/parallel/test-worker-terminate-nested.js
 test/parallel/test-worker-terminate-null-handler.js

@@ -18,7 +18,6 @@ import { cpuUsage, exit, hrtime, hrtimeBigInt, kill, kNoFailure, memoryUsage, re
 import { startListeningIfSignal, stopListeningIfSignal } from 'node:internal/process/signal';
 import { getStderr, getStdout, type StdioStream } from 'node:internal/process/stdio';
 import { setHost as setLoaderHost } from 'node:internal/modules/cjs/loader';
-import { BuiltinModule } from 'node:internal/bootstrap/realm';
 import { emitWarning, onWarning } from 'node:internal/process/warning';
 import { parseFileMode, validateInteger, validateString } from 'node:internal/validators';
 import { markBootstrapComplete } from 'vela:node/performance';

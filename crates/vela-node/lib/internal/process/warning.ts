@@ -77,7 +77,11 @@ function doEmitWarning(warning: ProcessWarning): void {
 }
 
 function onWarning(warning: unknown): void {
-  disabled ??= new SafeSet(getOptionValue('--disable-warning') as string[]);
+  if (!disabled) {
+    disabled = new SafeSet();
+    const values = getOptionValue('--disable-warning') as string[];
+    for (let i = 0; i < values.length; i++) disabled.add(values[i]);
+  }
   const named = warning as { code?: string; name?: string } | undefined;
   if ((named?.code && disabled.has(named.code)) || (named?.name && disabled.has(named.name))) return;
 

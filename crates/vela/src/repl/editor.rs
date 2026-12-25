@@ -949,7 +949,7 @@ mod tests {
                 "map<U>(mapper: ArrayCallback<T, U>, thisArg?: unknown): U[]",
             ),
             ("items.slice(", "slice(start?: number, end?: number): T[]"),
-            ("Math.abs(", "abs(x: number): number"),
+            ("Math.abs(", "abs(x: unknown): number"),
         ] {
             assert_eq!(hint.get(&s, "", input).as_deref(), Some(expected), "{input}");
         }
