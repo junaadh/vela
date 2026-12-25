@@ -268,6 +268,10 @@
 "var a," Unexpected end of input
 "let a," Unexpected end of input
 "const a = 1," Unexpected end of input
+"for (var [a] = 0 in {});" for-in loop variable declaration may not have an initializer.
+"for (var { a: b } = 0 in {});" for-in loop variable declaration may not have an initializer.
+"for (var a = 0 in {});" ok
+"'use strict'; for (var a = 0 in {});" for-in loop variable declaration may not have an initializer.
 SyntaxError: Unexpected token ';'|    at new Function (<anonymous>)
 /private/bad.js:2
 var b = ;
@@ -294,3 +298,8 @@ SyntaxError: Unexpected identifier 'x'
 
 
 SyntaxError: Unexpected end of input
+/private/bad.js:1
+for (var [ab, c]  = f(1) in {});
+               ^^^^^^^^^
+
+SyntaxError: for-in loop variable declaration may not have an initializer.

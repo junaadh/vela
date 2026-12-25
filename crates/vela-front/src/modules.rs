@@ -1756,7 +1756,18 @@ impl swc_ecma_visit::Visit for EarlyErrors {
         statement.visit_children_with(self);
     }
     fn visit_for_in_stmt(&mut self, statement: &ast::ForInStmt) {
+        use swc_common::{BytePos, Spanned};
         use swc_ecma_visit::VisitWith;
+        // Annex B.3.5 lets only a sloppy `var` of one name have a value. The parser refuses
+        // the strict one, and takes a pattern.
+        if let ast::ForHead::VarDecl(declared) = &statement.left
+            && let [ast::VarDeclarator { name, init: Some(value), .. }] = &declared.decls[..]
+            && !matches!(name, ast::Pat::Ident(_))
+        {
+            // V8 starts at the pattern's last character.
+            let start = name.span().hi - BytePos(1);
+            self.fail(value.span().with_lo(start), "for-in loop variable declaration may not have an initializer.");
+        }
         self.body(&statement.body);
         statement.visit_children_with(self);
     }

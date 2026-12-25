@@ -274,6 +274,10 @@ const cases = [
   "var a,",
   "let a,",
   "const a = 1,",
+  "for (var [a] = 0 in {});",
+  "for (var { a: b } = 0 in {});",
+  "for (var a = 0 in {});",
+  "'use strict'; for (var a = 0 in {});",
 ];
 for (const code of cases) {
   let said = 'ok';
@@ -283,7 +287,7 @@ for (const code of cases) {
 try { new Function('a', 'var b = ;'); } catch (e) { console.log(e.stack.split('\n').slice(0, 2).join('|')); }
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vela-syntax-'));
 const bad = path.join(directory, 'bad.js');
-for (const text of ['let a = 1;\nvar b = ;\n', '\tfoo bar', 'f(a', 'let é = "ü" x', 'if (a) {\n']) {
+for (const text of ['let a = 1;\nvar b = ;\n', '\tfoo bar', 'f(a', 'let é = "ü" x', 'if (a) {\n', 'for (var [ab, c]  = f(1) in {});']) {
   fs.writeFileSync(bad, text);
   try { require(bad); } catch (e) { console.log(e.stack.replaceAll(directory, '').split('\n    at')[0]); }
 }
