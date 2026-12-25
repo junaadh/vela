@@ -11,7 +11,6 @@ import {
   argon2id as hostArgon2id,
   cipherCreate as hostCipherCreate,
   cipherFinal as hostCipherFinal,
-  cipherGetAuthTag as hostCipherGetAuthTag,
   cipherSetAAD as hostCipherSetAAD,
   cipherSetAuthTag as hostCipherSetAuthTag,
   cipherSetAutoPadding as hostCipherSetAutoPadding,
@@ -147,38 +146,34 @@ function concat(a: Uint8Array, b: Uint8Array): ArrayBuffer {
 
 // A new host cipher; `tagLength` in bytes, -1 for none.
 function cipher(name: string, key: Uint8Array, iv: Uint8Array, encrypt: boolean, tagLength: number): number {
-  const { 0: ok, 3: id } = hostCipherCreate(name, key, iv, encrypt, tagLength);
-  if (!ok) throw operationError();
+  const id = hostCipherCreate(name, key, iv, encrypt, tagLength, 0);
+  if (id <= 0) throw operationError();
   return id;
 }
 
 function update(id: number, data: Uint8Array): Uint8Array {
-  return hostBytes(hostCipherUpdate(id, data));
+  const out = hostCipherUpdate(id, data);
+  if (out === undefined) throw operationError();
+  return out;
 }
 
-function final(id: number): Uint8Array {
-  return hostBytes(hostCipherFinal(id));
+/** The end of the output, and the tag. The cipher is gone, whatever comes of it. */
+function finish(id: number): { out: Uint8Array; tag: Uint8Array } {
+  const { 0: error, 1: out, 2: tag } = hostCipherFinal(id);
+  if (error !== 0) throw operationError();
+  return { out, tag };
 }
 
 function aead(encrypt: boolean, name: string, key: Uint8Array, data: Uint8Array, algorithm: Algorithm): ArrayBuffer {
   const tagLength = (algorithm.tagLength ?? 128) / 8;
   if (!encrypt && data.length < tagLength) throw operationError();
   const id = cipher(name, key, algorithm.iv as Uint8Array, encrypt, tagLength);
-  if (algorithm.additionalData !== undefined) {
-    const { 0: ok } = hostCipherSetAAD(id, algorithm.additionalData);
-    if (!ok) throw operationError();
-  }
-  if (encrypt) {
-    const head = update(id, data);
-    const tail = final(id);
-    const { 0: ok, 2: tag } = hostCipherGetAuthTag(id);
-    if (!ok) throw operationError();
-    return concat(new Uint8Array(concat(head, tail)), tag);
-  }
-  const { 0: ok } = hostCipherSetAuthTag(id, part(data, data.length - tagLength));
-  if (!ok) throw operationError();
-  const head = update(id, part(data, 0, data.length - tagLength));
-  return concat(head, final(id));
+  if (algorithm.additionalData !== undefined) hostCipherSetAAD(id, algorithm.additionalData);
+  if (!encrypt) hostCipherSetAuthTag(id, part(data, data.length - tagLength));
+  const head = update(id, encrypt ? data : part(data, 0, data.length - tagLength));
+  // Without the tag, or with a wrong one, nothing comes of a decryption.
+  const { out, tag } = finish(id);
+  return encrypt ? concat(new Uint8Array(concat(head, out)), tag) : concat(head, out);
 }
 
 // CTR whose counter is the low `length` bits of the block: those wrap, the others stay.
@@ -194,7 +189,7 @@ function ctr(encrypt: boolean, name: string, key: Uint8Array, data: Uint8Array, 
   const run = (start: Uint8Array, part: Uint8Array): Uint8Array => {
     const id = cipher(name, key, start, encrypt, -1);
     const head = update(id, part);
-    return new Uint8Array(concat(head, final(id)));
+    return new Uint8Array(concat(head, finish(id).out));
   };
   if (blocks <= left) return run(counter, data).buffer as ArrayBuffer;
   const first = Number(left) * 16;
@@ -210,10 +205,9 @@ function ctr(encrypt: boolean, name: string, key: Uint8Array, data: Uint8Array, 
 // RFC 3394.
 function ecbBlock(key: Uint8Array, block: Uint8Array, encrypt: boolean): Uint8Array {
   const id = cipher(`aes-${key.length * 8}-ecb`, key, new Uint8Array(0), encrypt, -1);
-  const { 0: ok } = hostCipherSetAutoPadding(id, false);
-  if (!ok) throw operationError();
+  hostCipherSetAutoPadding(id, false);
   const head = update(id, block);
-  return new Uint8Array(concat(head, final(id)));
+  return new Uint8Array(concat(head, finish(id).out));
 }
 
 function xorCounter(block: Uint8Array, value: number): void {
@@ -262,7 +256,7 @@ export function cipherRun(encrypt: boolean, key: CryptoKey, data: Uint8Array, al
     case 'AES-CBC': {
       const id = cipher(`aes-${bits}-cbc`, raw, algorithm.iv as Uint8Array, encrypt, -1);
       const head = update(id, data);
-      return concat(head, final(id));
+      return concat(head, finish(id).out);
     }
     case 'AES-GCM':
       return aead(encrypt, `aes-${bits}-gcm`, raw, data, algorithm);

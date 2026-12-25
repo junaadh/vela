@@ -370,6 +370,7 @@ test/parallel/test-console-tty-colors-per-stream.js
 test/parallel/test-console-tty-colors.js
 test/parallel/test-console-with-frozen-intrinsics.js
 test/parallel/test-console.js
+test/parallel/test-crypto-cipherbase-options-fast-path.js
 test/parallel/test-crypto-default-shake-lengths-oneshot.js
 test/parallel/test-crypto-default-shake-lengths.js
 test/parallel/test-crypto-dep0203.js
@@ -384,12 +385,16 @@ test/parallel/test-crypto-dh-modp2.js
 test/parallel/test-crypto-dh-odd-key.js
 test/parallel/test-crypto-dh-padding.js
 test/parallel/test-crypto-dh-shared.js
+test/parallel/test-crypto-dh.js
 test/parallel/test-crypto-domain.js
 test/parallel/test-crypto-domains.js
 test/parallel/test-crypto-ec-jwk-coordinates.js
 test/parallel/test-crypto-ecdh-convert-key.js
 test/parallel/test-crypto-ecdh-setpublickey-deprecation.js
+test/parallel/test-crypto-encoding-validation-error.js
 test/parallel/test-crypto-from-binary.js
+test/parallel/test-crypto-gcm-explicit-short-tag.js
+test/parallel/test-crypto-gcm-implicit-short-tag.js
 test/parallel/test-crypto-hash-stream-error.js
 test/parallel/test-crypto-hash-stream-pipe.js
 test/parallel/test-crypto-hash.js
@@ -1856,6 +1861,7 @@ test/parallel/test-https-agent-sockets-leak.js
 test/parallel/test-https-agent-unref-socket.js
 test/parallel/test-https-agent.js
 test/parallel/test-https-argument-of-creating.js
+test/parallel/test-https-autoselectfamily.js
 test/parallel/test-https-byteswritten.js
 test/parallel/test-https-client-checkServerIdentity.js
 test/parallel/test-https-client-get-url.js

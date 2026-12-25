@@ -3,6 +3,7 @@
 //! The hashes by name (their contexts are in `crypto_digest`), PBKDF2, HKDF, the system's
 //! CSPRNG, constant-time equality and the public-key operations.
 
+use crate::crypto_cipher;
 use crate::crypto_digest::{Hasher, Hmac};
 use crate::crypto_ec::{Curve, PointForm};
 use vela_host::{Registry, Resolver, Typed};
@@ -270,90 +271,66 @@ pub(crate) fn install(registry: &mut Registry) {
         })
         .and_then(|m| {
             m.function("getCiphers", |_: &mut Cx| -> Vec<String> {
-                crate::crypto_cipher::supported_ciphers()
+                crypto_cipher::supported_ciphers()
             })
         })
         .and_then(|m| {
-            m.function("getCipherInfo", |_: &mut Cx, name: String| -> (bool, String, String, f64, f64, f64) {
-                if let Some(spec) = crate::crypto_cipher::lookup_cipher(&name) {
-                    let mode = match spec.mode {
-                        crate::crypto_cipher::CipherMode::Ecb => "ecb",
-                        crate::crypto_cipher::CipherMode::Cbc => "cbc",
-                        crate::crypto_cipher::CipherMode::Ctr => "ctr",
-                        crate::crypto_cipher::CipherMode::Cfb => "cfb",
-                        crate::crypto_cipher::CipherMode::Ofb => "ofb",
-                        crate::crypto_cipher::CipherMode::Gcm => "gcm",
-                        crate::crypto_cipher::CipherMode::ChaCha20Poly1305 => "stream",
-                        crate::crypto_cipher::CipherMode::ChaCha20 => "stream",
-                    };
-                    (true, spec.name.to_string(), mode.to_string(), spec.key_len as f64, spec.iv_len as f64, spec.block_size as f64)
-                } else {
-                    (false, String::new(), String::new(), 0.0, 0.0, 0.0)
-                }
+            // By OpenSSL's number when the name is empty.
+            m.function("getCipherInfo", |_: &mut Cx, name: String, nid: f64| -> Option<(String, String, f64, f64, f64, f64)> {
+                use crypto_cipher::CipherMode as Mode;
+                let spec = if name.is_empty() { crypto_cipher::cipher_of_nid(nid as u32) } else { crypto_cipher::lookup_cipher(&name) }?;
+                let mode = match spec.mode {
+                    Mode::Ecb => "ecb",
+                    Mode::Cbc => "cbc",
+                    Mode::Ctr => "ctr",
+                    Mode::Cfb => "cfb",
+                    Mode::Ofb => "ofb",
+                    Mode::Gcm => "gcm",
+                    Mode::ChaCha20Poly1305 | Mode::ChaCha20 => "stream",
+                };
+                Some((mode.into(), spec.name.into(), f64::from(spec.nid), spec.key_len as f64, spec.block_size as f64, spec.iv_len as f64))
             })
         })
         .and_then(|m| {
+            // The cipher, or the `CipherError` below 0.
             m.function(
                 "cipherCreate",
-                |cx: &mut Cx, alg: String, key: TypedArray<u8>, iv: TypedArray<u8>, encrypt: bool, auth_tag_len: f64| -> Result<(bool, String, String, f64), Throw> {
-                    let key_bytes = cx.slice(key)?;
-                    let iv_bytes = cx.slice(iv)?;
-                    Ok(match crate::crypto_cipher::cipher_create(&alg, key_bytes, iv_bytes, encrypt, auth_tag_len as i32) {
-                        Ok(id) => (true, String::new(), String::new(), f64::from(id)),
-                        Err((code, msg)) => (false, code, msg, 0.0),
+                |cx: &mut Cx, name: String, key: TypedArray<u8>, iv: TypedArray<u8>, encrypt: bool, tag_len: f64, options: f64| -> Result<f64, Throw> {
+                    let tag_len = (tag_len >= 0.0).then_some(tag_len as usize);
+                    Ok(match crypto_cipher::cipher_create(&name, cx.slice(key)?, cx.slice(iv)?, encrypt, tag_len, options as u32) {
+                        Ok(id) => f64::from(id),
+                        Err(error) => -f64::from(error as u32),
                     })
                 },
             )
         })
+        .and_then(|m| m.function("cipherFree", |_: &mut Cx, id: f64| crypto_cipher::cipher_free(id as u32)))
         .and_then(|m| {
-            m.function("cipherUpdate", |cx: &mut Cx, id: f64, data: TypedArray<u8>| -> Result<(bool, String, Typed<u8>), Throw> {
-                let bytes = cx.slice(data)?;
-                Ok(match crate::crypto_cipher::cipher_update(id as u32, bytes) {
-                    Ok(out) => (true, String::new(), Typed(out)),
-                    Err(e) => (false, e, Typed(Vec::new())),
-                })
+            m.function("cipherUpdate", |cx: &mut Cx, id: f64, data: TypedArray<u8>| -> Result<Option<Typed<u8>>, Throw> {
+                Ok(crypto_cipher::cipher_update(id as u32, cx.slice(data)?).ok().map(Typed))
             })
         })
         .and_then(|m| {
-            m.function("cipherFinal", |_: &mut Cx, id: f64| -> (bool, String, Typed<u8>) {
-                match crate::crypto_cipher::cipher_final(id as u32) {
-                    Ok(out) => (true, String::new(), Typed(out)),
-                    Err(e) => (false, e, Typed(Vec::new())),
+            m.function("cipherFinal", |_: &mut Cx, id: f64| -> (f64, Typed<u8>, Typed<u8>) {
+                match crypto_cipher::cipher_final(id as u32) {
+                    Ok((out, tag)) => (0.0, Typed(out), Typed(tag)),
+                    Err(error) => (f64::from(error as u32), Typed(Vec::new()), Typed(Vec::new())),
                 }
             })
         })
         .and_then(|m| {
-            m.function("cipherSetAutoPadding", |_: &mut Cx, id: f64, auto_pad: bool| -> (bool, String) {
-                match crate::crypto_cipher::cipher_set_auto_padding(id as u32, auto_pad) {
-                    Ok(()) => (true, String::new()),
-                    Err(e) => (false, e),
-                }
+            m.function("cipherSetAutoPadding", |_: &mut Cx, id: f64, auto_pad: bool| -> bool {
+                crypto_cipher::cipher_set_auto_padding(id as u32, auto_pad)
             })
         })
         .and_then(|m| {
-            m.function("cipherSetAAD", |cx: &mut Cx, id: f64, aad: TypedArray<u8>| -> Result<(bool, String), Throw> {
-                let bytes = cx.slice(aad)?;
-                Ok(match crate::crypto_cipher::cipher_set_aad(id as u32, bytes) {
-                    Ok(()) => (true, String::new()),
-                    Err(e) => (false, e),
-                })
+            m.function("cipherSetAAD", |cx: &mut Cx, id: f64, aad: TypedArray<u8>| -> Result<bool, Throw> {
+                Ok(crypto_cipher::cipher_set_aad(id as u32, cx.slice(aad)?))
             })
         })
         .and_then(|m| {
-            m.function("cipherSetAuthTag", |cx: &mut Cx, id: f64, tag: TypedArray<u8>| -> Result<(bool, String, String), Throw> {
-                let bytes = cx.slice(tag)?;
-                Ok(match crate::crypto_cipher::cipher_set_auth_tag(id as u32, bytes) {
-                    Ok(()) => (true, String::new(), String::new()),
-                    Err((code, msg)) => (false, code, msg),
-                })
-            })
-        })
-        .and_then(|m| {
-            m.function("cipherGetAuthTag", |_: &mut Cx, id: f64| -> (bool, String, Typed<u8>) {
-                match crate::crypto_cipher::cipher_get_auth_tag(id as u32) {
-                    Ok(tag) => (true, String::new(), Typed(tag)),
-                    Err(e) => (false, e, Typed(Vec::new())),
-                }
+            m.function("cipherSetAuthTag", |cx: &mut Cx, id: f64, tag: TypedArray<u8>| -> Result<f64, Throw> {
+                Ok(crypto_cipher::cipher_set_auth_tag(id as u32, cx.slice(tag)?).map_or_else(|error| f64::from(error as u32), |()| 0.0))
             })
         })
         .and_then(|m| {

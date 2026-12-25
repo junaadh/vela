@@ -8,7 +8,7 @@ import {
 import { codes } from 'node:internal/errors';
 import { prepareSecretKey } from 'node:internal/crypto/keys';
 import type { KeyObjectHandle } from 'node:internal/crypto/pkey';
-import { kHandle } from 'node:internal/crypto/util';
+import { getStringOption, kHandle } from 'node:internal/crypto/util';
 import LazyTransform from 'node:internal/streams/lazy_transform';
 import type { LazyTransform as LazyTransformInstance } from 'node:internal/streams/lazy_transform';
 import type { TransformCallback, TransformOptions } from 'node:internal/streams/transform';
@@ -242,13 +242,6 @@ export interface HmacConstructor {
   new (algorithm: string, key: unknown, options?: TransformOptions & { encoding?: string }): HmacInstance;
   (algorithm: string, key: unknown, options?: TransformOptions & { encoding?: string }): HmacInstance;
   readonly prototype: HmacInstance;
-}
-
-export function getStringOption(options: object | null | undefined, key: 'encoding'): string | undefined {
-  if (!options) return undefined;
-  const value = (options as { encoding?: unknown })[key];
-  if (value !== undefined && value !== null) validateString(value, `options.${key}`);
-  return value as string | undefined;
 }
 
 export const Hmac = function(this: HmacInstance | void, hmac: string, key: unknown,

@@ -1,0 +1,291 @@
+aes-128-ecb [Object: null prototype] {
+  mode: 'ecb',
+  name: 'aes-128-ecb',
+  nid: 418,
+  keyLength: 16,
+  blockSize: 16,
+  ivLength: undefined
+}
+aes-128-cbc [Object: null prototype] {
+  mode: 'cbc',
+  name: 'aes-128-cbc',
+  nid: 419,
+  keyLength: 16,
+  blockSize: 16,
+  ivLength: 16
+}
+aes128 [Object: null prototype] {
+  mode: 'cbc',
+  name: 'aes-128-cbc',
+  nid: 419,
+  keyLength: 16,
+  blockSize: 16,
+  ivLength: 16
+}
+aes-192-cbc [Object: null prototype] {
+  mode: 'cbc',
+  name: 'aes-192-cbc',
+  nid: 423,
+  keyLength: 24,
+  blockSize: 16,
+  ivLength: 16
+}
+aes-256-cbc [Object: null prototype] {
+  mode: 'cbc',
+  name: 'aes-256-cbc',
+  nid: 427,
+  keyLength: 32,
+  blockSize: 16,
+  ivLength: 16
+}
+aes-128-ctr [Object: null prototype] {
+  mode: 'ctr',
+  name: 'aes-128-ctr',
+  nid: 904,
+  keyLength: 16,
+  blockSize: 1,
+  ivLength: 16
+}
+aes-192-ctr [Object: null prototype] {
+  mode: 'ctr',
+  name: 'aes-192-ctr',
+  nid: 905,
+  keyLength: 24,
+  blockSize: 1,
+  ivLength: 16
+}
+aes-256-ctr [Object: null prototype] {
+  mode: 'ctr',
+  name: 'aes-256-ctr',
+  nid: 906,
+  keyLength: 32,
+  blockSize: 1,
+  ivLength: 16
+}
+aes-128-cfb [Object: null prototype] {
+  mode: 'cfb',
+  name: 'aes-128-cfb',
+  nid: 421,
+  keyLength: 16,
+  blockSize: 1,
+  ivLength: 16
+}
+aes-256-cfb [Object: null prototype] {
+  mode: 'cfb',
+  name: 'aes-256-cfb',
+  nid: 429,
+  keyLength: 32,
+  blockSize: 1,
+  ivLength: 16
+}
+aes-128-ofb [Object: null prototype] {
+  mode: 'ofb',
+  name: 'aes-128-ofb',
+  nid: 420,
+  keyLength: 16,
+  blockSize: 1,
+  ivLength: 16
+}
+aes-128-gcm [Object: null prototype] {
+  mode: 'gcm',
+  name: 'id-aes128-gcm',
+  nid: 895,
+  keyLength: 16,
+  blockSize: 1,
+  ivLength: 12
+}
+aes-192-gcm [Object: null prototype] {
+  mode: 'gcm',
+  name: 'id-aes192-gcm',
+  nid: 898,
+  keyLength: 24,
+  blockSize: 1,
+  ivLength: 12
+}
+aes-256-gcm [Object: null prototype] {
+  mode: 'gcm',
+  name: 'id-aes256-gcm',
+  nid: 901,
+  keyLength: 32,
+  blockSize: 1,
+  ivLength: 12
+}
+id-aes128-GCM [Object: null prototype] {
+  mode: 'gcm',
+  name: 'id-aes128-gcm',
+  nid: 895,
+  keyLength: 16,
+  blockSize: 1,
+  ivLength: 12
+}
+chacha20-poly1305 [Object: null prototype] {
+  mode: 'stream',
+  name: 'chacha20-poly1305',
+  nid: 1018,
+  keyLength: 32,
+  blockSize: undefined,
+  ivLength: 12
+}
+chacha20 [Object: null prototype] {
+  mode: 'stream',
+  name: 'chacha20',
+  nid: 1019,
+  keyLength: 32,
+  blockSize: undefined,
+  ivLength: 16
+}
+AES-128-CBC [Object: null prototype] {
+  mode: 'cbc',
+  name: 'aes-128-cbc',
+  nid: 419,
+  keyLength: 16,
+  blockSize: 16,
+  ivLength: 16
+}
+nid [Object: null prototype] {
+  mode: 'cbc',
+  name: 'aes-128-cbc',
+  nid: 419,
+  keyLength: 16,
+  blockSize: 16,
+  ivLength: 16
+}
+nid gcm [Object: null prototype] {
+  mode: 'gcm',
+  name: 'id-aes128-gcm',
+  nid: 895,
+  keyLength: 16,
+  blockSize: 1,
+  ivLength: 12
+}
+ecb iv0 [Object: null prototype] {
+  mode: 'ecb',
+  name: 'aes-128-ecb',
+  nid: 418,
+  keyLength: 16,
+  blockSize: 16,
+  ivLength: undefined
+}
+ecb iv1 undefined
+gcm iv0 [Object: null prototype] {
+  mode: 'gcm',
+  name: 'id-aes128-gcm',
+  nid: 895,
+  keyLength: 16,
+  blockSize: 1,
+  ivLength: undefined
+}
+gcm iv40 [Object: null prototype] {
+  mode: 'gcm',
+  name: 'id-aes128-gcm',
+  nid: 895,
+  keyLength: 16,
+  blockSize: 1,
+  ivLength: 40
+}
+chacha iv undefined
+unknown Error ERR_CRYPTO_UNKNOWN_CIPHER "Unknown cipher" undefined undefined undefined
+keylen RangeError ERR_CRYPTO_INVALID_KEYLEN "Invalid key length" undefined undefined undefined
+iv TypeError ERR_CRYPTO_INVALID_IV "Invalid initialization vector" undefined undefined undefined
+iv null TypeError ERR_CRYPTO_INVALID_IV "Invalid initialization vector" undefined undefined undefined
+ecb iv TypeError ERR_CRYPTO_INVALID_IV "Invalid initialization vector" undefined undefined undefined
+key+tag TypeError ERR_CRYPTO_INVALID_AUTH_TAG "Invalid authentication tag length: 3" undefined undefined undefined
+cts Error ERR_CRYPTO_UNSUPPORTED_OPERATION "aes-128-cbc does not support the ctsMode option" undefined undefined undefined
+cts bad TypeError ERR_INVALID_ARG_VALUE "The property 'options.ctsMode' must be one of: 'CS1', 'CS2', 'CS3'. Received 'x'" undefined undefined undefined
+xts Error ERR_CRYPTO_UNSUPPORTED_OPERATION "aes-128-cbc does not support the xtsStandard option" undefined undefined undefined
+xtsbad TypeError ERR_INVALID_ARG_VALUE "The property 'options.xtsStandard' must be one of: 'GB', 'IEEE'. Received 'q'" undefined undefined undefined
+chacha ivlen 0 TypeError ERR_CRYPTO_INVALID_IV "Invalid initialization vector" undefined undefined undefined
+chacha ivlen 1 TypeError ERR_CRYPTO_INVALID_IV "Invalid initialization vector" undefined undefined undefined
+chacha ivlen 8 TypeError ERR_CRYPTO_INVALID_IV "Invalid initialization vector" undefined undefined undefined
+chacha ivlen 11 TypeError ERR_CRYPTO_INVALID_IV "Invalid initialization vector" undefined undefined undefined
+chacha ivlen 12 e66dea270994fbde60bdf3cffa8212698409cac258
+chacha ivlen 13 TypeError ERR_CRYPTO_INVALID_IV "Invalid initialization vector" undefined undefined undefined
+chacha tag 0 TypeError ERR_CRYPTO_INVALID_AUTH_TAG "Invalid authentication tag length: 0" undefined undefined undefined
+chacha tag 1 e66dea270994
+chacha tag 4 e66dea270994fbde60
+chacha tag 15 e66dea270994fbde60bdf3cffa8212698409cac2
+chacha tag 16 e66dea270994fbde60bdf3cffa8212698409cac258
+chacha tag 17 TypeError ERR_CRYPTO_INVALID_AUTH_TAG "Invalid authentication tag length: 17" undefined undefined undefined
+aes-256-gcm aad after data Error ERR_CRYPTO_INVALID_STATE "Invalid state for operation setAAD" undefined undefined undefined
+aes-256-gcm aad twice 900478f690612e7d33859b418292ed7aaf9e5f036b
+aes-256-gcm tag before final Error ERR_CRYPTO_INVALID_STATE "Invalid state for operation getAuthTag" undefined undefined undefined
+aes-256-gcm setAuthTag on cipher undefined
+aes-256-gcm getAuthTag on decipher undefined
+aes-256-gcm final twice Error ERR_CRYPTO_INVALID_STATE "Invalid state" undefined undefined undefined
+aes-256-gcm aad after final Error ERR_CRYPTO_INVALID_STATE "Invalid state for operation setAAD" undefined undefined undefined
+aes-256-gcm pad after final Error ERR_CRYPTO_INVALID_STATE "Invalid state for operation setAutoPadding" undefined undefined undefined
+aes-256-gcm tag twice Error ERR_CRYPTO_INVALID_STATE "Invalid state for operation setAuthTag" undefined undefined undefined
+aes-256-gcm tag short TypeError ERR_CRYPTO_INVALID_AUTH_TAG "Invalid authentication tag length: 12" undefined undefined undefined
+aes-256-gcm tag short told ok
+aes-256-gcm tag long TypeError ERR_CRYPTO_INVALID_AUTH_TAG "Invalid authentication tag length: 16" undefined undefined undefined
+aes-256-gcm no tag Error ERR_OSSL_TAG_NOT_SET "error:1C800077:Provider routines::tag not set" Provider routines tag not set [ 'error:1C800077:Provider routines::tag not set' ]
+aes-256-gcm wrong tag Error ERR_OSSL_BAD_DECRYPT "error:1C800064:Provider routines::bad decrypt" Provider routines bad decrypt [ 'error:1C800064:Provider routines::bad decrypt' ]
+aes-256-gcm tag after final Error ERR_CRYPTO_INVALID_STATE "Invalid state for operation setAuthTag" undefined undefined undefined
+aes-256-gcm tag text ok
+aes-256-gcm aad opt TypeError ERR_INVALID_ARG_TYPE "The \"options.encoding\" property must be of type string. Received type number (3)" undefined undefined undefined
+aes-256-gcm aad len TypeError ERR_INVALID_ARG_VALUE "The property 'options.plaintextLength' is invalid. Received -1" undefined undefined undefined
+chacha20-poly1305 aad after data Error ERR_CRYPTO_INVALID_STATE "Invalid state for operation setAAD" undefined undefined undefined
+chacha20-poly1305 aad twice e66dea270921450e762c2a9f1d8d6081ba35b41fbf
+chacha20-poly1305 tag before final Error ERR_CRYPTO_INVALID_STATE "Invalid state for operation getAuthTag" undefined undefined undefined
+chacha20-poly1305 setAuthTag on cipher undefined
+chacha20-poly1305 getAuthTag on decipher undefined
+chacha20-poly1305 final twice Error ERR_CRYPTO_INVALID_STATE "Invalid state" undefined undefined undefined
+chacha20-poly1305 aad after final Error ERR_CRYPTO_INVALID_STATE "Invalid state for operation setAAD" undefined undefined undefined
+chacha20-poly1305 pad after final Error ERR_CRYPTO_INVALID_STATE "Invalid state for operation setAutoPadding" undefined undefined undefined
+chacha20-poly1305 tag twice Error ERR_CRYPTO_INVALID_STATE "Invalid state for operation setAuthTag" undefined undefined undefined
+chacha20-poly1305 tag short TypeError ERR_CRYPTO_INVALID_AUTH_TAG "Invalid authentication tag length: 12" undefined undefined undefined
+chacha20-poly1305 tag short told ok
+chacha20-poly1305 tag long TypeError ERR_CRYPTO_INVALID_AUTH_TAG "Invalid authentication tag length: 16" undefined undefined undefined
+chacha20-poly1305 no tag Error ERR_OSSL_TAG_NOT_SET "error:1C800077:Provider routines::tag not set" Provider routines tag not set [ 'error:1C800077:Provider routines::tag not set' ]
+chacha20-poly1305 wrong tag Error ERR_OSSL_BAD_DECRYPT "error:1C800064:Provider routines::bad decrypt" Provider routines bad decrypt [ 'error:1C800064:Provider routines::bad decrypt' ]
+chacha20-poly1305 tag after final Error ERR_CRYPTO_INVALID_STATE "Invalid state for operation setAuthTag" undefined undefined undefined
+chacha20-poly1305 tag text ok
+chacha20-poly1305 aad opt TypeError ERR_INVALID_ARG_TYPE "The \"options.encoding\" property must be of type string. Received type number (3)" undefined undefined undefined
+chacha20-poly1305 aad len TypeError ERR_INVALID_ARG_VALUE "The property 'options.plaintextLength' is invalid. Received -1" undefined undefined undefined
+gcm tag 5 TypeError ERR_CRYPTO_INVALID_AUTH_TAG "Invalid authentication tag length: 5" undefined undefined undefined
+tag -1 TypeError ERR_INVALID_ARG_VALUE "The property 'options.authTagLength' is invalid. Received -1" undefined undefined undefined
+tag str TypeError ERR_INVALID_ARG_VALUE "The property 'options.authTagLength' is invalid. Received 'x'" undefined undefined undefined
+tag cbc ok
+tag null ok
+cbc aad Error ERR_CRYPTO_INVALID_STATE "Invalid state for operation setAAD" undefined undefined undefined
+cbc tag Error ERR_CRYPTO_INVALID_STATE "Invalid state for operation getAuthTag" undefined undefined undefined
+cbc settag Error ERR_CRYPTO_INVALID_STATE "Invalid state for operation setAuthTag" undefined undefined undefined
+nopad Error ERR_OSSL_WRONG_FINAL_BLOCK_LENGTH "error:1C80006B:Provider routines::wrong final block length" Provider routines wrong final block length [ 'error:1C80006B:Provider routines::wrong final block length' ]
+dec nopad Error ERR_OSSL_WRONG_FINAL_BLOCK_LENGTH "error:1C80006B:Provider routines::wrong final block length" Provider routines wrong final block length [ 'error:1C80006B:Provider routines::wrong final block length' ]
+dec len Error ERR_OSSL_WRONG_FINAL_BLOCK_LENGTH "error:1C80006B:Provider routines::wrong final block length" Provider routines wrong final block length [ 'error:1C80006B:Provider routines::wrong final block length' ]
+dec empty Error ERR_OSSL_WRONG_FINAL_BLOCK_LENGTH "error:1C80006B:Provider routines::wrong final block length" Provider routines wrong final block length [ 'error:1C80006B:Provider routines::wrong final block length' ]
+dec bad Error ERR_OSSL_BAD_DECRYPT "error:1C800064:Provider routines::bad decrypt" Provider routines bad decrypt [ 'error:1C800064:Provider routines::bad decrypt' ]
+final twice Error ERR_CRYPTO_INVALID_STATE "Invalid state" undefined undefined undefined
+update after Error undefined "Trying to add data in unsupported state" undefined undefined undefined
+update num TypeError ERR_INVALID_ARG_TYPE "The \"data\" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received type number (1)" undefined undefined undefined
+update ab TypeError ERR_INVALID_ARG_TYPE "The \"data\" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received an instance of ArrayBuffer" undefined undefined undefined
+enc change TypeError ERR_INVALID_ARG_VALUE "The argument 'outputEncoding' cannot be changed from 'hex'. Received 'base64'" undefined undefined undefined
+enc bad TypeError ERR_UNKNOWN_ENCODING "Unknown encoding: zz" undefined undefined undefined
+enc final bad TypeError ERR_UNKNOWN_ENCODING "Unknown encoding: zz" undefined undefined undefined
+in enc bad 
+hex odd TypeError ERR_INVALID_ARG_VALUE "The argument 'encoding' is invalid for data of length 3. Received 'hex'" undefined undefined undefined
+b64 gZFSnAngLVFTUiEYmxswP7oqyc+r7CyeoasA1gLn|vljEBUI3RPSdVK83B4bK4Bow
+utf8 dec héllo wörld €
+buffer out 663c071b7b7ad547ab125dda4ed5e4b3
+view in 663c071b7b7ad547ab125dda4ed5e4b3
+no new true
+keys [
+  '_decoder',       '_options',
+  '_transform',     '_flush',
+  'update',         'final',
+  'setAutoPadding', 'getAuthTag',
+  'setAAD',         '_transform',
+  '_flush',         'update',
+  'final',          'setAutoPadding',
+  'setAuthTag',     'setAAD'
+]
+ciphername TypeError ERR_INVALID_ARG_TYPE "The \"cipher\" argument must be of type string. Received type number (3)" undefined undefined undefined
+ivtype TypeError ERR_INVALID_ARG_TYPE "The \"iv\" argument must be of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView. Received type number (3)" undefined undefined undefined
+iv undef TypeError ERR_INVALID_ARG_TYPE "The \"iv\" argument must be of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView. Received undefined" undefined undefined undefined
+iv ab ok
+options num ok
+key undefined
+stream 3077f91bd106eb8b7a129d88c91565a7
+stream error ERR_OSSL_WRONG_FINAL_BLOCK_LENGTH error:1C80006B:Provider routines::wrong final block length
+enc stream 784777e1715952327499635f78d673e4
+opt enc stream 784777e1715952327499635f78d673e4

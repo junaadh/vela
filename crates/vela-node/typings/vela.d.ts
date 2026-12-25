@@ -1348,21 +1348,20 @@ declare module 'vela:node/crypto' {
     prehashed: boolean): boolean;
   export function getHashes(): string[];
   export function getCiphers(): string[];
-  export function getCipherInfo(name: string): [boolean, string, string, number, number, number];
+  /** Its mode, name, number, and lengths of key, block and IV; by the number if `name` is empty. */
+  export function getCipherInfo(name: string, nid: number):
+    [mode: string, name: string, nid: number, keyLength: number, blockSize: number, ivLength: number] | undefined;
   export function hash(alg: string, data: Uint8Array, outLen: number): [boolean, string, Uint8Array];
-  export function cipherCreate(
-    alg: string,
-    key: Uint8Array,
-    iv: Uint8Array,
-    encrypt: boolean,
-    authTagLen: number,
-  ): [boolean, string, string, number];
-  export function cipherUpdate(id: number, data: Uint8Array): [boolean, string, Uint8Array];
-  export function cipherFinal(id: number): [boolean, string, Uint8Array];
-  export function cipherSetAutoPadding(id: number, autoPad: boolean): [boolean, string];
-  export function cipherSetAAD(id: number, aad: Uint8Array): [boolean, string];
-  export function cipherSetAuthTag(id: number, tag: Uint8Array): [boolean, string, string];
-  export function cipherGetAuthTag(id: number): [boolean, string, Uint8Array];
+  /** The cipher, or below 0 the number of what is wrong (cipher.ts). */
+  export function cipherCreate(name: string, key: Uint8Array, iv: Uint8Array, encrypt: boolean, authTagLength: number,
+    options: number): number;
+  export function cipherFree(id: number): void;
+  export function cipherUpdate(id: number, data: Uint8Array): Uint8Array | undefined;
+  /** The number of what is wrong or 0, the last bytes, and the tag of an authenticated cipher that encrypts. */
+  export function cipherFinal(id: number): [error: number, out: Uint8Array, tag: Uint8Array];
+  export function cipherSetAutoPadding(id: number, autoPadding: boolean): boolean;
+  export function cipherSetAAD(id: number, aad: Uint8Array): boolean;
+  export function cipherSetAuthTag(id: number, tag: Uint8Array): number;
   export function hmac(alg: string, key: Uint8Array, data: Uint8Array): [boolean, string, Uint8Array];
   export function randomBytes(size: number): [boolean, string, Uint8Array];
   /** A version 4 UUID, of random bytes read ahead for several if `cached`. */

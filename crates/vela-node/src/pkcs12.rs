@@ -490,10 +490,9 @@ fn decrypt_pbes2(params: &[u8], ciphertext: &[u8], passphrase: &str) -> Result<V
         return des_ede3_cbc_decrypt(&derived[..24], iv, ciphertext).map_err(PfxError::msg);
     }
 
-    let id = cipher_create(cipher_name, &derived[..key_len], iv, false, -1)
-        .map_err(|(_, m)| PfxError::msg(m))?;
+    let id = cipher_create(cipher_name, &derived[..key_len], iv, false, None, 0).map_err(PfxError::msg)?;
     let mut pt = cipher_update(id, ciphertext).map_err(PfxError::msg)?;
-    let tail = cipher_final(id).map_err(PfxError::msg)?;
+    let (tail, _) = cipher_final(id).map_err(PfxError::msg)?;
     pt.extend_from_slice(&tail);
     Ok(pt)
 }

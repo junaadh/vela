@@ -587,6 +587,8 @@ pub enum CipherMode {
 #[derive(Clone, Copy, Debug)]
 pub struct CipherSpec {
     pub name: &'static str,
+    /// OpenSSL's number for it.
+    pub nid: u32,
     pub mode: CipherMode,
     pub key_len: usize,
     pub iv_len: usize, // 0 for ECB; default 12 for GCM/ChaCha20-Poly1305; 16 for CBC/CTR/CFB/OFB
@@ -597,26 +599,26 @@ pub struct CipherSpec {
 pub fn lookup_cipher(name: &str) -> Option<CipherSpec> {
     let lower = name.trim().to_ascii_lowercase();
     match lower.as_str() {
-        "aes-128-ecb" => Some(CipherSpec { name: "aes-128-ecb", mode: CipherMode::Ecb, key_len: 16, iv_len: 0, block_size: 16, is_aead: false }),
-        "aes-192-ecb" => Some(CipherSpec { name: "aes-192-ecb", mode: CipherMode::Ecb, key_len: 24, iv_len: 0, block_size: 16, is_aead: false }),
-        "aes-256-ecb" => Some(CipherSpec { name: "aes-256-ecb", mode: CipherMode::Ecb, key_len: 32, iv_len: 0, block_size: 16, is_aead: false }),
-        "aes-128-cbc" | "aes128" => Some(CipherSpec { name: "aes-128-cbc", mode: CipherMode::Cbc, key_len: 16, iv_len: 16, block_size: 16, is_aead: false }),
-        "aes-192-cbc" | "aes192" => Some(CipherSpec { name: "aes-192-cbc", mode: CipherMode::Cbc, key_len: 24, iv_len: 16, block_size: 16, is_aead: false }),
-        "aes-256-cbc" | "aes256" => Some(CipherSpec { name: "aes-256-cbc", mode: CipherMode::Cbc, key_len: 32, iv_len: 16, block_size: 16, is_aead: false }),
-        "aes-128-ctr" => Some(CipherSpec { name: "aes-128-ctr", mode: CipherMode::Ctr, key_len: 16, iv_len: 16, block_size: 1, is_aead: false }),
-        "aes-192-ctr" => Some(CipherSpec { name: "aes-192-ctr", mode: CipherMode::Ctr, key_len: 24, iv_len: 16, block_size: 1, is_aead: false }),
-        "aes-256-ctr" => Some(CipherSpec { name: "aes-256-ctr", mode: CipherMode::Ctr, key_len: 32, iv_len: 16, block_size: 1, is_aead: false }),
-        "aes-128-cfb" => Some(CipherSpec { name: "aes-128-cfb", mode: CipherMode::Cfb, key_len: 16, iv_len: 16, block_size: 1, is_aead: false }),
-        "aes-192-cfb" => Some(CipherSpec { name: "aes-192-cfb", mode: CipherMode::Cfb, key_len: 24, iv_len: 16, block_size: 1, is_aead: false }),
-        "aes-256-cfb" => Some(CipherSpec { name: "aes-256-cfb", mode: CipherMode::Cfb, key_len: 32, iv_len: 16, block_size: 1, is_aead: false }),
-        "aes-128-ofb" => Some(CipherSpec { name: "aes-128-ofb", mode: CipherMode::Ofb, key_len: 16, iv_len: 16, block_size: 1, is_aead: false }),
-        "aes-192-ofb" => Some(CipherSpec { name: "aes-192-ofb", mode: CipherMode::Ofb, key_len: 24, iv_len: 16, block_size: 1, is_aead: false }),
-        "aes-256-ofb" => Some(CipherSpec { name: "aes-256-ofb", mode: CipherMode::Ofb, key_len: 32, iv_len: 16, block_size: 1, is_aead: false }),
-        "aes-128-gcm" | "id-aes128-gcm" => Some(CipherSpec { name: "aes-128-gcm", mode: CipherMode::Gcm, key_len: 16, iv_len: 12, block_size: 1, is_aead: true }),
-        "aes-192-gcm" | "id-aes192-gcm" => Some(CipherSpec { name: "aes-192-gcm", mode: CipherMode::Gcm, key_len: 24, iv_len: 12, block_size: 1, is_aead: true }),
-        "aes-256-gcm" | "id-aes256-gcm" => Some(CipherSpec { name: "aes-256-gcm", mode: CipherMode::Gcm, key_len: 32, iv_len: 12, block_size: 1, is_aead: true }),
-        "chacha20-poly1305" => Some(CipherSpec { name: "chacha20-poly1305", mode: CipherMode::ChaCha20Poly1305, key_len: 32, iv_len: 12, block_size: 1, is_aead: true }),
-        "chacha20" => Some(CipherSpec { name: "chacha20", mode: CipherMode::ChaCha20, key_len: 32, iv_len: 16, block_size: 1, is_aead: false }),
+        "aes-128-ecb" => Some(CipherSpec { name: "aes-128-ecb", nid: 418, mode: CipherMode::Ecb, key_len: 16, iv_len: 0, block_size: 16, is_aead: false }),
+        "aes-192-ecb" => Some(CipherSpec { name: "aes-192-ecb", nid: 422, mode: CipherMode::Ecb, key_len: 24, iv_len: 0, block_size: 16, is_aead: false }),
+        "aes-256-ecb" => Some(CipherSpec { name: "aes-256-ecb", nid: 426, mode: CipherMode::Ecb, key_len: 32, iv_len: 0, block_size: 16, is_aead: false }),
+        "aes-128-cbc" | "aes128" => Some(CipherSpec { name: "aes-128-cbc", nid: 419, mode: CipherMode::Cbc, key_len: 16, iv_len: 16, block_size: 16, is_aead: false }),
+        "aes-192-cbc" | "aes192" => Some(CipherSpec { name: "aes-192-cbc", nid: 423, mode: CipherMode::Cbc, key_len: 24, iv_len: 16, block_size: 16, is_aead: false }),
+        "aes-256-cbc" | "aes256" => Some(CipherSpec { name: "aes-256-cbc", nid: 427, mode: CipherMode::Cbc, key_len: 32, iv_len: 16, block_size: 16, is_aead: false }),
+        "aes-128-ctr" => Some(CipherSpec { name: "aes-128-ctr", nid: 904, mode: CipherMode::Ctr, key_len: 16, iv_len: 16, block_size: 1, is_aead: false }),
+        "aes-192-ctr" => Some(CipherSpec { name: "aes-192-ctr", nid: 905, mode: CipherMode::Ctr, key_len: 24, iv_len: 16, block_size: 1, is_aead: false }),
+        "aes-256-ctr" => Some(CipherSpec { name: "aes-256-ctr", nid: 906, mode: CipherMode::Ctr, key_len: 32, iv_len: 16, block_size: 1, is_aead: false }),
+        "aes-128-cfb" => Some(CipherSpec { name: "aes-128-cfb", nid: 421, mode: CipherMode::Cfb, key_len: 16, iv_len: 16, block_size: 1, is_aead: false }),
+        "aes-192-cfb" => Some(CipherSpec { name: "aes-192-cfb", nid: 425, mode: CipherMode::Cfb, key_len: 24, iv_len: 16, block_size: 1, is_aead: false }),
+        "aes-256-cfb" => Some(CipherSpec { name: "aes-256-cfb", nid: 429, mode: CipherMode::Cfb, key_len: 32, iv_len: 16, block_size: 1, is_aead: false }),
+        "aes-128-ofb" => Some(CipherSpec { name: "aes-128-ofb", nid: 420, mode: CipherMode::Ofb, key_len: 16, iv_len: 16, block_size: 1, is_aead: false }),
+        "aes-192-ofb" => Some(CipherSpec { name: "aes-192-ofb", nid: 424, mode: CipherMode::Ofb, key_len: 24, iv_len: 16, block_size: 1, is_aead: false }),
+        "aes-256-ofb" => Some(CipherSpec { name: "aes-256-ofb", nid: 428, mode: CipherMode::Ofb, key_len: 32, iv_len: 16, block_size: 1, is_aead: false }),
+        "aes-128-gcm" | "id-aes128-gcm" => Some(CipherSpec { name: "id-aes128-gcm", nid: 895, mode: CipherMode::Gcm, key_len: 16, iv_len: 12, block_size: 1, is_aead: true }),
+        "aes-192-gcm" | "id-aes192-gcm" => Some(CipherSpec { name: "id-aes192-gcm", nid: 898, mode: CipherMode::Gcm, key_len: 24, iv_len: 12, block_size: 1, is_aead: true }),
+        "aes-256-gcm" | "id-aes256-gcm" => Some(CipherSpec { name: "id-aes256-gcm", nid: 901, mode: CipherMode::Gcm, key_len: 32, iv_len: 12, block_size: 1, is_aead: true }),
+        "chacha20-poly1305" => Some(CipherSpec { name: "chacha20-poly1305", nid: 1018, mode: CipherMode::ChaCha20Poly1305, key_len: 32, iv_len: 12, block_size: 1, is_aead: true }),
+        "chacha20" => Some(CipherSpec { name: "chacha20", nid: 1019, mode: CipherMode::ChaCha20, key_len: 32, iv_len: 16, block_size: 1, is_aead: false }),
         _ => None,
     }
 }
@@ -635,6 +637,43 @@ pub fn supported_ciphers() -> Vec<String> {
     .collect()
 }
 
+/// Why a cipher does not do what it is asked; JavaScript has these numbers too (cipher.ts).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CipherError {
+    UnknownCipher = 1,
+    KeyLength,
+    Iv,
+    TagLength,
+    CtsMode,
+    XtsStandard,
+    State,
+    TagNotSet,
+    FinalLength,
+    BadDecrypt,
+}
+
+impl From<CipherError> for String {
+    fn from(error: CipherError) -> Self {
+        match error {
+            CipherError::UnknownCipher => "Unknown cipher",
+            CipherError::KeyLength => "Invalid key length",
+            CipherError::Iv => "Invalid initialization vector",
+            CipherError::TagLength => "Invalid authentication tag length",
+            CipherError::CtsMode | CipherError::XtsStandard => "Unsupported crypto operation",
+            CipherError::State => "Invalid state",
+            CipherError::TagNotSet => "tag not set",
+            CipherError::FinalLength => "wrong final block length",
+            CipherError::BadDecrypt => "bad decrypt",
+        }
+        .into()
+    }
+}
+
+/// The cipher with OpenSSL's number `nid`.
+pub fn cipher_of_nid(nid: u32) -> Option<CipherSpec> {
+    supported_ciphers().iter().filter_map(|name| lookup_cipher(name)).find(|spec| spec.nid == nid)
+}
+
 struct CipherState {
     spec: CipherSpec,
     encrypt: bool,
@@ -651,12 +690,12 @@ struct CipherState {
     aad: Vec<u8>,
     auth_tag_len: usize,
     expected_tag: Option<Vec<u8>>,
-    computed_tag: Option<Vec<u8>>,
+    /// Whether data came: associated data cannot follow it.
+    started: bool,
     aead_ct: Vec<u8>,
     gcm_h: [u8; 16],
     gcm_j0: [u8; 16],
     chacha_pos: usize,
-    finalized: bool,
 }
 
 thread_local! {
@@ -668,59 +707,46 @@ fn with_cipher<R>(id: u32, f: impl FnOnce(&mut CipherState) -> R) -> Option<R> {
     CIPHERS.with_borrow_mut(|ciphers| ciphers.get(id).map(f))
 }
 
+/// The options no cipher here has.
+pub const CTS_MODE: u32 = 1;
+pub const XTS_STANDARD: u32 = 2;
+
+/// A cipher at its start, checked in the order of Node's `CipherBase::InitIv`.
 pub fn cipher_create(
     alg: &str,
     key: &[u8],
     iv: &[u8],
     encrypt: bool,
-    auth_tag_len: i32,
-) -> Result<u32, (String, String)> {
-    let Some(spec) = lookup_cipher(alg) else {
-        return Err(("ERR_CRYPTO_UNKNOWN_CIPHER".into(), format!("Unknown cipher: {alg}")));
+    auth_tag_len: Option<usize>,
+    options: u32,
+) -> Result<u32, CipherError> {
+    let spec = lookup_cipher(alg).ok_or(CipherError::UnknownCipher)?;
+    let iv_fits = match spec.mode {
+        CipherMode::Gcm => !iv.is_empty(),
+        _ => iv.len() == spec.iv_len,
+    };
+    if !iv_fits {
+        return Err(CipherError::Iv);
+    }
+    if options & CTS_MODE != 0 {
+        return Err(CipherError::CtsMode);
+    }
+    if options & XTS_STANDARD != 0 {
+        return Err(CipherError::XtsStandard);
+    }
+    let tag_len = match auth_tag_len {
+        _ if !spec.is_aead => 0,
+        None => 16,
+        // NIST SP 800-38D, page 9.
+        Some(length) if spec.mode == CipherMode::Gcm && !matches!(length, 4 | 8 | 12..=16) => {
+            return Err(CipherError::TagLength);
+        }
+        Some(length) if length == 0 || length > 16 => return Err(CipherError::TagLength),
+        Some(length) => length,
     };
     if key.len() != spec.key_len {
-        return Err(("ERR_CRYPTO_INVALID_KEYLEN".into(), "Invalid key length".into()));
+        return Err(CipherError::KeyLength);
     }
-    match spec.mode {
-        CipherMode::Ecb => {
-            if !iv.is_empty() {
-                return Err(("ERR_CRYPTO_INVALID_IV".into(), "Invalid initialization vector".into()));
-            }
-        }
-        CipherMode::Gcm => {
-            if iv.is_empty() {
-                return Err(("ERR_CRYPTO_INVALID_IV".into(), "Invalid initialization vector".into()));
-            }
-        }
-        CipherMode::ChaCha20Poly1305 => {
-            if iv.len() != 12 {
-                return Err(("ERR_CRYPTO_INVALID_IV".into(), "Invalid initialization vector".into()));
-            }
-        }
-        _ => {
-            if iv.len() != spec.iv_len {
-                return Err(("ERR_CRYPTO_INVALID_IV".into(), "Invalid initialization vector".into()));
-            }
-        }
-    }
-
-    let tag_len = if spec.is_aead {
-        if auth_tag_len < 0 {
-            16
-        } else {
-            let l = auth_tag_len as usize;
-            if spec.mode == CipherMode::Gcm {
-                if !matches!(l, 4 | 8 | 12 | 13 | 14 | 15 | 16) {
-                    return Err(("ERR_CRYPTO_INVALID_AUTH_TAG".into(), format!("Invalid authentication tag length: {l}")));
-                }
-            } else if l == 0 || l > 16 {
-                return Err(("ERR_CRYPTO_INVALID_AUTH_TAG".into(), format!("Invalid authentication tag length: {l}")));
-            }
-            l
-        }
-    } else {
-        0
-    };
 
     let aes = match spec.mode {
         CipherMode::ChaCha20Poly1305 | CipherMode::ChaCha20 => None,
@@ -753,12 +779,11 @@ pub fn cipher_create(
         aad: Vec::new(),
         auth_tag_len: tag_len,
         expected_tag: None,
-        computed_tag: None,
+        started: false,
         aead_ct: Vec::new(),
         gcm_h,
         gcm_j0,
         chacha_pos: 0,
-        finalized: false,
     };
     Ok(CIPHERS.with_borrow_mut(|ciphers| ciphers.insert(state)))
 }
@@ -767,65 +792,49 @@ fn gcm_j0_init(h: &[u8; 16], iv: &[u8]) -> [u8; 16] {
     gcm_j0(h, iv)
 }
 
-pub fn cipher_set_auto_padding(id: u32, auto_pad: bool) -> Result<(), String> {
-    with_cipher(id, |st| set_auto_padding(st, auto_pad)).unwrap_or_else(|| Err("Cipher already finalized".into()))
+/// Forgets a cipher that nothing refers to.
+pub fn cipher_free(id: u32) {
+    CIPHERS.with_borrow_mut(|ciphers| ciphers.remove(id));
 }
 
-fn set_auto_padding(st: &mut CipherState, auto_pad: bool) -> Result<(), String> {
-    if st.finalized {
-        return Err("Cipher already finalized".into());
-    }
-    st.auto_padding = auto_pad;
-    Ok(())
+/// Whether there is a cipher to set it of.
+pub fn cipher_set_auto_padding(id: u32, auto_pad: bool) -> bool {
+    with_cipher(id, |st| st.auto_padding = auto_pad).is_some()
 }
 
-pub fn cipher_set_aad(id: u32, aad: &[u8]) -> Result<(), String> {
-    with_cipher(id, |st| set_aad(st, aad)).unwrap_or_else(|| Err("Cipher already finalized".into()))
+/// Whether associated data can come now.
+pub fn cipher_set_aad(id: u32, aad: &[u8]) -> bool {
+    with_cipher(id, |st| {
+        if !st.spec.is_aead || st.started {
+            return false;
+        }
+        st.aad.extend_from_slice(aad);
+        true
+    })
+    .unwrap_or(false)
 }
 
-fn set_aad(st: &mut CipherState, aad: &[u8]) -> Result<(), String> {
-    if !st.spec.is_aead {
-        return Err("Attempting to set AAD in unsupported state".into());
-    }
-    st.aad.extend_from_slice(aad);
-    Ok(())
+/// Takes the tag to check, once, and only one as long as the cipher was told.
+pub fn cipher_set_auth_tag(id: u32, tag: &[u8]) -> Result<(), CipherError> {
+    with_cipher(id, |st| {
+        if !st.spec.is_aead || st.encrypt || st.expected_tag.is_some() {
+            return Err(CipherError::State);
+        }
+        if tag.len() != st.auth_tag_len {
+            return Err(CipherError::TagLength);
+        }
+        st.expected_tag = Some(tag.to_vec());
+        Ok(())
+    })
+    .unwrap_or(Err(CipherError::State))
 }
 
-pub fn cipher_set_auth_tag(id: u32, tag: &[u8]) -> Result<(), (String, String)> {
-    with_cipher(id, |st| set_auth_tag(st, tag)).unwrap_or_else(|| Err(("ERR_CRYPTO_INVALID_STATE".into(), "Cipher already finalized".into())))
+pub fn cipher_update(id: u32, data: &[u8]) -> Result<Vec<u8>, CipherError> {
+    with_cipher(id, |st| update(st, data)).ok_or(CipherError::State)
 }
 
-fn set_auth_tag(st: &mut CipherState, tag: &[u8]) -> Result<(), (String, String)> {
-    if !st.spec.is_aead || st.encrypt {
-        return Err(("ERR_CRYPTO_INVALID_STATE".into(), "Attempting to set auth tag in unsupported state".into()));
-    }
-    if tag.len() != st.auth_tag_len && !(st.spec.mode == CipherMode::Gcm && matches!(tag.len(), 4 | 8 | 12 | 13 | 14 | 15 | 16)) {
-        return Err(("ERR_CRYPTO_INVALID_AUTH_TAG".into(), format!("Invalid authentication tag length: {}", tag.len())));
-    }
-    st.auth_tag_len = tag.len();
-    st.expected_tag = Some(tag.to_vec());
-    Ok(())
-}
-
-pub fn cipher_get_auth_tag(id: u32) -> Result<Vec<u8>, String> {
-    with_cipher(id, |st| get_auth_tag(st)).unwrap_or_else(|| Err("Attempting to get auth tag in unsupported state".into()))
-}
-
-fn get_auth_tag(st: &mut CipherState) -> Result<Vec<u8>, String> {
-    if !st.spec.is_aead || !st.encrypt || !st.finalized {
-        return Err("Attempting to get auth tag in unsupported state".into());
-    }
-    st.computed_tag.clone().ok_or_else(|| "Attempting to get auth tag in unsupported state".into())
-}
-
-pub fn cipher_update(id: u32, data: &[u8]) -> Result<Vec<u8>, String> {
-    with_cipher(id, |st| update(st, data)).unwrap_or_else(|| Err("Cipher already finalized".into()))
-}
-
-fn update(st: &mut CipherState, data: &[u8]) -> Result<Vec<u8>, String> {
-    if st.finalized {
-        return Err("Cipher already finalized".into());
-    }
+fn update(st: &mut CipherState, data: &[u8]) -> Vec<u8> {
+    st.started |= !data.is_empty();
     match st.spec.mode {
         CipherMode::Ecb => {
             let aes = st.aes.as_ref().unwrap();
@@ -843,7 +852,7 @@ fn update(st: &mut CipherState, data: &[u8]) -> Result<Vec<u8>, String> {
                 out.extend_from_slice(&res);
             }
             st.buf.drain(..full);
-            Ok(out)
+            out
         }
         CipherMode::Cbc => {
             let aes = st.aes.as_ref().unwrap();
@@ -875,7 +884,7 @@ fn update(st: &mut CipherState, data: &[u8]) -> Result<Vec<u8>, String> {
                 }
             }
             st.buf.drain(..full);
-            Ok(out)
+            out
         }
         CipherMode::Ctr => {
             let aes = st.aes.as_ref().unwrap();
@@ -889,7 +898,7 @@ fn update(st: &mut CipherState, data: &[u8]) -> Result<Vec<u8>, String> {
                 out.push(b ^ st.keystream[st.ks_pos]);
                 st.ks_pos += 1;
             }
-            Ok(out)
+            out
         }
         CipherMode::Ofb => {
             let aes = st.aes.as_ref().unwrap();
@@ -903,7 +912,7 @@ fn update(st: &mut CipherState, data: &[u8]) -> Result<Vec<u8>, String> {
                 out.push(b ^ st.keystream[st.ks_pos]);
                 st.ks_pos += 1;
             }
-            Ok(out)
+            out
         }
         CipherMode::Cfb => {
             let aes = st.aes.as_ref().unwrap();
@@ -918,7 +927,7 @@ fn update(st: &mut CipherState, data: &[u8]) -> Result<Vec<u8>, String> {
                 st.ks_pos += 1;
                 out.push(o);
             }
-            Ok(out)
+            out
         }
         CipherMode::Gcm => {
             let aes = st.aes.as_ref().unwrap();
@@ -938,7 +947,7 @@ fn update(st: &mut CipherState, data: &[u8]) -> Result<Vec<u8>, String> {
             } else {
                 st.aead_ct.extend_from_slice(data);
             }
-            Ok(out)
+            out
         }
         CipherMode::ChaCha20Poly1305 => {
             let key: [u8; 32] = st.raw_key.as_slice().try_into().unwrap();
@@ -956,7 +965,7 @@ fn update(st: &mut CipherState, data: &[u8]) -> Result<Vec<u8>, String> {
             } else {
                 st.aead_ct.extend_from_slice(data);
             }
-            Ok(out)
+            out
         }
         CipherMode::ChaCha20 => {
             let key: [u8; 32] = st.raw_key.as_slice().try_into().unwrap();
@@ -970,28 +979,42 @@ fn update(st: &mut CipherState, data: &[u8]) -> Result<Vec<u8>, String> {
                 out.push(b ^ ks[byte_idx]);
                 st.chacha_pos += 1;
             }
-            Ok(out)
+            out
         }
     }
 }
 
-pub fn cipher_final(id: u32) -> Result<Vec<u8>, String> {
-    let done = with_cipher(id, |st| final_block(st)).unwrap_or_else(|| Err("Cipher already finalized".into()));
-    // Only a tag is asked for after this.
-    CIPHERS.with_borrow_mut(|ciphers| {
-        if ciphers.get(id).is_some_and(|st| st.computed_tag.is_none()) {
-            ciphers.remove(id);
-        }
-    });
-    done
+/// The last bytes, and the tag of an authenticated cipher that encrypts. The cipher is gone then.
+pub fn cipher_final(id: u32) -> Result<(Vec<u8>, Vec<u8>), CipherError> {
+    let mut st = CIPHERS.with_borrow_mut(|ciphers| ciphers.remove(id)).ok_or(CipherError::State)?;
+    if !st.spec.is_aead {
+        return Ok((final_block(&mut st)?, Vec::new()));
+    }
+    let mut tag = full_tag(&st).to_vec();
+    tag.truncate(st.auth_tag_len);
+    if st.encrypt {
+        return Ok((Vec::new(), tag));
+    }
+    let expected = st.expected_tag.as_ref().ok_or(CipherError::TagNotSet)?;
+    if expected.len() != tag.len() || expected.iter().zip(&tag).fold(0, |diff, (a, b)| diff | (a ^ b)) != 0 {
+        return Err(CipherError::BadDecrypt);
+    }
+    Ok((Vec::new(), Vec::new()))
 }
 
-fn final_block(st: &mut CipherState) -> Result<Vec<u8>, String> {
-    if st.finalized {
-        return Err("Cipher already finalized".into());
+fn full_tag(st: &CipherState) -> [u8; 16] {
+    if st.spec.mode == CipherMode::Gcm {
+        let mut tag = ghash(&st.gcm_h, &st.aad, &st.aead_ct);
+        let mask = st.aes.as_ref().unwrap().encrypt_block(&st.gcm_j0);
+        tag.iter_mut().zip(mask).for_each(|(byte, mask)| *byte ^= mask);
+        return tag;
     }
-    st.finalized = true;
+    let key: [u8; 32] = st.raw_key.as_slice().try_into().unwrap();
+    let nonce: [u8; 12] = st.iv.as_slice().try_into().unwrap();
+    chacha20_poly1305_tag(&key, &nonce, &st.aad, &st.aead_ct)
+}
 
+fn final_block(st: &mut CipherState) -> Result<Vec<u8>, CipherError> {
     match st.spec.mode {
         CipherMode::Ecb | CipherMode::Cbc => {
             let aes = st.aes.as_ref().unwrap();
@@ -1000,7 +1023,7 @@ fn final_block(st: &mut CipherState) -> Result<Vec<u8>, String> {
                     let pad_len = 16 - (st.buf.len() % 16);
                     st.buf.resize(st.buf.len() + pad_len, pad_len as u8);
                 } else if st.buf.len() % 16 != 0 {
-                    return Err("wrong final block length".into());
+                    return Err(CipherError::FinalLength);
                 }
                 let mut out = Vec::new();
                 for chunk in st.buf.chunks_exact(16) {
@@ -1020,7 +1043,7 @@ fn final_block(st: &mut CipherState) -> Result<Vec<u8>, String> {
                 Ok(out)
             } else {
                 if st.buf.len() % 16 != 0 {
-                    return Err("wrong final block length".into());
+                    return Err(CipherError::FinalLength);
                 }
                 let mut out = Vec::new();
                 for chunk in st.buf.chunks_exact(16) {
@@ -1037,15 +1060,15 @@ fn final_block(st: &mut CipherState) -> Result<Vec<u8>, String> {
                 st.buf.clear();
                 if st.auto_padding {
                     if out.is_empty() {
-                        return Err("bad decrypt".into());
+                        return Err(CipherError::FinalLength);
                     }
                     let pad = *out.last().unwrap() as usize;
                     if pad == 0 || pad > 16 || pad > out.len() {
-                        return Err("bad decrypt".into());
+                        return Err(CipherError::BadDecrypt);
                     }
                     for &b in &out[out.len() - pad..] {
                         if b as usize != pad {
-                            return Err("bad decrypt".into());
+                            return Err(CipherError::BadDecrypt);
                         }
                     }
                     out.truncate(out.len() - pad);
@@ -1053,61 +1076,7 @@ fn final_block(st: &mut CipherState) -> Result<Vec<u8>, String> {
                 Ok(out)
             }
         }
-        CipherMode::Gcm => {
-            let aes = st.aes.as_ref().unwrap();
-            let s = ghash(&st.gcm_h, &st.aad, &st.aead_ct);
-            let e_j0 = aes.encrypt_block(&st.gcm_j0);
-            let mut full_tag = [0u8; 16];
-            for i in 0..16 {
-                full_tag[i] = s[i] ^ e_j0[i];
-            }
-            let tag = full_tag[..st.auth_tag_len].to_vec();
-            if st.encrypt {
-                st.computed_tag = Some(tag);
-                Ok(Vec::new())
-            } else {
-                let Some(exp) = &st.expected_tag else {
-                    return Err("Unsupported state or unable to authenticate data".into());
-                };
-                if exp.len() != tag.len() {
-                    return Err("Unsupported state or unable to authenticate data".into());
-                }
-                let mut diff = 0u8;
-                for (a, b) in exp.iter().zip(tag.iter()) {
-                    diff |= a ^ b;
-                }
-                if diff != 0 {
-                    return Err("Unsupported state or unable to authenticate data".into());
-                }
-                Ok(Vec::new())
-            }
-        }
-        CipherMode::ChaCha20Poly1305 => {
-            let key: [u8; 32] = st.raw_key.as_slice().try_into().unwrap();
-            let nonce: [u8; 12] = st.iv.as_slice().try_into().unwrap();
-            let full_tag = chacha20_poly1305_tag(&key, &nonce, &st.aad, &st.aead_ct);
-            let tag = full_tag[..st.auth_tag_len].to_vec();
-            if st.encrypt {
-                st.computed_tag = Some(tag);
-                Ok(Vec::new())
-            } else {
-                let Some(exp) = &st.expected_tag else {
-                    return Err("Unsupported state or unable to authenticate data".into());
-                };
-                if exp.len() != tag.len() {
-                    return Err("Unsupported state or unable to authenticate data".into());
-                }
-                let mut diff = 0u8;
-                for (a, b) in exp.iter().zip(tag.iter()) {
-                    diff |= a ^ b;
-                }
-                if diff != 0 {
-                    return Err("Unsupported state or unable to authenticate data".into());
-                }
-                Ok(Vec::new())
-            }
-        }
-        CipherMode::Ctr | CipherMode::Cfb | CipherMode::Ofb | CipherMode::ChaCha20 => Ok(Vec::new()),
+        _ => Ok(Vec::new()),
     }
 }
 
@@ -1273,17 +1242,26 @@ mod tests {
     fn chacha20_poly1305_roundtrip() {
         let key = [0x42u8; 32];
         let iv = [0x24u8; 12];
-        let enc = cipher_create("chacha20-poly1305", &key, &iv, true, 16).unwrap();
-        cipher_set_aad(enc, b"header").unwrap();
-        let mut ct = cipher_update(enc, b"hello vela crypto!").unwrap();
-        ct.extend_from_slice(&cipher_final(enc).unwrap());
-        let tag = cipher_get_auth_tag(enc).unwrap();
+        let enc = cipher_create("chacha20-poly1305", &key, &iv, true, None, 0).unwrap();
+        assert!(cipher_set_aad(enc, b"header"));
+        let ct = cipher_update(enc, b"hello vela crypto!").unwrap();
+        assert!(!cipher_set_aad(enc, b"late"));
+        let (rest, tag) = cipher_final(enc).unwrap();
+        assert_eq!((rest.len(), tag.len()), (0, 16));
+        assert_eq!(cipher_final(enc), Err(CipherError::State));
 
-        let dec = cipher_create("chacha20-poly1305", &key, &iv, false, 16).unwrap();
-        cipher_set_aad(dec, b"header").unwrap();
-        cipher_set_auth_tag(dec, &tag).unwrap();
-        let mut pt = cipher_update(dec, &ct).unwrap();
-        pt.extend_from_slice(&cipher_final(dec).unwrap());
-        assert_eq!(pt, b"hello vela crypto!");
+        let open = |tag: &[u8]| {
+            let dec = cipher_create("chacha20-poly1305", &key, &iv, false, None, 0).unwrap();
+            assert!(cipher_set_aad(dec, b"header"));
+            if !tag.is_empty() {
+                cipher_set_auth_tag(dec, tag)?;
+            }
+            let pt = cipher_update(dec, &ct)?;
+            cipher_final(dec).map(|_| pt)
+        };
+        assert_eq!(open(&tag).unwrap(), b"hello vela crypto!");
+        assert_eq!(open(&[0; 16]), Err(CipherError::BadDecrypt));
+        assert_eq!(open(&tag[..15]), Err(CipherError::TagLength));
+        assert_eq!(open(b""), Err(CipherError::TagNotSet));
     }
 }

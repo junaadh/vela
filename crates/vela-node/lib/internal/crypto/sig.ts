@@ -16,6 +16,7 @@ import * as dsa from 'node:internal/crypto/dsa';
 import { isKeyObject, kConsumePrivate, kConsumePublic, readKey } from 'node:internal/crypto/keys';
 import { codedError, integerOf, opensslError, pssDigest } from 'node:internal/crypto/pkey';
 import type { KeyObjectHandle } from 'node:internal/crypto/pkey';
+import { getBytes } from 'node:internal/crypto/util';
 import {
   ecCurve as hostEcCurve,
   keySign,
@@ -211,8 +212,11 @@ function byteView(data: Uint8Array): Uint8Array {
   throw new ERR_INVALID_ARG_TYPE('data', ['Buffer', 'TypedArray', 'DataView', 'ArrayBuffer'], data);
 }
 
-export function sign(algorithm: string | null, data: Uint8Array, key: unknown, callback?: (err: unknown, sig?: Buffer) => void) {
-  return signMessage(algorithm, data, false, key, callback);
+export function sign(algorithm: string | null | undefined, data: unknown, key: unknown,
+  callback?: (err: unknown, sig?: Buffer) => void) {
+  if (algorithm != null) validateString(algorithm, 'algorithm');
+  if (callback !== undefined) validateFunction(callback, 'callback');
+  return signMessage(algorithm ?? null, getBytes(data, 'data'), false, key, callback);
 }
 
 /** With `prehashed`, `data` is the digest `algorithm` gave of the message. */
@@ -243,19 +247,22 @@ function signMessage(algorithm: string | null, data: Uint8Array, prehashed: bool
   }, callback);
 }
 
-export function verify(algorithm: string | null, data: Uint8Array, key: unknown, signature: Uint8Array, callback?: (err: unknown, ok?: boolean) => void) {
-  return verifyMessage(algorithm, data, false, key, signature, callback);
+export function verify(algorithm: string | null | undefined, data: unknown, key: unknown, signature: unknown,
+  callback?: (err: unknown, ok?: boolean) => void) {
+  if (algorithm != null) validateString(algorithm, 'algorithm');
+  if (callback !== undefined) validateFunction(callback, 'callback');
+  return verifyMessage(algorithm ?? null, getBytes(data, 'data'), false, key, signature, callback);
 }
 
 function verifyMessage(algorithm: string | null, data: Uint8Array, prehashed: boolean, key: unknown,
-  signature: Uint8Array, callback?: (err: unknown, ok?: boolean) => void) {
+  signature: unknown, callback?: (err: unknown, ok?: boolean) => void) {
   const options = keyOptions(key);
   const context = atRun(() => rejectUnsupportedContext(options), callback);
+  const sig = getBytes(signature, 'signature');
   const publicKey = readKey(key, kConsumePublic);
   const p1363 = isP1363(options);
   const chosenDigest = atRun(() => signatureAlgorithm(algorithm, publicKey), callback);
   const bytes = byteView(data);
-  const sig = byteView(signature);
   return oneShot(() => {
     context();
     const digest = chosenDigest();

@@ -1,0 +1,85 @@
+'use strict';
+// Ciphers and deciphers: what they take and refuse, their tags, states, encodings and streams, and
+// what `getCipherInfo` tells.
+const c = require('crypto');
+const t=(n,f)=>{try{const r=f();console.log(n,Buffer.isBuffer(r)?r.toString('hex'):r)}catch(e){console.log(n,e.name,e.code,JSON.stringify(e.message),e.library,e.reason, e.opensslErrorStack)}};
+for(const n of ['aes-128-ecb','aes-128-cbc','aes128','aes-192-cbc','aes-256-cbc','aes-128-ctr','aes-192-ctr','aes-256-ctr','aes-128-cfb','aes-256-cfb','aes-128-ofb','aes-128-gcm','aes-192-gcm','aes-256-gcm','id-aes128-GCM','chacha20-poly1305','chacha20','AES-128-CBC']) t(n,()=>c.getCipherInfo(n));
+t('nid',()=>c.getCipherInfo(419));
+t('nid gcm',()=>c.getCipherInfo(895));
+t('ecb iv0',()=>c.getCipherInfo('aes-128-ecb',{ivLength:0}));
+t('ecb iv1',()=>c.getCipherInfo('aes-128-ecb',{ivLength:1}));
+t('gcm iv0',()=>c.getCipherInfo('aes-128-gcm',{ivLength:0}));
+t('gcm iv40',()=>c.getCipherInfo('aes-128-gcm',{ivLength:40}));
+t('chacha iv',()=>c.getCipherInfo('chacha20-poly1305',{ivLength:8}));
+const k=Buffer.alloc(16,1),k2=Buffer.alloc(32,1),iv=Buffer.alloc(16,2);
+t('unknown',()=>c.createCipheriv('nope',k,iv));
+t('keylen',()=>c.createCipheriv('aes-128-cbc',k2,iv));
+t('iv',()=>c.createCipheriv('aes-128-cbc',k,Buffer.alloc(3)));
+t('iv null',()=>c.createCipheriv('aes-128-cbc',k,null));
+t('ecb iv',()=>c.createCipheriv('aes-128-ecb',k,iv));
+t('key+tag',()=>c.createCipheriv('aes-128-gcm',k2,iv,{authTagLength:3}));
+t('cts',()=>c.createCipheriv('aes-128-cbc',k2,iv,{ctsMode:'CS1'}));
+t('cts bad',()=>c.createCipheriv('aes-128-cbc',k,iv,{ctsMode:'x'}));
+t('xts',()=>c.createCipheriv('aes-128-cbc',k,iv,{xtsStandard:'IEEE'}));
+t('xtsbad',()=>c.createCipheriv('aes-128-cbc',k,iv,{xtsStandard:'q'}));
+for(const l of [0,1,8,11,12,13]) t('chacha ivlen '+l,()=>{const x=c.createCipheriv('chacha20-poly1305',k2,Buffer.alloc(l,3));return Buffer.concat([x.update('hello'),x.final(),x.getAuthTag()])});
+for(const l of [0,1,4,15,16,17]) t('chacha tag '+l,()=>{const x=c.createCipheriv('chacha20-poly1305',k2,Buffer.alloc(12,3),{authTagLength:l});return Buffer.concat([x.update('hello'),x.final(),x.getAuthTag()])});
+for(const a of ['aes-256-gcm','chacha20-poly1305']){const mk=()=>c.createCipheriv(a,k2,Buffer.alloc(12,3)),dk=(o)=>c.createDecipheriv(a,k2,Buffer.alloc(12,3),o);
+ t(a+' aad after data',()=>{const x=mk();x.update('hello');x.setAAD(Buffer.from('a'));return Buffer.concat([x.final(),x.getAuthTag()])});
+ t(a+' aad twice',()=>{const x=mk();x.setAAD(Buffer.from('a'));x.setAAD(Buffer.from('b'));return Buffer.concat([x.update('hello'),x.final(),x.getAuthTag()])});
+ t(a+' tag before final',()=>mk().getAuthTag());
+t(a+' setAuthTag on cipher',()=>typeof mk().setAuthTag);
+t(a+' getAuthTag on decipher',()=>typeof dk().getAuthTag);
+ t(a+' final twice',()=>{const x=mk();x.final();x.final()});
+t(a+' aad after final',()=>{const x=mk();x.final();x.setAAD(k)});
+ t(a+' pad after final',()=>{const x=mk();x.final();x.setAutoPadding()});
+ t(a+' tag twice',()=>{const x=dk();x.setAuthTag(Buffer.alloc(16));x.setAuthTag(Buffer.alloc(16))});
+ t(a+' tag short',()=>dk().setAuthTag(Buffer.alloc(12)));
+t(a+' tag short told',()=>{dk({authTagLength:12}).setAuthTag(Buffer.alloc(12));return 'ok'});
+t(a+' tag long',()=>dk({authTagLength:12}).setAuthTag(Buffer.alloc(16)));
+ t(a+' no tag',()=>{const x=dk();x.update('aabb','hex');x.final()});
+t(a+' wrong tag',()=>{const x=dk();x.setAuthTag(Buffer.alloc(16));x.update('aabb','hex');x.final()});
+t(a+' tag after final',()=>{const x=dk();try{x.final()}catch{};x.setAuthTag(Buffer.alloc(16))});
+ t(a+' tag text',()=>{dk().setAuthTag('00'.repeat(16),'hex');return 'ok'});
+t(a+' aad opt',()=>mk().setAAD('zz',{encoding:3}));
+t(a+' aad len',()=>mk().setAAD(k,{plaintextLength:-1}));
+}
+t('gcm tag 5',()=>c.createDecipheriv('aes-128-gcm',k,iv,{authTagLength:5}));
+t('tag -1',()=>c.createDecipheriv('aes-128-gcm',k,iv,{authTagLength:-1}));
+t('tag str',()=>c.createDecipheriv('aes-128-gcm',k,iv,{authTagLength:'x'}));
+t('tag cbc',()=>{c.createDecipheriv('aes-128-cbc',k,iv,{authTagLength:5});return 'ok'});
+t('tag null',()=>{c.createDecipheriv('aes-128-gcm',k,iv,{authTagLength:null});return 'ok'});
+const cb=()=>c.createCipheriv('aes-128-cbc',k,iv),db=()=>c.createDecipheriv('aes-128-cbc',k,iv);
+t('cbc aad',()=>cb().setAAD(k));
+t('cbc tag',()=>{const x=cb();x.final();return x.getAuthTag()});
+t('cbc settag',()=>db().setAuthTag(k));
+t('nopad',()=>{const x=cb();x.setAutoPadding(false);x.update('abc');x.final()});
+t('dec nopad',()=>{const x=db();x.setAutoPadding(false);x.update('abc');x.final()});
+t('dec len',()=>{const x=db();x.update('abc');x.final()});
+t('dec empty',()=>db().final());
+t('dec bad',()=>{const x=db();x.update(k);x.final()});
+t('final twice',()=>{const x=cb();x.final();x.final()});
+t('update after',()=>{const x=cb();x.final();x.update('a')});
+t('update num',()=>cb().update(1));
+t('update ab',()=>cb().update(new ArrayBuffer(3)));
+t('enc change',()=>{const x=cb();x.update('a','utf8','hex');x.final('base64')});
+t('enc bad',()=>cb().update('a','utf8','zz'));
+t('enc final bad',()=>cb().final('zz'));
+t('in enc bad',()=>cb().update('ab','zz','hex'));
+t('hex odd',()=>cb().update('abc','hex'));
+t('b64',()=>{const x=cb();return x.update('a'.repeat(40),'utf8','base64')+'|'+x.final('base64')});
+t('utf8 dec',()=>{const x=cb();const e=Buffer.concat([x.update('héllo wörld €'),x.final()]);const d=db();let s='';for(const b of e)s+=d.update(Buffer.from([b]),null,'utf8');return s+d.final('utf8')});
+t('buffer out',()=>cb().update(k,'hex','buffer'));
+t('view in',()=>cb().update(k,'hex'));
+t('no new',()=>c.Cipheriv('aes-128-cbc',k,iv) instanceof c.Cipheriv);
+t('keys',()=>Object.keys(cb()).concat(Object.keys(c.Cipheriv.prototype),Object.keys(c.Decipheriv.prototype)));
+t('ciphername',()=>c.createCipheriv(3,k,iv));
+t('ivtype',()=>c.createCipheriv('aes-128-cbc',k,3));
+t('iv undef',()=>c.createCipheriv('aes-128-cbc',k));
+t('iv ab',()=>{c.createCipheriv('aes-128-cbc',k,new ArrayBuffer(16));return 'ok'});
+t('options num',()=>{c.createCipheriv('aes-128-cbc',k,iv,3);return 'ok'});
+{const x=cb();const out=[];x.on('data',d=>out.push(d));x.on('end',()=>console.log('stream',Buffer.concat(out).toString('hex')));x.write('some text');x.end('more');}
+{const x=db();x.on('error',e=>console.log('stream error',e.code,e.message));x.end('zz');}
+{const x=cb();x.setEncoding('hex');x.end('abc');let s='';x.on('data',d=>s+=d);x.on('end',()=>console.log('enc stream',s));}
+{const x=c.createCipheriv('aes-128-cbc',k,iv,{encoding:'hex'});x.end('abc');let s='';x.on('data',d=>s+=d);x.on('end',()=>console.log('opt enc stream',s));}
+t('key',()=>c.getCipherInfo('aes-128-cbc',{keyLength:24}));

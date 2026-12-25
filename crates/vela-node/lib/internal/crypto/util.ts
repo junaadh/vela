@@ -5,6 +5,7 @@
 import { Buffer } from 'node:buffer';
 import { codes } from 'node:internal/errors';
 import { isAnyArrayBuffer, isArrayBufferView, isDataView } from 'node:internal/util/types';
+import { validateString } from 'node:internal/validators';
 
 const {
   ArrayIsArray,
@@ -38,13 +39,20 @@ function bufferSourceBytes(source: ArrayBufferLike | ArrayBufferView): Uint8Arra
 }
 
 /** Node's `getArrayBufferOrView`, the bytes of what it gives. */
-function getBytes(value: unknown, name: string): Uint8Array {
+function getBytes(value: unknown, name: string, encoding?: string): Uint8Array {
   if (isAnyArrayBuffer(value)) return new Uint8Array(value);
-  const source = typeof value === 'string' ? Buffer.from(value) : value;
+  const source = typeof value === 'string' ? Buffer.from(value, encoding === 'buffer' ? 'utf8' : encoding) : value;
   if (!isArrayBufferView(source)) {
     throw new ERR_INVALID_ARG_TYPE(name, ['string', 'ArrayBuffer', 'Buffer', 'TypedArray', 'DataView'], source);
   }
   return bufferSourceBytes(source);
+}
+
+function getStringOption(options: object | null | undefined, key: string): string | undefined {
+  let value: unknown;
+  if (options && (value = (options as { [name: string]: unknown })[key]) != null)
+    validateString(value, `options.${key}`);
+  return value as string | undefined;
 }
 
 const kHandle: unique symbol = Symbol('kHandle') as typeof kHandle;
@@ -157,6 +165,7 @@ const util = {
 export {
   bufferSourceBytes,
   getBytes,
+  getStringOption,
   ownedBuffer,
   kHandle,
   kSupportedAlgorithms,

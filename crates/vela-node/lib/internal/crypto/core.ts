@@ -3,12 +3,9 @@
 // The host binding is called from here.
 
 import { Buffer, kMaxLength } from 'node:buffer';
-import { Transform } from 'node:stream';
-import type {
-  Transform as TransformInstance,
-  TransformCallback,
-  TransformOptions,
-} from 'node:internal/streams/transform';
+import type { TransformOptions } from 'node:internal/streams/transform';
+import { Cipheriv, Decipheriv, createCipheriv, createDecipheriv, getCipherInfo } from 'node:internal/crypto/cipher';
+export { Cipheriv, Decipheriv, createCipheriv, createDecipheriv, getCipherInfo };
 import { codes } from 'node:internal/errors';
 import { getOptionValue } from 'node:internal/options';
 import { validateBoolean, validateInt32, validateNumber, validateObject, validateUint32 } from 'node:internal/validators';
@@ -19,7 +16,7 @@ import { pbkdf2, pbkdf2Sync } from 'node:internal/crypto/pbkdf2';
 import { hkdf, hkdfSync } from 'node:internal/crypto/hkdf';
 export { pbkdf2, pbkdf2Sync, hkdf, hkdfSync };
 import {
-  Hash as HashImpl, Hmac as HmacImpl, hash, secretBytes, getStringOption,
+  Hash as HashImpl, Hmac as HmacImpl, hash,
 } from 'node:internal/crypto/hash';
 import type { HashConstructor, HashInstance, HashOptions, HmacConstructor, HmacInstance } from 'node:internal/crypto/hash';
 export type { HashConstructor, HashInstance, HashOptions, HmacConstructor, HmacInstance };
@@ -38,14 +35,6 @@ import { QuotaExceededError } from 'node:internal/per_context/domexception';
 import {
   getHashes as hostGetHashes,
   getCiphers as hostGetCiphers,
-  getCipherInfo as hostGetCipherInfo,
-  cipherCreate as hostCipherCreate,
-  cipherUpdate as hostCipherUpdate,
-  cipherFinal as hostCipherFinal,
-  cipherSetAutoPadding as hostCipherSetAutoPadding,
-  cipherSetAAD as hostCipherSetAAD,
-  cipherSetAuthTag as hostCipherSetAuthTag,
-  cipherGetAuthTag as hostCipherGetAuthTag,
   randomBytes as hostRandomBytes,
   randomUUID as hostRandomUUID,
   timingSafeEqual as hostTimingSafeEqual,
@@ -104,43 +93,12 @@ function makeCryptoError(
   return err;
 }
 
-function toBuffer(data: unknown, name: string, inputEncoding?: string): Buffer {
-  if (isKeyObject(data)) {
-    const { data: bytes } = getKeyObjectHandle(data);
-    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  }
-  if (typeof data === 'string') {
-    return Buffer.from(data, inputEncoding ?? 'utf8');
-  }
-  if (Buffer.isBuffer(data)) {
-    return data;
-  }
-  if (isArrayBufferView(data)) {
-    return Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-  }
-  if (isAnyArrayBuffer(data)) {
-    return Buffer.from(data);
-  }
-  throw new ERR_INVALID_ARG_TYPE(
-    name,
-    ['string', 'Buffer', 'TypedArray', 'DataView', 'ArrayBuffer'],
-    data,
-  );
-}
-
 function bufToBytes(buf: Buffer | Uint8Array): Uint8Array {
   return buf;
 }
 
 function bytesToBuffer(bytes: Uint8Array): Buffer {
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-}
-
-function encodeDigest(buf: Buffer, outputEncoding?: string): Buffer | string {
-  if (outputEncoding === undefined || outputEncoding === 'buffer') {
-    return buf;
-  }
-  return buf.toString(outputEncoding);
 }
 
 const hashCallable: (...args: never[]) => unknown = HashImpl as (...args: never[]) => unknown;
@@ -174,293 +132,6 @@ export function getHashes(): string[] {
 
 export function getCiphers(): string[] {
   return hostGetCiphers();
-}
-
-export interface CipherInfo {
-  name: string;
-  mode: string;
-  keyLength: number;
-  ivLength?: number;
-  blockSize?: number;
-}
-
-export function getCipherInfo(
-  nameOrNid: string | number,
-  options?: { keyLength?: number; ivLength?: number },
-): CipherInfo | undefined {
-  if (typeof nameOrNid !== 'string' && typeof nameOrNid !== 'number') {
-    throw new ERR_INVALID_ARG_TYPE('nameOrNid', ['string', 'number'], nameOrNid);
-  }
-  if (options !== undefined && options !== null && typeof options !== 'object') {
-    throw new ERR_INVALID_ARG_TYPE('options', 'Object', options);
-  }
-  if (typeof nameOrNid !== 'string') {
-    return undefined;
-  }
-  const [found, name, mode, keyLength, ivLength, blockSize] = hostGetCipherInfo(nameOrNid);
-  if (!found) return undefined;
-  if (options?.keyLength !== undefined && options.keyLength !== keyLength) {
-    return undefined;
-  }
-  if (options?.ivLength !== undefined) {
-    if (mode === 'ecb' && options.ivLength !== 0) return undefined;
-    if (mode === 'gcm' && options.ivLength <= 0) return undefined;
-    if (mode !== 'ecb' && mode !== 'gcm' && options.ivLength !== ivLength) return undefined;
-  }
-  const info: CipherInfo = { name, mode, keyLength };
-  if (ivLength > 0) info.ivLength = ivLength;
-  if (blockSize > 0) info.blockSize = blockSize;
-  return info;
-}
-
-export interface CipherGCMOptions extends TransformOptions {
-  authTagLength?: number;
-}
-
-export interface CipherivInstance extends TransformInstance {
-  _handleId: number;
-  _encrypt: boolean;
-  _finalized: boolean;
-  update(data: BinaryLike, inputEncoding?: string, outputEncoding?: string): Buffer | string;
-  final(outputEncoding?: string): Buffer | string;
-  setAutoPadding(autoPadding?: boolean): this;
-  setAAD(buffer: BinaryLike, options?: { plaintextLength?: number; encoding?: string }): this;
-  getAuthTag(): Buffer;
-  setAuthTag(buffer: BinaryLike, encoding?: string): this;
-}
-
-export interface CipherivConstructor {
-  new (cipher: string, key: BinaryLike, iv: BinaryLike | null, options?: CipherGCMOptions): CipherivInstance;
-  (cipher: string, key: BinaryLike, iv: BinaryLike | null, options?: CipherGCMOptions): CipherivInstance;
-  readonly prototype: CipherivInstance;
-}
-
-function initCipheriv(
-  self: CipherivInstance,
-  cipher: string,
-  key: BinaryLike,
-  iv: BinaryLike | null,
-  encrypt: boolean,
-  options?: CipherGCMOptions,
-): void {
-  if (typeof cipher !== 'string') {
-    throw new ERR_INVALID_ARG_TYPE('cipher', 'string', cipher);
-  }
-  if (options !== undefined && options !== null && typeof options !== 'object') {
-    throw new ERR_INVALID_ARG_TYPE('options', 'Object', options);
-  }
-  const keyBytes = secretBytes(prepareSecretKey(key, getStringOption(options, 'encoding')));
-  const ivBuf = iv === null ? Buffer.alloc(0) : toBuffer(iv, 'iv');
-  let authTagLen = -1;
-  if (options?.authTagLength !== undefined) {
-    validateUint32(options.authTagLength, 'options.authTagLength');
-    authTagLen = options.authTagLength;
-  }
-  Transform.call(self, options);
-  const [ok, errCode, errMsg, id] = hostCipherCreate(
-    cipher,
-    keyBytes,
-    bufToBytes(ivBuf),
-    encrypt,
-    authTagLen,
-  );
-  if (!ok) {
-    const Ctor = errCode === 'ERR_CRYPTO_INVALID_KEYLEN' || errCode === 'ERR_CRYPTO_INVALID_IV' || errCode === 'ERR_CRYPTO_INVALID_AUTH_TAG'
-      ? RangeError
-      : Error;
-    throw makeCryptoError(Ctor, errCode || 'ERR_CRYPTO_UNKNOWN_CIPHER', errMsg);
-  }
-  self._handleId = id;
-  self._encrypt = encrypt;
-  self._finalized = false;
-}
-
-export const Cipheriv: CipherivConstructor = function (
-  this: CipherivInstance | undefined,
-  cipher: string,
-  key: BinaryLike,
-  iv: BinaryLike | null,
-  options?: CipherGCMOptions,
-): CipherivInstance {
-  if (!(this instanceof Cipheriv)) {
-    return new Cipheriv(cipher, key, iv, options);
-  }
-  initCipheriv(this, cipher, key, iv, true, options);
-  return this;
-} as CipherivConstructor;
-
-ObjectSetPrototypeOf(Cipheriv.prototype, Transform.prototype);
-ObjectSetPrototypeOf(Cipheriv, Transform);
-
-export const Decipheriv: CipherivConstructor = function (
-  this: CipherivInstance | undefined,
-  cipher: string,
-  key: BinaryLike,
-  iv: BinaryLike | null,
-  options?: CipherGCMOptions,
-): CipherivInstance {
-  if (!(this instanceof Decipheriv)) {
-    return new Decipheriv(cipher, key, iv, options);
-  }
-  initCipheriv(this, cipher, key, iv, false, options);
-  return this;
-} as CipherivConstructor;
-
-ObjectSetPrototypeOf(Decipheriv.prototype, Transform.prototype);
-ObjectSetPrototypeOf(Decipheriv, Transform);
-
-function attachCipherMethods(proto: CipherivInstance): void {
-  proto.update = function update(
-    this: CipherivInstance,
-    data: BinaryLike,
-    inputEncoding?: string,
-    outputEncoding?: string,
-  ): Buffer | string {
-    if (this._finalized) {
-      throw makeCryptoError(Error, 'ERR_CRYPTO_INVALID_STATE', 'Cipher already finalized');
-    }
-    let inEnc = inputEncoding;
-    let outEnc = outputEncoding;
-    if (typeof data !== 'string' && outEnc === undefined && inEnc !== undefined) {
-      outEnc = inEnc;
-      inEnc = undefined;
-    }
-    const buf = toBuffer(data, 'data', inEnc);
-    const [ok, errMsg, out] = hostCipherUpdate(this._handleId, bufToBytes(buf));
-    if (!ok) {
-      throw makeCryptoError(Error, 'ERR_CRYPTO_INVALID_STATE', errMsg);
-    }
-    return encodeDigest(bytesToBuffer(out), outEnc);
-  };
-
-  proto.final = function final(this: CipherivInstance, outputEncoding?: string): Buffer | string {
-    if (this._finalized) {
-      throw makeCryptoError(Error, 'ERR_CRYPTO_INVALID_STATE', 'Cipher already finalized');
-    }
-    this._finalized = true;
-    const [ok, errMsg, out] = hostCipherFinal(this._handleId);
-    if (!ok) {
-      const code = errMsg.includes('wrong final block length')
-        ? 'ERR_OSSL_EVP_WRONG_FINAL_BLOCK_LENGTH'
-        : 'ERR_OSSL_BAD_DECRYPT';
-      const err = makeCryptoError(Error, code, errMsg) as CodedError & { library?: string; reason?: string };
-      err.library = 'Provider routines';
-      err.reason = errMsg;
-      throw err;
-    }
-    return encodeDigest(bytesToBuffer(out), outputEncoding);
-  };
-
-  proto.setAutoPadding = function setAutoPadding(this: CipherivInstance, autoPadding = true): CipherivInstance {
-    const [ok, errMsg] = hostCipherSetAutoPadding(this._handleId, Boolean(autoPadding));
-    if (!ok) {
-      throw makeCryptoError(Error, 'ERR_CRYPTO_INVALID_STATE', errMsg);
-    }
-    return this;
-  };
-
-  proto.setAAD = function setAAD(
-    this: CipherivInstance,
-    buffer: BinaryLike,
-    options?: { plaintextLength?: number; encoding?: string },
-  ): CipherivInstance {
-    const buf = toBuffer(buffer, 'buffer', options?.encoding);
-    const [ok, errMsg] = hostCipherSetAAD(this._handleId, bufToBytes(buf));
-    if (!ok) {
-      throw makeCryptoError(Error, 'ERR_CRYPTO_INVALID_STATE', errMsg);
-    }
-    return this;
-  };
-
-  proto.getAuthTag = function getAuthTag(this: CipherivInstance): Buffer {
-    const [ok, errMsg, tag] = hostCipherGetAuthTag(this._handleId);
-    if (!ok) {
-      throw makeCryptoError(Error, 'ERR_CRYPTO_INVALID_STATE', errMsg);
-    }
-    return bytesToBuffer(tag);
-  };
-
-  proto.setAuthTag = function setAuthTag(
-    this: CipherivInstance,
-    buffer: BinaryLike,
-    encoding?: string,
-  ): CipherivInstance {
-    const buf = toBuffer(buffer, 'buffer', encoding);
-    const [ok, errCode, errMsg] = hostCipherSetAuthTag(this._handleId, bufToBytes(buf));
-    if (!ok) {
-      const Ctor = errCode === 'ERR_CRYPTO_INVALID_AUTH_TAG' ? TypeError : Error;
-      throw makeCryptoError(Ctor, errCode || 'ERR_CRYPTO_INVALID_STATE', errMsg);
-    }
-    return this;
-  };
-
-  proto._transform = function _transform(
-    this: CipherivInstance,
-    chunk: unknown,
-    encoding: string,
-    callback: TransformCallback,
-  ): void {
-    try {
-      const buf = toBuffer(chunk, 'data', encoding === 'buffer' ? undefined : encoding);
-      const [ok, errMsg, out] = hostCipherUpdate(this._handleId, bufToBytes(buf));
-      if (!ok) {
-        callback(makeCryptoError(Error, 'ERR_CRYPTO_INVALID_STATE', errMsg));
-        return;
-      }
-      if (out.length > 0) {
-        this.push(bytesToBuffer(out));
-      }
-      callback();
-    } catch (err) {
-      callback(err instanceof Error ? err : new Error(String(err)));
-    }
-  };
-
-  proto._flush = function _flush(this: CipherivInstance, callback: TransformCallback): void {
-    try {
-      if (!this._finalized) {
-        this._finalized = true;
-        const [ok, errMsg, out] = hostCipherFinal(this._handleId);
-        if (!ok) {
-          const code = errMsg.includes('wrong final block length')
-            ? 'ERR_OSSL_EVP_WRONG_FINAL_BLOCK_LENGTH'
-            : 'ERR_OSSL_BAD_DECRYPT';
-          const err = makeCryptoError(Error, code, errMsg) as CodedError & { library?: string; reason?: string };
-          err.library = 'Provider routines';
-          err.reason = errMsg;
-          callback(err);
-          return;
-        }
-        if (out.length > 0) {
-          this.push(bytesToBuffer(out));
-        }
-      }
-      callback();
-    } catch (err) {
-      callback(err instanceof Error ? err : new Error(String(err)));
-    }
-  };
-}
-
-attachCipherMethods(Cipheriv.prototype);
-attachCipherMethods(Decipheriv.prototype);
-
-export function createCipheriv(
-  cipher: string,
-  key: BinaryLike,
-  iv: BinaryLike | null,
-  options?: CipherGCMOptions,
-): CipherivInstance {
-  return new Cipheriv(cipher, key, iv, options);
-}
-
-export function createDecipheriv(
-  cipher: string,
-  key: BinaryLike,
-  iv: BinaryLike | null,
-  options?: CipherGCMOptions,
-): CipherivInstance {
-  return new Decipheriv(cipher, key, iv, options);
 }
 
 export function getCurves(): string[] {
