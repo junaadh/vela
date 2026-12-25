@@ -6,6 +6,7 @@ import { Buffer } from 'node:buffer';
 import {
   destroyNativeResource,
   enterNativeScope,
+  failNativeScope,
   leaveNativeScope,
   newNativeResource,
   type NativeResource,
@@ -36,6 +37,8 @@ const {
   StringPrototypeToLowerCase,
   TypeError,
 } = primordials;
+
+const { setCompleted } = internalBinding('vela_loop');
 
 /** Node's `DNS_ORDER_VERBATIM`. */
 const DNS_ORDER_VERBATIM = 0;
@@ -303,21 +306,20 @@ class Query {
   }
 }
 
-/** Runs `req`'s `oncomplete` as a callback of the event loop. */
+/** Runs `req`'s `oncomplete`; for a callback of the event loop, which may throw. */
 function complete<Args extends unknown[]>(
   req: ReqWrap,
   oncomplete: ((...args: Args) => void) | null | undefined,
   ...args: Args
 ): void {
   enterNativeScope(req.made, req);
+  let failed = true;
   try {
     if (oncomplete != null) ReflectApply(oncomplete, req, args);
-  } catch (error) {
-    process.nextTick(() => {
-      throw error;
-    });
+    failed = false;
   } finally {
-    leaveNativeScope(false);
+    if (failed) failNativeScope();
+    else leaveNativeScope(false);
     destroyNativeResource(req.made!);
   }
 }
@@ -372,7 +374,7 @@ function getaddrinfo(req: GetAddrInfoReqWrap, hostname: string, family: number, 
   // `AI_V4MAPPED`: a name without an IPv6 address gives its IPv4 ones as such.
   const mapped = family === 6 && (hints & AI_V4MAPPED) !== 0;
   hostLookup(asciiName(hostname), mapped ? 0 : family).then(
-    ({ 0: errno, 1: addresses, 2: families }) => {
+    ({ 0: errno, 1: addresses, 2: families }) => setCompleted(() => {
       if (errno !== 0) {
         complete(req, req.oncomplete, errno, null);
         return;
@@ -388,8 +390,8 @@ function getaddrinfo(req: GetAddrInfoReqWrap, hostname: string, family: number, 
         found = all;
       }
       complete(req, req.oncomplete, found.length === 0 ? UV_EAI_NODATA : 0, found);
-    },
-    () => complete(req, req.oncomplete, UV_EAI_NONAME, null),
+    }),
+    () => setCompleted(() => complete(req, req.oncomplete, UV_EAI_NONAME, null)),
   );
   return 0;
 }
@@ -407,8 +409,10 @@ function getnameinfo(req: GetNameInfoReqWrap, address: string, port: number): nu
   const config = systemConfig();
   const asking = { servers: config.servers, timeout: config.timeout, tries: config.tries, maxTimeout: 0, local4: '', local6: '' };
   new Query(asking, Type.PTR, reverseName(bytes), (found) => {
-    if (found.error === null) named((found.result as string[])[0]);
-    else complete(req, req.oncomplete, UV_EAI_NONAME, null, null);
+    setImmediate(() => {
+      if (found.error === null) named((found.result as string[])[0]);
+      else complete(req, req.oncomplete, UV_EAI_NONAME, null, null);
+    });
   });
   return 0;
 }

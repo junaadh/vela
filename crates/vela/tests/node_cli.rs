@@ -1720,6 +1720,12 @@ fn fs_callbacks_run_as_their_requests() {
     fixture_agrees("fs_hooks", include_str!("fixtures/fs_hooks.txt"));
 }
 
+/// Ticks and promise jobs run after the callback of each request. The expected output is Node's.
+#[test]
+fn each_request_callback_is_a_turn() {
+    fixture_agrees("request_callbacks", include_str!("fixtures/request_callbacks.txt"));
+}
+
 /// `process.execve`, `loadEnvFile`, the environment's flags and other members. The expected
 /// output is Node's.
 #[test]

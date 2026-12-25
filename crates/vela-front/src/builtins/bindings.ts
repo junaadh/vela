@@ -643,6 +643,9 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       setNativeImmediate: (callback: () => void): void => {
         timerState.native.push(callback);
       },
+      setCompleted: (callback: () => void): void => {
+        timerState.completed.push(callback);
+      },
       runMicrotasks,
       runJobs: (): void => runJobs(false),
       asyncDepth: (): number => asyncEnterStack.length,

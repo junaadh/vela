@@ -20,7 +20,6 @@ import { UVException, uvErrmapGet } from 'node:internal/errors';
 import { isArrayBufferView, isUint8Array } from 'node:internal/util/types';
 import { validateInt32 } from 'node:internal/validators';
 import * as host from 'vela:node/fs';
-import { queueMicrotask } from 'node:internal/process/task_queues';
 
 const {
   ArrayPrototypePush,
@@ -43,6 +42,8 @@ const {
   TypedArrayPrototypeSet,
   Uint8Array,
 } = primordials;
+
+const { setCompleted } = internalBinding('vela_loop');
 
 /** What fs passes for a path once it is validated. */
 type PathArg = string | Uint8Array;
@@ -171,7 +172,7 @@ function runAsRequest<O>(req: object, start: () => Promise<O>, finish: (outcome:
   // Node's requests wait on no promise.
   hidePromises(true);
   try {
-    PromisePrototypeThen(start(), (outcome) => queueMicrotask(() => {
+    PromisePrototypeThen(start(), (outcome) => setCompleted(() => {
       enterNativeScope(made, req);
       let failed = true;
       try {

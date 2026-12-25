@@ -1,0 +1,6 @@
+stat, stat tick, stat promise
+readdir, readdir tick, readdir promise
+open, open tick, open promise
+lookup, lookup tick, lookup promise
+uncaught first
+both ran

@@ -50,6 +50,9 @@ const timerState = {
   refedImmediates: 0,
   // Node's native immediates: run before the others of a check phase, keeping nothing alive.
   native: [] as (() => void)[],
+  // What requests of the thread pool call back with, from `completedHead` on.
+  completed: [] as ((() => void) | undefined)[],
+  completedHead: 0,
   // The timeout whose callback runs: it is off the schedule, but still active.
   running: undefined as Timeout | undefined,
 };
@@ -448,6 +451,21 @@ const runNativeImmediates = (): void => {
   runJobs(false);
 };
 
+// The callbacks of the requests that ended: the ticks and microtasks run after each, as after
+// any callback of the event loop. One that throws leaves the rest to the next call.
+const runCompleted = (): void => {
+  runJobs(false);
+  const completed = timerState.completed;
+  while (timerState.completedHead < completed.length) {
+    const callback = completed[timerState.completedHead] as () => void;
+    completed[timerState.completedHead++] = undefined;
+    callback();
+    runJobs(false);
+  }
+  completed.length = 0;
+  timerState.completedHead = 0;
+};
+
 // What serves the sockets that are ready and the handles that were closed, once Node's
 // `stream_wrap` set it (`internalBinding('vela_loop').setStreamHooks`): each call makes one
 // callback, and says whether there was one to make.
@@ -545,7 +563,7 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
     let code = handle();
     while (code < 0) {
       try {
-        runJobs(false);
+        runCompleted();
         break;
       } catch (error) {
         last = error;
@@ -566,7 +584,7 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
     if (phase === 6) runFinalizers();
     else if (phase === 7) runNativeImmediates();
     else if (phase === 10) collectionHook.run?.();
-    runJobs(false);
+    runCompleted();
   }
   const native = timerState.native.length > 0;
   return (native || timerState.immediates.length > 0 ? 1 : 0) + (timerState.refedImmediates > 0 ? 2 : 0) + (native ? 4 : 0);

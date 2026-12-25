@@ -254,6 +254,8 @@ interface VelaInternalBindings {
     setNativeImmediate(callback: () => void): void;
     /** What the loop runs, before the check phase, once there are garbage collections to take. */
     setCollectionHook(run: () => void): void;
+    /** Calls back from the poll phase, where the promise of a host call settled: the callback of a request. */
+    setCompleted(callback: () => void): void;
     /** What serves the sockets that are ready, and the handles that were closed: one callback a call. */
     setStreamHooks(ready: () => boolean, closed: () => boolean): void;
     /** What to do once listeners took an uncaught exception, which `uncaughtHandled` does. */
