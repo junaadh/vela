@@ -1,0 +1,97 @@
+0 16 9c668b51cfb4
+1 21 dd06a76cef63
+2 29 3a0ceb52e92a
+2 34 384793eb3c41
+3 51 beefd67a0b01
+4 69 e6fad601dfda
+9 90 49f690c10a5f
+19 83 f4904c93d9b4
+4 47 c2c027a6a119
+3 51 d407813b16f8
+3 48 e61935ad3acb
+63 94 ff086f80c1a8
+64 85 cdaa7f89a0ce
+63 84 3598f1adce9c
+64 107 a1159fbaf497
+64 104 03d64058b617
+64 85 cdaa7f89a0ce
+64 94 125ac7cb680d
+65 117 8ad0cfa5ffe0
+65 116 0ba822a3ad99
+66 100 b8addbb6e5fd
+65 105 29f00d15462c
+66 130 bd033553275b
+66 128 c86bffc59871
+66 100 b8addbb6e5fd
+66 117 3f5497ca164e
+67 144 003d0e7ef5e2
+67 141 401fee59f2e3
+68 114 ba805fbedcc5
+67 130 727167ffdc53
+68 157 b2e26abb1c5b
+131 176 280ccc165019
+132 137 fd90fc4d3101
+131 163 035d1f74cd8a
+132 189 ae7b85505e80
+one 0 true 0 -1 false
+two 1 true 1 -1 false
+three 2 true 2 2 false
+four 3 true 3 3 false
+five 4 true 4 4 false
+six -1 false -1 -1 false
+seven -1 false -1 -1 false
+hé 5 true 5 5 false
+€ 6 true 6 6 false
+a longer one than that 7 true 7 7 false
+NaN -1 true -1 -1 false
+undefined 9 true 9 9 true
+null 10 true 10 10 true
+0 11 true 11 11 true
+none -1 false -1 -1 false
+ -1 false -1 -1 false
+true -1
+Map 0 false false false undefined 0
+1 true 2 true 0 false
+0 0 [ [ undefined, 3 ] ] true 0
+own 0 false false own 1
+0 1 { value: 1, done: false }
+TypeError Method Map.prototype.has called on incompatible receiver #<Object>
+TypeError Method Map.prototype.delete called on incompatible receiver #<Object>
+TypeError Method Map.prototype.get called on incompatible receiver #<Object>
+TypeError Method get Map.prototype.size called on incompatible receiver #<Object>
+TypeError Method Map.prototype.has called on incompatible receiver #<Map>
+TypeError Method Map.prototype.delete called on incompatible receiver #<Map>
+TypeError Method Map.prototype.get called on incompatible receiver #<Map>
+TypeError Method get Map.prototype.size called on incompatible receiver #<Map>
+TypeError Method Map.prototype.has called on incompatible receiver #<Map>
+TypeError Method Map.prototype.delete called on incompatible receiver #<Map>
+TypeError Method Map.prototype.get called on incompatible receiver #<Map>
+TypeError Method get Map.prototype.size called on incompatible receiver #<Map>
+TypeError Method Map.prototype.has called on incompatible receiver #<Set>
+TypeError Method Map.prototype.delete called on incompatible receiver #<Set>
+TypeError Method Map.prototype.get called on incompatible receiver #<Set>
+TypeError Method get Map.prototype.size called on incompatible receiver #<Set>
+TypeError Method Map.prototype.has called on incompatible receiver #<WeakMap>
+TypeError Method Map.prototype.delete called on incompatible receiver #<WeakMap>
+TypeError Method Map.prototype.get called on incompatible receiver #<WeakMap>
+TypeError Method get Map.prototype.size called on incompatible receiver #<WeakMap>
+Set 0 false false false undefined 0
+1 true undefined true 0 false
+0 0 [ undefined ] true 0
+own 0 false false own 1
+0 1 { value: 'late', done: false }
+TypeError Method Set.prototype.has called on incompatible receiver #<Object>
+TypeError Method Set.prototype.delete called on incompatible receiver #<Object>
+TypeError Method get Set.prototype.size called on incompatible receiver #<Object>
+TypeError Method Set.prototype.has called on incompatible receiver #<Set>
+TypeError Method Set.prototype.delete called on incompatible receiver #<Set>
+TypeError Method get Set.prototype.size called on incompatible receiver #<Set>
+TypeError Method Set.prototype.has called on incompatible receiver #<Set>
+TypeError Method Set.prototype.delete called on incompatible receiver #<Set>
+TypeError Method get Set.prototype.size called on incompatible receiver #<Set>
+TypeError Method Set.prototype.has called on incompatible receiver #<Map>
+TypeError Method Set.prototype.delete called on incompatible receiver #<Map>
+TypeError Method get Set.prototype.size called on incompatible receiver #<Map>
+TypeError Method Set.prototype.has called on incompatible receiver #<WeakMap>
+TypeError Method Set.prototype.delete called on incompatible receiver #<WeakMap>
+TypeError Method get Set.prototype.size called on incompatible receiver #<WeakMap>

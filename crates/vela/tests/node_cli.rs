@@ -1569,6 +1569,12 @@ fn paths_normalize_as_in_node() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/path_normalize.txt"), "{output:?}");
 }
 
+/// Searches of strings and arrays, and what a new `Map` or `Set` answers. The expected output is Node's.
+#[test]
+fn searches_find_what_node_finds() {
+    fixture_agrees("searches", include_str!("fixtures/searches.txt"));
+}
+
 /// `JSON.stringify` of dates, whose methods may be replaced. The expected output is Node's.
 #[test]
 fn dates_are_written_as_json() {

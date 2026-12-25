@@ -947,7 +947,30 @@ fn find_bytes(text: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     if needle.is_empty() {
         return Some(from);
     }
-    memchr::memmem::find(&text[from..], needle).map(|at| from + at)
+    find_latin1(&text[from..], needle).map(|at| from + at)
+}
+
+/// Where `needle`, which is not empty, first is in `text`.
+fn find_latin1(text: &[u8], needle: &[u8]) -> Option<usize> {
+    // What prepares a search costs more than one through so little.
+    const FEW: usize = 64;
+    let (&first, rest) = needle.split_first()?;
+    if rest.is_empty() {
+        return memchr::memchr(first, text);
+    }
+    if text.len() > FEW {
+        return memchr::memmem::find(text, needle);
+    }
+    let last = text.len().checked_sub(needle.len())?;
+    let mut at = 0;
+    while at <= last {
+        at += memchr::memchr(first, &text[at..=last])?;
+        if text[at + 1..at + needle.len()] == *rest {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
 }
 
 fn find_one_two(text: &[u8], needle: &[u16], from: usize) -> Option<usize> {
@@ -965,7 +988,7 @@ fn find_one_two(text: &[u8], needle: &[u16], from: usize) -> Option<usize> {
             }
             *dst = u as u8;
         }
-        return memchr::memmem::find(&text[from..], &buf[..needle.len()]).map(|at| from + at);
+        return find_latin1(&text[from..], &buf[..needle.len()]).map(|at| from + at);
     }
     if needle.iter().any(|&u| u > 0xFF) {
         return None;

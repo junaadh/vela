@@ -5820,7 +5820,10 @@ impl Heap {
                             }
                         };
                         // Unlike an array's, a negative start is 0.
-                        let from = (to_number(pool, self, arg(1))?.max(0.0) as usize).min(len);
+                        let from = match arg(1) {
+                            value if value == Val::UNDEFINED => 0,
+                            value => (to_number(pool, self, value)?.max(0.0) as usize).min(len),
+                        };
                         let found = units(pool, self, s).find(needle, from);
                         match (atom, found) {
                             (INCLUDES, found) => Val::bool(found.is_some()),
@@ -5944,19 +5947,24 @@ impl Heap {
                 let target = units(pool, self, ns);
                 // The needle as a short string, if it can be one: only that is equal to
                 // those held in their value.
-                let mut text = [0; MAX_SHORT];
-                let short = match (text.get_mut(..target.len()), target.view()) {
-                    (Some(text), View::One(bytes)) => {
-                        text.copy_from_slice(bytes);
-                        Short::new(text)
-                    }
-                    (Some(text), View::Two(wide)) if is_narrow(wide) => {
-                        narrow(wide, text);
-                        Short::new(text)
-                    }
-                    _ => None,
+                let short = if needle.is_short_str() || target.len() > MAX_SHORT {
+                    needle
+                } else {
+                    let mut text = [0; MAX_SHORT];
+                    let text = &mut text[..target.len()];
+                    let short = match target.view() {
+                        View::One(bytes) => {
+                            text.copy_from_slice(bytes);
+                            Short::new(text)
+                        }
+                        View::Two(wide) if is_narrow(wide) => {
+                            narrow(wide, text);
+                            Short::new(text)
+                        }
+                        View::Two(_) => None,
+                    };
+                    short.map_or(needle, Val::short)
                 };
-                let short = short.map_or(needle, Val::short);
                 let matches = |&v: &Val| {
                     if v.is_short_str() {
                         return v == short;
