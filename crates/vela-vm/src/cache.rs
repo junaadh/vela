@@ -147,7 +147,7 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    const BITS: u32 = 11;
+    const BITS: u32 = 14;
 
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
