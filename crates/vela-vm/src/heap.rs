@@ -8037,7 +8037,7 @@ impl Heap {
 
     /// What `ic` finds for object `index` when it has structure `shape`.
     #[inline(always)]
-    fn object_cached(&self, index: u32, ic: Ic, shape: u32) -> Option<Val> {
+    pub(crate) fn object_cached(&self, index: u32, ic: Ic, shape: u32) -> Option<Val> {
         let rec = self.objects.get(index)?;
         if rec.shape != shape {
             return None;

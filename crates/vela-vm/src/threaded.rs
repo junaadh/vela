@@ -676,15 +676,22 @@ macro_rules! handler {
                 };
             }
             // The value of a `get.prop` through its site's cache: on a structure match, one
-            // load. Its own: anything else goes on out of line, so this path stays short.
+            // load, or two for a prototype's. Anything else goes on out of line, so this path
+            // stays short.
             macro_rules! own_prop {
                 ($d site:expr) => {{
                     let Some(&s) = $cx.vm.sites.get($d site as usize) else { slow!(op_get_prop_slow) };
                     let target = r!(s.obj);
                     match $cx.vm.heap.own_cached(target, s.ic) {
                         Some(value) => value,
-                        None if target.as_object().is_none() => slow!(op_get_value_prop),
-                        None => slow!(op_get_prop_other),
+                        // A prototype's.
+                        None => match target.as_object() {
+                            Some(index) => match $cx.vm.heap.object_cached(index, s.ic, s.ic.shape) {
+                                Some(value) => value,
+                                None => slow!(op_get_prop_other),
+                            },
+                            None => slow!(op_get_value_prop),
+                        },
                     }
                 }};
             }
@@ -2488,6 +2495,10 @@ handler! {
             Some(Entry { leaf: Some(leaf), .. }) => {
                 cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
                 cx.leaf = leaf;
+                // Not `push`, which has the quicker way above.
+                if cx.vm.current_realm == Val::UNDEFINED && !cx.vm.heap.is_push(callee) {
+                    cx.vm.heap.targets.remember_built_in(callee, leaf);
+                }
                 slow!(op_call_leaf)
             }
             Some(Entry { direct: Direct::Body, .. }) => {
@@ -2556,17 +2567,9 @@ handler! {
         check!(dst);
         let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_get_prop_slow) };
         let target = r!(s.obj);
-        let value = match cx.vm.heap.value_cached(target, s.ic) {
-            Some(value) => value,
-            // Another structure than last time.
-            None => match cx.vm.heap.get_shared(target, s.atom) {
-                Some((value, ic)) => {
-                    cx.vm.cache(site as usize, ic);
-                    value
-                }
-                None => slow!(op_get_getter),
-            },
-        };
+        // Another structure than last time.
+        let Some((value, ic)) = cx.vm.heap.get_shared(target, s.atom) else { slow!(op_get_getter) };
+        cx.vm.cache(site as usize, ic);
         w!(dst, value);
         next!(pc + 1)
     }
@@ -4860,6 +4863,14 @@ handlers! {
         let target = r!(s.obj);
         let Some(callee) = cx.vm.heap.value_cached(target, s.ic) else { slow!(op_call_method_other) };
         call_known!(callee, target, args + 1, dst);
+        if cx.vm.current_realm == Val::UNDEFINED
+            && let Some(leaf) = cx.vm.heap.targets.built_in(callee)
+        {
+            spend!();
+            cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
+            cx.leaf = leaf;
+            slow!(op_call_leaf)
+        }
         slow!(op_call_method_other)
     }
 }

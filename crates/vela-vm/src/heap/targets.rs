@@ -3,6 +3,7 @@
 //! takes its arguments as they come was found out once.
 
 use super::ClosureRec;
+use super::direct::Leaf;
 use crate::load::FuncInfo;
 use crate::value::Val;
 
@@ -53,18 +54,22 @@ impl Target {
 }
 
 const SLOTS: usize = 1024;
+/// Of the built-ins: a program calls few of them often.
+const BUILT_INS: usize = 128;
 
 /// Those of one program at a time ([Targets::of]). Whatever may give a callee another
 /// meaning forgets them all: a collection, a reset, a built-in's registration.
 pub(crate) struct Targets {
     slots: Box<[Target; SLOTS]>,
+    /// The built-ins called lately that the VM does itself, and what does each.
+    built_ins: Box<[(Val, Option<Leaf>); BUILT_INS]>,
     /// The address of the program they are of; 0 before any.
     program: usize,
 }
 
 impl Default for Targets {
     fn default() -> Self {
-        Self { slots: Box::new([Target::NONE; SLOTS]), program: 0 }
+        Self { slots: Box::new([Target::NONE; SLOTS]), built_ins: Box::new([(Val::UNINIT, None); BUILT_INS]), program: 0 }
     }
 }
 
@@ -86,8 +91,21 @@ impl Targets {
         self.slots[Self::slot(target.callee)] = target;
     }
 
+    /// What does the built-in `callee`, when it was called lately.
+    #[inline(always)]
+    pub(crate) fn built_in(&self, callee: Val) -> Option<Leaf> {
+        let (known, leaf) = self.built_ins[callee.low() as usize % BUILT_INS];
+        leaf.filter(|_| known == callee)
+    }
+
+    #[inline(always)]
+    pub(crate) fn remember_built_in(&mut self, callee: Val, leaf: Leaf) {
+        self.built_ins[callee.low() as usize % BUILT_INS] = (callee, Some(leaf));
+    }
+
     pub(crate) fn clear(&mut self) {
         self.slots.fill(Target::NONE);
+        self.built_ins.fill((Val::UNINIT, None));
     }
 
     /// From here on calls are made by the code of the program at `program`; gives the one

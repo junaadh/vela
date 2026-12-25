@@ -155,6 +155,13 @@ fn registers_are_shared_only_apart() {
     fixture_agrees("shared_registers", include_str!("fixtures/shared_registers.txt"));
 }
 
+/// One call or read of the program whose method, prototype or receiver changes while it runs.
+/// The expected output is Node's.
+#[test]
+fn calls_find_what_changed_since() {
+    fixture_agrees("calls_remembered", include_str!("fixtures/calls_remembered.txt"));
+}
+
 /// `?.` in every place, and what `(o.f)()` is called with.
 #[test]
 fn optional_chains_are_as_in_node() {
