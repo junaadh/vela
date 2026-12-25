@@ -980,9 +980,9 @@ impl Heap {
         Ok(result)
     }
 
-    /// Live items of `store` from position `from`, as an iterator of `kind` gives them,
-    /// at most `limit` of them. The position after the last item given, or `-1` when the
-    /// store ended.
+    /// An array of the live items of `store` from position `from`, as an iterator of `kind`
+    /// gives them, at most `limit` of them. The position after the last item given, or `-1`
+    /// when the store ended.
     pub(crate) fn collection_take(
         &mut self,
         store: Val,
@@ -990,21 +990,39 @@ impl Heap {
         stride: u32,
         from: Val,
         limit: Option<usize>,
-    ) -> Result<(Vec<Val>, f64), RunError> {
-        let (index, _) = self.store(store)?;
-        let mut out = Vec::new();
-        let mut at_from = from;
-        loop {
-            if limit == Some(out.len()) {
-                return Ok((out, at_from.as_num().unwrap_or(0.0)));
-            }
-            let at = self.next_live(index, stride, at_from);
-            if at < 0.0 {
-                return Ok((out, -1.0));
-            }
-            out.push(self.collection_item(index, stride, at as u32, kind)?);
-            at_from = Val::count(at as u32 + 1);
+    ) -> Result<(Val, f64), RunError> {
+        let (index, record) = self.store(store)?;
+        let rec = self.array(index)?;
+        let entries = rec.len / stride;
+        let limit = limit.unwrap_or(usize::MAX);
+        let first = (from.as_num().unwrap_or(0.0).max(0.0) as u32).min(entries);
+        // A `Set` with nothing deleted, all of what is left: its elements as they are.
+        if stride == 1 && kind / 2 < 2 && self.stores.get(record).live == entries && limit > (entries - first) as usize {
+            let count = (entries - first) as usize;
+            let (out, to) = self.new_array_room(count, 0)?;
+            let from = (rec.start + first) as usize;
+            self.slots.data.copy_within(from..from + count, to);
+            return Ok((out, -1.0));
         }
+        let (mut end, mut count) = (first, 0);
+        while end < entries && count < limit {
+            count += usize::from(self.slots.data[(rec.start + end * stride) as usize] != Val::HOLE);
+            end += 1;
+        }
+        let (out, mut to) = self.new_array_room(count, 0)?;
+        for at in first..end {
+            let key = (rec.start + at * stride) as usize;
+            if self.slots.data[key] == Val::HOLE {
+                continue;
+            }
+            self.slots.data[to] = match kind / 2 {
+                0 => self.slots.data[key],
+                1 => self.slots.data[key + stride as usize - 1],
+                _ => self.collection_item(index, stride, at, kind)?,
+            };
+            to += 1;
+        }
+        Ok((out, if count == limit { f64::from(end) } else { -1.0 }))
     }
 
     /// What spreading `iterator` gives, advancing it as `next` would: finished when the
@@ -1037,7 +1055,7 @@ impl Heap {
         } else {
             self.slots.data[next_index] = Val::count(next as u32);
         }
-        Ok(Some(self.new_array(items.into_iter())?))
+        Ok(Some(items))
     }
 
     /// `Map.prototype.values` (`set` false) or `Set.prototype.values` (`set` true), and

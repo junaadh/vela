@@ -4684,14 +4684,20 @@ impl Heap {
         items: impl ExactSizeIterator<Item = Val>,
         reserve: usize,
     ) -> Result<Val, RunError> {
-        let len = items.len();
+        let (array, start) = self.new_array_room(items.len(), reserve)?;
+        for (slot, item) in self.slots.data[start..].iter_mut().zip(items) {
+            *slot = item;
+        }
+        Ok(array)
+    }
+
+    /// An array of `len` elements and where they are in `slots`, for the caller to write
+    /// before anything runs, with room for `reserve` before it must grow.
+    pub(crate) fn new_array_room(&mut self, len: usize, reserve: usize) -> Result<(Val, usize), RunError> {
         if len > MAX_ARRAY as usize {
             return Err(RunError::Fault(Fault::ArrayTooLong));
         }
         let (start, capacity) = self.slots.alloc(len.max(reserve))?;
-        for (slot, item) in self.slots.data[start as usize..].iter_mut().zip(items) {
-            *slot = item;
-        }
         let index = self.arrays.alloc(ArrayRec {
             start,
             len: len as u32,
@@ -4700,7 +4706,7 @@ impl Heap {
             props: NO_OBJECT,
         });
         self.allocated += size_of::<ArrayRec>() + capacity as usize * size_of::<Val>();
-        Ok(Val::array(index))
+        Ok((Val::array(index), start as usize))
     }
 
     pub(crate) fn array(&self, index: u32) -> Result<ArrayRec, RunError> {
@@ -5616,8 +5622,10 @@ impl Heap {
                             value if value == Val::UNDEFINED => len,
                             value => self.relative(pool, value, len)?,
                         };
-                        let items = self.elements(index)[start..end.max(start)].to_vec();
-                        let out = self.new_array(items.into_iter())?;
+                        let count = end.saturating_sub(start);
+                        let (out, to) = self.new_array_room(count, 0)?;
+                        let from = rec.start as usize + start;
+                        self.slots.data.copy_within(from..from + count, to);
                         self.inherit_holes(index, out);
                         out
                     }

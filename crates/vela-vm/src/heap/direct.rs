@@ -1870,7 +1870,7 @@ impl Heap {
             return Ok(None);
         };
         let (items, _) = self.collection_take(store, kind, stride, Val::num(0.0), limit)?;
-        Ok(Some(self.new_array(items.into_iter())?))
+        Ok(Some(items))
     }
 
     /// The rest of a `Set` or `Map` iterator whose `next`, `Symbol.iterator` and chain

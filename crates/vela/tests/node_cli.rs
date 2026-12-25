@@ -162,6 +162,13 @@ fn calls_find_what_changed_since() {
     fixture_agrees("calls_remembered", include_str!("fixtures/calls_remembered.txt"));
 }
 
+/// Arrays copied from a `Map`, a `Set`, their iterators and other arrays. The expected output
+/// is Node's.
+#[test]
+fn arrays_copied_from_collections_and_arrays() {
+    fixture_agrees("copied_elements", include_str!("fixtures/copied_elements.txt"));
+}
+
 /// Functions that only return a captured variable, which their calls answer without entering
 /// them. The expected output is Node's.
 #[test]
