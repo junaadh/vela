@@ -111,6 +111,19 @@ pub fn receive_whole(fd: i32, bytes: &mut [u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// Reads into `bytes` what `fd` has now, without waiting: how much that is.
+pub fn receive_ready(fd: i32, bytes: &mut [u8]) -> usize {
+    let mut ready = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+    // SAFETY: one descriptor, which lives through the call, and a read of no more than `bytes` takes.
+    let count = unsafe {
+        if libc::poll(&raw mut ready, 1, 0) != 1 || ready.revents & libc::POLLIN == 0 {
+            return 0;
+        }
+        libc::read(fd, bytes.as_mut_ptr().cast(), bytes.len())
+    };
+    usize::try_from(count).unwrap_or(0)
+}
+
 /// Makes `variables` the environment of this process, for what reads it later. Other processes go
 /// on seeing the one it started with. Only for a process that has one thread: else it fails.
 pub fn replace_environment<'a>(variables: impl Iterator<Item = (&'a str, &'a str)>) -> io::Result<()> {

@@ -1153,6 +1153,8 @@ declare module 'vela:node/worker_start' {
    */
   export function give(fd: number, variables: string[], args: string[], source: string | undefined, module: boolean,
     data: Uint8Array | undefined, environmentData: Uint8Array | undefined): void;
+  /** What has arrived on the channel `fd` and was not read, up to 64 KiB of it. */
+  export function arrived(fd: number): Uint8Array | undefined;
   /** In the worker, once: `workerData` (0) or the environment data (1). */
   export function take(which: number): Uint8Array | undefined;
 }

@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 use vela_host::{LoopEvent, Registry, Resolver, Typed};
-use vela_sys::process::{Shared, now, receive_whole, replace_environment, send_whole};
+use vela_sys::process::{Shared, now, receive_ready, receive_whole, replace_environment, send_whole};
 use vela_sys::shared::{SharedBytes, Ticket, directory};
 use vela_vm::{ArrayBuffer, Cx, JsValue, Throw};
 
@@ -234,6 +234,13 @@ pub(crate) fn install(registry: &mut Registry) {
                     send_whole(fd, &start.to_bytes()).map(drop).map_err(|error| Throw::error(error.to_string()))
                 },
             )?
+            // What has arrived on the channel `fd` and was not read, up to 64 KiB of it.
+            .function("arrived", |_: &mut Cx, fd: i32| -> Option<Typed<u8>> {
+                let mut bytes = vec![0; 64 << 10];
+                let count = receive_ready(fd, &mut bytes);
+                bytes.truncate(count);
+                (!bytes.is_empty()).then_some(Typed(bytes))
+            })?
             // The worker's data (0) or its environment data (1), once; undefined for none.
             .function("take", |_: &mut Cx, which: u32| -> Option<Typed<u8>> {
                 let bytes = START.with_borrow_mut(|start| Some(std::mem::take(start.as_mut()?.data.get_mut(which as usize)?)))?;

@@ -4,6 +4,7 @@
 
 import { Buffer } from 'node:buffer';
 import { environment } from 'vela:node/process';
+import { arrived } from 'vela:node/worker_start';
 
 const {
   ArrayPrototypeLastIndexOf,
@@ -62,6 +63,10 @@ export const FRAME_OUTPUT = 2;
 export const FRAME_MESSAGE = 3;
 /** A worker's uncaught exception, as `serializeError` writes it. */
 export const FRAME_ERROR = 4;
+/** A message for a port that crossed: the port's number, then as `FRAME_MESSAGE`. */
+export const FRAME_PORT_MESSAGE = 5;
+/** That such a port was closed: its number. */
+export const FRAME_PORT_CLOSE = 6;
 
 /** Set in a worker by `worker_threads`: tells the parent of an uncaught exception. */
 export const workerHooks: { reportError?: (error: unknown) => void } = {};
@@ -160,38 +165,39 @@ function frameStart(bytes: Buffer): number {
   return bytes.compare(PREFIX, 0, bytes.length - start, start) === 0 ? start : bytes.length;
 }
 
-type Read = (fd: number, buf: Buffer, off: number, len: number, pos: null, done: (err: Error | null, n: number) => void) => void;
+/** Reads what the parent sends on the worker's channel, once told to start. */
+export class ParentFrames {
+  #frames: FrameSplitter;
+  #onEnd: () => void;
+  #started = false;
 
-/** Reads the parent's frames while `open`. `onEnd` hears that the parent closed
- * its end. `onPending` is true while a read is waiting, so the caller can unref it. */
-export function readFrames(
-  open: () => boolean,
-  onFrame: (kind: number, body: Buffer) => void,
-  onEnd: () => void,
-  onPending?: (pending: boolean) => void,
-): void {
-  const { read } = require('node:fs') as { read: Read };
-  let buf = Buffer.allocUnsafeSlow(65536);
-  const frames = new FrameSplitter(onFrame, () => {});
-  const pump = (): void => {
-    if (!open()) {
-      onPending?.(false);
-      return;
-    }
-    onPending?.(true);
-    read(Number(told.__VELA_CHANNEL_FD), buf, 0, buf.length, null, (err, count) => {
-      onPending?.(false);
-      if (err || !count) {
-        onEnd();
-        return;
-      }
-      try {
-        frames.push(buf.subarray(0, count));
-        if (frames.holds) buf = Buffer.allocUnsafeSlow(65536);
-      } finally {
-        pump();
-      }
-    });
-  };
-  pump();
+  /** `onEnd` hears that the parent closed its end. */
+  constructor(onFrame: (kind: number, body: Buffer) => void, onEnd: () => void) {
+    this.#frames = new FrameSplitter(onFrame, () => {});
+    this.#onEnd = onEnd;
+  }
+
+  start(): void {
+    if (this.#started) return;
+    this.#started = true;
+    const { Socket } = require('node:net') as typeof import('node:net');
+    const socket = new Socket({ fd: Number(told.__VELA_CHANNEL_FD), readable: true, writable: false });
+    socket.on('data', (chunk: Buffer) => this.#frames.push(chunk));
+    socket.on('end', this.#onEnd);
+    socket.on('error', this.#onEnd);
+    // The ports keep the thread running, not the read.
+    socket.unref();
+  }
+
+  /** Reads what is there, without waiting. */
+  drain(): void {
+    drainFrames(Number(told.__VELA_CHANNEL_FD), this.#frames);
+  }
+}
+
+/** Gives `frames` what has arrived on `fd`, without waiting for more. */
+export function drainFrames(fd: number, frames: FrameSplitter): void {
+  for (let bytes = arrived(fd); bytes !== undefined; bytes = arrived(fd)) {
+    frames.push(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+  }
 }

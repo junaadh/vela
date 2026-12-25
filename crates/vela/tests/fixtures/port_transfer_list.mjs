@@ -1,0 +1,1 @@
+import { MessageChannel } from 'node:worker_threads'; const { port1, port2 } = new MessageChannel(); for (const l of [[1], [null], ['a'], [{}], [undefined]]) for (const f of [() => port1.postMessage(1, l), () => port1.postMessage(1, { transfer: l }), () => structuredClone(1, { transfer: l })]) try { f(); } catch (e) { console.log(e.name, e.code, e.message); }

@@ -4,6 +4,7 @@ import EventEmitter from 'node:events';
 import { spawn, type ChildProcess } from 'node:child_process';
 import {
   asFrame,
+  drainFrames,
   childExecArgv,
   FRAME_CLOSE,
   FRAME_ERROR,
@@ -11,8 +12,10 @@ import {
   FRAME_MESSAGE,
   FRAME_ONLINE,
   FRAME_OUTPUT,
+  FRAME_PORT_CLOSE,
+  FRAME_PORT_MESSAGE,
   FrameSplitter,
-  readFrames,
+  ParentFrames,
   startupNodeOptions,
   told,
   ownEnvironment,
@@ -29,8 +32,12 @@ import { codes } from 'node:internal/errors';
 import {
   closeMessagePort,
   createPort,
-  enqueueMessageOnPort,
+  isMessagePort,
   type MessagePort,
+  messagePortSink,
+  type PortSink,
+  type RemoteEnd,
+  sendPortAway,
 } from 'node:internal/worker/io';
 import {
   destroyNativeResource,
@@ -43,11 +50,12 @@ import type { KeyParts } from 'node:internal/crypto/keys';
 import { DOMException, isDOMException, messaging_transfer_symbol } from 'node:internal/per_context/domexception';
 import { Deserializer, kIsHostObject, kReceiveShared, Serializer } from 'node:internal/serdes';
 import { receiveShared, sendShared } from 'node:internal/atomics';
+import { cloneMessage } from 'node:internal/structured_clone';
 import { internalEventLoopUtilization, type EventLoopUtilization } from 'node:internal/perf/event_loop_utilization';
 import { validateArray, validateNumber, validateObject, validateString, validateStringArray } from 'node:internal/validators';
 import { directory, joinDirectory } from 'vela:node/shared';
 import { give, take } from 'vela:node/worker_start';
-import { adjustKeepAlive, endWith, pid, processCpuUsage, shareLoop, unwatchLoop, watchedLoop, watchLoop } from 'vela:node/process';
+import { endWith, pid, processCpuUsage, shareLoop, unwatchLoop, watchedLoop, watchLoop } from 'vela:node/process';
 
 const {
   ArrayBufferIsView,
@@ -70,6 +78,7 @@ const {
   ReflectApply,
   SyntaxError,
   RegExpPrototypeExec,
+  SafeArrayIterator,
   SafeMap,
   String,
   StringPrototypeTrim,
@@ -98,6 +107,7 @@ const HOST_EXCEPTION = 0;
 const HOST_KEY_OBJECT = 1;
 const HOST_CRYPTO_KEY = 2;
 const HOST_CERTIFICATE = 3;
+const HOST_PORT = 4;
 
 /** Loaded with the first key in a message: most programs send none. */
 const keys = () => require('node:internal/crypto/keys') as typeof import('node:internal/crypto/keys');
@@ -106,7 +116,9 @@ const certificates = () => require('node:internal/crypto/x509') as typeof import
 /** Writes messages as node_messaging.cc does. */
 class MessageSerializer extends Serializer {
   /** What the sender lists to be moved. */
-  transferred: unknown[] = [];
+  transferred: readonly unknown[] = [];
+  /** The channel it is written for. */
+  links: PortLinks | undefined;
   /** What `sendShared` gave for the shared buffers, which are written as their places here. */
   shared: number[] = [];
 
@@ -134,6 +146,11 @@ class MessageSerializer extends Serializer {
       return;
     }
     if (ArrayPrototypeIncludes(this.transferred, object)) {
+      if (this.links !== undefined && isMessagePort(object)) {
+        this.writeUint32(HOST_PORT);
+        this.writeUint32(this.links.give(object));
+        return;
+      }
       // Vela: a worker is a process, which nothing moves to: it gets the reason instead.
       this.writeUint32(HOST_EXCEPTION);
       this.writeValue(['DataCloneError', 'Vela cannot transfer this object to a worker', undefined]);
@@ -156,6 +173,9 @@ MessageSerializer.prototype[kIsHostObject] = isDOMException;
 
 class MessageDeserializer extends Deserializer {
   shared: number[] = [];
+  links: PortLinks | undefined;
+  /** Those that came with the message. */
+  ports: MessagePort[] = [];
 
   override _readHostObject(): object {
     const kind = this.readUint32();
@@ -164,6 +184,11 @@ class MessageDeserializer extends Deserializer {
       return createKey(...this.readValue() as CryptoKeyParts);
     }
     if (kind === HOST_CERTIFICATE) return certificates().certificateOf(this.readValue() as Uint8Array[]);
+    if (kind === HOST_PORT && this.links !== undefined) {
+      const port = this.links.take(this.readUint32());
+      ArrayPrototypePush(this.ports, port);
+      return port;
+    }
     const { 0: name, 1: message, 2: stack } = this.readValue() as [string, string, string];
     const exception = new DOMException(message, name);
     ObjectDefineProperty(exception, 'stack', { __proto__: null, value: stack, writable: true, enumerable: false, configurable: true });
@@ -179,10 +204,10 @@ const frameHead = Buffer.alloc(FRAME_HEAD);
 
 /** `head` and a value as bytes, cloned as `postMessage` clones: the value, then for each of its shared
  * buffers the number `sendShared` gave, and how many those are. */
-const serializeMessage = (value: unknown, head: Buffer, transfer?: unknown): Buffer => {
+const serializeMessage = (value: unknown, head: Buffer, transferred?: readonly unknown[], links?: PortLinks): Buffer => {
   const serializer = new MessageSerializer();
-  const listed = ArrayIsArray(transfer) ? transfer : (transfer as { transfer?: unknown } | null | undefined)?.transfer;
-  if (ArrayIsArray(listed)) serializer.transferred = listed;
+  if (transferred !== undefined) serializer.transferred = transferred;
+  serializer.links = links;
   serializer.writeRawBytes(head);
   serializer.writeHeader();
   serializer.writeValue(value);
@@ -191,24 +216,165 @@ const serializeMessage = (value: unknown, head: Buffer, transfer?: unknown): Buf
   serializer.writeDouble(shared.length);
   return serializer.releaseBuffer();
 };
-const deserializeMessage = (bytes: Buffer): unknown => {
+const deserializeMessage = (bytes: Buffer, links?: PortLinks): { value: unknown; ports: MessagePort[] } => {
   const deserializer = new MessageDeserializer(bytes);
   let at = bytes.length - 8;
   for (let left = bytes.readDoubleLE(at); left > 0; left--) {
     at -= 8;
     ArrayPrototypeUnshift(deserializer.shared, bytes.readDoubleLE(at));
   }
+  deserializer.links = links;
   deserializer.readHeader();
-  return deserializer.readValue();
+  return { value: deserializer.readValue(), ports: deserializer.ports };
 };
 
-const messageFrame = (value: unknown, transfer?: unknown): Buffer =>
-  asFrame(FRAME_MESSAGE, serializeMessage(value, frameHead, transfer));
+/** Takes what `transfer` lists out of `value`, as a port's `postMessage` does: what is sent, and what
+ * of it moves. */
+const detach = (value: unknown, transfer: unknown): { value: unknown; moved: readonly unknown[] } => {
+  const listed = ArrayIsArray(transfer) ? transfer : (transfer as { transfer?: unknown } | null | undefined)?.transfer;
+  if (!ArrayIsArray(listed) || listed.length === 0) return { value, moved: [] };
+  const { message, ports, hosts } = cloneMessage(value, listed);
+  return { value: message, moved: [...new SafeArrayIterator<unknown>(ports), ...new SafeArrayIterator<unknown>(hosts)] };
+};
+
+const portHead = (id: number): Buffer => {
+  const head = Buffer.alloc(FRAME_HEAD + 4);
+  head.writeUInt32LE(id, FRAME_HEAD);
+  return head;
+};
+
+/** The ports whose other end is across a channel: each has a number that both its sides know. */
+class PortLinks {
+  #sinks = new SafeMap<number, PortSink>();
+  #next: number;
+  #write: ((frame: Buffer) => void) | null = null;
+  // Frames that go once the message with their port has, or once there is a channel.
+  #held: Buffer[] = [];
+  #writing = 0;
+  #receive: () => void;
+  #drain: () => void;
+  /** Runs when no port is left. */
+  onEmpty: (() => void) | undefined;
+
+  /** The parent numbers its ports from 1 and the worker from 2, by twos. */
+  constructor(first: number, receive: () => void, drain: () => void) {
+    this.#next = first;
+    this.#receive = receive;
+    this.#drain = drain;
+  }
+
+  get size(): number {
+    return this.#sinks.size;
+  }
+
+  /** The channel is there. */
+  open(write: (frame: Buffer) => void): void {
+    this.#write = write;
+    this.#flush();
+  }
+
+  /** Sends `value` as a frame of `kind` that starts with `head`. */
+  post(kind: number, head: Buffer, value: unknown, moved: readonly unknown[]): void {
+    this.#writing++;
+    let frame: Buffer;
+    try {
+      frame = asFrame(kind, serializeMessage(value, head, moved, this));
+    } finally {
+      this.#writing--;
+    }
+    // Before what waits: this may be the message its port goes with.
+    if (this.#write !== null && this.#writing === 0) this.#write(frame);
+    else ArrayPrototypePush(this.#held, frame);
+    this.#flush();
+  }
+
+  #send(frame: Buffer): void {
+    ArrayPrototypePush(this.#held, frame);
+    this.#flush();
+  }
+
+  #flush(): void {
+    if (this.#write === null || this.#writing > 0) return;
+    const held = this.#held;
+    this.#held = [];
+    for (let i = 0; i < held.length; i++) this.#write(held[i]);
+  }
+
+  #link(id: number): RemoteEnd {
+    return {
+      send: (value, moved) => {
+        if (this.#sinks.has(id)) this.post(FRAME_PORT_MESSAGE, portHead(id), value, moved);
+      },
+      receive: this.#receive,
+      drain: this.#drain,
+      close: () => {
+        if (!this.#sinks.has(id)) return;
+        this.#send(asFrame(FRAME_PORT_CLOSE, portHead(id)));
+        this.#remove(id);
+      },
+      redirect: (sink) => {
+        if (this.#sinks.has(id)) this.#sinks.set(id, sink);
+      },
+    };
+  }
+
+  #remove(id: number): void {
+    this.#sinks.delete(id);
+    if (this.#sinks.size === 0) this.onEmpty?.();
+  }
+
+  /** `port` goes across: its number. */
+  give(port: MessagePort): number {
+    const id = this.#next;
+    this.#next += 2;
+    this.#sinks.set(id, { message() {}, closed() {} });
+    const link = this.#link(id);
+    link.redirect?.(sendPortAway(port, link));
+    return id;
+  }
+
+  /** The port that came as `id`. */
+  take(id: number): MessagePort {
+    const port = createPort(this.#link(id));
+    this.#sinks.set(id, messagePortSink(port));
+    return port;
+  }
+
+  /** Takes a frame that is for a port; false for another. */
+  frame(kind: number, body: Buffer): boolean {
+    if (kind !== FRAME_PORT_MESSAGE && kind !== FRAME_PORT_CLOSE) return false;
+    const id = body.readUInt32LE(0);
+    const sink = this.#sinks.get(id);
+    if (sink === undefined) return true;
+    if (kind === FRAME_PORT_CLOSE) {
+      this.#remove(id);
+      sink.closed();
+    } else {
+      const { value, ports } = deserializeMessage(body.subarray(4), this);
+      sink.message(value, ports);
+    }
+    return true;
+  }
+
+  /** The other side is gone. */
+  end(): void {
+    const sinks = this.#sinks;
+    this.#sinks = new SafeMap();
+    this.#write = null;
+    this.#held = [];
+    sinks.forEach((sink) => sink.closed());
+  }
+}
+
+let parentFrames: ParentFrames | undefined;
+/** The ports between this worker and its parent. */
+const parentLinks = new PortLinks(2, () => parentFrames?.start(), () => parentFrames?.drain());
 
 /** What the parent gave this worker: `workerData` (0) or the environment data (1). */
 const takeGiven = (which: number): unknown => {
   const bytes = take(which);
-  return bytes === undefined ? undefined : deserializeMessage(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+  if (bytes === undefined) return undefined;
+  return deserializeMessage(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), parentLinks).value;
 };
 
 if (told.__VELA_SHARED !== undefined) joinDirectory(told.__VELA_SHARED);
@@ -265,24 +431,27 @@ if (!isMainThread) {
     bytes.copy(frame, FRAME_HEAD);
     return writeFrame(asFrame(FRAME_OUTPUT, frame), done);
   } as typeof process.stdout.write;
-  let reading = false;
-  let closed = false;
+  const frames = new ParentFrames((kind, body) => {
+    if (parentLinks.frame(kind, body) || kind !== FRAME_MESSAGE) return;
+    const { value, ports } = deserializeMessage(body, parentLinks);
+    messagePortSink(port).message(value, ports);
+  }, () => {
+    closeMessagePort(port);
+    parentLinks.end();
+  });
+  parentFrames = frames;
+  parentLinks.open(writeFrame);
   const port = createPort({
-    send(value) {
-      writeFrame(messageFrame(value));
+    send(value, moved) {
+      parentLinks.post(FRAME_MESSAGE, frameHead, value, moved);
     },
     receive() {
-      if (reading) return;
-      reading = true;
-      readFrames(() => !closed, (kind, body) => {
-        if (kind === FRAME_MESSAGE) enqueueMessageOnPort(port, deserializeMessage(body));
-      }, () => closeMessagePort(port), (pending) => {
-        // The port keeps the thread running, not the read.
-        adjustKeepAlive(pending ? -1 : 1);
-      });
+      frames.start();
+    },
+    drain() {
+      frames.drain();
     },
     close() {
-      closed = true;
       writeFrame(asFrame(FRAME_CLOSE, Buffer.alloc(FRAME_HEAD)));
     },
   });
@@ -327,6 +496,8 @@ export class Worker extends EventEmitter {
   #name: string;
   // What the parent's messages go through.
   #channel: Socket | null = null;
+  #links = new PortLinks(1, () => {}, () => this.#drain());
+  #frames: FrameSplitter | undefined;
   // The file the worker shares its event loop's times through, until it has opened it,
   // and the number they are read by.
   #loopFile: string | null = null;
@@ -401,7 +572,11 @@ export class Worker extends EventEmitter {
     }
     this.#name = name;
     this.#resource = newNativeResource({ hasRef: () => this.#refed }, 'WORKER');
-    const data = opts.workerData === undefined ? undefined : serializeMessage(opts.workerData, noHead, opts.transferList);
+    let data: Buffer | undefined;
+    if (opts.workerData !== undefined) {
+      const { value, moved } = detach(opts.workerData, opts.transferList);
+      data = serializeMessage(value, noHead, moved, this.#links);
+    }
     this.threadId = nextThreadId++;
 
     childEnv.__VELA_CHANNEL_FD = '3';
@@ -480,6 +655,7 @@ export class Worker extends EventEmitter {
     const channel = child.stdio[3] as Socket;
     this.#channel = channel;
     give((channel as Socket & { _handle: { fd: number } })._handle.fd, variables, args, source, !opts.eval, data, givenEnvironment);
+    this.#links.open((frame) => channel.write(frame));
     if (opts.stdin && child.stdin) {
       this.stdin = child.stdin;
     }
@@ -495,14 +671,18 @@ export class Worker extends EventEmitter {
         this.#removeLoopFile();
         this.emit('online');
       } else if (kind === FRAME_CLOSE) {
-        // The worker waits in a read of its end: closing ours is what lets it exit.
-        channel.end();
+        // Its other ports still read what comes.
+        if (this.#links.size === 0) channel.end();
+        else this.#links.onEmpty = () => channel.end();
+      } else if (this.#links.frame(kind, body)) {
+        return;
       } else if (kind === FRAME_MESSAGE) {
-        this.emit('message', deserializeMessage(body));
+        this.emit('message', deserializeMessage(body, this.#links).value);
       } else if (kind === FRAME_ERROR) {
         this.emit('error', deserializeError(body));
       }
     }, writeOutput);
+    this.#frames = frames;
     child.stdout?.on('data', (chunk: Buffer) => frames.push(chunk));
     child.stdout?.on('end', () => frames.end());
 
@@ -527,6 +707,12 @@ export class Worker extends EventEmitter {
     process.nextTick(() => process.emit('worker', this));
   }
 
+  /** Takes what the worker has sent, without waiting. */
+  #drain(): void {
+    const stdout = this.#child?.stdout as (Socket & { _handle: { fd: number } | null }) | null | undefined;
+    if (stdout?._handle && this.#frames !== undefined) drainFrames(stdout._handle.fd, this.#frames);
+  }
+
   /** The worker's process is gone, or never came to be. */
   #ended(code: number, errText = ''): void {
     // One that never came online could not be compiled, and only its report tells.
@@ -536,6 +722,7 @@ export class Worker extends EventEmitter {
     this.threadId = -1;
     this.#removeLoopFile();
     unwatchLoop(this.#loop);
+    this.#links.end();
     this.stdout.push(null);
     this.stderr.push(null);
     this.removeAllListeners('message');
@@ -580,7 +767,8 @@ export class Worker extends EventEmitter {
 
   postMessage(value: unknown, transfer?: unknown): void {
     if (this.#exited || this.#channel === null) return;
-    this.#channel.write(messageFrame(value, transfer));
+    const { value: sent, moved } = detach(value, transfer);
+    this.#links.post(FRAME_MESSAGE, frameHead, sent, moved);
   }
 
   terminate(): Promise<number | undefined> {

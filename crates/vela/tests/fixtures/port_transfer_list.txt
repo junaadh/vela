@@ -1,0 +1,15 @@
+DataCloneError 25 Found invalid value in transferList.
+DataCloneError 25 Found invalid value in transferList.
+TypeError ERR_INVALID_ARG_TYPE Failed to execute 'structuredClone': transfer in Options[0] is not an object.
+DataCloneError 25 Found invalid value in transferList.
+DataCloneError 25 Found invalid value in transferList.
+TypeError ERR_INVALID_ARG_TYPE Failed to execute 'structuredClone': transfer in Options[0] is not an object.
+DataCloneError 25 Found invalid value in transferList.
+DataCloneError 25 Found invalid value in transferList.
+TypeError ERR_INVALID_ARG_TYPE Failed to execute 'structuredClone': transfer in Options[0] is not an object.
+DataCloneError 25 Found invalid value in transferList.
+DataCloneError 25 Found invalid value in transferList.
+DataCloneError 25 Found invalid value in transferList.
+DataCloneError 25 Found invalid value in transferList.
+DataCloneError 25 Found invalid value in transferList.
+TypeError ERR_INVALID_ARG_TYPE Failed to execute 'structuredClone': transfer in Options[0] is not an object.

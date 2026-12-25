@@ -1,0 +1,20 @@
+detached post is silent
+main { got: 'early 1' }
+main { got: { early: 2 } }
+main { got: 'after' }
+main { got: 'end' }
+main close
+true {
+  a: [ 'p', 'close' ],
+  b: [ 'q', 'close' ],
+  c: [ 'from the worker', 'echo hi' ]
+}
+terminate close
+exit close
+unlisted DataCloneError 25 Object that needs transfer was found in message but not listed in transferList
+twice DataCloneError 25 Transfer list contains duplicate MessagePort
+wrong DataCloneError 25 Found invalid value in transferList.
+self DataCloneError 25 Transfer list contains source port
+number DataCloneError 25 Found invalid value in transferList.
+data DataCloneError 25 Object that needs transfer was found in message but not listed in transferList
+0

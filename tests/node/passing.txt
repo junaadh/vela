@@ -3421,6 +3421,7 @@ test/parallel/test-worker-invalid-workerdata.js
 test/parallel/test-worker-load-file-with-extension-other-than-js.js
 test/parallel/test-worker-memory.js
 test/parallel/test-worker-message-channel-sharedarraybuffer.js
+test/parallel/test-worker-message-channel.js
 test/parallel/test-worker-message-event.js
 test/parallel/test-worker-message-mark-as-uncloneable.js
 test/parallel/test-worker-message-port-arraybuffer.js
@@ -3430,6 +3431,7 @@ test/parallel/test-worker-message-port-constructor.js
 test/parallel/test-worker-message-port-drain.js
 test/parallel/test-worker-message-port-infinite-message-loop.js
 test/parallel/test-worker-message-port-jstransferable-nested-untransferable.js
+test/parallel/test-worker-message-port-message-before-close.js
 test/parallel/test-worker-message-port-message-port-transferring.js
 test/parallel/test-worker-message-port-multiple-sharedarraybuffers.js
 test/parallel/test-worker-message-port-receive-message.js
@@ -3490,6 +3492,7 @@ test/parallel/test-worker-unsupported-things.js
 test/parallel/test-worker-vm-context-terminate.js
 test/parallel/test-worker-voluntarily-exit-followed-by-addition.js
 test/parallel/test-worker-voluntarily-exit-followed-by-throw.js
+test/parallel/test-worker-workerdata-messageport.js
 test/parallel/test-worker-workerdata-sharedarraybuffer.js
 test/parallel/test-worker.js
 test/parallel/test-worker.mjs

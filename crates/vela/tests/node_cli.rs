@@ -2557,3 +2557,12 @@ fn module_hooks(args: &[&str]) -> String {
 fn the_loop_counts_the_events_of_sockets() {
     fixture_agrees("loop_events", include_str!("fixtures/loop_events.txt"));
 }
+
+/// A port sent to a worker, or on to another, takes what waits on it along, closes with the worker
+/// and is read while blocked. The expected output is Node's.
+#[test]
+fn message_ports_cross_to_workers() {
+    file_agrees("port_to_worker.mjs", include_str!("fixtures/port_to_worker.txt"));
+    file_agrees("port_between_workers.mjs", include_str!("fixtures/port_between_workers.txt"));
+    file_agrees("port_transfer_list.mjs", include_str!("fixtures/port_transfer_list.txt"));
+}

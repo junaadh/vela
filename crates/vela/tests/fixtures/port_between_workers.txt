@@ -1,0 +1,9 @@
+B got one
+B got two
+B got end
+closed
+[ 1, 2, 3, 4 ]
+{ n: 1 } 1 undefined
+{ n: 1000 } 1000 undefined
+{ n: 5000 } 5000 undefined
+x exit 0

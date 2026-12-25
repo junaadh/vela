@@ -42,6 +42,7 @@ const {
   ObjectCreate,
   ObjectDefineProperty,
   ObjectSetPrototypeOf,
+  SafeArrayIterator,
   SafeMap,
   Symbol,
 } = primordials;
@@ -73,16 +74,27 @@ export { isMarkedAsUntransferable, markAsUntransferable };
 
 /** The other end of a port that is in another thread, which is a process. */
 export interface RemoteEnd {
-  send(value: unknown): void;
-  /** Starts to put what arrives on the port, with `enqueueMessageOnPort`. */
+  /** `moved` are the ports, then Node's other objects, that go with `value`. */
+  send(value: unknown, moved: readonly unknown[]): void;
+  /** Starts to put what arrives on the port. */
   receive(): void;
+  /** Puts what has arrived already on the port, at once. */
+  drain(): void;
   close(): void;
+  /** What arrives goes to `sink` from now on. Without this the port cannot move. */
+  redirect?(sink: PortSink): void;
+}
+
+/** Takes what arrives from another thread for a port. */
+export interface PortSink {
+  message(value: unknown, ports: MessagePort[]): void;
+  closed(): void;
 }
 
 /** A port on its way to another holder, for `structuredClone` with it in the transfer list. */
 export interface PortTransfer {
   closed: boolean;
-  /** Its other end is in another thread, which knows this port only: it cannot move. */
+  /** Its other end is in another thread and knows this port only: it cannot move. */
   remote: boolean;
   /** What the clone refers to. */
   port: MessagePort;
@@ -104,6 +116,9 @@ let move: (from: MessagePort, to: MessagePort) => void;
 let isPort: (value: unknown) => value is Port;
 let isPortOpen: (port: Port) => boolean;
 let leaveContext: (port: Port) => void;
+let sinkOf: (port: Port) => PortSink;
+let sendAway: (port: MessagePort, link: RemoteEnd) => PortSink;
+let drain: (port: Port) => void;
 let postTo: (port: Port, message: unknown, transferList: unknown[] | undefined, group: Port[] | undefined) => void;
 
 // Ports with something to deliver. As libuv runs the handles that woke: in the order they were
@@ -196,10 +211,56 @@ class Port extends NodeEventTarget {
         entangle(to, peer);
         from.#peer = null;
       }
+      if (from.#remote !== null) {
+        to.#remote = from.#remote;
+        from.#remote = null;
+        to.#remote.redirect?.(sinkOf(to));
+      }
       to.#queue = from.#queue;
       from.#queue = [];
       if (to.#queue[0] === null) wake(to);
       closePort(from);
+    };
+    drain = (port) => {
+      if (port.#queue.length === 0 && !port.#closed) port.#remote?.drain();
+    };
+    sinkOf = (port) => ({
+      message(message, ports) { enqueue(port, { message, ports, failed: false }); },
+      closed() { enqueue(port, null); },
+    });
+    const movedWith = (item: Message): unknown[] =>
+      (item.hosts === undefined ? item.ports : [...new SafeArrayIterator<unknown>(item.ports), ...new SafeArrayIterator<unknown>(item.hosts)]);
+    sendAway = (port, link) => {
+      const peer = port.#peer;
+      const remote = port.#remote;
+      const queue = port.#queue;
+      port.#peer = null;
+      port.#remote = null;
+      port.#queue = [];
+      for (let i = 0; i < queue.length; i++) {
+        const item = queue[i];
+        if (item === null) link.close();
+        else link.send(item.message, movedWith(item));
+      }
+      closePort(port);
+      if (peer !== null) {
+        peer.#peer = null;
+        peer.#remote = link;
+        if (peer.#receiving) link.receive();
+        return sinkOf(peer);
+      }
+      if (remote === null) return { message() {}, closed() {} };
+      // Its other end is in a third thread: what either sends passes through here.
+      remote.redirect?.({
+        message(value, ports) { link.send(value, ports); },
+        closed() { link.close(); },
+      });
+      remote.receive();
+      link.receive();
+      return {
+        message(value, ports) { remote.send(value, ports); },
+        closed() { remote.close(); },
+      };
     };
     const finishClose = (port: Port): void => {
       port.#queue = [];
@@ -225,10 +286,10 @@ class Port extends NodeEventTarget {
       if (port.#delivering && port.#queue.length > 0) port.#draining = true;
       else finishClose(port);
     };
-    const copy = (message: unknown, transferList: unknown[] | undefined, remote: boolean): Message => {
+    const copy = (message: unknown, transferList: unknown[] | undefined): Message => {
       try {
         if (transferList === undefined) return { message: structuredClone(message), ports: [], failed: false };
-        const cloned = cloneMessage(message, transferList, remote);
+        const cloned = cloneMessage(message, transferList);
         return { message: cloned.message, ports: cloned.ports, failed: false, hosts: cloned.hosts };
       } catch (error) {
         if (!isUnreadable(error)) throw error;
@@ -245,18 +306,17 @@ class Port extends NodeEventTarget {
           if (port.#peer !== null && item === port.#peer) lost = true;
         }
       }
-      // A port cannot move to another thread, which is a process.
-      const cloned = copy(message, transferList, port.#remote !== null);
+      const cloned = copy(message, transferList);
       if (port.#closed) return;
       if (lost) {
         process.emitWarning('The target port was posted to itself, and the communication channel was lost');
         closePort(port);
       } else if (group !== undefined) {
         for (let i = 0; i < group.length; i++) {
-          if (group[i] !== port) enqueue(group[i], i === 0 ? cloned : copy(message, undefined, false));
+          if (group[i] !== port) enqueue(group[i], i === 0 ? cloned : copy(message, undefined));
         }
       } else if (port.#remote !== null) {
-        port.#remote.send(cloned.message);
+        port.#remote.send(cloned.message, movedWith(cloned));
       } else if (port.#peer !== null) {
         enqueue(port.#peer, cloned);
       }
@@ -354,7 +414,7 @@ class Port extends NodeEventTarget {
   [messaging_transfer_symbol](): PortTransfer | undefined {
     if (!(#closed in this)) return undefined;
     const port = createPort(null);
-    return { closed: this.#closed, remote: this.#remote !== null, port, commit: () => move(this, port) };
+    return { closed: this.#closed, remote: this.#remote !== null && this.#remote.redirect === undefined, port, commit: () => move(this, port) };
   }
 
   start(): void {
@@ -449,6 +509,7 @@ export function receiveMessageOnPort(port: MessagePort | BroadcastChannel): { me
     error.code = 'ERR_INVALID_ARG_TYPE';
     throw error;
   }
+  drain(from);
   const item = take(from);
   return item ? { message: item.message } : undefined;
 }
@@ -570,9 +631,19 @@ export function moveMessagePortToContext(port: MessagePort): MessagePort {
   return port;
 }
 
-/** Puts `message`, from its remote end, on `port`. */
-export function enqueueMessageOnPort(port: MessagePort, message: unknown): void {
-  enqueue(port, { message, ports: [], failed: false });
+export function isMessagePort(value: unknown): value is MessagePort {
+  return isPort(value);
+}
+
+/** Where what arrives for `port` from another thread goes. */
+export function messagePortSink(port: MessagePort): PortSink {
+  return sinkOf(port);
+}
+
+/** `port` goes to another thread: what waits on it is sent through `link`, as is all its other end
+ * sends from now on. Gives where what arrives through `link` goes. */
+export function sendPortAway(port: MessagePort, link: RemoteEnd): PortSink {
+  return sendAway(port, link);
 }
 
 /** Closes `port`, whose remote end is gone. */

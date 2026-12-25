@@ -691,7 +691,7 @@ interface Transfer {
   refused?: Error;
 }
 
-function readTransfer(options: object): Transfer {
+function readTransfer(options: object, posted = false): Transfer {
   const transfer = ReflectGet(options, 'transfer');
   if (transfer === undefined) return { buffers: [], ports: [], hosts: [] };
   if (transfer === null || (typeof transfer !== 'object' && typeof transfer !== 'function')) {
@@ -729,6 +729,7 @@ function readTransfer(options: object): Transfer {
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (item === null || (typeof item !== 'object' && typeof item !== 'function')) {
+      if (posted) throw dataCloneError('Found invalid value in transferList.');
       invalidArg(
         `options.transfer[${i}]`,
         'object',
@@ -801,10 +802,9 @@ export function structuredClone<T>(value: T, options?: StructuredSerializeOption
   return cloneTransferring(value, transferred);
 }
 
-/** A message for a port: the clone, and the ports that came with it. A `remote` one's cannot move. */
-export function cloneMessage(value: unknown, transfer: Iterable<unknown>, remote: boolean): { message: unknown; ports: MessagePort[]; hosts: Receiver[] } {
-  const transferred = readTransfer({ transfer });
-  if (remote && transferred.ports.length > 0) throw dataCloneError('Found invalid value in transferList.');
+/** A message for a port: the clone, and the ports that came with it. */
+export function cloneMessage(value: unknown, transfer: Iterable<unknown>): { message: unknown; ports: MessagePort[]; hosts: Receiver[] } {
+  const transferred = readTransfer({ transfer }, true);
   const message = cloneTransferring(value, transferred);
   const ports: MessagePort[] = [];
   for (let i = 0; i < transferred.ports.length; i++) ports[i] = transferred.ports[i].move.port;
