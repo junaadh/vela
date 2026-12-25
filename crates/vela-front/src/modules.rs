@@ -811,13 +811,17 @@ pub(crate) fn kind(path: &Path) -> Kind {
     }
 }
 
-/// The `"type"` of the nearest `package.json` above `dir`, not looking past a
-/// `node_modules` directory.
-pub(crate) fn package_type(mut dir: Option<&Path>) -> Option<String> {
+/// The `"type"` of the nearest `package.json` above `dir`.
+pub(crate) fn package_type(dir: Option<&Path>) -> Option<String> {
+    package_field(&package_file(dir)?, "type")
+}
+
+/// The nearest `package.json` above `dir`, not looking past a `node_modules` directory.
+pub(crate) fn package_file(mut dir: Option<&Path>) -> Option<PathBuf> {
     while let Some(here) = dir.filter(|here| here.file_name().is_none_or(|name| name != "node_modules")) {
         let manifest = here.join("package.json");
         if manifest.is_file() {
-            return package_field(&manifest, "type");
+            return Some(manifest);
         }
         dir = here.parent();
     }

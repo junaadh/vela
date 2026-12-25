@@ -598,8 +598,10 @@ impl Rt {
                 requests.map(|requests| requests.into_iter().flat_map(|(specifier, json)| [specifier, kind(json)]).collect())
             })
             .expect("moduleRequests registers once")
-            .function("packageType", |filename: String| vela_front::hooked::package_type(&filename))
-            .expect("packageType registers once")
+            .function("packageScope", |filename: String| -> Vec<String> {
+                vela_front::hooked::package_scope(&filename).map_or_else(Vec::new, |(file, kind)| std::iter::once(file).chain(kind).collect())
+            })
+            .expect("packageScope registers once")
             .function("hasModule", move |url: String| known.borrow().has_module(&url))
             .expect("hasModule registers once")
             .function("commonjsNames", move |filename: String| names.borrow().commonjs_names(&filename))

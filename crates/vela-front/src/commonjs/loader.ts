@@ -31,6 +31,8 @@ export interface Host {
   evaluate(filename: string): unknown;
   /** Not with `--no-require-module`: `require` of an ES module throws. */
   requiresModules: boolean;
+  /** The `package.json` that governs the file. */
+  packageOf(filename: string): string | undefined;
   /** Node's format of the file from its name and package. */
   format(filename: string): string | undefined;
   /** Node's `runEntryPointWithESMLoader`: imports the program's main file. */
@@ -782,11 +784,12 @@ export function failed(code: string, message: string, typeError: boolean, stack?
 }
 
 // `require` of an ES module that awaits at its top level (or imports one that does).
-export function requireAsyncModule(filename: string, parent: Module): never {
+export function requireAsyncModule(filename: string, parent?: Module | null): never {
   const message =
     "require() cannot be used on an ESM graph with top-level await. Use import() instead. To see where the top-level await comes from, use --experimental-print-required-tla.\nRequired module: " +
     filename;
-  const stack = requireStack(parent);
+  const required = cache[filename];
+  const stack = requireStack(parent ?? (required && parents.get(required)));
   failed("ERR_REQUIRE_ASYNC_MODULE", withStack(message, stack), false, stack);
 }
 
@@ -808,7 +811,7 @@ export function requireModuleError(filename: string, parent?: Module | null): ne
     }
     message += syntax
       ? "Instead change the require of " + name + " in " + from + instead
-      : name + " is treated as an ES module file as it is a .js file whose nearest parent package.json contains \"type\": \"module\" which declares all .js files in that package scope as ES modules.\nInstead either rename " + name + " to end in .cjs, change the requiring code to use dynamic import() which is available in all CommonJS modules, or change \"type\": \"module\" to \"type\": \"commonjs\" in " + packageOf(filename) + " to treat all .js files as CommonJS (using .mjs for all ES modules instead).\n";
+      : name + " is treated as an ES module file as it is a .js file whose nearest parent package.json contains \"type\": \"module\" which declares all .js files in that package scope as ES modules.\nInstead either rename " + name + " to end in .cjs, change the requiring code to use dynamic import() which is available in all CommonJS modules, or change \"type\": \"module\" to \"type\": \"commonjs\" in " + hosted().packageOf(filename) + " to treat all .js files as CommonJS (using .mjs for all ES modules instead).\n";
   }
   failed("ERR_REQUIRE_ESM", message, false);
 }
@@ -816,21 +819,6 @@ export function requireModuleError(filename: string, parent?: Module | null): ne
 function baseOf(filename: string): string {
   return filename.slice(filename.lastIndexOf("/") + 1);
 }
-
-/** The `package.json` that governs `filename`. */
-function packageOf(filename: string): string {
-  let directory = directoryOf(filename);
-  while (directory !== "/") {
-    try {
-      hosted().read(directory + "/package.json");
-      break;
-    } catch {
-      directory = directoryOf(directory);
-    }
-  }
-  return (directory === "/" ? "" : directory) + "/package.json";
-}
-
 // An export an ES module imports from a CommonJS one: an own property of its
 // `module.exports` when it loaded; a getter that throws gives `undefined`.
 export function value(exports: Record<string, unknown>, name: string): unknown {

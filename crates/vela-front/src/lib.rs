@@ -217,7 +217,7 @@ pub const EVAL_EXPORTS: [&str; 19] = [
     "hasModule",
     "mapSources",
     "moduleRequests",
-    "packageType",
+    "packageScope",
     "resolveImport",
     "resolveRequire",
     "runScript",
@@ -1606,6 +1606,8 @@ struct Compiler<'a> {
     preloads: Vec<usize>,
     /// Whether that module is CommonJS (its jobs run in Node's order for one).
     entry_commonjs: bool,
+    /// The entry's URL when it is an ES module, else `""`.
+    entry_url: String,
     /// The CommonJS loader's module, once a CommonJS module needs it.
     commonjs_runtime: Option<usize>,
     /// Borrowed: it holds all of the host's sources, and a program compiles many times.
@@ -2163,6 +2165,9 @@ impl Prelude {
         let slot = compiler.next_global;
         compiler.next_global += 1;
         unit.globals.insert(NODE_VERSION.into(), Global { slot, mutable: false });
+        let slot = compiler.next_global;
+        compiler.next_global += 1;
+        unit.globals.insert(ENTRY_URL.into(), Global { slot, mutable: false });
         let init = compiler.compile_unit(&mut unit, false)?;
         Ok(Self {
             module: std::sync::OnceLock::from(compiler.module),
@@ -2627,6 +2632,8 @@ impl Library {
 /// The global the prelude reads the target Node version from (`major * 10000 + minor *
 /// 100 + patch`).
 const NODE_VERSION: &str = "__vela_node_version";
+/// The global the prelude reads the main module's URL from: `""` when it is no ES module.
+const ENTRY_URL: &str = "__vela_entry_url";
 
 impl Compiled {
     /// It with the code of all its functions.
@@ -4092,19 +4099,28 @@ impl Compiler<'_> {
         let runtime = self.commonjs_runtime()?;
         import_commonjs_runtime(&mut self.units[entry]);
         self.units[entry].resolved.insert(commonjs::RUNTIME_SPECIFIER.into(), Dependency::Module(runtime));
+        let awaits = self.graph_awaits(dependency);
         let exports = self.module_for_require(dependency, 0);
         let file = self.commonjs_location(dependency).0;
         let edges = self.commonjs_imports(dependency, false);
-        let run = format!("{edges}$$vela_req_init_0(); return {exports};");
+        let run = if awaits {
+            format!("{edges}$$vela_cjs_rt_async_module({file});")
+        } else {
+            format!("{edges}$$vela_req_init_0(); return {exports};")
+        };
         let mut statements = modules::synthesize(&format!("{};", self.run_required(dependency, &run, &format!("$$vela_cjs_rt_cycle({file});"))));
         rename_internal(&mut statements);
         let Some(statement) = statements.pop() else {
             return Ok(());
         };
         self.units[entry].lazy.insert(specifier);
-        self.required_modules.insert(dependency);
-        let init = format!("{}:@init", self.units[dependency].id);
-        self.bind(entry, "%req_init:0".into(), Binds::Function(init));
+        if awaits {
+            self.async_lazy.insert(dependency);
+        } else {
+            self.required_modules.insert(dependency);
+            let init = format!("{}:@init", self.units[dependency].id);
+            self.bind(entry, "%req_init:0".into(), Binds::Function(init));
+        }
         let body = &mut self.units[entry].source.body;
         match body.last_mut() {
             Some(item @ ast::ModuleItem::Stmt(ast::Stmt::Expr(_))) => {
@@ -4902,6 +4918,13 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         self.initializers.append(&mut self.namespace_inits);
         self.initializers.extend(order.into_iter().map(|index| inits[index].clone()));
         self.units = units;
+        if !self.entry_commonjs {
+            self.entry_url = self.import_url(entry);
+            if self.entry_url.is_empty() {
+                // Code of the command line is in no file.
+                self.entry_url = "[eval1]".into();
+            }
+        }
         Ok(())
     }
 
@@ -5440,6 +5463,21 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             instructions.push(Instruction {
                 dst: reg(),
                 op: Op::GlobalInit(version.slot, number),
+                loc: Loc::default(),
+            });
+        }
+        if !self.version_set
+            && let Some(url) = self.linked_prelude.and_then(|prelude| prelude.globals.get(ENTRY_URL))
+        {
+            let text = reg();
+            instructions.push(Instruction {
+                dst: text,
+                op: Op::ConstString(self.entry_url.encode_utf16().collect()),
+                loc: Loc::default(),
+            });
+            instructions.push(Instruction {
+                dst: reg(),
+                op: Op::GlobalInit(url.slot, text),
                 loc: Loc::default(),
             });
         }

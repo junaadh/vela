@@ -145,6 +145,7 @@ const tickCheckpoint = {
 // rejections nothing handled, which end the program as Node's default (`throw`) does.
 // After an ES module its microtasks run first: Node evaluates one inside a microtask.
 const runJobs = (esModule: boolean): void => {
+  mainModule.ran = true;
   if (esModule) {
     runMicrotasks();
   }

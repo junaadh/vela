@@ -90,9 +90,10 @@ pub fn module_requests(url: &str, format: Format, text: &str) -> Result<Option<V
     }).collect()))
 }
 
-/// The `"type"` of the `package.json` that governs the file at `path`.
-pub fn package_type(path: &str) -> Option<String> {
-    modules::package_type(std::path::Path::new(path).parent())
+/// The `package.json` that governs the file at `path`, and its `"type"`.
+pub fn package_scope(path: &str) -> Option<(String, Option<String>)> {
+    let manifest = modules::package_file(std::path::Path::new(path).parent())?;
+    Some((manifest.display().to_string(), modules::package_field(&manifest, "type")))
 }
 
 impl crate::lint::repl::EvalLoader {

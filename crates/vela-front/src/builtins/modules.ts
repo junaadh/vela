@@ -21,6 +21,13 @@ const runningModules: Record<string, ModuleWaiter[] | undefined> = {};
 const finishedModules: Record<string, boolean> = {};
 const failedModules: Record<string, [unknown]> = {};
 
+// Whether the main module's own code is done (its jobs run), or failed after that.
+const mainModule = { ran: false, failed: false };
+// Tells in the error why a module written as CommonJS failed, once Node's bootstrap set it.
+// `url`: the module that was asked for; `awaits`: it does at its top level.
+type ExplainFailure = (error: unknown, url: string, awaits: boolean) => void;
+let explainFailure: ExplainFailure | undefined;
+
 // The module whose own code runs or ran last, and those begun whose imports still run: what
 // has failed when one throws. For the modules that run their own imports (the compiler's
 // `guard_evaluation`).
@@ -78,7 +85,9 @@ const evaluateModules = (inits: unknown[], awaits: boolean[], dependencies: numb
     top,
     undefined,
     (reason: unknown): void => {
+      explainFailure?.(reason, urls[main], awaits[main]);
       __vela_native("enqueueCallback", (): never => {
+        mainModule.failed = true;
         throw reason;
       });
     },
@@ -240,7 +249,12 @@ const evaluateModules = (inits: unknown[], awaits: boolean[], dependencies: numb
       start(i);
     } else if (fatal) {
       // A throw here ends the run, as it would without a top-level await.
-      evaluated(i, run(i));
+      try {
+        evaluated(i, run(i));
+      } catch (error) {
+        explainFailure?.(error, urls[main], awaits[main]);
+        throw error;
+      }
     } else {
       let value: unknown;
       try {
@@ -424,6 +438,7 @@ const runRequired = (urls: string[], run: Callable, cycle: Callable): unknown =>
     for (const url of marked) {
       linkedModules[url] = undefined;
     }
+    explainFailure?.(error, main, false);
     throw error;
   }
 };
@@ -488,7 +503,12 @@ const runModule = async (job: ModuleJob): Promise<void> => {
     evaluation = evaluateModules(inits, awaits, dependencies, urls, false);
     evaluations[url] = evaluation;
   }
-  await evaluation;
+  try {
+    await evaluation;
+  } catch (error) {
+    explainFailure?.(error, url, awaits[inits.length - 1]);
+    throw error;
+  }
 };
 
 // Every `import()`, with the async functions Node has for one (`importModuleDynamically`,

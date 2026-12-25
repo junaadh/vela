@@ -31,6 +31,7 @@ import {
   evalCode as hostEvalCode,
   evalFunction as hostEvalFunction,
   evalGlobal as hostEvalGlobal,
+  packageScope,
   resolveRequire as hostResolveRequire,
   runScript,
 } from 'vela:eval';
@@ -698,6 +699,11 @@ function handleGlobalUncaughtException(er: unknown): number {
   }
   return -1;
 }
+function explainFailure(error: unknown, url: string, awaits: boolean): void {
+  if (!(error instanceof ReferenceError)) return;
+  (require('node:internal/modules/esm/module_job') as typeof import('node:internal/modules/esm/module_job')).explainCommonJSGlobalLikeNotDefinedError(error, url, awaits);
+}
+internalBinding('vela_loop').setExplainFailure(explainFailure);
 internalBinding('vela_loop').setExitHooks(function emitBeforeExit(): void {
   if (runtimeProcess._exiting) return;
   runtimeProcess.emit('beforeExit', exitCodeNumber());
@@ -709,7 +715,12 @@ internalBinding('vela_loop').setExitHooks(function emitBeforeExit(): void {
     runtimeProcess.emit('exit', exitCodeNumber());
   }
   return exitCodeNumber();
-}, function triggerUncaughtException(er: unknown): number {
+}, function triggerUncaughtException(er: unknown, entry: string | undefined): number {
+  if (entry !== undefined && (entry !== '' || mainImported)) {
+    // Node's main ES module fails as the promise of its import.
+    explainFailure(er, entry, false);
+    uncaughtOrigin = 'unhandledRejection';
+  }
   // As node::errors::TriggerUncaughtException: the program may have put its own on process.
   const fatal: unknown = Reflect.get(runtimeProcess, '_fatalException');
   if (fatal === _fatalException) return onGlobalUncaughtException(er);
@@ -1204,6 +1215,8 @@ const reportDependencies = env.WATCH_REPORT_DEPENDENCIES && process.send ? (): v
 } : undefined;
 
 // What the CommonJS loader asks for when `require` finds a module only at runtime.
+/** The main file was loaded as `import()` does. */
+let mainImported = false;
 setLoaderHost({
   builtin: (id) => process.getBuiltinModule(id),
   resolve: (request, directory, conditions, from) => {
@@ -1213,6 +1226,7 @@ setLoaderHost({
   },
   cwd: () => process.cwd(),
   read: (filename) => require('node:fs').readFileSync(filename, 'utf8'),
+  packageOf: (filename) => packageScope(filename)[0],
   compile: (source, filename, format) => {
     noteCode(filename, source);
     if (reportDependencies === undefined) return compileWrapper(source, filename, format);
@@ -1228,7 +1242,10 @@ setLoaderHost({
   evaluate: (filename) => hostEvalCode(`import * as ns from ${JSON.stringify('file://' + filename)}; ns;`, '<require-esm>.mjs'),
   requiresModules: getOptionValue('--require-module') as boolean,
   format: (filename) => (require('node:internal/modules/esm/get_format') as typeof import('node:internal/modules/esm/get_format')).formatOfFile(filename),
-  importMain: (filename) => (require('node:internal/modules/esm/hooked_loader') as typeof import('node:internal/modules/esm/hooked_loader')).importMain(filename),
+  importMain: (filename) => {
+    mainImported = true;
+    return (require('node:internal/modules/esm/hooked_loader') as typeof import('node:internal/modules/esm/hooked_loader')).importMain(filename);
+  },
   addon: (module, filename) => process.dlopen(module, filename),
   inspect: (value) => require('node:internal/util/inspect').inspect(value),
   env: (name) => process.env[name],
@@ -1377,7 +1394,7 @@ function startMain(): void {
         if (testing) {
           require('node:internal/main/test_runner');
         } else if (told.__VELA_HOOKS_WORKER !== undefined) {
-          const { workerData, parentPort } = require('node:internal/worker');
+          const { workerData, parentPort } = require('node:internal/worker') as typeof import('node:internal/worker');
           require('node:internal/modules/esm/worker').setupModuleWorker(workerData, parentPort);
         } else {
           require('node:internal/main/eval_string');

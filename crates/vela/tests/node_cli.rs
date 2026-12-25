@@ -2583,6 +2583,15 @@ fn require_of_es_modules_is_nodes() {
     assert_eq!(run(&["cycle/run.cjs"]), include_str!("fixtures/require_esm/cycle.txt"));
 }
 
+/// Why an ES module that uses `require`, `module` and the like failed, that `require` of one that
+/// awaits is refused wherever it is found, and the origin an uncaught error of the main module has.
+/// The expected output is Node's.
+#[test]
+fn modules_written_as_commonjs_say_so() {
+    let output = vela().arg("tests/fixtures/written_as_commonjs/run.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/written_as_commonjs.txt"), "{output:?}");
+}
+
 /// An entry that failed is not one still waiting: what a listener handled ends with 0. The
 /// expected output is Node's.
 #[test]

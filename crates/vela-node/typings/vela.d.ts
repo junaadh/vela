@@ -219,7 +219,9 @@ interface VelaInternalBindings {
      * queued work), then `exit`, which gives the process's exit code. Node's C++ emits
      * `process`'s 'beforeExit' and 'exit' there.
      */
-    setExitHooks(beforeExit: () => void, exit: (unsettled: boolean) => number, fatal: (error: unknown) => number): void;
+    setExitHooks(beforeExit: () => void, exit: (unsettled: boolean) => number, fatal: (error: unknown, entry: string | undefined) => number): void;
+    /** What tells why a module written as CommonJS failed: `awaits` when it awaits at its top level. */
+    setExplainFailure(explain: (error: unknown, url: string, awaits: boolean) => void): void;
     /**
      * What the report of an uncaught throw shows values with: `field` one of the error's
      * properties, `whole` all that Node prints for it, when its own report is asked for.
@@ -1510,8 +1512,8 @@ declare module 'vela:eval' {
   export function commonjsNames(filename: string): string[];
   /** Whether stacks say the places of source maps: the report of an error shows the code there. */
   export function mapSources(on: boolean): void;
-  /** The `"type"` of the package the file is in. */
-  export function packageType(filename: string): string | undefined;
+  /** The `package.json` that governs the file, if any, and its `"type"`, if it has one. */
+  export function packageScope(filename: string): [filename?: string, type?: string];
   /** Whether the program imports the module with this URL before it runs. */
   export function hasModule(url: string): boolean;
   /**

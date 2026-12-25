@@ -5,7 +5,7 @@
 import { codes } from 'node:internal/errors';
 import { fileURLToPath, pathToFileURL, type URL } from 'node:internal/url';
 import { isAbsolute } from 'node:path';
-import { moduleRequests, packageType } from 'vela:eval';
+import { moduleRequests, packageScope } from 'vela:eval';
 
 const {
   RegExpPrototypeExec,
@@ -76,7 +76,7 @@ function getFileProtocolModuleFormat(url: URL, source: string | undefined, ignor
 
   if (ext === '.js' || ext === '.ts' || ext === '') {
     const suffix = ext === '.ts' ? '-typescript' : '';
-    const type = packageType(fileURLToPath(url));
+    const type = packageScope(fileURLToPath(url))[1];
     if (type === 'module' || type === 'commonjs') {
       return type + suffix;
     }

@@ -365,11 +365,12 @@ const clearImmediate = function clearImmediate(immediate: unknown): void {
 // throw goes uncaught (phase 5). Node's bootstrap sets them
 // (`internalBinding('vela_loop').setExitHooks`) to emit `process`'s 'beforeExit', 'exit'
 // and 'uncaughtException'; `exit` gives the exit code, `fatal` -1 when a listener handled
-// the throw, else the exit code (after emitting 'exit').
+// the throw, else the exit code (after emitting 'exit'). `entry`: when the throw is
+// what the main module failed with, its URL, or `""` if it is no ES module of the program's.
 const exitHooks: {
   beforeExit: (() => void) | undefined;
   exit: ((unsettled: boolean) => number) | undefined;
-  fatal: ((error: unknown) => number) | undefined;
+  fatal: ((error: unknown, entry: string | undefined) => number) | undefined;
 } = {
   beforeExit: undefined,
   exit: undefined,
@@ -560,10 +561,13 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
     // The queues go on after a throw a listener handled; one that throws again is
     // another uncaught exception, as Node delivers each.
     let last = thrown;
+    let entry = mainModule.failed || !mainModule.ran ? __vela_entry_url : undefined;
+    mainModule.failed = false;
+    mainModule.ran = true;
     // A handler that throws ends the process at once (Node's kExceptionInFatalExceptionHandler).
     const handle = (): number => {
       try {
-        return hook(last);
+        return hook(last, entry);
       } catch (error) {
         last = error;
         return 7;
@@ -576,6 +580,7 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
         break;
       } catch (error) {
         last = error;
+        entry = undefined;
         code = handle();
       }
     }

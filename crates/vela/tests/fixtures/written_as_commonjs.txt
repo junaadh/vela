@@ -1,0 +1,134 @@
+--require ./listen.cjs typed/requires.js 0
+unhandledRejection ReferenceError undefined require is not defined in ES module scope, you can use import instead
+This file is being treated as an ES module because it has a '.js' file extension and './typed/package.json' contains "type": "module". To treat it as a CommonJS script, rename it to use the '.cjs' file extension. [] ReferenceError: require is not defined in ES module scope, you can use import instead
+This file is being treated as an ES module because it has a '.js' file extension and './typed/package.json' contains "type": "module". To treat it as a CommonJS script, rename it to use the '.cjs' file extension.
+
+--require ./listen.cjs typed/exports.js 0
+unhandledRejection ReferenceError undefined module is not defined in ES module scope
+This file is being treated as an ES module because it has a '.js' file extension and './typed/package.json' contains "type": "module". To treat it as a CommonJS script, rename it to use the '.cjs' file extension. [] ReferenceError: module is not defined in ES module scope
+This file is being treated as an ES module because it has a '.js' file extension and './typed/package.json' contains "type": "module". To treat it as a CommonJS script, rename it to use the '.cjs' file extension.
+
+--require ./listen.cjs typed/dirname.js 0
+unhandledRejection ReferenceError undefined __dirname is not defined in ES module scope
+This file is being treated as an ES module because it has a '.js' file extension and './typed/package.json' contains "type": "module". To treat it as a CommonJS script, rename it to use the '.cjs' file extension. [] ReferenceError: __dirname is not defined in ES module scope
+This file is being treated as an ES module because it has a '.js' file extension and './typed/package.json' contains "type": "module". To treat it as a CommonJS script, rename it to use the '.cjs' file extension.
+
+--require ./listen.cjs requires.mjs 0
+unhandledRejection ReferenceError undefined require is not defined in ES module scope, you can use import instead [] ReferenceError: require is not defined in ES module scope, you can use import instead
+
+--require ./listen.cjs exports.mjs 0
+unhandledRejection ReferenceError undefined exports is not defined in ES module scope [] ReferenceError: exports is not defined in ES module scope
+
+--require ./listen.cjs awaits_requires.mjs 0
+unhandledRejection ReferenceError ERR_AMBIGUOUS_MODULE_SYNTAX Cannot determine intended module format because both 'require' and top-level await are present. If the code is intended to be CommonJS, wrap await in an async function. If the code is intended to be an ES module, replace require() with import. [ 'code' ] ReferenceError: Cannot determine intended module format because both 'require' and top-level await are present. If the code is intended to be CommonJS, wrap await in an async function. If the code is intended to be an ES module, replace require() with import.
+
+--require ./listen.cjs awaits_exports.mjs 0
+unhandledRejection ReferenceError ERR_AMBIGUOUS_MODULE_SYNTAX Cannot determine intended module format because both 'exports' and top-level await are present. If the code is intended to be CommonJS, wrap await in an async function. If the code is intended to be an ES module, use export instead of module.exports/exports. [ 'code' ] ReferenceError: Cannot determine intended module format because both 'exports' and top-level await are present. If the code is intended to be CommonJS, wrap await in an async function. If the code is intended to be an ES module, use export instead of module.exports/exports.
+
+--require ./listen.cjs awaits_filename.mjs 0
+unhandledRejection ReferenceError ERR_AMBIGUOUS_MODULE_SYNTAX Cannot determine intended module format because both '__filename' and top-level await are present. If the code is intended to be CommonJS, wrap await in an async function. If the code is intended to be an ES module, use import.meta.filename instead. [ 'code' ] ReferenceError: Cannot determine intended module format because both '__filename' and top-level await are present. If the code is intended to be CommonJS, wrap await in an async function. If the code is intended to be an ES module, use import.meta.filename instead.
+
+--require ./listen.cjs imports.mjs 0
+unhandledRejection ReferenceError undefined require is not defined in ES module scope, you can use import instead [] ReferenceError: require is not defined in ES module scope, you can use import instead
+
+--require ./listen.cjs imports_awaits.mjs 0
+unhandledRejection ReferenceError ERR_AMBIGUOUS_MODULE_SYNTAX Cannot determine intended module format because both 'require' and top-level await are present. If the code is intended to be CommonJS, wrap await in an async function. If the code is intended to be an ES module, replace require() with import. [ 'code' ] ReferenceError: Cannot determine intended module format because both 'require' and top-level await are present. If the code is intended to be CommonJS, wrap await in an async function. If the code is intended to be an ES module, replace require() with import.
+
+--require ./listen.cjs catches.mjs 0
+require is not defined
+module is not defined
+
+--require ./listen.cjs other.mjs 0
+unhandledRejection ReferenceError undefined nothing is not defined [] ReferenceError: nothing is not defined
+
+--require ./listen.cjs later.mjs 0
+uncaughtException ReferenceError undefined require is not defined [] ReferenceError: require is not defined
+
+--require ./listen.cjs throws.mjs 0
+unhandledRejection undefined undefined undefined [] undefined
+
+--require ./listen.cjs throws.cjs 0
+uncaughtException undefined undefined undefined [] undefined
+
+listens.mjs 0
+unhandledRejection ReferenceError undefined require is not defined in ES module scope, you can use import instead [] ReferenceError: require is not defined in ES module scope, you can use import instead
+
+listens_later.mjs 0
+uncaughtException undefined undefined undefined [] undefined
+
+listens_awaits.mjs 0
+unhandledRejection undefined undefined undefined [] undefined
+
+loads.cjs 0
+require typed/requires.js undefined require is not defined in ES module scope, you can use import instead
+This file is being treated as an ES module because it has a '.js' file extension and './typed/package.json' contains "type": "module". To treat it as a CommonJS script, rename it to use the '.cjs' file extension. [] undefined
+import typed/requires.js undefined require is not defined in ES module scope, you can use import instead
+This file is being treated as an ES module because it has a '.js' file extension and './typed/package.json' contains "type": "module". To treat it as a CommonJS script, rename it to use the '.cjs' file extension. [] undefined
+import typed/requires.js undefined require is not defined in ES module scope, you can use import instead
+This file is being treated as an ES module because it has a '.js' file extension and './typed/package.json' contains "type": "module". To treat it as a CommonJS script, rename it to use the '.cjs' file extension. [] undefined
+require typed/requires.js undefined require is not defined in ES module scope, you can use import instead
+This file is being treated as an ES module because it has a '.js' file extension and './typed/package.json' contains "type": "module". To treat it as a CommonJS script, rename it to use the '.cjs' file extension. [] undefined
+require typed/exports.js undefined module is not defined in ES module scope
+This file is being treated as an ES module because it has a '.js' file extension and './typed/package.json' contains "type": "module". To treat it as a CommonJS script, rename it to use the '.cjs' file extension. [] undefined
+import typed/exports.js undefined module is not defined in ES module scope
+This file is being treated as an ES module because it has a '.js' file extension and './typed/package.json' contains "type": "module". To treat it as a CommonJS script, rename it to use the '.cjs' file extension. [] undefined
+import typed/exports.js undefined module is not defined in ES module scope
+This file is being treated as an ES module because it has a '.js' file extension and './typed/package.json' contains "type": "module". To treat it as a CommonJS script, rename it to use the '.cjs' file extension. [] undefined
+require typed/exports.js undefined module is not defined in ES module scope
+This file is being treated as an ES module because it has a '.js' file extension and './typed/package.json' contains "type": "module". To treat it as a CommonJS script, rename it to use the '.cjs' file extension. [] undefined
+require requires.mjs undefined require is not defined in ES module scope, you can use import instead [] undefined
+import requires.mjs undefined require is not defined in ES module scope, you can use import instead [] undefined
+import requires.mjs undefined require is not defined in ES module scope, you can use import instead [] undefined
+require requires.mjs undefined require is not defined in ES module scope, you can use import instead [] undefined
+require exports.mjs undefined exports is not defined in ES module scope [] undefined
+import exports.mjs undefined exports is not defined in ES module scope [] undefined
+import exports.mjs undefined exports is not defined in ES module scope [] undefined
+require exports.mjs undefined exports is not defined in ES module scope [] undefined
+require imports.mjs undefined require is not defined in ES module scope, you can use import instead [] undefined
+import imports.mjs undefined require is not defined in ES module scope, you can use import instead [] undefined
+import imports.mjs undefined require is not defined in ES module scope, you can use import instead [] undefined
+require imports.mjs undefined require is not defined in ES module scope, you can use import instead [] undefined
+require other.mjs undefined nothing is not defined [] undefined
+import other.mjs undefined nothing is not defined [] undefined
+import other.mjs undefined nothing is not defined [] undefined
+require other.mjs undefined nothing is not defined [] undefined
+require throws.mjs undefined undefined [] undefined
+import throws.mjs undefined undefined [] undefined
+import throws.mjs undefined undefined [] undefined
+require throws.mjs undefined undefined [] undefined
+require waits.mjs ERR_REQUIRE_ASYNC_MODULE require() cannot be used on an ESM graph with top-level await. Use import() instead. To see where the top-level await comes from, use --experimental-print-required-tla.
+Required module: ./waits.mjs
+Require stack:
+- ./loads.cjs [ 'code' ] [
+  './loads.cjs'
+]
+waits runs
+import waits.mjs [ 'a' ]
+import waits.mjs [ 'a' ]
+require waits.mjs ERR_REQUIRE_ASYNC_MODULE require() cannot be used on an ESM graph with top-level await. Use import() instead. To see where the top-level await comes from, use --experimental-print-required-tla.
+Required module: ./waits.mjs
+Require stack:
+- ./loads.cjs [ 'code' ] [
+  './loads.cjs'
+]
+import awaits_requires.mjs ERR_AMBIGUOUS_MODULE_SYNTAX Cannot determine intended module format because both 'require' and top-level await are present. If the code is intended to be CommonJS, wrap await in an async function. If the code is intended to be an ES module, replace require() with import. [ 'code' ] undefined
+import awaits_exports.mjs ERR_AMBIGUOUS_MODULE_SYNTAX Cannot determine intended module format because both 'exports' and top-level await are present. If the code is intended to be CommonJS, wrap await in an async function. If the code is intended to be an ES module, use export instead of module.exports/exports. [ 'code' ] undefined
+
+--import ./listen.cjs throws.mjs 0
+unhandledRejection undefined undefined undefined [] undefined
+
+--import ./listen.cjs throws.cjs 0
+unhandledRejection undefined undefined undefined [] undefined
+
+--require ./listen.cjs --input-type=module -e require("fs") 0
+unhandledRejection ReferenceError undefined require is not defined in ES module scope, you can use import instead [] ReferenceError: require is not defined in ES module scope, you can use import instead
+
+--require ./listen.cjs --input-type=module -e await 1; module 0
+
+--require ./listen.cjs -e nothing 0
+uncaughtException ReferenceError undefined nothing is not defined [] [eval]:1
+nothing
+^
+
+ReferenceError: nothing is not defined
+
