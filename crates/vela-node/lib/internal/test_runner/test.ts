@@ -1144,13 +1144,13 @@ class Test extends AsyncResource {
     }
   }
 
-  createSubtest(
-    Factory: new (options: TestOptions) => Test,
+  createSubtest<T extends Test>(
+    Factory: new (options: TestOptions) => T,
     name: unknown,
     options: unknown,
     fn: unknown,
     overrides?: Partial<TestOptions>,
-  ): Test {
+  ): T {
     if (typeof name === 'function') {
       fn = name;
     } else if (name !== null && typeof name === 'object') {

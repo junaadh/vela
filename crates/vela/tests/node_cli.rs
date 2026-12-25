@@ -1882,3 +1882,10 @@ fn branches_reach_across_a_long_function() {
 fn perf_hooks_measures_what_nodes_does() {
     fixture_agrees("perf_hooks", include_str!("fixtures/perf_hooks.txt"));
 }
+
+/// `--test`: files in processes of their own and in one, what the options select, reporters,
+/// reruns, global setup, mocked classes and watching. The expected output is Node's.
+#[test]
+fn test_runs_files_as_nodes_does() {
+    fixture_agrees("test_runner_cli", include_str!("fixtures/test_runner_cli.txt"));
+}

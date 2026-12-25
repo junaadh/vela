@@ -60,7 +60,9 @@ fn main() {
     }
     lookup.push_str(
         "}; defineValue('getBuiltinModule', function getBuiltinModule(id: string): unknown { \
-         const key = typeof id === 'string' && id.startsWith('node:') ? id.slice(5) : id; \
+         const bare = typeof id === 'string' && !id.startsWith('node:'); \
+         if (bare && BuiltinModule.getSchemeOnlyModuleNames().includes(id)) return undefined; \
+         const key = typeof id === 'string' && !bare ? id.slice(5) : id; \
          if (typeof key === 'string' && key.startsWith('internal/') && !getOptionValue('--expose-internals')) return undefined; \
          const mod = builtinLoaders[key]?.(); \
          return mod?.['module.exports'] ?? mod; });",

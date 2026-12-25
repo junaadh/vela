@@ -10,13 +10,14 @@ import { getOptionValue } from 'node:internal/options';
 import EventEmitter from 'node:events';
 import { initializeGlobalConsole } from 'node:internal/console/constructor';
 import { ownEnvironment, told } from 'node:internal/channel';
-import { prepareStackTraceCallback } from 'node:internal/errors';
+import { kEnhanceStackBeforeInspector, prepareStackTraceCallback } from 'node:internal/errors';
 import { UVException } from 'node:internal/errors';
 import { defineLazyProperties, isError } from 'node:internal/util';
 import { cpuUsage, exit, hrtime, hrtimeBigInt, kill, kNoFailure, memoryUsage, reallyExit, resourceUsage, threadCpuUsage } from 'node:internal/process/per_thread';
 import { startListeningIfSignal, stopListeningIfSignal } from 'node:internal/process/signal';
 import { getStderr, getStdout, type StdioStream } from 'node:internal/process/stdio';
 import { setHost as setLoaderHost } from 'node:internal/modules/cjs/loader';
+import { BuiltinModule } from 'node:internal/bootstrap/realm';
 import { emitWarning, onWarning } from 'node:internal/process/warning';
 import { parseFileMode, validateInteger, validateString } from 'node:internal/validators';
 import { markBootstrapComplete } from 'vela:node/performance';
@@ -42,6 +43,7 @@ import {
   execArgv,
   exposeGC,
   requestGC,
+  takeDependencies,
   chdir as hostChdir,
   cwd,
   argv0,
@@ -554,6 +556,15 @@ internalBinding('vela_loop').setReportHooks(function reportField(value: unknown)
   const footer = `\nNode.js ${runtimeProcess.version}`;
   if (typeof thrown === 'function') return `${inspect(thrown)}\n${footer}`;
   if (typeof thrown === 'object' && thrown !== null) {
+    // Node's fatalExceptionStackEnhancers.beforeInspector (lib/internal/errors.js).
+    const error: { stack?: unknown; [kEnhanceStackBeforeInspector]?: () => string } = thrown;
+    if (typeof error[kEnhanceStackBeforeInspector] === 'function') {
+      try {
+        error.stack = error[kEnhanceStackBeforeInspector]();
+      } catch {
+        // The report goes without where the event was emitted.
+      }
+    }
     return `${isError(thrown) ? '\n' : ''}${inspect(thrown)}\n${footer}`;
   }
   return `${typeof thrown === 'symbol' ? '' : String(thrown)}\n(Use \`node --trace-uncaught ...\` to show where the exception was thrown)\n${footer}`;
@@ -1005,13 +1016,25 @@ defineValue('dlopen', function dlopen(mod: { exports: unknown }, filename: strin
   mod.exports = hostLoadAddon(filename, globalThis, 261201);
 });
 
+/** Tells a parent that watches the program's files which were loaded since the last call. */
+const reportDependencies = env.WATCH_REPORT_DEPENDENCIES && process.send ? (): void => {
+  const files = takeDependencies();
+  if (files.length > 0) process.send!({ 'watch:require': files });
+} : undefined;
+
 // What the CommonJS loader asks for when `require` finds a module only at runtime.
 setLoaderHost({
   builtin: (id) => process.getBuiltinModule(id),
   resolve: (request, directory) => hostResolveRequire(request, directory) || undefined,
   cwd: () => process.cwd(),
   read: (filename) => require('node:fs').readFileSync(filename, 'utf8'),
-  compile: compileWrapper,
+  compile: reportDependencies === undefined ? compileWrapper : (source, filename) => {
+    try {
+      return compileWrapper(source, filename);
+    } finally {
+      reportDependencies();
+    }
+  },
   // `<require-esm>.mjs` is the linker's name for this eval: it compiles the module and
   // links the same facade a static `require` does (`module.exports`, or `__esModule`
   // beside a default). The value is already what `require` returns.
@@ -1075,6 +1098,7 @@ if (typeof process._eval === 'string') {
 // build.rs calls this last, after the built-in table `getBuiltinModule` reads.
 function startMain(): void {
   markBootstrapComplete();
+  reportDependencies?.();
   // The library's own matches do not show in `RegExp.$1`, `RegExp.lastMatch` and the rest.
   RegExp.prototype.exec.call(/(?:)/, '');
   if (getOptionValue('--interactive') === true) {
@@ -1082,15 +1106,21 @@ function startMain(): void {
   }
   // `-e`, `-p` and stdin: the stub entry runs this after `--require` preloads, as Node
   // runs `eval_string` after those preloads. The REPL, when `-i` started one, is already up.
-  if (getOptionValue('--vela-eval-script') === true) {
-    ObjectDefineProperty(globalThis, '__velaRunEval', {
+  // So does `--test`, whose files are the test runner's.
+  const testing = getOptionValue('--test') === true;
+  if (testing || getOptionValue('--vela-eval-script') === true) {
+    ObjectDefineProperty(globalThis, '__velaRunMain', {
       __proto__: null,
       configurable: true,
       enumerable: false,
       writable: true,
-      value: function velaRunEval(): void {
-        Reflect.deleteProperty(globalThis, '__velaRunEval');
-        require('node:internal/main/eval_string');
+      value: function velaRunMain(): void {
+        Reflect.deleteProperty(globalThis, '__velaRunMain');
+        if (testing) {
+          require('node:internal/main/test_runner');
+        } else {
+          require('node:internal/main/eval_string');
+        }
       },
     });
   }

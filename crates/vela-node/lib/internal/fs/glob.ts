@@ -21,6 +21,7 @@ import {
 const {
   ArrayIsArray,
   ArrayPrototypePush,
+  ArrayPrototypeSome,
   RegExp,
   RegExpPrototypeTest,
   SafeSet,
@@ -252,6 +253,11 @@ export class Glob {
         throw new ERR_INVALID_ARG_TYPE('options.exclude', ['Function', 'Array'], exclude);
       }
     }
+  }
+
+  /** Whether a pattern is more than a path: what Node asks the matchers of. */
+  hasMagic(): boolean {
+    return ArrayPrototypeSome(this.#patterns, hasGlobMagic);
   }
 
   #isExcluded(relPath: string, dirent: Dirent): boolean {

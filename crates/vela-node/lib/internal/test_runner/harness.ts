@@ -6,6 +6,7 @@ import { relative } from 'node:path';
 import { PassThrough, compose } from 'node:stream';
 import { clearInterval, setImmediate, setInterval } from 'node:timers';
 import { codes, exitCodes } from 'node:internal/errors';
+import { getOptionValue } from 'node:internal/options';
 import { TIMEOUT_MAX } from 'node:internal/timers';
 import { reportReruns } from 'node:internal/test_runner/reporter/rerun';
 import {
@@ -229,7 +230,13 @@ function setupProcessState(root: Test, globalOptions: GlobalRunOptions): void {
   const rejectionHandler = createProcessEventHandler('unhandledRejection', root);
 
   if (globalOptions.coverage) {
-    root.diagnostic('Warning: Code coverage is not supported in Vela.');
+    root.diagnostic('Warning: Code coverage could not be enabled. Vela does not support it.');
+    // As Node when coverage cannot be set up, if the command line is what asked for it:
+    // thresholds that nothing checked must not look met.
+    if (getOptionValue('--experimental-test-coverage') === true) {
+      root.harness!.success = false;
+      process.exitCode = kGenericUserError;
+    }
   }
 
   setupFailureStateFile(root, globalOptions);

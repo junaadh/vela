@@ -188,10 +188,9 @@ stack mapping for local files with inline JSON or external file maps.
 Vela reads maps on demand for the entry point and captured file frames.
 Generated code and remote maps are unsupported.
 
-For child process compatibility, direct invocation also accepts `--stack-size`,
-`--no-node-snapshot`, `--test`, `--test-reporter`,
-`--test-isolation` and `--experimental-test-tag-filter`. These are recorded in
-`process.execArgv` without enabling V8 tuning or test runner features.
+For child process compatibility, direct invocation also accepts `--stack-size` and
+`--no-node-snapshot`. These are recorded in `process.execArgv` without enabling V8
+tuning.
 `-i` and `--interactive` open the usual REPL when no file or code is supplied.
 
 | Option | Behavior | Limits |
@@ -200,6 +199,7 @@ For child process compatibility, direct invocation also accepts `--stack-size`,
 | `-r`, `--require`, `--import` | Resolve preloads from the working directory. Run all requires first, then imports in order, waiting for top-level await before starting the script. | Uses Vela’s module loader. Data URLs and custom Node loader hooks are unsupported. |
 | `--env-file`, `--env-file-if-exists` | Load files in argument order before preloads. Later files override earlier ones and inherited variables take priority. | Sets `process.env`. Vela does not parse `NODE_OPTIONS` from these files. |
 | `--watch`, `--watch-path`, `--watch-preserve-output` | Restart the script on module changes. Explicit paths replace module tracking. Preserve output to keep terminal history across restarts. | Requires a file. Watches modules seen by the compiler and CommonJS loader on macOS and Linux. |
+| `--test` | Run test files with Node's test runner: those named (paths or globs), else those found in the working directory. Takes Node's `--test-*` options, `--watch` and reporters of your own. | Direct invocation only. No coverage (such a run fails), `mock.module` or config files. |
 | `-c`, `--check` | Parse the entry file or stdin without resolving imports or running the script. | Syntax errors exit with code 1. |
 | `--no-warnings` | Suppresses the default stderr listener. Application listeners still receive warning events. | `NODE_NO_WARNINGS=1` also suppresses the listener. |
 | `--trace-warnings`, `--trace-deprecation` | Include the stack for all warnings or only deprecations. | Stack locations reflect Vela’s implementation. |

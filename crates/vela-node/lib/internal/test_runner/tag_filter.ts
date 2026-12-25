@@ -395,6 +395,12 @@ function evaluateTagFilters(asts: readonly TagFilterAst[], tags: Set<string>): b
   return true;
 }
 
+export default {
+  evaluateTagFilters,
+  kEmptyTagArray,
+  parseTagFilterExpression,
+  validateAndCanonicalizeTagValues,
+};
 export {
   evaluateTagFilters,
   kEmptyTagArray,

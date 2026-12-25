@@ -4,10 +4,9 @@
 import type { ImportCallback } from '../../../../typings/internalBinding/contextify';
 import { codes } from 'node:internal/errors';
 import { emitExperimentalWarning } from 'node:internal/util';
-import { fileURLToPath } from 'node:internal/url';
-import { isAbsolute, join } from 'node:path';
+import { getOrInitializeCascadedLoader } from 'node:internal/modules/esm/loader';
 
-const { SafeWeakMap, StringPrototypeStartsWith } = primordials;
+const { SafeWeakMap } = primordials;
 
 const {
   ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING,
@@ -20,7 +19,7 @@ const {
   vm_dynamic_import_missing_flag,
   vm_dynamic_import_no_callback,
 } = internalBinding('symbols');
-const { importFrom, setImportModuleDynamicallyCallback } = internalBinding('contextify');
+const { setImportModuleDynamicallyCallback } = internalBinding('contextify');
 const { host_defined_option_symbol } = internalBinding('util').privateSymbols;
 
 export type ImportModuleDynamicallyCallback = (
@@ -52,22 +51,11 @@ export function registerModule(referrer: object, registry: ModuleRegistry): void
   moduleRegistries.set(idSymbol, registry);
 }
 
-/**
- * Node's `normalizeReferrerURL` (internal/modules/helpers), as the path Vela's loader starts
- * from: one in the working directory for a name that is neither a path nor a URL.
- */
-function referrerPath(referrerName: string): string {
-  if (StringPrototypeStartsWith(referrerName, 'file://')) {
-    return fileURLToPath(referrerName);
-  }
-  return isAbsolute(referrerName) ? referrerName : join(process.cwd(), 'script');
-}
-
 /** Proxy the dynamic import to the default loader for classic scripts. */
 function defaultImportModuleDynamicallyForScript(
   specifier: string, _phase: number, attributes: Record<string, string>, referrerName: string,
 ): Promise<unknown> {
-  return importFrom(specifier, attributes, referrerPath(referrerName));
+  return getOrInitializeCascadedLoader().import(specifier, referrerName, attributes);
 }
 
 /** Asynchronously imports a module dynamically using a callback function. The native callback. */

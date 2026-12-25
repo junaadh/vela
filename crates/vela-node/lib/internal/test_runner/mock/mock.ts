@@ -1,7 +1,5 @@
 // Ported from Node.js v26.12.1, lib/internal/test_runner/mock/mock.js
 // (MIT: see crates/vela-node/LICENSE).
-// Uses function wrappers instead of Proxy for mock.fn() / mock.method() because
-// Vela does not yet implement Proxy.
 
 import { codes } from 'node:internal/errors';
 import { kEmptyObject } from 'node:internal/util';
@@ -18,12 +16,13 @@ const {
   ArrayPrototypeSlice,
   Error,
   FunctionPrototypeCall,
-  ObjectCreate,
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
   ObjectGetPrototypeOf,
+  Proxy,
   ReflectApply,
   ReflectConstruct,
+  ReflectGet,
   SafeMap,
   StringPrototypeStartsWith,
 } = primordials;
@@ -435,15 +434,14 @@ class MockTracker {
       restore: restoreProperty as (this: MockFunctionContext | MockPropertyContext) => void,
     });
 
-    const wrapper = ObjectCreate(object) as Record<PropertyKey, unknown> & { mock: MockPropertyContext };
-    ObjectDefineProperty(wrapper, 'mock', {
-      __proto__: null,
-      configurable: true,
-      enumerable: false,
-      value: ctx,
-      writable: false,
-    });
-    return wrapper;
+    return new Proxy(object, {
+      get(target: Record<PropertyKey, unknown>, property: string | symbol, receiver: unknown): unknown {
+        if (property === 'mock') {
+          return ctx;
+        }
+        return ReflectGet(target, property, receiver);
+      },
+    }) as Record<PropertyKey, unknown> & { mock: MockPropertyContext };
   }
 
   reset(): void {
@@ -460,54 +458,63 @@ class MockTracker {
   }
 
   #setupMock(ctx: MockFunctionContext, fnToMatch: AnyFn): MockedFunction {
-    const mock = function(this: unknown, ...argList: unknown[]): unknown {
-      const fn = FunctionPrototypeCall(nextImpl, ctx);
-      let result: unknown;
-      let error: unknown;
-      const isConstruct = new.target !== undefined;
+    const mock = new Proxy(fnToMatch, {
+      apply(_fn: AnyFn, thisArg: unknown, argList: unknown[]): unknown {
+        const fn = FunctionPrototypeCall(nextImpl, ctx);
+        let result: unknown;
+        let error: unknown;
 
-      try {
-        const constructTarget = new.target === mock ? fn : new.target;
-        result = isConstruct
-          ? ReflectConstruct(fn, argList, constructTarget)
-          : ReflectApply(fn, this, argList);
-      } catch (err) {
-        error = err;
-        throw err;
-      } finally {
-        FunctionPrototypeCall(trackCall, ctx, {
-          __proto__: null,
-          arguments: argList,
-          error,
-          result,
-          stack: new Error(),
-          target: isConstruct ? fnToMatch : undefined,
-          this: isConstruct ? result : this,
-        });
-      }
+        try {
+          result = ReflectApply(fn, thisArg, argList);
+        } catch (err) {
+          error = err;
+          throw err;
+        } finally {
+          FunctionPrototypeCall(trackCall, ctx, {
+            __proto__: null,
+            arguments: argList,
+            error,
+            result,
+            stack: new Error(),
+            target: undefined,
+            this: thisArg,
+          });
+        }
 
-      return result;
-    } as MockedFunction;
+        return result;
+      },
+      construct(target: AnyFn, argList: unknown[], newTarget: Function): object {
+        const realTarget = FunctionPrototypeCall(nextImpl, ctx);
+        let result: object | undefined;
+        let error: unknown;
 
-    ObjectDefineProperty(mock, 'mock', {
-      __proto__: null,
-      configurable: true,
-      enumerable: false,
-      value: ctx,
-      writable: false,
-    });
+        try {
+          result = ReflectConstruct(realTarget, argList, newTarget) as object;
+        } catch (err) {
+          error = err;
+          throw err;
+        } finally {
+          FunctionPrototypeCall(trackCall, ctx, {
+            __proto__: null,
+            arguments: argList,
+            error,
+            result,
+            stack: new Error(),
+            target,
+            this: result,
+          });
+        }
 
-    const nameDesc = ObjectGetOwnPropertyDescriptor(fnToMatch, 'name');
-    if (nameDesc && nameDesc.configurable) {
-      ObjectDefineProperty(mock, 'name', nameDesc);
-    }
-    const lengthDesc = ObjectGetOwnPropertyDescriptor(fnToMatch, 'length');
-    if (lengthDesc && lengthDesc.configurable) {
-      ObjectDefineProperty(mock, 'length', lengthDesc);
-    }
-    if ('prototype' in fnToMatch && fnToMatch.prototype !== undefined) {
-      mock.prototype = fnToMatch.prototype;
-    }
+        return result;
+      },
+      get(target: AnyFn, property: string | symbol, receiver: unknown): unknown {
+        if (property === 'mock') {
+          return ctx;
+        }
+
+        return ReflectGet(target, property, receiver);
+      },
+    }) as MockedFunction;
 
     ArrayPrototypePush(this.#mocks, {
       __proto__: null,

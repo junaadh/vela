@@ -34,6 +34,8 @@ declare module 'vela:node/process' {
   export function execArgv(): string[];
   export function envFiles(): string[];
   export function nodeOptions(): string[];
+  /** The files loaded since the last call, when `WATCH_REPORT_DEPENDENCIES` asks for them. */
+  export function takeDependencies(): string[];
   export function sleep(ms: number): void;
   export function requestGC(): void;
   /** Has calls clear every variable, so that a collection frees what a program can see it free. */

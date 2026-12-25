@@ -37,7 +37,7 @@ export type TimesStore = Map<string, HrTime>;
 export type LogImpl = (label: string, timeFormatted: string, args?: unknown[]) => void;
 
 /** A section's logger as `debuglog` makes it: writes to stderr when NODE_DEBUG names the section. */
-type DebugImpl = (...args: unknown[]) => void;
+export type DebugImpl = (...args: unknown[]) => void;
 
 /** What `debuglog` returns: a logger, with `enabled` telling whether it logs. */
 export interface DebugLogger extends DebugImpl {

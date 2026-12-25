@@ -4,14 +4,17 @@
 import { AsyncResource } from 'node:async_hooks';
 import { tracingChannel } from 'node:diagnostics_channel';
 import { createWriteStream, readFileSync } from 'node:fs';
-import { relative, sep } from 'node:path';
+import { relative, resolve, sep } from 'node:path';
 import { compose } from 'node:stream';
 import { codes, kIsNodeError } from 'node:internal/errors';
 import { validatePath } from 'node:internal/fs/utils';
+import { getOrInitializeCascadedLoader } from 'node:internal/modules/esm/loader';
 import { getOptionValue } from 'node:internal/options';
+import { pathToFileURL } from 'node:internal/url';
 import { emitExperimentalWarning } from 'node:internal/util';
 import colors from 'node:internal/util/colors';
 import {
+  validateFunction,
   validateInteger,
   validateUint32,
 } from 'node:internal/validators';
@@ -24,6 +27,7 @@ import junitReporter from 'node:internal/test_runner/reporter/junit';
 import lcovReporter from 'node:internal/test_runner/reporter/lcov';
 import specReporter from 'node:internal/test_runner/reporter/spec';
 import tapReporter from 'node:internal/test_runner/reporter/tap';
+import v8Reporter from 'node:internal/test_runner/reporter/v8-serializer';
 import type { TestsStream } from 'node:internal/test_runner/tests_stream';
 
 const {
@@ -260,7 +264,15 @@ async function getReportersMap(
     let reporter: unknown = tryBuiltinReporter(name);
 
     if (reporter === undefined) {
-      throw new ERR_INVALID_ARG_VALUE('Reporter', name, 'is not a valid reporter');
+      let parentURL: string;
+
+      try {
+        parentURL = pathToFileURL(process.cwd() + '/').href;
+      } catch {
+        parentURL = 'file:///';
+      }
+
+      reporter = await getOrInitializeCascadedLoader().import(name, parentURL, {});
     }
 
     if (reporter !== null && typeof reporter === 'object' && 'default' in reporter && (reporter as { default?: unknown }).default) {
@@ -299,7 +311,7 @@ export interface GlobalTestOptions {
   coverageIncludeGlobs: string[] | undefined;
   destinations: string[];
   forceExit: boolean;
-  isolation: string | undefined;
+  isolation: 'process' | 'none' | undefined;
   branchCoverage: number | undefined;
   functionCoverage: number | undefined;
   lineCoverage: number | undefined;
@@ -352,6 +364,7 @@ function parseCommandLine(): GlobalTestOptions {
   let randomSeed: number | undefined;
   const rerunFailuresFilePath = (getOptionValue('--test-rerun-failures') as string) || '';
   const isChildProcess = process.env.NODE_TEST_CONTEXT === 'child';
+  const isChildProcessV8 = process.env.NODE_TEST_CONTEXT === 'child-v8';
   let globalSetupPath: string | undefined;
   let concurrency: number | boolean;
   let coverageExcludeGlobs: string[] | undefined;
@@ -360,7 +373,7 @@ function parseCommandLine(): GlobalTestOptions {
   let branchCoverage: number | undefined;
   let functionCoverage: number | undefined;
   let destinations: string[];
-  let isolation: string | undefined;
+  let isolation: 'process' | 'none' | undefined;
   let only = Boolean(getOptionValue('--test-only'));
   let reporters: string[];
   let shard: { index: number; total: number } | undefined;
@@ -369,7 +382,11 @@ function parseCommandLine(): GlobalTestOptions {
   let testTagFilters: TagFilterAst[] | null = null;
   let testTagFilterExpressions: string[] | null = null;
 
-  if (isChildProcess) {
+  if (isChildProcessV8) {
+    kBuiltinReporters.set('v8-serializer', () => v8Reporter);
+    reporters = ['v8-serializer'];
+    destinations = [kDefaultDestination];
+  } else if (isChildProcess) {
     reporters = ['tap'];
     destinations = [kDefaultDestination];
   } else {
@@ -394,7 +411,7 @@ function parseCommandLine(): GlobalTestOptions {
   }
 
   if (isTestRunner) {
-    isolation = (getOptionValue('--test-isolation') as string) || 'process';
+    isolation = getOptionValue('--test-isolation') as 'process' | 'none';
 
     const tagFilterFlag = getOptionValue('--experimental-test-tag-filter') as string[] | string | undefined;
     if (Array.isArray(tagFilterFlag) && tagFilterFlag.length > 0) {
@@ -556,10 +573,11 @@ export interface CountableTest {
   isTodo: boolean;
   skipped: boolean;
   cancelled: boolean;
-  root: { harness: TestHarnessState };
+  /** For the default harness only. */
+  root?: { harness: TestHarnessState };
 }
 
-function countCompletedTest(test: CountableTest, harness: TestHarnessState = test.root.harness): void {
+function countCompletedTest(test: CountableTest, harness: TestHarnessState = test.root!.harness): void {
   if (test.nesting === 0) {
     harness.counters.topLevel++;
   }
@@ -862,20 +880,28 @@ function getCoverageReport(
 
 async function setupGlobalSetupTeardownFunctions(
   globalSetupPath: string | undefined,
-  _cwd: string,
+  cwd: string,
 ): Promise<{
   globalSetupFunction: (() => unknown) | undefined;
   globalTeardownFunction: (() => unknown) | undefined;
 }> {
+  let globalSetupFunction: (() => unknown) | undefined;
+  let globalTeardownFunction: (() => unknown) | undefined;
   if (globalSetupPath) {
     validatePath(globalSetupPath, 'options.globalSetupPath');
-    throw new ERR_INVALID_ARG_VALUE(
-      'options.globalSetupPath',
-      globalSetupPath,
-      'dynamic module loading is not supported in Vela',
-    );
+    const fileURL = pathToFileURL(resolve(cwd, globalSetupPath));
+    const globalSetupModule = await getOrInitializeCascadedLoader()
+      .import(fileURL, pathToFileURL(cwd + sep).href, {});
+    if (globalSetupModule.globalSetup) {
+      validateFunction(globalSetupModule.globalSetup, 'globalSetupModule.globalSetup');
+      globalSetupFunction = globalSetupModule.globalSetup as () => unknown;
+    }
+    if (globalSetupModule.globalTeardown) {
+      validateFunction(globalSetupModule.globalTeardown, 'globalSetupModule.globalTeardown');
+      globalTeardownFunction = globalSetupModule.globalTeardown as () => unknown;
+    }
   }
-  return { globalSetupFunction: undefined, globalTeardownFunction: undefined };
+  return { globalSetupFunction, globalTeardownFunction };
 }
 
 export {

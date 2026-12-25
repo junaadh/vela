@@ -290,9 +290,10 @@ class TestsStream extends Readable {
     this.#tryPush(null);
   }
 
-  [kEmitMessage](type: string, data: Record<string, unknown>): void {
+  /** The events of watch mode come without data. */
+  [kEmitMessage](type: string, data?: Record<string, unknown>): void {
     this.emit(type, data);
-    this.#tryPush({ type, data });
+    this.#tryPush({ type, data: data! });
   }
 
   #tryPush(message: TestEvent | null): boolean {

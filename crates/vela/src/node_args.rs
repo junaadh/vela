@@ -87,6 +87,100 @@ switches! {
     insecure_http_parser, no_insecure_http_parser, "insecure-http-parser", "Use an HTTP parser that accepts invalid headers.", false;
     use_system_ca, no_use_system_ca, "use-system-ca", "Use the system CA store.", false;
     use_openssl_ca, no_use_openssl_ca, "use-openssl-ca", "Use OpenSSL's default CA store.", false;
+    strip_types, no_strip_types, "strip-types", "Look for tests in TypeScript files.", true;
+    experimental_strip_types, no_experimental_strip_types, "strip-types", "Look for tests in TypeScript files.", true;
+    test_only, no_test_only, "test-only", "Run only the tests marked with the only option.", false;
+    test_force_exit, no_test_force_exit, "test-force-exit", "Exit once every known test has finished.", false;
+    test_randomize, no_test_randomize, "test-randomize", "Run tests in a random order.", false;
+    test_update_snapshots, no_test_update_snapshots, "test-update-snapshots", "Regenerate the snapshots of tests.", false;
+    test_coverage_include_all, no_test_coverage_include_all, "test-coverage-include-all", "Cover files that no test loads.", true;
+    experimental_test_coverage, no_experimental_test_coverage, "experimental-test-coverage", "Collect coverage from the test runner.", true;
+    experimental_test_module_mocks, no_experimental_test_module_mocks, "experimental-test-module-mocks", "Enable module mocks in the test runner.", true;
+}
+
+// The options of Node's test runner that take a value, as `internal/options` reads them.
+#[cfg(feature = "node")]
+macro_rules! test_values {
+    (one { $($one:ident: $kind:ty, $one_key:literal, $one_help:literal;)* } list { $($list:ident, $list_key:literal, $list_help:literal;)* }) => {
+        #[derive(Args, Default)]
+        #[command(next_help_heading = "Test runner")]
+        pub struct TestFlags {
+            $(
+                #[doc = $one_help]
+                #[arg(long = $one_key, value_name = "VALUE", value_parser = given::<$kind>)]
+                pub $one: Option<$kind>,
+            )*
+            $(
+                #[doc = $list_help]
+                #[arg(long = $list_key, value_name = "VALUE", value_parser = given::<String>)]
+                pub $list: Vec<String>,
+            )*
+            /// How the test files are kept apart: `process` or `none`.
+            #[arg(long, alias = "experimental-test-isolation", value_name = "MODE", value_parser = test_isolation)]
+            pub test_isolation: Option<String>,
+        }
+
+        impl TestFlags {
+            pub fn values(&self) -> Vec<String> {
+                let mut values = Vec::new();
+                $(
+                    if let Some(value) = &self.$one {
+                        values.extend([concat!("--", $one_key).into(), value.to_string()]);
+                    }
+                )*
+                $(
+                    for value in &self.$list {
+                        values.extend([concat!("--", $list_key).into(), value.clone()]);
+                    }
+                )*
+                if let Some(mode) = &self.test_isolation {
+                    values.extend(["--test-isolation".into(), mode.clone()]);
+                }
+                values
+            }
+        }
+    }
+}
+
+#[cfg(feature = "node")]
+test_values! {
+    one {
+        test_concurrency: u64, "test-concurrency", "How many test files run at once.";
+        test_timeout: u64, "test-timeout", "Fail tests that take longer, in milliseconds.";
+        test_random_seed: i64, "test-random-seed", "The seed of the random test order.";
+        test_shard: String, "test-shard", "Run one part of the test files: index/total.";
+        test_global_setup: String, "test-global-setup", "A module to run before and after all tests.";
+        test_rerun_failures: String, "test-rerun-failures", "Rerun only what failed, by the state kept in this file.";
+        test_coverage_branches: u64, "test-coverage-branches", "Minimum percentage of covered branches.";
+        test_coverage_functions: u64, "test-coverage-functions", "Minimum percentage of covered functions.";
+        test_coverage_lines: u64, "test-coverage-lines", "Minimum percentage of covered lines.";
+    }
+    list {
+        test_name_pattern, "test-name-pattern", "Run the tests whose name matches.";
+        test_skip_pattern, "test-skip-pattern", "Skip the tests whose name matches.";
+        test_reporter, "test-reporter", "Report test results with spec, tap, dot, junit, lcov or a module.";
+        test_reporter_destination, "test-reporter-destination", "Where the reporter of the same position writes.";
+        experimental_test_tag_filter, "experimental-test-tag-filter", "Run the tests whose tags match the expression.";
+        test_coverage_include, "test-coverage-include", "Files to include in coverage.";
+        test_coverage_exclude, "test-coverage-exclude", "Files to exclude from coverage.";
+    }
+}
+
+/// Node takes `--name=` for an option without its value.
+#[cfg(feature = "node")]
+fn given<T: std::str::FromStr<Err: std::fmt::Display>>(value: &str) -> Result<T, String> {
+    if value.is_empty() {
+        return Err("requires an argument".to_owned());
+    }
+    value.parse().map_err(|error: T::Err| error.to_string())
+}
+
+#[cfg(feature = "node")]
+fn test_isolation(value: &str) -> Result<String, String> {
+    match value {
+        "process" | "none" => Ok(value.to_owned()),
+        _ => Err("invalid value for --test-isolation".to_owned()),
+    }
 }
 
 #[cfg(feature = "node")]
@@ -147,6 +241,9 @@ pub fn split_node_options(value: &str) -> Result<Vec<String>, &'static str> {
 const NOT_IN_ENV: &[&str] = &[
     "node_version", "eval", "print", "print_result", "check", "interactive", "test", "stack_size",
     "env_file", "env_file_if_exists", "experimental_test_tag_filter", "expose_internals", "no_expose_internals",
+    "test_force_exit", "no_test_force_exit", "test_concurrency", "test_timeout", "test_update_snapshots",
+    "no_test_update_snapshots", "experimental_test_coverage", "no_experimental_test_coverage",
+    "experimental_test_module_mocks", "no_experimental_test_module_mocks",
     "errors", "args",
 ];
 

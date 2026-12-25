@@ -3,8 +3,11 @@
 import { nodeOptions } from 'vela:node/process';
 
 const {
+  ArrayPrototypePush,
   ObjectFreeze,
   SafeMap,
+  StringPrototypeSlice,
+  StringPrototypeStartsWith,
 } = primordials;
 
 /** An option's value: a flag, a number, a string, or a list (`--import`, ...). */
@@ -71,7 +74,7 @@ const defaults: [name: string, value: OptionValue][] = [
   ['--experimental-test-coverage', false],
   ['--experimental-test-isolation', 'process'],
   ['--experimental-test-module-mocks', false],
-  ['--experimental-test-tag-filter', ''],
+  ['--experimental-test-tag-filter', []],
   ['--experimental-transform-types', false],
   ['--experimental-vm-modules', false],
   ['--experimental-websocket', true],
@@ -339,8 +342,9 @@ function getCLIOptionsFromBinding(): Map<string, OptionValue> {
       options.set(name, [...current, value]);
     } else if (typeof current === 'string') {
       options.set(name, value);
-    } else if (name === '--stack-trace-limit' || name === '--max-http-header-size') {
+    } else if (typeof current === 'number' || name === '--stack-trace-limit' || name === '--max-http-header-size') {
       options.set(name, Number(value));
+      if (name === '--test-random-seed') options.set('[has_test_random_seed]', true);
     } else {
       options.set(name, value === 'true');
       options.set('--no-' + name.slice(2), value !== 'true');
@@ -363,6 +367,33 @@ function getOptionValue(optionName: string): OptionValue | undefined {
   const value = getCLIOptionsFromBinding().get(optionName);
   // A list is Node's `std::vector`, made anew on each read.
   return typeof value === 'object' && value !== null ? [...value] : value;
+}
+
+/**
+ * Node's `GetOptionsAsFlags` (src/node_options.cc): the options that differ from their
+ * defaults, spelled as arguments. Those that say what the main program is are left out.
+ */
+function getOptionsAsFlagsFromBinding(): string[] {
+  const options = getCLIOptionsFromBinding();
+  const flags: string[] = [];
+  for (let i = 0; i < defaults.length; i++) {
+    const name = defaults[i][0];
+    const initial = defaults[i][1];
+    const value = options.get(name);
+    if (StringPrototypeStartsWith(name, '[') || StringPrototypeStartsWith(name, '--vela-') ||
+        StringPrototypeStartsWith(name, '--no') || name === '--print' || name === '--interactive' ||
+        name === '--input-type') {
+      continue;
+    }
+    if (typeof value === 'boolean') {
+      if (value !== initial) ArrayPrototypePush(flags, value ? name : `--no-${StringPrototypeSlice(name, 2)}`);
+    } else if (typeof value === 'object' && value !== null) {
+      for (let j = 0; j < value.length; j++) ArrayPrototypePush(flags, `${name}=${value[j]}`);
+    } else if (value !== initial && value !== undefined) {
+      ArrayPrototypePush(flags, `${name}=${value}`);
+    }
+  }
+  return flags;
 }
 
 /** Node's `getEmbedderOptions`: what the embedder (Vela) set: Node's own defaults. */
@@ -396,12 +427,14 @@ function getAllowUnauthorized(): boolean {
 
 export default {
   getOptionValue,
+  getOptionsAsFlagsFromBinding,
   getAllowUnauthorized,
   getEmbedderOptions,
   refreshOptions,
 };
 export {
   getOptionValue,
+  getOptionsAsFlagsFromBinding,
   getAllowUnauthorized,
   getEmbedderOptions,
   refreshOptions,

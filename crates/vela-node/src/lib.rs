@@ -59,6 +59,24 @@ pub fn set_env_files(files: Vec<String>) {
 
 static NODE_FLAGS: OnceLock<Vec<String>> = OnceLock::new();
 
+thread_local! {
+    /// The files loaded since `takeDependencies` was last called.
+    static DEPENDENCIES: std::cell::Cell<Vec<String>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+/// What hears of each file the program loads, when a parent that watches them asked for it
+/// (`WATCH_REPORT_DEPENDENCIES`): the bootstrap sends them over the IPC channel.
+pub fn dependency_reporter() -> Option<fn(&std::path::Path)> {
+    std::env::var_os("WATCH_REPORT_DEPENDENCIES").filter(|value| !value.is_empty())?;
+    Some(|path| {
+        DEPENDENCIES.with(|files| {
+            let mut loaded = files.take();
+            loaded.push(path.to_string_lossy().into_owned());
+            files.set(loaded);
+        });
+    })
+}
+
 /// Install the parsed CLI options before the first Node bootstrap.
 pub fn set_node_flags(flags: Vec<String>) {
     let _ = NODE_FLAGS.set(flags);
@@ -374,6 +392,11 @@ pub fn install(registry: &mut Registry) {
         .and_then(|module| {
             module.function("envFiles", |cx: &mut Cx| -> Result<JsValue, Throw> {
                 strings(cx, ENV_FILES.get().map_or(&[], Vec::as_slice))
+            })
+        })
+        .and_then(|module| {
+            module.function("takeDependencies", |cx: &mut Cx| -> Result<JsValue, Throw> {
+                strings(cx, &DEPENDENCIES.take())
             })
         })
         .and_then(|module| {

@@ -54,6 +54,9 @@ struct Runtime {
     #[cfg(feature = "node")]
     #[command(flatten)]
     flags: node_args::NodeFlags,
+    #[cfg(feature = "node")]
+    #[command(flatten)]
+    test: node_args::TestFlags,
 }
 
 fn heap_mib(value: &str) -> Result<usize, String> {
@@ -73,6 +76,7 @@ fn runtime_limits(heap: Option<usize>, steps: Option<u64>) -> vela::Limits {
 impl Runtime {
     fn values(&self) -> Vec<String> {
         let mut values = self.flags.values();
+        values.extend(self.test.values());
         for (name, modules) in [("--require", &self.require), ("--import", &self.import)] {
             for module in modules {
                 values.extend([name.into(), module.clone()]);
@@ -146,23 +150,18 @@ struct Direct {
     #[arg(value_name = "FILE_OR_ARG", trailing_var_arg = true, help_heading = "Arguments")]
     args: Vec<String>,
 
+    /// Run test files: those named, else those found in the working directory.
+    #[arg(long)]
+    test: bool,
+
     // Accepted for child processes. These switches do not provide V8
-    // tuning or test discovery and are excluded from the
-    // suite's supported directives.
+    // tuning and are excluded from the suite's supported directives.
     #[arg(short = 'i', long, hide = true)]
     interactive: bool,
     #[arg(long, hide = true)]
     no_node_snapshot: bool,
     #[arg(long, alias = "stack_size", hide = true, require_equals = true)]
     stack_size: Option<u32>,
-    #[arg(long, hide = true)]
-    test: bool,
-    #[arg(long, hide = true)]
-    test_reporter: Option<String>,
-    #[arg(long, hide = true)]
-    test_isolation: Option<String>,
-    #[arg(long, hide = true)]
-    experimental_test_tag_filter: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -440,7 +439,9 @@ fn run_main() -> std::process::ExitCode {
             // The supervisor's child reads the same NODE_OPTIONS, and a worker never
             // watches.
             let supervised = [watch::CHILD, "__VELA_WORKER_THREAD_ID"].iter().any(|name| std::env::var_os(name).is_some());
-            if runtime.watch.enabled() && !supervised {
+            // The test runner does its own watching.
+            let testing = matches.subcommand().is_none() && cli.direct.test;
+            if runtime.watch.enabled() && !supervised && !testing {
                 return exit_from_result(runtime.watch.run(file, &raw_args, args), style);
             }
             if let Err(error) = runtime.load_env(parsed) {
@@ -485,12 +486,29 @@ fn eval_extension(code: &str, commonjs: bool) -> &'static str {
     ["mjs", "cts", "mts"].into_iter().find(|ext| parses(&format!("[eval].{ext}"))).unwrap_or("cjs")
 }
 
+/// The program of `-e`, `-p`, stdin and `--test`: `startMain` of the bootstrap says what runs.
+const MAIN_STUB: &str = "void globalThis.__velaRunMain();\n";
+
 fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, Error> {
     if direct.node_version {
         println!("v26.12.1");
         return Ok(0);
     }
     let print_eval = direct.print_result || direct.print.is_some();
+    // Node's checks of `--test` (EnvironmentOptions::CheckOptions).
+    if direct.test {
+        let other = [
+            (direct.runtime.check, "--check"),
+            (print_eval || direct.eval.is_some(), "--eval"),
+            (direct.interactive, "--interactive"),
+        ];
+        if let Some((_, name)) = other.iter().find(|(given, _)| *given) {
+            eprintln!("{}: either --test or {name} can be used, not both", std::env::args().next().unwrap_or_default());
+            return Ok(9);
+        }
+    }
+    // A worker of a test file runs its own script.
+    let test = cfg!(feature = "node") && direct.test && std::env::var_os("__VELA_WORKER_THREAD_ID").is_none();
     let eval_code = direct.print.or(direct.eval);
     let input_type = direct.input_type;
 
@@ -504,13 +522,14 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         eval_code
     };
     let own = raw.len() - script_args.len();
-    let entry_file = if eval_code.is_none() { script_args.next().map(PathBuf::from) } else { None };
+    let entry_file = if eval_code.is_none() && !test { script_args.next().map(PathBuf::from) } else { None };
     if direct.runtime.check {
         return check_syntax(entry_file, input_type.as_deref());
     }
     // Node's internal/main/eval_stdin.js: `-`, or nothing to run and stdin not a terminal.
     let dash = entry_file.as_ref().is_some_and(|file| file.as_os_str() == "-");
     let from_stdin = eval_code.is_none()
+        && !test
         && !direct.interactive
         && (dash || (entry_file.is_none() && !std::io::IsTerminal::is_terminal(&std::io::stdin())));
     let (eval_code, entry_file) = if from_stdin {
@@ -529,6 +548,12 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     #[cfg(feature = "node")]
     {
         let mut flags = direct.runtime.values();
+        if test {
+            flags.extend(["--test".into(), "true".into()]);
+            if direct.runtime.watch.enabled() {
+                flags.extend(["--watch".into(), "true".into()]);
+            }
+        }
         if node_repl {
             flags.extend(["--interactive".into(), "true".into()]);
         }
@@ -561,7 +586,12 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     let mut eval_source: Option<String> = None;
     #[cfg(feature = "node")]
     let eval_code = if node_repl { Some(eval_code.unwrap_or_default()) } else { eval_code };
-    let file_to_run = if let Some(code) = eval_code {
+    let file_to_run = if test {
+        eval_source = Some(MAIN_STUB.into());
+        std::env::current_dir()
+            .unwrap_or_else(|_| std::env::temp_dir())
+            .join(format!("[test{}", vela::diagnostic::EVAL_WRAPPER))
+    } else if let Some(code) = eval_code {
         // The REPL refuses `--input-type`; its bootstrap runs only beside a CommonJS entry.
         #[cfg(feature = "node")]
         let module = input_type.as_deref() == Some("module") && !node_repl;
@@ -582,7 +612,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         let path = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir()).join(file);
         let mut full_code = String::new();
         if script_eval {
-            full_code.push_str("void globalThis.__velaRunEval();\n");
+            full_code.push_str(MAIN_STUB);
         } else if print_eval {
             if let Some(expr) = vela_front::print_expression(&path, &code)? {
                 full_code.push_str(&code[..expr.start]);
@@ -606,6 +636,16 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         return repl::run(style, &(direct.runtime.require, direct.runtime.import));
     };
 
+    // `--import` is for the test files, not the runner. Without processes of their own they
+    // load it, and what `--require` names, once the root test exists (`run()` does it).
+    #[cfg(feature = "node")]
+    let (require, import) = match direct.runtime.test.test_isolation.as_deref() {
+        Some("none") if test => (Vec::new(), Vec::new()),
+        _ if test => (direct.runtime.require, Vec::new()),
+        _ => (direct.runtime.require, direct.runtime.import),
+    };
+    #[cfg(not(feature = "node"))]
+    let (require, import) = (direct.runtime.require, direct.runtime.import);
     let mut rt = Rt::new();
     rt.set_limits(runtime_limits(direct.runtime.max_old_space_size, None));
     let mut lints = LintConfig::new();
@@ -614,9 +654,9 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     rt.set_target(TargetConfig::new());
     rt.set_loader(vela::LoaderConfig {
         #[cfg(feature = "node")]
-        on_load: watch::reporter(),
-        require: direct.runtime.require,
-        import: direct.runtime.import,
+        on_load: watch::reporter().or_else(vela_node::dependency_reporter),
+        require,
+        import,
         conditions,
         #[cfg(feature = "node")]
         expose_internals,
@@ -806,7 +846,7 @@ fn run(
     rt.set_target(target);
     rt.set_loader(vela::LoaderConfig {
         #[cfg(feature = "node")]
-        on_load: watch::reporter(),
+        on_load: watch::reporter().or_else(vela_node::dependency_reporter),
         require: preloads.0,
         import: preloads.1,
         conditions: compile.loader.conditions,

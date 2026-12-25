@@ -4,6 +4,7 @@
 import { strictEqual } from 'node:assert';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { createContext, runInContext } from 'node:vm';
 import { codes } from 'node:internal/errors';
 import { kEmptyObject } from 'node:internal/util';
 import { debuglog } from 'node:internal/util/debuglog';
@@ -20,6 +21,7 @@ const {
   ArrayPrototypeSlice,
   ArrayPrototypeSort,
   JSONStringify,
+  ObjectCreate,
   ObjectKeys,
   SafeMap,
   String,
@@ -61,74 +63,6 @@ function setResolveSnapshotPath(fn: (testPath: unknown) => unknown): void {
 function setDefaultSnapshotSerializers(serializers: SerializerFn[]): void {
   validateFunctionArray(serializers, 'serializers');
   serializerFns = ArrayPrototypeSlice(serializers);
-}
-
-/**
- * Parse Node's generated snapshot file format (`exports[\`key\`] = \`value\`;`)
- * without requiring `node:vm`.
- */
-function parseSnapshotSource(source: string): Record<string, string> {
-  const exportsObj: Record<string, string> = Object.create(null);
-  let i = 0;
-  const len = source.length;
-
-  function skipWs(): void {
-    while (i < len) {
-      const ch = source[i];
-      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === ';') {
-        i++;
-      } else {
-        break;
-      }
-    }
-  }
-
-  function readTemplateLiteral(): string {
-    if (source[i] !== '`') {
-      throw new ERR_INVALID_STATE('Malformed snapshot literal');
-    }
-    i++;
-    let out = '';
-    while (i < len) {
-      const ch = source[i++];
-      if (ch === '\\' && i < len) {
-        const next = source[i++];
-        if (next === 'n') out += '\n';
-        else if (next === 'r') out += '\r';
-        else if (next === 't') out += '\t';
-        else out += next;
-      } else if (ch === '`') {
-        return out;
-      } else {
-        out += ch;
-      }
-    }
-    throw new ERR_INVALID_STATE('Unterminated snapshot template literal');
-  }
-
-  while (i < len) {
-    skipWs();
-    if (i >= len) break;
-    if (StringPrototypeSlice(source, i, i + 8) !== 'exports[') {
-      throw new ERR_INVALID_STATE('Malformed snapshot entry');
-    }
-    i += 8;
-    const key = readTemplateLiteral();
-    if (source[i] !== ']') {
-      throw new ERR_INVALID_STATE('Malformed snapshot key');
-    }
-    i++;
-    skipWs();
-    if (source[i] !== '=') {
-      throw new ERR_INVALID_STATE('Malformed snapshot assignment');
-    }
-    i++;
-    skipWs();
-    const value = readTemplateLiteral();
-    exportsObj[key] = value;
-  }
-
-  return exportsObj;
 }
 
 class SnapshotFile {
@@ -174,9 +108,20 @@ class SnapshotFile {
 
     try {
       const source = readFileSync(this.snapshotFile, 'utf8') as string;
-      const parsed = parseSnapshotSource(source);
-      for (const key in parsed) {
-        this.snapshots[key] = templateEscape(parsed[key]);
+      const context: { exports: Record<string, unknown> | null } = ObjectCreate(null);
+      context.exports = ObjectCreate(null);
+
+      createContext(context);
+      runInContext(source, context);
+
+      if (context.exports === null || typeof context.exports !== 'object') {
+        throw new ERR_INVALID_STATE(
+          `Malformed snapshot file '${this.snapshotFile}'.`,
+        );
+      }
+
+      for (const key in context.exports) {
+        this.snapshots[key] = templateEscape(context.exports[key]);
       }
       this.loaded = true;
     } catch (err) {

@@ -311,6 +311,8 @@ interface InternalFsWatchers {
 /** What fs.watch gives: an EventEmitter of changes. */
 interface FSWatcher {
   addListener(event: string, listener: (...args: unknown[]) => void): this;
+  on(event: 'change', listener: (eventType: string, fileName: string | null) => void): this;
+  removeAllListeners(event?: string): this;
   once(event: string, listener: (...args: unknown[]) => void): this;
   close(): void;
   [key: symbol]: (...args: unknown[]) => void;

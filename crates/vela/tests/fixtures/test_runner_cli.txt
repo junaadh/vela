@@ -1,0 +1,266 @@
+==  1 null
+(Use `node --trace-warnings ...` to show where the warning was created)
+out 1
+✔ passes (T)
+✖ fails (T)
+﹣ skipped (T) # later
+▶ group
+  ✔ inner (T)
+  ⚠ todo (T) # TODO
+✔ group (T)
+✔ empty.test.cjs (T)
+err
+✔ only this (T)
+ℹ 'only' and 'runOnly' require the --test-only command-line option.
+✔ not this (T)
+ℹ tests 8
+ℹ suites 1
+ℹ pass 5
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 1
+ℹ duration
+
+✖ failing tests:
+
+test at a.test.js:3:1
+✖ fails (T)
+  TypeError [Error]: no
+      at TestContext.<anonymous> (DIR/a.test.js:3:29)
+    [cause]: Error: why
+        at TestContext.<anonymous> (DIR/a.test.js:3:58)
+  }
+
+test at a.test.js:5:70
+⚠ todo (T) # TODO
+  1
+
+== --test-reporter=tap 1 null
+TAP version 13
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# out 1
+# Subtest: passes
+ok 1 - passes
+  ---
+  duration
+  type: 'test'
+  ...
+# Subtest: fails
+not ok 2 - fails
+  ---
+  duration
+  type: 'test'
+  location: 'DIR/a.test.js:3:1'
+  failureType: 'testCodeFailure'
+  error: 'no'
+  code: 'ERR_TEST_FAILURE'
+  name: 'TypeError'
+  stack: |-
+    TestContext.<anonymous> (DIR/a.test.js:3:29)
+  ...
+# Subtest: skipped
+ok 3 - skipped # SKIP later
+  ---
+  duration
+  type: 'test'
+  ...
+# Subtest: group
+    # Subtest: inner
+    ok 1 - inner
+      ---
+      duration
+      type: 'test'
+      ...
+    # Subtest: todo
+    not ok 2 - todo # TODO
+      ---
+      duration
+      type: 'test'
+      location: 'DIR/a.test.js:5:70'
+      failureType: 'testCodeFailure'
+      error: '1'
+      code: 'ERR_TEST_FAILURE'
+      stack: |-
+      ...
+    1..2
+ok 4 - group
+  ---
+  duration
+  type: 'suite'
+  ...
+# Subtest: empty.test.cjs
+ok 2 - empty.test.cjs
+  ---
+  duration
+  type: 'test'
+  ...
+# err
+# Subtest: only this
+ok 6 - only this
+  ---
+  duration
+  type: 'test'
+  ...
+# 'only' and 'runOnly' require the --test-only command-line option.
+# Subtest: not this
+ok 7 - not this
+  ---
+  duration
+  type: 'test'
+  ...
+1..7
+# tests 8
+# suites 1
+# pass 5
+# fail 1
+# cancelled 0
+# skipped 1
+# todo 1
+# duration
+
+== --test-isolation=none --test-reporter=tap 0 null
+TAP version 13
+# Subtest: only this
+ok 1 - only this
+  ---
+  duration
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration
+
+== --test-only --test-reporter=tap sub 0 null
+TAP version 13
+# Subtest: only this
+ok 1 - only this
+  ---
+  duration
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration
+
+== --test-reporter=tap --test-name-pattern=/^only/ sub/*.mjs 0 null
+TAP version 13
+# Subtest: only this
+ok 1 - only this
+  ---
+  duration
+  type: 'test'
+  ...
+# 'only' and 'runOnly' require the --test-only command-line option.
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration
+
+== --test-reporter=tap --test-skip-pattern=fails --experimental-test-tag-filter=not slow a.test.js 0 null
+TAP version 13
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# out 1
+# Subtest: passes
+ok 1 - passes
+  ---
+  duration
+  type: 'test'
+  ...
+# Subtest: skipped
+ok 2 - skipped # SKIP later
+  ---
+  duration
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 1
+# todo 0
+# duration
+
+== --test-reporter=./reporter.mjs --test-shard=2/3 0 null
+test:pass empty.test.cjs
+
+== --test-reporter=./reporter.mjs --test-global-setup=setup.mjs sub/b.test.mjs 0 null
+setup
+test:pass only this
+test:pass not this
+teardown
+
+== --test-reporter=./reporter.mjs --test-random-seed=7 --test-concurrency=1 1 null
+test:pass passes
+test:fail fails
+test:pass inner
+test:fail todo
+test:pass group
+test:pass skipped
+test:pass empty.test.cjs
+test:pass only this
+test:pass not this
+
+== --test-reporter=./reporter.mjs mocks.js 0 null
+test:pass a class
+
+== --test-reporter=./reporter.mjs --test-rerun-failures=state.json a.test.js 1 null
+test:pass passes
+test:fail fails
+test:pass skipped
+test:pass inner
+test:fail todo
+test:pass group
+
+== --test-reporter=dot --test-rerun-failures=state.json a.test.js 1 null
+.X..X.
+
+Failed tests:
+
+✖ fails (T)
+  TypeError [Error]: no
+      at TestContext.<anonymous> (DIR/a.test.js:3:29)
+    [cause]: Error: why
+        at TestContext.<anonymous> (DIR/a.test.js:3:58)
+  }
+⚠ todo (T) # TODO
+  1
+
+== missing.js 1 null
+
+true
+== -e 1 9 null
+
+9 not both
+== --check 9 null
+
+9 not both
+== --test-isolation=thread 9 null
+
+9 invalid value for --test-isolation
+== --test-reporter= 9 null
+
+9 requires an argument
+== --watch
+test:pass dep is 1
+test:pass dep is 2
+
