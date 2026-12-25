@@ -2900,6 +2900,10 @@ handler! {
             fail!(RunError::Fault(Fault::SiteRange))
         };
         let (target, value) = (r!(s.obj), r!(src));
+        if cx.vm.heap.set_growing(target, s.ic, value).is_some() {
+            safepoint!();
+            next!(pc + 1)
+        }
         if cx.vm.heap.proxy_id(target).is_some() {
             proxy_step!(
                 cx.vm.step_proxy(cx.program, target, s.atom, crate::ProxyOp::Set(value), pc, cx.base, cx.top, &cx.limits),
@@ -2935,6 +2939,10 @@ handler! {
             fail!(RunError::Fault(Fault::SiteRange))
         };
         let (target, value) = (r!(s.obj), r!(src));
+        if cx.vm.heap.set_growing(target, s.ic, value).is_some() {
+            safepoint!();
+            next!(pc + 1)
+        }
         match cx.vm.heap.define_data(cx.program.pool(), target, s.atom, value) {
             Ok(Some(ic)) => cx.vm.cache(site as usize, ic),
             Ok(None) => {}

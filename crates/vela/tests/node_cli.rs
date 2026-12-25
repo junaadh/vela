@@ -2272,3 +2272,10 @@ fn functions_are_compiled_when_they_are_first_called() {
 fn common_validators_throw_nodes_errors() {
     fixture_agrees("validators_common", include_str!("fixtures/validators_common.txt"));
 }
+
+/// Objects that outgrow the room they were made with, at store sites that remember the growth.
+/// The expected output is Node's.
+#[test]
+fn objects_outgrow_their_room() {
+    fixture_agrees("object_growth", include_str!("fixtures/object_growth.txt"));
+}

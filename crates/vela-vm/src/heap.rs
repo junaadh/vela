@@ -8621,6 +8621,23 @@ impl Heap {
         (ic.shape & cache::GETTER == 0).then_some(Ic { shape: kind, ..ic })
     }
 
+    /// `set_cached` when all it lacked was room for the property it adds, which is made here.
+    pub(crate) fn set_growing(&mut self, target: Val, ic: Ic, value: Val) -> Option<()> {
+        let index = target.as_object()?;
+        let rec = *self.objects.get(index)?;
+        // Before anything is moved: the rest that `set_cached` asks of an add.
+        if rec.shape != ic.shape
+            || ic.next == ic.shape
+            || ic.slot != rec.capacity
+            || rec.watched != 0
+            || !self.chains.holds(ic.chain)
+        {
+            return None;
+        }
+        self.widen(index, rec, ic.slot, rec.capacity as usize * 2).ok()?;
+        self.set_cached(target, ic, value)
+    }
+
     /// A set through cache `ic`: `None` on a miss, or when adding the property needs
     /// more room. No calls, for the threaded handlers.
     #[inline(always)]

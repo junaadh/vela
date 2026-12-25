@@ -1,0 +1,29 @@
+3 true 3
+4 true 3
+5 true 7
+8 true 19
+9 true 27
+16 true 75
+17 true 91
+33 true 363
+63 true 1323
+64 true 1323
+65 true 1387
+130 true 5547
+x0 [ 0 ] false got a,b,c,d,e,f,g,h,i,x1,x2,x3,x4,x5,x6,x7,x8,x9
+TypeError Cannot assign to read only property 'x0' of object '#<Object>'
+19
+x3 [ 3 ] false got a,b,c,d,e,f,g,h,i,x0,x1,x2,x4,x5,x6,x7,x8,x9
+TypeError Cannot assign to read only property 'x3' of object '#<Object>'
+19
+x7 [ 7 ] false got a,b,c,d,e,f,g,h,i,x0,x1,x2,x3,x4,x5,x6,x8,x9
+TypeError Cannot assign to read only property 'x7' of object '#<Object>'
+19
+x8 [ 8 ] false got a,b,c,d,e,f,g,h,i,x0,x1,x2,x3,x4,x5,x6,x7,x9
+TypeError Cannot assign to read only property 'x8' of object '#<Object>'
+19
+7 9
+TypeError Cannot add property e, object is not extensible
+TypeError Cannot assign to read only property 'a' of object '#<Object>'
+a,b,c,d,e,f,g,h,i,x0,x1,x2,x3,x4,x5,x6,x7,x8,x9
+3000 2999 [{"i":0},{"i":1},{"i":2},{"i":3},{"i":4},{"i":5},{"i":6},{"i":7},{"i":8},{"i":9}]

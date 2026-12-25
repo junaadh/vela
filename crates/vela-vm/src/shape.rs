@@ -32,6 +32,8 @@ pub(crate) const WALK: u32 = 8;
 /// With more properties than this, a structure is a dictionary's: few others share it, and
 /// its table is worth freeing.
 const WIDE: u32 = 256;
+/// The most properties a new instance gets room for at once, as others with its prototype have.
+const ROOMY: u32 = 64;
 
 /// Property attributes, as JavaScript's property descriptors have them.
 pub(crate) const WRITABLE: u8 = 1;
@@ -392,7 +394,7 @@ impl Shapes {
         let widest = &mut self.shapes[root as usize].widest;
         // One dictionary with thousands of keys must not determine the
         // initial allocation of every subsequent instance.
-        *widest = (*widest).max(len.min(16));
+        *widest = if len > ROOMY || root == ROOT { 16.min((*widest).max(len)) } else { (*widest).max(len) };
         let extensible = self.shapes[shape as usize].extensible;
         let table = self.shapes[shape as usize].table.take().map(|mut table| {
             table.insert(atom, (len - 1, flags));
@@ -516,6 +518,21 @@ mod tests {
         assert_eq!(shapes.only_next(a), None);
         shapes.add_with(ROOT, 2, DATA);
         assert_eq!(shapes.only_next(ROOT), None);
+    }
+
+    #[test]
+    fn instances_get_room_for_what_others_had_but_not_for_a_dictionary() {
+        let mut shapes = Shapes::default();
+        let root = shapes.root(7);
+        let mut shape = root;
+        for atom in 0..40 {
+            shape = shapes.add_with(shape, atom, DATA);
+        }
+        assert_eq!(shapes.widest(root), 40);
+        for atom in 40..100 {
+            shape = shapes.add_with(shape, atom, DATA);
+        }
+        assert_eq!(shapes.widest(root), 16);
     }
 
     #[test]
