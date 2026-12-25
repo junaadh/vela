@@ -1310,8 +1310,9 @@ declare module 'vela:node/crypto' {
   export function ecPublic(curve: string, scalar: Uint8Array, form: number): Uint8Array | undefined;
   export function ecPoint(curve: string, point: Uint8Array, form: number): Uint8Array | undefined;
   export function keyAgreement(privateKey: Uint8Array, publicKey: Uint8Array): Uint8Array | undefined;
-  export function keySign(algorithm: string, key: Uint8Array, data: Uint8Array): Uint8Array;
-  export function keyVerify(algorithm: string, key: Uint8Array, data: Uint8Array, signature: Uint8Array): boolean;
+  export function keySign(algorithm: string, key: Uint8Array, data: Uint8Array, prehashed: boolean): Uint8Array;
+  export function keyVerify(algorithm: string, key: Uint8Array, data: Uint8Array, signature: Uint8Array,
+    prehashed: boolean): boolean;
   export function getHashes(): string[];
   export function getCiphers(): string[];
   export function getCipherInfo(name: string): [boolean, string, string, number, number, number];
@@ -1379,8 +1380,23 @@ declare module 'vela:node/crypto' {
   export function generateRsaKey(bits: number, exponent: number): Uint8Array | undefined;
   export function rsaDetails(spki: Uint8Array): [boolean, number, string];
   export function rsaEncode(der: Uint8Array, publicKey: boolean, pkcs1: boolean): [boolean, Uint8Array];
-  export function rsaSign(hash: string, key: Uint8Array, data: Uint8Array, saltLen: number): Uint8Array;
-  export function rsaVerify(hash: string, key: Uint8Array, data: Uint8Array, signature: Uint8Array, saltLen: number): boolean;
+  /** With `prehashed`, `data` is the digest of the message and not the message. */
+  export function rsaSign(hash: string, key: Uint8Array, data: Uint8Array, saltLen: number, prehashed: boolean): Uint8Array;
+  export function rsaVerify(hash: string, key: Uint8Array, data: Uint8Array, signature: Uint8Array, saltLen: number,
+    prehashed: boolean): boolean;
+  /** A hash under way: its id, 0 for an unknown algorithm, -1 for a length it cannot have. */
+  export function hashNew(alg: string, outLen: number): number;
+  /** An HMAC under way: its id, 0 for an unknown hash. */
+  export function hmacNew(alg: string, key: Uint8Array): number;
+  export function hashUpdate(id: number, data: Uint8Array): boolean;
+  export function hashUpdateUtf8(id: number, data: string): boolean;
+  export function hashUpdateLatin1(id: number, data: string): boolean;
+  /** As `hashNew`, the copy having `outLen` of its own. */
+  export function hashCopy(id: number, outLen: number): number;
+  /** The digest, after which the id is free: empty once it is. */
+  export function hashDigest(id: number): Uint8Array;
+  export function hashDigestHex(id: number): string;
+  export function hashFree(id: number): boolean;
   export function rsaCrypt(
     key: Uint8Array, data: Uint8Array, publicKey: boolean, oaep: boolean, hash: string, label: Uint8Array, mgfHash: string,
   ): [boolean, Uint8Array];

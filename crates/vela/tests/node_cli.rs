@@ -1191,6 +1191,18 @@ fn macs_are_nodes() {
     fixture_agrees("crypto_mac", include_str!("fixtures/crypto_mac.txt"));
 }
 
+/// `Hash`, `Hmac` and the one-shot `hash`. The expected output is Node's.
+#[test]
+fn hashes_are_nodes() {
+    fixture_agrees("crypto_hash", include_str!("fixtures/crypto_hash.txt"));
+}
+
+/// `pbkdf2` and `hkdf`: what they refuse, and in which order. The expected output is Node's.
+#[test]
+fn key_derivations_are_nodes() {
+    fixture_agrees("crypto_kdf", include_str!("fixtures/crypto_kdf.txt"));
+}
+
 /// DSA keys and signatures, and RSA without padding. The expected output is Node's.
 #[test]
 fn dsa_is_nodes() {

@@ -3,7 +3,8 @@
 // SipHash, BLAKE2 and AES.
 
 import { Buffer } from 'node:buffer';
-import { blake2Mac, hmac as hostHmac, kmac as hostKmac, poly1305, sipHash } from 'vela:node/crypto';
+import { blake2Mac, hmacNew, kmac as hostKmac, poly1305, sipHash } from 'vela:node/crypto';
+import { HashHandle } from 'node:internal/crypto/hash';
 import { codes } from 'node:internal/errors';
 import { validateEncoding, validateObject, validateString, validateUint32 } from 'node:internal/validators';
 import { isAnyArrayBuffer, isArrayBufferView } from 'node:internal/util/types';
@@ -140,7 +141,7 @@ function cmac(name: string, key: Uint8Array, data: Uint8Array): Buffer {
 }
 
 /** Checks the options of the MAC and its key, and gives what computes it. */
-function prepare(algorithm: string, kind: Kind, key: Uint8Array, options: Options): Compute {
+function prepare(algorithm: string, kind: Kind, key: Uint8Array, options: Options): Compute | HashHandle {
   const { digest, cipher, iv, customization, salt, outputLength } = options;
   const upper = StringPrototypeToUpperCase(algorithm);
   if (kind === 'hmac' && digest === undefined) {
@@ -181,8 +182,9 @@ function prepare(algorithm: string, kind: Kind, key: Uint8Array, options: Option
     case 'hmac': {
       const name = digest as string;
       if (StringPrototypeIncludes(StringPrototypeToLowerCase(name), 'shake')) throw failedToInitialize();
-      if (!hostHmac(name, key, new Uint8Array(0))[0]) throw unsupported();
-      return (data) => Buffer.from(hostHmac(name, key, data)[2]);
+      const id = hmacNew(name, key);
+      if (id === 0) throw unsupported();
+      return new HashHandle(id);
     }
     case 'cmac': {
       const name = aesCipher(cipher as string, '-cbc', key);
@@ -229,7 +231,8 @@ function bytes(value: ArrayBuffer | ArrayBufferView): Uint8Array {
 declare const kStateKey: unique symbol;
 const kState: typeof kStateKey = Symbol('kState') as typeof kStateKey;
 
-type State = { compute: Compute; chunks: Uint8Array[]; finalized: boolean };
+// An HMAC takes its message as it comes; the other MACs are computed over all of it.
+type State = { compute: Compute | HashHandle; chunks: Uint8Array[]; finalized: boolean };
 
 export interface MacInstance extends LazyTransformInstance {
   [kState]: State;
@@ -308,6 +311,11 @@ function normalizeOutputEncoding(outputEncoding: unknown): string {
 }
 
 function updateHandle(mac: MacInstance, data: string | ArrayBufferView, encoding?: string): void {
+  const { compute } = mac[kState];
+  if (compute instanceof HashHandle) {
+    compute.update(data, encoding === 'buffer' ? undefined : encoding);
+    return;
+  }
   // A string is decoded and bytes are copied: the sender may change them.
   const chunk = typeof data === 'string'
     ? Buffer.from(data, encoding === 'buffer' ? undefined : encoding)
@@ -320,7 +328,9 @@ function finalizeHandle(mac: MacInstance, outputEncoding?: string): Buffer | str
   state.finalized = true;
   const chunks = ArrayPrototypeSlice(state.chunks);
   state.chunks = [];
-  const out = state.compute(Buffer.concat(chunks));
+  const out = state.compute instanceof HashHandle
+    ? state.compute.digest()
+    : state.compute(Buffer.concat(chunks));
   return outputEncoding === undefined ? out : out.toString(outputEncoding);
 }
 

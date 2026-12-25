@@ -1,0 +1,50 @@
+update ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+hex input qZk+NkcGgWq6PiVxeFDCbJzQ2J0=
+unknown encoding 20
+changed after update a9993e364706816aba3e25717850c26c9cd0d89d
+copy a9993e364706816aba3e25717850c26c9cd0d89d
+copy of shake 7f9c2ba4e88f827d616045507605853e
+shake length 46b9dd2b0b
+not xof Error ERR_OSSL_EVP_NOT_XOF_OR_INVALID_LENGTH error:030000B2:digital envelope routines::not XOF or invalid length
+one-shot not xof Error  Output length 0 is invalid for sha224, which does not support XOF
+unknown Error  Digest method not supported
+one-shot unknown Error  Digest method nope is not supported
+one-shot encoding TypeError ERR_INVALID_ARG_VALUE The argument 'outputEncoding' is invalid. Received 'nope'
+one-shot buffer 11f6ad8ec52a2984abaafd7c3b516503785c2072
+one-shot options TypeError ERR_INVALID_ARG_TYPE The "options" argument must be of type object. Received null
+one-shot input TypeError ERR_INVALID_ARG_TYPE The "input" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received type number (1)
+bad data TypeError ERR_INVALID_ARG_TYPE The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received type number (1)
+odd hex TypeError ERR_INVALID_ARG_VALUE The argument 'encoding' is invalid for data of length 1. Received 'hex'
+digested Error ERR_CRYPTO_HASH_FINALIZED Digest already called
+hmac 9c196e32dc0175f86f4b1cb89289d6619de6bee699e4c378e68309ed97a1a6ab
+hmac key object 3a84a218ee6665209bb70e84525dd837645a1965
+hmac key encoding 3a84a218ee6665209bb70e84525dd837645a1965
+hmac twice 0
+hmac unknown TypeError ERR_CRYPTO_INVALID_DIGEST Invalid digest: nope
+hmac key TypeError ERR_INVALID_ARG_TYPE The "key" argument must be of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, KeyObject, or CryptoKey. Received null
+hmac name TypeError ERR_INVALID_ARG_TYPE The "hmac" argument must be of type string. Received null
+cipher key TypeError ERR_INVALID_ARG_TYPE The "key" argument must be of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, KeyObject, or CryptoKey. Received type number (1)
+pieces 26a15cc5fe9a014d64dacf5a8c4ceb488a3367c60e038118485fabc206562999
+md5 yY6dt+i0WXY+w/42CAHxcQ==
+hmac md5 slX6LT3eMrAY6p1xG2vbDw==
+sha1 PVdGuVW1ZQz7uIgnwutxnzjvJdI=
+hmac sha1 KQpBzCqn9sUYKp2XnFV4wzDM0H8=
+sha224 oX6T9cSM8CLjGpnEH8gQ8pRMonJByD7XXPmGag==
+hmac sha224 It0VezGTy81zJzx9cMPXdXu4meLRwaKIGGeinw==
+sha384 QTSlb/ifB1FamGrOgg9QXMlCLbW9sTWFHA+wQNXLiutCnbGVY8wWbh0UbrHdOtkY
+hmac sha384 RkdXQHA4X+Z9eDlYt8DQcCINY+5f4V1El71B86W/QiNOpytYezm1mU7o0tbwmVy4
+sha512 mkw5KFw8vXMDt/5/2FVMsvZ2vwZDKPC86IrzDk3goyxWiQNMicfYOSbu523Ynz7l/U521CxKS5ODZexvIdiofQ==
+hmac sha512 828fl52f71l/cZN1mLzrjzjGUMH/6rxHTFUSYzQmnffjHEXLPQdnmBLWeBu2A2a6B31+cDikJVgQ3svG/5J5Vw==
+sha512-224 03HwAdqgS0MVbDkVe3UofTGh/TZ1KERjWrucYQ==
+hmac sha512-224 YX1RF/7jyZS69aMTt1KOd6h6U3jErESRDVI2dg==
+sha512-256 uP+phHwM2ugP1kdTK8P19cD8cjrwIQ37brhlPDwSHLU=
+hmac sha512-256 q8tX/sRfihRZo5UhJhWdRs9c2G5q2VX65/EJOakvJoI=
+sha3-256 lMnHSuooqbtVYyRGCDYic6ki69KWWFTOokJMPL+ujxo=
+hmac sha3-256 1xhZ7314KqusfpuJ18bMFgqq4CikTpdiJKSPOf8EqEo=
+blake2b512 ilCSjZbZ7EOGyjyPsjOR4fC4n9WrS0Mr/eDfKt4J4vvk8JpkvQl27+POtnPU2CjHMGLX18BDGiPp5UnqGYTmuQ==
+hmac blake2b512 ia56MjTXLGUtiPlR5WNvFJR4VGKyNH1fkJ8oLqYlKnyy9F1fpiyVVDAD7RJWO8//gpZGHKu5JaAP/5Vnu7GDdQ==
+rsa in pieces true,true,false
+ec in pieces true,true,false
+pss in pieces true
+hash after flush a9993e364706816aba3e25717850c26c9cd0d89d
+hmac after flush 0

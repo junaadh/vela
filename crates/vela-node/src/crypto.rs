@@ -1,9 +1,9 @@
 //! Host functions backing `node:crypto` (`vela:node/crypto`).
 //!
-//! Pure safe Rust implementations of standard cryptographic primitives:
-//! MD5, SHA-1, SHA-224/256, SHA-384/512/512-224/512-256, HMAC, PBKDF2, HKDF,
-//! the system's CSPRNG, and constant-time equality.
+//! The hashes by name (their contexts are in `crypto_digest`), PBKDF2, HKDF, the system's
+//! CSPRNG, constant-time equality and the public-key operations.
 
+use crate::crypto_digest::{Hasher, Hmac};
 use crate::crypto_ec::{Curve, PointForm};
 use vela_host::{Registry, Resolver, Typed};
 use vela_vm::{Cx, Throw, TypedArray};
@@ -29,7 +29,7 @@ pub(crate) enum HashAlg {
 }
 
 impl HashAlg {
-    fn parse(name: &str) -> Option<Self> {
+    pub(crate) fn parse(name: &str) -> Option<Self> {
         let lower = name.trim().to_ascii_lowercase();
         let stripped = lower.strip_prefix("rsa-").unwrap_or(&lower);
         match stripped {
@@ -66,7 +66,11 @@ impl HashAlg {
         }
     }
 
-    fn digest_size(self) -> usize {
+    pub(crate) fn is_xof(self) -> bool {
+        matches!(self, Self::Shake128 | Self::Shake256)
+    }
+
+    pub(crate) fn digest_size(self) -> usize {
         match self {
             Self::Md5 | Self::Shake128 => 16,
             Self::Sha1 => 20,
@@ -78,24 +82,9 @@ impl HashAlg {
     }
 
     fn digest_with_len(self, data: &[u8], out_len: Option<usize>) -> Vec<u8> {
-        match self {
-            Self::Md5 => md5(data).to_vec(),
-            Self::Sha1 => sha1(data).to_vec(),
-            Self::Sha224 => sha256_core(data, SHA224_IV)[..28].to_vec(),
-            Self::Sha256 => sha256_core(data, SHA256_IV).to_vec(),
-            Self::Sha384 => sha512_core(data, SHA384_IV)[..48].to_vec(),
-            Self::Sha512 => sha512_core(data, SHA512_IV).to_vec(),
-            Self::Sha512_224 => sha512_core(data, SHA512_224_IV)[..28].to_vec(),
-            Self::Sha512_256 => sha512_core(data, SHA512_256_IV)[..32].to_vec(),
-            Self::Sha3_224 => crate::crypto_cipher::keccak_sponge(144, 0x06, data, 28),
-            Self::Sha3_256 => crate::crypto_cipher::keccak_sponge(136, 0x06, data, 32),
-            Self::Sha3_384 => crate::crypto_cipher::keccak_sponge(104, 0x06, data, 48),
-            Self::Sha3_512 => crate::crypto_cipher::keccak_sponge(72, 0x06, data, 64),
-            Self::Shake128 => crate::crypto_cipher::keccak_sponge(168, 0x1f, data, out_len.unwrap_or(16)),
-            Self::Shake256 => crate::crypto_cipher::keccak_sponge(136, 0x1f, data, out_len.unwrap_or(32)),
-            Self::Blake2b512 => <blake2::Blake2b512 as blake2::Digest>::digest(data).to_vec(),
-            Self::Blake2s256 => <blake2::Blake2s256 as blake2::Digest>::digest(data).to_vec(),
-        }
+        let mut hash = Hasher::new(self, out_len);
+        hash.update(data);
+        hash.finish()
     }
 
     pub(crate) fn digest(self, data: &[u8]) -> Vec<u8> {
@@ -104,376 +93,35 @@ impl HashAlg {
 }
 
 // ---------------------------------------------------------------------------
-// MD5 (RFC 1321)
-// ---------------------------------------------------------------------------
-
-const MD5_S: [u32; 64] = [
-    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
-    5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
-    4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
-    6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
-];
-
-const MD5_K: [u32; 64] = [
-    0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
-    0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
-    0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
-    0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
-    0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
-    0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
-    0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
-    0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
-];
-
-fn md5(data: &[u8]) -> [u8; 16] {
-    let mut a0: u32 = 0x6745_2301;
-    let mut b0: u32 = 0xefcd_ab89;
-    let mut c0: u32 = 0x98ba_dcfe;
-    let mut d0: u32 = 0x1032_5476;
-
-    let bit_len = (data.len() as u64).wrapping_mul(8);
-    let mut msg = data.to_vec();
-    msg.push(0x80);
-    while (msg.len() % 64) != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bit_len.to_le_bytes());
-
-    for chunk in msg.as_chunks::<64>().0 {
-        let mut m = [0u32; 16];
-        for (i, word) in m.iter_mut().enumerate() {
-            let off = i * 4;
-            *word = u32::from_le_bytes([chunk[off], chunk[off + 1], chunk[off + 2], chunk[off + 3]]);
-        }
-        let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
-        for i in 0..64 {
-            let (f, g) = match i {
-                0..=15 => ((b & c) | ((!b) & d), i),
-                16..=31 => ((d & b) | ((!d) & c), (5 * i + 1) % 16),
-                32..=47 => (b ^ c ^ d, (3 * i + 5) % 16),
-                _ => (c ^ (b | (!d)), (7 * i) % 16),
-            };
-            let f = f.wrapping_add(a).wrapping_add(MD5_K[i]).wrapping_add(m[g]);
-            a = d;
-            d = c;
-            c = b;
-            b = b.wrapping_add(f.rotate_left(MD5_S[i]));
-        }
-        a0 = a0.wrapping_add(a);
-        b0 = b0.wrapping_add(b);
-        c0 = c0.wrapping_add(c);
-        d0 = d0.wrapping_add(d);
-    }
-
-    let mut out = [0u8; 16];
-    out[0..4].copy_from_slice(&a0.to_le_bytes());
-    out[4..8].copy_from_slice(&b0.to_le_bytes());
-    out[8..12].copy_from_slice(&c0.to_le_bytes());
-    out[12..16].copy_from_slice(&d0.to_le_bytes());
-    out
-}
-
-// ---------------------------------------------------------------------------
-// SHA-1 (FIPS 180-4)
-// ---------------------------------------------------------------------------
-
-pub(crate) fn sha1(data: &[u8]) -> [u8; 20] {
-    let mut h: [u32; 5] = [
-        0x6745_2301,
-        0xefcd_ab89,
-        0x98ba_dcfe,
-        0x1032_5476,
-        0xc3d2_e1f0,
-    ];
-
-    let bit_len = (data.len() as u64).wrapping_mul(8);
-    let mut msg = data.to_vec();
-    msg.push(0x80);
-    while (msg.len() % 64) != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
-
-    for chunk in msg.as_chunks::<64>().0 {
-        let mut w = [0u32; 80];
-        for (i, slot) in w.iter_mut().enumerate().take(16) {
-            let off = i * 4;
-            *slot = u32::from_be_bytes([chunk[off], chunk[off + 1], chunk[off + 2], chunk[off + 3]]);
-        }
-        for i in 16..80 {
-            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
-        }
-        let (mut a, mut b, mut c, mut d, mut e) = (h[0], h[1], h[2], h[3], h[4]);
-        for (i, &wi) in w.iter().enumerate() {
-            let (f, k) = match i {
-                0..=19 => ((b & c) | ((!b) & d), 0x5a82_7999u32),
-                20..=39 => (b ^ c ^ d, 0x6ed9_eba1u32),
-                40..=59 => ((b & c) | (b & d) | (c & d), 0x8f1b_bcdc_u32),
-                _ => (b ^ c ^ d, 0xca62_c1d6u32),
-            };
-            let temp = a
-                .rotate_left(5)
-                .wrapping_add(f)
-                .wrapping_add(e)
-                .wrapping_add(k)
-                .wrapping_add(wi);
-            e = d;
-            d = c;
-            c = b.rotate_left(30);
-            b = a;
-            a = temp;
-        }
-        h[0] = h[0].wrapping_add(a);
-        h[1] = h[1].wrapping_add(b);
-        h[2] = h[2].wrapping_add(c);
-        h[3] = h[3].wrapping_add(d);
-        h[4] = h[4].wrapping_add(e);
-    }
-
-    let mut out = [0u8; 20];
-    for (i, word) in h.iter().enumerate() {
-        out[i * 4..(i + 1) * 4].copy_from_slice(&word.to_be_bytes());
-    }
-    out
-}
-
-// ---------------------------------------------------------------------------
-// SHA-224 / SHA-256 (FIPS 180-4)
-// ---------------------------------------------------------------------------
-
-const SHA224_IV: [u32; 8] = [
-    0xc105_9ed8, 0x367c_d507, 0x3070_dd17, 0xf70e_5939,
-    0xffc0_0b31, 0x6858_1511, 0x64f9_8fa7, 0xbefa_4fa4,
-];
-
-const SHA256_IV: [u32; 8] = [
-    0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a,
-    0x510e_527f, 0x9b05_688c, 0x1f83_d9ab, 0x5be0_cd19,
-];
-
-const SHA256_K: [u32; 64] = [
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-];
-
-fn sha256_core(data: &[u8], iv: [u32; 8]) -> [u8; 32] {
-    let mut h = iv;
-    let bit_len = (data.len() as u64).wrapping_mul(8);
-    let mut msg = data.to_vec();
-    msg.push(0x80);
-    while (msg.len() % 64) != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
-
-    for chunk in msg.as_chunks::<64>().0 {
-        let mut w = [0u32; 64];
-        for (i, slot) in w.iter_mut().enumerate().take(16) {
-            let off = i * 4;
-            *slot = u32::from_be_bytes([chunk[off], chunk[off + 1], chunk[off + 2], chunk[off + 3]]);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
-        }
-        let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) =
-            (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
-            let temp1 = hh
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(SHA256_K[i])
-                .wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let temp2 = s0.wrapping_add(maj);
-            hh = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(temp1);
-            d = c;
-            c = b;
-            b = a;
-            a = temp1.wrapping_add(temp2);
-        }
-        h[0] = h[0].wrapping_add(a);
-        h[1] = h[1].wrapping_add(b);
-        h[2] = h[2].wrapping_add(c);
-        h[3] = h[3].wrapping_add(d);
-        h[4] = h[4].wrapping_add(e);
-        h[5] = h[5].wrapping_add(f);
-        h[6] = h[6].wrapping_add(g);
-        h[7] = h[7].wrapping_add(hh);
-    }
-
-    let mut out = [0u8; 32];
-    for (i, word) in h.iter().enumerate() {
-        out[i * 4..(i + 1) * 4].copy_from_slice(&word.to_be_bytes());
-    }
-    out
-}
-
-pub(crate) fn sha256(data: &[u8]) -> [u8; 32] {
-    sha256_core(data, SHA256_IV)
-}
-// ---------------------------------------------------------------------------
-
-const SHA384_IV: [u64; 8] = [
-    0xcbbb9d5dc1059ed8, 0x629a292a367cd507, 0x9159015a3070dd17, 0x152fecd8f70e5939,
-    0x67332667ffc00b31, 0x8eb44a8768581511, 0xdb0c2e0d64f98fa7, 0x47b5481dbefa4fa4,
-];
-
-const SHA512_IV: [u64; 8] = [
-    0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
-    0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179,
-];
-
-const SHA512_224_IV: [u64; 8] = [
-    0x8c3d37c819544da2, 0x73e1996689dcd4d6, 0x1dfab7ae32ff9c82, 0x679dd514582f9fcf,
-    0x0f6d2b697bd44da8, 0x77e36f7304c48942, 0x3f9d85a86a1d36c8, 0x1112e6ad91d692a1,
-];
-
-const SHA512_256_IV: [u64; 8] = [
-    0x22312194fc2bf72c, 0x9f555fa3c84c64c2, 0x2393b86b6f53b151, 0x963877195940eabd,
-    0x96283ee2a88effe3, 0xbe5e1e2553863992, 0x2b0199fc2c85b8aa, 0x0eb72ddc81c52ca2,
-];
-
-const SHA512_K: [u64; 80] = [
-    0x428a2f98d728ae22, 0x7137449123ef65cd, 0xb5c0fbcfec4d3b2f, 0xe9b5dba58189dbbc,
-    0x3956c25bf348b538, 0x59f111f1b605d019, 0x923f82a4af194f9b, 0xab1c5ed5da6d8118,
-    0xd807aa98a3030242, 0x12835b0145706fbe, 0x243185be4ee4b28c, 0x550c7dc3d5ffb4e2,
-    0x72be5d74f27b896f, 0x80deb1fe3b1696b1, 0x9bdc06a725c71235, 0xc19bf174cf692694,
-    0xe49b69c19ef14ad2, 0xefbe4786384f25e3, 0x0fc19dc68b8cd5b5, 0x240ca1cc77ac9c65,
-    0x2de92c6f592b0275, 0x4a7484aa6ea6e483, 0x5cb0a9dcbd41fbd4, 0x76f988da831153b5,
-    0x983e5152ee66dfab, 0xa831c66d2db43210, 0xb00327c898fb213f, 0xbf597fc7beef0ee4,
-    0xc6e00bf33da88fc2, 0xd5a79147930aa725, 0x06ca6351e003826f, 0x142929670a0e6e70,
-    0x27b70a8546d22ffc, 0x2e1b21385c26c926, 0x4d2c6dfc5ac42aed, 0x53380d139d95b3df,
-    0x650a73548baf63de, 0x766a0abb3c77b2a8, 0x81c2c92e47edaee6, 0x92722c851482353b,
-    0xa2bfe8a14cf10364, 0xa81a664bbc423001, 0xc24b8b70d0f89791, 0xc76c51a30654be30,
-    0xd192e819d6ef5218, 0xd69906245565a910, 0xf40e35855771202a, 0x106aa07032bbd1b8,
-    0x19a4c116b8d2d0c8, 0x1e376c085141ab53, 0x2748774cdf8eeb99, 0x34b0bcb5e19b48a8,
-    0x391c0cb3c5c95a63, 0x4ed8aa4ae3418acb, 0x5b9cca4f7763e373, 0x682e6ff3d6b2b8a3,
-    0x748f82ee5defb2fc, 0x78a5636f43172f60, 0x84c87814a1f0ab72, 0x8cc702081a6439ec,
-    0x90befffa23631e28, 0xa4506cebde82bde9, 0xbef9a3f7b2c67915, 0xc67178f2e372532b,
-    0xca273eceea26619c, 0xd186b8c721c0c207, 0xeada7dd6cde0eb1e, 0xf57d4f7fee6ed178,
-    0x06f067aa72176fba, 0x0a637dc5a2c898a6, 0x113f9804bef90dae, 0x1b710b35131c471b,
-    0x28db77f523047d84, 0x32caab7b40c72493, 0x3c9ebe0a15c9bebc, 0x431d67c49c100d4c,
-    0x4cc5d4becb3e42b6, 0x597f299cfc657e2a, 0x5fcb6fab3ad6faec, 0x6c44198c4a475817,
-];
-
-fn sha512_core(data: &[u8], iv: [u64; 8]) -> [u8; 64] {
-    let mut h = iv;
-    let bit_len = (data.len() as u128).wrapping_mul(8);
-    let mut msg = data.to_vec();
-    msg.push(0x80);
-    while (msg.len() % 128) != 112 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
-
-    for chunk in msg.as_chunks::<128>().0 {
-        let mut w = [0u64; 80];
-        for (i, slot) in w.iter_mut().enumerate().take(16) {
-            let off = i * 8;
-            *slot = u64::from_be_bytes([
-                chunk[off], chunk[off + 1], chunk[off + 2], chunk[off + 3],
-                chunk[off + 4], chunk[off + 5], chunk[off + 6], chunk[off + 7],
-            ]);
-        }
-        for i in 16..80 {
-            let s0 = w[i - 15].rotate_right(1) ^ w[i - 15].rotate_right(8) ^ (w[i - 15] >> 7);
-            let s1 = w[i - 2].rotate_right(19) ^ w[i - 2].rotate_right(61) ^ (w[i - 2] >> 6);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
-        }
-        let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) =
-            (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
-        for i in 0..80 {
-            let s1 = e.rotate_right(14) ^ e.rotate_right(18) ^ e.rotate_right(41);
-            let ch = (e & f) ^ ((!e) & g);
-            let temp1 = hh
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(SHA512_K[i])
-                .wrapping_add(w[i]);
-            let s0 = a.rotate_right(28) ^ a.rotate_right(34) ^ a.rotate_right(39);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let temp2 = s0.wrapping_add(maj);
-            hh = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(temp1);
-            d = c;
-            c = b;
-            b = a;
-            a = temp1.wrapping_add(temp2);
-        }
-        h[0] = h[0].wrapping_add(a);
-        h[1] = h[1].wrapping_add(b);
-        h[2] = h[2].wrapping_add(c);
-        h[3] = h[3].wrapping_add(d);
-        h[4] = h[4].wrapping_add(e);
-        h[5] = h[5].wrapping_add(f);
-        h[6] = h[6].wrapping_add(g);
-        h[7] = h[7].wrapping_add(hh);
-    }
-
-    let mut out = [0u8; 64];
-    for (i, word) in h.iter().enumerate() {
-        out[i * 8..(i + 1) * 8].copy_from_slice(&word.to_be_bytes());
-    }
-    out
-}
-
-pub(crate) fn sha512(data: &[u8]) -> [u8; 64] {
-    sha512_core(data, SHA512_IV)
-}
-
-// ---------------------------------------------------------------------------
 // HMAC (RFC 2104), PBKDF2 (RFC 2898), HKDF (RFC 5869)
 // ---------------------------------------------------------------------------
 
 pub(crate) fn hmac(alg: HashAlg, key: &[u8], data: &[u8]) -> Vec<u8> {
-    let bs = alg.block_size();
-    let mut k = if key.len() > bs { alg.digest(key) } else { key.to_vec() };
-    k.resize(bs, 0);
-
-    let mut inner = Vec::with_capacity(bs + data.len());
-    for &b in &k {
-        inner.push(b ^ 0x36);
-    }
-    inner.extend_from_slice(data);
-    let inner_hash = alg.digest(&inner);
-
-    let mut outer = Vec::with_capacity(bs + inner_hash.len());
-    for &b in &k {
-        outer.push(b ^ 0x5c);
-    }
-    outer.extend_from_slice(&inner_hash);
-    alg.digest(&outer)
+    let mut mac = Hmac::new(alg, key);
+    mac.update(data);
+    mac.finish()
 }
 
 pub(crate) fn pbkdf2(alg: HashAlg, password: &[u8], salt: &[u8], iterations: u32, keylen: usize) -> Vec<u8> {
     let hlen = alg.digest_size();
     let blocks = keylen.div_ceil(hlen);
     let mut out = Vec::with_capacity(blocks * hlen);
+    // Keyed once: each HMAC below starts from a copy of it.
+    let keyed = Hmac::new(alg, password);
+    let mac = |data: &[u8]| {
+        let mut mac = keyed.clone();
+        mac.update(data);
+        mac.finish()
+    };
 
     for block_idx in 1..=(blocks as u32) {
         let mut salt_block = Vec::with_capacity(salt.len() + 4);
         salt_block.extend_from_slice(salt);
         salt_block.extend_from_slice(&block_idx.to_be_bytes());
-        let mut u = hmac(alg, password, &salt_block);
+        let mut u = mac(&salt_block);
         let mut t = u.clone();
         for _ in 1..iterations {
-            u = hmac(alg, password, &u);
+            u = mac(&u);
             for (ti, ui) in t.iter_mut().zip(u.iter()) {
                 *ti ^= *ui;
             }
@@ -605,6 +253,10 @@ pub(crate) fn install(registry: &mut Registry) {
             .into_iter()
             .map(String::from)
             .collect()
+        })
+        .and_then(|m| {
+            crate::crypto_digest::register(m)?;
+            Ok(m)
         })
         .and_then(|m| {
             m.function("hash", |cx: &mut Cx, alg: String, data: TypedArray<u8>, out_len: f64| -> Result<(bool, String, Typed<u8>), Throw> {
@@ -913,13 +565,13 @@ pub(crate) fn install(registry: &mut Registry) {
             m.function("generatePrivateKey", |kind: String| -> Option<Typed<u8>> { generate_private_key(&kind).map(Typed) })
         })
         .and_then(|m| {
-            m.function("keySign", |cx: &mut Cx, algorithm: String, key: TypedArray<u8>, data: TypedArray<u8>| -> Result<Typed<u8>, Throw> {
-                Ok(Typed(key_sign(&algorithm, cx.slice(key)?, cx.slice(data)?).unwrap_or_default()))
+            m.function("keySign", |cx: &mut Cx, algorithm: String, key: TypedArray<u8>, data: TypedArray<u8>, prehashed: bool| -> Result<Typed<u8>, Throw> {
+                Ok(Typed(key_sign(&algorithm, cx.slice(key)?, cx.slice(data)?, prehashed).unwrap_or_default()))
             })
         })
         .and_then(|m| {
-            m.function("keyVerify", |cx: &mut Cx, algorithm: String, key: TypedArray<u8>, data: TypedArray<u8>, signature: TypedArray<u8>| -> Result<bool, Throw> {
-                Ok(key_verify(&algorithm, cx.slice(key)?, cx.slice(data)?, cx.slice(signature)?).unwrap_or(false))
+            m.function("keyVerify", |cx: &mut Cx, algorithm: String, key: TypedArray<u8>, data: TypedArray<u8>, signature: TypedArray<u8>, prehashed: bool| -> Result<bool, Throw> {
+                Ok(key_verify(&algorithm, cx.slice(key)?, cx.slice(data)?, cx.slice(signature)?, prehashed).unwrap_or(false))
             })
         })
         // Web Crypto's AES-OCB: the ciphertext with its tag, or the plaintext of one;
@@ -1080,13 +732,13 @@ pub(crate) fn install(registry: &mut Registry) {
             })
         })
         .and_then(|m| {
-            m.function("rsaSign", |cx: &mut Cx, hash: String, key: TypedArray<u8>, data: TypedArray<u8>, salt_len: f64| -> Result<Typed<u8>, Throw> {
-                Ok(Typed(rsa_sign(&hash, cx.slice(key)?, cx.slice(data)?, salt_len as i32).unwrap_or_default()))
+            m.function("rsaSign", |cx: &mut Cx, hash: String, key: TypedArray<u8>, data: TypedArray<u8>, salt_len: f64, prehashed: bool| -> Result<Typed<u8>, Throw> {
+                Ok(Typed(rsa_sign(&hash, cx.slice(key)?, cx.slice(data)?, salt_len as i32, prehashed).unwrap_or_default()))
             })
         })
         .and_then(|m| {
-            m.function("rsaVerify", |cx: &mut Cx, hash: String, key: TypedArray<u8>, data: TypedArray<u8>, signature: TypedArray<u8>, salt_len: f64| -> Result<bool, Throw> {
-                Ok(rsa_verify(&hash, cx.slice(key)?, cx.slice(data)?, cx.slice(signature)?, salt_len as i32))
+            m.function("rsaVerify", |cx: &mut Cx, hash: String, key: TypedArray<u8>, data: TypedArray<u8>, signature: TypedArray<u8>, salt_len: f64, prehashed: bool| -> Result<bool, Throw> {
+                Ok(rsa_verify(&hash, cx.slice(key)?, cx.slice(data)?, cx.slice(signature)?, salt_len as i32, prehashed))
             })
         })
         .and_then(|m| {
@@ -1175,7 +827,7 @@ fn generate_private_key(kind: &str) -> Option<Vec<u8>> {
 
 /// Ed25519, or ECDSA over any hash with a DER signature. ring does P-256 and P-384 with their
 /// own hashes; the other pairs go through `crypto_ec`.
-fn key_sign(digest: &str, pkcs8: &[u8], data: &[u8]) -> Option<Vec<u8>> {
+fn key_sign(digest: &str, pkcs8: &[u8], data: &[u8], prehashed: bool) -> Option<Vec<u8>> {
     use ring::{rand::SystemRandom, signature::*};
     if digest == "ed25519" {
         let pair = Ed25519KeyPair::from_pkcs8_maybe_unchecked(pkcs8).ok()?;
@@ -1188,16 +840,23 @@ fn key_sign(digest: &str, pkcs8: &[u8], data: &[u8]) -> Option<Vec<u8>> {
         (Curve::P384, HashAlg::Sha384) => Some(&ECDSA_P384_SHA384_ASN1_SIGNING),
         _ => None,
     };
+    // ring signs a message only, not its digest.
+    let with_ring = with_ring.filter(|_| !prehashed);
     let rng = SystemRandom::new();
     // ring wants the public point in the key; one without it falls through.
     if let Some(pair) = with_ring.and_then(|alg| EcdsaKeyPair::from_pkcs8(alg, pkcs8, &rng).ok()) {
         return Some(pair.sign(&rng, data).ok()?.as_ref().to_vec());
     }
-    let signature = curve.sign(scalar, &hash.digest_with_len(data, None))?;
+    let signature = curve.sign(scalar, &digest_of(hash, data, prehashed))?;
     Some(crate::crypto_ec::signature_to_der(&signature))
 }
 
-fn key_verify(digest: &str, spki: &[u8], data: &[u8], signature: &[u8]) -> Option<bool> {
+/// The digest of `data`, which is it already when `prehashed`.
+fn digest_of(hash: HashAlg, data: &[u8], prehashed: bool) -> Vec<u8> {
+    if prehashed { data.to_vec() } else { hash.digest(data) }
+}
+
+fn key_verify(digest: &str, spki: &[u8], data: &[u8], signature: &[u8], prehashed: bool) -> Option<bool> {
     use ring::signature::*;
     if digest == "ed25519" {
         let info = crate::crypto_x509::parse_spki(spki).filter(|info| info.alg_oid == "1.3.101.112")?;
@@ -1213,11 +872,11 @@ fn key_verify(digest: &str, spki: &[u8], data: &[u8], signature: &[u8]) -> Optio
         _ => None,
     };
     // ring takes only uncompressed points.
-    if let Some(algorithm) = with_ring.filter(|_| point.first() == Some(&4)) {
+    if let Some(algorithm) = with_ring.filter(|_| !prehashed && point.first() == Some(&4)) {
         return Some(UnparsedPublicKey::new(algorithm, &point).verify(data, signature).is_ok());
     }
     let signature = crate::crypto_ec::signature_from_der(curve, signature)?;
-    Some(curve.verify(&point, &hash.digest_with_len(data, None), &signature))
+    Some(curve.verify(&point, &digest_of(hash, data, prehashed), &signature))
 }
 
 fn generate_rsa(bits: usize, exponent: u64) -> Option<Vec<u8>> {
@@ -1296,59 +955,64 @@ macro_rules! with_rsa_digest {
     };
 }
 
-fn rsa_sign(hash: &str, pkcs8: &[u8], data: &[u8], salt_len: i32) -> Option<Vec<u8>> {
+fn rsa_sign(hash: &str, pkcs8: &[u8], data: &[u8], salt_len: i32, prehashed: bool) -> Option<Vec<u8>> {
     let key = rsa_private(pkcs8)?;
     // `privateEncrypt`: the bytes themselves under the private key, padded as a signature is.
     if hash == "raw" {
         return key.sign(rsa::Pkcs1v15Sign::new_unprefixed(), data).ok();
     }
-    match hash.strip_prefix("pss-") {
-        Some(hash) => with_rsa_digest!(hash, rsa_sign_pss(&key, data, salt_len)),
-        None => with_rsa_digest!(hash, rsa_sign_pkcs1(&key, data)),
+    let (pss, hash) = hash.strip_prefix("pss-").map_or((false, hash), |hash| (true, hash));
+    let hashed = digest_of(HashAlg::parse(hash)?, data, prehashed);
+    if pss {
+        with_rsa_digest!(hash, rsa_sign_pss(&key, &hashed, salt_len))
+    } else {
+        with_rsa_digest!(hash, rsa_sign_pkcs1(&key, &hashed))
     }
 }
 
-fn rsa_sign_pkcs1<D>(key: &rsa::RsaPrivateKey, data: &[u8]) -> Option<Vec<u8>>
+fn rsa_sign_pkcs1<D>(key: &rsa::RsaPrivateKey, hashed: &[u8]) -> Option<Vec<u8>>
 where
     D: sha2::Digest + sha2::digest::const_oid::AssociatedOid,
 {
-    key.sign(rsa::Pkcs1v15Sign::new::<D>(), &D::digest(data)).ok()
+    key.sign(rsa::Pkcs1v15Sign::new::<D>(), hashed).ok()
 }
 
-fn rsa_sign_pss<D>(key: &rsa::RsaPrivateKey, data: &[u8], salt_len: i32) -> Option<Vec<u8>>
+fn rsa_sign_pss<D>(key: &rsa::RsaPrivateKey, hashed: &[u8], salt_len: i32) -> Option<Vec<u8>>
 where
     D: 'static + sha2::Digest + sha2::digest::DynDigest + Send + Sync,
 {
     use rsa::traits::PublicKeyParts;
     let salt = pss_salt_len(key.n().bits(), <D as sha2::Digest>::output_size(), salt_len)?;
     let mut rng = rand::thread_rng();
-    key.sign_with_rng(&mut rng, rsa::Pss::new_with_salt::<D>(salt), &D::digest(data)).ok()
+    key.sign_with_rng(&mut rng, rsa::Pss::new_with_salt::<D>(salt), hashed).ok()
 }
 
-fn rsa_verify(hash: &str, spki: &[u8], data: &[u8], signature: &[u8], salt_len: i32) -> bool {
+fn rsa_verify(hash: &str, spki: &[u8], data: &[u8], signature: &[u8], salt_len: i32, prehashed: bool) -> bool {
     let Some(key) = rsa_public(spki) else { return false };
-    match hash.strip_prefix("pss-") {
-        Some(hash) => with_rsa_digest!(hash, rsa_verify_pss(&key, data, signature, salt_len)),
-        None => with_rsa_digest!(hash, rsa_verify_pkcs1(&key, data, signature)),
+    let (pss, hash) = hash.strip_prefix("pss-").map_or((false, hash), |hash| (true, hash));
+    let Some(hashed) = HashAlg::parse(hash).map(|alg| digest_of(alg, data, prehashed)) else { return false };
+    if pss {
+        with_rsa_digest!(hash, rsa_verify_pss(&key, &hashed, signature, salt_len))
+    } else {
+        with_rsa_digest!(hash, rsa_verify_pkcs1(&key, &hashed, signature))
     }
 }
 
-fn rsa_verify_pkcs1<D>(key: &rsa::RsaPublicKey, data: &[u8], signature: &[u8]) -> bool
+fn rsa_verify_pkcs1<D>(key: &rsa::RsaPublicKey, hashed: &[u8], signature: &[u8]) -> bool
 where
     D: sha2::Digest + sha2::digest::const_oid::AssociatedOid,
 {
-    key.verify(rsa::Pkcs1v15Sign::new::<D>(), &D::digest(data), signature).is_ok()
+    key.verify(rsa::Pkcs1v15Sign::new::<D>(), hashed, signature).is_ok()
 }
 
-fn rsa_verify_pss<D>(key: &rsa::RsaPublicKey, data: &[u8], signature: &[u8], salt_len: i32) -> bool
+fn rsa_verify_pss<D>(key: &rsa::RsaPublicKey, hashed: &[u8], signature: &[u8], salt_len: i32) -> bool
 where
     D: 'static + sha2::Digest + sha2::digest::DynDigest + Send + Sync,
 {
     use rsa::traits::PublicKeyParts;
     let bits = key.n().bits();
-    let hashed = D::digest(data);
     let hash_len = <D as sha2::Digest>::output_size();
-    let check = |salt: usize| key.verify(rsa::Pss::new_with_salt::<D>(salt), &hashed, signature).is_ok();
+    let check = |salt: usize| key.verify(rsa::Pss::new_with_salt::<D>(salt), hashed, signature).is_ok();
     if salt_len == -2 {
         let em_len = (bits.saturating_sub(1) + 7) / 8;
         let Some(max) = em_len.checked_sub(hash_len + 2) else { return false };

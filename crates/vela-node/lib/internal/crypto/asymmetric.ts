@@ -433,8 +433,8 @@ export function rsaSignVerify(key: CryptoKey, data: Uint8Array, algorithm: Algor
     }
     digest = `pss-${digest}`;
   }
-  if (signature !== undefined) return hostRsaVerify(digest, rawKey(key), data, signature, salt);
-  const out = hostRsaSign(digest, rawKey(key), data, salt);
+  if (signature !== undefined) return hostRsaVerify(digest, rawKey(key), data, signature, salt, false);
+  const out = hostRsaSign(digest, rawKey(key), data, salt, false);
   if (out.length === 0) throw operationError();
   return toArrayBuffer(out);
 }
@@ -446,9 +446,9 @@ export function ecdsaSignVerify(key: CryptoKey, data: Uint8Array, algorithm: Alg
   const size = der.curveBytes(keyAlgorithm(key).namedCurve as string);
   if (signature !== undefined) {
     return signature.length === 2 * size &&
-      hostKeyVerify(digest, rawKey(key), data, der.signatureToDer(signature));
+      hostKeyVerify(digest, rawKey(key), data, der.signatureToDer(signature), false);
   }
-  const out = hostKeySign(digest, rawKey(key), data);
+  const out = hostKeySign(digest, rawKey(key), data, false);
   if (out.length === 0) throw operationError();
   return toArrayBuffer(der.signatureFromDer(out, size));
 }
@@ -456,8 +456,8 @@ export function ecdsaSignVerify(key: CryptoKey, data: Uint8Array, algorithm: Alg
 export function eddsaSignVerify(key: CryptoKey, data: Uint8Array,
   signature: Uint8Array | undefined): ArrayBuffer | boolean {
   requireType(key, signature === undefined ? 'private' : 'public');
-  if (signature !== undefined) return hostKeyVerify('ed25519', rawKey(key), data, signature);
-  const out = hostKeySign('ed25519', rawKey(key), data);
+  if (signature !== undefined) return hostKeyVerify('ed25519', rawKey(key), data, signature, false);
+  const out = hostKeySign('ed25519', rawKey(key), data, false);
   if (out.length === 0) throw operationError();
   return toArrayBuffer(out);
 }

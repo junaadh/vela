@@ -10,6 +10,8 @@ import {
 import { validateFunction, validateString } from 'node:internal/validators';
 import Writable from 'node:internal/streams/writable';
 import type { Writable as WritableStream, WritableOptions } from 'node:internal/streams/writable';
+import { createHashHandle } from 'node:internal/crypto/hash';
+import type { HashHandle } from 'node:internal/crypto/hash';
 import * as dsa from 'node:internal/crypto/dsa';
 import { isKeyObject, kConsumePrivate, kConsumePublic, readKey } from 'node:internal/crypto/keys';
 import { codedError, integerOf, opensslError, pssDigest } from 'node:internal/crypto/pkey';
@@ -210,6 +212,12 @@ function byteView(data: Uint8Array): Uint8Array {
 }
 
 export function sign(algorithm: string | null, data: Uint8Array, key: unknown, callback?: (err: unknown, sig?: Buffer) => void) {
+  return signMessage(algorithm, data, false, key, callback);
+}
+
+/** With `prehashed`, `data` is the digest `algorithm` gave of the message. */
+function signMessage(algorithm: string | null, data: Uint8Array, prehashed: boolean, key: unknown,
+  callback?: (err: unknown, sig?: Buffer) => void) {
   if (!key) throw new codes.ERR_CRYPTO_SIGN_KEY_REQUIRED();
   const options = keyOptions(key);
   const context = atRun(() => rejectUnsupportedContext(options), callback);
@@ -223,9 +231,9 @@ export function sign(algorithm: string | null, data: Uint8Array, key: unknown, c
     const rsa = privateKey.kind === 'rsa' || privateKey.kind === 'rsa-pss';
     const chosen = rsa ? rsaDigest(digest, options, false, privateKey) : { hash: digest, salt: 0 };
     const signature = rsa
-      ? hostRsaSign(chosen.hash, privateKey.data, bytes, chosen.salt)
-      : privateKey.kind === 'dsa' ? dsa.sign(hostName(digest), privateKey.data, bytes)
-        : keySign(digest, privateKey.data, bytes);
+      ? hostRsaSign(chosen.hash, privateKey.data, bytes, chosen.salt, prehashed)
+      : privateKey.kind === 'dsa' ? dsa.sign(hostName(digest), privateKey.data, bytes, prehashed)
+        : keySign(digest, privateKey.data, bytes, prehashed);
     if (!signature.length) throw new Error('Signing failed');
     if (privateKey.kind === 'dsa') return numsToBuf(p1363 ? signature : signatureToDer(signature));
     if (p1363 && privateKey.kind === 'ec') {
@@ -236,6 +244,11 @@ export function sign(algorithm: string | null, data: Uint8Array, key: unknown, c
 }
 
 export function verify(algorithm: string | null, data: Uint8Array, key: unknown, signature: Uint8Array, callback?: (err: unknown, ok?: boolean) => void) {
+  return verifyMessage(algorithm, data, false, key, signature, callback);
+}
+
+function verifyMessage(algorithm: string | null, data: Uint8Array, prehashed: boolean, key: unknown,
+  signature: Uint8Array, callback?: (err: unknown, ok?: boolean) => void) {
   const options = keyOptions(key);
   const context = atRun(() => rejectUnsupportedContext(options), callback);
   const publicKey = readKey(key, kConsumePublic);
@@ -249,7 +262,7 @@ export function verify(algorithm: string | null, data: Uint8Array, key: unknown,
     const rsa = publicKey.kind === 'rsa' || publicKey.kind === 'rsa-pss';
     if (p1363 && publicKey.kind === 'ec') {
       if (sig.length !== 2 * scalarSize(publicKey.data)) return false;
-      return keyVerify(digest, publicKey.data, bytes, signatureToDer(sig));
+      return keyVerify(digest, publicKey.data, bytes, signatureToDer(sig), prehashed);
     }
     if (publicKey.kind === 'dsa') {
       const spki = publicKey.publicHandle().data;
@@ -265,11 +278,11 @@ export function verify(algorithm: string | null, data: Uint8Array, key: unknown,
         }
       }
       return raw.length === 2 * size &&
-        dsa.verify(hostName(digest), spki, bytes, part(raw, 0, size), part(raw, size));
+        dsa.verify(hostName(digest), spki, bytes, part(raw, 0, size), part(raw, size), prehashed);
     }
-    if (!rsa) return keyVerify(digest, publicKey.data, bytes, sig);
+    if (!rsa) return keyVerify(digest, publicKey.data, bytes, sig, prehashed);
     const chosen = rsaDigest(digest, options, true, publicKey);
-    return hostRsaVerify(chosen.hash, publicKey.data, bytes, sig, chosen.salt);
+    return hostRsaVerify(chosen.hash, publicKey.data, bytes, sig, chosen.salt, prehashed);
   }, callback);
 }
 
@@ -395,7 +408,7 @@ export function privateEncrypt(key: unknown, buffer: unknown): Buffer {
   rawPadding(key, 'key');
   const material = readKey(key, kConsumePrivate);
   if (material.kind !== 'rsa') throw unsupportedForKeytype();
-  const out = hostRsaSign('raw', material.data, inputBytes(key, buffer), 0);
+  const out = hostRsaSign('raw', material.data, inputBytes(key, buffer), 0, false);
   if (!out.length) {
     throw opensslError('0200006E', 'rsa routines', 'data too large for key size',
       'ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE');
@@ -438,14 +451,14 @@ export function publicDecrypt(key: unknown, buffer: unknown): Buffer {
 
 interface SignStream extends WritableStream {
   _algorithm: string;
-  _chunks: Buffer[];
+  _hash: HashHandle;
   update(data: string | Uint8Array, encoding?: string): this;
   sign(key: unknown, encoding?: string): Buffer | string;
 }
 
 interface VerifyStream extends WritableStream {
   _algorithm: string;
-  _chunks: Buffer[];
+  _hash: HashHandle;
   update(data: string | Uint8Array, encoding?: string): this;
   verify(key: unknown, signature: string | Uint8Array, encoding?: string): boolean;
 }
@@ -460,6 +473,24 @@ interface VerifyConstructor {
   new (algorithm: string, options?: WritableOptions): VerifyStream;
   (algorithm: string, options?: WritableOptions): VerifyStream;
   readonly prototype: VerifyStream;
+}
+
+/** The context `Sign` and `Verify` feed: the digest is all the key operation needs. */
+function signContext(algorithm: string): HashHandle {
+  const name = ecDigest(algorithm) ?? primordials.StringPrototypeToLowerCase(algorithm).replace(/-/g, '');
+  return createHashHandle(name === 'sha512256' ? 'sha512-256' : name, -1);
+}
+
+function updateContext(hash: HashHandle, data: string | Uint8Array, encoding?: string): void {
+  if (typeof data !== 'string' && !isArrayBufferView(data)) {
+    throw new ERR_INVALID_ARG_TYPE('data', ['string', 'Buffer', 'TypedArray', 'DataView'], data);
+  }
+  hash.update(data, encoding || 'utf8');
+}
+
+/** The digest of what was given so far, the context going on. */
+function digestSoFar(hash: HashHandle): Buffer {
+  return hash.copy(-1).digest();
 }
 
 function chunkOf(data: string | Uint8Array, encoding?: string): Buffer {
@@ -479,7 +510,7 @@ export const Sign: SignConstructor = function (
   checkSignDigest(algorithm);
   Writable.call(this, options);
   this._algorithm = algorithm;
-  this._chunks = [];
+  this._hash = signContext(algorithm);
   return this;
 } as SignConstructor;
 
@@ -492,12 +523,12 @@ Sign.prototype._write = function _write(this: SignStream, chunk: unknown, encodi
 };
 
 Sign.prototype.update = function update(this: SignStream, data: string | Uint8Array, encoding?: string): SignStream {
-  this._chunks.push(chunkOf(data, encoding));
+  updateContext(this._hash, data, encoding);
   return this;
 };
 
 Sign.prototype.sign = function signChunk(this: SignStream, key: unknown, encoding?: string): Buffer | string {
-  const signature = sign(this._algorithm, Buffer.concat(this._chunks), key) as Buffer;
+  const signature = signMessage(this._algorithm, digestSoFar(this._hash), true, key) as Buffer;
   if (encoding && encoding !== 'buffer') return signature.toString(encoding);
   return signature;
 };
@@ -512,7 +543,7 @@ export const Verify: VerifyConstructor = function (
   checkSignDigest(algorithm);
   Writable.call(this, options);
   this._algorithm = algorithm;
-  this._chunks = [];
+  this._hash = signContext(algorithm);
   return this;
 } as VerifyConstructor;
 
@@ -524,7 +555,7 @@ Verify.prototype._write = function _write(this: VerifyStream, chunk: unknown, en
   callback();
 };
 Verify.prototype.update = function update(this: VerifyStream, data: string | Uint8Array, encoding?: string): VerifyStream {
-  this._chunks.push(chunkOf(data, encoding));
+  updateContext(this._hash, data, encoding);
   return this;
 };
 
@@ -535,7 +566,7 @@ Verify.prototype.verify = function verifyChunk(
   encoding?: string,
 ): boolean {
   const bytes = typeof signature === 'string' ? Buffer.from(signature, encoding || 'utf8') : chunkOf(signature);
-  return verify(this._algorithm, Buffer.concat(this._chunks), key, bytes) as boolean;
+  return verifyMessage(this._algorithm, digestSoFar(this._hash), true, key, bytes) as boolean;
 };
 
 export function createSign(algorithm: string, options?: WritableOptions): SignStream {

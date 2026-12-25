@@ -1,7 +1,7 @@
 // Ported from Node.js v26.12.1, lib/internal/crypto/diffiehellman.js (MIT: see crates/vela-node/LICENSE).
 
 import { Buffer } from 'node:buffer';
-import { ownedBuffer } from 'node:internal/crypto/util';
+import { kHandle, ownedBuffer } from 'node:internal/crypto/util';
 import {
   ecPoint as hostEcPoint,
   ecPublic as hostEcPublic,
@@ -39,8 +39,6 @@ const {
 } = codes;
 
 const DH_GENERATOR = 2;
-
-const kHandle = Symbol('kHandle');
 
 type Bytes = ArrayBuffer | ArrayBufferView;
 

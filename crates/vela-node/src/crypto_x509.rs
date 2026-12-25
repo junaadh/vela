@@ -1176,9 +1176,9 @@ pub(crate) fn extract_cert_der(input: &[u8]) -> Result<Vec<u8>, String> {
 pub(crate) fn inspect_cert_json(input: &[u8]) -> Result<(Vec<u8>, String), String> {
     let der = extract_cert_der(input)?;
     let cert = parse_cert_der(&der)?;
-    let sha1 = crate::crypto::sha1(&der);
-    let sha256 = crate::crypto::sha256(&der);
-    let sha512 = crate::crypto::sha512(&der);
+    let sha1 = crate::crypto::HashAlg::Sha1.digest(&der);
+    let sha256 = crate::crypto::HashAlg::Sha256.digest(&der);
+    let sha512 = crate::crypto::HashAlg::Sha512.digest(&der);
 
     let mut serial = cert.serial_raw;
     while serial.len() > 1 && serial[0] == 0 {
@@ -1287,9 +1287,9 @@ pub(crate) fn inspect_cert_json(input: &[u8]) -> Result<(Vec<u8>, String), Strin
 
 pub(crate) fn legacy_cert_json(der: &[u8]) -> Result<String, String> {
     let cert = parse_cert_der(der)?;
-    let sha1 = crate::crypto::sha1(der);
-    let sha256 = crate::crypto::sha256(der);
-    let sha512 = crate::crypto::sha512(der);
+    let sha1 = crate::crypto::HashAlg::Sha1.digest(der);
+    let sha256 = crate::crypto::HashAlg::Sha256.digest(der);
+    let sha512 = crate::crypto::HashAlg::Sha512.digest(der);
     let raw_b64 = base64_encode(der);
 
     let mut serial = cert.serial_raw;

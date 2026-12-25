@@ -3,14 +3,49 @@
 // stays in the modules that perform the operation.
 
 import { Buffer } from 'node:buffer';
+import { codes } from 'node:internal/errors';
+import { isAnyArrayBuffer, isArrayBufferView, isDataView } from 'node:internal/util/types';
 
 const {
   ArrayIsArray,
+  DataViewPrototypeGetBuffer,
+  DataViewPrototypeGetByteLength,
+  DataViewPrototypeGetByteOffset,
   ObjectCreate,
   ObjectKeys,
   String,
+  TypedArrayPrototypeGetBuffer,
+  TypedArrayPrototypeGetByteLength,
+  TypedArrayPrototypeGetByteOffset,
   TypedArrayPrototypeSet,
+  Uint8Array,
 } = primordials;
+
+const {
+  ERR_INVALID_ARG_TYPE,
+} = codes;
+
+/** The bytes of a buffer source, in place, whatever its own properties say. */
+function bufferSourceBytes(source: ArrayBufferLike | ArrayBufferView): Uint8Array {
+  if (!isArrayBufferView(source)) return new Uint8Array(source);
+  if (isDataView(source)) {
+    return new Uint8Array(DataViewPrototypeGetBuffer(source), DataViewPrototypeGetByteOffset(source),
+      DataViewPrototypeGetByteLength(source));
+  }
+  const typed = source as Uint8Array;
+  return new Uint8Array(TypedArrayPrototypeGetBuffer(typed), TypedArrayPrototypeGetByteOffset(typed),
+    TypedArrayPrototypeGetByteLength(typed));
+}
+
+/** Node's `getArrayBufferOrView`, the bytes of what it gives. */
+function getBytes(value: unknown, name: string): Uint8Array {
+  if (isAnyArrayBuffer(value)) return new Uint8Array(value);
+  const source = typeof value === 'string' ? Buffer.from(value) : value;
+  if (!isArrayBufferView(source)) {
+    throw new ERR_INVALID_ARG_TYPE(name, ['string', 'ArrayBuffer', 'Buffer', 'TypedArray', 'DataView'], source);
+  }
+  return bufferSourceBytes(source);
+}
 
 const kHandle: unique symbol = Symbol('kHandle') as typeof kHandle;
 
@@ -120,6 +155,8 @@ const util = {
 };
 
 export {
+  bufferSourceBytes,
+  getBytes,
   ownedBuffer,
   kHandle,
   kSupportedAlgorithms,

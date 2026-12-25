@@ -57,10 +57,6 @@ fn keccak_f1600(st: &mut [u64; 25], first: usize) {
     }
 }
 
-pub fn keccak_sponge(rate_bytes: usize, delim: u8, data: &[u8], out_len: usize) -> Vec<u8> {
-    keccak(0, rate_bytes, delim, data, out_len)
-}
-
 /// A sponge over the rounds of Keccak-f from `first` on.
 pub(crate) fn keccak(first: usize, rate_bytes: usize, delim: u8, data: &[u8], out_len: usize) -> Vec<u8> {
     let mut st = [0u64; 25];
@@ -1248,11 +1244,11 @@ mod tests {
     #[test]
     fn sha3_and_shake_vectors() {
         assert_eq!(
-            hex(&keccak_sponge(136, 0x06, b"abc", 32)),
+            hex(&keccak(0, 136, 0x06, b"abc", 32)),
             "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"
         );
         assert_eq!(
-            hex(&keccak_sponge(168, 0x1f, b"", 16)),
+            hex(&keccak(0, 168, 0x1f, b"", 16)),
             "7f9c2ba4e88f827d616045507605853e"
         );
     }

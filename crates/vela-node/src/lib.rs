@@ -11,6 +11,7 @@ mod buffer;
 mod cp;
 mod crypto;
 mod crypto_cipher;
+mod crypto_digest;
 mod crypto_ec;
 mod crypto_prime;
 mod crypto_x509;

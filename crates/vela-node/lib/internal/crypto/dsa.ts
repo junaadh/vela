@@ -64,21 +64,21 @@ export function generate(modulusLength: number, divisorLength: number | undefine
 }
 
 /** The leftmost bits of the digest of `data`, as many as `q` has. */
-function digestNumber(algorithm: string, data: Uint8Array, q: Uint8Array): bigint {
-  const { 0: ok, 2: digest } = hostHash(algorithm, data, -1);
+function digestNumber(algorithm: string, data: Uint8Array, q: Uint8Array, prehashed: boolean): bigint {
+  const { 0: ok, 2: digest } = prehashed ? [true, '', data] as const : hostHash(algorithm, data, -1);
   if (!ok) throw opensslError('1C8000AE', 'Provider routines', 'digest not allowed', 'ERR_OSSL_DIGEST_NOT_ALLOWED');
   const excess = MathMax(digest.length * 8 - bitLength(q), 0);
   return toNumber(digest) >> BigInt(excess);
 }
 
 /** `r` and `s` of a signature of `data` by the private key in `pkcs8`, each as long as `q`. */
-export function sign(algorithm: string, pkcs8: Uint8Array, data: Uint8Array): Uint8Array {
+export function sign(algorithm: string, pkcs8: Uint8Array, data: Uint8Array, prehashed: boolean): Uint8Array {
   const { numbers, value } = der.finiteFieldKey(pkcs8, false);
   const p = toNumber(numbers[0]);
   const q = toNumber(numbers[1]);
   const g = toNumber(numbers[2]);
   const x = toNumber(value);
-  const z = digestNumber(algorithm, data, numbers[1]);
+  const z = digestNumber(algorithm, data, numbers[1], prehashed);
   let r = 0n;
   let s = 0n;
   while (r === 0n || s === 0n) {
@@ -101,12 +101,12 @@ export function scalarSize(spki: Uint8Array): number {
 
 /** Whether `r` and `s` sign `data` for the public key in `spki`. */
 export function verify(algorithm: string, spki: Uint8Array, data: Uint8Array, first: Uint8Array,
-  second: Uint8Array): boolean {
+  second: Uint8Array, prehashed: boolean): boolean {
   const { numbers, value } = der.finiteFieldKey(spki, true);
   const p = toNumber(numbers[0]);
   const q = toNumber(numbers[1]);
   const g = toNumber(numbers[2]);
-  const z = digestNumber(algorithm, data, numbers[1]);
+  const z = digestNumber(algorithm, data, numbers[1], prehashed);
   const r = toNumber(first);
   const s = toNumber(second);
   if (r <= 0n || r >= q || s <= 0n || s >= q) return false;

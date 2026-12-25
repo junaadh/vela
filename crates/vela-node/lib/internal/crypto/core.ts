@@ -14,6 +14,14 @@ import { validateBoolean, validateInt32, validateNumber, validateObject, validat
 import { generatePrime, generatePrimeSync, checkPrime, checkPrimeSync } from 'node:internal/crypto/random';
 import { createMac, getMacs } from 'node:internal/crypto/provider_mac';
 export { createMac, getMacs };
+import { pbkdf2, pbkdf2Sync } from 'node:internal/crypto/pbkdf2';
+import { hkdf, hkdfSync } from 'node:internal/crypto/hkdf';
+export { pbkdf2, pbkdf2Sync, hkdf, hkdfSync };
+import {
+  Hash as HashImpl, Hmac as HmacImpl, hash, secretBytes, getStringOption,
+} from 'node:internal/crypto/hash';
+import type { HashConstructor, HashInstance, HashOptions, HmacConstructor, HmacInstance } from 'node:internal/crypto/hash';
+export type { HashConstructor, HashInstance, HashOptions, HmacConstructor, HmacInstance };
 import { deprecate, lazyDOMException } from 'node:internal/util';
 import {
   isAnyArrayBuffer,
@@ -30,8 +38,6 @@ import {
   getHashes as hostGetHashes,
   getCiphers as hostGetCiphers,
   getCipherInfo as hostGetCipherInfo,
-  hash as hostHash,
-  hmac as hostHmac,
   cipherCreate as hostCipherCreate,
   cipherUpdate as hostCipherUpdate,
   cipherFinal as hostCipherFinal,
@@ -42,12 +48,7 @@ import {
   randomBytes as hostRandomBytes,
   randomUUID as hostRandomUUID,
   timingSafeEqual as hostTimingSafeEqual,
-  pbkdf2Sync as hostPbkdf2Sync,
-  pbkdf2Async as hostPbkdf2Async,
-  hkdfSync as hostHkdfSync,
-  hkdfAsync as hostHkdfAsync,
 } from 'vela:node/crypto';
-import { kHandle } from 'node:internal/crypto/util';
 
 const {
   ArrayBufferIsView,
@@ -126,8 +127,6 @@ function toBuffer(data: unknown, name: string, inputEncoding?: string): Buffer {
   );
 }
 
-const EMPTY_U8 = new Uint8Array(0);
-
 function bufToBytes(buf: Buffer | Uint8Array): Uint8Array {
   return buf;
 }
@@ -143,296 +142,6 @@ function encodeDigest(buf: Buffer, outputEncoding?: string): Buffer | string {
   return buf.toString(outputEncoding);
 }
 
-export interface HashOptions extends TransformOptions {
-  outputLength?: number;
-}
-
-export interface HashInstance extends TransformInstance {
-  _algorithm: string;
-  _chunks: Buffer[];
-  _finalized: boolean;
-  _outputLength?: number;
-  [kHandle]: { update(data: Buffer): boolean };
-  copy(options?: HashOptions): HashInstance;
-  update(data: BinaryLike, inputEncoding?: string): this;
-  digest(): Buffer;
-  digest(encoding: string): string;
-  digest(encoding?: string): Buffer | string;
-}
-
-export interface HashConstructor {
-  new (algorithm: string, options?: HashOptions): HashInstance;
-  (algorithm: string, options?: HashOptions): HashInstance;
-  readonly prototype: HashInstance;
-}
-
-function hashDigestSize(algorithm: string): number | undefined {
-  const name = algorithm.trim().toLowerCase().replace(/-/g, '');
-  switch (name) {
-    case 'md5':
-    case 'shake128':
-      return 16;
-    case 'sha1':
-    case 'sha-1':
-      return 20;
-    case 'sha224':
-    case 'sha512224':
-    case 'sha512/224':
-    case 'sha3224':
-      return 28;
-    case 'sha256':
-    case 'sha512256':
-    case 'sha512/256':
-    case 'sha3256':
-    case 'shake256':
-      return 32;
-    case 'sha384':
-    case 'sha3384':
-      return 48;
-    case 'sha512':
-    case 'sha3512':
-      return 64;
-    default:
-      return undefined;
-  }
-}
-
-function isXofHash(algorithm: string): boolean {
-  const name = algorithm.trim().toLowerCase().replace(/-/g, '');
-  return name === 'shake128' || name === 'shake256';
-}
-
-let shakeLengthWarned = false;
-
-function hashOutputLength(algorithm: string, options?: HashOptions): number | undefined {
-  if (options === undefined || options === null || typeof options !== 'object') {
-    return undefined;
-  }
-  const outputLength = options.outputLength;
-  if (outputLength === undefined) {
-    return undefined;
-  }
-  validateUint32(outputLength, 'options.outputLength');
-  const length = outputLength + 0;
-  if (!isXofHash(algorithm)) {
-    const size = hashDigestSize(algorithm);
-    if (size !== undefined && length !== size) {
-      const error = new Error('error:0300009C:digital envelope routines::not XOF or invalid length') as CodedError;
-      error.code = 'ERR_OSSL_EVP_NOT_XOF_OR_INVALID_LENGTH';
-      throw error;
-    }
-  }
-  return length;
-}
-
-const HashImpl: HashConstructor = function (
-  this: HashInstance | undefined,
-  algorithm: string,
-  options?: HashOptions,
-): HashInstance {
-  if (!(this instanceof HashImpl)) {
-    return new HashImpl(algorithm, options);
-  }
-  if (typeof algorithm !== 'string') {
-    throw new ERR_INVALID_ARG_TYPE('algorithm', 'string', algorithm);
-  }
-  const outputLength = hashOutputLength(algorithm, options);
-  if (outputLength === undefined && isXofHash(algorithm) && !shakeLengthWarned) {
-    shakeLengthWarned = true;
-    process.emitWarning(
-      'Creating SHAKE128/256 digests without an explicit options.outputLength is deprecated.',
-      'DeprecationWarning',
-      'DEP0198',
-    );
-  }
-  Transform.call(this, options);
-  const [ok, errMsg] = hostHash(algorithm, EMPTY_U8, outputLength ?? -1);
-  if (!ok) {
-    throw makeCryptoError(Error, 'ERR_CRYPTO_HASH_UNKNOWN', errMsg);
-  }
-  this._algorithm = algorithm;
-  this._chunks = [];
-  this._finalized = false;
-  this._outputLength = outputLength;
-  this[kHandle] = {
-    // `copy` gives the hash chunks of its own.
-    update: (data: Buffer): boolean => {
-      ArrayPrototypePush(this._chunks, data);
-      return true;
-    },
-  };
-  return this;
-} as HashConstructor;
-
-ObjectSetPrototypeOf(HashImpl.prototype, Transform.prototype);
-ObjectSetPrototypeOf(HashImpl, Transform);
-
-HashImpl.prototype.copy = function copy(this: HashInstance, options?: HashOptions): HashInstance {
-  if (this._finalized) {
-    throw makeCryptoError(Error, 'ERR_CRYPTO_HASH_FINALIZED', 'Digest already called');
-  }
-  const clone = new HashImpl(this._algorithm, options);
-  clone._chunks = ArrayPrototypeSlice(this._chunks);
-  return clone;
-};
-
-HashImpl.prototype.update = function update(
-  this: HashInstance,
-  data: BinaryLike,
-  inputEncoding?: string,
-): HashInstance {
-  if (this._finalized) {
-    throw makeCryptoError(Error, 'ERR_CRYPTO_HASH_FINALIZED', 'Digest already called');
-  }
-  if (!this[kHandle].update(toBuffer(data, 'data', inputEncoding))) {
-    throw makeCryptoError(Error, 'ERR_CRYPTO_HASH_UPDATE_FAILED', 'Hash update failed');
-  }
-  return this;
-};
-
-HashImpl.prototype.digest = function digest(
-  this: HashInstance,
-  encoding?: string,
-): Buffer | string {
-  if (this._finalized) {
-    throw makeCryptoError(Error, 'ERR_CRYPTO_HASH_FINALIZED', 'Digest already called');
-  }
-  this._finalized = true;
-  const combined = Buffer.concat(this._chunks);
-  this._chunks = [];
-  const [ok, errMsg, outBytes] = hostHash(this._algorithm, bufToBytes(combined), this._outputLength ?? -1);
-  if (!ok) {
-    throw makeCryptoError(Error, 'ERR_CRYPTO_HASH_UNKNOWN', errMsg);
-  }
-  const result = bytesToBuffer(outBytes);
-  return encodeDigest(result, encoding);
-} as HashInstance['digest'];
-
-HashImpl.prototype._transform = function _transform(
-  this: HashInstance,
-  chunk: unknown,
-  encoding: string,
-  callback: TransformCallback,
-): void {
-  try {
-    this.update(chunk as BinaryLike, encoding);
-    callback();
-  } catch (err) {
-    callback(err instanceof Error ? err : new Error(String(err)));
-  }
-};
-
-HashImpl.prototype._flush = function _flush(this: HashInstance, callback: TransformCallback): void {
-  try {
-    this.push(this.digest());
-    callback();
-  } catch (err) {
-    callback(err instanceof Error ? err : new Error(String(err)));
-  }
-};
-
-export interface HmacInstance extends TransformInstance {
-  _algorithm: string;
-  _key: Buffer;
-  _chunks: Buffer[];
-  _finalized: boolean;
-  update(data: BinaryLike, inputEncoding?: string): this;
-  digest(): Buffer;
-  digest(encoding: string): string;
-  digest(encoding?: string): Buffer | string;
-}
-
-export interface HmacConstructor {
-  new (algorithm: string, key: BinaryLike, options?: TransformOptions): HmacInstance;
-  (algorithm: string, key: BinaryLike, options?: TransformOptions): HmacInstance;
-  readonly prototype: HmacInstance;
-}
-
-const HmacImpl: HmacConstructor = function (
-  this: HmacInstance | undefined,
-  algorithm: string,
-  key: BinaryLike,
-  options?: TransformOptions,
-): HmacInstance {
-  if (!(this instanceof HmacImpl)) {
-    return new HmacImpl(algorithm, key, options);
-  }
-  if (typeof algorithm !== 'string') {
-    throw new ERR_INVALID_ARG_TYPE('hmac', 'string', algorithm);
-  }
-  Transform.call(this, options);
-  const keyBuf = toBuffer(key, 'key');
-  const [ok, errMsg] = hostHmac(algorithm, EMPTY_U8, EMPTY_U8);
-  if (!ok) {
-    throw makeCryptoError(Error, 'ERR_CRYPTO_INVALID_DIGEST', errMsg);
-  }
-  this._algorithm = algorithm;
-  this._key = keyBuf;
-  this._chunks = [];
-  this._finalized = false;
-  return this;
-} as HmacConstructor;
-
-ObjectSetPrototypeOf(HmacImpl.prototype, Transform.prototype);
-ObjectSetPrototypeOf(HmacImpl, Transform);
-
-HmacImpl.prototype.update = function update(
-  this: HmacInstance,
-  data: BinaryLike,
-  inputEncoding?: string,
-): HmacInstance {
-  if (this._finalized) {
-    throw makeCryptoError(Error, 'ERR_CRYPTO_HASH_FINALIZED', 'Digest already called');
-  }
-  const buf = toBuffer(data, 'data', inputEncoding);
-  ArrayPrototypePush(this._chunks, buf);
-  return this;
-};
-
-HmacImpl.prototype.digest = function digest(
-  this: HmacInstance,
-  encoding?: string,
-): Buffer | string {
-  if (this._finalized) {
-    return encodeDigest(Buffer.alloc(0), encoding);
-  }
-  this._finalized = true;
-  const combined = Buffer.concat(this._chunks);
-  this._chunks = [];
-  const [ok, errMsg, outBytes] = hostHmac(
-    this._algorithm,
-    bufToBytes(this._key),
-    bufToBytes(combined),
-  );
-  if (!ok) {
-    throw makeCryptoError(Error, 'ERR_CRYPTO_INVALID_DIGEST', errMsg);
-  }
-  return encodeDigest(bytesToBuffer(outBytes), encoding);
-} as HmacInstance['digest'];
-
-HmacImpl.prototype._transform = function _transform(
-  this: HmacInstance,
-  chunk: unknown,
-  encoding: string,
-  callback: TransformCallback,
-): void {
-  try {
-    this.update(chunk as BinaryLike, encoding);
-    callback();
-  } catch (err) {
-    callback(err instanceof Error ? err : new Error(String(err)));
-  }
-};
-
-HmacImpl.prototype._flush = function _flush(this: HmacInstance, callback: TransformCallback): void {
-  try {
-    this.push(this.digest());
-    callback();
-  } catch (err) {
-    callback(err instanceof Error ? err : new Error(String(err)));
-  }
-};
-
 const hashCallable: (...args: never[]) => unknown = HashImpl as (...args: never[]) => unknown;
 export const Hash: HashConstructor = deprecate(
   hashCallable,
@@ -444,41 +153,7 @@ export function createHash(algorithm: string, options?: HashOptions): HashInstan
   return new HashImpl(algorithm, options);
 }
 
-export function hash(
-  algorithm: string,
-  data: BinaryLike,
-  outputEncodingOrOptions: string | { outputEncoding?: string; outputLength?: number } = 'hex',
-): Buffer | string {
-  if (typeof algorithm !== 'string') {
-    throw new ERR_INVALID_ARG_TYPE('algorithm', 'string', algorithm);
-  }
-  const buf = toBuffer(data, 'data');
-  let outputEncoding = 'hex';
-  let outputLength: number | undefined;
-  if (typeof outputEncodingOrOptions === 'string') {
-    outputEncoding = outputEncodingOrOptions;
-  } else if (outputEncodingOrOptions !== null && typeof outputEncodingOrOptions === 'object') {
-    if (outputEncodingOrOptions.outputEncoding !== undefined) {
-      if (typeof outputEncodingOrOptions.outputEncoding !== 'string') {
-        throw new ERR_INVALID_ARG_TYPE(
-          'options.outputEncoding',
-          'string',
-          outputEncodingOrOptions.outputEncoding,
-        );
-      }
-      outputEncoding = outputEncodingOrOptions.outputEncoding;
-    }
-    outputLength = outputEncodingOrOptions.outputLength;
-  } else {
-    throw new ERR_INVALID_ARG_TYPE('options', ['string', 'Object'], outputEncodingOrOptions);
-  }
-  const [ok, errMsg, outBytes] = hostHash(algorithm, bufToBytes(buf), outputLength ?? -1);
-  if (!ok) {
-    throw makeCryptoError(Error, 'ERR_CRYPTO_HASH_UNKNOWN', errMsg);
-  }
-  const result = bytesToBuffer(outBytes);
-  return encodeDigest(result, outputEncoding);
-}
+export { hash };
 
 const hmacCallable: (...args: never[]) => unknown = HmacImpl as (...args: never[]) => unknown;
 export const Hmac: HmacConstructor = deprecate(
@@ -487,7 +162,8 @@ export const Hmac: HmacConstructor = deprecate(
   'DEP0181',
 ) as HmacConstructor;
 
-export function createHmac(algorithm: string, key: BinaryLike, options?: TransformOptions): HmacInstance {
+export function createHmac(algorithm: string, key: unknown,
+  options?: TransformOptions & { encoding?: string }): HmacInstance {
   return new HmacImpl(algorithm, key, options);
 }
 
@@ -572,7 +248,7 @@ function initCipheriv(
   if (options !== undefined && options !== null && typeof options !== 'object') {
     throw new ERR_INVALID_ARG_TYPE('options', 'Object', options);
   }
-  const keyBuf = toBuffer(key, 'key');
+  const keyBytes = secretBytes(prepareSecretKey(key, getStringOption(options, 'encoding')));
   const ivBuf = iv === null ? Buffer.alloc(0) : toBuffer(iv, 'iv');
   let authTagLen = -1;
   if (options?.authTagLength !== undefined) {
@@ -582,7 +258,7 @@ function initCipheriv(
   Transform.call(self, options);
   const [ok, errCode, errMsg, id] = hostCipherCreate(
     cipher,
-    bufToBytes(keyBuf),
+    keyBytes,
     bufToBytes(ivBuf),
     encrypt,
     authTagLen,
@@ -1135,135 +811,6 @@ export function timingSafeEqual(a: ArrayBufferView, b: ArrayBufferView): boolean
   return hostTimingSafeEqual(bufToBytes(u8a), bufToBytes(u8b));
 }
 
-function validatePbkdf2Args(
-  password: BinaryLike,
-  salt: BinaryLike,
-  iterations: number,
-  keylen: number,
-  digest: string,
-): [Uint8Array, Uint8Array, number, number, string] {
-  const pwBytes = bufToBytes(toBuffer(password, 'password'));
-  const saltBytes = bufToBytes(toBuffer(salt, 'salt'));
-  validateInt32(iterations, 'iterations', 1);
-  validateInt32(keylen, 'keylen', 0);
-  if (typeof digest !== 'string') {
-    throw new ERR_INVALID_ARG_TYPE('digest', 'string', digest);
-  }
-  return [pwBytes, saltBytes, iterations, keylen, digest];
-}
-
-export function pbkdf2Sync(
-  password: BinaryLike,
-  salt: BinaryLike,
-  iterations: number,
-  keylen: number,
-  digest: string,
-): Buffer {
-  const [pw, sl, iters, klen, alg] = validatePbkdf2Args(password, salt, iterations, keylen, digest);
-  const [ok, errMsg, out] = hostPbkdf2Sync(pw, sl, iters, klen, alg);
-  if (!ok) {
-    throw makeCryptoError(TypeError, 'ERR_CRYPTO_INVALID_DIGEST', errMsg);
-  }
-  return bytesToBuffer(out);
-}
-
-export function pbkdf2(
-  password: BinaryLike,
-  salt: BinaryLike,
-  iterations: number,
-  keylen: number,
-  digest: string,
-  callback: (err: Error | null, derivedKey?: Buffer) => void,
-): void {
-  const [pw, sl, iters, klen, alg] = validatePbkdf2Args(password, salt, iterations, keylen, digest);
-  if (typeof callback !== 'function') {
-    throw new ERR_INVALID_ARG_TYPE('callback', 'Function', callback);
-  }
-  hostPbkdf2Async(pw, sl, iters, klen, alg).then(
-    ([ok, errMsg, out]) => {
-      process.nextTick(() => {
-        if (!ok) {
-          callback(makeCryptoError(TypeError, 'ERR_CRYPTO_INVALID_DIGEST', errMsg));
-        } else {
-          callback(null, bytesToBuffer(out));
-        }
-      });
-    },
-    (err: unknown) => {
-      process.nextTick(() => {
-        callback(err instanceof Error ? err : new Error(String(err)));
-      });
-    },
-  );
-}
-
-function validateHkdfArgs(
-  digest: string,
-  ikm: BinaryLike,
-  salt: BinaryLike,
-  info: BinaryLike,
-  keylen: number,
-): [string, Uint8Array, Uint8Array, Uint8Array, number] {
-  if (typeof digest !== 'string') {
-    throw new ERR_INVALID_ARG_TYPE('digest', 'string', digest);
-  }
-  const ikmBytes = bufToBytes(toBuffer(ikm, 'ikm'));
-  const saltBytes = bufToBytes(toBuffer(salt, 'salt'));
-  const infoBytes = bufToBytes(toBuffer(info, 'info'));
-  if (typeof keylen !== 'number') {
-    throw new ERR_INVALID_ARG_TYPE('keylen', 'number', keylen);
-  }
-  if (!NumberIsSafeInteger(keylen) || keylen < 0 || keylen > kMaxLength) {
-    throw new ERR_OUT_OF_RANGE('keylen', `>= 0 and <= ${kMaxLength}`, keylen);
-  }
-  return [digest, ikmBytes, saltBytes, infoBytes, keylen];
-}
-
-export function hkdfSync(
-  digest: string,
-  ikm: BinaryLike,
-  salt: BinaryLike,
-  info: BinaryLike,
-  keylen: number,
-): ArrayBuffer {
-  const [alg, ikmB, saltB, infoB, klen] = validateHkdfArgs(digest, ikm, salt, info, keylen);
-  const [ok, errMsg, out] = hostHkdfSync(alg, ikmB, saltB, infoB, klen);
-  if (!ok) {
-    throw makeCryptoError(RangeError, 'ERR_CRYPTO_INVALID_KEYLEN', errMsg);
-  }
-  return out.buffer as ArrayBuffer;
-}
-
-export function hkdf(
-  digest: string,
-  ikm: BinaryLike,
-  salt: BinaryLike,
-  info: BinaryLike,
-  keylen: number,
-  callback: (err: Error | null, derivedKey?: ArrayBuffer) => void,
-): void {
-  const [alg, ikmB, saltB, infoB, klen] = validateHkdfArgs(digest, ikm, salt, info, keylen);
-  if (typeof callback !== 'function') {
-    throw new ERR_INVALID_ARG_TYPE('callback', 'Function', callback);
-  }
-  hostHkdfAsync(alg, ikmB, saltB, infoB, klen).then(
-    ([ok, errMsg, out]) => {
-      process.nextTick(() => {
-        if (!ok) {
-          callback(makeCryptoError(RangeError, 'ERR_CRYPTO_INVALID_KEYLEN', errMsg));
-        } else {
-          callback(null, out.buffer as ArrayBuffer);
-        }
-      });
-    },
-    (err: unknown) => {
-      process.nextTick(() => {
-        callback(err instanceof Error ? err : new Error(String(err)));
-      });
-    },
-  );
-}
-
 import {
   KeyObject,
   PrivateKeyObject,
@@ -1274,6 +821,7 @@ import {
   createSecretKey,
   getKeyObjectHandle,
   isKeyObject,
+  prepareSecretKey,
 } from 'node:internal/crypto/keys';
 import { generateKey, generateKeyPair, generateKeyPairSync, generateKeySync } from 'node:internal/crypto/keygen';
 import {
