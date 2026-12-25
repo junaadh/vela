@@ -6,10 +6,14 @@ import { codes } from 'node:internal/errors';
 import type { ModuleResolveContext, ModuleResolveResult } from 'node:internal/modules/customization_hooks';
 import { defaultGetFormatWithoutErrors } from 'node:internal/modules/esm/get_format';
 import { fileURLToPath, isURL, URL } from 'node:internal/url';
+import { getOptionValue } from 'node:internal/options';
 import { setOwnProperty } from 'node:internal/util';
 import { resolveImport } from 'vela:eval';
 
-const { ArrayIsArray, ObjectKeys, SafeMap, SafeSet, StringPrototypeStartsWith } = primordials;
+const {
+  ArrayIsArray, ObjectKeys, RegExpPrototypeExec, SafeMap, SafeSet, StringPrototypeIncludes, StringPrototypeSplit,
+  StringPrototypeStartsWith, decodeURIComponent,
+} = primordials;
 
 /**
  * The URL `import(specifier)` in the file or module `parent` loads. `type` is its `type`
@@ -20,6 +24,11 @@ export function resolve(specifier: string, parent: string, type?: string, condit
   // Code from the command line is in no file: it is in the working directory.
   const from = StringPrototypeStartsWith(parent, '/') ? parent :
     StringPrototypeStartsWith(parent, 'file:') ? fileURLToPath(parent) : `${process.cwd()}/${parent}`;
+  if (StringPrototypeIncludes(specifier, '%') && (shouldBeTreatedAsRelativeOrAbsolutePath(specifier) || StringPrototypeStartsWith(specifier, 'file:'))) {
+    const path = StringPrototypeSplit(StringPrototypeSplit(specifier, '#', 1)[0], '?', 1)[0];
+    // What is not well encoded is a `URIError`, unless it has a separator, which the search refuses.
+    if (RegExpPrototypeExec(/%2F|%5C/i, path) === null) { decodeURIComponent(path); }
+  }
   const found = resolveImport(specifier, from, type, conditions);
   if (found.length === 1) {
     return found[0];
@@ -120,13 +129,47 @@ export function defaultResolve(specifier: string, context: ModuleResolveContext,
     setOwnProperty(error, 'cause', new codes.ERR_INVALID_URL(specifier));
     throw error;
   }
+  if (parsed === null && base !== undefined && !StringPrototypeStartsWith(base, 'file:') && !isPublicBuiltin(specifier)) {
+    // A package is looked for in the directories of a file.
+    throw new codes.ERR_INVALID_URL(base);
+  }
   if (conditions !== undefined && !ArrayIsArray(conditions)) {
     throw new codes.ERR_INVALID_ARG_VALUE('conditions', conditions, 'expected an array');
   }
-  // Relative to a module that is no file, it is a URL as well.
-  const wanted = relative && parsed !== null && parsed.protocol !== 'file:' ? parsed.href : specifier;
+  // Only the load refuses what is no file.
+  if (parsed !== null && parsed.protocol !== 'file:') {
+    return { __proto__: null, url: parsed.href, format: defaultGetFormatWithoutErrors(parsed) } as ModuleResolveResult;
+  }
   const from = base === undefined || !StringPrototypeStartsWith(base, 'file:') ? `${process.cwd()}/` : base;
-  const url = resolve(wanted, from, undefined, conditions === defaults ? undefined : conditions);
+  const url = resolve(specifier, from, undefined, conditions === defaults ? undefined : conditions);
   const found = new URL(url);
   return { __proto__: null, url, format: defaultGetFormatWithoutErrors(found) } as ModuleResolveResult;
+}
+
+/**
+ * `import.meta.resolve` of the module `moduleURL` (Node's initialize_import_meta.js): `find` is the
+ * loader's search. A file or directory that is not there has a URL all the same.
+ */
+export function importMetaResolve(
+  specifier: unknown, parentURL: unknown, moduleURL: string, find: (specifier: string, parent: string) => string,
+): string {
+  // The second argument counts only with the flag.
+  const parent = getOptionValue('--experimental-import-meta-resolve') ? parentURL ?? moduleURL : moduleURL;
+  try {
+    // What is no string or URL is for `defaultResolve` to refuse.
+    return find(`${specifier as string}`, parent as string);
+  } catch (error) {
+    const { code, url } = error as { code?: string; url?: string };
+    if (url && (code === 'ERR_UNSUPPORTED_DIR_IMPORT' || code === 'ERR_MODULE_NOT_FOUND')) { return url; }
+    throw error;
+  }
+}
+
+/** Stands for Node's own conditions, which the search has itself. */
+const ownConditions: readonly string[] = [];
+
+/** That, when there are no hooks. */
+export function resolveFromMeta(specifier: unknown, parentURL: unknown, moduleURL: string): string {
+  return importMetaResolve(specifier, parentURL, moduleURL, (name, parent) =>
+    defaultResolve(name, { parentURL: parent, conditions: ownConditions, importAttributes: {} }, ownConditions).url);
 }

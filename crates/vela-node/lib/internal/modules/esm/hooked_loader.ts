@@ -23,7 +23,7 @@ import {
 import { formatOfFile } from 'node:internal/modules/esm/get_format';
 import type { AsyncLoaderHooksOnLoaderHookWorker, AsyncLoaderHooksProxiedToLoaderHookWorker } from 'node:internal/modules/esm/hooks';
 import { defaultLoadSync, throwUnknownModuleFormat } from 'node:internal/modules/esm/load';
-import { defaultResolve } from 'node:internal/modules/esm/resolve';
+import { defaultResolve, importMetaResolve } from 'node:internal/modules/esm/resolve';
 import { getOptionValue } from 'node:internal/options';
 import { isURL, pathToFileURL } from 'node:internal/url';
 import { noteCode } from 'node:internal/source_map/source_map_cache';
@@ -434,15 +434,8 @@ function hooksChanged(): void {
   setHooks(loader.forRequire());
   setImportHooks({
     load: (specifier, attributes, parent) => loader.import(specifier, attributes, parent),
-    resolve(specifier, parent) {
-      try {
-        return loader.resolve(specifier, parent, noAttributes()).url;
-      } catch (error) {
-        const { code, url } = error as { code?: string; url?: string };
-        if (url && (code === 'ERR_UNSUPPORTED_DIR_IMPORT' || code === 'ERR_MODULE_NOT_FOUND')) { return url; }
-        throw error;
-      }
-    },
+    resolve: (specifier, parentURL, moduleURL) =>
+      importMetaResolve(specifier, parentURL, moduleURL, (name, parent) => loader.resolve(name, parent, noAttributes()).url),
   });
 }
 

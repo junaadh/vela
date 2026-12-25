@@ -77,7 +77,7 @@ export interface ContextifyBinding {
   /** What `import()` and `import.meta.resolve` ask while `module.registerHooks` has hooks. */
   setImportHooks(hooks: {
     load(specifier: string, attributes: Record<string, string> | undefined, parent: string): unknown;
-    resolve(specifier: string, parent: string): string;
+    resolve(specifier: unknown, parentURL: unknown, moduleURL: string): string;
   } | undefined): void;
   /** Modules that load from here on have no `import.meta.resolve`. */
   disallowMetaResolve(): void;

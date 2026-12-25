@@ -1,0 +1,83 @@
+resolve 2 true dirname,filename,main,resolve,url
+"./a" HERE/a
+"./" HERE/
+"." HERE/
+"/q" file:///q
+"fs" node:fs
+"node:fs" node:fs
+"node:nope" node:nope
+"nope" throws Error ERR_MODULE_NOT_FOUND Cannot find package 'nope' imported from HERE/import_meta_resolve.mjs undefined
+"nope/x" throws Error ERR_MODULE_NOT_FOUND Cannot find package 'nope' imported from HERE/import_meta_resolve.mjs undefined
+"@a" throws TypeError ERR_INVALID_MODULE_SPECIFIER Invalid module "@a" is not a valid package name imported from HERE/import_meta_resolve.mjs undefined
+"" throws Error ERR_MODULE_NOT_FOUND Cannot find package '' imported from HERE/import_meta_resolve.mjs undefined
+"http://a b" throws Error ERR_MODULE_NOT_FOUND Cannot find package 'http:' imported from HERE/import_meta_resolve.mjs undefined
+"http://a/../b" http://a/b
+"some://weird/protocol" some://weird/protocol
+"file:///x/../y" file:///y
+"data:text/javascript,1" data:text/javascript,1
+"#x" throws TypeError ERR_PACKAGE_IMPORT_NOT_DEFINED Package import specifier "#x" is not defined imported from HERE/import_meta_resolve.mjs undefined
+undefined throws Error ERR_MODULE_NOT_FOUND Cannot find package 'undefined' imported from HERE/import_meta_resolve.mjs undefined
+5 throws Error ERR_MODULE_NOT_FOUND Cannot find package '5' imported from HERE/import_meta_resolve.mjs undefined
+"./a%2fb" throws TypeError ERR_INVALID_MODULE_SPECIFIER Invalid module "HERE/a%2fb" must not include encoded "/" or "\" characters imported from HERE/import_meta_resolve.mjs undefined
+"./%" throws URIError undefined URI malformed undefined
+"./é ü" HERE/%C3%A9%20%C3%BC
+"./x?y#z" HERE/x?y#z
+" ./a" throws Error ERR_MODULE_NOT_FOUND Cannot find package ' .' imported from HERE/import_meta_resolve.mjs undefined
+nothing throws Error ERR_MODULE_NOT_FOUND Cannot find package 'undefined' imported from HERE/import_meta_resolve.mjs undefined
+symbol throws TypeError undefined Cannot convert a Symbol value to a string undefined
+object HERE/o
+URL http://example.com/
+data: fs node:fs
+data: nope throws TypeError ERR_UNSUPPORTED_RESOLVE_REQUEST Failed to resolve module specifier "nope" from "data:text/javascript,export default import.meta.resolve": Invalid relative URL or base scheme is not hierarchical. undefined
+data: ./relative throws TypeError ERR_UNSUPPORTED_RESOLVE_REQUEST Failed to resolve module specifier "./relative" from "data:text/javascript,export default import.meta.resolve": Invalid relative URL or base scheme is not hierarchical. undefined
+data: http://a/b http://a/b
+import ./% URIError undefined URI malformed
+import ./%zz.mjs?% URIError undefined URI malformed
+import file:///% URIError undefined URI malformed
+import some://x Error ERR_UNSUPPORTED_ESM_URL_SCHEME Only URLs with a scheme in: file, data, and node are supported by the default ESM loader. Received protocol 'some:'
+import http://a/b Error ERR_UNSUPPORTED_ESM_URL_SCHEME Only URLs with a scheme in: file and data are supported by the default ESM loader. Received protocol 'http:'
+hook http://a/b http://a/b null
+import http://a/b Error ERR_UNSUPPORTED_ESM_URL_SCHEME Only URLs with a scheme in: file and data are supported by the default ESM loader. Received protocol 'http:'
+hook http://a/b http://a/b null
+hooked http://a/b http://a/b
+hook some://x some://x null
+import some://x Error ERR_UNSUPPORTED_ESM_URL_SCHEME Only URLs with a scheme in: file, data, and node are supported by the default ESM loader. Received protocol 'some:'
+hook some://x some://x null
+hooked some://x some://x
+import ./% URIError undefined URI malformed
+hooked ./% throws URIError undefined URI malformed undefined
+from file:///elsewhere/x.mjs HERE/a
+from "file:///elsewhere/y/" HERE/a
+from http://example.com/a/b HERE/a
+from undefined HERE/a
+from null HERE/a
+from no url HERE/a
+from [] HERE/a
+from {} HERE/a
+from 0 HERE/a
+from true HERE/a
+from Symbol(p) HERE/a
+package from throws Error ERR_MODULE_NOT_FOUND Cannot find package 'nope' imported from HERE/import_meta_resolve.mjs undefined
+"nope" from http://example.com/b.js throws Error ERR_MODULE_NOT_FOUND Cannot find package 'nope' imported from HERE/import_meta_resolve.mjs undefined
+"" from some://x/y throws Error ERR_MODULE_NOT_FOUND Cannot find package '' imported from HERE/import_meta_resolve.mjs undefined
+"#a" from http://example.com/b.js throws TypeError ERR_PACKAGE_IMPORT_NOT_DEFINED Package import specifier "#a" is not defined imported from HERE/import_meta_resolve.mjs undefined
+"fs" from http://example.com/b.js node:fs
+"nope" from  throws Error ERR_MODULE_NOT_FOUND Cannot find package 'nope' imported from HERE/import_meta_resolve.mjs undefined
+from file:///elsewhere/x.mjs file:///elsewhere/a
+from "file:///elsewhere/y/" file:///elsewhere/y/a
+from http://example.com/a/b http://example.com/a/a
+from undefined HERE/a
+from null HERE/a
+from no url throws TypeError ERR_UNSUPPORTED_RESOLVE_REQUEST Failed to resolve module specifier "./a" from "no url": Invalid relative URL or base scheme is not hierarchical. undefined
+from [] throws TypeError ERR_INVALID_ARG_TYPE The "parentURL" argument must be of type string or an instance of URL. Received an instance of Array undefined
+from {} throws TypeError ERR_INVALID_ARG_TYPE The "parentURL" argument must be of type string or an instance of URL. Received an instance of Object undefined
+from 0 throws TypeError ERR_INVALID_ARG_TYPE The "parentURL" argument must be of type string or an instance of URL. Received type number (0) undefined
+from true throws TypeError ERR_INVALID_ARG_TYPE The "parentURL" argument must be of type string or an instance of URL. Received type boolean (true) undefined
+from Symbol(p) throws TypeError ERR_INVALID_ARG_TYPE The "parentURL" argument must be of type string or an instance of URL. Received type symbol (Symbol(p)) undefined
+package from throws Error ERR_MODULE_NOT_FOUND Cannot find package 'nope' imported from /elsewhere/x.mjs undefined
+"nope" from http://example.com/b.js throws TypeError ERR_INVALID_URL Invalid URL undefined
+"" from some://x/y throws TypeError ERR_INVALID_URL Invalid URL undefined
+"#a" from http://example.com/b.js throws TypeError ERR_INVALID_URL Invalid URL undefined
+"fs" from http://example.com/b.js node:fs
+"nope" from  throws TypeError ERR_INVALID_URL Invalid URL undefined
+ 

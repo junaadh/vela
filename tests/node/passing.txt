@@ -37,6 +37,8 @@ test/es-module/test-esm-import-attributes-2.mjs
 test/es-module/test-esm-import-attributes-3.mjs
 test/es-module/test-esm-import-json-named-export.mjs
 test/es-module/test-esm-import-meta-main.mjs
+test/es-module/test-esm-import-meta-resolve-hooks.mjs
+test/es-module/test-esm-import-meta-resolve.mjs
 test/es-module/test-esm-import-meta.mjs
 test/es-module/test-esm-import-text-disabled.mjs
 test/es-module/test-esm-imports.mjs
@@ -66,6 +68,7 @@ test/es-module/test-esm-named-exports.mjs
 test/es-module/test-esm-namespace.mjs
 test/es-module/test-esm-no-addons.mjs
 test/es-module/test-esm-non-js.mjs
+test/es-module/test-esm-nowarn-exports.mjs
 test/es-module/test-esm-path-posix.mjs
 test/es-module/test-esm-path-win32.mjs
 test/es-module/test-esm-pkgname.mjs

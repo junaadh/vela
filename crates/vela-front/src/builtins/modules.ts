@@ -547,7 +547,7 @@ const importModule = (load: () => ModuleJob, source = false): unknown => {
 // and what `import.meta.resolve` gives. `parent`: a file's path or a module's URL.
 interface ImportHooks {
   load(specifier: string, attributes: Properties | undefined, parent: string): ModuleJob;
-  resolve(specifier: string, parent: string): string;
+  resolve(specifier: unknown, parentURL: unknown, moduleURL: string): string;
 }
 let importHooks: ImportHooks | undefined;
 // Not on the thread of `module.register`'s hooks, whose answers are promises.
@@ -694,18 +694,23 @@ const makeImportMeta = (
     meta.main = main;
   }
   if ((has & 1) !== 0 && metaResolves) {
-    meta.resolve = (specifier: unknown): string => resolveModuleUrl(stringOf(specifier), url, resolved, filename);
+    meta.resolve = function resolve(specifier: unknown, parentURL: unknown): string {
+      if (importHooks !== undefined) {
+        return importHooks.resolve(specifier, parentURL, url);
+      }
+      const host = globalObject.__velaResolveFromMeta;
+      return typeof host === "function"
+        ? host(specifier, parentURL, url) as string
+        : resolveModuleUrl(stringOf(specifier), url, resolved, filename);
+    };
   }
   meta.url = url;
   return meta;
 };
 
-// `import.meta.resolve(specifier)`: a URL as is, a path against the module's URL
+// `import.meta.resolve(specifier)` without Node's library: a URL as is, a path against the module's URL
 // (whether or not the file exists, as in Node), a bare name as the loader resolved it.
 function resolveModuleUrl(specifier: string, base: string, resolved: Record<string, string>, filename: string): string {
-  if (importHooks !== undefined) {
-    return importHooks.resolve(specifier, base);
-  }
   if (Object.prototype.hasOwnProperty.call(resolved, specifier)) {
     return resolved[specifier];
   }

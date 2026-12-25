@@ -199,6 +199,7 @@ switches! {
     allow_openssl_store, no_allow_openssl_store, "allow-openssl-store", "Let a program under --permission load keys from stores.", false;
     allow_wasi, no_allow_wasi, "allow-wasi", "Let a program under --permission use WASI.", false;
     allow_worker, no_allow_worker, "allow-worker", "Let a program under --permission start workers.", false;
+    experimental_import_meta_resolve, no_experimental_import_meta_resolve, "experimental-import-meta-resolve", "Let import.meta.resolve take the URL to start from as its second argument.", false;
     experimental_wasm_modules, no_experimental_wasm_modules, "experimental-wasm-modules", "Import WebAssembly files as modules: always on.", true;
     jitless, no_jitless, "jitless", "Make no machine code: there is no WebAssembly. JavaScript runs without it in any case.", false;
     experimental_websocket, no_experimental_websocket, "experimental-websocket", "Provide the WebSocket global.", true;

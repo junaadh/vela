@@ -2973,3 +2973,10 @@ fn a_worker_that_does_not_compile_tells_its_parent() {
 fn wasm_files_are_modules() {
     file_agrees("wasm_modules/main.mjs", include_str!("fixtures/wasm_modules.txt"));
 }
+
+/// `import.meta.resolve`, with and without the flag for its second argument. The expected output
+/// is Node's.
+#[test]
+fn import_meta_resolve_is_nodes() {
+    file_agrees("import_meta_resolve.mjs", include_str!("fixtures/import_meta_resolve.txt"));
+}

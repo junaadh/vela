@@ -1225,6 +1225,12 @@ ObjectDefineProperty(globalThis, '__velaResolveImport', {
   },
   configurable: true,
 });
+ObjectDefineProperty(globalThis, '__velaResolveFromMeta', {
+  __proto__: null,
+  value: (specifier: unknown, parentURL: unknown, moduleURL: string): string =>
+    (require('node:internal/modules/esm/resolve') as typeof import('node:internal/modules/esm/resolve')).resolveFromMeta(specifier, parentURL, moduleURL),
+  configurable: true,
+});
 ObjectDefineProperty(globalThis, '__velaEvalCode', {
   __proto__: null,
   value: hostEvalCode,
