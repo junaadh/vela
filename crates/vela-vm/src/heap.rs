@@ -1248,7 +1248,7 @@ pub(crate) struct Heap {
     /// A computed key's units, kept for its capacity.
     key: Vec<u16>,
     /// Reusable scratch buffers for `Heap::json_plain` and `Vm::json_stringify_replacer`.
-    pub(crate) json_buffers: json::JsonBuffers,
+    pub(crate) json_buffers: Option<Box<json::JsonBuffers>>,
     layouts: serialize::Layouts,
     /// The last one-byte string a pattern ran on, as bits, and its units widened for the
     /// pattern engine: a loop over one string's matches widens it once. Until the next
@@ -1513,7 +1513,7 @@ impl Heap {
         self.failed = None;
         self.proto_indices = false;
         self.key_atoms.clear();
-        self.json_buffers.clear();
+        self.json_buffers = None;
         self.layouts.clear();
         self.handles.clear();
         self.lapsed.1.clear();

@@ -480,18 +480,6 @@ impl Heap {
         replacer: Val,
         space: Val,
     ) -> Result<Option<Val>, RunError> {
-        if let V::Object(index) = value.unpack()
-            && let Some(rec) = self.objects.get(index)
-            && self.shapes.property(rec.shape, TO_JSON).is_some()
-        {
-            return Ok(None);
-        }
-        let dates = self.intrinsics[super::DATE_GUARD];
-        let time = self.intrinsics[super::DATE_VALUE];
-        if dates == Val::UNDEFINED || time == Val::UNDEFINED {
-            return Ok(None);
-        }
-        let (dates, time) = (self.untouched(dates), self.key(pool, time)?);
         let (V::Object(object), V::Object(array)) = (
             self.intrinsics[super::OBJECT_PROTO].unpack(),
             self.intrinsics[super::ARRAY_PROTO].unpack(),
@@ -499,13 +487,18 @@ impl Heap {
             return Ok(None);
         };
         let prototype = self.object(object)?.shape;
-        for (index, parent) in [(object, shape::NO_PROTO), (array, object)] {
-            let shape = self.object(index)?.shape;
-            if self.shapes.proto(shape) != parent || self.shapes.slot(shape, TO_JSON).is_some() {
-                return Ok(None);
+        // That neither has a `toJSON` is so for as long as they keep their structures.
+        let prototypes = Some((object, prototype, array, self.object(array)?.shape));
+        if self.json_buffers.as_ref().is_none_or(|bufs| bufs.prototypes != prototypes) {
+            for (index, parent) in [(object, shape::NO_PROTO), (array, object)] {
+                let shape = self.object(index)?.shape;
+                if self.shapes.proto(shape) != parent || self.shapes.slot(shape, TO_JSON).is_some() {
+                    return Ok(None);
+                }
             }
         }
-        let mut bufs = std::mem::take(&mut self.json_buffers);
+        let mut bufs = self.json_buffers.take().unwrap_or_default();
+        bufs.prototypes = prototypes;
         if let V::Array(index) = replacer.unpack() {
             bufs.has_list = true;
             let len = self.elements(index).len();
@@ -515,7 +508,7 @@ impl Heap {
                     Ok(atom) => atom,
                     Err(error) => {
                         bufs.reset();
-                        self.json_buffers = bufs;
+                        self.json_buffers = Some(bufs);
                         return Err(error);
                     }
                 };
@@ -534,8 +527,6 @@ impl Heap {
             most: super::MAX_STR_LEN.min(self.buffers.most),
             heap: self,
             pool,
-            dates,
-            time,
             bufs: &mut bufs,
         };
         let ok = writer.value(value).is_some();
@@ -545,7 +536,7 @@ impl Heap {
             Ok(None)
         };
         bufs.reset();
-        self.json_buffers = bufs;
+        self.json_buffers = Some(bufs);
         result
     }
 
@@ -703,6 +694,9 @@ const MAX_RETAINED: usize = 64 * 1024;
 /// Reusable scratch buffers for [`Heap::json_plain`] and [`crate::Vm::json_stringify_replacer`].
 #[derive(Default)]
 pub(crate) struct JsonBuffers {
+    /// `Object.prototype` and `Array.prototype`, each with the structure it had when it was
+    /// found to have no `toJSON`.
+    prototypes: Option<(u32, u32, u32, u32)>,
     /// The objects and arrays `Writer` is inside.
     stack: Vec<Val>,
     /// By structure, which of `keys` are its, in order. Kept between calls, as a
@@ -721,18 +715,6 @@ pub(crate) struct JsonBuffers {
 }
 
 impl JsonBuffers {
-    pub(super) fn clear(&mut self) {
-        self.stack.clear();
-        self.layouts.clear();
-        self.keys.clear();
-        self.names = Out::Narrow(Vec::new());
-        self.out = Out::Narrow(Vec::new());
-        self.gap = Out::Narrow(Vec::new());
-        self.list_keys.clear();
-        self.list_names = Out::Narrow(Vec::new());
-        self.has_list = false;
-    }
-
     /// Ends a call.
     pub(crate) fn reset(&mut self) {
         self.stack.clear();
@@ -974,10 +956,6 @@ struct Listed {
 struct Writer<'a> {
     heap: &'a Heap,
     pool: Pool<'a>,
-    /// `Date.prototype`, if its methods are the original ones.
-    dates: Option<u32>,
-    /// The atom a `Date` has its time value under.
-    time: u32,
     /// The most units the text may have.
     most: usize,
     bufs: &'a mut JsonBuffers,
@@ -1050,24 +1028,12 @@ impl Writer<'_> {
                 let rec = heap.objects.get(index)?;
                 let start = rec.start as usize;
                 let proto = heap.shapes.proto(rec.shape);
-                if self.dates == Some(proto) {
-                    let [(atom, _)] = heap.shapes.properties(rec.shape)[..] else {
-                        return None;
-                    };
-                    let time = heap.slots.data[start].as_num().filter(|_| atom == self.time)?;
-                    if time.is_finite() {
-                        self.bufs.out.byte(b'"');
-                        self.bufs.out.bytes(super::date::iso_text(time).as_bytes());
-                        self.bufs.out.byte(b'"');
-                    } else {
-                        self.bufs.out.bytes(b"null");
-                    }
-                    return Some(());
+                if proto != shape::NO_PROTO && Val::object(proto) != heap.intrinsics[super::OBJECT_PROTO] {
+                    return self.date(rec.shape, start, proto);
                 }
                 if rec.is_proxy()
                     || rec.is_host()
                     || rec.is_class()
-                    || (proto != shape::NO_PROTO && Val::object(proto) != heap.intrinsics[super::OBJECT_PROTO])
                     || self.bufs.stack.contains(&value)
                 {
                     return None;
@@ -1118,6 +1084,27 @@ impl Writer<'_> {
                 self.bufs.out.byte(b'}');
             }
             _ => return None,
+        }
+        Some(())
+    }
+
+    /// Writes the `Date` of structure `shape` with its properties at `start`. `None` when it is
+    /// something else, or the methods of `Date.prototype` are not the original ones.
+    fn date(&mut self, shape: u32, start: usize, proto: u32) -> Option<()> {
+        let heap = self.heap;
+        if heap.untouched(heap.intrinsics[super::DATE_GUARD]) != Some(proto) {
+            return None;
+        }
+        let [(atom, _)] = heap.shapes.properties(shape)[..] else {
+            return None;
+        };
+        let time = heap.slots.data[start].as_num().filter(|_| heap.intrinsic_symbol_atom(super::DATE_VALUE) == Some(atom))?;
+        if time.is_finite() {
+            self.bufs.out.byte(b'"');
+            self.bufs.out.bytes(super::date::iso_text(time).as_bytes());
+            self.bufs.out.byte(b'"');
+        } else {
+            self.bufs.out.bytes(b"null");
         }
         Some(())
     }

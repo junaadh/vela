@@ -4171,7 +4171,7 @@ impl Vm {
         let val_slot = top + argc + 4;
         let call_base = top + argc + 5;
 
-        let mut bufs = std::mem::take(&mut self.heap.json_buffers);
+        let mut bufs = self.heap.json_buffers.take().unwrap_or_default();
         bufs.init_space(&self.heap, pool, space);
 
         // A frame for `JSON.stringify` itself, called from `fault_pc`, for traces.
@@ -4251,7 +4251,7 @@ impl Vm {
             Err(error) => Err(error),
         };
         bufs.reset();
-        self.heap.json_buffers = bufs;
+        self.heap.json_buffers = Some(bufs);
         result
     }
 

@@ -1569,6 +1569,12 @@ fn paths_normalize_as_in_node() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/path_normalize.txt"), "{output:?}");
 }
 
+/// `JSON.stringify` of dates, whose methods may be replaced. The expected output is Node's.
+#[test]
+fn dates_are_written_as_json() {
+    fixture_agrees("json_dates", include_str!("fixtures/json_dates.txt"));
+}
+
 /// `path.relative` between paths of every kind: Node's output.
 #[test]
 fn relative_paths_are_those_of_node() {
