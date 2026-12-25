@@ -101,6 +101,17 @@ impl crate::lint::repl::EvalLoader {
     pub fn has_module(&self, url: &str) -> bool {
         self.modules().get(&key(url)).is_some_and(|module| module.linked)
     }
+
+    /// The names an ES module can import from the CommonJS file at `path`, and from those it
+    /// re-exports.
+    pub fn commonjs_names(&self, path: &str) -> Vec<String> {
+        let (mut seen, mut names) = Default::default();
+        let directory = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("/"));
+        crate::deferred_names(self.config(), self.files(), Default::default(), path, directory, &mut seen, &mut names);
+        let mut known = std::collections::HashSet::new();
+        names.retain(|name| known.insert(name.clone()));
+        names
+    }
 }
 
 impl Compiler<'_> {

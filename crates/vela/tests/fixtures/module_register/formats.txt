@@ -1,0 +1,8 @@
+w RangeError ERR_UNKNOWN_MODULE_FORMAT Unknown module format: wasmy for URL file:///b.mjs?w object undefined
+n TypeError ERR_INVALID_RETURN_PROPERTY_VALUE Expected a string, an ArrayBuffer, or a TypedArray to be returned for the "source" from the "data:text/javascript,export%20async%20function%20load(u%2C%20c%2C%20n)%20%7B%20if%20(u.endsWith(%22%3Fw%22))%20return%20%7B%20format%3A%20%22wasmy%22%2C%20source%3A%20%22%22%2C%20shortCircuit%3A%20true%20%7D%3B%20if%20(u.endsWith(%22%3Fn%22))%20return%20%7B%20format%3A%20%22module%22%2C%20source%3A%205%2C%20shortCircuit%3A%20true%20%7D%3B%20if%20(u.endsWith(%22%3Fs%22))%20return%20%7B%20format%3A%20%22module%22%2C%20source%3A%20%22let%20a%20%3D%20%3B%22%2C%20shortCircuit%3A%20true%20%7D%3B%20if%20(u.endsWith(%22%3Fj%22))%20return%20%7B%20format%3A%20%22json%22%2C%20source%3A%20%22%7B%5C%22a%5C%22%3A1%7D%22%2C%20shortCircuit%3A%20true%20%7D%3B%20if%20(u.endsWith(%22%3Ft%22))%20throw%205%3B%20if%20(u.endsWith(%22%3Fo%22))%20throw%20%7B%20odd%3A%201%20%7D%3B%20return%20n(u%2C%20c)%3B%20%7D 'load'" hook but got type number (5). object undefined
+s SyntaxError undefined Unexpected token ';' object undefined
+j { default: { a: 1 } }
+t undefined undefined undefined number undefined
+o undefined undefined undefined object 1
+{ default: { b: 2 } }
+exit 3

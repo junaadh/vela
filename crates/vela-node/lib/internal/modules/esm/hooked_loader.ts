@@ -1,9 +1,11 @@
 // What of Node.js v26.12.1's lib/internal/modules/esm/loader.js, module_job.js and translators.js
-// (MIT: see crates/vela-node/LICENSE) `module.registerHooks` and preloads need. Without hooks
+// (MIT: see crates/vela-node/LICENSE) `module.registerHooks`, `module.register` and preloads need. Without hooks
 // Vela's compiler and its runtime loader walk the modules. With hooks the graph of an `import`
 // is walked here, in Node's order, and the compiler is given every module's source and what its
 // imports resolved to.
 
+import { told } from 'node:internal/channel';
+import { TextDecoder } from 'node:internal/encoding';
 import { codes } from 'node:internal/errors';
 import { type Hooks, importedMain, setHooks } from 'node:internal/modules/cjs/loader';
 import {
@@ -13,19 +15,23 @@ import {
   loadWithHooks,
   type ModuleLoadResult,
   type ModuleResolveResult,
+  type ModuleSource,
   resolveWithHooks,
   validateLoadSloppy,
   validateLoadStrict,
 } from 'node:internal/modules/customization_hooks';
 import { formatOfFile } from 'node:internal/modules/esm/get_format';
+import type { AsyncLoaderHooksOnLoaderHookWorker, AsyncLoaderHooksProxiedToLoaderHookWorker } from 'node:internal/modules/esm/hooks';
 import { defaultLoadSync, throwUnknownModuleFormat } from 'node:internal/modules/esm/load';
 import { defaultResolve } from 'node:internal/modules/esm/resolve';
 import { getOptionValue } from 'node:internal/options';
-import { pathToFileURL } from 'node:internal/url';
+import { isURL, pathToFileURL } from 'node:internal/url';
+import { noteCode } from 'node:internal/source_map/source_map_cache';
+import { getDeprecationWarningEmitter } from 'node:internal/util';
 import { readFileSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
-import { isAbsolute } from 'node:path';
-import { evalCode, evalHooked, hasModule, moduleRequests } from 'vela:eval';
+import { extname, isAbsolute, join } from 'node:path';
+import { commonjsNames, evalCode, evalHooked, hasModule, moduleRequests } from 'vela:eval';
 
 const {
   ArrayIsArray,
@@ -38,7 +44,7 @@ const {
   StringPrototypeEndsWith,
   StringPrototypeStartsWith,
 } = primordials;
-const { importJob, isModuleLinked, moduleJob, setImportHooks } = internalBinding('contextify');
+const { importFrom, importJob, isModuleLinked, moduleJob, setImportHooks } = internalBinding('contextify');
 const { decorateErrorStack } = internalBinding('util');
 
 function noAttributes(): ImportAttributes {
@@ -60,12 +66,65 @@ interface LinkedModule {
 }
 type Graph = InstanceType<typeof SafeMap<string, LinkedModule>>;
 
+/**
+ * A walk of the graph, which yields what the hooks answer and goes on with it. On the worker of
+ * `module.register` those are promises; the program's own thread has the answers at once.
+ */
+type Walk<Result> = Generator<unknown, Result, unknown>;
+
+function walkNow<Result>(walk: Walk<Result>): Result {
+  let step = walk.next();
+  while (!step.done) { step = walk.next(step.value); }
+  return step.value;
+}
+
+async function walkAwaiting<Result>(walk: Walk<Result>): Promise<Result> {
+  let step = walk.next();
+  while (!step.done) {
+    let answer: unknown;
+    try {
+      answer = await step.value;
+    } catch (error) {
+      step = walk.throw(error);
+      continue;
+    }
+    step = walk.next(answer);
+  }
+  return step.value;
+}
+
+/** A CommonJS module without a source: `require`'s loader runs the file, with what the program changed in it. */
+function commonjsFacade(url: string): Pick<LinkedModule, 'format' | 'source' | 'imports'> {
+  const filename = convertURLToCJSFilename(url);
+  const names = commonjsNames(filename);
+  let source = `import M from 'node:module'; const m = M._load(${JSONStringify(filename)}, undefined, false); ` +
+    'const own = (name) => { try { return Object.hasOwn(m, name) ? m[name] : undefined; } catch {} }; ' +
+    'export { m as default, m as "module.exports" };';
+  for (let i = 0; i < names.length; i++) {
+    if (names[i] === 'default' || names[i] === 'module.exports') { continue; }
+    const name = JSONStringify(names[i]);
+    source += ` const $${i} = own(${name}); export { $${i} as ${name} };`;
+  }
+  return { format: 'module', source, imports: ['node:module', 'node:module'] };
+}
+
 /** The loads of `import` and `require` while there are hooks. */
 class HookedLoader {
   readonly #conditions: readonly string[];
   readonly #requireConditions: readonly string[];
   /** What was loaded so far, by URL: a module is loaded once. */
   readonly #loaded = new SafeSet<string>();
+  /** The CommonJS modules, by file, whose source hooks of `module.register` gave: those are asked
+   * for what they `require` too. */
+  readonly #customized = new SafeSet<string>();
+  /** The files `require`'s loader is to run for an `import` that has asked the hooks. */
+  readonly #asked = new SafeSet<string>();
+  /** The files those did `require`. */
+  readonly #wanted = new SafeSet<string>();
+  /** The hooks of `module.register`, when this is the program's thread. */
+  asked: AsyncLoaderHooksProxiedToLoaderHookWorker | undefined;
+  /** The same when it is their worker's. */
+  own: AsyncLoaderHooksOnLoaderHookWorker | undefined;
 
   constructor() {
     const user = getOptionValue('--conditions') as string[];
@@ -75,9 +134,35 @@ class HookedLoader {
     this.#requireConditions = ObjectFreeze(['require', 'node', ...addons, ...user, ...sync]);
   }
 
+  get conditions(): readonly string[] {
+    return this.#conditions;
+  }
+
   resolve(specifier: string, parentURL: string | undefined, attributes: ImportAttributes): ModuleResolveResult {
-    return resolveWithHooks(specifier, parentURL, attributes, this.#conditions,
-                            (name, context) => defaultResolve(name, context, this.#conditions));
+    return resolveWithHooks(specifier, parentURL, attributes, this.#conditions, (name, context) =>
+      (this.asked === undefined ? defaultResolve(name, context, this.#conditions) :
+        this.asked.resolveSync(name, context.parentURL, context.importAttributes)));
+  }
+
+  #load(url: string, format: string | null | undefined, attributes: ImportAttributes): ModuleLoadResult {
+    return loadWithHooks(url, format, attributes, this.#conditions, (from, context) => {
+      if (this.asked === undefined) { return defaultLoadSync(from, context); }
+      const { format, importAttributes } = context;
+      const result = this.asked.loadSync(from, { format, importAttributes });
+      if (result.source != null && (result.format === 'commonjs' || result.format === 'commonjs-typescript')) {
+        this.#customized.add(convertURLToCJSFilename(url));
+      }
+      return result;
+    }, validateLoadSloppy);
+  }
+
+  /** Whether hooks of `module.register` answer here. */
+  get #registered(): boolean {
+    return this.asked !== undefined || this.own !== undefined;
+  }
+
+  #asksFor(parentURL: string | undefined): boolean {
+    return this.#customized.size > 0 && parentURL !== undefined && this.#customized.has(convertURLToCJSFilename(parentURL));
   }
 
   #has(url: string): boolean {
@@ -85,63 +170,81 @@ class HookedLoader {
   }
 
   /** Loads the module at `url` and, depth first, what it imports, unless it is there. */
-  #link(url: string, format: string | null | undefined, attributes: ImportAttributes, graph: Graph): void {
-    if (this.#has(url)) { return; }
-    const result = loadWithHooks(url, format, attributes, this.#conditions, defaultLoadSync, validateLoadSloppy);
+  *#link(url: string, format: string | null | undefined, attributes: ImportAttributes, graph: Graph): Walk<void> {
+    if (graph.has(url) || this.#has(url)) { return; }
+    const result = (yield this.own === undefined ? this.#load(url, format, attributes) :
+      this.own.load(url, { format, importAttributes: attributes })) as ModuleLoadResult;
     if (result.format === 'builtin') {
       if (!isBuiltin(url)) { throw new codes.ERR_UNKNOWN_BUILTIN_MODULE(url); }
       this.#loaded.add(url);
       return;
     }
-    this.#add(url, result, graph);
+    yield* this.#add(url, result, graph);
   }
 
-  #add(url: string, result: ModuleLoadResult, graph: Graph): void {
+  *#add(url: string, result: ModuleLoadResult, graph: Graph): Walk<void> {
     const { format } = result;
     if (format == null || !isCompiled(format)) { throwUnknownModuleFormat(url, format); }
+    if (result.source == null && this.#registered) {
+      graph.set(url, { url, ...commonjsFacade(url) });
+      this.#asked.add(convertURLToCJSFilename(url));
+      return;
+    }
     // A CommonJS module without a source is one the file has.
-    const source = result.source == null ? readFileSync(convertURLToCJSFilename(url), 'utf8') as string : `${result.source}`;
+    const source = result.source == null ? readFileSync(convertURLToCJSFilename(url), 'utf8') as string : textOf(result.source);
     const imports: string[] = [];
-    this.#loaded.add(url);
     graph.set(url, { url, format, source, imports });
     const requests = moduleRequests(url, format, source);
     if (requests === undefined) { return; }
     for (let i = 0; i < requests.length; i += 2) {
       const attributes = noAttributes();
       if (requests[i + 1] !== '') { attributes.type = requests[i + 1]; }
-      const found = this.resolve(requests[i], url, attributes);
+      const found = (yield this.own === undefined ? this.resolve(requests[i], url, attributes) :
+        this.own.resolve(requests[i], url, attributes)) as ModuleResolveResult;
       ArrayPrototypePush(imports, requests[i], found.url);
-      this.#link(found.url, found.format, found.importAttributes ?? attributes, graph);
+      yield* this.#link(found.url, found.format, found.importAttributes ?? attributes, graph);
     }
   }
 
-  /** Runs `code`, which asks for a module that `walk` loads. `name`: what the compiler knows it by. */
-  #evaluate(code: string, name: string, walk: (graph: Graph) => void): unknown {
-    const graph: Graph = new SafeMap();
-    try {
-      walk(graph);
-      const given: string[] = [];
-      for (const { 1: module } of graph) {
-        ArrayPrototypePush(given, module.url, module.format, module.source, `${module.imports.length / 2}`);
-        for (let i = 0; i < module.imports.length; i++) { ArrayPrototypePush(given, module.imports[i]); }
-      }
-      return evalHooked(code, name, given);
-    } catch (error) {
-      // What did not compile is not there: another `import` starts again.
-      for (const { 0: url } of graph) { this.#loaded.delete(url); }
-      throw error;
+  /** Runs `code`, which asks for a module of `graph`. `name`: what the compiler knows it by. */
+  #evaluate(code: string, name: string, graph: Graph): unknown {
+    const given: string[] = [];
+    const urls: string[] = [];
+    for (const { 1: module } of graph) {
+      // Another `import` was faster while this one waited for hooks.
+      if (this.#has(module.url)) { continue; }
+      ArrayPrototypePush(urls, module.url);
+      noteCode(module.url, module.source);
+      ArrayPrototypePush(given, module.url, module.format, module.source, `${module.imports.length / 2}`);
+      for (let i = 0; i < module.imports.length; i++) { ArrayPrototypePush(given, module.imports[i]); }
     }
+    const job = evalHooked(code, name, given);
+    for (let i = 0; i < urls.length; i++) { this.#loaded.add(urls[i]); }
+    return job;
+  }
+
+  *#import(specifier: string, attributes: ImportAttributes | undefined, parent: string): Walk<unknown> {
+    const wanted = attributes ?? noAttributes();
+    const parentURL = isAbsolute(parent) ? pathToFileURL(parent).href : parent;
+    const { url, format, importAttributes } = (yield this.own === undefined ? this.resolve(specifier, parentURL, wanted) :
+      this.own.resolve(specifier, parentURL, wanted)) as ModuleResolveResult;
+    const graph: Graph = new SafeMap();
+    if (moduleJob(url) === undefined) { yield* this.#link(url, format, importAttributes ?? wanted, graph); }
+    return moduleJob(url) ?? this.#evaluate(`import(${JSONStringify(url)})`, '<import>.mjs', graph);
   }
 
   /** The job of `import(specifier)` in `parent`, a file or a module's URL. */
   import(specifier: string, attributes: ImportAttributes | undefined, parent: string): unknown {
-    const wanted = attributes ?? noAttributes();
-    const parentURL = isAbsolute(parent) ? pathToFileURL(parent).href : parent;
-    const { url, format, importAttributes } = this.resolve(specifier, parentURL, wanted);
-    const known = moduleJob(url);
-    if (known !== undefined) { return known; }
-    return this.#evaluate(`import(${JSONStringify(url)})`, '<import>.mjs',
-                          (graph) => this.#link(url, format, importAttributes ?? wanted, graph));
+    const walk = this.#import(specifier, attributes, parent);
+    if (this.own !== undefined) { return walkAwaiting(walk); }
+    try {
+      return walkNow(walk);
+    } catch (error) {
+      if ((error as { code?: unknown } | null | undefined)?.code === 'ERR_ASYNC_LOADER_REQUEST_NEVER_SETTLED') {
+        return new Promise(() => {});
+      }
+      throw error;
+    }
   }
 
   /** Imports the main file. A CommonJS one is run with `require`'s hooks, as Node does. */
@@ -149,30 +252,45 @@ class HookedLoader {
     const attributes = noAttributes();
     const found = this.resolve(pathToFileURL(filename).href, undefined, attributes);
     const { url } = found;
-    const result = loadWithHooks(url, found.format, found.importAttributes ?? attributes, this.#conditions,
-                                 defaultLoadSync, validateLoadSloppy);
+    const result = this.#load(url, found.format, found.importAttributes ?? attributes);
     const { format, source } = result;
     if (format === 'commonjs' || format === 'commonjs-typescript') {
-      return importedMain(convertURLToCJSFilename(url), { url, format, source: source == null ? undefined : `${source}` });
+      return importedMain(convertURLToCJSFilename(url), { url, format, source: source == null ? undefined : textOf(source) });
     }
-    return importMainJob(() => this.#evaluate(`import(${JSONStringify(url)})`, '<entry>.mjs', (graph) => this.#add(url, result, graph)));
+    return importMainJob(() => {
+      const graph: Graph = new SafeMap();
+      walkNow(this.#add(url, result, graph));
+      return this.#evaluate(`import(${JSONStringify(url)})`, '<entry>.mjs', graph);
+    });
   }
 
   /** What `require` gives for an ES module with this source. */
   require(given: string, format: string, source: string): unknown {
     // By its file name, as Node does, whatever URL hooks gave it.
     const url = StringPrototypeStartsWith(given, 'file:') ? given : pathToFileURL(given).href;
-    return this.#evaluate(`import * as ns from ${JSONStringify(url)}; ns;`, '<require-esm>.mjs',
-                          (graph) => {
-                            if (!this.#has(url)) { this.#add(url, { format, source }, graph); }
-                          });
+    const graph: Graph = new SafeMap();
+    if (!this.#has(url)) { walkNow(this.#add(url, { format, source }, graph)); }
+    return this.#evaluate(`import * as ns from ${JSONStringify(url)}; ns;`, '<require-esm>.mjs', graph);
   }
 
   /** The hooks as the CommonJS loader asks them. */
   forRequire(): Hooks {
     const conditions = this.#requireConditions;
     return {
-      resolve(request, parentURL, resolve) {
+      resolve: (request, parentURL, resolve) => {
+        if (parentURL === undefined && this.#asked.has(request)) {
+          return { url: convertCJSFilenameToURL(request), format: undefined, filename: request };
+        }
+        if (this.#asksFor(parentURL)) {
+          // Node's `require` in a module whose source hooks of `module.register` gave.
+          const { filename, url: known } = resolve(request, undefined);
+          const attributes = noAttributes();
+          if (known === undefined && extname(filename) === '.json') { attributes.type = 'json'; }
+          const { url, format } = this.resolve(known ?? convertCJSFilenameToURL(filename), parentURL, attributes);
+          const found = convertURLToCJSFilename(url);
+          this.#wanted.add(found);
+          return { url, format, filename: found };
+        }
         const { url, format } = resolveWithHooks(request, parentURL, undefined, conditions, (name, context) => {
           if (context.conditions !== undefined && !ArrayIsArray(context.conditions)) {
             throw new codes.ERR_INVALID_ARG_VALUE('context.conditions', context.conditions, 'expected an array');
@@ -183,7 +301,16 @@ class HookedLoader {
         });
         return { url, format, filename: convertURLToCJSFilename(url) };
       },
-      load(url, format, filename) {
+      load: (url, format, filename) => {
+        if (this.#asked.delete(filename)) {
+          return { source: readFileSync(filename, 'utf8') as string, format };
+        }
+        if (this.#wanted.has(filename)) {
+          const attributes = noAttributes();
+          if (extname(filename) === '.json') { attributes.type = 'json'; }
+          const result = this.#load(url, format, attributes);
+          if (result.source != null) { return { format: result.format, source: textOf(result.source) }; }
+        }
         return loadWithHooks(url, format, undefined, conditions, (from, context) => {
           const { format } = context;
           if (format === 'builtin') { return { source: null, format }; }
@@ -199,6 +326,10 @@ class HookedLoader {
   }
 }
 
+function textOf(source: ModuleSource): string {
+  return typeof source === 'string' ? source : new TextDecoder().decode(source);
+}
+
 /** `import()` of the main file: what does not compile is shown, as Node does. */
 function importMainJob(load: () => unknown): Promise<unknown> {
   return importJob(() => {
@@ -212,6 +343,8 @@ function importMainJob(load: () => unknown): Promise<unknown> {
 }
 
 let hookedLoader: HookedLoader | undefined;
+/** Whether `module.registerHooks` has hooks. */
+let anySync = false;
 let anyHooks = false;
 
 /** Runs the program's main file, whose preloads are done, as Node's loader of ES modules does. */
@@ -231,8 +364,13 @@ export function importMain(filename: string): Promise<unknown> | undefined {
 
 /** `module.registerHooks` has hooks, or has none left. */
 export function useHooks(any: boolean): void {
-  anyHooks = any;
-  if (!any) {
+  anySync = any;
+  hooksChanged();
+}
+
+function hooksChanged(): void {
+  anyHooks = anySync || hookedLoader?.asked !== undefined || hookedLoader?.own !== undefined;
+  if (!anyHooks) {
     setHooks(undefined);
     setImportHooks(undefined);
     return;
@@ -251,4 +389,83 @@ export function useHooks(any: boolean): void {
       }
     },
   });
+}
+
+const emitRegisterDeprecation = getDeprecationWarningEmitter(
+  'DEP0205',
+  '`module.register()` is deprecated. Use `module.registerHooks()` instead.',
+  undefined,
+  false,
+);
+
+export interface RegisterOptions {
+  parentURL?: string | URL;
+  data?: unknown;
+  transferList?: readonly unknown[];
+}
+
+const hooksModule = () => require('node:internal/modules/esm/hooks') as typeof import('node:internal/modules/esm/hooks');
+
+/** `module.register`. */
+export function register(specifier: string | URL, parentURL?: string | URL | RegisterOptions, options?: RegisterOptions): void {
+  emitRegisterDeprecation();
+
+  if (parentURL != null && typeof parentURL === 'object' && !isURL(parentURL)) {
+    options = parentURL as RegisterOptions;
+    parentURL = options.parentURL;
+  }
+  const from = `${parentURL ?? 'data:'}`;
+  if (told.__VELA_HOOKS_WORKER !== undefined) {
+    // The worker does not start another one.
+    registerHere(`${specifier}`, from, options?.data);
+    return;
+  }
+  const loader = hookedLoader ??= new HookedLoader();
+  if (loader.asked === undefined) {
+    loader.asked = new (hooksModule().AsyncLoaderHooksProxiedToLoaderHookWorker)();
+    hooksChanged();
+  }
+  loader.asked.register(`${specifier}`, from, options?.data, options?.transferList);
+}
+
+/** The hooks of this worker. */
+let ownHooks: AsyncLoaderHooksOnLoaderHookWorker | undefined;
+
+function hooksHere(loader: HookedLoader): AsyncLoaderHooksOnLoaderHookWorker {
+  return ownHooks ??= new (hooksModule().AsyncLoaderHooksOnLoaderHookWorker)(loader.conditions);
+}
+
+/** Node's `AsyncLoaderHooksOnLoaderHookWorker.register`: hooks load through those before them. */
+async function registerHere(specifier: string, parentURL: string, data: unknown): Promise<void> {
+  const loader = hookedLoader ??= new HookedLoader();
+  const hooks = hooksHere(loader);
+  let exports: unknown;
+  if (loader.own === undefined) {
+    const { conditions } = loader;
+    const { url } = defaultResolve(specifier, { parentURL, importAttributes: undefined, conditions }, conditions);
+    exports = await importFrom(url, undefined, join(process.cwd(), 'script'));
+  } else {
+    exports = await importJob(() => loader.import(specifier, undefined, parentURL));
+  }
+  const initialized = hooks.addCustomLoader(specifier, exports as object, data);
+  if (hooks.customized && loader.own === undefined) {
+    loader.own = hooks;
+    hooksChanged();
+  }
+  await initialized;
+}
+
+/** What the program asks this worker of hooks. */
+export async function answerHooks(method: string, args: unknown[]): Promise<unknown> {
+  const hooks = hooksHere(hookedLoader ??= new HookedLoader());
+  switch (method) {
+    case 'register':
+      return registerHere(args[0] as string, args[1] as string, args[2]);
+    case 'resolve':
+      return hooks.resolve(args[0] as string, args[1] as string | undefined, args[2] as ImportAttributes | undefined);
+    case 'load':
+      return hooks.load(args[0] as string, args[1] as object);
+    default:
+      throw new codes.ERR_METHOD_NOT_IMPLEMENTED(method);
+  }
 }

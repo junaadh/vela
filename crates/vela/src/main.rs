@@ -580,7 +580,8 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     // A worker of a test file runs its own script.
     let test = cfg!(feature = "node") && direct.test && !in_worker();
     let eval_code = direct.print.or(direct.eval);
-    let input_type = direct.input_type;
+    // Not for the worker of `module.register`'s hooks, which runs Vela's own.
+    let input_type = direct.input_type.filter(|_| told("__VELA_HOOKS_WORKER").is_none());
 
     let node_args::Loader { conditions, no_addons, preserve_symlinks, preserve_symlinks_main } = direct.loader;
     // Clap leaves the entire script tail intact. Use its length to preserve
@@ -741,6 +742,8 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     let (require, import) = match direct.runtime.test.test_isolation.as_deref() {
         Some("none") if test => (Vec::new(), Vec::new()),
         _ if test => (direct.runtime.require, Vec::new()),
+        // The worker of `module.register`'s hooks is not where the program runs.
+        _ if told("__VELA_HOOKS_WORKER").is_some() => (direct.runtime.require, Vec::new()),
         _ => (direct.runtime.require, direct.runtime.import),
     };
     #[cfg(not(feature = "node"))]
@@ -848,8 +851,9 @@ fn enable_permissions(flags: &node_args::NodeFlags, require: &[String], entry: O
         read,
         write: flags.allow_fs_write.clone(),
         granted: granted.into_iter().filter(|(flag, _)| flag.is_some()).map(|(_, scope)| scope).collect(),
-        // A worker's is a pipe of its own, not one of its process.
-        channel: std::env::var("NODE_CHANNEL_FD").ok().filter(|_| !in_worker()).and_then(|fd| fd.parse().ok()),
+        // A worker's is the one to the thread that made it, not one of its process.
+        channel: if in_worker() { vela_node::told("__VELA_CHANNEL_FD") } else { std::env::var("NODE_CHANNEL_FD").ok() }
+            .and_then(|fd| fd.parse().ok()),
     });
     vela_front::guard_files(permission::may_load);
 }

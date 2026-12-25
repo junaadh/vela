@@ -55,8 +55,8 @@ import { cloneMessage } from 'node:internal/structured_clone';
 import { internalEventLoopUtilization, type EventLoopUtilization } from 'node:internal/perf/event_loop_utilization';
 import { validateArray, validateNumber, validateObject, validateString, validateStringArray } from 'node:internal/validators';
 import { directory, joinDirectory } from 'vela:node/shared';
-import { closeChannel, endChannel, give, openChannel, post, take } from 'vela:node/worker_start';
-import { endWith, pid, processCpuUsage, removeLoopFile, shareLoop, unwatchLoop, watchedLoop, watchLoop } from 'vela:node/process';
+import { closeChannel, endChannel, give, isClosed, openChannel, post, take } from 'vela:node/worker_start';
+import { endWith, pid, ppid, processCpuUsage, removeLoopFile, shareLoop, unwatchLoop, watchedLoop, watchLoop } from 'vela:node/process';
 
 const {
   ArrayBufferIsView,
@@ -64,6 +64,7 @@ const {
   ArrayPrototypeIncludes,
   ArrayPrototypeMap,
   ArrayPrototypePush,
+  ArrayPrototypeShift,
   ArrayPrototypeUnshift,
   Error,
   JSONStringify,
@@ -83,6 +84,7 @@ const {
   SafeMap,
   String,
   StringPrototypeTrim,
+  Symbol,
   SymbolFor,
 } = primordials;
 
@@ -99,7 +101,7 @@ export const SHARE_ENV = SymbolFor('nodejs.worker_threads.SHARE_ENV');
 const envThreadId = told.__VELA_WORKER_THREAD_ID;
 export const isMainThread = !envThreadId;
 export const threadId = envThreadId ? Number(envThreadId) : 0;
-export const isInternalThread = false;
+export const isInternalThread = told.__VELA_HOOKS_WORKER !== undefined;
 export const threadName: string = told.__VELA_WORKER_NAME ?? '';
 export const resourceLimits: Record<string, number> = {};
 
@@ -490,6 +492,11 @@ function forward(source: ReadableStream, dest: { write(chunk: Buffer): boolean }
   source.on('data', (chunk: Buffer) => dest.write(chunk));
 }
 
+/** Says that a worker is Vela's own. */
+const kIsInternal = Symbol('kIsInternal');
+let received: (worker: Worker) => { message: unknown } | undefined;
+let isGone: (worker: Worker) => boolean;
+
 export class Worker extends EventEmitter {
   threadId: number;
   stdin: Writable | Socket | null = null;
@@ -515,14 +522,29 @@ export class Worker extends EventEmitter {
   #refed: boolean | undefined = true;
   #resource: NativeResource | undefined;
   #exitResolvers: Array<(code: number) => void> = [];
+  /** The messages of an internal worker, which are taken and not listened for. */
+  #received: unknown[] | undefined;
+
+  static {
+    received = (worker) => {
+      const messages = worker.#received ?? [];
+      if (messages.length === 0) worker.#drain();
+      return messages.length === 0 ? undefined : { message: ArrayPrototypeShift(messages) };
+    };
+    isGone = (worker) => {
+      const stdout = worker.#child?.stdout as (Socket & { _handle: { fd: number } | null }) | null | undefined;
+      return !stdout?._handle || isClosed(stdout._handle.fd);
+    };
+  }
 
   /** `null` once the worker has exited. */
   get threadName(): string | null {
     return this.#exited ? null : this.#name;
   }
 
-  constructor(filename: string | URL, options: WorkerOptions = {}) {
+  constructor(filename: string | URL, options: WorkerOptions = {}, internal?: typeof kIsInternal) {
     super();
+    if (internal === kIsInternal) this.#received = [];
     if (options !== undefined && options !== null) {
       validateObject(options, 'options');
     }
@@ -595,8 +617,11 @@ export class Worker extends EventEmitter {
     if (opts.execArgv === undefined && (process._eval !== undefined || told.__VELA_EVALUATES !== undefined)) {
       childEnv.__VELA_EVALUATES = '1';
     }
+    if (this.#received !== undefined) childEnv.__VELA_HOOKS_WORKER = '1';
     childEnv.__VELA_WORKER_THREAD_ID = String(this.threadId);
     childEnv.__VELA_WORKER_PARENT = String(pid());
+    childEnv.__VELA_PID = told.__VELA_PID ?? String(pid());
+    childEnv.__VELA_PPID = told.__VELA_PPID ?? String(ppid());
     childEnv.__VELA_WORKER_NAME = name;
     childEnv.__VELA_SHARED = directory();
     childEnv.__VELA_TIME_ORIGIN = String(performance.timeOrigin);
@@ -607,7 +632,7 @@ export class Worker extends EventEmitter {
       givenEnvironment = serializeMessage(entries, noHead);
     }
 
-    const loopFile = pathModule.join(tmpdir(), `vela-worker-loop-${process.pid}-${this.threadId}-${Date.now()}`);
+    const loopFile = pathModule.join(tmpdir(), `vela-worker-loop-${pid()}-${this.threadId}-${Date.now()}`);
     this.#loop = watchLoop(loopFile);
     if (this.#loop !== 0) {
       this.#loopFile = loopFile;
@@ -701,7 +726,9 @@ export class Worker extends EventEmitter {
       } else if (this.#links.frame(kind, body)) {
         return;
       } else if (kind === FRAME_MESSAGE) {
-        this.emit('message', deserializeMessage(body, this.#links).value);
+        const { value } = deserializeMessage(body, this.#links);
+        if (this.#received !== undefined) ArrayPrototypePush(this.#received, value);
+        else this.emit('message', value);
       } else if (kind === FRAME_ERROR) {
         this.emit('error', deserializeError(body));
       }
@@ -825,5 +852,22 @@ export class Worker extends EventEmitter {
     for (let i = 0; i < streams.length; i++) {
       if (streams[i]) visit(streams[i] as Socket);
     }
+  }
+}
+
+/** The worker for the hooks of `module.register` (`internal/modules/esm/worker`). */
+export class InternalWorker extends Worker {
+  constructor(options: WorkerOptions) {
+    super('', { ...options, eval: true }, kIsInternal);
+  }
+
+  /** The next message, without waiting. */
+  receiveMessageSync(): { message: unknown } | undefined {
+    return received(this);
+  }
+
+  /** Whether its process has ended, though its messages may not be read yet. */
+  isGone(): boolean {
+    return isGone(this);
   }
 }

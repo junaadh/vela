@@ -566,6 +566,7 @@ interface VelaProcess extends VelaEmitter {
   readonly features: Record<string, boolean>;
   readonly config: object;
   domain?: { listenerCount(event: string): number; emit(event: string, error: unknown): boolean } | null;
+  hasUncaughtExceptionCaptureCallback(): boolean;
   addUncaughtExceptionCaptureCallback(fn: (err: unknown) => boolean | void): void;
   setUncaughtExceptionCaptureCallback(fn: ((err: unknown) => void) | null): void;
 }
@@ -1188,6 +1189,8 @@ declare module 'vela:node/worker_start' {
   /** What has arrived on the channel `fd` and was not read, up to 64 KiB of it: when there is nothing yet,
    * after `ms` milliseconds at most (-1: whenever it comes). */
   export function arrived(fd: number, ms: number): Uint8Array | undefined;
+  /** Whether the other side of the channel `fd` is gone: what it wrote can still be read. */
+  export function isClosed(fd: number): boolean;
   /** In the worker, once: `workerData` (0) or the environment data (1). */
   export function take(which: number): Uint8Array | undefined;
 }
@@ -1503,6 +1506,10 @@ declare module 'vela:eval' {
    * Source that does not parse has none: compiling it says why.
    */
   export function moduleRequests(url: string, format: string, source: string): string[] | undefined;
+  /** The names an ES module can import from the CommonJS file, and from those it re-exports. */
+  export function commonjsNames(filename: string): string[];
+  /** Whether stacks say the places of source maps: the report of an error shows the code there. */
+  export function mapSources(on: boolean): void;
   /** The `"type"` of the package the file is in. */
   export function packageType(filename: string): string | undefined;
   /** Whether the program imports the module with this URL before it runs. */

@@ -3,6 +3,7 @@
 import { validateBoolean, validateObject } from 'node:internal/validators';
 import { defaultPrepareStackTrace, setInternalPrepareStackTrace, type FrameParts } from 'node:internal/errors';
 import { SourceMap, type Payload } from 'node:internal/source_map/source_map';
+import { mapSources } from 'vela:eval';
 
 const {
   ArrayPrototypeMap, JSONParse, ObjectFreeze, RegExpPrototypeExec, SafeMap,
@@ -14,6 +15,16 @@ interface Options { nodeModules?: boolean; generatedCode?: boolean }
 interface Support { enabled: boolean; nodeModules: boolean; generatedCode: boolean }
 let support: Support = ObjectFreeze({ __proto__: null, enabled: false, nodeModules: false, generatedCode: false });
 const maps = new SafeMap<string, SourceMap | undefined>();
+/** Code that is not what its file has, by the file's path or the module's URL. */
+const given = new SafeMap<string, string>();
+
+/** Node's `maybeCacheSourceMap`: `code` runs as `name`, and may say where its source map is. */
+export function noteCode(name: string, code: string): void {
+  if (!support.enabled || !StringPrototypeIncludes(code, 'sourceMappingURL=')) return;
+  const path = StringPrototypeStartsWith(name, 'file:') ? require('node:url').fileURLToPath(name) : name;
+  given.set(path, code);
+  maps.delete(path);
+}
 
 export function getSourceMapsSupport(): Support {
   return support;
@@ -30,6 +41,7 @@ export function setSourceMapsSupport(enabled: boolean, options: Options = {}): v
   validateBoolean(nodeModules, 'options.nodeModules');
   validateBoolean(generatedCode, 'options.generatedCode');
   support = ObjectFreeze({ __proto__: null, enabled, nodeModules, generatedCode });
+  mapSources(enabled);
   setInternalPrepareStackTrace(enabled ?
     (error, trace) => defaultPrepareStackTrace(error, ArrayPrototypeMap(trace, mapFrame)) :
     defaultPrepareStackTrace);
@@ -51,7 +63,7 @@ function load(path: string): SourceMap | undefined {
   const { readFileSync } = require('node:fs');
   const { fileURLToPath, pathToFileURL } = require('node:url');
   let base = pathToFileURL(path).href;
-  const text = readFileSync(path, 'utf8') as string;
+  const text = given.get(path) ?? readFileSync(path, 'utf8') as string;
   const directive = /\/\/[#@]\s*sourceMappingURL=([^\s]+)/g;
   let url: string | undefined;
   let match;

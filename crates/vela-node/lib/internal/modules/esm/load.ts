@@ -60,8 +60,9 @@ function validateAttributes(url: string, format: string | null | undefined, attr
   throw new codes.ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE(`Module "${url}" is not of type "json"`);
 }
 
-/** The source and format of `url`, for what `import` asks. */
-export function defaultLoadSync(url: string, context: ModuleLoadContext): ModuleLoadResult {
+/** `forHooks`: as the last step of the hooks of `module.register`, which leave the source of a
+ * CommonJS module to `require`'s loader. */
+function loadSource(url: string, context: ModuleLoadContext, forHooks: boolean): ModuleLoadResult {
   const { importAttributes } = context;
   let { format } = context;
   let source: ModuleSource | null | undefined = context.source;
@@ -79,13 +80,26 @@ export function defaultLoadSync(url: string, context: ModuleLoadContext): Module
   } else if (format === 'addon') {
     // Skip loading addon file content. It must be loaded with dlopen from file system.
     source = null;
-  } else {
+  } else if (!forHooks || format !== 'commonjs') {
     source ??= getSourceSync(parsed);
     // Now that we have the source for the module, run `defaultGetFormat` to detect its format.
-    format ??= defaultGetFormat(parsed, `${source}`);
+    if (format == null) {
+      format = defaultGetFormat(parsed, `${source}`);
+      if (forHooks && format === 'commonjs') { source = null; }
+    }
   }
   validateAttributes(url, format, importAttributes);
   return { __proto__: null, format, responseURL: url, source } as ModuleLoadResult;
+}
+
+/** The source and format of `url`, for what `import` asks. */
+export function defaultLoadSync(url: string, context: ModuleLoadContext): ModuleLoadResult {
+  return loadSource(url, context, false);
+}
+
+/** Node's `defaultLoad`, for the hooks of `module.register`. */
+export function defaultLoad(url: string, context: ModuleLoadContext): ModuleLoadResult {
+  return loadSource(url, context, true);
 }
 
 export function throwUnknownModuleFormat(url: string, format: string | null | undefined): never {

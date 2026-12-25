@@ -1,0 +1,3 @@
+BEE
+worker 0 BEE
+exit 0

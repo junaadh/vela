@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 use vela_host::{LoopEvent, Registry, Resolver, Typed};
-use vela_sys::process::{Shared, now, receive_ready, receive_whole, replace_environment, send_whole};
+use vela_sys::process::{Shared, is_closed, now, receive_ready, receive_whole, replace_environment, send_whole};
 use vela_sys::shared::{SharedBytes, Ticket, directory};
 use vela_vm::{ArrayBuffer, Cx, JsValue, Throw, TypedArray};
 
@@ -269,6 +269,7 @@ pub(crate) fn install(registry: &mut Registry) {
             })?
             .function("endChannel", |_: &mut Cx, id: u32| -> Result<(), Throw> { channel::end(id).map_err(failed) })?
             .function("closeChannel", |_: &mut Cx, id: u32| channel::close(id))?
+            .function("isClosed", |_: &mut Cx, fd: i32| is_closed(fd))?
             // What has arrived on the channel `fd` and was not read, up to 64 KiB of it: after `ms`
             // milliseconds at most when there is nothing yet (-1: whenever it comes).
             .function("arrived", |_: &mut Cx, fd: i32, ms: i32| -> Option<Typed<u8>> {

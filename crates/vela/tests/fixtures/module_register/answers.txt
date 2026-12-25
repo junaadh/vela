@@ -1,0 +1,26 @@
+undefined
+[ 'initialized', false, true, [ 1, Map(1) { 1 => 2 } ] ]
+{ b: 'CHANGED', one: 'given' }
+{
+  default: { gen: 'dep by hook!', file: 'gen.cjs' },
+  file: 'gen.cjs',
+  gen: 'dep by hook!',
+  'module.exports': { gen: 'dep by hook!', file: 'gen.cjs' }
+}
+{
+  a: 1,
+  c: 'plain',
+  d: 'dep by hook',
+  default: { a: 1, c: 'plain', d: 'dep by hook' },
+  'module.exports': { a: 1, c: 'plain', d: 'dep by hook' }
+}
+{ b: 'BEE' }
+readFileSync /b.mjs virtual:one
+bad:shape TypeError ERR_INVALID_RETURN_PROPERTY_VALUE Expected a URL string to be returned for the "url" from the "./hooks.mjs 'resolve'" hook but got type number (5). true
+bad:chain Error ERR_LOADER_CHAIN_INCOMPLETE "./hooks.mjs 'resolve'" did not call the next hook in its chain and did not explicitly signal a short circuit. If this is intentional, include `shortCircuit: true` in the hook's return. true
+bad:throw TypeError undefined from the hook true
+./nowhere.mjs Error ERR_MODULE_NOT_FOUND Cannot find module '<dir>/nowhere.mjs' imported from <dir>/answers.mjs true
+nopkg Error ERR_MODULE_NOT_FOUND Cannot find package 'nopkg' imported from <dir>/answers.mjs true
+Error ERR_MODULE_NOT_FOUND
+TypeError ERR_UNSUPPORTED_RESOLVE_REQUEST Failed to resolve module specifier "./gone.mjs" from "data:": Invalid relative URL or base scheme is not hierarchical.
+exit 0

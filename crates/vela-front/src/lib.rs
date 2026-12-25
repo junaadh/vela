@@ -201,8 +201,9 @@ pub const IMPORT_EVAL: &str = "<import>.mjs";
 /// The same, for the program's main file, when others are loaded before it.
 pub const ENTRY_EVAL: &str = "<entry>.mjs";
 /// What the host module `vela:eval` has.
-pub const EVAL_EXPORTS: [&str; 17] = [
+pub const EVAL_EXPORTS: [&str; 19] = [
     "cacheKey",
+    "commonjsNames",
     "compileCacheDirectory",
     "compileFunction",
     "compileScript",
@@ -214,6 +215,7 @@ pub const EVAL_EXPORTS: [&str; 17] = [
     "evalHooked",
     "flushCompileCache",
     "hasModule",
+    "mapSources",
     "moduleRequests",
     "packageType",
     "resolveImport",

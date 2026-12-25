@@ -1,0 +1,15 @@
+sync resolve ./b.mjs b.mjs?x module
+sync load b.mjs?x module object false
+BEE
+sync resolve ./plain.cjs plain.cjs commonjs
+sync load plain.cjs commonjs undefined false
+sync resolve ./dep.cjs dep.cjs undefined
+sync load dep.cjs commonjs string false
+{ a: 1, c: 'plain', d: 'dep by file' }
+sync resolve ./req.cjs req.cjs undefined
+sync load req.cjs commonjs string false
+sync resolve ./b.mjs b.mjs undefined
+sync load b.mjs module string false
+sync resolve ./plain.cjs plain.cjs undefined
+[ 'BEE', 'plain' ]
+exit 0

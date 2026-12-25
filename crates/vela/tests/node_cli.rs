@@ -2629,3 +2629,50 @@ fn the_flags_of_the_permission_model_grant_what_nodes_do() {
 fn module_names_are_read_with_the_access_after_them() {
     fixture_agrees("module_symbols", include_str!("fixtures/module_symbols.txt"));
 }
+
+/// The hooks `module.register` runs on a thread of their own: what they are given and answer for
+/// `import` and `require`, alone, with those of `registerHooks`, from preloads and in workers. The
+/// expected output is Node's.
+#[test]
+fn registered_hooks_answer_as_in_node() {
+    let cases: &[(&str, &[&str])] = &[
+        (include_str!("fixtures/module_register/answers.txt"), &["answers.mjs"]),
+        (include_str!("fixtures/module_register/chain.txt"), &["chain.mjs"]),
+        (include_str!("fixtures/module_register/with_sync.txt"), &["with_sync.mjs"]),
+        (include_str!("fixtures/module_register/in_worker.txt"), &["in_worker.mjs"]),
+        (include_str!("fixtures/module_register/formats.txt"), &["formats.mjs"]),
+        (include_str!("fixtures/module_register/refused.txt"), &["refused.mjs"]),
+        (include_str!("fixtures/module_register/mapped.txt"), &["mapped.mjs"]),
+        (include_str!("fixtures/module_register/pid.txt"), &["pid.mjs"]),
+        (include_str!("fixtures/module_register/unsettled.txt"), &["unsettled.mjs"]),
+        (include_str!("fixtures/module_register/import_esm.txt"), &["--import", "./regpre.mjs", "preloaded.mjs"]),
+        (include_str!("fixtures/module_register/import_cjs.txt"), &["--import", "./regpre.mjs", "preloaded.cjs"]),
+        (include_str!("fixtures/module_register/require_esm.txt"), &["--require", "./preload.cjs", "preloaded.mjs"]),
+        (include_str!("fixtures/module_register/require_cjs.txt"), &["--require", "./preload.cjs", "preloaded.cjs"]),
+        (include_str!("fixtures/module_register/permitted.txt"), &["--permission", "--allow-fs-read=*", "--allow-worker", "in_worker.mjs"]),
+        (include_str!("fixtures/module_register/port_permission.txt"), &["--permission", "--allow-fs-read=*", "--allow-worker", "port_permission.mjs"]),
+    ];
+    for (expected, args) in cases {
+        let output = vela().current_dir("tests/fixtures/module_register").arg("--no-warnings").args(*args).output().unwrap();
+        let got = format!("{}exit {}\n", String::from_utf8_lossy(&output.stdout), output.status.code().unwrap());
+        assert_eq!(got, *expected, "{args:?}: {output:?}");
+    }
+}
+
+/// `module.register` starts a worker: `--permission` refuses it without `--allow-worker`.
+#[test]
+fn registering_hooks_needs_the_permission_for_workers() {
+    let args = ["--errors=node", "--no-warnings", "--permission", "--allow-fs-read=*", "chain.mjs"];
+    let output = vela().current_dir("tests/fixtures/module_register").args(args).output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(stderr.contains("Use --allow-worker") && stderr.contains("permission: 'WorkerThreads'"), "{stderr}");
+}
+
+/// The report of an uncaught error shows no generated code for a place a source map names.
+#[test]
+fn a_mapped_place_is_not_shown_in_the_generated_code() {
+    let output = vela().current_dir("tests/fixtures/module_register").args(["--enable-source-maps", "map.cjs"]).output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("map.ts:2:9") && !stderr.contains(" --> "), "{stderr}");
+}

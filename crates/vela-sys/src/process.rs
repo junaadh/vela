@@ -140,6 +140,13 @@ pub fn end_writes(fd: i32) {
     unsafe { libc::shutdown(fd, libc::SHUT_WR) };
 }
 
+/// Whether the other end of `fd` is closed.
+pub fn is_closed(fd: i32) -> bool {
+    let mut ready = libc::pollfd { fd, events: 0, revents: 0 };
+    // SAFETY: one descriptor, which lives through the call.
+    unsafe { libc::poll(&raw mut ready, 1, 0) == 1 && ready.revents & (libc::POLLHUP | libc::POLLNVAL) != 0 }
+}
+
 /// Reads into `bytes` what `fd` has, waiting `ms` for it (-1: as long as it takes): how much that is.
 pub fn receive_ready(fd: i32, bytes: &mut [u8], ms: i32) -> usize {
     let mut ready = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };

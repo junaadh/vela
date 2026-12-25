@@ -5,7 +5,7 @@
 // Vela's own code, not a port: Node's file sets up far more, and the rest comes as the
 // modules that need it are ported. Where Node's lines are followed, they are quoted.
 
-import { getSourceMapsSupport, setSourceMapsEnabled } from 'node:internal/source_map/source_map_cache';
+import { getSourceMapsSupport, noteCode, setSourceMapsEnabled } from 'node:internal/source_map/source_map_cache';
 import { getOptionValue } from 'node:internal/options';
 import EventEmitter from 'node:events';
 import { initializeGlobalConsole } from 'node:internal/console/constructor';
@@ -287,8 +287,9 @@ defineValue('argv0', argv0());
 defineValue('execArgv', execArgv());
 defineValue('_eval', evalSource());
 defineValue('execPath', execPath());
-defineValue('pid', pid());
-defineValue('ppid', ppid());
+// A worker is a thread of the program.
+defineValue('pid', Number(told.__VELA_PID ?? pid()));
+defineValue('ppid', Number(told.__VELA_PPID ?? ppid()));
 defineValue('title', 'vela');
 defineValue('version', 'v26.12.1');
 defineValue('versions', ObjectFreeze({ __proto__: null, node: '26.12.1', modules: '147', napi: napiVersion(), vela: velaVersion(), zlib: '1.3.1', openssl: '3.0.0' }));
@@ -1212,7 +1213,9 @@ setLoaderHost({
   },
   cwd: () => process.cwd(),
   read: (filename) => require('node:fs').readFileSync(filename, 'utf8'),
-  compile: reportDependencies === undefined ? compileWrapper : (source, filename, format) => {
+  compile: (source, filename, format) => {
+    noteCode(filename, source);
+    if (reportDependencies === undefined) return compileWrapper(source, filename, format);
     try {
       return compileWrapper(source, filename, format);
     } finally {
@@ -1373,6 +1376,9 @@ function startMain(): void {
         Reflect.deleteProperty(globalThis, '__velaRunMain');
         if (testing) {
           require('node:internal/main/test_runner');
+        } else if (told.__VELA_HOOKS_WORKER !== undefined) {
+          const { workerData, parentPort } = require('node:internal/worker');
+          require('node:internal/modules/esm/worker').setupModuleWorker(workerData, parentPort);
         } else {
           require('node:internal/main/eval_string');
         }

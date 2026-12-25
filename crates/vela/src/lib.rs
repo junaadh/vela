@@ -562,7 +562,7 @@ impl Rt {
         };
         *self.runtime_loader.borrow_mut() = loader;
         let made: RefCell<HashMap<String, (vela_vm::Loaded, std::sync::Arc<str>)>> = RefCell::default();
-        let [known, hooked, imports, requires, loader, scripts, globals, functions, wrappers, compiler, enabling, directory, flushing] = std::array::from_fn(|_| self.runtime_loader.clone());
+        let [known, names, hooked, imports, requires, loader, scripts, globals, functions, wrappers, compiler, enabling, directory, flushing] = std::array::from_fn(|_| self.runtime_loader.clone());
         let compiled = std::rc::Rc::new(RefCell::new(Scripts::default()));
         let (run, made_functions, keys) = (compiled.clone(), compiled.clone(), compiled.clone());
         self.host
@@ -602,6 +602,10 @@ impl Rt {
             .expect("packageType registers once")
             .function("hasModule", move |url: String| known.borrow().has_module(&url))
             .expect("hasModule registers once")
+            .function("commonjsNames", move |filename: String| names.borrow().commonjs_names(&filename))
+            .expect("commonjsNames registers once")
+            .function("mapSources", vela_vm::map_sources)
+            .expect("mapSources registers once")
             .function("evalHooked", move |cx: &mut Cx, code: String, filename: String, given: Vec<String>| -> Result<JsValue, Throw> {
                 let loader = hooked.borrow();
                 let modules = hooked_modules(given);

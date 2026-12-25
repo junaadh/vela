@@ -1,0 +1,8 @@
+RangeError at load
+RangeError at init
+SyntaxError Unexpected identifier 'x'
+TypeError ERR_UNSUPPORTED_RESOLVE_REQUEST
+DataCloneError 25 data() {} could not be cloned.
+TypeError ERR_UNSUPPORTED_RESOLVE_REQUEST
+register 1
+exit 0

@@ -6,6 +6,8 @@ import { codes } from 'node:internal/errors';
 import type { ModuleResolveContext, ModuleResolveResult } from 'node:internal/modules/customization_hooks';
 import { defaultGetFormatWithoutErrors } from 'node:internal/modules/esm/get_format';
 import { fileURLToPath, isURL, URL } from 'node:internal/url';
+import { setOwnProperty } from 'node:internal/util';
+import { isBuiltin } from 'node:module';
 import { resolveImport } from 'vela:eval';
 
 const { ArrayIsArray, StringPrototypeStartsWith } = primordials;
@@ -66,6 +68,11 @@ export function defaultResolve(specifier: string, context: ModuleResolveContext,
   }
   if (parsed?.protocol === 'node:') {
     return { __proto__: null, url: specifier } as ModuleResolveResult;
+  }
+  if (relative ? parsed === null : parsed === null && base !== undefined && StringPrototypeStartsWith(base, 'data:') && !isBuiltin(specifier)) {
+    const error: Error & { cause?: unknown } = new codes.ERR_UNSUPPORTED_RESOLVE_REQUEST(specifier, base);
+    setOwnProperty(error, 'cause', new codes.ERR_INVALID_URL(specifier));
+    throw error;
   }
   if (conditions !== undefined && !ArrayIsArray(conditions)) {
     throw new codes.ERR_INVALID_ARG_VALUE('conditions', conditions, 'expected an array');

@@ -1,0 +1,2 @@
+function deep(n) { throw new Error("mapped " + n); } deep(1);
+//# sourceMappingURL=data:application/json;base64,eyJ2ZXJzaW9uIjozLCJzb3VyY2VzIjpbIm1hcC50cyJdLCJzb3VyY2VzQ29udGVudCI6WyJmdW5jdGlvbiBkZWVwKG46IG51bWJlcik6IG5ldmVyIHtcbiAgdGhyb3cgbmV3IEVycm9yKFwibWFwcGVkIFwiICsgbik7XG59XG5kZWVwKDEpO1xuIl0sIm1hcHBpbmdzIjoiQUFBQSxTQUFTLEtBQUssRUFBQSxDQUNaLE1BQU0sSUFBSSxNQUFNLEVBQUEifQ==

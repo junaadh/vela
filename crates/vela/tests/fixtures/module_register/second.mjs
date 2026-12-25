@@ -1,0 +1,1 @@
+export const resolve = async (s, c, n) => { const r = await n(s, c); return s === './b.mjs' ? { ...r, url: r.url + '?x' } : r; };

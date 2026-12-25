@@ -390,6 +390,20 @@ pub fn note_eval_source(path: &str, text: &std::sync::Arc<str>, offset: Shift) {
     });
 }
 
+thread_local! {
+    static MAPS_SOURCES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether stack frames say places in what a source map names, not in the code that ran.
+pub fn map_sources(on: bool) {
+    MAPS_SOURCES.set(on);
+}
+
+/// The text a stack frame named `path` is a place in, if that is not what the file has.
+pub fn frame_source(path: &str) -> Option<(std::sync::Arc<str>, Shift)> {
+    eval_source(path).filter(|(text, _)| !(MAPS_SOURCES.get() && text.contains("sourceMappingURL=")))
+}
+
 /// The text registered under `path` with [note_eval_source], and its offset.
 pub fn eval_source(path: &str) -> Option<(std::sync::Arc<str>, Shift)> {
     EVAL_SOURCES.with_borrow(|sources| sources.get(path).cloned())
