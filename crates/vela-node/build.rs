@@ -5,6 +5,9 @@
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
+#[path = "../vela-host/src/facts.rs"]
+mod facts;
+
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut entries: Vec<_> = std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path()).collect();
     entries.sort();
@@ -28,6 +31,7 @@ fn main() {
     walk(&lib, &mut files);
     walk(&host, &mut files);
     let mut table = String::from("&[\n");
+    let mut known = String::from("&[\n");
     // The CommonJS loader is the compiler's: every module it links shares it.
     let loader = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vela-front/src/commonjs/loader.ts");
     println!("cargo:rerun-if-changed={}", loader.display());
@@ -72,6 +76,11 @@ fn main() {
     for path in files {
         println!("cargo:rerun-if-changed={}", path.display());
         let name = named(&path);
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        if name == "node:internal/bootstrap/node" {
+            text = format!("{text}\n{lookup}");
+        }
+        writeln!(known, "    {:?},", facts::SourceFacts::of(&text)).unwrap();
         if name == "node:internal/bootstrap/node" {
             writeln!(table, r#"    ("{name}", concat!(include_str!({:?}), "\n", {lookup:?})),"#, path.display().to_string()).unwrap();
             continue;
@@ -79,6 +88,8 @@ fn main() {
         writeln!(table, "    (\"{name}\", include_str!({:?})),", path.display().to_string()).unwrap();
     }
     table.push(']');
-    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("sources.rs");
-    std::fs::write(out, table).unwrap();
+    known.push(']');
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::write(out.join("sources.rs"), table).unwrap();
+    std::fs::write(out.join("facts.rs"), known).unwrap();
 }

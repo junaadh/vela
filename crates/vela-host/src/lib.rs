@@ -1419,10 +1419,7 @@ pub struct Registry {
     /// Counts runs, so that a completion from an earlier one is told apart.
     run: std::cell::Cell<u32>,
     /// Modules given as source text ([Registry::add_source]), by name.
-    texts: BTreeMap<String, Cow<'static, str>>,
-    /// Those of `texts` that name `ArrayBuffer` or a typed array (see
-    /// [Registry::prelude_modules]): found when they are added, not on every compile.
-    buffer_texts: BTreeSet<String>,
+    texts: BTreeMap<String, (Cow<'static, str>, SourceFacts)>,
 }
 
 impl Default for Registry {
@@ -1444,7 +1441,6 @@ impl Default for Registry {
             futures: RefCell::default(),
             run: std::cell::Cell::new(0),
             texts: BTreeMap::new(),
-            buffer_texts: BTreeSet::new(),
         }
     }
 }
@@ -1835,8 +1831,8 @@ impl Registry {
 
     /// The modules an importer needs the prelude for: those with async functions (their
     /// promises are the prelude's) or whose types name `ArrayBuffer` or a typed array.
-    pub fn prelude_modules(&self) -> std::collections::BTreeSet<String> {
-        let mut modules: std::collections::BTreeSet<String> = self
+    pub fn prelude_modules(&self) -> BTreeSet<String> {
+        let mut modules: BTreeSet<String> = self
             .modules
             .iter()
             .filter(|(_, exports)| {
@@ -1850,8 +1846,8 @@ impl Registry {
             .collect();
         // A class's members are hidden exports of its module, covered above; its source
         // may name the types too. A module's class source replaces its text.
-        for name in &self.buffer_texts {
-            if !self.is_written(name) {
+        for (name, (_, facts)) in &self.texts {
+            if facts.buffers && !self.is_written(name) {
                 modules.insert(name.clone());
             }
         }
@@ -1872,11 +1868,15 @@ impl Registry {
 
     /// The modules that are TypeScript source, by name: those given as text, and those of
     /// [is_written](Self::is_written).
-    /// Built-in sources are borrowed (`&'static str`), so this copies no text.
-    pub fn sources(&self) -> BTreeMap<String, Cow<'static, str>> {
-        let mut sources = self.texts.clone();
+    /// Each with the fingerprint of its text. Built-in sources are borrowed (`&'static str`),
+    /// so this copies no text.
+    pub fn sources(&self) -> BTreeMap<String, (Cow<'static, str>, u64)> {
+        let given = self.texts.iter().map(|(name, (text, facts))| (name.clone(), (text.clone(), facts.fingerprint)));
+        let mut sources: BTreeMap<_, _> = given.collect();
         for name in self.classes.keys().filter(|name| self.is_written(name)) {
-            sources.insert(name.clone(), Cow::Owned(self.written_source(name)));
+            let text = self.written_source(name);
+            let fingerprint = SourceFacts::of(&text).fingerprint;
+            sources.insert(name.clone(), (Cow::Owned(text), fingerprint));
         }
         sources
     }
@@ -1915,13 +1915,14 @@ impl Registry {
     /// imports or requires it. It may import host modules, and other source modules by
     /// name. Node's built-in modules (`node:path`, ...) are given this way.
     pub fn add_source(&mut self, name: impl Into<String>, text: impl Into<Cow<'static, str>>) {
-        let (name, text) = (name.into(), text.into());
-        if mentions_buffers(&text) {
-            self.buffer_texts.insert(name.clone());
-        } else {
-            self.buffer_texts.remove(&name);
-        }
-        self.texts.insert(name, text);
+        let text = text.into();
+        let facts = SourceFacts::of(&text);
+        self.add_known_source(name, text, facts);
+    }
+
+    /// [add_source](Self::add_source) of a text whose `facts` are known, which is not read.
+    pub fn add_known_source(&mut self, name: impl Into<String>, text: impl Into<Cow<'static, str>>, facts: SourceFacts) {
+        self.texts.insert(name.into(), (text.into(), facts));
     }
 
     pub fn declaration(&self, name: &str) -> Option<String> {
@@ -2004,21 +2005,6 @@ fn write_doc(output: &mut String, doc: &str, indent: &str) {
             writeln!(output, "{indent} */").unwrap();
         }
     }
-}
-
-/// Whether TypeScript type text names `ArrayBuffer` or a typed array, which the prelude
-/// defines.
-fn mentions_buffers(ts: &str) -> bool {
-    // Words are runs of ASCII letters and digits. Every word that qualifies holds
-    // "Array", so only the words around its matches are looked at: a substring search,
-    // not a walk over every word of Node's library.
-    let bytes = ts.as_bytes();
-    ts.match_indices("Array").any(|(at, _)| {
-        let start = bytes[..at].iter().rposition(|b| !b.is_ascii_alphanumeric()).map_or(0, |i| i + 1);
-        let end = bytes[at..].iter().position(|b| !b.is_ascii_alphanumeric()).map_or(bytes.len(), |i| at + i);
-        let word = &ts[start..end];
-        word == "ArrayBuffer" || (word.len() > 5 && word.ends_with("Array") && word != "ReadonlyArray")
-    })
 }
 
 /// Whether `text` is a plain JavaScript identifier.
@@ -2428,10 +2414,13 @@ pub trait Methods: HostClass {
 }
 
 mod classes;
+mod facts;
 mod pool;
 pub use classes::{Member, MemberKind};
 pub use pool::{Pool, Work};
 use classes::ClassInfo;
+pub use facts::SourceFacts;
+use facts::mentions_buffers;
 
 /// Support for the code `#[vela::class]` and `#[vela::methods]` generate.
 #[doc(hidden)]
@@ -2540,34 +2529,5 @@ impl Host for Registry {
 
     fn interrupted(&self) -> bool {
         self.interrupt_requested() || WATCH.get().stops() || self.interrupt_check.as_ref().is_some_and(|check| check())
-    }
-}
-
-#[cfg(test)]
-mod mentions_tests {
-    use super::mentions_buffers;
-
-    #[test]
-    fn finds_the_words_that_name_buffers() {
-        // The words split out the long way, as the search must agree with.
-        let slow = |ts: &str| {
-            ts.split(|c: char| !c.is_ascii_alphanumeric())
-                .any(|word| word == "ArrayBuffer" || (word.len() > 5 && word.ends_with("Array") && word != "ReadonlyArray"))
-        };
-        for text in [
-            "",
-            "Array<T>",
-            "x: Uint8Array",
-            "ArrayBuffer",
-            "ArrayBufferLike",
-            "ReadonlyArray<number>",
-            "Array.isArray(x)",
-            "éUint8Array",
-            "MyArrayThing, Array",
-            "SharedArrayBuffer",
-            "ReadonlyArray ReadonlyArray Float64Array",
-        ] {
-            assert_eq!(mentions_buffers(text), slow(text), "{text}");
-        }
     }
 }

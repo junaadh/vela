@@ -44,7 +44,7 @@ pub use worker::{take_start, told, with_start};
 use std::io::Write;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use vela_host::Registry;
+use vela_host::{Registry, SourceFacts};
 use vela_sys::errors::{UV_ERRORS, uv_code, uv_error};
 use vela_sys::reactor;
 use vela_vm::{Cx, JsValue, Object, RunError, Throw};
@@ -154,6 +154,8 @@ fn write_fd(fd: f64, bytes: &[u8]) -> Result<(), Throw> {
 
 /// The ported modules: `(name, source)`.
 pub const SOURCES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/sources.rs"));
+/// What the build found in the text of each.
+const FACTS: &[SourceFacts] = include!(concat!(env!("OUT_DIR"), "/facts.rs"));
 
 /// Node's name for the platform this runs on (`process.platform`).
 pub fn platform() -> &'static str {
@@ -244,8 +246,8 @@ pub fn registry() -> Registry {
 pub fn install(registry: &mut Registry) {
     started();
     reached(Milestone::V8Start);
-    for &(name, source) in SOURCES {
-        registry.add_source(name, source);
+    for (&(name, source), &facts) in SOURCES.iter().zip(FACTS) {
+        registry.add_known_source(name, source, facts);
     }
     registry
         .module("vela:node/process")
@@ -846,4 +848,17 @@ fn install_os(registry: &mut Registry) {
             )
         })
         .expect("vela:node/os registers once");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_build_knows_the_sources() {
+        assert_eq!(SOURCES.len(), FACTS.len());
+        for (&(name, source), &facts) in SOURCES.iter().zip(FACTS) {
+            assert_eq!(SourceFacts::of(source), facts, "{name}");
+        }
+    }
 }

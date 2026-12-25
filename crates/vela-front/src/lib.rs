@@ -2324,13 +2324,13 @@ impl Library {
     /// of the host function modules it imports.
     fn fingerprint(&self, loader: &LoaderConfig, options: Options) -> u64 {
         use std::hash::{Hash, Hasher};
-        // Fx, not SipHash: this hashes Node's whole library source on every compile, and
-        // must give the same number in build.rs as when Vela runs.
+        // Of the sources, their fingerprints: this runs on every compile. It must give the
+        // same number in build.rs as when Vela runs.
         let mut hasher = rustc_hash::FxHasher::default();
         options.use_type_evidence.hash(&mut hasher);
         for unit in &self.units {
             unit.name.hash(&mut hasher);
-            loader.host_sources.get(&unit.name).hash(&mut hasher);
+            loader.host_sources.get(&unit.name).map(|(_, fingerprint)| fingerprint).hash(&mut hasher);
         }
         for host in &self.hosts {
             host.hash(&mut hasher);
@@ -3217,7 +3217,7 @@ impl Compiler<'_> {
         {
             return self.library_unit(unit);
         }
-        let content = Arc::from(&*self.loader.host_sources[name]);
+        let content = Arc::from(&*self.loader.host_sources[name].0);
         // TypeScript, with JSX where its name says so.
         let extension = if name.ends_with(".tsx") { "" } else { ".ts" };
         let source = self.sources.parse_as(Shape::Host, Path::new(&format!("host:{name}{extension}")), content, None, true)?;
