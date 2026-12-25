@@ -539,6 +539,12 @@ pub fn install(registry: &mut Registry) {
                 Ok(cx.array_of(&values)?.value())
             })
         })
+        .and_then(|module| {
+            // A worker that cannot watch its parent runs on.
+            module.function("endWith", |_: &mut Cx, pid: i32, files: Vec<String>| {
+                let _ = vela_sys::process::end_with(pid, files);
+            })
+        })
         .and_then(|module| module.function("shareLoop", |_: &mut Cx, path: String| worker::share_loop(&path)))
         .and_then(|module| module.function("watchLoop", |_: &mut Cx, path: String| -> u32 { worker::watch_loop(&path) }))
         .and_then(|module| {

@@ -1990,3 +1990,29 @@ fn a_directory_that_cannot_be_made_in_the_root_does_not_exist() {
     let output = vela().args(["-e", code]).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout), "ENOENT: no such file or directory, mkdir '/vela-none/x'\n", "{output:?}");
 }
+
+/// A worker ends with its parent, whether that exits, is killed or has nothing left to do, and
+/// whether the worker waits, is busy or has one of its own. The expected output is Node's.
+#[test]
+fn a_worker_ends_with_its_parent() {
+    fixture_agrees("worker_parent_gone", include_str!("fixtures/worker_parent_gone.txt"));
+}
+
+/// The files made for a worker go though its parent was killed and could not remove them.
+#[test]
+fn a_worker_leaves_no_files() {
+    let dir = std::env::temp_dir().join(format!("vela-worker-files-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = "const { Worker } = require('worker_threads'); \
+                  new Worker('setInterval(() => {}, 100)', { eval: true }).on('online', () => process.kill(process.pid, 'SIGKILL'));";
+    let output = Command::new(env!("CARGO_BIN_EXE_vela")).args(["-e", source]).env("TMPDIR", &dir).output().unwrap();
+    assert_eq!(output.status.code(), None, "{output:?}");
+    let left = || std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name()).collect::<Vec<_>>();
+    // The worker hears of it a moment later.
+    let started = std::time::Instant::now();
+    while !left().is_empty() && started.elapsed().as_secs() < 10 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(left().is_empty(), "{:?}", left());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

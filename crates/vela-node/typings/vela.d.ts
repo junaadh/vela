@@ -67,6 +67,8 @@ declare module 'vela:node/process' {
   export function availableMemory(): number;
   /** User and system CPU time of process `pid` in microseconds; undefined once it is gone. */
   export function processCpuUsage(pid: number): [number, number] | undefined;
+  /** In a worker: it ends once its parent, process `pid`, has, and removes `files`, which the parent then cannot. */
+  export function endWith(pid: number, files: string[]): void;
   /** In a worker: shares its event loop's times through the file its parent made. */
   export function shareLoop(path: string): void;
   /** Makes the file a worker shares them through: a number to read them by, or 0. */

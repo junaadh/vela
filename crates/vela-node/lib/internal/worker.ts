@@ -43,7 +43,7 @@ import { receiveShared, sendShared } from 'node:internal/atomics';
 import { internalEventLoopUtilization, type EventLoopUtilization } from 'node:internal/perf/event_loop_utilization';
 import { validateArray, validateNumber, validateObject, validateString, validateStringArray } from 'node:internal/validators';
 import { directory, joinDirectory } from 'vela:node/shared';
-import { adjustKeepAlive, processCpuUsage, shareLoop, unwatchLoop, watchedLoop, watchLoop } from 'vela:node/process';
+import { adjustKeepAlive, endWith, pid, processCpuUsage, shareLoop, unwatchLoop, watchedLoop, watchLoop } from 'vela:node/process';
 
 const {
   ArrayBufferIsView,
@@ -183,6 +183,10 @@ export function assignEnvironmentData(data: Map<unknown, unknown> | undefined): 
 
 let activeParentPort: MessagePort | null = null;
 if (!isMainThread) {
+  const files: string[] = [];
+  if (told.__VELA_WORKER_LOOP !== undefined) ArrayPrototypePush(files, told.__VELA_WORKER_LOOP);
+  if (told.__VELA_WORKER_TEMP !== undefined) ArrayPrototypePush(files, told.__VELA_WORKER_TEMP);
+  endWith(Number(told.__VELA_WORKER_PARENT), files);
   if (told.__VELA_WORKER_LOOP !== undefined) shareLoop(told.__VELA_WORKER_LOOP);
   // Each write reaches the parent as a chunk of its own, as Node's worker stdio does over
   // its message port; a pipe alone would join two written close together.
@@ -356,8 +360,10 @@ export class Worker extends EventEmitter {
       childEnv.__VELA_NODE_OPTIONS = startupNodeOptions();
     }
     childEnv.__VELA_WORKER_THREAD_ID = String(this.threadId);
+    childEnv.__VELA_WORKER_PARENT = String(pid());
     childEnv.__VELA_WORKER_NAME = name;
     if (evaluated !== undefined) childEnv.__VELA_WORKER_EVAL = evaluated;
+    if (this.#tempFile !== null) childEnv.__VELA_WORKER_TEMP = this.#tempFile;
     if (childEnv.__CF_USER_TEXT_ENCODING === undefined) childEnv.__VELA_NO_CF_ENCODING = '1';
     childEnv.__VELA_SHARED = directory();
     childEnv.__VELA_TIME_ORIGIN = String(performance.timeOrigin);
@@ -505,8 +511,8 @@ export class Worker extends EventEmitter {
       validateNumber(prev.system, 'prev.system', 0, NumberMAX_SAFE_INTEGER);
     }
     // Vela: a worker is a process, so its thread's time is the process's.
-    const pid = this.#exited ? undefined : this.#child?.pid;
-    const current = pid === undefined ? undefined : processCpuUsage(pid);
+    const child = this.#exited ? undefined : this.#child?.pid;
+    const current = child === undefined ? undefined : processCpuUsage(child);
     if (current === undefined) return PromiseReject(new ERR_WORKER_NOT_RUNNING());
     const { 0: user, 1: system } = current;
     return PromiseResolve(prev ? { user: user - prev.user, system: system - prev.system } : { user, system });

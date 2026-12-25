@@ -4,7 +4,7 @@ use std::ffi::{CStr, CString, c_char, c_int};
 use std::fs::OpenOptions;
 use std::io;
 use std::ops::Deref;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::ptr::NonNull;
@@ -64,6 +64,103 @@ pub fn now() -> u64 {
     // SAFETY: `time` is live, and the clock exists.
     unsafe { libc::clock_gettime(CLOCK, &raw mut time) };
     time.tv_sec as u64 * 1_000_000_000 + time.tv_nsec as u64
+}
+
+/// Ends this process, whatever it is doing, once process `pid`, which started it, has exited or was
+/// killed; on macOS also once that has become another program (`execve`). A thread waits for it.
+/// `files` are the parent's, which it could not remove.
+pub fn end_with(pid: i32, files: Vec<String>) -> io::Result<()> {
+    let parent = watch_end(pid)?;
+    // It may have gone before it was watched.
+    if std::os::unix::process::parent_id() != pid as u32 {
+        end(&files);
+    }
+    let wait = move || {
+        if wait_for_end(&parent) {
+            end(&files);
+        }
+    };
+    std::thread::Builder::new().name("parent-watch".into()).stack_size(64 * 1024).spawn(wait)?;
+    Ok(())
+}
+
+/// Without what a program does as it exits: its other threads still run.
+fn end(files: &[String]) -> ! {
+    for file in files {
+        let _ = std::fs::remove_file(file);
+    }
+    // SAFETY: ends the process, and runs nothing of it.
+    unsafe { libc::_exit(1) }
+}
+
+/// What [wait_for_end] reads: a queue told of the end of `pid`.
+#[cfg(target_os = "macos")]
+fn watch_end(pid: i32) -> io::Result<OwnedFd> {
+    // SAFETY: a new descriptor, which nothing else owns.
+    let queue = unsafe {
+        let fd = libc::kqueue();
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        OwnedFd::from_raw_fd(fd)
+    };
+    let ends = libc::kevent {
+        ident: pid as usize,
+        filter: libc::EVFILT_PROC,
+        flags: libc::EV_ADD,
+        fflags: libc::NOTE_EXIT | libc::NOTE_EXEC,
+        data: 0,
+        udata: std::ptr::null_mut(),
+    };
+    // SAFETY: one change, and no events are asked for.
+    let failed = unsafe { libc::kevent(queue.as_raw_fd(), &raw const ends, 1, std::ptr::null_mut(), 0, std::ptr::null()) } != 0;
+    if failed {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() != Some(libc::ESRCH) {
+            return Err(error);
+        }
+        // Gone: it is no longer the parent, which the caller sees.
+    }
+    Ok(queue)
+}
+
+/// Whether what `watched` tells of has ended; false when that cannot be known.
+#[cfg(target_os = "macos")]
+fn wait_for_end(watched: &OwnedFd) -> bool {
+    loop {
+        // SAFETY: all zeros is a valid value, and the call fills the one it is given.
+        let count = unsafe {
+            let mut event: libc::kevent = std::mem::zeroed();
+            libc::kevent(watched.as_raw_fd(), std::ptr::null(), 0, &raw mut event, 1, std::ptr::null())
+        };
+        if count >= 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return count > 0;
+        }
+    }
+}
+
+/// What [wait_for_end] reads: a descriptor of `pid`.
+#[cfg(not(target_os = "macos"))]
+fn watch_end(pid: i32) -> io::Result<OwnedFd> {
+    // SAFETY: a new descriptor, closed on `exec`, which nothing else owns.
+    unsafe {
+        let fd = libc::syscall(libc::SYS_pidfd_open, pid, 0) as c_int;
+        if fd < 0 { Err(io::Error::last_os_error()) } else { Ok(OwnedFd::from_raw_fd(fd)) }
+    }
+}
+
+/// Whether what `watched` tells of has ended; false when that cannot be known.
+#[cfg(not(target_os = "macos"))]
+fn wait_for_end(watched: &OwnedFd) -> bool {
+    loop {
+        let mut ready = libc::pollfd { fd: watched.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: one descriptor, which lives through the call.
+        let count = unsafe { libc::poll(&raw mut ready, 1, -1) };
+        if count >= 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return count > 0;
+        }
+    }
 }
 
 const WORDS: usize = 2;
