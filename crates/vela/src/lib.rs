@@ -540,7 +540,7 @@ impl Rt {
         };
         *self.runtime_loader.borrow_mut() = loader;
         let made: RefCell<HashMap<String, (vela_vm::Loaded, std::sync::Arc<str>)>> = RefCell::default();
-        let [imports, requires, loader, scripts, globals, functions, wrappers, compiler] = std::array::from_fn(|_| self.runtime_loader.clone());
+        let [imports, requires, loader, scripts, globals, functions, wrappers, compiler, enabling, directory, flushing] = std::array::from_fn(|_| self.runtime_loader.clone());
         let compiled = std::rc::Rc::new(RefCell::new(Scripts::default()));
         let (run, made_functions, keys) = (compiled.clone(), compiled.clone(), compiled.clone());
         self.host
@@ -676,6 +676,35 @@ impl Rt {
                 cx.run_loaded(loaded)
             })
             .expect("evalFunction registers once")
+            // `module.enableCompileCache`: Node's `CompileCacheEnableStatus`, the message and the
+            // directory. `disabled`: `NODE_DISABLE_COMPILE_CACHE` is set.
+            .function(
+                "enableCompileCache",
+                move |cx: &mut Cx, dir: String, portable: bool, read_only: bool, disabled: bool| -> Result<JsValue, Throw> {
+                    let (status, message, directory) = match disabled {
+                        true => compile_cache_disabled(),
+                        false => enable_compile_cache(enabling.borrow().cache(), &dir, portable, read_only),
+                    };
+                    let parts = [cx.number(f64::from(status as u8)), cx.string(&message)?.into(), cx.string(&directory)?.into()];
+                    Ok(cx.array_of(&parts)?.value())
+                },
+            )
+            .expect("enableCompileCache registers once")
+            .function("compileCacheDirectory", move |_: &mut Cx| -> String {
+                directory.borrow().cache().directory().map(|(_, used)| used).unwrap_or_default()
+            })
+            .expect("compileCacheDirectory registers once")
+            .function("flushCompileCache", move |_: &mut Cx| {
+                let debugs = debugs_compile_cache();
+                if debugs {
+                    eprintln!("[compile cache] module.flushCompileCache() requested.");
+                }
+                flushing.borrow().cache().flush();
+                if debugs {
+                    eprintln!("[compile cache] module.flushCompileCache() finished.");
+                }
+            })
+            .expect("flushCompileCache registers once")
             .function("compileWrapper", move |cx: &mut Cx, code: String, filename: String| -> Result<Option<JsValue>, Throw> {
                 match evaluate(cx, &wrappers.borrow(), &code, &filename, true) {
                     Ok(function) => function.map(Some),

@@ -1,0 +1,246 @@
+== first: 0
+4
+b
+function
+
+[compile cache] Clear deserialized cache.
+[compile cache] Clear deserialized cache.
+[compile cache] Creating temporary file for cache of /a.cjs (CommonJS)... -> /cache/TAG-USER/FILE.PART
+[compile cache] Creating temporary file for cache of /b.cjs (CommonJS)... -> /cache/TAG-USER/FILE.PART
+[compile cache] Creating temporary file for cache of /main.cjs (CommonJS)... -> /cache/TAG-USER/FILE.PART
+[compile cache] Creating temporary file for cache of file:///m.mjs (ESM)... -> /cache/TAG-USER/FILE.PART
+[compile cache] Renaming /cache/TAG-USER/FILE.PART to /cache/TAG-USER/FILE...success
+[compile cache] Renaming /cache/TAG-USER/FILE.PART to /cache/TAG-USER/FILE...success
+[compile cache] Renaming /cache/TAG-USER/FILE.PART to /cache/TAG-USER/FILE...success
+[compile cache] Renaming /cache/TAG-USER/FILE.PART to /cache/TAG-USER/FILE...success
+[compile cache] V8 code cache for CommonJS /a.cjs was not initialized, initializing the in-memory entry
+[compile cache] V8 code cache for CommonJS /b.cjs was not initialized, initializing the in-memory entry
+[compile cache] V8 code cache for CommonJS /main.cjs was not initialized, initializing the in-memory entry
+[compile cache] V8 code cache for ESM file:///m.mjs was not initialized, initializing the in-memory entry
+[compile cache] creating cache directory /cache/TAG-USER...success
+[compile cache] module.flushCompileCache() finished.
+[compile cache] module.flushCompileCache() requested.
+[compile cache] reading cache from /cache/TAG-USER/FILE for CommonJS /a.cjs... no such file or directory
+[compile cache] reading cache from /cache/TAG-USER/FILE for CommonJS /b.cjs... no such file or directory
+[compile cache] reading cache from /cache/TAG-USER/FILE for CommonJS /main.cjs... no such file or directory
+[compile cache] reading cache from /cache/TAG-USER/FILE for ESM file:///m.mjs... no such file or directory
+[compile cache] resolved path cache + TAG-USER -> /cache/TAG-USER
+[compile cache] writing cache for CommonJS /a.cjs to temporary file /cache/TAG-USER/FILE.PART [2329926578 25 ...]...success
+[compile cache] writing cache for CommonJS /b.cjs to temporary file /cache/TAG-USER/FILE.PART [2329926578 22 ...]...success
+[compile cache] writing cache for CommonJS /main.cjs to temporary file /cache/TAG-USER/FILE.PART [2329926578 181 ...]...success
+[compile cache] writing cache for ESM file:///m.mjs to temporary file /cache/TAG-USER/FILE.PART [2329926578 75 ...]...success
+== again: 0
+4
+b
+function
+
+[compile cache] Clear deserialized cache.
+[compile cache] Clear deserialized cache.
+[compile cache] V8 code cache for CommonJS /a.cjs was accepted, keeping the in-memory entry
+[compile cache] V8 code cache for CommonJS /b.cjs was accepted, keeping the in-memory entry
+[compile cache] V8 code cache for CommonJS /main.cjs was accepted, keeping the in-memory entry
+[compile cache] V8 code cache for ESM file:///m.mjs was accepted, keeping the in-memory entry
+[compile cache] creating cache directory /cache/TAG-USER...success
+[compile cache] module.flushCompileCache() finished.
+[compile cache] module.flushCompileCache() requested.
+[compile cache] reading cache from /cache/TAG-USER/FILE for CommonJS /a.cjs...[2329926578 25 ...]... success, size
+[compile cache] reading cache from /cache/TAG-USER/FILE for CommonJS /b.cjs...[2329926578 22 ...]... success, size
+[compile cache] reading cache from /cache/TAG-USER/FILE for CommonJS /main.cjs...[2329926578 181 ...]... success, size
+[compile cache] reading cache from /cache/TAG-USER/FILE for ESM file:///m.mjs...[2329926578 75 ...]... success, size
+[compile cache] resolved path cache + TAG-USER -> /cache/TAG-USER
+[compile cache] skip persisting CommonJS /a.cjs because cache was the same
+[compile cache] skip persisting CommonJS /b.cjs because cache was the same
+[compile cache] skip persisting CommonJS /main.cjs because cache was the same
+[compile cache] skip persisting ESM file:///m.mjs because cache was the same
+== esm: 0
+function string
+
+[compile cache] Clear deserialized cache.
+[compile cache] Creating temporary file for cache of file:///main.mjs (ESM)... -> /cache/TAG-USER/FILE.PART
+[compile cache] Renaming /cache/TAG-USER/FILE.PART to /cache/TAG-USER/FILE...success
+[compile cache] V8 code cache for ESM file:///m.mjs was accepted, keeping the in-memory entry
+[compile cache] V8 code cache for ESM file:///main.mjs was not initialized, initializing the in-memory entry
+[compile cache] creating cache directory /cache/TAG-USER...success
+[compile cache] reading cache from /cache/TAG-USER/FILE for ESM file:///m.mjs...[2329926578 75 ...]... success, size
+[compile cache] reading cache from /cache/TAG-USER/FILE for ESM file:///main.mjs... no such file or directory
+[compile cache] resolved path cache + TAG-USER -> /cache/TAG-USER
+[compile cache] skip persisting ESM file:///m.mjs because cache was the same
+[compile cache] writing cache for ESM file:///main.mjs to temporary file /cache/TAG-USER/FILE.PART [2329926578 119 ...]...success
+== changed: 0
+6
+b
+function
+
+[compile cache] Clear deserialized cache.
+[compile cache] Clear deserialized cache.
+[compile cache] Creating temporary file for cache of /a.cjs (CommonJS)... -> /cache/TAG-USER/FILE.PART
+[compile cache] Renaming /cache/TAG-USER/FILE.PART to /cache/TAG-USER/FILE...success
+[compile cache] V8 code cache for CommonJS /a.cjs was not initialized, initializing the in-memory entry
+[compile cache] V8 code cache for CommonJS /b.cjs was accepted, keeping the in-memory entry
+[compile cache] V8 code cache for CommonJS /main.cjs was accepted, keeping the in-memory entry
+[compile cache] V8 code cache for ESM file:///m.mjs was accepted, keeping the in-memory entry
+[compile cache] creating cache directory /cache/TAG-USER...success
+[compile cache] module.flushCompileCache() finished.
+[compile cache] module.flushCompileCache() requested.
+[compile cache] reading cache from /cache/TAG-USER/FILE for CommonJS /a.cjs...[2329926578 25 ...]...code hash mismatch
+[compile cache] reading cache from /cache/TAG-USER/FILE for CommonJS /b.cjs...[2329926578 22 ...]... success, size
+[compile cache] reading cache from /cache/TAG-USER/FILE for CommonJS /main.cjs...[2329926578 181 ...]... success, size
+[compile cache] reading cache from /cache/TAG-USER/FILE for ESM file:///m.mjs...[2329926578 75 ...]... success, size
+[compile cache] resolved path cache + TAG-USER -> /cache/TAG-USER
+[compile cache] skip persisting CommonJS /b.cjs because cache was the same
+[compile cache] skip persisting CommonJS /main.cjs because cache was the same
+[compile cache] skip persisting ESM file:///m.mjs because cache was the same
+[compile cache] writing cache for CommonJS /a.cjs to temporary file /cache/TAG-USER/FILE.PART [2329926578 25 ...]...success
+== longer: 0
+12
+b
+function
+
+[compile cache] Clear deserialized cache.
+[compile cache] Clear deserialized cache.
+[compile cache] Creating temporary file for cache of /a.cjs (CommonJS)... -> /cache/TAG-USER/FILE.PART
+[compile cache] Renaming /cache/TAG-USER/FILE.PART to /cache/TAG-USER/FILE...success
+[compile cache] V8 code cache for CommonJS /a.cjs was not initialized, initializing the in-memory entry
+[compile cache] V8 code cache for CommonJS /b.cjs was accepted, keeping the in-memory entry
+[compile cache] V8 code cache for CommonJS /main.cjs was accepted, keeping the in-memory entry
+[compile cache] V8 code cache for ESM file:///m.mjs was accepted, keeping the in-memory entry
+[compile cache] creating cache directory /cache/TAG-USER...success
+[compile cache] module.flushCompileCache() finished.
+[compile cache] module.flushCompileCache() requested.
+[compile cache] reading cache from /cache/TAG-USER/FILE for CommonJS /a.cjs...[2329926578 25 ...]...code size mismatch: expected 26, actual 25
+[compile cache] reading cache from /cache/TAG-USER/FILE for CommonJS /b.cjs...[2329926578 22 ...]... success, size
+[compile cache] reading cache from /cache/TAG-USER/FILE for CommonJS /main.cjs...[2329926578 181 ...]... success, size
+[compile cache] reading cache from /cache/TAG-USER/FILE for ESM file:///m.mjs...[2329926578 75 ...]... success, size
+[compile cache] resolved path cache + TAG-USER -> /cache/TAG-USER
+[compile cache] skip persisting CommonJS /b.cjs because cache was the same
+[compile cache] skip persisting CommonJS /main.cjs because cache was the same
+[compile cache] skip persisting ESM file:///m.mjs because cache was the same
+[compile cache] writing cache for CommonJS /a.cjs to temporary file /cache/TAG-USER/FILE.PART [2329926578 26 ...]...success
+== read-only: 0
+function string
+
+[compile cache] V8 code cache for ESM file:///m.mjs was accepted, keeping the in-memory entry
+[compile cache] V8 code cache for ESM file:///main.mjs was accepted, keeping the in-memory entry
+[compile cache] read-only cache directory /cache/TAG-USER...found
+[compile cache] read-only, skipping persistence
+[compile cache] reading cache from /cache/TAG-USER/FILE for ESM file:///m.mjs...[2329926578 75 ...]... success, size
+[compile cache] reading cache from /cache/TAG-USER/FILE for ESM file:///main.mjs...[2329926578 119 ...]... success, size
+[compile cache] resolved path cache + TAG-USER -> /cache/TAG-USER
+== disabled: 0
+function undefined
+
+[compile cache] Disabled by NODE_DISABLE_COMPILE_CACHE.
+== string: 0
+{"status":1,"directory":"/by-api"}
+{"status":2,"directory":"/by-api/TAG-USER"} /by-api/TAG-USER
+
+[compile cache] Clear deserialized cache.
+[compile cache] Creating temporary file for cache of /empty.cjs (CommonJS)... -> /by-api/TAG-USER/FILE.PART
+[compile cache] Renaming /by-api/TAG-USER/FILE.PART to /by-api/TAG-USER/FILE...success
+[compile cache] V8 code cache for CommonJS /empty.cjs was not initialized, initializing the in-memory entry
+[compile cache] creating cache directory /by-api/TAG-USER...success
+[compile cache] reading cache from /by-api/TAG-USER/FILE for CommonJS /empty.cjs... no such file or directory
+[compile cache] resolved path by-api + TAG-USER -> /by-api/TAG-USER
+[compile cache] writing cache for CommonJS /empty.cjs to temporary file /by-api/TAG-USER/FILE.PART [2329926578 0 ...]...success
+== portable: 0
+{"status":1,"directory":"/portable"}
+{"status":2,"directory":"/portable/TAG"} /portable/TAG
+
+[compile cache] Clear deserialized cache.
+[compile cache] Creating temporary file for cache of /empty.cjs (CommonJS)... -> /portable/TAG/FILE.PART
+[compile cache] Renaming /portable/TAG/FILE.PART to /portable/TAG/FILE...success
+[compile cache] V8 code cache for CommonJS /empty.cjs was not initialized, initializing the in-memory entry
+[compile cache] creating cache directory /portable/TAG...success
+[compile cache] reading cache from /portable/TAG/FILE for CommonJS /empty.cjs... no such file or directory
+[compile cache] resolved path ./x/../portable + TAG -> /portable/TAG
+[compile cache] using relative path ../../empty.cjs from /portable/TAG
+[compile cache] writing cache for CommonJS /empty.cjs to temporary file /portable/TAG/FILE.PART [2329926578 0 ...]...success
+== absent: 0
+{"status":0,"message":"Cache directory does not exist (read-only): /absent/TAG-USER"}
+{"status":1,"directory":"/other"} /other/TAG-USER
+
+[compile cache] Cache directory does not exist (read-only): /absent/TAG-USER
+[compile cache] Clear deserialized cache.
+[compile cache] Creating temporary file for cache of /empty.cjs (CommonJS)... -> /other/TAG-USER/FILE.PART
+[compile cache] Renaming /other/TAG-USER/FILE.PART to /other/TAG-USER/FILE...success
+[compile cache] V8 code cache for CommonJS /empty.cjs was not initialized, initializing the in-memory entry
+[compile cache] creating cache directory /other/TAG-USER...success
+[compile cache] read-only cache directory /absent/TAG-USER...not found
+[compile cache] reading cache from /other/TAG-USER/FILE for CommonJS /empty.cjs... no such file or directory
+[compile cache] resolved path absent + TAG-USER -> /absent/TAG-USER
+[compile cache] resolved path other + TAG-USER -> /other/TAG-USER
+[compile cache] writing cache for CommonJS /empty.cjs to temporary file /other/TAG-USER/FILE.PART [2329926578 0 ...]...success
+== file: 0
+{"status":0,"message":"Cannot create cache directory: not a directory"}
+{"status":1,"directory":"/other"} /other/TAG-USER
+
+[compile cache] Cannot create cache directory: not a directory
+[compile cache] Clear deserialized cache.
+[compile cache] V8 code cache for CommonJS /empty.cjs was accepted, keeping the in-memory entry
+[compile cache] creating cache directory /file/TAG-USER...not a directory
+[compile cache] creating cache directory /other/TAG-USER...success
+[compile cache] reading cache from /other/TAG-USER/FILE for CommonJS /empty.cjs...[2329926578 0 ...]... success, size
+[compile cache] resolved path file + TAG-USER -> /file/TAG-USER
+[compile cache] resolved path other + TAG-USER -> /other/TAG-USER
+[compile cache] skip persisting CommonJS /empty.cjs because cache was the same
+== under: 0
+{"status":0,"message":"Cannot create cache directory: not a directory"}
+{"status":1,"directory":"/other"} /other/TAG-USER
+
+[compile cache] Cannot create cache directory: not a directory
+[compile cache] Clear deserialized cache.
+[compile cache] V8 code cache for CommonJS /empty.cjs was accepted, keeping the in-memory entry
+[compile cache] creating cache directory /file/under/TAG-USER...not a directory
+[compile cache] creating cache directory /other/TAG-USER...success
+[compile cache] reading cache from /other/TAG-USER/FILE for CommonJS /empty.cjs...[2329926578 0 ...]... success, size
+[compile cache] resolved path file/under + TAG-USER -> /file/under/TAG-USER
+[compile cache] resolved path other + TAG-USER -> /other/TAG-USER
+[compile cache] skip persisting CommonJS /empty.cjs because cache was the same
+== api disabled: 0
+{"status":3,"message":"Disabled by NODE_DISABLE_COMPILE_CACHE"}
+{"status":3,"message":"Disabled by NODE_DISABLE_COMPILE_CACHE"} undefined
+
+[compile cache] Disabled by NODE_DISABLE_COMPILE_CACHE.
+[compile cache] Disabled by NODE_DISABLE_COMPILE_CACHE.
+== api after variable: 0
+{"status":2,"directory":"/cache/TAG-USER"}
+{"status":2,"directory":"/cache/TAG-USER"} /cache/TAG-USER
+
+[compile cache] Clear deserialized cache.
+[compile cache] Creating temporary file for cache of /empty.cjs (CommonJS)... -> /cache/TAG-USER/FILE.PART
+[compile cache] Creating temporary file for cache of /on.cjs (CommonJS)... -> /cache/TAG-USER/FILE.PART
+[compile cache] Renaming /cache/TAG-USER/FILE.PART to /cache/TAG-USER/FILE...success
+[compile cache] Renaming /cache/TAG-USER/FILE.PART to /cache/TAG-USER/FILE...success
+[compile cache] V8 code cache for CommonJS /empty.cjs was not initialized, initializing the in-memory entry
+[compile cache] V8 code cache for CommonJS /on.cjs was not initialized, initializing the in-memory entry
+[compile cache] creating cache directory /cache/TAG-USER...success
+[compile cache] reading cache from /cache/TAG-USER/FILE for CommonJS /empty.cjs... no such file or directory
+[compile cache] reading cache from /cache/TAG-USER/FILE for CommonJS /on.cjs... no such file or directory
+[compile cache] resolved path cache + TAG-USER -> /cache/TAG-USER
+[compile cache] writing cache for CommonJS /empty.cjs to temporary file /cache/TAG-USER/FILE.PART [2329926578 0 ...]...success
+[compile cache] writing cache for CommonJS /on.cjs to temporary file /cache/TAG-USER/FILE.PART [2329926578 204 ...]...success
+[
+  'a.cjs',     'b.cjs',
+  'by-api',    'cache',
+  'empty.cjs', 'file',
+  'm.mjs',     'main.cjs',
+  'main.mjs',  'on.cjs',
+  'other',     'portable'
+]
+TypeError ERR_INVALID_ARG_TYPE cacheDir should be a string
+TypeError ERR_INVALID_ARG_TYPE cacheDir should be a string
+TypeError ERR_INVALID_ARG_TYPE cacheDir should be a string
+TypeError ERR_INVALID_ARG_TYPE cacheDir should be a string
+TypeError ERR_INVALID_ARG_TYPE cacheDir should be a string
+TypeError ERR_INVALID_ARG_TYPE keepDeserializedCache should be a boolean
+undefined [Object: null prototype] {
+  compileCacheStatus: [Object: null prototype] {
+    FAILED: 0,
+    ENABLED: 1,
+    ALREADY_ENABLED: 2,
+    DISABLED: 3
+  }
+} true
+enableCompileCache enableCompileCache 1
+flushCompileCache flushCompileCache 0
+getCompileCacheDir getCompileCacheDir 0

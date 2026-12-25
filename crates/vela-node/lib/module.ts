@@ -55,12 +55,13 @@ function createRequire(filename: unknown): Require {
   return createRequireAt(filename);
 }
 
+import { constants, enableCompileCache, flushCompileCache, getCompileCacheDir } from 'node:internal/modules/compile_cache';
 import { SourceMap } from 'node:internal/source_map/source_map';
 import { findSourceMap, getSourceMapsSupport, setSourceMapsSupport } from 'node:internal/source_map/source_map_cache';
 
-const NodeModule = ObjectAssign(Module, { builtinModules, isBuiltin, createRequire, SourceMap, getSourceMapsSupport, setSourceMapsSupport, findSourceMap, Module });
+const NodeModule = ObjectAssign(Module, { builtinModules, isBuiltin, createRequire, constants, enableCompileCache, flushCompileCache, getCompileCacheDir, SourceMap, getSourceMapsSupport, setSourceMapsSupport, findSourceMap, Module });
 
 // Vela: Node's ES module facade for a built-in, written out: `module.exports` as the
 // default and `"module.exports"` export, and each of its properties by name.
 export default NodeModule;
-export { NodeModule as 'module.exports', NodeModule as Module, builtinModules, isBuiltin, createRequire, SourceMap, getSourceMapsSupport, setSourceMapsSupport, findSourceMap };
+export { NodeModule as 'module.exports', NodeModule as Module, builtinModules, isBuiltin, createRequire, constants, enableCompileCache, flushCompileCache, getCompileCacheDir, SourceMap, getSourceMapsSupport, setSourceMapsSupport, findSourceMap };

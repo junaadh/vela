@@ -163,14 +163,17 @@ pub const REQUIRE_ESM_EVAL: &str = "<require-esm>.mjs";
 /// resolved to.
 pub const IMPORT_EVAL: &str = "<import>.mjs";
 /// What the host module `vela:eval` has.
-pub const EVAL_EXPORTS: [&str; 10] = [
+pub const EVAL_EXPORTS: [&str; 13] = [
     "cacheKey",
+    "compileCacheDirectory",
     "compileFunction",
     "compileScript",
     "compileWrapper",
+    "enableCompileCache",
     "evalCode",
     "evalFunction",
     "evalGlobal",
+    "flushCompileCache",
     "resolveImport",
     "resolveRequire",
     "runScript",

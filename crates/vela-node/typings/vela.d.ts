@@ -1378,6 +1378,14 @@ declare module 'node:internal/process/task_queues' {
 }
 
 declare module 'vela:eval' {
+  /**
+   * Keeps compiled code in `directory`: Node's `CompileCacheEnableStatus`, the message and the
+   * directory. `disabled`: `NODE_DISABLE_COMPILE_CACHE` is set.
+   */
+  export function enableCompileCache(directory: string, portable: boolean, readOnly: boolean, disabled: boolean): [number, string, string];
+  /** The one in use, `''` for none. */
+  export function compileCacheDirectory(): string;
+  export function flushCompileCache(): void;
   /** The URL `import(specifier)` in `filename` loads, or the code and message of the error. */
   export function resolveImport(specifier: string, filename: string, type?: string): [string] | [string, string];
   export function resolveRequire(specifier: string, parentDir: string): string;

@@ -1975,6 +1975,13 @@ fn test_runs_files_as_nodes_does() {
     fixture_agrees("test_runner_cli", include_str!("fixtures/test_runner_cli.txt"));
 }
 
+/// `module.enableCompileCache`, `flushCompileCache` and `getCompileCacheDir`, the variables for
+/// them, and what `NODE_DEBUG_NATIVE` shows of the cache. The expected output is Node's.
+#[test]
+fn the_compile_cache_is_nodes() {
+    fixture_agrees("compile-cache", include_str!("fixtures/compile-cache.txt"));
+}
+
 /// On macOS nothing can be made in `/`, and Node says of a directory there that it does not exist.
 #[cfg(target_os = "macos")]
 #[test]
