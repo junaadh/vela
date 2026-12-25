@@ -188,6 +188,8 @@ pub(crate) enum Direct {
     PadEnd,
     /// `String.prototype.repeat`.
     StringRepeat,
+    /// `String.prototype.substring`.
+    Substring,
     /// The array iterators' and string iterators' `next`.
     ArrayNext,
     StringNext,
@@ -442,7 +444,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 293] = [
+const ALL: [Direct; 294] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -722,6 +724,7 @@ const ALL: [Direct; 293] = [
     Direct::CallProxy,
     Direct::CallProxy,
     Direct::TypedSubarray,
+    Direct::Substring,
     Direct::GetProxyDetails,
     Direct::GetOwnNonIndexProperties,
     Direct::HasSlot(ARGUMENTS_TAG as u8),
@@ -781,7 +784,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     240 241 242 243 244 245 246 247 248 249 250 251 252 253 254
     255 256 257 258 259 260 261
     262 263 264 265 266 267 268 269 270 271 272 273 274 275 276 277 278
-    279 280 281 282 283 284 285 286 287 288 289 290 291 292
+    279 280 281 282 283 284 285 286 287 288 289 290 291 292 293
 );
 
 /// What `codePointAt` gives for `at`, a whole number.
@@ -990,6 +993,7 @@ impl Heap {
             Direct::PadStart => return self.pad_string(pool, target, arg(0), arg(1), true),
             Direct::PadEnd => return self.pad_string(pool, target, arg(0), arg(1), false),
             Direct::StringRepeat => return self.repeat_string(pool, target, arg(0)),
+            Direct::Substring => self.plain_substring(pool, target, arg(0), arg(1))?,
             Direct::DateNow => Some(self.date_now()),
             Direct::DateGetTime => self.date_value(target),
             Direct::DateToISOString => match self.date_value(target).and_then(Val::as_num) {
@@ -2755,6 +2759,32 @@ impl Heap {
             Self::tile(&mut self.bytes.data[base..base + total], len);
         }
         self.string_prefix(block, total).map(Some)
+    }
+
+    /// `String.prototype.substring` of a primitive string, its positions numbers or missing.
+    fn plain_substring(&mut self, pool: Pool<'_>, target: Val, start: Val, end: Val) -> Result<Option<Val>, RunError> {
+        let V::Str(text) = target.unpack() else {
+            return Ok(None);
+        };
+        let len = units(pool, self, text).len();
+        // Other than numbers convert in the prelude.
+        let position = |value: Val| match value.as_int() {
+            Some(n) => Some(usize::try_from(n).unwrap_or(0).min(len)),
+            // NaN is 0.
+            None => value.as_num().map(|n| (n as usize).min(len)),
+        };
+        let Some(start) = position(start) else {
+            return Ok(None);
+        };
+        let end = if end == Val::UNDEFINED { Some(len) } else { position(end) };
+        let Some(end) = end else {
+            return Ok(None);
+        };
+        let (start, end) = (start.min(end), start.max(end));
+        if start == 0 && end == len {
+            return Ok(Some(target));
+        }
+        self.substring(pool, text, start, end).map(Some)
     }
 
     /// `String.prototype.padStart` (`start` true) and `padEnd` on a primitive string with
