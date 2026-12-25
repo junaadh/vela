@@ -2915,3 +2915,11 @@ fn a_listener_of_exit_may_throw() {
 fn diagnostic_reports_are_laid_out_as_nodes() {
     fixture_agrees("process_report", include_str!("fixtures/process_report.txt"));
 }
+
+/// What modules that cannot be linked throw, caught and uncaught: a name another module does not
+/// export, a file or package that is not there, and code that does not parse, with their places.
+/// The expected output is Node's.
+#[test]
+fn modules_that_cannot_be_linked_throw_what_nodes_do() {
+    file_agrees("link_errors/main.mjs", include_str!("fixtures/link_errors.txt"));
+}

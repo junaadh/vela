@@ -477,5 +477,5 @@ pub(crate) fn thrown(error: &swc_ecma_parser::error::Error, start: u32, text: &s
         Some(_) => range,
         None => lo..lo,
     };
-    Some(crate::Thrown { code: None, message: message.into_owned(), type_error: false, range: Some(range) })
+    Some(crate::Thrown { code: None, message: message.into_owned(), type_error: false, range: Some(range), ..Default::default() })
 }

@@ -299,10 +299,12 @@ pub struct CompileError {
     /// What Node throws for it, when the code is compiled as the program runs and that is
     /// not a `SyntaxError` with this message.
     pub thrown: Option<Thrown>,
+    /// What Node calls the file: an ES module is its URL.
+    pub shown: String,
 }
 
 /// See `CompileError::thrown`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Thrown {
     /// The error's `code`; `None` for a `SyntaxError`.
     pub code: Option<&'static str>,
@@ -310,6 +312,10 @@ pub struct Thrown {
     pub type_error: bool,
     /// Byte offsets of what is wrong in the text, for a `SyntaxError`.
     pub range: Option<Range<usize>>,
+    /// A module that does not have what another imports: Node puts the place in its `stack`.
+    pub linking: bool,
+    /// Of the file that is not there: the error's `url`.
+    pub url: Option<String>,
 }
 
 impl Thrown {
@@ -318,7 +324,8 @@ impl Thrown {
             code: Some(problem.code),
             message: problem.text(packages::Mode::Import, parent.unwrap_or(Path::new(""))),
             type_error: problem.type_error,
-            range: None,
+            url: problem.url.clone(),
+            ..Self::default()
         })
     }
 }
@@ -575,7 +582,7 @@ impl Sources {
                 return Err(Box::new(CompileError {
                     source: path.display().to_string(),
                     message: format!("{message} [ERR_UNKNOWN_FILE_EXTENSION]"),
-                    thrown: Some(Thrown { code: Some("ERR_UNKNOWN_FILE_EXTENSION"), message, type_error: true, range: None }),
+                    thrown: Some(Thrown { code: Some("ERR_UNKNOWN_FILE_EXTENSION"), message, type_error: true, range: None, ..Default::default() }),
                     ..Default::default()
                 }));
             }
@@ -685,6 +692,9 @@ impl Sources {
             let mut problem = source.error(Some(error.span()), format!("SyntaxError: {}", error.kind().msg()));
             let strict = has_use_strict_directive(&source.text);
             problem.thrown = wording::thrown(&error, source.file.start.0, &source.text, strict);
+            if !matches!(kind, modules::Kind::Module) {
+                problem.shown.clone_from(&source.name);
+            }
             problem
         };
         let as_script = || {
@@ -780,7 +790,7 @@ impl Sources {
         {
             let Some(report) = report else { return Err(source.error(Some(span), format!("SyntaxError: {message}"))) };
             let mut error = source.error(Some(span), report);
-            error.thrown = Some(Thrown { code: None, message: message.into(), type_error: false, range: error.span.clone() });
+            error.thrown = Some(Thrown { code: None, message: message.into(), type_error: false, range: error.span.clone(), ..Default::default() });
             return Err(error);
         }
         if !source.commonjs {
@@ -1112,7 +1122,7 @@ impl Source {
     fn redeclared(&self, span: Span, name: &str) -> Box<CompileError> {
         let mut error = self.error(Some(span), format!("`{name}` is already declared in this module"));
         let message = format!("Identifier '{name}' has already been declared");
-        error.thrown = Some(Thrown { code: None, message, type_error: false, range: error.span.clone() });
+        error.thrown = Some(Thrown { code: None, message, type_error: false, range: error.span.clone(), ..Default::default() });
         error
     }
 
@@ -1140,8 +1150,26 @@ impl Source {
             text: Some(self.text.clone()),
             module_syntax: false,
             thrown: None,
+            shown: self.file_shown(),
         })
     }
+}
+
+/// The names `{ a, b as c }` of an import as a pattern: `{ a, b: c }`.
+fn renamed(names: &str) -> String {
+    let mut words = names.split_whitespace().peekable();
+    let mut out = String::new();
+    while let Some(word) = words.next() {
+        if word == "as" && !out.is_empty() && words.peek().is_some() {
+            out.push(':');
+        } else {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(word);
+        }
+    }
+    out
 }
 
 /// Whether `object` is, or is read from, what a call gave.
@@ -2898,6 +2926,7 @@ fn unless_denied(mut compiled: Compiled) -> Result<Module> {
         .find(|diagnostic| diagnostic.level == Level::Deny);
     match denied {
         Some(diagnostic) => Err(Box::new(CompileError {
+            shown: diagnostic.source.to_string(),
             source: diagnostic.source,
             line: diagnostic.line,
             column: diagnostic.column,
@@ -3039,7 +3068,7 @@ impl Compiler<'_> {
         };
         if let Some((code, message, type_error)) = refused {
             let mut error = unit.source.error(Some(span), format!("{message} [{code}]"));
-            error.thrown = Some(Thrown { code: Some(code), message, type_error, range: None });
+            error.thrown = Some(Thrown { code: Some(code), message, type_error, range: None, ..Default::default() });
             return Err(error);
         }
         let (text, json) = found.unwrap_or_default();
@@ -3101,7 +3130,7 @@ impl Compiler<'_> {
             return Err(Box::new(CompileError {
                 source: path.display().to_string(),
                 message: format!("Error [{ACCESS_DENIED}]: {REFUSED}"),
-                thrown: Some(Thrown { code: Some(ACCESS_DENIED), message: REFUSED.into(), type_error: false, range: None }),
+                thrown: Some(Thrown { code: Some(ACCESS_DENIED), message: REFUSED.into(), type_error: false, range: None, ..Default::default() }),
                 ..Default::default()
             }));
         }
@@ -3479,7 +3508,7 @@ impl Compiler<'_> {
                 if let Some(from) = from.filter(|from| from.starts_with("data:") && !specifier.starts_with("file:")) {
                     let message = format!("Failed to resolve module specifier \"{specifier}\" from \"{from}\": Invalid relative URL or base scheme is not hierarchical.");
                     let mut error = unit.source.error(Some(span), format!("{message} [ERR_UNSUPPORTED_RESOLVE_REQUEST]"));
-                    error.thrown = Some(Thrown { code: Some("ERR_UNSUPPORTED_RESOLVE_REQUEST"), message, type_error: true, range: None });
+                    error.thrown = Some(Thrown { code: Some("ERR_UNSUPPORTED_RESOLVE_REQUEST"), message, type_error: true, range: None, ..Default::default() });
                     return Err(error);
                 }
                 // A `file:` URL needs no folder to start from.
@@ -3794,7 +3823,7 @@ impl Compiler<'_> {
             Some(extension) if !lazy && !modules::is_source(extension) => {
                 let message = unknown_extension(extension, path);
                 let mut error = unit.source.error(Some(span), format!("{message} [ERR_UNKNOWN_FILE_EXTENSION]"));
-                error.thrown = Some(Thrown { code: Some("ERR_UNKNOWN_FILE_EXTENSION"), message, type_error: true, range: None });
+                error.thrown = Some(Thrown { code: Some("ERR_UNKNOWN_FILE_EXTENSION"), message, type_error: true, range: None, ..Default::default() });
                 Err(error)
             }
             _ => Ok(Dependency::Module(self.load(path, query)?)),
@@ -4969,6 +4998,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             // In the order of their local names, as V8 keeps them: the first that is missing
             // is the one the error names, and namespaces get their functions in this order.
             imports.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
+            self.check_reexports(index)?;
             for (local, import) in imports {
                 // `import * as m` of a host module: its namespace object.
                 if matches!(import.kind, ImportKind::Namespace)
@@ -5141,11 +5171,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                     ImportKind::Name(name) => match self.export_target(dependency, name, visiting) {
                         Some(target) => Ok(target),
                         None => {
-                            let text = format!("the module '{}' has no export named '{name}'", import.specifier);
-                            let mut error = self.units[index].source.error(Some(import.span), text);
-                            let message = format!("The requested module '{}' does not provide an export named '{name}'", import.specifier);
-                            error.thrown = Some(Thrown { code: None, message, type_error: false, range: error.span.clone() });
-                            Err(error)
+                            Err(self.not_exported(index, dependency, import, name))
                         }
                     },
                 }
@@ -5166,6 +5192,56 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             ))),
             None => Err(error(format!("cannot find module '{}'", import.specifier))),
         }
+    }
+
+    /// `import` in module `index` asks for `name`, which module `dependency` does not export.
+    fn not_exported(&self, index: usize, dependency: usize, import: &Import, name: &str) -> Box<CompileError> {
+        let source = &self.units[index].source;
+        let specifier = &import.specifier;
+        let mut error = source.error(Some(import.span), format!("the module '{specifier}' has no export named '{name}'"));
+        // Node's `#asyncInstantiate` (lib/internal/modules/esm/module_job.js).
+        let message = if self.units[dependency].commonjs.is_some() && !self.units[dependency].source.json {
+            let range = error.span.clone().unwrap_or_default();
+            let start = source.text[..range.start].rfind('\n').map_or(0, |at| at + 1);
+            let line = source.text[start..].lines().next().unwrap_or_default();
+            let named = line.find('{').and_then(|from| Some(&line[from..=line.rfind('}').filter(|&to| to > from)?]));
+            let taken = named.map(|named| format!("const {} = pkg;\n", renamed(named))).unwrap_or_default();
+            format!("Named export '{name}' not found. The requested module '{specifier}' is a CommonJS module, which may not support all module.exports as named exports.\nCommonJS modules can always be imported via the default export, for example using:\n\nimport pkg from '{specifier}';\n{taken}")
+        } else {
+            format!("The requested module '{specifier}' does not provide an export named '{name}'")
+        };
+        // Of `a as b` it is `a` that is missing.
+        let range = error.span.clone().map(|span| {
+            let asked = &source.text[span.clone()];
+            span.start..span.start + asked.find(char::is_whitespace).unwrap_or(asked.len())
+        });
+        error.thrown = Some(Thrown { code: None, message, type_error: false, range, linking: true, ..Default::default() });
+        error
+    }
+
+    /// Module `index` passes on names that other modules have.
+    fn check_reexports(&mut self, index: usize) -> Result<()> {
+        let unit = &self.units[index];
+        // A type is a name that nothing has at run time.
+        let typed = unit.path.as_ref().and_then(|path| path.extension()).is_some_and(|extension| ["ts", "mts", "cts", "tsx"].iter().any(|ts| extension == *ts));
+        if typed || unit.library.is_some() || unit.host.is_some() || unit.commonjs.is_some() {
+            return Ok(());
+        }
+        let passed = unit.exports.values().filter_map(|(export, span)| match export {
+            Export::From { specifier, name } => Some(Import { specifier: specifier.clone(), kind: ImportKind::Name(name.clone()), span: *span }),
+            _ => None,
+        });
+        let mut passed: Vec<_> = passed.collect();
+        passed.sort_by_key(|import| import.span.lo);
+        for import in passed {
+            if let Some(&Dependency::Module(dependency)) = self.units[index].resolved.get(&import.specifier)
+                && let ImportKind::Name(name) = &import.kind
+                && self.export_target(dependency, name, &mut HashSet::new()).is_none()
+            {
+                return Err(self.not_exported(index, dependency, &import, name));
+            }
+        }
+        Ok(())
     }
 
     /// What module `index` exports as `name`, following re-exports and `export *`.
@@ -7228,7 +7304,7 @@ impl<'a> Builder<'a> {
     /// An error the program sees with V8's `message`.
     fn error_as(&self, node: &impl Spanned, message: impl Into<String>, said: String) -> Box<CompileError> {
         let mut error = self.error(node, message);
-        error.thrown = Some(Thrown { code: None, message: said, type_error: false, range: error.span.clone() });
+        error.thrown = Some(Thrown { code: None, message: said, type_error: false, range: error.span.clone(), ..Default::default() });
         error
     }
 

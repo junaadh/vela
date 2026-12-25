@@ -1262,6 +1262,22 @@ impl<'a> Cx<'a> {
         Ok(())
     }
 
+    /// Puts `place` above the stack of new `error`, whose first line is `header`.
+    pub fn place_in_stack(&mut self, error: Object, place: &str, header: &str) -> Result<(), Throw> {
+        let pool = self.program.pool();
+        let target = self.val(error)?;
+        let stack = self.vm.heap.stack_text(pool, target).map_err(Throw::Vm)?.unwrap_or_default();
+        let frames = stack.find("\n    at ").map_or("", |at| &stack[at..]);
+        let text = self.string(&format!("{place}{header}{frames}"))?;
+        let text = self.val(text)?;
+        let [frames, value] = [crate::heap::STACK_FRAMES, crate::heap::STACK_VALUE].map(|slot| self.vm.heap.intrinsics[slot]);
+        if frames != Val::UNDEFINED && self.vm.heap.private_has(pool, target, frames).map_err(Throw::Vm)? {
+            self.vm.heap.private_set(pool, target, frames, Val::UNDEFINED).map_err(Throw::Vm)?;
+            self.vm.heap.private_set(pool, target, value, text).map_err(Throw::Vm)?;
+        }
+        Ok(())
+    }
+
     /// Whether `error` has a source line and caret ([Self::set_arrow]) already.
     pub fn has_arrow(&mut self, error: Object) -> Result<bool, Throw> {
         let symbol = self.vm.heap.intrinsics[crate::heap::ARROW_MESSAGE];

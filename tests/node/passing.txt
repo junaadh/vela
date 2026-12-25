@@ -7,7 +7,9 @@ test/es-module/test-esm-assertionless-json-import.js
 test/es-module/test-esm-basic-imports.mjs
 test/es-module/test-esm-child-process-fork-main.mjs
 test/es-module/test-esm-cjs-builtins.js
+test/es-module/test-esm-cjs-exports.js
 test/es-module/test-esm-cjs-main.js
+test/es-module/test-esm-cjs-named-error.mjs
 test/es-module/test-esm-custom-exports.mjs
 test/es-module/test-esm-cyclic-dynamic-import.mjs
 test/es-module/test-esm-data-urls.js
@@ -25,11 +27,13 @@ test/es-module/test-esm-encoded-path.mjs
 test/es-module/test-esm-error-cache.js
 test/es-module/test-esm-example-loader.mjs
 test/es-module/test-esm-experimental-warnings.mjs
+test/es-module/test-esm-export-not-found.mjs
 test/es-module/test-esm-forbidden-globals.mjs
 test/es-module/test-esm-fs-promises.mjs
 test/es-module/test-esm-import-attributes-1.mjs
 test/es-module/test-esm-import-attributes-2.mjs
 test/es-module/test-esm-import-attributes-3.mjs
+test/es-module/test-esm-import-json-named-export.mjs
 test/es-module/test-esm-import-meta-main.mjs
 test/es-module/test-esm-import-meta.mjs
 test/es-module/test-esm-import-text-disabled.mjs
@@ -52,6 +56,7 @@ test/es-module/test-esm-loader-thenable.mjs
 test/es-module/test-esm-loader-with-source.mjs
 test/es-module/test-esm-loader-with-syntax-error.mjs
 test/es-module/test-esm-loader.mjs
+test/es-module/test-esm-long-path-win.js
 test/es-module/test-esm-named-exports.mjs
 test/es-module/test-esm-namespace.mjs
 test/es-module/test-esm-no-addons.mjs
@@ -63,6 +68,7 @@ test/es-module/test-esm-preserve-symlinks-main.js
 test/es-module/test-esm-preserve-symlinks-not-found-plain.mjs
 test/es-module/test-esm-preserve-symlinks-not-found.mjs
 test/es-module/test-esm-preserve-symlinks.js
+test/es-module/test-esm-process.mjs
 test/es-module/test-esm-prototype-pollution.mjs
 test/es-module/test-esm-recursive-cjs-dependencies.mjs
 test/es-module/test-esm-register-deprecation.mjs
@@ -76,6 +82,8 @@ test/es-module/test-esm-symlink-main.js
 test/es-module/test-esm-symlink-type.js
 test/es-module/test-esm-syntax-error.mjs
 test/es-module/test-esm-throw-undefined.mjs
+test/es-module/test-esm-tla-syntax-errors-not-recognized-as-tla-error.mjs
+test/es-module/test-esm-tla-unfinished.mjs
 test/es-module/test-esm-tla.mjs
 test/es-module/test-esm-type-field-errors-2.js
 test/es-module/test-esm-type-field.mjs
@@ -85,6 +93,7 @@ test/es-module/test-esm-unknown-extension.js
 test/es-module/test-esm-url-extname.js
 test/es-module/test-esm-util-types.mjs
 test/es-module/test-esm-windows.js
+test/es-module/test-extensionless-esm-type-commonjs.js
 test/es-module/test-import-module-conditional-exports-module.mjs
 test/es-module/test-import-module-retry-require-errored.js
 test/es-module/test-import-preload-require-cycle.js

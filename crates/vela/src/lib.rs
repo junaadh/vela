@@ -509,28 +509,23 @@ fn bounded(cx: &mut Cx, bounds: Bounds, run: impl FnOnce(&mut Cx) -> Result<JsVa
 /// a `SyntaxError` with V8's message. For what Node compiles itself (`marked`: scripts and
 /// modules, not `eval` or `Function`) also where it is, under Node's private symbol.
 fn compile_error(cx: &mut Cx, error: Box<vela_front::CompileError>, marked: Option<Origin>) -> Throw {
-    marked_error(cx, error, marked, false)
+    marked_error(cx, error, marked, false, false)
 }
 
 /// `shown`: an error with a `code`, whose `stack` has no source line in Node, has one for the
-/// report of what nothing caught.
-fn marked_error(cx: &mut Cx, error: Box<vela_front::CompileError>, marked: Option<Origin>, shown: bool) -> Throw {
-    let vela_front::CompileError { source, message, span, text, thrown, .. } = *error;
-    let (kind, code, message, range) = match thrown {
-        None => (ErrorKind::SyntaxError, None, message.strip_prefix("SyntaxError: ").unwrap_or(&message).to_string(), span),
-        Some(thrown) => {
-            let kind = match thrown.code {
-                None => ErrorKind::SyntaxError,
-                Some(_) if thrown.type_error => ErrorKind::TypeError,
-                Some(_) => ErrorKind::Error,
-            };
-            (kind, thrown.code, thrown.message, thrown.range.or(span))
-        }
-    };
+/// report of what nothing caught. `imports`: what `import()` loads, where a CommonJS module that
+/// does not parse has its source line in the `stack`, as from `require`.
+fn marked_error(cx: &mut Cx, error: Box<vela_front::CompileError>, marked: Option<Origin>, shown: bool, imports: bool) -> Throw {
+    let (kind, vela_front::Thrown { code, message, range, linking, url, .. }) = node_error(&error);
+    let vela_front::CompileError { source, text, shown: place, .. } = *error;
     let made = cx.new_error(kind, &message).and_then(|made| {
         if let Some(code) = code {
             let code = cx.string(code)?;
             cx.set(made, "code", code)?;
+        }
+        if let Some(url) = url {
+            let url = cx.string(&url)?;
+            cx.set(made, "url", url)?;
         }
         if code == Some(vela_front::ACCESS_DENIED) {
             for (name, value) in [("permission", "FileSystemRead"), ("resource", source.as_str())] {
@@ -538,17 +533,44 @@ fn marked_error(cx: &mut Cx, error: Box<vela_front::CompileError>, marked: Optio
                 cx.set(made, name, value)?;
             }
         }
-        if (code.is_none() || shown) && let (Some(origin), Some(text), Some(range)) = (marked, text, range) {
-            cx.set_arrow(made, &arrow(&source, &text, range, origin))?;
+        let commonjs = imports && place == source && Path::new(&place).is_absolute();
+        match (text, range) {
+            (Some(text), Some(range)) if linking || (commonjs && code.is_none()) => {
+                let gap = if linking { "" } else { "\n" };
+                cx.place_in_stack(made, &(arrow(&place, &text, range, Origin::default()) + gap), &format!("{kind:?}: {message}"))?;
+            }
+            (Some(text), Some(range)) if (code.is_none() || shown) && let Some(origin) = marked => {
+                cx.set_arrow(made, &arrow(&source, &text, range, origin))?;
+            }
+            _ => {}
+        }
+        if let Some(code) = code {
+            cx.place_in_stack(made, "", &format!("{kind:?} [{code}]: {message}"))?;
         }
         Ok(Throw::Value(made.value()))
     });
     made.unwrap_or_else(|failed| failed)
 }
 
+/// What Node throws for `error`.
+pub(crate) fn node_error(error: &vela_front::CompileError) -> (ErrorKind, vela_front::Thrown) {
+    let Some(thrown) = &error.thrown else {
+        let message = error.message.strip_prefix("SyntaxError: ").unwrap_or(&error.message).to_string();
+        return (ErrorKind::SyntaxError, vela_front::Thrown { code: None, message, type_error: false, range: error.span.clone(), ..Default::default() });
+    };
+    let kind = match thrown.code {
+        None => ErrorKind::SyntaxError,
+        Some(_) if thrown.type_error => ErrorKind::TypeError,
+        Some(_) => ErrorKind::Error,
+    };
+    let mut thrown = thrown.clone();
+    thrown.range = thrown.range.or_else(|| error.span.clone());
+    (kind, thrown)
+}
+
 /// Node's `GetErrorSource`: where `range` of `text` is, its line, and a caret under each
 /// character.
-fn arrow(file: &str, text: &str, range: std::ops::Range<usize>, origin: Origin) -> String {
+pub(crate) fn arrow(file: &str, text: &str, range: std::ops::Range<usize>, origin: Origin) -> String {
     let start = text[..range.start].rfind('\n').map_or(0, |at| at + 1);
     let line = text[start..].lines().next().unwrap_or_default();
     let number = text[..start].matches('\n').count() as i64 + 1 + i64::from(origin.line);
@@ -684,7 +706,7 @@ impl Rt {
                 let loader = hooked.borrow();
                 let modules = hooked_modules(given);
                 loader.with_hooked(modules, || compile_script(cx, &loader, &code, &filename, false, None))
-                    .map_err(|error| compile_error(cx, error, Some(Origin::default())))
+                    .map_err(|error| marked_error(cx, error, Some(Origin::default()), false, true))
                     .and_then(|compiled| {
                         drop(loader);
                         vela_vm::note_eval_source(&compiled.file, &compiled.text, Shift::default());
@@ -695,7 +717,7 @@ impl Rt {
             .function("evalCode", move |cx: &mut Cx, code: String, filename: Option<String>| -> Result<JsValue, Throw> {
                 let file = filename.as_deref().unwrap_or(EVAL_FILE);
                 evaluate(cx, &loader.borrow(), &code, file, false)
-                    .map_err(|error| marked_error(cx, error, filename.is_some().then(Origin::default), file == vela_front::ENTRY_EVAL))?
+                    .map_err(|error| marked_error(cx, error, filename.is_some().then(Origin::default), file == vela_front::ENTRY_EVAL, true))?
             })
             .expect("evalCode registers once")
             // `vm.Script`: the id of a script compiled and kept, and what its `sourceURL` and

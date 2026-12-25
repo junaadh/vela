@@ -70,10 +70,10 @@ pub fn render_with(
         Renderer::plain()
     };
     if let Some(error) = error.downcast_ref::<CompileError>() {
-        return compile_error(error, &renderer);
+        return compile_error(error, &renderer, style);
     }
     if let Some(error) = error.downcast_ref::<Box<CompileError>>() {
-        return compile_error(error, &renderer);
+        return compile_error(error, &renderer, style);
     }
     if let Some(error) = error.downcast_ref::<RunError>() {
         return run_error(error, &renderer, style, source);
@@ -122,7 +122,10 @@ pub fn render_lint(diagnostic: &vela_front::Diagnostic, style: Style) -> String 
     renderer.render(&[group])
 }
 
-fn compile_error(error: &CompileError, renderer: &Renderer) -> String {
+fn compile_error(error: &CompileError, renderer: &Renderer, style: Style) -> String {
+    if style.errors == Errors::Node {
+        return compile_error_as_node(error);
+    }
     let title = Level::ERROR.primary_title(error.message.as_str());
     let mut group = match (&error.span, &error.text) {
         (Some(span), Some(text)) => {
@@ -147,6 +150,22 @@ fn compile_error(error: &CompileError, renderer: &Renderer) -> String {
         group = group.element(Level::HELP.message(help.as_str()));
     }
     renderer.render(&[group])
+}
+
+/// Node's report of code that does not compile or link, without the frames of its loader.
+fn compile_error_as_node(error: &CompileError) -> String {
+    let (kind, thrown) = crate::node_error(error);
+    let version = crate::NODE_VERSION;
+    if let Some(code) = thrown.code {
+        let url = thrown.url.map(|url| format!(",\n  url: '{url}'")).unwrap_or_default();
+        return format!("\n{:?} [{code}]: {} {{\n  code: '{code}'{url}\n}}\n\nNode.js {version}", kind, thrown.message);
+    }
+    let place = match (&error.text, thrown.range) {
+        (Some(text), Some(range)) => crate::arrow(&error.shown, text, range, Default::default()),
+        _ => String::new(),
+    };
+    let gap = if thrown.linking { "" } else { "\n" };
+    format!("{place}{gap}{:?}: {}\n\nNode.js {version}", kind, thrown.message)
 }
 
 /// One error as the report shows it.

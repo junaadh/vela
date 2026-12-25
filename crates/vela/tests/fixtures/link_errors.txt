@@ -1,0 +1,150 @@
+== named
+<url>/named.mjs:2
+  nope } from './f.mjs';
+  ^^^^
+SyntaxError: The requested module './f.mjs' does not provide an export named 'nope'
+[ 'message', 'stack' ] SyntaxError The requested module './f.mjs' does not provide an export named 'nope' undefined undefined
+1 <url>/named.mjs:2
+  nope } from './f.mjs';
+  ^^^^
+SyntaxError: The requested module './f.mjs' does not provide an export named 'nope'
+
+Node.js
+== default
+<url>/default.mjs:1
+import d from './f.mjs'; console.log(d)
+       ^
+SyntaxError: The requested module './f.mjs' does not provide an export named 'default'
+[ 'message', 'stack' ] SyntaxError The requested module './f.mjs' does not provide an export named 'default' undefined undefined
+1 <url>/default.mjs:1
+import d from './f.mjs'; console.log(d)
+       ^
+SyntaxError: The requested module './f.mjs' does not provide an export named 'default'
+
+Node.js
+== commonjs
+<url>/commonjs.mjs:1
+import { zzz, y as q } from './c.cjs';
+              ^
+SyntaxError: Named export 'y' not found. The requested module './c.cjs' is a CommonJS module, which may not support all module.exports as named exports.
+CommonJS modules can always be imported via the default export, for example using:
+
+import pkg from './c.cjs';
+const { zzz, y: q } = pkg;
+
+[ 'message', 'stack' ] SyntaxError Named export 'y' not found. The requested module './c.cjs' is a CommonJS module, which may not support all module.exports as named exports.
+CommonJS modules can always be imported via the default export, for example using:
+
+import pkg from './c.cjs';
+const { zzz, y: q } = pkg;
+ undefined undefined
+1 <url>/commonjs.mjs:1
+import { zzz, y as q } from './c.cjs';
+              ^
+SyntaxError: Named export 'y' not found. The requested module './c.cjs' is a CommonJS module, which may not support all module.exports as named exports.
+CommonJS modules can always be imported via the default export, for example using:
+
+import pkg from './c.cjs';
+const { zzz, y: q } = pkg;
+
+
+Node.js
+== reexport
+<url>/reexport.mjs:1
+export { nope } from './f.mjs';
+         ^^^^
+SyntaxError: The requested module './f.mjs' does not provide an export named 'nope'
+[ 'message', 'stack' ] SyntaxError The requested module './f.mjs' does not provide an export named 'nope' undefined undefined
+1 <url>/reexport.mjs:1
+export { nope } from './f.mjs';
+         ^^^^
+SyntaxError: The requested module './f.mjs' does not provide an export named 'nope'
+
+Node.js
+== builtin
+<url>/builtin.mjs:1
+import { nope } from 'fs';
+         ^^^^
+SyntaxError: The requested module 'fs' does not provide an export named 'nope'
+[ 'message', 'stack' ] SyntaxError The requested module 'fs' does not provide an export named 'nope' undefined undefined
+1 <url>/builtin.mjs:1
+import { nope } from 'fs';
+         ^^^^
+SyntaxError: The requested module 'fs' does not provide an export named 'nope'
+
+Node.js
+== json
+<url>/json.mjs:1
+import { x } from './h.json' with { type: 'json' };
+         ^
+SyntaxError: The requested module './h.json' does not provide an export named 'x'
+[ 'message', 'stack' ] SyntaxError The requested module './h.json' does not provide an export named 'x' undefined undefined
+1 <url>/json.mjs:1
+import { x } from './h.json' with { type: 'json' };
+         ^
+SyntaxError: The requested module './h.json' does not provide an export named 'x'
+
+Node.js
+== syntax
+SyntaxError: Unexpected identifier 'b'
+[ 'message', 'stack' ] SyntaxError Unexpected identifier 'b' undefined undefined
+1 <url>/syntax.mjs:2
+let a b = 3;
+      ^
+
+SyntaxError: Unexpected identifier 'b'
+
+Node.js
+== missing
+Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<dir>/nope.mjs' imported from <dir>/missing.mjs
+[ 'code', 'message', 'stack', 'url' ] Error Cannot find module '<dir>/nope.mjs' imported from <dir>/missing.mjs ERR_MODULE_NOT_FOUND <url>/nope.mjs
+1 Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<dir>/nope.mjs' imported from <dir>/missing.mjs
+  code: 'ERR_MODULE_NOT_FOUND',
+  url: '<url>/nope.mjs'
+}
+
+Node.js
+== package
+Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'nopkg' imported from <dir>/package.mjs
+[ 'code', 'message', 'stack' ] Error Cannot find package 'nopkg' imported from <dir>/package.mjs ERR_MODULE_NOT_FOUND undefined
+1 Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'nopkg' imported from <dir>/package.mjs
+  code: 'ERR_MODULE_NOT_FOUND'
+}
+
+Node.js
+== twice
+SyntaxError: Identifier 'a' has already been declared
+[ 'message', 'stack' ] SyntaxError Identifier 'a' has already been declared undefined undefined
+1 <url>/twice.mjs:2
+let a = 3;
+    ^
+
+SyntaxError: Identifier 'a' has already been declared
+
+Node.js
+== deep
+<url>/named.mjs:2
+  nope } from './f.mjs';
+  ^^^^
+SyntaxError: The requested module './f.mjs' does not provide an export named 'nope'
+[ 'message', 'stack' ] SyntaxError The requested module './f.mjs' does not provide an export named 'nope' undefined undefined
+1 <url>/named.mjs:2
+  nope } from './f.mjs';
+  ^^^^
+SyntaxError: The requested module './f.mjs' does not provide an export named 'nope'
+
+Node.js
+== broken
+<dir>/syntax.cjs:2
+let a b = 3;
+      ^
+
+SyntaxError: Unexpected identifier 'b'
+[ 'message', 'stack' ] SyntaxError Unexpected identifier 'b' undefined undefined
+1 <dir>/syntax.cjs:2
+let a b = 3;
+      ^
+
+SyntaxError: Unexpected identifier 'b'
+
+Node.js
