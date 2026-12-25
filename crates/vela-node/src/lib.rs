@@ -40,6 +40,7 @@ mod zlib;
 
 pub use performance::{Milestone, reached};
 pub use process_wrap::send_signal;
+pub use worker::{take_start, told, with_start};
 use std::io::Write;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -259,12 +260,15 @@ pub fn install(registry: &mut Registry) {
         })
         .and_then(|module| {
             // The environment as `[name, value, name, value, ...]`: `process.env` is made
-            // from it.
+            // from it. A worker's is what its parent gave.
             module.function("environment", |cx: &mut Cx| -> Result<JsValue, Throw> {
+                if let Some(given) = with_start(|start| start.variables.clone()) {
+                    return strings(cx, &given);
+                }
                 let mut values = Vec::new();
                 for (name, value) in std::env::vars_os() {
                     let (Some(name), Some(value)) = (name.to_str(), value.to_str()) else { continue };
-                    if matches!(name, "__VELA_CHANNEL_FD" | "NODE_CHANNEL_FD") && let Ok(fd) = value.parse::<i32>() {
+                    if name == "NODE_CHANNEL_FD" && let Ok(fd) = value.parse::<i32>() {
                         let _ = vela_sys::fs::close_on_exec(fd);
                     }
                     values.push(cx.string(name)?.value());

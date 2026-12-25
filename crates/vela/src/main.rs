@@ -336,6 +336,38 @@ fn code_cache_dir() -> Option<std::path::PathBuf> {
     Some(caches.join("vela/code"))
 }
 
+/// The command line without the program: a worker's comes from its parent.
+fn given_args() -> Vec<String> {
+    #[cfg(feature = "node")]
+    if let Some(args) = vela_node::with_start(|start| start.args.clone()) {
+        return args;
+    }
+    std::env::args().skip(1).collect()
+}
+
+/// What this worker's parent told it as `name`.
+fn told(_name: &str) -> Option<String> {
+    #[cfg(feature = "node")]
+    return vela_node::told(_name);
+    #[cfg(not(feature = "node"))]
+    None
+}
+
+fn in_worker() -> bool {
+    #[cfg(feature = "node")]
+    return vela_node::with_start(|_| ()).is_some();
+    #[cfg(not(feature = "node"))]
+    false
+}
+
+/// The code of a worker that runs no file, and whether it is a module.
+fn worker_code() -> Option<(String, bool)> {
+    #[cfg(feature = "node")]
+    return vela_node::with_start(|start| start.source.clone().map(|source| (source.text, source.module)))?;
+    #[cfg(not(feature = "node"))]
+    None
+}
+
 fn main() -> std::process::ExitCode {
     let code = run_main();
     #[cfg(feature = "pairs")]
@@ -347,13 +379,19 @@ fn run_main() -> std::process::ExitCode {
     use std::io::IsTerminal;
     #[cfg(feature = "node")]
     vela_node::started();
+    // First, while there is one thread: a worker's environment comes with it.
+    #[cfg(feature = "node")]
+    if let Err(error) = vela_node::take_start() {
+        eprintln!("vela: a worker did not get its start: {error}");
+        return std::process::ExitCode::FAILURE;
+    }
     #[cfg(all(unix, feature = "node"))]
     vela_sys::signal::reset();
     let mut style = Style {
         color: std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
         ..Style::default()
     };
-    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let raw_args = given_args();
     let command = Cli::command().arg_required_else_help(std::io::stdin().is_terminal());
     let direct = raw_args.first().is_some_and(|arg| arg != "help" && command.find_subcommand(arg).is_none());
     let explicit = raw_args.first().is_some_and(|arg| arg == "run");
@@ -376,7 +414,7 @@ fn run_main() -> std::process::ExitCode {
     // `vela repl` take what their own options have of it.
     let repl = raw_args.first().is_some_and(|arg| arg == "repl");
     let from_env = if raw_args.is_empty() || direct || explicit || repl {
-        let given = std::env::var_os("__VELA_NODE_OPTIONS").or_else(|| std::env::var_os("NODE_OPTIONS"));
+        let given = told("__VELA_NODE_OPTIONS").map(Into::into).or_else(|| std::env::var_os("NODE_OPTIONS"));
         let parser = Direct::augment_args(
             clap::Command::new("flags").disable_help_flag(true).no_binary_name(true).args_override_self(true),
         );
@@ -452,7 +490,7 @@ fn run_main() -> std::process::ExitCode {
         if let Some((runtime, parsed, file, args)) = startup {
             // The supervisor's child reads the same NODE_OPTIONS, and a worker never
             // watches.
-            let supervised = [watch::CHILD, "__VELA_WORKER_THREAD_ID"].iter().any(|name| std::env::var_os(name).is_some());
+            let supervised = std::env::var_os(watch::CHILD).is_some() || in_worker();
             // The test runner does its own watching.
             let testing = matches.subcommand().is_none() && cli.direct.test;
             if runtime.watch.enabled() && !supervised && !testing {
@@ -522,7 +560,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         }
     }
     // A worker of a test file runs its own script.
-    let test = cfg!(feature = "node") && direct.test && std::env::var_os("__VELA_WORKER_THREAD_ID").is_none();
+    let test = cfg!(feature = "node") && direct.test && !in_worker();
     let eval_code = direct.print.or(direct.eval);
     let input_type = direct.input_type;
 
@@ -536,7 +574,9 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         eval_code
     };
     let own = raw.len() - script_args.len();
-    let entry_file = if eval_code.is_none() && !test && std::env::var_os("__VELA_WORKER_EVAL").is_none() {
+    // A `Worker` with `eval` or a `data:` URL has code, not a file.
+    let worker_code = worker_code();
+    let entry_file = if eval_code.is_none() && !test && worker_code.is_none() {
         script_args.next().map(PathBuf::from)
     } else {
         None
@@ -544,10 +584,10 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     if direct.runtime.check {
         return check_syntax(entry_file, input_type.as_deref());
     }
-    // A `Worker` with `eval` has its script in a file, which it does not see.
-    let worker_eval = std::env::var_os("__VELA_WORKER_EVAL");
-    let (eval_code, entry_file) = match &worker_eval {
-        Some(script) => (Some(std::fs::read_to_string(script)?), None),
+    let worker_module = worker_code.as_ref().is_some_and(|&(_, module)| module);
+    let worker_eval = worker_code.is_some() && !worker_module;
+    let (eval_code, entry_file) = match worker_code {
+        Some((code, _)) => (Some(code), None),
         None => (eval_code, entry_file),
     };
     // Node's internal/main/eval_stdin.js: `-`, or nothing to run and stdin not a terminal.
@@ -589,7 +629,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         }
         // CommonJS `-e` / `-p` / stdin run as Node's global script, not as a `.cjs` entry.
         if let Some(code) = &eval_code {
-            let module = input_type.as_deref() == Some("module") && !node_repl;
+            let module = worker_module || input_type.as_deref() == Some("module") && !node_repl;
             let ext = if module { "mjs" } else { eval_extension(code, input_type.is_some()) };
             if !module && ext == "cjs" {
                 flags.extend(["--vela-eval-script".into(), "true".into()]);
@@ -597,7 +637,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
                     "--vela-eval-name".into(),
                     if from_stdin {
                         "[stdin]".into()
-                    } else if worker_eval.is_some() {
+                    } else if worker_eval {
                         "[worker eval]".into()
                     } else {
                         "[eval]".into()
@@ -611,7 +651,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         vela_node::set_node_flags(flags);
         let opts = &raw[..own];
         let end = own - usize::from(opts.last().is_some_and(|s| s == "--"));
-        vela_node::set_exec_argv(raw[..end].to_vec(), eval_code.clone());
+        vela_node::set_exec_argv(raw[..end].to_vec(), eval_code.clone().filter(|_| !worker_module));
     }
     let mut eval_source: Option<String> = None;
     #[cfg(feature = "node")]
@@ -624,7 +664,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     } else if let Some(code) = eval_code {
         // The REPL refuses `--input-type`; its bootstrap runs only beside a CommonJS entry.
         #[cfg(feature = "node")]
-        let module = input_type.as_deref() == Some("module") && !node_repl;
+        let module = worker_module || input_type.as_deref() == Some("module") && !node_repl;
         #[cfg(not(feature = "node"))]
         let module = input_type.as_deref() == Some("module");
         let ext = if module { "mjs" } else { eval_extension(&code, input_type.is_some()) };
@@ -710,7 +750,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
                 let mut argv = vec![
                     std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
                 ];
-                if worker_eval.is_some() {
+                if worker_eval {
                     argv.push("[worker eval]".into());
                 } else if dash {
                     argv.push("-".into());

@@ -3,12 +3,13 @@
 
 use crate::handles::Handles;
 use std::cell::RefCell;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
-use vela_host::{LoopEvent, Registry, Resolver};
-use vela_sys::process::{Shared, now};
+use vela_host::{LoopEvent, Registry, Resolver, Typed};
+use vela_sys::process::{Shared, now, receive_whole, replace_environment, send_whole};
 use vela_sys::shared::{SharedBytes, Ticket, directory};
 use vela_vm::{ArrayBuffer, Cx, JsValue, Throw};
 
@@ -16,7 +17,117 @@ use vela_vm::{ArrayBuffer, Cx, JsValue, Throw};
 const STARTED: usize = 0;
 const IDLE: usize = 1;
 
+/// What a program gives its worker, but for messages. It comes first on the worker's channel: other
+/// processes can read a process's environment and arguments, and those it starts inherit them.
+pub struct Start {
+    /// The environment, and what the parent tells it (`__VELA_*`), as `[name, value, ...]`.
+    pub variables: Vec<String>,
+    /// The command line, without the program.
+    pub args: Vec<String>,
+    /// What it runs, when that is not a file.
+    pub source: Option<Source>,
+    /// Its `workerData` and its `getEnvironmentData`, serialized; empty for none.
+    data: [Vec<u8>; 2],
+}
+
+/// The code of a worker without a file.
+#[derive(Clone)]
+pub struct Source {
+    pub text: String,
+    /// Vela's own, which imports the `data:` URL the program gave. Else a script.
+    pub module: bool,
+}
+
+/// The variable that names a worker's channel: all that its start needs in the environment.
+const CHANNEL: &str = "__VELA_CHANNEL_FD";
+
+fn put(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+    out.extend_from_slice(bytes);
+}
+
+fn put_strings(out: &mut Vec<u8>, strings: &[String]) {
+    out.extend_from_slice(&(strings.len() as u64).to_le_bytes());
+    strings.iter().for_each(|string| put(out, string.as_bytes()));
+}
+
+fn take_len(input: &mut &[u8]) -> Option<usize> {
+    let (len, rest) = input.split_first_chunk()?;
+    *input = rest;
+    usize::try_from(u64::from_le_bytes(*len)).ok()
+}
+
+fn take<'a>(input: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let len = take_len(input)?;
+    let (bytes, rest) = input.split_at_checked(len)?;
+    *input = rest;
+    Some(bytes)
+}
+
+fn take_strings(input: &mut &[u8]) -> Option<Vec<String>> {
+    (0..take_len(input)?).map(|_| String::from_utf8(take(input)?.to_vec()).ok()).collect()
+}
+
+impl Start {
+    /// Its length, then its parts.
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut out = vec![0; 8];
+        put_strings(&mut out, &self.variables);
+        put_strings(&mut out, &self.args);
+        out.push(self.source.as_ref().map_or(0, |source| 1 + u8::from(source.module)));
+        put(&mut out, self.source.as_ref().map_or("", |source| &source.text).as_bytes());
+        self.data.iter().for_each(|data| put(&mut out, data));
+        let len = out.len() as u64 - 8;
+        out[..8].copy_from_slice(&len.to_le_bytes());
+        out
+    }
+
+    /// Those parts, without the length.
+    fn from_bytes(mut input: &[u8]) -> Option<Self> {
+        let input = &mut input;
+        let (variables, args) = (take_strings(input)?, take_strings(input)?);
+        let (kind, rest) = input.split_first()?;
+        *input = rest;
+        let text = String::from_utf8(take(input)?.to_vec()).ok()?;
+        let source = (*kind != 0).then_some(Source { text, module: *kind == 2 });
+        let data = [take(input)?.to_vec(), take(input)?.to_vec()];
+        input.is_empty().then_some(Self { variables, args, source, data })
+    }
+
+    fn read(fd: i32) -> io::Result<Self> {
+        let mut len = [0; 8];
+        receive_whole(fd, &mut len)?;
+        let mut bytes = vec![0; usize::try_from(u64::from_le_bytes(len)).map_err(|_| io::ErrorKind::InvalidData)?];
+        receive_whole(fd, &mut bytes)?;
+        Self::from_bytes(&bytes).ok_or(io::ErrorKind::InvalidData.into())
+    }
+}
+
+/// In a worker, before anything else it does: takes what its parent gives it, and makes the
+/// environment the one it is given. False when this process is no worker.
+pub fn take_start() -> io::Result<bool> {
+    let Some(fd) = std::env::var_os(CHANNEL).and_then(|fd| fd.to_str()?.parse().ok()) else { return Ok(false) };
+    vela_sys::fs::close_on_exec(fd)?;
+    let start = Start::read(fd)?;
+    let given = start.variables.chunks_exact(2).map(|pair| (pair[0].as_str(), pair[1].as_str()));
+    replace_environment(given.filter(|(name, _)| !name.starts_with("__VELA_")))?;
+    START.set(Some(start));
+    Ok(true)
+}
+
+/// What `read` reads of what this worker was given; `None` in a program that is no worker.
+pub fn with_start<R>(read: impl FnOnce(&Start) -> R) -> Option<R> {
+    START.with_borrow(|start| start.as_ref().map(read))
+}
+
+/// What the parent told this worker as `name`.
+pub fn told(name: &str) -> Option<String> {
+    with_start(|start| start.variables.chunks_exact(2).find(|pair| pair[0] == name).map(|pair| pair[1].clone()))?
+}
+
 thread_local! {
+    /// In a worker: what it was given.
+    static START: RefCell<Option<Start>> = const { RefCell::new(None) };
     /// The workers' loops, by the number JavaScript holds.
     static LOOPS: RefCell<Handles<Shared>> = const { RefCell::new(Handles::new()) };
     /// In a worker: its own loop, for its parent to read.
@@ -99,6 +210,38 @@ fn shared_directory() -> Result<PathBuf, Throw> {
 }
 
 pub(crate) fn install(registry: &mut Registry) {
+    let mut module = registry.module("vela:node/worker_start");
+    let result = (|| {
+        module
+            // Gives the worker at the other end of socket `fd` its [Start]: `module` says what
+            // `source` is. Returns once all is on its way, so that a worker starts though its
+            // parent then waits for it (`Atomics.wait`).
+            .function(
+                "give",
+                |_: &mut Cx,
+                 fd: i32,
+                 variables: Vec<String>,
+                 args: Vec<String>,
+                 source: Option<String>,
+                 module: bool,
+                 data: Option<Typed<u8>>,
+                 environment: Option<Typed<u8>>|
+                 -> Result<(), Throw> {
+                    let source = source.map(|text| Source { text, module });
+                    let data = [data, environment].map(|bytes| bytes.map_or_else(Vec::new, |bytes| bytes.to_vec()));
+                    let start = Start { variables, args, source, data };
+                    // One that has ended already tells of it as any does.
+                    send_whole(fd, &start.to_bytes()).map(drop).map_err(|error| Throw::error(error.to_string()))
+                },
+            )?
+            // The worker's data (0) or its environment data (1), once; undefined for none.
+            .function("take", |_: &mut Cx, which: u32| -> Option<Typed<u8>> {
+                let bytes = START.with_borrow_mut(|start| Some(std::mem::take(start.as_mut()?.data.get_mut(which as usize)?)))?;
+                (!bytes.is_empty()).then_some(Typed(bytes))
+            })?;
+        Ok::<_, vela_host::RegistrationError>(())
+    })();
+    result.expect("vela:node/worker_start installs");
     let mut module = registry.module("vela:node/shared");
     let result = (|| {
         module
@@ -144,4 +287,21 @@ pub(crate) fn install(registry: &mut Registry) {
         Ok::<_, vela_host::RegistrationError>(())
     })();
     result.expect("vela:node/shared installs");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_start_reads_back() {
+        let source = Some(Source { text: "é();".into(), module: true });
+        let start = Start { variables: vec!["A".into(), "".into()], args: vec!["--x".into()], source, data: [vec![1, 0, 2], Vec::new()] };
+        let bytes = start.to_bytes();
+        assert_eq!(bytes[..8], (bytes.len() as u64 - 8).to_le_bytes());
+        let read = Start::from_bytes(&bytes[8..]).unwrap();
+        assert_eq!((read.variables, read.args, read.data), (start.variables, start.args, start.data));
+        assert!(read.source.is_some_and(|source| source.module && source.text == "é();"));
+        assert!(Start::from_bytes(&bytes[8..bytes.len() - 1]).is_none());
+    }
 }

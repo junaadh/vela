@@ -1104,6 +1104,19 @@ declare module 'vela:addons' {
   export function setLibrary(library: () => typeof primordials, bufferPrototype: Buffer, nodeApi: () => object): void;
 }
 
+/** What a program gives its worker, over the worker's channel and not in its environment. */
+declare module 'vela:node/worker_start' {
+  /**
+   * To the worker at the other end of socket `fd`: its environment as `environment()` gives it, its
+   * arguments, the code it runs if not a file (`module`: an ES module, else a script), its
+   * `workerData` and its environment data. All of it is sent when this returns.
+   */
+  export function give(fd: number, variables: string[], args: string[], source: string | undefined, module: boolean,
+    data: Uint8Array | undefined, environmentData: Uint8Array | undefined): void;
+  /** In the worker, once: `workerData` (0) or the environment data (1). */
+  export function take(which: number): Uint8Array | undefined;
+}
+
 declare module 'vela:node/shared' {
   export function directory(): string;
   export function joinDirectory(path: string): void;

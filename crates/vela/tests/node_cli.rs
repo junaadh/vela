@@ -1998,6 +1998,14 @@ fn a_worker_ends_with_its_parent() {
     fixture_agrees("worker_parent_gone", include_str!("fixtures/worker_parent_gone.txt"));
 }
 
+/// `workerData`, environment data, arguments, variables and code reach a worker, and are not in its
+/// environment, its command line or a file, nor in what a program it starts gets. The expected
+/// output is Node's.
+#[test]
+fn what_a_worker_is_given_stays_private() {
+    fixture_agrees("worker_start", include_str!("fixtures/worker_start.txt"));
+}
+
 /// The files made for a worker go though its parent was killed and could not remove them.
 #[test]
 fn a_worker_leaves_no_files() {

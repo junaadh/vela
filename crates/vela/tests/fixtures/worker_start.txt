@@ -1,0 +1,67 @@
+[
+  { 'given~data': Uint8Array(3) [ 1, 0, 2 ] },
+  { a: [ 1n, 1970-01-01T00:00:00.000Z ] },
+  [ 'given~argument', 'a b', '' ],
+  'given~variable',
+  '',
+  {
+    env: [ 'variable' ],
+    internal: [],
+    childEnv: [ 'variable' ],
+    childInternal: [],
+    system: [],
+    files: []
+  }
+]
+exit 0
+[
+  { 'given~data': Uint8Array(3) [ 1, 0, 2 ] },
+  { a: [ 1n, 1970-01-01T00:00:00.000Z ] },
+  [ 'given~argument', 'a b', '' ],
+  undefined,
+  undefined,
+  {
+    env: [],
+    internal: [],
+    childEnv: [],
+    childInternal: [],
+    system: [],
+    files: []
+  }
+]
+exit 0
+[
+  { 'given~data': Uint8Array(3) [ 1, 0, 2 ] },
+  { a: [ 1n, 1970-01-01T00:00:00.000Z ] },
+  [ 'given~argument', 'a b', '' ],
+  undefined,
+  undefined,
+  {
+    env: [],
+    internal: [],
+    childEnv: [],
+    childInternal: [],
+    system: [],
+    files: []
+  }
+]
+[
+  'given~code',
+  { 'given~data': Uint8Array(3) [ 1, 0, 2 ] },
+  [ '[worker eval]', 'given~argument', 'a b', '' ],
+  {
+    env: [],
+    internal: [],
+    childEnv: [],
+    childInternal: [],
+    system: [],
+    files: []
+  }
+]
+exit 0
+[ 'given~code', [ 'given~argument', 'a b', '' ], 'undefined' ]
+exit 0
+ok 5000000
+exit 0
+  0
+left []

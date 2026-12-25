@@ -66,6 +66,85 @@ pub fn now() -> u64 {
     time.tv_sec as u64 * 1_000_000_000 + time.tv_nsec as u64
 }
 
+/// Writes all of `bytes` to socket `fd`, waiting while it is full: false when its other end closed.
+pub fn send_whole(fd: i32, mut bytes: &[u8]) -> io::Result<bool> {
+    while !bytes.is_empty() {
+        // SAFETY: the call reads no more than `bytes` has.
+        let sent = unsafe { libc::write(fd, bytes.as_ptr().cast(), bytes.len()) };
+        if sent >= 0 {
+            bytes = &bytes[sent as usize..];
+            continue;
+        }
+        let error = io::Error::last_os_error();
+        match error.kind() {
+            io::ErrorKind::Interrupted => {}
+            io::ErrorKind::WouldBlock => {
+                let mut ready = libc::pollfd { fd, events: libc::POLLOUT, revents: 0 };
+                // SAFETY: one descriptor, which lives through the call.
+                unsafe { libc::poll(&raw mut ready, 1, -1) };
+            }
+            io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset => return Ok(false),
+            _ => return Err(error),
+        }
+    }
+    Ok(true)
+}
+
+/// Fills `bytes` from `fd`, waiting for them.
+pub fn receive_whole(fd: i32, bytes: &mut [u8]) -> io::Result<()> {
+    let mut filled = 0;
+    while filled < bytes.len() {
+        let rest = &mut bytes[filled..];
+        // SAFETY: the call writes no more than `rest` has.
+        let count = unsafe { libc::read(fd, rest.as_mut_ptr().cast(), rest.len()) };
+        match count {
+            0 => return Err(io::ErrorKind::UnexpectedEof.into()),
+            1.. => filled += count as usize,
+            _ => {
+                let error = io::Error::last_os_error();
+                if error.kind() != io::ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Makes `variables` the environment of this process, for what reads it later. Other processes go
+/// on seeing the one it started with. Only for a process that has one thread: else it fails.
+pub fn replace_environment<'a>(variables: impl Iterator<Item = (&'a str, &'a str)>) -> io::Result<()> {
+    if !has_one_thread() {
+        return Err(io::Error::other("the environment is read by other threads"));
+    }
+    let valid = |name: &str, value: &str| !name.is_empty() && !name.contains(['=', '\0']) && !value.contains('\0');
+    // SAFETY: no other thread reads or changes the environment, as there is none; the names and
+    // values are ones these take.
+    unsafe {
+        for (name, _) in std::env::vars_os() {
+            std::env::remove_var(name);
+        }
+        for (name, value) in variables.filter(|(name, value)| valid(name, value)) {
+            std::env::set_var(name, value);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn has_one_thread() -> bool {
+    unsafe extern "C" {
+        /// Whether the process ever made a thread.
+        safe fn pthread_is_threaded_np() -> c_int;
+    }
+    pthread_is_threaded_np() == 0
+}
+
+#[cfg(not(target_os = "macos"))]
+fn has_one_thread() -> bool {
+    std::fs::read_dir("/proc/self/task").is_ok_and(|threads| threads.count() == 1)
+}
+
 /// Ends this process, whatever it is doing, once process `pid`, which started it, has exited or was
 /// killed; on macOS also once that has become another program (`execve`). A thread waits for it.
 /// `files` are the parent's, which it could not remove.

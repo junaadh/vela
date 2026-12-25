@@ -15,10 +15,11 @@ import {
   readFrames,
   startupNodeOptions,
   told,
+  ownEnvironment,
   workerHooks,
 } from 'node:internal/channel';
 import { deserializeError, serializeError } from 'node:internal/error_serdes';
-import { writeFileSync, unlinkSync } from 'node:fs';
+import { unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import type { Socket } from 'node:net';
 import pathModule from 'node:path';
@@ -43,6 +44,7 @@ import { receiveShared, sendShared } from 'node:internal/atomics';
 import { internalEventLoopUtilization, type EventLoopUtilization } from 'node:internal/perf/event_loop_utilization';
 import { validateArray, validateNumber, validateObject, validateString, validateStringArray } from 'node:internal/validators';
 import { directory, joinDirectory } from 'vela:node/shared';
+import { give, take } from 'vela:node/worker_start';
 import { adjustKeepAlive, endWith, pid, processCpuUsage, shareLoop, unwatchLoop, watchedLoop, watchLoop } from 'vela:node/process';
 
 const {
@@ -57,6 +59,7 @@ const {
   ObjectAssign,
   ObjectDefineProperty,
   ObjectEntries,
+  ObjectKeys,
   Promise,
   PromiseReject,
   PromiseResolve,
@@ -146,17 +149,20 @@ const deserializeMessage = (bytes: Buffer): unknown => {
 
 const messageFrame = (value: unknown): Buffer => asFrame(FRAME_MESSAGE, serializeMessage(value, frameHead));
 
-/** The same as text, for a variable. */
-const encode = (value: unknown): string => serializeMessage(value, noHead).toString('base64');
-const decode = (text: string): unknown => deserializeMessage(Buffer.from(text, 'base64'));
+/** What the parent gave this worker: `workerData` (0) or the environment data (1). */
+const takeGiven = (which: number): unknown => {
+  const bytes = take(which);
+  return bytes === undefined ? undefined : deserializeMessage(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+};
 
 if (told.__VELA_SHARED !== undefined) joinDirectory(told.__VELA_SHARED);
 
-export const workerData: unknown = told.__VELA_WORKER_DATA === undefined ? null : decode(told.__VELA_WORKER_DATA);
+const givenData = takeGiven(0);
+export const workerData: unknown = givenData === undefined ? null : givenData;
 
 const environmentData = new SafeMap<unknown, unknown>();
-if (told.__VELA_WORKER_ENV_DATA !== undefined) {
-  const entries = decode(told.__VELA_WORKER_ENV_DATA) as Array<[unknown, unknown]>;
+const entries = takeGiven(1) as Array<[unknown, unknown]> | undefined;
+if (entries !== undefined) {
   for (let i = 0; i < entries.length; i++) {
     environmentData.set(entries[i][0], entries[i][1]);
   }
@@ -185,7 +191,6 @@ let activeParentPort: MessagePort | null = null;
 if (!isMainThread) {
   const files: string[] = [];
   if (told.__VELA_WORKER_LOOP !== undefined) ArrayPrototypePush(files, told.__VELA_WORKER_LOOP);
-  if (told.__VELA_WORKER_TEMP !== undefined) ArrayPrototypePush(files, told.__VELA_WORKER_TEMP);
   endWith(Number(told.__VELA_WORKER_PARENT), files);
   if (told.__VELA_WORKER_LOOP !== undefined) shareLoop(told.__VELA_WORKER_LOOP);
   // Each write reaches the parent as a chunk of its own, as Node's worker stdio does over
@@ -266,7 +271,6 @@ export class Worker extends EventEmitter {
   #name: string;
   // What the parent's messages go through.
   #channel: Socket | null = null;
-  #tempFile: string | null = null;
   // The file the worker shares its event loop's times through, until it has opened it,
   // and the number they are read by.
   #loopFile: string | null = null;
@@ -301,10 +305,9 @@ export class Worker extends EventEmitter {
       argv = ArrayPrototypeMap(opts.argv, String);
     }
 
-    // What the worker runs: a file, or the source of one to write.
+    // What the worker runs: a file, or code.
     let targetPath = '';
     let source: string | undefined;
-    let extension = '.cjs';
     if (opts.eval) {
       if (typeof filename !== 'string') {
         throw new ERR_INVALID_ARG_VALUE('options.eval', opts.eval, 'must be false when \'filename\' is not a string');
@@ -313,7 +316,6 @@ export class Worker extends EventEmitter {
     } else if (isURL(filename) && filename.protocol === 'data:') {
       // Node imports the URL; the module that does is one.
       source = `import ${JSONStringify(`${filename}`)};\n`;
-      extension = '.mjs';
     } else if (isURL(filename)) {
       targetPath = fileURLToPath(filename);
     } else if (typeof filename !== 'string') {
@@ -343,16 +345,8 @@ export class Worker extends EventEmitter {
     }
     this.#name = name;
     this.#resource = newNativeResource({ hasRef: () => this.#refed }, 'WORKER');
-    const data = opts.workerData === undefined ? undefined : encode(opts.workerData);
+    const data = opts.workerData === undefined ? undefined : serializeMessage(opts.workerData, noHead);
     this.threadId = nextThreadId++;
-
-    if (source !== undefined) {
-      targetPath = pathModule.join(tmpdir(), `vela-worker-${process.pid}-${this.threadId}-${Date.now()}${extension}`);
-      writeFileSync(targetPath, source);
-      this.#tempFile = targetPath;
-    }
-    // A script, not a file: it runs as `-e` code does, as `[worker eval]`.
-    const evaluated = opts.eval ? targetPath : undefined;
 
     childEnv.__VELA_CHANNEL_FD = '3';
     // As Node: a worker given an environment or options reads its own `NODE_OPTIONS`.
@@ -362,16 +356,13 @@ export class Worker extends EventEmitter {
     childEnv.__VELA_WORKER_THREAD_ID = String(this.threadId);
     childEnv.__VELA_WORKER_PARENT = String(pid());
     childEnv.__VELA_WORKER_NAME = name;
-    if (evaluated !== undefined) childEnv.__VELA_WORKER_EVAL = evaluated;
-    if (this.#tempFile !== null) childEnv.__VELA_WORKER_TEMP = this.#tempFile;
-    if (childEnv.__CF_USER_TEXT_ENCODING === undefined) childEnv.__VELA_NO_CF_ENCODING = '1';
     childEnv.__VELA_SHARED = directory();
     childEnv.__VELA_TIME_ORIGIN = String(performance.timeOrigin);
-    if (data !== undefined) childEnv.__VELA_WORKER_DATA = data;
+    let givenEnvironment: Buffer | undefined;
     if (environmentData.size > 0) {
       const entries: Array<[unknown, unknown]> = [];
       environmentData.forEach((value, key) => entries.push([key, value]));
-      childEnv.__VELA_WORKER_ENV_DATA = encode(entries);
+      givenEnvironment = serializeMessage(entries, noHead);
     }
 
     const loopFile = pathModule.join(tmpdir(), `vela-worker-loop-${process.pid}-${this.threadId}-${Date.now()}`);
@@ -388,7 +379,7 @@ export class Worker extends EventEmitter {
     };
 
     const args: string[] = [...childExecArgv(opts.execArgv)];
-    if (evaluated === undefined) args.push(targetPath);
+    if (source === undefined) args.push(targetPath);
     else if (argv !== undefined) args.push('--');
     if (argv !== undefined) {
       for (let i = 0; i < argv.length; i++) args.push(argv[i]);
@@ -401,8 +392,24 @@ export class Worker extends EventEmitter {
     this.stdout = outStream;
     this.stderr = errStream;
 
-    const child = spawn(process.execPath, args, {
-      env: childEnv as Record<string, string>,
+    // Other processes can read what a process starts with: that is only the channel, over which the
+    // rest comes, and what the system reads to load the program (macOS looks the text encoding up
+    // when it is not told, which takes a millisecond). Those are as this process got them.
+    const systemEnv: Record<string, string> = { __VELA_CHANNEL_FD: '3' };
+    const variables: string[] = [];
+    const names = ObjectKeys(childEnv);
+    for (let i = 0; i < names.length; i++) {
+      const value = childEnv[names[i]];
+      if (value === undefined) continue;
+      ArrayPrototypePush(variables, names[i], `${value}`);
+    }
+    for (let i = 0; i < ownEnvironment.length; i += 2) {
+      if (RegExpPrototypeExec(/^(?:(?:DYLD|LD)_|__CF_USER_TEXT_ENCODING$)/, ownEnvironment[i]) !== null) {
+        systemEnv[ownEnvironment[i]] = ownEnvironment[i + 1];
+      }
+    }
+    const child = spawn(process.execPath, [], {
+      env: systemEnv,
       stdio: [opts.stdin ? 'pipe' : 'ignore', 'pipe', 'pipe', 'pipe'],
     });
     this.#child = child;
@@ -416,6 +423,7 @@ export class Worker extends EventEmitter {
     }
     const channel = child.stdio[3] as Socket;
     this.#channel = channel;
+    give((channel as Socket & { _handle: { fd: number } })._handle.fd, variables, args, source, !opts.eval, data, givenEnvironment);
     if (opts.stdin && child.stdin) {
       this.stdin = child.stdin;
     }
@@ -472,10 +480,6 @@ export class Worker extends EventEmitter {
     this.threadId = -1;
     this.#removeLoopFile();
     unwatchLoop(this.#loop);
-    if (this.#tempFile) {
-      try { unlinkSync(this.#tempFile); } catch {}
-      this.#tempFile = null;
-    }
     this.stdout.push(null);
     this.stderr.push(null);
     this.removeAllListeners('message');
