@@ -2782,6 +2782,8 @@ fn registered_hooks_answer_as_in_node() {
         (include_str!("fixtures/module_register/loader_exits.txt"), &["--loader", "./exits.mjs", "preloaded.mjs"]),
         (include_str!("fixtures/module_register/loader_throws.txt"), &["--loader", "./throws.mjs", "preloaded.mjs"]),
         (include_str!("fixtures/module_register/folder.txt"), &["folder.mjs"]),
+        (include_str!("fixtures/module_register/special.txt"), &["special.mjs"]),
+        (include_str!("fixtures/module_register/loader_absent.txt"), &["--loader", "./virtual.mjs", "./absent"]),
         (include_str!("fixtures/module_register/eval_hooked.txt"), &["--import", "data:text/javascript,import { registerHooks } from 'node:module'; registerHooks({ resolve(s, c, n) { console.log('asked for', s); return n(s, c); } });", "--input-type=module", "--eval", r#"import { b } from "./b.mjs"; console.log("evaluated", b);"#]),
         (include_str!("fixtures/module_register/eval_loader.txt"), &["--loader", "./second.mjs", "--input-type=module", "--eval", r#"import * as b from "./b.mjs"; console.log(Object.keys(b)); await import("./b.mjs");"#]),
         (include_str!("fixtures/module_register/eval_exits.txt"), &["--loader", "./exits.mjs", "--input-type=module", "--eval", r#"import "data:exit"; console.log("never");"#]),
@@ -2898,6 +2900,13 @@ fn a_worker_has_the_programs_stdout() {
 #[test]
 fn module_load_list_names_what_ran() {
     file_agrees("module_load_list.cjs", include_str!("fixtures/module_load_list.txt"));
+}
+
+/// `require.resolve` takes only a list as `paths`; the format of an empty file. The expected output
+/// is Node's.
+#[test]
+fn require_paths_are_a_list() {
+    file_agrees("require_paths.cjs", include_str!("fixtures/require_paths.txt"));
 }
 
 /// The warning of `--experimental-loader`, with what to write instead.

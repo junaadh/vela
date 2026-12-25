@@ -548,6 +548,8 @@ interface ImportHooks {
   resolve(specifier: string, parent: string): string;
 }
 let importHooks: ImportHooks | undefined;
+// Not on the thread of `module.register`'s hooks, whose answers are promises.
+let metaResolves = true;
 
 // `import("x")` of a module the compiler loaded.
 const dynamicImport = (url: string, make: () => ModuleJob, specifier: unknown, options: unknown, parent: string): unknown =>
@@ -666,7 +668,7 @@ const makeImportMeta = (
   if ((has & 4) !== 0) {
     meta.main = main;
   }
-  if ((has & 1) !== 0) {
+  if ((has & 1) !== 0 && metaResolves) {
     meta.resolve = (specifier: unknown): string => resolveModuleUrl(stringOf(specifier), url, resolved, filename);
   }
   meta.url = url;

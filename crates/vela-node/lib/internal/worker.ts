@@ -680,7 +680,7 @@ export class Worker extends EventEmitter {
       env: systemEnv,
       // What its `process.stdout` writes comes over the channel: descriptor 1 is the program's, as
       // it is in Node's threads.
-      stdio: [opts.stdin ? 'pipe' : 'ignore', 'inherit', 'pipe', 'pipe'],
+      stdio: [opts.stdin ? 'pipe' : 'ignore', 'inherit', this.#received === undefined ? 'pipe' : 'inherit', 'pipe'],
     });
     this.#child = child;
     if (child.stdio === undefined) {

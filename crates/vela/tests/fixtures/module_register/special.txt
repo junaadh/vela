@@ -1,0 +1,15 @@
+undefined null null
+resolve special.cjs for special.mjs
+resolve node:module for special.cjs
+resolve node:path for special.cjs
+resolve dep.cjs for special.cjs
+resolve assert for special.cjs
+resolve node:fs for special.cjs
+resolve dep.cjs for special.cjs
+{
+  keys: [ 'resolve', 'main' ],
+  resolved: [ 'dep.cjs', 'node:assert', 'node:fs' ],
+  dep: 'dep by file',
+  own: [ [ 'resolve', 'main', 'extensions', 'cache' ], 1, 'plain.cjs' ]
+}
+exit 0

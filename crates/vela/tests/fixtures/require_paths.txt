@@ -1,0 +1,10 @@
+TypeError ERR_INVALID_ARG_VALUE The property 'options.paths' is invalid. Received 'foo'
+TypeError ERR_INVALID_ARG_VALUE The property 'options.paths' is invalid. Received 'foo'
+TypeError ERR_INVALID_ARG_VALUE The property 'options.paths' is invalid. Received {}
+TypeError ERR_INVALID_ARG_VALUE The property 'options.paths' is invalid. Received {}
+TypeError ERR_INVALID_ARG_VALUE The property 'options.paths' is invalid. Received 5
+TypeError ERR_INVALID_ARG_VALUE The property 'options.paths' is invalid. Received 5
+TypeError ERR_INVALID_ARG_VALUE The property 'options.paths' is invalid. Received null
+TypeError ERR_INVALID_ARG_VALUE The property 'options.paths' is invalid. Received null
+commonjs 0
+{}

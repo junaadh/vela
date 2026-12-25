@@ -30,6 +30,7 @@ test/es-module/test-esm-experimental-warnings.mjs
 test/es-module/test-esm-export-not-found.mjs
 test/es-module/test-esm-forbidden-globals.mjs
 test/es-module/test-esm-fs-promises.mjs
+test/es-module/test-esm-import-assertion-warning.mjs
 test/es-module/test-esm-import-attributes-1.mjs
 test/es-module/test-esm-import-attributes-2.mjs
 test/es-module/test-esm-import-attributes-3.mjs
@@ -156,17 +157,21 @@ test/es-module/test-vm-main-context-default-loader.js
 test/es-module/test-wasm-memory-out-of-bound.js
 test/es-module/test-wasm-simple.js
 test/module-hooks/test-async-loader-hooks-called-with-expected-args.mjs
+test/module-hooks/test-async-loader-hooks-globalpreload-no-warning-with-initialize.mjs
+test/module-hooks/test-async-loader-hooks-globalpreload-warning.mjs
 test/module-hooks/test-async-loader-hooks-initialize-in-sequence.mjs
 test/module-hooks/test-async-loader-hooks-initialize-invoke.mjs
 test/module-hooks/test-async-loader-hooks-initialize-never-settling.mjs
 test/module-hooks/test-async-loader-hooks-initialize-process-exit.mjs
 test/module-hooks/test-async-loader-hooks-initialize-rejecting.mjs
 test/module-hooks/test-async-loader-hooks-initialize-throw-null.mjs
+test/module-hooks/test-async-loader-hooks-mixed-opt-in.mjs
 test/module-hooks/test-async-loader-hooks-never-settling-import-meta-resolve.mjs
 test/module-hooks/test-async-loader-hooks-never-settling-load-cjs.mjs
 test/module-hooks/test-async-loader-hooks-never-settling-race-cjs.mjs
 test/module-hooks/test-async-loader-hooks-never-settling-race-esm.mjs
 test/module-hooks/test-async-loader-hooks-never-settling-resolve-cjs.mjs
+test/module-hooks/test-async-loader-hooks-no-leak-internals.mjs
 test/module-hooks/test-async-loader-hooks-process-exit-async.mjs
 test/module-hooks/test-async-loader-hooks-process-exit-sync.mjs
 test/module-hooks/test-async-loader-hooks-process-exit-top-level.mjs
@@ -176,6 +181,8 @@ test/module-hooks/test-async-loader-hooks-register-with-ports.mjs
 test/module-hooks/test-async-loader-hooks-register-with-require.mjs
 test/module-hooks/test-async-loader-hooks-register-with-url-parenturl.mjs
 test/module-hooks/test-async-loader-hooks-remove-beforeexit-listener.mjs
+test/module-hooks/test-async-loader-hooks-require-resolve-default.mjs
+test/module-hooks/test-async-loader-hooks-require-resolve-opt-in.mjs
 test/module-hooks/test-async-loader-hooks-source-maps-cjs.mjs
 test/module-hooks/test-async-loader-hooks-throw-bigint.mjs
 test/module-hooks/test-async-loader-hooks-throw-boolean.mjs
@@ -192,6 +199,7 @@ test/module-hooks/test-async-loader-hooks-use-hooks-require-esm.mjs
 test/module-hooks/test-async-loader-hooks-with-worker-permission-allowed.mjs
 test/module-hooks/test-async-loader-hooks-with-worker-permission-restricted.mjs
 test/module-hooks/test-async-loader-hooks-without-worker-permission.mjs
+test/module-hooks/test-module-hooks-create-require-with-url.mjs
 test/module-hooks/test-module-hooks-custom-conditions-cjs.js
 test/module-hooks/test-module-hooks-custom-conditions-special-values.js
 test/module-hooks/test-module-hooks-custom-conditions.mjs
@@ -247,6 +255,7 @@ test/module-hooks/test-module-hooks-resolve-require-resolve-consistency.js
 test/module-hooks/test-module-hooks-resolve-require-resolve-create-require.js
 test/module-hooks/test-module-hooks-resolve-require-resolve-fallthrough.js
 test/module-hooks/test-module-hooks-resolve-require-resolve-imported-cjs.js
+test/module-hooks/test-module-hooks-resolve-require-resolve-loaded-with-source.js
 test/module-hooks/test-module-hooks-resolve-require-resolve-paths.js
 test/module-hooks/test-module-hooks-resolve-require-resolve-redirect.js
 test/module-hooks/test-module-hooks-resolve-short-circuit-required-middle.js

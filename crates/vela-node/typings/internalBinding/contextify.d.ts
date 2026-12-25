@@ -79,6 +79,8 @@ export interface ContextifyBinding {
     load(specifier: string, attributes: Record<string, string> | undefined, parent: string): unknown;
     resolve(specifier: string, parent: string): string;
   } | undefined): void;
+  /** Modules that load from here on have no `import.meta.resolve`. */
+  disallowMetaResolve(): void;
   /** What `import()` of this URL gave before. */
   moduleJob(url: string): unknown;
   /** Whether the graph of an `import()`, or `require`, had this module. */

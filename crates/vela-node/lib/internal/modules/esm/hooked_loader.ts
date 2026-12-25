@@ -28,7 +28,7 @@ import { getOptionValue } from 'node:internal/options';
 import { isURL, pathToFileURL } from 'node:internal/url';
 import { noteCode } from 'node:internal/source_map/source_map_cache';
 import { getDeprecationWarningEmitter } from 'node:internal/util';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import { extname, isAbsolute, join } from 'node:path';
 import { commonjsNames, evalCode, evalHooked, hasModule, moduleRequests } from 'vela:eval';
@@ -165,10 +165,6 @@ class HookedLoader {
     return this.asked !== undefined || this.own !== undefined;
   }
 
-  #asksFor(parentURL: string | undefined): boolean {
-    return this.#customized.size > 0 && parentURL !== undefined && this.#customized.has(convertURLToCJSFilename(parentURL));
-  }
-
   #has(url: string): boolean {
     return this.#loaded.has(url) || isModuleLinked(url) || hasModule(url);
   }
@@ -284,33 +280,57 @@ class HookedLoader {
     return this.#evaluate(`import * as ns from ${JSONStringify(url)}; ns;`, '<require-esm>.mjs', graph);
   }
 
+  /** What the hooks of `registerHooks` say a `require` is for. */
+  #resolveRequired(
+    request: string,
+    parentURL: string | undefined,
+    resolve: Parameters<Hooks['resolve']>[4],
+  ): { url: string; format: string | null | undefined; filename: string } {
+    const conditions = this.#requireConditions;
+    const { url, format } = resolveWithHooks(request, parentURL, undefined, conditions, (name, context) => {
+      if (context.conditions !== undefined && !ArrayIsArray(context.conditions)) {
+        throw new codes.ERR_INVALID_ARG_VALUE('context.conditions', context.conditions, 'expected an array');
+      }
+      const own = context.conditions === undefined || context.conditions === conditions;
+      const found = resolve(name, own ? undefined : [...context.conditions]);
+      return { __proto__: null, url: found.url ?? convertCJSFilenameToURL(found.filename), format: found.format } as ModuleResolveResult;
+    });
+    return { url, format, filename: convertURLToCJSFilename(url) };
+  }
+
   /** The hooks as the CommonJS loader asks them. */
   forRequire(): Hooks {
     const conditions = this.#requireConditions;
     return {
-      resolve: (request, parentURL, resolve) => {
+      resolve: (request, parentURL, customized, resolving, resolve) => {
         if (parentURL === undefined && this.#asked.has(request)) {
           return { url: convertCJSFilenameToURL(request), format: undefined, filename: request };
         }
-        if (this.#asksFor(parentURL)) {
+        const { asked } = this;
+        if (customized && resolving && asked !== undefined) {
+          let specifier = request;
+          if (!StringPrototypeStartsWith(request, 'node:')) {
+            const { url, filename } = this.#resolveRequired(request, parentURL, resolve);
+            if (filename !== request) { specifier = url; }
+          }
+          const { url } = asked.resolveSync(specifier, parentURL, noAttributes());
+          return { url, format: undefined, filename: convertURLToCJSFilename(url) };
+        }
+        if (customized) {
           // Node's `require` in a module whose source hooks of `module.register` gave.
-          const { filename, url: known } = resolve(request, undefined);
           const attributes = noAttributes();
-          if (known === undefined && extname(filename) === '.json') { attributes.type = 'json'; }
-          const { url, format } = this.resolve(known ?? convertCJSFilenameToURL(filename), parentURL, attributes);
+          let specifier = request;
+          if (!isBuiltin(request)) {
+            const { filename, url } = resolve(request, undefined);
+            if (url === undefined && extname(filename) === '.json') { attributes.type = 'json'; }
+            specifier = url ?? convertCJSFilenameToURL(filename);
+          }
+          const { url, format } = this.resolve(specifier, parentURL, attributes);
           const found = convertURLToCJSFilename(url);
           this.#wanted.add(found);
           return { url, format, filename: found };
         }
-        const { url, format } = resolveWithHooks(request, parentURL, undefined, conditions, (name, context) => {
-          if (context.conditions !== undefined && !ArrayIsArray(context.conditions)) {
-            throw new codes.ERR_INVALID_ARG_VALUE('context.conditions', context.conditions, 'expected an array');
-          }
-          const own = context.conditions === undefined || context.conditions === conditions;
-          const found = resolve(name, own ? undefined : [...context.conditions]);
-          return { __proto__: null, url: found.url ?? convertCJSFilenameToURL(found.filename), format: found.format } as ModuleResolveResult;
-        });
-        return { url, format, filename: convertURLToCJSFilename(url) };
+        return this.#resolveRequired(request, parentURL, resolve);
       },
       load: (url, format, filename) => {
         if (this.#asked.delete(filename)) {
@@ -331,6 +351,7 @@ class HookedLoader {
           return { source: readFileSync(from === url ? filename : convertURLToCJSFilename(from), 'utf8') as string, format };
         }, validateLoadStrict);
       },
+      customized: (filename) => this.#customized.has(filename),
       url: convertCJSFilenameToURL,
       evaluate: (url, format, source) => this.require(url, format, source),
     };
@@ -361,8 +382,10 @@ let anyHooks = false;
 /** Runs the program's main file, whose preloads are done, as Node's loader of ES modules does. */
 export function importMain(filename: string): Promise<unknown> | undefined {
   if (anyHooks) { return (hookedLoader as HookedLoader).main(filename); }
-  const format = formatOfFile(filename);
   const url = pathToFileURL(filename).href;
+  // Says so when there is none.
+  if (!existsSync(filename)) { return importMainJob(() => defaultResolve(url, { conditions: [], importAttributes: noAttributes(), parentURL: undefined }, [])); }
+  const format = formatOfFile(filename);
   if (!StringPrototypeStartsWith(format ?? '', 'module')) {
     const typescript = StringPrototypeEndsWith(filename, '.ts') || StringPrototypeEndsWith(filename, '.tsx');
     if (format !== undefined ||

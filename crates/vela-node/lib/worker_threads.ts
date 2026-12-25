@@ -4,15 +4,16 @@ import {
   getEnvironmentData,
   isInternalThread,
   isMainThread,
-  parentPort,
+  parentPort as ownParentPort,
   resourceLimits,
   setEnvironmentData,
   SHARE_ENV,
   threadId,
   threadName,
   Worker,
-  workerData,
+  workerData as ownWorkerData,
 } from 'node:internal/worker';
+import { told } from 'node:internal/channel';
 import {
   BroadcastChannel,
   MessageChannel,
@@ -23,6 +24,11 @@ import {
   moveMessagePortToContext,
   receiveMessageOnPort,
 } from 'node:internal/worker/io';
+
+// The worker of the module hooks does not show its own to them.
+const internal = told.__VELA_HOOKS_WORKER !== undefined;
+const parentPort = internal ? null : ownParentPort;
+const workerData = internal ? null : ownWorkerData;
 
 export {
   BroadcastChannel,

@@ -1308,9 +1308,9 @@ setLoaderHost({
   cwd: () => process.cwd(),
   read: (filename) => require('node:fs').readFileSync(filename, 'utf8'),
   packageOf: (filename) => packageScope(filename)[0],
-  error: (code, argument) => {
+  error: (code, ...args) => {
     const { codes } = require('node:internal/errors') as typeof import('node:internal/errors');
-    return new codes[code](argument);
+    return new codes[code](...args);
   },
   required: getOptionValue('--trace-require-module') === '' ? undefined : warnOfRequiredModule,
   awaits: getOptionValue('--experimental-print-required-tla') === true ?

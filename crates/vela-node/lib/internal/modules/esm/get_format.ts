@@ -38,9 +38,9 @@ function mimeToFormat(mime: string | null): string | null {
   return null;
 }
 
-/** `source` undefined: not read yet. `suffix`: `-typescript` for TypeScript. */
+/** `source` undefined: not read yet; an empty file's is `''`, a CommonJS module. `suffix`: `-typescript` for TypeScript. */
 function detectModuleFormat(source: string | undefined, url: URL, suffix: string): string | null {
-  if (!source) { return null; }
+  if (source === undefined) { return null; }
   const detected = moduleRequests(url.href, suffix === '' ? '' : 'typescript', source);
   return (detected === undefined ? 'commonjs' : 'module') + suffix;
 }

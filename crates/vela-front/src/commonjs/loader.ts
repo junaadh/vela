@@ -32,7 +32,7 @@ export interface Host {
   /** Not with `--no-require-module`: `require` of an ES module throws. */
   requiresModules: boolean;
   /** One of Node's internal errors. */
-  error(code: string, argument: string): Error & { code?: string };
+  error(code: string, argument: string, value?: unknown): Error & { code?: string };
   /** Tells of a `require` of an ES module (`--trace-require-module`): `by` is the function that was called. */
   required: ((filename: string, from: string | undefined, by: Function) => void) | undefined;
   /** Where the graph of the ES module awaits at its top level (`--experimental-print-required-tla`). */
@@ -78,10 +78,16 @@ export interface Hooks {
   resolve(
     request: string,
     parentURL: string | undefined,
+    /** Asked by code whose source hooks of `module.register` gave. */
+    customized: boolean,
+    /** For `require.resolve`, which loads nothing. */
+    resolving: boolean,
     resolve: (request: string, conditions: string[] | undefined) => Resolved,
   ): Resolved;
   /** `format`: what is known of it, `"builtin"` for a built-in module. */
   load(url: string, format: string | null | undefined, filename: string): Loaded;
+  /** Whether hooks of `module.register` gave the source of this file. */
+  customized(filename: string): boolean;
   /** The URL of what `require` knows as `filename`. */
   url(filename: string): string;
   /** `Host.evaluate` for a module whose source the hooks gave. */
@@ -328,7 +334,7 @@ export class Module {
       );
       return undefined;
     }
-    return outsideVmContext(() => wrapper.call(this.exports, this.exports, makeRequire(this), this, filename, directory));
+    return outsideVmContext(() => wrapper.call(this.exports, this.exports, requireOf(this), this, filename, directory));
   }
 }
 // An accessor, as in Node: `util.inspect` then shows a module without its class.
@@ -352,6 +358,7 @@ function resolveRequest(request: string, parent?: Module | null, options?: Resol
   if (host === undefined) return undefined;
   if (host.builtin(request) !== undefined) return request;
   if (options?.paths === undefined) return host.resolve(request, parent?.path || host.cwd(), options?.conditions, parent?.filename ?? undefined);
+  if (!Array.isArray(options.paths)) throw host.error("ERR_INVALID_ARG_VALUE", "options.paths", options.paths);
   for (const path of options.paths) {
     const found = host.resolve(request, path, options.conditions, parent?.filename ?? undefined);
     if (found !== undefined) return found;
@@ -376,7 +383,7 @@ function sourceOf(module: Module, filename: string): string {
  * only those there are. */
 function resolveHooked(request: string, parent: Module | null | undefined, isMain: boolean, asked: Hooks, options?: ResolveOptions): Resolved {
   const parentURL = parent ? (hooked.get(parent)?.url ?? (parent.filename ? asked.url(parent.filename) : undefined)) : undefined;
-  return asked.resolve(request, parentURL, (request, conditions) => {
+  return asked.resolve(request, parentURL, parent != null && customized.has(parent), options !== undefined, (request, conditions) => {
     if (options === undefined && request.startsWith("node:")) {
       if (host?.builtin(request) === undefined) unknownBuiltin(request);
       return { url: request, format: "builtin", filename: request.slice(5) };
@@ -618,6 +625,27 @@ function makeRequire(module: Module, resolveLinked?: Resolve): Require {
   });
 }
 
+/** The modules whose source hooks of `module.register` gave: what they ask for is asked of those too. */
+const customized = new WeakSet<Module>();
+
+/** The `require` that `module`'s code is given. */
+function requireOf(module: Module, resolveLinked?: Resolve): Require {
+  const asked = hooks;
+  if (asked === undefined || module.filename === null || !asked.customized(module.filename)) return makeRequire(module, resolveLinked);
+  customized.add(module);
+  // Node's `loadCJSModuleWithSpecialRequire`: less than the usual one.
+  const require = function require(path: string): unknown {
+    return module.require(path);
+  };
+  return Object.assign(require, {
+    resolve: function resolve(request: string): string {
+      const { url, filename } = resolveHooked(request, module, false, asked, {});
+      return url?.startsWith("node:") ? url : filename;
+    },
+    main: mainModule,
+  }) as Require;
+}
+
 // Node's `Module._nodeModulePaths` on POSIX: each directory from `from` up, with
 // `node_modules` appended, skipping directories that are themselves `node_modules`.
 function nodeModulePaths(from: string): string[] {
@@ -701,6 +729,8 @@ function fileURLToPath(url: string | FileURL): string {
 // have. `dispatch` and `resolveLinked` are what the compiler saw it asked for, if it did.
 export function createRequire(filename: unknown, dispatch?: Dispatch, resolveLinked?: Resolve): Require {
   let filepath: string;
+  // Hooks see the URL it was given, query and all.
+  let url: string | undefined;
   if (typeof filename === "string" && filename.startsWith("/")) {
     filepath = filename;
   } else if (
@@ -709,6 +739,7 @@ export function createRequire(filename: unknown, dispatch?: Dispatch, resolveLin
   ) {
     try {
       filepath = fileURLToPath(filename as string | FileURL);
+      url = typeof filename === "string" ? filename : (filename as FileURL).href;
     } catch {
       invalidFilename(filename);
     }
@@ -718,6 +749,7 @@ export function createRequire(filename: unknown, dispatch?: Dispatch, resolveLin
   const proxyPath = filepath.endsWith("/") ? filepath + "noop.js" : filepath;
   const module = new Module(proxyPath);
   module.filename = proxyPath;
+  if (url !== undefined) hooked.set(module, { url });
   module.paths = nodeModulePaths(module.path);
   if (dispatch !== undefined) dispatchers.set(module, dispatch);
   return makeRequire(module, resolveLinked);
@@ -739,7 +771,7 @@ export function load(
     module.filename = filename;
     module.paths = paths;
     dispatchers.set(module, dispatch);
-    outsideVmContext(() => run(module, makeRequire(module, resolveLinked)));
+    outsideVmContext(() => run(module, requireOf(module, resolveLinked)));
     module.loaded = true;
   });
 }

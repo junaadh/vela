@@ -766,6 +766,9 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         askedImport = callback;
       },
       /** What the hooks of `module.registerHooks` answer; undefined once there are none. */
+      disallowMetaResolve: (): void => {
+        metaResolves = false;
+      },
       setImportHooks: (hooks: ImportHooks | undefined): void => {
         importHooks = hooks;
       },

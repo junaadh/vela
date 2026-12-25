@@ -3280,7 +3280,11 @@ impl Compiler<'_> {
         if loader.preserve_symlinks_main || !self.runs_after_preloads() {
             return Ok(None);
         }
-        let Ok(path) = packages::module_path(path, false) else { return Ok(None) };
+        // One that is not there may be what a hook gives a module for.
+        let (path, exists) = match packages::module_path(path, false) {
+            Ok(path) => (path, true),
+            Err(_) => (std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()), false),
+        };
         let base = path.parent().map(Path::to_path_buf);
         if !self.lint_settings.as_ref().is_none_or(LintConfig::silent)
             && let Ok(Found::Parsed(_, mut source)) = self.parse_file(&path, "", false)
@@ -3288,7 +3292,7 @@ impl Compiler<'_> {
             self.report_lints(&mut source, base.as_deref());
         }
         self.keeping = None;
-        let imported = !loader.import.is_empty() || loader.hooks || modules::kind(&path) == modules::Kind::Module;
+        let imported = !loader.import.is_empty() || loader.hooks || exists && modules::kind(&path) == modules::Kind::Module;
         let text = format!(
             "import {{ runMain }} from {};\nconst running = runMain({}, {imported});\nif (running !== undefined) await running;\n",
             modules::quote(commonjs::RUNTIME_SPECIFIER),

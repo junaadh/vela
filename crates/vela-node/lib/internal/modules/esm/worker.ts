@@ -73,6 +73,7 @@ function wrapMessage(status: WorkerMessage['status'], body?: unknown): WorkerMes
 
 /** Runs the worker: answers what the program asks over `syncCommPort`. */
 export function setupModuleWorker(workerData: { lock: SharedArrayBuffer }, syncCommPort: MessagePort): void {
+  internalBinding('contextify').disallowMetaResolve();
   const lock = new Int32Array(workerData.lock);
   let immediate: ReturnType<typeof setImmediate> | undefined;
   /** Whether the request it works on has no answer yet. */
