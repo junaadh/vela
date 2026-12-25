@@ -1,0 +1,64 @@
+mismatch TypeError ERR_MODULE_LINK_MISMATCH Module request 'ModuleCacheKey("foo")' at index 1 must be linked to the same module requested at index 0 true
+unlinked none Error ERR_VM_MODULE_LINK_FAILURE module is not linked true
+unlinked Error ERR_VM_MODULE_LINK_FAILURE module is not linked true
+syntax SyntaxError undefined Unexpected token ';' true
+syntax2 SyntaxError undefined Identifier 'a' has already been declared true
+dupexp SyntaxError undefined Duplicate export of 'a' true
+undefexp SyntaxError undefined Export 'zz' is not defined in module true
+srcphase SyntaxError ERR_SOURCE_PHASE_NOT_DEFINED Source phase import object is not defined for module 'vm:module(0)' true
+noexport SyntaxError undefined The requested module 'y' does not provide an export named 'qq' true
+noexport status ok unlinked
+star ok [ 'own', 'p', 'q', Symbol(Symbol.toStringTag) ]
+tdz ok [
+  "v ReferenceError Cannot access 'v' before initialization",
+  'f:function f(){return 7}',
+  "C ReferenceError Cannot access 'C' before initialization",
+  'w:undefined',
+  "default ReferenceError Cannot access 'default' before initialization",
+  7
+]
+synthetic undefined ok [ 'linked', undefined, 3 ]
+bad export ReferenceError undefined Export 'q' is not defined in module true
+insp ok SourceTextModule {
+  status: 'unlinked',
+  identifier: 'zz',
+  context: undefined
+}
+insp2 ok SyntheticModule {
+  status: 'linked',
+  identifier: 'vm:module(0)',
+  context: { a: 1 }
+}
+1 [ 'errored', 'errored', 'Error', 'x', '    at r1:1:7' ]
+2 [ 'evaluated', 'errored', 'Error', 'x', '    at r1:1:16' ]
+[ 'linked', 'linked', 'linked', 'linked' ] true false
+[ 'evaluated', 'evaluated', 'evaluated', 'evaluated' ] d,function,b
+d,function,b,c,a 11 20 true
+3 [ 'evaluated', undefined, 'evaluated' ] undefinedundefinedundefined
+4 [
+  'evaluated',
+  'errored',
+  'ReferenceError',
+  'w is not defined',
+  '    at r1:1:34'
+] 1 undefined undefined
+true errored errored bad true
+5 [ 'evaluated', undefined, 'evaluated' ] undefinedfunctionfalse
+evaluated [ 1, 2, undefined, 'reads' ] [Module: null prototype] { 'a-b': 2, default: 1, x: undefined }
+3 true true
+6 [ 'evaluated', undefined, 'evaluated' ] 5 [Object: null prototype] { prop: 'r1' } [ 'Error: e', '    at r1:1:79' ]
+function function function
+7 [ 'evaluated', undefined, 'evaluated' ] [Module: null prototype] { z: 'kr1{}evaluation' }
+8 [
+  'unlinked',
+  'SyntaxError',
+  "Source phase import object is not defined for module 'vm:module(0)'",
+  '    at SourceTextModule.link '
+]
+9 [
+  'evaluated',
+  'errored',
+  'SyntaxError',
+  "Source phase import object is not defined for module 'vm:module(0)'",
+  '    at importModuleDynamicallyWrapper '
+]

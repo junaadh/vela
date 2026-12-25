@@ -2,7 +2,8 @@
 //! imports resolved to come from hooks, which the compiler does not ask itself. Node's
 //! library walks the graph with the hooks first and then hands over all of it.
 
-use crate::{Compiler, CompileError, Dependency, Result, Shape, Source, Sources, modules, packages};
+use crate::{Compiler, CompileError, Dependency, Origin, Result, Shape, Source, Sources, modules, packages};
+use swc_ecma_ast as ast;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -55,6 +56,84 @@ pub struct HookedModule {
     pub source: Arc<str>,
     /// The URL each specifier it imports resolved to.
     pub imports: HashMap<String, String>,
+    /// Of `vm`: what stack frames call it, and where its text says it is.
+    pub vm: Option<(String, Origin)>,
+}
+
+/// One import of a module, as V8 tells of it (`ModuleRequest`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Request {
+    pub specifier: String,
+    /// By key, in order.
+    pub attributes: Vec<(String, String)>,
+    /// `import source`.
+    pub source: bool,
+}
+
+/// What each module a `vm` module's code imports is called while it is compiled: one specifier
+/// may stand for several modules, by its attributes. `at`: the place of the request.
+fn request_name(specifier: &str, at: usize) -> String {
+    format!("{specifier}{REQUEST}{at}")
+}
+
+const REQUEST: &str = "\0request:";
+
+/// The specifier that the code has.
+pub(crate) fn written(specifier: &str) -> &str {
+    specifier.split_once(REQUEST).map_or(specifier, |(written, _)| written)
+}
+
+/// The imports in the code of a `vm` module, each once, in order. The code asks for each by
+/// its [request_name] from then on.
+fn take_requests(body: &mut [ast::ModuleItem]) -> Vec<Request> {
+    let mut requests: Vec<Request> = Vec::new();
+    for item in body {
+        let ast::ModuleItem::ModuleDecl(declaration) = item else { continue };
+        let (from, with, source) = match declaration {
+            ast::ModuleDecl::Import(import) => (Some(&mut import.src), &mut import.with, matches!(import.phase, ast::ImportPhase::Source)),
+            ast::ModuleDecl::ExportNamed(export) => (export.src.as_mut(), &mut export.with, false),
+            ast::ModuleDecl::ExportAll(export) => (Some(&mut export.src), &mut export.with, false),
+            _ => continue,
+        };
+        let Some(from) = from else { continue };
+        let mut attributes: Vec<(String, String)> = with.take().into_iter().flat_map(|with| with.props).filter_map(|prop| {
+            let ast::PropOrSpread::Prop(prop) = prop else { return None };
+            let ast::Prop::KeyValue(pair) = *prop else { return None };
+            let key = match pair.key {
+                ast::PropName::Ident(name) => name.sym.to_string(),
+                ast::PropName::Str(name) => name.value.to_string_lossy().into_owned(),
+                _ => return None,
+            };
+            let ast::Expr::Lit(ast::Lit::Str(value)) = *pair.value else { return None };
+            Some((key, value.value.to_string_lossy().into_owned()))
+        }).collect();
+        attributes.sort_unstable();
+        let request = Request { specifier: from.value.to_string_lossy().into_owned(), attributes, source };
+        let at = requests.iter().position(|known| *known == request).unwrap_or(requests.len());
+        from.value = request_name(&request.specifier, at).into();
+        from.raw = None;
+        if at == requests.len() {
+            requests.push(request);
+        }
+    }
+    requests
+}
+
+/// What `vm.SourceTextModule` asks of a module's code: its imports, and whether it awaits at its
+/// top level. An error is the one V8 has when it compiles it.
+pub fn vm_module(name: &str, origin: Origin, text: &str) -> Result<(Vec<Request>, bool)> {
+    let mut compiler = Compiler::default();
+    let named = |mut error: Box<CompileError>| {
+        error.source = name.into();
+        error
+    };
+    let mut source = parse(&mut compiler.sources, "vm:0", Format::Module, text.into()).map_err(named)?;
+    source.name = name.into();
+    source.origin = origin;
+    let awaits = source.top_level_await;
+    let requests = take_requests(&mut source.body);
+    compiler.declare(source, "0".into())?;
+    Ok((requests, awaits))
 }
 
 /// Those a program is to be compiled with, by URL.
@@ -167,13 +246,29 @@ impl Compiler<'_> {
         Ok(Some(Dependency::Module(self.host_source(&name)?)))
     }
 
+    /// Loads the modules `vm` gave, for which nothing else in the program asks.
+    pub(crate) fn load_vm_modules(&mut self) -> Result<()> {
+        let Some(hooked) = self.hooked.clone() else { return Ok(()) };
+        let mut given: Vec<_> = hooked.iter().filter(|(_, module)| module.vm.is_some()).collect();
+        given.sort_unstable_by_key(|(url, _)| *url);
+        for (url, module) in given {
+            self.load_hooked(url, module)?;
+        }
+        Ok(())
+    }
+
     fn load_hooked(&mut self, url: &str, module: &HookedModule) -> Result<usize> {
         let key = key(url);
         // One the program has from the file and did not run gives way to this one.
         if let Some(index) = self.by_path.get(&key).copied() {
             return Ok(index);
         }
-        let source = parse(&mut self.sources, url, module.format, module.source.clone())?;
+        let mut source = parse(&mut self.sources, url, module.format, module.source.clone())?;
+        if let Some((name, origin)) = &module.vm {
+            source.name.clone_from(name);
+            source.origin = *origin;
+            take_requests(&mut source.body);
+        }
         let base = key.0.is_absolute().then(|| key.0.parent().map(PathBuf::from)).flatten();
         self.adding_hooked = Some(url.to_owned());
         self.add(Some(key), source, base)

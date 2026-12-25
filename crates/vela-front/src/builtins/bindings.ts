@@ -72,6 +72,11 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       scope: object | undefined, extensions: object[],
     ): [Properties, string | undefined, string | undefined];
     cacheKey(script: number | undefined, code: string | undefined): Uint8Array;
+    vmModule(code: string, name: string, line: number, column: number, scope: object | undefined): string[];
+    linkVmModules(given: string[], scope: object | undefined): void;
+    runInRealm(
+      run: unknown, scope: object | undefined, timeout: number | undefined, sigint: boolean, runMicrotasks: (() => void) | undefined,
+    ): unknown;
   }
   /** An `ArrayBufferView`. */
   interface Bytes {
@@ -772,6 +777,35 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       setImportHooks: (hooks: ImportHooks | undefined): void => {
         importHooks = hooks;
       },
+      /** For the modules of `vm` (lib/internal/modules/module_wrap.ts). */
+      importOptionId,
+      setVmModuleHooks: (hooks: VmModuleHooks): void => {
+        vmModuleHooks = hooks;
+      },
+      vmModule: (code: string, name: string, line: number, column: number, context: object | undefined): string[] =>
+        scripts.vmModule(code, name, line, column, scopeOf(context)),
+      linkVmModules: (given: string[], context: object | undefined): void => scripts.linkVmModules(given, scopeOf(context)),
+      runInRealm: (run: () => unknown, context: object | undefined): unknown =>
+        scripts.runInRealm(run, scopeOf(context), undefined, false, undefined),
+      evaluateVmModules: (
+        inits: (() => unknown)[], awaits: boolean[], dependencies: number[][], urls: string[],
+        context: object | undefined, timeout: number, sigint: boolean,
+      ): object | undefined => {
+        const scope = scopeOf(context);
+        const evaluate = (): object | undefined => (inits.length === 0 ? undefined : evaluateModules(inits, awaits, dependencies, urls, false));
+        const running = asyncEnterStack.length;
+        try {
+          return scripts.runInRealm(
+            evaluate, scope, timeout < 0 ? undefined : timeout, sigint, scope?.ownQueue === true ? runMicrotasks : undefined,
+          ) as object | undefined;
+        } catch (error) {
+          abandonScript(scope);
+          while (asyncEnterStack.length > running) leaveAsyncPromise(asyncEnterStack[asyncEnterStack.length - 1]);
+          throw error;
+        }
+      },
+      /** What the module with this URL threw, in an array of one. */
+      moduleFailure: (url: string): [unknown] | undefined => failedModules[url],
       /** The job `import()` had for this URL. */
       moduleJob: (url: string): ModuleJob | undefined => moduleJobs[url],
       /** Whether the graph of an `import()`, or `require`, had this module. */

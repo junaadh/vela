@@ -327,6 +327,8 @@ impl Gates {
     pub const STREAM_ITER: Self = Self(1);
     /// `--experimental-vfs`.
     pub const VFS: Self = Self(2);
+    /// `--experimental-vm-modules`: what `node:vm` exports with it.
+    pub const VM_MODULES: Self = Self(4);
     pub(crate) const ALL: Self = Self(u8::MAX);
 
     /// These, with `gate` too when its flag was `given`.
@@ -335,7 +337,7 @@ impl Gates {
         if given { Self(self.0 | gate.0) } else { self }
     }
 
-    const fn has(self, gate: Self) -> bool {
+    pub(crate) const fn has(self, gate: Self) -> bool {
         self.0 & gate.0 != 0
     }
 }

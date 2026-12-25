@@ -245,7 +245,7 @@ pub const IMPORT_EVAL: &str = "<import>.mjs";
 /// program that is a URL.
 pub const ENTRY_EVAL: &str = "<entry>.mjs";
 /// What the host module `vela:eval` has.
-pub const EVAL_EXPORTS: [&str; 22] = [
+pub const EVAL_EXPORTS: [&str; 25] = [
     "cacheKey",
     "commonjsNames",
     "compileCacheDirectory",
@@ -260,14 +260,17 @@ pub const EVAL_EXPORTS: [&str; 22] = [
     "evalHooked",
     "flushCompileCache",
     "hasModule",
+    "linkVmModules",
     "mapSources",
     "moduleRequests",
     "packageScope",
     "resolveImport",
     "resolveRequire",
+    "runInRealm",
     "runScript",
     "stripTypes",
     "topLevelAwaits",
+    "vmModule",
 ];
 /// `APPLY(f, this, args)`: calls `f` with `this` and the array `args`, for the host.
 pub const APPLY: &str = "@apply";
@@ -1137,6 +1140,13 @@ impl Source {
         error
     }
 
+    /// An error the program sees with V8's message, `said`.
+    fn error_as(&self, span: Option<Span>, message: impl Into<String>, said: String) -> Box<CompileError> {
+        let mut error = self.error(span, message);
+        error.thrown = Some(Thrown { code: None, message: said, type_error: false, range: error.span.clone(), ..Default::default() });
+        error
+    }
+
     fn error(&self, span: Option<Span>, message: impl Into<String>) -> Box<CompileError> {
         let span = span.filter(|span| !span.is_dummy() && span.lo >= self.file.start
             && (span.lo - self.file.start).0 as usize <= self.text.len());
@@ -1579,6 +1589,8 @@ fn builtin_url(name: &str) -> String {
 const SYNCS_BUILTINS: &str = "syncBuiltinESMExports";
 /// What the names of its modules start with.
 const SYNCED: &str = "node:internal/synced/";
+/// What the names of facades start with ([Compiler::builtin_facade]).
+const FACADE: &str = "node:internal/facade/";
 /// The library's module that keeps their exports.
 const BUILTIN_EXPORTS: &str = "node:internal/modules/builtin_exports";
 
@@ -1897,6 +1909,8 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%dynamic_import_asked", "dynamicImportAsked"),
     ("%dynamic_import_source", "dynamicImportSource"),
     ("%make_import_meta", "makeImportMeta"),
+    ("%vm_import_meta", "vmImportMeta"),
+    ("%vm_linked", "vmModuleLinked"),
     ("%name_by_key", "nameByKeyGlobal"),
     ("%delete_strict", "deleteStrict"),
     ("%delete_sloppy", "deleteSloppy"),
@@ -3489,9 +3503,10 @@ impl Compiler<'_> {
                 unit.lazy.insert(specifier.clone());
             }
         }
+        let asks = self.asks.or(unit.source.origin.imports);
         unit.host_requires = host_requires.into_iter().map(|(specifier, _)| specifier).collect();
         for (specifier, span) in &dynamic.imports {
-            if self.asks.is_none()
+            if asks.is_none()
                 && let Some(specifier) = specifier
                 && !unit.requests.iter().any(|(known, _)| known == specifier)
             {
@@ -3500,7 +3515,7 @@ impl Compiler<'_> {
                 unit.dynamic_only.insert(specifier.clone());
             }
         }
-        if let Some(base) = base.as_ref().filter(|_| self.asks.is_none()) {
+        if let Some(base) = base.as_ref().filter(|_| asks.is_none()) {
             for (&at, parts) in &dynamic.patterns {
                 let candidates = modules::pattern_files(base, parts);
                 for specifier in &candidates {
@@ -3552,8 +3567,16 @@ impl Compiler<'_> {
                 }
                 Dependency::Host(specifier.clone())
             } else if let Some(name) = self.builtin_source(index, &specifier) {
-                let name = self.builtin_facade(index, &specifier, &name)?.unwrap_or(name);
-                Dependency::Module(self.host_source(&name)?)
+                let facade = self.builtin_facade(index, &specifier, &name)?;
+                // What `require` gives is the built-in itself, and an `import()` beside it has
+                // the facade ([Compiler::dynamic_callee]).
+                if facade.is_none()
+                    && let Some(facade) = self.facade_of(&name)
+                    && self.units[index].dynamic.imports.iter().any(|(asked, _)| asked.as_deref() == Some(&*specifier))
+                {
+                    self.host_source(&facade)?;
+                }
+                Dependency::Module(self.host_source(&facade.unwrap_or(name))?)
             } else if self.loader.host_sources.contains_key(&specifier)
                 && !self.loader.withholds(&specifier)
                 && (!(specifier.starts_with("node:internal/") || specifier.starts_with("vela:node/"))
@@ -3660,14 +3683,18 @@ impl Compiler<'_> {
         self.loader.host_sources.contains_key(&name).then_some(name)
     }
 
+    /// The facade of built-in `name`, when it has one: that of `node:vm` is for a flag.
+    fn facade_of(&self, name: &str) -> Option<String> {
+        let facade = name.replacen("node:", FACADE, 1);
+        let has = self.loader.host_sources.contains_key(&facade) && (name != "node:vm" || self.loader.gates.has(packages::Gates::VM_MODULES));
+        has.then_some(facade)
+    }
+
     /// Node gives an ES module every member of a built-in by name. Those the built-in
     /// loads only when asked for (`util.aborted`) are exports of a facade beside it: used
     /// for an ES module that asks for one of them, or for the namespace.
     fn builtin_facade(&mut self, index: usize, specifier: &str, name: &str) -> Result<Option<String>> {
-        let facade = name.replacen("node:", "node:internal/facade/", 1);
-        if !self.loader.host_sources.contains_key(&facade) {
-            return Ok(None);
-        }
+        let Some(facade) = self.facade_of(name) else { return Ok(None) };
         let unit = &self.units[index];
         if unit.host.is_some() || unit.lazy.contains(specifier) && !unit.dynamic_only.contains(specifier) {
             return Ok(None);
@@ -3734,7 +3761,7 @@ impl Compiler<'_> {
         if let Some(&index) = self.by_host.get(&name) {
             return Ok(index);
         }
-        let facade = url.replacen("node:", "node:internal/facade/", 1);
+        let facade = url.replacen("node:", FACADE, 1);
         let every = if self.loader.host_sources.contains_key(&facade) { self.host_source(&facade)? } else { builtin };
         let mut names = Vec::new();
         self.export_names(every, &mut HashSet::new(), &mut names);
@@ -4172,7 +4199,7 @@ impl Compiler<'_> {
                             }
                         };
                         if unit.exports.insert(exported.clone(), (target, span)).is_some() {
-                            return Err(source.error(Some(span), format!("duplicate export of '{exported}'")));
+                            return Err(source.error_as(Some(span), format!("duplicate export of '{exported}'"), format!("Duplicate export of '{exported}'")));
                         }
                     }
                 }
@@ -4240,9 +4267,10 @@ impl Compiler<'_> {
                 && !unit.globals.contains_key(local)
                 && !unit.imports.contains_key(local)
             {
-                return Err(source.error(
+                return Err(source.error_as(
                     Some(*span),
                     format!("export '{exported}' names `{local}`, which is not declared in this module"),
+                    format!("Export '{local}' is not defined in module"),
                 ));
             }
         }
@@ -4748,11 +4776,14 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         // What `import("url")` could not load, though it was found, is not looked for again.
         let refuses = self.imports && index == 0;
         let parent_name = self.import_parent(index);
+        let asks = self.asks.or(self.units[index].source.origin.imports);
         let mut callees = Vec::with_capacity(imports.len());
         for (at, (specifier, _)) in imports.iter().enumerate() {
-            if let Some(id) = self.asks {
+            if let Some(id) = asks {
                 let referrer = modules::quote(&self.units[index].source.name);
-                callees.push(format!("(specifier, options) => $$vela_dynamic_import_asked(specifier, options, {id}, {referrer})"));
+                // Node's `kSourcePhase` and `kEvaluationPhase`.
+                let phase = if self.units[index].dynamic.sources.contains(&at) { 1 } else { 2 };
+                callees.push(format!("(specifier, options) => $$vela_dynamic_import_asked(specifier, options, {id}, {referrer}, {phase})"));
                 continue;
             }
             let text = match specifier {
@@ -4779,7 +4810,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             let loads = matches!(specifier.as_ref().and_then(|name| self.units[index].resolved.get(name)), Some(Dependency::Module(_) | Dependency::Host(_)));
             callees.push(if refuses && !loads { failed() } else { text });
         }
-        if self.asks.is_none() {
+        if asks.is_none() {
             self.build_import_graph(index);
         }
         for (at, text) in callees.iter().enumerate() {
@@ -4941,9 +4972,10 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 let mut dependency = *dependency;
                 // One specifier can be a `require`'s too, which has the built-in itself.
                 if self.units[dependency].is_public_builtin()
-                    && let Some(&synced) = self.by_host.get(&self.import_url(dependency).replacen("node:", SYNCED, 1))
+                    && let url = self.import_url(dependency)
+                    && let Some(&other) = [SYNCED, FACADE].iter().find_map(|kind| self.by_host.get(&url.replacen("node:", kind, 1)))
                 {
-                    dependency = synced;
+                    dependency = other;
                 }
                 self.bind(index, format!("%dimp_{at}"), Binds::Namespace(dependency));
                 let url = self.import_url(dependency);
@@ -5056,6 +5088,10 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         if self.units[index].dynamic.meta.is_none() {
             return;
         }
+        // The library makes that of a `vm` module.
+        if let Some(id) = self.vm_module(index) {
+            return self.set_import_meta(index, &format!("$$vela_import_meta = $$vela_vm_import_meta({id});"));
+        }
         let main = if self.imports_main { self.units[entry].resolved.values().find_map(|found| match found {
                 Dependency::Module(main) => Some(*main),
                 _ => None,
@@ -5097,12 +5133,24 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             index == main,
             resolved.join(", ")
         );
+        self.set_import_meta(index, &text);
+    }
+
+    /// The host's id of module `index` when `vm` gave it: the library runs it, and what it
+    /// imports before, and has its namespace from the time it is linked.
+    fn vm_module(&self, index: usize) -> Option<u32> {
+        let unit = &self.units[index];
+        unit.source.origin.imports.filter(|_| unit.hooked.is_some())
+    }
+
+    /// Module `index` begins with `text`, which sets its `import.meta`.
+    fn set_import_meta(&mut self, index: usize, text: &str) {
         let slot = self.next_global;
         self.next_global += 1;
         self.var_slots.push(slot);
         let unit = &mut self.units[index];
         unit.globals.insert("%import_meta".into(), Global { slot, mutable: true });
-        for (at, statement) in modules::synthesize(&text).into_iter().enumerate() {
+        for (at, statement) in modules::synthesize(text).into_iter().enumerate() {
             unit.source.body.insert(at, ast::ModuleItem::Stmt(statement));
         }
     }
@@ -5170,6 +5218,11 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         for index in 0..self.units.len() {
             self.link_dynamic_imports(index);
             self.link_import_meta(index, entry);
+        }
+        for index in 0..self.units.len() {
+            if self.vm_module(index).is_some() {
+                self.namespace_global(index);
+            }
         }
         for index in 0..self.units.len() {
             let mut imports: Vec<(String, Import)> = self.units[index]
@@ -5244,7 +5297,12 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             }
             for index in wanted {
                 built.insert(index);
-                self.build_namespace(index)?;
+                if self.vm_module(index).is_some() {
+                    let init = self.namespace_builder(index)?;
+                    self.namespace_inits.push(init);
+                } else {
+                    self.build_namespace(index)?;
+                }
             }
         }
         // A module `require` or `import()` runs on demand runs its own imports first,
@@ -5259,7 +5317,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             }
             let dependencies: Vec<usize> = self.units[index].dependencies().collect();
             // Run in order by `evaluateModules` instead, those that wait.
-            let own = if self.async_lazy.contains(&index) { &[][..] } else { &dependencies[..] };
+            let own = if self.async_lazy.contains(&index) || self.vm_module(index).is_some() { &[][..] } else { &dependencies[..] };
             self.guard_evaluation(index, own);
             pending.extend(dependencies);
         }
@@ -5385,7 +5443,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
     /// `import` in module `index` asks for `name`, which module `dependency` does not export.
     fn not_exported(&self, index: usize, dependency: usize, import: &Import, name: &str) -> Box<CompileError> {
         let source = &self.units[index].source;
-        let specifier = &import.specifier;
+        let specifier = hooked::written(&import.specifier);
         let mut error = source.error(Some(import.span), format!("the module '{specifier}' has no export named '{name}'"));
         // Node's `#asyncInstantiate` (lib/internal/modules/esm/module_job.js).
         let message = if self.units[dependency].commonjs.is_some() && !self.units[dependency].source.json {
@@ -5654,9 +5712,14 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             self.bind(at, alias.clone(), target);
             readable.push((name, alias));
         }
+        let mut statements = modules::namespace_statements(&readable);
+        if let Some(id) = self.vm_module(index) {
+            self.bind(at, "%vm_init".into(), Binds::Function(format!("{}:@init", self.units[index].id)));
+            statements.extend(modules::synthesize(&format!("$$vela_vm_linked({id}, $$vela_namespace, $$vela_vm_init);")));
+        }
         let mut builder = self.units.pop().expect("pushed above");
         builder.globals.insert(modules::NAMESPACE.into(), global);
-        builder.source.body = modules::namespace_statements(&readable).into_iter().map(ast::ModuleItem::Stmt).collect();
+        builder.source.body = statements.into_iter().map(ast::ModuleItem::Stmt).collect();
         self.compile_unit(&mut builder, false)
     }
 
@@ -6363,7 +6426,7 @@ impl Context<'_> {
             if meta.js_name.is_empty() { Shown::Native } else { Shown::BuiltIn }
         } else if source.name.starts_with("vela:")
             || source.name.starts_with("host:vela:node/")
-            || source.name == "host:node:internal/wasm.ts"
+            || matches!(source.name.as_str(), "host:node:internal/wasm.ts" | "host:node:internal/modules/module_wrap.ts")
         {
             Shown::Native
         } else if source.commonjs && commonjs_wrapper(name) || display.starts_with('%') || self.added && display == "<module>" {
@@ -7491,9 +7554,7 @@ impl<'a> Builder<'a> {
 
     /// An error the program sees with V8's `message`.
     fn error_as(&self, node: &impl Spanned, message: impl Into<String>, said: String) -> Box<CompileError> {
-        let mut error = self.error(node, message);
-        error.thrown = Some(Thrown { code: None, message: said, type_error: false, range: error.span.clone(), ..Default::default() });
-        error
+        self.context.source.error_as(Some(node.span()), message, said)
     }
 
     fn no_super(&self, call: &ast::CallExpr) -> Box<CompileError> {
@@ -7721,6 +7782,8 @@ impl<'a> Builder<'a> {
     fn name_global(&mut self, slot: u32, name: &str) {
         let source = &self.context.source.name;
         let library = self.context.prelude || ["node:", "vela:", "host:"].iter().any(|scheme| source.starts_with(scheme));
+        // What a namespace reads.
+        let name = name.strip_prefix("%export:").unwrap_or(name);
         if !library && (!name.starts_with('%') || eval::holds_names(name)) && !self.global_names.iter().any(|&(known, _)| known == slot) {
             self.global_names.push((slot, name.to_string()));
         }
@@ -10322,8 +10385,9 @@ impl<'a> Builder<'a> {
 
     /// `globalThis[name]`, for a global whose property user code may replace.
     fn read_live_global(&mut self, name: &str) -> Result<(Op, Type)> {
-        // A file's code always runs in the main realm: a cached property read.
-        if !self.context.source.evaluated && self.context.global("%global_object").is_some() {
+        // A file's code always runs in the main realm: a cached property read. That of a `vm`
+        // module may not.
+        if !self.context.source.evaluated && self.context.source.origin.imports.is_none() && self.context.global("%global_object").is_some() {
             let object = self.read_hidden("%global_object");
             // Read there, but written without it.
             if let Some(global) = self.context.global("%global_object") {

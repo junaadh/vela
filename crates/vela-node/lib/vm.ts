@@ -23,10 +23,13 @@ import {
   registerImportModuleDynamically,
   type ImportModuleDynamically,
 } from 'node:internal/vm';
+import { getOptionValue } from 'node:internal/options';
+import { Module, SourceTextModule, SyntheticModule } from 'node:internal/vm/module';
 import type { ContextifyScript as CompiledScript, MemoryMeasurement } from '../typings/internalBinding/contextify';
 
 const {
   ArrayPrototypeForEach,
+  ObjectAssign,
   ObjectFreeze,
   ObjectPrototype,
   PromiseReject,
@@ -442,6 +445,11 @@ const vmExports = {
   measureMemory,
   constants,
 };
+
+// Node adds these before the program runs.
+if (getOptionValue('--experimental-vm-modules')) {
+  ObjectAssign(vmExports, { Module, SourceTextModule, SyntheticModule });
+}
 
 export { vmExports as 'module.exports' };
 export default vmExports;

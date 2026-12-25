@@ -609,11 +609,27 @@ const importOptionId = (option: symbol): number => {
   return id;
 };
 
-const dynamicImportAsked = (specifier: unknown, options: unknown, id: number, referrer: string): unknown => {
+// What `vm` does for its modules, each known by its host defined option: it makes an
+// `import.meta`, and hears of each one's namespace and initializer as it is linked.
+interface VmModuleHooks {
+  initializeImportMeta(option: symbol, meta: object): void;
+  linked(option: symbol, namespace: object, init: () => unknown): void;
+}
+let vmModuleHooks: VmModuleHooks | undefined;
+const vmImportMeta = (id: number): object => {
+  const meta = __vela_native("createObject", null) as object;
+  (vmModuleHooks as VmModuleHooks).initializeImportMeta(importOptions[id], meta);
+  return meta;
+};
+const vmModuleLinked = (id: number, namespace: object, init: () => unknown): void => {
+  (vmModuleHooks as VmModuleHooks).linked(importOptions[id], namespace, init);
+};
+
+const dynamicImportAsked = (specifier: unknown, options: unknown, id: number, referrer: string, phase = 2): unknown => {
   try {
     const name = stringOf(specifier);
     const attributes = importAttributes(options) ?? (__vela_native("createObject", null) as Properties);
-    return (askedImport as AskedImport)(importOptions[id], name, 2, attributes, referrer);
+    return (askedImport as AskedImport)(importOptions[id], name, phase, attributes, referrer);
   } catch (error) {
     const promise = newPromise();
     rejectPromise(promise, error);

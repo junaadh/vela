@@ -227,8 +227,24 @@ fn hooked_modules(given: Vec<String>) -> vela_front::hooked::Hooked {
         let count = count.parse().unwrap_or(0);
         let imports = (0..count).filter_map(|_| Some((given.next()?, given.next()?))).collect();
         if let Some(format) = vela_front::hooked::Format::named(&format) {
-            modules.insert(url, vela_front::hooked::HookedModule { format, source: source.into(), imports });
+            modules.insert(url, vela_front::hooked::HookedModule { format, source: source.into(), imports, vm: None });
         }
+    }
+    modules
+}
+
+/// What `linkVmModules` was given: the same of the modules of `vm`.
+fn vm_modules(given: Vec<String>) -> vela_front::hooked::Hooked {
+    let mut given = given.into_iter();
+    let mut modules = vela_front::hooked::Hooked::new();
+    while let (Some(url), Some(name), Some(asks), Some(line), Some(column), Some(source), Some(count)) =
+        (given.next(), given.next(), given.next(), given.next(), given.next(), given.next(), given.next())
+    {
+        let count = count.parse().unwrap_or(0);
+        let imports = (0..count).filter_map(|_| Some((given.next()?, given.next()?))).collect();
+        let origin = Origin { line: line.parse().unwrap_or(0), column: column.parse().unwrap_or(0), first: 0, imports: asks.parse().ok() };
+        let format = vela_front::hooked::Format::Module;
+        modules.insert(url, vela_front::hooked::HookedModule { format, source: source.into(), imports, vm: Some((name, origin)) });
     }
     modules
 }
@@ -651,7 +667,7 @@ impl Rt {
         *self.runtime_loader.borrow_mut() = loader;
         let evals = std::rc::Rc::new(RefCell::new(KeptEvals::default()));
         let (made, direct_evals) = (evals.clone(), evals.clone());
-        let [known, names, hooked, imports, requires, loader, scripts, globals, functions, wrappers, compiler, enabling, directory, flushing, direct] = std::array::from_fn(|_| self.runtime_loader.clone());
+        let [known, names, hooked, imports, requires, loader, scripts, globals, functions, wrappers, compiler, enabling, directory, flushing, direct, linked] = std::array::from_fn(|_| self.runtime_loader.clone());
         let compiled = std::rc::Rc::new(RefCell::new(Scripts::default()));
         let (run, made_functions, keys) = (compiled.clone(), compiled.clone(), compiled.clone());
         self.host
@@ -801,6 +817,62 @@ impl Rt {
                 },
             )
             .expect("compileFunction registers once")
+            // `vm.SourceTextModule`: whether its code awaits at its top level (`1`), and of each of
+            // its imports the specifier, the phase (`source`), how many attributes, and those.
+            .function(
+                "vmModule",
+                |cx: &mut Cx, code: String, name: String, line: f64, column: f64, realm: Option<JsValue>| -> Result<Vec<String>, Throw> {
+                    let origin = Origin { line: line as i32, column: column as i32, ..Origin::default() };
+                    let name = magic_comment(&code, "sourceURL").unwrap_or(name);
+                    let realm = realm.unwrap_or_else(|| cx.undefined());
+                    let (requests, awaits) = cx.in_realm(realm, |cx| {
+                        vela_front::hooked::vm_module(&name, origin, &code).map_err(|error| compile_error(cx, error, Some(origin)))
+                    })??;
+                    let mut told = vec![String::from(if awaits { "1" } else { "" })];
+                    for request in requests {
+                        told.extend([request.specifier, String::from(if request.source { "source" } else { "" }), request.attributes.len().to_string()]);
+                        told.extend(request.attributes.into_iter().flat_map(|(key, value)| [key, value]));
+                    }
+                    Ok(told)
+                },
+            )
+            .expect("vmModule registers once")
+            // Links the modules `given` (see [vm_modules]) with each other and those linked before.
+            .function("linkVmModules", move |cx: &mut Cx, given: Vec<String>, realm: Option<JsValue>| -> Result<JsValue, Throw> {
+                let modules = vm_modules(given);
+                for (name, origin, text) in modules.values().filter_map(|module| module.vm.as_ref().map(|(name, origin)| (name, origin, &module.source))) {
+                    vela_vm::note_eval_source(name, text, Shift { lines: origin.line, columns: origin.column, first: origin.first });
+                }
+                let realm = realm.unwrap_or_else(|| cx.undefined());
+                cx.in_realm(realm, |cx| {
+                    let loader = linked.borrow();
+                    let made = loader.with_hooked(modules, || compile_script(cx, &loader, "0", "<import>.mjs", false, None));
+                    let made = made.map_err(|mut error| {
+                        // Where it is is for the report of what nothing caught.
+                        if let Some(thrown) = &mut error.thrown {
+                            thrown.linking = false;
+                        }
+                        compile_error(cx, error, Some(Origin::default()))
+                    })?;
+                    drop(loader);
+                    cx.eval_ir_module(made.module, made.prelude_globals, made.late, made.shares)
+                })?
+            })
+            .expect("linkVmModules registers once")
+            // Calls `run` in the context of `realm`; stopped as a script is ([Bounds]).
+            .function(
+                "runInRealm",
+                |cx: &mut Cx, run: JsValue, realm: Option<JsValue>, timeout: Option<f64>, sigint: bool, checkpoint: Option<JsValue>| -> Result<JsValue, Throw> {
+                    let bounds = Bounds { timeout, sigint, checkpoint };
+                    let realm = realm.unwrap_or_else(|| cx.undefined());
+                    let this = cx.undefined();
+                    cx.in_realm(realm, |cx| match bounds.any() {
+                        true => bounded(cx, bounds, |cx| cx.call(run, this, &[])),
+                        false => cx.call(run, this, &[]),
+                    })?
+                },
+            )
+            .expect("runInRealm registers once")
             // What a script's `cachedData` says: this build, and the text it is for.
             .function("cacheKey", move |_: &mut Cx, script: Option<f64>, code: Option<String>| -> String {
                 let kept = keys.borrow();

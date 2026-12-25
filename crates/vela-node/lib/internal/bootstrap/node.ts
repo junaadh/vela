@@ -32,9 +32,12 @@ import {
   evalDirect as hostEvalDirect,
   evalFunction as hostEvalFunction,
   evalGlobal as hostEvalGlobal,
+  linkVmModules,
   packageScope,
   resolveRequire as hostResolveRequire,
+  runInRealm,
   runScript,
+  vmModule,
 } from 'vela:eval';
 import {
   abort as hostAbort,
@@ -1284,6 +1287,9 @@ internalBinding('contextify').setHost({
   compileScript,
   runScript,
   compileFunction,
+  vmModule,
+  linkVmModules,
+  runInRealm,
   cacheKey: (script, code) => Buffer.from(cacheKey(script, code), 'hex'),
 });
 

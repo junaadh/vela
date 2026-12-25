@@ -39,6 +39,9 @@ export interface ScriptHost {
   compileScript: typeof import('vela:eval').compileScript;
   runScript: typeof import('vela:eval').runScript;
   compileFunction: typeof import('vela:eval').compileFunction;
+  vmModule: typeof import('vela:eval').vmModule;
+  linkVmModules: typeof import('vela:eval').linkVmModules;
+  runInRealm: typeof import('vela:eval').runInRealm;
   cacheKey(script: number | undefined, code: string | undefined): Buffer;
 }
 
@@ -81,6 +84,29 @@ export interface ContextifyBinding {
   } | undefined): void;
   /** Modules that load from here on have no `import.meta.resolve`. */
   disallowMetaResolve(): void;
+  /** The number the compiler knows a host defined option by. */
+  importOptionId(option: symbol): number;
+  /** What `vm` does for its modules, by their host defined options. */
+  setVmModuleHooks(hooks: {
+    initializeImportMeta(option: symbol, meta: object): void;
+    /** `init` runs it: a promise when it awaits at its top level. */
+    linked(option: symbol, namespace: object, init: () => unknown): void;
+  }): void;
+  /** As in `vela:eval`, in a context. */
+  vmModule(code: string, name: string, line: number, column: number, context: object | undefined): string[];
+  linkVmModules(given: string[], context: object | undefined): void;
+  runInRealm(run: () => unknown, context: object | undefined): unknown;
+  /**
+   * Runs modules in evaluation order: the promise of the last one's end. Of each what runs it, whether it
+   * awaits, the places of what it imports, and its URL. `timeout` -1: none. Without any, only what waits in
+   * the context's own microtask queue runs.
+   */
+  evaluateVmModules(
+    inits: (() => unknown)[], awaits: boolean[], dependencies: number[][], urls: string[],
+    context: object | undefined, timeout: number, sigint: boolean,
+  ): Promise<undefined> | undefined;
+  /** What the module of this URL threw, in an array of one. */
+  moduleFailure(url: string): [unknown] | undefined;
   /** What `import()` of this URL gave before. */
   moduleJob(url: string): unknown;
   /** Whether the graph of an `import()`, or `require`, had this module. */

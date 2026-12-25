@@ -1573,6 +1573,20 @@ declare module 'vela:eval' {
     code: string, params: string[], filename: string, line: number, column: number, imports: number,
     scope: object | undefined, extensions: object[],
   ): [Record<string, unknown>, string | undefined, string | undefined];
+  /**
+   * Of the code of a `vm.SourceTextModule`: whether it awaits at its top level (`1`), and for each of its
+   * imports the specifier, the phase (`source` or nothing), how many attributes it has, and those.
+   */
+  export function vmModule(code: string, name: string, line: number, column: number, scope: object | undefined): string[];
+  /**
+   * Links the modules `given` with each other and those that were before, in the context `scope`. Of each its URL, name, whom its `import()`s are asked of, line, column, source, how many modules it
+   * imports, and each of those by the name the compiler has for it and by its URL.
+   */
+  export function linkVmModules(given: string[], scope: object | undefined): void;
+  /** Calls `run` in the context `scope`; stopped as `runScript` is. */
+  export function runInRealm(
+    run: unknown, scope: object | undefined, timeout: number | undefined, sigint: boolean, runMicrotasks: (() => void) | undefined,
+  ): unknown;
   /** What `cachedData` for the script, or else for `code`, says, in hexadecimal digits. */
   export function cacheKey(script: number | undefined, code: string | undefined): string;
   /**

@@ -3053,3 +3053,23 @@ c.cjs c.cjs
 ERR_MODULE_NOT_FOUND gone.mjs?k=v
 ");
 }
+
+/// The expected output is Node's.
+#[test]
+fn modules_are_linked_by_hand() {
+    let output = vela()
+        .args(["--no-warnings", "--experimental-vm-modules", "--js-source-phase-imports"])
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/vm_modules.cjs"))
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), include_str!("fixtures/vm_modules.txt"));
+    let without = vela().args(["-p", "typeof require('vm').SourceTextModule"]).output().unwrap();
+    assert_eq!(String::from_utf8(without.stdout).unwrap(), "undefined\n");
+}
+
+/// The expected output is Node's.
+#[test]
+fn a_built_in_is_required_and_imported() {
+    let output = vela().arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/required_and_imported.cjs")).output().unwrap();
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "true function true function\n");
+}

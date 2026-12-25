@@ -128,8 +128,8 @@ impl LoadedModules {
 impl Compiler<'_> {
     /// The modules there are once this program runs: those it links to, and its own. With
     /// `shares`, what the VM must keep of its own for them.
-    pub(crate) fn loaded_modules(&self, mut shares: Option<&mut Shares>) -> LoadedModules {
-        let mut all = self.loaded.as_deref().cloned().unwrap_or_default();
+    pub(crate) fn loaded_modules(&mut self, mut shares: Option<&mut Shares>) -> LoadedModules {
+        let mut all = self.loaded.take().map(Arc::unwrap_or_clone).unwrap_or_default();
         if !self.keeps {
             return all;
         }
@@ -139,8 +139,11 @@ impl Compiler<'_> {
                 continue;
             }
             let mut module = CachedModule::save(unit);
-            module.dependencies = unit
-                .dependencies()
+            // The library knows what a `vm` module imports.
+            let dependencies = if self.vm_module(index).is_some() { None } else { Some(unit.dependencies()) };
+            module.dependencies = dependencies
+                .into_iter()
+                .flatten()
                 .filter_map(|dependency| {
                     let unit = &self.units[dependency];
                     Some((unit.path.clone()?, unit.query.clone()))
@@ -846,6 +849,7 @@ fn compile_now(
     };
     *again = Again { deferrable: compiler.deferrable, kept: compiler.used_kept };
     let entry = entry?;
+    compiler.load_vm_modules()?;
     // `require()` of an ES module: link the facade (`__esModule` beside a default) before
     // the module runs. A plain `import *` would hand back the namespace without it.
     if file_name == Some(REQUIRE_ESM_EVAL) {
@@ -862,7 +866,9 @@ fn compile_now(
     let alone = !shares && compiler.units.len() == 1 && compiler.units[entry].created_requires.is_none();
     let shares = shares.then(|| {
         let mut shares = Shares::default();
-        *eval.modules.borrow_mut() = Arc::new(compiler.loaded_modules(Some(&mut shares)));
+        // Added to in place, when nobody else has them.
+        eval.modules.take();
+        eval.modules.replace(Arc::new(compiler.loaded_modules(Some(&mut shares))));
         shares
     });
     let entry_id = compiler.units[entry].id.clone();

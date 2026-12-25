@@ -26,8 +26,12 @@ export type ImportModuleDynamicallyCallback = (
   specifier: string, callbackReferrer: object, attributes: Record<string, string>, phase: number,
 ) => unknown;
 
+export type InitializeImportMetaCallback = (meta: object, callbackReferrer: object) => void;
+
 interface ModuleRegistry {
+  __proto__?: null;
   callbackReferrer?: object;
+  initializeImportMeta?: InitializeImportMetaCallback;
   importModuleDynamically?: ImportModuleDynamicallyCallback;
 }
 
@@ -49,6 +53,14 @@ export function registerModule(referrer: object, registry: ModuleRegistry): void
   // To prevent it from being GC'ed.
   registry.callbackReferrer ??= referrer;
   moduleRegistries.set(idSymbol, registry);
+}
+
+/** Initializes the `import.meta` object of a module of `vm`. */
+export function initializeImportMetaObject(symbol: symbol, meta: object): void {
+  const data = moduleRegistries.get(symbol);
+  if (data?.initializeImportMeta !== undefined) {
+    data.initializeImportMeta(meta, data.callbackReferrer as object);
+  }
 }
 
 /** Proxy the dynamic import to the default loader for classic scripts. */
@@ -75,8 +87,11 @@ const importModuleDynamicallyCallback: ImportCallback = async function importMod
   }
 
   const registry = moduleRegistries.get(referrerSymbol);
-  if (registry?.importModuleDynamically !== undefined && registry.callbackReferrer !== undefined) {
-    return registry.importModuleDynamically(specifier, registry.callbackReferrer, attributes, phase);
+  if (registry !== undefined) {
+    const { importModuleDynamically, callbackReferrer } = registry;
+    if (importModuleDynamically !== undefined && callbackReferrer !== undefined) {
+      return importModuleDynamically(specifier, callbackReferrer, attributes, phase);
+    }
   }
   if (referrerSymbol === vm_dynamic_import_missing_flag) {
     throw new ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG();

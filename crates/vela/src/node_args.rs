@@ -172,6 +172,7 @@ impl NodeFlags {
         vela::Gates::default()
             .with(vela::Gates::STREAM_ITER, self.experimental_stream_iter.is_some())
             .with(vela::Gates::VFS, self.experimental_vfs.is_some())
+            .with(vela::Gates::VM_MODULES, self.experimental_vm_modules.is_some())
     }
 }
 
@@ -219,6 +220,9 @@ switches! {
     tls_max_v1_3, no_tls_max_v1_3, "tls-max-v1.3", "Set the default TLS maximum to TLSv1.3.", false;
     network_family_autoselection, no_network_family_autoselection, "network-family-autoselection", "Try the addresses of both families of a host in turn.", true;
     require_module, no_require_module, "require-module", "Let require() load ES modules.", true, was "experimental-require-module";
+    js_source_phase_imports, no_js_source_phase_imports, "js-source-phase-imports", "V8's flag for import source: always on.", true;
+    harmony_import_attributes, no_harmony_import_attributes, "harmony-import-attributes", "V8's flag for import attributes: always on.", true;
+    experimental_vm_modules, no_experimental_vm_modules, "experimental-vm-modules", "Have vm.SourceTextModule and vm.SyntheticModule.", false;
     experimental_print_required_tla, no_experimental_print_required_tla, "experimental-print-required-tla", "Show where a module that require() refuses awaits.", false;
     report_compact, no_report_compact, "report-compact", "Write diagnostic reports on one line.", false;
     report_exclude_env, no_report_exclude_env, "report-exclude-env", "Leave the environment out of diagnostic reports.", false;
