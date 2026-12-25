@@ -1,0 +1,24 @@
+member at Object.pop (<anonymous>) < at borrowed_methods.cjs:4:42
+member map at fail (borrowed_methods.cjs:3:28) < at Object.map (<anonymous>)
+literal at Object.pop (<anonymous>) < at borrowed_methods.cjs:6:43
+var at Object.pop (<anonymous>) < at borrowed_methods.cjs:7:23
+computed at Object.pop (<anonymous>) < at borrowed_methods.cjs:8:33
+apply at Object.pop (<anonymous>) < at borrowed_methods.cjs:9:25
+apply map at fail (borrowed_methods.cjs:3:28) < at Object.map (<anonymous>)
+reflect at Object.pop (<anonymous>) < at borrowed_methods.cjs:11:31
+reflect map at fail (borrowed_methods.cjs:3:28) < at Object.map (<anonymous>)
+bound at Object.pop (<anonymous>) < at borrowed_methods.cjs:13:32
+bound map at fail (borrowed_methods.cjs:3:28) < at Object.map (<anonymous>)
+own at fail (borrowed_methods.cjs:3:28) < at Object.map (<anonymous>)
+array at fail (borrowed_methods.cjs:3:28) < at Array.map (<anonymous>)
+sub at fail (borrowed_methods.cjs:3:28) < at S.map (<anonymous>)
+sub pop at S.pop (<anonymous>) < at borrowed_methods.cjs:18:73
+uncurry at fail (borrowed_methods.cjs:3:28) < at Object.map (<anonymous>)
+empty call at pop (<anonymous>) < at borrowed_methods.cjs:20:32
+null at map (<anonymous>) < at borrowed_methods.cjs:21:26
+proxy at fail (borrowed_methods.cjs:3:28) < at Proxy.map (<anonymous>)
+arguments at fail (borrowed_methods.cjs:3:28) < at Arguments.map (<anonymous>)
+string at fail (borrowed_methods.cjs:3:28) < at String.map (<anonymous>)
+nullproto at fail (borrowed_methods.cjs:3:28) < at Object.map (<anonymous>)
+tagged at fail (borrowed_methods.cjs:3:28) < at Tag.map (<anonymous>)
+shift at Object.shift (<anonymous>) < at borrowed_methods.cjs:28:43

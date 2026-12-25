@@ -3393,3 +3393,10 @@ fn a_chain_of_imports_may_be_as_long_as_it_likes() {
         assert_eq!(String::from_utf8(output.stdout).unwrap(), include_str!("fixtures/import_chain.txt"), "{count}");
     }
 }
+
+/// What a trace calls the receiver of a method that `call`, `apply`, `Reflect.apply` or a bound
+/// function runs. The expected output is Node's.
+#[test]
+fn a_borrowed_method_is_its_receiver_s_in_traces() {
+    fixture_agrees("borrowed_methods", include_str!("fixtures/borrowed_methods.txt"));
+}

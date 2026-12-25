@@ -1071,6 +1071,7 @@ impl FrameTable {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ReceiverTypeKey {
     Proxy,
+    Arguments,
     Array,
     Object,
     Function,
@@ -8711,6 +8712,9 @@ impl Heap {
         ];
         if self.proxy_id(receiver).is_some() {
             return Ok(ReceiverTypeKey::Proxy);
+        }
+        if self.intrinsic_symbol_atom(ARGUMENTS_TAG).and_then(|atom| self.own_slot_val(receiver, atom)).is_some() {
+            return Ok(ReceiverTypeKey::Arguments);
         }
         if receiver.is_function() || self.constructor(receiver).is_some() {
             return Ok(match self.ctor_func(receiver) {
