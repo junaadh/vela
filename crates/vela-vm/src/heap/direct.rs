@@ -2413,7 +2413,7 @@ impl Heap {
         if !matches!(target.unpack(), V::Array(_)) || !self.plain_array_species(target) {
             return Ok(None);
         }
-        let mut out = Vec::new();
+        let mut len = 0;
         for part in std::iter::once(target).chain(args.iter().copied()) {
             let object = matches!(part.unpack(), V::Array(_) | V::Object(_) | V::Fn(_) | V::Closure(_));
             if object && !self.lacks(pool, part, SPREADABLE_SYMBOL) {
@@ -2424,15 +2424,27 @@ impl Heap {
                     if self.arrays.get(index).is_none_or(|rec| rec.flags & (HOLEY | INDEX_PROPS) != 0) {
                         return Ok(None);
                     }
-                    out.extend_from_slice(self.elements(index));
+                    len += self.elements(index).len();
                 }
-                _ => out.push(part),
+                _ => len += 1,
             }
         }
-        if out.len() > MAX_ARRAY as usize {
+        if len > MAX_ARRAY as usize {
             return Ok(None);
         }
-        self.new_array(out.into_iter()).map(Some)
+        let (out, mut to) = self.new_array_room(len, 0)?;
+        for part in std::iter::once(target).chain(args.iter().copied()) {
+            if let V::Array(index) = part.unpack() {
+                let rec = self.array(index)?;
+                let from = rec.start as usize..(rec.start + rec.len) as usize;
+                self.slots.data.copy_within(from, to);
+                to += rec.len as usize;
+            } else {
+                self.slots.data[to] = part;
+                to += 1;
+            }
+        }
+        Ok(Some(out))
     }
 
     /// `target.flat(depth)` for plain arrays without index accessors or custom prototypes.

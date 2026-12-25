@@ -5372,6 +5372,27 @@ impl Heap {
         Ok(out)
     }
 
+    /// [join_into](Self::join_into) of a few short strings and numbers.
+    /// `None`, with nothing done, for others.
+    fn join_few(&mut self, pool: Pool<'_>, index: u32, separator: Val) -> Option<Result<Val, RunError>> {
+        const MOST: usize = 16;
+        let items = self.elements(index);
+        let plain = |value: &Val| matches!(value.unpack(), V::Str(_) | V::Num(_));
+        if items.is_empty() || items.len() > MOST || !items.iter().all(plain) {
+            return None;
+        }
+        let separator = if separator == Val::UNDEFINED { Val::short(Short::new(b",")?) } else { separator };
+        if !matches!(separator.unpack(), V::Str(_)) {
+            return None;
+        }
+        let mut parts = [separator; MOST * 2];
+        for (part, &item) in parts.iter_mut().step_by(2).zip(items) {
+            *part = item;
+        }
+        let len = items.len() * 2 - 1;
+        self.concat_few(pool, &parts[..len])
+    }
+
     /// `Array.prototype.join`: `undefined` and `null` elements are empty, and an array
     /// already being joined (a cycle) is too. With `plain`, false when an element converts
     /// through a method of its own, at any depth: the library's `join` calls it.
@@ -5661,6 +5682,7 @@ impl Heap {
                         value.unhole()
                     }
                     // Objects/functions and patched nested arrays convert in the prelude's `join`.
+                    JOIN if let Some(text) = self.join_few(pool, index, arg(0)) => return text.map(Some),
                     JOIN => {
                         if self.registered(ARRAY_PROTO) {
                             // A hole reads the prototype's element.

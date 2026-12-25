@@ -187,6 +187,13 @@ fn strings_are_iterated_and_put_together() {
     fixture_agrees("for_of_strings", include_str!("fixtures/for_of_strings.txt"));
 }
 
+/// What `util.inspect` asks of the VM most, where it has shorter ways. The expected output is
+/// Node's.
+#[test]
+fn what_inspect_is_made_of() {
+    fixture_agrees("inspected_parts", include_str!("fixtures/inspected_parts.txt"));
+}
+
 /// `substring` with every kind of position. The expected output is Node's.
 #[test]
 fn substring_takes_any_position() {
