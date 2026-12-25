@@ -4,6 +4,7 @@
 use crate::handles::Handles;
 use crate::net::{self, Name, uv_errno};
 use crate::permission::{Scope, check};
+use crate::report::Walk;
 use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketType, sockopt};
 use std::cell::RefCell;
@@ -25,6 +26,9 @@ const STOPPED: f64 = 1.0;
 
 #[derive(Default)]
 struct Udp {
+    /// What only a report asks for: `unref()` was called, and the bytes and datagrams that JavaScript
+    /// keeps until the socket takes them.
+    told: (bool, f64, f64),
     socket: Option<UdpSocket>,
     /// The descriptor is an IPv6 one.
     v6: bool,
@@ -38,6 +42,20 @@ struct Udp {
 
 thread_local! {
     static SOCKETS: RefCell<Handles<Udp>> = const { RefCell::new(Handles::new()) };
+}
+
+/// Tells a report of each socket.
+pub(crate) fn walk(walk: &mut Walk) {
+    SOCKETS.with_borrow_mut(|sockets| {
+        sockets.for_each_mut(|udp| {
+            let (unrefed, bytes, count) = udp.told;
+            walk.handle("udp", udp.receiving || count > 0.0, !unrefed, std::ptr::from_ref(udp).addr(), |walk| {
+                walk.socket(udp.socket.as_ref().map(AsFd::as_fd));
+                walk.number("writeQueueSize", bytes);
+                walk.number("writeQueueCount", count);
+            });
+        });
+    });
 }
 
 fn error(code: i32) -> io::Error {
@@ -333,6 +351,13 @@ fn register(module: &mut Module<'_>) -> Result<(), RegistrationError> {
         let udp = SOCKETS.with_borrow_mut(|sockets| sockets.remove(id as u32));
         // The descriptor closes once nothing waits for it.
         cancel(udp.as_ref().and_then(|udp| udp.socket.as_ref()).map(AsRawFd::as_raw_fd));
+    })?;
+    module.function("tell", |_: &mut Cx, id: f64, unrefed: bool, bytes: f64, count: f64| {
+        SOCKETS.with_borrow_mut(|sockets| {
+            if let Some(udp) = sockets.get(id as u32) {
+                udp.told = (unrefed, bytes, count);
+            }
+        });
     })?;
     module.function("fd", |_: &mut Cx, id: f64| -> f64 { with_socket(id, |socket, _| Ok(f64::from(socket.as_raw_fd()))).unwrap_or(-1.0) })?;
     module.function("adopt", |cx: &mut Cx, id: f64, fd: f64| -> Result<f64, Throw> {

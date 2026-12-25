@@ -1,0 +1,717 @@
+// Ported from Node.js v26.12.1, src/node_report.cc, node_report_module.cc, node_report_utils.cc and
+// json_utils.h (MIT: see crates/vela-node/LICENSE).
+
+//! Node's diagnostic report: what `process.report` and the `--report-*` flags write. The fields and
+//! their order are Node's. What Vela does not know is left out, or empty: it has no native frames to
+//! show, and none of the handles that only libuv has.
+
+use std::cell::{Cell, RefCell};
+use std::fmt::{Display, Write as _};
+use std::io::Write as _;
+use std::net::SocketAddr;
+use std::os::fd::{AsRawFd, BorrowedFd};
+use std::path::Path;
+
+use rustix::net::{SocketAddrAny, SocketAddrUnix, sockopt};
+use vela_host::Registry;
+use vela_vm::{Cx, HeapStatistics, Throw};
+
+use crate::permission::{Scope, check};
+
+/// `NODE_REPORT_VERSION`.
+const VERSION: u32 = 5;
+
+/// V8's spaces. Vela's heap is one: all of it is in [WHOLE].
+const HEAP_SPACES: [&str; 13] = [
+    "read_only_space", "new_space", WHOLE, "code_space", "shared_space", "trusted_space",
+    "shared_trusted_space", "new_large_object_space", "large_object_space", "code_large_object_space",
+    "shared_large_object_space", "shared_trusted_large_object_space", "trusted_large_object_space",
+];
+const WHOLE: &str = "old_space";
+
+/// What JavaScript names by its place here (vela/report_binding.ts), and the flag that sets it first.
+const SWITCHES: [&str; 6] = [
+    "--report-compact", "--report-exclude-network", "--report-exclude-env", "--report-on-fatalerror",
+    "--report-on-signal", "--report-uncaught-exception",
+];
+const COMPACT: usize = 0;
+const EXCLUDE_NETWORK: usize = 1;
+const EXCLUDE_ENV: usize = 2;
+const ON_FATAL_ERROR: usize = 3;
+const ON_SIGNAL: usize = 4;
+
+const NAMES: [&str; 3] = ["--report-dir", "--report-filename", "--report-signal"];
+const DIRECTORY: usize = 0;
+const FILENAME: usize = 1;
+const SIGNAL: usize = 2;
+
+#[derive(Clone)]
+struct Settings {
+    switches: [bool; SWITCHES.len()],
+    names: [String; NAMES.len()],
+}
+
+impl Settings {
+    /// What the command line says.
+    fn given() -> Self {
+        let mut settings = Self { switches: Default::default(), names: Default::default() };
+        settings.names[SIGNAL] = "SIGUSR2".into();
+        for pair in crate::NODE_FLAGS.get().map_or(&[][..], Vec::as_slice).chunks_exact(2) {
+            if let Some(at) = SWITCHES.iter().position(|name| *name == pair[0]) {
+                settings.switches[at] = pair[1] == "true";
+            } else if let Some(at) = NAMES.iter().position(|name| *name == pair[0]) {
+                settings.names[at] = pair[1].clone();
+                // `Implies("--report-signal", "--report-on-signal")`.
+                settings.switches[ON_SIGNAL] |= at == SIGNAL;
+            }
+        }
+        settings
+    }
+}
+
+thread_local! {
+    static SETTINGS: RefCell<Option<Settings>> = const { RefCell::new(None) };
+    /// How many files were named: the last part of a name.
+    static NAMED: Cell<u32> = const { Cell::new(0) };
+    /// The version of Node-API, which the crate that has it tells [versions].
+    static NAPI: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+fn settings<R>(with: impl FnOnce(&mut Settings) -> R) -> R {
+    SETTINGS.with_borrow_mut(|settings| with(settings.get_or_insert_with(Settings::given)))
+}
+
+/// `process.versions`, in its order.
+fn versions() -> [(&'static str, String); 6] {
+    [
+        ("node", "26.12.1".into()),
+        ("modules", "147".into()),
+        ("napi", NAPI.with_borrow(String::clone)),
+        ("vela", env!("CARGO_PKG_VERSION").into()),
+        ("zlib", "1.3.1".into()),
+        ("openssl", "3.0.0".into()),
+    ]
+}
+
+/// Node's `JSONWriter`.
+struct Json {
+    out: String,
+    compact: bool,
+    indent: usize,
+    after_value: bool,
+}
+
+impl Json {
+    fn new(compact: bool) -> Self {
+        let mut json = Self { out: String::new(), compact, indent: 0, after_value: false };
+        json.open(None, '{');
+        json
+    }
+
+    fn line(&mut self) {
+        if !self.compact {
+            self.out.push('\n');
+        }
+    }
+
+    fn advance(&mut self) {
+        if !self.compact {
+            self.out.extend(std::iter::repeat_n(' ', self.indent));
+        }
+    }
+
+    fn begin(&mut self, key: Option<&str>) {
+        if self.after_value {
+            self.out.push(',');
+        }
+        self.line();
+        self.advance();
+        if let Some(key) = key {
+            self.quoted(key);
+            self.out.push(':');
+            if !self.compact {
+                self.out.push(' ');
+            }
+        }
+        self.after_value = true;
+    }
+
+    fn quoted(&mut self, text: &str) {
+        self.out.push('"');
+        for c in text.chars() {
+            match c {
+                '\\' => self.out.push_str("\\\\"),
+                '"' => self.out.push_str("\\\""),
+                '\x08' => self.out.push_str("\\b"),
+                '\t' => self.out.push_str("\\t"),
+                '\n' => self.out.push_str("\\n"),
+                '\x0c' => self.out.push_str("\\f"),
+                '\r' => self.out.push_str("\\r"),
+                '\0'..' ' => {
+                    let _ = write!(self.out, "\\u{:04x}", c as u32);
+                }
+                c => self.out.push(c),
+            }
+        }
+        self.out.push('"');
+    }
+
+    fn open(&mut self, key: Option<&str>, bracket: char) {
+        self.begin(key);
+        self.out.push(bracket);
+        self.indent += 2;
+        self.after_value = false;
+    }
+
+    fn close(&mut self, bracket: char) {
+        self.line();
+        self.indent -= 2;
+        self.advance();
+        self.out.push(bracket);
+        if self.indent == 0 {
+            self.out.push('\n');
+        }
+        self.after_value = true;
+    }
+
+    fn object(&mut self, key: &str, fields: impl FnOnce(&mut Self)) {
+        self.open(Some(key), '{');
+        fields(self);
+        self.close('}');
+    }
+
+    fn array(&mut self, key: &str, elements: impl FnOnce(&mut Self)) {
+        self.open(Some(key), '[');
+        elements(self);
+        self.close(']');
+    }
+
+    fn text(&mut self, key: &str, value: &str) {
+        self.begin(Some(key));
+        self.quoted(value);
+    }
+
+    /// A number, a boolean or null.
+    fn plain(&mut self, key: &str, value: impl Display) {
+        self.begin(Some(key));
+        let _ = write!(self.out, "{value}");
+    }
+
+    fn element(&mut self, value: &str) {
+        self.begin(None);
+        self.quoted(value);
+    }
+
+    /// Another report, as an element.
+    fn foreign(&mut self, json: &str) {
+        self.begin(None);
+        let indent = " ".repeat(self.indent);
+        for (at, line) in json.split('\n').enumerate() {
+            if at > 0 {
+                self.out.push('\n');
+            }
+            self.out.push_str(&indent);
+            self.out.push_str(line);
+        }
+    }
+}
+
+/// A number as C++'s streams write a `double`: six digits, as `%g` has them.
+struct General(f64);
+
+impl Display for General {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let scientific = format!("{:.5e}", self.0);
+        let Some((digits, exponent)) = scientific.split_once('e') else { return f.write_str(&scientific) };
+        let exponent: i32 = exponent.parse().unwrap_or(0);
+        let trimmed = |text: &str| match text.contains('.') {
+            true => text.trim_end_matches('0').trim_end_matches('.').to_owned(),
+            false => text.to_owned(),
+        };
+        if (-4..6).contains(&exponent) {
+            f.write_str(&trimmed(&format!("{:.*}", (5 - exponent) as usize, self.0)))
+        } else {
+            write!(f, "{}e{}{:02}", trimmed(digits), if exponent < 0 { '-' } else { '+' }, exponent.abs())
+        }
+    }
+}
+
+fn hexadecimal(address: usize) -> String {
+    format!("0x{address:016x}")
+}
+
+/// Writes the handles of the event loop: libuv's `uv_walk`. Each module that has some calls [handle](Self::handle).
+pub(crate) struct Walk<'a> {
+    json: &'a mut Json,
+    exclude_network: bool,
+    /// Whether one of them keeps the loop going.
+    alive: bool,
+}
+
+impl Walk<'_> {
+    /// A handle by libuv's name of its kind. `address` tells it from the others: where Vela
+    /// has it or, of one that JavaScript or another thread keeps, where the report does.
+    pub(crate) fn handle(&mut self, kind: &str, active: bool, refed: bool, address: usize, more: impl FnOnce(&mut Self)) {
+        self.alive |= active && refed;
+        self.json.open(None, '{');
+        self.json.text("type", kind);
+        self.json.plain("is_active", active);
+        self.json.plain("is_referenced", refed);
+        self.json.text("address", &hexadecimal(address));
+        more(self);
+        self.json.close('}');
+    }
+
+    pub(crate) fn number(&mut self, key: &str, value: impl Display) {
+        self.json.plain(key, value);
+    }
+
+    pub(crate) fn text(&mut self, key: &str, value: &str) {
+        self.json.text(key, value);
+    }
+
+    /// Where a socket is and what it is connected to, its buffers and its descriptor.
+    pub(crate) fn socket(&mut self, fd: Option<BorrowedFd<'_>>) {
+        self.endpoint("localEndpoint", fd.and_then(|fd| rustix::net::getsockname(fd).ok()));
+        self.endpoint("remoteEndpoint", fd.and_then(|fd| rustix::net::getpeername(fd).ok().flatten()));
+        self.number("sendBufferSize", fd.and_then(|fd| sockopt::socket_send_buffer_size(fd).ok()).unwrap_or(0));
+        self.number("recvBufferSize", fd.and_then(|fd| sockopt::socket_recv_buffer_size(fd).ok()).unwrap_or(0));
+        if let Some(fd) = fd {
+            let fd = fd.as_raw_fd();
+            self.number("fd", fd);
+            if let Some(name) = usize::try_from(fd).ok().and_then(|fd| ["stdin", "stdout", "stderr"].get(fd)) {
+                self.text("stdio", name);
+            }
+        }
+    }
+
+    fn endpoint(&mut self, name: &str, address: Option<SocketAddrAny>) {
+        let Some(address) = address else { return self.number(name, "null") };
+        if let Ok(path) = SocketAddrUnix::try_from(address.clone()) {
+            return match path.path_bytes() {
+                Some(path) => self.text(name, &String::from_utf8_lossy(path)),
+                None => self.number(name, "null"),
+            };
+        }
+        let Ok(address) = SocketAddr::try_from(address) else { return self.number(name, "null") };
+        let host = if self.exclude_network { None } else { vela_sys::socket::host_name(address) };
+        let ip = address.ip().to_string();
+        self.json.object(name, |json| {
+            if let Some(host) = &host {
+                json.text("host", host);
+            }
+            json.text(if address.is_ipv4() { "ip4" } else { "ip6" }, &ip);
+            if host.is_none() {
+                json.text("host", &ip);
+            }
+            json.plain("port", address.port());
+        });
+    }
+}
+
+/// The JavaScript part of a report.
+#[derive(Default)]
+struct Script {
+    /// `stack` of the error, then its other properties, each a name and a value. `None` when it has none.
+    error: Option<Vec<String>>,
+    /// The first line and the frames, where the VM stopped.
+    frames: Option<(String, Vec<String>)>,
+    heap: Option<(HeapStatistics, usize)>,
+    /// How many milliseconds from now the next timer is due, and how many the loop waits for.
+    timer: Option<(i64, u32)>,
+    /// The files `fs.watchFile` watches: `0` when the loop does not wait for it, `1` when it
+    /// does, or `2` when that is with one of the timers; then the path.
+    polled: Vec<String>,
+    /// A call of the host is on its way.
+    pending: bool,
+    /// The reports of the workers.
+    workers: Vec<String>,
+}
+
+impl Script {
+    fn of(cx: &mut Cx, error: Option<Vec<String>>, polled: Vec<String>, workers: Vec<String>) -> Self {
+        let (heap, timer, pending) = (Some(cx.heap_statistics()), cx.next_timer(), cx.host_calls_alive());
+        Self { error, frames: None, heap, timer, polled, pending, workers }
+    }
+}
+
+fn made(event: &str, trigger: &str, filename: Option<&str>, compact: bool, script: &Script) -> String {
+    let switches = settings(|settings| settings.switches);
+    let mut json = Json::new(compact);
+    json.object("header", |json| header(json, event, trigger, filename, switches[EXCLUDE_NETWORK]));
+    json.object("javascriptStack", |json| javascript_stack(json, script));
+    if let Some((heap, limit)) = script.heap {
+        json.object("javascriptHeap", |json| javascript_heap(json, heap, limit));
+    }
+    json.array("nativeStack", |_| {});
+    resource_usage(&mut json);
+    json.array("libuv", |json| handles(json, script, switches[EXCLUDE_NETWORK]));
+    json.array("workers", |json| script.workers.iter().for_each(|worker| json.foreign(worker)));
+    if !switches[EXCLUDE_ENV] {
+        json.object("environmentVariables", |json| {
+            for (name, value) in std::env::vars_os() {
+                json.text(&name.to_string_lossy(), &value.to_string_lossy());
+            }
+        });
+    }
+    json.object("userLimits", |json| {
+        for (name, soft, hard) in vela_sys::user_limits() {
+            json.object(name, |json| {
+                for (name, limit) in [("soft", soft), ("hard", hard)] {
+                    match limit {
+                        Some(limit) => json.plain(name, limit),
+                        None => json.text(name, "unlimited"),
+                    }
+                }
+            });
+        }
+    });
+    json.array("sharedObjects", |json| vela_sys::loaded_libraries().iter().for_each(|name| json.element(name)));
+    json.close('}');
+    json.out
+}
+
+fn process_id() -> u32 {
+    // A worker is a thread of the program.
+    crate::told("__VELA_PID").and_then(|pid| pid.parse().ok()).unwrap_or_else(std::process::id)
+}
+
+fn thread_id() -> u32 {
+    crate::told("__VELA_WORKER_THREAD_ID").and_then(|id| id.parse().ok()).unwrap_or(0)
+}
+
+fn header(json: &mut Json, event: &str, trigger: &str, filename: Option<&str>, exclude_network: bool) {
+    json.plain("reportVersion", VERSION);
+    json.text("event", event);
+    json.text("trigger", trigger);
+    match filename {
+        Some(filename) => json.text("filename", filename),
+        None => json.plain("filename", "null"),
+    }
+    let [year, month, day, hour, minute, second] = vela_sys::local_time();
+    json.text("dumpEventTime", &format!("{year:4}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z"));
+    json.text("dumpEventTimeStamp", &vela_sys::clock::since_epoch().as_millis().to_string());
+    json.plain("processId", process_id());
+    json.plain("threadId", thread_id());
+    if let Ok(cwd) = std::env::current_dir() {
+        json.text("cwd", &cwd.to_string_lossy());
+    }
+    json.array("commandLine", |json| std::env::args_os().for_each(|arg| json.element(&arg.to_string_lossy())));
+    let versions = versions();
+    json.text("nodejsVersion", &format!("v{}", versions[0].1));
+    json.plain("wordSize", usize::BITS);
+    json.text("arch", crate::arch());
+    json.text("platform", crate::platform());
+    json.object("componentVersions", |json| versions.iter().for_each(|(name, version)| json.text(name, version)));
+    json.object("release", |json| json.text("name", "node"));
+    if let Ok(system) = vela_sys::uname() {
+        json.text("osName", &system.sysname);
+        json.text("osRelease", &system.release);
+        json.text("osVersion", &system.version);
+        json.text("osMachine", &system.machine);
+    }
+    if let Ok(cpus) = vela_sys::cpu_info() {
+        json.array("cpus", |json| {
+            for cpu in cpus {
+                json.open(None, '{');
+                json.text("model", &cpu.model);
+                let numbers = [cpu.speed, cpu.user, cpu.nice, cpu.sys, cpu.idle, cpu.irq];
+                for (name, number) in ["speed", "user", "nice", "sys", "idle", "irq"].into_iter().zip(numbers) {
+                    json.plain(name, number);
+                }
+                json.close('}');
+            }
+        });
+    }
+    if !exclude_network && let Ok(addresses) = vela_sys::interface_addresses() {
+        json.array("networkInterfaces", |json| {
+            for address in addresses {
+                json.open(None, '{');
+                json.text("name", &address.name);
+                json.plain("internal", address.internal);
+                json.text("mac", &address.mac.map(|byte| format!("{byte:02x}")).join(":"));
+                json.text("address", &address.address.to_string());
+                json.text("netmask", &address.netmask.to_string());
+                json.text("family", if address.address.is_ipv4() { "IPv4" } else { "IPv6" });
+                if let Some(scope) = address.scope_id {
+                    json.plain("scopeid", scope);
+                }
+                json.close('}');
+            }
+        });
+    }
+    if let Ok(host) = vela_sys::hostname() {
+        json.text("host", &host);
+    }
+}
+
+fn javascript_stack(json: &mut Json, script: &Script) {
+    if let Some((message, frames)) = &script.frames {
+        json.text("message", message);
+        json.array("stack", |json| frames.iter().for_each(|frame| json.element(frame)));
+        return json.object("errorProperties", |_| {});
+    }
+    let Some((stack, properties)) = script.error.as_ref().and_then(|error| error.split_first()) else {
+        json.text("message", "No stack.");
+        json.array("stack", |json| json.element("Unavailable."));
+        return json.object("errorProperties", |_| {});
+    };
+    match stack.split_once('\n') {
+        None => json.text("message", stack),
+        Some((message, stack)) => {
+            json.text("message", message);
+            // As in Node, a last line that no newline ends is left out.
+            let lines = stack.split_inclusive('\n').filter_map(|line| line.strip_suffix('\n'));
+            json.array("stack", |json| lines.for_each(|line| json.element(line.trim_start())));
+        }
+    }
+    json.object("errorProperties", |json| {
+        properties.chunks_exact(2).for_each(|property| json.text(&property[0], &property[1]));
+    });
+}
+
+fn javascript_heap(json: &mut Json, heap: HeapStatistics, limit: usize) {
+    let numbers = [
+        ("totalMemory", heap.total),
+        ("executableMemory", 0),
+        ("totalCommittedMemory", heap.total),
+        ("availableMemory", limit.saturating_sub(heap.used)),
+        ("totalGlobalHandlesMemory", 0),
+        ("usedGlobalHandlesMemory", 0),
+        ("usedMemory", heap.used),
+        ("memoryLimit", limit),
+        ("mallocedMemory", 0),
+        ("externalMemory", heap.external),
+        ("peakMallocedMemory", 0),
+        ("nativeContextCount", 1),
+        ("detachedContextCount", 0),
+        ("doesZapGarbage", 0),
+    ];
+    numbers.into_iter().for_each(|(name, number)| json.plain(name, number));
+    json.object("heapSpaces", |json| {
+        for space in HEAP_SPACES {
+            let (total, used) = if space == WHOLE { (heap.total, heap.used) } else { (0, 0) };
+            json.object(space, |json| {
+                json.plain("memorySize", total);
+                json.plain("committedMemory", total);
+                json.plain("capacity", total);
+                json.plain("used", used);
+                json.plain("available", total - used);
+            });
+        }
+    });
+}
+
+fn resource_usage(json: &mut Json) {
+    let uptime = crate::started().elapsed().as_secs().max(1) as f64;
+    let cpu = |json: &mut Json, user: f64, kernel: f64| {
+        let (user, kernel) = (user / 1e6, kernel / 1e6);
+        json.plain("userCpuSeconds", General(user));
+        json.plain("kernelCpuSeconds", General(kernel));
+        json.plain("cpuConsumptionPercent", General((user + kernel) / uptime * 100.0));
+        json.plain("userCpuConsumptionPercent", General(user / uptime * 100.0));
+        json.plain("kernelCpuConsumptionPercent", General(kernel / uptime * 100.0));
+    };
+    let activity = |json: &mut Json, reads: f64, writes: f64| {
+        json.object("fsActivity", |json| {
+            json.plain("reads", reads);
+            json.plain("writes", writes);
+        });
+    };
+    let usage = vela_sys::resource_usage();
+    json.object("resourceUsage", |json| {
+        json.plain("free_memory", vela_sys::free_memory());
+        json.plain("total_memory", vela_sys::total_memory());
+        if let Ok(usage) = vela_sys::process::usage(std::process::id() as i32) {
+            json.plain("rss", usage.resident);
+        }
+        json.plain("available_memory", vela_sys::free_memory());
+        cpu(json, usage[0], usage[1]);
+        json.plain("maxRss", usage[2] * 1024.0);
+        json.object("pageFaults", |json| {
+            json.plain("IORequired", usage[7]);
+            json.plain("IONotRequired", usage[6]);
+        });
+        activity(json, usage[9], usage[10]);
+    });
+    let [user, kernel] = vela_sys::thread_cpu_time();
+    json.object("uvthreadResourceUsage", |json| {
+        cpu(json, user, kernel);
+        // macOS does not count these for a thread, of which libuv says 0.
+        activity(json, 0.0, 0.0);
+    });
+}
+
+fn handles(json: &mut Json, script: &Script, exclude_network: bool) {
+    let mut walk = Walk { json, exclude_network, alive: script.pending };
+    // Node has one timer for all of JavaScript's, and none of these is for a watched file.
+    let polling = script.polled.iter().filter(|polled| polled.starts_with('2')).count();
+    if let Some((due, refed)) = script.timer {
+        walk.handle("timer", true, refed as usize > polling, std::ptr::from_ref(&script.timer).addr(), |walk| {
+            walk.number("repeat", 0);
+            walk.number("firesInMsFromNow", due);
+            walk.number("expired", due <= 0);
+        });
+    }
+    crate::net::walk(&mut walk);
+    crate::dgram::walk(&mut walk);
+    crate::process_wrap::walk(&mut walk);
+    crate::signal::walk(&mut walk);
+    for (_, path, refed) in vela_sys::watch::all() {
+        walk.handle("fs_event", true, refed, path.as_ptr().addr(), |walk| walk.text("filename", &path));
+    }
+    for polled in &script.polled {
+        let Some((refed, path)) = polled.split_at_checked(1) else { continue };
+        walk.handle("fs_poll", true, refed != "0", polled.as_ptr().addr(), |walk| walk.text("filename", path));
+    }
+    let alive = walk.alive;
+    json.open(None, '{');
+    json.text("type", "loop");
+    json.plain("is_active", alive);
+    json.text("address", &hexadecimal(std::ptr::from_ref(script).addr()));
+    json.plain("loopIdleTimeSeconds", General(vela_host::loop_metrics().idle.as_secs_f64()));
+    json.close('}');
+}
+
+/// `DiagnosticFilename`.
+fn default_name() -> String {
+    let [year, month, day, hour, minute, second] = vela_sys::local_time();
+    let sequence = NAMED.get() + 1;
+    NAMED.set(sequence);
+    let (process, thread) = (process_id(), thread_id());
+    format!("report.{year:04}{month:02}{day:02}.{hour:02}{minute:02}{second:02}.{process}.{thread}.{sequence:03}.json")
+}
+
+/// Where a report goes: its name, and its path when that is a file.
+struct Place {
+    filename: String,
+    directory: String,
+    path: Option<String>,
+}
+
+impl Place {
+    /// `file`, or what the settings say.
+    fn new(file: Option<String>) -> Self {
+        let names = settings(|settings| settings.names.clone());
+        let named = file.filter(|name| !name.is_empty()).or_else(|| Some(names[FILENAME].clone()).filter(|name| !name.is_empty()));
+        let filename = named.unwrap_or_else(default_name);
+        let directory = names[DIRECTORY].clone();
+        let path = match filename.as_str() {
+            "stdout" | "stderr" => None,
+            _ if directory.is_empty() => Some(filename.clone()),
+            _ => Some(format!("{directory}/{filename}")),
+        };
+        Self { filename, directory, path }
+    }
+
+    /// Writes the report there: its name, empty when that failed, and what Node says of it on stderr.
+    fn write(self, event: &str, trigger: &str, script: &Script) -> (String, String) {
+        let Self { filename, directory, path } = self;
+        let compact = settings(|settings| settings.switches[COMPACT]);
+        let report = || made(event, trigger, Some(&filename), compact, script);
+        let Some(path) = path else {
+            if filename == "stderr" {
+                let report = report();
+                return (filename, report);
+            }
+            let _ = std::io::stdout().write_all(report().as_bytes());
+            return (filename, "\nNode.js report completed\n".to_owned());
+        };
+        match std::fs::File::create(&path) {
+            Ok(mut open) => {
+                let _ = open.write_all(report().as_bytes());
+                let words = format!("\nWriting Node.js report to file: {filename}\nNode.js report completed\n");
+                (filename, words)
+            }
+            Err(error) => {
+                let directory = if directory.is_empty() { directory } else { format!(" directory: {directory}") };
+                let errno = error.raw_os_error().unwrap_or(0);
+                (String::new(), format!("\nFailed to open Node.js report file: {filename}{directory} (errno: {errno})\n"))
+            }
+        }
+    }
+}
+
+/// The report of a program that ended because its heap was full, with `--report-on-fatalerror`. `frames` is
+/// where that was.
+pub fn out_of_memory(heap: HeapStatistics, limit: usize, frames: Vec<String>) {
+    const TRIGGER: &str = "OOMError";
+    if !settings(|settings| settings.switches[ON_FATAL_ERROR]) {
+        return;
+    }
+    let place = Place::new(None);
+    if place.path.as_ref().is_some_and(|path| !crate::permission::may_use(Path::new(path), true)) {
+        return;
+    }
+    let frames = (!frames.is_empty()).then(|| (TRIGGER.to_owned(), frames));
+    let script = Script { heap: Some((heap, limit)), frames, ..Script::default() };
+    eprint!("{}", place.write("Allocation failed - JavaScript heap out of memory", TRIGGER, &script).1);
+}
+
+pub(crate) fn install(registry: &mut Registry) {
+    let mut module = registry.module("vela:node/report");
+    let result = (|| {
+        module
+            // Name, version, name, version, ...: `process.versions`. `napi` is that of Node-API.
+            .function("versions", |_: &mut Cx, napi: String| -> Vec<String> {
+                NAPI.set(napi);
+                versions().into_iter().flat_map(|(name, version)| [name.to_owned(), version]).collect()
+            })?
+            .function("heapSpaces", |_: &mut Cx| -> Vec<String> { HEAP_SPACES.map(str::to_owned).to_vec() })?
+            .function("isOn", |_: &mut Cx, which: u32| -> bool { settings(|settings| settings.switches[which as usize]) })?
+            .function("turn", |_: &mut Cx, which: u32, on: bool| settings(|settings| settings.switches[which as usize] = on))?
+            .function("name", |_: &mut Cx, which: u32| -> String { settings(|settings| settings.names[which as usize].clone()) })?
+            .function("rename", |_: &mut Cx, which: u32, name: String| settings(|settings| settings.names[which as usize] = name))?
+            .function(
+                "make",
+                |cx: &mut Cx, event: String, trigger: String, error: Option<Vec<String>>, polled: Vec<String>, workers: Vec<String>| -> String {
+                    let script = Script::of(cx, error, polled, workers);
+                    made(&event, &trigger, None, false, &script)
+                },
+            )?
+            .function(
+                "write",
+                |cx: &mut Cx, event: String, trigger: String, file: Option<String>, error: Option<Vec<String>>, polled: Vec<String>, workers: Vec<String>| -> Result<(String, String), Throw> {
+                    let place = Place::new(file);
+                    if let Some(path) = &place.path {
+                        check(cx, Scope::FileSystemWrite, path)?;
+                    }
+                    Ok(place.write(&event, &trigger, &Script::of(cx, error, polled, workers)))
+                },
+            )?;
+        Ok::<_, vela_host::RegistrationError>(())
+    })();
+    result.expect("vela:node/report installs");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_are_written_as_cpp_streams_write_them() {
+        // What `std::cout <<` gives of each.
+        let cases = [
+            (0.0, "0"), (1.0, "1"), (0.5, "0.5"), (0.046875, "0.046875"), (12.3456789, "12.3457"), (100000.0, "100000"),
+            (1234567.0, "1.23457e+06"), (0.0001, "0.0001"), (0.00001234, "1.234e-05"), (999999.5, "1e+06"),
+        ];
+        for (number, text) in cases {
+            assert_eq!(General(number).to_string(), text);
+        }
+    }
+
+    #[test]
+    fn json_is_laid_out_as_nodes_is() {
+        let mut json = Json::new(false);
+        json.text("a", "\"\n");
+        json.array("b", |_| {});
+        json.array("c", |json| json.foreign("\n{\n}\n"));
+        json.close('}');
+        assert_eq!(json.out, "\n{\n  \"a\": \"\\\"\\n\",\n  \"b\": [\n  ],\n  \"c\": [\n        \n    {\n    }\n    \n  ]\n}\n");
+        let mut json = Json::new(true);
+        json.plain("a", 1);
+        json.object("b", |json| json.plain("c", true));
+        json.close('}');
+        assert_eq!(json.out, "{\"a\":1,\"b\":{\"c\":true}}\n");
+    }
+}

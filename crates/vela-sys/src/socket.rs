@@ -94,3 +94,43 @@ pub fn adopt(fd: i32) -> io::Result<OwnedFd> {
     // SAFETY: it is open.
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
+
+/// `getnameinfo` for the host of `address`: its name, or the address when it has none. Asks the network.
+pub fn host_name(address: std::net::SocketAddr) -> Option<String> {
+    // SAFETY: all zeros is a valid one.
+    let mut storage: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
+    let len = match address {
+        std::net::SocketAddr::V4(address) => {
+            // SAFETY: `sockaddr_storage` has room for each kind of address and is aligned for it.
+            let name = unsafe { &mut *(&raw mut storage).cast::<libc::sockaddr_in>() };
+            name.sin_family = libc::AF_INET as libc::sa_family_t;
+            name.sin_port = address.port().to_be();
+            name.sin_addr.s_addr = u32::from_ne_bytes(address.ip().octets());
+            size_of::<libc::sockaddr_in>()
+        }
+        std::net::SocketAddr::V6(address) => {
+            // SAFETY: as above.
+            let name = unsafe { &mut *(&raw mut storage).cast::<libc::sockaddr_in6>() };
+            name.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+            name.sin6_port = address.port().to_be();
+            name.sin6_addr.s6_addr = address.ip().octets();
+            name.sin6_scope_id = address.scope_id();
+            size_of::<libc::sockaddr_in6>()
+        }
+    };
+    let mut host = [0 as libc::c_char; libc::NI_MAXHOST as usize];
+    // SAFETY: both buffers have the length that is given, and no service is asked for.
+    let failed = unsafe {
+        libc::getnameinfo(
+            (&raw const storage).cast(),
+            len as libc::socklen_t,
+            host.as_mut_ptr(),
+            host.len() as _,
+            std::ptr::null_mut(),
+            0,
+            libc::NI_NUMERICSERV,
+        )
+    } != 0;
+    // SAFETY: when it worked the name ends with a zero.
+    (!failed).then(|| unsafe { std::ffi::CStr::from_ptr(host.as_ptr()) }.to_string_lossy().into_owned())
+}

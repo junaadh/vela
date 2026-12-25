@@ -1695,6 +1695,7 @@ E('ERR_TEST_FAILURE', function(this: TestFailureError, error: unknown, failureTy
   this.cause = error;
   return msg as string;
 }, Error);
+E('ERR_SYNTHETIC', 'JavaScript Callstack', Error);
 E('ERR_SYSTEM_ERROR', 'A system error occurred', SystemError, HideStackFramesError);
 E('ERR_UNHANDLED_ERROR',
   // Using a default argument here is important so the argument is not counted

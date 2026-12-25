@@ -874,6 +874,11 @@ impl Rt {
         Ok(compiled)
     }
 
+    /// What the heap holds, and the most it may keep. `None` while a program runs.
+    pub fn heap_statistics(&self) -> Option<(vela_vm::HeapStatistics, usize)> {
+        Some((self.vm.try_borrow().ok()?.heap_statistics(), self.limits.heap_bytes))
+    }
+
     pub fn set_limits(&mut self, limits: Limits) {
         self.limits = limits;
     }

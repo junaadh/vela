@@ -68,6 +68,15 @@ macro_rules! switches {
             /// Log the keys of TLS connections to a file.
             #[arg(long = "tls-keylog", alias = "tls_keylog", value_name = "FILE")]
             pub tls_keylog: Option<String>,
+            /// Where diagnostic reports are written; the working directory without it.
+            #[arg(long = "report-dir", aliases = ["report_dir", "report-directory", "report_directory"], value_name = "FOLDER", value_parser = given::<String>)]
+            pub report_dir: Option<String>,
+            /// The name of diagnostic reports, or stdout or stderr.
+            #[arg(long = "report-filename", alias = "report_filename", value_name = "FILE", value_parser = given::<String>)]
+            pub report_filename: Option<String>,
+            /// Write a diagnostic report when this signal comes, instead of SIGUSR2.
+            #[arg(long = "report-signal", alias = "report_signal", value_name = "SIGNAL", value_parser = given::<String>)]
+            pub report_signal: Option<String>,
             /// Let a program under --permission read this file or folder, or `*` for all.
             #[arg(long = "allow-fs-read", alias = "allow_fs_read", value_name = "PATH", value_parser = given::<String>)]
             pub allow_fs_read: Vec<String>,
@@ -116,7 +125,8 @@ macro_rules! switches {
                 if let Some(order) = &self.dns_result_order {
                     values.extend(["--dns-result-order".into(), order.clone()]);
                 }
-                for (name, value) in [("--tls-cipher-list", &self.tls_cipher_list), ("--tls-keylog", &self.tls_keylog)] {
+                for (name, value) in [("--tls-cipher-list", &self.tls_cipher_list), ("--tls-keylog", &self.tls_keylog),
+                    ("--report-dir", &self.report_dir), ("--report-filename", &self.report_filename), ("--report-signal", &self.report_signal)] {
                     if let Some(value) = value {
                         values.extend([name.into(), value.clone()]);
                     }
@@ -193,6 +203,12 @@ switches! {
     network_family_autoselection, no_network_family_autoselection, "network-family-autoselection", "Try the addresses of both families of a host in turn.", true;
     require_module, no_require_module, "require-module", "Let require() load ES modules.", true, was "experimental-require-module";
     experimental_print_required_tla, no_experimental_print_required_tla, "experimental-print-required-tla", "Show where a module that require() refuses awaits.", false;
+    report_compact, no_report_compact, "report-compact", "Write diagnostic reports on one line.", false;
+    report_exclude_env, no_report_exclude_env, "report-exclude-env", "Leave the environment out of diagnostic reports.", false;
+    report_exclude_network, no_report_exclude_network, "report-exclude-network", "Leave the network interfaces out of diagnostic reports.", false;
+    report_on_fatalerror, no_report_on_fatalerror, "report-on-fatalerror", "Write a diagnostic report when the heap is full.", false;
+    report_on_signal, no_report_on_signal, "report-on-signal", "Write a diagnostic report when a signal comes.", false;
+    report_uncaught_exception, no_report_uncaught_exception, "report-uncaught-exception", "Write a diagnostic report of an uncaught error.", false;
     strip_types, no_strip_types, "strip-types", "Look for tests in TypeScript files.", true, was "experimental-strip-types";
     test_only, no_test_only, "test-only", "Run only the tests marked with the only option.", false;
     test_force_exit, no_test_force_exit, "test-force-exit", "Exit once every known test has finished.", false;

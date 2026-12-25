@@ -65,10 +65,10 @@ import {
   platform,
   ppid,
   uptime,
-  velaVersion,
   setAsyncContext,
   setThreads,
 } from 'vela:node/process';
+import { isOn as reportsOn, versions as hostVersions } from 'vela:node/report';
 
 const {
   ArrayIsArray,
@@ -294,9 +294,20 @@ defineValue('execPath', execPath());
 defineValue('pid', Number(told.__VELA_PID ?? pid()));
 defineValue('ppid', Number(told.__VELA_PPID ?? ppid()));
 defineValue('title', 'vela');
-defineValue('version', 'v26.12.1');
-defineValue('versions', ObjectFreeze({ __proto__: null, node: '26.12.1', modules: '147', napi: napiVersion(), vela: velaVersion(), zlib: '1.3.1', openssl: '3.0.0' }));
-defineValue('release', ObjectFreeze({ __proto__: null, name: 'node' }));
+/** As C++'s `READONLY_PROPERTY`. */
+function defineReadonly(target: object, name: string, value: unknown): void {
+  ObjectDefineProperty(target, name, { __proto__: null, value, writable: false, enumerable: true, configurable: true });
+}
+defineReadonly(process, 'version', 'v26.12.1');
+const versions = {};
+{
+  const pairs = hostVersions(napiVersion());
+  for (let i = 0; i < pairs.length; i += 2) defineReadonly(versions, pairs[i], pairs[i + 1]);
+}
+defineReadonly(process, 'versions', versions);
+const release = {};
+defineReadonly(release, 'name', 'node');
+defineReadonly(process, 'release', release);
 defineValue('features', {
   __proto__: null,
   inspector: false,
@@ -418,6 +429,16 @@ defineValue('execve', function execve(execPath: unknown, args: unknown = [], env
   throw systemError(errno, text, 'execve', execPath as string);
 });
 
+// Node's process/pre_execution.js `initializeReport`: loaded at the first read.
+ObjectDefineProperty(process, 'report', {
+  __proto__: null,
+  enumerable: true,
+  configurable: true,
+  get(): unknown {
+    return (require('node:internal/process/report') as typeof import('node:internal/process/report')).report;
+  },
+});
+
 // Made at the first read, as most programs read neither.
 let finalization: unknown;
 ObjectDefineProperty(process, 'finalization', {
@@ -493,10 +514,16 @@ if (env.NODE_UNIQUE_ID && process.argv[1] && told.__VELA_WORKER_THREAD_ID === un
   delete process.env.NODE_UNIQUE_ID;
 }
 
+/** `--report-on-signal`, and below `--report-uncaught-exception`, as the host numbers them (`SWITCHES` in src/report.rs). */
+const kReportsOnSignal = 4;
 // Worker threads don't receive signals.
 if (told.__VELA_WORKER_THREAD_ID === undefined) {
   process.on('newListener', startListeningIfSignal);
   process.on('removeListener', stopListeningIfSignal);
+  // `initializeReportSignalHandlers`.
+  if (reportsOn(kReportsOnSignal)) {
+    (require('node:internal/process/report') as typeof import('node:internal/process/report')).addSignalHandler();
+  }
 } else {
   // Node's does_not_own_process_state.js and worker_thread_only.js.
   const unsupported = (name: string): Error => {
@@ -744,13 +771,22 @@ function _fatalException(error: unknown, fromPromise?: boolean): boolean {
   return onGlobalUncaughtException(error) < 0;
 }
 defineValue('_fatalException', _fatalException);
+const kReportsUncaught = 5;
 internalBinding('vela_loop').setReportHooks(function reportField(value: unknown): string {
   return require('node:internal/util/inspect').inspect(value, { depth: 1, customInspect: false, maxArrayLength: 10, maxStringLength: 200 });
 }, function reportWhole(thrown: unknown): string | undefined {
-  if (getOptionValue('--errors') !== 'node') return undefined;
+  // Node writes the diagnostic report once it has printed the error.
+  let written = '';
+  if (reportsOn(kReportsUncaught)) {
+    written = (require('node:internal/process/report') as typeof import('node:internal/process/report')).reportUncaught(thrown);
+  }
+  if (getOptionValue('--errors') !== 'node') {
+    if (written !== '') writeString(2, written);
+    return undefined;
+  }
   // As node::errors::PrintUncaughtException (src/node_errors.cc).
   const { inspect } = require('node:internal/util/inspect');
-  const footer = `\nNode.js ${runtimeProcess.version}`;
+  const footer = `${written}\nNode.js ${runtimeProcess.version}`;
   if (typeof thrown === 'function') return `${inspect(thrown)}\n${footer}`;
   if (typeof thrown === 'object' && thrown !== null) {
     // Node's fatalExceptionStackEnhancers.beforeInspector (lib/internal/errors.js).

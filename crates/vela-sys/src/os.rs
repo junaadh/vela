@@ -598,3 +598,78 @@ mod tests {
         assert!((-20..=19).contains(&get_priority(0).unwrap()));
     }
 }
+
+/// A resource limit by the name Node's report gives it, then the soft and the hard one; `None` is no limit.
+pub type UserLimit = (&'static str, Option<u64>, Option<u64>);
+
+/// `getrlimit` of each limit Node's report lists, in its order.
+pub fn user_limits() -> Vec<UserLimit> {
+    let limits = [
+        ("core_file_size_blocks", libc::RLIMIT_CORE),
+        ("data_seg_size_bytes", libc::RLIMIT_DATA),
+        ("file_size_blocks", libc::RLIMIT_FSIZE),
+        ("max_locked_memory_bytes", libc::RLIMIT_MEMLOCK),
+        ("max_memory_size_bytes", libc::RLIMIT_RSS),
+        ("open_files", libc::RLIMIT_NOFILE),
+        ("stack_size_bytes", libc::RLIMIT_STACK),
+        ("cpu_time_seconds", libc::RLIMIT_CPU),
+        ("max_user_processes", libc::RLIMIT_NPROC),
+        ("virtual_memory_bytes", libc::RLIMIT_AS),
+    ];
+    let known = |value: libc::rlim_t| (value != libc::RLIM_INFINITY).then_some(value as u64);
+    let read = |(name, which)| {
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: the call fills `limit`.
+        let failed = unsafe { libc::getrlimit(which, &mut limit) } != 0;
+        (!failed).then(|| (name, known(limit.rlim_cur), known(limit.rlim_max)))
+    };
+    limits.into_iter().filter_map(read).collect()
+}
+
+/// The files of the libraries this process has loaded.
+#[cfg(target_os = "macos")]
+pub fn loaded_libraries() -> Vec<String> {
+    unsafe extern "C" {
+        fn _dyld_get_image_name(index: u32) -> *const c_char;
+    }
+    // SAFETY: the name of an image is null or a string that lives as long as the image does, and it is
+    // copied at once.
+    let name = |index| unsafe {
+        let name = _dyld_get_image_name(index);
+        (!name.is_null()).then(|| CStr::from_ptr(name).to_string_lossy().into_owned())
+    };
+    (0..).map_while(name).collect()
+}
+
+#[cfg(target_os = "linux")]
+pub fn loaded_libraries() -> Vec<String> {
+    unsafe extern "C" fn add(info: *mut libc::dl_phdr_info, _: libc::size_t, list: *mut libc::c_void) -> libc::c_int {
+        // SAFETY: the call gives an entry that is valid until this returns, and `list` as it was given.
+        let (name, list) = unsafe { (CStr::from_ptr((*info).dlpi_name), &mut *list.cast::<Vec<String>>()) };
+        if !name.is_empty() {
+            list.push(name.to_string_lossy().into_owned());
+        }
+        0
+    }
+    let mut list = Vec::new();
+    // SAFETY: `add` takes what it is given here.
+    unsafe { libc::dl_iterate_phdr(Some(add), (&raw mut list).cast()) };
+    list
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn loaded_libraries() -> Vec<String> {
+    Vec::new()
+}
+
+/// The date and time of day here: year, month (from 1), day, hour, minute and second.
+pub fn local_time() -> [i32; 6] {
+    // SAFETY: all zeros is a valid `tm`, and the call fills it.
+    let time = unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut time: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut time);
+        time
+    };
+    [time.tm_year + 1900, time.tm_mon + 1, time.tm_mday, time.tm_hour, time.tm_min, time.tm_sec]
+}

@@ -21,6 +21,10 @@ pub struct Event {
 }
 
 struct Watch {
+    /// The path as it was given.
+    path: String,
+    /// The event loop waits for its events (`ref()`).
+    refed: bool,
     /// The directory the kernel watches.
     root: PathBuf,
     /// The one file the caller asked for, if it did not ask for a directory.
@@ -92,6 +96,8 @@ pub fn start(path: &str, recursive: bool) -> io::Result<u32> {
     table().watches.insert(
         id,
         Watch {
+            path: path.to_owned(),
+            refed: true,
             root: root.clone(),
             target,
             recursive,
@@ -159,6 +165,20 @@ pub fn listen_for_shutdown() -> io::Result<()> {
 
 pub fn shutdown_signal() -> i32 {
     INTERRUPTED.load(Ordering::Relaxed) as i32
+}
+
+/// Says whether the event loop waits for the watch.
+pub fn set_refed(id: u32, refed: bool) {
+    if let Some(watch) = table().watches.get_mut(&id) {
+        watch.refed = refed;
+    }
+}
+
+/// Each watch by its number, the oldest first: the path it was given, and whether the loop waits for it.
+pub fn all() -> Vec<(u32, String, bool)> {
+    let mut all: Vec<_> = table().watches.iter().map(|(&id, watch)| (id, watch.path.clone(), watch.refed)).collect();
+    all.sort_unstable_by_key(|&(id, ..)| id);
+    all
 }
 
 /// Ends the watch and wakes a `next` blocked on it. Stopping twice is harmless.

@@ -2369,6 +2369,11 @@ impl Vm {
         self.heap.unref_host -= delta;
     }
 
+    /// What the heap holds.
+    pub fn heap_statistics(&self) -> HeapStatistics {
+        self.heap.statistics()
+    }
+
     /// Whether a timer that keeps the loop alive (one not `unref`'d) is scheduled.
     pub fn timers_alive(&self) -> bool {
         self.heap.loop_alive()

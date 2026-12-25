@@ -3,6 +3,7 @@
 
 use crate::handles::Handles;
 use crate::permission::{Scope, check, check_again, keeping};
+use crate::report::Walk;
 use crate::{EINVAL, net, uv_error};
 use rustix::io::Errno;
 use std::cell::RefCell;
@@ -46,6 +47,17 @@ pub(crate) fn due() -> bool {
 
 pub(crate) fn alive() -> bool {
     CHILDREN.with_borrow(|children| children.held > 0 || !children.ended.is_empty())
+}
+
+/// Tells a report of each child that runs.
+pub(crate) fn walk(walk: &mut Walk) {
+    CHILDREN.with_borrow_mut(|children| {
+        children.all.for_each_mut(|child| {
+            if !child.ended {
+                walk.handle("process", true, !child.unrefed, std::ptr::from_ref(child).addr(), |walk| walk.number("pid", child.pid));
+            }
+        });
+    });
 }
 
 /// The next child that ended.

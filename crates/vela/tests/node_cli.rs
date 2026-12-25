@@ -2881,3 +2881,10 @@ fn a_listener_of_exit_may_throw() {
     fixture_agrees("exit_listener_throws", include_str!("fixtures/exit_listener_throws.txt"));
 >>>>>>> a7685216 (What an 'exit' listener throws is an uncaught error like any other)
 }
+
+/// Diagnostic reports: what is in one, the switches and names of `process.report` and of the
+/// command line, the files, and what stderr says. The expected output is Node's.
+#[test]
+fn diagnostic_reports_are_laid_out_as_nodes() {
+    fixture_agrees("process_report", include_str!("fixtures/process_report.txt"));
+}

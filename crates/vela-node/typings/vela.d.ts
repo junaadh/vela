@@ -85,8 +85,6 @@ declare module 'vela:node/process' {
   /** The source `-e` or `-p` gave. */
   export function evalSource(): string | undefined;
   export function execPath(): string;
-  /** Vela's own version (`process.versions.vela`). */
-  export function velaVersion(): string;
   export function pid(): number;
   export function ppid(): number;
   /** Seconds and nanoseconds since an arbitrary point (monotonic). */
@@ -523,6 +521,8 @@ interface VelaProcess extends VelaEmitter {
   execve(execPath: string, args?: readonly string[], env?: Record<string, string>): never;
   finalization: unknown;
   allowedNodeEnvironmentFlags: Set<string>;
+  /** `import('node:internal/process/report').report`, loaded at the first read. */
+  report: unknown;
   readonly sourceMapsEnabled: boolean;
   setSourceMapsEnabled(enabled: boolean): void;
   readonly execArgv: string[];
@@ -1049,6 +1049,8 @@ declare module 'vela:node/processes' {
 }
 
 declare module 'vela:node/dgram' {
+  /** For a report: whether `unref()` was called, and the bytes and datagrams that wait here. */
+  export function tell(id: number, unrefed: boolean, bytes: number, count: number): void;
   export function open(): number;
   export function close(id: number): void;
   export function fd(id: number): number;
@@ -1568,11 +1570,37 @@ declare module 'vela:eval' {
   export function compileWrapper(code: string, filename: string, format?: string | null): import('node:internal/modules/cjs/loader').Wrapper | undefined;
 }
 
+/** Diagnostic reports (src/report.rs). */
+declare module 'vela:node/report' {
+  /** `process.versions` as name, version, name, version, ...; `napi` is that of Node-API. */
+  export function versions(napi: string): string[];
+  /** The names of V8's heap spaces. */
+  export function heapSpaces(): string[];
+  /** A `--report-*` switch or name, by its place in the host's `SWITCHES` or `NAMES`. */
+  export function isOn(which: number): boolean;
+  export function turn(which: number, on: boolean): void;
+  export function name(which: number): string;
+  export function rename(which: number, name: string): void;
+  /** The text of a report. `error` is the stack, then names and values of properties; `watched` is `watchedFiles()`. */
+  export function make(event: string, trigger: string, error: string[] | undefined, watched: string[], workers: string[]): string;
+  /** Writes one: its file's name ('' when that failed), and what Node prints of it on stderr. */
+  export function write(
+    event: string,
+    trigger: string,
+    file: string | undefined,
+    error: string[] | undefined,
+    watched: string[],
+    workers: string[],
+  ): [filename: string, words: string];
+}
+
 declare module 'vela:node/signal' {
   /** Listens for a signal: `[errno, id]` (libuv's error numbers). */
   export function start(signum: number): [number, number];
   /** Waits for the signal: how often it came since the last call, 0 once stopped. */
   export function next(id: number): Promise<number>;
+  /** Whether the loop waits for it, which only a report asks. */
+  export function setRefed(id: number, refed: boolean): void;
   export function stop(id: number): void;
 }
 
@@ -1584,5 +1612,7 @@ declare module 'vela:node/fs_watch' {
    * change. Empty once the watch stopped.
    */
   export function next(id: number): Promise<string[]>;
+  /** Whether the loop waits for it, which only a report asks. */
+  export function setRefed(id: number, refed: boolean): void;
   export function stop(id: number): void;
 }

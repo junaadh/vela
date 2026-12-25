@@ -5,6 +5,7 @@
 
 use crate::handles::Handles;
 use crate::permission::{Scope, check, check_adopt};
+use crate::report::Walk;
 use crate::{EINVAL, process_wrap, uv_error};
 use rustix::io::Errno;
 use rustix::net::{
@@ -639,6 +640,22 @@ pub(crate) fn with_read<R>(f: impl FnOnce(&[u8]) -> R) -> R {
 /// Whether streams or child processes keep the loop going.
 pub fn alive() -> bool {
     NET.with_borrow(|net| net.held > 0 || net.closing > 0) || process_wrap::alive()
+}
+
+/// Tells a report of each stream.
+pub(crate) fn walk(walk: &mut Walk) {
+    NET.with_borrow_mut(|net| {
+        net.streams.for_each_mut(|stream| {
+            let active = stream.does(READING | LISTENING | CONNECTING | SHUTTING) || !stream.waiting.is_empty();
+            let kind = if stream.does(PIPE) { "pipe" } else { "tcp" };
+            walk.handle(kind, active, !stream.does(UNREFED), std::ptr::from_ref(stream).addr(), |walk| {
+                walk.socket(stream.fd.as_ref().map(AsFd::as_fd));
+                walk.number("writeQueueSize", stream.queued());
+                walk.number("readable", stream.does(READABLE));
+                walk.number("writable", stream.does(WRITABLE));
+            });
+        });
+    });
 }
 
 /// Gives stream `id` this end of a pair of sockets, as `uv_spawn` does for a child's streams.

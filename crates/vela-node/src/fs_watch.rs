@@ -36,6 +36,9 @@ pub(crate) fn install(registry: &mut Registry) {
             })
         })
         .and_then(|module| {
+            module.function("setRefed", |_: &mut Cx, id: f64, refed: bool| vela_sys::watch::set_refed(id as u32, refed))
+        })
+        .and_then(|module| {
             module.function("stop", |_: &mut Cx, id: f64| {
                 vela_sys::watch::stop(id as u32);
             })

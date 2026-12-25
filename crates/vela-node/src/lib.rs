@@ -33,6 +33,7 @@ mod performance;
 pub mod permission;
 mod pkcs12;
 mod process_wrap;
+pub mod report;
 mod signal;
 mod temporal;
 mod worker;
@@ -583,7 +584,6 @@ pub fn install(registry: &mut Registry) {
             })
         })
         .and_then(|module| module.function("execPath", |_: &mut Cx| -> String { exec_path() }))
-        .and_then(|module| module.function("velaVersion", |_: &mut Cx| -> String { env!("CARGO_PKG_VERSION").to_string() }))
         .and_then(|module| module.function("pid", |_: &mut Cx| -> f64 { f64::from(std::process::id()) }))
         .and_then(|module| {
             module.function("ppid", |_: &mut Cx| -> f64 {
@@ -711,6 +711,7 @@ pub fn install(registry: &mut Registry) {
     net::install(registry);
     performance::install(registry);
     http_parser::install(registry);
+    report::install(registry);
     signal::install(registry);
     tls::install(registry);
     url::install(registry);

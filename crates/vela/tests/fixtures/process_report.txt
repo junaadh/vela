@@ -1,0 +1,288 @@
+== layout  0
+core_file_size_blocks: soft,hard; data_seg_size_bytes: soft,hard; file_size_blocks: soft,hard; max_locked_memory_bytes: soft,hard; max_memory_size_bytes: soft,hard; open_files: soft,hard; stack_size_bytes: soft,hard; cpu_time_seconds: soft,hard; max_user_processes: soft,hard; virtual_memory_bytes: soft,hard
+{
+ "header": {
+  "reportVersion": "number",
+  "event": "string",
+  "trigger": "string",
+  "filename": "null",
+  "dumpEventTime": "string",
+  "dumpEventTimeStamp": "string",
+  "processId": "number",
+  "threadId": "number",
+  "cwd": "string",
+  "commandLine": "number",
+  "nodejsVersion": "string",
+  "wordSize": "number",
+  "arch": "string",
+  "platform": "string",
+  "componentVersions": "string",
+  "release": "string",
+  "osName": "string",
+  "osRelease": "string",
+  "osVersion": "string",
+  "osMachine": "string",
+  "cpus": [
+   {
+    "model": "string",
+    "speed": "number",
+    "user": "number",
+    "nice": "number",
+    "sys": "number",
+    "idle": "number",
+    "irq": "number"
+   }
+  ],
+  "networkInterfaces": [
+   {
+    "name": "string",
+    "internal": "boolean",
+    "mac": "string",
+    "address": "string",
+    "netmask": "string",
+    "family": "string"
+   }
+  ],
+  "host": "string",
+  "glibcVersionCompiler": "undefined",
+  "glibcVersionRuntime": "undefined"
+ },
+ "javascriptStack": {
+  "message": "string",
+  "stack": [
+   "string"
+  ],
+  "errorProperties": {
+   "code": "string"
+  }
+ },
+ "javascriptHeap": {
+  "totalMemory": "number",
+  "executableMemory": "number",
+  "totalCommittedMemory": "number",
+  "availableMemory": "number",
+  "totalGlobalHandlesMemory": "number",
+  "usedGlobalHandlesMemory": "number",
+  "usedMemory": "number",
+  "memoryLimit": "number",
+  "mallocedMemory": "number",
+  "externalMemory": "number",
+  "peakMallocedMemory": "number",
+  "nativeContextCount": "number",
+  "detachedContextCount": "number",
+  "doesZapGarbage": "number",
+  "heapSpaces": [
+   [
+    "string"
+   ]
+  ]
+ },
+ "resourceUsage": {
+  "free_memory": "number",
+  "total_memory": "number",
+  "rss": "number",
+  "available_memory": "number",
+  "userCpuSeconds": "number",
+  "kernelCpuSeconds": "number",
+  "cpuConsumptionPercent": "number",
+  "userCpuConsumptionPercent": "number",
+  "kernelCpuConsumptionPercent": "number",
+  "maxRss": "number",
+  "pageFaults": {
+   "IORequired": "number",
+   "IONotRequired": "number"
+  },
+  "fsActivity": {
+   "reads": "number",
+   "writes": "number"
+  }
+ },
+ "uvthreadResourceUsage": {
+  "userCpuSeconds": "number",
+  "kernelCpuSeconds": "number",
+  "cpuConsumptionPercent": "number",
+  "userCpuConsumptionPercent": "number",
+  "kernelCpuConsumptionPercent": "number",
+  "fsActivity": {
+   "reads": "number",
+   "writes": "number"
+  }
+ },
+ "workers": [],
+ "userLimits": "string"
+}
+read_only_space: memorySize,committedMemory,capacity,used,available
+new_space: memorySize,committedMemory,capacity,used,available
+old_space: memorySize,committedMemory,capacity,used,available
+code_space: memorySize,committedMemory,capacity,used,available
+shared_space: memorySize,committedMemory,capacity,used,available
+trusted_space: memorySize,committedMemory,capacity,used,available
+shared_trusted_space: memorySize,committedMemory,capacity,used,available
+new_large_object_space: memorySize,committedMemory,capacity,used,available
+large_object_space: memorySize,committedMemory,capacity,used,available
+code_large_object_space: memorySize,committedMemory,capacity,used,available
+shared_large_object_space: memorySize,committedMemory,capacity,used,available
+shared_trusted_large_object_space: memorySize,committedMemory,capacity,used,available
+trusted_large_object_space: memorySize,committedMemory,capacity,used,available
+JavaScript API GetReport null 5 true true
+a "value" loop type,is_active,address,loopIdleTimeSeconds
+
+== errors  0
+{"message":"TypeError: of a type","stack":["at Object.errors (process_report.cjs:44:33)"],"errorProperties":{"code":"E_MADE_UP","n":"1","o":"[object Object]"}}
+{"message":"one","stack":["two"],"errorProperties":{"more":"null"}}
+{"message":"No stack.","stack":["Unavailable."],"errorProperties":{}}
+{"message":"No stack.","stack":["Unavailable."],"errorProperties":{}}
+{"message":"Error: several","stack":["lines"],"errorProperties":{"a":"quote \" and \\ and \t"}}
+ERR_INVALID_ARG_TYPE The "err" argument must be of type object. Received type number (1)
+ERR_INVALID_ARG_TYPE The "err" argument must be of type object. Received null
+ERR_INVALID_ARG_TYPE The "err" argument must be of type object. Received type string ('text')
+
+== members  0
+{
+  writeReport: {
+    value: [Function: writeReport],
+    writable: true,
+    enumerable: true,
+    configurable: true
+  },
+  getReport: {
+    value: [Function: getReport],
+    writable: true,
+    enumerable: true,
+    configurable: true
+  },
+  directory: {
+    get: [Function: get directory],
+    set: [Function: set directory],
+    enumerable: true,
+    configurable: true
+  },
+  filename: {
+    get: [Function: get filename],
+    set: [Function: set filename],
+    enumerable: true,
+    configurable: true
+  },
+  compact: {
+    get: [Function: get compact],
+    set: [Function: set compact],
+    enumerable: true,
+    configurable: true
+  },
+  excludeNetwork: {
+    get: [Function: get excludeNetwork],
+    set: [Function: set excludeNetwork],
+    enumerable: true,
+    configurable: true
+  },
+  signal: {
+    get: [Function: get signal],
+    set: [Function: set signal],
+    enumerable: true,
+    configurable: true
+  },
+  reportOnFatalError: {
+    get: [Function: get reportOnFatalError],
+    set: [Function: set reportOnFatalError],
+    enumerable: true,
+    configurable: true
+  },
+  reportOnSignal: {
+    get: [Function: get reportOnSignal],
+    set: [Function: set reportOnSignal],
+    enumerable: true,
+    configurable: true
+  },
+  reportOnUncaughtException: {
+    get: [Function: get reportOnUncaughtException],
+    set: [Function: set reportOnUncaughtException],
+    enumerable: true,
+    configurable: true
+  },
+  excludeEnv: {
+    get: [Function: get excludeEnv],
+    set: [Function: set excludeEnv],
+    enumerable: true,
+    configurable: true
+  }
+}
+directory 
+directory TypeError ERR_INVALID_ARG_TYPE The "directory" argument must be of type string. Received type number (5)
+directory made/up
+filename 
+filename TypeError ERR_INVALID_ARG_TYPE The "filename" argument must be of type string. Received an instance of Object
+filename one.json
+signal SIGUSR2
+signal TypeError ERR_UNKNOWN_SIGNAL Unknown signal: SIGNOT
+signal TypeError ERR_INVALID_ARG_TYPE The "signal" argument must be of type string. Received type number (5)
+signal TypeError ERR_UNKNOWN_SIGNAL Unknown signal: sigterm (signals must use all capital letters)
+signal SIGTERM
+compact false
+compact TypeError ERR_INVALID_ARG_TYPE The "compact" argument must be of type boolean. Received type number (1)
+compact true
+excludeNetwork false
+excludeNetwork TypeError ERR_INVALID_ARG_TYPE The "excludeNetwork" argument must be of type boolean. Received type string ('yes')
+excludeNetwork true
+excludeEnv false
+excludeEnv TypeError ERR_INVALID_ARG_TYPE The "excludeEnv" argument must be of type boolean. Received null
+excludeEnv true
+reportOnFatalError false
+reportOnFatalError TypeError ERR_INVALID_ARG_TYPE The "trigger" argument must be of type boolean. Received type number (0)
+reportOnFatalError true
+reportOnSignal false
+reportOnSignal TypeError ERR_INVALID_ARG_TYPE The "trigger" argument must be of type boolean. Received type number (0)
+reportOnSignal true
+reportOnUncaughtException false
+reportOnUncaughtException TypeError ERR_INVALID_ARG_TYPE The "trigger" argument must be of type boolean. Received type number (0)
+reportOnUncaughtException true
+1
+0 true
+
+== files  0
+report.DATE.TIME.PID.0.001.json report.DATE.TIME.PID.0.002.json named.json
+true second.json
+""
+compact.json true JavaScript API API Error [ERR_SYNTHETIC]: JavaScript Callstack undefined false false "]}\n"
+named.json true JavaScript API API Error [ERR_SYNTHETIC]: JavaScript Callstack a "value" true true "\n}\n"
+report.DATE.TIME.PID.0.001.json true JavaScript API API Error [ERR_SYNTHETIC]: JavaScript Callstack a "value" true true "\n}\n"
+report.DATE.TIME.PID.0.002.json true JavaScript API API Error [ERR_SYNTHETIC]: JavaScript Callstack a "value" true true "\n}\n"
+report.DATE.TIME.PID.0.003.json true JavaScript API API Error: first a "value" true true "\n}\n"
+second.json true JavaScript API API RangeError: second a "value" true true "\n}\n"
+
+== handles  0
+fs_event true false undefined false undefined true undefined undefined undefined
+fs_poll true false undefined false undefined true undefined undefined undefined
+tcp true true 127.0.0.1 true null false false false 0
+
+== uncaught --report-uncaught-exception --report-filename=thrown.json --report-directory=FOLDER 1
+[
+  'Writing Node.js report to file: thrown.json',
+  'Node.js report completed'
+] Exception Exception thrown.json Error: not caught { code: 'E_MADE_UP' }
+== thrownText --report-uncaught-exception --report-filename=thrown.json --report-directory=FOLDER 1
+[
+  'Writing Node.js report to file: thrown.json',
+  'Node.js report completed'
+] Exception Exception thrown.json only text {}
+== uncaught --report-uncaught-exception --report-compact --report-exclude-env --report-exclude-network --report-filename=stdout 1
+stdout 2 Error: not caught undefined undefined
+== members --report-dir=there --report-signal=SIGHUP --report-on-signal --report-on-fatalerror 0
+[
+  'directory there',
+  'directory TypeError ERR_INVALID_ARG_TYPE The "directory" argument must be of type string. Received type number (5)',
+  'directory made/up',
+  'signal SIGHUP',
+  'signal TypeError ERR_UNKNOWN_SIGNAL Unknown signal: SIGNOT',
+  'signal TypeError ERR_INVALID_ARG_TYPE The "signal" argument must be of type string. Received type number (5)',
+  'signal TypeError ERR_UNKNOWN_SIGNAL Unknown signal: sigterm (signals must use all capital letters)',
+  'signal SIGTERM',
+  'reportOnFatalError true',
+  'reportOnFatalError TypeError ERR_INVALID_ARG_TYPE The "trigger" argument must be of type boolean. Received type number (0)',
+  'reportOnFatalError true',
+  'reportOnSignal true',
+  'reportOnSignal TypeError ERR_INVALID_ARG_TYPE The "trigger" argument must be of type boolean. Received type number (0)',
+  'reportOnSignal true',
+  'reportOnUncaughtException false',
+  'reportOnUncaughtException TypeError ERR_INVALID_ARG_TYPE The "trigger" argument must be of type boolean. Received type number (0)',
+  'reportOnUncaughtException true'
+]

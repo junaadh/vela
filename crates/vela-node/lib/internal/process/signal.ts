@@ -10,7 +10,7 @@ const {
 import { ErrnoException } from 'node:internal/errors';
 import { KeepAlive } from 'vela:node/keepalive';
 import { signals as osSignals } from 'vela:node/os';
-import { next as hostNext, start as hostStart, stop as hostStop } from 'vela:node/signal';
+import { next as hostNext, setRefed, start as hostStart, stop as hostStop } from 'vela:node/signal';
 
 // Without a prototype, as Node's: `__proto__` and `toString` are no signals.
 const signals: Record<string, number> = ObjectSetPrototypeOf(osSignals(), null);
@@ -23,6 +23,7 @@ class Signal {
 
   unref(): void {
     this.#keep.unref();
+    if (this.#id !== 0) setRefed(this.#id, false);
   }
 
   start(signum: number): number {
@@ -30,6 +31,7 @@ class Signal {
     if (err === 0) {
       this.#id = id;
       this.#signum = signum;
+      setRefed(id, this.#keep.hasRef());
       this.#pump();
     }
     return err;

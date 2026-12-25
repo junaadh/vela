@@ -2488,6 +2488,7 @@ test/parallel/test-permission-fs-symlink-target-write.js
 test/parallel/test-permission-fs-symlink.js
 test/parallel/test-permission-fs-traversal-path.js
 test/parallel/test-permission-fs-wildcard.js
+test/parallel/test-permission-fs-write-report.js
 test/parallel/test-permission-fs-write.js
 test/parallel/test-permission-has-reference-types.js
 test/parallel/test-permission-has.js

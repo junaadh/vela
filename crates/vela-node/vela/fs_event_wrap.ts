@@ -5,9 +5,14 @@
 import { Buffer } from 'node:buffer';
 import { setTimeout, clearTimeout } from 'node:timers';
 import { stat, kUsePromises } from 'vela:node/fs_binding';
-import { start as hostWatch, next as hostNext, stop as hostStop } from 'vela:node/fs_watch';
+import { start as hostWatch, next as hostNext, setRefed, stop as hostStop } from 'vela:node/fs_watch';
 import { KeepAlive } from 'vela:node/keepalive';
 import { checkRead } from 'vela:node/permission';
+
+const {
+  ArrayPrototypePush,
+  SafeSet,
+} = primordials;
 
 export type FSEventCallback = (status: number, eventType: string, filename: string | Buffer | null) => void;
 
@@ -25,7 +30,7 @@ export class FSEvent {
     const { 0: errno, 1: id } = hostWatch(path, Boolean(recursive));
     if (errno !== 0) return errno;
     this.#id = id;
-    if (!persistent) this.#keep.unref();
+    if (!persistent) this.unref();
     this.#pump(id, encoding);
     return 0;
   }
@@ -59,10 +64,12 @@ export class FSEvent {
 
   ref(): void {
     this.#keep.ref();
+    setRefed(this.#id, true);
   }
 
   unref(): void {
     this.#keep.unref();
+    setRefed(this.#id, false);
   }
 }
 
@@ -73,6 +80,19 @@ type Stats = Float64Array | BigInt64Array;
 const compared = [0, 1, 3, 4, 7, 8, 12, 13, 14, 15, 16, 17];
 /** Node's `kFsStatsFieldsNumber`. */
 const fields = 18;
+
+/** Those that watch now. */
+const watching = new SafeSet<StatWatcher>();
+
+/**
+ * Each file `fs.watchFile` watches, for a report: '0' when the loop does not wait for it, '1' when it does, or
+ * '2' when that is with a timer; then its path.
+ */
+export function watchedFiles(): string[] {
+  const files: string[] = [];
+  watching.forEach((watcher) => ArrayPrototypePush(files, watcher.told()));
+  return files;
+}
 
 export class StatWatcher {
   /** `stats` holds the current fields, then the previous ones. */
@@ -101,6 +121,7 @@ export class StatWatcher {
     checkRead(path);
     this.#path = path;
     this.#interval = interval || 1;
+    watching.add(this);
     this.#poll();
     return 0;
   }
@@ -152,8 +173,13 @@ export class StatWatcher {
     this.onchange?.(status, both);
   }
 
+  told(): string {
+    return (this.#refed ? this.#timer === null ? '1' : '2' : '0') + this.#path;
+  }
+
   close(): void {
     this.#closed = true;
+    watching.delete(this);
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
     this.#keep.unref();

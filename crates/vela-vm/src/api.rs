@@ -321,6 +321,19 @@ impl<'a> Cx<'a> {
         (self.vm.heap.statistics(), limit)
     }
 
+    /// In how many milliseconds the next timer is due (less than 0 when it is late), and how many
+    /// the event loop waits for.
+    pub fn next_timer(&mut self) -> Option<(i64, u32)> {
+        let (due, now) = (self.vm.next_timer()?, crate::Instant::now());
+        let left = due.duration_since(now).as_millis() as i64;
+        Some((if due < now { -(now.duration_since(due).as_millis() as i64) } else { left }, self.vm.heap.timers_refed()))
+    }
+
+    /// Whether the event loop waits for the promise of a host call.
+    pub fn host_calls_alive(&self) -> bool {
+        self.vm.pending_host_promises() as i64 > i64::from(self.vm.unref_host_ops())
+    }
+
     /// Runs `f`, which calls JavaScript that the host may interrupt ([Host::interrupted])
     /// without ending the run: then what was running is dropped, and the caller can go on.
     /// With `own_jobs`, `f` has a microtask queue of its own.

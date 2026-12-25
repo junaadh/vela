@@ -10,10 +10,14 @@ use vela_sys::signal::Listener;
 use vela_vm::Cx;
 
 use crate::handles::Handles;
+use crate::report::Walk;
 use crate::{EINVAL, uv_error};
 
 /// A listener, and the `next` waiting for its signal.
 struct Watched {
+    signal: i32,
+    /// The loop waits for it (`ref()`).
+    refed: bool,
     listener: Listener,
     pending: Option<DetachedResolver<f64>>,
 }
@@ -29,6 +33,19 @@ thread_local! {
 /// Whether this thread listens for a signal.
 pub fn has_listeners() -> bool {
     COUNT.with(Cell::get) != 0
+}
+
+/// Tells a report of each listener.
+pub(crate) fn walk(walk: &mut Walk) {
+    SIGNALS.with_borrow_mut(|signals| {
+        signals.for_each_mut(|watched| {
+            walk.handle("signal", true, watched.refed, std::ptr::from_ref(watched).addr(), |walk| {
+                walk.number("signum", watched.signal);
+                let name = crate::signals().iter().find(|(_, number)| i32::from(*number) == watched.signal);
+                walk.text("signal", name.map_or("", |(name, _)| name));
+            });
+        });
+    });
 }
 
 /// Reads every waiting listener's pipe, when a handler wrote since the last call, and
@@ -93,7 +110,7 @@ pub(crate) fn install(registry: &mut Registry) {
         .function("start", |_: &mut Cx, signal: f64| -> (f64, f64) {
             match Listener::start(signal as i32) {
                 Ok(listener) => {
-                    let id = SIGNALS.with_borrow_mut(|signals| signals.insert(Watched { listener, pending: None }));
+                    let id = SIGNALS.with_borrow_mut(|signals| signals.insert(Watched { signal: signal as i32, refed: true, listener, pending: None }));
                     COUNT.with(|count| count.set(count.get() + 1));
                     (0.0, f64::from(id))
                 }
@@ -104,6 +121,15 @@ pub(crate) fn install(registry: &mut Registry) {
             // How often the signal came since the last call, once it has; 0 once stopped.
             module.async_function("next", |id: f64, resolver: Resolver<f64>| {
                 wait_for(id as u32, resolver.detached());
+            })
+        })
+        .and_then(|module| {
+            module.function("setRefed", |_: &mut Cx, id: f64, refed: bool| {
+                SIGNALS.with_borrow_mut(|signals| {
+                    if let Some(watched) = signals.get(id as u32) {
+                        watched.refed = refed;
+                    }
+                });
             })
         })
         .and_then(|module| {

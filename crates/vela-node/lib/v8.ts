@@ -6,6 +6,7 @@ import { Deserializer, Serializer } from 'node:internal/serdes';
 import { inspect } from 'node:internal/util/inspect';
 import { validateString } from 'node:internal/validators';
 import { heapStatistics } from 'vela:node/process';
+import { heapSpaces } from 'vela:node/report';
 import { ignoreCollections, listenToCollections, type GarbageCollection, type HeapSizes } from 'vela:node/collections';
 import promiseHooks from 'node:internal/promise_hooks';
 
@@ -173,11 +174,7 @@ export function getHeapStatistics(): Record<string, number> {
 }
 
 // V8's spaces. Vela's heap is one: all of it is in `old_space`.
-const HEAP_SPACES = [
-  'read_only_space', 'new_space', 'old_space', 'code_space', 'shared_space', 'trusted_space',
-  'shared_trusted_space', 'new_large_object_space', 'large_object_space', 'code_large_object_space',
-  'shared_large_object_space', 'shared_trusted_large_object_space', 'trusted_large_object_space',
-];
+const HEAP_SPACES = heapSpaces();
 
 export function getHeapSpaceStatistics(): Array<Record<string, unknown>> {
   const { 0: total, 1: used } = heapStatistics();

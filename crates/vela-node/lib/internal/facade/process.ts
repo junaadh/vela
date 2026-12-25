@@ -31,6 +31,7 @@ export const {
   noProcessWarnings,
   reallyExit,
   ref,
+  report,
   resourceUsage,
   setUncaughtExceptionCaptureCallback,
   threadCpuUsage,

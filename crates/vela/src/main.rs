@@ -27,6 +27,9 @@ struct Runtime {
     /// Limit live heap storage in MiB.
     #[arg(long, alias = "max_old_space_size", value_name = "MIB", value_parser = heap_mib)]
     max_old_space_size: Option<usize>,
+    /// The same limit, by V8's other name for it.
+    #[arg(long, alias = "max_heap_size", value_name = "MIB", value_parser = heap_mib)]
+    max_heap_size: Option<usize>,
     /// Load a module before evaluating code.
     #[arg(short = 'r', long, value_name = "MODULE")]
     require: Vec<String>,
@@ -69,6 +72,13 @@ fn runtime_limits(heap: Option<usize>, steps: Option<u64>) -> vela::Limits {
         heap_bytes: heap.unwrap_or_else(|| usize::try_from(4_u64 << 30).unwrap_or(vela::Limits::default().heap_bytes)),
         steps: steps.unwrap_or(u64::MAX),
         ..vela::Limits::default()
+    }
+}
+
+impl Runtime {
+    /// The most bytes the heap may keep.
+    fn heap(&self) -> Option<usize> {
+        self.max_heap_size.or(self.max_old_space_size)
     }
 }
 
@@ -283,6 +293,18 @@ fn unsettled(error: &Error) -> bool {
         error.downcast_ref::<vela::RunError>().map(vela::RunError::inner),
         Some(vela::RunError::Fault(vela::Fault::UnsettledTopLevelAwait))
     )
+}
+
+/// Writes the diagnostic report of a run whose heap was full, when `--report-on-fatalerror` asks for it.
+#[cfg(feature = "node")]
+fn report_full_heap(rt: &Rt, error: &Error) {
+    let Some(error) = error.downcast_ref::<vela::RunError>() else { return };
+    if matches!(error.inner(), vela::RunError::HeapLimit)
+        && let Some((heap, limit)) = rt.heap_statistics()
+    {
+        let frame = |frame: &vela::StackFrame| format!("at {} ({}:{}:{})", frame.function, frame.file, frame.line, frame.column);
+        vela_node::report::out_of_memory(heap, limit, error.frames().iter().map(frame).collect());
+    }
 }
 
 /// Reports what ended a run whose 'exit' left `code`. Node only warns of a module still
@@ -754,6 +776,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         return repl::run(style, &(direct.runtime.require, direct.runtime.import));
     };
 
+    let heap = direct.runtime.heap();
     // `--import` is for the test files, not the runner. Without processes of their own they
     // load it, and what `--require` names, once the root test exists (`run()` does it).
     #[cfg(feature = "node")]
@@ -767,7 +790,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     #[cfg(not(feature = "node"))]
     let (require, import) = (direct.runtime.require, direct.runtime.import);
     let mut rt = Rt::new();
-    rt.set_limits(runtime_limits(direct.runtime.max_old_space_size, None));
+    rt.set_limits(runtime_limits(heap, None));
     let mut lints = LintConfig::new();
     lints.set(Selector::Group(vela::lint::Group::All), Level::Allow);
     rt.set_lints(lints);
@@ -824,7 +847,12 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
                 argv.extend(script_args);
                 vela_node::set_argv(argv);
             }
-            match rt.run_compiled(compiled) {
+            let ran = rt.run_compiled(compiled);
+            #[cfg(feature = "node")]
+            if let Err(error) = &ran {
+                report_full_heap(&rt, error);
+            }
+            match ran {
                 Ok(_) => Ok(rt.exit_code().unwrap_or(0)),
                 Err(error) if error.downcast_ref::<vela::RunError>().and_then(vela::RunError::exit_code).is_none() => {
                     if let Some(code) = rt.exit_code() {
@@ -982,7 +1010,7 @@ fn run(
                 vela_node::set_exec_argv(run_exec_argv(invocation), None);
                 enable_permissions(&runtime.flags, &runtime.require, Some(&compile.file.display().to_string()));
             }
-            heap_size = runtime.max_old_space_size;
+            heap_size = runtime.heap();
             preloads = (runtime.require, runtime.import);
             (compile, Action::Run(args))
         }
@@ -1062,7 +1090,12 @@ fn run(
                 std::path::absolute(&compile.file).unwrap_or_else(|_| compile.file.clone()).display().to_string(),
             ].into_iter().chain(args).collect());
             let print_value = !compiled.entry_commonjs;
-            match rt.run_compiled(compiled) {
+            let ran = rt.run_compiled(compiled);
+            #[cfg(feature = "node")]
+            if let Err(error) = &ran {
+                report_full_heap(&rt, error);
+            }
+            match ran {
                 Ok(result) if print_value => print_result(result),
                 Ok(_) => {}
                 // A throw nothing caught, after Node's 'exit': with the code it left.

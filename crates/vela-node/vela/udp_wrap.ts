@@ -34,6 +34,7 @@ import {
   setTTL,
   sockname,
   sourceMembership,
+  tell,
   writable,
   open as openSocket,
 } from 'vela:node/dgram';
@@ -154,10 +155,17 @@ class UDP {
 
   ref(): void {
     this.#keep.ref();
+    this.#tell();
   }
 
   unref(): void {
     this.#keep.unref();
+    this.#tell();
+  }
+
+  /** For a report (`process.report`), which the host makes. */
+  #tell(): void {
+    tell(this.#id, !this.#keep.hasRef(), this.#queuedBytes, this.#queue.length);
   }
 
   hasRef(): boolean {
@@ -217,6 +225,7 @@ class UDP {
     }
     ArrayPrototypePush(this.#queue, { req, bytes, v6, host, port: to });
     this.#queuedBytes += bytes.length;
+    this.#tell();
     if (this.#queue.length === 1) this.#flush();
     return 0;
   }
@@ -232,6 +241,7 @@ class UDP {
         }
         ArrayPrototypeShift(this.#queue);
         this.#queuedBytes -= bytes.length;
+        this.#tell();
         this.#sent(req, sent);
       }
     });
