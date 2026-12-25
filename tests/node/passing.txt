@@ -721,6 +721,7 @@ test/parallel/test-errors-systemerror-stackTraceLimit-deleted.js
 test/parallel/test-errors-systemerror-stackTraceLimit-has-only-a-getter.js
 test/parallel/test-errors-systemerror-stackTraceLimit-not-writable.js
 test/parallel/test-errors-systemerror.js
+test/parallel/test-eval-strict-referenceerror.js
 test/parallel/test-eval.js
 test/parallel/test-event-capture-rejections.js
 test/parallel/test-event-emitter-add-listeners.js
@@ -2003,6 +2004,7 @@ test/parallel/test-net-better-error-messages-listen-path.js
 test/parallel/test-net-better-error-messages-listen.js
 test/parallel/test-net-better-error-messages-path.js
 test/parallel/test-net-better-error-messages-port-hostname.js
+test/parallel/test-net-binary.js
 test/parallel/test-net-bind-twice.js
 test/parallel/test-net-blocklist.js
 test/parallel/test-net-boundsocket.js
