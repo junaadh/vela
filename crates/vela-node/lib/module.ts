@@ -27,12 +27,12 @@ const publicBuiltinIds: string[] = [
   'perf_hooks', 'process', 'punycode', 'querystring', 'readline', 'readline/promises',
   'repl', 'sea', 'stream', 'stream/consumers', 'stream/iter', 'stream/promises', 'stream/web',
   'string_decoder', 'sys', 'test', 'test/reporters', 'timers', 'timers/promises', 'tls',
-  'trace_events', 'tty', 'url', 'util', 'util/types', 'v8', 'vm', 'wasi', 'worker_threads',
+  'trace_events', 'tty', 'url', 'util', 'util/types', 'v8', 'vfs', 'vm', 'wasi', 'worker_threads',
   'zlib', 'zlib/iter',
 ].filter((id) => !BuiltinModule.isWithheld(id));
 
 // The ones only `node:` names (realm.js's `schemelessBlockList`, less those behind a flag).
-const schemeOnlyIds = new SafeSet(['sea', 'test', 'test/reporters']);
+const schemeOnlyIds = new SafeSet(['sea', 'test', 'test/reporters', 'vfs']);
 
 const canBeRequiredByUsersList = new SafeSet(publicBuiltinIds);
 const canBeRequiredByUsersWithoutSchemeList = new SafeSet(

@@ -70,6 +70,8 @@ const {
   globalThis,
 } = primordials;
 
+import type { VfsHandlers } from 'node:internal/vfs/setup';
+
 const { isBuffer: BufferIsBuffer } = Buffer;
 const {
   ERR_FS_EISDIR,
@@ -1465,6 +1467,12 @@ const utils = {
   warnOnNonPortableTemplate,
 };
 
+// Node's VFS hooks: set by internal/vfs/setup while anything is mounted.
+const vfsState: { __proto__: null; handlers: VfsHandlers | null } = { __proto__: null, handlers: null };
+function setVfsHandlers(handlers: VfsHandlers | null): void {
+  vfsState.handlers = handlers;
+}
+
 export default utils;
 export { utils as 'module.exports' };
 export type {
@@ -1475,6 +1483,8 @@ export type {
   TemporalInstant,
 };
 export {
+  setVfsHandlers,
+  vfsState,
   collectRecursiveReaddirResult,
   recursiveReaddirContext,
   constants,

@@ -15,7 +15,7 @@ pub use vela_host::{
 };
 pub use vela_vm::{BigInt, Fault, Limits, Program, RunError, StackFrame, Stats, Vm};
 
-pub use vela_front::{ENTRY, LoaderConfig, Options, TargetConfig, lint};
+pub use vela_front::{ENTRY, Gates, LoaderConfig, Options, TargetConfig, lint};
 pub use vela_vm::Value;
 
 pub mod diagnostic;

@@ -35,7 +35,7 @@ use constant::Constant;
 use vela_ir::*;
 
 pub use lint::{Diagnostic, Level, LintConfig};
-pub use packages::{Files, LoaderConfig};
+pub use packages::{Files, Gates, LoaderConfig};
 pub use sources::Origin;
 
 /// Why Node refuses an `import()`.
@@ -2349,7 +2349,7 @@ impl Library {
         let prelude = Prelude::shared()?;
         // Always with what a flag gives, which the loader withholds from programs: it is
         // compiled again for some, and its globals must have the same numbers.
-        let loader = &LoaderConfig { stream_iter: true, ..loader.clone() };
+        let loader = &LoaderConfig { gates: packages::Gates::ALL, ..loader.clone() };
         let mut compiler = Compiler {
             options,
             loader,

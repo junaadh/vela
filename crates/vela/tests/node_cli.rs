@@ -1246,6 +1246,20 @@ fn iterable_streams_are_nodes() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/stream_iter.txt"), "{output:?}");
 }
 
+/// `node:vfs` with its flag: a mounted file system through `node:fs`. The expected output is Node's.
+#[test]
+fn a_virtual_file_system_is_nodes() {
+    let args = ["--experimental-vfs", "--no-warnings", "tests/fixtures/vfs.cjs"];
+    let output = vela().args(args).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/vfs.txt"), "{output:?}");
+}
+
+/// Without its flag there is no `node:vfs`. The expected output is Node's.
+#[test]
+fn a_virtual_file_system_needs_its_flag() {
+    fixture_agrees("vfs_withheld", include_str!("fixtures/vfs_withheld.txt"));
+}
+
 /// `node:zlib/iter`, and what zstd says of a `pledgedSrcSize`. The expected output is Node's.
 #[test]
 fn iterable_compression_is_nodes() {

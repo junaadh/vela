@@ -566,7 +566,7 @@ impl EvalLoader {
         own.on_load = loader.on_load;
         own.conditions.clone_from(&loader.conditions);
         own.expose_internals = loader.expose_internals;
-        own.stream_iter = loader.stream_iter;
+        own.gates = loader.gates;
         own.no_addons = loader.no_addons;
         own.preserve_symlinks = loader.preserve_symlinks;
         self.files = packages::Files::default();

@@ -20,8 +20,24 @@ const UV_ETIMEDOUT = isDarwin ? -60 : -110;
 const UV_ECANCELED = isDarwin ? -89 : -125;
 const UV_EPROTO = isDarwin ? -100 : -71;
 const UV_EOF = -4095;
+const UV_EBUSY = -16;
+const UV_EEXIST = -17;
+const UV_EXDEV = -18;
+const UV_ENOTDIR = -20;
+const UV_EISDIR = -21;
+const UV_EROFS = -30;
+const UV_ENOTEMPTY = isDarwin ? -66 : -39;
+const UV_ELOOP = isDarwin ? -62 : -40;
 
 export {
+  UV_EBUSY,
+  UV_EEXIST,
+  UV_EXDEV,
+  UV_ENOTDIR,
+  UV_EISDIR,
+  UV_EROFS,
+  UV_ENOTEMPTY,
+  UV_ELOOP,
   UV_ENOENT,
   UV_ESRCH,
   UV_EACCES,

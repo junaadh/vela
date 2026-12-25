@@ -24,8 +24,8 @@ pub struct LoaderConfig {
     pub import: Vec<String>,
     /// Allow application imports of Node internal modules.
     pub expose_internals: bool,
-    /// `--experimental-stream-iter`: the built-ins of [`STREAM_ITER`] are there.
-    pub stream_iter: bool,
+    /// The flags given that have built-ins of their own ([`GATED`]).
+    pub gates: Gates,
     /// `--conditions`: more conditions `exports` and `imports` match.
     pub conditions: Vec<String>,
     /// `--no-addons`: `node-addons` is not a condition they match.
@@ -57,7 +57,7 @@ static DEFAULT_LOADER: LoaderConfig = LoaderConfig {
     require: Vec::new(),
     import: Vec::new(),
     expose_internals: false,
-    stream_iter: false,
+    gates: Gates(0),
     conditions: Vec::new(),
     no_addons: false,
     preserve_symlinks: false,
@@ -288,13 +288,37 @@ pub(crate) const BUILTINS: &[&str] = &[
     "zlib",
 ];
 
-/// Node's built-ins that are ones only with `--experimental-stream-iter`.
-const STREAM_ITER: &[&str] = &["stream/iter", "zlib/iter"];
+/// The flags some built-ins are ones only with, as a set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Gates(u8);
+
+impl Gates {
+    /// `--experimental-stream-iter`.
+    pub const STREAM_ITER: Self = Self(1);
+    /// `--experimental-vfs`.
+    pub const VFS: Self = Self(2);
+    pub(crate) const ALL: Self = Self(u8::MAX);
+
+    /// These, with `gate` too when its flag was `given`.
+    #[must_use]
+    pub const fn with(self, gate: Self, given: bool) -> Self {
+        if given { Self(self.0 | gate.0) } else { self }
+    }
+
+    const fn has(self, gate: Self) -> bool {
+        self.0 & gate.0 != 0
+    }
+}
+
+/// Node's built-ins behind a flag: the name, the flag, and whether the bare name is the
+/// built-in too (`node:vfs` has the `node:` prefix only, as `node:test`).
+const GATED: &[(&str, Gates, bool)] =
+    &[("stream/iter", Gates::STREAM_ITER, true), ("vfs", Gates::VFS, false), ("zlib/iter", Gates::STREAM_ITER, true)];
 
 impl LoaderConfig {
     /// Whether a built-in, one behind a flag only with it, has the bare name `name`.
     pub(crate) fn has_builtin(&self, name: &str) -> bool {
-        BUILTINS.contains(&name) || self.stream_iter && STREAM_ITER.contains(&name)
+        BUILTINS.contains(&name) || GATED.iter().any(|&(gated, gate, bare)| bare && gated == name && self.gates.has(gate))
     }
 
     /// As [`is_builtin`], with the ones behind a flag.
@@ -302,9 +326,11 @@ impl LoaderConfig {
         specifier.starts_with("node:") || self.has_builtin(specifier)
     }
 
-    /// `node:stream/iter` or `node:zlib/iter` without the flag: as if there were no such built-in.
+    /// A built-in behind a flag, asked for without it: as if there were no such built-in.
     pub(crate) fn withholds(&self, specifier: &str) -> bool {
-        !self.stream_iter && specifier.strip_prefix("node:").is_some_and(|name| STREAM_ITER.contains(&name))
+        specifier
+            .strip_prefix("node:")
+            .is_some_and(|name| GATED.iter().any(|&(gated, gate, _)| gated == name && !self.gates.has(gate)))
     }
 }
 

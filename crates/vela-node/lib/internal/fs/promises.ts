@@ -6,6 +6,7 @@
 // transfer hooks (`internal/worker/js_transferable`). What FileHandle has with
 // `--experimental-stream-iter` is in `internal/fs/iter`. Recursive readdir walks directory by directory, as in lib/fs.ts.
 
+import type { VfsOptions } from 'node:internal/vfs/types';
 import binding, { type FileHandle as FileHandleBinding } from 'vela:node/fs_binding';
 import { Buffer } from 'node:buffer';
 import EventEmitter from 'node:events';
@@ -22,6 +23,7 @@ import {
   constants as fsUtilsConstants,
   collectRecursiveReaddirResult,
   recursiveReaddirContext,
+  vfsState,
   copyObject,
   getDirents,
   getOptions,
@@ -929,6 +931,11 @@ async function readFileHandle(
 // All of the functions are defined as async in order to ensure that errors
 // thrown cause promise rejections rather than being thrown synchronously.
 async function access(path: PathLike, mode = F_OK): Promise<void> {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.access(path, mode);
+    if (promise !== undefined) { await promise; return; }
+  }
   return await PromisePrototypeThen(
     binding.access(getValidatedPath(path), mode, kUsePromises),
     undefined,
@@ -944,6 +951,11 @@ async function cp(src: PathLike, dest: PathLike, options?: Partial<CpOptions>): 
 }
 
 async function copyFile(src: PathLike, dest: PathLike, mode = 0): Promise<void> {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.copyFile(src, dest, mode);
+    if (promise !== undefined) { await promise; return; }
+  }
   return await PromisePrototypeThen(
     binding.copyFile(
       getValidatedPath(src, 'src'),
@@ -957,6 +969,11 @@ async function copyFile(src: PathLike, dest: PathLike, mode = 0): Promise<void> 
 }
 
 async function open(path: PathLike, flags?: OpenMode, mode?: OpenMode): Promise<FileHandle> {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.promisesOpen(path, flags as string | number, mode as number);
+    if (result !== undefined) return result;
+  }
   const validatedPath = getValidatedPath(path);
   const flagsNumber = stringToFlags(flags);
   const parsedMode = parseFileMode(mode, 'mode', 0o666);
@@ -1134,6 +1151,11 @@ async function writev(
 }
 
 async function rename(oldPath: PathLike, newPath: PathLike): Promise<void> {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.rename(oldPath, newPath);
+    if (promise !== undefined) { await promise; return; }
+  }
   const from = getValidatedPath(oldPath, 'oldPath');
   const to = getValidatedPath(newPath, 'newPath');
   return await PromisePrototypeThen(
@@ -1144,6 +1166,11 @@ async function rename(oldPath: PathLike, newPath: PathLike): Promise<void> {
 }
 
 async function truncate(path: PathLike, len = 0): Promise<void> {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.truncate(path, len);
+    if (promise !== undefined) { await promise; return; }
+  }
   const fd = await open(path, 'r+');
   return handleFdClose(ftruncate(fd, len), fd.close);
 }
@@ -1159,12 +1186,22 @@ async function ftruncate(handle: FileHandle, len = 0): Promise<void> {
 }
 
 async function rm(path: PathLike, options?: Partial<RmOptions>): Promise<void> {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.rm(path, options);
+    if (promise !== undefined) { await promise; return; }
+  }
   const validatedPath = getValidatedPath(path);
   const validatedOptions = await validateRmOptionsPromise(validatedPath, options, false);
   return lazyRimRaf()(validatedPath, validatedOptions);
 }
 
 async function rmdir(path: PathLike, options?: { recursive?: unknown; maxRetries?: number; retryDelay?: number }): Promise<void> {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.rmdir(path);
+    if (promise !== undefined) { await promise; return; }
+  }
   const validatedPath = getValidatedPath(path);
 
   if (options?.recursive !== undefined) {
@@ -1201,6 +1238,11 @@ async function fsync(handle: FileHandle): Promise<void> {
 }
 
 async function mkdir(path: PathLike, options?: MkdirOptions | OpenMode): Promise<string | undefined> {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.mkdir(path, options as VfsOptions);
+    if (promise !== undefined) return (await promise).result as string | undefined;
+  }
   let opts: MkdirOptions;
   if (typeof options === 'number' || typeof options === 'string') {
     opts = { mode: options };
@@ -1249,6 +1291,11 @@ async function readdir(
 ): Promise<(Dirent | DirentName)[]> {
   const opts: ReaddirOptions = copyObject(getOptions<ReaddirOptions>(options));
   const validatedPath = getValidatedPath(path);
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.readdir(validatedPath, opts as VfsOptions);
+    if (promise !== undefined) return await promise;
+  }
 
   if (opts.recursive) {
     return readdirRecursive(validatedPath, opts);
@@ -1269,6 +1316,11 @@ async function readdir(
 }
 
 async function readlink(path: PathLike, options?: BaseOptions | Encoding): Promise<string | Buffer> {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.readlink(path, options as VfsOptions);
+    if (promise !== undefined) return await promise;
+  }
   const opts = getOptions(options);
   const validatedPath = getValidatedPath(path, 'oldPath');
   return await PromisePrototypeThen(
@@ -1279,6 +1331,11 @@ async function readlink(path: PathLike, options?: BaseOptions | Encoding): Promi
 }
 
 async function symlink(target: PathLike, path: PathLike, type?: string | null): Promise<void> {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.symlink(target, path, type as string);
+    if (promise !== undefined) { await promise; return; }
+  }
   validateOneOf(type, 'type', ['dir', 'file', 'junction', null, undefined]);
   if (isWindows && type == null) {
     try {
@@ -1330,6 +1387,11 @@ async function lstat(
   const { signal } = options;
   if (signal !== undefined) validateAbortSignal(signal, 'options.signal');
   checkAborted(signal);
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.lstat(path, options);
+    if (promise !== undefined) return await promise;
+  }
   const validatedPath = getValidatedPath(path);
   const result = await raceWithSignal(
     PromisePrototypeThen(
@@ -1350,6 +1412,11 @@ async function stat(
   const { signal } = options;
   if (signal !== undefined) validateAbortSignal(signal, 'options.signal');
   checkAborted(signal);
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.stat(path, options);
+    if (promise !== undefined) return await promise;
+  }
   const result = await raceWithSignal(
     PromisePrototypeThen(
       binding.stat(getValidatedPath(path), options.bigint, kUsePromises, options.throwIfNoEntry),
@@ -1369,6 +1436,11 @@ async function statfs(
   path: PathLike,
   options: StatOptions = { __proto__: null, bigint: false },
 ): Promise<StatFs<number | bigint>> {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.statfs(path, options);
+    if (result !== undefined) return result as object as StatFs;
+  }
   const result = await PromisePrototypeThen(
     binding.statfs(getValidatedPath(path), options.bigint, kUsePromises),
     undefined,
@@ -1378,6 +1450,11 @@ async function statfs(
 }
 
 async function link(existingPath: PathLike, newPath: PathLike): Promise<void> {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.link(existingPath, newPath);
+    if (promise !== undefined) { await promise; return; }
+  }
   const from = getValidatedPath(existingPath, 'existingPath');
   const to = getValidatedPath(newPath, 'newPath');
   return await PromisePrototypeThen(
@@ -1388,6 +1465,11 @@ async function link(existingPath: PathLike, newPath: PathLike): Promise<void> {
 }
 
 async function unlink(path: PathLike): Promise<void> {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.unlink(path);
+    if (promise !== undefined) { await promise; return; }
+  }
   return await PromisePrototypeThen(
     binding.unlink(getValidatedPath(path), kUsePromises),
     undefined,
@@ -1407,6 +1489,11 @@ async function fchmod(handle: FileHandle, mode: OpenMode): Promise<void> {
 async function chmod(path: PathLike, mode: OpenMode): Promise<void> {
   const validatedPath = getValidatedPath(path);
   const parsedMode = parseFileMode(mode, 'mode');
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.chmod(validatedPath, parsedMode);
+    if (promise !== undefined) { await promise; return; }
+  }
   return await PromisePrototypeThen(
     binding.chmod(validatedPath, parsedMode, kUsePromises),
     undefined,
@@ -1415,6 +1502,11 @@ async function chmod(path: PathLike, mode: OpenMode): Promise<void> {
 }
 
 async function lchmod(path: PathLike, mode: OpenMode): Promise<void> {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.lchmod(path, mode as number);
+    if (promise !== undefined) { await promise; return; }
+  }
   if (O_SYMLINK === undefined)
     throw new ERR_METHOD_NOT_IMPLEMENTED('lchmod()');
 
@@ -1423,6 +1515,11 @@ async function lchmod(path: PathLike, mode: OpenMode): Promise<void> {
 }
 
 async function lchown(path: PathLike, uid: number, gid: number): Promise<void> {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.lchown(path, uid, gid);
+    if (promise !== undefined) { await promise; return; }
+  }
   const validatedPath = getValidatedPath(path);
   validateInteger(uid, 'uid', -1, kMaxUserId);
   validateInteger(gid, 'gid', -1, kMaxUserId);
@@ -1444,6 +1541,11 @@ async function fchown(handle: FileHandle, uid: number, gid: number): Promise<voi
 }
 
 async function chown(path: PathLike, uid: number, gid: number): Promise<void> {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.chown(path, uid, gid);
+    if (promise !== undefined) { await promise; return; }
+  }
   const validatedPath = getValidatedPath(path);
   validateInteger(uid, 'uid', -1, kMaxUserId);
   validateInteger(gid, 'gid', -1, kMaxUserId);
@@ -1458,6 +1560,11 @@ async function utimes(path: PathLike, atime: TimeLike, mtime: TimeLike): Promise
   const validatedPath = getValidatedPath(path);
   const a = toUnixTimestamp(atime);
   const m = toUnixTimestamp(mtime);
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.utimes(validatedPath, a, m);
+    if (promise !== undefined) { await promise; return; }
+  }
   return await PromisePrototypeThen(
     binding.utimes(validatedPath, a, m, kUsePromises),
     undefined,
@@ -1479,6 +1586,11 @@ async function lutimes(path: PathLike, atime: TimeLike, mtime: TimeLike): Promis
   const validatedPath = getValidatedPath(path);
   const a = toUnixTimestamp(atime);
   const m = toUnixTimestamp(mtime);
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.lutimes(validatedPath, a, m);
+    if (promise !== undefined) { await promise; return; }
+  }
   return await PromisePrototypeThen(
     binding.lutimes(validatedPath, a, m, kUsePromises),
     undefined,
@@ -1487,6 +1599,11 @@ async function lutimes(path: PathLike, atime: TimeLike, mtime: TimeLike): Promis
 }
 
 async function realpath(path: PathLike, options?: BaseOptions | Encoding): Promise<string | Buffer> {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.realpath(path, options as VfsOptions);
+    if (promise !== undefined) return await promise;
+  }
   const opts = getOptions(options);
   return await PromisePrototypeThen(
     binding.realpath(getValidatedPath(path), opts.encoding, kUsePromises),
@@ -1496,6 +1613,11 @@ async function realpath(path: PathLike, options?: BaseOptions | Encoding): Promi
 }
 
 async function mkdtemp(prefix: PathLike, options?: BaseOptions | Encoding): Promise<string | Buffer> {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.mkdtemp(prefix, options as VfsOptions);
+    if (promise !== undefined) return await promise;
+  }
   const opts = getOptions(options);
   const validatedPrefix = getValidatedPath(prefix, 'prefix');
   warnOnNonPortableTemplate(validatedPrefix);
@@ -1559,6 +1681,12 @@ async function writeFile(
   parseFileMode(opts.mode, 'mode', 0o666);
 
   const flag = opts.flag || 'w';
+  const h = vfsState.handlers;
+  if (h !== null) {
+    checkAborted(opts.signal);
+    const promise = h.writeFile(path as PathLike, data as string | Uint8Array, opts as VfsOptions);
+    if (promise !== undefined) { await promise; return; }
+  }
 
   let payload: ArrayBufferView | Iterable<string | ArrayBufferView> | AsyncIterable<string | ArrayBufferView>;
   if (!isArrayBufferView(data) && !isCustomIterable(data)) {
@@ -1623,6 +1751,12 @@ async function appendFile(
 ): Promise<void> {
   let opts: FileIOOptions = getOptions(options, { encoding: 'utf8', mode: 0o666, flag: 'a' });
   parseFileMode(opts.mode, 'mode', 0o666);
+  const h = vfsState.handlers;
+  if (h !== null) {
+    checkAborted(opts.signal);
+    const promise = h.appendFile(path as PathLike, data as string | Uint8Array, opts as VfsOptions);
+    if (promise !== undefined) { await promise; return; }
+  }
 
   opts = copyObject(opts);
   opts.flag ||= 'a';
@@ -1633,6 +1767,12 @@ async function readFile(
   path: PathLike | FileHandle,
   options?: FileIOOptions | Encoding,
 ): Promise<string | Buffer | ArrayBufferView> {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    checkAborted((options as FileIOOptions | undefined)?.signal);
+    const result = h.readFile(path as PathLike, options as VfsOptions);
+    if (result !== undefined) return result;
+  }
   const opts: FileIOOptions = getOptions(options, { flag: 'r' });
   validateReadFileBufferOptions(opts);
   const flag = opts.flag || 'r';
@@ -1681,6 +1821,14 @@ function readFileInOneRoundTrip(
 }
 
 async function* _watch(filename: PathLike, options: WatchOptions = kEmptyObject): AsyncGenerator<unknown> {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.promisesWatch(filename, options);
+    if (result !== undefined) {
+      yield* result;
+      return;
+    }
+  }
   validateObject(options, 'options');
 
   if (options.recursive != null) {

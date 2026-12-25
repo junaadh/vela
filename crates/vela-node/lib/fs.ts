@@ -21,9 +21,8 @@
 // Ported from Node.js v26.12.1, lib/fs.js (MIT: see crates/vela-node/LICENSE).
 // The code is Node's; Vela's changes are types, ES module imports and exports, and
 // Vela's `internalBinding('fs')` (vela/fs_binding.ts), whose sync calls throw
-// Node's UVException themselves (so `writeSync` passes no `ctx`). Left out: Node 26's
-// VFS hooks (`vfsState.handlers`, set only under `--experimental-vfs`; Vela has no flags,
-// so they are always null) and the permission model's branches (`permission.isEnabled()`
+// Node's UVException themselves (so `writeSync` passes no `ctx`). Node 26's VFS
+// hooks (`vfsState.handlers`) are null until something is mounted. Left out: the permission model's branches (`permission.isEnabled()`
 // is always false in Vela). The binding has no native recursive readdir, so a recursive
 // readdir walks directory by directory, as Node's does under the permission model. Its
 // `rmSync` gives back what failed (-1: a directory without `recursive`; else an errno),
@@ -51,6 +50,7 @@ const {
   SymbolDispose,
 } = primordials;
 
+import type { VfsOptions } from 'node:internal/vfs/types';
 import binding from 'vela:node/fs_binding';
 import pathModule from 'node:path';
 import { isArrayBufferView } from 'node:internal/util/types';
@@ -78,6 +78,7 @@ import {
 } from 'node:internal/util';
 import {
   constants as fsUtilsConstants,
+  vfsState,
   collectRecursiveReaddirResult,
   recursiveReaddirContext,
   copyObject,
@@ -414,6 +415,21 @@ function isFileType(stats: StatValues, fileType: number): boolean {
   return (mode & S_IFMT) === fileType;
 }
 
+/** Routes what a VFS handler promises to an error-first callback; false when it is not the VFS's. */
+function vfsResult(promise: Promise<unknown> | undefined, callback: object | undefined): boolean {
+  if (promise === undefined) return false;
+  const done = callback as (err: unknown, result?: unknown) => void;
+  PromisePrototypeThen(promise, (result: unknown) => done(null, result), done);
+  return true;
+}
+
+function vfsVoid(promise: Promise<unknown> | undefined, callback: object | undefined): boolean {
+  if (promise === undefined) return false;
+  const done = callback as (err: unknown) => void;
+  PromisePrototypeThen(promise, () => done(null), done);
+  return true;
+}
+
 /**
  * Tests a user's permissions for the file or directory
  * specified by `path`.
@@ -427,6 +443,8 @@ function access(path: PathLike, mode: number | NoParamCallback | undefined, call
     callback = mode;
     mode = F_OK;
   }
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.access(path, mode), callback)) return;
 
   path = getValidatedPath(path);
   callback = makeCallback(callback);
@@ -444,6 +462,11 @@ function access(path: PathLike, mode: number | NoParamCallback | undefined, call
  * @returns {void}
  */
 function accessSync(path: PathLike, mode?: number): void {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.accessSync(path, mode);
+    if (result !== undefined) return;
+  }
   binding.access(getValidatedPath(path), mode ?? F_OK);
 }
 
@@ -455,6 +478,14 @@ function accessSync(path: PathLike, mode?: number): void {
  */
 function exists(path: PathLike, callback: (exists: boolean) => void): void {
   validateFunction(callback, 'cb');
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.existsSync(path);
+    if (result !== undefined) {
+      process.nextTick(callback, result);
+      return;
+    }
+  }
 
   function suppressedCallback(err: ErrnoException | null): void {
     callback(!err);
@@ -481,6 +512,11 @@ let showExistsDeprecation = true;
  * @returns {boolean}
  */
 function existsSync(path: PathLike): boolean {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.existsSync(path);
+    if (result !== undefined) return result;
+  }
   try {
     path = getValidatedPath(path);
   } catch (err) {
@@ -588,6 +624,12 @@ function readFile(path: PathLike | number, options: ReadFileOptions | string | n
                   callback?: ReadFileCallback): void {
   callback ||= typeof options === 'function' ? options : undefined;
   validateFunction(callback, 'cb');
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const opts = typeof options === 'function' ? undefined : options;
+    if (checkAborted((opts as { signal?: AbortSignal } | undefined)?.signal, callback)) return;
+    if (vfsResult(h.readFile(path as PathLike, opts as VfsOptions), callback)) return;
+  }
 
 
   options = getOptions<ReadFileOptions>(options, { flag: 'r' });
@@ -767,6 +809,11 @@ function tryReadSyncWithUserBuffer(fd: number, isUserFd: boolean, buffer: Buffer
 function readFileSync(path: PathLike | number, options: 'utf8' | 'utf-8'): string;
 function readFileSync(path: PathLike | number, options?: ReadFileOptions | string | null): string | Buffer;
 function readFileSync(path: PathLike | number, options?: ReadFileOptions | string | null): string | Buffer {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.readFileSync(path as PathLike, options as VfsOptions);
+    if (result !== undefined) return result as string | Buffer;
+  }
   options = getOptions(options, { flag: 'r' });
   validateReadFileBufferOptions(options);
   const hasUserBuffer = options.buffer !== undefined;
@@ -868,6 +915,8 @@ function defaultCloseCallback(err: ErrnoException | null): void {
 function close(fd: number, callback: NoParamCallback = defaultCloseCallback): void {
   if (callback !== defaultCloseCallback)
     callback = makeCallback(callback);
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.close(fd), callback)) return;
 
 
   const req = new FSReqCallback<void>();
@@ -881,6 +930,11 @@ function close(fd: number, callback: NoParamCallback = defaultCloseCallback): vo
  * @returns {void}
  */
 function closeSync(fd: number): void {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.closeSync(fd);
+    if (result !== undefined) return;
+  }
   binding.close(fd);
 }
 
@@ -909,6 +963,8 @@ function open(path: PathLike, flags: OpenMode | ValueCallback<number>, mode?: Mo
   }
 
   const flagsNumber = stringToFlags(flags);
+  const h = vfsState.handlers;
+  if (h !== null && vfsResult(h.open(path, flagsNumber, mode), callback)) return;
 
 
   path = getValidatedPath(path);
@@ -928,11 +984,14 @@ function open(path: PathLike, flags: OpenMode | ValueCallback<number>, mode?: Mo
  * @returns {number}
  */
 function openSync(path: PathLike, flags?: OpenMode, mode?: Mode | null): number {
-  return binding.open(
-    getValidatedPath(path),
-    stringToFlags(flags),
-    parseFileMode(mode, 'mode', 0o666),
-  );
+  const numericFlags = stringToFlags(flags);
+  const fileMode = parseFileMode(mode, 'mode', 0o666);
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.openSync(path, numericFlags, fileMode);
+    if (result !== undefined) return result;
+  }
+  return binding.open(getValidatedPath(path), numericFlags, fileMode);
 }
 
 /**
@@ -946,6 +1005,11 @@ function openAsBlob(path: PathLike, options: OpenAsBlobOptions = kEmptyObject): 
   validateObject(options, 'options');
   const { type = '' } = options;
   validateString(type, 'options.type');
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.openAsBlob(path, options);
+    if (result !== undefined) return PromiseResolve(result);
+  }
 
 
   // The underlying implementation here returns the Blob synchronously for now.
@@ -968,6 +1032,11 @@ function openAsBlobSync(path: PathLike, options: OpenAsBlobOptions = kEmptyObjec
   const { type = '' } = options;
   validateString(type, 'options.type');
   const validated = getValidatedPath(path);
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.openAsBlobSync(validated, options);
+    if (result !== undefined) return result as object;
+  }
 
 
   const { createBlobFromFilePath } = require('node:internal/blob') as InternalBlob;
@@ -1068,6 +1137,15 @@ function read(fd: number, buffer?: unknown, offsetOrOptions?: unknown, length?: 
   }
 
   validateOffsetLengthRead(off, len, buffer.byteLength);
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.read(fd, buffer as Buffer, off as number, len as number, pos as number | null);
+    if (promise !== undefined) {
+      const settle = callback as (err: unknown, count?: number, data?: unknown) => void;
+      PromisePrototypeThen(promise, (count: number) => settle(null, count, buffer), settle);
+      return;
+    }
+  }
 
 
   function wrapper(err: ErrnoException | null, bytesRead: number): void {
@@ -1145,6 +1223,11 @@ function readSync(fd: number, buffer: ArrayBufferView, offsetOrOptions?: number 
   }
 
   validateOffsetLengthRead(off, len, buffer.byteLength);
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.readSync(fd, buffer as Buffer, off as number, len as number, pos as number | null);
+    if (result !== undefined) return result;
+  }
 
 
   return binding.read(fd, buffer, off, len, pos);
@@ -1177,6 +1260,15 @@ function readv(fd: number, buffers: ArrayBufferView[], position: number | null |
 
   if (typeof position !== 'number')
     position = null;
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.readv(fd, buffers as Uint8Array[], position as number | null);
+    if (promise !== undefined) {
+      const settle = callback as (err: unknown, count?: number, data?: unknown) => void;
+      PromisePrototypeThen(promise, (count: number) => settle(null, count, buffers), settle);
+      return;
+    }
+  }
 
 
   const req = new FSReqCallback<number>();
@@ -1202,6 +1294,11 @@ function readvSync(fd: number, buffers: ArrayBufferView[], position?: number | n
 
   if (typeof position !== 'number')
     position = null;
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.readvSync(fd, buffers as Uint8Array[], position as number | null);
+    if (result !== undefined) return result;
+  }
 
 
   return binding.readBuffers(fd, buffers, position);
@@ -1258,6 +1355,15 @@ function write(fd: number, buffer: unknown, offsetOrOptions?: unknown, length?: 
     const len = typeof length !== 'number' ? buffer.byteLength - off : length;
     const pos = typeof position !== 'number' ? null : position;
     validateOffsetLengthWrite(off, len, buffer.byteLength);
+    const h = vfsState.handlers;
+    if (h !== null) {
+      const promise = h.write(fd, buffer as Buffer, off as number, len as number, pos as number | null);
+      if (promise !== undefined) {
+        PromisePrototypeThen(promise,
+                             (count: number) => (done as (err: unknown, count: number, data: unknown) => void)(null, count, buffer), done as (err: unknown) => void);
+        return;
+      }
+    }
 
 
     const req = new FSReqCallback<number>();
@@ -1283,6 +1389,17 @@ function write(fd: number, buffer: unknown, offsetOrOptions?: unknown, length?: 
   callback = position;
   validateFunction(callback, 'cb');
   done = callback;
+
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const bufAsBuffer = Buffer.from(str, length as string);
+    const promise = h.write(fd, bufAsBuffer as Buffer, 0 as number, bufAsBuffer.length, offset as number | null);
+    if (promise !== undefined) {
+      const settle = done as (err: unknown, count?: number, data?: unknown) => void;
+      PromisePrototypeThen(promise, (count: number) => settle(null, count, buffer), settle);
+      return;
+    }
+  }
 
 
   const req = new FSReqCallback<number>();
@@ -1335,6 +1452,11 @@ function writeSync(fd: number, buffer: ArrayBufferView | string, offsetOrOptions
     }
     const len = typeof length !== 'number' ? buffer.byteLength - off : length;
     validateOffsetLengthWrite(off, len, buffer.byteLength);
+    const h = vfsState.handlers;
+    if (h !== null) {
+      const vfsResult = h.writeSync(fd, buffer as Buffer, off as number, len as number, position as number | null);
+      if (vfsResult !== undefined) return vfsResult;
+    }
 
 
     // Vela: the binding throws Node's UVException itself; there is no `ctx` to read.
@@ -1345,6 +1467,12 @@ function writeSync(fd: number, buffer: ArrayBufferView | string, offsetOrOptions
 
     if (offset === undefined)
       offset = null;
+    const h = vfsState.handlers;
+    if (h !== null) {
+      const bufAsBuffer = Buffer.from(buffer as string, length as string);
+      const vfsResult = h.writeSync(fd, bufAsBuffer as Buffer, 0 as number, bufAsBuffer.length, offset as number | null);
+      if (vfsResult !== undefined) return vfsResult;
+    }
 
 
     // Vela: a position only if a number (as Node's C++ WriteString takes it).
@@ -1386,6 +1514,15 @@ function writev(fd: number, buffers: ArrayBufferView[], position: number | null 
 
   if (typeof position !== 'number')
     position = null;
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.writev(fd, buffers as Uint8Array[], position as number | null);
+    if (promise !== undefined) {
+      const settle = callback as (err: unknown, count?: number, data?: unknown) => void;
+      PromisePrototypeThen(promise, (count: number) => settle(null, count, buffers), settle);
+      return;
+    }
+  }
 
 
   const req = new FSReqCallback<number>();
@@ -1417,6 +1554,11 @@ function writevSync(fd: number, buffers: ArrayBufferView[], position?: number | 
 
   if (typeof position !== 'number')
     position = null;
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.writevSync(fd, buffers as Uint8Array[], position as number | null);
+    if (result !== undefined) return result;
+  }
 
 
   return binding.writeBuffers(fd, buffers, position);
@@ -1431,6 +1573,8 @@ function writevSync(fd: number, buffers: ArrayBufferView[], position?: number | 
  * @returns {void}
  */
 function rename(oldPath: PathLike, newPath: PathLike, callback: NoParamCallback): void {
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.rename(oldPath, newPath), callback)) return;
 
   callback = makeCallback(callback);
   const req = new FSReqCallback<void>();
@@ -1451,6 +1595,11 @@ function rename(oldPath: PathLike, newPath: PathLike, callback: NoParamCallback)
  * @returns {void}
  */
 function renameSync(oldPath: PathLike, newPath: PathLike): void {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.renameSync(oldPath, newPath);
+    if (result !== undefined) return;
+  }
   binding.rename(
     getValidatedPath(oldPath, 'oldPath'),
     getValidatedPath(newPath, 'newPath'),
@@ -1475,6 +1624,8 @@ function truncate(path: PathLike, len?: number | AnyErrorCallback, callback?: An
   validateInteger(len, 'len');
   len = MathMax(0, len);
   validateFunction(callback, 'cb');
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.truncate(path, len), callback)) return;
   const done = callback;
   const length = len;
 
@@ -1500,6 +1651,11 @@ function truncate(path: PathLike, len?: number | AnyErrorCallback, callback?: An
 function truncateSync(path: PathLike, len?: number): void {
   if (len === undefined) {
     len = 0;
+  }
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.truncateSync(path, len);
+    if (result !== undefined) return;
   }
 
 
@@ -1527,6 +1683,8 @@ function ftruncate(fd: number, len: number | NoParamCallback = 0, callback?: NoP
   validateInteger(len, 'len');
   len = MathMax(0, len);
   callback = makeCallback(callback);
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.ftruncate(fd, len), callback)) return;
 
 
   const req = new FSReqCallback<void>();
@@ -1542,6 +1700,11 @@ function ftruncate(fd: number, len: number | NoParamCallback = 0, callback?: NoP
  */
 function ftruncateSync(fd: number, len = 0): void {
   validateInteger(len, 'len');
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.ftruncateSync(fd, len < 0 ? 0 : len);
+    if (result !== undefined) return;
+  }
 
 
   binding.ftruncate(fd, len < 0 ? 0 : len);
@@ -1573,6 +1736,8 @@ function rmdir(path: PathLike, options: RmdirOptions | undefined | NoParamCallba
     callback = options;
     options = undefined;
   }
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.rmdir(path), callback)) return;
 
 
   if (options?.recursive !== undefined) {
@@ -1603,6 +1768,11 @@ function rmdir(path: PathLike, options: RmdirOptions | undefined | NoParamCallba
  * @returns {void}
  */
 function rmdirSync(path: PathLike, options?: RmdirOptions): void {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.rmdirSync(path);
+    if (result !== undefined) return;
+  }
   path = getValidatedPath(path);
 
   if (options?.recursive !== undefined) {
@@ -1635,6 +1805,8 @@ function rm(path: PathLike, options: Partial<RmOptions> | undefined | NoParamCal
     callback = options;
     options = undefined;
   }
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.rm(path, options), callback)) return;
 
 
   const validated = getValidatedPath(path);
@@ -1662,6 +1834,11 @@ function rm(path: PathLike, options: Partial<RmOptions> | undefined | NoParamCal
  * @returns {void}
  */
 function rmSync(path: PathLike, options?: Partial<RmOptions>): void {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.rmSync(path, options);
+    if (result !== undefined) return;
+  }
   const opts = validateRmOptionsSync(getValidatedPath(path), options, false);
   if (opts === false) return;
   removeSync(getValidatedPath(path), opts.maxRetries, opts.recursive, opts.retryDelay);
@@ -1719,6 +1896,8 @@ function rmSyncError(errno: number, path: string): ErrnoException {
  */
 function fdatasync(fd: number, callback: NoParamCallback): void {
   callback = makeCallback(callback);
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.fdatasync(fd), callback)) return;
 
 
   const req = new FSReqCallback<void>();
@@ -1735,6 +1914,11 @@ function fdatasync(fd: number, callback: NoParamCallback): void {
  * @returns {void}
  */
 function fdatasyncSync(fd: number): void {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.fdatasyncSync(fd);
+    if (result !== undefined) return;
+  }
 
   binding.fdatasync(fd);
 }
@@ -1748,6 +1932,8 @@ function fdatasyncSync(fd: number): void {
  */
 function fsync(fd: number, callback: NoParamCallback): void {
   callback = makeCallback(callback);
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.fsync(fd), callback)) return;
 
 
   const req = new FSReqCallback<void>();
@@ -1762,6 +1948,11 @@ function fsync(fd: number, callback: NoParamCallback): void {
  * @returns {void}
  */
 function fsyncSync(fd: number): void {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.fsyncSync(fd);
+    if (result !== undefined) return;
+  }
 
   binding.fsync(fd);
 }
@@ -1781,6 +1972,14 @@ function mkdir(path: PathLike, options: MkdirOptions | Mode | null | undefined |
   if (typeof options === 'function') {
     callback = options;
     options = undefined;
+  }
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const promise = h.mkdir(path, options as VfsOptions);
+    if (promise !== undefined) {
+      PromisePrototypeThen(promise, (r: { result: unknown }) => (callback as (err: unknown, result?: unknown) => void)(null, r.result), callback as (err: unknown) => void);
+      return;
+    }
   }
 
 
@@ -1819,6 +2018,11 @@ function mkdir(path: PathLike, options: MkdirOptions | Mode | null | undefined |
  * @returns {string | void}
  */
 function mkdirSync(path: PathLike, options?: MkdirOptions | Mode | null): string | undefined {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const vfsResult = h.mkdirSync(path, options as VfsOptions);
+    if (vfsResult !== undefined) return vfsResult.result;
+  }
   let mode = 0o777;
   let recursive = false;
   if (typeof options === 'number' || typeof options === 'string') {
@@ -1936,7 +2140,6 @@ function readdir(path: PathLike, options: ReaddirOptions | string | null | undef
     callback = options;
     options = undefined;
   }
-
   callback = makeCallback(callback);
   options = getOptions(options);
   path = getValidatedPath(path);
@@ -1944,6 +2147,8 @@ function readdir(path: PathLike, options: ReaddirOptions | string | null | undef
     validateBoolean(options.recursive, 'options.recursive');
   }
 
+  const h = vfsState.handlers;
+  if (h !== null && vfsResult(h.readdir(path, options as VfsOptions), callback)) return;
 
   if (options.recursive) {
     readdirRecursive(path, options, callback);
@@ -2001,6 +2206,11 @@ function readdirSync(path: PathLike, options?: ReaddirOptions | string | null): 
   if (options.recursive != null) {
     validateBoolean(options.recursive, 'options.recursive');
   }
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.readdirSync(path, options);
+    if (result !== undefined) return result as ReaddirEntries;
+  }
 
 
   if (options.recursive) {
@@ -2032,6 +2242,8 @@ function fstat(fd: number, options: StatOptions | null | StatsCallback = { __pro
   } else if (options === null || typeof options !== 'object') {
     options = kEmptyObject;
   }
+  const h = vfsState.handlers;
+  if (h !== null && vfsResult(h.fstat(fd, options), callback)) return;
 
 
   const done = makeStatsCallback(callback);
@@ -2065,6 +2277,8 @@ function lstat(path: PathLike, options: StatOptions | null | StatsCallback = { _
   } else {
     options = getOptions(options, { bigint: false });
   }
+  const h = vfsState.handlers;
+  if (h !== null && vfsResult(h.lstat(path, options), callback)) return;
 
 
   const done = makeStatsCallback(callback);
@@ -2098,6 +2312,8 @@ function stat(path: PathLike, options: StatOptions | null | StatsCallback = { __
   } else {
     options = getOptions(options, { bigint: false });
   }
+  const h = vfsState.handlers;
+  if (h !== null && vfsResult(h.stat(path, options), callback)) return;
 
 
   const done = makeStatsCallback(callback);
@@ -2118,6 +2334,20 @@ function statfs(path: PathLike, options: BigIntOptions | ValueCallback<StatFs> =
     options = kEmptyObject;
   }
   validateFunction(callback, 'cb');
+  const h = vfsState.handlers;
+  if (h !== null) {
+    let result;
+    try {
+      result = h.statfsSync(path, options);
+    } catch (err) {
+      process.nextTick(callback, err);
+      return;
+    }
+    if (result !== undefined) {
+      process.nextTick(callback, null, result);
+      return;
+    }
+  }
   const done = callback;
 
 
@@ -2141,6 +2371,11 @@ function statfs(path: PathLike, options: BigIntOptions | ValueCallback<StatFs> =
  * @returns {Stats | undefined}
  */
 function fstatSync(fd: number, options: BigIntOptions = { __proto__: null, bigint: false }): AnyStats | undefined {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.fstatSync(fd);
+    if (result !== undefined) return result;
+  }
   const stats = binding.fstat(fd, !!options.bigint, undefined, false);
   if (stats === undefined) {
     return;
@@ -2163,6 +2398,16 @@ function lstatSync(path: PathLike, options: { bigint: true; throwIfNoEntry?: tru
 function lstatSync(path: PathLike, options?: StatOptions): AnyStats | undefined;
 function lstatSync(path: PathLike,
                    options: StatOptions = { __proto__: null, bigint: false, throwIfNoEntry: true }): AnyStats | undefined {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    try {
+      const result = h.lstatSync(path, options);
+      if (result !== undefined) return result;
+    } catch (err) {
+      if ((err as ErrnoException | undefined)?.code === 'ENOENT' && options?.throwIfNoEntry === false) return;
+      throw err;
+    }
+  }
   path = getValidatedPath(path);
   const stats = binding.lstat(
     path,
@@ -2192,6 +2437,16 @@ function statSync(path: PathLike, options: { bigint: true; throwIfNoEntry?: true
 function statSync(path: PathLike, options?: StatOptions): AnyStats | undefined;
 function statSync(path: PathLike,
                   options: StatOptions = { __proto__: null, bigint: false, throwIfNoEntry: true }): AnyStats | undefined {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    try {
+      const result = h.statSync(path, options);
+      if (result !== undefined) return result as AnyStats | undefined;
+    } catch (err) {
+      if ((err as ErrnoException | undefined)?.code === 'ENOENT' && options?.throwIfNoEntry === false) return undefined;
+      throw err;
+    }
+  }
   const stats = binding.stat(
     getValidatedPath(path),
     options.bigint,
@@ -2205,6 +2460,11 @@ function statSync(path: PathLike,
 }
 
 function statfsSync(path: PathLike, options: BigIntOptions = { __proto__: null, bigint: false }): StatFs {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.statfsSync(path, options);
+    if (result !== undefined) return result as object as StatFs;
+  }
 
   const stats = binding.statfs(getValidatedPath(path), !!options.bigint);
   return getStatFsFromBinding(stats);
@@ -2227,6 +2487,8 @@ function readlink(path: PathLike, options: BaseOptions | string | null | undefin
     callback = options;
     options = undefined;
   }
+  const h = vfsState.handlers;
+  if (h !== null && vfsResult(h.readlink(path, options as VfsOptions), callback)) return;
 
 
   callback = makeCallback(callback);
@@ -2244,6 +2506,11 @@ function readlink(path: PathLike, options: BaseOptions | string | null | undefin
  * @returns {string | Buffer}
  */
 function readlinkSync(path: PathLike, options?: BaseOptions | string | null): string | Buffer {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.readlinkSync(path, options as VfsOptions);
+    if (result !== undefined) return result;
+  }
   options = getOptions(options);
   return binding.readlink(getValidatedPath(path), options.encoding);
 }
@@ -2267,6 +2534,8 @@ function symlink(target: PathLike, path: PathLike, type: SymlinkType | NoParamCa
   } else {
     validateOneOf(type, 'type', ['dir', 'file', 'junction', null, undefined]);
   }
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.symlink(target, path, type as string), callback)) return;
   const done = callback;
   const linkType = typeof type === 'function' ? undefined : type;
 
@@ -2326,6 +2595,11 @@ function symlink(target: PathLike, path: PathLike, type: SymlinkType | NoParamCa
  * @returns {void}
  */
 function symlinkSync(target: PathLike, path: PathLike, type?: SymlinkType): void {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.symlinkSync(target, path, type as string | number);
+    if (result !== undefined) return;
+  }
   validateOneOf(type, 'type', ['dir', 'file', 'junction', null, undefined]);
   if (isWindows && type == null) {
     const absoluteTarget = pathModule.resolve(`${path}`, '..', `${target}`);
@@ -2354,6 +2628,8 @@ function symlinkSync(target: PathLike, path: PathLike, type?: SymlinkType): void
  */
 function link(existingPath: PathLike, newPath: PathLike, callback: NoParamCallback): void {
   callback = makeCallback(callback);
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.link(existingPath, newPath), callback)) return;
 
 
   existingPath = getValidatedPath(existingPath, 'existingPath');
@@ -2373,6 +2649,11 @@ function link(existingPath: PathLike, newPath: PathLike, callback: NoParamCallba
  * @returns {void}
  */
 function linkSync(existingPath: PathLike, newPath: PathLike): void {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.linkSync(existingPath, newPath);
+    if (result !== undefined) return;
+  }
 
   existingPath = getValidatedPath(existingPath, 'existingPath');
   newPath = getValidatedPath(newPath, 'newPath');
@@ -2390,6 +2671,8 @@ function linkSync(existingPath: PathLike, newPath: PathLike): void {
  * @returns {void}
  */
 function unlink(path: PathLike, callback: NoParamCallback): void {
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.unlink(path), callback)) return;
 
   callback = makeCallback(callback);
   const req = new FSReqCallback<void>();
@@ -2403,6 +2686,11 @@ function unlink(path: PathLike, callback: NoParamCallback): void {
  * @returns {void}
  */
 function unlinkSync(path: PathLike): void {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.unlinkSync(path);
+    if (result !== undefined) return;
+  }
   binding.unlink(getValidatedPath(path));
 }
 
@@ -2416,6 +2704,8 @@ function unlinkSync(path: PathLike): void {
 function fchmod(fd: number, mode: Mode, callback: NoParamCallback): void {
   mode = parseFileMode(mode, 'mode');
   callback = makeCallback(callback);
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.fchmod(fd, mode), callback)) return;
 
 
   const req = new FSReqCallback<void>();
@@ -2431,6 +2721,11 @@ function fchmod(fd: number, mode: Mode, callback: NoParamCallback): void {
  */
 function fchmodSync(fd: number, mode: Mode): void {
   mode = parseFileMode(mode, 'mode');
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.fchmodSync(fd, mode);
+    if (result !== undefined) return;
+  }
 
 
   binding.fchmod(fd, mode);
@@ -2446,6 +2741,8 @@ function fchmodSync(fd: number, mode: Mode): void {
 function lchmod(path: PathLike, mode: Mode, callback: AnyErrorCallback): void {
   validateFunction(callback, 'cb');
   const fileMode = parseFileMode(mode, 'mode');
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.lchmod(path, fileMode), callback)) return;
 
 
   fs.open(path, O_WRONLY | O_SYMLINK, (err, fd) => {
@@ -2492,6 +2789,8 @@ function chmod(path: PathLike, mode: Mode, callback: NoParamCallback): void {
   path = getValidatedPath(path);
   mode = parseFileMode(mode, 'mode');
   callback = makeCallback(callback);
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.chmod(path, mode), callback)) return;
 
 
   const req = new FSReqCallback<void>();
@@ -2508,6 +2807,11 @@ function chmod(path: PathLike, mode: Mode, callback: NoParamCallback): void {
 function chmodSync(path: PathLike, mode: Mode): void {
   path = getValidatedPath(path);
   mode = parseFileMode(mode, 'mode');
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.chmodSync(path, mode);
+    if (result !== undefined) return;
+  }
 
 
   binding.chmod(path, mode);
@@ -2526,6 +2830,8 @@ function lchown(path: PathLike, uid: number, gid: number, callback: NoParamCallb
   path = getValidatedPath(path);
   validateInteger(uid, 'uid', -1, kMaxUserId);
   validateInteger(gid, 'gid', -1, kMaxUserId);
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.lchown(path, uid, gid), callback)) return;
 
 
   const req = new FSReqCallback<void>();
@@ -2544,6 +2850,11 @@ function lchownSync(path: PathLike, uid: number, gid: number): void {
   path = getValidatedPath(path);
   validateInteger(uid, 'uid', -1, kMaxUserId);
   validateInteger(gid, 'gid', -1, kMaxUserId);
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.lchownSync(path, uid, gid);
+    if (result !== undefined) return;
+  }
 
 
   binding.lchown(path, uid, gid);
@@ -2561,6 +2872,8 @@ function fchown(fd: number, uid: number, gid: number, callback: NoParamCallback)
   validateInteger(uid, 'uid', -1, kMaxUserId);
   validateInteger(gid, 'gid', -1, kMaxUserId);
   callback = makeCallback(callback);
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.fchown(fd), callback)) return;
 
 
   const req = new FSReqCallback<void>();
@@ -2578,6 +2891,11 @@ function fchown(fd: number, uid: number, gid: number, callback: NoParamCallback)
 function fchownSync(fd: number, uid: number, gid: number): void {
   validateInteger(uid, 'uid', -1, kMaxUserId);
   validateInteger(gid, 'gid', -1, kMaxUserId);
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.fchownSync(fd);
+    if (result !== undefined) return;
+  }
 
 
   binding.fchown(fd, uid, gid);
@@ -2597,6 +2915,8 @@ function chown(path: PathLike, uid: number, gid: number, callback: NoParamCallba
   path = getValidatedPath(path);
   validateInteger(uid, 'uid', -1, kMaxUserId);
   validateInteger(gid, 'gid', -1, kMaxUserId);
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.chown(path, uid, gid), callback)) return;
 
 
   const req = new FSReqCallback<void>();
@@ -2616,6 +2936,11 @@ function chownSync(path: PathLike, uid: number, gid: number): void {
   path = getValidatedPath(path);
   validateInteger(uid, 'uid', -1, kMaxUserId);
   validateInteger(gid, 'gid', -1, kMaxUserId);
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.chownSync(path, uid, gid);
+    if (result !== undefined) return;
+  }
 
 
   binding.chown(path, uid, gid);
@@ -2635,6 +2960,8 @@ function utimes(path: PathLike, atime: TimeLike, mtime: TimeLike, callback: NoPa
   path = getValidatedPath(path);
   atime = toUnixTimestamp(atime);
   mtime = toUnixTimestamp(mtime);
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.utimes(path, atime, mtime), callback)) return;
 
 
   const req = new FSReqCallback<void>();
@@ -2654,6 +2981,11 @@ function utimesSync(path: PathLike, atime: TimeLike, mtime: TimeLike): void {
   path = getValidatedPath(path);
   atime = toUnixTimestamp(atime);
   mtime = toUnixTimestamp(mtime);
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.utimesSync(path, atime, mtime);
+    if (result !== undefined) return;
+  }
 
 
   binding.utimes(path, atime, mtime);
@@ -2672,6 +3004,8 @@ function futimes(fd: number, atime: TimeLike, mtime: TimeLike, callback: NoParam
   atime = toUnixTimestamp(atime, 'atime');
   mtime = toUnixTimestamp(mtime, 'mtime');
   callback = makeCallback(callback);
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.futimes(fd, atime, mtime), callback)) return;
 
 
   const req = new FSReqCallback<void>();
@@ -2691,6 +3025,11 @@ function futimes(fd: number, atime: TimeLike, mtime: TimeLike, callback: NoParam
 function futimesSync(fd: number, atime: TimeLike, mtime: TimeLike): void {
   atime = toUnixTimestamp(atime, 'atime');
   mtime = toUnixTimestamp(mtime, 'mtime');
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.futimesSync(fd, atime, mtime);
+    if (result !== undefined) return;
+  }
 
 
   binding.futimes(fd, atime, mtime);
@@ -2710,6 +3049,8 @@ function lutimes(path: PathLike, atime: TimeLike, mtime: TimeLike, callback: NoP
   path = getValidatedPath(path);
   atime = toUnixTimestamp(atime);
   mtime = toUnixTimestamp(mtime);
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.lutimes(path, atime, mtime), callback)) return;
 
 
   const req = new FSReqCallback<void>();
@@ -2729,6 +3070,11 @@ function lutimesSync(path: PathLike, atime: TimeLike, mtime: TimeLike): void {
   path = getValidatedPath(path);
   atime = toUnixTimestamp(atime);
   mtime = toUnixTimestamp(mtime);
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.lutimesSync(path, atime, mtime);
+    if (result !== undefined) return;
+  }
 
 
   binding.lutimes(path, atime, mtime);
@@ -2819,6 +3165,11 @@ function writeFile(path: PathLike | number, data: string | ArrayBufferView,
   const flush = options.flush ?? false;
   validateBoolean(flush, 'options.flush');
   parseFileMode(options.mode, 'mode', 0o666);
+  const h = vfsState.handlers;
+  if (h !== null) {
+    if (checkAborted(options.signal, callback)) return;
+    if (vfsVoid(h.writeFile(path as PathLike, data as string | Uint8Array, options as VfsOptions), callback)) return;
+  }
 
 
   const flag = options.flag || 'w';
@@ -2890,6 +3241,11 @@ function writeFileSync(path: PathLike | number, data: string | ArrayBufferView,
   const flush = options.flush ?? false;
   validateBoolean(flush, 'options.flush');
   parseFileMode(options.mode, 'mode', 0o666);
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.writeFileSync(path as PathLike, data as string | Uint8Array, options as VfsOptions);
+    if (result !== undefined) return;
+  }
 
 
   const flag = options.flag || 'w';
@@ -2962,6 +3318,11 @@ function appendFile(path: PathLike | number, data: string | ArrayBufferView,
     encoding: 'utf8', mode: 0o666, flag: 'a',
   });
   parseFileMode(options.mode, 'mode', 0o666);
+  const h = vfsState.handlers;
+  if (h !== null) {
+    if (checkAborted(options.signal, callback)) return;
+    if (vfsVoid(h.appendFile(path as PathLike, data as string | Uint8Array, options as VfsOptions), callback)) return;
+  }
 
 
   // Don't make changes directly on options object
@@ -2989,6 +3350,11 @@ function appendFileSync(path: PathLike | number, data: string | ArrayBufferView,
                         options?: WriteFileOptions | string | null): void {
   options = getOptions(options, { encoding: 'utf8', mode: 0o666, flag: 'a' });
   parseFileMode(options.mode, 'mode', 0o666);
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.appendFileSync(path as PathLike, data as string | Uint8Array, options as VfsOptions);
+    if (result !== undefined) return;
+  }
 
 
   // Don't make changes directly on options object
@@ -3019,6 +3385,11 @@ function appendFileSync(path: PathLike | number, data: string | ArrayBufferView,
  */
 function watch(filename: PathLike, options?: WatchOptions | string | null | ((...args: unknown[]) => void),
                listener?: (...args: unknown[]) => void): FSWatcher {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.watch(filename, options as VfsOptions, listener);
+    if (result !== undefined) return result as object as FSWatcher;
+  }
   if (typeof options === 'function') {
     listener = options;
   }
@@ -3090,6 +3461,11 @@ const statWatchers: Map<string, StatWatcher> = new SafeMap();
  */
 function watchFile(filename: PathLike, options: WatchFileOptions | null | ((...args: unknown[]) => void),
                    listener?: (...args: unknown[]) => void): StatWatcher {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.watchFile(filename, options as VfsOptions, listener);
+    if (result !== undefined) return result as object as StatWatcher;
+  }
   // Vela: `resolve` takes strings, as Node's does a path that came as one.
   const resolved = pathModule.resolve(getValidatedPath(filename) as string);
   let stat;
@@ -3132,6 +3508,10 @@ function watchFile(filename: PathLike, options: WatchFileOptions | null | ((...a
  * @returns {void}
  */
 function unwatchFile(filename: PathLike, listener?: (...args: unknown[]) => void): void {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    if (h.unwatchFile(filename, listener)) return;
+  }
   const resolved = pathModule.resolve(`${getValidatedPath(filename)}`);
   const stat = statWatchers.get(resolved);
 
@@ -3218,6 +3598,11 @@ if (isWindows) {
  * @returns {string | Buffer}
  */
 function realpathSync(p: PathLike, options?: RealpathOptions | string | null): string | Buffer | undefined {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.realpathSync(p, options as VfsOptions);
+    if (result !== undefined) return result as string | Buffer | undefined;
+  }
   options = getOptions(options);
   p = toPathIfFileURL(p);
   if (typeof p !== 'string') {
@@ -3362,6 +3747,11 @@ function realpathSync(p: PathLike, options?: RealpathOptions | string | null): s
  * @returns {string | Buffer}
  */
 realpathSync.native = (path: PathLike, options?: BaseOptions | string | null): string | Buffer => {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.realpathSync(path, options as VfsOptions);
+    if (result !== undefined) return result as string | Buffer;
+  }
   options = getOptions(options);
   return binding.realpath(
     getValidatedPath(path),
@@ -3388,6 +3778,8 @@ function realpath(p: PathLike, options: BaseOptions | string | null | undefined 
   } else {
     validateFunction(callback, 'cb');
   }
+  const h = vfsState.handlers;
+  if (h !== null && vfsResult(h.realpath(p, options as VfsOptions), callback)) return;
   validateFunction(callback, 'cb');
   const done = callback;
 
@@ -3537,6 +3929,8 @@ function realpath(p: PathLike, options: BaseOptions | string | null | undefined 
 realpath.native = (path: PathLike, options: BaseOptions | string | null | undefined | ValueCallback<string | Buffer>,
                    callback?: ValueCallback<string | Buffer>): void => {
   callback = makeCallback(callback || (typeof options === 'function' ? options : undefined));
+  const h = vfsState.handlers;
+  if (h !== null && vfsResult(h.realpath(path, options as VfsOptions), callback)) return;
   options = getOptions(options);
   const validated = getValidatedPath(path);
   const req = new FSReqCallback<string | Buffer>();
@@ -3557,6 +3951,8 @@ realpath.native = (path: PathLike, options: BaseOptions | string | null | undefi
 function mkdtemp(prefix: PathLike, options: BaseOptions | string | null | undefined | ValueCallback<string | Buffer>,
                  callback?: ValueCallback<string | Buffer>): void {
   callback = makeCallback(typeof options === 'function' ? options : callback);
+  const h = vfsState.handlers;
+  if (h !== null && vfsResult(h.mkdtemp(prefix, (typeof options === 'function' ? undefined : options) as VfsOptions), callback)) return;
 
 
   options = getOptions(options);
@@ -3576,6 +3972,11 @@ function mkdtemp(prefix: PathLike, options: BaseOptions | string | null | undefi
  * @returns {string}
  */
 function mkdtempSync(prefix: PathLike, options?: BaseOptions | string | null): string | Buffer {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.mkdtempSync(prefix, options as VfsOptions);
+    if (result !== undefined) return result;
+  }
 
   options = getOptions(options);
 
@@ -3635,6 +4036,8 @@ function copyFile(src: PathLike, dest: PathLike, mode: number | NoParamCallback,
     callback = mode;
     mode = 0;
   }
+  const h = vfsState.handlers;
+  if (h !== null && vfsVoid(h.copyFile(src, dest, mode), callback)) return;
 
 
   src = getValidatedPath(src, 'src');
@@ -3655,6 +4058,11 @@ function copyFile(src: PathLike, dest: PathLike, mode: number | NoParamCallback,
  * @returns {void}
  */
 function copyFileSync(src: PathLike, dest: PathLike, mode?: number): void {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.copyFileSync(src, dest, mode);
+    if (result !== undefined) return;
+  }
   binding.copyFile(
     getValidatedPath(src, 'src'),
     getValidatedPath(dest, 'dest'),
@@ -3729,6 +4137,11 @@ function lazyLoadStreams(): void {
  * @returns {ReadStream}
  */
 function createReadStream(path: PathLike, options?: unknown): object {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.createReadStream(path, options as VfsOptions);
+    if (result !== undefined) return result;
+  }
   lazyLoadStreams();
   const Stream = ReadStream as InternalFsStreams['ReadStream'];
   return new Stream(path, options);
@@ -3753,6 +4166,11 @@ function createReadStream(path: PathLike, options?: unknown): object {
  * @returns {WriteStream}
  */
 function createWriteStream(path: PathLike, options?: unknown): object {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.createWriteStream(path, options as VfsOptions);
+    if (result !== undefined) return result;
+  }
   lazyLoadStreams();
   const Stream = WriteStream as InternalFsStreams['WriteStream'];
   return new Stream(path, options);

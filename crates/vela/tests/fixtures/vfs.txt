@@ -1,0 +1,29 @@
+create,vfsBase,registerProvider,VirtualFileSystem,VirtualProvider,MemoryProvider,ComposableProvider,RealFSProvider,ZipProvider
+true false
+alpha true false
+[ 'sub', 'a.txt' ] [ 'sub', 'sub/c.txt', 'a.txt' ]
+10 true
+4 "beta\u0000"
+5 10
+4
+sub false
+a.txt true
+a.txt <root>/dir/a.txt
+Error ENOENT open ENOENT: no such file or directory, open '<root>/nope'
+Error EEXIST mkdir EEXIST: file already exists, mkdir '/dir'
+Error ENOTEMPTY rmdir ENOTEMPTY: directory not empty, rmdir '/dir'
+cb null ALPHA beta
+cb null [ 'sub', 'a.txt', 'link' ]
+Error ENOENT stat ENOENT: no such file or directory, stat '/nope'
+cb null c.txt
+cb null 5 ALPHA
+FileHandle 8
+8 "promised"
+written! [ 'sub', 'a.txt', 'link', 'p.txt', 'w.txt' ]
+false
+written!
+streamed
+false
+on disk [ 'r.txt' ]
+ENOENT
+zipped [ 'z' ] true

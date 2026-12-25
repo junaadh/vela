@@ -3,19 +3,26 @@
 
 import { getOptionValue } from 'node:internal/options';
 
-const { ArrayPrototypeIncludes } = primordials;
+const { ArrayPrototypeFilter, SafeMap } = primordials;
 
-const schemeOnlyModuleNames: readonly string[] = ['sea', 'test', 'test/reporters'];
+const schemeOnly: readonly string[] = ['sea', 'test', 'test/reporters', 'vfs'];
 
-// The ones `--experimental-stream-iter` gives.
-const streamIterModuleNames: readonly string[] = ['stream/iter', 'zlib/iter'];
+// The built-ins only a flag gives (Node's `builtinModulePolicies`).
+const flagOf = new SafeMap<string, string>([
+  ['stream/iter', '--experimental-stream-iter'],
+  ['vfs', '--experimental-vfs'],
+  ['zlib/iter', '--experimental-stream-iter'],
+]);
+
+// Vela: whether built-in `id` is one only with a flag that was not given.
+function isWithheld(id: string): boolean {
+  const flag = flagOf.get(id);
+  return flag !== undefined && !getOptionValue(flag);
+}
 
 export const BuiltinModule = {
   getSchemeOnlyModuleNames(): readonly string[] {
-    return schemeOnlyModuleNames;
+    return ArrayPrototypeFilter(schemeOnly, (id: string) => !isWithheld(id));
   },
-  // Vela: whether built-in `id` is one only with a flag that was not given.
-  isWithheld(id: string): boolean {
-    return ArrayPrototypeIncludes(streamIterModuleNames, id) && !getOptionValue('--experimental-stream-iter');
-  },
+  isWithheld,
 };

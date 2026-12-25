@@ -2,7 +2,8 @@
 
 import * as pathModule from 'node:path';
 import { codes } from 'node:internal/errors';
-import { getDirent, getOptions, getValidatedPath, type Dirent, type PathLike } from 'node:internal/fs/utils';
+import { getDirent, getOptions, getValidatedPath, vfsState, type Dirent, type PathLike } from 'node:internal/fs/utils';
+import type { VfsOptions } from 'node:internal/vfs/types';
 import { kEmptyObject, promisify } from 'node:internal/util';
 import { validateFunction, validateUint32 } from 'node:internal/validators';
 import binding from 'vela:node/fs_binding';
@@ -336,6 +337,21 @@ ObjectDefineProperties(Dir.prototype, {
 });
 
 function opendir(path: PathLike, options?: OpenDirOptions | string | null | OpenCallback, callback?: OpenCallback): void {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const done = (typeof options === 'function' ? options : callback) as (err: unknown, dir?: unknown) => void;
+    validateFunction(done, 'callback');
+    try {
+      const result = h.opendirSync(path, options as VfsOptions);
+      if (result !== undefined) {
+        process.nextTick(done, null, result);
+        return;
+      }
+    } catch (err) {
+      process.nextTick(done, err);
+      return;
+    }
+  }
   callback = typeof options === 'function' ? options : callback;
   validateFunction(callback, 'callback');
   const done = callback as OpenCallback;
@@ -360,6 +376,11 @@ function opendir(path: PathLike, options?: OpenDirOptions | string | null | Open
 }
 
 function opendirSync(path: PathLike, options?: OpenDirOptions | string | null): Dir {
+  const h = vfsState.handlers;
+  if (h !== null) {
+    const result = h.opendirSync(path, options as VfsOptions);
+    if (result !== undefined) return result as object as Dir;
+  }
   const validated = getValidatedPath(path);
   const opts = getOptions((options ?? kEmptyObject) as Record<string, unknown> | string, { encoding: 'utf8' });
 
