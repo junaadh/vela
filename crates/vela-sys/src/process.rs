@@ -149,8 +149,12 @@ fn has_one_thread() -> bool {
 /// killed; on macOS also once that has become another program (`execve`). A thread waits for it.
 /// `files` are the parent's, which it could not remove.
 pub fn end_with(pid: i32, files: Vec<String>) -> io::Result<()> {
-    let parent = watch_end(pid)?;
-    // It may have gone before it was watched.
+    let parent = match watch_end(pid) {
+        // It is exiting: it cannot be watched any more, though it still counts as the parent.
+        Err(error) if error.raw_os_error() == Some(libc::ESRCH) => end(&files),
+        watched => watched?,
+    };
+    // It may have gone before, and another process have its id.
     if std::os::unix::process::parent_id() != pid as u32 {
         end(&files);
     }
@@ -172,7 +176,7 @@ fn end(files: &[String]) -> ! {
     unsafe { libc::_exit(1) }
 }
 
-/// What [wait_for_end] reads: a queue told of the end of `pid`.
+/// What [wait_for_end] reads: a queue told of the end of `pid`. `ESRCH` once that exits.
 #[cfg(target_os = "macos")]
 fn watch_end(pid: i32) -> io::Result<OwnedFd> {
     // SAFETY: a new descriptor, which nothing else owns.
@@ -194,14 +198,7 @@ fn watch_end(pid: i32) -> io::Result<OwnedFd> {
     };
     // SAFETY: one change, and no events are asked for.
     let failed = unsafe { libc::kevent(queue.as_raw_fd(), &raw const ends, 1, std::ptr::null_mut(), 0, std::ptr::null()) } != 0;
-    if failed {
-        let error = io::Error::last_os_error();
-        if error.raw_os_error() != Some(libc::ESRCH) {
-            return Err(error);
-        }
-        // Gone: it is no longer the parent, which the caller sees.
-    }
-    Ok(queue)
+    if failed { Err(io::Error::last_os_error()) } else { Ok(queue) }
 }
 
 /// Whether what `watched` tells of has ended; false when that cannot be known.

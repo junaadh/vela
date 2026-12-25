@@ -2218,6 +2218,13 @@ fn a_worker_ends_with_its_parent() {
     fixture_agrees("worker_parent_gone", include_str!("fixtures/worker_parent_gone.txt"));
 }
 
+/// Also with one that exits while the worker starts, when it can no longer be watched but is
+/// still the parent. The expected output is Node's.
+#[test]
+fn a_worker_ends_with_a_parent_that_is_exiting() {
+    fixture_agrees("worker_parent_exits", include_str!("fixtures/worker_parent_exits.txt"));
+}
+
 /// `workerData`, environment data, arguments, variables and code reach a worker, and are not in its
 /// environment, its command line or a file, nor in what a program it starts gets. The expected
 /// output is Node's.
