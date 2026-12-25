@@ -32,6 +32,11 @@ warnings (`rt.take_diagnostics()`) before it links. `rt.compile_file(path)` give
 whole program as one IR module, the prelude's functions included, as `vela emit-ir`
 prints it.
 
+`rt.compile_to_run(path)` and `rt.run_compiled(compiled)` do the same for a program that
+runs once, and start it sooner, as the `vela` command does: a function of the program is
+lowered to bytecode when it is first called, and one of a JavaScript module of 2 KiB or more
+is compiled then too. A `Program` from `rt.link` holds all its code, and can run many times.
+
 The prelude (the built-ins written in TypeScript) is compiled and lowered to bytecode when
 Vela is built (`crates/vela/build.rs`), as JavaScriptCore compiles its built-ins, and
 embedded: a program that uses a built-in is compiled against it and linked with its

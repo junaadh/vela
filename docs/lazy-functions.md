@@ -1,7 +1,8 @@
 # Compiling functions when they first run (plan)
 
 Planned 2026-12-16. Built so far: stage 2, and stage 1 but for moving lowering's own
-errors into the scan, which stage 4 needs.
+errors into the scan, which stage 4 needs. Since 2026-12-25 the functions of the program
+itself and its static imports wait as well, when it is run once (`Rt::run_compiled`).
 
 Vela compiles every function in a file before the file runs. Programs call few of them.
 JavaScriptCore and V8 compile a function the first time it is called; this is how Vela
