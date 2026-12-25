@@ -2880,6 +2880,12 @@ fn frames_under_jobs_are_nodes() {
     fixture_agrees("job_frames", include_str!("fixtures/job_frames.txt"));
 }
 
+/// `push` and `pop` of arrays that refuse. The expected output is Node's.
+#[test]
+fn refused_pushes_and_pops_are_nodes() {
+    fixture_agrees("push_refused", include_str!("fixtures/push_refused.txt"));
+}
+
 /// Calls of methods whose names are reserved words. The expected output is Node's.
 #[test]
 fn method_calls_are_where_node_says() {

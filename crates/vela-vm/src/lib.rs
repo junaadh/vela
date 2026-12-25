@@ -7355,24 +7355,12 @@ impl Vm {
             (Fault::NotExtensible, Insn::SetIndex { obj, .. }) if self.heap.length_is_fixed(reg(obj.into())) => {
                 format!("Cannot assign to read only property 'length' of {}", self.assign_target(program, reg(obj.into())))
             }
-            (Fault::NotExtensible | Fault::ReadOnly, Insn::CallMethod { args, .. }) if site(op(args))?.atom == value::PUSH => {
-                let length = self.heap.iter_len(program.pool(), reg(site(op(args))?.obj.into())).ok()?;
-                format!("Cannot add property {length}, object is not extensible")
-            }
             // The last element stayed: setting `length` stopped there.
-            (Fault::Undeletable, Insn::CallMethod { .. } | Insn::SetProp { .. }) => {
-                let site = match insn {
-                    Insn::CallMethod { args, .. } => site(op(args)).filter(|site| site.atom == value::POP)?,
-                    Insn::SetProp { site: at, .. } => site(at).filter(|site| site.atom == value::LENGTH)?,
-                    _ => return None,
-                };
+            (Fault::Undeletable, Insn::SetProp { site: at, .. }) => {
+                let site = site(at).filter(|site| site.atom == value::LENGTH)?;
                 let target = reg(site.obj.into());
                 let last = self.heap.iter_len(program.pool(), target).ok()? - 1.0;
                 format!("Cannot delete property '{last}' of {}", self.object_text(program, target))
-            }
-            (Fault::ReadOnly, Insn::CallMethod { args, .. }) if site(op(args))?.atom == value::POP => {
-                let target = reg(site(op(args))?.obj.into());
-                format!("Cannot assign to read only property 'length' of {}", self.assign_target(program, target))
             }
             (Fault::NotExtensible, Insn::SetProp { site: at, .. }) => {
                 format!("Cannot add property {}, object is not extensible", name(site(at)?))

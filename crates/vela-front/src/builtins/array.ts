@@ -744,7 +744,8 @@ class Array<T> {
   // The VM runs these on arrays itself; here they are values (`super.push`,
   // `Array.prototype.slice.call(arguments)`) and work on array-likes too.
   push(...items: T[]): number {
-    if (__vela_native("arrayDirect", this)) {
+    // One that takes no more fails below, which says at what.
+    if (__vela_native("arrayDirect", this) && extensible(this)) {
       return __vela_native("arrayBuiltin", this, "push", items);
     }
     const source = toObject(this) as T[];
@@ -760,7 +761,7 @@ class Array<T> {
     return total;
   }
   pop(): T | undefined {
-    if (__vela_native("arrayDirect", this)) {
+    if (__vela_native("arrayDirect", this) && extensible(this)) {
       return __vela_native("arrayBuiltin", this, "pop", []);
     }
     const source = toObject(this) as T[];

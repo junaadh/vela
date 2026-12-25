@@ -1,0 +1,14 @@
+push Cannot add property 0, object is not extensible at Array.push (<anonymous>) < at push_refused.cjs:4:38 < at show (push_refused.cjs:3:47)
+pop Cannot delete property '0' of [object Array] at Array.pop (<anonymous>) < at push_refused.cjs:5:38 < at show (push_refused.cjs:3:47)
+sealed pop Cannot delete property '0' of [object Array] at Array.pop (<anonymous>) < at push_refused.cjs:6:43 < at show (push_refused.cjs:3:47)
+push many Cannot add property 0, object is not extensible at Array.push (<anonymous>) < at push_refused.cjs:7:43 < at show (push_refused.cjs:3:47)
+push call Cannot add property 0, object is not extensible at Array.push (<anonymous>) < at push_refused.cjs:8:46 < at show (push_refused.cjs:3:47)
+push apply Cannot add property 1, object is not extensible at Array.push (<anonymous>) < at push_refused.cjs:9:47 < at show (push_refused.cjs:3:47)
+push spread sealed Cannot add property 1, object is not extensible at Array.push (<anonymous>) < at push_refused.cjs:10:64 < at show (push_refused.cjs:3:47)
+pop call Cannot delete property '0' of [object Array] at Array.pop (<anonymous>) < at push_refused.cjs:11:44 < at show (push_refused.cjs:3:47)
+pop empty Cannot assign to read only property 'length' of object '[object Array]' at Array.pop (<anonymous>) < at push_refused.cjs:12:43 < at show (push_refused.cjs:3:47)
+push none Cannot assign to read only property 'length' of object '[object Array]' at Array.push (<anonymous>) < at push_refused.cjs:13:43 < at show (push_refused.cjs:3:47)
+push nothing Cannot assign to read only property 'length' of object '[object Array]' at Array.push (<anonymous>) < at push_refused.cjs:14:47 < at show (push_refused.cjs:3:47)
+sealed hole ,1,false
+closed 2
+unshift Cannot add property 1, object is not extensible at Array.unshift (<anonymous>) < at push_refused.cjs:17:42 < at show (push_refused.cjs:3:47)

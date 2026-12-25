@@ -5695,9 +5695,11 @@ impl Heap {
         // name: the method is called, not the built-in. So is `slice` when the result
         // may be something other than a plain array.
         // While a prototype has indices, the library's methods run: they get and set
-        // each element as JavaScript does, so its accessors run.
+        // each element as JavaScript does, so its accessors run. They also say what of an array
+        // that takes no more elements, or keeps those it has, refused.
         if let V::Array(index) = target.unpack()
             && (!self.array_is_direct(target)
+                || (matches!(atom, PUSH | POP) && self.array(index)?.flags & INTEGRITY != 0)
                 || (atom == SLICE && !self.plain_array_species(target))
                 || (self.array(index)?.flags & CUSTOM_PROTO != 0 && self.overridden(index, atom)?))
         {
@@ -5732,10 +5734,6 @@ impl Heap {
                 let rec = self.array(index)?;
                 let len = rec.len as usize;
                 Ok(Some(match atom {
-                    // With nothing to add or take, `length` is still set.
-                    PUSH | POP if rec.flags & FROZEN != 0 && (rec.len == 0 || args.is_empty()) => {
-                        return Err(RunError::Fault(if rec.len == 0 { Fault::ReadOnly } else { Fault::Undeletable }));
-                    }
                     PUSH => {
                         for &value in args {
                             self.set_element(index, self.array_len(index), value)?;
@@ -5747,10 +5745,6 @@ impl Heap {
                             return Ok(Some(Val::UNDEFINED));
                         }
                         let value = self.slots.data[(rec.start + rec.len - 1) as usize];
-                        // A sealed one's last hole is not there to be kept.
-                        if rec.flags & FROZEN != 0 || rec.flags & SEALED != 0 && value != Val::HOLE {
-                            return Err(RunError::Fault(Fault::Undeletable));
-                        }
                         self.arrays.items[index as usize].len -= 1;
                         value.unhole()
                     }
