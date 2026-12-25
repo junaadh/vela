@@ -128,6 +128,12 @@ fn small_functions_are_called_as_in_node() {
     fixture_agrees("small_functions", include_str!("fixtures/small_functions.txt"));
 }
 
+/// `?.` in every place, and what `(o.f)()` is called with.
+#[test]
+fn optional_chains_are_as_in_node() {
+    fixture_agrees("optional_chains", include_str!("fixtures/optional_chains.txt"));
+}
+
 /// The VM does `codePointAt` itself, and leaves the rest to the prelude. The expected output is
 /// Node's.
 #[test]

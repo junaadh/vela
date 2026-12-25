@@ -7913,6 +7913,17 @@ impl<'a> Builder<'a> {
                 }
                 self.loc = outer;
             }
+            // `undefined` is as good as false here.
+            ast::Expr::OptChain(chain) => {
+                let outer = self.loc;
+                if let Some(loc) = self.context.source.locate(test.span()) {
+                    self.loc = loc;
+                }
+                let value = self.chain_or(chain, no)?;
+                self.decide_value(value, yes, no);
+                self.loc = outer;
+                return Ok(());
+            }
             _ => {}
         }
         let value = self.expr(test)?;
@@ -8218,6 +8229,13 @@ impl<'a> Builder<'a> {
                 self.decide(&conditional.test, &mut yes, &mut no)?;
                 self.effect_to(yes, &conditional.cons, &mut exit)?;
                 self.effect_to(no, &conditional.alt, &mut exit)?;
+                self.follow(exit);
+            }
+            ast::Expr::OptChain(chain) => {
+                let mut exit = way(self);
+                self.chain_or(chain, &mut exit)?;
+                let target = self.way(&mut exit);
+                self.seal(Terminator::Jump(target));
                 self.follow(exit);
             }
             _ => drop(self.expr(expression)?),
@@ -9618,6 +9636,20 @@ impl<'a> Builder<'a> {
         }
         self.inferred_name = inferred.clone();
         let kept = self.live.len();
+        if binary.op == ast::BinaryOp::NullishCoalescing
+            && let ast::Expr::OptChain(chain) = binary.left.unwrap_parens()
+        {
+            let mut right = Way { block: self.block(), live: self.live.clone() };
+            let left = self.chain_or(chain, &mut right)?;
+            self.unless_nullish(left.reg, &mut right);
+            let join = self.block();
+            let mut arms = vec![self.arm_end(kept, left, join)];
+            self.follow(right);
+            self.inferred_name = inferred;
+            let right = self.expr(&binary.right)?;
+            arms.push(self.arm_end(kept, right, join));
+            return Ok(self.join(join, &arms));
+        }
         let left = self.expr(&binary.left)?;
         // What the left side worked with is not needed on the right.
         self.live.truncate(kept);
@@ -9791,7 +9823,10 @@ impl<'a> Builder<'a> {
     /// `tag``a${x}b``: `tag(strings, x)`, `strings` the site's template object (see
     /// the prelude's `templateObject`); a member tag (`o.f````) is called on `o`.
     fn tagged_template(&mut self, tagged: &ast::TaggedTpl) -> Result<ExprValue> {
-        let (callee, this) = match &*tagged.tag {
+        let tag = tagged.tag.unwrap_parens();
+        let chain = self.grouped_chain(tag)?;
+        let (callee, this) = match tag {
+            _ if let Some(chain) = chain => chain,
             ast::Expr::Member(member) if !matches!(member.prop, ast::MemberProp::PrivateName(_)) => {
                 let object = self.expr(&member.obj)?.reg;
                 let place = self.place_on(object, &member.prop)?;
@@ -12206,6 +12241,26 @@ impl<'a> Builder<'a> {
     /// Deleting anything but a property is `true` and does nothing but evaluate it.
     fn delete(&mut self, unary: &ast::UnaryExpr) -> Result<ExprValue> {
         let target = unary.arg.unwrap_parens();
+        if let ast::Expr::OptChain(chain) = target
+            && let ast::OptChainBase::Member(member) = &*chain.base
+        {
+            let kept = self.live.len();
+            let mut nullish = Way { block: self.block(), live: self.live.clone() };
+            let object = match &*member.obj {
+                ast::Expr::OptChain(inner) => self.chain_or(inner, &mut nullish)?,
+                object => self.expr(object)?,
+            };
+            if chain.optional {
+                self.unless_nullish(object.reg, &mut nullish);
+            }
+            let deleted = self.delete_member(object.reg, member, target)?;
+            let join = self.block();
+            let mut arms = vec![self.arm_end(kept, deleted, join)];
+            self.follow(nullish);
+            let nothing = self.value(Op::ConstBoolean(true), Type::Boolean);
+            arms.push(self.arm_end(kept, nothing, join));
+            return Ok(self.join(join, &arms));
+        }
         let ast::Expr::Member(member) = target else {
             if let ast::Expr::Ident(name) = target {
                 if !self.context.source.sloppy {
@@ -12228,6 +12283,11 @@ impl<'a> Builder<'a> {
             return Ok(self.value(Op::ConstBoolean(true), Type::Boolean));
         };
         let object = self.expr(&member.obj)?.reg;
+        self.delete_member(object, member, target)
+    }
+
+    /// Deletes the property `member` names from `object`; `target` is all that was written.
+    fn delete_member(&mut self, object: Reg, member: &ast::MemberExpr, target: &ast::Expr) -> Result<ExprValue> {
         let key = match self.place_on(object, &member.prop)? {
             Place::Prop(_, name) => self.emit(Op::ConstString(name)),
             Place::Index(_, key) => key,
@@ -12247,6 +12307,51 @@ impl<'a> Builder<'a> {
     /// is `null` or `undefined`, the whole chain is `undefined` and the rest of it is not
     /// evaluated.
     fn opt_chain(&mut self, chain: &ast::OptChainExpr) -> Result<ExprValue> {
+        let kept = self.live.len();
+        let mut nullish = Way { block: self.block(), live: self.live.clone() };
+        let join = self.block();
+        let value = self.chain_or(chain, &mut nullish)?;
+        let mut arms = vec![self.arm_end(kept, value, join)];
+        self.follow(nullish);
+        let undefined = self.value(Op::Undefined, Type::Value);
+        arms.push(self.arm_end(kept, undefined, join));
+        Ok(self.join(join, &arms))
+    }
+
+    /// The function `(a?.b)` is as a callee, and the object it was read from: it is called
+    /// with that, though the parentheses end the chain.
+    fn grouped_chain(&mut self, callee: &ast::Expr) -> Result<Option<(Reg, Reg)>> {
+        let ast::Expr::OptChain(chain) = callee else { return Ok(None) };
+        let ast::OptChainBase::Member(member) = &*chain.base else { return Ok(None) };
+        let way = |this: &mut Self| Way { block: this.block(), live: this.live.clone() };
+        let (mut nullish, mut join) = (way(self), way(self));
+        let object = match &*member.obj {
+            ast::Expr::OptChain(inner) => self.chain_or(inner, &mut nullish)?,
+            object => self.expr(object)?,
+        };
+        if chain.optional {
+            self.unless_nullish(object.reg, &mut nullish);
+        }
+        let place = self.place_on(object.reg, &member.prop)?;
+        self.loc = self.context.source.dot_before(member.prop.span()).unwrap_or(self.loc);
+        let method = self.load(&place)?.reg;
+        let mut found = self.way(&mut join);
+        found.args.extend([method, object.reg]);
+        self.seal(Terminator::Jump(found));
+        self.follow(nullish);
+        let undefined = self.emit(Op::Undefined);
+        let mut nothing = self.way(&mut join);
+        nothing.args.extend([undefined, undefined]);
+        self.seal(Terminator::Jump(nothing));
+        let (method, this) = (self.reg(), self.reg());
+        join.live.extend([(method, Type::Value), (this, Type::Value)]);
+        self.follow(join);
+        Ok(Some((method, this)))
+    }
+
+    /// The value of `chain` when nothing before a `?.` in it is `null` or `undefined`:
+    /// `nullish` is where it goes otherwise.
+    fn chain_or(&mut self, chain: &ast::OptChainExpr, nullish: &mut Way) -> Result<ExprValue> {
         // swc nests the chain outside in: each link after the first `?.` is its own
         // `OptChainExpr`. Collect the links back to the base, then reverse them.
         let mut links = Vec::new();
@@ -12282,7 +12387,19 @@ impl<'a> Builder<'a> {
         };
         links.reverse();
         let value = self.expr(base)?;
-        self.chain_links(value, None, &links)
+        self.chain_links(value, None, &links, nullish)
+    }
+
+    /// Goes to `nullish` when `value` is `null` or `undefined`.
+    fn unless_nullish(&mut self, value: Reg, nullish: &mut Way) {
+        // `== null` holds for exactly those two.
+        let null = self.emit(Op::Null);
+        let condition = self.emit(Op::LooseEq(value, null));
+        let next = self.block();
+        let on_true = self.way(nullish);
+        let on_false = Target { block: next, args: self.live.iter().map(|&(reg, _)| reg).collect() };
+        self.seal(Terminator::Branch { condition, on_true, on_false });
+        self.open_with(next, self.live.clone());
     }
 
     /// Applies `links` to `value`, which was read from `this` when it came from a member.
@@ -12291,41 +12408,15 @@ impl<'a> Builder<'a> {
         value: ExprValue,
         this: Option<Reg>,
         links: &[(bool, Link<'_>)],
+        nullish: &mut Way,
     ) -> Result<ExprValue> {
         let Some(((optional, link), rest)) = links.split_first() else {
             return Ok(value);
         };
-        if !*optional {
-            return self.chain_link(value, this, link, rest);
+        if *optional {
+            self.unless_nullish(value.reg, nullish);
         }
-        let null = self.emit(Op::Null);
-        let nullish = self.emit(Op::LooseEq(value.reg, null));
-        let undefined = self.emit(Op::Undefined);
-        let start = self.live.clone();
-        let (rest_block, join) = (self.block(), self.block());
-        let pass: Vec<Reg> = start.iter().map(|&(reg, _)| reg).collect();
-        let mut skip = pass.clone();
-        skip.push(undefined);
-        self.seal(Terminator::Branch {
-            condition: nullish,
-            on_true: Target {
-                block: join,
-                args: skip,
-            },
-            on_false: Target {
-                block: rest_block,
-                args: pass,
-            },
-        });
-        self.open_with(rest_block, start.clone());
-        let result = self.chain_link(value, this, link, rest)?;
-        let skipped = ExprValue {
-            reg: undefined,
-            ty: Type::Value,
-        };
-        let mut arms = vec![(start, skipped)];
-        arms.push(self.arm_end(arms[0].0.len(), result, join));
-        Ok(self.join(join, &arms))
+        self.chain_link(value, this, link, rest, nullish)
     }
 
     fn chain_link(
@@ -12334,6 +12425,7 @@ impl<'a> Builder<'a> {
         this: Option<Reg>,
         link: &Link<'_>,
         rest: &[(bool, Link<'_>)],
+        nullish: &mut Way,
     ) -> Result<ExprValue> {
         match *link {
             Link::Member(prop) => {
@@ -12349,7 +12441,7 @@ impl<'a> Builder<'a> {
                         let method = self.load(&place)?.reg;
                         self.loc = at;
                         let result = self.call_with_this(method, object, args)?;
-                        return self.chain_links(result, None, after);
+                        return self.chain_links(result, None, after, nullish);
                     }
                     self.loc = at;
                     let op = if has_spread(args) {
@@ -12360,10 +12452,10 @@ impl<'a> Builder<'a> {
                         Op::CallMethod { object, name, args }
                     };
                     let result = self.value(op, Type::Value);
-                    return self.chain_links(result, None, after);
+                    return self.chain_links(result, None, after, nullish);
                 }
                 let read = self.load(&place)?;
-                self.chain_links(read, Some(value.reg), rest)
+                self.chain_links(read, Some(value.reg), rest, nullish)
             }
             Link::Call(args, at) => {
                 self.loc = at.unwrap_or(self.loc);
@@ -12372,7 +12464,7 @@ impl<'a> Builder<'a> {
                     None => self.emit(Op::Undefined),
                 };
                 let result = self.call_with_this(value.reg, this, args)?;
-                self.chain_links(result, None, rest)
+                self.chain_links(result, None, rest, nullish)
             }
         }
     }
@@ -12852,11 +12944,18 @@ impl<'a> Builder<'a> {
                 let ast::Callee::Expr(callee) = &call.callee else {
                     return Err(self.error(call, "unsupported call target"));
                 };
+                // `(o.f)()` is called with `o`, as `o.f()` is.
+                let written = callee;
+                let callee = written.unwrap_parens();
+                if let Some((method, this)) = self.grouped_chain(callee)? {
+                    self.loc = self.context.source.call_position(written).unwrap_or(self.loc);
+                    return self.call_with_this(method, this, &call.args);
+                }
                 // The compiler's own operations; a `%` name it declared (CommonJS's
                 // `%cjs_load`) is an ordinary call. Host built-ins call `__vela_native`
                 // the way the prelude does.
                 let host_builtin = self.context.prelude || self.context.source.name.starts_with("host:");
-                if let ast::Expr::Ident(name) = &**callee
+                if let ast::Expr::Ident(name) = callee
                     && ((name.sym.starts_with('%')
                         && self.binding(name.sym.as_str()).is_none()
                         && !self.context.symbols.contains_key(name.sym.as_str()))
@@ -12864,20 +12963,22 @@ impl<'a> Builder<'a> {
                 {
                     return self.intrinsic(name, &call.args);
                 }
-                if let ast::Expr::SuperProp(member) = &**callee {
+                if let ast::Expr::SuperProp(member) = callee {
                     let method = self.super_get(member)?;
                     let this = self.this_value();
                     return self.call_with_this(method, this, &call.args);
                 }
                 // `object.name(...)`: a method call, which arrays and strings answer
                 // themselves.
-                if let ast::Expr::Member(member) = &**callee
+                if let ast::Expr::Member(member) = callee
                     && let Some(name) = Self::property_name(member)
                 {
                     let object = self.expr(&member.obj)?.reg;
-                    let at = self.context.source.call_position(callee);
+                    let at = self.context.source.call_position(written);
                     let asks = desugar::asks_what_applies(&call.args);
-                    if asks || !self.calm(&call.args) {
+                    // In parentheses the read and the call have places of their own.
+                    let grouped = callee.span() != written.span();
+                    if asks || grouped && !has_spread(&call.args) || !self.calm(&call.args) {
                         let outer = self.loc;
                         self.loc = self.context.source.position(callee).unwrap_or(outer);
                         let method = self.value(Op::GetProp(object, name), Type::Value).reg;
@@ -12905,7 +13006,7 @@ impl<'a> Builder<'a> {
                     return Ok(value);
                 }
                 // `object.#m(...)`: the private method, called with `object` as `this`.
-                if let ast::Expr::Member(member) = &**callee
+                if let ast::Expr::Member(member) = callee
                     && let ast::MemberProp::PrivateName(name) = &member.prop
                 {
                     let object = self.expr(&member.obj)?.reg;
@@ -12920,28 +13021,30 @@ impl<'a> Builder<'a> {
                             Type::Value,
                         )
                         .reg;
-                    self.loc = self.context.source.call_position(callee).unwrap_or(self.loc);
+                    self.loc = self.context.source.call_position(written).unwrap_or(self.loc);
                     return self.call_with_this(method, object, &call.args);
                 }
                 // `object[key](...)`: the method is called with `object` as `this`.
-                if let ast::Expr::Member(member) = &**callee
+                if let ast::Expr::Member(member) = callee
                     && let ast::MemberProp::Computed(key) = &member.prop
                 {
                     let object = self.expr(&member.obj)?.reg;
                     let key = self.expr(&key.expr)?.reg;
                     self.loc = self.context.source.position(callee).unwrap_or(self.loc);
                     let method = self.value(Op::GetIndex(object, key), Type::Value).reg;
-                    self.loc = self.context.source.call_position(callee).unwrap_or(self.loc);
+                    self.loc = self.context.source.call_position(written).unwrap_or(self.loc);
                     return self.call_with_this(method, object, &call.args);
                 }
-                if let Some(value) = self.read_call(callee, call)? {
+                if callee.span() == written.span()
+                    && let Some(value) = self.read_call(callee, call)?
+                {
                     return Ok(value);
                 }
                 if has_spread(&call.args) {
                     // A host function's value takes them (`value_uses` had it made).
                     let function = self.expr(callee)?.reg;
                     let this = self.value(Op::Undefined, Type::Value).reg;
-                    self.loc = self.context.source.call_position(callee).unwrap_or(self.loc);
+                    self.loc = self.context.source.call_position(written).unwrap_or(self.loc);
                     return self.call_with_this(function, this, &call.args);
                 }
                 let direct = self.direct_callee(callee);
@@ -12951,7 +13054,7 @@ impl<'a> Builder<'a> {
                     None
                 };
                 let args = self.arguments(&call.args)?;
-                self.loc = self.context.source.call_position(callee).unwrap_or(self.loc);
+                self.loc = self.context.source.call_position(written).unwrap_or(self.loc);
                 (call_op(direct, dynamic, args), Type::Value)
             }
             ast::Expr::PrivateName(name) => {

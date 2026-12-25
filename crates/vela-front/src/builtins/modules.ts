@@ -53,7 +53,8 @@ const evaluateModules = (inits: unknown[], awaits: boolean[], dependencies: numb
       throw failedModules[url][0];
     }
     try {
-      return (inits[index] as Callable)();
+      const init = inits[index] as Callable;
+      return init();
     } catch (error) {
       if (url !== "") {
         failedModules[url] = [error];
@@ -153,9 +154,10 @@ const evaluateModules = (inits: unknown[], awaits: boolean[], dependencies: numb
     if (url !== "") {
       runningModules[url] = waiters;
     }
+    const init = inits[index] as Callable;
     __vela_native(
       "performThen",
-      (inits[index] as Callable)(),
+      init(),
       (): void => {
         if (url !== "") {
           runningModules[url] = undefined;
@@ -422,7 +424,8 @@ const runModule = async (job: ModuleJob): Promise<void> => {
     if (synthetic && failedModules[url] === undefined) {
       // Its throw is `evaluate()`'s own, not a rejected promise's.
       try {
-        (inits[inits.length - 1] as Callable)();
+        const init = inits[inits.length - 1] as Callable;
+        init();
       } catch (error) {
         failedModules[url] = [error];
         throw error;

@@ -974,7 +974,7 @@ pub(crate) fn uses(body: &[ast::ModuleItem]) -> Uses {
                 },
                 ast::Expr::Array(array) => array.elems.iter().flatten().for_each(|item| self.told(&item.expr)),
                 ast::Expr::Call(ast::CallExpr { callee: ast::Callee::Expr(callee), .. }) => {
-                    if let ast::Expr::Ident(name) = &**callee {
+                    if let ast::Expr::Ident(name) = callee.unwrap_parens() {
                         self.0.told.insert(name.span.lo);
                     }
                 }

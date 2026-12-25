@@ -40,8 +40,9 @@ function runMicrotasks(): void {
     // before the next callback, which may observe the settled hook.
     if (promiseAsyncHooks.resolve !== undefined) flushPromiseResolves();
     if (kind === 1) {
+      const handler = slots[0] as Callable;
       try {
-        result = (slots[0] as Callable)(slots[1]);
+        result = handler(slots[1]);
       } catch (error) {
         result = error;
         threw = true;
@@ -60,7 +61,8 @@ function runMicrotasks(): void {
       }
       if (promiseAsyncHooks.resolve !== undefined) flushPromiseResolves();
     } else if (kind === 2) {
-      (slots[0] as Callable)();
+      const task = slots[0] as Callable;
+      task();
     } else if (kind === 3) {
       resolveThenableJob(slots[0], slots[1], slots[2]);
     } else if (kind === 6) {
@@ -85,7 +87,8 @@ function runMicrotasks(): void {
       }
       if (promiseAsyncHooks.resolve !== undefined) flushPromiseResolves();
     } else {
-      (slots[0] as Callable)(slots[1]);
+      const task = slots[0] as Callable;
+      task(slots[1]);
     }
   }
 }
@@ -528,18 +531,20 @@ const resolveThenableJob = (promise: unknown, thenable: unknown, then: unknown):
 };
 
 function resolveCapability(capability: PromiseCapability, value: unknown): void {
-  if (capability.resolve === undefined) {
+  const resolve = capability.resolve as Callable | undefined;
+  if (resolve === undefined) {
     resolvePromise(capability.promise, value);
   } else {
-    (capability.resolve as Callable)(value);
+    resolve(value);
   }
 }
 
 function rejectCapability(capability: PromiseCapability, reason: unknown): void {
-  if (capability.reject === undefined) {
+  const reject = capability.reject as Callable | undefined;
+  if (reject === undefined) {
     rejectPromise(capability.promise, reason);
   } else {
-    (capability.reject as Callable)(reason);
+    reject(reason);
   }
 }
 

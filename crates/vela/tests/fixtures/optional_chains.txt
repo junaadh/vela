@@ -1,0 +1,239 @@
+full
+value 1 
+rest 1 
+late 1 
+key { d: 1, zero: 0, nil: null, f: [Function: f] } k l
+call [ true, 2 ] arg
+method [ true, 3 ] arg
+keyed method [ true, 4 ] m arg
+grouped { d: 1, zero: 0, nil: null, f: [Function: f] } 
+grouped call [ true, 5 ] arg
+if yes 
+not yes 
+and and right
+or or right
+if and yes mid
+if or yes mid
+cond yes 
+nullish 1 
+nullish value default right
+nullish kept 0 
+nullish nested 1 
+while 1 
+for 1 
+do 3 
+statement 1 arg
+typeof object 
+compare [ false, false, true ] 
+template 1 
+spread 2 
+null
+value undefined 
+rest undefined 
+late undefined 
+key undefined 
+call undefined 
+method undefined 
+keyed method undefined 
+grouped TypeError: Cannot read properties of undefined (reading 'c') 
+grouped call TypeError: (intermediate value) is not a function arg
+if no 
+not yes 
+and undefined 
+or or right
+if and no 
+if or no mid
+cond no 
+nullish default right
+nullish value default right
+nullish kept default right
+nullish nested default right
+while 0 
+for 0 
+do 1 
+statement 0 
+typeof undefined 
+compare [ true, true, false ] 
+template undefined 
+spread 0 
+undefined
+value undefined 
+rest undefined 
+late undefined 
+key undefined 
+call undefined 
+method undefined 
+keyed method undefined 
+grouped TypeError: Cannot read properties of undefined (reading 'c') 
+grouped call TypeError: (intermediate value) is not a function arg
+if no 
+not yes 
+and undefined 
+or or right
+if and no 
+if or no mid
+cond no 
+nullish default right
+nullish value default right
+nullish kept default right
+nullish nested default right
+while 0 
+for 0 
+do 1 
+statement 0 
+typeof undefined 
+compare [ true, true, false ] 
+template undefined 
+spread 0 
+zero
+value undefined 
+rest TypeError: Cannot read properties of undefined (reading 'c') 
+late undefined 
+key undefined k
+call undefined 
+method undefined 
+keyed method undefined 
+grouped TypeError: Cannot read properties of undefined (reading 'c') 
+grouped call TypeError: (intermediate value) is not a function arg
+if no 
+not yes 
+and undefined 
+or or right
+if and no 
+if or no mid
+cond no 
+nullish default right
+nullish value default right
+nullish kept default right
+nullish nested default right
+while 0 
+for 0 
+do 1 
+statement 0 
+typeof undefined 
+compare [ true, true, false ] 
+template undefined 
+spread 0 
+empty
+value undefined 
+rest TypeError: Cannot read properties of undefined (reading 'c') 
+late undefined 
+key undefined k
+call undefined 
+method undefined 
+keyed method undefined 
+grouped TypeError: Cannot read properties of undefined (reading 'c') 
+grouped call TypeError: (intermediate value) is not a function arg
+if no 
+not yes 
+and undefined 
+or or right
+if and no 
+if or no mid
+cond no 
+nullish default right
+nullish value default right
+nullish kept default right
+nullish nested default right
+while 0 
+for 0 
+do 1 
+statement 0 
+typeof undefined 
+compare [ true, true, false ] 
+template undefined 
+spread 0 
+no
+value undefined 
+rest TypeError: Cannot read properties of undefined (reading 'c') 
+late undefined 
+key undefined k
+call undefined 
+method undefined 
+keyed method undefined 
+grouped TypeError: Cannot read properties of undefined (reading 'c') 
+grouped call TypeError: (intermediate value) is not a function arg
+if no 
+not yes 
+and undefined 
+or or right
+if and no 
+if or no mid
+cond no 
+nullish default right
+nullish value default right
+nullish kept default right
+nullish nested default right
+while 0 
+for 0 
+do 1 
+statement 0 
+typeof undefined 
+compare [ true, true, false ] 
+template undefined 
+spread 0 
+part
+value undefined 
+rest TypeError: Cannot read properties of null (reading 'c') 
+late undefined 
+key undefined k
+call undefined 
+method undefined 
+keyed method undefined 
+grouped TypeError: Cannot read properties of null (reading 'c') 
+grouped call TypeError: (intermediate value) is not a function arg
+if no 
+not yes 
+and undefined 
+or or right
+if and no 
+if or no mid
+cond no 
+nullish default right
+nullish value default right
+nullish kept default right
+nullish nested default right
+while 0 
+for 0 
+do 1 
+statement 0 
+typeof undefined 
+compare [ false, true, false ] 
+template undefined 
+spread 0 
+true [ 5, 6, undefined, 10, 5, 5 ] [ 5, 6, undefined, 10, 0, 5 ]
+20 45 0xx 6
+true { b: { c: 2, d: { e: 3 } } }
+true { a: 1, b: { d: { e: 3 } } }
+true { a: 1, b: { c: 2, d: {} } }
+true { b: { c: 2, d: { e: 3 } } }
+true true true false
+delete frozen TypeError: Cannot delete property 'a' of #<Object> 
+delete call true 
+delete deep TypeError: Cannot convert undefined or null to object 
+true 
+[ 7, 7, 7 ] [ undefined, undefined, undefined ]
+[ undefined, 8, undefined ]
+[ 1, 3, 'found' ] [ true, 'b' ]
+[ 2 ] b
+undefined 4
+[ true, 0 ] [ true, 1 ] [ true, 2 ] [ true, 0 ] [ true, 1 ] [ true, 2 ] [ true, 1 ] [ true, 0 ]
+[ true, 2 ] [ true, 1 ] [ true, 1 ]
+false false false
+[ 3, 3 ]
+true
+TypeError o.none is not a function 97:23
+TypeError (intermediate value) is not a function 98:24
+TypeError (intermediate value) is not a function 99:26
+TypeError Cannot read properties of null (reading 'f') 100:23
+TypeError o[other] is not a function 101:25
+undefined
+undefined
+undefined
+[ true, 9 ] 1
+truthy
+undefined later
+falsy
+TypeError 80:21
+Cannot read properties of undefined (reading 'x') 81:21
+Cannot read properties of undefined (reading 'x') 82:25
