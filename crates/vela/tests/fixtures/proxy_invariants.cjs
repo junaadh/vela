@@ -56,3 +56,8 @@ t('set fixed', () => { p(fixed(), 'set', () => true).a = 2; });
 t('set accessor', () => { p(Object.defineProperty({}, 'a', { get() {} }), 'set', () => true).a = 2; });
 t('construct', () => new (p(class {}, 'construct', () => 1))());
 t('revoke', () => { const r = Proxy.revocable({}, {}); return [JSON.stringify(r.revoke.name), r.revoke.length, 'prototype' in r.revoke, Object.keys(r)]; });
+// `process.env` is an object with interceptors, and no proxy to a program.
+t('env', () => Reflect.preventExtensions(process.env));
+t('env prevent', () => Object.preventExtensions(process.env));
+t('env freeze', () => Object.freeze(process.env));
+t('env seal', () => Object.seal(process.env));

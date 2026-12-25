@@ -260,6 +260,11 @@ function defineOwn(value: object, key: PropertyKey, desc: PropertyDescriptor, st
   return true;
 }
 
+/** An object with interceptors, V8's or one that stands for it, refuses in V8's words. */
+function refuseIntercepted(value: unknown, how: string): void {
+  if (interceptedObjects.has(value as object)) throw new TypeError("Cannot " + how);
+}
+
 function setIntegrity<T>(value: T, frozen: boolean): T {
   if (__vela_native("proxyRecord", value) === undefined) {
     refuseElementViews(value, frozen ? "freeze" : "seal");
@@ -271,6 +276,7 @@ function setIntegrity<T>(value: T, frozen: boolean): T {
     }
     return __vela_native("restrict", value, frozen ? 3 : 2);
   }
+  refuseIntercepted(value, frozen ? "freeze" : "seal");
   preventExtensions(value, true);
   for (const key of allOwnKeys(value)) {
     const desc: PropertyDescriptor = { configurable: false };
@@ -742,6 +748,7 @@ class Object {
     return setIntegrity(value, false);
   }
   static preventExtensions<T>(value: T): T {
+    if (__vela_native("proxyRecord", value) !== undefined) refuseIntercepted(value, "prevent extensions");
     preventExtensions(value, true);
     return value;
   }

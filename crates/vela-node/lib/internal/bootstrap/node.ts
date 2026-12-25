@@ -256,6 +256,9 @@ process.env = new Proxy(env, {
     if (key === 'TZ') __vela_native('setZone', undefined);
     return true;
   },
+  preventExtensions() {
+    return false;
+  },
   has(target, key) {
     if (typeof key === 'symbol') return Reflect.has(target, key);
     return String(key) in target;

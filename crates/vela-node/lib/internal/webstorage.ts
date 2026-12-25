@@ -213,6 +213,7 @@ function createStorage(): object {
   });
   stores.set(storage, items);
   exoticProxies.add(storage);
+  internalBinding('util').markIntercepted(storage);
   return storage;
 }
 

@@ -8,7 +8,6 @@ import { isStackOverflowError } from 'node:internal/errors';
 import {
   customInspectSymbol,
   isError,
-  exoticProxies,
   join,
   removeColors,
 } from 'node:internal/util';
@@ -1310,7 +1309,7 @@ function formatObjectValue(
   // any proxy handlers.
   // Vela: Node asks once, with `!!ctx.showProxy`; the two answers differ in shape.
   if (ctx.showProxy) {
-    const proxy = exoticProxies.has(value) ? undefined : getProxyDetails(value, true);
+    const proxy = getProxyDetails(value, true);
     if (proxy !== undefined) {
       if (proxy[0] === null) {
         return ctx.stylize('<Revoked Proxy>', 'special');
@@ -1318,7 +1317,7 @@ function formatObjectValue(
       return formatProxy(ctx, proxy, recurseTimes);
     }
   } else {
-    let proxy = exoticProxies.has(value) ? undefined : getProxyDetails(value, false);
+    let proxy = getProxyDetails(value, false);
     if (proxy !== undefined) {
       do {
         if (proxy === null) {

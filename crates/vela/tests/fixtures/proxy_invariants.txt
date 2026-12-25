@@ -48,3 +48,7 @@ set fixed TypeError: 'set' on proxy: trap returned truish for property 'a' which
 set accessor TypeError: 'set' on proxy: trap returned truish for property 'a' which exists in the proxy target as a non-configurable and non-writable accessor property without a setter
 construct TypeError: 'construct' on proxy: trap returned non-object ('1')
 revoke [ '""', 0, false, [ 'proxy', 'revoke' ] ]
+env false
+env prevent TypeError: Cannot prevent extensions
+env freeze TypeError: Cannot freeze
+env seal TypeError: Cannot seal
