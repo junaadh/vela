@@ -1,0 +1,1 @@
+{ "name": "exports-query", "imports": { "#own": "./own.mjs?x=1#y" } }

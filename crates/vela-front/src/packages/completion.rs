@@ -88,14 +88,14 @@ pub(crate) fn subpaths(dir: &Path, name: &str, mode: Mode, module_sync: bool) ->
             continue;
         };
         if pattern.is_none() {
-            if target.is_file() {
+            if target.path.is_file() {
                 names.push(format!("{name}/{public}"));
             }
             continue;
         }
         // Invert "./features/*" -> "./src/*.js", then check the winning
         // rule again: a more specific pattern may exclude a private subtree.
-        let Ok(relative) = target.strip_prefix(&root) else {
+        let Ok(relative) = target.path.strip_prefix(&root) else {
             continue;
         };
         let target = relative.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
@@ -110,8 +110,8 @@ pub(crate) fn subpaths(dir: &Path, name: &str, mode: Mode, module_sync: bool) ->
                 continue;
             }
             let candidate = key.replace('*', matched);
-            if let Ok(Target::File(path)) = resolver.mapped(&package, map, &candidate, false)
-                && path.is_file()
+            if let Ok(Target::File(place)) = resolver.mapped(&package, map, &candidate, false)
+                && place.path.is_file()
             {
                 names.push(format!("{name}/{}", &candidate[2..]));
             }

@@ -86,6 +86,7 @@ test/es-module/test-esm-register-deprecation.mjs
 test/es-module/test-esm-repl-imports.js
 test/es-module/test-esm-repl.js
 test/es-module/test-esm-require-cache.mjs
+test/es-module/test-esm-resolve-type.mjs
 test/es-module/test-esm-scope-node-modules.mjs
 test/es-module/test-esm-shared-loader-dep.mjs
 test/es-module/test-esm-shebang.mjs

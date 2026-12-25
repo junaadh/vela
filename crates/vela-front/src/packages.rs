@@ -404,18 +404,22 @@ pub(crate) fn resolve(
     conditions: &[&str],
     preserve_symlinks: bool,
     probe_extensions: bool,
-) -> Result<Option<modules::Found>, Problem> {
+) -> Result<Option<(modules::Found, String)>, Problem> {
     let resolver = Resolver { files, mode, conditions, probe_extensions };
     // `require` finds a package named so where the `package.json` has no `imports`.
     let found = if specifier.starts_with('#') && (mode == Mode::Import || files.has_imports(dir)) {
         match resolver.imports(specifier, dir)? {
-            Imported::Builtin(name) => return Ok(Some(modules::Found::Builtin(name))),
-            Imported::File(path) => Some(path),
+            Imported::Builtin(name) => return Ok(Some((modules::Found::Builtin(name), String::new()))),
+            Imported::File(place) => Some(place),
         }
     } else {
         resolver.package(specifier, dir)?
     };
-    Ok(found.map(|path| modules::Found::Code(files.module_path(path, preserve_symlinks))))
+    Ok(found.map(|place| {
+        // `require` knows a file by its path alone.
+        let query = if mode == Mode::Import { place.query } else { String::new() };
+        (modules::Found::Code(files.module_path(place.path, preserve_symlinks)), query)
+    }))
 }
 
 /// A `package.json` value.
@@ -590,15 +594,27 @@ enum Target {
     Unmatched,
     /// `null`: not exported.
     Excluded,
-    File(PathBuf),
+    File(Place),
     /// Of `imports` only.
     Builtin(String),
 }
 
 /// What `#name` stands for.
 enum Imported {
-    File(PathBuf),
+    File(Place),
     Builtin(String),
+}
+
+/// A file, and the query and fragment (`?a#b`) of the URL that named it.
+pub(crate) struct Place {
+    pub path: PathBuf,
+    pub query: String,
+}
+
+impl From<PathBuf> for Place {
+    fn from(path: PathBuf) -> Self {
+        Self { path, query: String::new() }
+    }
 }
 
 struct Resolver<'a> {
@@ -610,7 +626,7 @@ struct Resolver<'a> {
 
 impl Resolver<'_> {
     /// `name` or `name/sub/path`, `@scope/name` or `@scope/name/sub/path`.
-    fn package(&self, specifier: &str, dir: &Path) -> Result<Option<PathBuf>, Problem> {
+    fn package(&self, specifier: &str, dir: &Path) -> Result<Option<Place>, Problem> {
         let Some((name, subpath)) = split_package(specifier) else {
             return match self.mode {
                 // LOAD_NODE_MODULES still tries the literal file/directory
@@ -620,7 +636,7 @@ impl Resolver<'_> {
                 Mode::Require => {
                     for here in module_roots(dir) {
                         if let Some(path) = file_or_directory(self.files, &here.join(specifier))? {
-                            return Ok(Some(path));
+                            return Ok(Some(path.into()));
                         }
                     }
                     Ok(None)
@@ -645,7 +661,7 @@ impl Resolver<'_> {
         {
             return self
                 .exports(&scope, exports, &subpath)
-                .and_then(|path| self.finish(path, &scope.path))
+                .and_then(|place| self.finish(place, &scope.path))
                 .map(Some);
         }
         for modules_dir in module_roots(dir) {
@@ -661,26 +677,26 @@ impl Resolver<'_> {
             {
                 return self
                     .exports(found, exports, &subpath)
-                    .and_then(|path| self.finish(path, &found.dir))
+                    .and_then(|place| self.finish(place, &found.dir))
                     .map(Some);
             }
             match self.mode {
                 Mode::Import => {
                     if subpath == "." {
-                        return legacy_main(&package_dir, found.as_deref()).map(Some);
+                        return legacy_main(&package_dir, found.as_deref()).map(|path| Some(path.into()));
                     }
                     // TypeScript node and bundler resolution probe extensions for
                     // legacy deep imports. Never bypass an exports map.
                     let target = &subpath[2..];
                     if self.probe_extensions && let Some(modules::Found::Code(path)) = modules::resolve(&package_dir, target) {
-                        return Ok(Some(path));
+                        return Ok(Some(path.into()));
                     }
                     return self.finish(modules::package_target(&package_dir, target, false)?, &package_dir).map(Some);
                 }
                 Mode::Require => {
                     let target = modules_dir.join(specifier);
                     if let Some(path) = file_or_directory(self.files, &target)? {
-                        return Ok(Some(path));
+                        return Ok(Some(path.into()));
                     }
                 }
             }
@@ -690,10 +706,12 @@ impl Resolver<'_> {
 
     /// A file `exports` or `imports` named must exist; `import` takes no directory. `package`:
     /// what `require` gives as the error's `path`.
-    fn finish(&self, path: PathBuf, package: &Path) -> Result<PathBuf, Problem> {
-        if path.is_file() {
-            return Ok(path);
+    fn finish(&self, place: Place, package: &Path) -> Result<Place, Problem> {
+        if place.path.is_file() {
+            return Ok(place);
         }
+        let Place { path, query } = place;
+        let url = || Some(crate::modules::file_url(&path.display().to_string()) + &query);
         // What `require` would have found, which `import` must be given exactly.
         let suggestion = || {
             file_or_directory(self.files, &path).ok().flatten().map(|found| {
@@ -712,13 +730,13 @@ impl Resolver<'_> {
                 ),
             );
             problem.help = suggestion();
-            problem.url = Some(crate::modules::file_url(&path.display().to_string()));
+            problem.url = url();
             return Err(problem);
         }
         Err(match self.mode {
             Mode::Import => Problem {
                 help: suggestion(),
-                url: Some(crate::modules::file_url(&path.display().to_string())),
+                url: url(),
                 ..Problem::new(
                     "ERR_MODULE_NOT_FOUND",
                     format!("Cannot find module '{}'", path.display()),
@@ -737,7 +755,7 @@ impl Resolver<'_> {
         package: &Manifest,
         exports: &Json,
         subpath: &str,
-    ) -> Result<PathBuf, Problem> {
+    ) -> Result<Place, Problem> {
         let sugar = match exports {
             Json::Str(_) | Json::Arr(_) => true,
             Json::Obj(pairs) => {
@@ -809,7 +827,7 @@ impl Resolver<'_> {
             && let Some(Json::Obj(map)) = &package.imports
         {
             match self.mapped(package, map, specifier, true)? {
-                Target::File(path) => return self.finish(path, &package.path).map(Imported::File),
+                Target::File(place) => return self.finish(place, &package.path).map(Imported::File),
                 Target::Builtin(name) => return Ok(Imported::Builtin(name)),
                 Target::Unmatched | Target::Excluded => {}
             }
@@ -909,7 +927,7 @@ impl Resolver<'_> {
                             return Ok(Target::Builtin(specifier));
                         }
                         return match self.package(&specifier, &package.dir)? {
-                            Some(path) => Ok(Target::File(path)),
+                            Some(place) => Ok(Target::File(place)),
                             None => Err(Problem::new(
                                 "ERR_MODULE_NOT_FOUND",
                                 format!("Cannot find package '{}'", package_name(&specifier)),

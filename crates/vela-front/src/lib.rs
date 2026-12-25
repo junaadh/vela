@@ -129,8 +129,8 @@ pub fn resolve_import(
         let own = packages::conditions(packages::Mode::Import, true, loader);
         let found = packages::resolve(files, specifier, dir, packages::Mode::Import, asked.unwrap_or(&own), loader.preserve_symlinks, false);
         match found.map_err(failed)? {
-            Some(modules::Found::Code(path) | modules::Found::Types(path)) => (path, String::new()),
-            Some(modules::Found::Builtin(name)) => return Ok(format!("node:{}", name.strip_prefix("node:").unwrap_or(&name))),
+            Some((modules::Found::Code(path) | modules::Found::Types(path), query)) => (path, query),
+            Some((modules::Found::Builtin(name), _)) => return Ok(format!("node:{}", name.strip_prefix("node:").unwrap_or(&name))),
             None => {
                 let message = format!("Cannot find package '{}' imported from {filename}", packages::package_name(specifier));
                 return problem("ERR_MODULE_NOT_FOUND", message);
@@ -202,9 +202,9 @@ pub fn resolve_require(
             let own = packages::conditions(packages::Mode::Require, true, loader);
             let found = packages::resolve(files, specifier, dir, packages::Mode::Require, asked.unwrap_or(&own), loader.preserve_symlinks, false);
             match found {
-                Ok(Some(modules::Found::Code(path) | modules::Found::Types(path))) => path,
+                Ok(Some((modules::Found::Code(path) | modules::Found::Types(path), _))) => path,
                 // The loader knows it by its name.
-                Ok(Some(modules::Found::Builtin(name))) => return Ok(Some(format!("node:{}", name.strip_prefix("node:").unwrap_or(&name)))),
+                Ok(Some((modules::Found::Builtin(name), _))) => return Ok(Some(format!("node:{}", name.strip_prefix("node:").unwrap_or(&name)))),
                 Ok(None) => return Ok(None),
                 Err(problem) => {
                     let message = problem.text(packages::Mode::Require, Path::new(from.unwrap_or(parent_dir)));
@@ -3838,9 +3838,9 @@ impl Compiler<'_> {
         let base = unit.base.clone().unwrap_or_default();
         let parent = unit.path.clone().unwrap_or_default();
         match self.sources.resolve(unit, specifier, mode, self.loader, self.target.require_module()) {
-            Ok(Some(modules::Found::Code(path))) => self.load_found(index, specifier, span, &path, ""),
-            Ok(Some(modules::Found::Types(path))) => Ok(Dependency::Types(path)),
-            Ok(Some(modules::Found::Builtin(builtin))) => match self.builtin_source(index, &builtin) {
+            Ok(Some((modules::Found::Code(path), query))) => self.load_found(index, specifier, span, &path, &query),
+            Ok(Some((modules::Found::Types(path), _))) => Ok(Dependency::Types(path)),
+            Ok(Some((modules::Found::Builtin(builtin), _))) => match self.builtin_source(index, &builtin) {
                 Some(name) => {
                     let name = self.builtin_facade(index, specifier, &name)?.unwrap_or(name);
                     Ok(Dependency::Module(self.host_source(&name)?))
@@ -5079,7 +5079,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                     Some(format!("node:{specifier}"))
                 } else {
                     match self.sources.resolve(unit, specifier, packages::Mode::Import, self.loader, self.target.require_module()) {
-                        Ok(Some(modules::Found::Code(path))) => Some(modules::file_url(&path.display().to_string())),
+                        Ok(Some((modules::Found::Code(path), query))) => Some(modules::file_url(&path.display().to_string()) + &query),
                         _ => None,
                     }
                 };

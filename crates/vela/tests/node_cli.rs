@@ -3037,3 +3037,19 @@ fn internal_modules_have_a_default_export() {
     assert_eq!(run(&["--expose-internals", "--no-strip-types"]), "/other.mjs module function false\n");
     assert_eq!(run(&[]), "");
 }
+
+/// The expected output is Node's.
+#[test]
+fn package_targets_may_have_a_query() {
+    let output = vela().arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/exports_query/main.mjs")).output().unwrap();
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "\
+a.mjs?k=v a.mjs#Key a.mjs?k=v#h a.mjs own.mjs?x=1#y false
+a a.mjs?k=v true
+b a.mjs#Key true
+c a.mjs?k=v#h true
+plain a.mjs true
+a.mjs?k=v#h own.mjs?x=1#y
+c.cjs c.cjs
+ERR_MODULE_NOT_FOUND gone.mjs?k=v
+");
+}

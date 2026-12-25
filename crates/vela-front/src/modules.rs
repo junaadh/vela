@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use crate::packages::Problem;
+use crate::packages::{Place, Problem};
 use swc_common::{BytePos, DUMMY_SP, Span, Spanned, SyntaxContext};
 use swc_ecma_ast as ast;
 
@@ -389,8 +389,7 @@ pub(crate) fn resolve_import(dir: &Path, specifier: &str, guesses: bool) -> std:
     }
     let target = file_path(&url).ok_or_else(|| missing(specifier))?;
     let shown = target.display().to_string();
-    let part = |mark: char, text: Option<&str>| text.map_or_else(String::new, |text| format!("{mark}{text}"));
-    let query = part('?', url.query()) + &part('#', url.fragment());
+    let query = query_of(&url);
     if target.is_file() && !shown.ends_with('/') && !is_declaration_file(&target) {
         return Ok((Found::Code(target), query));
     }
@@ -425,18 +424,26 @@ fn encoded_separator(module: &str) -> Problem {
 
 /// The file in `dir` that `target` of its `package.json` names: a URL, as in Node, so `%20` is a
 /// space. `require` names the file by its URL when it refuses one.
-pub(crate) fn package_target(dir: &Path, target: &str, require: bool) -> std::result::Result<PathBuf, Problem> {
+pub(crate) fn package_target(dir: &Path, target: &str, require: bool) -> std::result::Result<Place, Problem> {
     // Of `.//file`, a deprecated spelling.
     let target = target.trim_start_matches('/');
-    if !target.contains('%') {
-        return Ok(dir.join(target));
+    if !target.contains(['%', '?', '#']) {
+        return Ok(dir.join(target).into());
     }
     if encodes_separator(target) {
         let path = dir.join(target);
         return Err(encoded_separator(&format!("{}{}", if require { "file://" } else { "" }, path.display())));
     }
-    let decoded = url::Url::parse(&format!("file:///{target}")).ok().and_then(|url| file_path(&url));
-    Ok(dir.join(decoded.as_ref().and_then(|path| path.strip_prefix("/").ok()).unwrap_or(Path::new(target))))
+    let url = url::Url::parse(&format!("file:///{target}")).ok();
+    let decoded = url.as_ref().and_then(file_path);
+    let path = dir.join(decoded.as_ref().and_then(|path| path.strip_prefix("/").ok()).unwrap_or(Path::new(target)));
+    Ok(Place { path, query: url.as_ref().map(query_of).unwrap_or_default() })
+}
+
+/// A URL's query and fragment, as they stand in it: `?a#b`.
+fn query_of(url: &url::Url) -> String {
+    let part = |mark: char, text: Option<&str>| text.map_or_else(String::new, |text| format!("{mark}{text}"));
+    part('?', url.query()) + &part('#', url.fragment())
 }
 
 /// Whether imports in the file at `path` may leave out extensions: TypeScript's, whose

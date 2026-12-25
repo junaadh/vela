@@ -17,7 +17,7 @@ pub(crate) struct FileId {
 struct DirectoryId(usize);
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 struct SpecifierId(usize);
-type Resolution = Result<Option<modules::Found>, packages::Problem>;
+type Resolution = Result<Option<(modules::Found, String)>, packages::Problem>;
 
 /// A file's text, which the map shares with `Source::text` and the functions' source texts.
 struct Text(Arc<str>);
@@ -286,12 +286,11 @@ impl Sources {
             .or_insert_with(|| {
                 let paths = config.map(|id| &self.configs[&id].paths);
                 if let Some(found) = paths.and_then(|paths| paths.lookup(specifier)) {
-                    return Ok(Some(match found {
-                        modules::Found::Code(path) => modules::Found::Code(
-                            self.files.module_path(path, loader.preserve_symlinks),
-                        ),
+                    let found = match found {
+                        modules::Found::Code(path) => modules::Found::Code(self.files.module_path(path, loader.preserve_symlinks)),
                         other => other,
-                    }));
+                    };
+                    return Ok(Some((found, String::new())));
                 }
                 let conditions = packages::conditions(mode, module_sync, loader);
                 packages::resolve(
