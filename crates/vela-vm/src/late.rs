@@ -213,11 +213,15 @@ impl Vm {
         }
         let func_base = self.next_dynamic_func;
 
-        for instruction in functions.iter_mut().flat_map(|f| &mut f.blocks).flat_map(|b| &mut b.instructions) {
+        let first_global = file.first_global;
+        for function in &mut functions {
             use vela_ir::Op::*;
-            if let GlobalGet(id) | GlobalInit(id, _) | GlobalSet(id, _) = &mut instruction.op
-                && *id >= file.first_global
-            {
+            let read = function.blocks.iter_mut().flat_map(|block| &mut block.instructions).filter_map(|instruction| match &mut instruction.op {
+                GlobalGet(id) | GlobalInit(id, _) | GlobalSet(id, _) => Some(id),
+                _ => None,
+            });
+            // What errors call them is by the same numbers.
+            for id in read.chain(function.global_names.iter_mut().map(|(id, _)| id)).filter(|id| **id >= first_global) {
                 *id = match self.late.cells.get(id).filter(|_| file.shares) {
                     Some(&shared) => shared,
                     None => file.cell(&mut self.heap, *id),
