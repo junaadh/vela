@@ -107,7 +107,6 @@ import {
   kLastCommandErrored,
 } from 'node:internal/readline/interface';
 import { Recoverable } from 'node:internal/repl/recoverable';
-import { pathToFileURL } from 'node:internal/url';
 import { processTopLevelAwait as importedProcessTopLevelAwait } from 'node:internal/repl/await';
 import * as acorn from 'node:internal/deps/acorn/acorn/dist/acorn';
 import * as acornWalkModule from 'node:internal/deps/acorn/acorn-walk/dist/walk';
@@ -123,9 +122,12 @@ const {
 } = codes;
 
 const {
+  importFrom,
   startSigintWatchdog,
   stopSigintWatchdog,
 } = internalBinding('contextify');
+
+const { runInThisContext, runInContext } = vm.Script.prototype;
 
 const shouldColorize = colors.shouldColorize.bind(colors);
 const experimentalREPLAwait = getOptionValue('--experimental-repl-await');
@@ -425,17 +427,16 @@ class REPLServer extends Interface {
       }
 
       const hostDefinedOptionId = Symbol(`eval:${file}`);
-      let parentURL;
+      let parent;
       try {
-        // pathToFileURL is imported
         // Adding `/repl` prevents dynamic imports from loading relative
         // to the parent of `process.cwd()`.
-        parentURL = pathToFileURL(path.join(process.cwd(), 'repl')).href;
+        parent = path.join(process.cwd(), 'repl');
       } catch {
         // Continue regardless of error.
       }
       async function importModuleDynamically(specifier, _, importAttributes, phase) {
-        return import(specifier);
+        return importFrom(specifier, importAttributes, parent);
       }
       // `experimentalREPLAwait` is set to true by default.
       // Shall be false in case `--no-experimental-repl-await` flag is used.
@@ -567,9 +568,9 @@ class REPLServer extends Interface {
             };
 
             if (self.useGlobal) {
-              result = script.runInThisContext(scriptOptions);
+              result = FunctionPrototypeCall(runInThisContext, script, scriptOptions);
             } else {
-              result = script.runInContext(context, scriptOptions);
+              result = FunctionPrototypeCall(runInContext, script, context, scriptOptions);
             }
           } finally {
             if (self.breakEvalOnSigint) {

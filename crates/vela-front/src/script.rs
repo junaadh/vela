@@ -26,8 +26,25 @@ use crate::desugar::{arg, binding, call, declaration, declarator, ident};
 use crate::with::{named, sequence, text};
 
 /// Rewrites a script's top level. `lexical`: its `let`, `const` and `class` are the
-/// context's as well; eval code's are its own, and what it declares may be deleted.
+/// context's as well; eval code's are its own, and what it declares may be deleted. What the
+/// compiler keeps for the former is a run's own, in a block: the code runs more than once.
 pub(crate) fn lower(statements: &mut Vec<ast::Stmt>, lexical: bool) -> Result<(), (Span, Cow<'static, str>)> {
+    declare(statements, lexical)?;
+    if lexical {
+        let directives = statements.iter().take_while(|statement| is_directive(statement)).count();
+        let stmts = statements.split_off(directives);
+        if !stmts.is_empty() {
+            statements.push(ast::Stmt::Block(ast::BlockStmt { stmts, ..Default::default() }));
+        }
+    }
+    Ok(())
+}
+
+fn is_directive(statement: &ast::Stmt) -> bool {
+    matches!(statement, ast::Stmt::Expr(statement) if matches!(&*statement.expr, ast::Expr::Lit(ast::Lit::Str(_))))
+}
+
+fn declare(statements: &mut Vec<ast::Stmt>, lexical: bool) -> Result<(), (Span, Cow<'static, str>)> {
     let names = Names::of(statements);
     names.check()?;
     let mut functions: Vec<(ast::Ident, Box<ast::Function>)> = Vec::new();
@@ -122,7 +139,8 @@ impl Names {
 /// A statement that evaluates `exprs` and leaves the script's completion value alone.
 fn quiet(exprs: Vec<Box<ast::Expr>>) -> ast::Stmt {
     let value = ast::Expr::Unary(ast::UnaryExpr { span: DUMMY_SP, op: ast::UnaryOp::Void, arg: Box::new(sequence(DUMMY_SP, exprs)) });
-    declaration(ast::VarDeclKind::Var, vec![declarator(binding("%script0"), Some(Box::new(value)), DUMMY_SP)])
+    let kept = declaration(ast::VarDeclKind::Const, vec![declarator(binding("%script0"), Some(Box::new(value)), DUMMY_SP)]);
+    ast::Stmt::Block(ast::BlockStmt { stmts: vec![kept], ..Default::default() })
 }
 
 fn list<'n>(names: impl Iterator<Item = &'n str>) -> Box<ast::Expr> {

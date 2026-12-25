@@ -169,20 +169,14 @@ interface VelaInternalBindings {
     /** Node's `internalBinding('timers').getLibuvNow`: the loop clock in milliseconds. */
     getLibuvNow(): number;
   };
-  contextify: {
-    startSigintWatchdog(): boolean;
-    stopSigintWatchdog(): boolean;
-    /** `object` is the global object of a `vm` context from here on. */
-    makeContext(object: Record<string, unknown>, contextified: boolean, strings: boolean, wasm: boolean): void;
-    /** The context made with `object`, for `vela:eval` to run code in. */
-    contextScope(object: object): object | undefined;
-    /** After a script threw: its `let`s and the rest without a value never get one. */
-    abandonScript(scope: object | undefined): void;
-    /** Throws an `EvalError` where the running code may not make functions from strings. */
-    checkStrings(): void;
-    /** Whether the running code may compile WebAssembly. */
-    allowsWasm(): boolean;
+  symbols: {
+    readonly vm_context_no_contextify: symbol;
+    readonly vm_dynamic_import_default_internal: symbol;
+    readonly vm_dynamic_import_main_context_default: symbol;
+    readonly vm_dynamic_import_missing_flag: symbol;
+    readonly vm_dynamic_import_no_callback: symbol;
   };
+  contextify: import('./internalBinding/contextify').ContextifyBinding;
   errors: {
     /** V8's SetPrepareStackTraceCallback. The trace is the frames' record ids. */
     setPrepareStackTraceCallback(callback: (global: object, error: Error, trace: number[]) => unknown): void;
@@ -381,6 +375,7 @@ interface VelaEmitter {
   emit(event: string | symbol, ...args: unknown[]): boolean;
   listenerCount(event: string | symbol, listener?: VelaListener): number;
   listeners(event: string | symbol): VelaListener[];
+  rawListeners(event: string | symbol): VelaListener[];
 }
 
 /** The part of a writable stream's `_writableState` the ported modules read. */
@@ -1263,21 +1258,32 @@ declare module 'vela:eval' {
   export function evalGlobal(code: string): unknown;
   /** The function `code`, one function expression, makes; undefined if `known` and that text was not given before. */
   export function evalFunction(code: string, known: boolean): unknown;
-  /** A classic script: `var` and `function` become global properties, and `let` stays lexical. */
   /**
-   * It is stopped after `timeout` ms, or by SIGINT if `breakOnSigint`: an error whose
-   * `code` says which. With `runMicrotasks` it has a microtask queue of its own, which
-   * that function runs before it returns. `scope`: the `vm` context (`contextScope`) it
-   * runs in, else the main one.
+   * A classic script, compiled and kept: its id, and what its `sourceURL` and
+   * `sourceMappingURL` comments say, and whether it was there: the same text of the
+   * same name and offsets is compiled once. `imports` is whom its `import()`s are asked of, `scope` the `vm` context
+   * whose errors it throws.
    */
-  export function evalScript(
-    code: string,
-    filename?: string,
-    timeout?: number,
-    breakOnSigint?: boolean,
-    runMicrotasks?: () => void,
-    scope?: object,
+  export function compileScript(
+    code: string, filename: string, line: number, column: number, imports: number, scope?: object,
+  ): [number, string | undefined, string | undefined, boolean];
+  /**
+   * Runs one in `scope`, else in the main context. It is stopped after `timeout` ms, or by
+   * SIGINT with `sigint`: an error whose `code` says which. With `runMicrotasks` it has a
+   * microtask queue of its own, which that function runs before it returns. With `display`
+   * what it throws gets its source line (Node's `arrow_message_private_symbol`).
+   */
+  export function runScript(
+    id: number, scope: object | undefined, timeout: number | undefined, sigint: boolean,
+    runMicrotasks: (() => void) | undefined, display: boolean,
   ): unknown;
+  /** A function, whose free names are first looked up in `extensions`, the last one first. */
+  export function compileFunction(
+    code: string, params: string[], filename: string, line: number, column: number, imports: number,
+    scope: object | undefined, extensions: object[],
+  ): [Record<string, unknown>, string | undefined, string | undefined];
+  /** What `cachedData` for the script, or else for `code`, says, in hexadecimal digits. */
+  export function cacheKey(script: number | undefined, code: string | undefined): string;
   /** The function Node runs a CommonJS module in, or undefined when `code` is an ES module. */
   export function compileWrapper(code: string, filename: string): import('node:internal/modules/cjs/loader').Wrapper | undefined;
 }

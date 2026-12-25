@@ -30,6 +30,7 @@ use vela_ir::*;
 
 pub use lint::{Diagnostic, Level, LintConfig};
 pub use packages::{Files, LoaderConfig};
+pub use sources::Origin;
 
 /// Why Node refuses an `import()`.
 pub struct ImportProblem {
@@ -161,7 +162,18 @@ pub const REQUIRE_ESM_EVAL: &str = "<require-esm>.mjs";
 /// resolved to.
 pub const IMPORT_EVAL: &str = "<import>.mjs";
 /// What the host module `vela:eval` has.
-pub const EVAL_EXPORTS: [&str; 7] = ["compileWrapper", "evalCode", "evalFunction", "evalGlobal", "evalScript", "resolveImport", "resolveRequire"];
+pub const EVAL_EXPORTS: [&str; 10] = [
+    "cacheKey",
+    "compileFunction",
+    "compileScript",
+    "compileWrapper",
+    "evalCode",
+    "evalFunction",
+    "evalGlobal",
+    "resolveImport",
+    "resolveRequire",
+    "runScript",
+];
 /// `APPLY(f, this, args)`: calls `f` with `this` and the array `args`, for the host.
 pub const APPLY: &str = "@apply";
 /// The function whose closures are functions with native bodies (`Cx::new_function`): it
@@ -281,6 +293,8 @@ struct Source {
     file: FileId,
     /// Where its lines start, once asked.
     lines: std::cell::OnceCell<sources::Lines>,
+    /// Where they are said to be.
+    origin: Origin,
     typescript: bool,
     body: Vec<ast::ModuleItem>,
     /// The text mentions `Error` or `try`: the module gets the prelude's classes. A cheap
@@ -457,6 +471,7 @@ impl Sources {
             map: self.map.clone(),
             file: FileId { start: file.start_pos },
             lines: Default::default(),
+            origin: Origin::default(),
             typescript,
             // Code compiled as the program runs is linked with the prelude anyway.
             wants_prelude: matches!(shape, Shape::Eval | Shape::Script(_) | Shape::Wrapper) || mentions_prelude(&text),
@@ -845,10 +860,14 @@ impl Source {
         if span.is_dummy() || span.lo < self.file.start || (span.lo - self.file.start).0 as usize > self.text.len() {
             return None;
         }
-        let lines = self.lines.get_or_init(|| sources::Lines::of(&self.text));
         let lo = span.lo.0 - self.file.start.0;
         let hi = span.hi.0.saturating_sub(self.file.start.0).min(self.text.len() as u32).max(lo);
-        Some(lines.locate(lo, hi))
+        Some(self.place(lo, hi))
+    }
+
+    /// Where the bytes `lo..hi` are said to be.
+    fn place(&self, lo: u32, hi: u32) -> Loc {
+        self.origin.place(self.lines.get_or_init(|| sources::Lines::of(&self.text)).locate(lo, hi))
     }
 
     /// Where the operator after `left` (a binary expression's left operand) is: past
@@ -870,8 +889,7 @@ impl Source {
             }
         }
         let len = bytes[at..].iter().take_while(|byte| b"+-*/%<>=!&|^?~".contains(byte)).count().max(1);
-        let lines = self.lines.get_or_init(|| sources::Lines::of(&self.text));
-        Some(lines.locate(at as u32, (at + len) as u32))
+        Some(self.place(at as u32, (at + len) as u32))
     }
 
     /// Where V8 places an operation on `expression`'s value, such as a compound
@@ -897,8 +915,7 @@ impl Source {
         if !before.ends_with('.') {
             return Some(here);
         }
-        let lines = self.lines.get_or_init(|| sources::Lines::of(&self.text));
-        Some(lines.locate(before.len() as u32 - 1, (name.hi - self.file.start).0))
+        Some(self.place(before.len() as u32 - 1, (name.hi - self.file.start).0))
     }
 
     /// Where V8 places a call of `callee`: at the name it ends with, else at the `(`.
@@ -1401,6 +1418,8 @@ struct Compiler<'a> {
     deferrable: bool,
     /// The entry is the one `import("url")` a computed `import(x)` became.
     imports: bool,
+    /// Whom the entry's `import()`s are asked of (see [Origin::imports]): none is linked.
+    asks: Option<u32>,
     sources: Sources,
     /// The units of host modules with sources, by name.
     by_host: HashMap<String, usize>,
@@ -1517,6 +1536,7 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%module_job", "moduleJob"),
     ("%required_modules", "requiredModules"),
     ("%dynamic_import_computed", "dynamicImportComputed"),
+    ("%dynamic_import_asked", "dynamicImportAsked"),
     ("%make_import_meta", "makeImportMeta"),
     ("%name_by_key", "nameByKeyGlobal"),
     ("%delete_strict", "deleteStrict"),
@@ -2741,7 +2761,8 @@ impl Compiler<'_> {
         }
         unit.host_requires = host_requires.into_iter().map(|(specifier, _)| specifier).collect();
         for (specifier, span) in &dynamic.imports {
-            if let Some(specifier) = specifier
+            if self.asks.is_none()
+                && let Some(specifier) = specifier
                 && !unit.requests.iter().any(|(known, _)| known == specifier)
             {
                 unit.requests.push((specifier.clone(), *span));
@@ -2749,7 +2770,7 @@ impl Compiler<'_> {
                 unit.dynamic_only.insert(specifier.clone());
             }
         }
-        if let Some(base) = &base {
+        if let Some(base) = base.as_ref().filter(|_| self.asks.is_none()) {
             for (&at, parts) in &dynamic.patterns {
                 let candidates = modules::pattern_files(base, parts);
                 for specifier in &candidates {
@@ -3793,6 +3814,11 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         let parent_name = self.units[index].path.as_ref().map_or_else(|| self.units[index].source.name.clone(), |path| path.display().to_string());
         let mut callees = Vec::with_capacity(imports.len());
         for (at, (specifier, _)) in imports.iter().enumerate() {
+            if let Some(id) = self.asks {
+                let referrer = modules::quote(&self.units[index].source.name);
+                callees.push(format!("(specifier, options) => $$vela_dynamic_import_asked(specifier, options, {id}, {referrer})"));
+                continue;
+            }
             let text = match specifier {
                 Some(specifier) => self.dynamic_callee(index, &at.to_string(), specifier, &parent_name),
                 None => match self.units[index].dynamic_candidates.get(&at).cloned() {
@@ -3814,7 +3840,9 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             let loads = matches!(specifier.as_ref().and_then(|name| self.units[index].resolved.get(name)), Some(Dependency::Module(_) | Dependency::Host(_)));
             callees.push(if refuses && !loads { failed() } else { text });
         }
-        self.build_import_graph(index);
+        if self.asks.is_none() {
+            self.build_import_graph(index);
+        }
         let mut expressions: Vec<Box<ast::Expr>> = callees
             .iter()
             .map(|text| match modules::synthesize(&format!("({text});")).pop() {

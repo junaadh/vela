@@ -1232,6 +1232,19 @@ impl<'a> Cx<'a> {
         Ok(())
     }
 
+    /// Whether `error` has a source line and caret ([Self::set_arrow]) already.
+    pub fn has_arrow(&mut self, error: Object) -> Result<bool, Throw> {
+        let symbol = self.vm.heap.intrinsics[crate::heap::ARROW_MESSAGE];
+        let target = self.val(error)?;
+        Ok(symbol != Val::UNDEFINED && self.vm.heap.private_has(self.program.pool(), target, symbol).map_err(Throw::Vm)?)
+    }
+
+    /// Where `thrown`, which code this host function ran threw last, was thrown first.
+    pub fn thrown_place(&self, thrown: JsValue) -> Result<Option<crate::StackFrame>, Throw> {
+        let value = self.val(thrown)?;
+        Ok(self.vm.passing.as_ref().filter(|(passed, _)| *passed == value).and_then(|(_, place)| place.clone()))
+    }
+
     /// The object's own enumerable string keys, in order.
     pub fn keys(&mut self, object: Object) -> Result<Vec<String>, Throw> {
         let V::Object(index) = self.val(object)?.unpack() else {

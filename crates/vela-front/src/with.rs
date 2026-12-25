@@ -14,7 +14,7 @@ use swc_ecma_ast as ast;
 use swc_ecma_visit::{VisitMut, VisitMutWith};
 
 use crate::desugar::{
-    arg, binding, block_body, call, call_at, cond, declaration, declarator, declared_names, ident, lexical_head, param_names, var_temps,
+    arg, binding, block_body, call, call_at, cond, declaration, declarator, declare_temps, declared_names, ident, lexical_head, param_names, var_temps,
 };
 use crate::modules::opens_strict;
 
@@ -70,7 +70,9 @@ impl VisitMut for Lowering {
         body.visit_mut_with(&mut names);
         let made = call_at(with.obj.span(), "%with_object", [with.obj]);
         let mut stmts = vec![declaration(ast::VarDeclKind::Const, vec![declarator(binding(&names.object), Some(made), DUMMY_SP)])];
-        stmts.extend([names.temps.pop().unwrap_or_default(), names.hoisted].into_iter().filter(|names| !names.is_empty()).map(var_temps));
+        let temps = names.temps.pop().unwrap_or_default();
+        stmts.extend((!temps.is_empty()).then(|| declare_temps(ast::VarDeclKind::Let, temps)));
+        stmts.extend((!names.hoisted.is_empty()).then(|| var_temps(names.hoisted)));
         stmts.push(body);
         *statement = ast::Stmt::Block(ast::BlockStmt { span: with.span, stmts, ..Default::default() });
     }

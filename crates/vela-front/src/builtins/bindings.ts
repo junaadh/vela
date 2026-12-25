@@ -38,6 +38,7 @@ let reportUncaught: ((error: unknown, fromPromise: boolean) => boolean) | undefi
 const internalBinding = (function makeInternalBinding(): (name: string) => object {
   const arrowMessagePrivateSymbol = __vela_native("newPrivateSymbol", "node:arrowMessage");
   const decoratedPrivateSymbol = __vela_native("newPrivateSymbol", "node:decorated");
+  const hostDefinedOptionSymbol = __vela_native("newPrivateSymbol", "node:host_defined_option_symbol");
   __vela_native("setIntrinsic", 146, arrowMessagePrivateSymbol);
   /** Node's `DecorateErrorStack`: an error's source line and caret go above its stack, once. */
   const decorateErrorStack = (error: unknown): void => {
@@ -47,6 +48,126 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
     if (typeof arrow !== "string" || marked[decoratedPrivateSymbol] === true || typeof marked.stack !== "string") return;
     marked.stack = arrow + "\n" + marked.stack;
     marked[decoratedPrivateSymbol] = true;
+  };
+
+  /** What `vela:eval` does for `vm` (see vela.d.ts), and `cacheKey` as a `Buffer`. */
+  interface ScriptHost {
+    compileScript(
+      code: string, filename: string, line: number, column: number, imports: number, scope: object | undefined,
+    ): [number, string | undefined, string | undefined, boolean];
+    runScript(
+      id: number, scope: object | undefined, timeout: number | undefined, sigint: boolean,
+      runMicrotasks: (() => void) | undefined, display: boolean,
+    ): unknown;
+    compileFunction(
+      code: string, params: string[], filename: string, line: number, column: number, imports: number,
+      scope: object | undefined, extensions: object[],
+    ): [Properties, string | undefined, string | undefined];
+    cacheKey(script: number | undefined, code: string | undefined): Uint8Array;
+  }
+  /** An `ArrayBufferView`. */
+  interface Bytes {
+    buffer: ArrayBuffer;
+    byteOffset: number;
+    byteLength: number;
+  }
+  let scripts: ScriptHost;
+  const scriptId = __vela_native("newPrivateSymbol", "node:script");
+  const noContextify = newSymbol("vm_context_no_contextify");
+  const scopeOf = (context: object | null | undefined): Scope | undefined =>
+    context === null || context === undefined ? undefined : contextScope(context);
+
+  /**
+   * Node's `StoreCodeCacheResult`: whether `given` is `key`, and with `produce` that. V8 does
+   * not look at what is given for code it `found` compiled.
+   */
+  const cacheResult = (
+    target: Properties, key: () => Uint8Array, given: Bytes | undefined, produce: boolean, found: boolean,
+  ): void => {
+    if (given !== undefined && found) {
+      target.cachedDataRejected = false;
+    } else if (given !== undefined) {
+      const own = key();
+      const bytes = new Uint8Array(given.buffer, given.byteOffset, given.byteLength);
+      target.cachedDataRejected = own.length !== bytes.length || own.some((byte: number, at: number) => byte !== bytes.at(at));
+    }
+    if (produce) {
+      target.cachedData = key();
+      target.cachedDataProduced = true;
+    }
+  };
+
+  const ContextifyScript = function ContextifyScript(
+    this: Properties, code: string, filename: string, lineOffset: number, columnOffset: number,
+    cachedData: Bytes | undefined, produceCachedData: boolean,
+    parsingContext: object | undefined, option: symbol,
+  ): void {
+    let made: [number, string | undefined, string | undefined, boolean];
+    try {
+      made = scripts.compileScript(code, filename, lineOffset, columnOffset, importOptionId(option), scopeOf(parsingContext));
+    } catch (error) {
+      decorateErrorStack(error);
+      throw error;
+    }
+    __vela_native("privateAdd", this, scriptId, made[0]);
+    __vela_native("privateAdd", this, hostDefinedOptionSymbol, option);
+    cacheResult(this, () => scripts.cacheKey(made[0], undefined), cachedData, produceCachedData, made[3]);
+    this.sourceURL = made[1];
+    this.sourceMapURL = made[2];
+  };
+  const idOfScript = (script: unknown): number => {
+    if (!isObject(script) || !__vela_native("privateHas", script, scriptId)) throw new TypeError("Illegal invocation");
+    return __vela_native("privateGet", script, scriptId) as number;
+  };
+  ContextifyScript.prototype = {
+    createCachedData: function createCachedData(this: unknown): Uint8Array {
+      return scripts.cacheKey(idOfScript(this), undefined);
+    },
+    /** Node's `ContextifyScript::RunInContext`; `context` null: the main one. */
+    runInContext: function runInContext(
+      this: unknown, context: object | null, timeout: number, displayErrors: boolean, breakOnSigint: boolean,
+    ): unknown {
+      const id = idOfScript(this);
+      const scope = scopeOf(context);
+      const running = asyncEnterStack.length;
+      try {
+        return scripts.runScript(
+          id, scope, timeout < 0 ? undefined : timeout, breakOnSigint, scope?.ownQueue === true ? runMicrotasks : undefined, displayErrors,
+        );
+      } catch (error) {
+        abandonScript(scope);
+        // More than this script's when it was stopped: no `finally` ran inside it.
+        while (asyncEnterStack.length > running) leaveAsyncPromise(asyncEnterStack[asyncEnterStack.length - 1]);
+        if (displayErrors) decorateErrorStack(error);
+        throw error;
+      }
+    },
+  } as object;
+  __vela_native("defineProperty", ContextifyScript.prototype, "constructor", ContextifyScript, 5);
+
+  /** Node's `CompileFunction`. */
+  const compileFunction = (
+    code: string, filename: string, lineOffset: number, columnOffset: number,
+    cachedData: Bytes | undefined, produceCachedData: boolean, parsingContext: object | undefined,
+    extensions: object[], params: string[] | undefined, option: symbol,
+  ): object => {
+    let made: [Properties, string | undefined, string | undefined];
+    try {
+      made = scripts.compileFunction(
+        code, params ?? [], filename, lineOffset, columnOffset, importOptionId(option), scopeOf(parsingContext),
+        extensions.filter((extension) => extension !== null),
+      );
+    } catch (error) {
+      decorateErrorStack(error);
+      throw error;
+    }
+    __vela_native("privateAdd", made[0], hostDefinedOptionSymbol, option);
+    const result = __vela_native("createObject", null) as Properties;
+    result.function = made[0];
+    result.sourceURL = made[1];
+    result.sourceMapURL = made[2];
+    cacheResult(result, () => scripts.cacheKey(undefined, (params ?? []).join() + "\n" + code), cachedData, produceCachedData, false);
+    return result;
   };
   let bufferDirectsSet = false;
   const bindings: Record<string, object> = {
@@ -198,6 +319,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       privateSymbols: {
         arrow_message_private_symbol: arrowMessagePrivateSymbol,
         decorated_private_symbol: decoratedPrivateSymbol,
+        host_defined_option_symbol: hostDefinedOptionSymbol,
       },
       // Node's `uv_sleep`: blocks the thread for `msec` milliseconds.
       sleep: (msec: number): void => {
@@ -558,14 +680,39 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         return now - (now % 1);
       },
     },
-    // Node's contextify binding. The REPL asks for the SIGINT watchdog around eval.
-    // Vela does not interrupt a running script, so the watchdog reports no pending signal.
+    symbols: {
+      vm_context_no_contextify: noContextify,
+      vm_dynamic_import_default_internal: newSymbol("vm_dynamic_import_default_internal"),
+      vm_dynamic_import_main_context_default: newSymbol("vm_dynamic_import_main_context_default"),
+      vm_dynamic_import_missing_flag: newSymbol("vm_dynamic_import_missing_flag"),
+      vm_dynamic_import_no_callback: newSymbol("vm_dynamic_import_no_callback"),
+    },
+    // Node's contextify binding. The REPL asks for the SIGINT watchdog around eval: a script
+    // looks for the signal itself, so the watchdog reports none pending.
     contextify: {
       startSigintWatchdog: (): boolean => true,
       stopSigintWatchdog: (): boolean => false,
-      makeContext,
-      contextScope,
-      abandonScript,
+      setHost: (host: ScriptHost): void => {
+        scripts = host;
+      },
+      ContextifyScript,
+      compileFunction,
+      makeContext: (
+        object: Record<string, unknown> | symbol, _name: string, _origin: string | undefined,
+        strings: boolean, wasm: boolean, ownQueue: boolean, option: symbol,
+      ): object => {
+        const made = makeContext(object === noContextify ? undefined : (object as Record<string, unknown>), strings, wasm, ownQueue);
+        __vela_native("privateAdd", made, hostDefinedOptionSymbol, option);
+        return made;
+      },
+      isContext: (object: object): boolean => contextScope(object) !== undefined,
+      constants: { measureMemory: { mode: { SUMMARY: 0, DETAILED: 1 }, execution: { DEFAULT: 0, EAGER: 1 } } },
+      setImportModuleDynamicallyCallback: (callback: AskedImport): void => {
+        askedImport = callback;
+      },
+      /** Node's default loader: `import(specifier)` as in the file `parent`. */
+      importFrom: (specifier: string, attributes: object | undefined, parent: string): unknown =>
+        dynamicImportComputed(specifier, attributes === undefined ? undefined : { with: attributes }, parent),
       /** Whether the code running now may make functions from strings: else an `EvalError`. */
       checkStrings: checkStringsCodeGen,
       /** Whether it may compile WebAssembly. */

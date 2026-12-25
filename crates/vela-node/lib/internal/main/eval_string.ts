@@ -5,11 +5,13 @@
 import { getOptionValue } from 'node:internal/options';
 import { Module, unsetMain } from 'node:internal/modules/cjs/loader';
 import { makeRequireFunction } from 'node:internal/modules/helpers';
-import { evalScript as hostEvalScript } from 'vela:eval';
+import { makeContextifyScript, runScriptInThisContext } from 'node:internal/vm';
 
 import { dirname, join } from 'node:path';
 
-const { ObjectDefineProperty, ObjectGetOwnPropertyDescriptor } = primordials;
+const { ObjectDefineProperty, ObjectGetOwnPropertyDescriptor, Symbol } = primordials;
+
+const { importFrom } = internalBinding('contextify');
 
 /** The working directory, else the executable's: the former may be gone. */
 function tryGetCwd(): string {
@@ -41,7 +43,8 @@ if (typeof source === 'string') {
   // With `-i` the REPL is up already, and keeps its `module`, though not its `require`.
   const own = getOptionValue('--interactive') === true ? ObjectGetOwnPropertyDescriptor(globalThis, 'module') : undefined;
   const module = new Module(filename);
-  module.filename = join(cwd, filename);
+  const path = join(cwd, filename);
+  module.filename = path;
   module.paths = Module._nodeModulePaths(cwd);
   const req = makeRequireFunction(module);
   defineGlobal('require', req);
@@ -49,7 +52,18 @@ if (typeof source === 'string') {
   defineGlobal('exports', module.exports);
   defineGlobal('__filename', filename);
   defineGlobal('__dirname', '.');
-  const result = hostEvalScript(source, filename);
+  const script = makeContextifyScript(
+    source,                  // code
+    filename,                // filename,
+    0,                       // lineOffset
+    0,                       // columnOffset,
+    undefined,               // cachedData
+    false,                   // produceCachedData
+    undefined,               // parsingContext
+    Symbol(filename),        // hostDefinedOptionId
+    (specifier, _, importAttributes) => importFrom(specifier, importAttributes, path), // importModuleDynamically
+  );
+  const result = runScriptInThisContext(script, true, false);
   if (own !== undefined) ObjectDefineProperty(globalThis, 'module', own);
   if (getOptionValue('--print') === true) {
     console.log(result);

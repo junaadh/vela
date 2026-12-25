@@ -363,22 +363,46 @@ const TRACE_FRAMES: usize = 10;
 thread_local! {
     /// Text compiled at runtime (`eval`, `Function`, a file `require` found), by the path its
     /// stack frames name, which for `eval` is no file.
-    static EVAL_SOURCES: std::cell::RefCell<HashMap<String, std::sync::Arc<str>>> = Default::default();
+    static EVAL_SOURCES: std::cell::RefCell<HashMap<String, (std::sync::Arc<str>, Shift)>> = Default::default();
 }
 
-/// Remember `text` as the source of stack frames named `path`.
-pub fn note_eval_source(path: String, text: std::sync::Arc<str>) {
-    EVAL_SOURCES.with_borrow_mut(|sources| sources.insert(path, text));
+/// How far from its place in the text code is said to be: `columns` for line `first`, counted
+/// from 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Shift {
+    pub lines: i32,
+    pub columns: i32,
+    pub first: u32,
 }
 
-/// The text registered under `path` with [note_eval_source].
-pub fn eval_source(path: &str) -> Option<std::sync::Arc<str>> {
+/// Remember `text` as the source of stack frames named `path`, which say places `offset` from
+/// those in it.
+pub fn note_eval_source(path: &str, text: &std::sync::Arc<str>, offset: Shift) {
+    EVAL_SOURCES.with_borrow_mut(|sources| match sources.get_mut(path) {
+        Some(known) if std::sync::Arc::ptr_eq(&known.0, text) && known.1 == offset => {}
+        Some(known) => *known = (text.clone(), offset),
+        None => {
+            sources.insert(path.to_string(), (text.clone(), offset));
+        }
+    });
+}
+
+/// The text registered under `path` with [note_eval_source], and its offset.
+pub fn eval_source(path: &str) -> Option<(std::sync::Arc<str>, Shift)> {
     EVAL_SOURCES.with_borrow(|sources| sources.get(path).cloned())
 }
 
 /// Line `line` (1-based) of an `eval` source registered under `path`.
 pub fn eval_source_line(path: &str, line: usize) -> Option<String> {
-    eval_source(path)?.lines().nth(line.checked_sub(1)?).map(str::to_string)
+    eval_place(path, line).map(|(text, _)| text)
+}
+
+/// [eval_source_line], and how many columns further on its places are said to be.
+pub fn eval_place(path: &str, line: usize) -> Option<(String, i32)> {
+    let (text, shift) = eval_source(path)?;
+    let own = line.checked_add_signed(-(shift.lines as isize))?.checked_sub(1)?;
+    let columns = if own == shift.first as usize { shift.columns } else { 0 };
+    text.lines().nth(own).map(|line| (line.to_string(), columns))
 }
 
 /// `frames` as JavaScript's `stack` shows them, a line per frame after `header`.

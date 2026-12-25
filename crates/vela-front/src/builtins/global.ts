@@ -127,9 +127,11 @@ class Scope {
   /** `createContext`'s `codeGeneration`. */
   strings: boolean;
   wasm: boolean;
+  /** `microtaskMode: 'afterEvaluate'`: a script's microtasks run before it returns. */
+  ownQueue: boolean;
   /** How many `pending` has. */
   waiting: number;
-  constructor(global: Record<string, unknown>, contextified: boolean, strings: boolean, wasm: boolean) {
+  constructor(global: Record<string, unknown>, contextified: boolean, strings: boolean, wasm: boolean, ownQueue: boolean) {
     this.global = global;
     this.lexicals = undefined;
     this.pending = undefined;
@@ -139,11 +141,12 @@ class Scope {
     this.outer = undefined;
     this.strings = strings;
     this.wasm = wasm;
+    this.ownQueue = ownQueue;
     this.waiting = 0;
   }
 }
 
-const mainScope = new Scope(globalObject, false, true, true);
+const mainScope = new Scope(globalObject, false, true, true, false);
 
 const currentScope = (): Scope => (__vela_native("currentRealm") as Scope | undefined) ?? mainScope;
 
@@ -173,30 +176,45 @@ const directEvalBinding = (fn: (code: string) => unknown, code: string, read: ()
   return fn(code);
 };
 
-// What a contextified context has besides the properties of its object: the built-ins of
-// V8's global object, which is behind it. Node-only globals such as `process` are not there.
+// The built-ins of V8's global object, in its order. A contextified context has them besides
+// the properties of its object: that global is behind it. Node-only globals such as `process`
+// are not there.
+const vmBuiltinNames = [
+  "Object", "Function", "Array", "Number", "parseFloat", "parseInt", "Infinity",
+  "NaN", "undefined", "Boolean", "String", "Symbol", "Date", "Promise", "RegExp",
+  "Error", "AggregateError", "EvalError", "RangeError", "ReferenceError",
+  "SyntaxError", "TypeError", "URIError", "globalThis", "JSON", "Math", "Intl",
+  "ArrayBuffer", "Atomics", "Uint8Array", "Int8Array", "Uint16Array", "Int16Array",
+  "Uint32Array", "Int32Array", "BigUint64Array", "BigInt64Array",
+  "Uint8ClampedArray", "Float32Array", "Float64Array", "Float16Array", "DataView",
+  "Map", "BigInt", "Set", "Iterator", "WeakMap", "WeakSet", "Proxy", "Reflect",
+  "FinalizationRegistry", "WeakRef", "decodeURI", "decodeURIComponent", "encodeURI",
+  "encodeURIComponent", "escape", "unescape", "eval", "isFinite", "isNaN", "console",
+  "Temporal", "SuppressedError", "DisposableStack", "AsyncDisposableStack",
+  "SharedArrayBuffer", "WebAssembly",
+];
 const vmBuiltins = new Set<string>();
-for (const name of [
-  "AggregateError", "Array", "ArrayBuffer", "Atomics", "BigInt", "BigInt64Array",
-  "BigUint64Array", "Boolean", "DataView", "Date", "Error", "EvalError",
-  "FinalizationRegistry", "Float16Array", "Float32Array", "Float64Array", "Function",
-  "Infinity", "Int16Array", "Int32Array", "Int8Array", "Intl", "Iterator", "JSON",
-  "Map", "Math", "NaN", "Number", "Object", "Promise", "Proxy", "RangeError",
-  "ReferenceError", "Reflect", "RegExp", "Set", "SharedArrayBuffer", "String",
-  "Symbol", "SyntaxError", "TypeError", "URIError", "Uint16Array", "Uint32Array",
-  "Uint8Array", "Uint8ClampedArray", "WeakMap", "WeakRef", "WeakSet", "WebAssembly",
-  "console", "decodeURI", "decodeURIComponent", "encodeURI", "encodeURIComponent",
-  "escape", "eval", "globalThis", "isFinite", "isNaN", "parseFloat", "parseInt",
-  "undefined", "unescape",
-]) {
-  vmBuiltins.add(name);
-}
+for (let at = 0; at < vmBuiltinNames.length; at++) vmBuiltins.add(vmBuiltinNames[at]);
 
 const contextScopes = new WeakMap<object, Scope>();
 
-/** Node's `makeContext`: `object` is the global object of a context from here on. */
-const makeContext = (object: Record<string, unknown>, contextified: boolean, strings: boolean, wasm: boolean): void => {
-  contextScopes.set(object, new Scope(object, contextified, strings, wasm));
+/** Gives the global object of a context that is not contextified the built-ins. */
+const defineBuiltins = (global: Record<string, unknown>): void => {
+  vmBuiltinNames.forEach((name) => {
+    const value = name === "globalThis" ? global : globalObject[name];
+    const fixed = name === "undefined" || name === "NaN" || name === "Infinity";
+    if (value !== undefined || fixed) __vela_native("defineProperty", global, name, value, fixed ? 0 : 5);
+  });
+};
+
+/** Node's `makeContext`: `object`, or a new one, is the global object of a context from here on. */
+const makeContext = (
+  object: Record<string, unknown> | undefined, strings: boolean, wasm: boolean, ownQueue: boolean,
+): Record<string, unknown> => {
+  const global = object ?? {};
+  if (object === undefined) defineBuiltins(global);
+  contextScopes.set(global, new Scope(global, object !== undefined, strings, wasm, ownQueue));
+  return global;
 };
 
 /** The context made with `object`, for the host to run code in. */

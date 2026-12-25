@@ -569,18 +569,25 @@ pub fn compile_eval(
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ScriptKind {
     /// A `vm` script: its `let`, `const` and `class` stay visible to the next script.
-    Vm,
+    Vm(Origin),
     /// Indirect `eval` code (and `Function`'s source): its lexical bindings are its own,
     /// and strict code keeps its `var`s and functions as well.
     IndirectEval,
     /// The one function expression `Function` and its kin make, in parentheses: global code
-    /// as well. Its body starts at this byte of the text.
-    Function(u32),
+    /// as well. Its body starts at this byte of the text, when that is to be checked.
+    Function(Option<u32>, Origin),
 }
 
 impl ScriptKind {
     fn is_global_code(self) -> bool {
-        self != ScriptKind::Vm
+        !matches!(self, ScriptKind::Vm(_))
+    }
+
+    fn origin(self) -> Origin {
+        match self {
+            ScriptKind::Vm(origin) | ScriptKind::Function(_, origin) => origin,
+            ScriptKind::IndirectEval => Origin::default(),
+        }
     }
 }
 
@@ -683,8 +690,10 @@ fn compile_now(
     let library = eval.library();
     let mut prelude_globals = eval.prelude_globals()?;
     let file_name = path.file_name().and_then(|name| name.to_str());
+    let origin = kind.map_or_else(Origin::default, ScriptKind::origin);
     let mut compiler = Compiler {
         defers,
+        asks: origin.imports,
         imports: file_name == Some(IMPORT_EVAL),
         next_global: prelude_globals,
         next_module: 1,
@@ -705,10 +714,11 @@ fn compile_now(
     let script = kind.is_some();
     let shape = match kind {
         _ if wrapper => Shape::Wrapper,
-        Some(kind) => Shape::Script(crate::desugar::Script { lexical: kind == ScriptKind::Vm }),
+        Some(kind) => Shape::Script(crate::desugar::Script { lexical: !kind.is_global_code() }),
         None => Shape::Eval,
     };
     let mut source = compiler.sources.parse_as(shape, path, text.clone(), None, true)?;
+    source.origin = origin;
     // It may link to the program's modules, and add to them. A file `require` loads that
     // imports nothing cannot: numbered on its own, its code can be kept for another run.
     let shares = !wrapper || source.imports;
@@ -723,7 +733,7 @@ fn compile_now(
         compiler.loaded = Some(modules);
         compiler.keeps = compiler.compiles_later();
     }
-    if let Some(ScriptKind::Function(body_at)) = asked {
+    if let Some(ScriptKind::Function(Some(body_at), _)) = asked {
         check_function(&source, body_at)?;
     }
     let text = source.text.clone();

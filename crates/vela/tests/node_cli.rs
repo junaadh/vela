@@ -1454,7 +1454,7 @@ fn evaluated_code_is_a_global_script() {
     // As Node prints it: the line that threw first, not where the library ran the code.
     let output = vela().args(["--errors", "node", "-e", "let a = 1;\nnull.x"]).output().unwrap();
     let report = String::from_utf8_lossy(&output.stderr);
-    let expected = "[eval]:2\nnull.x\n     ^\n\nTypeError: Cannot read properties of null (reading 'x')\n    at [eval]:2:6\n    at node:internal/main/eval_string:";
+    let expected = "[eval]:2\nnull.x\n     ^\n\nTypeError: Cannot read properties of null (reading 'x')\n    at [eval]:2:6\n    at runScriptInThisContext (node:internal/vm:";
     assert!(report.trim_start().starts_with(expected), "{report}");
     // A module's frames have its URL, where `[` is `%5B`: `assert` finds the line still.
     let code = "import assert from 'assert'; assert.ok(1 === 2)";
@@ -1609,6 +1609,19 @@ fn defaults_are_named() {
 #[test]
 fn scripts_share_their_names() {
     fixture_agrees("vm_script_names", include_str!("fixtures/vm_script_names.txt"));
+}
+
+/// Scripts of `node:vm`: names shared between them and with the sandbox, places with offsets,
+/// `compileFunction`, cached data and `import()`. The expected output is Node's.
+#[test]
+fn vm_scripts_work_as_in_node() {
+    fixture_agrees("vm_scripts", include_str!("fixtures/vm_scripts.txt"));
+}
+
+/// A script compiled once runs in several contexts. The expected output is Node's.
+#[test]
+fn vm_scripts_run_again() {
+    fixture_agrees("vm_script_reruns", include_str!("fixtures/vm_script_reruns.txt"));
 }
 
 /// The place of a name that is not defined. The expected output is Node's.

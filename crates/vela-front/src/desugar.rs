@@ -73,7 +73,10 @@ pub(crate) fn patterns(
         return Err((span, message.into()));
     }
     let temps = desugar.temps.pop().unwrap_or_default();
-    if !temps.is_empty() {
+    if let (Some(crate::desugar::Script { lexical: true }), Some(ast::ModuleItem::Stmt(ast::Stmt::Block(run))), false) = (script, body.last_mut(), temps.is_empty()) {
+        // Each run has its own.
+        run.stmts.insert(0, declare_temps(ast::VarDeclKind::Let, temps));
+    } else if !temps.is_empty() {
         let at = body
             .iter()
             .position(|item| {
@@ -1367,8 +1370,12 @@ pub(crate) fn is_start_marker(expr: &ast::Expr) -> bool {
 
 /// `var %d0, %d1;` for an assignment pattern's temporaries.
 pub(crate) fn var_temps(temps: Vec<String>) -> ast::Stmt {
+    declare_temps(ast::VarDeclKind::Var, temps)
+}
+
+pub(crate) fn declare_temps(kind: ast::VarDeclKind, temps: Vec<String>) -> ast::Stmt {
     declaration(
-        ast::VarDeclKind::Var,
+        kind,
         temps
             .iter()
             .map(|name| declarator(binding(name), None, DUMMY_SP))

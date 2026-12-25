@@ -20,7 +20,17 @@ import { setHost as setLoaderHost } from 'node:internal/modules/cjs/loader';
 import { emitWarning, onWarning } from 'node:internal/process/warning';
 import { parseFileMode, validateInteger, validateString } from 'node:internal/validators';
 import { load as hostLoadAddon, setLibrary, version as napiVersion } from 'vela:addons';
-import { compileWrapper, evalCode as hostEvalCode, evalFunction as hostEvalFunction, evalGlobal as hostEvalGlobal, resolveRequire as hostResolveRequire } from 'vela:eval';
+import {
+  cacheKey,
+  compileFunction,
+  compileScript,
+  compileWrapper,
+  evalCode as hostEvalCode,
+  evalFunction as hostEvalFunction,
+  evalGlobal as hostEvalGlobal,
+  resolveRequire as hostResolveRequire,
+  runScript,
+} from 'vela:eval';
 import {
   abort as hostAbort,
   arch,
@@ -968,6 +978,14 @@ ObjectDefineProperty(globalThis, 'eval', {
 });
 
 evalIntrinsic.value = globalThis.eval;
+
+// What `vm` compiles and runs scripts with.
+internalBinding('contextify').setHost({
+  compileScript,
+  runScript,
+  compileFunction,
+  cacheKey: (script, code) => Buffer.from(cacheKey(script, code), 'hex'),
+});
 
 defineValue('dlopen', function dlopen(mod: { exports: unknown }, filename: string): void {
   mod.exports = hostLoadAddon(filename, globalThis, 261201);

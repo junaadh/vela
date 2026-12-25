@@ -89,6 +89,29 @@ impl Lines {
     }
 }
 
+/// Where a script says its text is, and what its `import()`s are asked of (`vm.Script`'s
+/// options).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Origin {
+    /// Added to every line.
+    pub line: i32,
+    /// Added to the columns of line `first`, counted from 0.
+    pub column: i32,
+    pub first: u32,
+    /// The host's id for whom to ask, else they are resolved from the file.
+    pub imports: Option<u32>,
+}
+
+impl Origin {
+    pub(crate) fn place(&self, mut loc: vela_ir::Loc) -> vela_ir::Loc {
+        if loc.line == self.first + 1 {
+            loc.column = loc.column.saturating_add_signed(self.column).max(1);
+        }
+        loc.line = loc.line.saturating_add_signed(self.line).max(1);
+        loc
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Sources {
     pub map: Arc<SourceMap>,

@@ -104,6 +104,7 @@ export interface UtilBinding {
   readonly privateSymbols: {
     readonly arrow_message_private_symbol: symbol;
     readonly decorated_private_symbol: symbol;
+    readonly host_defined_option_symbol: symbol;
   };
   /** Node's `uv_sleep`: blocks for `msec` milliseconds. */
   sleep(msec: number): void;

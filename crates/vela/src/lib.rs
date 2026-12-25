@@ -3,6 +3,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use vela_front::Origin;
+use vela_vm::Shift;
 use vela_front::lint::repl::ScriptKind;
 use vela_host::{Completion, Module, Registry};
 pub use vela_host::{
@@ -129,7 +131,7 @@ fn evaluate_script(
     script: Option<(ScriptKind, Bounds)>,
 ) -> Result<Result<JsValue, Throw>, Box<vela_front::CompileError>> {
     let compiled = compile_script(cx, loader, code, file, wrapper, script.as_ref().map(|(kind, _)| *kind))?;
-    vela_vm::note_eval_source(compiled.file, compiled.text);
+    vela_vm::note_eval_source(&compiled.file, &compiled.text, Shift::default());
     let run = |cx: &mut Cx| cx.eval_ir_module(compiled.module, compiled.prelude_globals, compiled.late, compiled.shares);
     Ok(match script {
         Some((_, bounds)) if bounds.any() => bounded(cx, bounds, run),
@@ -153,6 +155,148 @@ fn compile_script(
     let evaluated = file == EVAL_FILE && asks_caller(code);
     let referrer = evaluated.then(|| cx.caller_file()).flatten().map(PathBuf::from);
     vela_front::lint::repl::compile_eval_script(Path::new(file), code, loader, wrapper, kind, referrer.as_deref())
+}
+
+/// How many texts `vm` finds compiled: V8's compilation cache.
+const FOUND_SCRIPTS: usize = 256;
+
+/// What a script or function of `vm` is compiled from.
+#[derive(PartialEq, Eq, Hash)]
+struct ScriptKey {
+    code: String,
+    file: String,
+    origin: Origin,
+    /// A function's parameters, and how many objects its names are looked up in first.
+    params: Option<(String, usize)>,
+}
+
+#[derive(Clone)]
+struct KeptScript {
+    loaded: vela_vm::Loaded,
+    /// What its frames name it.
+    file: String,
+    text: std::sync::Arc<str>,
+    shift: Shift,
+    source_url: Option<String>,
+    source_map_url: Option<String>,
+}
+
+impl KeptScript {
+    /// Stack frames of this name are in this text from here on.
+    fn note(&self) {
+        vela_vm::note_eval_source(&self.file, &self.text, self.shift);
+    }
+}
+
+/// The scripts of `vm`, by id. Their code lives as long as the program does.
+#[derive(Default)]
+struct Scripts {
+    kept: Vec<KeptScript>,
+    found: HashMap<ScriptKey, u32>,
+}
+
+impl Scripts {
+    /// The id of the script `key` says, compiled in the context of `realm` unless it is there,
+    /// and whether it was.
+    fn script(&mut self, cx: &mut Cx, loader: &vela_front::lint::repl::EvalLoader, mut key: ScriptKey, realm: Option<JsValue>) -> Result<(u32, bool), Throw> {
+        if !asks_caller(&key.code) {
+            key.origin.imports = None;
+        }
+        if let Some(&id) = self.found.get(&key)
+            && cx.has_loaded(self.kept[id as usize].loaded)
+        {
+            return Ok((id, true));
+        }
+        let realm = realm.unwrap_or_else(|| cx.undefined());
+        let made = cx.in_realm(realm, |cx| {
+            let made = Self::compile(cx, loader, &key).map_err(|error| compile_error(cx, error, Some(key.origin)))?;
+            let loaded = cx.load_ir_module(made.module, made.prelude_globals, made.late, made.shares)?;
+            Ok::<_, Throw>(KeptScript {
+                loaded,
+                source_url: magic_comment(&key.code, "sourceURL"),
+                source_map_url: magic_comment(&key.code, "sourceMappingURL"),
+                file: made.file,
+                text: made.text,
+                shift: Shift { lines: key.origin.line, columns: key.origin.column, first: key.origin.first },
+            })
+        })??;
+        made.note();
+        let id = self.kept.len() as u32;
+        self.kept.push(made);
+        if self.found.len() >= FOUND_SCRIPTS {
+            self.found.clear();
+        }
+        self.found.insert(key, id);
+        Ok((id, false))
+    }
+
+    fn compile(
+        cx: &Cx,
+        loader: &vela_front::lint::repl::EvalLoader,
+        key: &ScriptKey,
+    ) -> Result<vela_front::lint::repl::Evaluated, Box<vela_front::CompileError>> {
+        let ScriptKey { code, file, origin, params } = key;
+        let url = magic_comment(code, "sourceURL");
+        let file = url.as_deref().unwrap_or(if file.is_empty() { "<anonymous>" } else { file });
+        let Some((params, extensions)) = params else {
+            return compile_script(cx, loader, code, file, false, Some(ScriptKind::Vm(*origin)));
+        };
+        let head = format!("(function ({params}) ");
+        let body_at = head.len() as u32;
+        let text = head + "{\n" + code + "\n})";
+        let kind = |body_at| Some(ScriptKind::Function(body_at, *origin));
+        // An error in the body is V8's for a function's statements: a `}` too many is one there.
+        let plain = compile_script(cx, loader, &text, file, false, kind(Some(body_at))).map_err(|error| {
+            let alone = compile_script(cx, loader, code, file, true, None);
+            alone.err().filter(|alone| !alone.module_syntax).map_or(error, |mut alone| {
+                // Its line is under the function's first.
+                if let Some(range) = alone.thrown.as_mut().and_then(|thrown| thrown.range.as_mut()) {
+                    *range = range.start + body_at as usize + 2..range.end + body_at as usize + 2;
+                }
+                alone.text = Some(text.as_str().into());
+                alone
+            })
+        })?;
+        if *extensions == 0 {
+            return Ok(plain);
+        }
+        let scopes: String = (0..*extensions).rev().map(|at| format!("with (arguments[{at}]) ")).collect();
+        compile_script(cx, loader, &format!("(function () {{ {scopes}return {text} }})"), file, false, kind(None))
+    }
+}
+
+/// `[value, sourceURL, sourceMapURL, found]`, for the `vm` module.
+fn described(cx: &mut Cx, script: &KeptScript, value: JsValue, found: bool) -> Result<JsValue, Throw> {
+    let mut parts = vec![value];
+    for url in [&script.source_url, &script.source_map_url] {
+        parts.push(match url {
+            Some(url) => cx.string(url)?.into(),
+            None => cx.undefined(),
+        });
+    }
+    parts.push(cx.boolean(found));
+    Ok(cx.array_of(&parts)?.value())
+}
+
+/// The value of the last `//# name=value` comment of `code` (V8's `TryToParseMagicComment`).
+fn magic_comment(code: &str, name: &str) -> Option<String> {
+    let mut found = None;
+    for (at, _) in code.match_indices(name) {
+        let Some(before) = code[..at].strip_suffix([' ', '\t']) else { continue };
+        let before = before.trim_end_matches([' ', '\t']);
+        let Some(rest) = code[at + name.len()..].strip_prefix('=').filter(|_| before.ends_with("//#") || before.ends_with("//@")) else { continue };
+        let line = rest.lines().next().unwrap_or_default().trim();
+        found = Some(line).filter(|line| !line.is_empty() && !line.contains(|c: char| c.is_whitespace() || c == '"' || c == '\''));
+    }
+    found.map(str::to_string)
+}
+
+/// The version of this build and what text it is, in hexadecimal digits.
+fn cache_key(code: &str) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    (env!("CARGO_PKG_VERSION"), code).hash(&mut hasher);
+    format!("{:016x}{:016x}", code.len(), hasher.finish())
 }
 
 /// What `vm` runs a script with.
@@ -220,7 +364,7 @@ fn bounded(cx: &mut Cx, bounds: Bounds, run: impl FnOnce(&mut Cx) -> Result<JsVa
 /// What code that does not compile throws: Node's error for a module that is not there, else
 /// a `SyntaxError` with V8's message. For what Node compiles itself (`marked`: scripts and
 /// modules, not `eval` or `Function`) also where it is, under Node's private symbol.
-fn compile_error(cx: &mut Cx, error: Box<vela_front::CompileError>, marked: bool) -> Throw {
+fn compile_error(cx: &mut Cx, error: Box<vela_front::CompileError>, marked: Option<Origin>) -> Throw {
     let vela_front::CompileError { source, message, span, text, thrown, .. } = *error;
     let (kind, code, message, range) = match thrown {
         None => (ErrorKind::SyntaxError, None, message.strip_prefix("SyntaxError: ").unwrap_or(&message).to_string(), span),
@@ -237,8 +381,8 @@ fn compile_error(cx: &mut Cx, error: Box<vela_front::CompileError>, marked: bool
         if let Some(code) = code {
             let code = cx.string(code)?;
             cx.set(made, "code", code)?;
-        } else if marked && let (Some(text), Some(range)) = (text, range) {
-            cx.set_arrow(made, &arrow(&source, &text, range))?;
+        } else if let (Some(origin), Some(text), Some(range)) = (marked, text, range) {
+            cx.set_arrow(made, &arrow(&source, &text, range, origin))?;
         }
         Ok(Throw::Value(made.value()))
     });
@@ -247,14 +391,34 @@ fn compile_error(cx: &mut Cx, error: Box<vela_front::CompileError>, marked: bool
 
 /// Node's `GetErrorSource`: where `range` of `text` is, its line, and a caret under each
 /// character.
-fn arrow(file: &str, text: &str, range: std::ops::Range<usize>) -> String {
+fn arrow(file: &str, text: &str, range: std::ops::Range<usize>, origin: Origin) -> String {
     let start = text[..range.start].rfind('\n').map_or(0, |at| at + 1);
     let line = text[start..].lines().next().unwrap_or_default();
-    let number = text[..start].matches('\n').count() + 1;
+    let number = text[..start].matches('\n').count() as i64 + 1 + i64::from(origin.line);
     let (from, to) = ((range.start - start).min(line.len()), (range.end - start).min(line.len()));
-    let blank: String = line[..from].chars().map(|c| if c == '\t' { '\t' } else { ' ' }).collect();
     let carets = "^".repeat(line[from..to].chars().count());
-    format!("{file}:{number}\n{line}\n{blank}{carets}\n")
+    format!("{file}:{number}\n{line}\n{}{carets}\n", blank(&line[..from]))
+}
+
+/// As wide as `text` where it is shown.
+fn blank(text: &str) -> String {
+    text.chars().map(|c| if c == '\t' { '\t' } else { ' ' }).collect()
+}
+
+/// Shows where `thrown`, which a script threw, was thrown: its source line and a caret, unless
+/// it has them.
+fn show_place(cx: &mut Cx, thrown: JsValue) -> Result<(), Throw> {
+    let Some(object) = cx.as_object(thrown)? else { return Ok(()) };
+    if cx.has_arrow(object)? {
+        return Ok(());
+    }
+    let Some(place) = cx.thrown_place(thrown)? else { return Ok(()) };
+    let line = vela_vm::eval_place(&place.file, place.line as usize).or_else(|| {
+        std::fs::read_to_string(diagnostic::path_of(&place.file)).ok()?.lines().nth(place.line.checked_sub(1)? as usize).map(|line| (line.to_string(), 0))
+    });
+    let Some((line, shift)) = line else { return Ok(()) };
+    let before: String = char::decode_utf16(line.encode_utf16().take((place.column.saturating_add_signed(-shift) as usize).saturating_sub(1))).map(|c| c.unwrap_or(' ')).collect();
+    cx.set_arrow(object, &format!("{}:{}\n{line}\n{}^\n", place.file, place.line, blank(&before)))
 }
 
 impl Rt {
@@ -308,7 +472,9 @@ impl Rt {
         };
         *self.runtime_loader.borrow_mut() = loader;
         let made: RefCell<HashMap<String, (vela_vm::Loaded, std::sync::Arc<str>)>> = RefCell::default();
-        let [imports, requires, loader, scripts, globals, functions, wrappers] = std::array::from_fn(|_| self.runtime_loader.clone());
+        let [imports, requires, loader, scripts, globals, functions, wrappers, compiler] = std::array::from_fn(|_| self.runtime_loader.clone());
+        let compiled = std::rc::Rc::new(RefCell::new(Scripts::default()));
+        let (run, made_functions, keys) = (compiled.clone(), compiled.clone(), compiled.clone());
         self.host
             .module("vela:eval")
             // The URL, or why there is none: the error's code and message. `kind`: the
@@ -329,33 +495,92 @@ impl Rt {
             .expect("resolveRequire registers once")
             .function("evalCode", move |cx: &mut Cx, code: String, filename: Option<String>| -> Result<JsValue, Throw> {
                 let file = filename.as_deref().unwrap_or(EVAL_FILE);
-                evaluate(cx, &loader.borrow(), &code, file, false).map_err(|error| compile_error(cx, error, filename.is_some()))?
+                evaluate(cx, &loader.borrow(), &code, file, false).map_err(|error| compile_error(cx, error, filename.is_some().then(Origin::default)))?
             })
             .expect("evalCode registers once")
+            // `vm.Script`: the id of a script compiled and kept, and what its `sourceURL` and
+            // `sourceMappingURL` comments say. `imports` is whom its `import()`s are asked of.
             .function(
-                "evalScript",
-                move |cx: &mut Cx,
-                      code: String,
-                      filename: Option<String>,
-                      timeout: Option<f64>,
-                      sigint: Option<bool>,
-                      checkpoint: Option<JsValue>,
-                      realm: Option<JsValue>|
-                      -> Result<JsValue, Throw> {
-                    let file = filename.as_deref().unwrap_or(EVAL_FILE);
-                    let bounds = Bounds { timeout, sigint: sigint.unwrap_or(false), checkpoint };
-                    let realm = realm.unwrap_or_else(|| cx.undefined());
-                    cx.in_realm(realm, |cx| {
-                        evaluate_script(cx, &scripts.borrow(), &code, file, false, Some((ScriptKind::Vm, bounds))).map_err(|error| compile_error(cx, error, true))
-                    })??
+                "compileScript",
+                move |cx: &mut Cx, code: String, file: String, line: f64, column: f64, imports: f64, realm: Option<JsValue>| -> Result<JsValue, Throw> {
+                    let origin = Origin { line: line as i32, column: column as i32, first: 0, imports: Some(imports as u32) };
+                    let (id, found) = compiled.borrow_mut().script(cx, &scripts.borrow(), ScriptKey { code, file, origin, params: None }, realm)?;
+                    let value = cx.number(f64::from(id));
+                    described(cx, &compiled.borrow().kept[id as usize], value, found)
                 },
             )
-            .expect("evalScript registers once")
+            .expect("compileScript registers once")
+            // Runs one: in the `vm` context of `realm`, else the main one. It is stopped after
+            // `timeout` ms, or by SIGINT with `sigint`. `checkpoint` runs the microtask queue of
+            // its own that it has then. With `display` what it throws gets its source line.
+            .function(
+                "runScript",
+                move |cx: &mut Cx, id: f64, realm: Option<JsValue>, timeout: Option<f64>, sigint: bool, checkpoint: Option<JsValue>, display: bool| -> Result<JsValue, Throw> {
+                    let script = run.borrow().kept.get(id as usize).cloned();
+                    let Some(script) = script.filter(|script| cx.has_loaded(script.loaded)) else {
+                        return Err(Throw::Error { kind: ErrorKind::TypeError, message: "Illegal invocation".into() });
+                    };
+                    script.note();
+                    let bounds = Bounds { timeout, sigint, checkpoint };
+                    let realm = realm.unwrap_or_else(|| cx.undefined());
+                    let result = cx.in_realm(realm, |cx| match bounds.any() {
+                        true => bounded(cx, bounds, |cx| cx.run_loaded(script.loaded)),
+                        false => cx.run_loaded(script.loaded),
+                    })?;
+                    if let (true, Err(Throw::Value(thrown))) = (display, &result) {
+                        show_place(cx, *thrown)?;
+                    }
+                    result
+                },
+            )
+            .expect("runScript registers once")
+            // `vm.compileFunction`: a function with these parameters, in the context of `realm`,
+            // whose free names are first looked up in `extensions`.
+            .function(
+                "compileFunction",
+                move |cx: &mut Cx,
+                      code: String,
+                      params: Vec<String>,
+                      file: String,
+                      line: f64,
+                      column: f64,
+                      imports: f64,
+                      realm: Option<JsValue>,
+                      extensions: Vec<JsValue>|
+                      -> Result<JsValue, Throw> {
+                    let origin = Origin { line: (line as i32).saturating_sub(1), column: column as i32, first: 1, imports: Some(imports as u32) };
+                    let key = ScriptKey { code, file, origin, params: Some((params.join(", "), extensions.len())) };
+                    let (id, _) = made_functions.borrow_mut().script(cx, &compiler.borrow(), key, realm)?;
+                    let script = made_functions.borrow().kept[id as usize].clone();
+                    let realm = realm.unwrap_or_else(|| cx.undefined());
+                    let handles = cx.handles_len();
+                    let given = extensions.iter().map(|extension| cx.push_handle(*extension)).collect::<Result<Vec<_>, _>>()?;
+                    let function = cx.in_realm(realm, |cx| {
+                        let function = cx.run_loaded(script.loaded)?;
+                        if given.is_empty() {
+                            return Ok(function);
+                        }
+                        let extensions = given.iter().map(|extension| cx.handle_at(*extension)).collect::<Result<Vec<_>, _>>()?;
+                        let this = cx.undefined();
+                        cx.call(function, this, &extensions)
+                    })?;
+                    cx.truncate_handles(handles);
+                    described(cx, &script, function?, false)
+                },
+            )
+            .expect("compileFunction registers once")
+            // What a script's `cachedData` says: this build, and the text it is for.
+            .function("cacheKey", move |_: &mut Cx, script: Option<f64>, code: Option<String>| -> String {
+                let kept = keys.borrow();
+                let text = script.and_then(|id| Some(&*kept.kept.get(id as usize)?.text));
+                cache_key(text.or(code.as_deref()).unwrap_or_default())
+            })
+            .expect("cacheKey registers once")
             // Indirect `eval` and `Function`: global code, as a classic script whose
             // lexical bindings are its own.
             .function("evalGlobal", move |cx: &mut Cx, code: String| -> Result<JsValue, Throw> {
                 let script = Some((ScriptKind::IndirectEval, Bounds::default()));
-                evaluate_script(cx, &globals.borrow(), &code, EVAL_FILE, false, script).map_err(|error| compile_error(cx, error, false))?
+                evaluate_script(cx, &globals.borrow(), &code, EVAL_FILE, false, script).map_err(|error| compile_error(cx, error, None))?
             })
             .expect("evalGlobal registers once")
             // `Function` and its kin: `kind` is `function`, `async function*` and so on. The
@@ -365,12 +590,12 @@ impl Rt {
                 let body_at = head.len() as u32;
                 let code = head + "{\n" + &body + "\n})";
                 if let Some((loaded, text)) = made.borrow().get(&code).filter(|(loaded, _)| cx.has_loaded(*loaded)).cloned() {
-                    vela_vm::note_eval_source(EVAL_FILE.to_string(), text);
+                    vela_vm::note_eval_source(EVAL_FILE, &text, Shift::default());
                     return cx.run_loaded(loaded);
                 }
-                let kind = Some(ScriptKind::Function(body_at));
-                let compiled = compile_script(cx, &functions.borrow(), &code, EVAL_FILE, false, kind).map_err(|error| compile_error(cx, error, false))?;
-                vela_vm::note_eval_source(compiled.file, compiled.text.clone());
+                let kind = Some(ScriptKind::Function(Some(body_at), Origin::default()));
+                let compiled = compile_script(cx, &functions.borrow(), &code, EVAL_FILE, false, kind).map_err(|error| compile_error(cx, error, None))?;
+                vela_vm::note_eval_source(&compiled.file, &compiled.text, Shift::default());
                 let loaded = cx.load_ir_module(compiled.module, compiled.prelude_globals, compiled.late, compiled.shares)?;
                 // A template's strings belong to the one function that has it.
                 if !code.contains('`') && !asks_caller(&code) && code.len() <= KEPT_CODE {
@@ -387,7 +612,7 @@ impl Rt {
                 match evaluate(cx, &wrappers.borrow(), &code, &filename, true) {
                     Ok(function) => function.map(Some),
                     Err(error) if error.module_syntax => Ok(None),
-                    Err(error) => Err(compile_error(cx, error, true)),
+                    Err(error) => Err(compile_error(cx, error, Some(Origin::default()))),
                 }
             })
             .expect("vela:eval registers once");
@@ -401,8 +626,8 @@ impl Rt {
         let given = library.clone();
         let scripts = self.runtime_loader.clone();
         let script: vela_napi::Script = std::rc::Rc::new(move |cx, code| {
-            let kind = Some((ScriptKind::Vm, Bounds::default()));
-            evaluate_script(cx, &scripts.borrow(), &code, "<anonymous>", false, kind).map_err(|error| compile_error(cx, error, false))?
+            let kind = Some((ScriptKind::Vm(Origin::default()), Bounds::default()));
+            evaluate_script(cx, &scripts.borrow(), &code, "<anonymous>", false, kind).map_err(|error| compile_error(cx, error, None))?
         });
         self.host
             .module("vela:addons")

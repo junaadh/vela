@@ -593,7 +593,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         } else {
             full_code.push_str(&code);
         }
-        vela_vm::note_eval_source(path.display().to_string(), full_code.as_str().into());
+        vela_vm::note_eval_source(&path.display().to_string(), &full_code.as_str().into(), vela_vm::Shift::default());
         eval_source = Some(full_code);
         path
     } else if let Some(file) = entry_file {

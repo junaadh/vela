@@ -42,8 +42,18 @@ impl std::str::FromStr for Errors {
 /// does not know render as their `Display`.
 pub fn render(error: &(dyn std::error::Error + 'static), style: Style) -> String {
     render_with(error, style, &|path| {
-        vela_vm::eval_source(path).map(|text| text.to_string()).or_else(|| std::fs::read_to_string(path).ok())
+        vela_vm::eval_source(path).map(|(text, shift)| shifted(&text, shift.lines)).or_else(|| std::fs::read_to_string(path).ok())
     })
+}
+
+/// `text` with its lines where a script's `lineOffset` says they are.
+fn shifted(text: &str, offset: i32) -> String {
+    const MOST: i32 = 1 << 16;
+    match offset {
+        0 | MOST.. => text.to_string(),
+        1.. => "\n".repeat(offset as usize) + text,
+        _ => text.split_inclusive('\n').skip(offset.unsigned_abs() as usize).collect(),
+    }
 }
 
 /// [render], with the text of each source file from `source`.
@@ -189,7 +199,9 @@ fn reported(report: &Report, thrown: &[StackFrame]) -> Vec<Shown> {
     let mut outer: Vec<StackFrame> = Vec::new();
     let shown = report.errors.iter().enumerate().map(|(at, error)| {
         let mut frames = StackFrame::parse_stack(&error.stack);
-        frames.splice(0..0, unparsed(&error.stack));
+        // Of a `vm` script that ran, it is the first frame's place.
+        let bare = unparsed(&error.stack).filter(|place| !frames.first().is_some_and(|first| same(first, place) && first.column == place.column));
+        frames.splice(0..0, bare);
         let mut place = None;
         if at == 0 {
             place = report.thrown.as_ref().filter(|place| Origin::of(place) == Origin::Program);
@@ -526,9 +538,8 @@ fn line_span(text: &str, line: u32) -> Option<std::ops::Range<usize>> {
     (!found.is_empty()).then(|| start..start + found.len())
 }
 
-/// `path` relative to the working directory when it is under it.
 /// The path a frame's file names: an ES module's is its `file://` URL, as in Node.
-fn path_of(file: &str) -> String {
+pub(crate) fn path_of(file: &str) -> String {
     let Some(rest) = file.strip_prefix("file://") else {
         return file.to_string();
     };
@@ -559,6 +570,7 @@ fn path_of(file: &str) -> String {
     }
 }
 
+/// `path` relative to the working directory when it is under it.
 pub(crate) fn shown(path: &str) -> String {
     let path = &path_of(path);
     std::env::current_dir()

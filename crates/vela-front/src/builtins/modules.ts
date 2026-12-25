@@ -462,33 +462,62 @@ const dynamicImportFailed = (code: string, message: string): never => {
   throw error;
 };
 
-// The `type` import attribute in the options of an `import()`, `""` without one
-// (ECMA-262 13.3.10.2, EvaluateImportCall, from step 9). Node ignores other attributes.
-const importType = (options: unknown): string => {
+// The import attributes in the options of an `import()` (ECMA-262 13.3.10.2,
+// EvaluateImportCall, from step 9), undefined without any.
+const importAttributes = (options: unknown): Properties | undefined => {
   if (options === undefined) {
-    return "";
+    return undefined;
   }
   if (!isObject(options)) {
     throw new TypeError("The second argument to import() must be an object");
   }
   const attributes = (options as Properties).with;
   if (attributes === undefined) {
-    return "";
+    return undefined;
   }
   if (!isObject(attributes)) {
     throw new TypeError("The 'with' option must be an object");
   }
-  let type = "";
+  const found = __vela_native("createObject", null) as Properties;
   for (const key of Object.keys(attributes as object)) {
     const value = (attributes as Properties)[key];
     if (typeof value !== "string") {
       throw new TypeError("Import attribute value must be a string");
     }
-    if (key === "type") {
-      type = value;
-    }
+    found[key] = value;
   }
-  return type;
+  return found;
+};
+
+// The `type` one, `""` without it. Node ignores other attributes.
+const importType = (options: unknown): string => (importAttributes(options)?.type as string | undefined) ?? "";
+
+// `import()` in code of `vm`: Node's `importModuleDynamicallyCallback` is asked, once there is
+// one. The compiler knows a script's host defined option, a symbol, by its place here.
+type AskedImport = (option: symbol, specifier: string, phase: number, attributes: Properties, referrer: string) => unknown;
+let askedImport: AskedImport | undefined;
+const importOptions: symbol[] = [];
+const importOptionIds = new Map<symbol, number>();
+const importOptionId = (option: symbol): number => {
+  let id = importOptionIds.get(option);
+  if (id === undefined) {
+    id = importOptions.length;
+    importOptions.push(option);
+    importOptionIds.set(option, id);
+  }
+  return id;
+};
+
+const dynamicImportAsked = (specifier: unknown, options: unknown, id: number, referrer: string): unknown => {
+  try {
+    const name = stringOf(specifier);
+    const attributes = importAttributes(options) ?? (__vela_native("createObject", null) as Properties);
+    return (askedImport as AskedImport)(importOptions[id], name, 2, attributes, referrer);
+  } catch (error) {
+    const promise = newPromise();
+    rejectPromise(promise, error);
+    return promise;
+  }
 };
 
 // `import(x)` that the compiler could not load: `x` is not a string literal, or there was

@@ -1,124 +1,179 @@
 // Ported from Node.js v26.12.1, lib/internal/vm.js (MIT: see crates/vela-node/LICENSE).
-// Node's `makeContextifyScript` compiles with the contextify binding. Vela compiles with
-// acorn for the syntax check, then runs the source through `node:vm`.
+// `measureMemory` is what Node's contextify binding does.
 
-import { Parser } from 'node:internal/deps/acorn/acorn/dist/acorn';
-import {
-  attachSyntaxDecoration,
-  runInContext,
-  runInThisContext,
-  type RunningScriptOptions,
-} from 'node:vm';
+import { getOptionValue } from 'node:internal/options';
+import { validateFunction } from 'node:internal/validators';
+import { registerModule } from 'node:internal/modules/esm/utils';
+import { importModuleDynamicallyWrap } from 'node:internal/vm/module';
+import type { CompiledFunction, ContextifyScript as CompiledScript, MemoryMeasurement } from '../../typings/internalBinding/contextify';
 
-/** Acorn's syntax error: a SyntaxError with the position it stopped at. */
-interface AcornSyntaxError extends SyntaxError {
-  pos?: number;
-  raisedAt?: number;
-  loc?: { line: number; column: number };
+const { FinalizationRegistry, FunctionPrototypeCall, Promise, PromiseResolve, Symbol } = primordials;
+
+const {
+  ContextifyScript,
+  compileFunction,
+  constants: { measureMemory: { execution: kExecution, mode: kMode } },
+  isContext,
+} = internalBinding('contextify');
+const { runInContext } = ContextifyScript.prototype as CompiledScript;
+const {
+  vm_dynamic_import_default_internal,
+  vm_dynamic_import_main_context_default,
+  vm_dynamic_import_no_callback,
+  vm_dynamic_import_missing_flag,
+} = internalBinding('symbols');
+
+/** Node's `VmImportModuleDynamicallyCallback`, or one of the symbols that name a default. */
+export type ImportModuleDynamically =
+  | ((specifier: string, callbackReferrer: object, attributes: Record<string, string>, phase: string) => unknown)
+  | symbol;
+
+/** Retrieves the host-defined option ID based on the provided importModuleDynamically and hint. */
+function getHostDefinedOptionId(importModuleDynamically: ImportModuleDynamically | undefined, hint: string): symbol {
+  if (importModuleDynamically === vm_dynamic_import_main_context_default ||
+      importModuleDynamically === vm_dynamic_import_default_internal) {
+    return importModuleDynamically as symbol;
+  }
+
+  if (importModuleDynamically !== undefined) {
+    // Check that it's either undefined or a function before we pass
+    // it into the native constructor.
+    validateFunction(importModuleDynamically,
+                     'options.importModuleDynamically');
+  }
+  if (importModuleDynamically === undefined) {
+    // We need a default host defined options that are the same for all
+    // scripts not needing custom module callbacks so that the isolate
+    // compilation cache can be hit.
+    return vm_dynamic_import_no_callback;
+  }
+  // We should've thrown here immediately when we introduced
+  // --experimental-vm-modules and importModuleDynamically, but since
+  // users are already using this callback to throw a similar error,
+  // we also defer the error to the time when an actual import() is called
+  // to avoid breaking them. To ensure that the isolate compilation
+  // cache can still be hit, use a constant sentinel symbol here.
+  if (!getOptionValue('--experimental-vm-modules')) {
+    return vm_dynamic_import_missing_flag;
+  }
+
+  return Symbol(hint);
+}
+
+/** Registers a dynamically imported module for customization. */
+function registerImportModuleDynamically(referrer: object, importModuleDynamically: ImportModuleDynamically | undefined): void {
+  // If it's undefined or certain known symbol, there's no customization so
+  // no need to register anything.
+  if (importModuleDynamically === undefined || typeof importModuleDynamically === 'symbol') {
+    return;
+  }
+  registerModule(referrer, {
+    __proto__: null,
+    importModuleDynamically:
+      importModuleDynamicallyWrap(importModuleDynamically),
+  });
+}
+
+/** Compiles a function from the given code string. */
+function internalCompileFunction(
+  code: string, filename: string, lineOffset: number, columnOffset: number,
+  cachedData: ArrayBufferView | undefined, produceCachedData: boolean, parsingContext: object | undefined,
+  contextExtensions: (object | null)[], params: string[] | undefined, hostDefinedOptionId: symbol,
+  importModuleDynamically: ImportModuleDynamically | undefined,
+): CompiledFunction {
+  const result = compileFunction(
+    code,
+    filename,
+    lineOffset,
+    columnOffset,
+    cachedData,
+    produceCachedData,
+    parsingContext,
+    contextExtensions,
+    params,
+    hostDefinedOptionId,
+  );
+
+  if (produceCachedData) {
+    result.function.cachedDataProduced = result.cachedDataProduced;
+  }
+
+  if (result.cachedData) {
+    result.function.cachedData = result.cachedData;
+  }
+
+  if (typeof result.cachedDataRejected === 'boolean') {
+    result.function.cachedDataRejected = result.cachedDataRejected;
+  }
+
+  registerImportModuleDynamically(result.function, importModuleDynamically);
+
+  return result;
+}
+
+/** Creates a contextify script. */
+function makeContextifyScript(
+  code: string, filename: string, lineOffset: number, columnOffset: number,
+  cachedData: ArrayBufferView | undefined, produceCachedData: boolean, parsingContext: object | undefined,
+  hostDefinedOptionId: symbol, importModuleDynamically: ImportModuleDynamically | undefined,
+): CompiledScript {
+  const script = new ContextifyScript(code,
+                                      filename,
+                                      lineOffset,
+                                      columnOffset,
+                                      cachedData,
+                                      produceCachedData,
+                                      parsingContext,
+                                      hostDefinedOptionId);
+
+  registerImportModuleDynamically(script, importModuleDynamically);
+  return script;
 }
 
 /**
- * V8's message for the token acorn calls "Unexpected token" at `pos`: what kind of
- * token it is (`Unexpected identifier 'y'`, `Unexpected number`, `Unexpected end of
- * input`), or the token itself.
+ * Runs a script in the current context.
+ * Internal version of `vm.Script.prototype.runInThisContext()` which skips argument validation.
  */
-function unexpectedToken(code: string, pos: number): string {
-  let token: { type: { label: string; keyword?: string }; value?: unknown; start: number; end: number };
-  try {
-    token = Parser.tokenizer(code.slice(pos), { ecmaVersion: 'latest' }).getToken();
-  } catch {
-    return 'Invalid or unexpected token';
-  }
-  const { label, keyword } = token.type;
-  if (label === 'eof') return 'Unexpected end of input';
-  if (label === 'name') return `Unexpected identifier '${String(token.value)}'`;
-  if (label === 'num' || label === 'bigint') return 'Unexpected number';
-  if (label === 'string') return 'Unexpected string';
-  if (label === '`' || label === 'template') return 'Unexpected template string';
-  if (label === 'privateId') return `Unexpected identifier '#${String(token.value)}'`;
-  const text = keyword ?? code.slice(pos + token.start, pos + token.end);
-  return `Unexpected token '${text}'`;
+function runScriptInThisContext(script: CompiledScript, displayErrors: boolean, breakOnFirstLine: boolean): unknown {
+  return FunctionPrototypeCall(
+    runInContext,
+    script,
+    null,                // sandbox - use current context
+    -1,                  // timeout
+    displayErrors,       // displayErrors
+    false,               // breakOnSigint
+    breakOnFirstLine,    // breakOnFirstLine
+  );
 }
 
-/** A compiled REPL script: syntax-checked, then run in this context or a vm context. */
-export class ContextifyScript {
-  readonly code: string;
-  readonly filename: string;
+const collections = new FinalizationRegistry((then: () => void) => then());
 
-  constructor(code: string, filename: string) {
-    try {
-      Parser.parse(code, {
-        ecmaVersion: 'latest',
-        allowAwaitOutsideFunction: true,
-        allowReturnOutsideFunction: false,
-      });
-    } catch (err) {
-      if (err instanceof SyntaxError) {
-        const syntax = err as AcornSyntaxError;
-        const line = syntax.loc?.line ?? 1;
-        const column = syntax.loc?.column ?? 0;
-        // `raisedAt` is an offset in the whole script. The caret is drawn on one line.
-        let lineStart = 0;
-        for (let n = 1; n < line; n++) {
-          const next = code.indexOf('\n', lineStart);
-          if (next === -1) break;
-          lineStart = next + 1;
-        }
-        const end = typeof syntax.raisedAt === 'number'
-          ? Math.max(column + 1, syntax.raisedAt - lineStart)
-          : column + 1;
-        // Acorn hangs `pos`, `loc`, and `raisedAt` on the error. Node's compiler
-        // throws a plain SyntaxError, and the REPL prints that error with inspect.
-        // Enumerable extras would stay visible after the source and caret.
-        let message = err.message.replace(/ \(\d+:\d+\)$/, '');
-        // Acorn says "Unexpected token". Node's message is long enough that the
-        // REPL prints `Uncaught:` on its own line, which test-repl.js checks.
-        const at = code.slice(lineStart + column, lineStart + column + 8);
-        if (message === 'Unexpected token' && at.startsWith('function')) {
-          message = 'In strict mode code, functions can only be declared at top level or inside a block.';
-        } else if (message === 'Unexpected token' && typeof syntax.pos === 'number') {
-          message = unexpectedToken(code, syntax.pos);
-        } else if (message.startsWith('Unexpected character') || message === 'Identifier directly after number') {
-          // What acorn's tokenizer cannot read, V8's scanner calls so.
-          message = 'Invalid or unexpected token';
-        }
-        // Acorn names its `sourceType` option. Node's script compiler says this instead,
-        // and the REPL rewrites that sentence into the dynamic-import hint.
-        if (message.includes('sourceType: module')) {
-          message = at.startsWith('export')
-            ? "Unexpected token 'export'"
-            : 'Cannot use import statement outside a module';
-        }
-        const clean = new SyntaxError(message);
-        attachSyntaxDecoration(clean, code, filename, line, column, end);
-        throw clean;
-      }
-      throw err;
-    }
-    this.code = code;
-    this.filename = filename;
+function memoryNow(mode: number): MemoryMeasurement {
+  const { heapTotal, heapUsed } = process.memoryUsage();
+  const used = (): MemoryMeasurement['total'] => ({ jsMemoryEstimate: heapUsed, jsMemoryRange: [heapUsed, heapTotal] });
+  const measured: MemoryMeasurement = { total: used(), WebAssembly: { code: 0, metadata: 0 } };
+  if (mode === kMode.DETAILED) {
+    // Vela's heap does not say which context a value is of.
+    measured.current = used();
+    measured.other = [];
   }
-
-  runInThisContext(options?: RunningScriptOptions): unknown {
-    return runInThisContext(this.code, { ...options, filename: options?.filename ?? this.filename });
-  }
-
-  runInContext(context: Record<string, unknown>, options?: RunningScriptOptions): unknown {
-    return runInContext(this.code, context, { ...options, filename: options?.filename ?? this.filename });
-  }
+  return measured;
 }
 
-/** Node's `makeContextifyScript`. Extra arguments are the contextify compile options. */
-export function makeContextifyScript(
-  code: string,
-  filename: string,
-  _lineOffset?: number,
-  _columnOffset?: number,
-  _cachedData?: unknown,
-  _produceCachedData?: boolean,
-  _parsingContext?: unknown,
-  _hostDefinedOptionId?: unknown,
-  _importModuleDynamically?: unknown,
-): ContextifyScript {
-  return new ContextifyScript(String(code), filename === undefined ? 'evalmachine.<anonymous>' : String(filename));
+/** Measured at once when eager, else with the next garbage collection. */
+function measureMemory(mode: number, execution: number): Promise<MemoryMeasurement> | undefined {
+  if (execution === kExecution.EAGER) return PromiseResolve(memoryNow(mode));
+  return new Promise((resolve) => {
+    collections.register({}, () => resolve(memoryNow(mode)));
+  });
 }
+
+export {
+  getHostDefinedOptionId,
+  internalCompileFunction,
+  isContext,
+  makeContextifyScript,
+  measureMemory,
+  registerImportModuleDynamically,
+  runScriptInThisContext,
+};

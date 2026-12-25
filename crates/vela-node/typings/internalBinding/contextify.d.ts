@@ -1,0 +1,83 @@
+// Node's typings/internalBinding/contextify.d.ts, for what crates/vela-front/src/builtins/bindings.ts gives.
+
+interface MemoryUse {
+  jsMemoryEstimate: number;
+  jsMemoryRange: [number, number];
+}
+
+export interface MemoryMeasurement {
+  total: MemoryUse;
+  WebAssembly: { code: number; metadata: number };
+  current?: MemoryUse;
+  other?: MemoryUse[];
+}
+
+export interface CachedData {
+  cachedDataRejected?: boolean;
+  cachedDataProduced?: boolean;
+  cachedData?: Buffer;
+}
+
+/** A compiled script, which knows no context. */
+export interface ContextifyScript extends CachedData {
+  sourceURL: string | undefined;
+  sourceMapURL: string | undefined;
+  createCachedData(): Buffer;
+  /** `context` null: the main one. `timeout` -1: none. */
+  runInContext(
+    context: object | null, timeout: number, displayErrors: boolean, breakOnSigint: boolean, breakOnFirstLine: boolean,
+  ): unknown;
+}
+
+export interface CompiledFunction extends CachedData {
+  function: CachedData & ((...args: unknown[]) => unknown);
+  sourceURL: string | undefined;
+  sourceMapURL: string | undefined;
+}
+
+export interface ScriptHost {
+  compileScript: typeof import('vela:eval').compileScript;
+  runScript: typeof import('vela:eval').runScript;
+  compileFunction: typeof import('vela:eval').compileFunction;
+  cacheKey(script: number | undefined, code: string | undefined): Buffer;
+}
+
+export type ImportCallback = (
+  option: symbol, specifier: string, phase: number, attributes: Record<string, string>, referrerName: string,
+) => unknown;
+
+export interface ContextifyBinding {
+  startSigintWatchdog(): boolean;
+  stopSigintWatchdog(): boolean;
+  /** Bootstrap gives what compiles and runs scripts. */
+  setHost(host: ScriptHost): void;
+  ContextifyScript: new (
+    code: string, filename: string, lineOffset: number, columnOffset: number, cachedData: ArrayBufferView | undefined,
+    produceCachedData: boolean, parsingContext: object | undefined, hostDefinedOptionId: symbol,
+  ) => ContextifyScript;
+  compileFunction(
+    code: string, filename: string, lineOffset: number, columnOffset: number, cachedData: ArrayBufferView | undefined,
+    produceCachedData: boolean, parsingContext: object | undefined, contextExtensions: (object | null)[],
+    params: string[] | undefined, hostDefinedOptionId: symbol,
+  ): CompiledFunction;
+  /** `object` is the global object of a `vm` context from here on; a new one for `vm_context_no_contextify`. */
+  makeContext(
+    object: object | symbol, name: string, origin: string | undefined, strings: boolean, wasm: boolean,
+    ownMicrotaskQueue: boolean, hostDefinedOptionId: symbol,
+  ): Record<string, unknown>;
+  isContext(object: object): boolean;
+  readonly constants: {
+    readonly measureMemory: {
+      readonly mode: { readonly SUMMARY: number; readonly DETAILED: number };
+      readonly execution: { readonly DEFAULT: number; readonly EAGER: number };
+    };
+  };
+  /** Node's, of its module_wrap binding: what `import()` in code of `vm` asks. */
+  setImportModuleDynamicallyCallback(callback: ImportCallback): void;
+  /** `import(specifier)` as in the file `parent`. */
+  importFrom(specifier: string, attributes: object | undefined, parent: string): Promise<unknown>;
+  /** Throws an `EvalError` where the running code may not make functions from strings. */
+  checkStrings(): void;
+  /** Whether the running code may compile WebAssembly. */
+  allowsWasm(): boolean;
+}
