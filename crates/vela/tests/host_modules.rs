@@ -4,6 +4,8 @@ use vela::{Rt, Value};
 /// Shapes, and what measures them.
 #[vela::module(name = "shapes")]
 mod shapes {
+    use vela::{Callback, Cx, Throw};
+
     /// How many decimals a size has.
     pub const DECIMALS: u32 = 2;
     #[vela(name = "unitName")]
@@ -41,6 +43,9 @@ mod shapes {
         #[vela(constructor)]
         pub fn new(width: f64, height: f64) -> Self {
             Self { id: SECRET, width, height }
+        }
+        pub fn measure(&self, cx: &mut Cx, by: Callback<fn(width: f64, height: f64) -> f64>) -> Result<f64, Throw> {
+            by.call(cx, (self.width, self.height))
         }
     }
 
@@ -106,6 +111,54 @@ mod shapes {
     pub async fn later(#[vela(rest)] parts: Vec<String>) -> String {
         parts.join("+")
     }
+    /// Whether an item stays.
+    #[vela::object]
+    pub struct Keep(Callback<fn(item: String, index: u32) -> bool>);
+
+    #[vela::object(input)]
+    pub struct Watch {
+        #[ro]
+        label: String,
+        on_item: Option<Callback<fn(item_name: String)>>,
+    }
+
+    pub fn filter(cx: &mut Cx, items: Vec<String>, keep: Keep) -> Result<Vec<String>, Throw> {
+        let mut kept = Vec::new();
+        for (index, item) in items.into_iter().enumerate() {
+            if keep.0.call(cx, (item.clone(), index as u32))? {
+                kept.push(item);
+            }
+        }
+        Ok(kept)
+    }
+    pub fn watch(cx: &mut Cx, items: Vec<String>, watch: Watch) -> Result<String, Throw> {
+        if let Some(on_item) = &watch.on_item {
+            for item in items {
+                on_item.call(cx, (item,))?;
+            }
+        }
+        Ok(watch.label)
+    }
+    pub fn fold(
+        cx: &mut Cx,
+        items: Vec<f64>,
+        step: Callback<fn(so_far: f64, item: f64) -> f64>,
+        #[vela(optional)] done: Option<Callback<fn(f64)>>,
+    ) -> Result<f64, Throw> {
+        let mut total = 0.0;
+        for item in items {
+            total = step.call(cx, (total, item))?;
+        }
+        if let Some(done) = done {
+            done.call(cx, (total,))?;
+        }
+        Ok(total)
+    }
+    /// The same function.
+    pub fn same(change: Callback<fn(value: f64) -> f64>) -> Callback<fn(value: f64) -> f64> {
+        change
+    }
+
     #[deprecated(note = "use total")]
     #[vela(name = "sum2")]
     pub fn add(a: f64, b: f64) -> f64 {
@@ -152,7 +205,7 @@ fn exports_are_pub_items() {
     "#;
     assert_eq!(
         text(source),
-        "6|total|0,2|DECIMALS,NumberStack,Rect,Shape,Tag,chosen,later,origin,scale,sum2,tag,total,unitName|2|cm|t|{\"x\":0,\"y\":0}|3|6|3|1"
+        "6|total|0,2|DECIMALS,NumberStack,Rect,Shape,Tag,chosen,filter,fold,later,origin,same,scale,sum2,tag,total,unitName,watch|2|cm|t|{\"x\":0,\"y\":0}|3|6|3|1"
     );
 }
 
@@ -185,6 +238,37 @@ fn the_last_parameter_takes_the_rest() {
     let source = "import { later } from 'shapes'; export default 0; await later('a', 'b', 'c');";
     assert_eq!(rt.run_source("later.mts", source).unwrap(), Value::from("a+b+c"));
     let _ = &mut rt;
+}
+
+#[test]
+fn callbacks_have_their_types() {
+    let source = r#"
+        import { Rect, filter, fold, same, watch } from "shapes";
+        const said = (f) => { try { return f(); } catch (e) { return e.name + ": " + e.message; } };
+        const seen = [];
+        const junk = (n) => { let all = []; for (let i = 0; i < n; i++) all.push({ i }); return all.length; };
+        const twice = (n) => n * 2;
+        [
+            filter(["a", "b", "c"], (item, index) => item !== "b" && index < 5),
+            watch(["x", "y"], { label: "done", onItem: (item) => { seen.push(item); return 1; } }), seen,
+            watch(["x"], { label: "none" }),
+            fold([1, 2, 3], (a, b) => a + b), fold([1], (a, b) => b, (total) => seen.push(total)), seen.length,
+            fold([1, 2, 3], (a, b) => a + b + junk(200000) * 0),
+            new Rect(2, 3).measure((w, h) => w * h * 10),
+            same(twice) === twice,
+            said(() => filter(["a"], () => { throw new RangeError("mine"); })),
+            said(() => filter(["a"], () => 1)),
+            said(() => fold([1], null)),
+            said(() => watch([], { label: "", onItem: 3 })),
+        ].join("|");
+    "#;
+    assert_eq!(
+        text(source),
+        "a,c|done|x,y,1|none|6|1|3|6|60|true|RangeError: mine|\
+         TypeError: The value the callback returned must be of type boolean. Received type number (1)|\
+         TypeError: The \"step\" argument must be of type function. Received null|\
+         TypeError: The \"watch.onItem\" property must be of type function. Received type number (3)"
+    );
 }
 
 #[test]

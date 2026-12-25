@@ -588,11 +588,12 @@ fn member(sig: &syn::Signature, attrs: &[Attribute], options: &MemberOptions, ta
     } else {
         js_name
     };
+    let callbacks = super::callbacks_of(sig);
     Ok(quote! {
         ::vela::Member::new(
             ::vela::MemberKind::#kind,
             #js_name,
-            #export.params(&[#(#names),*]).doc(#doc),
+            #export.params(&[#(#names),*]).doc(#doc)#callbacks,
         ).modifiers(#protected, #optional, #rest)
     })
 }

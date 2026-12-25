@@ -135,7 +135,8 @@ fn function_export(function: &mut syn::ItemFn, options: Options) -> syn::Result<
             quote!(::vela::Export::new(#name, |cx: &mut ::vela::Cx<'_>, #(#params),*| -> ::core::result::Result<#result, ::vela::Throw> { #body }))
         }
     };
-    Ok(quote!(#export.params(&[#(#names),*]).doc(#doc).last_parameter(#optional, #rest)))
+    let callbacks = callbacks_of(sig);
+    Ok(quote!(#export.params(&[#(#names),*]).doc(#doc).last_parameter(#optional, #rest)#callbacks))
 }
 
 /// What a function's or method's parameters become in the closure that wraps it: the
@@ -529,7 +530,7 @@ fn tsdoc_text(attrs: &[Attribute]) -> String {
 
 /// Removes the `#[vela(..)]` attributes, which only this macro reads.
 fn strip(input: &mut DeriveInput) {
-    let keep = |attr: &Attribute| !attr.path().is_ident("vela");
+    let keep = |attr: &Attribute| !attr.path().is_ident("vela") && !attr.path().is_ident("ro");
     match &mut input.data {
         Data::Struct(data) => data
             .fields
@@ -673,6 +674,8 @@ struct Field {
     js: String,
     ty: Type,
     skip: bool,
+    /// `#[ro]`: `readonly` in the interface.
+    readonly: bool,
     doc: String,
 }
 
@@ -693,6 +696,7 @@ fn named_fields(fields: &syn::FieldsNamed, rename_all: Option<&str>) -> syn::Res
                 js,
                 ty: field.ty.clone(),
                 skip: options.skip,
+                readonly: field.attrs.iter().any(|attr| attr.path().is_ident("ro")),
                 doc: tsdoc(&field.attrs, "  "),
             })
         })
@@ -707,10 +711,64 @@ fn krate() -> Tokens {
 /// The TypeScript type of `ty` (through `FromJs` when the type converts from JavaScript).
 fn ts_of(ty: &Type, which: Which) -> Tokens {
     let v = krate();
-    match which {
+    let made = match which {
         Which::Into => quote!(<#ty as #v::IntoJs>::ts_type(d)),
         _ => quote!(<#ty as #v::FromJs>::ts_type(d)),
+    };
+    let mut names = Vec::new();
+    callback_names(ty, &mut names);
+    if names.is_empty() { made } else { quote!(d.with_callbacks(::std::vec![#(#names),*], |d| #made)) }
+}
+
+/// The parameter names in the `Callback<fn(name: T) -> R>`s of `ty`: a `fn` type keeps
+/// none, so the declaration gets them with the type they belong to.
+fn callback_names(ty: &Type, out: &mut Vec<Tokens>) {
+    match ty {
+        Type::Path(path) => {
+            for segment in &path.path.segments {
+                let PathArguments::AngleBracketed(args) = &segment.arguments else { continue };
+                for arg in &args.args {
+                    let GenericArgument::Type(inner) = arg else { continue };
+                    if segment.ident == "Callback"
+                        && let Type::BareFn(signature) = inner
+                    {
+                        let names = signature.inputs.iter().map(|input| match &input.name {
+                            Some((name, _)) if name != "_" => camel(&name.to_string()),
+                            _ => String::new(),
+                        });
+                        out.push(quote!((::std::any::TypeId::of::<#inner>(), &[#(#names),*])));
+                    }
+                    callback_names(inner, out);
+                }
+            }
+        }
+        Type::BareFn(signature) => {
+            signature.inputs.iter().for_each(|input| callback_names(&input.ty, out));
+            if let syn::ReturnType::Type(_, result) = &signature.output {
+                callback_names(result, out);
+            }
+        }
+        Type::Reference(reference) => callback_names(&reference.elem, out),
+        Type::Slice(slice) => callback_names(&slice.elem, out),
+        Type::Paren(paren) => callback_names(&paren.elem, out),
+        Type::Group(group) => callback_names(&group.elem, out),
+        Type::Tuple(tuple) => tuple.elems.iter().for_each(|elem| callback_names(elem, out)),
+        _ => {}
     }
+}
+
+/// `.callbacks(..)` for an export of `sig`, when it has any.
+fn callbacks_of(sig: &syn::Signature) -> Tokens {
+    let mut names = Vec::new();
+    for input in &sig.inputs {
+        if let syn::FnArg::Typed(typed) = input {
+            callback_names(&typed.ty, &mut names);
+        }
+    }
+    if let syn::ReturnType::Type(_, result) = &sig.output {
+        callback_names(result, &mut names);
+    }
+    if names.is_empty() { quote!() } else { quote!(.callbacks(|| ::std::vec![#(#names),*])) }
 }
 
 /// The interface lines of `fields`, made at run time (the field types' TypeScript), and
@@ -730,8 +788,9 @@ fn interface_lines(fields: &[Field], which: Which, indent: &str) -> (String, Vec
                 .replace('}', "}}")
                 .replace("\n  ", &format!("\n{indent}")),
         );
+        let readonly = if field.readonly { "readonly " } else { "" };
         format.push_str(&format!(
-            "{indent}{}{optional}: {{}};\n",
+            "{indent}{readonly}{}{optional}: {{}};\n",
             property(&field.js).replace('{', "{{").replace('}', "}}")
         ));
         args.push(ts_of(&ty, which));

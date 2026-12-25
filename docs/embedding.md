@@ -250,10 +250,10 @@ rt.module("app").functions(vela::functions![shape_area, geometry::rect_area])?;
 // rt.declaration("app"):
 declare module "app" {
   /** A user of the app. */
-  interface User { id: number; displayName: string; email?: string; }
-  type Shape = | { type: "Circle"; radius: number; } | { type: "Square"; value: number };
+  export interface User { id: number; displayName: string; email?: string; }
+  export type Shape = | { type: "Circle"; radius: number; } | { type: "Square"; value: number };
   /** The area of a shape. */
-  function shapeArea(shape: Shape): number;
+  export function shapeArea(shape: Shape): number;
 }
 ```
 
@@ -261,8 +261,9 @@ declare module "app" {
 (`#[vela::object(input)]`: from JavaScript only, `(output)`: to it only).
 - A struct with named fields is an object, fields camelCased (`rename_all = "none"` keeps
   them), an `interface` with the doc comments as TSDoc. `#[vela(rename = "...")]` names a
-  field or variant, `#[vela(skip)]` leaves a field out (`Default` when read).
-- A newtype is its field; a tuple struct an array.
+  field or variant, `#[vela(skip)]` leaves a field out (`Default` when read), and `#[ro]`
+  makes it `readonly`.
+- A newtype is its field, under a name of its own (`type Keep = ...`); a tuple struct an array.
 - An enum of unit variants is a string union; any other enum a union of objects tagged by
   `type` (`#[vela::object(tag = "kind")]`).
 - Errors say where: `The "order.items[0].price" property must be of type number`.
@@ -459,6 +460,44 @@ dog.describe();         // "Pip says Woof"
 The declaration snapshot and consumer in `crates/vela/tests/fixtures/host-macros`
 can be checked with
 `tsc --strict --noEmit --target es2022 crates/vela/tests/fixtures/host-macros/*.ts`.
+
+## Function types: `Callback`
+
+`Callback<fn(..) -> R>` is a JavaScript function with its types. The parameters' names in the
+`fn` type are those of the declaration:
+
+```rust
+/// Whether an item stays.
+#[vela::object]
+pub struct Keep(Callback<fn(item: String, index: u32) -> bool>);
+
+pub fn filter(cx: &mut Cx, items: Vec<String>, keep: Keep) -> Result<Vec<String>, Throw> {
+    let mut kept = Vec::new();
+    for (index, item) in items.into_iter().enumerate() {
+        if keep.0.call(cx, (item.clone(), index as u32))? {
+            kept.push(item);
+        }
+    }
+    Ok(kept)
+}
+pub fn each(cx: &mut Cx, items: Vec<f64>, visit: Callback<fn(item: f64)>) -> Result<(), Throw> { /* ... */ }
+```
+
+```ts
+/** Whether an item stays. */
+export type Keep = (item: string, index: number) => boolean;
+export function filter(items: string[], keep: Keep): string[];
+export function each(items: number[], visit: (item: number) => void): void;
+```
+
+- `call(cx, (a, b))` takes the arguments as a tuple. What the function throws is the `Err`, to
+  be passed on with `?`, and a result of another type is a `TypeError`; with no result type
+  the result is ignored.
+- It can be called any number of times, and kept after the call as a `Persistent` can
+  (`run.call(&callback, ("click",))` between turns). Plain `Function` is a handle, spent once
+  JavaScript has run.
+- Parameters own what they hold (`String`, not `&str`), up to eight of them.
+- A call takes about 42 ns, 39 of them the call itself.
 
 ## Keeping values: `Persistent`
 

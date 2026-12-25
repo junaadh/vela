@@ -165,9 +165,23 @@ pub fn sleep_until(deadline: Option<vela_vm::Instant>) {
 pub struct Declarations {
     items: BTreeMap<String, String>,
     classes: HashMap<std::any::TypeId, String>,
+    /// The parameter names of the callbacks in the types being made.
+    callbacks: Vec<CallbackNames>,
 }
 
+/// A `fn` type and what it calls its parameters, which the type itself does not keep.
+pub type CallbackNames = (std::any::TypeId, &'static [&'static str]);
+
 impl Declarations {
+    /// The types `make` makes, whose callbacks call their parameters `names`.
+    #[doc(hidden)]
+    pub fn with_callbacks<R>(&mut self, names: Vec<CallbackNames>, make: impl FnOnce(&mut Declarations) -> R) -> R {
+        let outer = std::mem::replace(&mut self.callbacks, names);
+        let made = make(self);
+        self.callbacks = outer;
+        made
+    }
+
     /// Adds the declaration of `name` once: `declare` makes it when it is not there yet.
     pub fn add(&mut self, name: &str, declare: impl FnOnce(&mut Declarations) -> String) {
         if !self.items.contains_key(name) {
@@ -379,6 +393,16 @@ handle_conversions! {
     JsString, as_string, "of type string", "string";
 }
 
+/// Whatever it is, it is ignored: the result of a callback that returns nothing.
+impl FromJs for () {
+    fn from_js(_: &mut Cx<'_>, _: JsValue) -> Result<Self, Throw> {
+        Ok(())
+    }
+    fn ts_type(_: &mut Declarations) -> String {
+        "void".into()
+    }
+}
+
 impl IntoJs for () {
     fn into_js(self, cx: &mut Cx<'_>) -> Result<JsValue, Throw> {
         Ok(cx.undefined())
@@ -568,7 +592,7 @@ impl<T: FromJs> FromJs for Option<T> {
         }
     }
     fn ts_type(declarations: &mut Declarations) -> String {
-        format!("{} | undefined | null", T::ts_type(declarations))
+        format!("{} | undefined | null", member_type(T::ts_type(declarations)))
     }
 }
 
@@ -580,7 +604,7 @@ impl<T: IntoJs> IntoJs for Option<T> {
         }
     }
     fn ts_type(declarations: &mut Declarations) -> String {
-        format!("{} | undefined", T::ts_type(declarations))
+        format!("{} | undefined", member_type(T::ts_type(declarations)))
     }
 }
 
@@ -609,6 +633,11 @@ impl<E: std::fmt::Display + 'static> From<E> for HostError {
         }
         HostError(Throw::error(error.expect("just made").to_string()))
     }
+}
+
+/// `ts` as a member of a union: what follows a function type would belong to its result.
+fn member_type(ts: String) -> String {
+    if ts.contains(" => ") { format!("({ts})") } else { ts }
 }
 
 fn wrap_type(ts: String) -> String {
@@ -965,6 +994,110 @@ impl<T: FromJs + Into<JsValue>> IntoJs for &Persistent<T> {
     }
 }
 
+/// A JavaScript function with its types: `Callback<fn(item: String, index: u32) -> bool>` is
+/// `(item: string, index: number) => boolean`. It can be called any number of times, and
+/// kept, as a [Persistent] is.
+pub struct Callback<F> {
+    function: Persistent<Function>,
+    kind: PhantomData<F>,
+}
+
+/// The `fn` types a [Callback] takes.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not the type of a callback",
+    note = "write `Callback<fn(A, B) -> R>`: up to eight parameters that are `IntoJs` and own what they hold (`String`, not `&str`), and a result that is `FromJs`"
+)]
+pub trait CallbackFn: 'static {
+    type Args: IntoArgs;
+    type Result: FromJs;
+    /// The parameters' TypeScript types and the result's.
+    #[doc(hidden)]
+    fn types(declarations: &mut Declarations) -> (Vec<String>, String);
+}
+
+macro_rules! callback_types {
+    ($(($($arg:ident),*);)*) => {$(
+        impl<R: FromJs + 'static, $($arg: IntoJs + 'static),*> CallbackFn for fn($($arg),*) -> R {
+            type Args = ($($arg,)*);
+            type Result = R;
+            fn types(declarations: &mut Declarations) -> (Vec<String>, String) {
+                (vec![$($arg::ts_type(declarations)),*], R::ts_type(declarations))
+            }
+        }
+    )*};
+}
+
+callback_types! {
+    ();
+    (A);
+    (A, B);
+    (A, B, C);
+    (A, B, C, D);
+    (A, B, C, D, E);
+    (A, B, C, D, E, G);
+    (A, B, C, D, E, G, H);
+    (A, B, C, D, E, G, H, I);
+}
+
+impl<F: CallbackFn> Callback<F> {
+    /// Calls it with `args`, a tuple. What it throws is the error, and so is a result of
+    /// another type. As with [Cx::call], handles made before are spent.
+    pub fn call(&self, cx: &mut Cx<'_>, args: F::Args) -> Result<F::Result, Throw> {
+        let args = args.into_args(cx)?;
+        let (function, this) = (self.function.get(cx)?, cx.undefined());
+        let result = cx.call(function, this, &args)?;
+        F::Result::from_js(cx, result).map_err(|thrown| match thrown {
+            Throw::Error { kind, message } if message.starts_with("must be") => {
+                Throw::Error { kind, message: format!("The value the callback returned {message}") }
+            }
+            thrown => thrown,
+        })
+    }
+
+    fn ts_type(declarations: &mut Declarations) -> String {
+        let own = declarations.callbacks.iter().position(|(ty, _)| *ty == std::any::TypeId::of::<F>());
+        let names = own.map_or(&[][..], |at| declarations.callbacks.remove(at).1);
+        let (params, result) = F::types(declarations);
+        let params: Vec<String> = params
+            .iter()
+            .enumerate()
+            .map(|(index, ty)| match names.get(index) {
+                Some(name) if !name.is_empty() => format!("{name}: {ty}"),
+                _ => format!("arg{index}: {ty}"),
+            })
+            .collect();
+        format!("({}) => {result}", params.join(", "))
+    }
+}
+
+impl<F: CallbackFn> FromJs for Callback<F> {
+    fn from_js(cx: &mut Cx<'_>, value: JsValue) -> Result<Self, Throw> {
+        Ok(Callback { function: Persistent::from_js(cx, value)?, kind: PhantomData })
+    }
+    fn ts_type(declarations: &mut Declarations) -> String {
+        Self::ts_type(declarations)
+    }
+}
+
+/// The function itself.
+impl<F: CallbackFn> IntoJs for &Callback<F> {
+    fn into_js(self, cx: &mut Cx<'_>) -> Result<JsValue, Throw> {
+        (&self.function).into_js(cx)
+    }
+    fn ts_type(declarations: &mut Declarations) -> String {
+        Callback::<F>::ts_type(declarations)
+    }
+}
+
+impl<F: CallbackFn> IntoJs for Callback<F> {
+    fn into_js(self, cx: &mut Cx<'_>) -> Result<JsValue, Throw> {
+        (&self).into_js(cx)
+    }
+    fn ts_type(declarations: &mut Declarations) -> String {
+        Self::ts_type(declarations)
+    }
+}
+
 /// Typed property access on objects (and any value with properties):
 /// `user.get::<f64>(cx, "id")?`.
 pub trait ObjectExt: Into<JsValue> + Copy {
@@ -1057,11 +1190,11 @@ impl<T: FromJs> Iterator for Elements<'_, '_, T> {
     }
 }
 
-type Callback = dyn Fn(&mut Cx<'_>, &[JsValue]) -> Result<JsValue, Throw>;
+type HostCall = dyn Fn(&mut Cx<'_>, &[JsValue]) -> Result<JsValue, Throw>;
 type AsyncCallback = dyn for<'r> Fn(&mut Cx<'_>, &[JsValue], RawResolver<'r>) -> Result<(), Throw>;
 
 enum Call {
-    Sync(Box<Callback>),
+    Sync(Box<HostCall>),
     Async(Box<AsyncCallback>),
 }
 
@@ -1073,12 +1206,26 @@ pub struct Export {
     /// The parameters' names, for the declaration and errors; `arg0`, ... when empty.
     names: &'static [&'static str],
     doc: &'static str,
-    signature: fn(&mut Declarations) -> (Vec<String>, String),
+    signature: Signature,
     /// Left out of the declaration: a class's members, which its class declares.
     hidden: bool,
     /// The last parameter may be left out, or takes the arguments that remain.
     optional: bool,
     rest: bool,
+}
+
+/// What makes an export's types: its parameters' and its result's.
+#[derive(Clone, Copy)]
+struct Signature {
+    types: fn(&mut Declarations) -> (Vec<String>, String),
+    /// The parameter names of the [Callback]s among them.
+    callbacks: fn() -> Vec<CallbackNames>,
+}
+
+impl Signature {
+    fn types(self, declarations: &mut Declarations) -> (Vec<String>, String) {
+        declarations.with_callbacks((self.callbacks)(), self.types)
+    }
 }
 
 /// An export once registered, its types known.
@@ -1092,7 +1239,7 @@ struct Registered {
     result: String,
     /// What made them, run again for the declaration: a class registered after this
     /// export may name a type it mentions (`Module::class_as`).
-    signature: fn(&mut Declarations) -> (Vec<String>, String),
+    signature: Signature,
     hidden: bool,
     optional: bool,
     rest: bool,
@@ -1103,7 +1250,7 @@ struct Constant {
     name: String,
     export: String,
     doc: &'static str,
-    signature: fn(&mut Declarations) -> (Vec<String>, String),
+    signature: Signature,
 }
 
 /// `args` with those from `fixed` on in an array.
@@ -1120,13 +1267,13 @@ fn gather(cx: &mut Cx<'_>, args: &[JsValue], fixed: usize) -> Result<Vec<JsValue
 impl Export {
     /// `callback` (see [HostFn]) as export `name`.
     pub fn new<M, F: HostFn<M>>(name: impl Into<String>, callback: F) -> Export {
-        let call: Box<Callback> = Box::new(move |cx, args| callback.call(cx, args));
+        let call: Box<HostCall> = Box::new(move |cx, args| callback.call(cx, args));
         Export {
             name: name.into(),
             call: Call::Sync(call),
             names: &[],
             doc: "",
-            signature: F::signature,
+            signature: Signature { types: F::signature, callbacks: Vec::new },
             hidden: false,
             optional: false,
             rest: false,
@@ -1141,7 +1288,7 @@ impl Export {
             call: Call::Async(call),
             names: &[],
             doc: "",
-            signature: F::signature,
+            signature: Signature { types: F::signature, callbacks: Vec::new },
             hidden: false,
             optional: false,
             rest: false,
@@ -1157,6 +1304,12 @@ impl Export {
     /// A doc comment for the declaration.
     pub fn doc(mut self, doc: &'static str) -> Export {
         self.doc = doc;
+        self
+    }
+
+    #[doc(hidden)]
+    pub fn callbacks(mut self, names: fn() -> Vec<CallbackNames>) -> Export {
+        self.signature.callbacks = names;
         self
     }
 
@@ -1757,11 +1910,13 @@ impl Registry {
         let mut scratch = Declarations {
             items: BTreeMap::new(),
             classes: self.declarations.classes.clone(),
+            callbacks: Vec::new(),
         };
         let mut output = format!("declare module {} {{\n", quote(name));
         for text in self.declarations.items.values() {
             for line in text.lines() {
-                writeln!(output, "  {line}").unwrap();
+                let export = if line.starts_with("interface ") || line.starts_with("type ") { "export " } else { "" };
+                writeln!(output, "  {export}{line}").unwrap();
             }
         }
         let classes = self.classes.get(name).map(Vec::as_slice).unwrap_or_default();
@@ -1771,7 +1926,7 @@ impl Registry {
         }
         for constant in self.constants.get(name).into_iter().flatten() {
             write_doc(&mut output, constant.doc, "  ");
-            let (_, ty) = (constant.signature)(&mut scratch);
+            let (_, ty) = constant.signature.types(&mut scratch);
             writeln!(output, "  export const {}: {ty};", constant.name).unwrap();
         }
         for (index, (name, &id)) in exports.iter().enumerate() {
@@ -1779,7 +1934,7 @@ impl Registry {
             if export.hidden {
                 continue;
             }
-            let (types, result) = (export.signature)(&mut scratch);
+            let (types, result) = export.signature.types(&mut scratch);
             let params: Vec<String> = types
                 .iter()
                 .enumerate()
@@ -2167,7 +2322,7 @@ impl Module<'_> {
         if self.constants.iter().any(|constant| constant.name == export.name) {
             return Err(RegistrationError(format!("host constant {} already registered", export.name)));
         }
-        let (params, result) = (export.signature)(self.declarations);
+        let (params, result) = export.signature.types(self.declarations);
         let names = export.names;
         let fixed = params.len().saturating_sub(1);
         let call = match export.call {
@@ -2183,7 +2338,7 @@ impl Module<'_> {
         };
         let call = match call {
             Call::Sync(call) if !names.is_empty() => {
-                let call: Box<Callback> = Box::new(move |cx, args| call(cx, args).map_err(|thrown| rename_argument(thrown, names)));
+                let call: Box<HostCall> = Box::new(move |cx, args| call(cx, args).map_err(|thrown| rename_argument(thrown, names)));
                 Call::Sync(call)
             }
             Call::Async(call) if !names.is_empty() => {

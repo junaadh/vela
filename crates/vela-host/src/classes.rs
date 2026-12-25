@@ -70,7 +70,7 @@ struct MemberInfo {
     /// Names of the parameters, `this` left out.
     params: Vec<String>,
     /// The parameters' types and the result's (`this` first unless static).
-    signature: fn(&mut Declarations) -> (Vec<String>, String),
+    signature: Signature,
     asynchronous: bool,
     doc: &'static str,
 }
@@ -131,7 +131,7 @@ impl MemberInfo {
         if name.starts_with('#') {
             return;
         }
-        let (mut types, mut result) = (self.signature)(d);
+        let (mut types, mut result) = self.signature.types(d);
         for &(position, ty) in self.symbolic {
             if position == usize::MAX {
                 result = ty.into();
@@ -175,13 +175,13 @@ impl MemberInfo {
             Setter => format!("set {name}({params});"),
             Field => match siblings.iter().find(|m| m.name == name && m.kind == FieldSetter) {
                 None => format!("readonly {name}: {result};"),
-                Some(setter) if (setter.signature)(d).0[1] != result => format!("get {name}(): {result};"),
+                Some(setter) if setter.signature.types(d).0[1] != result => format!("get {name}(): {result};"),
                 _ => format!("{name}: {result};"),
             },
             FieldSetter => {
                 if siblings
                     .iter()
-                    .any(|m| m.name == name && m.kind == Field && (m.signature)(d).1 == (self.signature)(d).0[1])
+                    .any(|m| m.name == name && m.kind == Field && m.signature.types(d).1 == self.signature.types(d).0[1])
                 {
                     return;
                 }
@@ -713,7 +713,7 @@ impl Module<'_> {
             .insert(std::any::TypeId::of::<T>(), name.to_owned());
         // Keep the fallback arg names for hand-written Member implementations.
         for m in &mut class.members {
-            let count = (m.signature)(self.declarations).0.len();
+            let count = m.signature.types(self.declarations).0.len();
             let skip = usize::from(!m.kind.static_side());
             for i in m.params.len() + skip..count {
                 m.params.push(format!("arg{i}"));
