@@ -1,7 +1,6 @@
 // Ported from Node.js v26.12.1, lib/tls.js (MIT: see crates/vela-node/LICENSE).
 
 import { Buffer } from 'node:buffer';
-import { readFileSync } from 'node:fs';
 import net, { Server as NetServer, Socket as NetSocket, type SocketOptions } from 'node:net';
 import { symbols } from 'node:internal/async_hooks';
 import { codes } from 'node:internal/errors';
@@ -11,6 +10,9 @@ import { isArrayBufferView } from 'node:internal/util/types';
 import { X509Certificate, normalizeLegacyCert } from 'node:internal/crypto/x509';
 import { kReinitializeHandle } from 'node:internal/net';
 import { checkServerIdentity, convertALPNProtocols } from 'node:internal/tls/identity';
+import { getCACertificates, rootCertificates, setDefaultCACertificates } from 'node:internal/tls/ca';
+import { SecureContext, SecureContextClass, bindTls, createSecureContext } from 'node:internal/tls/common';
+import type { ContextOptions } from 'node:internal/tls/secure-context';
 import { Pipe, constants as PipeConstants, type PipeConnectWrap } from 'vela:node/pipe_wrap';
 import {
   LibuvStreamWrap,
@@ -29,9 +31,7 @@ import {
   acceptHello as hostTlsAcceptHello,
   close as hostTlsClose,
   finishServer as hostTlsFinishServer,
-  parsePfx as hostParsePfx,
   read as hostTlsRead,
-  rootCertificates as hostRootCertificates,
   shutdown as hostTlsShutdown,
   upgradeClient as hostTlsUpgradeClient,
   write as hostTlsWrite,
@@ -55,173 +55,17 @@ const {
 
 export const CLIENT_RENEG_LIMIT = 3;
 export const CLIENT_RENEG_WINDOW = 600;
-export const DEFAULT_CIPHERS =
-  'TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256';
+export const DEFAULT_CIPHERS = getOptionValue('--tls-cipher-list') as string;
 export const DEFAULT_ECDH_CURVE = 'auto';
-export const DEFAULT_MIN_VERSION = 'TLSv1.2';
-export const DEFAULT_MAX_VERSION = 'TLSv1.3';
-export const rootCertificates: readonly string[] = ObjectFreeze(hostRootCertificates());
+export const DEFAULT_MIN_VERSION = getOptionValue('--tls-min-v1.0') ? 'TLSv1'
+  : getOptionValue('--tls-min-v1.1') ? 'TLSv1.1'
+    : getOptionValue('--tls-min-v1.3') && !getOptionValue('--tls-min-v1.2') ? 'TLSv1.3' : 'TLSv1.2';
+export const DEFAULT_MAX_VERSION =
+  getOptionValue('--tls-max-v1.2') && !getOptionValue('--tls-max-v1.3') ? 'TLSv1.2' : 'TLSv1.3';
 
 const {
-  ERR_CRYPTO_OPERATION_FAILED,
-  ERR_INVALID_ARG_TYPE,
   ERR_INVALID_ARG_VALUE,
 } = codes;
-
-// Passed to the TLS host when setDefaultCACertificates([]) replaced the roots.
-// An empty ca string still means "use the built-in roots".
-const EMPTY_CA_STORE = 'vela-empty-ca-store';
-
-function pemCertificates(text: string): string[] {
-  const certs: string[] = [];
-  let current = '';
-  let inside = false;
-  const lines = StringPrototypeSplit(text, '\n');
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (line === '-----BEGIN CERTIFICATE-----') {
-      inside = true;
-      current = `${line}\n`;
-    } else if (inside) {
-      current += `${line}\n`;
-      if (line === '-----END CERTIFICATE-----') {
-        certs.push(current);
-        current = '';
-        inside = false;
-      }
-    }
-  }
-  return certs;
-}
-
-let bundledCACertificates: readonly string[] | undefined;
-function cacheBundledCACertificates(): readonly string[] {
-  bundledCACertificates ??= rootCertificates;
-  return bundledCACertificates;
-}
-
-let systemCACertificates: readonly string[] | undefined;
-function cacheSystemCACertificates(): readonly string[] {
-  systemCACertificates ??= ObjectFreeze(hostRootCertificates());
-  return systemCACertificates;
-}
-
-let extraCACertificates: readonly string[] | undefined;
-function cacheExtraCACertificates(): readonly string[] {
-  if (extraCACertificates !== undefined) {
-    return extraCACertificates;
-  }
-  const path = process.env.NODE_EXTRA_CA_CERTS;
-  if (path === undefined || path === '') {
-    extraCACertificates = ObjectFreeze([]);
-    return extraCACertificates;
-  }
-  extraCACertificates = ObjectFreeze(pemCertificates(readFileSync(path, 'utf8')));
-  return extraCACertificates;
-}
-
-let defaultCACertificates: readonly string[] | undefined;
-let hasResetDefaultCACertificates = false;
-let userRootCertificates: readonly string[] = ObjectFreeze([]);
-
-function certText(value: string | ArrayBufferView): string {
-  if (typeof value === 'string') return value;
-  return Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('latin1');
-}
-
-function parseUserCACertificates(certs: readonly unknown[]): string[] {
-  const out: string[] = [];
-  const seen = new SafeSet<string>();
-  for (let i = 0; i < certs.length; i++) {
-    const text = certText(certs[i] as string | ArrayBufferView);
-    if (text.indexOf('-----BEGIN CERTIFICATE-----') === -1) {
-      continue;
-    }
-    let parsed: X509Certificate;
-    try {
-      parsed = new X509Certificate(text);
-    } catch {
-      const err = new Error('Failed to parse certificate') as Error & { code: string };
-      err.code = 'ERR_OSSL_PEM_ASN1_LIB';
-      throw err;
-    }
-    if (seen.has(parsed.fingerprint256)) continue;
-    seen.add(parsed.fingerprint256);
-    ArrayPrototypePush(out, parsed.toString());
-  }
-  if (certs.length > 0 && out.length === 0) {
-    const err = new ERR_CRYPTO_OPERATION_FAILED() as Error & { message: string };
-    err.message = 'No valid certificates found in the provided array';
-    throw err;
-  }
-  return out;
-}
-
-function cacheDefaultCACertificates(): readonly string[] {
-  if (defaultCACertificates !== undefined) {
-    return defaultCACertificates;
-  }
-  if (hasResetDefaultCACertificates) {
-    defaultCACertificates = ObjectFreeze(userRootCertificates.slice());
-    return defaultCACertificates;
-  }
-  const certs: string[] = [];
-  if (!getOptionValue('--use-openssl-ca')) {
-    const bundled = cacheBundledCACertificates();
-    for (let i = 0; i < bundled.length; i++) {
-      ArrayPrototypePush(certs, bundled[i]);
-    }
-  }
-  if (getOptionValue('--use-system-ca')) {
-    const system = cacheSystemCACertificates();
-    for (let i = 0; i < system.length; i++) {
-      ArrayPrototypePush(certs, system[i]);
-    }
-  }
-  const extra = cacheExtraCACertificates();
-  for (let i = 0; i < extra.length; i++) {
-    ArrayPrototypePush(certs, extra[i]);
-  }
-  defaultCACertificates = ObjectFreeze(certs);
-  return defaultCACertificates;
-}
-
-export function getCACertificates(type: string = 'default'): readonly string[] {
-  validateString(type, 'type');
-  switch (type) {
-    case 'default':
-      return cacheDefaultCACertificates();
-    case 'bundled':
-      return cacheBundledCACertificates();
-    case 'system':
-      return cacheSystemCACertificates();
-    case 'extra':
-      return cacheExtraCACertificates();
-    default:
-      throw new ERR_INVALID_ARG_VALUE('type', type);
-  }
-}
-
-export function setDefaultCACertificates(certs: unknown): void {
-  validateArray(certs, 'certs');
-  const list = certs as readonly unknown[];
-  for (let i = 0; i < list.length; i++) {
-    const cert = list[i];
-    if (typeof cert !== 'string' && !isArrayBufferView(cert)) {
-      throw new ERR_INVALID_ARG_TYPE(`certs[${i}]`, ['string', 'ArrayBufferView'], cert);
-    }
-  }
-  userRootCertificates = ObjectFreeze(parseUserCACertificates(list));
-  defaultCACertificates = undefined;
-  hasResetDefaultCACertificates = true;
-}
-
-function defaultCaPem(): string {
-  if (!hasResetDefaultCACertificates) return '';
-  const certs = cacheDefaultCACertificates();
-  if (certs.length === 0) return EMPTY_CA_STORE;
-  return certs.join('\n');
-}
 
 export interface SecureContextOptions {
   ca?: unknown;
@@ -238,6 +82,8 @@ export interface SecureContextOptions {
   requestCert?: boolean;
   rejectUnauthorized?: boolean;
 }
+
+type SecureContext = SecureContextClass;
 
 type SNICallbackFn = (
   servername: string,
@@ -257,166 +103,6 @@ export interface TLSSocketOptions extends SocketOptions, SecureContextOptions {
   path?: string;
   socketPath?: string;
   socket?: NetSocket;
-}
-
-function bufToNums(buf: Uint8Array): number[] {
-  const out: number[] = [];
-  for (let i = 0; i < buf.length; i++) {
-    out.push(buf[i]);
-  }
-  return out;
-}
-
-function toRawBytes(val: unknown): Buffer | null {
-  if (val == null) return null;
-  if (Buffer.isBuffer(val)) return val;
-  if (ArrayBuffer.isView(val)) {
-    return Buffer.from(val.buffer, val.byteOffset, val.byteLength);
-  }
-  if (typeof val === 'string') {
-    return Buffer.from(val, 'utf8');
-  }
-  return null;
-}
-
-function pemToString(val: unknown): string {
-  if (val == null) return '';
-  if (typeof val === 'string') return val;
-  if (Buffer.isBuffer(val)) return val.toString('utf8');
-  if (ArrayBuffer.isView(val)) {
-    return Buffer.from(val.buffer, val.byteOffset, val.byteLength).toString('utf8');
-  }
-  if (ArrayIsArray(val)) {
-    const parts: string[] = [];
-    for (let i = 0; i < val.length; i++) {
-      const s = pemToString(val[i]);
-      if (s) parts.push(s);
-    }
-    return parts.join('\n');
-  }
-  if (typeof val === 'object' && 'pem' in (val as Record<string, unknown>)) {
-    return pemToString((val as Record<string, unknown>).pem);
-  }
-  return '';
-}
-
-function parseAllPfx(
-  pfxOpt: unknown,
-  defaultPassphrase: unknown,
-): { certPem: string; keyPem: string; caPem: string } {
-  const items = ArrayIsArray(pfxOpt) ? pfxOpt : [pfxOpt];
-  const certPairs: string[] = [];
-  const keyPairs: string[] = [];
-  const caParts: string[] = [];
-  const defPass = typeof defaultPassphrase === 'string' ? defaultPassphrase : '';
-
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    if (item == null) continue;
-    let raw: Buffer | null = null;
-    let pass = defPass;
-    if (typeof item === 'object' && !Buffer.isBuffer(item) && !ArrayBuffer.isView(item)) {
-      const obj = item as { buf?: unknown; passphrase?: unknown };
-      raw = toRawBytes(obj.buf);
-      if (typeof obj.passphrase === 'string') {
-        pass = obj.passphrase;
-      }
-    } else {
-      raw = toRawBytes(item);
-    }
-    if (!raw) {
-      throw new codes.ERR_INVALID_ARG_TYPE(
-        'options.pfx',
-        ['string', 'Buffer', 'TypedArray', 'DataView'],
-        item,
-      );
-    }
-    const [ok, errCode, errMsg, certPem, keyPem, caPem] = hostParsePfx(raw, pass);
-    if (!ok) {
-      if (errCode === 'ERR_CRYPTO_UNSUPPORTED_OPERATION') {
-        const err = new codes.ERR_CRYPTO_UNSUPPORTED_OPERATION();
-        if (errMsg) err.message = errMsg;
-        throw err;
-      }
-      const err = new Error(errMsg || 'Unable to parse PFX data') as Error & { code?: string };
-      if (errCode) err.code = errCode;
-      throw err;
-    }
-    if (certPem) certPairs.push(certPem);
-    if (keyPem) keyPairs.push(keyPem);
-    if (caPem) caParts.push(caPem);
-  }
-
-  return {
-    certPem: certPairs.join('\x1e'),
-    keyPem: keyPairs.join('\x1e'),
-    caPem: caParts.join('\n'),
-  };
-}
-
-interface ResolvedCredentials {
-  certPem: string;
-  keyPem: string;
-  caPem: string;
-}
-
-function resolveCredentials(options: SecureContextOptions): ResolvedCredentials {
-  let certPem = '';
-  let keyPem = '';
-  const caParts: string[] = [];
-
-  if (options.pfx != null) {
-    const parsed = parseAllPfx(options.pfx, options.passphrase);
-    certPem = parsed.certPem;
-    keyPem = parsed.keyPem;
-    if (parsed.caPem) caParts.push(parsed.caPem);
-  }
-
-  if (options.cert != null || options.key != null) {
-    if (ArrayIsArray(options.key) && options.key.length > 1 && ArrayIsArray(options.cert)) {
-      const kParts: string[] = [];
-      const cParts: string[] = [];
-      for (let i = 0; i < options.key.length; i++) {
-        const kp = pemToString(options.key[i]);
-        const cp = pemToString(options.cert[i] ?? options.cert[0]);
-        if (kp) kParts.push(kp);
-        if (cp) cParts.push(cp);
-      }
-      keyPem = kParts.join('\x1e');
-      certPem = cParts.join('\x1e');
-    } else {
-      const c = pemToString(options.cert);
-      const k = pemToString(options.key);
-      if (c) certPem = c;
-      if (k) keyPem = k;
-    }
-  }
-
-  if (options.ca != null) {
-    const c = pemToString(options.ca);
-    if (c) caParts.push(c);
-  }
-
-  return {
-    certPem,
-    keyPem,
-    caPem: caParts.join('\n'),
-  };
-}
-
-export class SecureContext {
-  context: SecureContextOptions;
-  _resolved: ResolvedCredentials;
-
-  constructor(options?: SecureContextOptions) {
-    const opts = ObjectAssign({}, options ?? {});
-    this.context = opts;
-    this._resolved = resolveCredentials(opts);
-  }
-}
-
-export function createSecureContext(options?: SecureContextOptions): SecureContext {
-  return new SecureContext(options);
 }
 
 function alpnToString(val: unknown): string {
@@ -451,72 +137,32 @@ function alpnToString(val: unknown): string {
   return '';
 }
 
-function buildTlsCfg(
-  opts: TLSSocketOptions,
-  sniOverride?: SecureContext | null,
-): string[] {
-  const baseCtx = opts.secureContext;
-  const effectiveCtx = sniOverride ?? baseCtx;
-  const ctxOpts = (effectiveCtx?.context ?? {}) as SecureContextOptions;
-
-  let creds: ResolvedCredentials;
-  if (sniOverride) {
-    // SNI context replaces server default credentials completely (even if empty!).
-    creds = sniOverride._resolved;
-  } else if (baseCtx) {
-    creds = baseCtx._resolved;
-    // Allow direct options on opts to supplement if baseCtx had none
-    if (!creds.certPem && !creds.keyPem && (opts.cert != null || opts.key != null || opts.pfx != null)) {
-      creds = resolveCredentials(opts);
-    } else if (!creds.caPem && opts.ca != null) {
-      creds = {
-        certPem: creds.certPem,
-        keyPem: creds.keyPem,
-        caPem: pemToString(opts.ca),
-      };
-    }
-  } else {
-    creds = resolveCredentials(opts);
-  }
-
-  const servername =
-    typeof opts.servername === 'string'
-      ? opts.servername
-      : typeof ctxOpts.servername === 'string'
-        ? ctxOpts.servername
-        : '';
-  const alpn = alpnToString(opts.ALPNProtocols ?? ctxOpts.ALPNProtocols);
+/** What the host's handshake takes. `context` is the socket's own, or the one SNI chose. */
+function buildTlsCfg(opts: TLSSocketOptions, context: SecureContext): string[] {
+  const { certPem, keyPem } = context.context.credentials();
+  const [minVersion, maxVersion] = context.context.versions();
+  const servername = typeof opts.servername === 'string' ? opts.servername : '';
+  const alpn = alpnToString(opts.ALPNProtocols);
   let rejectUnauthorized: boolean;
   if (opts.rejectUnauthorized !== undefined) {
     rejectUnauthorized = Boolean(opts.rejectUnauthorized);
-  } else if (ctxOpts.rejectUnauthorized !== undefined) {
-    rejectUnauthorized = Boolean(ctxOpts.rejectUnauthorized);
   } else if (opts.isServer) {
     rejectUnauthorized = opts.requestCert ? true : false;
   } else {
     rejectUnauthorized = !getAllowUnauthorized();
   }
-  const requestCert = Boolean(opts.requestCert ?? ctxOpts.requestCert ?? false);
-  const minVersion = String(opts.minVersion ?? ctxOpts.minVersion ?? '');
-  const maxVersion = String(opts.maxVersion ?? ctxOpts.maxVersion ?? '');
-  const unixPath = String(opts.path ?? opts.socketPath ?? '');
-  const ciphers = String(
-    sniOverride ? (ctxOpts.ciphers ?? opts.ciphers ?? '') : (opts.ciphers ?? ctxOpts.ciphers ?? ''),
-  );
-  const caProvided = opts.ca != null || ctxOpts.ca != null;
-  const caPem = !creds.caPem && !caProvided ? defaultCaPem() || creds.caPem : creds.caPem;
   return [
     servername,
-    caPem,
-    creds.certPem,
-    creds.keyPem,
+    context.context.caPem(),
+    certPem,
+    keyPem,
     alpn,
     rejectUnauthorized ? '1' : '0',
-    requestCert ? '1' : '0',
+    opts.requestCert ? '1' : '0',
     minVersion,
     maxVersion,
-    unixPath,
-    ciphers,
+    String(opts.path ?? opts.socketPath ?? ''),
+    context.context.cipherNames(),
   ];
 }
 
@@ -863,6 +509,7 @@ class TLSSocket extends NetSocket {
   #tlsServer: Server | null = null;
   #tlsOptions: TLSSocketOptions;
   #sniCallback: SNICallbackFn | null = null;
+  #context: SecureContext | null = null;
   #protocol: string | null = null;
   #cipherName = '';
   #standardCipherName = '';
@@ -897,9 +544,9 @@ class TLSSocket extends NetSocket {
       this.setTimeout(opts.handshakeTimeout, this._handleTimeout);
     }
 
-    // Eagerly parse & validate PFX/credentials synchronously on construction if provided directly
-    if (!opts.secureContext && opts.pfx != null) {
-      this.#tlsOptions.secureContext = new SecureContext(opts);
+    // As Node's `_wrapHandle`: what makes no sense is thrown here.
+    if (this.#isServer || socket !== undefined) {
+      this.#context = opts.secureContext ?? createSecureContext(opts);
     }
 
     if (this.#isServer) {
@@ -934,6 +581,11 @@ class TLSSocket extends NetSocket {
     });
   }
 
+  #secureContext(): SecureContext {
+    this.#context ??= this.#tlsOptions.secureContext ?? createSecureContext(this.#tlsOptions);
+    return this.#context;
+  }
+
   /** Begins the handshake, on the connection that is there. */
   _start(): void {
     if (this.destroyed) return;
@@ -952,7 +604,7 @@ class TLSSocket extends NetSocket {
       this.#startServerUpgrade(id);
       return;
     }
-    wrap.keep.track(hostTlsUpgradeClient(id, buildTlsCfg(this.#tlsOptions))).then(
+    wrap.keep.track(hostTlsUpgradeClient(id, buildTlsCfg(this.#tlsOptions, this.#secureContext()))).then(
       ([errno, errCode, errMsg, tlsId, metaJson]) => {
         this.#onHandshakeResult(errno, errCode, errMsg, tlsId, metaJson);
       },
@@ -1024,7 +676,7 @@ class TLSSocket extends NetSocket {
             }
             let sniCtx: SecureContext | null = null;
             if (ctx != null) {
-              if (!(ctx instanceof SecureContext)) {
+              if (!(ctx instanceof SecureContextClass)) {
                 hostTlsAbortAcceptor(acceptorId);
                 this.#onHandshakeError(new Error('Invalid SNI context'));
                 return;
@@ -1033,7 +685,7 @@ class TLSSocket extends NetSocket {
             }
             let cfg: string[];
             try {
-              cfg = buildTlsCfg(this.#tlsOptions, sniCtx);
+              cfg = buildTlsCfg(this.#tlsOptions, sniCtx ?? this.#secureContext());
             } catch (cfgErr) {
               hostTlsAbortAcceptor(acceptorId);
               this.#onHandshakeError(cfgErr instanceof Error ? cfgErr : new Error(String(cfgErr)));
@@ -1059,7 +711,7 @@ class TLSSocket extends NetSocket {
 
         let cfg: string[];
         try {
-          cfg = buildTlsCfg(this.#tlsOptions);
+          cfg = buildTlsCfg(this.#tlsOptions, this.#secureContext());
         } catch (cfgErr) {
           hostTlsAbortAcceptor(acceptorId);
           this.#onHandshakeError(cfgErr instanceof Error ? cfgErr : new Error(String(cfgErr)));
@@ -1114,7 +766,7 @@ class TLSSocket extends NetSocket {
     }
 
     // Throws for credentials that make no sense before it connects.
-    buildTlsCfg(opts);
+    this.#context = opts.secureContext ?? createSecureContext(opts);
     this.once('connect', this._start);
     return super.connect({ ...opts, host: opts.path ? undefined : host, port: opts.path ? undefined : port });
   }
@@ -1314,6 +966,7 @@ class TLSSocket extends NetSocket {
 
 class Server extends NetServer {
   #tlsOptions: TLSSocketOptions;
+  declare _sharedCreds: SecureContext;
   _contexts: Array<[RegExp, SecureContext]> = [];
   declare ALPNProtocols?: Buffer;
   #ticketKeys: Buffer = Buffer.alloc(48);
@@ -1335,12 +988,9 @@ class Server extends NetServer {
     if (opts.SNICallback !== undefined) {
       validateFunction(opts.SNICallback, 'options.SNICallback');
     }
-    // Synchronously parse & validate PFX / credentials on server creation
-    if (!opts.secureContext && opts.pfx != null) {
-      opts.secureContext = new SecureContext(opts);
-    }
     super({ allowHalfOpen: opts.allowHalfOpen, pauseOnConnect: false });
     this.#tlsOptions = opts;
+    this.setSecureContext(opts);
     if (opts.ALPNProtocols) convertALPNProtocols(opts.ALPNProtocols, this);
 
     if (typeof cb === 'function') {
@@ -1353,6 +1003,7 @@ class Server extends NetServer {
         ObjectAssign({}, this.#tlsOptions, {
           isServer: true,
           server: this,
+          secureContext: this._sharedCreds,
         }),
       );
       // The server was told as `tlsClientError`: an error of a client is not one of the program.
@@ -1361,11 +1012,34 @@ class Server extends NetServer {
   }
 
   setSecureContext(options: SecureContextOptions): void {
-    const merged = ObjectAssign({}, this.#tlsOptions, options);
-    if (options.pfx != null || options.cert != null || options.key != null || options.ca != null) {
-      merged.secureContext = new SecureContext(merged);
-    }
-    this.#tlsOptions = merged;
+    validateObject(options, 'options');
+    const given: ContextOptions = { ...options };
+    const set = (name: string) => given[name] || undefined;
+    this._sharedCreds = createSecureContext({
+      pfx: set('pfx'),
+      key: set('key'),
+      passphrase: set('passphrase'),
+      cert: set('cert'),
+      clientCertEngine: set('clientCertEngine'),
+      ca: set('ca'),
+      ciphers: set('ciphers'),
+      sigalgs: given.sigalgs,
+      ecdhCurve: given.ecdhCurve,
+      dhparam: set('dhparam'),
+      minVersion: set('minVersion'),
+      maxVersion: set('maxVersion'),
+      secureProtocol: set('secureProtocol'),
+      secureOptions: set('secureOptions'),
+      honorCipherOrder: given.honorCipherOrder !== undefined ? !!given.honorCipherOrder : true,
+      crl: set('crl'),
+      sessionIdContext: set('sessionIdContext'),
+      ticketKeys: set('ticketKeys'),
+      sessionTimeout: set('sessionTimeout'),
+      privateKeyIdentifier: given.privateKeyIdentifier,
+      privateKeyEngine: given.privateKeyEngine,
+      certificateCompression: given.certificateCompression,
+    });
+    if (given.ticketKeys) this.#ticketKeys = Buffer.from(given.ticketKeys as Uint8Array);
   }
 
   addContext(hostname: string, context: SecureContext | SecureContextOptions): void {
@@ -1376,7 +1050,7 @@ class Server extends NetServer {
       .replace(/([.^$+?\-\\[\]{}])/g, '\\$1')
       .replaceAll('*', '[^.]*');
     const re = new RegExp(`^${escaped}$`, 'i');
-    const sc = context instanceof SecureContext ? context : createSecureContext(context);
+    const sc = context instanceof SecureContextClass ? context : createSecureContext(context);
     this._contexts.push([re, sc]);
   }
 
@@ -1440,6 +1114,14 @@ export function connect(
     }
   }
 
+  const given = { checkServerIdentity, minDHSize: 1024, ...opts } as Record<string, unknown>;
+  validateFunction(given.checkServerIdentity, 'options.checkServerIdentity');
+  validateNumber(given.minDHSize, 'options.minDHSize', 1);
+  opts.secureContext ||= createSecureContext(opts);
+  if (opts.servername && net.isIP(opts.servername)) {
+    throw new ERR_INVALID_ARG_VALUE(
+      'options.servername', opts.servername, 'Setting the TLS ServerName to an IP address is not permitted.');
+  }
   if (opts.ALPNProtocols) convertALPNProtocols(opts.ALPNProtocols, opts);
 
   if (opts.socket) {
@@ -1520,10 +1202,17 @@ const tlsExports = {
 export {
   checkServerIdentity,
   convertALPNProtocols,
+  createSecureContext,
+  getCACertificates,
+  rootCertificates,
+  setDefaultCACertificates,
+  SecureContext,
   CallableServer as Server,
   CallableTLSSocket as TLSSocket,
   Server as TlsServerClass,
   TLSSocket as TLSSocketClass,
   tlsExports as 'module.exports',
 };
+bindTls(tlsExports);
+
 export default tlsExports;

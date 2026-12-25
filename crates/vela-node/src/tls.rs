@@ -37,60 +37,14 @@ fn default_provider() -> CryptoProvider {
     rustls::crypto::ring::default_provider()
 }
 
-fn openssl_cipher_matches(token: &str, suite: CipherSuite) -> bool {
-    let up = token.trim().to_ascii_uppercase();
-    if up.is_empty() {
-        return false;
-    }
-    match suite {
-        CipherSuite::TLS13_AES_256_GCM_SHA384 => up == "TLS_AES_256_GCM_SHA384",
-        CipherSuite::TLS13_AES_128_GCM_SHA256 => up == "TLS_AES_128_GCM_SHA256",
-        CipherSuite::TLS13_CHACHA20_POLY1305_SHA256 => up == "TLS_CHACHA20_POLY1305_SHA256",
-        CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 => {
-            up == "ECDHE-ECDSA-AES256-GCM-SHA384" || up == "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"
-        }
-        CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 => {
-            up == "ECDHE-ECDSA-AES128-GCM-SHA256" || up == "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"
-        }
-        CipherSuite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 => {
-            up == "ECDHE-ECDSA-CHACHA20-POLY1305"
-                || up == "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256"
-        }
-        CipherSuite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 => {
-            up == "ECDHE-RSA-AES256-GCM-SHA384" || up == "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384"
-        }
-        CipherSuite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 => {
-            up == "ECDHE-RSA-AES128-GCM-SHA256" || up == "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"
-        }
-        CipherSuite::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256 => {
-            up == "ECDHE-RSA-CHACHA20-POLY1305"
-                || up == "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256"
-        }
-        _ => false,
-    }
-}
-
+/// The suites `ciphers` allows, the names of TLS 1.3 on its first line and a cipher string
+/// on the second; all if it is empty.
 fn provider_for_ciphers(ciphers: &str) -> CryptoProvider {
-    let mut prov = default_provider();
-    let trimmed = ciphers.trim();
-    if trimmed.is_empty() {
-        return prov;
+    let mut provider = default_provider();
+    if let Some((tls13, tls12)) = ciphers.split_once('\n') {
+        provider.cipher_suites = crate::tls_ciphers::choose(tls13, tls12, &provider.cipher_suites);
     }
-    let tokens: Vec<&str> = trimmed.split(':').filter(|s| !s.is_empty()).collect();
-    let mut selected = Vec::new();
-    for tok in &tokens {
-        for cs in &prov.cipher_suites {
-            if openssl_cipher_matches(tok, cs.suite())
-                && !selected.iter().any(|existing: &rustls::SupportedCipherSuite| existing.suite() == cs.suite())
-            {
-                selected.push(*cs);
-            }
-        }
-    }
-    if !selected.is_empty() {
-        prov.cipher_suites = selected;
-    }
-    prov
+    provider
 }
 
 enum RawStream {
@@ -905,33 +859,6 @@ fn protocol_name(ver: Option<ProtocolVersion>) -> &'static str {
     }
 }
 
-fn openssl_cipher_name(suite: CipherSuite) -> String {
-    match suite {
-        CipherSuite::TLS13_AES_256_GCM_SHA384 => "TLS_AES_256_GCM_SHA384".to_string(),
-        CipherSuite::TLS13_AES_128_GCM_SHA256 => "TLS_AES_128_GCM_SHA256".to_string(),
-        CipherSuite::TLS13_CHACHA20_POLY1305_SHA256 => "TLS_CHACHA20_POLY1305_SHA256".to_string(),
-        CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 => {
-            "ECDHE-ECDSA-AES256-GCM-SHA384".to_string()
-        }
-        CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 => {
-            "ECDHE-ECDSA-AES128-GCM-SHA256".to_string()
-        }
-        CipherSuite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 => {
-            "ECDHE-ECDSA-CHACHA20-POLY1305".to_string()
-        }
-        CipherSuite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 => {
-            "ECDHE-RSA-AES256-GCM-SHA384".to_string()
-        }
-        CipherSuite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 => {
-            "ECDHE-RSA-AES128-GCM-SHA256".to_string()
-        }
-        CipherSuite::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256 => {
-            "ECDHE-RSA-CHACHA20-POLY1305".to_string()
-        }
-        other => format!("{other:?}"),
-    }
-}
-
 fn build_meta_json(
     conn: &Connection,
     stream: &RawStream,
@@ -943,7 +870,7 @@ fn build_meta_json(
     let proto = protocol_name(conn.protocol_version());
     let cipher = conn
         .negotiated_cipher_suite()
-        .map(|cs| openssl_cipher_name(cs.suite()))
+        .and_then(|cs| crate::tls_ciphers::openssl_name(cs.suite()))
         .unwrap_or_default();
     let standard_cipher = conn
         .negotiated_cipher_suite()

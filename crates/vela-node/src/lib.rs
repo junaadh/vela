@@ -35,6 +35,7 @@ mod signal;
 mod temporal;
 mod worker;
 mod tls;
+mod tls_ciphers;
 mod url;
 mod wasm;
 mod zlib;

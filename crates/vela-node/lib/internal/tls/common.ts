@@ -1,13 +1,108 @@
 // Ported from Node.js v26.12.1, lib/internal/tls/common.js (MIT: see crates/vela-node/LICENSE).
-// `translatePeerCertificate` is the part the suite requires. Issuer and subject
-// strings are left as the caller supplied them.
+// In `translatePeerCertificate` issuer and subject strings are left as supplied.
+
+import { codes } from 'node:internal/errors';
+import { kEmptyObject } from 'node:internal/util';
+import { validateInteger } from 'node:internal/validators';
+import { NativeSecureContext, TLS1_VERSION, TLS1_1_VERSION, TLS1_2_VERSION, TLS1_3_VERSION } from 'node:internal/tls/native-context';
+import { configSecureContext, type ContextOptions, type Defaults } from 'node:internal/tls/secure-context';
 
 const {
   ObjectCreate,
   ObjectKeys,
+  ReflectConstruct,
   StringPrototypeSlice,
   StringPrototypeSplit,
 } = primordials;
+
+const {
+  ERR_TLS_INVALID_PROTOCOL_VERSION,
+  ERR_TLS_PROTOCOL_VERSION_CONFLICT,
+} = codes;
+
+const SSL_OP_CIPHER_SERVER_PREFERENCE = 0x00400000;
+
+/** The `tls` module's exports, whose defaults a program may change. */
+interface TlsDefaults extends Defaults {
+  DEFAULT_MIN_VERSION: string;
+  DEFAULT_MAX_VERSION: string;
+}
+
+let tls: TlsDefaults;
+
+/** `node:tls` hands over its exports, which this module cannot import: it is one of them. */
+function bindTls(exports: TlsDefaults): void {
+  tls = exports;
+}
+
+function toV(which: string, v: unknown, def: string): number {
+  v ??= def;
+  if (v === 'TLSv1') return TLS1_VERSION;
+  if (v === 'TLSv1.1') return TLS1_1_VERSION;
+  if (v === 'TLSv1.2') return TLS1_2_VERSION;
+  if (v === 'TLSv1.3') return TLS1_3_VERSION;
+  throw new ERR_TLS_INVALID_PROTOCOL_VERSION(v, which);
+}
+
+class SecureContextClass {
+  context: NativeSecureContext;
+  declare singleUse?: boolean;
+
+  constructor(secureProtocol?: string, secureOptions?: number, minVersion?: unknown, maxVersion?: unknown) {
+    if (secureProtocol) {
+      if (minVersion != null) {
+        throw new ERR_TLS_PROTOCOL_VERSION_CONFLICT(minVersion, secureProtocol);
+      }
+      if (maxVersion != null) {
+        throw new ERR_TLS_PROTOCOL_VERSION_CONFLICT(maxVersion, secureProtocol);
+      }
+    }
+
+    const minV = toV('minimum', minVersion, tls.DEFAULT_MIN_VERSION);
+    const maxV = toV('maximum', maxVersion, tls.DEFAULT_MAX_VERSION);
+
+    this.context = new NativeSecureContext();
+    this.context.init(secureProtocol, minV, maxV);
+
+    if (secureOptions) {
+      validateInteger(secureOptions, 'secureOptions');
+      this.context.setOptions(secureOptions);
+    }
+  }
+}
+
+function SecureContext(this: unknown, ...args: ConstructorParameters<typeof SecureContextClass>): SecureContextClass {
+  return ReflectConstruct(SecureContextClass, args, new.target ?? SecureContextClass) as SecureContextClass;
+}
+SecureContext.prototype = SecureContextClass.prototype;
+
+function createSecureContext(given?: object): SecureContextClass {
+  const options = (given || kEmptyObject) as ContextOptions;
+  const {
+    honorCipherOrder,
+    minVersion,
+    maxVersion,
+    secureProtocol,
+    singleUse,
+  } = options;
+
+  let secureOptions = options.secureOptions as number | undefined;
+
+  if (honorCipherOrder) {
+    secureOptions = (secureOptions as number) | SSL_OP_CIPHER_SERVER_PREFERENCE;
+  }
+
+  const c = new SecureContextClass(secureProtocol as string | undefined, secureOptions, minVersion, maxVersion);
+
+  configSecureContext(c.context, options, tls);
+
+  // A single-use context belongs to exactly one connection.
+  if (singleUse) {
+    c.singleUse = true;
+  }
+
+  return c;
+}
 
 function parseInfoAccess(input: string): Record<string, string[]> {
   const out: Record<string, string[]> = ObjectCreate(null);
@@ -61,7 +156,14 @@ function translatePeerCertificate(c: unknown): unknown {
   return out;
 }
 
-const common = { translatePeerCertificate };
+const common = { SecureContext, createSecureContext, translatePeerCertificate };
 
-export { translatePeerCertificate, common as 'module.exports' };
+export {
+  SecureContext,
+  SecureContextClass,
+  bindTls,
+  createSecureContext,
+  translatePeerCertificate,
+  common as 'module.exports',
+};
 export default common;

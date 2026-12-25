@@ -1209,6 +1209,12 @@ fn server_identity_is_nodes() {
     fixture_agrees("tls_identity", include_str!("fixtures/tls_identity.txt"));
 }
 
+/// `createSecureContext`: what it refuses, and a CA added to a context. The expected output is Node's.
+#[test]
+fn secure_contexts_are_nodes() {
+    fixture_agrees("tls_context", include_str!("fixtures/tls_context.txt"));
+}
+
 /// DSA keys and signatures, and RSA without padding. The expected output is Node's.
 #[test]
 fn dsa_is_nodes() {

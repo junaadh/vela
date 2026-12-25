@@ -1,0 +1,33 @@
+empty ok
+pair ok
+encrypted ok
+mismatch Error ERR_OSSL_X509_KEY_VALUES_MISMATCH 
+no certificate Error ERR_OSSL_PEM_NO_START_LINE 
+cert type TypeError ERR_INVALID_ARG_TYPE The "options.cert" property must be of type string or an instance of Buffer, TypedArray, or DataView. Received type number (1)
+ca type TypeError ERR_INVALID_ARG_TYPE The "options.ca" property must be of type string or an instance of Buffer, TypedArray, or DataView. Received type number (1)
+key type TypeError ERR_INVALID_ARG_TYPE The "options.key" property must be of type string or an instance of Buffer, TypedArray, or DataView. Received type number (1)
+passphrase type TypeError ERR_INVALID_ARG_TYPE The "options.passphrase" property must be of type string. Received type number (1)
+ciphers type TypeError ERR_INVALID_ARG_TYPE The "options.ciphers" property must be of type string. Received type number (1)
+no ciphers TypeError ERR_INVALID_ARG_VALUE The property 'options.ciphers' is invalid. Received [ '', '' ]
+unknown cipher Error ERR_SSL_NO_CIPHER_MATCH error:0A0000B9:SSL routines::no cipher match
+tls 1.2 cipher ok
+curve type TypeError ERR_INVALID_ARG_TYPE The "options.ecdhCurve" property must be of type string. Received type number (1)
+curve Error ERR_CRYPTO_OPERATION_FAILED Failed to set ECDH curve
+sigalgs TypeError ERR_INVALID_ARG_VALUE The property 'options.sigalgs' is invalid. Received ''
+min version TypeError ERR_TLS_INVALID_PROTOCOL_VERSION "nope" is not a valid minimum TLS protocol version
+max version TypeError ERR_TLS_INVALID_PROTOCOL_VERSION "nope" is not a valid maximum TLS protocol version
+conflict TypeError ERR_TLS_PROTOCOL_VERSION_CONFLICT TLS protocol version "TLSv1.2" conflicts with secureProtocol "TLSv1_2_method"
+method TypeError ERR_TLS_INVALID_PROTOCOL_METHOD Unknown method: nope
+old method TypeError ERR_TLS_INVALID_PROTOCOL_METHOD SSLv3 methods disabled
+ticket keys type TypeError ERR_INVALID_ARG_TYPE The "options.ticketKeys" property must be an instance of Buffer, TypedArray, or DataView. Received type string ('x')
+ticket keys size TypeError ERR_INVALID_ARG_VALUE The property 'options.ticketKeys' must be exactly 48 bytes. Received 1
+session timeout RangeError ERR_OUT_OF_RANGE The value of "options.sessionTimeout" is out of range. It must be >= 0 && <= 2147483647. Received -1
+engine TypeError ERR_INVALID_ARG_TYPE The "options.clientCertEngine" property must be of type string or one of null or undefined. Received type number (1)
+secure options TypeError ERR_INVALID_ARG_TYPE The "secureOptions" argument must be of type number. Received type string ('x')
+server TypeError ERR_INVALID_ARG_TYPE The "options.ciphers" property must be of type string. Received type number (1)
+connect identity TypeError ERR_INVALID_ARG_TYPE The "options.checkServerIdentity" property must be of type function. Received null
+connect servername TypeError ERR_INVALID_ARG_VALUE The property 'options.servername' Setting the TLS ServerName to an IP address is not permitted.. Received '127.0.0.1'
+connect context TypeError ERR_INVALID_ARG_TYPE The "options.key" property must be of type string or an instance of Buffer, TypedArray, or DataView. Received type number (1)
+untrusted UNABLE_TO_VERIFY_LEAF_SIGNATURE
+added CA hello
+ca option hello
