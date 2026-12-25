@@ -315,7 +315,7 @@ impl Val {
     }
 
     #[inline(always)]
-    const fn bits(self) -> u64 {
+    pub(crate) const fn bits(self) -> u64 {
         self.0
     }
 

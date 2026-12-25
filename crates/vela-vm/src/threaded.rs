@@ -4163,6 +4163,48 @@ handlers! {
         next!(pc + 1)
     }
 
+    GetCellGet { dst, slot } => fn op_get_cell_get(code, pc, cx) {
+        check!(dst, slot);
+        let entry = cell_mut!(slot);
+        if *entry == Val::UNINIT {
+            fail!(RunError::Fault(Fault::LocalUnset));
+        }
+        let value = *entry;
+        w!(dst, value);
+        // A second that fails does so by itself, at its own place.
+        if let Some(Insn::GetCell { dst, slot } | Insn::GetCellGet { dst, slot } | Insn::GetCellInc { dst, slot }) = code.get(pc + 1).map(std::cell::Cell::get)
+            && let V::Cell(cell) = r!(slot).unpack()
+            && let Some(&mut value) = heap!().cell_mut(cell)
+            && value != Val::UNINIT
+        {
+            // Of those with more after them, that is left to their own handler.
+            check!(dst);
+            w!(dst, value);
+            next!(pc + 2)
+        }
+        next!(pc + 1)
+    }
+    GetCellInc { dst, slot } => fn op_get_cell_inc(code, pc, cx) {
+        check!(dst, slot);
+        let entry = cell_mut!(slot);
+        if *entry == Val::UNINIT {
+            fail!(RunError::Fault(Fault::LocalUnset));
+        }
+        let value = *entry;
+        // Whole numbers; for the rest the `Inc` and the `SetCell` after it are there.
+        if let crate::value::Split::Int(i) = crate::value::Split::of(value.bits())
+            && let Some(more) = i.checked_add(1)
+            && let Some(Insn::Inc { dst: sum, .. }) = code.get(pc + 1).map(std::cell::Cell::get)
+        {
+            *entry = Val::int(more);
+            w!(dst, value);
+            check!(sum);
+            w!(sum, Val::int(more));
+            next!(pc + 3)
+        }
+        w!(dst, value);
+        next!(pc + 1)
+    }
     GetCell { dst, slot } => fn op_get_cell(code, pc, cx) {
         check!(dst, slot);
         let entry = cell_mut!(slot);

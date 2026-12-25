@@ -9068,7 +9068,7 @@ impl Vm {
                     };
                     r!(dst) = value;
                 }
-                Insn::GetCell { dst, slot } => {
+                Insn::GetCell { dst, slot } | Insn::GetCellGet { dst, slot } | Insn::GetCellInc { dst, slot } => {
                     let V::Cell(cell) = r!(slot).unpack() else {
                         return Err(RunError::Fault(Fault::LocalUndeclared));
                     };

@@ -162,6 +162,13 @@ fn calls_find_what_changed_since() {
     fixture_agrees("calls_remembered", include_str!("fixtures/calls_remembered.txt"));
 }
 
+/// Captured variables read in pairs and counted up, of every kind of value and before they are
+/// set up. The expected output is Node's.
+#[test]
+fn captured_variables_in_pairs() {
+    fixture_agrees("captured_pairs", include_str!("fixtures/captured_pairs.txt"));
+}
+
 /// `?.` in every place, and what `(o.f)()` is called with.
 #[test]
 fn optional_chains_are_as_in_node() {

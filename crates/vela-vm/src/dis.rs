@@ -342,7 +342,7 @@ impl Line<'_> {
             GetLocal { dst, slot } => op("get.local", format!("r{dst}, l{slot}")),
             InitCell { slot, src } => op("init.cell", format!("l{slot}, {}", self.r(u32::from(src)))),
             SetCell { slot, src } => op("set.cell", format!("l{slot}, {}", self.r(u32::from(src)))),
-            GetCell { dst, slot } => op("get.cell", format!("r{dst}, l{slot}")),
+            GetCell { dst, slot } | GetCellGet { dst, slot } | GetCellInc { dst, slot } => op("get.cell", format!("r{dst}, l{slot}")),
             InitGlobal { src, cell } => op("init.global", format!("g{cell}, r{src}")),
             SetGlobal { src, cell } => op("set.global", format!("g{cell}, r{src}")),
             GetGlobal { dst, cell } => op("get.global", format!("r{dst}, g{cell}")),

@@ -143,6 +143,11 @@ pub(crate) enum Insn {
     InitCell { slot: u16, src: u16 },
     SetCell { slot: u16, src: u16 },
     GetCell { dst: u16, slot: u16 },
+    /// A `GetCell` with another right after it, which stays as it is, as with `GetPropGet`
+    /// (see `fused_cells`).
+    GetCellGet { dst: u16, slot: u16 },
+    /// The same with an `Inc` of `dst` after it and a `SetCell` that puts it back: `x++`.
+    GetCellInc { dst: u16, slot: u16 },
     /// Module globals are the first `Program::globals` cells of the heap.
     InitGlobal { src: u16, cell: u32 },
     SetGlobal { src: u16, cell: u32 },
@@ -306,6 +311,7 @@ impl Insn {
     pub(crate) fn plain(self) -> Insn {
         match self {
             Insn::GetPropGet { dst, site } | Insn::GetPropBranch { dst, site } => Insn::GetProp { dst, site },
+            Insn::GetCellGet { dst, slot } | Insn::GetCellInc { dst, slot } => Insn::GetCell { dst, slot },
             Insn::IntTest { dst, imm, .. } | Insn::IntJump { dst, imm, .. } => Insn::Int { dst, value: imm.into() },
             other => other,
         }
@@ -409,6 +415,8 @@ impl Insn {
             | BigInt { dst, .. }
             | GetLocal { dst, .. }
             | GetCell { dst, .. }
+            | GetCellGet { dst, .. }
+            | GetCellInc { dst, .. }
             | GetGlobal { dst, .. }
             | Closure { dst, .. }
             | Call { dst, .. }
@@ -1657,7 +1665,7 @@ impl Shift {
                 | BitOr { .. } | BitXor { .. } | Shl { .. } | Shr { .. } | UShr { .. } | BitNot { .. }
                 | ToNumber { .. } | ToNumeric { .. } | Inc { .. } | Dec { .. } | Clear { .. }
                 | InitLocal { .. } | SetLocal { .. } | GetLocal { .. } | NewCell { .. } | InitCell { .. }
-                | SetCell { .. } | GetCell { .. } | Branch { .. } | JumpIfNotLess { .. }
+                | SetCell { .. } | GetCell { .. } | GetCellGet { .. } | GetCellInc { .. } | Branch { .. } | JumpIfNotLess { .. }
                 | JumpIfNotGreater { .. } | JumpIfNotLessNum { .. } | JumpIfNotStrictEq { .. }
                 | JumpIfStrictEq { .. } | JumpIfNotIs { .. } | JumpIfIs { .. } | JumpIfOrder { .. } | GuardOne { .. } | Return { .. } | ReturnIs { .. }
                 | TryExit { .. } | ArmSuper {} | Throw { .. } | NewObject { .. } | GetIndex { .. } | SetIndex { .. }
@@ -2091,6 +2099,7 @@ impl<'a> FunctionLowering<'a> {
         latches(&mut self.out.code, entry as usize);
         fused_news(&mut self.out.code, &self.out.operands, entry as usize);
         fused_gets(&mut self.out.code, entry as usize);
+        fused_cells(&mut self.out.code, entry as usize);
         fused_tests(&mut self.out.code, entry as usize);
         initializer(self.out, entry as usize, self.function.blocks[0].params.len());
         let info = FuncInfo {
@@ -3176,6 +3185,25 @@ fn fused_gets(code: &mut [Insn], entry: usize) {
         match code[at + 1] {
             Insn::GetProp { .. } => code[at] = Insn::GetPropGet { dst, site },
             Insn::Branch { cond, .. } if cond == dst => code[at] = Insn::GetPropBranch { dst, site },
+            _ => {}
+        }
+    }
+}
+
+/// Marks each `GetCell` with another right after it, or with what adds one to the same cell.
+fn fused_cells(code: &mut [Insn], entry: usize) {
+    for at in entry..code.len().saturating_sub(1) {
+        let Insn::GetCell { dst, slot } = code[at] else { continue };
+        match code[at + 1] {
+            Insn::GetCell { .. } => code[at] = Insn::GetCellGet { dst, slot },
+            Insn::Inc { dst: more, src } if src == dst => {
+                if let Some(&Insn::SetCell { slot: back, src }) = code.get(at + 2)
+                    && back == slot
+                    && src == more
+                {
+                    code[at] = Insn::GetCellInc { dst, slot };
+                }
+            }
             _ => {}
         }
     }

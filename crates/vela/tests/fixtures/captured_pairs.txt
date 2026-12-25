@@ -1,0 +1,37 @@
+0 | 2 | undefined | 3/other/last/3 | 3:4 | 5 | 10/other/last/10 1/last/other/1 1 2/last/other/2
+-1 | 1 | undefined | 2/other/last/2 | 2:3 | 5 | 9/other/last/9 1/last/other/1 1 2/last/other/2
+2147483646 | 2147483648 | undefined | 2147483649/other/last/2147483649 | 2147483649:2147483650 | 0 | 2147483651/other/last/2147483651 1/last/other/1 1 2/last/other/2
+2147483647 | 2147483649 | undefined | 2147483650/other/last/2147483650 | 2147483650:2147483651 | 0 | 2147483652/other/last/2147483652 1/last/other/1 1 2/last/other/2
+-2147483649 | -2147483647 | undefined | -2147483646/other/last/-2147483646 | -2147483646:-2147483645 | 5 | -2147483639/other/last/-2147483639 1/last/other/1 1 2/last/other/2
+1.5 | 3.5 | undefined | 4.5/other/last/4.5 | 4.5:5.5 | 4 | 10.5/other/last/10.5 1/last/other/1 1 2/last/other/2
+-0 | 2 | undefined | 3/other/last/3 | 3:4 | 5 | 10/other/last/10 1/last/other/1 1 2/last/other/2
+NaN | NaN | undefined | NaN/other/last/NaN | NaN:NaN | 0 | NaN/other/last/NaN 1/last/other/1 1 2/last/other/2
+Infinity | Infinity | undefined | Infinity/other/last/Infinity | Infinity:Infinity | 0 | Infinity/other/last/Infinity 1/last/other/1 1 2/last/other/2
+9007199254740992 | 9007199254740992 | undefined | 9007199254740992/other/last/9007199254740992 | 9007199254740992:9007199254740992 | 0 | 9007199254740992/other/last/9007199254740992 1/last/other/1 1 2/last/other/2
+7 | 9 | undefined | 10/other/last/10 | 10:11 | 0 | 12/other/last/12 1/last/other/1 1 2/last/other/2
+NaN | NaN | undefined | NaN/other/last/NaN | NaN:NaN | 0 | NaN/other/last/NaN 1/last/other/1 1 2/last/other/2
+0 | 2 | undefined | 3/other/last/3 | 3:4 | 5 | 10/other/last/10 1/last/other/1 1 2/last/other/2
+0 | 2 | undefined | 3/other/last/3 | 3:4 | 5 | 10/other/last/10 1/last/other/1 1 2/last/other/2
+NaN | NaN | undefined | NaN/other/last/NaN | NaN:NaN | 0 | NaN/other/last/NaN 1/last/other/1 1 2/last/other/2
+1 | 3 | undefined | 4/other/last/4 | 4:5 | 4 | 10/other/last/10 1/last/other/1 1 2/last/other/2
+5n | 7n | undefined | 8n/other/last/8n | 8n:9n | 0 | 10n/other/last/10n 1/last/other/1 1 2/last/other/2
+9223372036854775807n | 9223372036854775809n | undefined | 9223372036854775810n/other/last/9223372036854775810n | 9223372036854775810n:9223372036854775811n | 0 | 9223372036854775812n/other/last/9223372036854775812n 1/last/other/1 1 2/last/other/2
+3 | 5 | undefined | 6/other/last/6 | 6:7 | 2 | 10/other/last/10 1/last/other/1 1 2/last/other/2
+NaN | NaN | undefined | NaN/other/last/NaN | NaN:NaN | 0 | NaN/other/last/NaN 1/last/other/1 1 2/last/other/2
+41 | 43 | undefined | 44/other/last/44 | 44:45 | 0 | 46/other/last/46 1/last/other/1 1 2/last/other/2
+TypeError: no number | TypeError: no number | TypeError: no number | [object Object]/other/last/[object Object] | TypeError: no number | TypeError: no number | [object Object]/other/last/[object Object] 1/last/other/1 1 2/last/other/2
+TypeError: Cannot convert a Symbol value to a number | TypeError: Cannot convert a Symbol value to a number | TypeError: Cannot convert a Symbol value to a number | Symbol(s)/other/last/Symbol(s) | TypeError: Cannot convert a Symbol value to a number | TypeError: Cannot convert a Symbol value to a number | Symbol(s)/other/last/Symbol(s) 1/last/other/1 1 2/last/other/2
+in; ReferenceError: Cannot access 'a' before initialization, ReferenceError: Cannot access 'a' before initialization, ReferenceError: Cannot access 'b' before initialization; in; ReferenceError: Cannot access 'b' before initialization, ReferenceError: Cannot access 'b' before initialization, ReferenceError: Cannot access 'b' before initialization; in; in; 1,2, 3, undefined; 1,3, 4, undefined
+in; ReferenceError: Cannot access 'b' before initialization, ReferenceError: Cannot access 'b' before initialization, ReferenceError: Cannot access 'b' before initialization; in; in; 1,2, 3, undefined; 1,3, 4, undefined
+in; in; 1,2, 3, undefined; 1,3, 4, undefined
+in; ReferenceError: Cannot access 'a' before initialization, ReferenceError: Cannot access 'a' before initialization, ReferenceError: Cannot access 'b' before initialization; in; ReferenceError: Cannot access 'b' before initialization, ReferenceError: Cannot access 'b' before initialization, ReferenceError: Cannot access 'b' before initialization; in; in; 1,2, 3, undefined; 1,3, 4, undefined
+in; ReferenceError: Cannot access 'b' before initialization, ReferenceError: Cannot access 'b' before initialization, ReferenceError: Cannot access 'b' before initialization; in; in; 1,2, 3, undefined; 1,3, 4, undefined
+in; in; 1,2, 3, undefined; 1,3, 4, undefined
+in; ReferenceError: Cannot access 'a' before initialization, ReferenceError: Cannot access 'a' before initialization, ReferenceError: Cannot access 'b' before initialization; in; ReferenceError: Cannot access 'b' before initialization, ReferenceError: Cannot access 'b' before initialization, ReferenceError: Cannot access 'b' before initialization; in; in; 1,2, 3, undefined; 1,3, 4, undefined
+in; ReferenceError: Cannot access 'b' before initialization, ReferenceError: Cannot access 'b' before initialization, ReferenceError: Cannot access 'b' before initialization; in; in; 1,2, 3, undefined; 1,3, 4, undefined
+in; in; 1,2, 3, undefined; 1,3, 4, undefined
+TypeError: Assignment to constant variable. 2
+5 6 6 7
+33 60
+[ 11, 12, 13 ] [ 10, 10, 10 ]
+58:59 58:59
