@@ -345,6 +345,9 @@ fn register(registry: &mut Registry) -> Result<(), vela_host::RegistrationError>
     fs_call!(module, "fstat", "fstat", |fd: f64| -> Typed<f64> { sys::fstat(fd as i32).map(|s| Typed(s.to_vec())) });
     fs_call!(module, "stat", "stat", |path: String| -> Typed<f64> { sys::stat(&path).map(|s| Typed(s.to_vec())) });
     fs_call!(module, "lstat", "lstat", |path: String| -> Typed<f64> { sys::lstat(&path).map(|s| Typed(s.to_vec())) });
+    module.function("bigStat", |cx: &mut Cx, values: TypedArray<f64>| -> Result<Typed<i64>, Throw> {
+        Ok(Typed(cx.slice(values)?.iter().map(|&value| value as i64).collect()))
+    })?;
     fs_call!(module, "statfs", "statfs", |path: String| -> Typed<f64> { sys::statfs(&path).map(|s| Typed(s.to_vec())) });
     fs_call!(module, "access", "access", |path: String, mode: f64| -> () { sys::access(&path, mode as i32) });
     fs_call!(module, "rename", "rename", |from: String, to: String| -> () { std::fs::rename(&from, &to) });

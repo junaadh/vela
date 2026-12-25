@@ -2356,6 +2356,12 @@ fn typed_arrays_copy_and_share_their_bytes() {
     fixture_agrees("typed_copies", include_str!("fixtures/typed_copies.txt"));
 }
 
+/// The BigInt fields of a stat are those of the plain one. The expected output is Node's.
+#[test]
+fn a_stat_with_bigints_agrees_with_a_plain_one() {
+    fixture_agrees("stat_bigint", include_str!("fixtures/stat_bigint.txt"));
+}
+
 /// `super` where there is none is an error when the text is compiled, also in a function that is
 /// never called. The expected output is Node's.
 #[test]

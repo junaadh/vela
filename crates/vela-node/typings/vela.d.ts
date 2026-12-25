@@ -598,6 +598,8 @@ declare module 'vela:node/fs' {
   export function stat(path: string, ctx: VelaUVContext): Float64Array | undefined;
   export function statAsync(path: string): Promise<Outcome<Float64Array>>;
   export function lstat(path: string, ctx: VelaUVContext): Float64Array | undefined;
+  /** What a stat gave, as BigInts. */
+  export function bigStat(values: Float64Array): BigInt64Array;
   export function lstatAsync(path: string): Promise<Outcome<Float64Array>>;
   /** type, bsize, blocks, bfree, bavail, files, ffree. */
   export function statfs(path: string, ctx: VelaUVContext): Float64Array | undefined;

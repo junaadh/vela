@@ -1,0 +1,6 @@
+16 true false true true
+16 true false true true
+16 false true true true
+16 false true true true
+true
+16 true false true true

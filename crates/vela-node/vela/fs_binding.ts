@@ -24,8 +24,6 @@ import * as host from 'vela:node/fs';
 
 const {
   ArrayPrototypePush,
-  BigInt,
-  BigInt64Array,
   ErrorCaptureStackTrace,
   Float64Array,
   FunctionPrototypeCall,
@@ -238,10 +236,7 @@ const kFsStatsFieldsNumber = 18;
 
 /** Node's `statValues` / `bigintStatValues` for one stat. */
 function statArray(values: Float64Array, bigint: boolean): Float64Array | BigInt64Array {
-  if (!bigint) return values;
-  const big = new BigInt64Array(values.length);
-  for (let i = 0; i < values.length; i++) big[i] = BigInt(values[i]);
-  return big;
+  return bigint ? host.bigStat(values) : values;
 }
 
 /** The buffers' bytes as one Uint8Array. */
