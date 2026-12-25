@@ -2966,3 +2966,10 @@ fn heap_snapshots_are_in_v8s_format() {
 fn a_worker_that_does_not_compile_tells_its_parent() {
     fixture_agrees("worker_uncompiled", include_str!("fixtures/worker_uncompiled.txt"));
 }
+
+/// `.wasm` files as ES modules: instances, live globals, source phase imports, and what is
+/// refused. The expected output is Node's.
+#[test]
+fn wasm_files_are_modules() {
+    file_agrees("wasm_modules/main.mjs", include_str!("fixtures/wasm_modules.txt"));
+}

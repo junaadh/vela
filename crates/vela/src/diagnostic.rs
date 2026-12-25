@@ -176,7 +176,7 @@ pub fn node_error(error: &(dyn std::error::Error + 'static), name: Option<&str>)
 fn node_error_of(error: &CompileError, name: Option<&str>) -> NodeError {
     let (kind, vela_front::Thrown { code, message, range, linking, url, .. }) = crate::node_error(error);
     let class = format!("{kind:?}");
-    let shown = code.map_or_else(String::new, |code| format!(" [{code}]"));
+    let shown = code.filter(|code| *code != vela_front::SOURCE_PHASE).map_or_else(String::new, |code| format!(" [{code}]"));
     let place = match (&error.text, range) {
         (Some(text), Some(range)) if code.is_none() => crate::arrow(name.unwrap_or(&error.shown), text, range, Default::default()) + if linking { "" } else { "\n" },
         _ => String::new(),

@@ -527,17 +527,19 @@ const runModule = async (job: ModuleJob): Promise<void> => {
 // Every `import()`, with the async functions Node has for one (`importModuleDynamically`,
 // `ModuleLoader.import` and the one it traces), so that each step is on the tick it is there.
 // `load` finds the module and compiles it, at once.
-const importTraced = async (load: () => ModuleJob): Promise<unknown> => {
+// `source`: the default export is asked for, a module's source object.
+const importTraced = async (load: () => ModuleJob, source: boolean): Promise<unknown> => {
   const job = await load();
   await runModule(job);
-  return job.namespace();
+  const namespace = job.namespace();
+  return source ? (namespace as Properties).default : namespace;
 };
-const importByLoader = async (load: () => ModuleJob): Promise<unknown> => importTraced(load);
-const importCallback = async (load: () => ModuleJob): Promise<unknown> => importByLoader(load);
+const importByLoader = async (load: () => ModuleJob, source: boolean): Promise<unknown> => importTraced(load, source);
+const importCallback = async (load: () => ModuleJob, source: boolean): Promise<unknown> => importByLoader(load, source);
 // The engine passes on what the host's promise becomes.
-const importModule = (load: () => ModuleJob): unknown => {
+const importModule = (load: () => ModuleJob, source = false): unknown => {
   const result = newPromise();
-  __vela_native("performThen", importCallback(load), undefined, undefined, result, undefined, undefined);
+  __vela_native("performThen", importCallback(load, source), undefined, undefined, result, undefined, undefined);
   return result;
 };
 
@@ -647,6 +649,29 @@ const dynamicImportComputed = (specifier: unknown, options: unknown, parent: str
     const given = type === "" ? "" : ", { with: { type: 'json' } }";
     return moduleJobs[url] ?? evaluate("import(" + JSON.stringify(url) + given + ")", "<import>.mjs") as ModuleJob;
   });
+};
+
+// `import.source(x)`: the module the compiler makes for what `x` is, resolved, with this ending
+// (`wasm::SOURCE`), has the object as its default export.
+const dynamicImportSource = (specifier: unknown, options: unknown, parent: string): unknown => {
+  let name: string;
+  try {
+    name = stringOf(specifier);
+    importAttributes(options);
+  } catch (error) {
+    const promise = newPromise();
+    rejectPromise(promise, error);
+    return promise;
+  }
+  return importModule((): ModuleJob => {
+    const resolve = globalObject.__velaResolveImport;
+    const evaluate = globalObject.__velaEvalCode;
+    if (typeof resolve !== "function" || typeof evaluate !== "function") {
+      throw new Error("import.source('" + name + "'): this host loads modules before the program runs");
+    }
+    const url = (resolve(name, parent) as string) + "\0source";
+    return moduleJobs[url] ?? evaluate("import(" + JSON.stringify(url) + ")", "<import>.mjs") as ModuleJob;
+  }, true);
 };
 
 // `import.meta`: a null-prototype object with Node's properties, in Node's order.

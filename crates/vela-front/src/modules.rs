@@ -2223,6 +2223,8 @@ pub(crate) struct Dynamic {
     /// `"./locales/" + lang + ".js"`) starting with `./` or `../`: its literal parts, with
     /// anything between each two, by the import's position.
     pub(crate) patterns: HashMap<usize, Vec<String>>,
+    /// Those that are `import.source(...)`, by position.
+    pub(crate) sources: std::collections::HashSet<usize>,
 }
 
 /// `require("specifier")` in a built-in source, as Node's internal modules `require`
@@ -2298,7 +2300,11 @@ pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem]) -> Dynamic {
                     // Options but `{ with: { type: "json" } }`, and spelled-out ones, are looked at
                     // when it runs.
                     let options = call.args.get(1).map(|options| json_option(&options.expr));
-                    let specifier = call.args.first().and_then(|first| literal(&first.expr)).filter(|_| options != Some(false));
+                    let source = matches!(call.callee, ast::Callee::Import(ast::Import { phase: ast::ImportPhase::Source, .. }));
+                    if source {
+                        self.0.sources.insert(self.0.imports.len());
+                    }
+                    let specifier = call.args.first().and_then(|first| literal(&first.expr)).filter(|_| options != Some(false) && !source);
                     // Asked for the other way as well: it is found when it runs, by both.
                     let json = options == Some(true);
                     let specifier = specifier.filter(|specifier| *self.1.entry(specifier.clone()).or_insert(json) == json);
@@ -2309,6 +2315,7 @@ pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem]) -> Dynamic {
                     }
                     if specifier.is_none()
                         && options.is_none()
+                        && !source
                         && let Some(parts) = call.args.first().and_then(|first| pattern(&first.expr))
                     {
                         self.0.patterns.insert(self.0.imports.len(), parts);

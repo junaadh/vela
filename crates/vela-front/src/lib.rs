@@ -30,6 +30,7 @@ mod sources;
 use sources::{FileId, Sources};
 pub mod lint;
 mod versions;
+mod wasm;
 pub mod target;
 mod typescript;
 use names::{NameId, NameMap, NameSet, Names, THIS};
@@ -139,6 +140,7 @@ pub fn resolve_import(
     let url = modules::file_url(&path.display().to_string()) + &query;
     let Some(kind) = kind else { return Ok(url) };
     let json = match path.extension().map(|extension| extension.to_string_lossy()).as_deref() {
+        Some("wasm") if loader.host_sources.contains_key(wasm::LIBRARY) => false,
         None | Some("js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts" | "tsx" | "node") => false,
         Some("json") => true,
         Some(other) => {
@@ -303,6 +305,9 @@ pub struct CompileError {
     pub shown: String,
 }
 
+/// The `code` of the `SyntaxError` that a module without a source object is, imported for it.
+pub const SOURCE_PHASE: &str = "ERR_SOURCE_PHASE_NOT_DEFINED";
+
 /// See `CompileError::thrown`.
 #[derive(Clone, Debug, Default)]
 pub struct Thrown {
@@ -409,6 +414,8 @@ struct Source {
     commonjs: bool,
     /// A `.json` file: a CommonJS module whose `module.exports` is its value.
     json: bool,
+    /// What a `.wasm` file's module is (`wasm::module`).
+    wasm: bool,
     /// An ES module with `await` (or `for await`) at its top level: its body runs as an
     /// async function, and the modules that import it wait for it.
     top_level_await: bool,
@@ -604,6 +611,7 @@ impl Sources {
             mark: mark(shape, &text),
             text,
             json,
+            wasm: false,
             body: Vec::new(),
             top_level_await: false,
             awaits: Vec::new(),
@@ -1876,6 +1884,7 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%module_evaluating", "moduleEvaluating"),
     ("%dynamic_import_computed", "dynamicImportComputed"),
     ("%dynamic_import_asked", "dynamicImportAsked"),
+    ("%dynamic_import_source", "dynamicImportSource"),
     ("%make_import_meta", "makeImportMeta"),
     ("%name_by_key", "nameByKeyGlobal"),
     ("%delete_strict", "deleteStrict"),
@@ -3146,6 +3155,23 @@ impl Compiler<'_> {
                 ..Default::default()
             }));
         }
+        let extension = path.extension().and_then(|extension| extension.to_str());
+        // Without an extension its first bytes say so, but for a main file that is CommonJS.
+        let may_be = extension.is_none() && !(self.entering && !matches!(modules::kind(path), modules::Kind::Module));
+        if self.loads_wasm() && (extension == Some("wasm") || may_be) {
+            let bytes = files::read(path).map_err(io_error)?;
+            if extension.is_some() || wasm::is_wasm(&bytes) {
+                let name = path.display().to_string();
+                let text = match query.strip_suffix(wasm::SOURCE) {
+                    Some(query) => wasm::source_module(&name, &modules::module_url(path, query)),
+                    None => wasm::module(&bytes, &name, &modules::module_url(path, query)),
+                };
+                let mut source = self.sources.parse(&path.with_extension("mjs"), text.into(), None, true)?;
+                source.name = name;
+                source.wasm = true;
+                return Ok(Found::Parsed(key, source));
+            }
+        }
         let content = if path.extension().is_some_and(|extension| extension == "node") {
             modules::addon_module(&path.display().to_string(), self.target.node_number())
         } else {
@@ -3497,6 +3523,8 @@ impl Compiler<'_> {
             let relative = modules::is_relative(&specifier);
             let dependency = if defers && self.units[index].dynamic_only.contains(&specifier) {
                 Dependency::Missing
+            } else if let Some(specifier) = specifier.strip_suffix(wasm::SOURCE) {
+                self.source_phase(index, specifier, span)?
             } else if specifier == commonjs::RUNTIME_SPECIFIER {
                 Dependency::Module(self.commonjs_runtime()?)
             } else if let Some(dependency) = self.hooked_dependency(index, &specifier)? {
@@ -3512,7 +3540,8 @@ impl Compiler<'_> {
             } else if self.loader.host_sources.contains_key(&specifier)
                 && !self.loader.withholds(&specifier)
                 && (!(specifier.starts_with("node:internal/") || specifier.starts_with("vela:node/"))
-                    || self.units[index].host.is_some())
+                    || self.units[index].host.is_some()
+                    || self.units[index].source.wasm && specifier == wasm::LIBRARY)
             {
                 Dependency::Module(self.host_source(&specifier)?)
             } else if let Some(name) = specifier.strip_prefix("node:")
@@ -3811,6 +3840,7 @@ impl Compiler<'_> {
                 Some(span),
                 format!("'{specifier}' is not JSON, but its import says `type: \"json\"` [ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE]"),
             )),
+            Some("wasm") if self.loads_wasm() && (!lazy || unit.dynamic_only.contains(specifier)) => Ok(Dependency::Module(self.load(path, query)?)),
             // A host that loads native addons (`vela:addons`): a module of its exports.
             Some("node") if self.loads_addons() => Ok(Dependency::Module(self.load(path, query)?)),
             Some("node") if lazy => Ok(Dependency::Failed {
@@ -3860,6 +3890,33 @@ impl Compiler<'_> {
             }
             _ => Ok(Dependency::Module(self.load(path, query)?)),
         }
+    }
+
+    /// Whether the library has what the text of a `.wasm` file's module calls.
+    fn loads_wasm(&self) -> bool {
+        self.loader.host_sources.contains_key(wasm::LIBRARY)
+    }
+
+    /// The module of `import source x from "specifier"` in unit `index`, whose default export is
+    /// the `WebAssembly.Module` of the file. No other files have such an object.
+    fn source_phase(&mut self, index: usize, specifier: &str, span: Span) -> Result<Dependency> {
+        let unit = &self.units[index];
+        let from = unit.path.clone().or_else(|| Some(unit.base.as_ref()?.join(&unit.source.name))).unwrap_or_default();
+        let found = resolve_import(self.loader, &self.sources.files, specifier, &from.display().to_string(), None, None);
+        let refused = |code, message: String, url| {
+            let mut error = unit.source.error(Some(span), format!("{message} [{code}]"));
+            error.thrown = Some(Thrown { code: Some(code), message, url, ..Default::default() });
+            error
+        };
+        let url = found.map_err(|problem| refused(problem.code, problem.message, problem.url))?;
+        let file = url::Url::parse(&url).ok().filter(|url| url.scheme() == "file");
+        let path = file.as_ref().and_then(modules::file_path);
+        let (Some(file), Some(path)) = (file, path.filter(|path| path.extension().is_some_and(|extension| extension == "wasm") && self.loads_wasm())) else {
+            return Err(refused(SOURCE_PHASE, format!("Source phase import object is not defined for module '{url}'"), None));
+        };
+        let mark = |mark: char, text: Option<&str>| text.map_or_else(String::new, |text| format!("{mark}{text}"));
+        let query = mark('?', file.query()) + &mark('#', file.fragment()) + wasm::SOURCE;
+        Ok(Dependency::Module(self.load(&path, &query)?))
     }
 
     /// Whether the host registered `vela:addons`, which loads native addons.
@@ -3950,6 +4007,8 @@ impl Compiler<'_> {
                     let specifier = import.src.value.as_str().ok_or_else(|| {
                         source.error(Some(import.src.span), "module name must be valid UTF-8")
                     })?;
+                    let phased = matches!(import.phase, ast::ImportPhase::Source).then(|| format!("{specifier}{}", wasm::SOURCE));
+                    let specifier = phased.as_deref().unwrap_or(specifier);
                     if modules::json_attribute(&source, import.with.as_deref())? {
                         unit.json.insert(specifier.to_string());
                     }
@@ -4616,6 +4675,9 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 continue;
             }
             let text = match specifier {
+                _ if self.units[index].dynamic.sources.contains(&at) => {
+                    format!("(specifier, options) => $$vela_dynamic_import_source(specifier, options, {})", modules::quote(&parent_name))
+                }
                 Some(specifier) => self.dynamic_callee(index, &at.to_string(), specifier, &parent_name),
                 None => match self.units[index].dynamic_candidates.get(&at).cloned() {
                     // A pattern: the file whose specifier the string is, else what there is when

@@ -45,14 +45,21 @@ const {
   ObjectCreate,
   ObjectDefineProperty,
   ObjectFreeze,
+  ObjectSetPrototypeOf,
   PromisePrototypeThen,
   PromiseReject,
   PromiseResolve,
   RangeError,
+  SafeArrayIterator,
   SafeMap,
   SafeWeakMap,
   SharedArrayBuffer,
   String,
+  StringFromCharCode,
+  StringFromCodePoint,
+  StringPrototypeCharCodeAt,
+  StringPrototypeCodePointAt,
+  StringPrototypeSubstring,
   SymbolToStringTag,
   TypeError,
   Uint8Array,
@@ -84,6 +91,7 @@ let globalIdOf: (value: unknown) => number;
 let tableIdOf: (value: unknown) => number;
 let tagIdOf: (value: unknown) => number;
 let moduleIdOf: (value: unknown) => number;
+let optionsOf: (value: unknown) => CompileOptions;
 let hasExports: (value: object) => boolean;
 let wasMade: (value: object) => boolean;
 let isException: (value: unknown) => boolean;
@@ -501,26 +509,110 @@ function compiled(where: string, [id, message]: [module: number, message: string
   return id;
 }
 
+/** What a module compiled with options takes from the engine: the functions of `wasm:js-string`,
+ * and from the module named, strings that are their own names. */
+interface CompileOptions {
+  jsString: boolean;
+  constants: string | undefined;
+}
+const plain: CompileOptions = { jsString: false, constants: undefined };
+
+function compileOptions(options: unknown): CompileOptions {
+  if (!isObject(options)) return plain;
+  const { builtins, importedStringConstants: constants } = options as { builtins?: unknown; importedStringConstants?: unknown };
+  let jsString = false;
+  if (isObject(builtins)) {
+    for (const name of new SafeArrayIterator(ArrayFrom(builtins as Iterable<unknown>))) jsString ||= String(name) === 'js-string';
+  }
+  return { jsString, constants: constants === undefined || constants === null ? undefined : String(constants) };
+}
+
+/** The value the engine has for an import of a module compiled with `options`. */
+function provided(options: CompileOptions, module: string, name: string): unknown {
+  if (options.jsString && module === 'wasm:js-string') return jsString[name];
+  return options.constants === module ? name : undefined;
+}
+
+function stringOr(value: unknown): string {
+  if (typeof value !== 'string') throw new RuntimeError('illegal cast');
+  return value;
+}
+
+/** The `js-string` builtins but those over arrays of the garbage collector. */
+const jsString: Record<string, unknown> = {
+  __proto__: null,
+  test: (value: unknown) => (typeof value === 'string' ? 1 : 0),
+  cast: stringOr,
+  fromCharCode: (code: number) => StringFromCharCode(code),
+  fromCodePoint: (code: number) => {
+    if (code >>> 0 > 0x10ffff) throw new RuntimeError('invalid code point');
+    return StringFromCodePoint(code);
+  },
+  charCodeAt: (value: unknown, at: number) => {
+    const text = stringOr(value);
+    if (at >>> 0 >= text.length) throw new RuntimeError('string offset out of bounds');
+    return StringPrototypeCharCodeAt(text, at);
+  },
+  codePointAt: (value: unknown, at: number) => {
+    const text = stringOr(value);
+    if (at >>> 0 >= text.length) throw new RuntimeError('string offset out of bounds');
+    return StringPrototypeCodePointAt(text, at);
+  },
+  length: (value: unknown) => stringOr(value).length,
+  concat: (left: unknown, right: unknown) => stringOr(left) + stringOr(right),
+  substring: (value: unknown, start: number, end: number) => {
+    const text = stringOr(value);
+    const from = start >>> 0;
+    const to = end >>> 0;
+    return from > to || from > text.length ? '' : StringPrototypeSubstring(text, from, to);
+  },
+  equals: (left: unknown, right: unknown) =>
+    ((left === null ? left : stringOr(left)) === (right === null ? right : stringOr(right)) ? 1 : 0),
+  compare: (left: unknown, right: unknown) => {
+    const a = stringOr(left);
+    const b = stringOr(right);
+    return a === b ? 0 : a < b ? -1 : 1;
+  },
+};
+
+/** What the module's source object is by, as other kinds of modules may have. */
+class AbstractModuleSource {
+  constructor() {
+    throw new TypeError('Illegal invocation');
+  }
+
+  get [SymbolToStringTag](): string | undefined {
+    return moduleIdOf(this) >= 0 ? 'WebAssembly.Module' : undefined;
+  }
+}
+__vela_native('classCall', AbstractModuleSource, 1);
+
 class Module {
   #id = made(this, 'Module', -1);
+  #options = plain;
 
-  constructor(source?: unknown, id?: number) {
-    if (source === adopt && id !== undefined) {
-      this.#id = id;
+  constructor(source?: unknown, id?: unknown, options?: CompileOptions) {
+    if (source === adopt) {
+      this.#id = id as number;
+      this.#options = options ?? plain;
       return;
     }
     const where = 'WebAssembly.Module()';
+    this.#options = compileOptions(id);
     this.#id = compiled(where, hostCompile(sourceBytes(where, source)));
   }
 
   static {
     moduleIdOf = (value) => (isObject(value) && #id in value ? value.#id : -1);
+    optionsOf = (value) => (isObject(value) && #options in value ? value.#options : plain);
   }
 
   static imports(module: unknown): ModuleImportDescriptor[] {
     const flat = moduleImports(moduleId('WebAssembly.Module.imports()', module));
     const out: ModuleImportDescriptor[] = [];
+    const options = optionsOf(module);
     for (let i = 0; i < flat.length; i += 3) {
+      if (provided(options, flat[i], flat[i + 1]) !== undefined) continue;
       ArrayPrototypePush(out, { module: flat[i], name: flat[i + 1], kind: flat[i + 2] as Kind });
     }
     return out;
@@ -551,16 +643,23 @@ function moduleId(where: string, module: unknown): number {
 }
 
 /** The exports of a new instance of module `id`; `where` names the caller in errors. */
-function instantiateFor(where: string, id: number, imports: unknown): object {
+function instantiateFor(where: string, id: number, imports: unknown, options = plain): object {
   if (imports !== undefined && !isObject(imports)) {
     throw new TypeError(`${where}: Argument 1 must be an object`);
   }
   const wanted = moduleImports(id);
-  if (wanted.length > 0 && imports === undefined) {
+  let asks = false;
+  for (let i = 0; i < wanted.length && !asks; i += 3) asks = provided(options, wanted[i], wanted[i + 1]) === undefined;
+  if (asks && imports === undefined) {
     throw new TypeError(`${where}: Imports argument must be present and must be an object`);
   }
   const values: unknown[] = [];
   for (let i = 0; i < wanted.length; i += 3) {
+    const own = provided(options, wanted[i], wanted[i + 1]);
+    if (own !== undefined) {
+      ArrayPrototypePush(values, own);
+      continue;
+    }
     const from = (imports as Imports)[wanted[i]];
     if (!isObject(from)) {
       throw new TypeError(`${where}: Import #${i / 3} "${wanted[i]}": module is not an object or function`);
@@ -600,7 +699,7 @@ class Instance {
       return;
     }
     const where = 'WebAssembly.Instance()';
-    this.#exports = instantiateFor(where, moduleId(where, module), imports);
+    this.#exports = instantiateFor(where, moduleId(where, module), imports, optionsOf(module));
   }
 
   static {
@@ -621,10 +720,11 @@ function validate(source?: unknown): boolean {
   return hostValidate(bytes);
 }
 
-function compile(source?: unknown): Promise<Module> {
+function compile(source?: unknown, options?: unknown): Promise<Module> {
   const where = 'WebAssembly.compile()';
   try {
-    return PromisePrototypeThen(compileAsync(sourceBytes(where, source)), (made) => new Module(adopt, compiled(where, made)));
+    const given = compileOptions(options);
+    return PromisePrototypeThen(compileAsync(sourceBytes(where, source)), (made) => new Module(adopt, compiled(where, made), given));
   } catch (error) {
     return PromiseReject(error);
   }
@@ -640,36 +740,39 @@ async function streamed(where: string, source: unknown): Promise<number> {
   return compiled(where, await compileAsync(await responseBytes(source)));
 }
 
-async function compileStreaming(source?: unknown): Promise<Module> {
-  return new Module(adopt, await streamed('WebAssembly.compileStreaming()', source));
+async function compileStreaming(source?: unknown, options?: unknown): Promise<Module> {
+  const given = compileOptions(options);
+  return new Module(adopt, await streamed('WebAssembly.compileStreaming()', source), given);
 }
 
-async function instantiateStreaming(source?: unknown, imports?: unknown): Promise<Instantiated> {
+async function instantiateStreaming(source?: unknown, imports?: unknown, options?: unknown): Promise<Instantiated> {
   const where = 'WebAssembly.instantiateStreaming()';
   if (imports !== undefined && !isObject(imports)) {
     throw new TypeError(`${where}: Argument 1 must be an object`);
   }
+  const given = compileOptions(options);
   const module = await streamed(where, source);
   // V8 names `instantiate` in what this throws.
-  const exports = instantiateFor('WebAssembly.instantiate()', module, imports);
-  return { module: new Module(adopt, module), instance: new Instance(adopt, undefined, exports) };
+  const exports = instantiateFor('WebAssembly.instantiate()', module, imports, given);
+  return { module: new Module(adopt, module, given), instance: new Instance(adopt, undefined, exports) };
 }
 
 type Instantiated = Instance | { module: Module; instance: Instance };
 
-function instantiate(source?: unknown, imports?: unknown): Promise<Instantiated> {
+function instantiate(source?: unknown, imports?: unknown, options?: unknown): Promise<Instantiated> {
   const where = 'WebAssembly.instantiate()';
   try {
     if (imports !== undefined && !isObject(imports)) {
       throw new TypeError(`${where}: Argument 1 must be an object`);
     }
     const id = moduleIdOf(source);
-    if (id >= 0) return PromiseResolve(new Instance(adopt, undefined, instantiateFor(where, id, imports)));
+    if (id >= 0) return PromiseResolve(new Instance(adopt, undefined, instantiateFor(where, id, imports, optionsOf(source))));
+    const given = compileOptions(options);
     const bytes = sourceBytes(where, source, 'a buffer source or a WebAssembly.Module object');
     return PromisePrototypeThen(compileAsync(bytes), (made) => {
       const module = compiled(where, made);
-      const instance = new Instance(adopt, undefined, instantiateFor(where, module, imports));
-      return { module: new Module(adopt, module), instance };
+      const instance = new Instance(adopt, undefined, instantiateFor(where, module, imports, given));
+      return { module: new Module(adopt, module, given), instance };
     });
   } catch (error) {
     return PromiseReject(error);
@@ -709,11 +812,15 @@ for (const name of ['Module', 'Instance', 'Table', 'Memory', 'Global', 'Tag', 'E
   ObjectDefineProperty(WebAssembly, name, { ...hidden, value: made });
   if (name === 'Tag') ObjectDefineProperty(WebAssembly, 'JSTag', { __proto__: null, value: JSTag, configurable: true });
 }
+ObjectSetPrototypeOf(Module, AbstractModuleSource);
+ObjectSetPrototypeOf(Module.prototype, AbstractModuleSource.prototype);
 makeEnumerable(Module, ['imports', 'exports', 'customSections']);
 for (const method of [Table.prototype.set, Table.prototype.grow]) {
   ObjectDefineProperty(method, 'length', { __proto__: null, value: 1, configurable: true });
 }
-ObjectDefineProperty(instantiate, 'length', { __proto__: null, value: 1, configurable: true });
+for (const method of [compile, instantiate]) {
+  ObjectDefineProperty(method, 'length', { __proto__: null, value: 1, configurable: true });
+}
 
 ObjectDefineProperty(WebAssembly, 'CompileError', { ...hidden, value: CompileError });
 ObjectDefineProperty(WebAssembly, 'LinkError', { ...hidden, value: LinkError });
@@ -727,11 +834,12 @@ ObjectDefineProperty(WebAssembly, SymbolToStringTag, { __proto__: null, value: '
 // A module and a shared memory are the same one behind another object.
 setWasmClone((value) => {
   const module = moduleIdOf(value);
-  if (module >= 0) return new Module(adopt, module);
+  if (module >= 0) return new Module(adopt, module, optionsOf(value));
   const memory = memoryIdOf(value);
   if (memory >= 0) return memoryLimit(memory)[1] ? new Memory(adopt, memory) : null;
   return tableIdOf(value) >= 0 || globalIdOf(value) >= 0 || tagIdOf(value) >= 0 || hasExports(value) || wasMade(value)
     ? null : undefined;
 });
 
+export { Global, Instance, LinkError, Module };
 export default { WebAssembly };

@@ -1,0 +1,23 @@
+[ 'js' ] [ 'bump', 'count' ] [ 'read', 'size', 'the name' ]
+7 8 8 7 42 4
+true true true
+[
+  { module: './count.wasm', name: 'count', kind: 'global' },
+  { module: './count.wasm', name: 'bump', kind: 'function' },
+  { module: './js.mjs', name: 'twice', kind: 'function' }
+] [
+  { name: 'read', kind: 'function' },
+  { name: 'the name', kind: 'function' },
+  { name: 'size', kind: 'function' }
+]
+size of a number true RuntimeError illegal cast undefined
+import of bad true CompileError <dir>/bad.wasm: WebAssembly.Module(): expected magic word 00 61 73 6d, found 6e 6f 74 20 @+0 undefined
+source of bad true CompileError <dir>/bad.wasm: WebAssembly.Module(): expected magic word 00 61 73 6d, found 6e 6f 74 20 @+0 undefined
+import of reserved true LinkError Invalid Wasm export name "wasm:x" in <url>/reserved.wasm undefined
+import of lost false Error Cannot find module '<dir>/nowhere.mjs' imported from <dir>/lost.wasm ERR_MODULE_NOT_FOUND
+source of lost WebAssembly.Module {}
+source of js false SyntaxError Source phase import object is not defined for module '<url>/js.mjs' ERR_SOURCE_PHASE_NOT_DEFINED
+source of a built-in false SyntaxError Source phase import object is not defined for module 'node:fs' ERR_SOURCE_PHASE_NOT_DEFINED
+source of nothing false Error Cannot find module '<dir>/nothing.wasm' imported from <main> ERR_MODULE_NOT_FOUND
+AbstractModuleSource 0 undefined
+new source false TypeError Illegal invocation undefined

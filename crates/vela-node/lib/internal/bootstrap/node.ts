@@ -1016,7 +1016,9 @@ if (getOptionValue('--experimental-websocket') !== false && getOptionValue('--no
   defineLazyProperties(globalThis, () => require('node:internal/websocket/websocket') as object, ['WebSocket'], false);
 }
 defineLazyProperties(globalThis, () => require('node:crypto') as object, ['Crypto', 'CryptoKey', 'SubtleCrypto'], false);
-defineLazyProperties(globalThis, () => require('node:internal/wasm') as object, ['WebAssembly'], false);
+if (!getOptionValue('--jitless')) {
+  defineLazyProperties(globalThis, () => require('node:internal/wasm') as object, ['WebAssembly'], false);
+}
 
 // The prelude's checks what it is given and whether there is anything to wait for.
 const { waitAsync: startWait } = Atomics;

@@ -544,7 +544,7 @@ fn marked_error(cx: &mut Cx, error: Box<vela_front::CompileError>, marked: Optio
             }
             _ => {}
         }
-        if let Some(code) = code {
+        if let Some(code) = code.filter(|code| *code != vela_front::SOURCE_PHASE) {
             cx.place_in_stack(made, "", &format!("{kind:?} [{code}]: {message}"))?;
         }
         Ok(Throw::Value(made.value()))
@@ -559,7 +559,7 @@ pub(crate) fn node_error(error: &vela_front::CompileError) -> (ErrorKind, vela_f
         return (ErrorKind::SyntaxError, vela_front::Thrown { code: None, message, type_error: false, range: error.span.clone(), ..Default::default() });
     };
     let kind = match thrown.code {
-        None => ErrorKind::SyntaxError,
+        None | Some(vela_front::SOURCE_PHASE) => ErrorKind::SyntaxError,
         Some(_) if thrown.type_error => ErrorKind::TypeError,
         Some(_) => ErrorKind::Error,
     };
