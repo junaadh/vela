@@ -56,10 +56,12 @@ pub fn resolve_import(
     let refused = |code, message| Err(ImportProblem { code, message });
     let is_host = |name: &str| loader.hosts.as_ref().is_some_and(|hosts| hosts.iter().any(|host| host == name));
     let name = specifier.strip_prefix("node:").unwrap_or(specifier);
-    if packages::BUILTINS.contains(&name) && !is_host(specifier) {
+    if loader.has_builtin(name) && !is_host(specifier) {
         return Ok(format!("node:{name}"));
     }
-    if is_host(specifier) || loader.host_sources.contains_key(specifier) && !specifier.starts_with("node:internal/") {
+    if is_host(specifier)
+        || loader.host_sources.contains_key(specifier) && !specifier.starts_with("node:internal/") && !loader.withholds(specifier)
+    {
         return Ok(specifier.into());
     }
     if specifier.starts_with("node:") {
@@ -93,7 +95,7 @@ pub fn resolve_import(
         match found.map_err(failed)? {
             Some(path) => (path, String::new()),
             None => {
-                let message = format!("Cannot find package '{specifier}' imported from {filename}");
+                let message = format!("Cannot find package '{}' imported from {filename}", packages::package_name(specifier));
                 return refused("ERR_MODULE_NOT_FOUND", message);
             }
         }
@@ -132,7 +134,7 @@ pub fn resolve_main(path: &Path) -> PathBuf {
 }
 
 pub fn resolve_require(loader: &LoaderConfig, files: &Files, specifier: &str, parent_dir: &str) -> Option<String> {
-    if packages::is_builtin(specifier) || specifier.starts_with("node:") {
+    if loader.is_builtin(specifier) {
         return None;
     }
     files.required(parent_dir, specifier, || {
@@ -2283,6 +2285,9 @@ impl Library {
     /// Compiles every source `loader` gives (`host_sources`) as one library.
     pub fn compile(loader: &LoaderConfig, options: Options) -> Result<Self> {
         let prelude = Prelude::shared()?;
+        // Always with what a flag gives, which the loader withholds from programs: it is
+        // compiled again for some, and its globals must have the same numbers.
+        let loader = &LoaderConfig { stream_iter: true, ..loader.clone() };
         let mut compiler = Compiler {
             options,
             loader,
@@ -3119,12 +3124,13 @@ impl Compiler<'_> {
                 let name = self.builtin_facade(index, &specifier, &name)?.unwrap_or(name);
                 Dependency::Module(self.host_source(&name)?)
             } else if self.loader.host_sources.contains_key(&specifier)
+                && !self.loader.withholds(&specifier)
                 && (!(specifier.starts_with("node:internal/") || specifier.starts_with("vela:node/"))
                     || self.units[index].host.is_some())
             {
                 Dependency::Module(self.host_source(&specifier)?)
             } else if let Some(name) = specifier.strip_prefix("node:")
-                && !packages::BUILTINS.contains(&name)
+                && !self.loader.has_builtin(name)
                 && !self.is_host(&specifier)
             {
                 // Not a name Node has (`node:nope`), or one only its own modules may ask
@@ -3166,7 +3172,7 @@ impl Compiler<'_> {
                         return Err(error);
                     }
                 }
-            } else if packages::is_builtin(&specifier) || self.units[index].base.is_none() {
+            } else if self.loader.is_builtin(&specifier) || self.units[index].base.is_none() {
                 if self.host_needs_prelude(&specifier) {
                     self.units[index].source.wants_prelude = true;
                 }
@@ -3174,7 +3180,7 @@ impl Compiler<'_> {
                 if self.units[index].base.is_none()
                     && self.loader.hosts.is_some()
                     && !self.is_host(&specifier)
-                    && !packages::is_builtin(&specifier)
+                    && !self.loader.is_builtin(&specifier)
                     && !self.units[index].lazy.contains(&specifier)
                     // A built-in's binding may be one this host leaves out.
                     && !(self.units[index].host.is_some() && specifier.starts_with("vela:"))
@@ -3198,7 +3204,10 @@ impl Compiler<'_> {
     /// Node's for `events`, never for `node:events`.
     fn builtin_source(&self, index: usize, specifier: &str) -> Option<String> {
         let internal = self.loader.expose_internals && specifier.starts_with("internal/");
-        if (!internal && !packages::is_builtin(specifier)) || (!specifier.starts_with("node:") && self.is_host(specifier)) {
+        if (!internal && !self.loader.is_builtin(specifier))
+            || self.loader.withholds(specifier)
+            || (!specifier.starts_with("node:") && self.is_host(specifier))
+        {
             return None;
         }
         let name = format!("node:{}", specifier.strip_prefix("node:").unwrap_or(specifier));
@@ -3326,16 +3335,16 @@ impl Compiler<'_> {
             Ok(Some(modules::Found::Types(path))) => Ok(Dependency::Types(path)),
             Ok(None) if lazy && !self.is_host(specifier) => Ok(Dependency::Missing),
             Ok(None) if self.loader.hosts.as_ref().is_some_and(|hosts| !hosts.iter().any(|host| host == specifier)) => {
+                let name = packages::package_name(specifier);
                 let mut error = unit.source.error(
                     Some(span),
-                    format!("Cannot find package '{specifier}' imported from {} [ERR_MODULE_NOT_FOUND]", parent.display()),
+                    format!("Cannot find package '{name}' imported from {} [ERR_MODULE_NOT_FOUND]", parent.display()),
                 );
-                let name = specifier.split('/').take(if specifier.starts_with('@') { 2 } else { 1 }).collect::<Vec<_>>().join("/");
                 error.help = Some(format!(
                     "no `node_modules/{name}` in {} or a directory above it, and no host module '{specifier}': install it (`npm install {name}`)",
                     base.display()
                 ));
-                let problem = packages::Problem::new("ERR_MODULE_NOT_FOUND", format!("Cannot find package '{specifier}'"));
+                let problem = packages::Problem::new("ERR_MODULE_NOT_FOUND", format!("Cannot find package '{name}'"));
                 error.thrown = Thrown::of(&problem, Some(&parent));
                 Err(error)
             }
@@ -4411,7 +4420,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 if !bare {
                     continue;
                 }
-                let found = if packages::is_builtin(specifier) {
+                let found = if self.loader.is_builtin(specifier) {
                     Some(format!("node:{specifier}"))
                 } else {
                     match self.sources.resolve(unit, specifier, packages::Mode::Import, self.loader, self.target.require_module()) {

@@ -18,6 +18,7 @@ import {
   validateUint32,
 } from 'node:internal/validators';
 import { Transform, finished } from 'node:stream';
+import { nativeError } from 'vela:node/buffer_binding';
 import * as host from 'vela:node/zlib';
 import type { Written } from 'vela:node/zlib';
 
@@ -29,9 +30,9 @@ const {
   FunctionPrototypeCall,
   MathMax,
   NumberIsNaN,
+  NumberIsSafeInteger,
   NumberPOSITIVE_INFINITY,
   TypedArrayPrototypeGetByteLength,
-  NumberIsSafeInteger,
   ObjectDefineProperties,
   ObjectDefineProperty,
   ObjectEntries,
@@ -41,7 +42,9 @@ const {
   ObjectSetPrototypeOf,
   PromisePrototypeThen,
   StringPrototypeStartsWith,
+  RangeError,
   Symbol,
+  TypeError,
   TypedArrayPrototypeFill,
   TypedArrayPrototypeSet,
   TypedArrayPrototypeSubarray,
@@ -333,10 +336,13 @@ class CompressionStream {
   // The chunk the engine still has a part of, and where that begins.
   #held: Uint8Array | null = null;
   #heldFrom = 0;
+  // Called after each write that did not fail.
+  #processCallback: (handle: CompressionStream) => void;
 
-  constructor(id: number, state: Uint32Array) {
+  constructor(id: number, state: Uint32Array, onwrite: (handle: CompressionStream) => void = processCallback) {
     this.#id = id;
     this.#state = state;
+    this.#processCallback = onwrite;
     host.closeWith(id, this);
   }
 
@@ -382,7 +388,7 @@ class CompressionStream {
       TypedArrayPrototypeSet(out, written, outOff);
       handle.#state[0] = outLen - written.byteLength;
       handle.#state[1] = left;
-      processCallback(handle);
+      handle.#processCallback(handle);
     }
     if (handle.#closing) handle.close();
   }
@@ -1193,22 +1199,21 @@ function checkedDictionary(opts: ZlibOptions | undefined): Uint8Array | undefine
   return bytesOf(dictionary);
 }
 
-/** A native engine of brotli or zstd, or node_zlib.cc's error. */
-function openEngine(mode: number, params: Uint32Array, opts: ZlibOptions | undefined, size?: number): number {
-  // node_zlib.cc's checks of zstd's `pledgedSrcSize`.
-  if (size !== undefined) {
-    if (typeof size !== 'number') {
-      const error = new TypeError('pledgedSrcSize must be a number') as TypeError & { code: string };
-      error.code = 'ERR_INVALID_ARG_TYPE';
-      throw error;
-    }
-    if (!NumberIsSafeInteger(size) || size < 0) {
-      const error = new RangeError(`pledgedSrcSize must be ${size < 0 && NumberIsSafeInteger(size) ? 'non-negative' : 'a safe integer'}`) as RangeError & { code: string };
-      error.code = 'ERR_OUT_OF_RANGE';
-      throw error;
-    }
+/** What node_zlib.cc's `ZstdStream::Init` says of a `pledgedSrcSize` it does not take. */
+function checkPledgedSrcSize(size: unknown): void {
+  if (typeof size !== 'number') throw nativeError(TypeError, 'ERR_INVALID_ARG_TYPE', 'pledgedSrcSize must be a number');
+  if (!NumberIsSafeInteger(size)) {
+    throw nativeError(RangeError, 'ERR_OUT_OF_RANGE', 'pledgedSrcSize must be a safe integer');
   }
-  const { 0: id, 1: failure } = host.open(mode, params, size, checkedDictionary(opts), opts?.rejectGarbageAfterEnd === true);
+  if (size < 0) throw nativeError(RangeError, 'ERR_OUT_OF_RANGE', 'pledgedSrcSize must be non-negative');
+}
+
+/** A native engine of brotli or zstd, or node_zlib.cc's error. */
+function openEngine(
+  mode: number, params: Uint32Array, size: number | undefined, dictionary: Uint8Array | undefined, rejectsGarbage: boolean,
+): number {
+  if (size !== undefined) checkPledgedSrcSize(size);
+  const { 0: id, 1: failure } = host.open(mode, params, size, dictionary, rejectsGarbage);
   if (failure !== undefined) {
     // Brotli's says no more than that in Node.
     const brotli = mode === BROTLI_DECODE || mode === BROTLI_ENCODE;
@@ -1226,7 +1231,7 @@ const Brotli = function(this: ZlibBase, opts: ZlibOptions | undefined, mode: num
   assert(mode === BROTLI_DECODE || mode === BROTLI_ENCODE);
 
   initParams(opts, brotliInitParamsArray, kMaxBrotliParam, ERR_BROTLI_INVALID_PARAM);
-  const id = openEngine(mode, brotliInitParamsArray, opts);
+  const id = openEngine(mode, brotliInitParamsArray, undefined, checkedDictionary(opts), opts?.rejectGarbageAfterEnd === true);
   this._writeState = new Uint32Array(2);
   const handle = mode === BROTLI_DECODE ?
     new binding.BrotliDecoder(id, this._writeState) : new binding.BrotliEncoder(id, this._writeState);
@@ -1266,7 +1271,8 @@ class Zstd extends (ZlibBase as Function as new (
     assert(mode === ZSTD_COMPRESS || mode === ZSTD_DECOMPRESS);
 
     initParams(opts, initParamsArray, maxParam, ERR_ZSTD_INVALID_PARAM);
-    const id = openEngine(mode, initParamsArray, opts, opts?.pledgedSrcSize);
+    const id = openEngine(
+      mode, initParamsArray, opts?.pledgedSrcSize, checkedDictionary(opts), opts?.rejectGarbageAfterEnd === true);
     const writeState = new Uint32Array(2);
     const handle = mode === ZSTD_COMPRESS ?
       new binding.ZstdCompress(id, writeState) : new binding.ZstdDecompress(id, writeState);
@@ -1407,5 +1413,18 @@ for (const { 0: key, 1: value } of ObjectEntries(constants)) {
   });
 }
 
-export type { Constants };
+export type { CompressionStream, Constants };
 export default zlib as typeof zlib & ZipExports;
+// For `internal/streams/iter/transform`.
+export {
+  binding,
+  brotliInitParamsArray,
+  bytesOf,
+  constants,
+  kMaxBrotliParam,
+  kMaxZstdCParam,
+  kMaxZstdDParam,
+  openEngine,
+  zstdInitCParamsArray,
+  zstdInitDParamsArray,
+};

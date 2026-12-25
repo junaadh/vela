@@ -78,6 +78,7 @@ export type DictionaryMemberValidator = (idlMemberValue: unknown, jsDict: object
 
 /** A dictionary member (Node's `DictionaryMember`). */
 export interface DictionaryMember {
+  __proto__?: null;
   /** Dictionary member identifier. */
   key: string;
   /** Converter for the member type. */

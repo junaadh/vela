@@ -181,6 +181,7 @@ export interface WritableStateOptions extends HighWaterMarkOptions {
 
 /** Options accepted by `new Writable(options)`. */
 export interface WritableOptions extends EventEmitterOptions, WritableStateOptions {
+  __proto__?: null;
   signal?: AbortSignal;
   write?(this: Writable, chunk: unknown, encoding: string, callback: WriteCallback): void;
   writev?(this: Writable, chunks: WritevChunks, callback: WriteCallback): void;

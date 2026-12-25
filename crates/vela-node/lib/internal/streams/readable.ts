@@ -188,6 +188,7 @@ export interface ReadableStateOptions extends HighWaterMarkOptions {
 
 /** Options accepted by `new Readable(options)`. */
 export interface ReadableOptions extends EventEmitterOptions, ReadableStateOptions {
+  __proto__?: null;
   signal?: AbortSignal;
   read?(this: Readable, size: number): void;
   destroy?(this: Readable, error: Error | null, callback: (error?: Error | null) => void): void;
@@ -352,17 +353,8 @@ interface WebStreamsAdaptersModule {
   newReadableStreamFromStreamReadable(streamReadable: Readable, options?: Record<string, unknown>): WebStreamLike;
 }
 
-interface IterClassicModule {
-  createBatchedAsyncIterator(
-    stream: Readable,
-    normalize: ((batch: unknown) => unknown) | null,
-  ): ReadableAsyncIterator & Record<symbol, unknown>;
-  normalizeBatch(batch: unknown): unknown;
-}
-
-interface IterTypesModule {
-  kValidatedSource: symbol;
-}
+type IterClassicModule = typeof import('node:internal/streams/iter/classic');
+type IterTypesModule = typeof import('node:internal/streams/iter/types');
 
 // TODO(benjamingr) it is likely slower to do it this way than with free functions
 function makeBitMapDescriptor(bit: number): PropertyDescriptor {
@@ -2501,7 +2493,7 @@ Readable.wrap = function(src: WrapSource, options?: ReadableOptions): Readable {
   const toAsyncStreamable: symbol = SymbolFor('Stream.toAsyncStreamable');
   let createBatchedAsyncIterator: IterClassicModule['createBatchedAsyncIterator'] | undefined;
   let normalizeBatch: IterClassicModule['normalizeBatch'] | undefined;
-  let kValidatedSource: symbol | undefined;
+  let kValidatedSource: IterTypesModule['kValidatedSource'] | undefined;
 
   ReflectSet(Readable.prototype, toAsyncStreamable, function(this: Readable) {
     if (createBatchedAsyncIterator === undefined) {

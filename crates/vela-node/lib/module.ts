@@ -4,6 +4,7 @@
 // called with; any other use finds modules when it runs.
 
 import { createRequire as createRequireAt, Module, type Require } from 'node:internal/modules/cjs/loader';
+import { BuiltinModule } from 'node:internal/bootstrap/realm';
 
 const {
   ObjectAssign,
@@ -14,7 +15,7 @@ const {
 } = primordials;
 
 // Node's public built-in ids (BuiltinModule's `builtinIds` less `internal/*` and the
-// ones behind an --experimental flag), sorted as Node lists them.
+// ones behind an --experimental flag that was not given), sorted as Node lists them.
 const publicBuiltinIds: string[] = [
   '_http_agent', '_http_client', '_http_common', '_http_incoming', '_http_outgoing',
   '_http_server', '_stream_duplex', '_stream_passthrough', '_stream_readable',
@@ -24,11 +25,11 @@ const publicBuiltinIds: string[] = [
   'domain', 'events', 'fs', 'fs/promises', 'http', 'http2', 'https', 'inspector',
   'inspector/promises', 'module', 'net', 'os', 'path', 'path/posix', 'path/win32',
   'perf_hooks', 'process', 'punycode', 'querystring', 'readline', 'readline/promises',
-  'repl', 'sea', 'stream', 'stream/consumers', 'stream/promises', 'stream/web',
+  'repl', 'sea', 'stream', 'stream/consumers', 'stream/iter', 'stream/promises', 'stream/web',
   'string_decoder', 'sys', 'test', 'test/reporters', 'timers', 'timers/promises', 'tls',
   'trace_events', 'tty', 'url', 'util', 'util/types', 'v8', 'vm', 'wasi', 'worker_threads',
-  'zlib',
-];
+  'zlib', 'zlib/iter',
+].filter((id) => !BuiltinModule.isWithheld(id));
 
 // The ones only `node:` names (realm.js's `schemelessBlockList`, less those behind a flag).
 const schemeOnlyIds = new SafeSet(['sea', 'test', 'test/reporters']);

@@ -420,6 +420,7 @@ function parseInput(input: unknown): Uint8Array {
 }
 
 interface TextDecoderOptions {
+  __proto__?: null;
   fatal?: boolean;
   ignoreBOM?: boolean;
 }

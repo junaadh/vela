@@ -1,0 +1,89 @@
+# module
+compressGzip,compressDeflate,compressBrotli,compressZstd,compressGzipSync,compressDeflateSync,compressBrotliSync,compressZstdSync,decompressGzip,decompressDeflate,decompressBrotli,decompressZstd,decompressGzipSync,decompressDeflateSync,decompressBrotliSync,decompressZstdSync
+[ 'stream/iter', 'zlib/iter' ] true true
+true true true
+# roundTrips
+Gzip true true
+true true
+ab cd
+true true
+Deflate true true
+true true
+ab cd
+true true
+Brotli true true
+true true
+ab cd
+true true
+Zstd true true
+true true
+ab cd
+true true
+# options
+true
+Error Z_NEED_DICT 2 Missing dictionary
+x
+x
+RangeError ERR_OUT_OF_RANGE undefined The value of "options.level" is out of range. It must be >= -1 and <= 9. Received 10
+RangeError ERR_OUT_OF_RANGE undefined The value of "options.level" is out of range. It must be >= -1 and <= 9. Received 10
+TypeError ERR_INVALID_ARG_TYPE undefined The "options.level" property must be of type number. Received type string ('a')
+TypeError ERR_INVALID_ARG_TYPE undefined The "options.level" property must be of type number. Received type string ('a')
+RangeError ERR_OUT_OF_RANGE undefined The value of "options.chunkSize" is out of range. It must be >= 64. Received 63
+RangeError ERR_OUT_OF_RANGE undefined The value of "options.chunkSize" is out of range. It must be >= 64. Received 63
+true
+true
+RangeError ERR_OUT_OF_RANGE undefined The value of "options.windowBits" is out of range. It must be >= 8 and <= 15. Received 7
+RangeError ERR_OUT_OF_RANGE undefined The value of "options.windowBits" is out of range. It must be >= 8 and <= 15. Received 7
+RangeError ERR_OUT_OF_RANGE undefined The value of "options.memLevel" is out of range. It must be >= 1 and <= 9. Received 0
+RangeError ERR_OUT_OF_RANGE undefined The value of "options.memLevel" is out of range. It must be >= 1 and <= 9. Received 0
+RangeError ERR_OUT_OF_RANGE undefined The value of "options.strategy" is out of range. It must be >= 0 and <= 4. Received 5
+RangeError ERR_OUT_OF_RANGE undefined The value of "options.strategy" is out of range. It must be >= 0 and <= 4. Received 5
+TypeError ERR_INVALID_ARG_TYPE undefined The "options.dictionary" property must be an instance of Buffer, TypedArray, DataView, or ArrayBuffer. Received type string ('a')
+TypeError ERR_INVALID_ARG_TYPE undefined The "options.dictionary" property must be an instance of Buffer, TypedArray, DataView, or ArrayBuffer. Received type string ('a')
+TypeError ERR_INVALID_ARG_TYPE undefined The "options.params" property must be of type object. Received type number (5)
+TypeError ERR_INVALID_ARG_TYPE undefined The "options.params" property must be of type object. Received type number (5)
+RangeError ERR_BROTLI_INVALID_PARAM undefined a is not a valid Brotli parameter
+RangeError ERR_ZSTD_INVALID_PARAM undefined a is not a valid zstd parameter
+RangeError ERR_BROTLI_INVALID_PARAM undefined 999 is not a valid Brotli parameter
+RangeError ERR_ZSTD_INVALID_PARAM undefined 999 is not a valid zstd parameter
+TypeError ERR_INVALID_ARG_TYPE undefined The "options.params[key]" property must be of type number. Received type string ('a')
+TypeError ERR_INVALID_ARG_TYPE undefined The "options.params[key]" property must be of type number. Received type string ('a')
+TypeError ERR_INVALID_ARG_TYPE undefined The "options" argument must be of type object. Received null TypeError ERR_INVALID_ARG_TYPE undefined The "options" argument must be of type object. Received type number (5)
+# pledgedSizes
+TypeError ERR_INVALID_ARG_TYPE undefined pledgedSrcSize must be a number
+TypeError ERR_INVALID_ARG_TYPE undefined pledgedSrcSize must be a number
+TypeError ERR_INVALID_ARG_TYPE undefined pledgedSrcSize must be a number
+TypeError ERR_INVALID_ARG_TYPE undefined pledgedSrcSize must be a number
+TypeError ERR_INVALID_ARG_TYPE undefined pledgedSrcSize must be a number
+TypeError ERR_INVALID_ARG_TYPE undefined pledgedSrcSize must be a number
+RangeError ERR_OUT_OF_RANGE undefined pledgedSrcSize must be non-negative
+RangeError ERR_OUT_OF_RANGE undefined pledgedSrcSize must be non-negative
+RangeError ERR_OUT_OF_RANGE undefined pledgedSrcSize must be non-negative
+RangeError ERR_OUT_OF_RANGE undefined pledgedSrcSize must be a safe integer
+RangeError ERR_OUT_OF_RANGE undefined pledgedSrcSize must be a safe integer
+RangeError ERR_OUT_OF_RANGE undefined pledgedSrcSize must be a safe integer
+RangeError ERR_OUT_OF_RANGE undefined pledgedSrcSize must be a safe integer
+RangeError ERR_OUT_OF_RANGE undefined pledgedSrcSize must be a safe integer
+RangeError ERR_OUT_OF_RANGE undefined pledgedSrcSize must be a safe integer
+RangeError ERR_OUT_OF_RANGE undefined pledgedSrcSize must be a safe integer
+RangeError ERR_OUT_OF_RANGE undefined pledgedSrcSize must be a safe integer
+RangeError ERR_OUT_OF_RANGE undefined pledgedSrcSize must be a safe integer
+RangeError ERR_OUT_OF_RANGE undefined pledgedSrcSize must be a safe integer
+RangeError ERR_OUT_OF_RANGE undefined pledgedSrcSize must be a safe integer
+RangeError ERR_OUT_OF_RANGE undefined pledgedSrcSize must be a safe integer
+Error ZSTD_error_srcSize_wrong 72 Src size is incorrect
+# failures
+Error Z_DATA_ERROR -3 incorrect header check
+Error Z_DATA_ERROR -3 incorrect header check
+Error Z_DATA_ERROR -3 incorrect header check
+Error Z_DATA_ERROR -3 incorrect header check
+Error ERR__ERROR_FORMAT_PADDING_2 -15 Decompression failed
+Error ERR__ERROR_FORMAT_PADDING_2 -15 Decompression failed
+Error ZSTD_error_prefix_unknown 10 Unknown frame descriptor
+Error ZSTD_error_prefix_unknown 10 Unknown frame descriptor
+Error Z_BUF_ERROR -5 unexpected end of file
+one two
+from the source
+# stops
+stop [ true, 'source', 'source' ]
+AbortError 20 undefined This operation was aborted

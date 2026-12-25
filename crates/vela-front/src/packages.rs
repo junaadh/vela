@@ -24,6 +24,8 @@ pub struct LoaderConfig {
     pub import: Vec<String>,
     /// Allow application imports of Node internal modules.
     pub expose_internals: bool,
+    /// `--experimental-stream-iter`: the built-ins of [`STREAM_ITER`] are there.
+    pub stream_iter: bool,
     /// `--conditions`: more conditions `exports` and `imports` match.
     pub conditions: Vec<String>,
     /// `--no-addons`: `node-addons` is not a condition they match.
@@ -55,6 +57,7 @@ static DEFAULT_LOADER: LoaderConfig = LoaderConfig {
     require: Vec::new(),
     import: Vec::new(),
     expose_internals: false,
+    stream_iter: false,
     conditions: Vec::new(),
     no_addons: false,
     preserve_symlinks: false,
@@ -282,9 +285,35 @@ pub(crate) const BUILTINS: &[&str] = &[
     "zlib",
 ];
 
+/// Node's built-ins that are ones only with `--experimental-stream-iter`.
+const STREAM_ITER: &[&str] = &["stream/iter", "zlib/iter"];
+
+impl LoaderConfig {
+    /// Whether a built-in, one behind a flag only with it, has the bare name `name`.
+    pub(crate) fn has_builtin(&self, name: &str) -> bool {
+        BUILTINS.contains(&name) || self.stream_iter && STREAM_ITER.contains(&name)
+    }
+
+    /// As [`is_builtin`], with the ones behind a flag.
+    pub(crate) fn is_builtin(&self, specifier: &str) -> bool {
+        specifier.starts_with("node:") || self.has_builtin(specifier)
+    }
+
+    /// `node:stream/iter` or `node:zlib/iter` without the flag: as if there were no such built-in.
+    pub(crate) fn withholds(&self, specifier: &str) -> bool {
+        !self.stream_iter && specifier.strip_prefix("node:").is_some_and(|name| STREAM_ITER.contains(&name))
+    }
+}
+
 /// `fs`, `node:fs`, `node:test`: a Node built-in, which a package cannot shadow.
 pub(crate) fn is_builtin(specifier: &str) -> bool {
     specifier.starts_with("node:") || BUILTINS.contains(&specifier)
+}
+
+/// The package bare `specifier` is in: `@scope/name` of `@scope/name/file`.
+pub(crate) fn package_name(specifier: &str) -> &str {
+    let segments = if specifier.starts_with('@') { 2 } else { 1 };
+    specifier.match_indices('/').nth(segments - 1).map_or(specifier, |(end, _)| &specifier[..end])
 }
 
 /// The conditions `exports` and `imports` match, as Node and `loader`'s flags set them.
@@ -795,7 +824,7 @@ impl Resolver<'_> {
                             Some(path) => Ok(Target::File(path)),
                             None => Err(Problem::new(
                                 "ERR_MODULE_NOT_FOUND",
-                                format!("Cannot find package '{specifier}'"),
+                                format!("Cannot find package '{}'", package_name(&specifier)),
                             )),
                         };
                     }

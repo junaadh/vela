@@ -1217,6 +1217,60 @@ fn crypto_webidl_converts_as_nodes_does() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/crypto_webidl.txt"), "{output:?}");
 }
 
+/// `node:stream/iter` with its flag. The expected output is Node's.
+#[test]
+fn iterable_streams_are_nodes() {
+    let args = ["--experimental-stream-iter", "--no-warnings", "tests/fixtures/stream_iter.cjs"];
+    let output = vela().args(args).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/stream_iter.txt"), "{output:?}");
+}
+
+/// `node:zlib/iter`, and what zstd says of a `pledgedSrcSize`. The expected output is Node's.
+#[test]
+fn iterable_compression_is_nodes() {
+    let args = ["--experimental-stream-iter", "--no-warnings", "tests/fixtures/zlib_iter.cjs"];
+    let output = vela().args(args).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/zlib_iter.txt"), "{output:?}");
+}
+
+/// `pull`, `pullSync` and `writer` of a FileHandle. The expected output is Node's.
+#[test]
+fn iterable_file_handles_are_nodes() {
+    let args = ["--experimental-stream-iter", "--no-warnings", "tests/fixtures/file_handle_iter.cjs"];
+    let output = vela().args(args).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/file_handle_iter.txt"), "{output:?}");
+}
+
+/// Without the flag there is no such built-in: Node's errors, for what the compiler links and
+/// for what is found when it runs.
+#[test]
+fn iterable_streams_need_their_flag() {
+    let source = r#"
+        const { builtinModules, isBuiltin } = require('module');
+        const code = (run) => { try { return typeof run(); } catch (error) { return error.code; } };
+        console.log(code(() => require('stream/iter')), code(() => require('node:stream/iter')));
+        console.log(['stream/iter', 'node:stream/iter', 'node:zlib/iter', 'node:nope'].map((id) => code(() => require(id))).join(' '));
+        console.log(process.getBuiltinModule('stream/iter'), builtinModules.includes('stream/iter'), isBuiltin('node:stream/iter'));
+        console.log(process.getBuiltinModule('zlib/iter'), builtinModules.includes('zlib/iter'), isBuiltin('node:zlib/iter'));
+        const shown = (error) => console.log(error.code, error.message.split(' imported')[0]);
+        const imports = () => import('stream/iter').catch(shown).then(() => import('node:stream/iter')).catch(shown);
+        require('fs/promises').open(process.execPath).then((handle) => { console.log(handle.pull, handle.pullSync, handle.writer); return handle.close(); }).then(imports);
+    "#;
+    let expected = "MODULE_NOT_FOUND ERR_UNKNOWN_BUILTIN_MODULE\n\
+        MODULE_NOT_FOUND ERR_UNKNOWN_BUILTIN_MODULE ERR_UNKNOWN_BUILTIN_MODULE ERR_UNKNOWN_BUILTIN_MODULE\n\
+        undefined false false\n\
+        undefined false false\n\
+        undefined undefined undefined\n\
+        ERR_MODULE_NOT_FOUND Cannot find package 'stream'\n\
+        ERR_UNKNOWN_BUILTIN_MODULE No such built-in module: node:stream/iter\n";
+    for flags in [&[][..], &["--experimental-stream-iter", "--no-experimental-stream-iter"]] {
+        let output = vela().args(flags).args(["-e", source]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{output:?}");
+    }
+    let output = vela().args(["-e", "require('stream/iter').text('on').then(console.log)"]).env("NODE_OPTIONS", "--experimental-stream-iter").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "on\n", "{output:?}");
+}
+
 /// `createMac` and `getMacs`, with published CMAC, Poly1305 and SipHash vectors. The expected
 /// output is Node's.
 #[test]

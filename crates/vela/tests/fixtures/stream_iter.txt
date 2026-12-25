@@ -1,0 +1,61 @@
+# module
+Stream,toStreamable,toAsyncStreamable,broadcastProtocol,shareProtocol,shareSyncProtocol,drainableProtocol,push,duplex,from,fromSync,pull,pullSync,pipeTo,pipeToSync,bytes,text,arrayBuffer,array,dump,bytesSync,textSync,arrayBufferSync,arraySync,dumpSync,merge,broadcast,Broadcast,share,shareSync,Share,SyncShare,tap,tapSync,ondrain,fromReadable,fromWritable,toReadable,toReadableSync,toWritable
+true 31 true
+[ 'stream/iter' ] true true
+true true
+# sources
+[[1],[2,3],[2],[10]]
+607
+xyzz ArrayBuffer { [Uint8Contents]: <66 6f 75 72>, [byteLength]: 4 }
+TypeError ERR_INVALID_ARG_TYPE The "input" argument must be a non-null value. Received null | TypeError ERR_INVALID_ARG_TYPE The "input" argument must be a non-null value. Received null
+TypeError ERR_INVALID_ARG_TYPE The "input" argument must be of type string or an instance of ArrayBuffer, ArrayBufferView, or Iterable or an toStreamable. Received type number (5) | TypeError ERR_INVALID_ARG_TYPE The "input" argument must be of type string or an instance of ArrayBuffer, ArrayBufferView, Iterable, or AsyncIterable or one of toStreamable or toAsyncStreamable. Received type number (5)
+TypeError ERR_INVALID_ARG_TYPE The "input" argument must be of type string or an instance of ArrayBuffer, ArrayBufferView, or Iterable or an toStreamable. Received an instance of Object | TypeError ERR_INVALID_ARG_TYPE The "input" argument must be of type string or an instance of ArrayBuffer, ArrayBufferView, Iterable, or AsyncIterable or one of toStreamable or toAsyncStreamable. Received an instance of Object
+TypeError ERR_INVALID_ARG_TYPE The "input" argument must be a synchronous input, not a promise. Received an instance of Promise | TypeError ERR_INVALID_ARG_TYPE The "input" argument must be of type string or an instance of ArrayBuffer, ArrayBufferView, Iterable, or AsyncIterable or one of toStreamable or toAsyncStreamable. Received an instance of Promise
+TypeError ERR_INVALID_ARG_TYPE The "value" argument must be of type string or an instance of ArrayBuffer, ArrayBufferView, Iterable, or AsyncIterable or one of toStreamable or toAsyncStreamable. Received type number (1)
+# transforms
+ABend false
+ABflushed
+TypeError ERR_INVALID_ARG_TYPE The "transforms[1]" argument must be of type function or an Object with transform(). Received type number (5) TypeError ERR_INVALID_ARG_TYPE The "transforms[0]" argument must be of type function or an Object with transform(). Received an instance of Object
+TypeError ERR_INVALID_ARG_TYPE The "result" argument must be of type string or an instance of Uint8Array, ArrayBuffer, ArrayBufferView, Array, Iterable, AsyncIterable, or Promise or null. Received type number (5)
+[ 1, 1, null ]
+why
+# push
+true true false false
+RangeError ERR_INVALID_STATE Invalid state: Backpressure violation: too many pending writes. Await each write() call to respect backpressure.
+1 undefined true true
+-1 1 true 6 null
+drop-oldest cc
+drop-newest aa
+RangeError undefined broken RangeError undefined broken
+TypeError ERR_INVALID_ARG_VALUE backpressure in options 'none' is not a valid enum value of type BackpressurePolicy. RangeError ERR_OUT_OF_RANGE The value of "options.budget" is out of range. It must be >= 1 && <= 9007199254740991. Received 0
+# consumers
+Uint8Array(3) [ 97, 98, 99 ] 2
+RangeError ERR_OUT_OF_RANGE The value of "totalBytes" is out of range. It must be <= 2. Received 3 RangeError ERR_OUT_OF_RANGE The value of "totalBytes" is out of range. It must be <= 1. Received 3
+RangeError ERR_INVALID_ARG_VALUE The property 'options.encoding' is invalid. Received 'nope' TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding utf-8
+hi
+a0a1b0b1 thrown
+# pipes
+5 [ 'write 3', 'writev 2', 'end' ]
+3 [ 'write 3' ]
+reason [ 'write 1', 'fail reason' ]
+3 RangeError ERR_OUT_OF_RANGE The value of "write" is out of range. It must be within byte budget. Received 'budget exhausted' [ 1, 2, 3 ]
+TypeError ERR_INVALID_ARG_VALUE The argument 'args' pipeTo requires a writer argument. Received [] TypeError ERR_INVALID_ARG_VALUE The argument 'args' pipeTo requires a writer argument. Received [ {} ]
+# many
+2
+13 [ 'one two three', 'ONE TWO THREE' ] 0
+xy
+gone false
+[ 's1 s2', 'S1 S2' ] u
+t1 t2 t1 t2 TypeError ERR_INVALID_ARG_VALUE The property 'options.backpressure' unbounded is not supported by shareSync(). Received 'unbounded'
+# duplex
+PING undefined undefined
+# classic
+ab
+via from
+true true false
+5 [ 'abc', 'd', 'e' ]
+[ 'r1r2' ] [ 's1s2' ]
+through a Writable
+Error ERR_OPERATION_FAILED Operation failed: Non-Error value Error ERR_FALSY_VALUE_REJECTION Promise was rejected with falsy value
+TypeError ERR_INVALID_ARG_TYPE The "writable" argument must be an instance of Writable. Received an instance of Object TypeError ERR_INVALID_ARG_TYPE The "readable" argument must be an instance of Readable. Received an instance of Object TypeError ERR_INVALID_ARG_TYPE The "writer" argument must be an instance of Writer. Received an instance of Object TypeError ERR_INVALID_ARG_TYPE The "source" argument must be an instance of AsyncIterable. Received type string ('a')
+Error ERR_INVALID_STATE Invalid state: Cannot create a stream/iter Writer from an object-mode Writable TypeError ERR_INVALID_ARG_VALUE The property 'options.backpressure' drop-oldest is not supported for classic stream.Writable. Received 'drop-oldest'

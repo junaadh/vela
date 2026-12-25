@@ -68,6 +68,7 @@ fn main() {
          const key = id.startsWith('node:') ? id.slice(5) : id; \
          if (key === id && BuiltinModule.getSchemeOnlyModuleNames().includes(id)) return undefined; \
          if (key.startsWith('internal/') && !getOptionValue('--expose-internals')) return undefined; \
+         if (BuiltinModule.isWithheld(key)) return undefined; \
          const mod = builtinLoaders[key]?.(); \
          return mod?.['module.exports'] ?? mod; });",
     );

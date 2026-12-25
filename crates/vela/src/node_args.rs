@@ -125,6 +125,7 @@ switches! {
     pending_deprecation, no_pending_deprecation, "pending-deprecation", "Enable pending deprecation warnings.", false;
     expose_gc, no_expose_gc, "expose-gc", "Expose the garbage collector as gc().", false;
     expose_internals, no_expose_internals, "expose-internals", "Allow imports of internal Node modules.", false;
+    experimental_stream_iter, no_experimental_stream_iter, "experimental-stream-iter", "Enable the iterable streams API.", false;
     experimental_websocket, no_experimental_websocket, "experimental-websocket", "Provide the WebSocket global.", true;
     experimental_webstorage, no_experimental_webstorage, "experimental-webstorage", "Provide the Web Storage globals.", true;
     force_node_api_uncaught_exceptions_policy, no_force_node_api_uncaught_exceptions_policy, "force-node-api-uncaught-exceptions-policy", "Report what thread-safe functions of addons throw as uncaught.", false;

@@ -2,9 +2,9 @@
 // The code is Node's; Vela's changes are types, ES module imports and exports, and
 // Vela's `internalBinding('fs')` (vela/fs_binding.ts). Left out: Node 26's VFS
 // hooks (`vfsState.handlers`, always null without `--experimental-vfs`), the permission
-// model branches (`permission.isEnabled()` is always false in Vela), worker transfer
-// hooks (`internal/worker/js_transferable`), and `--experimental-stream-iter` (disabled
-// by default). Recursive readdir walks directory by directory, as in lib/fs.ts.
+// model branches (`permission.isEnabled()` is always false in Vela), and worker
+// transfer hooks (`internal/worker/js_transferable`). What FileHandle has with
+// `--experimental-stream-iter` is in `internal/fs/iter`. Recursive readdir walks directory by directory, as in lib/fs.ts.
 
 import binding, { type FileHandle as FileHandleBinding } from 'vela:node/fs_binding';
 import { Buffer } from 'node:buffer';
@@ -63,7 +63,10 @@ import type {
   TimeLike,
   ValidatedPath,
 } from 'node:internal/fs/utils';
+import type { FileWriter, FileWriterOptions } from 'node:internal/fs/iter';
+import { getOptionValue } from 'node:internal/options';
 import { DOMException } from 'node:internal/per_context/domexception';
+import type { AsyncBatches, SyncBatches } from 'node:internal/streams/iter/types';
 import { isIterable } from 'node:internal/streams/utils';
 import {
   getLazy,
@@ -358,6 +361,10 @@ class FileHandle extends EventEmitter {
   declare [kCloseResolve]: (() => void) | undefined;
   declare [kCloseReject]: ((reason?: unknown) => void) | undefined;
   declare [kLocked]: boolean | undefined;
+  // Only with `--experimental-stream-iter`.
+  declare pull?: (...args: unknown[]) => AsyncBatches;
+  declare pullSync?: (...args: unknown[]) => SyncBatches;
+  declare writer?: (options?: FileWriterOptions) => FileWriter;
 
   static isFileHandle(value: unknown): value is FileHandle {
     return value != null && typeof value === 'object' && #brandCheck in value;
@@ -622,6 +629,24 @@ class FileHandle extends EventEmitter {
       );
     }
   }
+}
+
+/** What `internal/fs/iter` needs of this module. */
+export interface HandleParts {
+  readonly handleErrorFromBinding: (error: unknown) => Promise<never>;
+  readonly kClosePromise: typeof kClosePromise;
+  readonly kCloseSync: typeof kCloseSync;
+  readonly kFd: typeof kFd;
+  readonly kLocked: typeof kLocked;
+  readonly kRef: typeof kRef;
+  readonly kUnref: typeof kUnref;
+}
+
+if (getOptionValue('--experimental-stream-iter')) {
+  const { addIterableMethods } = require('node:internal/fs/iter') as typeof import('node:internal/fs/iter');
+  addIterableMethods(FileHandle, {
+    handleErrorFromBinding, kClosePromise, kCloseSync, kFd, kLocked, kRef, kUnref,
+  });
 }
 
 async function handleFdClose<T>(

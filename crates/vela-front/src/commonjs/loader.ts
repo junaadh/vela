@@ -266,6 +266,8 @@ function resolveRequest(request: string, parent?: Module | null, options?: { pat
 function loadFile(request: string, parent: Module | null | undefined, isMain: boolean): unknown {
   const builtin = host?.builtin(request);
   if (builtin !== undefined) return builtin;
+  // `require.resolve` of one says only that it is not found.
+  if (request.startsWith("node:")) failed("ERR_UNKNOWN_BUILTIN_MODULE", "No such built-in module: " + request, false);
   const filename = Module._resolveFilename(request, parent, isMain);
   // Resolved by the program's own `_resolveFilename`, it may be a built-in after all.
   return host?.builtin(filename) ?? loadOnce(filename, parent, isMain, (module) => module.load(filename));

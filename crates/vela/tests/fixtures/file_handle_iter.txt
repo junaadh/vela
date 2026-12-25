@@ -1,0 +1,49 @@
+# shape
+pull 0 {"writable":true,"enumerable":true,"configurable":true}
+pullSync 0 {"writable":true,"enumerable":true,"configurable":true}
+writer 0 {"writable":true,"enumerable":true,"configurable":true}
+write,writev,writeSync,writevSync,end,endSync,fail null
+# pull
+abcdefghij CDEFG
+4,4,2 4,2
+abc DEF ghij 
+object | object
+RangeError ERR_OUT_OF_RANGE undefined The value of "options.start" is out of range. It must be >= 0 && <= 9007199254740991. Received -2 | RangeError ERR_OUT_OF_RANGE undefined The value of "options.start" is out of range. It must be >= 0 && <= 9007199254740991. Received -2
+RangeError ERR_OUT_OF_RANGE undefined The value of "options.start" is out of range. It must be an integer. Received 1.5 | RangeError ERR_OUT_OF_RANGE undefined The value of "options.start" is out of range. It must be an integer. Received 1.5
+RangeError ERR_OUT_OF_RANGE undefined The value of "options.limit" is out of range. It must be >= 1 && <= 9007199254740991. Received 0 | RangeError ERR_OUT_OF_RANGE undefined The value of "options.limit" is out of range. It must be >= 1 && <= 9007199254740991. Received 0
+RangeError ERR_OUT_OF_RANGE undefined The value of "options.chunkSize" is out of range. It must be >= 1 && <= 9007199254740991. Received 0 | RangeError ERR_OUT_OF_RANGE undefined The value of "options.chunkSize" is out of range. It must be >= 1 && <= 9007199254740991. Received 0
+TypeError ERR_INVALID_ARG_TYPE undefined The "options.autoClose" property must be of type boolean. Received type number (1) | TypeError ERR_INVALID_ARG_TYPE undefined The "options.autoClose" property must be of type boolean. Received type number (1)
+TypeError ERR_INVALID_ARG_TYPE undefined The "options.signal" property must be an instance of AbortSignal. Received type number (1) | object
+object | object
+stop [ 'abc' ]
+abcdefghij -1 Error ERR_INVALID_STATE undefined Invalid state: The FileHandle is closed
+# locks
+Error ERR_INVALID_STATE undefined Invalid state: The FileHandle is locked
+Error ERR_INVALID_STATE undefined Invalid state: The FileHandle is locked
+Error ERR_INVALID_STATE undefined Invalid state: The FileHandle is locked
+Error ERR_INVALID_STATE undefined Invalid state: The FileHandle is locked
+Error ERR_INVALID_STATE undefined Invalid state: The FileHandle is locked { done: true, value: undefined } { done: true, value: undefined }
+abcdefghij
+Error ERR_INVALID_STATE undefined Invalid state: The FileHandle is closed
+Error ERR_INVALID_STATE undefined Invalid state: The FileHandle is closed
+Error ERR_INVALID_STATE undefined Invalid state: The FileHandle is closed
+Error ERR_INVALID_STATE undefined Invalid state: The FileHandle is closed
+# writer
+false -1
+[ undefined, undefined, undefined ] true true 33 33 33
+TypeError ERR_INVALID_STATE undefined Invalid state: The writer is closed false
+one two three four five six seven
+true false RangeError ERR_OUT_OF_RANGE undefined The value of "write" is out of range. It must be <= 3 bytes. Received 5 undefined false 6
+one TWO...ree four five six seven
+RangeError ERR_OUT_OF_RANGE undefined The value of "options.start" is out of range. It must be >= 0 && <= 9007199254740991. Received -2
+RangeError ERR_OUT_OF_RANGE undefined The value of "options.limit" is out of range. It must be >= 1 && <= 9007199254740991. Received 0
+RangeError ERR_OUT_OF_RANGE undefined The value of "options.chunkSize" is out of range. It must be >= 1 && <= 9007199254740991. Received 0
+TypeError ERR_INVALID_ARG_TYPE undefined The "options.autoClose" property must be of type boolean. Received type number (1)
+TypeError ERR_INVALID_ARG_TYPE undefined The "options" argument must be of type object. Received null
+TypeError ERR_INVALID_STATE undefined Invalid state: The writer is closing false 0 -1
+Error undefined undefined given up Error undefined undefined given up Error undefined undefined given up -1
+false false Error EBADF write EBADF: bad file descriptor, write Error EBADF write EBADF: bad file descriptor, write
+early Error EBADF write EBADF: bad file descriptor, write TypeError ERR_INVALID_ARG_TYPE undefined chunks cannot be converted to sequence.
+# pipes
+300000 -1 -1 true
+300000 -1 300000

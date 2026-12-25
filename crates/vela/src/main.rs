@@ -616,6 +616,8 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     };
     #[cfg(feature = "node")]
     let expose_internals = direct.runtime.flags.expose_internals.is_some();
+    #[cfg(feature = "node")]
+    let stream_iter = direct.runtime.flags.experimental_stream_iter.is_some();
     // Node's SelectLoadMode: `-i` without a script starts Node's REPL, after which the
     // `-e` source, if any, runs. The bootstrap starts it when told `--interactive`.
     #[cfg(feature = "node")]
@@ -741,6 +743,8 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         conditions,
         #[cfg(feature = "node")]
         expose_internals,
+        #[cfg(feature = "node")]
+        stream_iter,
         no_addons,
         preserve_symlinks,
         preserve_symlinks_main,
@@ -859,6 +863,8 @@ fn run(
 ) -> Result<i32, Error> {
     #[cfg(feature = "node")]
     let mut expose_internals = false;
+    #[cfg(feature = "node")]
+    let mut stream_iter = false;
     let mut heap_size = None;
     let mut preloads = (Vec::new(), Vec::new());
     let (compile, action) = match command {
@@ -885,6 +891,7 @@ fn run(
                     return Ok(9);
                 }
                 expose_internals = runtime.flags.expose_internals.is_some();
+                stream_iter = runtime.flags.experimental_stream_iter.is_some();
                 vela_node::set_node_flags(runtime.values());
                 vela_node::set_exec_argv(run_exec_argv(invocation), None);
             }
@@ -935,6 +942,8 @@ fn run(
         no_addons: compile.loader.no_addons,
         #[cfg(feature = "node")]
         expose_internals,
+        #[cfg(feature = "node")]
+        stream_iter,
         preserve_symlinks: compile.loader.preserve_symlinks,
         preserve_symlinks_main: compile.loader.preserve_symlinks_main,
         ..Default::default()
