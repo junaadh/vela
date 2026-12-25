@@ -1627,6 +1627,15 @@ impl Heap {
         self.captured.data.get(start as usize..start as usize + len)
     }
 
+    /// What a call of `target` gives when that is only to read a captured variable that is set.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn returned(&self, target: targets::Target) -> Option<Val> {
+        let at = u32::from(target.returns).checked_sub(1)?;
+        let &cell = self.captured.data.get((target.caps_start + at) as usize)?;
+        self.cells.get(cell).copied().filter(|&value| value != Val::UNINIT)
+    }
+
     /// The cells a closure captured.
     pub(crate) fn captures(&self, rec: ClosureRec) -> Option<&[u32]> {
         let start = rec.caps_start as usize;

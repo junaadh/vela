@@ -2,9 +2,11 @@
 //! function of this program and its main realm, not a built-in with a way of its own, and
 //! takes its arguments as they come was found out once.
 
+use std::cell::Cell;
+
 use super::ClosureRec;
 use super::direct::Leaf;
-use crate::load::FuncInfo;
+use crate::load::{FuncInfo, Insn};
 use crate::value::Val;
 
 /// How to enter a function. 32 bytes, half a cache line.
@@ -18,7 +20,10 @@ pub(crate) struct Target {
     /// Where its captured cells are in `Heap::captured`.
     pub caps_start: u32,
     pub caps_len: u16,
-    pub params: u16,
+    pub params: u8,
+    /// One more than which captured variable the function returns, when it does nothing else:
+    /// the call reads it itself ([Self::returned]). 0 for the rest.
+    pub returns: u8,
     /// See [FuncInfo::cleared].
     pub cleared: u16,
     pub frame: u16,
@@ -28,16 +33,26 @@ const _: () = assert!(size_of::<Target>() == 32);
 
 impl Target {
     /// No call has this callee: a variable not set yet is an error to read.
-    const NONE: Target = Target { callee: Val::UNINIT, identity: 0, entry: 0, caps_start: 0, caps_len: 0, params: 0, cleared: 0, frame: 0 };
+    const NONE: Target = Target { callee: Val::UNINIT, identity: 0, entry: 0, caps_start: 0, caps_len: 0, params: 0, returns: 0, cleared: 0, frame: 0 };
 
     /// How to enter `callee`, the function `info` with what `rec` captured. `None` when a
     /// call has more to do: a rest parameter allocates, code left for later is made; or
-    /// when it does not fit here.
+    /// when it does not fit here; or when `code`, the program's, has not read it yet, so that
+    /// nothing is known of what it does.
     #[inline(always)]
-    pub(crate) fn new(callee: Val, info: FuncInfo, rec: Option<ClosureRec>) -> Option<Target> {
+    pub(crate) fn new(callee: Val, info: FuncInfo, rec: Option<ClosureRec>, code: &[Cell<Insn>]) -> Option<Target> {
         if info.rest || info.entry == FuncInfo::LATER {
             return None;
         }
+        let body = code.get(info.entry as usize..)?;
+        let returns = match body.first()?.get().plain() {
+            Insn::Undecoded {} => return None,
+            Insn::GetCell { dst, slot } if matches!(body.get(1)?.get(), Insn::Return { src } if src == dst) => {
+                // The captured cells are the first locals, after the parameters.
+                u32::from(slot).checked_sub(info.params).filter(|&at| at < info.captures).map_or(0, |at| u8::try_from(at + 1).unwrap_or(0))
+            }
+            _ => 0,
+        };
         let small = |n: u32| u16::try_from(n).ok();
         let (identity, caps_start, caps_len) = rec.map_or((0, 0, 0), |rec| (rec.identity, rec.caps_start, rec.caps_len));
         Some(Target {
@@ -46,7 +61,8 @@ impl Target {
             entry: info.entry,
             caps_start,
             caps_len: small(caps_len)?,
-            params: small(info.params)?,
+            params: u8::try_from(info.params).ok()?,
+            returns,
             cleared: small(info.cleared)?,
             frame: small(info.frame)?,
         })

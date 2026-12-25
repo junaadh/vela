@@ -162,6 +162,13 @@ fn calls_find_what_changed_since() {
     fixture_agrees("calls_remembered", include_str!("fixtures/calls_remembered.txt"));
 }
 
+/// Functions that only return a captured variable, which their calls answer without entering
+/// them. The expected output is Node's.
+#[test]
+fn functions_that_return_a_captured_variable() {
+    fixture_agrees("returns_captured", include_str!("fixtures/returns_captured.txt"));
+}
+
 /// Captured variables read in pairs and counted up, of every kind of value and before they are
 /// set up. The expected output is Node's.
 #[test]

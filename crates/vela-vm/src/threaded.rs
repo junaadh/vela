@@ -241,7 +241,7 @@ fn enter_with(
         return None;
     }
     let local = cx.program.is_local_func(func)?;
-    let target = Target::new(callee, cx.program.funcs.get(local as usize)?.get(), captures)?;
+    let target = Target::new(callee, cx.program.funcs.get(local as usize)?.get(), captures, &cx.program.code)?;
     cx.vm.heap.targets.remember(target);
     enter_target(cx, target, argv, ret_pc, dst)
 }
@@ -258,7 +258,7 @@ fn target_of(cx: &mut Cx<'_>, callee: Val) -> Option<Target> {
         return None;
     }
     let local = cx.program.is_local_func(func)?;
-    let target = Target::new(callee, cx.program.funcs.get(local as usize)?.get(), captures)?;
+    let target = Target::new(callee, cx.program.funcs.get(local as usize)?.get(), captures, &cx.program.code)?;
     cx.vm.heap.targets.remember(target);
     Some(target)
 }
@@ -707,6 +707,17 @@ macro_rules! handler {
                     next!(entry)
                 }};
             }
+            // Answers a call of `$d known` that only returns a captured variable, without a
+            // frame. One not set yet is the function's own error: it is entered.
+            macro_rules! answered {
+                ($d known:expr, $d dst:expr) => {
+                    if let Some(value) = $cx.vm.heap.returned($d known) {
+                        let dst: u32 = $d dst;
+                        w!(dst, value);
+                        next!($pc + 1)
+                    }
+                };
+            }
             // Enters `$d callee` on `$d this` with the caller's slots `$d argv`, a step spent for
             // it, when it was called lately. `$d declined` does it when there is no room.
             macro_rules! enter_known {
@@ -714,6 +725,7 @@ macro_rules! handler {
                     if $cx.vm.current_realm == Val::UNDEFINED
                         && let Some(known) = $cx.vm.heap.targets.find($d callee)
                     {
+                        answered!(known, $d dst);
                         let this = $d this;
                         let Some(entry) = enter_target($cx, known, $d argv, $pc + 1, $d dst) else { slow!($d declined) };
                         $cx.vm.this_arg = this;
@@ -729,6 +741,7 @@ macro_rules! handler {
                         && let Some(known) = $cx.vm.heap.targets.find($d callee)
                     {
                         spend!();
+                        answered!(known, $d dst.into());
                         let (this, program) = ($d this, $cx.program);
                         if let Some(argv) = arguments(program, $d args)
                             && let Some(entry) = enter_target($cx, known, argv, $pc + 1, $d dst.into())
