@@ -14,6 +14,34 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 /// About what waking a thread takes, there and back.
 const LOOKOUT: Duration = Duration::from_micros(20);
 
+/// Whether a thread out of work is to look out for more a moment before it sleeps. That pays
+/// for a program that makes one call right after another; one that works longer than
+/// [LOOKOUT] between its calls would have a processor spin for each. So every lookout in vain
+/// doubles how many are left out before the next, and one that saw work starts over.
+#[derive(Default)]
+struct Lookout {
+    /// How many were in vain since the last that saw work.
+    vain: u32,
+    /// How many to leave out still.
+    skip: u32,
+}
+
+impl Lookout {
+    /// The most left out in a row is two to this power: that often it is tried again.
+    const MOST: u32 = 6;
+
+    fn due(&mut self) -> bool {
+        let due = self.skip == 0;
+        self.skip = self.skip.saturating_sub(1);
+        due
+    }
+
+    fn ended(&mut self, saw: bool) {
+        self.vain = if saw { 0 } else { (self.vain + 1).min(Self::MOST) };
+        self.skip = if saw { 0 } else { 1 << self.vain };
+    }
+}
+
 /// Which threads a [Work] runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Threads {
@@ -109,6 +137,7 @@ struct Queue {
     /// A thread is on its way to the queue. It calls the next one if it leaves work there, so
     /// that a flood of short work does not wake a thread for each piece only to find it done.
     coming: bool,
+    lookout: Lookout,
     closed: bool,
 }
 
@@ -193,7 +222,7 @@ impl Shared {
             }
             // One thread at a time looks out a moment before it sleeps: a program that waits for
             // one call and makes the next need not wake it.
-            if !looked && !queue.coming {
+            if !looked && !queue.coming && queue.lookout.due() {
                 queue.coming = true;
                 let seen = self.submitted.load(Ordering::Acquire);
                 drop(queue);
@@ -201,7 +230,9 @@ impl Shared {
                 while self.submitted.load(Ordering::Acquire) == seen && Instant::now() < until {
                     std::hint::spin_loop();
                 }
+                let saw = self.submitted.load(Ordering::Acquire) != seen;
                 queue = self.queue.lock().unwrap();
+                queue.lookout.ended(saw);
                 (came, looked) = (true, true);
                 continue;
             }
@@ -238,5 +269,24 @@ impl Drop for Pool {
         for thread in idle {
             thread.unpark();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How many of `calls` looks for work are made, when each `sees` work or not.
+    fn looks(lookout: &mut Lookout, calls: usize, sees: bool) -> usize {
+        (0..calls).filter(|_| lookout.due().then(|| lookout.ended(sees)).is_some()).count()
+    }
+
+    #[test]
+    fn lookouts_in_vain_become_rare() {
+        let mut lookout = Lookout::default();
+        assert_eq!(looks(&mut lookout, 1000, true), 1000);
+        assert!(looks(&mut lookout, 1000, false) < 25);
+        // Work soon after another is noticed again, then looked out for each time.
+        assert!(looks(&mut lookout, 1000, true) > 900);
     }
 }
