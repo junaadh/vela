@@ -2880,6 +2880,12 @@ fn frames_under_jobs_are_nodes() {
     fixture_agrees("job_frames", include_str!("fixtures/job_frames.txt"));
 }
 
+/// What a `delete` that fails says, and where. The expected output is Node's.
+#[test]
+fn failed_deletes_are_nodes() {
+    fixture_agrees("delete_failures", include_str!("fixtures/delete_failures.txt"));
+}
+
 /// `push` and `pop` of arrays that refuse. The expected output is Node's.
 #[test]
 fn refused_pushes_and_pops_are_nodes() {

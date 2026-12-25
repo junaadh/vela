@@ -465,15 +465,26 @@ function deleteKey(value: unknown, key: PropertyKey, strict = false): boolean {
   return true;
 }
 
+// The key of a `delete`, which only an object's property is worked out for.
+const deletedKey = (value: unknown, key: unknown): PropertyKey => {
+  if (value === undefined || value === null) throw new TypeError("Cannot convert undefined or null to object");
+  return toPropertyKey(key);
+};
+
 const deleteStrict = (value: unknown, key: unknown): boolean => {
   if (typeof key === "string" && __vela_native("deletePlain", value, key)) return true;
-  return deleteKey(value, toPropertyKey(key), true);
+  return deleteKey(value, deletedKey(value, key), true);
 };
 
 /** Sloppy code's `delete`: `false` for what cannot be deleted. */
 const deleteSloppy = (value: unknown, key: unknown): boolean => {
   if (typeof key === "string" && __vela_native("deletePlain", value, key)) return true;
-  return deleteKey(value, toPropertyKey(key));
+  return deleteKey(value, deletedKey(value, key));
+};
+
+/** `delete super.x` */
+const deleteSuper = (): never => {
+  throw new ReferenceError("Unsupported reference to 'super'");
 };
 
 function allOwnKeys(value: unknown): (string | symbol)[] {

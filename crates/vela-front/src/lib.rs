@@ -1948,6 +1948,7 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%name_by_key", "nameByKeyGlobal"),
     ("%delete_strict", "deleteStrict"),
     ("%delete_sloppy", "deleteSloppy"),
+    ("%delete_super", "deleteSuper"),
     ("%delete_name", "deleteName"),
     ("%sloppy_this", "sloppyThis"),
     ("%script_declare", "declareScript"),
@@ -7134,6 +7135,8 @@ struct Builder<'a> {
     /// The names the statements around read before anything else, and where each is said to
     /// be read: at its statement's start (see [first_name]).
     first_names: Vec<(BytePos, Loc)>,
+    /// Where the statement being lowered starts: the place of what has none of its own.
+    started: Loc,
     /// Local writes lowered so far; numbers the resume points.
     sites: usize,
     /// Generic copy: resume points by write site.
@@ -7570,6 +7573,7 @@ impl<'a> Builder<'a> {
             completion_slot: None,
             nested_completion: None,
             first_names: Vec::new(),
+            started: Loc::default(),
             locals: 0,
             captures: 0,
             children: vec![],
@@ -8664,6 +8668,7 @@ impl<'a> Builder<'a> {
             let undefined = self.emit(Op::Undefined);
             self.emit(Op::LocalSet(slot, undefined));
         }
+        self.started = self.loc;
         let around = self.first_names.len();
         match statement {
             ast::Stmt::Expr(ast::ExprStmt { expr, .. })
@@ -8697,6 +8702,7 @@ impl<'a> Builder<'a> {
 
     /// Notes that `expression` is evaluated first in what starts at `start`.
     fn starts_with(&mut self, start: Span, expression: &ast::Expr) {
+        self.started = self.context.source.locate(start).unwrap_or(self.started);
         if let Some(name) = first_name(expression)
             && name.lo > start.lo
             && let Some(loc) = self.context.source.locate(start.with_hi(name.hi))
@@ -8708,6 +8714,34 @@ impl<'a> Builder<'a> {
     /// Where `name` is said to be read when it is the first thing a statement does.
     fn first_place(&self, name: &ast::Ident) -> Option<Loc> {
         self.first_names.iter().rev().find(|(first, _)| *first == name.span.lo).map(|(_, loc)| *loc)
+    }
+
+    /// The last place V8 notes while it evaluates `expression`, which is that of what comes
+    /// next when that has none of its own: `delete` of the value's property, a `yield*` of it.
+    /// `None` when it notes none.
+    fn last_place(&self, expression: &ast::Expr) -> Option<Loc> {
+        let source = &self.context.source;
+        match expression {
+            ast::Expr::Ident(name) if name.sym == *"undefined" => None,
+            ast::Expr::Ident(name) => self.first_place(name).or_else(|| source.locate(name.span)),
+            ast::Expr::Paren(inner) => self.last_place(&inner.expr),
+            ast::Expr::TsAs(inner) => self.last_place(&inner.expr),
+            ast::Expr::TsNonNull(inner) => self.last_place(&inner.expr),
+            ast::Expr::TsSatisfies(inner) => self.last_place(&inner.expr),
+            ast::Expr::Seq(sequence) => self.last_place(sequence.exprs.last()?),
+            ast::Expr::Tpl(template) => template.exprs.iter().rev().find_map(|part| self.last_place(part)),
+            ast::Expr::Cond(choice) => self.last_place(&choice.alt).or_else(|| self.last_place(&choice.cons)),
+            ast::Expr::Bin(binary) if matches!(binary.op, ast::BinaryOp::LogicalAnd | ast::BinaryOp::LogicalOr | ast::BinaryOp::NullishCoalescing) => {
+                self.last_place(&binary.right).or_else(|| self.last_place(&binary.left))
+            }
+            // V8 works these out itself.
+            ast::Expr::Bin(binary) if binary.left.is_lit() && binary.right.is_lit() => None,
+            ast::Expr::Update(update) if update.prefix => source.position(&update.arg),
+            ast::Expr::Update(update) => source.operator_after(update.arg.span()),
+            ast::Expr::Unary(unary) if matches!(unary.op, ast::UnaryOp::Bang | ast::UnaryOp::TypeOf | ast::UnaryOp::Void) => self.last_place(&unary.arg),
+            ast::Expr::Lit(_) | ast::Expr::This(_) | ast::Expr::Fn(_) | ast::Expr::Arrow(_) | ast::Expr::Object(_) | ast::Expr::Array(_) => None,
+            _ => source.position(expression),
+        }
     }
 
     fn declarations_start(&mut self, declaration: &ast::VarDecl) {
@@ -9221,7 +9255,10 @@ impl<'a> Builder<'a> {
             ast::Expr::Paren(inner) => self.effect(&inner.expr)?,
             ast::Expr::Unary(unary) if matches!(unary.op, ast::UnaryOp::Bang | ast::UnaryOp::Void) => self.effect(&unary.arg)?,
             ast::Expr::Seq(sequence) => {
-                for expression in &sequence.exprs {
+                for (i, expression) in sequence.exprs.iter().enumerate() {
+                    if i > 0 {
+                        self.starts_with(expression.span(), expression);
+                    }
                     self.effect(expression)?;
                 }
             }
@@ -11635,6 +11672,7 @@ impl<'a> Builder<'a> {
                 Some(argument) => self.expr(argument)?.reg,
                 None => self.emit(Op::Undefined),
             };
+            self.loc = expression.arg.as_ref().and_then(|argument| self.last_place(argument)).unwrap_or(self.started);
             if self.async_generator() {
                 return self.async_yield_star(iterable);
             }
@@ -13287,7 +13325,7 @@ impl<'a> Builder<'a> {
             if chain.optional {
                 self.unless_nullish(object.reg, &mut nullish);
             }
-            let deleted = self.delete_member(object.reg, member, target)?;
+            let deleted = self.delete_member(object.reg, member)?;
             let join = self.block();
             let mut arms = vec![self.arm_end(kept, deleted, join)];
             self.follow(nullish);
@@ -13296,6 +13334,17 @@ impl<'a> Builder<'a> {
             return Ok(self.join(join, &arms));
         }
         let ast::Expr::Member(member) = target else {
+            // A `ReferenceError`, once the key is worked out.
+            if let ast::Expr::SuperProp(member) = target {
+                self.super_place(member)?;
+                let key_place = match &member.prop {
+                    ast::SuperProp::Computed(key) => self.last_place(&key.expr),
+                    ast::SuperProp::Ident(_) => None,
+                };
+                self.loc = key_place.unwrap_or(self.started);
+                let op = Op::CallValue { callee: self.read_hidden("%delete_super"), args: vec![] };
+                return Ok(self.value(op, Type::Value));
+            }
             if let ast::Expr::Ident(name) = target {
                 if !self.context.source.sloppy {
                     return Err(self.error(name, "deleting a variable is not allowed in strict mode"));
@@ -13317,11 +13366,11 @@ impl<'a> Builder<'a> {
             return Ok(self.value(Op::ConstBoolean(true), Type::Boolean));
         };
         let object = self.expr(&member.obj)?.reg;
-        self.delete_member(object, member, target)
+        self.delete_member(object, member)
     }
 
-    /// Deletes the property `member` names from `object`; `target` is all that was written.
-    fn delete_member(&mut self, object: Reg, member: &ast::MemberExpr, target: &ast::Expr) -> Result<ExprValue> {
+    /// Deletes the property `member` names from `object`.
+    fn delete_member(&mut self, object: Reg, member: &ast::MemberExpr) -> Result<ExprValue> {
         let key = match self.place_on(object, &member.prop)? {
             Place::Prop(_, name) => self.emit(Op::ConstString(name)),
             Place::Index(_, key) => key,
@@ -13329,7 +13378,8 @@ impl<'a> Builder<'a> {
             Place::Private(..) => return Err(self.error(member, "SyntaxError: Private fields can not be deleted")),
             Place::Super { .. } => unreachable!("delete is not a super property"),
         };
-        self.loc = self.context.source.position(target).unwrap_or(self.loc);
+        let key_place = member.prop.as_computed().and_then(|key| self.last_place(&key.expr));
+        self.loc = key_place.or_else(|| self.last_place(&member.obj)).unwrap_or(self.started);
         let op = Op::CallValue {
             callee: self.read_hidden(if self.meta.sloppy { "%delete_sloppy" } else { "%delete_strict" }),
             args: vec![object, key],
@@ -13835,8 +13885,14 @@ impl<'a> Builder<'a> {
             // `a, b`: evaluates both, the value is `b`.
             ast::Expr::Seq(sequence) => {
                 let (last, before) = sequence.exprs.split_last().expect("a sequence has at least one expression");
-                for expression in before {
+                for (i, expression) in before.iter().enumerate() {
+                    if i > 0 {
+                        self.starts_with(expression.span(), expression);
+                    }
                     self.effect(expression)?;
+                }
+                if !before.is_empty() {
+                    self.starts_with(last.span(), last);
                 }
                 self.inferred_name = inferred;
                 return self.expr(last);

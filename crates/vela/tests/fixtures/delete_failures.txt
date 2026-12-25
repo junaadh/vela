@@ -1,0 +1,129 @@
+object TypeError: Cannot delete property 'a' of #<Object> |     at delete_failures.cjs:15:30
+computed TypeError: Cannot delete property 'a' of #<Object> |     at delete_failures.cjs:16:48
+symbol TypeError: Cannot delete property 'Symbol(s)' of #<Object> |     at delete_failures.cjs:17:50
+number TypeError: Cannot delete property '5' of #<Object> |     at delete_failures.cjs:18:30
+space TypeError: Cannot delete property 'a b' of #<Object> |     at delete_failures.cjs:19:29
+array TypeError: Cannot delete property '0' of [object Array] |     at delete_failures.cjs:20:29
+array computed TypeError: Cannot delete property '1' of [object Array] |     at delete_failures.cjs:21:74
+length TypeError: Cannot delete property 'length' of [object Array] |     at delete_failures.cjs:22:23
+nested array TypeError: Cannot delete property '1' of [object Array] |     at delete_failures.cjs:23:36
+class instance TypeError: Cannot delete property 'a' of #<K> |     at delete_failures.cjs:24:38
+class TypeError: Cannot delete property 's' of class K { constructor() { this.a = 1; } static s = 1; } |     at delete_failures.cjs:25:29
+prototype TypeError: Cannot delete property 'prototype' of class K { constructor() { this.a = 1; } static s = 1; } |     at delete_failures.cjs:26:26
+subclass TypeError: Cannot delete property '0' of [object Array] |     at delete_failures.cjs:27:32
+function TypeError: Cannot delete property 'prototype' of function f(a) { return a; } |     at delete_failures.cjs:28:25
+function frozen TypeError: Cannot delete property 'name' of function g() {} |     at delete_failures.cjs:29:39
+arrow TypeError: Cannot delete property 'length' of () => 1 |     at delete_failures.cjs:30:29
+native TypeError: Cannot delete property 'name' of function () { [native code] } |     at delete_failures.cjs:31:30
+null proto TypeError: Cannot delete property 'a' of [object Object] |     at delete_failures.cjs:32:27
+tag TypeError: Cannot delete property 'a' of #<Object> |     at delete_failures.cjs:33:20
+toString TypeError: Cannot delete property 'a' of [object Object] |     at delete_failures.cjs:34:25
+throwing TypeError: Cannot delete property 'a' of [object Object] |     at delete_failures.cjs:35:25
+error TypeError: Cannot delete property 'a' of RangeError: bad |     at delete_failures.cjs:36:22
+date TypeError: Cannot delete property 'a' of [object Date] |     at delete_failures.cjs:37:28
+regexp TypeError: Cannot delete property 'lastIndex' of [object RegExp] |     at delete_failures.cjs:38:23
+map TypeError: Cannot delete property 'a' of #<Map> |     at delete_failures.cjs:39:27
+string TypeError: Cannot delete property '0' of [object String] |     at delete_failures.cjs:40:23
+string length TypeError: Cannot delete property 'length' of [object String] |     at delete_failures.cjs:41:30
+String TypeError: Cannot delete property '1' of [object String] |     at delete_failures.cjs:42:30
+Number TypeError: Cannot delete property 'a' of [object Number] |     at delete_failures.cjs:43:30
+typed TypeError: Cannot delete property '0' of [object Uint8Array] |     at delete_failures.cjs:44:29
+typed out true
+buffer TypeError: Cannot delete property '0' of [object Uint8Array] |     at delete_failures.cjs:46:37
+Math TypeError: Cannot delete property 'PI' of #<Object> |     at delete_failures.cjs:47:21
+Number.MAX TypeError: Cannot delete property 'MAX_VALUE' of function Number() { [native code] } |     at delete_failures.cjs:48:27
+global TypeError: Cannot delete property 'undefined' of #<Object> |     at delete_failures.cjs:49:23
+global NaN TypeError: Cannot delete property 'NaN' of #<Object> |     at delete_failures.cjs:50:27
+arguments TypeError: Cannot delete property '0' of #<Object> |     at delete_failures.cjs:51:55
+undefined TypeError: Cannot convert undefined or null to object |     at delete_failures.cjs:52:26
+null TypeError: Cannot convert undefined or null to object |     at delete_failures.cjs:53:62
+null computed TypeError: Cannot convert undefined or null to object |     at delete_failures.cjs:54:73
+optional true
+proxy false TypeError: 'deleteProperty' on proxy: trap returned falsish for property 'a' |     at delete_failures.cjs:56:35
+proxy true TypeError: 'deleteProperty' on proxy: trap returned truish for property 'a' which is non-configurable in the proxy target |     at delete_failures.cjs:57:34
+proxy sealed TypeError: 'deleteProperty' on proxy: trap returned truish for property 'a' but the proxy target is non-extensible |     at delete_failures.cjs:58:36
+proxy plain TypeError: Cannot delete property 'a' of #<Object> |     at delete_failures.cjs:59:35
+proxy array TypeError: Cannot delete property '0' of [object Array] |     at delete_failures.cjs:60:35
+proxy symbol TypeError: 'deleteProperty' on proxy: trap returned falsish for property 'Symbol(s)' |     at delete_failures.cjs:61:83
+proxy trap TypeError: '5' returned for property 'deleteProperty' of object '#<Object>' is not a function |     at delete_failures.cjs:62:34
+proxy revoked TypeError: Cannot perform 'deleteProperty' on a proxy that has been revoked |     at delete_failures.cjs:63:95
+Reflect [ false, false ]
+Reflect proxy TypeError: 'deleteProperty' on proxy: trap returned truish for property 'a' which is non-configurable in the proxy target |     at Reflect.deleteProperty (<anonymous>)
+super ReferenceError: Unsupported reference to 'super' |     at Object.m delete_failures.cjs:66:31
+key throws Error: key |     at Object.toString delete_failures.cjs:67:71
+null key order TypeError: Cannot convert undefined or null to object |     at delete_failures.cjs:69:43
+splice TypeError: Cannot assign to read only property '0' of object '[object Array]' |     at Array.splice (<anonymous>)
+shift TypeError: Cannot assign to read only property '0' of object '[object Array]' |     at Array.shift (<anonymous>)
+pop TypeError: Cannot delete property '2' of [object Array] |     at Array.pop (<anonymous>)
+sealed pop TypeError: Cannot delete property '2' of [object Array] |     at Array.pop (<anonymous>)
+t(() => @@delete fz.a);
+t(() => { @@delete fz.a; });
+t(() => { const o = fz; @@delete o.a; });
+t(() => { const o = fz, k = 'a'; delete o[@@k]; });
+t(() => { const o = fz; const x = @@delete o.a; });
+t(() => { const o = fz; @@sink = delete o.a; });
+t(() => { const o = fz; sink = 1 + delete @@o.a; });
+t(() => { const o = fz; id(delete @@o.a); });
+t(() => { id(delete @@fz.a); });
+t(() => { id(1, delete @@G.a); });
+t(() => { const o = fz; @@if (delete o.a) id(1); });
+t(() => { const o = fz; while (@@delete o.a) id(1); });
+t(() => { const o = fz; @@return !delete o.a; });
+t(() => { const o = fz; return id(1) && delete @@o.a; });
+t(() => { const o = fz; return id(1), @@delete o.a; });
+t(() => { const o = fz; return [1, delete @@o.a]; });
+t(() => { const o = fz; return { x: delete @@o.a }; });
+t(() => { const o = fz; for (const z of [delete @@o.a]); });
+t(() => { const o = fz; o.b, @@delete o.a; });
+t(() => { delete fz.@@b.c; });
+t(() => { delete fz.@@b[5]; });
+t(() => { delete fz@@['b'].c; });
+t(() => { delete fz.@@f().a; });
+t(() => { delete fz.f()@@.b.c; });
+t(() => { delete @@id(fz).a; });
+t(() => { @@delete (fz).a; });
+t(() => { delete (id(1), @@fz).a; });
+t(() => { delete (id(1) ? @@fz : 0).a; });
+t(() => { delete fz[@@K]; });
+t(() => { delete fz[@@id('a')]; });
+t(() => { @@delete fz['a' + '']; });
+t(() => { delete fz[K @@+ '']; });
+t(() => { @@delete fz[`a`]; });
+t(() => { delete fz[`${@@K}`]; });
+t(() => { delete fz.b[@@id('c')]; });
+t(() => { @@delete fz[2 + 3]; });
+t(() => { let i = 4; delete fz[++@@i]; });
+t(() => { let i = 5; delete fz[i@@++]; });
+t(() => { let i = 5; delete fz[@@i]; });
+t(() => { let i; delete fz[i @@= 'a']; });
+t(() => { @@delete fz?.a; });
+t(() => { delete fz@@?.b.c; });
+t(() => { delete fz.@@b?.c; });
+t(() => { delete fz?.[@@K]; });
+t(() => { delete fz@@?.b?.['c']; });
+t(() => { delete (fz@@?.b).c; });
+t(function () { @@delete this.a; }.bind(fz));
+t(function () { @@id(1, delete this.a); }.bind(fz));
+t(function () { delete this.@@b.c; }.bind(fz));
+t(() => { delete Object.@@freeze([1])[0]; });
+t(() => { delete @@new Proxy(fz, {}).a; });
+t(() => { @@throw delete fz.a; });
+t(() => { @@switch (delete fz.a) {} });
+t((a = delete @@fz.a) => {});
+.@@b
+t(() => { @@delete [1].length; });
+t(() => { @@id(2, delete [1].length); });
+t(() => { @@delete 'abc'.length; });
+t(() => { @@id(3, delete function () {}.prototype); });
+t(() => { @@delete null.a; });
+t(() => { const o = {}; delete o.@@x.y; });
+t(() => { const o = {}; delete o.x[@@K]; });
+t(() => { const o = {}; delete o.x[@@id(1)]; });
+false false false false
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+ReferenceError: Unsupported reference to 'super'
+Error: first
+module TypeError: Cannot delete property 'readFile' of [object Module] |     at delete_failures.cjs:74:56
+module none true
+module symbol TypeError: Cannot delete property 'Symbol(Symbol.toStringTag)' of [object Module] |     at delete_failures.cjs:74:170
