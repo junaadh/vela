@@ -1451,6 +1451,8 @@ pub struct Vm {
     main_program: Option<*const Program>,
     // Register offset of this invocation, including reentrant and runtime imports.
     entry_base: usize,
+    /// How many registers the collections since the last call from outside took for used.
+    unwritten: usize,
     // A resumed frame owned by a different program starts mid-function.
     resume_at: Option<(usize, usize)>,
     /// Next global function id for dynamically loaded programs.
@@ -2440,6 +2442,10 @@ impl Vm {
         self.handlers.clear();
         self.frames.clear();
         self.outer_depth = 0;
+        // Nothing runs, so nothing is in use. A frame has what calls before it left in the
+        // registers it has not written, which a collection takes for its own.
+        let unwritten = std::mem::take(&mut self.unwritten).min(self.regs.len());
+        self.regs[..unwritten].fill(Val::UNDEFINED);
         let argc = match args {
             Params::Values(values) => {
                 self.reserve(values.len());
@@ -2483,6 +2489,7 @@ impl Vm {
     #[cold]
     #[inline(never)]
     fn collect_heap_keeping(&mut self, top: usize, limit: usize, keep: &[Val]) -> Result<(), RunError> {
+        self.unwritten = self.unwritten.max(top);
         let mut roots = self.regs[..top].to_vec();
         roots.extend(keep);
         roots.push(self.current_realm);

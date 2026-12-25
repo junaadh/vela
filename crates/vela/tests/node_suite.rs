@@ -137,6 +137,7 @@ mod node_args;
 fn test_flags(text: &str) -> Result<Vec<&str>, String> {
     let mut parser = node_args::runtime_options()
         .arg(clap::Arg::new("import").long("import"))
+        .arg(clap::Arg::new("conditions").long("conditions").short('C'))
         .arg(clap::Arg::new("require").long("require").short('r'));
     let mut args = Vec::new();
     let mut missing = Vec::new();
@@ -145,7 +146,7 @@ fn test_flags(text: &str) -> Result<Vec<&str>, String> {
         .flat_map(str::split_whitespace)
         .peekable();
     while let Some(arg) = given.next() {
-        let option = arg.starts_with("--") && arg != "--";
+        let option = arg.starts_with('-') && arg != "--";
         if option && parser.try_get_matches_from_mut([arg]).is_ok() {
             args.push(arg);
         } else if option
