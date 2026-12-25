@@ -38,7 +38,7 @@ import {
   validateUint32,
 } from 'node:internal/validators';
 import pathModule from 'node:path';
-import * as binding from 'vela:node/fs_binding';
+import binding from 'vela:node/fs_binding';
 import { errno as errnoConstants } from 'vela:node/os';
 import type { AbortSignal } from 'node:internal/abort_controller';
 
@@ -449,7 +449,9 @@ function collectRecursiveReaddirResult(dir: ValidatedPath, prefix: string,
     const { encoding } = context;
     let isDirectory;
     if (context.withFileTypes) {
-      const parent = encoding === 'buffer' && prefix !== '' ? Buffer.from(`${dir}`) : dir;
+      // The root keeps the path as given; below it a Buffer in either gives Buffers.
+      const parent = prefix !== '' && (encoding === 'buffer' || typeof context.dirs[0] !== 'string') ?
+        Buffer.from(`${dir}`) : dir;
       const dirent = getDirent(parent, encoding === undefined ? name : encodedName(name, encoding), types[i]);
       ArrayPrototypePush(context.results, dirent);
       // https://github.com/nodejs/node/issues/52663

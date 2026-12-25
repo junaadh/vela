@@ -1,0 +1,7 @@
+true b true a
+true c true a/b
+exclusive, no source ENOENT copyfile
+exclusive, both EEXIST copyfile
+remove ENOTEMPTY rm
+remove again done
+false

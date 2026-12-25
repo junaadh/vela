@@ -157,6 +157,8 @@ fn copy_file(src: &str, dest: &str, mode: i32) -> io::Result<()> {
         return Err(io::Error::from_raw_os_error(libc::ENOSYS));
     }
     if mode & 1 != 0 && std::fs::symlink_metadata(dest).is_ok() {
+        // The source is opened first.
+        std::fs::metadata(src)?;
         return Err(io::Error::from_raw_os_error(17));
     }
     std::fs::copy(src, dest).map(drop)

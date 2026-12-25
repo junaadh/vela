@@ -1702,6 +1702,12 @@ fn what_cannot_be_removed_fails_as_in_node() {
     fixture_agrees("fs_rm", include_str!("fixtures/fs_rm.txt"));
 }
 
+/// `readdir` of a Buffer, `COPYFILE_EXCL`, `mkdtempDisposableSync`. The expected output is Node's.
+#[test]
+fn fs_details_are_as_in_node() {
+    fixture_agrees("fs_details", include_str!("fixtures/fs_details.txt"));
+}
+
 /// `fs.glob` and `path.matchesGlob`. The expected output is Node's.
 #[test]
 fn globs_match_as_in_node() {

@@ -6,7 +6,7 @@
 // hooks (`internal/worker/js_transferable`), and `--experimental-stream-iter` (disabled
 // by default). Recursive readdir walks directory by directory, as in lib/fs.ts.
 
-import * as binding from 'vela:node/fs_binding';
+import binding, { type FileHandle as FileHandleBinding } from 'vela:node/fs_binding';
 import { Buffer } from 'node:buffer';
 import EventEmitter from 'node:events';
 import pathModule from 'node:path';
@@ -342,7 +342,7 @@ function handleErrorFromBinding(error: unknown): Promise<never> {
 
 class FileHandle extends EventEmitter {
   #brandCheck = undefined;
-  declare [kHandle]: binding.FileHandle | undefined;
+  declare [kHandle]: FileHandleBinding | undefined;
   declare [kFd]: number;
   declare [kRefs]: number;
   declare [kClosePromise]: Promise<void> | null | undefined;
@@ -355,7 +355,7 @@ class FileHandle extends EventEmitter {
     return value != null && typeof value === 'object' && #brandCheck in value;
   }
 
-  constructor(filehandle: binding.FileHandle | undefined) {
+  constructor(filehandle: FileHandleBinding | undefined) {
     super();
     this[kHandle] = filehandle;
     this[kFd] = filehandle ? filehandle.fd : -1;

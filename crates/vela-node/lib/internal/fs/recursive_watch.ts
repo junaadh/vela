@@ -72,7 +72,7 @@ let internalSync: FsModule | undefined;
 // Asked for when used: a program may have put its own functions on node:fs.
 function lazyLoadFsSync(): FsModule {
   if (internalSync === undefined) {
-    const loaded: object = require('node:fs');
+    const loaded: object = (require('node:fs') as typeof import('node:fs')).default;
     internalSync = loaded as FsModule;
   }
   return internalSync;

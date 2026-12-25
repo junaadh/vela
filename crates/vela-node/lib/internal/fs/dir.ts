@@ -5,7 +5,7 @@ import { codes } from 'node:internal/errors';
 import { getDirent, getOptions, getValidatedPath, type Dirent, type PathLike } from 'node:internal/fs/utils';
 import { kEmptyObject, promisify } from 'node:internal/util';
 import { validateFunction, validateUint32 } from 'node:internal/validators';
-import * as binding from 'vela:node/fs_binding';
+import binding from 'vela:node/fs_binding';
 import { FSReqCallback, type DirBatch, type DirHandle } from 'vela:node/fs_binding';
 
 const {

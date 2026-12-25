@@ -51,7 +51,7 @@ const {
   SymbolDispose,
 } = primordials;
 
-import * as binding from 'vela:node/fs_binding';
+import binding from 'vela:node/fs_binding';
 import pathModule from 'node:path';
 import { isArrayBufferView } from 'node:internal/util/types';
 
@@ -1664,10 +1664,12 @@ function rm(path: PathLike, options: Partial<RmOptions> | undefined | NoParamCal
 function rmSync(path: PathLike, options?: Partial<RmOptions>): void {
   const opts = validateRmOptionsSync(getValidatedPath(path), options, false);
   if (opts === false) return;
-  const validated = getValidatedPath(path);
-  // Vela: Node's C++ RmSync throws; the binding gives back what failed, thrown here as
-  // RmSync throws it.
-  const result = binding.rmSync(validated, opts.maxRetries, opts.recursive, opts.retryDelay);
+  removeSync(getValidatedPath(path), opts.maxRetries, opts.recursive, opts.retryDelay);
+}
+
+/** Vela: Node's C++ RmSync throws; the binding gives back what failed, thrown here as RmSync throws it. */
+function removeSync(validated: string | Uint8Array, maxRetries: number, recursive: boolean, retryDelay: number): void {
+  const result = binding.rmSync(validated, maxRetries, recursive, retryDelay);
   if (result === 0) return;
   const pathString = typeof validated === 'string' ? validated : Buffer.from(validated).toString();
   if (result === -1) {
@@ -3608,7 +3610,7 @@ function mkdtempDisposableSync(prefix: PathLike, options?: BaseOptions | string 
   const fullPath = pathModule.resolve(process.cwd(), `${path}`);
 
   const remove = () => {
-    binding.rmSync(fullPath, 0 /* maxRetries */, true /* recursive */, 100 /* retryDelay */);
+    removeSync(fullPath, 0 /* maxRetries */, true /* recursive */, 100 /* retryDelay */);
   };
   return {
     path,
