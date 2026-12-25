@@ -671,6 +671,13 @@ declare module 'vela:node/fs' {
   export function internalModuleStat(path: string): number;
   /** Node's `RmSync`: 0; -1 for a directory without `recursive`; else the errno it ended with. */
   export function rmSync(path: string, maxRetries: number, recursive: boolean, retryDelay: number): number;
+  /** What kept a copy from being made: its kind (`CpFailure`, 0 for none), errno and the system's words for that, the syscall, and the message or path. */
+  export type CpOutcome = [kind: number, errno: number, words: string, syscall: string, text: string];
+  export function cpCheckPaths(src: string, dest: string, dereference: boolean, recursive: boolean): CpOutcome;
+  export function cpOverrideFile(src: string, dest: string, mode: number, preserveTimestamps: boolean): CpOutcome;
+  /** `options` is a bit each for `force`, `dereference`, `errorOnExist`, `verbatimSymlinks` and `preserveTimestamps`. */
+  export function cpCopyDir(src: string, dest: string, options: number): CpOutcome;
+  export function cpCopyDirAsync(src: string, dest: string, options: number, mode: number): Promise<CpOutcome>;
 }
 
 declare module 'vela:node/encoding' {

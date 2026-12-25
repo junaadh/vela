@@ -16,7 +16,7 @@ import {
   leaveNativeScope,
   newNativeResource,
 } from 'node:internal/async_hooks';
-import { UVException, uvErrmapGet } from 'node:internal/errors';
+import { UVException, systemError, uvErrmapGet } from 'node:internal/errors';
 import { isArrayBufferView, isUint8Array } from 'node:internal/util/types';
 import { validateInt32 } from 'node:internal/validators';
 import * as host from 'vela:node/fs';
@@ -803,6 +803,89 @@ export function rmSync(path: PathArg, maxRetries: number, recursive: boolean, re
   return host.rmSync(pathString(path), maxRetries, recursive, retryDelay);
 }
 
+/** Which kind of failure `vela-node/src/cp.rs` tells of. */
+const enum CpFailure {
+  None,
+  System,
+  Uv,
+  Invalid,
+  SymlinkToSubdirectory,
+  Exists,
+  Socket,
+  Fifo,
+  Unknown,
+  DirToNonDir,
+  NonDirToDir,
+  IsDir,
+}
+
+/** The codes of those that are Node's own errors, by kind. */
+const cpCodes = [
+  '', '', '', 'ERR_FS_CP_EINVAL', 'ERR_FS_CP_SYMLINK_TO_SUBDIRECTORY', 'ERR_FS_CP_EEXIST', 'ERR_FS_CP_SOCKET',
+  'ERR_FS_CP_FIFO_PIPE', 'ERR_FS_CP_UNKNOWN', 'ERR_FS_CP_DIR_TO_NON_DIR', 'ERR_FS_CP_NON_DIR_TO_DIR', 'ERR_FS_EISDIR',
+];
+
+/** Node's `CpError::ToException`: plain errors, as C++ makes them. */
+function cpError({ 0: kind, 1: errno, 2: words, 3: syscall, 4: text }: host.CpOutcome): Error {
+  if (kind === CpFailure.Uv) return uvError(errno, { syscall, path: text });
+  const error = kind === CpFailure.System
+    ? systemError(errno, words, syscall, text)
+    : ObjectAssign(new Error(text), { code: cpCodes[kind] });
+  ErrorCaptureStackTrace(error, cpError);
+  return error;
+}
+
+function throwCpError(outcome: host.CpOutcome): void {
+  if (outcome[0] !== CpFailure.None) throw cpError(outcome);
+}
+
+const cpOptions = (force: unknown, dereference: unknown, errorOnExist: unknown, verbatimSymlinks: unknown,
+                   preserveTimestamps: unknown): number =>
+  (force === true ? 1 : 0) | (dereference === true ? 2 : 0) | (errorOnExist === true ? 4 : 0) |
+  (verbatimSymlinks === true ? 8 : 0) | (preserveTimestamps === true ? 16 : 0);
+
+export function cpSyncCheckPaths(src: PathArg, dest: PathArg, dereference?: boolean, recursive?: boolean): void {
+  throwCpError(host.cpCheckPaths(pathString(src), pathString(dest), dereference === true, recursive === true));
+}
+
+export function cpSyncOverrideFile(src: PathArg, dest: PathArg, mode?: number, preserveTimestamps?: boolean): void {
+  throwCpError(host.cpOverrideFile(pathString(src), pathString(dest), fileMode(mode), preserveTimestamps === true));
+}
+
+export function cpSyncCopyDir(src: PathArg, dest: PathArg, force?: boolean, dereference?: boolean, errorOnExist?: boolean,
+                              verbatimSymlinks?: boolean, preserveTimestamps?: boolean): void {
+  const options = cpOptions(force, dereference, errorOnExist, verbatimSymlinks, preserveTimestamps);
+  throwCpError(host.cpCopyDir(pathString(src), pathString(dest), options));
+}
+
+/** Node's CpDirJob: a whole directory in one trip to the pool. */
+export class CpDirJob {
+  /** The error, or the kind and path of an entry that cannot be copied. */
+  ondone: (err: Error | null, specialFile?: 'socket' | 'fifo' | 'unknown', path?: string) => void = () => {};
+  readonly #src: string;
+  readonly #dest: string;
+  readonly #options: number;
+  readonly #mode: number;
+  constructor(src: PathArg, dest: PathArg, force?: boolean, dereference?: boolean, errorOnExist?: boolean,
+              verbatimSymlinks?: boolean, preserveTimestamps?: boolean, mode?: number) {
+    this.#src = pathString(src);
+    this.#dest = pathString(dest);
+    this.#options = cpOptions(force, dereference, errorOnExist, verbatimSymlinks, preserveTimestamps);
+    this.#mode = fileMode(mode);
+  }
+
+  run(): void {
+    runAsRequest(this, () => host.cpCopyDirAsync(this.#src, this.#dest, this.#options, this.#mode), (outcome) => {
+      const kind = outcome[0];
+      if (kind === CpFailure.None) this.ondone(null);
+      else if (kind === CpFailure.Socket) this.ondone(null, 'socket', outcome[4]);
+      else if (kind === CpFailure.Fifo) this.ondone(null, 'fifo', outcome[4]);
+      else if (kind === CpFailure.Unknown) this.ondone(null, 'unknown', outcome[4]);
+      else this.ondone(cpError(outcome));
+    });
+  }
+}
+
 /**
  * Node's ReadFileJob: open, fstat and read a file of up to `limit` bytes, then close it; a
  * larger file comes back open, with its size, for node:fs's chunked reader. Node does it
@@ -999,6 +1082,10 @@ const binding = {
   writeFileUtf8,
   internalModuleStat,
   rmSync,
+  cpSyncCheckPaths,
+  cpSyncOverrideFile,
+  cpSyncCopyDir,
+  CpDirJob,
   ReadFileJob,
   WriteFileJob,
   constants,

@@ -8,6 +8,7 @@
 //! [install] gives a registry both.
 
 mod buffer;
+mod cp;
 mod crypto;
 mod crypto_cipher;
 mod crypto_ec;
@@ -650,6 +651,7 @@ pub fn install(registry: &mut Registry) {
     dgram::install(registry);
     dns::install(registry);
     fs::install(registry);
+    cp::install(registry);
     fs_watch::install(registry);
     histogram::install(registry);
     http2::install(registry);

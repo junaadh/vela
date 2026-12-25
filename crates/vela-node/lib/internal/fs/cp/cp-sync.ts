@@ -1,6 +1,8 @@
 // Ported from Node.js v26.12.1, lib/internal/fs/cp/cp-sync.js (MIT: see crates/vela-node/LICENSE).
 
-import { areIdentical, errorForSpecialFile, isSrcSubdir, type CpOptions, type FileStats } from 'node:internal/fs/cp/cp';
+import fsBinding from 'vela:node/fs_binding';
+import assert from 'node:internal/assert';
+import { isSrcSubdir, type CpOptions, type FileStats } from 'node:internal/fs/cp/cp';
 import { codes } from 'node:internal/errors';
 import os from 'node:os';
 import {
@@ -8,7 +10,6 @@ import {
   copyFileSync,
   lstatSync,
   mkdirSync,
-  readdirSync,
   readlinkSync,
   statSync,
   symlinkSync,
@@ -20,22 +21,19 @@ import {
   dirname,
   isAbsolute,
   join,
-  parse,
   resolve,
 } from 'node:path';
+import { opendirSync } from 'node:internal/fs/dir';
 import { isPromise } from 'node:util/types';
 
 const {
-  ERR_FS_CP_DIR_TO_NON_DIR,
   ERR_FS_CP_EEXIST,
   ERR_FS_CP_EINVAL,
-  ERR_FS_CP_NON_DIR_TO_DIR,
   ERR_FS_CP_SYMLINK_TO_SUBDIRECTORY,
-  ERR_FS_EISDIR,
   ERR_INVALID_RETURN_VALUE,
 } = codes;
 
-const { EEXIST, EISDIR, EINVAL, ENOTDIR } = os.constants.errno;
+const { EEXIST, EINVAL } = os.constants.errno;
 
 interface CodedError extends Error {
   code?: string;
@@ -55,93 +53,9 @@ export function cpSyncFn(src: string, dest: string, opts: CpOptions): void {
     if (!shouldCopy) return;
   }
 
-  checkPathsSync(src, dest, opts);
+  fsBinding.cpSyncCheckPaths(src, dest, opts.dereference, opts.recursive);
+
   return getStats(src, dest, opts);
-}
-
-function checkPathsSync(src: string, dest: string, opts: CpOptions): void {
-  const statSyncFn = opts.dereference ? statSync : lstatSync;
-  const srcStat = statSyncFn(src, { bigint: true }) as BigIntStats;
-  const destStat = statSyncFn(dest, { bigint: true, throwIfNoEntry: false }) as BigIntStats | undefined;
-
-  if (destStat) {
-    if (areIdentical(srcStat, destStat)) {
-      throw new ERR_FS_CP_EINVAL({
-        message: 'src and dest cannot be the same',
-        path: dest,
-        syscall: 'cp',
-        errno: EINVAL,
-        code: 'EINVAL',
-      });
-    }
-    if (srcStat.isDirectory() && !destStat.isDirectory()) {
-      throw new ERR_FS_CP_DIR_TO_NON_DIR({
-        message: `cannot overwrite non-directory ${dest} ` +
-          `with directory ${src}`,
-        path: dest,
-        syscall: 'cp',
-        errno: EISDIR,
-        code: 'EISDIR',
-      });
-    }
-    if (!srcStat.isDirectory() && destStat.isDirectory()) {
-      throw new ERR_FS_CP_NON_DIR_TO_DIR({
-        message: `cannot overwrite directory ${dest} ` +
-          `with non-directory ${src}`,
-        path: dest,
-        syscall: 'cp',
-        errno: ENOTDIR,
-        code: 'ENOTDIR',
-      });
-    }
-  }
-
-  if (srcStat.isDirectory() && isSrcSubdir(src, dest)) {
-    throw new ERR_FS_CP_EINVAL({
-      message: `cannot copy ${src} to a subdirectory of self ${dest}`,
-      path: dest,
-      syscall: 'cp',
-      errno: EINVAL,
-      code: 'EINVAL',
-    });
-  }
-
-  if (srcStat.isDirectory() && !opts.recursive) {
-    throw new ERR_FS_EISDIR({
-      message: `${src} is a directory (not copied)`,
-      path: src,
-      syscall: 'cp',
-      errno: EISDIR,
-      code: 'EISDIR',
-    });
-  }
-
-  checkParentPathsSync(src, srcStat, dest);
-
-  const destParent = dirname(dest);
-  if (!statSync(destParent, { throwIfNoEntry: false })) {
-    mkdirSync(destParent, { recursive: true });
-  }
-}
-
-function checkParentPathsSync(src: string, srcStat: BigIntStats, dest: string): void {
-  const srcParent = resolve(dirname(src));
-  const destParent = resolve(dirname(dest));
-  if (destParent === srcParent || destParent === parse(destParent).root) {
-    return;
-  }
-  const destStat = statSync(destParent, { bigint: true, throwIfNoEntry: false }) as BigIntStats | undefined;
-  if (!destStat) return;
-  if (areIdentical(srcStat, destStat)) {
-    throw new ERR_FS_CP_EINVAL({
-      message: `cannot copy ${src} to a subdirectory of self ${dest}`,
-      path: dest,
-      syscall: 'cp',
-      errno: EINVAL,
-      code: 'EINVAL',
-    });
-  }
-  checkParentPathsSync(src, srcStat, destParent);
 }
 
 function getStats(src: string, dest: string, opts: CpOptions): void {
@@ -151,14 +65,6 @@ function getStats(src: string, dest: string, opts: CpOptions): void {
 
   if (srcStat.isDirectory() && opts.recursive) {
     return onDir(srcStat, destStat, src, dest, opts);
-  } else if (srcStat.isDirectory()) {
-    throw new ERR_FS_EISDIR({
-      message: `${src} is a directory (not copied)`,
-      path: src,
-      syscall: 'cp',
-      errno: EISDIR,
-      code: 'EISDIR',
-    });
   } else if (
     srcStat.isFile() ||
     srcStat.isCharacterDevice() ||
@@ -169,15 +75,15 @@ function getStats(src: string, dest: string, opts: CpOptions): void {
     return onLink(destStat, src, dest, Boolean(opts.verbatimSymlinks));
   }
 
-  throw errorForSpecialFile(srcStat.isSocket() ? 'socket' : srcStat.isFIFO() ? 'fifo' : 'unknown', dest);
+  // It is not possible to get here because all possible cases are handled above.
+  assert.fail('Unreachable code');
 }
 
 function onFile(srcStat: FileStats, destStat: BigIntStats | undefined, src: string, dest: string, opts: CpOptions): void {
   if (!destStat) return copyFile(srcStat, src, dest, opts);
 
   if (opts.force) {
-    unlinkSync(dest);
-    return copyFile(srcStat, src, dest, opts);
+    return fsBinding.cpSyncOverrideFile(src, dest, opts.mode, opts.preserveTimestamps);
   }
 
   if (opts.errorOnExist) {
@@ -234,14 +140,24 @@ function onDir(srcStat: FileStats, destStat: BigIntStats | undefined, src: strin
 }
 
 function copyDir(src: string, dest: string, opts: CpOptions, mkDir: boolean, srcMode: number | undefined): void {
+  if (!opts.filter) {
+    // The caller didn't provide a js filter function, in this case
+    // we can run the whole function faster in the host.
+    return fsBinding.cpSyncCopyDir(src, dest, opts.force, opts.dereference, opts.errorOnExist, opts.verbatimSymlinks,
+                                   opts.preserveTimestamps);
+  }
+
   if (mkDir) {
     mkdirSync(dest);
   }
 
-  const names = readdirSync(src) as string[];
+  const dir = opendirSync(src);
+
   try {
-    for (let i = 0; i < names.length; i++) {
-      const name = names[i];
+    let dirent;
+
+    while ((dirent = dir.readSync()) !== null) {
+      const name = dirent.name as string;
       const srcItem = join(src, name);
       const destItem = join(dest, name);
       let shouldCopy = true;
@@ -255,11 +171,12 @@ function copyDir(src: string, dest: string, opts: CpOptions, mkDir: boolean, src
       }
 
       if (shouldCopy) {
-        checkPathsSync(srcItem, destItem, opts);
         getStats(srcItem, destItem, opts);
       }
     }
   } finally {
+    dir.closeSync();
+
     if (opts.preserveTimestamps) {
       setDestTimestamps(src, dest);
     }
@@ -274,8 +191,7 @@ function onLink(destStat: BigIntStats | undefined, src: string, dest: string, ve
   if (!verbatimSymlinks && !isAbsolute(resolvedSrc)) {
     resolvedSrc = resolve(dirname(src), resolvedSrc);
   }
-  const srcTargetStat = statSync(src, { throwIfNoEntry: false }) as FileStats | undefined;
-  const srcIsDir = Boolean(srcTargetStat && srcTargetStat.isDirectory());
+  const srcIsDir = fsBinding.internalModuleStat(src) === 1;
   const symlinkType: 'dir' | 'file' = srcIsDir ? 'dir' : 'file';
   if (!destStat) {
     return symlinkSync(resolvedSrc, dest, symlinkType);

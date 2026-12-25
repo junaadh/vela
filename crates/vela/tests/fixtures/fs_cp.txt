@@ -1,0 +1,33 @@
+nested eexist SystemError | NodeError | ERR_FS_CP_EEXIST | Target already exists: cp returned EEXIST (D/b already exists) D/b | {"code":"ERR_FS_CP_EEXIST","name":"SystemError","info":{"message":"D/b already exists","path":"D/b","syscall":"cp","errno":17,"code":"EEXIST"},"errno":17,"syscall":"cp","path":"D/b"}
+nested skip ok
+link inside Error | Error | ERR_FS_CP_EINVAL | Cannot copy D/l1/x to a subdirectory of self D/l1/x/y | {"code":"ERR_FS_CP_EINVAL"}
+link over Error | Error | ERR_FS_CP_SYMLINK_TO_SUBDIRECTORY | cannot overwrite D/m1/x with D/m1/x/y | {"code":"ERR_FS_CP_SYMLINK_TO_SUBDIRECTORY"}
+link onto file Error | Error | EEXIST | EEXIST, File exists 'D/n2/ln' | {"errno":17,"code":"EEXIST","path":"D/n2/ln","syscall":"cp"}
+dangling new ok
+D/n1/nowhere
+dangling again Error | Error | EEXIST | EEXIST, File exists 'D/n3' | {"errno":17,"code":"EEXIST","path":"D/n3","syscall":"cp"}
+verbatim ok
+nowhere
+verbatim again Error | Error | EEXIST | EEXIST, File exists 'D/o2' | {"errno":17,"code":"EEXIST","path":"D/o2","syscall":"cp"}
+unreadable Error | Error | EACCES | EACCES, Permission denied 'D/q2' | {"errno":13,"code":"EACCES","path":"D/q2","syscall":"cp"}
+stamps ok
+750 3000000,640 2000000
+dangling src Error | Error | ENOENT | ENOENT: no such file or directory, lstat 'D/n1/ln' | {"errno":-2,"code":"ENOENT","syscall":"lstat","path":"D/n1/ln"}
+link src Error | Error | ERR_FS_EISDIR | Recursive option not enabled, cannot copy a directory: D/l1/ln/ | {"code":"ERR_FS_EISDIR"}
+link src R ok
+true
+dangling deref Error | Error | ERR_FS_EISDIR | Recursive option not enabled, cannot copy a directory: D/n1/ln/ | {"code":"ERR_FS_EISDIR"}
+override ok
+600
+override excl ok
+deep dest ok
+async fifo SystemError | NodeError | ERR_FS_CP_FIFO_PIPE | Cannot copy a FIFO pipe: cp returned EINVAL (cannot copy a FIFO pipe: D/fo) D/fo | {"code":"ERR_FS_CP_FIFO_PIPE","name":"SystemError","info":{"message":"cannot copy a FIFO pipe: D/fo","path":"D/fo","syscall":"cp","errno":22,"code":"EINVAL"},"errno":22,"syscall":"cp","path":"D/fo"}
+async nested fifo SystemError | NodeError | ERR_FS_CP_FIFO_PIPE | Cannot copy a FIFO pipe: cp returned EINVAL (cannot copy a FIFO pipe: D/f2/s/ff) D/f2/s/ff | {"code":"ERR_FS_CP_FIFO_PIPE","name":"SystemError","info":{"message":"cannot copy a FIFO pipe: D/f2/s/ff","path":"D/f2/s/ff","syscall":"cp","errno":22,"code":"EINVAL"},"errno":22,"syscall":"cp","path":"D/f2/s/ff"}
+async eexist SystemError | NodeError | ERR_FS_CP_EEXIST | Target already exists: cp returned EEXIST (D/b already exists) D/b | {"code":"ERR_FS_CP_EEXIST","name":"SystemError","info":{"message":"D/b already exists","path":"D/b","syscall":"cp","errno":17,"code":"EEXIST"},"errno":17,"syscall":"cp","path":"D/b"}
+async new ok
+async dangling ok
+D/n1/nowhere
+async deref dangling Error | Error | ENOENT | ENOENT: no such file or directory, stat 'D/n1/ln' | {"errno":-2,"code":"ENOENT","syscall":"stat","path":"D/n1/ln"}
+async unreadable Error | Error | EACCES | EACCES: permission denied, copyfile 'D/un2/f' | {"errno":-13,"code":"EACCES","syscall":"copyfile","path":"D/un2/f"}
+async stamps ok
+750 3000000,640 2000000

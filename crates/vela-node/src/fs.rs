@@ -151,7 +151,7 @@ fn mkdir(path: &str, mode: u32, recursive: bool) -> io::Result<Option<String>> {
 
 /// `uv_fs_copyfile`: `COPYFILE_EXCL` (1) refuses an existing destination. Cloning
 /// (`FICLONE`, `FICLONE_FORCE`) is what `std::fs::copy` does where the system can.
-fn copy_file(src: &str, dest: &str, mode: i32) -> io::Result<()> {
+pub(crate) fn copy_file(src: &str, dest: &str, mode: i32) -> io::Result<()> {
     // libuv has no `COPYFILE_FICLONE_FORCE` on Apple's systems.
     if cfg!(target_vendor = "apple") && mode & 4 != 0 {
         return Err(io::Error::from_raw_os_error(libc::ENOSYS));

@@ -1,5 +1,6 @@
 // Ported from Node.js v26.12.1, lib/internal/fs/cp/cp.js (MIT: see crates/vela-node/LICENSE).
 
+import fsBinding from 'vela:node/fs_binding';
 import { codes } from 'node:internal/errors';
 import os from 'node:os';
 import {
@@ -28,6 +29,8 @@ const {
   ArrayPrototypeEvery,
   ArrayPrototypeFilter,
   Boolean,
+  ErrorCaptureStackTrace,
+  Promise,
   PromisePrototypeThen,
   PromiseReject,
   SafePromiseAll,
@@ -327,12 +330,42 @@ async function onDir(srcStat: FileStats, destStat: BigIntStats | null, src: stri
 }
 
 async function mkDirAndCopy(srcMode: number, src: string, dest: string, opts: CpOptions): Promise<void> {
+  // A destination directory that does not exist yet is filled in one thread
+  // pool request by the walk fs.cpSync() uses, unless a filter has to run per
+  // entry or links inside the tree must be dereferenced. Copying into an
+  // existing tree keeps the per-entry walk below and its rules for what may
+  // already be there.
+  if (!opts.filter && !opts.dereference) {
+    // Creates dest itself, with the mode of src.
+    return copyDirNative(src, dest, opts);
+  }
   await mkdir(dest);
   await copyDir(src, dest, opts);
   if (opts.preserveTimestamps) {
     await setDestTimestamps(src, dest);
   }
   return setDestMode(dest, srcMode);
+}
+
+function copyDirNative(src: string, dest: string, opts: CpOptions): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const job = new fsBinding.CpDirJob(src, dest, opts.force, opts.dereference, opts.errorOnExist,
+                                       opts.verbatimSymlinks, opts.preserveTimestamps, opts.mode);
+    // Sockets, FIFOs and unknown entries come back as (kind, path) so that
+    // they reject with the same errors as the walk above.
+    job.ondone = (err, specialFile, specialFilePath) => {
+      if (specialFile !== undefined && specialFilePath !== undefined) {
+        err = errorForSpecialFile(specialFile, specialFilePath);
+      }
+      if (err != null) {
+        ErrorCaptureStackTrace(err, copyDirNative);
+        reject(err);
+      } else {
+        resolve();
+      }
+    };
+    job.run();
+  });
 }
 
 async function copyDir(src: string, dest: string, opts: CpOptions): Promise<void> {

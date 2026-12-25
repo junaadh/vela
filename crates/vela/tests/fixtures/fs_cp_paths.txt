@@ -1,0 +1,41 @@
+same | Error | Error | ERR_FS_CP_EINVAL | src and dest cannot be the same D/file | {"code":"ERR_FS_CP_EINVAL"}
+dir-nondir | Error | Error | ERR_FS_CP_DIR_TO_NON_DIR | Cannot overwrite non-directory D/file with directory D/dir | {"code":"ERR_FS_CP_DIR_TO_NON_DIR"}
+nondir-dir | Error | Error | ERR_FS_CP_NON_DIR_TO_DIR | Cannot overwrite directory D/dir with non-directory D/file | {"code":"ERR_FS_CP_NON_DIR_TO_DIR"}
+self | Error | Error | ERR_FS_CP_EINVAL | Cannot copy D/dir/ to a subdirectory of self D/dir/x | {"code":"ERR_FS_CP_EINVAL"}
+self-link | Error | Error | ERR_FS_CP_EINVAL | Cannot copy D/dir/ to a subdirectory of self D/d2/ln/c | {"code":"ERR_FS_CP_EINVAL"}
+self-link-norec | Error | Error | ERR_FS_CP_EINVAL | Cannot copy D/dir/ to a subdirectory of self D/d2/ln/c | {"code":"ERR_FS_CP_EINVAL"}
+norec | Error | Error | ERR_FS_EISDIR | Recursive option not enabled, cannot copy a directory: D/dir/ | {"code":"ERR_FS_EISDIR"}
+nested dir-nondir | Error | Error | EEXIST | EEXIST, File exists 'D/occ/sub' | {"errno":17,"code":"EEXIST","path":"D/occ/sub","syscall":"cp"}
+nested nondir-dir | Error | Error | ENOTSUP | ENOTSUP, Operation not supported 'D/od' | {"errno":45,"code":"ENOTSUP","path":"D/od","syscall":"cp"}
+fifo | Error | Error | ERR_FS_CP_FIFO_PIPE | Cannot copy a FIFO pipe: D/ff | {"code":"ERR_FS_CP_FIFO_PIPE"}
+nested fifo ok
+g
+missing | Error | Error | ENOENT | ENOENT: no such file or directory, lstat 'D/none' | {"errno":-2,"code":"ENOENT","syscall":"lstat","path":"D/none"}
+missing deref | Error | Error | ENOENT | ENOENT: no such file or directory, stat 'D/none' | {"errno":-2,"code":"ENOENT","syscall":"stat","path":"D/none"}
+eexist | SystemError | NodeError | ERR_FS_CP_EEXIST | Target already exists: cp returned EEXIST (D/dir/f already exists) D/dir/f | {"code":"ERR_FS_CP_EEXIST","name":"SystemError","info":{"message":"D/dir/f already exists","path":"D/dir/f","syscall":"cp","errno":17,"code":"EEXIST"},"errno":17,"syscall":"cp","path":"D/dir/f"}
+eexist dir | SystemError | NodeError | ERR_FS_CP_EEXIST | Target already exists: cp returned EEXIST (D/d2 already exists) D/d2 | {"code":"ERR_FS_CP_EEXIST","name":"SystemError","info":{"message":"D/d2 already exists","path":"D/d2","syscall":"cp","errno":17,"code":"EEXIST"},"errno":17,"syscall":"cp","path":"D/d2"}
+link ok
+link again ok
+D/src4/sub4
+js same | Error | Error | ERR_FS_CP_EINVAL | src and dest cannot be the same D/file | {"code":"ERR_FS_CP_EINVAL"}
+js dir-nondir | Error | Error | ERR_FS_CP_DIR_TO_NON_DIR | Cannot overwrite non-directory D/file with directory D/dir | {"code":"ERR_FS_CP_DIR_TO_NON_DIR"}
+js nondir-dir | Error | Error | ERR_FS_CP_NON_DIR_TO_DIR | Cannot overwrite directory D/dir with non-directory D/file | {"code":"ERR_FS_CP_NON_DIR_TO_DIR"}
+js self | Error | Error | ERR_FS_CP_EINVAL | Cannot copy D/dir/ to a subdirectory of self D/dir/x | {"code":"ERR_FS_CP_EINVAL"}
+js self-link | Error | Error | ERR_FS_CP_EINVAL | Cannot copy D/dir/ to a subdirectory of self D/d2/ln/c | {"code":"ERR_FS_CP_EINVAL"}
+js self-link-norec | Error | Error | ERR_FS_CP_EINVAL | Cannot copy D/dir/ to a subdirectory of self D/d2/ln/c | {"code":"ERR_FS_CP_EINVAL"}
+js norec | Error | Error | ERR_FS_EISDIR | Recursive option not enabled, cannot copy a directory: D/dir/ | {"code":"ERR_FS_EISDIR"}
+js nested dir-nondir ok
+js nested nondir-dir ok
+js fifo | Error | Error | ERR_FS_CP_FIFO_PIPE | Cannot copy a FIFO pipe: D/ff | {"code":"ERR_FS_CP_FIFO_PIPE"}
+js nested fifo | Error | Error | ERR_INTERNAL_ASSERTION | Unreachable code
+This is caused by either a bug in Node.js or incorrect usage of Node.js internals.
+Please open an issue with this stack trace at https://github.com/nodejs/node/issues
+ | {"code":"ERR_INTERNAL_ASSERTION"}
+g
+js missing | Error | Error | ENOENT | ENOENT: no such file or directory, lstat 'D/none' | {"errno":-2,"code":"ENOENT","syscall":"lstat","path":"D/none"}
+js missing deref | Error | Error | ENOENT | ENOENT: no such file or directory, stat 'D/none' | {"errno":-2,"code":"ENOENT","syscall":"stat","path":"D/none"}
+js eexist | SystemError | NodeError | ERR_FS_CP_EEXIST | Target already exists: cp returned EEXIST (D/dir/f already exists) D/dir/f | {"code":"ERR_FS_CP_EEXIST","name":"SystemError","info":{"message":"D/dir/f already exists","path":"D/dir/f","syscall":"cp","errno":17,"code":"EEXIST"},"errno":17,"syscall":"cp","path":"D/dir/f"}
+js eexist dir | SystemError | NodeError | ERR_FS_CP_EEXIST | Target already exists: cp returned EEXIST (D/d2 already exists) D/d2 | {"code":"ERR_FS_CP_EEXIST","name":"SystemError","info":{"message":"D/d2 already exists","path":"D/d2","syscall":"cp","errno":17,"code":"EEXIST"},"errno":17,"syscall":"cp","path":"D/d2"}
+js link ok
+js link again | SystemError | NodeError | ERR_FS_CP_EINVAL | Invalid src or dest: cp returned EINVAL (cannot copy D/src4/sub4 to a subdirectory of self D/src4/sub4) D/dst4/l | {"code":"ERR_FS_CP_EINVAL","name":"SystemError","info":{"message":"cannot copy D/src4/sub4 to a subdirectory of self D/src4/sub4","path":"D/dst4/l","syscall":"cp","errno":22,"code":"EINVAL"},"errno":22,"syscall":"cp","path":"D/dst4/l"}
+D/src4/sub4

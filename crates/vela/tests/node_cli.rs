@@ -1708,6 +1708,15 @@ fn fs_details_are_as_in_node() {
     fixture_agrees("fs_details", include_str!("fixtures/fs_details.txt"));
 }
 
+/// The copies of `fs.cp` and `fs.cpSync`, and those they refuse. The expected output is macOS's:
+/// its words and errnos.
+#[cfg(target_os = "macos")]
+#[test]
+fn trees_are_copied_as_in_node() {
+    fixture_agrees("fs_cp", include_str!("fixtures/fs_cp.txt"));
+    fixture_agrees("fs_cp_paths", include_str!("fixtures/fs_cp_paths.txt"));
+}
+
 /// `fs.glob` and `path.matchesGlob`. The expected output is Node's.
 #[test]
 fn globs_match_as_in_node() {
