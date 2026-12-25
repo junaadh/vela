@@ -98,6 +98,14 @@ fn clearing_and_argument_errors() {
 }
 
 #[test]
+fn immediates_let_go_of_their_callbacks() {
+    agree(
+        "immediate_done.js",
+        "cleared undefined|inside function|in a microtask undefined|in the next one undefined",
+    );
+}
+
+#[test]
 fn delays_convert_and_order() {
     // Node also warns on stderr about NaN, negative and overflowing delays; Vela does not.
     agree_timed("delays.js", "NaN|-5|2**31|undefined|10.5|'120'|200");

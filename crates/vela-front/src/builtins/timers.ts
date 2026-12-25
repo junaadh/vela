@@ -357,7 +357,7 @@ const clearImmediate = function clearImmediate(immediate: unknown): void {
   }
   retireImmediate(immediate);
   destroyTimerResource(immediate[timerAsyncId]);
-  immediate._onImmediate = null;
+  immediate._onImmediate = undefined;
 };
 
 // What runs when nothing keeps the loop alive (phases 3 and 4 of `loopTurn`), and when a
@@ -520,6 +520,8 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
           try {
             callTimer(immediate, callback, args);
           } finally {
+            // The queue lives until the end of the phase; what the callback holds need not.
+            immediate._onImmediate = undefined;
             // After its callback, which may still ask about the resource.
             destroyTimerResource(immediate[timerAsyncId]);
           }
