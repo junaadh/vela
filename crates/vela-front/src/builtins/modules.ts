@@ -698,6 +698,10 @@ const makeImportMeta = (
       if (importHooks !== undefined) {
         return importHooks.resolve(specifier, parentURL, url);
       }
+      // A name the compiler resolved may be one of the `paths` of a tsconfig, which only it knows.
+      if (parentURL === undefined && typeof specifier === "string" && Object.prototype.hasOwnProperty.call(resolved, specifier)) {
+        return resolved[specifier];
+      }
       const host = globalObject.__velaResolveFromMeta;
       return typeof host === "function"
         ? host(specifier, parentURL, url) as string
