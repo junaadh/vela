@@ -588,8 +588,7 @@ impl std::fmt::Debug for Val {
 pub(crate) struct Pool<'a> {
     pub units: &'a [u16],
     pub strs: &'a [Str],
-    pub atoms: &'a [Box<[u16]>],
-    pub atom_ids: &'a crate::FastMap<Box<[u16]>, u32>,
+    pub atoms: &'a crate::atoms::AtomTable,
     /// Per function, what JavaScript sees of it as a value.
     pub fns: &'a [crate::heap::FnMeta],
 }

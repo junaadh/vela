@@ -324,7 +324,7 @@ impl Vm {
         let expected = (func_base - self.heap.dyn_fn_base) as usize;
         if self.heap.dyn_fn_meta.len() < expected {
             self.heap.dyn_fn_meta.resize_with(expected, || heap::FnMeta {
-                name: Vec::new(),
+                name: heap::FnName::Own(Box::default()),
                 length: 0,
                 constructible: false,
                 fresh: false,

@@ -22,8 +22,8 @@ use vela_ir::{
     Block, Case, Function, Instruction, Loc, Module, NumericOp, Op, Reg, Shown, Target, Terminator, Type,
 };
 
-use crate::{Fault, RunError, immediate, switch, value::{MAX_SHORT, Units}};
-use crate::snapshot::{Reader, Writer, insns};
+use crate::{Fault, RunError, atoms::AtomTable, heap::FnName, immediate, room, switch, value::{MAX_SHORT, Units}};
+use crate::snapshot::{Reader, Writer, flags, insns, word};
 use crate::value::{ATOM_NAMES, DEFAULT_STRING, EMPTY, OBJECT_STRING, Str, TYPE_NAME_IDS, TYPE_NAMES};
 
 /// `NewObjectProto` for an object no `new` asked for (a class's prototype).
@@ -609,8 +609,7 @@ pub(crate) struct Lowered {
     /// How many module globals the code uses.
     pub globals: u32,
     /// Interned property names: `ATOM_NAMES` first, then every name the code uses.
-    pub atoms: Vec<Box<[u16]>>,
-    pub atom_ids: crate::FastMap<Box<[u16]>, u32>,
+    pub atoms: AtomTable,
     /// Named property accesses, indexed by `Insn::GetProp` and `Insn::SetProp`.
     pub sites: Vec<Site>,
     /// How many of them are the base's (see `Program::prelude_sites`).
@@ -627,6 +626,9 @@ pub(crate) struct Lowered {
 ///
 /// WebAssembly takes all of what is set aside: a little, and a large program moves the code.
 const CODE_ROOM: usize = if cfg!(target_family = "wasm") { 1 << 14 } else { 1 << 22 };
+
+/// Entries a table of a base read from bytes has room for, for a small program.
+const ROOM: usize = 1 << 12;
 
 /// What a base read from bytes ([crate::Base::from_bytes]) reads only when it is needed:
 /// a function's code when the function first runs, the debug tables when a trace or an
@@ -663,7 +665,7 @@ impl Lazy {
     pub(crate) fn read_debug(&self) -> Option<DebugInfo> {
         let input = &mut Reader { input: self.debug };
         let locs = Locs::read(input)?;
-        let starts = input.u32s()?;
+        let starts = input.u32s(0)?;
         let mut debug = DebugInfo { locs, starts, ..DebugInfo::default() };
         input.list(|input| {
             let label = input.string()?.into();
@@ -1205,13 +1207,7 @@ fn label(function: &Function) -> Box<str> {
 impl Lowered {
     /// The interned id of property name `name`.
     fn atom(&mut self, name: &[u16]) -> u32 {
-        if let Some(&id) = self.atom_ids.get(name) {
-            return id;
-        }
-        let id = self.atoms.len() as u32;
-        self.atoms.push(name.into());
-        self.atom_ids.insert(name.into(), id);
-        id
+        self.atoms.intern(name)
     }
 
     fn site(&mut self, obj: u16, name: &[u16]) -> u32 {
@@ -1274,10 +1270,8 @@ impl Lowered {
             for value in [f.entry, f.locals, f.cleared, f.captures, f.params, f.frame] {
                 out.u32(value);
             }
-            out.bool(f.rest);
-            out.bool(f.callee);
             out.u32(f.parent);
-            out.bool(f.forwarding);
+            out.u8(flags(&[f.rest, f.callee, f.forwarding]));
         }
         // Sources: each distinct text once.
         let mut texts: Vec<&vela_ir::FileText> = Vec::new();
@@ -1293,41 +1287,42 @@ impl Lowered {
             out.len(text.as_bytes().len());
             out.out.extend_from_slice(text.as_bytes());
         }
+        // The functions' names go in the pool.
+        let mut pool = self.pool.clone();
+        let mut places: HashMap<&[u16], Str> = HashMap::new();
         out.len(self.meta.len());
         for meta in &self.meta {
-            out.units(&meta.name);
-            out.u32(meta.length);
-            for flag in [meta.constructible, meta.fresh, meta.generator, meta.is_async, meta.realm_bound, meta.sloppy] {
-                out.bool(flag);
+            let place = match &meta.name {
+                FnName::Pool(place) => *place,
+                FnName::Own(name) => *places.entry(name).or_insert_with(|| {
+                    let start = pool.len() as u32;
+                    pool.extend_from_slice(name);
+                    Str { start, len: name.len() as u32 }
+                }),
+            };
+            let source = meta.source.as_ref().map_or([0; 3], |source| {
+                let text = texts.iter().position(|text| text.same(&source.text)).expect("every source text is written");
+                [text as u32 + 1, source.start, source.end]
+            });
+            for value in [place.start, place.len, meta.length].into_iter().chain(source) {
+                out.u32(value);
             }
-            match &meta.source {
-                None => out.bool(false),
-                Some(source) => {
-                    out.bool(true);
-                    let text = texts.iter().position(|text| text.same(&source.text));
-                    out.len(text.expect("every source text is written"));
-                    out.u32(source.start);
-                    out.u32(source.end);
-                }
-            }
+            out.u8(flags(&[meta.constructible, meta.fresh, meta.generator, meta.is_async, meta.realm_bound, meta.sloppy]));
         }
         self.names.put(out);
-        out.units(&self.pool);
+        out.units(&pool);
         out.len(self.imports.len());
         for (module, export) in &self.imports {
             out.str(module);
             out.str(export);
         }
         out.u32(self.globals);
-        out.len(self.atoms.len());
-        for atom in &self.atoms {
-            out.units(atom);
-        }
+        self.atoms.put(out);
         out.len(self.sites.len());
         for site in &self.sites {
-            out.bool(site.new_prototype);
-            out.u16(site.obj);
             out.u32(site.atom);
+            out.u16(site.obj);
+            out.bool(site.new_prototype);
         }
         // The debug tables, a section of their own: read when first needed.
         let debug = &self.debug;
@@ -1353,51 +1348,55 @@ impl Lowered {
         let code_len = input.len()?;
         let code_size = input.len()?;
         let code_bytes = input.bytes(code_size)?;
-        let code_at = input.u32s()?;
-        let operands = input.u32s()?;
-        let nums = input.list(Reader::f64)?;
+        let code_at = input.u32s(0)?;
+        // With room for the program lowered onto it and for what is loaded later, so that the
+        // tables are not copied then.
+        let operands = input.u32s(ROOM + room::OPERANDS)?;
+        let nums = input.records(ROOM + room::NUMS, |&bits| f64::from_bits(u64::from_le_bytes(bits)))?;
         let bigints = input.list(|input| num_bigint::BigInt::parse_bytes(input.string()?.as_bytes(), 16))?;
-        let strs = input.list(|input| Some(Str { start: input.u32()?, len: input.u32()? }))?;
-        let funcs = input.list(|input| {
-            let [entry, locals, cleared, captures, params, frame] =
-                [input.u32()?, input.u32()?, input.u32()?, input.u32()?, input.u32()?, input.u32()?];
-            let (rest, callee) = (input.bool()?, input.bool()?);
-            let parent = input.u32()?;
-            let forwarding = input.bool()?;
-            Some(FuncInfo { entry, locals, cleared, captures, params, frame, rest, callee, parent, forwarding })
+        let strs = input.records::<8, _>(ROOM, |str| Str { start: word(str, 0), len: word(str, 4) })?;
+        let funcs = input.records::<29, _>(ROOM + room::FUNCS, |func| FuncInfo {
+            entry: word(func, 0),
+            locals: word(func, 4),
+            cleared: word(func, 8),
+            captures: word(func, 12),
+            params: word(func, 16),
+            frame: word(func, 20),
+            parent: word(func, 24),
+            rest: func[28] & 1 != 0,
+            callee: func[28] & 2 != 0,
+            forwarding: func[28] & 4 != 0,
         })?;
         // Borrowed: read as text only where a function's source is asked for.
         let texts: Vec<&'static [u8]> = input.list(|input| {
             let len = input.len()?;
             input.bytes(len)
         })?;
-        let meta = input.list(|input| {
-            let name = input.units()?;
-            let length = input.u32()?;
-            let [constructible, fresh, generator, is_async, realm_bound, sloppy] =
-                [input.bool()?, input.bool()?, input.bool()?, input.bool()?, input.bool()?, input.bool()?];
-            let source = match input.bool()? {
-                false => None,
-                true => Some(vela_ir::SourceText {
-                    text: vela_ir::FileText::Built(texts.get(input.len()?)?),
-                    start: input.u32()?,
-                    end: input.u32()?,
-                }),
-            };
-            Some(crate::heap::FnMeta { name, length, constructible, fresh, generator, is_async, source, realm_bound, sloppy })
+        let meta = input.records::<25, _>(ROOM, |meta| crate::heap::FnMeta {
+            name: FnName::Pool(Str { start: word(meta, 0), len: word(meta, 4) }),
+            length: word(meta, 8),
+            constructible: meta[24] & 1 != 0,
+            fresh: meta[24] & 2 != 0,
+            generator: meta[24] & 4 != 0,
+            is_async: meta[24] & 8 != 0,
+            realm_bound: meta[24] & 16 != 0,
+            sloppy: meta[24] & 32 != 0,
+            source: (word(meta, 12) as usize).checked_sub(1).and_then(|text| {
+                let text = vela_ir::FileText::Built(texts.get(text)?);
+                Some(vela_ir::SourceText { text, start: word(meta, 16), end: word(meta, 20) })
+            }),
         })?;
         let names = crate::names::Names::get_from(input)?;
         let pool = input.units()?;
         let imports = input.list(|input| Some((input.string()?, input.string()?)))?;
         let globals = input.u32()?;
-        let atoms: Vec<Box<[u16]>> = input.list(|input| Some(input.units()?.into()))?;
-        let atom_ids = atoms.iter().enumerate().map(|(id, atom)| (atom.clone(), id as u32)).collect();
-        let sites = input.list(|input| Some(Site {
-            new_prototype: input.bool()?,
-            obj: input.u16()?,
-            atom: input.u32()?,
+        let atoms = AtomTable::read(input)?;
+        let sites = input.records::<7, _>(ROOM, |site| Site {
+            atom: word(site, 0),
+            obj: u16::from_le_bytes([site[4], site[5]]),
+            new_prototype: site[6] != 0,
             ic: crate::heap::Ic::EMPTY,
-        }))?;
+        })?;
         let debug_size = input.len()?;
         let debug_bytes = input.bytes(debug_size)?;
         // Each function's code is read when it first runs: until then, `Undecoded`.
@@ -1417,28 +1416,22 @@ impl Lowered {
             functions: u32::try_from(funcs.len()).ok()?,
             debug: debug_bytes,
         };
-        // Room for the program lowered onto it, so that adding it does not double them.
-        fn roomy<T>(mut items: Vec<T>) -> Vec<T> {
-            items.reserve_exact(items.len() / 8 + 256);
-            items
-        }
         Some(Lowered {
             code,
-            operands: roomy(operands),
-            nums: roomy(nums),
+            operands,
+            nums,
             bigints,
-            strs: roomy(strs),
+            strs,
             str_ids: Default::default(),
-            funcs: roomy(funcs),
-            meta: roomy(meta),
+            funcs,
+            meta,
             names,
-            pool: roomy(pool),
-            imports: roomy(imports),
+            pool,
+            imports,
             globals,
-            atoms: roomy(atoms),
-            atom_ids,
+            atoms,
             prelude_sites: sites.len(),
-            sites: roomy(sites),
+            sites,
             debug: DebugInfo::default(),
             lazy: Some(lazy),
         })
@@ -1483,8 +1476,7 @@ impl Lowered {
             pool: Vec::new(),
             imports: Vec::new(),
             globals: 0,
-            atoms: Vec::new(),
-            atom_ids: Default::default(),
+            atoms: AtomTable::default(),
             sites: Vec::new(),
             prelude_sites: 0,
             debug: DebugInfo::default(),
@@ -1528,7 +1520,7 @@ pub(crate) fn lower_onto(mut out: Lowered, module: &Module, count: usize) -> Res
     }
     out.funcs.reserve(module.functions.len());
     out.meta.extend(module.functions.iter().map(|function| crate::heap::FnMeta {
-        name: function.js_name.encode_utf16().collect(),
+        name: FnName::Own(function.js_name.encode_utf16().collect()),
         length: function.length,
         constructible: function.constructible,
         fresh: function.fresh,
@@ -1566,7 +1558,7 @@ pub(crate) fn lower_dynamic(
     let mut out = Lowered::fresh();
     out.funcs.reserve(functions.len());
     out.meta.extend(functions.iter().map(|function| crate::heap::FnMeta {
-        name: function.js_name.encode_utf16().collect(),
+        name: FnName::Own(function.js_name.encode_utf16().collect()),
         length: function.length,
         constructible: function.constructible,
         fresh: function.fresh,

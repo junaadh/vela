@@ -108,7 +108,7 @@ impl Program {
 
     /// A property name.
     fn atom(&self, atom: u32) -> String {
-        String::from_utf16_lossy(&self.atoms[atom as usize])
+        String::from_utf16_lossy(self.atoms.get(atom as usize).unwrap_or_default())
     }
 
     /// A function's name, or its index if it has none (closures).

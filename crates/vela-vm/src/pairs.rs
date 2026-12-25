@@ -39,7 +39,7 @@ pub(crate) fn functions(program: &crate::Program) -> String {
     }
     let total: u64 = all.iter().map(|x| x.0).sum::<u64>().max(1);
     all.sort_unstable_by(|a, b| b.cmp(a));
-    let name = |pc: usize| program.func_at(pc).and_then(|func| program.fn_meta.get(func as usize).map(|meta| String::from_utf16_lossy(&meta.name))).unwrap_or_default();
+    let name = |pc: usize| program.func_at(pc).and_then(|func| program.fn_meta.get(func as usize).map(|meta| String::from_utf16_lossy(meta.name.units(program.pool().units)))).unwrap_or_default();
     let label = |pc: usize| {
         let files = program.files.borrow();
         let at = files.partition_point(|&(start, _)| start as usize <= pc);

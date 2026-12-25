@@ -649,11 +649,29 @@ impl std::ops::DerefMut for Intrinsics {
 pub(crate) const NO_OBJECT: u32 = u32::MAX;
 pub(crate) const NO_ARRAY: u32 = u32::MAX;
 
+/// A function's name: that of one built in is a range of the program's pool, so that reading
+/// the library allocates none.
+#[derive(Clone, Debug)]
+pub(crate) enum FnName {
+    Pool(crate::value::Str),
+    Own(Box<[u16]>),
+}
+
+impl FnName {
+    /// `pool`: the units of the program's strings.
+    pub(crate) fn units<'a>(&'a self, pool: &'a [u16]) -> &'a [u16] {
+        match self {
+            Self::Pool(name) => pool.get(name.start as usize..(name.start + name.len) as usize).unwrap_or_default(),
+            Self::Own(name) => name,
+        }
+    }
+}
+
 /// What JavaScript sees of a function as a value, from the program.
 #[derive(Clone, Debug)]
 pub(crate) struct FnMeta {
     /// Its `name` property.
-    pub name: Vec<u16>,
+    pub name: FnName,
     /// Its `length` property.
     pub length: u32,
     /// Whether `new` can call it: it gets a `prototype` object.
@@ -858,8 +876,13 @@ impl Atoms {
     // A new batch of bytecode must number its property names after all
     // computed keys and symbols already in use by the running heap.
     pub(crate) fn append_to(&self, out: &mut crate::load::Lowered) {
-        out.atoms.extend(self.names.iter().cloned());
-        out.atom_ids.extend(self.ids.iter().map(|(name, id)| (name.clone(), *id)));
+        for name in &self.names {
+            let atom = out.atoms.add(name);
+            // A symbol's is found by no name.
+            if self.ids.get(name) == Some(&atom) {
+                out.atoms.enter(atom);
+            }
+        }
     }
 
     pub(crate) fn clear(&mut self) {
@@ -867,8 +890,13 @@ impl Atoms {
         self.names.clear();
     }
 
+    /// The number of `name`, if it has one.
+    fn find(&self, pool: Pool<'_>, name: &[u16]) -> Option<u32> {
+        pool.atoms.find(name).or_else(|| self.ids.get(name).copied())
+    }
+
     fn intern(&mut self, pool: Pool<'_>, name: &[u16]) -> u32 {
-        if let Some(&id) = pool.atom_ids.get(name).or_else(|| self.ids.get(name)) {
+        if let Some(id) = self.find(pool, name) {
             return id;
         }
         let id = (pool.atoms.len() + self.names.len()) as u32;
@@ -3082,7 +3110,7 @@ impl Heap {
             V::Str(s) => {
                 // A name already interned (most are) is found without copying it.
                 let text = units(pool, self, s).wide();
-                let found = pool.atom_ids.get(&*text).or_else(|| self.atoms.ids.get(&*text)).copied();
+                let found = self.atoms.find(pool, &text);
                 if let Some(atom) = found {
                     self.key = name;
                     return Ok(atom);
@@ -3298,7 +3326,7 @@ impl Heap {
                     _ => None,
                 }
                 .and_then(|func| self.fn_meta(pool, func))
-                .map(|meta| String::from_utf16_lossy(&meta.name))
+                .map(|meta| String::from_utf16_lossy(meta.name.units(pool.units)))
                 .unwrap_or_default();
                 format!("function {name}() {{ [native code] }}").encode_utf16().collect()
             }
@@ -3530,7 +3558,7 @@ impl Heap {
         };
         let (name, length, constructible, generator, is_async) = self.fn_meta(pool, func).map_or(
             (Vec::new(), 0, false, false, false),
-            |meta| (meta.name.to_vec(), meta.length, meta.constructible, meta.generator, meta.is_async),
+            |meta| (meta.name.units(pool.units).to_vec(), meta.length, meta.constructible, meta.generator, meta.is_async),
         );
         let name = &name[..];
         let intrinsic = |heap: &Self, which: usize| match heap.intrinsics[which].unpack() {
@@ -7598,7 +7626,7 @@ impl Heap {
         if func == NO_MADE_FUNC {
             return Ok(Val::UNDEFINED);
         }
-        let name = self.fn_meta(pool, func).map(|meta| meta.name.clone()).unwrap_or_default();
+        let name = self.fn_meta(pool, func).map(|meta| meta.name.units(pool.units).to_vec()).unwrap_or_default();
         if name.is_empty() || name.iter().copied().eq("<anonymous>".encode_utf16()) {
             return Ok(Val::UNDEFINED);
         }
@@ -8048,7 +8076,7 @@ impl Heap {
 
     /// Read-only lookup of an already-interned atom.
     pub(crate) fn lookup_atom(&self, pool: Pool<'_>, name: &[u16]) -> Option<u32> {
-        pool.atom_ids.get(name).or_else(|| self.atoms.ids.get(name)).copied()
+        self.atoms.find(pool, name)
     }
 
     /// Walks `receiver` and its prototype chain without running user code (stops at proxies).
@@ -8229,7 +8257,7 @@ impl Heap {
         }
         let func = self.ctor_func(value)?;
         let meta = self.fn_meta(pool, func)?;
-        let name = String::from_utf16_lossy(&meta.name);
+        let name = String::from_utf16_lossy(meta.name.units(pool.units));
         if name == "<anonymous>" { Some(String::new()) } else { Some(name) }
     }
 

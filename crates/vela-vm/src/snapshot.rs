@@ -32,6 +32,10 @@ impl Writer {
         self.u8(value as u8);
     }
 
+    pub fn u64(&mut self, value: u64) {
+        self.out.extend_from_slice(&value.to_le_bytes());
+    }
+
     pub fn f64(&mut self, value: f64) {
         self.out.extend_from_slice(&value.to_bits().to_le_bytes());
     }
@@ -105,8 +109,8 @@ impl<'a> Reader<'a> {
         None
     }
 
-    pub fn f64(&mut self) -> Option<f64> {
-        Some(f64::from_bits(u64::from_le_bytes(self.array()?)))
+    pub fn u64(&mut self) -> Option<u64> {
+        Some(u64::from_le_bytes(self.array()?))
     }
 
     pub fn bool(&mut self) -> Option<bool> {
@@ -132,15 +136,25 @@ impl<'a> Reader<'a> {
     }
 
     pub fn units(&mut self) -> Option<Vec<u16>> {
-        let len = self.len()?;
-        let bytes = self.bytes(len.checked_mul(2)?)?;
-        Some(bytes.as_chunks::<2>().0.iter().map(|&pair| u16::from_le_bytes(pair)).collect())
+        self.records(256, |&pair| u16::from_le_bytes(pair))
     }
 
-    pub fn u32s(&mut self) -> Option<Vec<u32>> {
+    /// What [Writer::u32s] wrote, with room for `room` more.
+    pub fn u32s(&mut self, room: usize) -> Option<Vec<u32>> {
+        self.records(room, |&four| u32::from_le_bytes(four))
+    }
+
+    /// Items of `N` bytes each, with room for `room` more: a list that grows later would be
+    /// copied then.
+    pub fn records<const N: usize, T>(&mut self, room: usize, item: impl Fn(&[u8; N]) -> T) -> Option<Vec<T>> {
         let len = self.len()?;
-        let bytes = self.bytes(len.checked_mul(4)?)?;
-        Some(bytes.as_chunks::<4>().0.iter().map(|&four| u32::from_le_bytes(four)).collect())
+        let bytes = self.bytes(len.checked_mul(N)?)?;
+        let mut items = Vec::new();
+        if items.try_reserve_exact(len + room).is_err() {
+            items.reserve_exact(len);
+        }
+        items.extend(bytes.as_chunks::<N>().0.iter().map(item));
+        Some(items)
     }
 
     /// `count` items read by `item`.
@@ -153,6 +167,16 @@ impl<'a> Reader<'a> {
         }
         Some(items)
     }
+}
+
+/// The `u32` at `at` of a record.
+pub(crate) fn word<const N: usize>(record: &[u8; N], at: usize) -> u32 {
+    u32::from_le_bytes([record[at], record[at + 1], record[at + 2], record[at + 3]])
+}
+
+/// Up to eight flags in a byte.
+pub(crate) fn flags(all: &[bool]) -> u8 {
+    all.iter().enumerate().fold(0, |byte, (i, &flag)| byte | u8::from(flag) << i)
 }
 
 /// An instruction operand's type.

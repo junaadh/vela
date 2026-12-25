@@ -16,6 +16,7 @@
 //! register stack, frame stack and execution heap; it reuses them across calls, so a
 //! warmed-up VM runs numeric and closure code without allocating.
 
+mod atoms;
 mod cache;
 mod dis;
 mod fault;
@@ -534,8 +535,7 @@ pub struct Program {
     import_base: u32,
     /// Module globals: the first cells of the heap at every top-level call.
     globals: u32,
-    atoms: Vec<Box<[u16]>>,
-    atom_ids: FastMap<Box<[u16]>, u32>,
+    atoms: atoms::AtomTable,
     sites: Vec<load::Site>,
     /// How many of `sites` are the base's: the prelude's own code, whose calls of an array's
     /// or a string's built-in methods mean those, whatever a program put in their place.
@@ -718,7 +718,7 @@ impl Base {
 }
 
 /// What a [Base::to_bytes] snapshot starts with.
-const SNAPSHOT_MAGIC: &[u8] = b"vela-base\x05";
+const SNAPSHOT_MAGIC: &[u8] = b"vela-base\x06";
 
 impl Program {
     /// Keeps `value` with the program, for the host.
@@ -746,7 +746,6 @@ impl Program {
             units: &self.pool,
             strs: &self.strs,
             atoms: &self.atoms,
-            atom_ids: &self.atom_ids,
             fns: &self.fn_meta,
         }
     }
@@ -1007,8 +1006,7 @@ impl Program {
                 imports: Table::with_room(room(room::IMPORTS, first.imports.len()))?,
                 import_base,
                 globals: 0,
-                atoms: Vec::new(),
-                atom_ids: FastMap::default(),
+                atoms: atoms::AtomTable::default(),
                 sites: Vec::new(),
                 prelude_sites: 0,
                 debug: std::sync::OnceLock::new(),
@@ -1163,7 +1161,6 @@ impl Program {
             imports: Table::growing(lowered.imports, room::IMPORTS),
             globals: lowered.globals,
             atoms: lowered.atoms,
-            atom_ids: lowered.atom_ids,
             sites: lowered.sites,
             prelude_sites: lowered.prelude_sites,
             debug,
@@ -7450,7 +7447,7 @@ impl Vm {
             }
             let made = value.as_object().and_then(|index| self.heap.objects.get(index)).map(|rec| rec.made_func);
             let made = made.filter(|&func| func != heap::NO_MADE_FUNC);
-            let name = made.and_then(|func| self.heap.fn_meta(pool, func)).map(|meta| String::from_utf16_lossy(&meta.name));
+            let name = made.and_then(|func| self.heap.fn_meta(pool, func)).map(|meta| String::from_utf16_lossy(meta.name.units(pool.units)));
             return format!("#<{}>", name.filter(|name| !name.is_empty() && name != "<anonymous>").as_deref().unwrap_or("Object"));
         }
         let to_string = match self.heap.readonly_prop(value, value::TO_STRING) {
@@ -7497,7 +7494,7 @@ impl Vm {
             _ => None,
         };
         let meta = func.and_then(|func| self.heap.fn_meta(program.pool(), func));
-        meta.map(|meta| String::from_utf16_lossy(&meta.name)).unwrap_or_default()
+        meta.map(|meta| String::from_utf16_lossy(meta.name.units(program.pool().units))).unwrap_or_default()
     }
 
     /// A property key as it appears in `Cannot assign to read only property '…'`.
@@ -7961,7 +7958,7 @@ impl Vm {
         let made_by = self.program_by_base(program, task.program_base);
         let func = made_by.func_at(task.pc.saturating_sub(1) as usize)? + made_by.func_base;
         let meta = self.heap.fn_meta(program.pool(), func)?;
-        meta.generator.then_some((func, !meta.name.is_empty()))
+        meta.generator.then_some((func, !meta.name.units(program.pool().units).is_empty()))
     }
 
     /// The frame of the `next` that runs `task`, when it is a generator's: the VM runs those
@@ -8035,9 +8032,10 @@ impl Vm {
     /// Trace name of global function `func` (own name or inferred display, without `"new "`).
     fn trace_fn_name_by_func(&self, current: &Program, func: u32) -> Option<String> {
         if let Some(meta) = self.heap.fn_meta(current.pool(), func)
-            && !meta.name.is_empty()
+            && let name = meta.name.units(current.pool().units)
+            && !name.is_empty()
         {
-            let name = String::from_utf16_lossy(&meta.name);
+            let name = String::from_utf16_lossy(name);
             if name != "<anonymous>" && name != "<module>" {
                 return Some(name);
             }
@@ -8141,8 +8139,9 @@ impl Vm {
         let global = local.map(|l| l + program.func_base);
         let own_name = global
             .and_then(|g| self.heap.fn_meta(pool, g))
-            .filter(|m| !m.name.is_empty())
-            .map(|m| String::from_utf16_lossy(&m.name))
+            .map(|meta| meta.name.units(pool.units))
+            .filter(|name| !name.is_empty())
+            .map(String::from_utf16_lossy)
             .filter(|name| name != "<anonymous>");
         let is_derived = local
             .and_then(|l| program.funcs.get(l as usize))
@@ -8308,7 +8307,7 @@ impl Vm {
         let type_key = match generator.and_then(|task| self.generator_function(program, task)) {
             Some((func, true)) => Ok(heap::ReceiverTypeKey::FnId(func)),
             _ => self.heap.receiver_type_key(pool, recv, |func| {
-                self.heap.fn_meta(pool, func).is_some_and(|meta| !meta.name.is_empty())
+                self.heap.fn_meta(pool, func).is_some_and(|meta| !meta.name.units(pool.units).is_empty())
                     || self.trace_fn_name_by_func(program, func).is_some()
             }),
         };
