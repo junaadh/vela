@@ -1446,6 +1446,13 @@ fn regular_expressions_read_patterns_as_node_does() {
     fixture_agrees("regexp_random", include_str!("fixtures/regexp_random.txt"));
 }
 
+/// Plain data of any length is written in one go, and the rest as before. The expected output is
+/// Node's.
+#[test]
+fn long_json_text_is_nodes() {
+    fixture_agrees("json_long", include_str!("fixtures/json_long.txt"));
+}
+
 /// Long strings that share their storage stay as they were. The expected output is Node's.
 #[test]
 fn long_strings_made_of_each_other_do_not_change() {

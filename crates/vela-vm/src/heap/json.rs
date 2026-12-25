@@ -531,6 +531,7 @@ impl Heap {
         }
         bufs.init_space(self, pool, space);
         let mut writer = Writer {
+            most: super::MAX_STR_LEN.min(self.buffers.most),
             heap: self,
             pool,
             dates,
@@ -977,6 +978,8 @@ struct Writer<'a> {
     dates: Option<u32>,
     /// The atom a `Date` has its time value under.
     time: u32,
+    /// The most units the text may have.
+    most: usize,
     bufs: &'a mut JsonBuffers,
 }
 
@@ -995,10 +998,9 @@ impl Writer<'_> {
 
     /// Writes `value`. `None` when only the prelude can.
     fn value(&mut self, value: Val) -> Option<()> {
-        // Bound speculative work and native stack use. The prelude handles
-        // deep trees and reports cycles with the usual JavaScript error.
-        const MAX_UNITS: usize = 8 * 1024 * 1024;
-        if self.bufs.stack.len() >= 64 || self.bufs.out.len() >= MAX_UNITS {
+        // Bound native stack use, and the text to what a string and the heap can have. The prelude
+        // handles deep trees and reports cycles with the usual JavaScript error.
+        if self.bufs.stack.len() >= 64 || self.bufs.out.len() > self.most {
             return None;
         }
         let heap = self.heap;
@@ -1009,7 +1011,7 @@ impl Writer<'_> {
             V::Num(_) => self.bufs.out.bytes(b"null"),
             V::Str(s) => {
                 let text = units(self.pool, heap, s);
-                if text.len() > MAX_UNITS - self.bufs.out.len() {
+                if text.len() > self.most - self.bufs.out.len() {
                     return None;
                 }
                 self.bufs.out.quote(text);
@@ -1025,7 +1027,7 @@ impl Writer<'_> {
                 self.bufs.stack.push(value);
                 self.bufs.out.byte(b'[');
                 for (i, &item) in heap.elements(index).iter().enumerate() {
-                    if item == Val::HOLE || self.bufs.out.len() >= MAX_UNITS {
+                    if item == Val::HOLE || self.bufs.out.len() > self.most {
                         return None;
                     }
                     if i != 0 {
@@ -1094,7 +1096,7 @@ impl Writer<'_> {
                     if item == Val::UNDEFINED {
                         continue;
                     }
-                    if self.bufs.out.len() + name.len() >= MAX_UNITS {
+                    if self.bufs.out.len() + name.len() > self.most {
                         return None;
                     }
                     if comma {

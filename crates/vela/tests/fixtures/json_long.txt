@@ -1,0 +1,7 @@
+12934926 7d964f77767170ef 20340656 410874c23684bbd2 4928891 9e2a0351e5f2d05a
+15000019 c57746c1e82d80de
+12934988 366721a4563331c8 2
+TypeError Do not know how to serialize a BigInt
+TypeError Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 120006 closes the circle
