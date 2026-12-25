@@ -60,6 +60,11 @@ export const FRAME_ONLINE = 0;
 export const FRAME_CLOSE = 1;
 export const FRAME_OUTPUT = 2;
 export const FRAME_MESSAGE = 3;
+/** A worker's uncaught exception, as `serializeError` writes it. */
+export const FRAME_ERROR = 4;
+
+/** Set in a worker by `worker_threads`: tells the parent of an uncaught exception. */
+export const workerHooks: { reportError?: (error: unknown) => void } = {};
 
 /** Makes `frame`, whose body starts at `FRAME_HEAD`, one of kind `kind`. */
 export function asFrame(kind: number, frame: Buffer): Buffer {

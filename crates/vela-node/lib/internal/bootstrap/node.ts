@@ -9,7 +9,7 @@ import { getSourceMapsSupport, setSourceMapsEnabled } from 'node:internal/source
 import { getOptionValue } from 'node:internal/options';
 import EventEmitter from 'node:events';
 import { initializeGlobalConsole } from 'node:internal/console/constructor';
-import { ownEnvironment, told } from 'node:internal/channel';
+import { ownEnvironment, told, workerHooks } from 'node:internal/channel';
 import { kEnhanceStackBeforeInspector, prepareStackTraceCallback } from 'node:internal/errors';
 import { UVException } from 'node:internal/errors';
 import { defineLazyProperties, isError } from 'node:internal/util';
@@ -457,7 +457,7 @@ defineValue('addUncaughtExceptionCaptureCallback', function addUncaughtException
 
 // Node's process/pre_execution.js `setupChildProcessIpcChannel`.
 // The variables are read behind the proxy, which every start would pay for.
-if (env.NODE_CHANNEL_FD) {
+if (env.NODE_CHANNEL_FD && told.__VELA_WORKER_THREAD_ID === undefined) {
   const fd = NumberParseInt(env.NODE_CHANNEL_FD, 10);
   // Make sure it's not accidentally inherited by child processes.
   delete process.env.NODE_CHANNEL_FD;
@@ -469,7 +469,7 @@ if (env.NODE_CHANNEL_FD) {
 }
 
 // Node's process/pre_execution.js `initializeClusterIPC`.
-if (env.NODE_UNIQUE_ID && process.argv[1]) {
+if (env.NODE_UNIQUE_ID && process.argv[1] && told.__VELA_WORKER_THREAD_ID === undefined) {
   (require('node:cluster') as typeof import('node:cluster'))._setupWorker!();
   // Make sure it's not accidentally inherited by child processes.
   delete process.env.NODE_UNIQUE_ID;
@@ -479,6 +479,40 @@ if (env.NODE_UNIQUE_ID && process.argv[1]) {
 if (told.__VELA_WORKER_THREAD_ID === undefined) {
   process.on('newListener', startListeningIfSignal);
   process.on('removeListener', stopListeningIfSignal);
+} else {
+  // Node's does_not_own_process_state.js and worker_thread_only.js.
+  const unsupported = (name: string): Error => {
+    const { codes } = require('node:internal/errors');
+    return new codes.ERR_WORKER_UNSUPPORTED_OPERATION(name);
+  };
+  const names = ['abort', 'chdir', 'setuid', 'seteuid', 'setgid', 'setegid', 'setgroups', 'initgroups'];
+  // As a program with an IPC channel has these, and a worker of one cannot use it.
+  const inherited = !!env.NODE_CHANNEL_FD;
+  if (inherited) names.push('send', 'disconnect');
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i];
+    const unavailableInWorker = (): never => {
+      throw unsupported(`process.${name}()`);
+    };
+    ObjectDefineProperty(unavailableInWorker, 'disabled', { __proto__: null, value: true } as PropertyDescriptor);
+    defineValue(name, unavailableInWorker);
+  }
+  const getters = ['channel', 'connected'];
+  for (let i = 0; inherited && i < getters.length; i++) {
+    const name = getters[i];
+    ObjectDefineProperty(process, name, {
+      __proto__: null,
+      configurable: true,
+      get(): never {
+        throw unsupported(`process.${name}`);
+      },
+    } as PropertyDescriptor);
+  }
+  const readUmask = process.umask;
+  defineValue('umask', function umask(mask?: unknown): number {
+    if (mask !== undefined) throw unsupported('Setting process.umask()');
+    return readUmask();
+  });
 }
 
 // `process.exitCode`, validated as Node's bootstrap does.
@@ -591,10 +625,18 @@ function onGlobalUncaughtException(er: unknown): number {
       // Make sure any ticks get processed by ensuring that the next Immediate cycle isn't empty.
       (require('node:timers') as { setImmediate(callback: () => void): unknown }).setImmediate(function noop() {});
       internalBinding('vela_loop').uncaughtHandled();
+    } else if (workerHooks.reportError !== undefined) {
+      // A worker sends the error to its parent, which reports it, and prints nothing.
+      workerHooks.reportError(er);
+      reallyExit(code);
     }
     return code;
   } catch (error) {
     if (getOptionValue('--abort-on-uncaught-exception')) abortOnUncaught(error);
+    if (workerHooks.reportError !== undefined) {
+      workerHooks.reportError(error);
+      reallyExit(kGenericUserError);
+    }
     throw error;
   } finally {
     setAsyncContext(undefined);
@@ -648,6 +690,10 @@ internalBinding('vela_loop').setExitHooks(function emitBeforeExit(): void {
   }
   return exitCodeNumber();
 }, onGlobalUncaughtException);
+defineValue('_fatalException', function _fatalException(error: unknown, fromPromise?: boolean): boolean {
+  uncaughtOrigin = fromPromise ? 'unhandledRejection' : 'uncaughtException';
+  return onGlobalUncaughtException(error) < 0;
+});
 internalBinding('vela_loop').setReportHooks(function reportField(value: unknown): string {
   return require('node:internal/util/inspect').inspect(value, { depth: 1, customInspect: false, maxArrayLength: 10, maxStringLength: 200 });
 }, function reportWhole(thrown: unknown): string | undefined {

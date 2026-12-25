@@ -1733,6 +1733,13 @@ fn family_autoselection_takes_node_options() {
     fixture_agrees("net_family_flags", include_str!("fixtures/net_family_flags.txt"));
 }
 
+/// What a `Worker`'s parent hears of its errors, and what a worker may not do. The expected
+/// output is Node's.
+#[test]
+fn worker_errors_reach_the_parent() {
+    fixture_agrees("worker_errors", include_str!("fixtures/worker_errors.txt"));
+}
+
 /// A response body comes off the socket as it is read. The expected output is Node's.
 #[test]
 fn a_fetch_body_waits_for_its_reader() {

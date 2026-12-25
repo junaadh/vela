@@ -1,0 +1,31 @@
+""
+throw 1 Error|foo|Error|| -1 null
+later 1 TypeError|later|TypeError|| -1 null
+props 1 RangeError|r|RangeError|MINE|c -1 null
+"boom" 1 string|boom -1 null
+42 1 number|42 -1 null
+7n 1 bigint|7 -1 null
+null 1 object|null -1 null
+undefined 1 undefined|undefined -1 null
+Symbol.for("a") 1 symbol|Symbol(a) -1 null
+rejected 1 Error|rejected|Error|| -1 null
+beforeExit 1 Error|banana|Error|| -1 null
+handled 0  -1 null
+handler throws 1 Error|again|Error|| -1 null
+nested 1 Error|inner|Error|| -1 null
+exit code 3  -1 null
+data 0  -1 null
+undefined undefined
+abort true ERR_WORKER_UNSUPPORTED_OPERATION process.abort() is not supported in workers
+chdir true ERR_WORKER_UNSUPPORTED_OPERATION process.chdir() is not supported in workers
+setuid true ERR_WORKER_UNSUPPORTED_OPERATION process.setuid() is not supported in workers
+TypeError ERR_WORKER_UNSUPPORTED_OPERATION Setting process.umask() is not supported in workers
+number named
+unsupported 0  -1 null
+TypeError ERR_WORKER_PATH The worker script or module filename must be an absolute path or a relative path starting with './' or '../'. Received "relative"
+TypeError ERR_WORKER_PATH The worker script or module filename must be an absolute path or a relative path starting with './' or '../'. Wrap file:// URLs with `new URL`. Received "file:///x"
+TypeError ERR_WORKER_PATH The worker script or module filename must be an absolute path or a relative path starting with './' or '../'. Wrap data: URLs with `new URL`. Received "data:text/javascript,"
+TypeError ERR_INVALID_URL_SCHEME The URL must be of scheme file
+TypeError ERR_INVALID_ARG_VALUE The property 'options.eval' must be false when 'filename' is not a string. Received true
+TypeError ERR_INVALID_ARG_TYPE The "options.env" property must be of type object or one of undefined, null, or worker_threads.SHARE_ENV. Received type number (42)
+TypeError ERR_INVALID_ARG_TYPE The "options.argv" property must be an instance of Array. Received type string ('a')

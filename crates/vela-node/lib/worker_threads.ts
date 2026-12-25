@@ -6,6 +6,7 @@ import {
   asFrame,
   childExecArgv,
   FRAME_CLOSE,
+  FRAME_ERROR,
   FRAME_HEAD,
   FRAME_MESSAGE,
   FRAME_ONLINE,
@@ -14,13 +15,15 @@ import {
   readFrames,
   startupNodeOptions,
   told,
+  workerHooks,
 } from 'node:internal/channel';
+import { deserializeError, serializeError } from 'node:internal/error_serdes';
 import { writeFileSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import type { Socket } from 'node:net';
 import pathModule from 'node:path';
 import { PassThrough, type ReadableInstance as Readable, type WritableInstance as Writable } from 'node:stream';
-import { fileURLToPath, isURL } from 'node:internal/url';
+import { fileURLToPath, isURL, pathToFileURL } from 'node:internal/url';
 import { codes } from 'node:internal/errors';
 import {
   BroadcastChannel,
@@ -39,32 +42,40 @@ import { DOMException, isDOMException } from 'node:internal/per_context/domexcep
 import { Deserializer, kIsHostObject, kReceiveShared, Serializer } from 'node:internal/serdes';
 import { receiveShared, sendShared } from 'node:internal/atomics';
 import { internalEventLoopUtilization, type EventLoopUtilization } from 'node:internal/perf/event_loop_utilization';
-import { validateNumber, validateObject, validateStringArray } from 'node:internal/validators';
+import { validateArray, validateNumber, validateObject, validateString, validateStringArray } from 'node:internal/validators';
 import { directory, joinDirectory } from 'vela:node/shared';
 import { adjustKeepAlive, processCpuUsage, shareLoop, unwatchLoop, watchedLoop, watchLoop } from 'vela:node/process';
 
 const {
   ArrayBufferIsView,
+  ArrayPrototypeMap,
   ArrayPrototypePush,
   ArrayPrototypeUnshift,
   Error,
+  JSONStringify,
   Number,
   NumberMAX_SAFE_INTEGER,
   ObjectAssign,
   ObjectDefineProperty,
+  ObjectEntries,
   Promise,
   PromiseReject,
   PromiseResolve,
   ReflectApply,
+  SyntaxError,
+  RegExpPrototypeExec,
   SafeMap,
   String,
+  StringPrototypeTrim,
   SymbolFor,
 } = primordials;
 
 const {
   ERR_INVALID_ARG_TYPE,
+  ERR_INVALID_ARG_VALUE,
   ERR_WORKER_INIT_FAILED,
   ERR_WORKER_NOT_RUNNING,
+  ERR_WORKER_PATH,
 } = codes;
 
 export const SHARE_ENV = SymbolFor('nodejs.worker_threads.SHARE_ENV');
@@ -73,6 +84,7 @@ const envThreadId = told.__VELA_WORKER_THREAD_ID;
 export const isMainThread = !envThreadId;
 export const threadId = envThreadId ? Number(envThreadId) : 0;
 export const isInternalThread = false;
+export const threadName: string = told.__VELA_WORKER_NAME ?? '';
 export const resourceLimits: Record<string, number> = {};
 
 /** Writes messages as node_messaging.cc does. */
@@ -204,6 +216,9 @@ if (!isMainThread) {
     },
   });
   activeParentPort = port;
+  workerHooks.reportError = (error) => {
+    writeFrame(asFrame(FRAME_ERROR, Buffer.concat([frameHead, serializeError(error)])));
+  };
   writeFrame(asFrame(FRAME_ONLINE, Buffer.alloc(FRAME_HEAD)));
 }
 export const parentPort: MessagePort | null = activeParentPort;
@@ -232,6 +247,7 @@ export class Worker extends EventEmitter {
   stderr: Readable;
   resourceLimits: Record<string, number> = {};
   #child: ChildProcess | null = null;
+  #name: string;
   // What the parent's messages go through.
   #channel: Socket | null = null;
   #tempFile: string | null = null;
@@ -246,6 +262,11 @@ export class Worker extends EventEmitter {
   #exited = false;
   #exitResolvers: Array<(code: number) => void> = [];
 
+  /** `null` once the worker has exited. */
+  get threadName(): string | null {
+    return this.#exited ? null : this.#name;
+  }
+
   constructor(filename: string | URL, options: WorkerOptions = {}) {
     super();
     if (options !== undefined && options !== null) {
@@ -255,34 +276,61 @@ export class Worker extends EventEmitter {
     if (opts.execArgv !== undefined) {
       validateStringArray(opts.execArgv, 'options.execArgv');
     }
-    // First, as it throws for what cannot be cloned.
+    let argv: string[] | undefined;
+    if (opts.argv) {
+      validateArray(opts.argv, 'options.argv');
+      argv = ArrayPrototypeMap(opts.argv, String);
+    }
+
+    // What the worker runs: a file, or the source of one to write.
+    let targetPath = '';
+    let source: string | undefined;
+    let extension = '.cjs';
+    if (opts.eval) {
+      if (typeof filename !== 'string') {
+        throw new ERR_INVALID_ARG_VALUE('options.eval', opts.eval, 'must be false when \'filename\' is not a string');
+      }
+      source = filename;
+    } else if (isURL(filename) && filename.protocol === 'data:') {
+      // Node imports the URL; the module that does is one.
+      source = `import ${JSONStringify(`${filename}`)};\n`;
+      extension = '.mjs';
+    } else if (isURL(filename)) {
+      targetPath = fileURLToPath(filename);
+    } else if (typeof filename !== 'string') {
+      throw new ERR_INVALID_ARG_TYPE('filename', ['string', 'URL'], filename);
+    } else if (pathModule.isAbsolute(filename) || RegExpPrototypeExec(/^\.\.?[\\/]/, filename) !== null) {
+      targetPath = pathModule.resolve(filename);
+    } else {
+      throw new ERR_WORKER_PATH(filename);
+    }
+
+    let childEnv: Record<string, string | undefined>;
+    if (typeof opts.env === 'object' && opts.env !== null) {
+      childEnv = {};
+      const entries = ObjectEntries(opts.env);
+      for (let i = 0; i < entries.length; i++) childEnv[entries[i][0]] = `${entries[i][1]}`;
+    } else if (opts.env == null || opts.env === SHARE_ENV) {
+      // Vela: a worker is a process, so `SHARE_ENV` is a copy.
+      childEnv = ObjectAssign({}, process.env);
+    } else {
+      throw new ERR_INVALID_ARG_TYPE('options.env', ['object', 'undefined', 'null', 'worker_threads.SHARE_ENV'], opts.env);
+    }
+
+    let name = 'WorkerThread';
+    if (opts.name) {
+      validateString(opts.name, 'options.name');
+      name = StringPrototypeTrim(opts.name);
+    }
+    this.#name = name;
     const data = opts.workerData === undefined ? undefined : encode(opts.workerData);
     this.threadId = nextThreadId++;
 
-    let targetPath: string;
-    if (opts.eval) {
-      if (typeof filename !== 'string') {
-        throw new ERR_INVALID_ARG_TYPE('filename', 'string', filename);
-      }
-      const tmp = pathModule.join(
-        tmpdir(),
-        `vela-worker-${process.pid}-${this.threadId}-${Date.now()}.cjs`,
-      );
-      writeFileSync(tmp, filename);
-      this.#tempFile = tmp;
-      targetPath = tmp;
-    } else if (isURL(filename)) {
-      targetPath = fileURLToPath(filename);
-    } else if (typeof filename === 'string') {
-      targetPath = pathModule.resolve(filename);
-    } else {
-      throw new ERR_INVALID_ARG_TYPE('filename', ['string', 'URL'], filename);
+    if (source !== undefined) {
+      targetPath = pathModule.join(tmpdir(), `vela-worker-${process.pid}-${this.threadId}-${Date.now()}${extension}`);
+      writeFileSync(targetPath, source);
+      this.#tempFile = targetPath;
     }
-
-    const childEnv: Record<string, string | undefined> =
-      opts.env && typeof opts.env === 'object'
-        ? ObjectAssign({}, opts.env)
-        : ObjectAssign({}, process.env);
 
     childEnv.__VELA_CHANNEL_FD = '3';
     // As Node: a worker given an environment or options reads its own `NODE_OPTIONS`.
@@ -290,6 +338,7 @@ export class Worker extends EventEmitter {
       childEnv.__VELA_NODE_OPTIONS = startupNodeOptions();
     }
     childEnv.__VELA_WORKER_THREAD_ID = String(this.threadId);
+    childEnv.__VELA_WORKER_NAME = name;
     childEnv.__VELA_SHARED = directory();
     childEnv.__VELA_TIME_ORIGIN = String(performance.timeOrigin);
     if (data !== undefined) childEnv.__VELA_WORKER_DATA = data;
@@ -313,10 +362,8 @@ export class Worker extends EventEmitter {
     };
 
     const args: string[] = [...childExecArgv(opts.execArgv), targetPath];
-    if (Array.isArray(opts.argv)) {
-      for (let i = 0; i < opts.argv.length; i++) {
-        args.push(String(opts.argv[i]));
-      }
+    if (argv !== undefined) {
+      for (let i = 0; i < argv.length; i++) args.push(argv[i]);
     }
 
     const outStream = new PassThrough();
@@ -362,6 +409,8 @@ export class Worker extends EventEmitter {
         channel.end();
       } else if (kind === FRAME_MESSAGE) {
         this.emit('message', deserializeMessage(body));
+      } else if (kind === FRAME_ERROR) {
+        this.emit('error', deserializeError(body));
       }
     }, writeOutput);
     child.stdout?.on('data', (chunk: Buffer) => frames.push(chunk));
@@ -392,8 +441,11 @@ export class Worker extends EventEmitter {
 
   /** The worker's process is gone, or never came to be. */
   #ended(code: number, errText = ''): void {
+    // One that never came online could not be compiled, and only its report tells.
+    const compiled = this.#online;
     this.#exited = true;
     this.#online = false;
+    this.threadId = -1;
     this.#removeLoopFile();
     unwatchLoop(this.#loop);
     if (this.#tempFile) {
@@ -402,8 +454,10 @@ export class Worker extends EventEmitter {
     }
     (this.stdout as InstanceType<typeof PassThrough>).end();
     (this.stderr as InstanceType<typeof PassThrough>).end();
-    if (code !== 0 && errText.length > 0 && this.listenerCount('error') > 0) {
-      this.emit('error', new Error(errText.trim()));
+    if (!compiled && code !== 0 && errText.length > 0 && this.listenerCount('error') > 0) {
+      const text = StringPrototypeTrim(errText);
+      const found = RegExpPrototypeExec(/^(?:error: )?SyntaxError: (.*)/, text);
+      this.emit('error', found === null ? new Error(text) : new SyntaxError(found[1]));
     }
     this.emit('exit', code);
     for (let i = 0; i < this.#exitResolvers.length; i++) {
@@ -487,6 +541,7 @@ const workerThreadsExports = {
   receiveMessageOnPort,
   resourceLimits,
   threadId,
+  threadName,
   SHARE_ENV,
   Worker,
   parentPort,
