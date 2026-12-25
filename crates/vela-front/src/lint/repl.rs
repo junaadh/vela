@@ -612,26 +612,28 @@ pub fn compile_eval(
 pub enum ScriptKind<'a> {
     /// A `vm` script: its `let`, `const` and `class` stay visible to the next script.
     Vm(Origin),
-    /// Indirect `eval` code (and `Function`'s source): its lexical bindings are its own,
-    /// and strict code keeps its `var`s and functions as well.
+    /// Indirect `eval` code: that of a direct one which is given nothing.
     IndirectEval,
     /// The code of a direct `eval`: what is visible where it is called, as the call says it,
     /// and what kind the objects names are looked up in there are (see [crate::eval]).
     DirectEval { scope: &'a str, objects: &'a str },
     /// The one function expression `Function` and its kin make, in parentheses: global code
-    /// as well. Its body starts at this byte of the text, when that is to be checked.
-    Function(Option<u32>, Origin),
+    /// as well. Its body starts at this byte of the text, which is checked.
+    Function(u32),
+    /// The same for `vm.compileFunction`.
+    VmFunction(Option<u32>, Origin),
 }
 
 impl ScriptKind<'_> {
-    fn is_global_code(self) -> bool {
-        !matches!(self, ScriptKind::Vm(_))
+    /// Whether `eval` or `Function` made it, and not `vm`.
+    pub fn is_eval(self) -> bool {
+        !matches!(self, ScriptKind::Vm(_) | ScriptKind::VmFunction(..))
     }
 
     fn origin(self) -> Origin {
         match self {
-            ScriptKind::Vm(origin) | ScriptKind::Function(_, origin) => origin,
-            ScriptKind::IndirectEval | ScriptKind::DirectEval { .. } => Origin::default(),
+            ScriptKind::Vm(origin) | ScriptKind::VmFunction(_, origin) => origin,
+            ScriptKind::IndirectEval | ScriptKind::DirectEval { .. } | ScriptKind::Function(_) => Origin::default(),
         }
     }
 }
@@ -755,17 +757,16 @@ fn compile_now(
     let asked = kind;
     // A script or eval code, strict or not, may declare a function twice; a module may not.
     let repeats = kind.is_some();
-    // Strict indirect eval code keeps every declaration to itself, as module code does.
     let given = match kind {
         Some(ScriptKind::DirectEval { scope, objects }) => Some(crate::eval::Given::read(scope, objects)),
+        Some(ScriptKind::IndirectEval) => Some(crate::eval::Given::read(crate::eval::GLOBAL, "")),
         _ => None,
     };
-    let kind = kind.filter(|kind| given.is_some() || !kind.is_global_code() || !crate::has_use_strict_directive(text));
     let script = kind.is_some();
     let shape = match kind {
         _ if wrapper => Shape::Wrapper { typescript: eval.typescript.get() },
         _ if let Some(given) = &given => Shape::Direct(given),
-        Some(kind) => Shape::Script(crate::desugar::Script { lexical: !kind.is_global_code() }),
+        Some(kind) => Shape::Script(crate::desugar::Script { lexical: matches!(kind, ScriptKind::Vm(_)) }),
         None => Shape::Eval,
     };
     // A file `require` loads with `import()`s is kept as modules are, unless its functions wait.
@@ -779,6 +780,7 @@ fn compile_now(
     };
     if let Some(source) = &mut parsed {
         source.origin = origin;
+        source.eval = kind.is_some_and(ScriptKind::is_eval);
     }
     // It may link to the program's modules, and add to them. A file `require` loads that
     // imports nothing cannot: numbered on its own, its code can be kept for another run.
@@ -799,7 +801,7 @@ fn compile_now(
     }
     let text = parsed.as_ref().map_or(text, |source| &source.text).clone();
     if let Some(source) = &mut parsed {
-        if let Some(ScriptKind::Function(Some(body_at), _)) = asked {
+        if let Some(ScriptKind::Function(body_at) | ScriptKind::VmFunction(Some(body_at), _)) = asked {
             check_function(source, body_at)?;
         }
         if repeats {

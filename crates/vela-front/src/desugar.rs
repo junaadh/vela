@@ -67,7 +67,7 @@ pub(crate) fn patterns(
         desugar.block_functions(&mut statements, &around, false);
         *body = statements.into_iter().map(ast::ModuleItem::Stmt).collect();
     }
-    let mut each_run = matches!(script, Some(Script { lexical: true }));
+    let mut each_run = script.is_some();
     if let Some(given) = given {
         let mut statements: Vec<ast::Stmt> = std::mem::take(body).into_iter().filter_map(|item| item.stmt()).collect();
         each_run = crate::eval::code(&mut statements, given, strict)?;

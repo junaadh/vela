@@ -873,7 +873,7 @@ impl Program {
     /// The frame for the code at `pc`, unless it is the library's.
     fn frame(&self, pc: usize) -> Option<StackFrame> {
         let (shown, frame) = self.traced(pc)?;
-        frame.filter(|_| shown == Shown::Place)
+        frame.filter(|_| matches!(shown, Shown::Place | Shown::Eval))
     }
 
     /// What traces show of the function at `pc`, and the frame for the code there.
@@ -7822,10 +7822,12 @@ impl Vm {
         let frame = self.call_sites(program, self.fault_pc as u32).find_map(|site| site.program.frame(site.pc as usize))?;
         // The function's own name: not that of its class.
         let name = frame.function_name.as_deref().map_or("<anonymous>", |name| name.rsplit('.').next().unwrap_or(name));
-        Some(match load::eval_origin(&frame.file) {
-            // As in V8: where that code was called, and its top level has no name.
-            Some(origin) => format!("{} ({origin})", if name == "eval" { "<anonymous>" } else { name }),
-            None => format!("{name} ({}:{}:{})", frame.file, frame.line, frame.column),
+        // As in V8: what has no name is not `eval` here, and in eval code it is where that was
+        // called, or what it calls itself.
+        let name = if frame.is_eval && name == "eval" || name == "<module>" { "<anonymous>" } else { name };
+        Some(match frame.is_eval {
+            true => format!("{name} ({})", load::eval_origin(&frame.file).unwrap_or(&frame.file)),
+            false => format!("{name} ({}:{}:{})", frame.file, frame.line, frame.column),
         })
     }
 
@@ -8219,7 +8221,8 @@ impl Vm {
             .map(|meta| meta.name.units(pool.units))
             .filter(|name| !name.is_empty())
             .map(String::from_utf16_lossy)
-            .filter(|name| name != "<anonymous>");
+            // What `Function` makes is `anonymous` to programs, and `eval` in V8's frames.
+            .filter(|name| name != "<anonymous>" && !(raw.is_eval && name == "anonymous" && raw.function_name.as_deref() == Some("eval")));
         let is_derived = local
             .and_then(|l| program.funcs.get(l as usize))
             .is_some_and(|info| info.get().parent_cell().is_some());

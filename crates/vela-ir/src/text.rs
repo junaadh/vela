@@ -68,6 +68,7 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
             if parts.as_slice().first().is_some_and(|part| *part == "shown") {
                 parts.next();
                 shown = match required(&mut parts)? {
+                    "eval" => Shown::Eval,
                     "builtin" => Shown::BuiltIn,
                     "helper" => Shown::Helper,
                     "native" => Shown::Native,
@@ -950,6 +951,7 @@ pub fn print(module: &Module) -> String {
         }
         match function.shown {
             Shown::Place => {}
+            Shown::Eval => out.push_str(" shown eval"),
             Shown::BuiltIn => out.push_str(" shown builtin"),
             Shown::Helper => out.push_str(" shown helper"),
             Shown::Native => out.push_str(" shown native"),

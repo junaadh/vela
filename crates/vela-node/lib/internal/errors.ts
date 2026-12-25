@@ -168,6 +168,10 @@ function makeCallSite(frame: unknown): unknown {
   return new CallSite(parts);
 }
 
+// What ends the name of eval code that does not name itself, after where that was called.
+const UNNAMED_EVAL = ', <anonymous>';
+const isUnnamedEval = (name: string): boolean => StringPrototypeEndsWith(name, UNNAMED_EVAL);
+
 // Stack mappers copy the methods defined on CallSite.prototype, then
 // forward them with the original frame as the receiver.
 class CallSite {
@@ -204,7 +208,7 @@ class CallSite {
   getMethodName() { return this.#methodName; }
   // The code of an `eval` is in no file: its frames say where that was called.
   getFileName() { return this.#isEval ? undefined : this.#fileName; }
-  getScriptNameOrSourceURL() { return this.#isEval ? undefined : this.#fileName; }
+  getScriptNameOrSourceURL() { return this.#isEval && isUnnamedEval(this.#fileName as string) ? undefined : this.#fileName; }
   getScriptHash() { return ''; }
   getLineNumber() { return this.#lineNumber; }
   getColumnNumber() { return this.#columnNumber; }
@@ -212,7 +216,9 @@ class CallSite {
   getEnclosingColumnNumber() { return this.#columnNumber; }
   getPosition() { return 0; }
   getEvalOrigin() {
-    return this.#isEval ? StringPrototypeSlice(this.#fileName as string, 0, -', <anonymous>'.length) : undefined;
+    if (!this.#isEval) return undefined;
+    const name = this.#fileName as string;
+    return isUnnamedEval(name) ? StringPrototypeSlice(name, 0, -UNNAMED_EVAL.length) : name;
   }
   isToplevel() { return this.#isToplevel; }
   isEval() { return this.#isEval; }

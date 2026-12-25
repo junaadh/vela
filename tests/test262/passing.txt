@@ -35813,6 +35813,8 @@ language/function-code/10.4.3-1-17gs.js
 language/function-code/10.4.3-1-18gs.js
 language/function-code/10.4.3-1-19-s.js
 language/function-code/10.4.3-1-19gs.js
+language/function-code/10.4.3-1-20-s.js
+language/function-code/10.4.3-1-20gs.js
 language/function-code/10.4.3-1-21-s.js
 language/function-code/10.4.3-1-21gs.js
 language/function-code/10.4.3-1-22-s.js
@@ -45467,6 +45469,8 @@ language/statements/with/S12.10_A5_T3.js
 language/statements/with/S12.10_A5_T4.js
 language/statements/with/S12.10_A5_T5.js
 language/statements/with/S12.10_A5_T6.js
+language/statements/with/cptn-abrupt-empty.js
+language/statements/with/cptn-nrml.js
 language/statements/with/decl-async-fun.js
 language/statements/with/decl-async-gen.js
 language/statements/with/decl-cls.js

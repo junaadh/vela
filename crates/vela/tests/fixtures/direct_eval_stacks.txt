@@ -58,11 +58,21 @@ TypeError: u is not a constructor
     at eval (eval at <anonymous> (/direct_eval_stacks.cjs:10:25), <anonymous>:1:1)
     at /direct_eval_stacks.cjs:10:25
     at show (/direct_eval_stacks.cjs:2:40)
+iter
+TypeError: u is not iterable
+    at eval (eval at <anonymous> (/direct_eval_stacks.cjs:11:26), <anonymous>:1:5)
+    at /direct_eval_stacks.cjs:11:26
+    at show (/direct_eval_stacks.cjs:2:40)
+destr
+TypeError: Cannot destructure property 'a' of 'u' as it is undefined.
+    at eval (eval at <anonymous> (/direct_eval_stacks.cjs:12:25), <anonymous>:1:6)
+    at /direct_eval_stacks.cjs:12:25
+    at show (/direct_eval_stacks.cjs:2:40)
 url
 Error: u
     at eval (webpack://a/b.js:1:7)
-    at /direct_eval_stacks.cjs:11:16
+    at /direct_eval_stacks.cjs:13:16
     at show (/direct_eval_stacks.cjs:2:40)
-    at eval (eval at <anonymous> (/direct_eval_stacks.cjs:12:9), <anonymous>:1:1)
-true,eval at outer (/direct_eval_stacks.cjs:14:25),,,eval,1
-false,,/direct_eval_stacks.cjs,/direct_eval_stacks.cjs,outer,14
+    at eval (eval at <anonymous> (/direct_eval_stacks.cjs:14:9), <anonymous>:1:1)
+true,eval at outer (/direct_eval_stacks.cjs:16:25),,,eval,1
+false,,/direct_eval_stacks.cjs,/direct_eval_stacks.cjs,outer,16

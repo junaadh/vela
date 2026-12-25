@@ -97,6 +97,8 @@ impl VisitMut for Lowering {
         let temps = names.temps.pop().unwrap_or_default();
         stmts.extend((!temps.is_empty()).then(|| declare_temps(ast::VarDeclKind::Let, temps)));
         stmts.extend((!names.hoisted.is_empty()).then(|| var_temps(names.hoisted)));
+        // Its value is its body's, or `undefined`: not that of what is before it.
+        stmts.push(ast::Stmt::Expr(ast::ExprStmt { span: DUMMY_SP, expr: Box::new(void()) }));
         stmts.push(body);
         *statement = ast::Stmt::Block(ast::BlockStmt { span: with.span, stmts, ..Default::default() });
     }

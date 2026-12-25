@@ -2823,6 +2823,13 @@ fn a_direct_eval_sees_its_callers_scope() {
 #[test]
 fn errors_of_eval_code_say_where_it_is() {
     fixture_agrees("direct_eval_stacks", include_str!("fixtures/direct_eval_stacks.txt"));
+    fixture_agrees("eval_frames", include_str!("fixtures/eval_frames.txt"));
+}
+
+/// Indirect eval code is global code with bindings of its own. The expected output is Node's.
+#[test]
+fn an_indirect_eval_is_global_code() {
+    fixture_agrees("eval_values", include_str!("fixtures/eval_values.txt"));
 }
 
 /// A name a function's body declares is another than the one its parameters read. The expected

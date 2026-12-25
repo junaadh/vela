@@ -688,6 +688,7 @@ impl Lazy {
             let file = input.string()?;
             let shown = match input.u16()? {
                 n if n == Shown::Place as u16 => Shown::Place,
+                n if n == Shown::Eval as u16 => Shown::Eval,
                 n if n == Shown::BuiltIn as u16 => Shown::BuiltIn,
                 n if n == Shown::Native as u16 => Shown::Native,
                 n if n == Shown::Next as u16 => Shown::Next,
@@ -1111,7 +1112,7 @@ impl DebugInfo {
             Some((_, last, _)) if **last == *file => last.clone(),
             _ => file.into(),
         };
-        let shown = if file.is_empty() && shown == Shown::Place { Shown::Helper } else { shown };
+        let shown = if file.is_empty() && matches!(shown, Shown::Place | Shown::Eval) { Shown::Helper } else { shown };
         self.labels.push((label, file, shown));
     }
 
@@ -1181,7 +1182,7 @@ impl DebugInfo {
         let func = self.starts.partition_point(|&start| start as usize <= pc);
         let (function, file, shown) = self.labels.get(func.checked_sub(1)?)?;
         let (file, loc) = match shown {
-            Shown::Place => (&**file, self.locs.get(pc)),
+            Shown::Place | Shown::Eval => (&**file, self.locs.get(pc)),
             Shown::BuiltIn | Shown::Next => (StackFrame::NO_FILE, Loc::default()),
             Shown::Helper | Shown::Native => return Some((*shown, None)),
         };
@@ -1198,6 +1199,8 @@ impl DebugInfo {
         } else {
             (false, Some(label.to_string()), true)
         };
+        // In eval code what has no name is called that.
+        let fn_name = fn_name.or_else(|| (*shown == Shown::Eval).then(|| "eval".to_string()));
         let frame = StackFrame::from_parts(
             None,
             fn_name,
@@ -1209,7 +1212,7 @@ impl DebugInfo {
             is_constructor,
             false,
             is_toplevel,
-            eval_origin(file).is_some(),
+            *shown == Shown::Eval,
         );
         Some((*shown, Some(frame)))
     }

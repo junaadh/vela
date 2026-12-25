@@ -8,6 +8,8 @@ show('cb',()=>eval(code('[1].forEach(function cb(){throw new Error("cb")})')));
 show('call',()=>{let u;eval(code('u()'))});show('call2',()=>{let u={};eval(code('u.v()'))});show('prop',()=>{let u;eval(code('u.v'))});
 show('const',()=>{const c=1;eval(code('\n  c = 2'))});
 show('new',()=>{let u=1;eval(code('new u'))});
+show('iter',()=>{let u=1;eval(code('[...u]'))});
+show('destr',()=>{let u;eval(code('var {a}=u'))});
 show('url',()=>eval(code('throw new Error("u")\n//# sourceURL=webpack://a/b.js')));
 const e=eval(code('new Error("made")'));console.log(e.stack.split('\n')[1].replaceAll(__dirname,''));
 Error.prepareStackTrace=(e,s)=>s.slice(0,2).map(c=>[c.isEval(),c.getEvalOrigin(),c.getFileName(),c.getScriptNameOrSourceURL(),c.getFunctionName(),c.getLineNumber()].join()).join('\n');

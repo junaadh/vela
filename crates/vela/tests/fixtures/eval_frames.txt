@@ -1,0 +1,235 @@
+--ind
+    at eval (eval at <anonymous> (/eval_frames.cjs:4:24), <anonymous>:1:7)
+    at eval (<anonymous>)
+    at /eval_frames.cjs:4:24
+    at show (/eval_frames.cjs:3:24)
+--ind url
+    at eval (x/i.js:1:7)
+    at eval (<anonymous>)
+    at /eval_frames.cjs:5:28
+    at show (/eval_frames.cjs:3:24)
+--ind fn
+    at k (eval at <anonymous> (/eval_frames.cjs:6:27), <anonymous>:1:21)
+    at eval (eval at <anonymous> (/eval_frames.cjs:6:27), <anonymous>:1:37)
+    at eval (<anonymous>)
+    at /eval_frames.cjs:6:27
+--ind anon
+    at eval (eval at <anonymous> (/eval_frames.cjs:7:29), <anonymous>:1:13)
+    at eval (eval at <anonymous> (/eval_frames.cjs:7:29), <anonymous>:1:29)
+    at eval (<anonymous>)
+    at /eval_frames.cjs:7:29
+--dir anon
+    at eval (eval at <anonymous> (/eval_frames.cjs:8:21), <anonymous>:1:13)
+    at eval (eval at <anonymous> (/eval_frames.cjs:8:21), <anonymous>:1:29)
+    at /eval_frames.cjs:8:21
+    at show (/eval_frames.cjs:3:24)
+--dir var
+    at q (eval at <anonymous> (/eval_frames.cjs:9:20), <anonymous>:1:18)
+    at eval (eval at <anonymous> (/eval_frames.cjs:9:20), <anonymous>:1:34)
+    at /eval_frames.cjs:9:20
+    at show (/eval_frames.cjs:3:24)
+--dir obj
+    at Object.q (eval at <anonymous> (/eval_frames.cjs:10:20), <anonymous>:1:18)
+    at eval (eval at <anonymous> (/eval_frames.cjs:10:20), <anonymous>:1:37)
+    at /eval_frames.cjs:10:20
+    at show (/eval_frames.cjs:3:24)
+--dir class
+    at new A (eval at <anonymous> (/eval_frames.cjs:11:22), <anonymous>:1:29)
+    at eval (eval at <anonymous> (/eval_frames.cjs:11:22), <anonymous>:1:46)
+    at /eval_frames.cjs:11:22
+    at show (/eval_frames.cjs:3:24)
+--ind nested
+    at eval (eval at <anonymous> (eval at <anonymous> (/eval_frames.cjs:12:31)), <anonymous>:1:7)
+    at eval (eval at <anonymous> (/eval_frames.cjs:12:31), <anonymous>:1:1)
+    at eval (<anonymous>)
+    at /eval_frames.cjs:12:31
+--ind nested2
+    at eval (eval at <anonymous> (eval at <anonymous> (/eval_frames.cjs:13:32)), <anonymous>:1:7)
+    at eval (<anonymous>)
+    at eval (eval at <anonymous> (/eval_frames.cjs:13:32), <anonymous>:1:9)
+    at eval (<anonymous>)
+--url nested
+    at eval (eval at z (w.js), <anonymous>:1:7)
+    at z (w.js:1:14)
+    at eval (w.js:1:42)
+    at /eval_frames.cjs:14:23
+--F
+    at eval (eval at <anonymous> (/eval_frames.cjs:15:14), <anonymous>:3:7)
+    at /eval_frames.cjs:15:56
+    at show (/eval_frames.cjs:3:24)
+    at Object.<anonymous> (/eval_frames.cjs:15:1)
+--F call
+    at eval (eval at <anonymous> (/eval_frames.cjs:16:19), <anonymous>:3:7)
+    at /eval_frames.cjs:16:65
+    at show (/eval_frames.cjs:3:24)
+    at Object.<anonymous> (/eval_frames.cjs:16:1)
+--F method
+    at Object.eval [as m] (eval at <anonymous> (/eval_frames.cjs:15:14), <anonymous>:3:7)
+    at /eval_frames.cjs:17:79
+    at show (/eval_frames.cjs:3:24)
+    at Object.<anonymous> (/eval_frames.cjs:17:1)
+--F named
+    at eval (eval at <anonymous> (/eval_frames.cjs:15:14), <anonymous>:3:7)
+    at /eval_frames.cjs:18:91
+    at show (/eval_frames.cjs:3:24)
+    at Object.<anonymous> (/eval_frames.cjs:18:1)
+--F inner
+    at g (eval at <anonymous> (/eval_frames.cjs:19:20), <anonymous>:3:20)
+    at eval (eval at <anonymous> (/eval_frames.cjs:19:20), <anonymous>:3:36)
+    at /eval_frames.cjs:19:80
+    at show (/eval_frames.cjs:3:24)
+--F url
+    at eval (ff.js:3:7)
+    at /eval_frames.cjs:20:81
+    at show (/eval_frames.cjs:3:24)
+    at Object.<anonymous> (/eval_frames.cjs:20:1)
+--F new
+    at new eval (eval at <anonymous> (/eval_frames.cjs:15:14), <anonymous>:3:7)
+    at /eval_frames.cjs:21:18
+    at show (/eval_frames.cjs:3:24)
+    at Object.<anonymous> (/eval_frames.cjs:21:1)
+--F eval
+    at eval (eval at <anonymous> (eval at <anonymous> (/eval_frames.cjs:22:19)), <anonymous>:1:7)
+    at eval (eval at <anonymous> (/eval_frames.cjs:22:19), <anonymous>:3:1)
+    at /eval_frames.cjs:22:67
+    at show (/eval_frames.cjs:3:24)
+--F in F
+    at eval (eval at <anonymous> (eval at <anonymous> (/eval_frames.cjs:23:19)), <anonymous>:3:7)
+    at eval (eval at <anonymous> (/eval_frames.cjs:23:19), <anonymous>:3:35)
+    at /eval_frames.cjs:23:77
+    at show (/eval_frames.cjs:3:24)
+--F ctor
+    at eval (eval at <anonymous> (eval at <anonymous> (/eval_frames.cjs:23:19)), <anonymous>:3:7)
+    at /eval_frames.cjs:24:75
+    at show (/eval_frames.cjs:3:24)
+    at Object.<anonymous> (/eval_frames.cjs:24:1)
+--F bad
+    at eval (eval at <anonymous> (/eval_frames.cjs:25:18), <anonymous>:3:6)
+    at /eval_frames.cjs:25:46
+    at show (/eval_frames.cjs:3:24)
+    at Object.<anonymous> (/eval_frames.cjs:25:1)
+--ind reflect
+    at eval (eval at <anonymous> (eval at <anonymous> (/eval_frames.cjs:13:32)), <anonymous>:1:7)
+    at eval (<anonymous>)
+    at /eval_frames.cjs:26:32
+    at show (/eval_frames.cjs:3:24)
+--ind map
+    at eval (eval at <anonymous> (eval at <anonymous> (/eval_frames.cjs:13:32)), <anonymous>:1:7)
+    at eval (<anonymous>)
+    at Array.map (<anonymous>)
+    at /eval_frames.cjs:27:43
+--ts vm
+throw new Error(1)
+^
+
+Error: 1
+--vm F
+    at q.js:1:13
+    at q.js:1:27
+    at /eval_frames.cjs:29:99
+    at show (/eval_frames.cjs:3:24)
+--F sub
+    at eval (eval at <anonymous> (eval at <anonymous> (/eval_frames.cjs:23:19)), <anonymous>:3:7)
+    at /eval_frames.cjs:30:79
+    at show (/eval_frames.cjs:3:24)
+    at Object.<anonymous> (/eval_frames.cjs:30:1)
+--sh1
+    at eval (eval at <anonymous> (/eval_frames.cjs:15:14), <anonymous>:3:7)
+    at /eval_frames.cjs:33:24
+    at show (/eval_frames.cjs:3:24)
+    at Object.<anonymous> (/eval_frames.cjs:33:1)
+--sh2
+    at eval (eval at <anonymous> (/eval_frames.cjs:15:14), <anonymous>:3:7)
+    at /eval_frames.cjs:33:52
+    at show (/eval_frames.cjs:3:24)
+    at Object.<anonymous> (/eval_frames.cjs:33:28)
+--bad x y
+    at eval (<anonymous>)
+    at /eval_frames.cjs:34:87
+    at show (/eval_frames.cjs:3:24)
+    at Object.<anonymous> (/eval_frames.cjs:34:114)
+--bad x y
+    at new Function (<anonymous>)
+    at /eval_frames.cjs:34:95
+    at show (/eval_frames.cjs:3:24)
+    at Object.<anonymous> (/eval_frames.cjs:34:114)
+--bad (
+    at eval (<anonymous>)
+    at /eval_frames.cjs:34:87
+    at show (/eval_frames.cjs:3:24)
+    at Object.<anonymous> (/eval_frames.cjs:34:114)
+--bad (
+    at new Function (<anonymous>)
+    at /eval_frames.cjs:34:95
+    at show (/eval_frames.cjs:3:24)
+    at Object.<anonymous> (/eval_frames.cjs:34:114)
+--bad let a;let a
+    at eval (<anonymous>)
+    at /eval_frames.cjs:34:87
+    at show (/eval_frames.cjs:3:24)
+    at Object.<anonymous> (/eval_frames.cjs:34:114)
+--bad let a;let a
+    at new Function (<anonymous>)
+    at /eval_frames.cjs:34:95
+    at show (/eval_frames.cjs:3:24)
+    at Object.<anonymous> (/eval_frames.cjs:34:114)
+--bad null.x
+    at eval (eval at <anonymous> (/eval_frames.cjs:34:87), <anonymous>:1:6)
+    at eval (<anonymous>)
+    at /eval_frames.cjs:34:87
+    at show (/eval_frames.cjs:3:24)
+--bad null.x
+    at eval (eval at <anonymous> (/eval_frames.cjs:25:18), <anonymous>:3:6)
+    at /eval_frames.cjs:34:110
+    at show (/eval_frames.cjs:3:24)
+    at Object.<anonymous> (/eval_frames.cjs:34:114)
+--bad await
+    at eval (eval at <anonymous> (/eval_frames.cjs:34:87), <anonymous>:1:1)
+    at eval (<anonymous>)
+    at /eval_frames.cjs:34:87
+    at show (/eval_frames.cjs:3:24)
+--bad await
+    at eval (eval at <anonymous> (/eval_frames.cjs:34:95), <anonymous>:3:1)
+    at /eval_frames.cjs:34:110
+    at show (/eval_frames.cjs:3:24)
+    at Object.<anonymous> (/eval_frames.cjs:34:114)
+==dir
+true|eval at <anonymous> (/eval_frames.cjs:38:14)|||eval|1|1|true||eval (eval at <anonymous> (/eval_frames.cjs:38:14), <anonymous>:1:1)
+false||/eval_frames.cjs|/eval_frames.cjs||38|14|true||/eval_frames.cjs:38:14
+false||/eval_frames.cjs|/eval_frames.cjs|st|36|30|true||st (/eval_frames.cjs:36:30)
+==dir url
+true|a/b.js||a/b.js|eval|1|1|true||eval (a/b.js:1:1)
+false||/eval_frames.cjs|/eval_frames.cjs||39|18|true||/eval_frames.cjs:39:18
+false||/eval_frames.cjs|/eval_frames.cjs|st|36|30|true||st (/eval_frames.cjs:36:30)
+==dir url fn
+true|a/b.js||a/b.js|r|1|22|true||r (a/b.js:1:22)
+true|a/b.js||a/b.js|eval|1|36|true||eval (a/b.js:1:36)
+false||/eval_frames.cjs|/eval_frames.cjs||40|21|true||/eval_frames.cjs:40:21
+==url nested
+true|eval at <anonymous> (a/b.js)|||eval|1|1|true||eval (eval at <anonymous> (a/b.js), <anonymous>:1:1)
+true|a/b.js||a/b.js|eval|1|1|true||eval (a/b.js:1:1)
+false||/eval_frames.cjs|/eval_frames.cjs||41|21|true||/eval_frames.cjs:41:21
+==nested url
+true|a/b.js||a/b.js|eval|1|1|true||eval (a/b.js:1:1)
+true|eval at <anonymous> (/eval_frames.cjs:42:21)|||eval|1|1|true||eval (eval at <anonymous> (/eval_frames.cjs:42:21), <anonymous>:1:1)
+false||/eval_frames.cjs|/eval_frames.cjs||42|21|true||/eval_frames.cjs:42:21
+==ind
+true|eval at <anonymous> (/eval_frames.cjs:43:22)|||eval|1|1|true||eval (eval at <anonymous> (/eval_frames.cjs:43:22), <anonymous>:1:1)
+false||||eval|||true||eval (<anonymous>)
+false||/eval_frames.cjs|/eval_frames.cjs||43|22|true||/eval_frames.cjs:43:22
+==ind url
+true|a/b.js||a/b.js|eval|1|1|true||eval (a/b.js:1:1)
+false||||eval|||true||eval (<anonymous>)
+false||/eval_frames.cjs|/eval_frames.cjs||44|26|true||/eval_frames.cjs:44:26
+==F
+true|eval at <anonymous> (/eval_frames.cjs:45:12)|||eval|3|8|true||eval (eval at <anonymous> (/eval_frames.cjs:45:12), <anonymous>:3:8)
+false||/eval_frames.cjs|/eval_frames.cjs||45|53|true||/eval_frames.cjs:45:53
+false||/eval_frames.cjs|/eval_frames.cjs|st|36|30|true||st (/eval_frames.cjs:36:30)
+==F url
+true|a/b.js||a/b.js|eval|3|8|true||eval (a/b.js:3:8)
+false||/eval_frames.cjs|/eval_frames.cjs||46|79|true||/eval_frames.cjs:46:79
+false||/eval_frames.cjs|/eval_frames.cjs|st|36|30|true||st (/eval_frames.cjs:36:30)
+==F inner
+true|eval at <anonymous> (/eval_frames.cjs:47:18)|||i|3|29|true||i (eval at <anonymous> (/eval_frames.cjs:47:18), <anonymous>:3:29)
+true|eval at <anonymous> (/eval_frames.cjs:47:18)|||eval|3|43|true||eval (eval at <anonymous> (/eval_frames.cjs:47:18), <anonymous>:3:43)
+false||/eval_frames.cjs|/eval_frames.cjs||47|84|true||/eval_frames.cjs:47:84

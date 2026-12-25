@@ -1,0 +1,18 @@
+global global global undefined
+number number undefined
+numberfunction undefined undefined
+function function
+1 2 1
+SyntaxError new.target expression is not allowed here
+SyntaxError 'super' keyword unexpected here
+SyntaxError 'super' keyword unexpected here
+SyntaxError Identifier 'a1' has already been declared
+5
+false anonymous true 3
+undefined undefined
+3 3
+5 5
+undefined undefined
+9 9
+undefined undefined
+undefined undefined

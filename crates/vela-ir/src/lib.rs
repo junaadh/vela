@@ -177,6 +177,9 @@ pub enum Shown {
     /// Its place in its file. One without a file is a [Shown::Helper].
     #[default]
     Place,
+    /// Its place in code that `eval` or `Function` made. The file is the name the code gives
+    /// itself, or `eval at f (/a/b.js:1:2), <anonymous>`.
+    Eval,
     /// A built-in that programs call (`JSON.parse`): its name and no place, when the
     /// library did not call it itself. A call of a value a program can give or replace
     /// (`iterator.next`) is not one of the library's own.

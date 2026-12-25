@@ -107,12 +107,68 @@ pub const NODE_VERSION: &str = "v26.12.1";
 
 const EVAL_FILE: &str = "<eval>.js";
 
-/// The code direct `eval`s compiled, by its text, what they gave it, and its name in frames, which
-/// says where they are. Only what makes new bindings each time it runs.
-type KeptEvals = HashMap<(String, String, String, String), (vela_vm::Loaded, std::sync::Arc<str>)>;
+/// What asks for code to be compiled from text.
+#[derive(PartialEq, Eq, Hash)]
+enum Asked {
+    /// A direct `eval`: what it gives the code, and what frames call it, which says where it is.
+    Direct { scope: String, objects: String, file: String },
+    /// An indirect one.
+    Indirect,
+    /// `Function` and its kin: where the body starts.
+    Function(u32),
+}
 
-/// How many texts given to `Function`, and to `eval`, keep their code, each of at most [KEPT_CODE] bytes.
-const KEPT_FUNCTIONS: usize = 256;
+/// What it compiled, by the text. Frames name it after the first place that asked, as V8's do.
+type KeptEvals = HashMap<(String, Asked), KeptEval>;
+
+#[derive(Clone)]
+struct KeptEval {
+    loaded: vela_vm::Loaded,
+    text: std::sync::Arc<str>,
+    file: std::rc::Rc<str>,
+}
+
+/// What frames call code that runs now: what it calls itself, or where it was asked for.
+fn eval_name(cx: &Cx, code: &str) -> String {
+    magic_comment(code, "sourceURL")
+        .unwrap_or_else(|| format!("eval at {}, <anonymous>", cx.caller_place().as_deref().unwrap_or("<anonymous>")))
+}
+
+/// Runs `code`, and compiles it unless it was here before and makes new bindings each time.
+fn run_eval(
+    cx: &mut Cx,
+    loader: &RefCell<vela_front::lint::repl::EvalLoader>,
+    kept: &RefCell<KeptEvals>,
+    code: String,
+    asked: Asked,
+) -> Result<JsValue, Throw> {
+    let key = (code, asked);
+    let found = kept.borrow().get(&key).filter(|kept| cx.has_loaded(kept.loaded)).cloned();
+    if let Some(found) = found {
+        vela_vm::note_eval_source(&found.file, &found.text, Shift::default());
+        return cx.run_loaded(found.loaded);
+    }
+    let (code, asked) = &key;
+    let (kind, name) = match asked {
+        Asked::Direct { scope, objects, file } => (ScriptKind::DirectEval { scope, objects }, file.clone()),
+        Asked::Indirect => (ScriptKind::IndirectEval, eval_name(cx, code)),
+        Asked::Function(body_at) => (ScriptKind::Function(*body_at), eval_name(cx, code)),
+    };
+    let compiled = compile_script(cx, &loader.borrow(), code, &name, false, Some(kind)).map_err(|error| compile_error(cx, error, None))?;
+    vela_vm::note_eval_source(&compiled.file, &compiled.text, Shift::default());
+    let loaded = cx.load_ir_module(compiled.module, compiled.prelude_globals, compiled.late, compiled.shares)?;
+    if compiled.again && code.len() <= KEPT_CODE {
+        let mut kept = kept.borrow_mut();
+        if kept.len() >= KEPT_EVALS {
+            kept.clear();
+        }
+        kept.insert(key, KeptEval { loaded, text: compiled.text, file: compiled.file.into() });
+    }
+    cx.run_loaded(loaded)
+}
+
+/// How many texts keep their code, each of at most [KEPT_CODE] bytes.
+const KEPT_EVALS: usize = 512;
 const KEPT_CODE: usize = 64 << 10;
 
 /// Compiles `code`, named `file`, while a program runs, and runs it: its completion value,
@@ -158,7 +214,7 @@ fn compile_script(
     wrapper: bool,
     kind: Option<ScriptKind<'_>>,
 ) -> Result<vela_front::lint::repl::Evaluated, Box<vela_front::CompileError>> {
-    let evaluated = (file == EVAL_FILE || matches!(kind, Some(ScriptKind::DirectEval { .. }))) && asks_caller(code);
+    let evaluated = (file == EVAL_FILE || kind.is_some_and(ScriptKind::is_eval)) && asks_caller(code);
     let referrer = evaluated.then(|| cx.caller_file()).flatten().map(PathBuf::from);
     vela_front::lint::repl::compile_eval_script(Path::new(file), code, loader, wrapper, kind, referrer.as_deref())
 }
@@ -264,7 +320,7 @@ impl Scripts {
         let head = format!("(function ({params}) ");
         let body_at = head.len() as u32;
         let text = head + "{\n" + code + "\n})";
-        let kind = |body_at| Some(ScriptKind::Function(body_at, *origin));
+        let kind = |body_at| Some(ScriptKind::VmFunction(body_at, *origin));
         // An error in the body is V8's for a function's statements: a `}` too many is one there.
         let plain = compile_script(cx, loader, &text, file, false, kind(Some(body_at))).map_err(|error| {
             let alone = compile_script(cx, loader, code, file, true, None);
@@ -565,8 +621,8 @@ impl Rt {
             _ => loader,
         };
         *self.runtime_loader.borrow_mut() = loader;
-        let made: RefCell<HashMap<String, (vela_vm::Loaded, std::sync::Arc<str>)>> = RefCell::default();
-        let evals: RefCell<KeptEvals> = RefCell::default();
+        let evals = std::rc::Rc::new(RefCell::new(KeptEvals::default()));
+        let (made, direct_evals) = (evals.clone(), evals.clone());
         let [known, names, hooked, imports, requires, loader, scripts, globals, functions, wrappers, compiler, enabling, directory, flushing, direct] = std::array::from_fn(|_| self.runtime_loader.clone());
         let compiled = std::rc::Rc::new(RefCell::new(Scripts::default()));
         let (run, made_functions, keys) = (compiled.clone(), compiled.clone(), compiled.clone());
@@ -714,35 +770,14 @@ impl Rt {
                 cache_key(text.or(code.as_deref()).unwrap_or_default())
             })
             .expect("cacheKey registers once")
-            // Indirect `eval` and `Function`: global code, as a classic script whose
-            // lexical bindings are its own.
+            // Indirect `eval`: global code whose lexical bindings are its own.
             .function("evalGlobal", move |cx: &mut Cx, code: String| -> Result<JsValue, Throw> {
-                let script = Some((ScriptKind::IndirectEval, Bounds::default()));
-                evaluate_script(cx, &globals.borrow(), &code, EVAL_FILE, false, script).map_err(|error| compile_error(cx, error, None))?
+                run_eval(cx, &globals, &evals, code, Asked::Indirect)
             })
             .expect("evalGlobal registers once")
-            // Direct `eval`: its frames say where it was called, unless the code has a name.
             .function("evalDirect", move |cx: &mut Cx, code: String, scope: String, objects: String| -> Result<JsValue, Throw> {
-                let file = magic_comment(&code, "sourceURL")
-                    .unwrap_or_else(|| format!("eval at {}, <anonymous>", cx.caller_place().as_deref().unwrap_or("<anonymous>")));
-                let key = (code, scope, objects, file);
-                if let Some((loaded, text)) = evals.borrow().get(&key).filter(|(loaded, _)| cx.has_loaded(*loaded)).cloned() {
-                    vela_vm::note_eval_source(&key.3, &text, Shift::default());
-                    return cx.run_loaded(loaded);
-                }
-                let (code, scope, objects, file) = &key;
-                let compiled = compile_script(cx, &direct.borrow(), code, file, false, Some(ScriptKind::DirectEval { scope, objects }))
-                    .map_err(|error| compile_error(cx, error, None))?;
-                vela_vm::note_eval_source(&compiled.file, &compiled.text, Shift::default());
-                let loaded = cx.load_ir_module(compiled.module, compiled.prelude_globals, compiled.late, compiled.shares)?;
-                if compiled.again && code.len() <= KEPT_CODE {
-                    let mut evals = evals.borrow_mut();
-                    if evals.len() >= KEPT_FUNCTIONS {
-                        evals.clear();
-                    }
-                    evals.insert(key, (loaded, compiled.text));
-                }
-                cx.run_loaded(loaded)
+                let file = eval_name(cx, &code);
+                run_eval(cx, &direct, &direct_evals, code, Asked::Direct { scope, objects, file })
             })
             .expect("evalDirect registers once")
             // `Function` and its kin: `kind` is `function`, `async function*` and so on. The
@@ -750,24 +785,7 @@ impl Rt {
             .function("evalFunction", move |cx: &mut Cx, kind: String, params: String, body: String| -> Result<JsValue, Throw> {
                 let head = format!("({kind} anonymous({params}\n) ");
                 let body_at = head.len() as u32;
-                let code = head + "{\n" + &body + "\n})";
-                if let Some((loaded, text)) = made.borrow().get(&code).filter(|(loaded, _)| cx.has_loaded(*loaded)).cloned() {
-                    vela_vm::note_eval_source(EVAL_FILE, &text, Shift::default());
-                    return cx.run_loaded(loaded);
-                }
-                let kind = Some(ScriptKind::Function(Some(body_at), Origin::default()));
-                let compiled = compile_script(cx, &functions.borrow(), &code, EVAL_FILE, false, kind).map_err(|error| compile_error(cx, error, None))?;
-                vela_vm::note_eval_source(&compiled.file, &compiled.text, Shift::default());
-                let loaded = cx.load_ir_module(compiled.module, compiled.prelude_globals, compiled.late, compiled.shares)?;
-                // A template's strings belong to the one function that has it.
-                if !code.contains('`') && !asks_caller(&code) && code.len() <= KEPT_CODE {
-                    let mut made = made.borrow_mut();
-                    if made.len() >= KEPT_FUNCTIONS {
-                        made.clear();
-                    }
-                    made.insert(code, (loaded, compiled.text));
-                }
-                cx.run_loaded(loaded)
+                run_eval(cx, &functions, &made, head + "{\n" + &body + "\n})", Asked::Function(body_at))
             })
             .expect("evalFunction registers once")
             // `module.enableCompileCache`: Node's `CompileCacheEnableStatus`, the message and the

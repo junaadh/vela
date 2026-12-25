@@ -39,6 +39,9 @@ const ACCESS: &str = "%given0";
 /// The object the caller's function keeps the `var`s of eval code in, in that code.
 const OUTER: &str = "%outer0";
 
+/// The scope of an indirect `eval`: its `var`s are the global object's.
+pub(crate) const GLOBAL: &str = "g";
+
 /// Whether the program's names are properties of the compiler's variable `name`: an error
 /// about one says its name alone.
 pub(crate) fn holds_names(name: &str) -> bool {
@@ -997,6 +1000,14 @@ impl Receiver<'_> {
         self.inside = outer;
     }
 
+    /// The caller's `this`, or without one the global object, in strict code too.
+    fn this(&self, span: Span) -> Box<ast::Expr> {
+        match self.given.entries.contains_key("this") {
+            true => read(self.given, "this", span),
+            false => called(span, ident("%sloppy_this"), []),
+        }
+    }
+
     /// `%scope0["#x"]` for a private name the code is given.
     fn private(&self, name: &ast::PrivateName) -> Option<Box<ast::Expr>> {
         let own = self.privates.iter().any(|names| names.iter().any(|known| *known == *name.name));
@@ -1019,7 +1030,7 @@ impl VisitMut for Receiver<'_> {
     fn visit_mut_expr(&mut self, expr: &mut ast::Expr) {
         match expr {
             ast::Expr::This(this) if !self.inside => {
-                *expr = *read(self.given, "this", this.span);
+                *expr = *self.this(this.span);
                 return;
             }
             ast::Expr::MetaProp(meta) if !self.inside && meta.kind == ast::MetaPropKind::NewTarget => {
@@ -1050,7 +1061,7 @@ impl VisitMut for Receiver<'_> {
                         && !self.inside
                     {
                         let method = Box::new(ast::Expr::Member(self.super_member(member)));
-                        let this = read(self.given, "this", DUMMY_SP);
+                        let this = self.this(DUMMY_SP);
                         call.args.visit_mut_with(self);
                         call.args.splice(0..0, [arg(method), arg(this)]);
                         call.callee = ast::Callee::Expr(ident("%with_call"));

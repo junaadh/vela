@@ -403,8 +403,8 @@ struct Source {
     script: bool,
     /// Text compiled as the program runs, perhaps inside a `vm` context.
     evaluated: bool,
-    /// The code of a direct `eval`.
-    direct: bool,
+    /// Code `eval` or `Function` made.
+    eval: bool,
     /// See `desugar::Desugared`.
     each_run: bool,
     /// Tells it from other text by the same name: evaluated code, each time it is, and a
@@ -586,7 +586,7 @@ impl Sources {
             directive: None,
             script: false,
             evaluated: matches!(shape, Shape::Eval | Shape::Script(_) | Shape::Direct(_)),
-            direct: direct.is_some(),
+            eval: false,
             each_run: false,
             host: shape == Shape::Host,
             native: shape == Shape::Host && native_module(&path.to_string_lossy()),
@@ -5512,7 +5512,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         };
         self.module.functions.extend(compile_function(
             init,
-            if source.direct { "eval" } else { "<module>" }.into(),
+            if source.eval { "eval" } else { "<module>" }.into(),
             meta,
             &context,
             None,
@@ -6050,7 +6050,10 @@ impl Context<'_> {
             return (String::new(), Shown::Next, next.into());
         }
         let (file, shown) = self.file_of(name, &display, meta);
-        (file, shown, display)
+        // The one function that is all of the code `Function` makes has no name for V8.
+        let made = shown == Shown::Eval && self.source.script && display == "anonymous";
+        let whole = made && meta.source.is_some_and(|span| span.lo.0 == self.source.file.start.0 + 1);
+        (file, shown, if whole { "eval".into() } else { display })
     }
 
     fn file_of(&self, name: &str, display: &str, meta: &Meta) -> (String, Shown) {
@@ -6080,6 +6083,8 @@ impl Context<'_> {
             Shown::Helper
         } else if source.name == "host:node:internal/bootstrap/node.ts" && display == "eval" {
             Shown::BuiltIn
+        } else if source.eval {
+            Shown::Eval
         } else {
             Shown::Place
         };
@@ -6092,7 +6097,7 @@ impl Context<'_> {
         };
         let file = if self.prelude && !in_node.is_empty() {
             return (in_node.into(), Shown::Place);
-        } else if shown != Shown::Place {
+        } else if !matches!(shown, Shown::Place | Shown::Eval) {
             String::new()
         } else if let Some(id) = source.name.strip_prefix("host:") {
             // A built-in's frames name it as Node does: `node:fs`, not its source file.

@@ -6,9 +6,9 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | | tests |
 |---|---|
 | total | 52505 |
-| pass | 45655 |
+| pass | 45659 |
 | skip | 1125 |
-| fail or not run | 5725 |
+| fail or not run | 5721 |
 
 ## Commonest failures under test/built-ins/String (last report)
 
@@ -149,7 +149,7 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | language/eval-code | 258 | 0 | 347 |
 | language/export | 3 | 0 | 3 |
 | language/expressions | 8952 | 415 | 11241 |
-| language/function-code | 208 | 0 | 217 |
+| language/function-code | 210 | 0 | 217 |
 | language/future-reserved-words | 55 | 0 | 55 |
 | language/global-code | 31 | 0 | 42 |
 | language/identifier-resolution | 8 | 0 | 14 |
@@ -164,6 +164,6 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | language/rest-parameters | 21 | 0 | 21 |
 | language/source-text | 1 | 0 | 1 |
 | language/statementList | 80 | 0 | 80 |
-| language/statements | 7877 | 32 | 9457 |
+| language/statements | 7879 | 32 | 9457 |
 | language/types | 104 | 0 | 113 |
 | language/white-space | 67 | 0 | 67 |
