@@ -25,6 +25,7 @@ mod wording;
 mod with;
 mod modules;
 mod names;
+mod natives;
 mod pure;
 mod sources;
 pub mod strip;
@@ -482,6 +483,8 @@ struct Source {
     host: bool,
     /// A built-in module for what V8 has in C++: its functions show `[native code]`.
     native: bool,
+    /// It may have `%Name(…)` calls ([natives]).
+    natives: bool,
 }
 
 /// [Source::mark] of `text`.
@@ -659,7 +662,10 @@ impl Sources {
             each_run: false,
             host: shape == Shape::Host,
             native: shape == Shape::Host && native_module(&path.to_string_lossy()),
+            natives: false,
         };
+        let natives = natives::Natives::new(natives::allowed() && shape != Shape::Host && !json && !addon && source.text.contains('%'));
+        source.natives = natives.allowed;
         let config = self.config(source.file);
         let kind = if json || addon {
             modules::Kind::CommonJs
@@ -674,10 +680,10 @@ impl Sources {
         };
         let comments = swc_common::comments::SingleThreadedComments::default();
         // JavaScript CommonJS is a function body: `return` may end it.
-        let as_commonjs = || {
+        let as_commonjs = || natives.parse(&file, |file| {
             let mut errors = Vec::new();
             let script = swc_ecma_parser::parse_file_as_commonjs(
-                &file,
+                file,
                 syntax,
                 ast::EsVersion::latest(),
                 Some(&comments),
@@ -695,12 +701,12 @@ impl Sources {
                     shebang: script.shebang,
                 }),
             }
-        };
+        });
         let mut type_findings = Vec::new();
-        let mut as_module = || {
+        let mut as_module = || natives.parse(&file, |file| {
             let mut errors = Vec::new();
             let module = parse_file_as_module(
-                &file,
+                file,
                 syntax,
                 ast::EsVersion::latest(),
                 Some(&comments),
@@ -721,7 +727,7 @@ impl Sources {
                 });
             }
             Ok(module)
-        };
+        });
         // Code that does not parse is a `SyntaxError`, as in JavaScript.
         let parse_error = |error: swc_ecma_parser::error::Error| {
             let mut problem = source.error(Some(error.span()), format!("SyntaxError: {}", error.kind().msg()));
@@ -732,10 +738,10 @@ impl Sources {
             }
             problem
         };
-        let as_script = || {
+        let as_script = || natives.parse(&file, |file| {
             let mut errors = Vec::new();
             let script = swc_ecma_parser::parse_file_as_script(
-                &file,
+                file,
                 syntax,
                 ast::EsVersion::latest(),
                 Some(&comments),
@@ -752,7 +758,7 @@ impl Sources {
                     shebang: script.shebang,
                 }),
             }
-        };
+        });
         // Node's detection for a file that says neither: CommonJS, unless only a module
         // parses (`import`, `export`, `import.meta`, a top-level `await`).
         let mut detected_commonjs = false;
@@ -760,7 +766,7 @@ impl Sources {
         let parsed_script = matches!(shape, Shape::Wrapper { .. })
             || matches!(shape, Shape::Script(_) | Shape::Direct(_))
             || (!typescript && matches!(kind, modules::Kind::CommonJs | modules::Kind::Detect));
-        let parsed = match kind {
+        let mut parsed = match kind {
             _ if matches!(shape, Shape::Wrapper { .. }) => {
                 let script = as_commonjs().map_err(|error| {
                     let mut error = parse_error(error);
@@ -796,6 +802,8 @@ impl Sources {
                     && modules::uses_commonjs(&parsed.body)
             }
         };
+        natives.lower(&mut parsed.body).map_err(|(span, message)| source.error(Some(span), format!("SyntaxError: {message}")))?;
+        source.wants_prelude |= source.natives;
         // A regular expression literal is a prelude `RegExp`; one that is not a pattern
         // is an early `SyntaxError`.
         let special = modules::Special::of(&parsed.body);
@@ -1024,19 +1032,20 @@ impl Source {
     fn parse_part(&self, code: &str, start: BytePos, sloppy: bool) -> Result<Vec<ast::ModuleItem>> {
         let comments = swc_common::comments::SingleThreadedComments::default();
         let end = BytePos(start.0 + code.len() as u32);
-        let lexer = swc_ecma_parser::Lexer::new(
-            Syntax::Es(javascript()),
-            ast::EsVersion::latest(),
-            swc_ecma_parser::StringInput::new(code, start, end),
-            Some(&comments),
-        );
-        let script = swc_ecma_parser::Parser::new_from(lexer)
-            .parse_commonjs()
+        let natives = natives::Natives::new(self.natives);
+        let parse = |code: &str| {
+            let input = swc_ecma_parser::StringInput::new(code, start, end);
+            let lexer = swc_ecma_parser::Lexer::new(Syntax::Es(javascript()), ast::EsVersion::latest(), input, Some(&comments));
+            swc_ecma_parser::Parser::new_from(lexer).parse_commonjs()
+        };
+        let script = natives
+            .parse_text(code, start, parse)
             .map_err(|error| self.error(Some(error.span()), format!("SyntaxError: {}", error.kind().msg())))?;
         let body = script.body.into_iter().map(ast::ModuleItem::Stmt).collect();
         let mut module = ast::Module { span: script.span, body, shebang: None };
         jsdoc::apply(&mut module, &comments);
         let mut body = module.body;
+        natives.lower(&mut body).map_err(|(span, message)| self.error(Some(span), format!("SyntaxError: {message}")))?;
         with::lower(&mut body, !sloppy);
         desugar::patterns(&mut body, true, !sloppy, None, None).map_err(|(span, message)| self.error(Some(span), message))?;
         // What linking rewrites in a file read this way.
@@ -1972,6 +1981,7 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%delete_super", "deleteSuper"),
     ("%delete_name", "deleteName"),
     ("%sloppy_this", "sloppyThis"),
+    ("%runtime", "runtimeFunction"),
     ("%script_declare", "declareScript"),
     ("%script_function", "scriptFunction"),
     ("%script_vars", "scriptVars"),
@@ -13179,7 +13189,7 @@ impl<'a> Builder<'a> {
             // The prelude's iterator helpers, called with `this` undefined.
             "%iterable" | "%get_iterator" | "%arguments_object" | "%mapped_arguments" | "%arguments_view" | "%sync_parameter" | "%with_object"
             | "%with_target" | "%eval_vars" | "%eval_declare" | "%eval_var" | "%eval_scope" | "%eval_given" | "%eval_object" | "%scope_objects"
-            | "%script_declare" | "%script_function" | "%script_vars" | "%script_let" => {
+            | "%runtime" | "%script_declare" | "%script_function" | "%script_vars" | "%script_let" => {
                 let (op, _) = self.read(name)?;
                 let callee = self.value(op, Type::Value).reg;
                 let this = self.value(Op::Undefined, Type::Value).reg;

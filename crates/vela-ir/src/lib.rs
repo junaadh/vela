@@ -9,6 +9,10 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
+/// V8's `--allow-natives-syntax`: whether code read from now on may have `%Name(…)` calls. One flag
+/// for the process, as V8's.
+pub static NATIVES_SYNTAX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// A function's source text, as `Function.prototype.toString` gives it: a range of its
 /// file's text, which every function of the file shares.
 #[derive(Clone)]

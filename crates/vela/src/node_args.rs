@@ -220,6 +220,7 @@ switches! {
     throw_deprecation, no_throw_deprecation, "throw-deprecation", "Throw deprecation warnings.", false;
     pending_deprecation, no_pending_deprecation, "pending-deprecation", "Enable pending deprecation warnings.", false;
     expose_gc, no_expose_gc, "expose-gc", "Expose the garbage collector as gc().", false;
+    allow_natives_syntax, no_allow_natives_syntax, "allow-natives-syntax", "Let code call functions of the engine as %Name(): those that Node's tests use.", false;
     expose_internals, no_expose_internals, "expose-internals", "Allow imports of internal Node modules.", false;
     experimental_stream_iter, no_experimental_stream_iter, "experimental-stream-iter", "Enable the iterable streams API.", false;
     experimental_bench, no_experimental_bench, "experimental-bench", "Enable the benchmark module and runner.", false;
@@ -497,7 +498,7 @@ const NOT_IN_ENV: &[&str] = &[
     "node_version", "eval", "print", "print_result", "check", "interactive", "test", "bench", "stack_size",
     "env_file", "env_file_if_exists", "process_timeout", "report_on_process_timeout", "no_report_on_process_timeout",
     "experimental_test_tag_filter", "expose_internals", "no_expose_internals",
-    "test_force_exit", "no_test_force_exit", "test_concurrency", "test_timeout", "test_update_snapshots",
+    "allow_natives_syntax", "no_allow_natives_syntax", "test_force_exit", "no_test_force_exit", "test_concurrency", "test_timeout", "test_update_snapshots",
     "no_test_update_snapshots", "experimental_test_coverage", "no_experimental_test_coverage",
     "experimental_test_module_mocks", "no_experimental_test_module_mocks",
     "errors", "args",

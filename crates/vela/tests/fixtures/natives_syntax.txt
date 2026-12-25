@@ -1,0 +1,38 @@
+3 true false () => %IsSmi(1)
+%IsSmi(1) => true
+%IsSmi(1.5) => false
+%IsSmi(2 ** 31 - 1) => true
+%IsSmi(2 ** 31) => false
+%IsSmi(-0) => false
+%IsSmi("1") => false
+%IsSmi(1) + %IsSmi(2) => 2
+%IsSmi(%IsSmi(1)) => false
+%HaveSameMap({}, {}) => true
+%HaveSameMap({ a: 1 }, { a: "b" }) => true
+%HaveSameMap({ a: 1 }, { b: 1 }) => false
+%HaveSameMap({ a: 1, b: 2 }, { b: 1, a: 2 }) => false
+%HaveSameMap(new Date(), new Date()) => true
+%HaveSameMap(new Date(), {}) => false
+%CollectGarbage(0) => undefined
+%NeverOptimizeFunction(() => {}) => undefined
+var Foo = 3; 5 %Foo => 2
+5 % (3) => 2
+"%IsSmi(1)" => %IsSmi(1)
+`%IsSmi(1) ${%IsSmi(1)}` => %IsSmi(1) true
+/%IsSmi(1)/.source => %IsSmi(1)
+// %IsSmi(1) => undefined
+%NoSuchFunction() ! SyntaxError: NoSuchFunction is not defined
+if (false) %NoSuchFunction() ! SyntaxError: NoSuchFunction is not defined
+%IsSmi() ! SyntaxError: Runtime function given wrong number of arguments
+%IsSmi(1, 2) ! SyntaxError: Runtime function given wrong number of arguments
+%IsSmi(...[1]) ! SyntaxError: Intrinsic calls do not support spread arguments
+%HaveSameMap({}) ! SyntaxError: Runtime function given wrong number of arguments
+%CollectGarbage() ! SyntaxError: Runtime function given wrong number of arguments
+%IsSmi(1) => true
+%IsSmi(1) => true
+%IsSmi(x) => true
+%IsSmi(25) ! SyntaxError: Unexpected token '%'
+%IsSmi(22) => true
+%IsSmi(24) ! SyntaxError: Unexpected token '%'
+%IsSmi(22) => true
+worker true

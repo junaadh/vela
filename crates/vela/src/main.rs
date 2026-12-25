@@ -582,6 +582,9 @@ fn run_main() -> std::process::ExitCode {
                 eprintln!("node: {error}");
                 return std::process::ExitCode::from(9);
             }
+            if runtime.flags.allow_natives_syntax.is_some() || told("__VELA_NATIVES_SYNTAX").is_some() {
+                vela_ir::NATIVES_SYNTAX.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
         }
     }
     let result = match cli.command {

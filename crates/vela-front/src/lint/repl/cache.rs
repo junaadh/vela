@@ -71,7 +71,8 @@ struct Stamp {
 
 impl Stamp {
     fn of(text: &str) -> Self {
-        Self { hash: hash(text.as_bytes()), len: text.len() as u32 }
+        // Whether `%Name()` is code is not in the text.
+        Self { hash: hash(text.as_bytes()) ^ u64::from(crate::natives::allowed()), len: text.len() as u32 }
     }
 }
 

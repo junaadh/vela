@@ -485,6 +485,16 @@ const sloppyThis = (value: unknown): unknown => {
   return contextGlobal(currentScope());
 };
 
+// V8's own functions that `%Name(…)` calls (src/natives.rs has their order). There is no optimizer
+// for the first three to tell. `document.all`'s kind of object is there as an ordinary one.
+const runtimeFunction = (which: number, first?: unknown, second?: unknown): unknown => {
+  if (which === 3) return typeof first === "number" && (first | 0) === first && !Object.is(first, -0);
+  if (which === 4) return __vela_native("sameShape", first, second);
+  if (which === 5) __vela_native("collectGarbage");
+  if (which === 6) __vela_native("debugPrint", first);
+  if (which === 7) return {};
+};
+
 __vela_native("defineProperty", globalObject, "__velaVmSuspend", vmSuspend, 0);
 __vela_native("defineProperty", globalObject, "__velaVmResume", vmResume, 0);
 

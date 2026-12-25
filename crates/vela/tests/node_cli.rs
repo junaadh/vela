@@ -3323,3 +3323,14 @@ fn built_ins_do_not_call_replaced_ones() {
 fn arguments_are_counted() {
     fixture_agrees("arguments_count", include_str!("fixtures/arguments_count.txt"));
 }
+
+/// `--allow-natives-syntax`. The expected output is Node's.
+#[test]
+fn the_engines_functions_are_called() {
+    let run = |options: &[&str]| vela().args(options).arg("tests/fixtures/natives_syntax.cjs").output().unwrap();
+    let output = run(&["--allow-natives-syntax"]);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/natives_syntax.txt"), "{output:?}");
+    // Nor is code that was kept with the flag used without it.
+    let output = run(&[]);
+    assert!(output.stdout.is_empty() && String::from_utf8_lossy(&output.stderr).contains("SyntaxError"), "{output:?}");
+}

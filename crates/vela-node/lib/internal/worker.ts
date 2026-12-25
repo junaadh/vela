@@ -62,7 +62,7 @@ import { internalEventLoopUtilization, type EventLoopUtilization } from 'node:in
 import { validateArray, validateNumber, validateObject, validateString, validateStringArray } from 'node:internal/validators';
 import { directory, joinDirectory } from 'vela:node/shared';
 import { answerParent, ask, closeChannel, endChannel, give, isClosed, isWorker, openChannel, post, take } from 'vela:node/worker_start';
-import { endWith, pid, ppid, processCpuUsage, removeLoopFile, shareLoop, unwatchLoop, watchedLoop, watchLoop } from 'vela:node/process';
+import { allowNativesSyntax, endWith, pid, ppid, processCpuUsage, removeLoopFile, shareLoop, unwatchLoop, watchedLoop, watchLoop } from 'vela:node/process';
 
 const {
   ArrayBufferIsView,
@@ -710,6 +710,8 @@ export class Worker extends EventEmitter {
     if (opts.execArgv === undefined && (process._eval !== undefined || told.__VELA_EVALUATES !== undefined)) {
       childEnv.__VELA_EVALUATES = '1';
     }
+    // V8's flags are the process's, whatever options the worker is given.
+    if (allowNativesSyntax()) childEnv.__VELA_NATIVES_SYNTAX = '1';
     if (this.#received !== undefined) childEnv.__VELA_HOOKS_WORKER = '1';
     if (web !== undefined) childEnv.__VELA_WEB_WORKER = JSONStringify(web);
     childEnv.__VELA_WORKER_THREAD_ID = String(this.threadId);

@@ -140,6 +140,9 @@ natives! {
     ORDINARY_HAS_INSTANCE = "ordinaryHasInstance",
     PROTOTYPE_OF = "prototypeOf",
     OBJECT_TEXT = "objectText",
+    SAME_SHAPE = "sameShape",
+    COLLECT_GARBAGE = "collectGarbage",
+    DEBUG_PRINT = "debugPrint",
     CONSTRUCTOR_NAME = "constructorName",
     NOTE_CONSTRUCTOR = "noteConstructor",
     SET_PROTOTYPE = "setPrototype",
@@ -454,6 +457,10 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::OBJECT_TEXT => {
             let text = vm.object_text(program, arg(0));
             vm.heap.alloc_utf8(&text)
+        }
+        id::DEBUG_PRINT => {
+            println!("DebugPrint: {}", vm.object_text(program, arg(0)));
+            Ok(Val::UNDEFINED)
         }
         id::CURRENT_REALM => Ok(vm.current_realm),
         id::SET_REALM => {
@@ -793,6 +800,11 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::PRIVATE_HAS => heap.private_has(pool, arg(0), arg(1)).map(Val::bool),
         id::SEAL_NAMESPACE => heap.seal_namespace(pool, arg(0)),
         id::TASK_STATE => Ok(heap.task_state(arg(0))),
+        id::SAME_SHAPE => heap.same_shape(arg(0), arg(1)).map(Val::bool),
+        id::COLLECT_GARBAGE => {
+            heap.request_collection();
+            Ok(Val::UNDEFINED)
+        }
         id::NEW_GENERATOR => heap.new_generator(pool, arg(0)),
         // Instructions (`Insn::StepNext`, `Insn::StepResult`); by themselves nothing.
         id::STEP_NEXT | id::STEP_RESULT => Ok(Val::UNDEFINED),

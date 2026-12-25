@@ -2684,6 +2684,14 @@ impl Heap {
         Ok(object)
     }
 
+    /// `sameShape(one, other)`: whether they are objects with one layout.
+    pub(crate) fn same_shape(&self, one: Val, other: Val) -> Result<bool, RunError> {
+        Ok(match (one.as_object(), other.as_object()) {
+            (Some(one), Some(other)) => self.object(one)?.shape == self.object(other)?.shape,
+            _ => false,
+        })
+    }
+
     /// `asyncGeneratorRecord(value)`: the prelude's record of async generator `value`;
     /// `undefined` for anything else.
     pub(crate) fn async_generator_record(&self, value: Val) -> Val {

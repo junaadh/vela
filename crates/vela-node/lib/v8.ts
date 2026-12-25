@@ -8,7 +8,7 @@ import { Deserializer, Serializer } from 'node:internal/serdes';
 import { inspect } from 'node:internal/util/inspect';
 import { getOptionValue } from 'node:internal/options';
 import { validateString, validateUint32 } from 'node:internal/validators';
-import { heapStatistics } from 'vela:node/process';
+import { allowNativesSyntax, heapStatistics } from 'vela:node/process';
 import { takeHeapSnapshot, triggerHeapSnapshot } from 'vela:node/heap_utils';
 import { heapSpaces, snapshotNearHeapLimit } from 'vela:node/report';
 import { ignoreCollections, listenToCollections, type GarbageCollection, type HeapSizes } from 'vela:node/collections';
@@ -28,6 +28,10 @@ const {
   Int32Array,
   Int8Array,
   ObjectPrototypeToString,
+  RegExpPrototypeExec,
+  RegExpPrototypeSymbolSplit,
+  SafeArrayIterator,
+  StringPrototypeReplaceAll,
   SymbolDispose,
   Uint16Array,
   Uint32Array,
@@ -179,7 +183,8 @@ export function deserialize(buffer: ArrayBufferView): unknown {
 }
 
 export function cachedDataVersionTag(): number {
-  return 0x56454c41;
+  // V8's flags are in it.
+  return allowNativesSyntax() ? 0x56454c42 : 0x56454c41;
 }
 
 export function getHeapStatistics(): Record<string, number> {
@@ -309,6 +314,11 @@ export function getHeapCodeStatistics(): Record<string, number> {
 
 export function setFlagsFromString(flags: string): void {
   validateString(flags, 'flags');
+  // Of V8's flags one means something here. V8 takes `_` for `-`, and `no` with and without one.
+  for (const flag of new SafeArrayIterator(RegExpPrototypeSymbolSplit(/\s+/, flags))) {
+    const match = RegExpPrototypeExec(/^--?(no-?)?allow-natives-syntax$/, StringPrototypeReplaceAll(flag, '_', '-'));
+    if (match !== null) allowNativesSyntax(match[1] === undefined);
+  }
 }
 
 export const startupSnapshot = {

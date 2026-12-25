@@ -121,6 +121,11 @@ declare function __vela_native<T>(name: "restrict", value: T, level: number): T;
 declare function __vela_native(name: "argumentsObject", made: object, values: unknown[]): object;
 declare function __vela_native(name: "restricted", value: unknown, level: number): boolean;
 declare function __vela_native(name: "prototypeOf", value: unknown): object | null;
+/** For `%Name(…)` calls: whether two objects have the same properties, added in the same order and with
+ * the same attributes; a collection at the next safe point; a line that tells what a value is. */
+declare function __vela_native(name: "sameShape", one: unknown, other: unknown): boolean;
+declare function __vela_native(name: "collectGarbage"): void;
+declare function __vela_native(name: "debugPrint", value: unknown): void;
 /** An object as V8's messages show it (`#<Point>`), without running a getter. */
 declare function __vela_native(name: "objectText", value: unknown): string;
 declare function __vela_native(name: "constructorName", value: unknown): string | undefined;

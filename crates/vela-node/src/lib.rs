@@ -507,6 +507,15 @@ pub fn install(registry: &mut Registry) {
         .and_then(|module| module.function("sleep", |_: &mut Cx, ms: u32| {
             std::thread::sleep(std::time::Duration::from_millis(u64::from(ms)));
         }))
+        .and_then(|module| {
+            module.function("allowNativesSyntax", |_: &mut Cx, allowed: Option<bool>| -> bool {
+                use std::sync::atomic::Ordering;
+                if let Some(allowed) = allowed {
+                    vela_vm::NATIVES_SYNTAX.store(allowed, Ordering::Relaxed);
+                }
+                vela_vm::NATIVES_SYNTAX.load(Ordering::Relaxed)
+            })
+        })
         .and_then(|module| module.function("requestGC", |cx: &mut Cx| cx.request_collection()))
         .and_then(|module| module.function("exposeGC", |cx: &mut Cx| cx.expose_collection()))
         .and_then(|module| {

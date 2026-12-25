@@ -444,6 +444,7 @@ test/parallel/test-buffer-inspect.js
 test/parallel/test-buffer-isascii.js
 test/parallel/test-buffer-isencoding.js
 test/parallel/test-buffer-islatin1.js
+test/parallel/test-buffer-isutf8-isascii-fast.js
 test/parallel/test-buffer-isutf8.js
 test/parallel/test-buffer-iterator.js
 test/parallel/test-buffer-new.js
@@ -467,11 +468,13 @@ test/parallel/test-buffer-sharedarraybuffer.js
 test/parallel/test-buffer-slice.js
 test/parallel/test-buffer-slow.js
 test/parallel/test-buffer-stringlength.js
+test/parallel/test-buffer-swap-fast.js
 test/parallel/test-buffer-swap.js
 test/parallel/test-buffer-tojson.js
 test/parallel/test-buffer-tostring-range.js
 test/parallel/test-buffer-tostring-rangeerror.js
 test/parallel/test-buffer-tostring.js
+test/parallel/test-buffer-write-fast.js
 test/parallel/test-buffer-write-utf8-two-byte.js
 test/parallel/test-buffer-write.js
 test/parallel/test-buffer-writedouble.js
@@ -829,6 +832,7 @@ test/parallel/test-crypto-x509.js
 test/parallel/test-cwd-enoent-preload.js
 test/parallel/test-cwd-enoent-repl.js
 test/parallel/test-cwd-enoent.js
+test/parallel/test-debug-v8-fast-api.js
 test/parallel/test-delayed-require.js
 test/parallel/test-dgram-abort-closed.js
 test/parallel/test-dgram-address.js
@@ -1830,6 +1834,7 @@ test/parallel/test-http-response-splitting.js
 test/parallel/test-http-response-status-message.js
 test/parallel/test-http-response-statuscode.js
 test/parallel/test-http-response-writehead-returns-this.js
+test/parallel/test-http-same-map.js
 test/parallel/test-http-server-async-dispose.js
 test/parallel/test-http-server-capture-rejections.js
 test/parallel/test-http-server-clear-timer.js
@@ -1926,6 +1931,7 @@ test/parallel/test-http-url.parse-only-support-http-https-protocol.js
 test/parallel/test-http-url.parse-path.js
 test/parallel/test-http-url.parse-post.js
 test/parallel/test-http-url.parse-search.js
+test/parallel/test-http-websocket-mask-fast.js
 test/parallel/test-http-websocket-mask.js
 test/parallel/test-http-wget.js
 test/parallel/test-http-writable-true-after-close.js
@@ -2509,6 +2515,7 @@ test/parallel/test-nodeeventtarget.js
 test/parallel/test-os-checked-function.js
 test/parallel/test-os-constants-signals.js
 test/parallel/test-os-eol.js
+test/parallel/test-os-fast.js
 test/parallel/test-os-homedir-no-envvar.js
 test/parallel/test-os-process-priority.js
 test/parallel/test-os-userinfo-handles-getter-errors.js
@@ -2534,8 +2541,10 @@ test/parallel/test-path-zero-length-strings.js
 test/parallel/test-path.js
 test/parallel/test-perf-gc-crash.js
 test/parallel/test-perf-hooks-eventlooputilization.js
+test/parallel/test-perf-hooks-histogram-analysis.js
 test/parallel/test-perf-hooks-histogram-diff.js
 test/parallel/test-perf-hooks-histogram-external-memory.js
+test/parallel/test-perf-hooks-histogram-fast-calls.js
 test/parallel/test-perf-hooks-histogram-import.js
 test/parallel/test-perf-hooks-histogram-qrde-oracle.js
 test/parallel/test-perf-hooks-histogram-qrde-worker.js
@@ -2544,11 +2553,13 @@ test/parallel/test-perf-hooks-histogram-record-zero.js
 test/parallel/test-perf-hooks-histogram-snapshot.js
 test/parallel/test-perf-hooks-histogram-stats.js
 test/parallel/test-perf-hooks-histogram.js
+test/parallel/test-perf-hooks-monitor-event-loop-delay-fast-calls.js
 test/parallel/test-perf-hooks-monitor-event-loop-delay-options.js
 test/parallel/test-perf-hooks-monitor-event-loop-delay-resolution.js
 test/parallel/test-perf-hooks-resourcetiming-attributes.js
 test/parallel/test-perf-hooks-resourcetiming-fetch.mjs
 test/parallel/test-perf-hooks-resourcetiming.js
+test/parallel/test-perf-hooks-sliding-window-histogram-fast-calls.js
 test/parallel/test-perf-hooks-sliding-window-histogram.js
 test/parallel/test-perf-hooks-timerify-basic.js
 test/parallel/test-perf-hooks-timerify-constructor.js
@@ -2605,6 +2616,7 @@ test/parallel/test-permission-drop-worker.js
 test/parallel/test-permission-fs-absolute-path.js
 test/parallel/test-permission-fs-filehandle-sync.js
 test/parallel/test-permission-fs-filehandle-utimes.js
+test/parallel/test-permission-fs-internal-module-stat.js
 test/parallel/test-permission-fs-read-entrypoint.js
 test/parallel/test-permission-fs-read.js
 test/parallel/test-permission-fs-relative-path.js
@@ -2619,6 +2631,7 @@ test/parallel/test-permission-fs-wildcard.js
 test/parallel/test-permission-fs-write-report.js
 test/parallel/test-permission-fs-write-trace-events.js
 test/parallel/test-permission-fs-write.js
+test/parallel/test-permission-has-fast-api.js
 test/parallel/test-permission-has-reference-types.js
 test/parallel/test-permission-has.js
 test/parallel/test-permission-net-allowed.js
@@ -2704,6 +2717,8 @@ test/parallel/test-process-getactiveresources-track-interval-lifetime.js
 test/parallel/test-process-getactiveresources-track-multiple-timers.js
 test/parallel/test-process-getactiveresources-track-timer-lifetime.js
 test/parallel/test-process-getactiveresources.js
+test/parallel/test-process-hrtime-bigint.js
+test/parallel/test-process-hrtime.js
 test/parallel/test-process-initgroups.js
 test/parallel/test-process-kill-null.js
 test/parallel/test-process-kill-pid.js
@@ -3308,6 +3323,7 @@ test/parallel/test-timers-nested.js
 test/parallel/test-timers-next-tick.js
 test/parallel/test-timers-non-integer-delay.js
 test/parallel/test-timers-not-emit-duration-zero.js
+test/parallel/test-timers-now.js
 test/parallel/test-timers-ordering.js
 test/parallel/test-timers-process-tampering.js
 test/parallel/test-timers-promises-scheduler.js
@@ -3588,6 +3604,7 @@ test/parallel/test-util-text-decoder.js
 test/parallel/test-util-throttle-timing.js
 test/parallel/test-util-throttle.js
 test/parallel/test-util-types-exists.js
+test/parallel/test-util-types.js
 test/parallel/test-util.js
 test/parallel/test-uv-unmapped-exception.js
 test/parallel/test-v8-collect-gc-profile-exit-before-stop.js
@@ -3596,11 +3613,13 @@ test/parallel/test-v8-collect-gc-profile-using.js
 test/parallel/test-v8-collect-gc-profile.js
 test/parallel/test-v8-deserialize-buffer.js
 test/parallel/test-v8-flag-type-check.js
+test/parallel/test-v8-flags.js
 test/parallel/test-v8-getheapsnapshot-twice.js
 test/parallel/test-v8-global-setter.js
 test/parallel/test-v8-serdes.js
 test/parallel/test-v8-serialize-leak.js
 test/parallel/test-v8-stats.js
+test/parallel/test-v8-version-tag.js
 test/parallel/test-validators.js
 test/parallel/test-vfs-access-modes.js
 test/parallel/test-vfs-append-write.js
@@ -3919,6 +3938,7 @@ test/parallel/test-whatwg-readablestream.mjs
 test/parallel/test-whatwg-transformstream-cancel-write-race.js
 test/parallel/test-whatwg-transformstream-parked-write-error.js
 test/parallel/test-whatwg-transformstream.js
+test/parallel/test-whatwg-url-canparse.js
 test/parallel/test-whatwg-url-custom-deepequal.js
 test/parallel/test-whatwg-url-custom-global.js
 test/parallel/test-whatwg-url-custom-href-side-effect.js
@@ -4191,6 +4211,7 @@ test/sequential/test-cluster-net-listen-ipv6only-none.js
 test/sequential/test-cluster-net-listen-ipv6only-rr.js
 test/sequential/test-cluster-port-reuse-between-workers.js
 test/sequential/test-cluster-send-handle-large-payload.js
+test/sequential/test-crypto-timing-safe-equal-fast.js
 test/sequential/test-crypto-timing-safe-equal.js
 test/sequential/test-deprecation-flags.js
 test/sequential/test-dgram-pingpong.js
@@ -4252,3 +4273,4 @@ test/sequential/test-worker-fshandles-error-on-termination.js
 test/sequential/test-worker-fshandles-open-close-on-termination.js
 test/sequential/test-worker-heapsnapshot-options.js
 test/sequential/test-write-heapsnapshot-options.js
+test/sequential/test-zlib-crc32-fast-api.js

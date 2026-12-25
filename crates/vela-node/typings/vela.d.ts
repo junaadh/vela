@@ -49,6 +49,8 @@ declare module 'vela:node/process' {
   /** The files loaded since the last call, when `WATCH_REPORT_DEPENDENCIES` asks for them. */
   export function takeDependencies(): string[];
   export function sleep(ms: number): void;
+  /** V8's `--allow-natives-syntax`: whether code read from now on may have `%Name()` calls. */
+  export function allowNativesSyntax(allowed?: boolean): boolean;
   export function requestGC(): void;
   /** Has calls clear every variable, so that a collection frees what a program can see it free. */
   export function exposeGC(): void;
