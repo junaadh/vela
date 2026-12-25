@@ -2805,6 +2805,20 @@ handler! {
 }
 
 handler! {
+    /// `set.prop` of another structure than last time, or of an object without room for more.
+    #[inline(never)]
+    fn op_set_prop_other(code, pc, cx) {
+        decode!(Insn::SetProp { src, site });
+        let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_set_prop_slow) };
+        let Some(ic) = cx.vm.heap.set_shared(r!(s.obj), s.atom, r!(src)) else { slow!(op_set_setter) };
+        cx.vm.cache(site as usize, ic);
+        // Growing the object's storage allocated.
+        safepoint!();
+        next!(pc + 1)
+    }
+}
+
+handler! {
     /// `set.prop` whose cache finds a setter: enters it, as `op_get_getter` does a getter.
     #[inline(never)]
     fn op_set_setter(code, pc, cx) {
@@ -2900,10 +2914,6 @@ handler! {
             fail!(RunError::Fault(Fault::SiteRange))
         };
         let (target, value) = (r!(s.obj), r!(src));
-        if cx.vm.heap.set_growing(target, s.ic, value).is_some() {
-            safepoint!();
-            next!(pc + 1)
-        }
         if cx.vm.heap.proxy_id(target).is_some() {
             proxy_step!(
                 cx.vm.step_proxy(cx.program, target, s.atom, crate::ProxyOp::Set(value), pc, cx.base, cx.top, &cx.limits),
@@ -2924,6 +2934,7 @@ handler! {
             }
         };
         cx.vm.cache(site as usize, ic);
+        cx.vm.heap.note_written(s.atom, ic);
         // Growing the object's storage allocated.
         safepoint!();
         next!(pc + 1)
@@ -3498,7 +3509,7 @@ handlers! {
         let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_set_prop_slow) };
         let (target, value) = (r!(s.obj), r!(src));
         if cx.vm.heap.set_cached(target, s.ic, value).is_none() {
-            slow!(op_set_setter)
+            slow!(op_set_prop_other)
         }
         next!(pc + 1)
     }

@@ -2402,3 +2402,10 @@ fn class_fields_are_defined() {
 fn proxies_descriptors_are_checked() {
     fixture_agrees("proxy_descriptors", include_str!("fixtures/proxy_descriptors.txt"));
 }
+
+/// Stores of one constructor for several classes, some with a setter or a read-only property up
+/// the chain. The expected output is Node's.
+#[test]
+fn stores_of_a_shared_constructor_ask_each_class() {
+    fixture_agrees("shared_stores", include_str!("fixtures/shared_stores.txt"));
+}

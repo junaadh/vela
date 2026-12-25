@@ -1128,7 +1128,7 @@ pub(crate) struct Heap {
     chains: Chains,
     /// The lookups all sites share.
     shared: Shared,
-    /// The writes through computed keys found last.
+    /// The writes found last, which all sites and computed keys share.
     written: Shared,
     /// The structure of the generator function called last and the slot of its `prototype`.
     generator_function: (u32, u32),
@@ -5081,9 +5081,7 @@ impl Heap {
         }
         let atom = self.key(pool, key)?;
         let ic = self.set(pool, target, atom, value)?;
-        if ic.shape != Ic::EMPTY.shape {
-            self.written.put(ic.shape, atom, ic);
-        }
+        self.note_written(atom, ic);
         Ok(())
     }
 
@@ -8646,6 +8644,21 @@ impl Heap {
         // With `GETTER` a kind would be no other shape than without.
         let ic = self.find_up(0, proto, atom, chain).ok()?;
         (ic.shape & cache::GETTER == 0).then_some(Ic { shape: kind, ..ic })
+    }
+
+    /// Remembers for all sites what [`set`](Self::set) of `atom` found.
+    pub(crate) fn note_written(&mut self, atom: u32, ic: Ic) {
+        if ic.shape != Ic::EMPTY.shape {
+            self.written.put(ic.shape, atom, ic);
+        }
+    }
+
+    /// A set at a site that saw another structure last, as a constructor's do that several
+    /// classes extend: through what any site found, with its cache for the site.
+    pub(crate) fn set_shared(&mut self, target: Val, atom: u32, value: Val) -> Option<Ic> {
+        let ic = self.written.get(self.objects.get(target.as_object()?)?.shape, atom)?;
+        self.set_cached(target, ic, value).or_else(|| self.set_growing(target, ic, value))?;
+        Some(ic)
     }
 
     /// `set_cached` when all it lacked was room for the property it adds, which is made here.
