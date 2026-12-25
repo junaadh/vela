@@ -1,5 +1,6 @@
 //! What the system knows of a process, and memory two processes share.
 
+use std::ffi::{CStr, CString, c_char, c_int};
 use std::fs::OpenOptions;
 use std::io;
 use std::ops::Deref;
@@ -123,6 +124,86 @@ impl Drop for Shared {
         // SAFETY: the mapping is this value's own, and nothing borrows it any more.
         unsafe { libc::munmap(self.words.as_ptr().cast(), size_of::<[AtomicU64; WORDS]>()) };
     }
+}
+
+/// The id a system database has for `name`, read with `find`, which fills the buffer it is given
+/// and says its status (`ERANGE` for one too small).
+fn named(name: &str, find: impl Fn(&CStr, &mut [c_char]) -> (c_int, Option<u32>)) -> Option<u32> {
+    let name = CString::new(name).ok()?;
+    let mut buffer = vec![0 as c_char; 4096];
+    loop {
+        let (status, id) = find(&name, &mut buffer);
+        if status != libc::ERANGE {
+            return id;
+        }
+        let larger = buffer.len() * 2;
+        buffer.resize(larger, 0);
+    }
+}
+
+/// The id of the user called `name`.
+pub fn user_id(name: &str) -> Option<u32> {
+    named(name, |name, buffer| {
+        // SAFETY: the entry is plain data, filled by the call, whose strings go into `buffer`.
+        unsafe {
+            let mut entry: libc::passwd = std::mem::zeroed();
+            let mut found = std::ptr::null_mut();
+            let status = libc::getpwnam_r(name.as_ptr(), &raw mut entry, buffer.as_mut_ptr(), buffer.len(), &raw mut found);
+            (status, (!found.is_null()).then_some(entry.pw_uid))
+        }
+    })
+}
+
+/// The id of the group called `name`.
+pub fn group_id(name: &str) -> Option<u32> {
+    named(name, |name, buffer| {
+        // SAFETY: as in [user_id].
+        unsafe {
+            let mut entry: libc::group = std::mem::zeroed();
+            let mut found = std::ptr::null_mut();
+            let status = libc::getgrnam_r(name.as_ptr(), &raw mut entry, buffer.as_mut_ptr(), buffer.len(), &raw mut found);
+            (status, (!found.is_null()).then_some(entry.gr_gid))
+        }
+    })
+}
+
+/// Which of the process's ids to set.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Credential {
+    User,
+    EffectiveUser,
+    Group,
+    EffectiveGroup,
+}
+
+fn succeeded(status: c_int) -> io::Result<()> {
+    if status == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+/// `setuid` and its kin.
+pub fn set_credential(which: Credential, id: u32) -> io::Result<()> {
+    // SAFETY: these take a number and change no memory of the process.
+    succeeded(unsafe {
+        match which {
+            Credential::User => libc::setuid(id),
+            Credential::EffectiveUser => libc::seteuid(id),
+            Credential::Group => libc::setgid(id),
+            Credential::EffectiveGroup => libc::setegid(id),
+        }
+    })
+}
+
+/// `setgroups`.
+pub fn set_groups(groups: &[u32]) -> io::Result<()> {
+    // SAFETY: the call reads as many ids as it is told there are.
+    succeeded(unsafe { libc::setgroups(groups.len() as _, groups.as_ptr()) })
+}
+
+/// `initgroups`: the groups of the user called `user`, and `group`.
+pub fn init_groups(user: &str, group: u32) -> io::Result<()> {
+    let user = CString::new(user)?;
+    // SAFETY: `user` ends with a NUL and lives through the call.
+    succeeded(unsafe { libc::initgroups(user.as_ptr(), group as _) })
 }
 
 #[cfg(test)]

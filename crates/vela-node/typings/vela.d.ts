@@ -2,8 +2,16 @@
 // (Node's `internalBinding`), and `process` as the prelude makes it.
 
 declare module 'vela:node/process' {
-  /** Replaces the program; only a failure returns, with its errno. `env` is names and values in turn. */
-  export function execve(path: string, args: string[], env: string[]): number;
+  /** Replaces the program; only a failure returns: the errno, and the system's words for it. `env` is names and values in turn. */
+  export function execve(path: string, args: string[], env: string[]): [number, string];
+  /** `setuid` (0), `seteuid` (1), `setgid` (2) or `setegid` (3): the errno, 0 when it worked, and its text. */
+  export function setCredential(kind: number, id: number): [number, string];
+  export function setgroups(groups: number[]): [number, string];
+  export function initgroups(user: string, group: number): [number, string];
+  /** The id of a user or group by name, -1 for none. */
+  export function userId(name: string): number;
+  export function groupId(name: string): number;
+  export function userName(id: number): string | undefined;
   export function platform(): string;
   export function arch(): string;
   export function cwd(): string;

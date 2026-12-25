@@ -10,8 +10,9 @@ import { getOptionValue } from 'node:internal/options';
 import EventEmitter from 'node:events';
 import { initializeGlobalConsole } from 'node:internal/console/constructor';
 import { ownEnvironment, told, workerHooks } from 'node:internal/channel';
-import { kEnhanceStackBeforeInspector, prepareStackTraceCallback } from 'node:internal/errors';
-import { UVException } from 'node:internal/errors';
+import { kEnhanceStackBeforeInspector, prepareStackTraceCallback, systemError, UVException } from 'node:internal/errors';
+import { BuiltinModule } from 'node:internal/bootstrap/realm';
+import { credentialSetters } from 'node:internal/bootstrap/switches/does_own_process_state';
 import { defineLazyProperties, isError } from 'node:internal/util';
 import { cpuUsage, exit, hrtime, hrtimeBigInt, kill, kNoFailure, memoryUsage, reallyExit, resourceUsage, threadCpuUsage } from 'node:internal/process/per_thread';
 import { startListeningIfSignal, stopListeningIfSignal } from 'node:internal/process/signal';
@@ -151,9 +152,16 @@ defineValue('umask', function wrappedUmask(mask?: number | string): number {
   }
   return hostUmask(mask);
 });
-defineValue('abort', function abort_(): never {
+// A method, as no built-in function of Node's can be constructed.
+defineValue('abort', { abort(): never {
   return hostAbort();
-});
+} }.abort);
+defineValue('initgroups', credentialSetters.initgroups);
+defineValue('setgroups', credentialSetters.setgroups);
+defineValue('setegid', credentialSetters.setegid);
+defineValue('seteuid', credentialSetters.seteuid);
+defineValue('setgid', credentialSetters.setgid);
+defineValue('setuid', credentialSetters.setuid);
 defineValue('getuid', function getuid_(): number {
   return getuid();
 });
@@ -204,7 +212,7 @@ function badVariable(message: string): Error {
   return error;
 }
 
-/** DEP0104 is told once. */
+/** DEP0104 is told once, with `--pending-deprecation`. */
 let toldEnvType = false;
 // Node's `process.env` stores every assignment as a string (`EnvSetter` in
 // `src/node_env_var.cc`). The raw object above is what bootstrap itself writes.
@@ -219,7 +227,8 @@ process.env = new Proxy(env, {
     // Node drops an empty name and a name that starts with '=' (`MapKVStore::Set`).
     if (name.length === 0 || name.charCodeAt(0) === 61) return true;
     const kind = typeof value;
-    if (kind !== 'string' && kind !== 'number' && kind !== 'boolean' && !toldEnvType) {
+    if (kind !== 'string' && kind !== 'number' && kind !== 'boolean' &&
+        !toldEnvType && getOptionValue('--pending-deprecation')) {
       toldEnvType = true;
       emitWarning(
         'Assigning any value other than a string, number, or boolean to a ' +
@@ -393,11 +402,8 @@ defineValue('execve', function execve(execPath: unknown, args: unknown = [], env
   }
 
   // Only the failure comes back.
-  const errno = hostExecve(execPath as string, given as string[], pairs);
-  const { ErrnoException } = require('node:internal/errors');
-  const error = new ErrnoException(-errno, 'execve');
-  error.errno = errno;
-  throw error;
+  const { 0: errno, 1: text } = hostExecve(execPath as string, given as string[], pairs);
+  throw systemError(errno, text, 'execve', execPath as string);
 });
 
 // Made at the first read, as most programs read neither.
@@ -612,6 +618,7 @@ function exitCodeNumber(): number {
 }
 // Node's `ExitCode::kGenericUserError` (src/node_exit_code.h).
 const kGenericUserError = 1;
+const kInvalidFatalExceptionMonkeyPatching = 6;
 let uncaughtOrigin = 'uncaughtException';
 // Bound here so a vm script, which hides the global `process`, cannot break the
 // uncaught-exception path that runs while that script is still on the stack.
@@ -689,11 +696,25 @@ internalBinding('vela_loop').setExitHooks(function emitBeforeExit(): void {
     runtimeProcess.emit('exit', exitCodeNumber());
   }
   return exitCodeNumber();
-}, onGlobalUncaughtException);
-defineValue('_fatalException', function _fatalException(error: unknown, fromPromise?: boolean): boolean {
+}, function triggerUncaughtException(er: unknown): number {
+  // As node::errors::TriggerUncaughtException: the program may have put its own on process.
+  const fatal: unknown = Reflect.get(runtimeProcess, '_fatalException');
+  if (fatal === _fatalException) return onGlobalUncaughtException(er);
+  if (typeof fatal !== 'function') {
+    // A worker's parent hears of the code only.
+    if (workerHooks.reportError !== undefined) reallyExit(kInvalidFatalExceptionMonkeyPatching);
+    return kInvalidFatalExceptionMonkeyPatching;
+  }
+  const fromPromise = uncaughtOrigin === 'unhandledRejection';
+  uncaughtOrigin = 'uncaughtException';
+  if (FunctionPrototypeCall(fatal, runtimeProcess, er, fromPromise) !== false) return -1;
+  return runtimeProcess.exitCode === undefined ? kGenericUserError : exitCodeNumber();
+});
+function _fatalException(error: unknown, fromPromise?: boolean): boolean {
   uncaughtOrigin = fromPromise ? 'unhandledRejection' : 'uncaughtException';
   return onGlobalUncaughtException(error) < 0;
-});
+}
+defineValue('_fatalException', _fatalException);
 internalBinding('vela_loop').setReportHooks(function reportField(value: unknown): string {
   return require('node:internal/util/inspect').inspect(value, { depth: 1, customInspect: false, maxArrayLength: 10, maxStringLength: 200 });
 }, function reportWhole(thrown: unknown): string | undefined {

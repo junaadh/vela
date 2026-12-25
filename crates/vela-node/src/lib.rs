@@ -114,6 +114,17 @@ fn exec_path() -> String {
         .unwrap_or_default()
 }
 
+/// What a call ended with, as `systemError` (lib/internal/errors.ts) takes it: the errno, 0 when it
+/// worked, and the system's words for it.
+fn system_error(result: std::io::Result<()>) -> (f64, String) {
+    let Err(error) = result else {
+        return (0.0, String::new());
+    };
+    let errno = error.raw_os_error().unwrap_or(libc::EINVAL);
+    let text = std::io::Error::from_raw_os_error(errno).to_string();
+    (f64::from(errno), text.split(" (os error").next().unwrap_or_default().to_owned())
+}
+
 fn strings(cx: &mut Cx, items: &[String]) -> Result<JsValue, Throw> {
     let mut values = Vec::with_capacity(items.len());
     for item in items {
@@ -312,8 +323,8 @@ pub fn install(registry: &mut Registry) {
             })
         })
         .and_then(|module| {
-            // Replaces the program, so that only a failure returns: its errno.
-            module.function("execve", |_: &mut Cx, path: String, args: Vec<String>, env: Vec<String>| -> f64 {
+            // Replaces the program, so that only a failure returns: its errno and text.
+            module.function("execve", |_: &mut Cx, path: String, args: Vec<String>, env: Vec<String>| -> (f64, String) {
                 use std::os::unix::process::CommandExt as _;
                 // `execve` does not search `PATH`.
                 let mut command = std::process::Command::new(if path.contains('/') { path } else { format!("./{path}") });
@@ -321,8 +332,40 @@ pub fn install(registry: &mut Registry) {
                     command.arg0(first).args(rest);
                 }
                 command.env_clear().envs(env.chunks_exact(2).map(|pair| (&pair[0], &pair[1])));
-                f64::from(command.exec().raw_os_error().unwrap_or(libc::EINVAL))
+                system_error(Err(command.exec()))
             })
+        })
+        .and_then(|module| {
+            module.function("setCredential", |_: &mut Cx, kind: f64, id: f64| -> (f64, String) {
+                use vela_sys::process::Credential;
+                let which = match kind as u8 {
+                    0 => Credential::User,
+                    1 => Credential::EffectiveUser,
+                    2 => Credential::Group,
+                    _ => Credential::EffectiveGroup,
+                };
+                system_error(vela_sys::process::set_credential(which, id as u32))
+            })
+        })
+        .and_then(|module| {
+            module.function("setgroups", |_: &mut Cx, groups: Vec<f64>| -> (f64, String) {
+                let groups: Vec<u32> = groups.into_iter().map(|group| group as u32).collect();
+                system_error(vela_sys::process::set_groups(&groups))
+            })
+        })
+        .and_then(|module| {
+            module.function("initgroups", |_: &mut Cx, user: String, group: f64| -> (f64, String) {
+                system_error(vela_sys::process::init_groups(&user, group as u32))
+            })
+        })
+        .and_then(|module| {
+            module.function("userId", |_: &mut Cx, name: String| -> f64 { vela_sys::process::user_id(&name).map_or(-1.0, f64::from) })
+        })
+        .and_then(|module| {
+            module.function("groupId", |_: &mut Cx, name: String| -> f64 { vela_sys::process::group_id(&name).map_or(-1.0, f64::from) })
+        })
+        .and_then(|module| {
+            module.function("userName", |_: &mut Cx, id: f64| -> Option<String> { vela_sys::passwd_of(id as u32).ok().map(|user| user.username) })
         })
         .and_then(|module| module.function("getuid", |_: &mut Cx| -> f64 { f64::from(rustix::process::getuid().as_raw()) }))
         .and_then(|module| module.function("geteuid", |_: &mut Cx| -> f64 { f64::from(rustix::process::geteuid().as_raw()) }))

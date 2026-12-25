@@ -1727,6 +1727,13 @@ fn process_members_are_as_in_node() {
     fixture_agrees("process_parts", include_str!("fixtures/process_parts.txt"));
 }
 
+/// Users, groups and ends of the process: `setuid` and its like, `execve`, `_fatalException`. The
+/// expected output is Node's.
+#[test]
+fn process_credentials_are_as_in_node() {
+    fixture_agrees("process_credentials", include_str!("fixtures/process_credentials.txt"));
+}
+
 /// The options of `net`'s family autoselection. The expected output is Node's.
 #[test]
 fn family_autoselection_takes_node_options() {

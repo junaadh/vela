@@ -990,6 +990,13 @@ class ErrnoException extends Error {
   }
 }
 
+/** Node's C++ `ErrnoException` (src/api/exceptions.cc): the system's own number, above 0, and words. */
+export function systemError(errno: number, text: string, syscall: string, path?: string): Error {
+  const code = uvErrmapGet(-errno)?.[0] ?? 'UNKNOWN';
+  const error = new Error(path === undefined ? `${code}, ${text}` : `${code}, ${text} '${path}'`);
+  return ObjectAssign(error, path === undefined ? { errno, code, syscall } : { errno, code, path, syscall });
+}
+
 /** What `node:dns` fails with: a libuv number, or a c-ares code. */
 class DNSException extends Error {
   declare errno: number | undefined;
@@ -1649,6 +1656,7 @@ E('ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET',
   '`process.setupUncaughtExceptionCapture()` was called while a capture callback was already active', Error);
 E('ERR_UNESCAPED_CHARACTERS', '%s contains unescaped characters', TypeError);
 E('ERR_UNKNOWN_BUILTIN_MODULE', 'No such built-in module: %s', Error);
+E('ERR_UNKNOWN_CREDENTIAL', '%s identifier does not exist: %s', Error);
 E('ERR_UNKNOWN_ENCODING', 'Unknown encoding: %s', TypeError);
 E('ERR_UNKNOWN_FILE_EXTENSION', '%s', TypeError);
 E('ERR_UNKNOWN_SIGNAL', 'Unknown signal: %s', TypeError, HideStackFramesError);

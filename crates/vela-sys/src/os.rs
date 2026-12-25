@@ -470,7 +470,11 @@ pub fn interface_addresses() -> io::Result<Vec<InterfaceAddress>> {
 /// `uv_os_get_passwd`: the effective user's entry.
 pub fn passwd() -> io::Result<Passwd> {
     // SAFETY: geteuid cannot fail.
-    let uid = unsafe { libc::geteuid() };
+    passwd_of(unsafe { libc::geteuid() })
+}
+
+/// The entry of user `uid`.
+pub fn passwd_of(uid: u32) -> io::Result<Passwd> {
     let mut size = 4096usize;
     loop {
         let mut buffer = vec![0 as c_char; size];
