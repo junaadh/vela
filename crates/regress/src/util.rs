@@ -211,7 +211,9 @@ pub fn utf8_w4(b0: u8, b1: u8, b2: u8, b3: u8) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{ByteBitmap, Interval, SliceHelp, add_utf8_first_bytes_to_bitmap, utf8_first_byte};
+    use super::SliceHelp;
+    #[cfg(not(feature = "utf16"))]
+    use super::{ByteBitmap, Interval, add_utf8_first_bytes_to_bitmap, utf8_first_byte};
 
     #[test]
     fn ranges() {
@@ -249,13 +251,14 @@ mod tests {
             0x10000,
             0x10001,
             0x1FFFF,
-            super::CODE_POINT_MAX - 1,
-            super::CODE_POINT_MAX,
+            0x10FFFE,
+            0x10FFFF,
         ] {
             use super::{utf8_w2, utf8_w3, utf8_w4};
             let mut buff = [0; 4];
             let s = core::char::from_u32(cp).unwrap().encode_utf8(&mut buff);
             let bytes = s.as_bytes();
+            #[cfg(not(feature = "utf16"))]
             assert_eq!(bytes[0], utf8_first_byte(cp));
 
             match bytes.len() {
@@ -268,6 +271,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "utf16"))]
     #[test]
     fn test_add_utf8_first_bytes_to_bitmap() {
         let locs = [
