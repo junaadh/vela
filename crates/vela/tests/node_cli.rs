@@ -2494,6 +2494,19 @@ fn hooked_sources_are_not_cached_as_the_file() {
     }
 }
 
+/// An entry that failed is not one still waiting: what a listener handled ends with 0. The
+/// expected output is Node's.
+#[test]
+fn a_handled_failure_of_the_main_file_is_no_unsettled_await() {
+    let output = vela().arg("tests/fixtures/handled_entry.mjs").output().unwrap();
+    assert_eq!((String::from_utf8_lossy(&output.stdout).as_ref(), output.status.code()), ("handled x\nexit 0\n", Some(0)));
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let output = vela().arg("tests/fixtures/unsettled_after_throw.mjs").output().unwrap();
+    assert_eq!((String::from_utf8_lossy(&output.stdout).as_ref(), output.status.code()), ("handled tick\nexit 13\n", Some(13)));
+    assert_eq!(module_hooks(&["--require", "./handles.cjs", "throws.mjs"]), "boom undefined\n");
+    assert_eq!(module_hooks(&["--require", "./handles.cjs", "imports_gone.mjs"]), "Cannot find module ERR_MODULE_NOT_FOUND\n");
+}
+
 /// `import * as` and `import()` of a built-in module have no `'module.exports'`, and `require`
 /// gives the default export. The expected output is Node's.
 #[test]

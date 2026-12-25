@@ -618,7 +618,9 @@ const PROXY_METHOD: usize = 145;
 /// The private symbol an error has its source line and caret under: Node's `arrow_message_private_symbol`.
 pub(crate) const ARROW_MESSAGE: usize = 146;
 const PROXY_DEFINE: usize = 147;
-const INTRINSICS: usize = 148;
+/// The promise of an entry that awaits at its top level, from its beginning.
+pub(crate) const ENTRY_PROMISE: usize = 148;
+const INTRINSICS: usize = 149;
 /// The most bytes `concat_few` joins on the stack.
 const FEW: usize = 96;
 

@@ -57,6 +57,8 @@ pub struct Run<'rt> {
     left: u32,
     /// The loop ran out of work and ran 'exit' (phase 4 of `loopTurn`).
     exited: bool,
+    /// An 'uncaughtException' listener handled a throw.
+    handled: bool,
     jobs: Vec<Job<'rt>>,
     /// The loop slept since it last took events: the next were not waiting for it.
     slept: bool,
@@ -123,6 +125,7 @@ impl<'rt> Run<'rt> {
             left: if interactive && turns { IMMEDIATES } else { 0 },
             // An idle prompt is still a live process. Skip beforeExit and exit.
             exited: interactive,
+            handled: false,
             jobs: Vec::new(),
             slept: false,
             #[cfg(feature = "node")]
@@ -150,6 +153,7 @@ impl<'rt> Run<'rt> {
                 // The turn that threw gave no count, and the callback may have queued
                 // immediates before it threw: the next check phase tells.
                 self.left = IMMEDIATES | REFED_IMMEDIATES;
+                self.handled = true;
                 Ok(())
             }
             code => {
@@ -187,7 +191,11 @@ impl<'rt> Run<'rt> {
 
     /// What the program's entry returned (with what the loop did to it since).
     pub fn result(&self) -> Result<Value, Error> {
-        Ok(self.rt.vm()?.result(self.program)?)
+        match self.rt.vm()?.result(self.program) {
+            // A listener handled what ended the entry, which gave nothing then.
+            Err(RunError::Uncaught { .. }) if self.handled => Ok(Value::Undefined),
+            result => Ok(result?),
+        }
     }
 
     /// Runs the loop until nothing keeps the program alive, sleeping while it waits, with

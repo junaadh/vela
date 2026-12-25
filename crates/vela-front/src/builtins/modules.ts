@@ -33,6 +33,7 @@ const evaluateModules = (inits: unknown[], awaits: boolean[], dependencies: numb
   const count = inits.length;
   const main = count - 1;
   const top = newPromise();
+  if (fatal) __vela_native("setIntrinsic", 148, top);
   if (fatal) __vela_native(
     "performThen",
     top,

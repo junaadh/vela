@@ -2231,9 +2231,10 @@ impl Vm {
         host: &impl Host,
         limits: Limits,
     ) -> Result<(), RunError> {
-        let result = self.invoke(program, name, Params::Values(args), host, limits, true)?;
-        self.heap.set_held(result);
-        Ok(())
+        let result = self.invoke(program, name, Params::Values(args), host, limits, true);
+        // A job of the entry's can throw before the entry returns.
+        self.heap.set_held(*result.as_ref().unwrap_or(&self.heap.intrinsic(heap::ENTRY_PROMISE)));
+        result.map(drop)
     }
 
     /// Gives the run in progress `steps` more or fewer: what its next calls may use, together.
