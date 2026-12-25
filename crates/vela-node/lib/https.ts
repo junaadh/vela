@@ -25,8 +25,8 @@
 
 import { Buffer } from 'node:buffer';
 import tls, {
-  TlsServerClass,
-  type TLSSocketClass as TLSSocket,
+  type Server as TlsServer,
+  type TLSSocket,
   type TLSSocketOptions,
 } from 'node:tls';
 import net from 'node:net';
@@ -95,19 +95,7 @@ type TunnelError = Error & { code?: string; statusCode?: number; proxyTunnelTime
 type AfterSocket = (err: TunnelError | null, socket: ProxySocket) => void;
 
 /** What a request or an agent of https takes besides http's. */
-interface TlsOptions extends Omit<TLSSocketOptions, 'host' | 'path' | 'port' | 'server'> {
-  ALPNCallback?: unknown;
-  clientCertEngine?: string;
-  crl?: unknown;
-  dhparam?: unknown;
-  ecdhCurve?: string;
-  honorCipherOrder?: boolean;
-  privateKeyEngine?: string;
-  privateKeyIdentifier?: string;
-  secureOptions?: number;
-  sessionIdContext?: string;
-  sigalgs?: string;
-}
+type TlsOptions = Omit<TLSSocketOptions, 'host' | 'path' | 'port' | 'server'>;
 
 interface AgentOptions extends HttpAgentOptions, Omit<TlsOptions, keyof HttpAgentOptions> {
   maxCachedSessions?: number;
@@ -155,11 +143,11 @@ type HttpServerInstance = InstanceType<typeof HttpServer>;
 
 interface ServerOptions extends HttpOptions, Omit<TlsOptions, keyof HttpOptions> {}
 
-interface Server extends Omit<TlsServerClass, keyof HttpServerInstance>, HttpServerInstance {}
+interface Server extends Omit<TlsServer, keyof HttpServerInstance>, HttpServerInstance {}
 
 interface ServerConstructor extends Omit<typeof tls.Server, 'prototype'> {
   new (opts?: ServerOptions | RequestListener | null, requestListener?: RequestListener): Server;
-  (this: Server | unknown, opts?: ServerOptions | RequestListener | null, requestListener?: RequestListener): Server;
+  (this: Server | unknown, opts?: ServerOptions | RequestListener | null, requestListener?: RequestListener): Server | void;
   readonly prototype: Server;
 }
 
@@ -168,11 +156,11 @@ let debug: DebugImpl = debuglog('https', (fn) => {
 });
 
 const Server: ServerConstructor = function(
-  this: unknown,
+  this: Server,
   opts?: ServerOptions | RequestListener | null,
   requestListener?: RequestListener,
-): Server {
-  if (new.target === undefined) return new Server(opts, requestListener);
+): Server | void {
+  if (!(this instanceof Server)) return new Server(opts, requestListener);
 
   let ALPNProtocols: string[] | undefined = ['http/1.1'];
   if (typeof opts === 'function') {
@@ -188,32 +176,29 @@ const Server: ServerConstructor = function(
       ALPNProtocols = undefined;
   }
 
-  // Vela: `tls.Server` is a class still, so it makes the server and is not called on it.
-  const server = ReflectConstruct(TlsServerClass, [
-    {
-      noDelay: true,
-      ALPNProtocols,
-      ...opts,
-    },
-    _connectionListener,
-  ], new.target) as Server;
-  FunctionPrototypeCall(storeHTTPOptions, server, opts);
+  FunctionPrototypeCall(storeHTTPOptions, this, opts);
+  FunctionPrototypeCall(tls.Server, this,
+                        {
+                          noDelay: true,
+                          ALPNProtocols,
+                          ...opts,
+                        },
+                        _connectionListener);
 
-  server.httpAllowHalfOpen = false;
+  this.httpAllowHalfOpen = false;
 
   if (requestListener) {
-    server.addListener('request', requestListener);
+    this.addListener('request', requestListener);
   }
 
-  server.addListener('tlsClientError', function addListener(this: Server, err: Error, conn: TLSSocket) {
+  this.addListener('tlsClientError', function addListener(this: Server, err: Error, conn: TLSSocket) {
     if (!this.emit('clientError', err, conn))
       conn.destroy(err);
   });
 
-  server.timeout = 0;
-  server.maxHeadersCount = null;
-  server.on('listening', setupConnectionsTracking);
-  return server;
+  this.timeout = 0;
+  this.maxHeadersCount = null;
+  this.on('listening', setupConnectionsTracking);
 } as ServerConstructor;
 
 ObjectSetPrototypeOf(Server.prototype, tls.Server.prototype);

@@ -319,6 +319,12 @@ pub(crate) fn register(module: &mut Module<'_>) -> Result<(), RegistrationError>
     Ok(())
 }
 
+/// The bytes that `text` is the hex of; nothing if it is not.
+pub(crate) fn unhex(text: &str) -> Vec<u8> {
+    let digits: Option<Vec<u8>> = text.chars().map(|digit| digit.to_digit(16).map(|digit| digit as u8)).collect();
+    digits.filter(|digits| digits.len() % 2 == 0).unwrap_or_default().chunks(2).map(|pair| pair[0] << 4 | pair[1]).collect()
+}
+
 pub(crate) fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);

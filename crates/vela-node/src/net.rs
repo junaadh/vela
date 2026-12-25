@@ -13,12 +13,11 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::{self, IoSlice, IoSliceMut};
 use std::mem::MaybeUninit;
-use std::net::{IpAddr, SocketAddr, SocketAddrV6, TcpStream};
+use std::net::{IpAddr, SocketAddr, SocketAddrV6};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
-use std::os::unix::net::UnixStream;
 use std::time::Duration;
 use vela_host::{Module, RegistrationError, Registry};
-use vela_sys::{poller, reactor, socket};
+use vela_sys::{poller, socket};
 use vela_vm::{Array, ArrayBuffer, Cx, JsString, JsValue, Throw, TypedArray};
 
 /// What happened to a stream: the first number `nextEvent` gives (`EventKind` in
@@ -648,52 +647,6 @@ pub fn closing() -> bool {
 
 pub(crate) fn family_name(address: &SocketAddr) -> String {
     if address.is_ipv6() { "IPv6" } else { "IPv4" }.to_string()
-}
-
-// `vela:node/tls` waits for its descriptors with the reactor, whose `epoll` arms one interest for each.
-// Duplicate only when a write has to wait so a pending read can stay armed on the original.
-#[derive(Default)]
-pub(crate) struct WriteWait(Option<OwnedFd>);
-
-impl WriteWait {
-    pub(crate) fn fd(&mut self, stream: BorrowedFd<'_>) -> io::Result<i32> {
-        let fd = match &self.0 {
-            Some(fd) => fd,
-            None => self.0.insert(stream.try_clone_to_owned()?),
-        };
-        Ok(fd.as_raw_fd())
-    }
-}
-
-impl Drop for WriteWait {
-    fn drop(&mut self) {
-        if let Some(fd) = &self.0 {
-            reactor::cancel(fd.as_raw_fd());
-        }
-    }
-}
-
-/// A stream taken from its handle, blocking again, for `vela:node/tls` to wrap.
-pub(crate) enum DetachedStream {
-    Tcp(TcpStream),
-    Unix(UnixStream),
-}
-
-pub(crate) fn take_stream(id: u32) -> Option<DetachedStream> {
-    let stream = NET.with_borrow_mut(|net| net.remove(id))?;
-    let kind = stream.is & PIPE;
-    let fd = stream.fd?;
-    poller::release(fd.as_raw_fd());
-    let _ = rustix::io::ioctl_fionbio(&fd, false);
-    Some(if kind == 0 { DetachedStream::Tcp(fd.into()) } else { DetachedStream::Unix(fd.into()) })
-}
-
-/// Connects a Unix socket, blocking.
-pub(crate) fn connect_unix(path: &str) -> io::Result<UnixStream> {
-    let fd = rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None)?;
-    rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::CLOEXEC)?;
-    socket::connect_path(fd.as_fd(), path.as_bytes())?;
-    Ok(fd.into())
 }
 
 /// `f` on the stream, for a call that gives 0 or an error.

@@ -447,9 +447,14 @@ const runFinalizers = (): void => {
 const runNativeImmediates = (): void => {
   const native = timerState.native;
   if (native.length === 0) return;
-  timerState.native = [];
-  timerState.nativeRefed = false;
-  for (let i = 0; i < native.length; i++) native[i]();
+  // Also those that they add, as Node's `RunAndClearNativeImmediates`. After a throw the rest wait.
+  let next = 0;
+  try {
+    while (next < native.length) native[next++]();
+  } finally {
+    timerState.native = native.slice(next);
+    if (next === native.length) timerState.nativeRefed = false;
+  }
   runJobs(false);
 };
 

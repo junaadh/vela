@@ -1,57 +1,88 @@
-// Ported from Node.js v26.12.1, lib/tls.js (MIT: see crates/vela-node/LICENSE).
+// Ported from Node.js v26.12.1, lib/internal/tls/wrap.js and lib/tls.js (MIT: see crates/vela-node/LICENSE).
+// The code is Node's; Vela's changes are types, ES module imports and exports in place of
+// `require` and `module.exports`, and what a `Vela:` comment says.
 
 import { Buffer } from 'node:buffer';
-import net, { Server as NetServer, Socket as NetSocket, type SocketOptions } from 'node:net';
+import { createHash } from 'node:crypto';
+import EE from 'node:events';
+import { appendFile } from 'node:fs';
+import net, {
+  type ConnectOptions as NetConnectOptions,
+  type Server as NetServer,
+  type ServerOptions as NetServerOptions,
+  type Socket as NetSocket,
+  type SocketOptions,
+} from 'node:net';
+import type { DuplexInstance } from 'node:stream';
+import { setImmediate } from 'node:timers';
+import assert from 'node:internal/assert';
 import { symbols } from 'node:internal/async_hooks';
-import { codes } from 'node:internal/errors';
-import { getAllowUnauthorized, getOptionValue } from 'node:internal/options';
-import { validateArray, validateFunction, validateNumber, validateObject, validateString } from 'node:internal/validators';
-import { isArrayBufferView } from 'node:internal/util/types';
-import { X509Certificate, normalizeLegacyCert } from 'node:internal/crypto/x509';
+import { ConnResetException, codes } from 'node:internal/errors';
+import JSStreamSocket from 'node:internal/js_stream_socket';
 import { kReinitializeHandle } from 'node:internal/net';
+import { getAllowUnauthorized, getOptionValue } from 'node:internal/options';
+import { kEmptyObject } from 'node:internal/util';
+import { debuglog, type DebugLoggerCallback } from 'node:internal/util/debuglog';
+import {
+  validateBoolean,
+  validateBuffer,
+  validateFunction,
+  validateInt32,
+  validateNumber,
+  validateObject,
+  validateString,
+  validateUint32,
+} from 'node:internal/validators';
+import type { X509Certificate } from 'node:internal/crypto/x509';
 import { checkServerIdentity, convertALPNProtocols } from 'node:internal/tls/identity';
 import { getCACertificates, rootCertificates, setDefaultCACertificates } from 'node:internal/tls/ca';
 import { SecureContext, SecureContextClass, bindTls, createSecureContext } from 'node:internal/tls/common';
-import type { ContextOptions } from 'node:internal/tls/secure-context';
-import { Pipe, constants as PipeConstants, type PipeConnectWrap } from 'vela:node/pipe_wrap';
-import {
-  LibuvStreamWrap,
-  StreamBase,
-  type ShutdownWrap,
-  type SocketName,
-  type StreamHandle,
-  type WriteWrap,
-} from 'vela:node/stream_wrap';
-import { TCP, constants as TCPConstants, type TCPConnectWrap } from 'vela:node/tcp_wrap';
-import { UV_EBADF, UV_ECANCELED, UV_ENOTCONN, UV_EOF, UV_EPIPE } from 'node:internal/uv';
-import { KeepAlive } from 'vela:node/keepalive';
-import {
-  abortAcceptor as hostTlsAbortAcceptor,
-  abortHandshake as hostTlsAbortHandshake,
-  acceptHello as hostTlsAcceptHello,
-  close as hostTlsClose,
-  finishServer as hostTlsFinishServer,
-  read as hostTlsRead,
-  shutdown as hostTlsShutdown,
-  upgradeClient as hostTlsUpgradeClient,
-  write as hostTlsWrite,
-} from 'vela:node/tls';
+import { NativeSecureContext } from 'node:internal/tls/native-context';
+import { Pipe, constants as PipeConstants } from 'vela:node/pipe_wrap';
+import type { StreamHandle } from 'vela:node/stream_wrap';
+import { TCP, constants as TCPConstants } from 'vela:node/tcp_wrap';
+import { wrap as wrapHandle, type ClientHelloInfo, type TLSWrap } from 'vela:node/tls_wrap';
 
 const {
-  ArrayIsArray,
+  ArrayPrototypeForEach,
+  ArrayPrototypeIndexOf,
+  ArrayPrototypeJoin,
   ArrayPrototypePush,
-  Error,
-  JSONParse,
-  Number,
+  FunctionPrototypeCall,
   ObjectAssign,
-  ObjectFreeze,
+  ObjectDefineProperty,
   ObjectSetPrototypeOf,
-  ReflectConstruct,
-  SafeSet,
+  ReflectApply,
   RegExp,
-  String,
-  StringPrototypeSplit,
+  RegExpPrototypeExec,
+  StringPrototypeReplace,
+  StringPrototypeReplaceAll,
+  StringPrototypeSlice,
+  Symbol,
 } = primordials;
+
+const { owner_symbol } = symbols;
+
+const {
+  ERR_INVALID_ARG_TYPE,
+  ERR_INVALID_ARG_VALUE,
+  ERR_MULTIPLE_CALLBACK,
+  ERR_SOCKET_CLOSED,
+  ERR_TLS_ALPN_CALLBACK_INVALID_RESULT,
+  ERR_TLS_ALPN_CALLBACK_WITH_PROTOCOLS,
+  ERR_TLS_DH_PARAM_SIZE,
+  ERR_TLS_HANDSHAKE_TIMEOUT,
+  ERR_TLS_INVALID_CONTEXT,
+  ERR_TLS_INVALID_STATE,
+  ERR_TLS_RENEGOTIATION_DISABLED,
+  ERR_TLS_REQUIRED_SERVER_NAME,
+  ERR_TLS_SESSION_ATTACK,
+  ERR_TLS_SNI_FROM_SERVER,
+} = codes;
+
+let debug: Parameters<DebugLoggerCallback>[0] = debuglog('tls', (fn) => {
+  debug = fn;
+});
 
 export const CLIENT_RENEG_LIMIT = 3;
 export const CLIENT_RENEG_WINDOW = 600;
@@ -63,1064 +94,1789 @@ export const DEFAULT_MIN_VERSION = getOptionValue('--tls-min-v1.0') ? 'TLSv1'
 export const DEFAULT_MAX_VERSION =
   getOptionValue('--tls-max-v1.2') && !getOptionValue('--tls-max-v1.3') ? 'TLSv1.2' : 'TLSv1.3';
 
-const {
-  ERR_INVALID_ARG_VALUE,
-} = codes;
+const traceTls = getOptionValue('--trace-tls') as boolean;
+const tlsKeylog = getOptionValue('--tls-keylog') as string;
+const kConnectOptions: unique symbol = Symbol('connect-options') as typeof kConnectOptions;
+const kDisableRenegotiation: unique symbol = Symbol('disable-renegotiation') as typeof kDisableRenegotiation;
+const kErrorEmitted: unique symbol = Symbol('error-emitted') as typeof kErrorEmitted;
+const kHandshakeTimeout: unique symbol = Symbol('handshake-timeout') as typeof kHandshakeTimeout;
+const kRes: unique symbol = Symbol('res') as typeof kRes;
+const kSecureContext: unique symbol = Symbol('secureContext') as typeof kSecureContext;
+const kSNICallback: unique symbol = Symbol('snicallback') as typeof kSNICallback;
+const kALPNCallback: unique symbol = Symbol('alpncallback') as typeof kALPNCallback;
+const kEnableTrace: unique symbol = Symbol('enableTrace') as typeof kEnableTrace;
+const kPskCallback: unique symbol = Symbol('pskcallback') as typeof kPskCallback;
+const kPskIdentityHint: unique symbol = Symbol('pskidentityhint') as typeof kPskIdentityHint;
+const kPendingSession: unique symbol = Symbol('pendingSession') as typeof kPendingSession;
+const kIsVerified: unique symbol = Symbol('verified') as typeof kIsVerified;
+
+type SecureContext = SecureContextClass;
+
+type SNICallbackFn = (
+  servername: string,
+  cb: (err: Error | null, ctx?: SecureContext | NativeSecureContext | null) => void,
+) => void;
+
+type ALPNCallbackFn = (offer: { servername: string | false; protocols: string[] }) => string | undefined;
+
+type CheckServerIdentity = (host: string, cert: Record<string, unknown>) => Error | undefined;
+
+/** An error, as the checks of a peer give it. */
+type CodedError = Error & { code?: string };
 
 export interface SecureContextOptions {
   ca?: unknown;
   cert?: unknown;
   ciphers?: string;
+  clientCertEngine?: unknown;
+  crl?: unknown;
+  dhparam?: unknown;
+  ecdhCurve?: string;
+  honorCipherOrder?: boolean;
   key?: unknown;
   passphrase?: string;
   pfx?: unknown;
   minVersion?: string;
   maxVersion?: string;
   secureProtocol?: string;
+  secureOptions?: number;
   servername?: string;
+  sessionIdContext?: string;
+  sessionTimeout?: number;
+  sigalgs?: string;
+  ticketKeys?: Buffer;
+  privateKeyIdentifier?: unknown;
+  privateKeyEngine?: unknown;
+  certificateCompression?: unknown;
   ALPNProtocols?: unknown;
   requestCert?: boolean;
   rejectUnauthorized?: boolean;
 }
 
-type SecureContext = SecureContextClass;
-
-type SNICallbackFn = (
-  servername: string,
-  cb: (err: Error | null, ctx?: SecureContext | null) => void,
-) => void;
-
 export interface TLSSocketOptions extends SocketOptions, SecureContextOptions {
   isServer?: boolean;
   server?: Server;
   secureContext?: SecureContext;
+  credentials?: SecureContext;
   SNICallback?: SNICallbackFn;
-  checkServerIdentity?: (host: string, cert: Record<string, unknown>) => Error | undefined;
+  ALPNCallback?: ALPNCallbackFn;
+  checkServerIdentity?: CheckServerIdentity;
+  enableTrace?: boolean;
   timeout?: number;
   handshakeTimeout?: number;
   host?: string;
   port?: number;
   path?: string;
+  /** Whether what it connects to is a pipe. */
+  pipe?: boolean;
+  pauseOnConnect?: boolean;
+  pskCallback?: unknown;
+  pskIdentityHint?: unknown;
+  requestOCSP?: boolean;
+  session?: Buffer | string;
+  singleUse?: boolean;
+  minDHSize?: number;
   socketPath?: string;
   socket?: NetSocket;
 }
 
-function alpnToString(val: unknown): string {
-  if (val == null) return '';
-  if (typeof val === 'string') return val;
-  if (ArrayIsArray(val)) {
-    const out: string[] = [];
-    for (let i = 0; i < val.length; i++) {
-      const item = val[i];
-      if (typeof item === 'string') out.push(item);
-      else if (Buffer.isBuffer(item)) out.push(item.toString('utf8'));
-      else if (ArrayBuffer.isView(item)) {
-        out.push(Buffer.from(item.buffer, item.byteOffset, item.byteLength).toString('utf8'));
-      }
-    }
-    return out.join('\n');
-  }
-  if (Buffer.isBuffer(val) || ArrayBuffer.isView(val)) {
-    const buf = Buffer.isBuffer(val)
-      ? val
-      : Buffer.from(val.buffer, val.byteOffset, val.byteLength);
-    const out: string[] = [];
-    let off = 0;
-    while (off < buf.length) {
-      const len = buf[off++];
-      if (len === 0 || off + len > buf.length) break;
-      out.push(buf.subarray(off, off + len).toString('utf8'));
-      off += len;
-    }
-    return out.join('\n');
-  }
-  return '';
+/** What `tls.connect` makes of its arguments. */
+interface ConnectionOptions extends TLSSocketOptions {
+  checkServerIdentity: CheckServerIdentity;
+  minDHSize: number;
 }
 
-/** Whether a peer that is not trusted is sent away, by what Node's `TLSSocket` makes of the options. */
-function rejectsUnauthorized(opts: TLSSocketOptions): boolean {
-  if (opts.isServer) return opts.requestCert === true && opts.rejectUnauthorized !== false;
-  return opts.rejectUnauthorized === undefined ? !getAllowUnauthorized() : opts.rejectUnauthorized !== false;
-}
+interface ServerOptions extends TLSSocketOptions, Omit<NetServerOptions, keyof TLSSocketOptions> {}
 
-/** What the host's handshake takes. `context` is the socket's own, or the one SNI chose. */
-function buildTlsCfg(opts: TLSSocketOptions, context: SecureContext): string[] {
-  const { certPem, keyPem } = context.context.credentials();
-  const [minVersion, maxVersion] = context.context.versions();
-  const servername = typeof opts.servername === 'string' ? opts.servername : '';
-  const alpn = alpnToString(opts.ALPNProtocols);
-  return [
-    servername,
-    context.context.caPem(),
-    certPem,
-    keyPem,
-    alpn,
-    rejectsUnauthorized(opts) ? '1' : '0',
-    opts.requestCert === true ? '1' : '0',
-    minVersion,
-    maxVersion,
-    String(opts.path ?? opts.socketPath ?? ''),
-    context.context.cipherNames(),
-    ...context.context.verification(),
-  ];
-}
-
-function makeTlsError(errno: number, code: string, message: string): Error {
-  const err = new Error(message || code || 'TLS error') as Error & {
-    code?: string;
-    errno?: number;
-  };
-  if (code) err.code = code;
-  if (errno !== 0) err.errno = errno;
-  return err;
-}
-
-/**
- * Extract SNI hostname from a raw TLS ClientHello record (used when a TLSSocket wraps
- * an in-memory Duplex stream rather than a native TCP socket).
- */
-function parseClientHelloSNI(buf: Buffer): string | null | undefined {
-  // Need at least 5-byte TLS record header
-  if (buf.length < 5) return undefined;
-  if (buf[0] !== 0x16) return null; // Not a Handshake record
-  const recLen = (buf[3] << 8) | buf[4];
-  if (buf.length < 5 + recLen) return undefined; // Incomplete record
-  let pos = 5;
-  const end = 5 + recLen;
-  if (pos + 4 > end || buf[pos] !== 0x01) return null; // Not ClientHello
-  const hsLen = (buf[pos + 1] << 16) | (buf[pos + 2] << 8) | buf[pos + 3];
-  pos += 4;
-  const hsEnd = Math.min(end, pos + hsLen);
-  // Skip legacy_version (2) + random (32)
-  pos += 34;
-  if (pos >= hsEnd) return null;
-  // Skip session_id
-  const sidLen = buf[pos++];
-  pos += sidLen;
-  if (pos + 2 > hsEnd) return null;
-  // Skip cipher_suites
-  const csLen = (buf[pos] << 8) | buf[pos + 1];
-  pos += 2 + csLen;
-  if (pos >= hsEnd) return null;
-  // Skip compression_methods
-  const cmLen = buf[pos++];
-  pos += cmLen;
-  if (pos + 2 > hsEnd) return null;
-  // Extensions
-  const extTotal = (buf[pos] << 8) | buf[pos + 1];
-  pos += 2;
-  const extEnd = Math.min(hsEnd, pos + extTotal);
-  while (pos + 4 <= extEnd) {
-    const extType = (buf[pos] << 8) | buf[pos + 1];
-    const extLen = (buf[pos + 2] << 8) | buf[pos + 3];
-    pos += 4;
-    if (pos + extLen > extEnd) break;
-    if (extType === 0x0000 && extLen >= 5) {
-      // server_name extension
-      let spos = pos + 2; // skip server_name_list length
-      const send = pos + extLen;
-      while (spos + 3 <= send) {
-        const nameType = buf[spos++];
-        const nameLen = (buf[spos] << 8) | buf[spos + 1];
-        spos += 2;
-        if (spos + nameLen > send) break;
-        if (nameType === 0x00) {
-          return buf.subarray(spos, spos + nameLen).toString('utf8');
-        }
-        spos += nameLen;
-      }
-    }
-    pos += extLen;
-  }
-  return null;
-}
-
-interface TlsMeta {
+interface TLSSocket extends NetSocket {
+  encrypted: true;
   authorized: boolean;
   authorizationError: string | null;
-  authorizationMessage: string | null;
-  protocol: string;
-  cipherName: string;
-  standardCipherName?: string;
-  alpnProtocol: string;
-  servername?: string;
-  peerCertificate: Record<string, unknown> | null;
-  peerCertificatesBase64?: string[];
-  localCertificate?: Record<string, unknown> | null;
-  localCertificateBase64?: string | null;
+  alpnProtocol: string | false | null;
+  servername: string | false | null;
+  secureConnecting: boolean;
+  ssl: TLSWrap | null;
+  handle?: TLSWrap;
+  _handle: TLSWrap | null;
+  _tlsOptions: TLSSocketOptions;
+  _secureEstablished: boolean;
+  _securePending: boolean;
+  _newSessionPending: boolean;
+  _controlReleased: boolean;
+  _SNICallback: SNICallbackFn | null;
+  _requestCert: boolean;
+  _rejectUnauthorized: boolean;
+  [kRes]: TLSWrap | null;
+  [kSecureContext]: SecureContext | null;
+  [kALPNCallback]: ALPNCallbackFn | null;
+  [kPendingSession]: Buffer | null;
+  [kIsVerified]: boolean;
+  [kConnectOptions]?: ConnectionOptions;
+  [kDisableRenegotiation]?: boolean;
+  [kErrorEmitted]?: boolean;
+  _wrapHandle(wrap: NetSocket | null, handle: StreamHandle | null | undefined, prevOwnerWrites: boolean): TLSWrap;
+  _init(socket?: DuplexInstance | null, wrap?: NetSocket | null): void;
+  _start(): void;
+  _finishInit(): void;
+  _destroySSL(): void;
+  _handleTimeout(): void;
+  _emitTLSError(err: Error): void;
+  _tlsError(err: Error): Error | null;
+  _releaseControl(): boolean;
+  disableRenegotiation(): void;
+  renegotiate(options: TLSSocketOptions, callback?: (err: Error | null) => void): boolean | undefined;
+  exportKeyingMaterial(length: number, label: string, context?: Buffer): Buffer;
+  setMaxSendFragment(size: number): boolean;
+  setServername(name: string): void;
+  setSession(session: Buffer | string): void;
+  getSession(): Buffer | null | undefined;
+  getPeerCertificate(detailed?: boolean): Record<string, unknown>;
+  getCertificate(): Record<string, unknown> | null;
+  getPeerX509Certificate(): X509Certificate | undefined;
+  getX509Certificate(): X509Certificate | undefined;
+  setKeyCert(context: SecureContext | SecureContextOptions): void;
+  getCipher: TLSWrap['getCipher'];
+  getSharedSigalgs: TLSWrap['getSharedSigalgs'];
+  getEphemeralKeyInfo: TLSWrap['getEphemeralKeyInfo'];
+  getFinished: TLSWrap['getFinished'];
+  getPeerFinished: TLSWrap['getPeerFinished'];
+  getProtocol: TLSWrap['getProtocol'];
+  getTLSTicket: TLSWrap['getTLSTicket'];
+  isSessionReused: TLSWrap['isSessionReused'];
+  enableTrace: TLSWrap['enableTrace'];
 }
 
-const { owner_symbol } = symbols;
+interface TLSSocketConstructor extends Omit<typeof net.Socket, 'prototype'> {
+  new (socket?: DuplexInstance | null, options?: TLSSocketOptions): TLSSocket;
+  (this: TLSSocket | unknown, socket?: DuplexInstance | null, options?: TLSSocketOptions): TLSSocket | void;
+  readonly prototype: TLSSocket;
+}
+
+interface Server extends NetServer {
+  _contexts: [RegExp, NativeSecureContext][];
+  _sharedCreds: SecureContext;
+  requestCert: boolean;
+  rejectUnauthorized: boolean;
+  ALPNCallback?: ALPNCallbackFn;
+  ALPNProtocols?: Buffer;
+  pfx?: unknown;
+  key?: unknown;
+  passphrase?: string;
+  cert?: unknown;
+  clientCertEngine?: unknown;
+  ca?: unknown;
+  minVersion?: string;
+  maxVersion?: string;
+  secureProtocol?: string;
+  crl?: unknown;
+  sigalgs?: string;
+  ciphers?: string;
+  ecdhCurve?: string;
+  dhparam?: unknown;
+  honorCipherOrder: boolean;
+  secureOptions?: number;
+  sessionIdContext: string;
+  sessionTimeout?: number;
+  ticketKeys?: Buffer;
+  privateKeyIdentifier?: unknown;
+  privateKeyEngine?: unknown;
+  certificateCompression?: unknown;
+  [kHandshakeTimeout]: number;
+  [kSNICallback]?: SNICallbackFn;
+  [kPskCallback]?: unknown;
+  [kPskIdentityHint]?: unknown;
+  [kEnableTrace]?: boolean;
+  setSecureContext(options: SecureContextOptions): void;
+  _getServerData(): { ticketKeys: string };
+  _setServerData(data: { ticketKeys: string }): void;
+  getTicketKeys(): Buffer;
+  setTicketKeys(keys: Buffer): void;
+  addContext(servername: string, context: SecureContext | SecureContextOptions): void;
+}
+
+type SecureListener = (socket: TLSSocket) => void;
+
+interface ServerConstructor extends Omit<typeof net.Server, 'prototype'> {
+  new (options?: ServerOptions | SecureListener | null, listener?: SecureListener): Server;
+  (this: Server | unknown, options?: ServerOptions | SecureListener | null, listener?: SecureListener): Server | void;
+  readonly prototype: Server;
+}
+
+const noop = () => {};
+
+function ownerOf(handle: TLSWrap): TLSSocket {
+  return handle[owner_symbol] as TLSSocket;
+}
+
+const kTLSSessionStatePrefix = Buffer.from('\0nodejs:tls:session:1\0');
+
+function getSessionServerIdentity(options?: TLSSocketOptions): string {
+  return options?.servername ||
+         options?.host ||
+         options?.socket?._host ||
+         'localhost';
+}
+
+function wrapSessionState(session: Buffer | undefined, options?: TLSSocketOptions): Buffer | undefined {
+  if (!Buffer.isBuffer(session) || options?.isServer)
+    return session;
+
+  const servername = Buffer.from(getSessionServerIdentity(options), 'utf8');
+  const servernameLength = Buffer.allocUnsafe(2);
+  servernameLength.writeUInt16BE(servername.length, 0);
+
+  return Buffer.concat([
+    kTLSSessionStatePrefix,
+    servernameLength,
+    servername,
+    session,
+  ]);
+}
+
+function unwrapSessionState(session: unknown): { servername: string; session: Buffer } | undefined {
+  if (!Buffer.isBuffer(session) ||
+      session.length < kTLSSessionStatePrefix.length + 2 ||
+      Buffer.compare(
+        session.subarray(0, kTLSSessionStatePrefix.length),
+        kTLSSessionStatePrefix,
+      ) !== 0) {
+    return;
+  }
+
+  const start = kTLSSessionStatePrefix.length;
+  const servernameLength = session.readUInt16BE(start);
+  const servernameStart = start + 2;
+  const servernameEnd = servernameStart + servernameLength;
+  if (session.length < servernameEnd)
+    return;
+
+  return {
+    servername: session.toString('utf8', servernameStart, servernameEnd),
+    session: session.subarray(servernameEnd),
+  };
+}
+
+function getSessionForReuse(session: Buffer | string | undefined, options?: TLSSocketOptions): Buffer | undefined {
+  if (typeof session === 'string')
+    session = Buffer.from(session, 'latin1');
+
+  if (options?.isServer)
+    return session;
+
+  const wrappedSession = unwrapSessionState(session);
+  if (wrappedSession !== undefined) {
+    const servername = getSessionServerIdentity(options);
+    if (wrappedSession.servername !== servername) {
+      debug('ignore session for %s: authenticated for %s',
+            servername, wrappedSession.servername);
+      return;
+    }
+
+    return wrappedSession.session;
+  }
+
+  if (Buffer.isBuffer(session) && options?.rejectUnauthorized !== false) {
+    debug('ignore raw session for verified client connection to %s',
+          getSessionServerIdentity(options));
+    return;
+  }
+
+  return session;
+}
+
+let tlsTracingWarned = false;
+
+/** The times and the number of a server's handshakes. */
+type CountedWrap = TLSWrap & { lastHandshakeTime: number; handshakes: number };
+
+// Server side times how long a handshake is taking to protect against slow
+// handshakes being used for DoS.
+function onhandshakestart(this: CountedWrap, now: number): void {
+  debug('server onhandshakestart');
+
+  const { lastHandshakeTime } = this;
+  assert(now >= lastHandshakeTime,
+         `now (${now}) < lastHandshakeTime (${lastHandshakeTime})`);
+
+  this.lastHandshakeTime = now;
+
+  // If this is the first handshake we can skip the rest of the checks.
+  if (lastHandshakeTime === 0)
+    return;
+
+  if ((now - lastHandshakeTime) >= tls.CLIENT_RENEG_WINDOW * 1000)
+    this.handshakes = 1;
+  else
+    this.handshakes++;
+
+  const owner = ownerOf(this);
+
+  assert(owner._tlsOptions.isServer);
+
+  if (this.handshakes > tls.CLIENT_RENEG_LIMIT) {
+    owner._emitTLSError(new ERR_TLS_SESSION_ATTACK());
+    return;
+  }
+
+  if (owner[kDisableRenegotiation])
+    owner._emitTLSError(new ERR_TLS_RENEGOTIATION_DISABLED());
+}
+
+function onhandshakedone(this: TLSWrap): void {
+  debug('server onhandshakedone');
+
+  const owner = ownerOf(this);
+  assert(owner._tlsOptions.isServer);
+
+  // `newSession` callback wasn't called yet
+  if (owner._newSessionPending) {
+    owner._securePending = true;
+    return;
+  }
+
+  owner._finishInit();
+}
+
+
+function loadSession(this: TLSWrap, hello: ClientHelloInfo): void {
+  debug('server onclienthello',
+        'sessionid.len', hello.sessionId.length,
+        'ticket?', hello.tlsTicket,
+  );
+  const owner = ownerOf(this);
+
+  let once = false;
+  function onSession(err?: Error | null, session?: Buffer | null): unknown {
+    debug('server resumeSession callback(err %j, sess? %s)', err, !!session);
+    if (once)
+      return owner.destroy(new ERR_MULTIPLE_CALLBACK());
+    once = true;
+
+    if (err)
+      return owner.destroy(err);
+
+    if (owner._handle === null)
+      return owner.destroy(new ERR_SOCKET_CLOSED());
+
+    owner._handle.loadSession(session);
+    // Session is loaded. Let the handshake continue.
+    owner._handle.clientHelloDone();
+  }
+
+  if (hello.sessionId.length <= 0 ||
+      hello.tlsTicket ||
+      (owner.server &&
+      !(() => {
+        try {
+          return owner.server!.emit('resumeSession', hello.sessionId, onSession);
+        } catch (err) {
+          onSession(err as Error);
+          return true;
+        }
+      })())) {
+    // Sessions without identifiers can't be resumed.
+    // Sessions with tickets can be resumed directly from the ticket, no server
+    // session storage is necessary.
+    // Without a call to a resumeSession listener, a session will never be
+    // loaded, so let the handshake continue.
+    owner._handle!.clientHelloDone();
+  }
+}
+
+
+function loadSNI(this: TLSWrap, info: ClientHelloInfo): void {
+  const owner = ownerOf(this);
+  const servername = info.servername;
+  if (!servername || !owner._SNICallback)
+    return requestOCSP(owner, info);
+
+  let once = false;
+  try {
+    owner._SNICallback(servername, (err, context) => {
+      if (once)
+        return owner.destroy(new ERR_MULTIPLE_CALLBACK());
+      once = true;
+
+      if (err)
+        return owner.destroy(err);
+
+      if (owner._handle === null)
+        return owner.destroy(new ERR_SOCKET_CLOSED());
+
+      // TODO(indutny): eventually disallow raw `SecureContext`
+      if (context)
+        owner._handle.sni_context = (context as SecureContext).context || context;
+
+      requestOCSP(owner, info);
+    });
+  } catch (err) {
+    owner.destroy(err as Error);
+  }
+}
+
+
+function callALPNCallback(this: TLSWrap, protocolsBuffer: Buffer): number | undefined {
+  const handle = this;
+  const socket = ownerOf(handle);
+
+  try {
+    const servername = handle.getServername();
+
+    // Collect all the protocols from the given buffer:
+    const protocols: string[] = [];
+    let offset = 0;
+    while (offset < protocolsBuffer.length) {
+      const protocolLen = protocolsBuffer[offset];
+      offset += 1;
+
+      const protocol = protocolsBuffer.subarray(offset, offset + protocolLen);
+      offset += protocolLen;
+
+      ArrayPrototypePush(protocols, protocol.toString('ascii'));
+    }
+
+    const selectedProtocol = socket[kALPNCallback]!({
+      servername,
+      protocols,
+    });
+
+    // Undefined -> all proposed protocols rejected
+    if (selectedProtocol === undefined) return undefined;
+
+    const protocolIndex = ArrayPrototypeIndexOf(protocols, selectedProtocol);
+    if (protocolIndex === -1) {
+      throw new ERR_TLS_ALPN_CALLBACK_INVALID_RESULT(selectedProtocol, protocols);
+    }
+    let protocolOffset = 0;
+    for (let i = 0; i < protocolIndex; i++) {
+      protocolOffset += 1 + protocols[i].length;
+    }
+
+    return protocolOffset;
+  } catch (err) {
+    socket.destroy(err as Error);
+    return undefined;
+  }
+}
+
+function requestOCSP(socket: TLSSocket, info: ClientHelloInfo): void {
+  if (!info.OCSPRequest || !socket.server)
+    return requestOCSPDone(socket);
+
+  const server = socket.server as Server;
+  let ctx = socket._handle!.sni_context as SecureContext | NativeSecureContext | undefined;
+
+  if (!ctx) {
+    ctx = server._sharedCreds;
+
+    // TLS socket is using a `net.Server` instead of a tls.TLSServer.
+    // Some TLS properties like `server._sharedCreds` will not be present
+    if (!ctx)
+      return requestOCSPDone(socket);
+  }
+
+  // TODO(indutny): eventually disallow raw `SecureContext`
+  const context = ((ctx as SecureContext).context || ctx) as NativeSecureContext;
+
+  if (server.listenerCount('OCSPRequest') === 0) {
+    return requestOCSPDone(socket);
+  }
+
+  let once = false;
+  const onOCSP = (err?: Error | null, response?: Buffer | null): unknown => {
+    debug('server OCSPRequest done', 'handle?', !!socket._handle, 'once?', once,
+          'response?', !!response, 'err?', err);
+    if (once)
+      return socket.destroy(new ERR_MULTIPLE_CALLBACK());
+    once = true;
+
+    if (err)
+      return socket.destroy(err);
+
+    if (socket._handle === null)
+      return socket.destroy(new ERR_SOCKET_CLOSED());
+
+    if (response)
+      socket._handle.setOCSPResponse(response);
+    requestOCSPDone(socket);
+  };
+
+  debug('server oncertcb emit OCSPRequest');
+  try {
+    server.emit('OCSPRequest',
+                context.getCertificate(),
+                context.getIssuer(),
+                onOCSP);
+  } catch (err) {
+    socket.destroy(err as Error);
+  }
+}
+
+function requestOCSPDone(socket: TLSSocket): void {
+  debug('server certcb done');
+  try {
+    socket._handle!.certCbDone();
+  } catch (e) {
+    debug('server certcb done errored', e);
+    socket.destroy(e as Error);
+  }
+}
+
+function onnewsessionclient(this: TLSWrap, _sessionId: Buffer, session: Buffer): void {
+  debug('client emit session');
+  const owner = ownerOf(this);
+  const wrappedSession = wrapSessionState(session, owner[kConnectOptions]);
+  if (owner[kIsVerified]) {
+    owner.emit('session', wrappedSession);
+  } else {
+    owner[kPendingSession] = wrappedSession!;
+  }
+}
+
+function onnewsession(this: TLSWrap, sessionId: Buffer, session: Buffer): void {
+  debug('onnewsession');
+  const owner = ownerOf(this);
+
+  // TODO(@sam-github) no server to emit the event on, but handshake won't
+  // continue unless newSessionDone() is called, should it be, or is that
+  // situation unreachable, or only occurring during shutdown?
+  if (!owner.server)
+    return;
+
+  let once = false;
+  const done = (): void => {
+    debug('onnewsession done');
+    if (once)
+      return;
+    once = true;
+
+    if (owner._handle === null) {
+      owner.destroy(new ERR_SOCKET_CLOSED());
+      return;
+    }
+
+    this.newSessionDone();
+
+    owner._newSessionPending = false;
+    if (owner._securePending)
+      owner._finishInit();
+    owner._securePending = false;
+  };
+
+  owner._newSessionPending = true;
+
+  let hasEmitted = false;
+  try {
+    hasEmitted = owner.server.emit('newSession', sessionId, session, done);
+  } catch (err) {
+    owner.server.emit('error', err);
+  }
+  if (!hasEmitted)
+    done();
+}
+
+function onkeylog(this: TLSWrap, line: Buffer): void {
+  debug('onkeylog');
+  ownerOf(this).emit('keylog', line);
+}
+
+function onocspresponse(this: TLSWrap, resp: Buffer | null): void {
+  debug('client onocspresponse');
+  ownerOf(this).emit('OCSPResponse', resp);
+}
+
+function onerror(this: TLSWrap, err: Error): void {
+  const owner = ownerOf(this);
+  debug('%s onerror %s had? %j',
+        (typeof owner._tlsOptions === 'object' && owner._tlsOptions !== null) ?
+          owner._tlsOptions.isServer ? 'server' : 'client' :
+          'unknown',
+        err, owner._hadError);
+
+  if (owner._hadError)
+    return;
+
+  owner._hadError = true;
+
+  // Destroy socket if error happened before handshake's finish
+  if (!owner._secureEstablished) {
+    // When handshake fails control is not yet released,
+    // so self._tlsError will return null instead of actual error
+
+    // Set closing the socket after emitting an event since the socket needs to
+    // be accessible when the `tlsClientError` event is emitted.
+    owner._closeAfterHandlingError = true;
+    owner.destroy(err);
+  } else if (owner._tlsOptions?.isServer &&
+             owner._rejectUnauthorized &&
+             RegExpPrototypeExec(/peer did not return a certificate/, err.message) !== null) {
+    // Ignore server's authorization errors
+    owner.destroy();
+  } else {
+    // Emit error
+    owner._emitTLSError(err);
+  }
+}
+
+// Used by both client and server TLSSockets to start data flowing from _handle,
+// read(0) causes a StreamBase::ReadStart, via Socket._read.
+function initRead(tlsSocket: TLSSocket, socket?: DuplexInstance | null): void {
+  debug('%s initRead',
+        tlsSocket._tlsOptions.isServer ? 'server' : 'client',
+        'handle?', !!tlsSocket._handle,
+        'buffered?', !!socket && socket.readableLength,
+  );
+  // If we were destroyed already don't bother reading
+  if (!tlsSocket._handle)
+    return;
+
+  // Socket already has some buffered data - emulate receiving it
+  if (socket?.readableLength) {
+    let buf: Buffer | null;
+    while ((buf = socket.read() as Buffer | null) !== null)
+      tlsSocket._handle?.receive(buf);
+  }
+
+  tlsSocket.read(0);
+}
 
 /**
- * The handle of a `TLSSocket`: Node's `TLSWrap`, over the handle of the connection. Until the
- * handshake is over what is written waits; then the host has the connection, by the id it
- * gave, and encrypts what goes through it.
+ * Provides a wrap of socket stream to do encrypted communication.
  */
-class TLSWrap extends StreamBase {
-  /** The connection: `net.Socket` binds and connects it through this handle. */
-  #parent: TCP | Pipe | null;
-  /** The socket that was wrapped, which owns `#parent`. */
-  #parentWrap: NetSocket | null;
-  #id = 0;
-  #given = 0;
-  #handshaking = false;
-  #closed = false;
-  #pulling = false;
-  #ended = false;
-  #writes: { req: WriteWrap; bytes: Uint8Array }[] = [];
-  #shutdown: ShutdownWrap | null = null;
-  #sockname: SocketName | null = null;
-  #peername: SocketName | null = null;
-  keep = new KeepAlive();
+const TLSSocket: TLSSocketConstructor = function(
+  this: TLSSocket,
+  socket?: DuplexInstance | null,
+  opts?: TLSSocketOptions,
+): TLSSocket | void {
+  // Vela: Node's throws without `new`, for `this` is undefined there.
+  if (!(this instanceof TLSSocket)) return new TLSSocket(socket, opts);
 
-  constructor(parent: TCP | Pipe | null, parentWrap: NetSocket | null) {
-    super();
-    this.#parent = parent;
-    this.#parentWrap = parentWrap;
-  }
+  const tlsOptions: TLSSocketOptions = { ...opts };
+  let enableTrace = tlsOptions.enableTrace;
 
-  /** Takes the connection from under the handle that made it, for the host: its id, or 0. */
-  take(): number {
-    const parent = this.#parent;
-    if (parent === null) return 0;
-    if (parent instanceof TCP) {
-      parent.getsockname(this.#sockname = {});
-      parent.getpeername(this.#peername = {});
+  if (enableTrace == null) {
+    enableTrace = traceTls;
+
+    if (enableTrace && !tlsTracingWarned) {
+      tlsTracingWarned = true;
+      process.emitWarning('Enabling --trace-tls can expose sensitive data in ' +
+                          'the resulting log.');
     }
-    parent.readStop();
-    this.#given = LibuvStreamWrap.giveAway(parent);
-    this.#handshaking = true;
-    return this.#given;
+  } else {
+    validateBoolean(enableTrace, 'options.enableTrace');
   }
 
-  /** The handshake is over, and the host has the connection as `id`. */
-  established(id: number): void {
-    this.#handshaking = false;
-    if (this.#closed) {
-      hostTlsClose(id);
-      return;
+  if (tlsOptions.ALPNProtocols)
+    tls.convertALPNProtocols(tlsOptions.ALPNProtocols, tlsOptions);
+
+  this._tlsOptions = tlsOptions;
+  this._secureEstablished = false;
+  this._securePending = false;
+  this._newSessionPending = false;
+  this._controlReleased = false;
+  this.secureConnecting = true;
+  this._SNICallback = null;
+  this[kALPNCallback] = null;
+  this.servername = null;
+  this.alpnProtocol = null;
+  this.authorized = false;
+  this.authorizationError = null;
+  this[kRes] = null;
+  this[kSecureContext] = null;
+  this[kIsVerified] = false;
+  this[kPendingSession] = null;
+
+  let wrap: NetSocket | null;
+  let handle: StreamHandle | null | undefined;
+  let wrapHasActiveWriteFromPrevOwner: boolean;
+
+  if (socket) {
+    if (socket instanceof net.Socket && socket._handle) {
+      // 1. connected socket
+      wrap = socket;
+    } else {
+      // 2. socket has no handle so it is js not c++
+      // 3. unconnected sockets are wrapped
+      // TLS expects to interact from C++ with a net.Socket that has a C++ stream
+      // handle, but a JS stream doesn't have one. Wrap it up to make it look like
+      // a socket.
+      wrap = new JSStreamSocket(socket);
     }
-    this.#id = id;
-    const writes = this.#writes;
-    this.#writes = [];
-    for (let i = 0; i < writes.length; i++) this.#send(writes[i].req, writes[i].bytes);
-    if (this.#shutdown !== null) this.#finish(this.#shutdown);
-    if (this.reading) this.#pull();
+
+    handle = wrap._handle;
+    wrapHasActiveWriteFromPrevOwner = wrap.writableLength > 0;
+  } else {
+    // 4. no socket, one will be created with net.Socket().connect
+    wrap = null;
+    wrapHasActiveWriteFromPrevOwner = false;
   }
 
-  /** There will be no connection. */
-  failed(): void {
-    this.#handshaking = false;
-  }
+  // Just a documented property to make secure sockets
+  // distinguishable from regular ones.
+  this.encrypted = true;
 
-  readStart(): number {
-    this.reading = true;
-    this.#pull();
-    return 0;
-  }
+  FunctionPrototypeCall(net.Socket, this, {
+    handle: this._wrapHandle(wrap, handle, wrapHasActiveWriteFromPrevOwner),
+    allowHalfOpen: socket ? socket.allowHalfOpen : tlsOptions.allowHalfOpen,
+    pauseOnCreate: tlsOptions.pauseOnConnect,
+    manualStart: true,
+    highWaterMark: tlsOptions.highWaterMark,
+    onread: !socket ? tlsOptions.onread : null,
+    signal: tlsOptions.signal,
+    noDelay: tlsOptions.noDelay,
+    keepAlive: tlsOptions.keepAlive,
+    keepAliveInitialDelay: tlsOptions.keepAliveInitialDelay,
+  });
 
-  readStop(): number {
-    this.reading = false;
-    return 0;
-  }
+  // Proxy for API compatibility
+  this.ssl = this._handle;  // C++ TLSWrap object
 
-  /** Reads until it is told to stop. */
-  #pull(): void {
-    const id = this.#id;
-    if (this.#pulling || this.#ended || id === 0) return;
-    this.#pulling = true;
-    this.keep.track(hostTlsRead(id)).then(
-      ([errno, message, bytes]) => {
-        this.#pulling = false;
-        if (this.#closed) return;
-        if (errno !== 0 || message !== '') {
-          this.#ended = true;
-          this.emitEnd(errno !== 0 ? errno : UV_EPIPE);
-        } else if (bytes.length === 0) {
-          this.#ended = true;
-          this.emitEnd(UV_EOF);
-        } else {
-          this.emitRead(bytes);
-          if (this.reading) this.#pull();
-        }
-      },
-      () => {
-        this.#pulling = false;
-        this.#ended = true;
-        if (!this.#closed) this.emitEnd(UV_EPIPE);
-      },
-    );
-  }
+  this.on('error', this._tlsError);
 
-  doWrite(req: WriteWrap, buffers: Uint8Array[]): number {
-    if (this.#closed) return UV_EBADF;
-    const bytes = buffers.length === 1 ? buffers[0] : Buffer.concat(buffers);
-    if (this.#id === 0) ArrayPrototypePush(this.#writes, { req, bytes });
-    else this.#send(req, bytes);
-    return 0;
-  }
+  this._init(socket, wrap);
 
-  #send(req: WriteWrap, bytes: Uint8Array): void {
-    this.keep.track(hostTlsWrite(this.#id, bytes)).then(
-      ([errno, message]) => {
-        if (message !== '') req.error = message;
-        req.finish(this.#closed ? UV_ECANCELED : errno !== 0 ? errno : message !== '' ? UV_EPIPE : 0);
-      },
-      () => req.finish(UV_EPIPE),
-    );
-  }
+  if (enableTrace && this._handle)
+    this._handle.enableTrace();
 
-  doShutdown(req: ShutdownWrap): number {
-    if (this.#closed) return UV_ENOTCONN;
-    if (this.#id === 0) this.#shutdown = req;
-    else this.#finish(req);
-    return 0;
-  }
-
-  #finish(req: ShutdownWrap): void {
-    this.#shutdown = null;
-    this.keep.track(hostTlsShutdown(this.#id)).then(() => req.finish(0, this), () => req.finish(0, this));
-  }
-
-  close(callback?: () => void): void {
-    if (this.#closed) return;
-    this.#closed = true;
-    this.reading = false;
-    this.keep.unref();
-    if (this.#id !== 0) hostTlsClose(this.#id);
-    else if (this.#handshaking) hostTlsAbortHandshake(this.#given);
-    this.#id = 0;
-    const done = (): void => {
-      const writes = this.#writes;
-      this.#writes = [];
-      for (let i = 0; i < writes.length; i++) writes[i].req.finish(UV_ECANCELED);
-      const shutdown = this.#shutdown;
-      this.#shutdown = null;
-      shutdown?.finish(UV_ECANCELED, this);
-      callback?.();
-    };
-    const parentWrap = this.#parentWrap;
-    if (parentWrap !== null) {
-      if (parentWrap._handle === null || parentWrap._handle !== this.#parent) {
-        // The wrapped socket is closed already, or is a stream without a handle.
-        process.nextTick(done);
-        if (!parentWrap.destroyed) parentWrap.destroy();
+  if (wrapHasActiveWriteFromPrevOwner) {
+    // `wrap` is a streams.Writable in JS. This empty write will be queued
+    // and hence finish after all existing writes, which is the timing
+    // we want to start to send any tls data to `wrap`.
+    wrap!.write('', (err?: Error | null) => {
+      if (err) {
+        debug('error got before writing any tls data to the underlying stream');
+        this.destroy(err);
         return;
       }
-      parentWrap.once('close', done);
-      parentWrap.destroy();
-      return;
-    }
-    if (this.#parent === null) process.nextTick(done);
-    else this.#parent.close(done);
-  }
 
-  ref(): void {
-    this.keep.ref();
-    this.#parent?.ref();
-  }
-
-  unref(): void {
-    this.keep.unref();
-    this.#parent?.unref();
-  }
-
-  getAsyncId(): number {
-    return this.#parent === null ? -1 : this.#parent.getAsyncId();
-  }
-
-  // What Node passes on to the parent (`proxiedMethods`).
-
-  connect(req: TCPConnectWrap | PipeConnectWrap, address: string, port: number): number {
-    const parent = this.#parent;
-    if (parent === null) return UV_EBADF;
-    parent[owner_symbol] = this[owner_symbol];
-    return parent instanceof TCP ? parent.connect(req, address, port) : parent.connect(req, address);
-  }
-
-  connect6(req: TCPConnectWrap, address: string, port: number): number {
-    return this.connect(req, address, port);
-  }
-
-  bind(address: string, port: number, flags?: number): number {
-    return this.#parent instanceof TCP ? this.#parent.bind(address, port, flags) : UV_EBADF;
-  }
-
-  bind6(address: string, port: number, flags?: number): number {
-    return this.bind(address, port, flags);
-  }
-
-  getsockname(out: SocketName): number {
-    if (this.#sockname !== null) {
-      ObjectAssign(out, this.#sockname);
-      return 0;
-    }
-    return this.#parent instanceof TCP ? this.#parent.getsockname(out) : UV_EBADF;
-  }
-
-  getpeername(out: SocketName): number {
-    if (this.#peername !== null) {
-      ObjectAssign(out, this.#peername);
-      return 0;
-    }
-    return this.#parent instanceof TCP ? this.#parent.getpeername(out) : UV_EBADF;
-  }
-
-  setNoDelay(enable: boolean): number {
-    return this.#parent instanceof TCP ? this.#parent.setNoDelay(enable) : 0;
-  }
-
-  setKeepAlive(enable: boolean, initialDelay?: number, interval?: number, count?: number): number {
-    return this.#parent instanceof TCP ? this.#parent.setKeepAlive(enable, initialDelay, interval, count) : 0;
-  }
-}
-
-function defaultSNICallback(
-  this: TLSSocket,
-  servername: string,
-  callback: (err: Error | null, ctx?: SecureContext | null) => void,
-): void {
-  const srv = this.server as Server | undefined;
-  const contexts = srv?._contexts ?? [];
-  for (let i = contexts.length - 1; i >= 0; --i) {
-    const elem = contexts[i];
-    if (elem[0].test(servername)) {
-      callback(null, elem[1]);
-      return;
-    }
-  }
-  callback(null, undefined);
-}
-
-class TLSSocket extends NetSocket {
-  encrypted = true;
-  authorized = false;
-  authorizationError: string | null = null;
-  alpnProtocol: string | false = false;
-  servername: string | false = false;
-  _secureEstablished = false;
-  secureConnecting = true;
-
-  #wrap: TLSWrap;
-  #isServer = false;
-  /** The stream this one is over, when it did not connect itself. */
-  #wrapped: NetSocket | null = null;
-  #tlsServer: Server | null = null;
-  #tlsOptions: TLSSocketOptions;
-  #sniCallback: SNICallbackFn | null = null;
-  #context: SecureContext | null = null;
-  #protocol: string | null = null;
-  #cipherName = '';
-  #standardCipherName = '';
-  #peerCert: Record<string, unknown> | null = null;
-  #peerCertChainB64: string[] = [];
-  #localCert: Record<string, unknown> | null = null;
-  #localCertB64: string | null = null;
-
-  constructor(socket?: NetSocket, options?: TLSSocketOptions) {
-    const opts = options ?? {};
-    if (opts.SNICallback !== undefined) {
-      validateFunction(opts.SNICallback, 'options.SNICallback');
-    }
-    // As Node's `_wrapHandle`: the handle of the socket that is wrapped, or a new one to connect.
-    const parent = socket === undefined ?
-      (opts.path ? new Pipe(PipeConstants.SOCKET) : new TCP(TCPConstants.SOCKET)) :
-      socket._handle instanceof TCP || socket._handle instanceof Pipe ? socket._handle : null;
-    const wrap = new TLSWrap(parent, socket ?? null);
-    super({ ...opts, handle: wrap, manualStart: true });
-    this.#wrap = wrap;
-    this.#wrapped = socket ?? null;
-    this.#tlsOptions = ObjectAssign({}, opts);
-    this.#isServer = Boolean(opts.isServer);
-    this.#tlsServer = opts.server ?? null;
-    if (this.#tlsServer) {
-      this.server = this.#tlsServer;
-    }
-    if (typeof opts.servername === 'string' && opts.servername.length > 0) {
-      this.servername = opts.servername;
-    }
-    if (opts.handshakeTimeout !== undefined && opts.handshakeTimeout > 0) {
-      this.setTimeout(opts.handshakeTimeout, this._handleTimeout);
-    }
-
-    // As Node's `_wrapHandle`: what makes no sense is thrown here.
-    if (this.#isServer || socket !== undefined) {
-      this.#context = opts.secureContext ?? createSecureContext(opts);
-    }
-
-    if (this.#isServer) {
-      if (opts.SNICallback) {
-        this.#sniCallback = opts.SNICallback;
-      } else if (this.#tlsServer && this.#tlsServer._contexts.length > 0) {
-        this.#sniCallback = defaultSNICallback;
-      }
-    }
-
-    if (socket !== undefined) {
-      // Destroying the socket this wraps (HTTP upgrade, `server.on('connection')`)
-      // has to take the TLS socket with it.
-      socket.once('close', () => {
-        this.destroy();
-      });
-      if (socket.connecting) {
-        this.connecting = true;
-        socket.once('connect', () => {
-          this.connecting = false;
-          this.emit('connect');
-          this._start();
-        });
-        socket.once('error', (err: Error) => this.#onHandshakeError(err));
-      } else {
-        this._start();
-      }
-    }
-    // Read on next tick so the caller has a chance to setup listeners
-    process.nextTick(() => {
-      if (!this.connecting && !this.destroyed) this.read(0);
+      this._handle!.writesIssuedByPrevListenerDone();
     });
   }
 
-  #secureContext(): SecureContext {
-    this.#context ??= this.#tlsOptions.secureContext ?? createSecureContext(this.#tlsOptions);
-    return this.#context;
+  // Read on next tick so the caller has a chance to setup listeners
+  process.nextTick(initRead, this, socket);
+} as TLSSocketConstructor;
+ObjectSetPrototypeOf(TLSSocket.prototype, net.Socket.prototype);
+ObjectSetPrototypeOf(TLSSocket, net.Socket);
+
+// A single-use context is owned by the socket that created it, so its SSL_CTX
+// can be released as soon as the socket is gone instead of waiting for the JS
+// wrapper to be garbage collected. It is shared by every handle the socket
+// goes through, so it must outlive any individual TLSWrap.
+function closeSingleUseContext(secureContext: SecureContext | null): void {
+  if (secureContext !== null && secureContext.singleUse &&
+      secureContext.context !== null) {
+    secureContext.context.close();
+    secureContext.context = null;
+  }
+}
+
+TLSSocket.prototype.disableRenegotiation = function disableRenegotiation() {
+  this[kDisableRenegotiation] = true;
+};
+
+TLSSocket.prototype._wrapHandle = function(wrap, handle, wrapHasActiveWriteFromPrevOwner) {
+  const options = this._tlsOptions;
+  if (!handle) {
+    handle = options.pipe ?
+      new Pipe(PipeConstants.SOCKET) :
+      new TCP(TCPConstants.SOCKET);
+    handle[owner_symbol] = this;
   }
 
-  /** Begins the handshake, on the connection that is there. */
-  _start(): void {
-    if (this.destroyed) return;
-    const wrap = this.#wrap;
-    const id = wrap.take();
-    if (id === 0) {
-      // Non-native Duplex stream (e.g. stream.duplexPair() with SNICallback)
-      if (this.#isServer && this.#sniCallback && this.#wrapped !== null) {
-        this.#sniffDuplexClientHello(this.#wrapped);
-        return;
-      }
-      this.#onHandshakeError(makeTlsError(0, 'ERR_SOCKET_CLOSED', 'underlying socket is not connected'));
-      return;
+  // Wrap socket's handle
+  const context = options.secureContext ||
+                  options.credentials ||
+                  tls.createSecureContext(options);
+  if (!(context.context instanceof NativeSecureContext)) {
+    throw new ERR_TLS_INVALID_CONTEXT('context');
+  }
+
+  const res = wrapHandle(handle, context.context,
+                         !!options.isServer,
+                         wrapHasActiveWriteFromPrevOwner);
+  res._parentWrap = wrap;  // JS object: net.Socket, JSStreamSocket, ...
+  res._secureContext = context;
+  this[kSecureContext] = context;
+  res.reading = handle.reading;
+  this[kRes] = res;
+  defineHandleReading(this, handle);
+
+  // Guard against adding multiple listeners, as this method may be called
+  // repeatedly on the same socket by reinitializeHandle
+  if (this.listenerCount('close', onSocketCloseDestroySSL) === 0) {
+    this.on('close', onSocketCloseDestroySSL);
+  }
+
+  if (wrap) {
+    wrap.on('close', () => this.destroy());
+  }
+
+  return res;
+};
+
+TLSSocket.prototype[kReinitializeHandle] = function reinitializeHandle(this: TLSSocket, handle: StreamHandle) {
+  const originalServername = this.ssl ? this._handle!.getServername() : null;
+  const originalSession = this.ssl ? this._handle!.getSession() : null;
+
+  this.handle = this._wrapHandle(null, handle, false);
+  this.ssl = this._handle;
+
+  FunctionPrototypeCall(net.Socket.prototype[kReinitializeHandle], this, this.handle);
+  this._init();
+
+  if (this._tlsOptions.enableTrace) {
+    this._handle!.enableTrace();
+  }
+
+  if (originalSession) {
+    this.setSession(originalSession);
+  }
+
+  if (originalServername) {
+    this.setServername(originalServername);
+  }
+};
+
+// This eliminates a cyclic reference to TLSWrap
+// Ref: https://github.com/nodejs/node/commit/f7620fb96d339f704932f9bb9a0dceb9952df2d4
+function defineHandleReading(socket: TLSSocket, handle: StreamHandle): void {
+  ObjectDefineProperty(handle, 'reading', {
+    __proto__: null,
+    get: () => {
+      return socket[kRes]?.reading;
+    },
+    set: (value: boolean) => {
+      if (socket[kRes]) socket[kRes].reading = value;
+    },
+  });
+}
+
+function onSocketCloseDestroySSL(this: TLSSocket): void {
+  // Make sure we are not doing it on OpenSSL's stack
+  setImmediate(destroySSL, this);
+  this[kRes] = null;
+}
+
+function destroySSL(self: TLSSocket): void {
+  self._destroySSL();
+}
+
+TLSSocket.prototype._destroySSL = function _destroySSL() {
+  if (this.ssl) {
+    this.ssl.destroySSL();
+    this.ssl = null;
+  }
+  // Release the context here rather than when a handle closes: a socket that
+  // swaps handles, as autoSelectFamily retries do, shares one context across
+  // the successive TLSWraps and still needs it after the old handle is gone.
+  // TLSWrap.close() may already have cleared `ssl` on the way here.
+  closeSingleUseContext(this[kSecureContext]);
+  this[kSecureContext] = null;
+  this[kPendingSession] = null;
+  this[kIsVerified] = false;
+};
+
+function keylogNewListener(this: TLSSocket, event: string | symbol): void {
+  if (event !== 'keylog')
+    return;
+
+  // Guard against enableKeylogCallback after destroy
+  if (!this._handle) return;
+  this._handle.enableKeylogCallback();
+
+  // Remove this listener since it's no longer needed.
+  this.removeListener('newListener', keylogNewListener);
+}
+
+function newListener(this: TLSSocket, event: string | symbol): void {
+  if (event !== 'session')
+    return;
+
+  // Guard against enableSessionCallbacks after destroy
+  if (!this._handle) return;
+  this._handle.enableSessionCallbacks();
+
+  // Remove this listener since it's no longer needed.
+  this.removeListener('newListener', newListener);
+}
+
+// Constructor guts, arbitrarily factored out.
+let warnOnTlsKeylog = true;
+let warnOnTlsKeylogError = true;
+TLSSocket.prototype._init = function(socket, wrap) {
+  const options = this._tlsOptions;
+  const ssl = this._handle!;
+  this.server = options.server ?? null;
+
+  debug('%s _init',
+        options.isServer ? 'server' : 'client',
+        'handle?', !!ssl,
+  );
+
+  // Clients (!isServer) always request a cert, servers request a client cert
+  // only on explicit configuration.
+  const requestCert = !!options.requestCert || !options.isServer;
+  const rejectUnauthorized = !!options.rejectUnauthorized;
+
+  this._requestCert = requestCert;
+  this._rejectUnauthorized = rejectUnauthorized;
+  if (requestCert || rejectUnauthorized)
+    ssl.setVerifyMode(requestCert, rejectUnauthorized);
+
+  // Only call .onkeylog if there is a keylog listener.
+  ssl.onkeylog = onkeylog;
+
+  if (this.listenerCount('newListener', keylogNewListener) === 0) {
+    this.on('newListener', keylogNewListener);
+  }
+
+  if (options.isServer) {
+    const counted = ssl as CountedWrap;
+    counted.onhandshakestart = onhandshakestart;
+    ssl.onhandshakedone = onhandshakedone;
+    ssl.onclienthello = loadSession;
+    ssl.oncertcb = loadSNI;
+    ssl.onnewsession = onnewsession;
+    counted.lastHandshakeTime = 0;
+    counted.handshakes = 0;
+
+    if (options.ALPNCallback) {
+      validateFunction(options.ALPNCallback, 'options.ALPNCallback');
+      this[kALPNCallback] = options.ALPNCallback;
+      ssl.ALPNCallback = callALPNCallback;
+      ssl.enableALPNCb();
     }
-    if (this.#isServer) {
-      this.#startServerUpgrade(id);
-      return;
-    }
-    wrap.keep.track(hostTlsUpgradeClient(id, buildTlsCfg(this.#tlsOptions, this.#secureContext()))).then(
-      ([errno, errCode, errMsg, tlsId, metaJson]) => {
-        this.#onHandshakeResult(errno, errCode, errMsg, tlsId, metaJson);
-      },
-      (err: unknown) => {
-        this.#onHandshakeError(err instanceof Error ? err : new Error(String(err)));
-      },
-    );
-  }
 
-  [kReinitializeHandle](handle: StreamHandle): void {
-    const wrap = new TLSWrap(handle as TCP, null);
-    this.#wrap = wrap;
-    super[kReinitializeHandle](wrap);
-  }
-
-  #sniffDuplexClientHello(duplex: NetSocket): void {
-    const chunks: Buffer[] = [];
-    let handled = false;
-    const onData = (chunk: Buffer | string): void => {
-      if (handled) return;
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-      const all = Buffer.concat(chunks);
-      const sni = parseClientHelloSNI(all);
-      if (sni === undefined) return; // Need more bytes
-      handled = true;
-      duplex.removeListener('data', onData);
-      if (sni) {
-        this.servername = sni;
-        const cb = this.#sniCallback;
-        if (cb) {
-          try {
-            cb.call(this, sni, (err) => {
-              if (err) {
-                this.#onHandshakeError(err);
-              }
-            });
-          } catch (err) {
-            this.#onHandshakeError(err instanceof Error ? err : new Error(String(err)));
-          }
-        }
+    if (this.server) {
+      if (this.server.listenerCount('resumeSession') > 0 ||
+          this.server.listenerCount('newSession') > 0) {
+        ssl.enableSessionCallbacks();
       }
+      if (this.server.listenerCount('OCSPRequest') > 0)
+        ssl.enableCertCb();
+    }
+  } else {
+    ssl.onhandshakestart = noop;
+    ssl.onhandshakedone = () => {
+      debug('client onhandshakedone');
+      this._finishInit();
     };
-    duplex.on('data', onData);
+    ssl.onocspresponse = onocspresponse;
+
+    if (options.session)
+      ssl.setSession(options.session as Buffer);
+
+    ssl.onnewsession = onnewsessionclient;
+
+    // Only call .onnewsession if there is a session listener.
+    if (this.listenerCount('newListener', newListener) === 0) {
+      this.on('newListener', newListener);
+    }
   }
 
-  #startServerUpgrade(handleId: number): void {
-    this.#wrap.keep.track(hostTlsAcceptHello(handleId)).then(
-      ([errno, errCode, errMsg, acceptorId, servername]) => {
-        if (errno !== 0 || errCode !== '' || acceptorId === 0) {
-          this.#onHandshakeError(makeTlsError(errno, errCode, errMsg));
-          return;
+  if (tlsKeylog) {
+    if (warnOnTlsKeylog) {
+      warnOnTlsKeylog = false;
+      process.emitWarning('Using --tls-keylog makes TLS connections insecure ' +
+        'by writing secret key material to file ' + tlsKeylog);
+    }
+    this.on('keylog', (line: Buffer) => {
+      appendFile(tlsKeylog, line, { mode: 0o600 }, (err: unknown) => {
+        if (err && warnOnTlsKeylogError) {
+          warnOnTlsKeylogError = false;
+          process.emitWarning('Failed to write TLS keylog (this warning ' +
+            'will not be repeated): ' + err);
         }
-        if (servername) {
-          this.servername = servername;
-        }
-        const cb = this.#sniCallback;
-        if (cb && servername) {
-          let once = false;
-          const finishWithContext = (err: Error | null, ctx?: SecureContext | null): void => {
-            if (once) {
-              this.#onHandshakeError(new codes.ERR_MULTIPLE_CALLBACK());
-              return;
-            }
-            once = true;
-            if (err) {
-              hostTlsAbortAcceptor(acceptorId);
-              this.#onHandshakeError(err);
-              return;
-            }
-            let sniCtx: SecureContext | null = null;
-            if (ctx != null) {
-              if (!(ctx instanceof SecureContextClass)) {
-                hostTlsAbortAcceptor(acceptorId);
-                this.#onHandshakeError(new Error('Invalid SNI context'));
-                return;
-              }
-              sniCtx = ctx;
-            }
-            let cfg: string[];
-            try {
-              cfg = buildTlsCfg(this.#tlsOptions, sniCtx ?? this.#secureContext());
-            } catch (cfgErr) {
-              hostTlsAbortAcceptor(acceptorId);
-              this.#onHandshakeError(cfgErr instanceof Error ? cfgErr : new Error(String(cfgErr)));
-              return;
-            }
-            this.#wrap.keep.track(hostTlsFinishServer(acceptorId, cfg)).then(
-              ([e2, c2, m2, tlsId, metaJson]) => {
-                this.#onHandshakeResult(e2, c2, m2, tlsId, metaJson);
-              },
-              (e: unknown) => {
-                this.#onHandshakeError(e instanceof Error ? e : new Error(String(e)));
-              },
-            );
-          };
-          try {
-            cb.call(this, servername, finishWithContext);
-          } catch (err) {
-            hostTlsAbortAcceptor(acceptorId);
-            this.#onHandshakeError(err instanceof Error ? err : new Error(String(err)));
-          }
-          return;
-        }
-
-        let cfg: string[];
-        try {
-          cfg = buildTlsCfg(this.#tlsOptions, this.#secureContext());
-        } catch (cfgErr) {
-          hostTlsAbortAcceptor(acceptorId);
-          this.#onHandshakeError(cfgErr instanceof Error ? cfgErr : new Error(String(cfgErr)));
-          return;
-        }
-        this.#wrap.keep.track(hostTlsFinishServer(acceptorId, cfg)).then(
-          ([e2, c2, m2, tlsId, metaJson]) => {
-            this.#onHandshakeResult(e2, c2, m2, tlsId, metaJson);
-          },
-          (e: unknown) => {
-            this.#onHandshakeError(e instanceof Error ? e : new Error(String(e)));
-          },
-        );
-      },
-      (err: unknown) => {
-        this.#onHandshakeError(err instanceof Error ? err : new Error(String(err)));
-      },
-    );
+      });
+    });
   }
 
-  connect(...args: unknown[]): this {
-    let opts: TLSSocketOptions = ObjectAssign({}, this.#tlsOptions);
-    let cb: (() => void) | undefined;
-    if (typeof args[0] === 'number') {
-      opts.port = args[0];
-      if (typeof args[1] === 'string') {
-        opts.host = args[1];
-        if (typeof args[2] === 'function') cb = args[2] as () => void;
-      } else if (typeof args[1] === 'function') {
-        cb = args[1] as () => void;
-      }
-    } else if (args[0] && typeof args[0] === 'object') {
-      opts = ObjectAssign(opts, args[0] as TLSSocketOptions);
-      if (typeof args[1] === 'function') cb = args[1] as () => void;
-    }
-    this.#tlsOptions = opts;
-    if (cb) this.once('secureConnect', cb);
-    if (opts.timeout !== undefined) {
-      this.setTimeout(opts.timeout as number);
-    }
+  ssl.onerror = onerror;
 
-    const host = typeof opts.host === 'string' && opts.host.length > 0 ? opts.host : 'localhost';
-    const port = Number(opts.port ?? 443);
-    if (opts.servername === undefined && !net.isIP(host)) {
-      opts.servername = host;
-      this.servername = host;
-    }
-
-    const signal = opts.signal;
-    if (this.destroyed || (signal !== undefined && signal.aborted)) {
-      return this;
-    }
-
-    // Throws for credentials that make no sense before it connects.
-    this.#context = opts.secureContext ?? createSecureContext(opts);
-    this.once('connect', this._start);
-    return super.connect({ ...opts, host: opts.path ? undefined : host, port: opts.path ? undefined : port });
+  // If custom SNICallback was given, or if
+  // there're SNI contexts to perform match against -
+  // set `.onsniselect` callback.
+  if (options.isServer &&
+      options.SNICallback &&
+      (options.SNICallback !== SNICallback ||
+       (options.server && options.server._contexts.length))) {
+    validateFunction(options.SNICallback, 'options.SNICallback');
+    this._SNICallback = options.SNICallback;
+    ssl.enableCertCb();
   }
 
-  _handleTimeout(): void {
-    this.#fail(new codes.ERR_TLS_HANDSHAKE_TIMEOUT());
-  }
+  if (options.ALPNProtocols)
+    ssl.setALPNProtocols(options.ALPNProtocols as Buffer);
 
-  #onHandshakeError(err: Error): void {
-    this.#wrap.failed();
-    this.#fail(err);
-  }
+  // Vela: `rustls` has no pre-shared keys, so `pskCallback` is never asked.
 
-  /** Destroying the socket ends a handshake that still goes on. */
-  #fail(err: Error): void {
-    if (this.destroyed) return;
-    if (this.#isServer && this.#tlsServer) {
-      this.#tlsServer.emit('tlsClientError', err, this);
-      this.destroy();
-    } else {
-      this.destroy(err);
+  // We can only come here via [kWrapConnectedHandle]() call that happens
+  // if the connection is established with `autoSelectFamily` set to `true`.
+  const connectOptions = this[kConnectOptions];
+  if (!options.isServer && connectOptions) {
+    if (connectOptions.servername) {
+      this.setServername(connectOptions.servername);
     }
   }
 
-  #onHandshakeResult(
-    errno: number,
-    errCode: string,
-    errMsg: string,
-    tlsId: number,
-    metaJson: string,
-  ): void {
-    if (this.destroyed) {
-      this.#wrap.failed();
-      if (tlsId !== 0) hostTlsClose(tlsId);
-      return;
-    }
-    if (errno !== 0 || errCode !== '' || tlsId === 0) {
-      this.#onHandshakeError(makeTlsError(errno, errCode, errMsg));
-      return;
-    }
-    // Anything that throws in here leaves no connection behind.
-    let refused: Error | null;
-    try {
-      refused = this.#checkPeer(JSONParse(metaJson) as TlsMeta);
-    } catch (error) {
-      refused = error instanceof Error ? error : new Error(String(error));
-    }
-    if (refused !== null) {
-      hostTlsClose(tlsId);
-      this.#onHandshakeError(refused);
-      return;
-    }
+  if (options.handshakeTimeout! > 0)
+    this.setTimeout(options.handshakeTimeout!, this._handleTimeout);
 
-    this.#wrap.established(tlsId);
-    this._secureEstablished = true;
-    this.secureConnecting = false;
-    const { handshakeTimeout } = this.#tlsOptions;
-    if (handshakeTimeout !== undefined && handshakeTimeout > 0) this.setTimeout(0, this._handleTimeout);
+  if (socket instanceof net.Socket) {
+    this._parent = socket;
 
-    if (this.#isServer) {
-      this.emit('secure');
-      if (this.#tlsServer) {
-        this.#tlsServer.emit('secureConnection', this);
-      }
-    } else {
-      this.emit('secure');
-      this.emit('secureConnect');
-    }
+    // To prevent assertion in afterConnect() and properly kick off readStart
+    this.connecting = socket.connecting || !socket._handle;
+    socket.once('connect', () => {
+      this.connecting = false;
+      this.emit('connect');
+    });
   }
 
-  /** Takes what the handshake came to. The error is why the peer is sent away. */
-  #checkPeer(meta: TlsMeta): Error | null {
-    this.#protocol = meta.protocol || null;
-    this.#cipherName = meta.cipherName || '';
-    this.#standardCipherName = meta.standardCipherName || meta.cipherName || '';
-    this.alpnProtocol = meta.alpnProtocol ? meta.alpnProtocol : false;
-    if (meta.servername) this.servername = meta.servername;
-    if (meta.peerCertificate) this.#peerCert = normalizeLegacyCert(meta.peerCertificate);
-    if (ArrayIsArray(meta.peerCertificatesBase64)) this.#peerCertChainB64 = meta.peerCertificatesBase64;
-    if (meta.localCertificate) this.#localCert = normalizeLegacyCert(meta.localCertificate);
-    if (typeof meta.localCertificateBase64 === 'string') this.#localCertB64 = meta.localCertificateBase64;
+  // Assume `tls.connect()`
+  if (wrap) {
+    wrap.on('error', (err: Error) => this._emitTLSError(err));
+  } else {
+    assert(!socket);
+    this.connecting = true;
+  }
+};
 
-    const options = this.#tlsOptions;
-    if (this.#isServer && options.requestCert !== true) return null;
-    let error: Error & { code?: string } | null = null;
-    if (meta.authorized !== true) {
-      error = makeTlsError(0, meta.authorizationError ?? 'UNSPECIFIED', meta.authorizationMessage ?? '');
-    } else if (!this.#isServer) {
-      const host = options.servername || options.host || (options.socket as { _host?: string } | undefined)?._host ||
-        'localhost';
-      error = (options.checkServerIdentity ?? checkServerIdentity)(host, this.getPeerCertificate(true)) || null;
-    }
-    this.authorized = error === null;
-    if (error === null) return null;
-    this.authorizationError = error.code || error.message;
-    return rejectsUnauthorized(options) ? error : null;
+TLSSocket.prototype.renegotiate = function(options, callback) {
+  validateObject(options, 'options');
+  if (callback !== undefined) {
+    validateFunction(callback, 'callback');
   }
 
-  getCipher(): { name: string; standardName: string; version: string } {
-    const name = this.#cipherName || 'TLS_AES_256_GCM_SHA384';
-    const standardName = this.#standardCipherName || name;
-    const version = this.#protocol || 'TLSv1.3';
-    return { name, standardName, version };
-  }
+  debug('%s renegotiate()',
+        this._tlsOptions.isServer ? 'server' : 'client',
+        'destroyed?', this.destroyed,
+  );
 
-  getProtocol(): string | null {
-    return this.#protocol;
-  }
+  if (this.destroyed)
+    return;
 
-  getPeerCertificate(detailed?: boolean): Record<string, unknown> {
-    if (!this.#peerCert) return {};
-    if (detailed && this.#peerCertChainB64.length > 0) {
-      const x509 = this.getPeerX509Certificate();
-      if (x509) {
-        const legacy = x509.toLegacyObject();
-        // Self-signed single cert points issuerCertificate to itself (Node convention)
-        let leaf = legacy;
-        while (leaf.issuerCertificate && typeof leaf.issuerCertificate === 'object') {
-          leaf = leaf.issuerCertificate as Record<string, unknown>;
-        }
-        if (leaf.issuerCertificate === undefined) {
-          leaf.issuerCertificate = leaf;
-        }
-        return legacy;
-      }
-    }
-    return ObjectAssign({}, this.#peerCert);
-  }
+  let requestCert = !!this._requestCert;
+  let rejectUnauthorized = !!this._rejectUnauthorized;
 
-  getPeerX509Certificate(): X509Certificate | undefined {
-    const chain = this.#peerCertChainB64;
-    if (chain.length === 0) return undefined;
-    let issuer: X509Certificate | undefined = undefined;
-    for (let i = chain.length - 1; i >= 0; i--) {
-      issuer = new X509Certificate(Buffer.from(chain[i], 'base64'), issuer);
-    }
-    return issuer;
-  }
+  if (options.requestCert !== undefined)
+    requestCert = !!options.requestCert;
+  if (options.rejectUnauthorized !== undefined)
+    rejectUnauthorized = !!options.rejectUnauthorized;
 
-  getCertificate(): Record<string, unknown> {
-    if (!this.#localCert) return {};
-    return ObjectAssign({}, this.#localCert);
+  if (requestCert !== this._requestCert ||
+      rejectUnauthorized !== this._rejectUnauthorized) {
+    this._handle!.setVerifyMode(requestCert, rejectUnauthorized);
+    this._requestCert = requestCert;
+    this._rejectUnauthorized = rejectUnauthorized;
   }
+  // Ensure that we'll cycle through internal openssl's state
+  this.write('');
 
-  getX509Certificate(): X509Certificate | undefined {
-    if (!this.#localCertB64) return undefined;
-    return new X509Certificate(Buffer.from(this.#localCertB64, 'base64'));
-  }
-
-  getSession(): Buffer | undefined {
-    return undefined;
-  }
-
-  getTLSTicket(): Buffer | undefined {
-    return undefined;
-  }
-
-  getEphemeralKeyInfo(): Record<string, unknown> {
-    return {};
-  }
-
-  renegotiate(_options: unknown, callback?: (err: Error | null) => void): boolean {
-    if (typeof callback === 'function') {
-      process.nextTick(callback, new codes.ERR_TLS_RENEGOTIATION_DISABLED());
+  try {
+    this._handle!.renegotiate();
+  } catch (err) {
+    if (callback) {
+      process.nextTick(callback, err as Error);
     }
     return false;
   }
 
-  setMaxSendFragment(_size: number): boolean {
-    return true;
+  // Ensure that we'll cycle through internal openssl's state
+  this.write('');
+
+  if (callback) {
+    this.once('secure', () => callback(null));
   }
 
-  disableRenegotiation(): void {}
+  return true;
+};
 
-  enableTrace(): void {}
+TLSSocket.prototype.exportKeyingMaterial = function(length, label, context) {
+  validateUint32(length, 'length', true);
+  validateString(label, 'label');
+  if (context !== undefined)
+    validateBuffer(context, 'context');
+
+  if (!this._secureEstablished)
+    throw new ERR_TLS_INVALID_STATE();
+
+  return this._handle!.exportKeyingMaterial(length, label, context);
+};
+
+TLSSocket.prototype.setMaxSendFragment = function setMaxSendFragment(size) {
+  validateInt32(size, 'size');
+  return this._handle!.setMaxSendFragment(size) === 1;
+};
+
+TLSSocket.prototype._handleTimeout = function() {
+  this._emitTLSError(new ERR_TLS_HANDSHAKE_TIMEOUT());
+};
+
+TLSSocket.prototype._emitTLSError = function(err) {
+  const e = this._tlsError(err);
+  if (e)
+    this.emit('error', e);
+};
+
+TLSSocket.prototype._tlsError = function(err) {
+  this.emit('_tlsError', err);
+  if (this._controlReleased)
+    return err;
+  return null;
+};
+
+TLSSocket.prototype._releaseControl = function() {
+  if (this._controlReleased)
+    return false;
+  this._controlReleased = true;
+  this.removeListener('error', this._tlsError);
+  return true;
+};
+
+TLSSocket.prototype._finishInit = function() {
+  // Guard against getting onhandshakedone() after .destroy().
+  // * 1.2: If destroy() during onocspresponse(), then write of next handshake
+  // record fails, the handshake done info callbacks does not occur, and the
+  // socket closes.
+  // * 1.3: The OCSP response comes in the same record that finishes handshake,
+  // so even after .destroy(), the handshake done info callback occurs
+  // immediately after onocspresponse(). Ignore it.
+  if (!this._handle)
+    return;
+
+  this.alpnProtocol = this._handle.getALPNNegotiatedProtocol();
+  // The servername could be set by TLSWrap::SelectSNIContextCallback().
+  if (this.servername === null) {
+    this.servername = this._handle.getServername();
+  }
+
+  debug('%s _finishInit',
+        this._tlsOptions.isServer ? 'server' : 'client',
+        'handle?', !!this._handle,
+        'alpn', this.alpnProtocol,
+        'servername', this.servername);
+
+  this._secureEstablished = true;
+  if (this._tlsOptions.handshakeTimeout! > 0)
+    this.setTimeout(0, this._handleTimeout);
+  this.emit('secure');
+
+  // Vela: who listened for 'secure' has looked at the peer, and did not destroy this. Only now
+  // does anything of the program pass.
+  const { _handle: handle } = this;
+  if (handle && !this.destroyed) {
+    handle.approve();
+    handle.resume();
+  }
+};
+
+TLSSocket.prototype._start = function() {
+  debug('%s _start',
+        this._tlsOptions.isServer ? 'server' : 'client',
+        'handle?', !!this._handle,
+        'connecting?', this.connecting,
+        'requestOCSP?', !!this._tlsOptions.requestOCSP,
+  );
+  if (this.connecting) {
+    this.once('connect', this._start);
+    return;
+  }
+
+  // Socket was destroyed before the connection was established
+  if (!this._handle)
+    return;
+
+  if (this._tlsOptions.requestOCSP)
+    this._handle.requestOCSP();
+  this._handle.start();
+};
+
+TLSSocket.prototype.setServername = function(name) {
+  validateString(name, 'name');
+
+  if (this._tlsOptions.isServer) {
+    throw new ERR_TLS_SNI_FROM_SERVER();
+  }
+
+  this._handle!.setServername(name);
+};
+
+TLSSocket.prototype.setSession = function(session) {
+  const reused = getSessionForReuse(session, this[kConnectOptions] || this._tlsOptions);
+  if (reused !== undefined)
+    this._handle!.setSession(reused);
+};
+
+TLSSocket.prototype.getSession = function() {
+  if (!this._handle)
+    return null;
+
+  return wrapSessionState(
+    this._handle.getSession(),
+    this[kConnectOptions] || this._tlsOptions,
+  );
+};
+
+// Vela: the certificates come as Node's `translatePeerCertificate` makes them.
+TLSSocket.prototype.getPeerCertificate = function(this: TLSSocket, detailed?: boolean) {
+  if (this._handle)
+    return this._handle.getPeerCertificate(detailed) || {};
+
+  return null;
+} as TLSSocket['getPeerCertificate'];
+
+TLSSocket.prototype.getCertificate = function() {
+  // It's not a peer cert, but the formatting is identical.
+  if (this._handle)
+    return this._handle.getCertificate() || {};
+
+  return null;
+};
+
+TLSSocket.prototype.getPeerX509Certificate = function() {
+  return this._handle?.getPeerX509Certificate();
+};
+
+TLSSocket.prototype.getX509Certificate = function() {
+  return this._handle?.getX509Certificate();
+};
+
+TLSSocket.prototype.setKeyCert = function(context) {
+  if (this._handle) {
+    const secureContext = context instanceof SecureContextClass ? context : tls.createSecureContext(context);
+    this._handle.setKeyCert(secureContext.context!);
+  }
+};
+
+const socketMethods = [
+  'getCipher',
+  'getSharedSigalgs',
+  'getEphemeralKeyInfo',
+  'getFinished',
+  'getPeerFinished',
+  'getProtocol',
+  'getTLSTicket',
+  'isSessionReused',
+  'enableTrace',
+] as const;
+
+// Proxy TLSSocket handle methods
+ArrayPrototypeForEach(socketMethods, (name: typeof socketMethods[number]) => {
+  ObjectAssign(TLSSocket.prototype, {
+    [name]: function socketMethodProxy(this: TLSSocket, ...args: unknown[]): unknown {
+      if (this._handle)
+        return ReflectApply(this._handle[name], this._handle, args);
+      return null;
+    },
+  });
+});
+
+// TODO: support anonymous (nocert)
+
+
+function onServerSocketSecure(this: TLSSocket): void {
+  if (this._requestCert) {
+    const verifyError = this._handle!.verifyError();
+    if (verifyError) {
+      this.authorizationError = verifyError.code!;
+
+      if (this._rejectUnauthorized)
+        this.destroy();
+    } else if (!this._handle!.hasPeerCertificate()) {
+      // Ncrypto reports X509_V_OK for TLS 1.3 resumption without a peer
+      // certificate, as it uses PSKs. Require one to authorize the socket.
+      this.authorizationError = 'UNABLE_TO_GET_ISSUER_CERT';
+
+      if (this._rejectUnauthorized)
+        this.destroy();
+    } else {
+      this.authorized = true;
+    }
+  }
+
+  if (!this.destroyed && this._releaseControl()) {
+    debug('server emit secureConnection');
+    this.secureConnecting = false;
+    this._handle?.approve();
+    this._tlsOptions.server!.emit('secureConnection', this);
+  }
 }
 
-class Server extends NetServer {
-  #tlsOptions: TLSSocketOptions;
-  declare _sharedCreds: SecureContext;
-  _contexts: Array<[RegExp, SecureContext]> = [];
-  declare ALPNProtocols?: Buffer;
-  #ticketKeys: Buffer = Buffer.alloc(48);
-
-  constructor(
-    options?: TLSSocketOptions | ((socket: TLSSocket) => void),
-    listener?: (socket: TLSSocket) => void,
-  ) {
-    let opts: TLSSocketOptions = {};
-    let cb = listener;
-    if (typeof options === 'function') {
-      cb = options;
-    } else if (options !== undefined) {
-      validateObject(options, 'options');
-      opts = ObjectAssign({}, options);
-    }
-    opts.handshakeTimeout ||= 120 * 1000;
-    validateNumber(opts.handshakeTimeout, 'options.handshakeTimeout');
-    if (opts.SNICallback !== undefined) {
-      validateFunction(opts.SNICallback, 'options.SNICallback');
-    }
-    super({ allowHalfOpen: opts.allowHalfOpen, pauseOnConnect: false });
-    this.#tlsOptions = opts;
-    this.setSecureContext(opts);
-    if (opts.ALPNProtocols) convertALPNProtocols(opts.ALPNProtocols, this);
-
-    if (typeof cb === 'function') {
-      this.on('secureConnection', cb);
-    }
-
-    this.on('connection', (rawSocket: NetSocket) => {
-      const socket = new TLSSocket(
-        rawSocket,
-        ObjectAssign({}, this.#tlsOptions, {
-          isServer: true,
-          server: this,
-          secureContext: this._sharedCreds,
-        }),
-      );
-      // The server was told as `tlsClientError`: an error of a client is not one of the program.
-      socket.on('error', () => {});
-    });
-  }
-
-  setSecureContext(options: SecureContextOptions): void {
-    validateObject(options, 'options');
-    const given: ContextOptions = { ...options };
-    const set = (name: string) => given[name] || undefined;
-    this._sharedCreds = createSecureContext({
-      pfx: set('pfx'),
-      key: set('key'),
-      passphrase: set('passphrase'),
-      cert: set('cert'),
-      clientCertEngine: set('clientCertEngine'),
-      ca: set('ca'),
-      ciphers: set('ciphers'),
-      sigalgs: given.sigalgs,
-      ecdhCurve: given.ecdhCurve,
-      dhparam: set('dhparam'),
-      minVersion: set('minVersion'),
-      maxVersion: set('maxVersion'),
-      secureProtocol: set('secureProtocol'),
-      secureOptions: set('secureOptions'),
-      honorCipherOrder: given.honorCipherOrder !== undefined ? !!given.honorCipherOrder : true,
-      crl: set('crl'),
-      sessionIdContext: set('sessionIdContext'),
-      ticketKeys: set('ticketKeys'),
-      sessionTimeout: set('sessionTimeout'),
-      privateKeyIdentifier: given.privateKeyIdentifier,
-      privateKeyEngine: given.privateKeyEngine,
-      certificateCompression: given.certificateCompression,
-    });
-    if (given.ticketKeys) this.#ticketKeys = Buffer.from(given.ticketKeys as Uint8Array);
-  }
-
-  addContext(hostname: string, context: SecureContext | SecureContextOptions): void {
-    if (!hostname) {
-      throw new codes.ERR_TLS_REQUIRED_SERVER_NAME();
-    }
-    const escaped = String(hostname)
-      .replace(/([.^$+?\-\\[\]{}])/g, '\\$1')
-      .replaceAll('*', '[^.]*');
-    const re = new RegExp(`^${escaped}$`, 'i');
-    const sc = context instanceof SecureContextClass ? context : createSecureContext(context);
-    this._contexts.push([re, sc]);
-  }
-
-  getTicketKeys(): Buffer {
-    return Buffer.from(this.#ticketKeys);
-  }
-
-  setTicketKeys(keys: Buffer | Uint8Array): void {
-    if (!Buffer.isBuffer(keys) && !ArrayBuffer.isView(keys)) {
-      throw new codes.ERR_INVALID_ARG_TYPE('keys', ['Buffer', 'TypedArray', 'DataView'], keys);
-    }
-    const buf = Buffer.isBuffer(keys)
-      ? keys
-      : Buffer.from(keys.buffer, keys.byteOffset, keys.byteLength);
-    if (buf.length !== 48) {
-      throw new codes.ERR_INVALID_ARG_VALUE('keys', keys, 'must be 48 bytes');
-    }
-    this.#ticketKeys = Buffer.from(buf);
+function onSocketTLSError(this: TLSSocket, err: Error): void {
+  if (!this._controlReleased && !this[kErrorEmitted]) {
+    this[kErrorEmitted] = true;
+    debug('server emit tlsClientError:', err);
+    this._tlsOptions.server!.emit('tlsClientError', err, this);
   }
 }
 
-export function createServer(
-  options?: TLSSocketOptions | ((socket: TLSSocket) => void),
-  listener?: (socket: TLSSocket) => void,
-): Server {
+function onSocketKeylog(this: TLSSocket, line: Buffer): void {
+  this._tlsOptions.server!.emit('keylog', line, this);
+}
+
+function onSocketClose(this: TLSSocket, err?: boolean): void {
+  // Closed because of error - no need to emit it twice
+  if (err)
+    return;
+
+  // Emit ECONNRESET
+  if (!this._controlReleased && !this[kErrorEmitted]) {
+    this[kErrorEmitted] = true;
+    const connReset = new ConnResetException('socket hang up');
+    this._tlsOptions.server!.emit('tlsClientError', connReset, this);
+  }
+}
+
+function tlsConnectionListener(this: Server, rawSocket: NetSocket): void {
+  debug('net.Server.on(connection): new TLSSocket');
+  const socket = new TLSSocket(rawSocket, {
+    secureContext: this._sharedCreds,
+    isServer: true,
+    server: this,
+    requestCert: this.requestCert,
+    rejectUnauthorized: this.rejectUnauthorized,
+    handshakeTimeout: this[kHandshakeTimeout],
+    ALPNProtocols: this.ALPNProtocols,
+    ALPNCallback: this.ALPNCallback,
+    SNICallback: this[kSNICallback] || SNICallback,
+    enableTrace: this[kEnableTrace],
+    pauseOnConnect: this.pauseOnConnect,
+    pskCallback: this[kPskCallback],
+    pskIdentityHint: this[kPskIdentityHint],
+  });
+
+  socket.on('secure', onServerSocketSecure);
+
+  if (this.listenerCount('keylog') > 0)
+    socket.on('keylog', onSocketKeylog);
+
+  socket[kErrorEmitted] = false;
+  socket.on('close', onSocketClose);
+  socket.on('_tlsError', onSocketTLSError);
+  socket.on('error', onSocketTLSError);
+}
+
+const Server: ServerConstructor = function(
+  this: Server,
+  options?: ServerOptions | SecureListener | null,
+  listener?: SecureListener,
+): Server | void {
+  if (!(this instanceof Server))
+    return new Server(options, listener);
+
+  if (typeof options === 'function') {
+    listener = options;
+    options = kEmptyObject as ServerOptions;
+  } else if (options == null || typeof options === 'object') {
+    options ??= kEmptyObject as ServerOptions;
+  } else {
+    throw new ERR_INVALID_ARG_TYPE('options', 'Object', options);
+  }
+
+  this._contexts = [];
+  this.requestCert = options.requestCert === true;
+  this.rejectUnauthorized = options.rejectUnauthorized !== false;
+
+  this.ALPNCallback = options.ALPNCallback;
+  if (this.ALPNCallback && options.ALPNProtocols) {
+    throw new ERR_TLS_ALPN_CALLBACK_WITH_PROTOCOLS();
+  }
+
+  if (options.sessionTimeout)
+    this.sessionTimeout = options.sessionTimeout;
+
+  if (options.ticketKeys)
+    this.ticketKeys = options.ticketKeys;
+
+  if (options.ALPNProtocols)
+    tls.convertALPNProtocols(options.ALPNProtocols, this);
+
+  this.setSecureContext(options);
+
+  this[kHandshakeTimeout] = options.handshakeTimeout || (120 * 1000);
+  this[kSNICallback] = options.SNICallback;
+  this[kPskCallback] = options.pskCallback;
+  this[kPskIdentityHint] = options.pskIdentityHint;
+
+  validateNumber(this[kHandshakeTimeout], 'options.handshakeTimeout');
+
+  if (this[kSNICallback]) {
+    validateFunction(this[kSNICallback], 'options.SNICallback');
+  }
+
+  if (this[kPskCallback]) {
+    validateFunction(this[kPskCallback], 'options.pskCallback');
+  }
+
+  if (this[kPskIdentityHint]) {
+    validateString(this[kPskIdentityHint], 'options.pskIdentityHint');
+  }
+
+  // constructor call
+  FunctionPrototypeCall(net.Server, this, options, tlsConnectionListener);
+
+  if (listener) {
+    this.on('secureConnection', listener);
+  }
+
+  this[kEnableTrace] = options.enableTrace;
+} as ServerConstructor;
+
+ObjectSetPrototypeOf(Server.prototype, net.Server.prototype);
+ObjectSetPrototypeOf(Server, net.Server);
+
+function createServer(options?: ServerOptions | SecureListener | null, listener?: SecureListener): Server {
   return new Server(options, listener);
 }
 
-export function connect(
-  options: TLSSocketOptions | number,
-  hostOrCallback?: string | TLSSocketOptions | (() => void),
-  optionsOrCallback?: TLSSocketOptions | (() => void),
-  callback?: () => void,
-): TLSSocket {
-  let opts: TLSSocketOptions;
-  let cb: (() => void) | undefined;
-  if (typeof options === 'number') {
-    opts = { port: options };
-    if (typeof hostOrCallback === 'string') {
-      opts.host = hostOrCallback;
-      if (typeof optionsOrCallback === 'function') {
-        cb = optionsOrCallback;
-      } else if (optionsOrCallback && typeof optionsOrCallback === 'object') {
-        opts = ObjectAssign(opts, optionsOrCallback);
-        cb = callback;
-      }
-    } else if (typeof hostOrCallback === 'function') {
-      cb = hostOrCallback;
-    } else if (hostOrCallback && typeof hostOrCallback === 'object') {
-      opts = ObjectAssign(opts, hostOrCallback);
-      if (typeof optionsOrCallback === 'function') cb = optionsOrCallback;
-    }
+
+Server.prototype.setSecureContext = function(options) {
+  validateObject(options, 'options');
+
+  this.pfx = options.pfx || undefined;
+  this.key = options.key || undefined;
+  this.passphrase = options.passphrase || undefined;
+  this.cert = options.cert || undefined;
+  this.clientCertEngine = options.clientCertEngine || undefined;
+  this.ca = options.ca || undefined;
+  this.minVersion = options.minVersion || undefined;
+  this.maxVersion = options.maxVersion || undefined;
+  this.secureProtocol = options.secureProtocol || undefined;
+  this.crl = options.crl || undefined;
+  this.sigalgs = options.sigalgs;
+  this.ciphers = options.ciphers || undefined;
+  this.ecdhCurve = options.ecdhCurve;
+  this.dhparam = options.dhparam || undefined;
+
+  if (options.honorCipherOrder !== undefined)
+    this.honorCipherOrder = !!options.honorCipherOrder;
+  else
+    this.honorCipherOrder = true;
+
+  this.secureOptions = options.secureOptions || undefined;
+
+  if (options.sessionIdContext) {
+    this.sessionIdContext = options.sessionIdContext;
   } else {
-    opts = ObjectAssign({}, options ?? {});
-    if (typeof hostOrCallback === 'function') {
-      cb = hostOrCallback;
-    } else if (typeof optionsOrCallback === 'function') {
-      cb = optionsOrCallback;
-    } else if (typeof callback === 'function') {
-      cb = callback;
+    this.sessionIdContext = StringPrototypeSlice(createHash('sha1')
+      .update(ArrayPrototypeJoin(process.argv, ' '))
+      .digest('hex') as string, 0, 32);
+  }
+
+  if (options.sessionTimeout)
+    this.sessionTimeout = options.sessionTimeout;
+
+  if (options.ticketKeys)
+    this.ticketKeys = options.ticketKeys;
+
+  this.privateKeyIdentifier = options.privateKeyIdentifier;
+  this.privateKeyEngine = options.privateKeyEngine;
+  this.certificateCompression = options.certificateCompression;
+
+  this._sharedCreds = tls.createSecureContext({
+    pfx: this.pfx,
+    key: this.key,
+    passphrase: this.passphrase,
+    cert: this.cert,
+    clientCertEngine: this.clientCertEngine,
+    ca: this.ca,
+    ciphers: this.ciphers,
+    sigalgs: this.sigalgs,
+    ecdhCurve: this.ecdhCurve,
+    dhparam: this.dhparam,
+    minVersion: this.minVersion,
+    maxVersion: this.maxVersion,
+    secureProtocol: this.secureProtocol,
+    secureOptions: this.secureOptions,
+    honorCipherOrder: this.honorCipherOrder,
+    crl: this.crl,
+    sessionIdContext: this.sessionIdContext,
+    ticketKeys: this.ticketKeys,
+    sessionTimeout: this.sessionTimeout,
+    privateKeyIdentifier: this.privateKeyIdentifier,
+    privateKeyEngine: this.privateKeyEngine,
+    certificateCompression: this.certificateCompression,
+  });
+};
+
+
+Server.prototype._getServerData = function() {
+  return {
+    ticketKeys: this.getTicketKeys().toString('hex'),
+  };
+};
+
+
+Server.prototype._setServerData = function(data) {
+  this.setTicketKeys(Buffer.from(data.ticketKeys, 'hex'));
+};
+
+
+Server.prototype.getTicketKeys = function getTicketKeys() {
+  return this._sharedCreds.context!.getTicketKeys();
+};
+
+
+Server.prototype.setTicketKeys = function setTicketKeys(keys) {
+  validateBuffer(keys);
+  assert(keys.byteLength === 48,
+         'Session ticket keys must be a 48-byte buffer');
+  this._sharedCreds.context!.setTicketKeys(keys);
+};
+
+// SNI Contexts High-Level API
+Server.prototype.addContext = function(servername, context) {
+  if (!servername) {
+    throw new ERR_TLS_REQUIRED_SERVER_NAME();
+  }
+
+  const re = new RegExp(`^${
+    StringPrototypeReplaceAll(
+      StringPrototypeReplace(servername, /([.^$+?\-\\[\]{}])/g, '\\$1'),
+      '*', '[^.]*')
+  }$`, 'i');
+
+  const secureContext =
+    context instanceof SecureContextClass ? context : tls.createSecureContext(context);
+  ArrayPrototypePush(this._contexts, [re, secureContext.context!]);
+};
+
+Server.prototype[EE.captureRejectionSymbol] = function(
+  this: Server, err: Error, event: string | symbol, ...args: unknown[]) {
+
+  switch (event) {
+    case 'secureConnection':
+      (args[0] as TLSSocket).destroy(err);
+      break;
+    default:
+      ReflectApply(net.Server.prototype[EE.captureRejectionSymbol]!, this, [err, event, ...args]);
+  }
+};
+
+function SNICallback(
+  this: TLSSocket,
+  servername: string,
+  callback: (err: Error | null, ctx?: NativeSecureContext) => void,
+): void {
+  const contexts = (this.server as Server)._contexts;
+
+  for (let i = contexts.length - 1; i >= 0; --i) {
+    const elem = contexts[i];
+    if (RegExpPrototypeExec(elem[0], servername) !== null) {
+      callback(null, elem[1]);
+      return;
     }
   }
 
-  const given = { checkServerIdentity, minDHSize: 1024, ...opts } as Record<string, unknown>;
-  validateFunction(given.checkServerIdentity, 'options.checkServerIdentity');
-  validateNumber(given.minDHSize, 'options.minDHSize', 1);
-  opts.secureContext ||= createSecureContext(opts);
-  if (opts.servername && net.isIP(opts.servername)) {
-    throw new ERR_INVALID_ARG_VALUE(
-      'options.servername', opts.servername, 'Setting the TLS ServerName to an IP address is not permitted.');
-  }
-  if (opts.ALPNProtocols) convertALPNProtocols(opts.ALPNProtocols, opts);
-
-  if (opts.socket) {
-    const sock = new TLSSocket(opts.socket, opts);
-    if (typeof cb === 'function') {
-      sock.once('secureConnect', cb);
-    }
-    return sock;
-  }
-
-  const sock = new TLSSocket(undefined, opts);
-  if (typeof cb === 'function') {
-    sock.once('secureConnect', cb);
-  }
-  sock.connect(opts);
-  return sock;
+  callback(null, undefined);
 }
 
-export function getCiphers(): string[] {
+
+// Target API:
+//
+//  let s = tls.connect({port: 8000, host: "google.com"}, function() {
+//    if (!s.authorized) {
+//      s.destroy();
+//      return;
+//    }
+//
+//    // s.socket;
+//
+//    s.end("hello world\n");
+//  });
+//
+//
+function normalizeConnectArgs(listArgs: unknown[]): [options: TLSSocketOptions, cb?: () => void] {
+  const args = net._normalizeArgs<NetConnectOptions>(listArgs);
+  const options = args[0] as TLSSocketOptions;
+  const cb = args[1] as (() => void) | null;
+
+  // If args[0] was options, then normalize dealt with it.
+  // If args[0] is port, or args[0], args[1] is host, port, we need to
+  // find the options and merge them in, normalize's options has only
+  // the host/port/path args that it knows about, not the tls options.
+  // This means that options.host overrides a host arg.
+  if (listArgs[1] !== null && typeof listArgs[1] === 'object') {
+    ObjectAssign(options, listArgs[1]);
+  } else {
+    ObjectAssign(options, listArgs[2]);
+  }
+
+  return cb ? [options, cb] : [options];
+}
+
+function onConnectSecure(this: TLSSocket): void {
+  const options = this[kConnectOptions]!;
+
+  // Check the size of DHE parameter above minimum requirement
+  // specified in options.
+  const ekeyinfo = this.getEphemeralKeyInfo()!;
+  if (ekeyinfo.type === 'DH' && ekeyinfo.size! < options.minDHSize) {
+    const err = new ERR_TLS_DH_PARAM_SIZE(ekeyinfo.size!);
+    debug('client emit:', err);
+    this.emit('error', err);
+    this.destroy();
+    return;
+  }
+
+  let verifyError: CodedError | null | undefined = this._handle!.verifyError();
+
+  // Verify that server's identity matches it's certificate's names
+  // Unless server has resumed our existing session
+  if (!verifyError && !this.isSessionReused()) {
+    const cert = this.getPeerCertificate(true);
+    verifyError = options.checkServerIdentity(
+      getSessionServerIdentity(options),
+      cert,
+    );
+  }
+
+  if (verifyError) {
+    this.authorized = false;
+    this.authorizationError = verifyError.code || verifyError.message;
+
+    // rejectUnauthorized property can be explicitly defined as `undefined`
+    // causing the assignment to default value (`true`) fail. Before assigning
+    // it to the tlssock connection options, explicitly check if it is false
+    // and update rejectUnauthorized property. The property gets used by
+    // TLSSocket connection handler to allow or reject connection if
+    // unauthorized.
+    // This check is potentially redundant, however it is better to keep it
+    // in case the option object gets modified somewhere.
+    if (options.rejectUnauthorized !== false) {
+      this.destroy(verifyError);
+      return;
+    }
+    debug('client emit secureConnect. rejectUnauthorized: %s, ' +
+          'authorizationError: %s', options.rejectUnauthorized,
+          this.authorizationError);
+  } else {
+    this.authorized = true;
+    debug('client emit secureConnect. authorized:', this.authorized);
+  }
+  this.secureConnecting = false;
+  this._handle?.approve();
+  this.emit('secureConnect');
+
+  this[kIsVerified] = true;
+  const session = this[kPendingSession];
+  this[kPendingSession] = null;
+  if (session)
+    this.emit('session', session);
+
+  this.removeListener('end', onConnectEnd);
+}
+
+function onConnectEnd(this: TLSSocket): void {
+  // NOTE: This logic is shared with _http_client.js
+  if (!this._hadError) {
+    const options = this[kConnectOptions]!;
+    this._hadError = true;
+    const error: Error & Pick<NetConnectOptions, 'path' | 'host' | 'port' | 'localAddress'> =
+      new ConnResetException('Client network socket disconnected ' +
+                             'before secure TLS connection was ' +
+                             'established');
+    error.path = options.path;
+    error.host = options.host;
+    error.port = options.port;
+    error.localAddress = (options as NetConnectOptions).localAddress;
+    this.destroy(error);
+  }
+}
+
+// Arguments: [port,] [host,] [options,] [cb]
+function connect(...args: unknown[]): TLSSocket {
+  const { 0: given, 1: cb } = normalizeConnectArgs(args);
+  const allowUnauthorized = getAllowUnauthorized();
+
+  const options: ConnectionOptions = {
+    rejectUnauthorized: !allowUnauthorized,
+    ciphers: tls.DEFAULT_CIPHERS,
+    checkServerIdentity: tls.checkServerIdentity,
+    minDHSize: 1024,
+    ...given,
+  };
+
+  if (!options.keepAlive)
+    options.singleUse = true;
+
+  validateFunction(options.checkServerIdentity, 'options.checkServerIdentity');
+  validateNumber(options.minDHSize, 'options.minDHSize', 1);
+
+  const context = options.secureContext || tls.createSecureContext(options);
+
+  if (options.servername && net.isIP(options.servername)) {
+    throw new ERR_INVALID_ARG_VALUE(
+      'options.servername',
+      options.servername,
+      'Setting the TLS ServerName to an IP address is not permitted.',
+    );
+  }
+
+  options.session = getSessionForReuse(options.session, options);
+
+  const tlssock = new TLSSocket(options.socket, {
+    allowHalfOpen: options.allowHalfOpen,
+    pipe: !!options.path,
+    secureContext: context,
+    isServer: false,
+    requestCert: true,
+    rejectUnauthorized: options.rejectUnauthorized !== false,
+    session: options.session,
+    ALPNProtocols: options.ALPNProtocols,
+    requestOCSP: options.requestOCSP,
+    enableTrace: options.enableTrace,
+    pskCallback: options.pskCallback,
+    highWaterMark: options.highWaterMark,
+    onread: options.onread,
+    signal: options.signal,
+    noDelay: options.noDelay,
+    keepAlive: options.keepAlive,
+    keepAliveInitialDelay: options.keepAliveInitialDelay,
+  });
+
+  // rejectUnauthorized property can be explicitly defined as `undefined`
+  // causing the assignment to default value (`true`) fail. Before assigning
+  // it to the tlssock connection options, explicitly check if it is false
+  // and update rejectUnauthorized property. The property gets used by TLSSocket
+  // connection handler to allow or reject connection if unauthorized
+  options.rejectUnauthorized = options.rejectUnauthorized !== false;
+
+  tlssock[kConnectOptions] = options;
+
+  if (cb)
+    tlssock.once('secureConnect', cb);
+
+  if (options.session)
+    tlssock.setSession(options.session);
+
+  if (options.servername)
+    tlssock.setServername(options.servername);
+
+  if (!options.socket) {
+    // If user provided the socket, it's their responsibility to manage its
+    // connectivity. If we created one internally, we connect it.
+    if (options.timeout) {
+      tlssock.setTimeout(options.timeout);
+    }
+
+    tlssock.connect(options, tlssock._start);
+  }
+
+  tlssock._releaseControl();
+
+  if (options.socket)
+    tlssock._start();
+
+  tlssock.on('secure', onConnectSecure);
+  tlssock.prependListener('end', onConnectEnd);
+
+  return tlssock;
+}
+
+function getCiphers(): string[] {
   return [
     'tls_aes_256_gcm_sha384',
     'tls_chacha20_poly1305_sha256',
@@ -1132,67 +1888,54 @@ export function getCiphers(): string[] {
   ];
 }
 
-function CallableServer(
-  this: unknown,
-  options?: TLSSocketOptions | ((socket: TLSSocket) => void),
-  listener?: (socket: TLSSocket) => void,
-): Server {
-  if (new.target) {
-    return ReflectConstruct(Server, [options, listener], new.target) as Server;
-  }
-  return new Server(options, listener);
-}
-CallableServer.prototype = Server.prototype;
 
-function CallableTLSSocket(
-  this: unknown,
-  socket?: NetSocket,
-  options?: TLSSocketOptions,
-): TLSSocket {
-  if (new.target) {
-    return ReflectConstruct(TLSSocket, [socket, options], new.target) as TLSSocket;
-  }
-  return new TLSSocket(socket, options);
+/** Those that the host has: none. */
+function getCertificateCompressionAlgorithms(): string[] {
+  return [];
 }
-CallableTLSSocket.prototype = TLSSocket.prototype;
-// `tls.TLSSocket` is a subclass of `net.Socket`, including `Object.getPrototypeOf`.
-ObjectSetPrototypeOf(CallableTLSSocket, NetSocket);
 
-const tlsExports = {
+const tls = {
   CLIENT_RENEG_LIMIT,
   CLIENT_RENEG_WINDOW,
   DEFAULT_CIPHERS,
   DEFAULT_ECDH_CURVE,
   DEFAULT_MIN_VERSION,
   DEFAULT_MAX_VERSION,
-  rootCertificates,
+  get rootCertificates(): readonly string[] {
+    return rootCertificates;
+  },
   SecureContext,
-  TLSSocket: CallableTLSSocket,
-  Server: CallableServer,
+  TLSSocket,
+  Server,
   createSecureContext,
   createServer,
   connect,
   convertALPNProtocols,
   getCiphers,
+  getCertificateCompressionAlgorithms,
   getCACertificates,
   setDefaultCACertificates,
   checkServerIdentity,
 };
+ObjectDefineProperty(tls, 'rootCertificates', { __proto__: null, configurable: false });
+bindTls(tls);
 
 export {
   checkServerIdentity,
+  connect,
   convertALPNProtocols,
   createSecureContext,
+  createServer,
   getCACertificates,
+  getCertificateCompressionAlgorithms,
+  getCiphers,
   rootCertificates,
   setDefaultCACertificates,
   SecureContext,
-  CallableServer as Server,
-  CallableTLSSocket as TLSSocket,
+  Server,
+  TLSSocket,
   Server as TlsServerClass,
   TLSSocket as TLSSocketClass,
-  tlsExports as 'module.exports',
+  tls as 'module.exports',
 };
-bindTls(tlsExports);
-
-export default tlsExports;
+export default tls;

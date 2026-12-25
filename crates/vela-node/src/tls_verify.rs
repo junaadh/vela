@@ -209,7 +209,21 @@ fn is_blocked(certificate: &Certificate<'_>, store: &TrustStore) -> bool {
 
 /// Whether `der` is a revocation list.
 pub(crate) fn is_revocation_list(der: &[u8]) -> bool {
-    CertificateRevocationList::from_der(der).is_ok_and(|(rest, _)| rest.is_empty())
+    is_well_formed(der, 0) && CertificateRevocationList::from_der(der).is_ok_and(|(rest, _)| rest.is_empty())
+}
+
+/// Whether everything in `der` has a tag and its whole length, which the parser does not look at
+/// in names and extensions.
+fn is_well_formed(mut der: &[u8], depth: usize) -> bool {
+    while !der.is_empty() {
+        let Some((tag, _, content, rest)) = crate::crypto_x509::parse_tlv(der) else { return false };
+        let is_constructed = tag & 0x20 != 0;
+        if tag == 0 || is_constructed && (depth == 32 || !is_well_formed(content, depth + 1)) {
+            return false;
+        }
+        der = rest;
+    }
+    true
 }
 
 /// A certificate, and what its extensions say.

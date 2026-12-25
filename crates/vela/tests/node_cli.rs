@@ -1221,6 +1221,38 @@ fn chains_of_certificates_are_checked_as_in_node() {
     fixture_agrees("tls_chains", include_str!("fixtures/tls_chains.txt"));
 }
 
+/// Sessions, tickets, protocols, certificates by name, clients' certificates, and data around the
+/// end, for both versions. The expected output is Node's.
+#[test]
+fn both_ends_of_tls_agree_as_in_node() {
+    fixture_agrees("tls_sessions", include_str!("fixtures/tls_sessions.txt"));
+}
+
+/// `NODE_EXTRA_CA_CERTS` adds to the certificates that are trusted by default, and only to those.
+#[test]
+fn extra_certificates_are_trusted() {
+    let folder = std::env::temp_dir().join(format!("vela-extra-ca-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let extra = folder.join("ca.pem");
+    let print = |extra: &std::path::Path| {
+        let what = "['extra', 'bundled'].map((type) => tls.getCACertificates(type).length > 0).join() + ' ' + \
+                    (tls.getCACertificates().length - tls.rootCertificates.length)";
+        let output = vela().args(["-p", what]).env("NODE_EXTRA_CA_CERTS", extra).output().unwrap();
+        (String::from_utf8_lossy(&output.stdout).trim().to_string(), String::from_utf8_lossy(&output.stderr).to_string())
+    };
+    let made = vela()
+        .args(["-e", "fs.writeFileSync(process.argv[1], require('./tests/fixtures/tls_chains.json').certs.root)"])
+        .arg(&extra)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    assert_eq!(print(&extra), ("true,true 1".to_string(), String::new()));
+    let (counted, warned) = print(&folder.join("missing.pem"));
+    assert_eq!(counted, "false,true 0");
+    assert!(warned.starts_with("Warning: Ignoring extra certs from"), "{warned}");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
 /// DSA keys and signatures, and RSA without padding. The expected output is Node's.
 #[test]
 fn dsa_is_nodes() {

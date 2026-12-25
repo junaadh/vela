@@ -750,9 +750,9 @@ fn parse_san_extension(extn_value: &[u8]) -> SanParseResult {
             0xA0 => {
                 entries.push(SanEntry::OtherName(parse_othername_value(gval)));
             }
-            _ => {
-                entries.push(SanEntry::Raw("othername:<unsupported>".to_string()));
-            }
+            0xA3 => entries.push(SanEntry::Raw("X400Name:<unsupported>".to_string())),
+            0xA5 => entries.push(SanEntry::Raw("EdiPartyName:<unsupported>".to_string())),
+            _ => return SanParseResult::Malformed,
         }
     }
     if entries.is_empty() {

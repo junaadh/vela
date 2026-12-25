@@ -6,17 +6,25 @@ import { Buffer } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import { codes } from 'node:internal/errors';
 import { getOptionValue } from 'node:internal/options';
+import { getSystemErrorMessage } from 'node:internal/util';
 import { validateArray, validateString } from 'node:internal/validators';
 import { isArrayBufferView } from 'node:internal/util/types';
 import { X509Certificate } from 'node:internal/crypto/x509';
 import { rootCertificates as hostRootCertificates } from 'vela:node/tls';
 
 const {
+  ArrayPrototypeJoin,
   ArrayPrototypePush,
   Error,
+  NumberPrototypeToString,
   ObjectFreeze,
+  RegExpPrototypeExec,
   SafeSet,
   StringPrototypeSplit,
+  StringPrototypePadStart,
+  StringPrototypeSlice,
+  StringPrototypeToUpperCase,
+  StringPrototypeTrimEnd,
 } = primordials;
 
 const {
@@ -30,24 +38,44 @@ const rootCertificates: readonly string[] = ObjectFreeze(hostRootCertificates())
 // Passed to the TLS host when setDefaultCACertificates([]) replaced the roots.
 // An empty ca string still means "use the built-in roots".
 const EMPTY_CA_STORE = 'vela-empty-ca-store';
+// The first line when others are trusted on top of the built-in roots.
+const BUNDLED_CA_STORE = 'vela-bundled-ca-store';
 
+const PEM_BEGIN = /^-----BEGIN (X509 |TRUSTED )?CERTIFICATE-----$/;
+const PEM_END = /^-----END (?:X509 |TRUSTED )?CERTIFICATE-----$/;
+
+/**
+ * Whether nothing follows the certificate. OpenSSL writes there what a trusted one is good for,
+ * which the host does not read: such a one is left out, rather than trusted for everything.
+ */
+function isOnlyCertificate(base64: string): boolean {
+  const der = Buffer.from(base64, 'base64');
+  if (der.length < 4) return false;
+  if (der[1] < 0x80) return der.length === 2 + der[1];
+  const width = der[1] & 0x7f;
+  return width > 0 && width <= 4 && der.length === 2 + width + der.readUIntBE(2, width);
+}
+
+/** The certificates in `text` under each of OpenSSL's names for one, all under the usual name. */
 function pemCertificates(text: string): string[] {
   const certs: string[] = [];
-  let current = '';
+  let body = '';
   let inside = false;
+  let trusted = false;
   const lines = StringPrototypeSplit(text, '\n');
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (line === '-----BEGIN CERTIFICATE-----') {
+    const line = StringPrototypeTrimEnd(lines[i]);
+    const begin = RegExpPrototypeExec(PEM_BEGIN, line);
+    if (begin !== null) {
       inside = true;
-      current = `${line}\n`;
+      trusted = begin[1] === 'TRUSTED ';
+      body = '';
+    } else if (inside && RegExpPrototypeExec(PEM_END, line) !== null) {
+      inside = false;
+      if (trusted && !isOnlyCertificate(body)) continue;
+      ArrayPrototypePush(certs, `-----BEGIN CERTIFICATE-----\n${body}-----END CERTIFICATE-----\n`);
     } else if (inside) {
-      current += `${line}\n`;
-      if (line === '-----END CERTIFICATE-----') {
-        certs.push(current);
-        current = '';
-        inside = false;
-      }
+      body += `${line}\n`;
     }
   }
   return certs;
@@ -75,7 +103,17 @@ function cacheExtraCACertificates(): readonly string[] {
     extraCACertificates = ObjectFreeze([]);
     return extraCACertificates;
   }
-  extraCACertificates = ObjectFreeze(pemCertificates(readFileSync(path, 'utf8')));
+  let text = '';
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (error) {
+    const { errno, code } = error as { errno?: number; code?: string };
+    const number = `80${StringPrototypePadStart(NumberPrototypeToString(-(errno ?? 0), 16), 6, '0')}`;
+    const reason = getSystemErrorMessage(errno ?? 0) ?? String(code);
+    process._rawDebug(`Warning: Ignoring extra certs from \`${path}\`, load failed: ` +
+      `error:${number}:system library::${StringPrototypeToUpperCase(reason[0])}${StringPrototypeSlice(reason, 1)}`);
+  }
+  extraCACertificates = ObjectFreeze(pemCertificates(text));
   return extraCACertificates;
 }
 
@@ -176,10 +214,13 @@ function setDefaultCACertificates(certs: unknown): void {
 }
 
 function defaultCaPem(): string {
-  if (!hasResetDefaultCACertificates) return '';
+  if (!hasResetDefaultCACertificates) {
+    const extra = cacheExtraCACertificates();
+    return extra.length === 0 ? '' : `${BUNDLED_CA_STORE}\n${ArrayPrototypeJoin(extra, '\n')}`;
+  }
   const certs = cacheDefaultCACertificates();
   if (certs.length === 0) return EMPTY_CA_STORE;
   return certs.join('\n');
 }
 
-export { EMPTY_CA_STORE, cacheDefaultCACertificates, defaultCaPem, getCACertificates, pemCertificates, rootCertificates, setDefaultCACertificates };
+export { BUNDLED_CA_STORE, EMPTY_CA_STORE, cacheDefaultCACertificates, defaultCaPem, getCACertificates, pemCertificates, rootCertificates, setDefaultCACertificates };

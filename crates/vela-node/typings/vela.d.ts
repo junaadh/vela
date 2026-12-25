@@ -958,21 +958,53 @@ declare module 'vela:node/llhttp' {
 }
 
 declare module 'vela:node/tls' {
-  export function connect(host: string, port: number, cfg: string[]): Promise<[number, string, string, number, string]>;
-  export function upgradeClient(netSocketId: number, cfg: string[]): Promise<[number, string, string, number, string]>;
-  export function upgradeServer(netSocketId: number, cfg: string[]): Promise<[number, string, string, number, string]>;
-  export function acceptHello(netSocketId: number): Promise<[number, string, string, number, string]>;
-  export function finishServer(acceptorId: number, cfg: string[]): Promise<[number, string, string, number, string]>;
-  export function abortAcceptor(acceptorId: number): void;
-  /** Shuts down a socket whose TLS handshake is still in `upgradeClient`. */
-  export function abortHandshake(netSocketId: number): void;
+  /** What a `SecureContext` has: its number, or 0 and what is wrong. */
+  export function createContext(settings: string[]): [id: number, message: string];
+  export function freeContext(id: number): void;
   export function isRevocationList(pem: string): boolean;
   export function parsePfx(data: Uint8Array, passphrase: string): [boolean, string, string, string, string, string];
-  export function read(id: number): Promise<[number, string, Uint8Array]>;
-  export function write(id: number, data: Uint8Array): Promise<[number, string]>;
-  export function shutdown(id: number): Promise<[number, string]>;
-  export function close(id: number): void;
   export function rootCertificates(): string[];
+  /** The number of a new session, or 0 and why there is none. */
+  export function openClient(
+    context: number,
+    servername: string,
+    alpn: Uint8Array,
+    session: Uint8Array,
+  ): [id: number, code: string, reason: string, message: string];
+  export function openServer(): number;
+  export function hello(id: number): [
+    servername: string, alpn: Uint8Array, sessionId: Uint8Array, hasTicket: boolean, wantsOCSP: boolean];
+  /** Answers a client's hello. `flags`: 1 asks for a certificate, 2 needs one, 4 tells of sessions. */
+  export function proceed(
+    id: number,
+    contexts: [own: number, identity: number, keys: number],
+    flags: number,
+    alpn: Uint8Array,
+    ocsp: Uint8Array,
+    session: Uint8Array,
+  ): void;
+  export function feed(id: number, data: Uint8Array): void;
+  /** Gives it what the event loop read last. */
+  export function feedRead(id: number): void;
+  export function next(id: number): number;
+  export function approve(id: number): void;
+  export function logKeys(id: number): void;
+  export function setMaxSendFragment(id: number, size: number): void;
+  export function write(id: number, data: Uint8Array): boolean;
+  export function closeNotify(id: number): void;
+  export function takeOutput(id: number): Uint8Array;
+  export function takeClear(id: number): Uint8Array;
+  export function takeKeylog(id: number): string[];
+  export function takeOcsp(id: number): Uint8Array;
+  export function takeTicket(id: number, keep: boolean): [id: Uint8Array, session: Uint8Array];
+  export function failure(id: number): [code: string, reason: string, message: string];
+  export function verifyPeer(id: number): [code: string, message: string];
+  export function negotiated(id: number): string[];
+  export function peerCertificates(id: number, complete: boolean): string[];
+  export function localCertificate(id: number): string;
+  export function sharedSigalgs(id: number): string[];
+  export function exportKeyingMaterial(id: number, length: number, label: string, context?: Uint8Array): Uint8Array;
+  export function closeSession(id: number): void;
 }
 
 declare module 'vela:node/processes' {

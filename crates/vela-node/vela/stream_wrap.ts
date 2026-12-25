@@ -399,7 +399,6 @@ abstract class LibuvStreamWrap implements StreamHandle {
   #made: NativeResource;
   #type: string;
   #refed = true;
-  #given = false;
   #receives: boolean;
   #onread: OnRead<StreamHandle> | undefined = undefined;
   #onclose: (() => void) | undefined = undefined;
@@ -590,19 +589,9 @@ abstract class LibuvStreamWrap implements StreamHandle {
     return this.#writes === null || this.#writes.length === 0 ? 0 : queued(this.#id);
   }
 
-  /** The host's number for it, 0 once it is closed or given away. */
+  /** The host's number for it, 0 once it is closed. */
   static idOf(wrap: LibuvStreamWrap): number {
     return wrap.#id;
-  }
-
-  /** Its descriptor goes to someone else, who has the id: the handle is no more. */
-  static giveAway(wrap: LibuvStreamWrap): number {
-    const id = wrap.#id;
-    if (id === 0) return 0;
-    wraps[id & kSlots] = undefined;
-    wrap.#id = 0;
-    wrap.#given = true;
-    return id;
   }
 
   /** `req` waits for a connection that `err` says began. */
@@ -619,13 +608,10 @@ abstract class LibuvStreamWrap implements StreamHandle {
   }
 
   readStart(): number {
-    // Who has the descriptor reads.
-    if (this.#given) return 0;
     return readStart(this.#id, this.#userBuffer !== null);
   }
 
   readStop(): number {
-    if (this.#given) return 0;
     return readStop(this.#id);
   }
 
@@ -725,14 +711,7 @@ abstract class LibuvStreamWrap implements StreamHandle {
   /** Closes it, or gives an error and leaves it. */
   protected endStream(callback: (() => void) | undefined, reset: boolean): number {
     const id = this.#id;
-    if (id === 0) {
-      // Closed already, or its descriptor was given away: then only the callback is left.
-      if (this.#given) {
-        this.#given = false;
-        if (callback !== undefined) setImmediate(callback);
-      }
-      return 0;
-    }
+    if (id === 0) return 0;
     const err = closeStream(id, reset);
     if (err !== 0) return err;
     wraps[id & kSlots] = undefined;

@@ -45,7 +45,8 @@ function toV(which: string, v: unknown, def: string): number {
 }
 
 class SecureContextClass {
-  context: NativeSecureContext;
+  /** Nothing once the one connection it was for is gone. */
+  context: NativeSecureContext | null;
   declare singleUse?: boolean;
 
   constructor(secureProtocol?: string, secureOptions?: number, minVersion?: unknown, maxVersion?: unknown) {
@@ -61,12 +62,12 @@ class SecureContextClass {
     const minV = toV('minimum', minVersion, tls.DEFAULT_MIN_VERSION);
     const maxV = toV('maximum', maxVersion, tls.DEFAULT_MAX_VERSION);
 
-    this.context = new NativeSecureContext();
-    this.context.init(secureProtocol, minV, maxV);
+    const context = this.context = new NativeSecureContext();
+    context.init(secureProtocol, minV, maxV);
 
     if (secureOptions) {
       validateInteger(secureOptions, 'secureOptions');
-      this.context.setOptions(secureOptions);
+      context.setOptions(secureOptions);
     }
   }
 }
@@ -94,7 +95,7 @@ function createSecureContext(given?: object): SecureContextClass {
 
   const c = new SecureContextClass(secureProtocol as string | undefined, secureOptions, minVersion, maxVersion);
 
-  configSecureContext(c.context, options, tls);
+  configSecureContext(c.context!, options, tls);
 
   // A single-use context belongs to exactly one connection.
   if (singleUse) {

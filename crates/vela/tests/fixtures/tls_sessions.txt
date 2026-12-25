@@ -1,0 +1,49 @@
+TLSv1.2 first hello TLSv1.2 false true
+TLSv1.2 second hello TLSv1.2 true true undefined
+TLSv1.2 without hello false
+TLSv1.2 other keys false
+TLSv1.2 same keys true 48
+TLSv1.3 first hello TLSv1.3 false true
+TLSv1.3 second hello TLSv1.3 true true undefined
+TLSv1.3 without hello false
+TLSv1.3 other keys false
+TLSv1.3 same keys true 48
+TLSv1.2 kept true true false
+TLSv1.2 kept true
+TLSv1.2 forgotten false
+TLSv1.3 kept true true false
+TLSv1.3 kept false
+TLSv1.3 forgotten false
+order secureConnection,newSession 32,newSession 32
+alpn http/1.1,h2 h2 h2 
+alpn http/1.1 http/1.1 http/1.1 
+alpn undefined false false 
+alpn none  undefined refused
+alpn ERR_SSL_NO_APPLICATION_PROTOCOL
+ALPNCallback b 
+ALPNCallback  refused
+ALPNCallback  refused
+ALPNCallback name.test,a,b name.test,a,b name.test,a,b ERR_SSL_NO_APPLICATION_PROTOCOL,ERR_TLS_ALPN_CALLBACK_INVALID_RESULT
+name a.one.test a.one.test leafServer
+name A.ONE.TEST A.ONE.TEST leafServer
+name a.b.one.test a.b.one.test leaf
+name two.test two.test leafServer
+name three.test three.test leaf
+name  false leaf
+SNICallback ECONNRESET not here
+client TLSv1.2 leaf good
+client TLSv1.2 none "" 1 ERR_SSL_PEER_DID_NOT_RETURN_A_CERTIFICATE
+client TLSv1.2 stranger "" 1 ECONNRESET
+client TLSv1.3 leaf good
+client TLSv1.3 none "" 1 ERR_SSL_PEER_DID_NOT_RETURN_A_CERTIFICATE
+client TLSv1.3 stranger "" 1 ECONNRESET
+certificates TLSv1.2 false leaf leafClient true,leafClient,int
+certificates TLSv1.2 true undefined leafClient true,leafClient,
+certificates TLSv1.3 false leaf leafClient true,leafClient,int
+certificates TLSv1.3 true undefined leafClient true,leafClient,
+data TLSv1.2 true
+data TLSv1.2 HALF OPEN
+data TLSv1.3 true
+data TLSv1.3 HALF OPEN
+version ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION ERR_SSL_UNSUPPORTED_PROTOCOL
+not tls ERR_SSL_HTTP_REQUEST
