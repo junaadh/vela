@@ -7,6 +7,8 @@ const path = require('node:path');
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fs-watch-')));
 process.chdir(root);
 fs.mkdirSync('d/sub', { recursive: true });
+// Nothing is written there: macOS also tells a watch of what happened just before it.
+fs.mkdirSync('quiet');
 fs.writeFileSync('f', 'one');
 
 function fails(fn) {
@@ -68,7 +70,7 @@ async function main() {
   const abort = new AbortController();
   setTimeout(() => abort.abort(), 30);
   try {
-    for await (const event of fs.promises.watch('d/sub', { signal: abort.signal })) console.log(typeof event.eventType);
+    for await (const event of fs.promises.watch('quiet', { signal: abort.signal })) console.log(typeof event.eventType);
   } catch (e) {
     console.log(e.name, e.code);
   }
