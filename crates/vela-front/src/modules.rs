@@ -315,6 +315,8 @@ pub(crate) enum Found {
     Code(PathBuf),
     /// Only a declaration file: types, nothing to run.
     Types(PathBuf),
+    /// Node's built-in with this name, which a package's `imports` can stand for.
+    Builtin(String),
 }
 
 /// TypeScript resolves an exact mapping first, then the wildcard with
@@ -382,15 +384,8 @@ pub(crate) fn resolve_import(dir: &Path, specifier: &str, guesses: bool) -> std:
         .and_then(url_of)
         .and_then(|from| from.join(specifier).ok())
         .ok_or_else(|| missing(specifier))?;
-    let encoded = url.path().to_ascii_lowercase();
-    if encoded.contains("%2f") || encoded.contains("%5c") {
-        return Err(Problem {
-            type_error: true,
-            ..Problem::new(
-                "ERR_INVALID_MODULE_SPECIFIER",
-                format!("Invalid module \"{}\" must not include encoded \"/\" or \"\\\" characters", url.path()),
-            )
-        });
+    if encodes_separator(url.path()) {
+        return Err(encoded_separator(url.path()));
     }
     let target = file_path(&url).ok_or_else(|| missing(specifier))?;
     let shown = target.display().to_string();
@@ -416,6 +411,30 @@ pub(crate) fn resolve_import(dir: &Path, specifier: &str, guesses: bool) -> std:
     };
     problem.url = Some(url.into());
     Err(problem)
+}
+
+fn encodes_separator(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    path.contains("%2f") || path.contains("%5c")
+}
+
+fn encoded_separator(module: &str) -> Problem {
+    let message = format!("Invalid module \"{module}\" must not include encoded \"/\" or \"\\\" characters");
+    Problem { type_error: true, ..Problem::new("ERR_INVALID_MODULE_SPECIFIER", message) }
+}
+
+/// The file in `dir` that `target` of its `package.json` names: a URL, as in Node, so `%20` is a
+/// space. `require` names the file by its URL when it refuses one.
+pub(crate) fn package_target(dir: &Path, target: &str, require: bool) -> std::result::Result<PathBuf, Problem> {
+    if !target.contains('%') {
+        return Ok(dir.join(target));
+    }
+    if encodes_separator(target) {
+        let path = dir.join(target);
+        return Err(encoded_separator(&format!("{}{}", if require { "file://" } else { "" }, path.display())));
+    }
+    let decoded = url::Url::parse(&format!("file:///{target}")).ok().and_then(|url| file_path(&url));
+    Ok(dir.join(decoded.as_ref().and_then(|path| path.strip_prefix("/").ok()).unwrap_or(Path::new(target))))
 }
 
 /// Whether imports in the file at `path` may leave out extensions: TypeScript's, whose
@@ -2447,13 +2466,15 @@ pub(crate) fn is_data(path: &Path) -> bool {
     scheme.is_some_and(|scheme| scheme.len() > 1 && scheme.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"+-.".contains(&byte)))
 }
 
-/// The code in `specifier` when it is a `data:text/javascript` URL.
-pub(crate) fn data_module(specifier: &str) -> Option<String> {
+/// The text in `specifier` when it is a `data:` URL of JavaScript or JSON, and whether it is JSON.
+pub(crate) fn data_module(specifier: &str) -> Option<(String, bool)> {
     let (head, body) = specifier.strip_prefix("data:")?.split_once(',')?;
     let mut parts = head.split(';').map(str::trim);
-    if !matches!(parts.next()?.to_ascii_lowercase().as_str(), "text/javascript" | "application/javascript") {
-        return None;
-    }
+    let json = match parts.next()?.to_ascii_lowercase().as_str() {
+        "text/javascript" | "application/javascript" => false,
+        "application/json" => true,
+        _ => return None,
+    };
     let mut bytes = Vec::with_capacity(body.len());
     let mut rest = body.split('#').next()?.as_bytes();
     while let [first, tail @ ..] = rest {
@@ -2471,7 +2492,19 @@ pub(crate) fn data_module(specifier: &str) -> Option<String> {
     if parts.any(|part| part.eq_ignore_ascii_case("base64")) {
         bytes = base64(&bytes)?;
     }
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    Some((String::from_utf8_lossy(&bytes).into_owned(), json))
+}
+
+pub(crate) fn needs_json(url: &str) -> String {
+    format!("Module \"{url}\" needs an import attribute of \"type: json\"")
+}
+
+pub(crate) fn is_not_json(url: &str) -> String {
+    format!("Module \"{url}\" is not of type \"json\"")
+}
+
+pub(crate) fn unsupported_type(kind: &str, url: &str) -> String {
+    format!("Import attribute \"type\" with value \"{kind}\" is not supported in {url}")
 }
 
 /// Decodes base64, either alphabet, padding and white space left out.

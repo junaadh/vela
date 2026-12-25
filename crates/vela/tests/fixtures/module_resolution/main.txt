@@ -1,0 +1,63 @@
+require pk/space space undefined
+import pk/space [ 'default', 'module.exports' ] space
+require pk/sub/one one undefined
+import pk/sub/one [ 'default', 'module.exports' ] one
+require pk/enc TypeError ERR_INVALID_MODULE_SPECIFIER Invalid module "file://./node_modules/pk/a%2fb.js" must not include encoded "/" or "\" characters [ 'code' ]
+import pk/enc TypeError ERR_INVALID_MODULE_SPECIFIER Invalid module "./node_modules/pk/a%2fb.js" must not include encoded "/" or "\" characters imported from ./main.cjs [ 'code' ]
+require pk/dir/one.js Error ERR_PACKAGE_PATH_NOT_EXPORTED Package subpath './dir/one.js' is not defined by "exports" in ./node_modules/pk/package.json [ 'code' ]
+import pk/dir/one.js Error ERR_PACKAGE_PATH_NOT_EXPORTED Package subpath './dir/one.js' is not defined by "exports" in ./node_modules/pk/package.json imported from ./main.cjs [ 'code' ]
+require pk/esc Error ERR_INVALID_PACKAGE_TARGET Invalid "exports" target "./lib/../../x.js" defined for './esc' in the package config ./node_modules/pk/package.json [ 'code' ]
+import pk/esc Error ERR_INVALID_PACKAGE_TARGET Invalid "exports" target "./lib/../../x.js" defined for './esc' in the package config ./node_modules/pk/package.json imported from ./main.cjs [ 'code' ]
+require pk/sub/%6fne one undefined
+import pk/sub/%6fne [ 'default', 'module.exports' ] one
+require pk/sub/..%2fx TypeError ERR_INVALID_MODULE_SPECIFIER Invalid module "file://./node_modules/pk/lib/..%2fx.js" must not include encoded "/" or "\" characters [ 'code' ]
+import pk/sub/..%2fx TypeError ERR_INVALID_MODULE_SPECIFIER Invalid module "./node_modules/pk/lib/..%2fx.js" must not include encoded "/" or "\" characters imported from ./main.cjs [ 'code' ]
+require #cjs space undefined
+import #cjs [ 'default', 'module.exports' ] space
+require #pkg/one one undefined
+import #pkg/one [ 'default', 'module.exports' ] one
+require #own space undefined
+import #own [ 'default', 'module.exports' ] space
+require #cond one undefined
+import #cond [ 'default' ] i
+require #none TypeError ERR_PACKAGE_IMPORT_NOT_DEFINED Package import specifier "#none" is not defined in package ./node_modules/pk/package.json imported from ./node_modules/pk/ask.cjs [ 'code' ]
+import #none TypeError ERR_PACKAGE_IMPORT_NOT_DEFINED Package import specifier "#none" is not defined in package ./node_modules/pk/package.json imported from ./node_modules/pk/ask.cjs [ 'code' ]
+require # TypeError ERR_INVALID_MODULE_SPECIFIER Invalid module "#" is not a valid internal imports specifier name imported from ./node_modules/pk/ask.cjs [ 'code' ]
+import # TypeError ERR_INVALID_MODULE_SPECIFIER Invalid module "#" is not a valid internal imports specifier name imported from ./node_modules/pk/ask.cjs [ 'code' ]
+require #/x TypeError ERR_PACKAGE_IMPORT_NOT_DEFINED Package import specifier "#/x" is not defined in package ./node_modules/pk/package.json imported from ./node_modules/pk/ask.cjs [ 'code' ]
+import #/x TypeError ERR_PACKAGE_IMPORT_NOT_DEFINED Package import specifier "#/x" is not defined in package ./node_modules/pk/package.json imported from ./node_modules/pk/ask.cjs [ 'code' ]
+import #ext [ 'Dir', 'Dirent', 'FileReadStream' ] [ 'appendFile', 'appendFileSync', 'access' ]
+literal #ext [ 'Dir', 'Dirent', 'FileReadStream' ] [ 'appendFile', 'appendFileSync', 'access' ]
+[ 'space', 'space', 'one' ]
+not there Error ERR_MODULE_NOT_FOUND Cannot find module 'late.mjs' imported from ./main.cjs [ 'code', 'url' ]
+there [ 'default' ] 1
+changed [ 'default' ] 1
+another query [ 'default' ] 2
+gone [ 'default' ] 1
+data:text/javascript,export default 5 [ 'default' ] 5
+data:text/javascript;base64,ZXhwb3J0IGRlZmF1bHQgNg== [ 'default' ] 6
+data:text/javascript;charset=UTF-8,export default import.meta.url [ 'default' ] data:text/javascript;charset=UTF-8,export default import.meta.url
+data:application/json,{"a":1} TypeError ERR_IMPORT_ATTRIBUTE_MISSING Module "data:application/json,{"a":1}" needs an import attribute of "type: json" [ 'code' ]
+data:text/plain,x RangeError ERR_UNKNOWN_MODULE_FORMAT Unknown module format: text/plain for URL data:text/plain,x [ 'code' ]
+data:text/javascript,export default ( SyntaxError undefined Unexpected end of input []
+data:text/javascript,import fs from "fs"; export default typeof fs.readFileSync [ 'default' ] function
+data:nope TypeError ERR_INVALID_URL Invalid URL [ 'code', 'input' ]
+data:text/javascript,throw 1 undefined undefined 1 []
+http://x/y Error ERR_UNSUPPORTED_ESM_URL_SCHEME Only URLs with a scheme in: file and data are supported by the default ESM loader. Received protocol 'http:' [ 'code' ]
+foo:bar Error ERR_UNSUPPORTED_ESM_URL_SCHEME Only URLs with a scheme in: file, data, and node are supported by the default ESM loader. Received protocol 'foo:' [ 'code' ]
+file from data [ 'default' ] a file
+data json [ 'default' ] [ 'a' ]
+bad data json SyntaxError undefined data:application/json,{"a": Expected ':' after property name in JSON at position 4 (line 1 column 5) []
+true true
+json without TypeError ERR_IMPORT_ATTRIBUTE_MISSING Module "file://./j.json" needs an import attribute of "type: json" [ 'code' ]
+json as css TypeError ERR_IMPORT_ATTRIBUTE_UNSUPPORTED Import attribute "type" with value "css" is not supported in file://./j.json [ 'code' ]
+code as json TypeError ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE Module "file://./main.cjs" is not of type "json" [ 'code' ]
+unknown attribute TypeError ERR_IMPORT_ATTRIBUTE_UNSUPPORTED Import attribute "a" with value "b" is not supported in file://./j.json [ 'code' ]
+static [ 'default' ] [ '0', '1', '2' ]
+folder Error ERR_UNSUPPORTED_DIR_IMPORT Directory import './node_modules' is not supported resolving ES modules imported from ./main.cjs [ 'code', 'url' ]
+text TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for ./t.txt [ 'code' ]
+noext runs function
+no extension [ 'default', 'module.exports' ] []
+no built-in Error ERR_UNKNOWN_BUILTIN_MODULE No such built-in module: node:nope [ 'code' ]
+no package Error ERR_MODULE_NOT_FOUND Cannot find package 'nopkg' imported from ./main.cjs [ 'code' ]
+no file Error ERR_MODULE_NOT_FOUND Cannot find module './main' imported from ./main.cjs [ 'code', 'url' ]

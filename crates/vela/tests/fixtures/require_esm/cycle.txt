@@ -2,3 +2,16 @@ a.mjs 1  Error: Cannot require() ES Module ./a.mjs in a cycle. (from ./b.cjs) A 
 b.cjs 1  Error: Cannot import CommonJS Module ./b.cjs in a cycle. (from ./a.mjs) true
 requires_a.cjs 1  Error: Cannot require() ES Module ./a.mjs in a cycle. (from ./requires_a.cjs) true
 requires_b.cjs 1  Error: Cannot import CommonJS Module ./b.cjs in a cycle. (from ./a.mjs) true
+three_a.mjs 1  Error: Cannot import Module ./three_a.mjs in a cycle. (from ./three_c.mjs) true
+three_b.cjs 1  Error: Cannot import CommonJS Module ./three_b.cjs in a cycle. (from ./three_a.mjs) true
+three_c.mjs 1  Error: Cannot require() ES Module ./three_c.mjs in a cycle. (from ./three_b.cjs) A cycle involving require(esm) is not allowed to maintain invariants mandated by the ECMAScript specification. Try making at least part of the dependency in the graph lazily loaded. true
+linked_b.cjs 1  Error: Cannot import CommonJS Module ./linked_b.cjs in a cycle. (from ./linked_c.mjs) true
+linked_c.mjs 1  Error: Cannot require() ES Module ./linked_c.mjs in a cycle. (from ./linked_b.cjs) A cycle involving require(esm) is not allowed to maintain invariants mandated by the ECMAScript specification. Try making at least part of the dependency in the graph lazily loaded. true
+asks_importer.mjs 1 asks
+ Error: Cannot require() ES Module ./asks_importer.mjs in a cycle. (from ./asks.mjs) A cycle involving require(esm) is not allowed to maintain invariants mandated by the ECMAScript specification. Try making at least part of the dependency in the graph lazily loaded. true
+asks.mjs 1 asks
+ Error: Cannot import Module ./asks.mjs in a cycle. (from ./asks_importer.mjs) true
+imports_asks.cjs 0 asks
+Cannot require() ES Module ./asks_importer.mjs in a cycle. (from ./asks.mjs) A cycle involving require(esm) is not allowed to maintain invariants mandated by the ECMAScript specification. Try making at least part of the dependency in the graph lazily loaded.
+true
+ undefined false

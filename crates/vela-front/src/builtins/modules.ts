@@ -32,6 +32,8 @@ let explainFailure: ExplainFailure | undefined;
 // has failed when one throws. For the modules that run their own imports (the compiler's
 // `guard_evaluation`).
 let begunModule = "";
+// Those begun before it that wait for what they `require`.
+const outerModules: string[] = [];
 const importingModules: string[] = [];
 const enterModule = (url: string): void => {
   importingModules.push(url);
@@ -42,6 +44,7 @@ const beginModule = (url: string): void => {
     importingModules.pop();
   }
 };
+const moduleEvaluating = (url: string): boolean => begunModule === url || importingModules.includes(url) || outerModules.includes(url);
 // One that failed fails so again, whoever asks.
 const checkModule = (url: string): void => {
   if (failedModules[url] !== undefined) {
@@ -51,6 +54,7 @@ const checkModule = (url: string): void => {
 const runGuarded = (init: Callable): unknown => {
   const depth = importingModules.length;
   const outer = begunModule;
+  outerModules.push(outer);
   begunModule = "";
   try {
     return init();
@@ -63,6 +67,7 @@ const runGuarded = (init: Callable): unknown => {
     }
     throw error;
   } finally {
+    outerModules.pop();
     begunModule = outer;
   }
 };
@@ -417,12 +422,16 @@ const moduleJob = (
 };
 
 // `require` runs these ES modules, the last of them the one asked for: what `run` gives.
-// `cycle` throws when that one waits for its own imports.
-const runRequired = (urls: string[], run: Callable, cycle: Callable): unknown => {
+// `cycle` throws, for when that one is still running; `link` checks what it imports, unless
+// that was linked before.
+const runRequired = (urls: string[], run: Callable, cycle: Callable, link: Callable): unknown => {
   const main = urls[urls.length - 1];
   checkModule(main);
-  if (importingModules.includes(main)) {
+  if (moduleEvaluating(main)) {
     cycle();
+  }
+  if (linkedModules[main] === undefined) {
+    link();
   }
   const marked: string[] = [];
   for (const url of urls) {
@@ -500,7 +509,10 @@ const runModule = async (job: ModuleJob): Promise<void> => {
         throw error;
       }
     }
-    evaluation = evaluateModules(inits, awaits, dependencies, urls, false);
+    // Without a top-level await the module runs what it imports itself, and waits for it.
+    evaluation = awaits.includes(true)
+      ? evaluateModules(inits, awaits, dependencies, urls, false)
+      : evaluateModules([inits[inits.length - 1]], [false], [[]], [url], false);
     evaluations[url] = evaluation;
   }
   try {
@@ -628,7 +640,7 @@ const dynamicImportComputed = (specifier: unknown, options: unknown, parent: str
     if (typeof resolve !== "function" || typeof evaluate !== "function") {
       throw new Error("import('" + name + "'): this host loads modules before the program runs");
     }
-    const url = resolve(name, parent, type) as string;
+    const url = resolve(name, parent, type, attributes) as string;
     const given = type === "" ? "" : ", { with: { type: 'json' } }";
     return moduleJobs[url] ?? evaluate("import(" + JSON.stringify(url) + given + ")", "<import>.mjs") as ModuleJob;
   });

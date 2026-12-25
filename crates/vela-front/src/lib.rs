@@ -89,11 +89,23 @@ pub fn resolve_import(
                 let message = format!("'{specifier}' has only type declarations ({}): nothing to import at run time", path.display());
                 return refused("ERR_MODULE_NOT_FOUND", message);
             }
+            (modules::Found::Builtin(name), _) => return Ok(name),
         }
     } else if specifier.is_empty() {
         return refused("ERR_MODULE_NOT_FOUND", format!("Cannot find package '' imported from {filename}"));
-    } else if modules::data_module(specifier).is_some() {
-        return Ok(specifier.into());
+    } else if specifier.starts_with("data:") {
+        let Some(kind) = kind else { return Ok(specifier.into()) };
+        let mime = specifier["data:".len()..].split_once(',').map(|(head, _)| head.split(';').next().unwrap_or_default().trim());
+        return match (modules::data_module(specifier), kind) {
+            (Some((_, false)), None) | (Some((_, true)), Some("json")) => Ok(specifier.into()),
+            (Some((_, true)), None) => refused("ERR_IMPORT_ATTRIBUTE_MISSING", modules::needs_json(specifier)),
+            (Some(_), Some("json")) => refused("ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE", modules::is_not_json(specifier)),
+            (Some(_), Some(other)) => refused("ERR_IMPORT_ATTRIBUTE_UNSUPPORTED", modules::unsupported_type(other, specifier)),
+            (None, _) => match mime {
+                Some(mime) => Err(ImportProblem { code: "ERR_UNKNOWN_MODULE_FORMAT", message: mime.into(), url: Some(specifier.into()) }),
+                None => refused("ERR_INVALID_URL", "Invalid URL".into()),
+            },
+        };
     } else if let Ok(url) = url::Url::parse(specifier) {
         let known = if matches!(url.scheme(), "http" | "https") { "file and data are" } else { "file, data, and node are" };
         let message = format!("Only URLs with a scheme in: {known} supported by the default ESM loader. Received protocol '{}:'", url.scheme());
@@ -102,7 +114,8 @@ pub fn resolve_import(
         let own = packages::conditions(packages::Mode::Import, true, loader);
         let found = packages::resolve(files, specifier, dir, packages::Mode::Import, asked.unwrap_or(&own), loader.preserve_symlinks, false);
         match found.map_err(failed)? {
-            Some(path) => (path, String::new()),
+            Some(modules::Found::Code(path) | modules::Found::Types(path)) => (path, String::new()),
+            Some(modules::Found::Builtin(name)) => return Ok(format!("node:{}", name.strip_prefix("node:").unwrap_or(&name))),
             None => {
                 let message = format!("Cannot find package '{}' imported from {filename}", packages::package_name(specifier));
                 return refused("ERR_MODULE_NOT_FOUND", message);
@@ -121,16 +134,14 @@ pub fn resolve_import(
     };
     match kind {
         Some("json") if !json => {
-            refused("ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE", format!("Module \"{url}\" is not of type \"json\""))
+            refused("ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE", modules::is_not_json(&url))
         }
         None if json => {
-            let message = format!("Module \"{url}\" needs an import attribute of \"type: json\"");
-            refused("ERR_IMPORT_ATTRIBUTE_MISSING", message)
+            refused("ERR_IMPORT_ATTRIBUTE_MISSING", modules::needs_json(&url))
         }
         None | Some("json") => Ok(url),
         Some(other) => {
-            let message = format!("Import attribute \"type\" with value \"{other}\" is not supported in {url}");
-            refused("ERR_IMPORT_ATTRIBUTE_UNSUPPORTED", message)
+            refused("ERR_IMPORT_ATTRIBUTE_UNSUPPORTED", modules::unsupported_type(other, &url))
         }
     }
 }
@@ -177,7 +188,9 @@ pub fn resolve_require(
             let own = packages::conditions(packages::Mode::Require, true, loader);
             let found = packages::resolve(files, specifier, dir, packages::Mode::Require, asked.unwrap_or(&own), loader.preserve_symlinks, false);
             match found {
-                Ok(Some(path)) => path,
+                Ok(Some(modules::Found::Code(path) | modules::Found::Types(path))) => path,
+                // The loader knows it by its name.
+                Ok(Some(modules::Found::Builtin(name))) => return Ok(Some(format!("node:{}", name.strip_prefix("node:").unwrap_or(&name)))),
                 Ok(None) => return Ok(None),
                 Err(problem) => {
                     let message = problem.text(packages::Mode::Require, Path::new(from.unwrap_or(parent_dir)));
@@ -1460,6 +1473,19 @@ fn rename_host_value(statements: &mut [ast::Stmt], global: &str, callee: &str) {
     }
 }
 
+/// JSON that a module is to be: an error before anything runs, as in Node.
+fn check_json(name: &str, text: &str) -> Result<()> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    match vela_ir::json::error(&text.encode_utf16().collect::<Vec<_>>()) {
+        None => Ok(()),
+        Some(why) => Err(Box::new(CompileError {
+            source: name.into(),
+            message: format!("SyntaxError: {name}: {why}"),
+            ..Default::default()
+        })),
+    }
+}
+
 /// The URL of built-in module `name`, with or without `node:`; that of what it is when
 /// `name` is a facade's.
 fn builtin_url(name: &str) -> String {
@@ -1766,6 +1792,7 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%module_enter", "enterModule"),
     ("%module_begin", "beginModule"),
     ("%module_check", "checkModule"),
+    ("%module_evaluating", "moduleEvaluating"),
     ("%dynamic_import_computed", "dynamicImportComputed"),
     ("%dynamic_import_asked", "dynamicImportAsked"),
     ("%make_import_meta", "makeImportMeta"),
@@ -2929,13 +2956,45 @@ impl Compiler<'_> {
         }
     }
 
-    /// The module a `data:` URL holds, whose code is `text`.
-    fn load_data(&mut self, url: &str, text: String) -> Result<usize> {
+    /// The `data:` URL that unit `index` imports.
+    fn data(&mut self, index: usize, url: &str, span: Span) -> Result<Dependency> {
+        let unit = &self.units[index];
+        let wants_json = unit.json.contains(url);
+        let found = modules::data_module(url);
+        let refused = match &found {
+            Some((_, json)) if *json == wants_json => None,
+            // `import()` of it is refused, when it runs.
+            _ if unit.dynamic_only.contains(url) => return Ok(Dependency::Missing),
+            Some((_, true)) => Some(("ERR_IMPORT_ATTRIBUTE_MISSING", modules::needs_json(url), true)),
+            Some((_, false)) => Some(("ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE", modules::is_not_json(url), true)),
+            None => match url["data:".len()..].split_once(',') {
+                Some((head, _)) => {
+                    let mime = head.split(';').next().unwrap_or_default().trim();
+                    Some(("ERR_UNKNOWN_MODULE_FORMAT", format!("Unknown module format: {mime} for URL {url}"), false))
+                }
+                None => Some(("ERR_INVALID_URL", "Invalid URL".into(), true)),
+            },
+        };
+        if let Some((code, message, type_error)) = refused {
+            let mut error = unit.source.error(Some(span), format!("{message} [{code}]"));
+            error.thrown = Some(Thrown { code: Some(code), message, type_error, range: None });
+            return Err(error);
+        }
+        let (text, json) = found.unwrap_or_default();
+        Ok(Dependency::Module(self.load_data(url, text, json)?))
+    }
+
+    /// The module a `data:` URL holds: its code, or JSON.
+    fn load_data(&mut self, url: &str, text: String, json: bool) -> Result<usize> {
         let key = (PathBuf::from(url), String::new());
         if let Some(index) = self.by_path.get(&key).copied().or_else(|| self.link_loaded(&key)) {
             return Ok(index);
         }
-        let mut source = self.sources.parse(Path::new("<data>.mjs"), text.into(), None, true)?;
+        if json {
+            check_json(url, &text)?;
+        }
+        let name = if json { "<data>.json" } else { "<data>.mjs" };
+        let mut source = self.sources.parse(Path::new(name), text.into(), None, true)?;
         source.name = url.into();
         self.add(Some(key), source, None)
     }
@@ -3342,11 +3401,20 @@ impl Compiler<'_> {
                     message: specifier.clone(),
                     type_error: false,
                 }
-            } else if let Some(text) = modules::data_module(&specifier) {
-                Dependency::Module(self.load_data(&specifier, text)?)
+            } else if specifier.starts_with("data:") {
+                self.data(index, &specifier, span)?
             } else if relative {
                 let unit = &self.units[index];
-                let Some(base) = unit.base.clone() else {
+                let from = unit.path.as_ref().map(|path| path.display().to_string());
+                if let Some(from) = from.filter(|from| from.starts_with("data:") && !specifier.starts_with("file:")) {
+                    let message = format!("Failed to resolve module specifier \"{specifier}\" from \"{from}\": Invalid relative URL or base scheme is not hierarchical.");
+                    let mut error = unit.source.error(Some(span), format!("{message} [ERR_UNSUPPORTED_RESOLVE_REQUEST]"));
+                    error.thrown = Some(Thrown { code: Some("ERR_UNSUPPORTED_RESOLVE_REQUEST"), message, type_error: true, range: None });
+                    return Err(error);
+                }
+                // A `file:` URL needs no folder to start from.
+                let root = specifier.starts_with("file:").then(|| PathBuf::from("/"));
+                let Some(base) = unit.base.clone().or(root) else {
                     return Err(unit.source.error(Some(span), "relative imports require compile_file"));
                 };
                 let mut problem = None;
@@ -3361,6 +3429,7 @@ impl Compiler<'_> {
                 match found {
                     Some((modules::Found::Code(path), query)) => self.load_found(index, &specifier, span, &path, &query)?,
                     Some((modules::Found::Types(path), _)) => Dependency::Types(path),
+                    Some((modules::Found::Builtin(name), _)) => Dependency::Host(name),
                     // `require` of what is not there: `MODULE_NOT_FOUND` when it runs.
                     None if unit.lazy.contains(&specifier) => Dependency::Missing,
                     None => {
@@ -3530,6 +3599,13 @@ impl Compiler<'_> {
         match self.sources.resolve(unit, specifier, mode, self.loader, self.target.require_module()) {
             Ok(Some(modules::Found::Code(path))) => self.load_found(index, specifier, span, &path, ""),
             Ok(Some(modules::Found::Types(path))) => Ok(Dependency::Types(path)),
+            Ok(Some(modules::Found::Builtin(builtin))) => match self.builtin_source(index, &builtin) {
+                Some(name) => {
+                    let name = self.builtin_facade(index, specifier, &name)?.unwrap_or(name);
+                    Ok(Dependency::Module(self.host_source(&name)?))
+                }
+                None => Ok(Dependency::Host(builtin)),
+            },
             Ok(None) if lazy && !self.is_host(specifier) => Ok(Dependency::Missing),
             Ok(None) if self.loader.hosts.as_ref().is_some_and(|hosts| !hosts.iter().any(|host| host == specifier)) => {
                 let name = packages::package_name(specifier);
@@ -3592,14 +3668,7 @@ impl Compiler<'_> {
             // The module `require` makes of it too, so both see one object; a file that
             // is not JSON is an error before anything runs, as in Node.
             Some("json") if wants_json => {
-                let content = crate::files::read_to_string(path).unwrap_or_default();
-                if let Some(why) = vela_ir::json::error(&content.strip_prefix('\u{feff}').unwrap_or(&content).encode_utf16().collect::<Vec<_>>()) {
-                    return Err(Box::new(CompileError {
-                        source: path.display().to_string(),
-                        message: format!("SyntaxError: {}: {why}", path.display()),
-                        ..Default::default()
-                    }));
-                }
+                check_json(&path.display().to_string(), &crate::files::read_to_string(path).unwrap_or_default())?;
                 Ok(Dependency::Module(self.load(path, query)?))
             }
             // Node imports JSON only with `with { type: "json" }`.
@@ -4071,35 +4140,57 @@ impl Compiler<'_> {
     }
 
     /// Runs ES module `dependency` and what it imports for `require`, which gives `run`.
-    fn run_required(&self, dependency: usize, run: &str, cycle: &str) -> String {
+    /// `linked`: see [`Self::imports_check`].
+    fn run_required(&self, dependency: usize, run: &str, cycle: &str, linked: bool) -> String {
         let (order, _) = self.import_order(dependency);
         let modules = order.into_iter().filter(|&module| self.units[module].host.is_none());
         let urls: Vec<String> = modules.map(|module| modules::quote(&self.import_url(module))).collect();
-        format!("$$vela_run_required([{}], () => {{ {run} }}, () => {{ {cycle} }})", urls.join(", "))
+        let link = self.imports_check(dependency, linked);
+        format!("$$vela_run_required([{}], () => {{ {run} }}, () => {{ {cycle} }}, () => {{ {link} }})", urls.join(", "))
     }
 
-    /// The check that no CommonJS file the ES modules under `dependency` import is still
-    /// loading: each as its file, the specifier and the importing file. `linked`: only those in
-    /// a cycle can be, as all that asks for them is linked.
-    fn commonjs_imports(&self, dependency: usize, linked: bool) -> String {
+    /// The check that nothing the ES modules under `dependency` import is still running, in the
+    /// order Node links them: each as its file (of a CommonJS one) or URL, the specifier, the
+    /// importing file and whether it is CommonJS. `linked`: only those in a cycle can be, as all
+    /// that asks for them is linked. What the program's entry imports was linked before.
+    fn imports_check(&self, dependency: usize, linked: bool) -> String {
+        if self.units[dependency].linked {
+            return String::new();
+        }
         let mut edges = Vec::new();
-        for module in self.import_order(dependency).0 {
-            let unit = &self.units[module];
-            let Some(path) = unit.path.as_ref().filter(|_| unit.commonjs.is_none() && unit.host.is_none()) else { continue };
-            for (specifier, _) in unit.requests.iter().filter(|(specifier, _)| !unit.lazy.contains(specifier)) {
-                if let Some(&Dependency::Module(found)) = unit.resolved.get(specifier)
-                    && self.units[found].commonjs.is_some()
-                    && (!linked || self.reaches(found, module))
-                {
-                    let file = self.commonjs_location(found).0;
-                    edges.push(format!("[{file}, {}, {}]", modules::quote(specifier), modules::quote(&path.display().to_string())));
+        let mut seen = HashSet::from([dependency]);
+        // What is left to look at, the next one last.
+        let mut left: Vec<(usize, &str)> = Vec::new();
+        fn enter<'a>(units: &'a [Unit], module: usize, left: &mut Vec<(usize, &'a str)>) {
+            let unit = &units[module];
+            if unit.path.is_some() && unit.commonjs.is_none() && unit.host.is_none() {
+                for (specifier, _) in unit.requests.iter().rev() {
+                    if !unit.lazy.contains(specifier) {
+                        left.push((module, specifier));
+                    }
                 }
+            }
+        }
+        enter(&self.units, dependency, &mut left);
+        while let Some((module, specifier)) = left.pop() {
+            let unit = &self.units[module];
+            let Some(&Dependency::Module(found)) = unit.resolved.get(specifier) else { continue };
+            let commonjs = self.units[found].commonjs.is_some();
+            let key = if commonjs { self.commonjs_location(found).0 } else { modules::quote(&self.import_url(found)) };
+            if self.units[found].host.is_none()
+                && let Some(path) = &unit.path
+                && (!linked || self.reaches(found, module))
+            {
+                edges.push(format!("[{key}, {}, {}, {commonjs}]", modules::quote(specifier), modules::quote(&path.display().to_string())));
+            }
+            if seen.insert(found) && !self.units[found].linked {
+                enter(&self.units, found, &mut left);
             }
         }
         if edges.is_empty() {
             return String::new();
         }
-        format!("$$vela_cjs_rt_check_imports({}, [{}]); ", self.commonjs_location(dependency).0, edges.join(", "))
+        format!("$$vela_cjs_rt_check_imports([{}], $$vela_module_evaluating); ", edges.join(", "))
     }
 
     /// Whether module `from` asks for module `to`, by itself or through others.
@@ -4142,13 +4233,13 @@ impl Compiler<'_> {
         let awaits = self.graph_awaits(dependency);
         let exports = self.module_for_require(dependency, 0);
         let file = self.commonjs_location(dependency).0;
-        let edges = self.commonjs_imports(dependency, false);
         let run = if awaits {
-            format!("{edges}$$vela_cjs_rt_async_module({file});")
+            format!("$$vela_cjs_rt_async_module({file});")
         } else {
-            format!("{edges}$$vela_req_init_0(); return {exports};")
+            format!("$$vela_req_init_0(); return {exports};")
         };
-        let mut statements = modules::synthesize(&format!("{};", self.run_required(dependency, &run, &format!("$$vela_cjs_rt_cycle({file});"))));
+        let run = self.run_required(dependency, &run, &format!("$$vela_cjs_rt_cycle({file});"), false);
+        let mut statements = modules::synthesize(&format!("{run};"));
         rename_internal(&mut statements);
         let Some(statement) = statements.pop() else {
             return Ok(());
@@ -4236,8 +4327,7 @@ impl Compiler<'_> {
                         let run = format!("$$vela_req_init_{at}(); return {exports};");
                         let run = if self.units[dependency].host.is_none() {
                             let cycle = format!("$$vela_cjs_rt_cycle({dependency_file}, parent);");
-                            let edges = self.commonjs_imports(dependency, true);
-                            self.run_required(dependency, &format!("{edges}{run}"), &cycle)
+                            self.run_required(dependency, &run, &cycle, true)
                         } else {
                             format!("{{ {run} }}")
                         };
@@ -4789,12 +4879,12 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         self.entry = Some(entry);
         self.entry_commonjs |= self.units[entry].source.commonjs;
         self.link_reexports();
+        if self.loaded.is_none() {
+            self.mark_linked(entry);
+        }
         for index in 0..self.units.len() {
             self.build_commonjs(index);
             self.build_created_require(index);
-        }
-        if self.loaded.is_none() {
-            self.mark_linked(entry);
         }
         for index in 0..self.units.len() {
             self.link_dynamic_imports(index);
@@ -4919,10 +5009,11 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         }
         // A guarded module runs its imports first, so a cycle is run by the module it was
         // reached by: from another one, they would run in another order. The entry then
-        // runs all that is under it, and its value is the program's.
+        // runs all that is under it, which can ask what waits for it, and its value is
+        // the program's.
         let roots = cycle_roots(&units, &order);
         let runs_imports = |index: usize| guarded.contains(&index) && !self.async_lazy.contains(&index);
-        if runs_imports(entry) && order.iter().any(|&index| index != entry && roots[&index] == entry) {
+        if runs_imports(entry) && under_entry > 1 {
             order.truncate(order.len() - under_entry);
             order.push(entry);
         }

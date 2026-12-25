@@ -1078,7 +1078,9 @@ fn collect_exports(
         path
     } else {
         let conditions = packages::conditions(mode, target.require_module(), Default::default());
-        let Ok(Some(path)) = packages::resolve(&Default::default(), specifier, dir, mode, &conditions, false, false) else {
+        let Ok(Some(modules::Found::Code(path))) =
+            packages::resolve(&Default::default(), specifier, dir, mode, &conditions, false, false)
+        else {
             return;
         };
         path

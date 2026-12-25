@@ -9,7 +9,7 @@ import { fileURLToPath, isURL, URL } from 'node:internal/url';
 import { setOwnProperty } from 'node:internal/util';
 import { resolveImport } from 'vela:eval';
 
-const { ArrayIsArray, StringPrototypeStartsWith } = primordials;
+const { ArrayIsArray, ObjectKeys, SafeMap, StringPrototypeStartsWith } = primordials;
 
 /**
  * The URL `import(specifier)` in the file or module `parent` loads. `type` is its `type`
@@ -27,12 +27,44 @@ export function resolve(specifier: string, parent: string, type?: string, condit
   return refuse(found, specifier);
 }
 
+const resolved: Map<string, Map<string, string>> = new SafeMap();
+
+/** What `import()` loads: found once, whatever becomes of the file. */
+export function resolveImported(specifier: string, parent: string, type: string, attributes: Readonly<Record<string, string>> | undefined): string {
+  let known = resolved.get(parent);
+  if (known === undefined) {
+    known = new SafeMap();
+    resolved.set(parent, known);
+  }
+  const key = `${type}\n${specifier}`;
+  const found = known.get(key);
+  if (found !== undefined && attributes === undefined) { return found; }
+  const keys = attributes === undefined ? [] : ObjectKeys(attributes);
+  for (let i = 0; i < keys.length; i++) {
+    const name = keys[i];
+    if (name !== 'type') {
+      const url = resolve(specifier, parent);
+      throw new codes.ERR_IMPORT_ATTRIBUTE_UNSUPPORTED(
+        `Import attribute "${name}" with value "${attributes?.[name]}" is not supported in ${url}`);
+    }
+  }
+  const url = found ?? resolve(specifier, parent, type);
+  known.set(key, url);
+  return url;
+}
+
 /** Throws what the compiler's search found wrong: the error's code, message and URL, or for
  * `require` of a file a package names that is not there, the package. */
 export function refuse(problem: readonly string[], specifier: string): never {
   const { 0: code, 1: message, 2: missing } = problem;
   if (code === 'ERR_UNKNOWN_BUILTIN_MODULE') {
     throw new codes.ERR_UNKNOWN_BUILTIN_MODULE(specifier);
+  }
+  if (code === 'ERR_INVALID_URL') {
+    throw new codes.ERR_INVALID_URL(specifier);
+  }
+  if (code === 'ERR_UNKNOWN_MODULE_FORMAT') {
+    throw new codes.ERR_UNKNOWN_MODULE_FORMAT(message, missing);
   }
   if (code === 'MODULE_NOT_FOUND') {
     // Node's `finalizeEsmResolution`.

@@ -2597,6 +2597,14 @@ fn require_of_es_modules_is_nodes() {
     assert_eq!(run(&["cycle/run.cjs"]), include_str!("fixtures/require_esm/cycle.txt"));
 }
 
+/// Targets of `exports` and `imports`, `data:` URLs, import attributes and files that come late or
+/// go. The expected output is Node's.
+#[test]
+fn modules_are_found_as_in_node() {
+    let output = vela().current_dir("tests/fixtures/module_resolution").args(["--no-warnings", "main.cjs"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/module_resolution/main.txt"), "{output:?}");
+}
+
 /// Why an ES module that uses `require`, `module` and the like failed, that `require` of one that
 /// awaits is refused wherever it is found, and the origin an uncaught error of the main module has.
 /// The expected output is Node's.

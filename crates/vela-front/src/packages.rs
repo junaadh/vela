@@ -401,14 +401,17 @@ pub(crate) fn resolve(
     conditions: &[&str],
     preserve_symlinks: bool,
     probe_extensions: bool,
-) -> Result<Option<PathBuf>, Problem> {
+) -> Result<Option<modules::Found>, Problem> {
     let resolver = Resolver { files, mode, conditions, probe_extensions };
     let found = if specifier.starts_with('#') {
-        resolver.imports(specifier, dir).map(Some)?
+        match resolver.imports(specifier, dir)? {
+            Imported::Builtin(name) => return Ok(Some(modules::Found::Builtin(name))),
+            Imported::File(path) => Some(path),
+        }
     } else {
         resolver.package(specifier, dir)?
     };
-    Ok(found.map(|path| files.module_path(path, preserve_symlinks)))
+    Ok(found.map(|path| modules::Found::Code(files.module_path(path, preserve_symlinks))))
 }
 
 /// A `package.json` value.
@@ -584,6 +587,14 @@ enum Target {
     /// `null`: not exported.
     Excluded,
     File(PathBuf),
+    /// Of `imports` only.
+    Builtin(String),
+}
+
+/// What `#name` stands for.
+enum Imported {
+    File(PathBuf),
+    Builtin(String),
 }
 
 struct Resolver<'a> {
@@ -660,7 +671,7 @@ impl Resolver<'_> {
                     if self.probe_extensions && let Some(modules::Found::Code(path)) = modules::resolve(&package_dir, target) {
                         return Ok(Some(path));
                     }
-                    return self.finish(package_dir.join(target), &package_dir).map(Some);
+                    return self.finish(modules::package_target(&package_dir, target, false)?, &package_dir).map(Some);
                 }
                 Mode::Require => {
                     let target = modules_dir.join(specifier);
@@ -776,8 +787,8 @@ impl Resolver<'_> {
     }
 
     /// `#name` through the `imports` of the package governing `dir`.
-    fn imports(&self, specifier: &str, dir: &Path) -> Result<PathBuf, Problem> {
-        if specifier == "#" || specifier.starts_with("#/") || specifier.ends_with('/') {
+    fn imports(&self, specifier: &str, dir: &Path) -> Result<Imported, Problem> {
+        if specifier == "#" || specifier.ends_with('/') {
             let mut problem = Problem::new(
                 "ERR_INVALID_MODULE_SPECIFIER",
                 format!(
@@ -786,14 +797,18 @@ impl Resolver<'_> {
                 ),
             );
             problem.type_error = true;
+            problem.require_names_parent = true;
             return Err(problem);
         }
         let scope = self.files.scope(dir)?;
         if let Some(package) = &scope
             && let Some(Json::Obj(map)) = &package.imports
-            && let Target::File(path) = self.mapped(package, map, specifier, true)?
         {
-            return self.finish(path, &package.path);
+            match self.mapped(package, map, specifier, true)? {
+                Target::File(path) => return self.finish(path, &package.path).map(Imported::File),
+                Target::Builtin(name) => return Ok(Imported::Builtin(name)),
+                Target::Unmatched | Target::Excluded => {}
+            }
         }
         let place = scope
             .as_ref()
@@ -880,12 +895,15 @@ impl Resolver<'_> {
                     if imports
                         && !text.starts_with("../")
                         && !text.starts_with('/')
-                        && !text.contains(':')
+                        && (!text.contains(':') || text.starts_with("node:"))
                     {
                         let specifier = match matched {
                             Some(matched) => text.replace('*', matched),
                             None => text.clone(),
                         };
+                        if is_builtin(&specifier) {
+                            return Ok(Target::Builtin(specifier));
+                        }
                         return match self.package(&specifier, &package.dir)? {
                             Some(path) => Ok(Target::File(path)),
                             None => Err(Problem::new(
@@ -920,7 +938,7 @@ impl Resolver<'_> {
                     }
                     None => text.clone(),
                 };
-                Ok(Target::File(package.dir.join(&path[2..])))
+                modules::package_target(&package.dir, &path[2..], self.mode == Mode::Require).map(Target::File)
             }
             Json::Obj(pairs) => {
                 for (condition, value) in pairs {

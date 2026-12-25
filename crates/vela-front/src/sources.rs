@@ -290,7 +290,7 @@ impl Sources {
                         modules::Found::Code(path) => modules::Found::Code(
                             self.files.module_path(path, loader.preserve_symlinks),
                         ),
-                        types => types,
+                        other => other,
                     }));
                 }
                 let conditions = packages::conditions(mode, module_sync, loader);
@@ -303,7 +303,6 @@ impl Sources {
                     loader.preserve_symlinks,
                     paths.is_some_and(|paths| paths.probe_extensions),
                 )
-                .map(|found| found.map(modules::Found::Code))
             })
             .clone()
     }

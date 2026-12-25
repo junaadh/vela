@@ -476,14 +476,15 @@ export function requireCycle(filename: string, parent?: Module | null): never {
   );
 }
 
-/** The CommonJS files the `require`d ES module `required` imports: none may still be loading. */
-export function checkImports(required: string, imports: [filename: string, specifier: string, from: string][]): void {
-  for (const [filename, specifier, from] of imports) {
-    const imported = cache[filename];
-    if (imported?.loaded === false) {
-      // An ES module imports it, whose own turn comes after it.
-      if (!parents.get(imported) && imported !== mainModule) requireCycle(required);
-      failed("ERR_REQUIRE_CYCLE_MODULE", "Cannot import CommonJS Module " + specifier + " in a cycle. (from " + from + ")", false);
+/** What a `require`d ES module and those it imports import, by file (CommonJS) or URL: none may
+ * still be running. */
+export function checkImports(
+  imports: [key: string, specifier: string, from: string, commonjs: boolean][],
+  evaluating: (url: string) => boolean,
+): void {
+  for (const [key, specifier, from, commonjs] of imports) {
+    if (commonjs ? cache[key]?.loaded === false : evaluating(key)) {
+      failed("ERR_REQUIRE_CYCLE_MODULE", "Cannot import " + (commonjs ? "CommonJS " : "") + "Module " + specifier + " in a cycle. (from " + from + ")", false);
     }
   }
 }

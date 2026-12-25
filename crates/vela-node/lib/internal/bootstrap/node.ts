@@ -1156,9 +1156,10 @@ const { checkStrings } = internalBinding('contextify');
 // Runtime `eval` and `Function` support backed by `vela:eval`.
 ObjectDefineProperty(globalThis, '__velaResolveImport', {
   __proto__: null,
-  value: (specifier: string, parent: string, type?: string): string =>
-    (require('node:internal/modules/esm/resolve') as { resolve: (specifier: string, parent: string, type?: string) => string })
-      .resolve(specifier, parent, type),
+  value: (specifier: string, parent: string, type?: string, attributes?: Record<string, string>): string => {
+    const loader = require('node:internal/modules/esm/resolve') as typeof import('node:internal/modules/esm/resolve');
+    return type === undefined ? loader.resolve(specifier, parent) : loader.resolveImported(specifier, parent, type, attributes);
+  },
   configurable: true,
 });
 ObjectDefineProperty(globalThis, '__velaEvalCode', {
