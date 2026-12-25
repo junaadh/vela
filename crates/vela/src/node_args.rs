@@ -201,6 +201,7 @@ switches! {
     allow_worker, no_allow_worker, "allow-worker", "Let a program under --permission start workers.", false;
     experimental_import_meta_resolve, no_experimental_import_meta_resolve, "experimental-import-meta-resolve", "Let import.meta.resolve take the URL to start from as its second argument.", false;
     experimental_wasm_modules, no_experimental_wasm_modules, "experimental-wasm-modules", "Import WebAssembly files as modules: always on.", true;
+    entry_url, no_entry_url, "entry-url", "The program is a URL, not a file.", false;
     jitless, no_jitless, "jitless", "Make no machine code: there is no WebAssembly. JavaScript runs without it in any case.", false;
     experimental_websocket, no_experimental_websocket, "experimental-websocket", "Provide the WebSocket global.", true;
     experimental_webstorage, no_experimental_webstorage, "experimental-webstorage", "Provide the Web Storage globals.", true;

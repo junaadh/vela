@@ -2998,3 +2998,19 @@ fn imports_of_built_ins_are_synced() {
 fn types_are_stripped() {
     file_agrees("strip_types.cjs", include_str!("fixtures/strip_types.txt"));
 }
+
+/// `--entry-url`: the program is a URL. The expected output is Node's.
+#[test]
+fn the_program_may_be_a_url() {
+    let run = |url: &str| {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/entry_url");
+        let output = vela().current_dir(dir).args(["--no-warnings", "--entry-url", url, "x"]).output().unwrap();
+        (String::from_utf8(output.stdout).unwrap(), output.status.code())
+    };
+    let worker = "worker true 1\n";
+    assert_eq!(run("entry.mjs?a=b#c"), (format!("/entry.mjs?a=b#c true false [ 'entry.mjs?a=b#c', 'x' ]\n{worker}"), Some(0)));
+    assert_eq!(run("./entr%79.mjs"), (format!("/entry.mjs true false [ './entr%79.mjs', 'x' ]\n{worker}"), Some(0)));
+    assert_eq!(run("required.cjs"), ("main [ 'required.cjs', 'x' ]\n".into(), Some(0)));
+    assert_eq!(run("data:text/javascript,console.log(import.meta.main)"), ("true\n".into(), Some(0)));
+    assert_eq!(run("none%20.mjs"), (String::new(), Some(1)));
+}

@@ -419,6 +419,15 @@ fn worker_code() -> Option<(String, bool)> {
     None
 }
 
+/// The module that imports `url`, which a file's is relative to the working folder.
+fn import_of(url: &str) -> String {
+    let scheme = url.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+    });
+    let from = if scheme || url.starts_with(['/', '.']) { "" } else { "./" };
+    format!("import {:?};\n", format!("{from}{url}"))
+}
+
 fn main() -> std::process::ExitCode {
     let code = run_main();
     #[cfg(feature = "node")]
@@ -657,7 +666,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     }
     // A `Worker` with `eval` or a `data:` URL has code, not a file.
     let worker_code = worker_code();
-    let entry_file = if eval_code.is_none() && !test && worker_code.is_none() {
+    let mut entry_file = if eval_code.is_none() && !test && worker_code.is_none() {
         script_args.next().map(PathBuf::from)
     } else {
         None
@@ -667,6 +676,18 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     }
     let worker_module = worker_code.as_ref().is_some_and(|&(_, module)| module);
     let worker_eval = worker_code.is_some() && !worker_module;
+    // With `--entry-url` as well.
+    #[cfg(feature = "node")]
+    let url = entry_file.take_if(|_| direct.runtime.flags.entry_url.is_some() && !in_worker()).map(|url| url.display().to_string());
+    #[cfg(not(feature = "node"))]
+    let url: Option<String> = None;
+    // One that says no more than a file's path is that file.
+    if let Some(url) = &url {
+        let path = url.strip_prefix("file://").unwrap_or(url);
+        entry_file = Some(PathBuf::from(path)).filter(|file| !path.contains(['%', '?', '#']) && file.is_file());
+    }
+    let imports_main = worker_module || (url.is_some() && entry_file.is_none());
+    let worker_code = worker_code.or_else(|| url.as_ref().filter(|_| imports_main).map(|url| (import_of(url), true)));
     let (eval_code, mut entry_file) = match worker_code {
         Some((code, _)) => (Some(code), None),
         None => (eval_code, entry_file),
@@ -696,7 +717,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     // `-e` source, if any, runs. The bootstrap starts it when told `--interactive`.
     let node_repl = cfg!(feature = "node") && direct.interactive && entry_file.is_none();
     // The REPL refuses `--input-type`; its bootstrap runs only beside a CommonJS entry.
-    let input = if worker_module { Some("module") } else { input_type.as_deref().filter(|_| !node_repl) };
+    let input = if imports_main { Some("module") } else { input_type.as_deref().filter(|_| !node_repl) };
     let ext = eval_code.as_deref().map_or("cjs", |code| eval_extension(code, input));
     #[cfg(feature = "node")]
     {
@@ -738,7 +759,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         vela_node::set_node_flags(flags);
         let opts = &raw[..own];
         let end = own - usize::from(opts.last().is_some_and(|s| s == "--"));
-        vela_node::set_exec_argv(raw[..end].to_vec(), eval_code.clone().filter(|_| !worker_module));
+        vela_node::set_exec_argv(raw[..end].to_vec(), eval_code.clone().filter(|_| !imports_main));
     }
     let mut eval_source: Option<String> = None;
     #[cfg(feature = "node")]
@@ -760,7 +781,10 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
             && vela_front::check_syntax(std::path::Path::new("[eval].cjs"), code.clone()).is_ok();
         let dir = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir());
         // The module's name for the program has no extension.
-        let (path, shown) = if script_eval {
+        let (path, shown) = if imports_main {
+            let path = dir.join(vela_front::ENTRY_EVAL);
+            (path.clone(), path)
+        } else if script_eval {
             let path = dir.join(format!("[{name}{}", vela::diagnostic::EVAL_WRAPPER));
             (path.clone(), path)
         } else if matches!(ext, "mjs" | "mts") {
@@ -853,6 +877,8 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
                 ];
                 if worker_eval {
                     argv.push("[worker eval]".into());
+                } else if let Some(url) = url {
+                    argv.push(url);
                 } else if let Some(name) = stand_in {
                     argv.push(name.display().to_string());
                 } else if eval_source.is_none() {

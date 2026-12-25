@@ -241,7 +241,8 @@ pub const REQUIRE_ESM_EVAL: &str = "<require-esm>.mjs";
 /// Filename of the `eval` a computed `import(x)` becomes: `import("url")`, of the module it
 /// resolved to.
 pub const IMPORT_EVAL: &str = "<import>.mjs";
-/// The same, for the program's main file, when others are loaded before it.
+/// The same, for the program's main file, when others are loaded before it; and the entry of a
+/// program that is a URL.
 pub const ENTRY_EVAL: &str = "<entry>.mjs";
 /// What the host module `vela:eval` has.
 pub const EVAL_EXPORTS: [&str; 22] = [
@@ -2905,6 +2906,7 @@ fn compile_program(
         target,
         lint_settings: Some(lints.clone()),
         loader,
+        imports_main: content.is_some() && path.file_name().is_some_and(|name| name == ENTRY_EVAL),
         defers: attempt.defers,
         fresh: attempt.fresh,
         code: code.cloned(),

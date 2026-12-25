@@ -1489,6 +1489,9 @@ function startMain(): void {
   if (getOptionValue('--interactive') === true) {
     require('node:internal/main/repl');
   }
+  if (getOptionValue('--entry-url') === true && process._eval === undefined && told.__VELA_WORKER_THREAD_ID === undefined) {
+    (require('node:internal/util') as typeof import('node:internal/util')).emitExperimentalWarning('--entry-url');
+  }
   // `-e`, `-p` and stdin: the stub entry runs this after `--require` preloads, as Node
   // runs `eval_string` after those preloads. The REPL, when `-i` started one, is already up.
   // So does `--test`, whose files are the test runner's.
