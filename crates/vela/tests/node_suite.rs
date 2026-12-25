@@ -365,8 +365,8 @@ fn node_suite() {
                             let idx = parallel_ref[pos];
                             let test = &passing_ref[idx];
                             let (outcome, output) = run_one(vela_ref, suite_ref, test, scratch_ref, worker_id);
-                            if matches!(outcome, Outcome::Fail(_)) {
-                                regressed.lock().unwrap().push((idx, test.clone(), output));
+                            if let Outcome::Fail(reason) = outcome {
+                                regressed.lock().unwrap().push((idx, test.clone(), format!("({reason})\n{output}")));
                             }
                         }
                     });
@@ -375,8 +375,8 @@ fn node_suite() {
             for idx in sequential {
                 let test = &passing[idx];
                 let (outcome, output) = run_one(&vela, &suite, test, &scratch, 0);
-                if matches!(outcome, Outcome::Fail(_)) {
-                    regressed.lock().unwrap().push((idx, test.clone(), output));
+                if let Outcome::Fail(reason) = outcome {
+                    regressed.lock().unwrap().push((idx, test.clone(), format!("({reason})\n{output}")));
                 }
             }
             let mut regressed = regressed.lock().unwrap();
