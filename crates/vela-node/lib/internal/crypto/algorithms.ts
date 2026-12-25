@@ -9,6 +9,8 @@ import type { ConversionOptions, Converter, DictionaryMember, IDLDictionary } fr
 import { emitExperimentalWarning, lazyDOMException } from 'node:internal/util';
 import { isCryptoKey, keyAlgorithm, keyType, kKeyUsages } from 'node:internal/crypto/cryptokey';
 import type { CryptoKey } from 'node:internal/crypto/cryptokey';
+import { bufferSourceBytes } from 'node:internal/crypto/util';
+import { isArrayBuffer, isArrayBufferView, isDataView } from 'node:internal/util/types';
 import { notSupported, operationError, invalidAccess } from 'node:internal/crypto/webcrypto_util';
 import type { HashName } from 'node:internal/crypto/webcrypto_util';
 
@@ -17,14 +19,18 @@ const {
   ArrayPrototypeIncludes,
   ArrayPrototypePush,
   ArrayPrototypeToSorted,
+  DataViewPrototypeGetBuffer,
   ObjectKeys,
   ObjectPrototypeHasOwnProperty,
   ObjectSetPrototypeOf,
+  SafeArrayIterator,
   SafeMap,
   StringPrototypeCharCodeAt,
   StringPrototypeStartsWith,
   StringPrototypeToLowerCase,
   StringPrototypeToUpperCase,
+  TypedArrayPrototypeGetBuffer,
+  TypedArrayPrototypeGetByteLength,
   TypedArrayPrototypeIncludes,
   Uint8Array,
 } = primordials;
@@ -74,21 +80,23 @@ export type Algorithm = {
   associatedData?: Uint8Array;
 };
 
+function bufferOf(source: ArrayBuffer | ArrayBufferView): ArrayBufferLike {
+  if (!isArrayBufferView(source)) return source;
+  return isDataView(source) ? DataViewPrototypeGetBuffer(source) : TypedArrayPrototypeGetBuffer(source as Uint8Array);
+}
+
 /** The bytes of a BufferSource; none for a detached one. */
 export function bufferBytes(source: ArrayBuffer | ArrayBufferView): Uint8Array {
-  if (ArrayBuffer.isView(source)) {
-    if (ArrayBufferPrototypeGetDetached(source.buffer as ArrayBuffer)) return new Uint8Array(0);
-    return new Uint8Array(source.buffer, source.byteOffset, source.byteLength);
-  }
-  if (ArrayBufferPrototypeGetDetached(source)) return new Uint8Array(0);
-  return new Uint8Array(source);
+  const buffer = bufferOf(source);
+  if (isArrayBuffer(buffer) && ArrayBufferPrototypeGetDetached(buffer)) return new Uint8Array(0);
+  return bufferSourceBytes(source);
 }
 
 const kMaxBufferLength = 2147483647;
 
 export function validateMaxBufferLength(data: Uint8Array | ArrayBuffer | ArrayBufferView, name: string,
   max = kMaxBufferLength): void {
-  if (data.byteLength > max) throw operationError(`${name} must be at most ${max} bytes`);
+  if (TypedArrayPrototypeGetByteLength(bufferBytes(data)) > max) throw operationError(`${name} must be at most ${max} bytes`);
 }
 
 export const toBoolean = webidl.boolean;
@@ -166,10 +174,11 @@ type Member = DictionaryMember & {
   check?: (value: unknown, algorithm: Algorithm) => void;
 };
 
-type Dictionary = { convert: Converter<IDLDictionary>; members: Member[] };
+// `convertMembers` leaves out the name, which `normalizeAlgorithm` has read already.
+type Dictionary = { convert: Converter<IDLDictionary>; convertMembers: Converter<IDLDictionary>; members: Member[] };
 
 function dictionary(name: string, ...groups: Member[][]): Dictionary {
-  const all: DictionaryMember[][] = [dictAlgorithm];
+  const all: DictionaryMember[][] = [];
   const members: Member[] = [];
   for (let i = 0; i < groups.length; i++) {
     const sorted = ArrayPrototypeToSorted(groups[i], (a: Member, b: Member) => (a.key < b.key ? -1 : 1));
@@ -181,7 +190,11 @@ function dictionary(name: string, ...groups: Member[][]): Dictionary {
     }
     ArrayPrototypePush(all, plain);
   }
-  return { convert: createDictionaryConverter(name, all), members };
+  return {
+    convert: createDictionaryConverter(name, [dictAlgorithm, ...new SafeArrayIterator(all)]),
+    convertMembers: createDictionaryConverter(name, all),
+    members,
+  };
 }
 
 const unsignedLong = (key: string, required: boolean, check?: (value: number, algorithm: Algorithm) => void): Member => ({
@@ -197,7 +210,7 @@ const hash: Member = { key: 'hash', required: true, converter: toAlgorithmIdenti
 
 function exactly(name: string, length: number): (value: Uint8Array) => void {
   return (value) => {
-    if (value.byteLength !== length) throw operationError(`${name} must contain exactly ${length} bytes`);
+    if (TypedArrayPrototypeGetByteLength(value) !== length) throw operationError(`${name} must contain exactly ${length} bytes`);
   };
 }
 
@@ -231,10 +244,10 @@ function hmacLength(dictionaryName: string, zeroError: string): (value: number) 
 const kCShakeFunctionNames = ['KMAC', 'TupleHash', 'ParallelHash'];
 
 function cShakeFunctionName(value: Uint8Array): void {
-  if (value.byteLength === 0) return;
+  if (TypedArrayPrototypeGetByteLength(value) === 0) return;
   for (let i = 0; i < kCShakeFunctionNames.length; i++) {
     const known = kCShakeFunctionNames[i];
-    if (value.byteLength !== known.length) continue;
+    if (TypedArrayPrototypeGetByteLength(value) !== known.length) continue;
     let j = 0;
     while (j < known.length && value[j] === StringPrototypeCharCodeAt(known, j)) j++;
     if (j === known.length) return;
@@ -243,7 +256,7 @@ function cShakeFunctionName(value: Uint8Array): void {
 }
 
 function cShakeCustomization(value: Uint8Array): void {
-  if (value.byteLength === 0) return;
+  if (TypedArrayPrototypeGetByteLength(value) === 0) return;
   validateMaxBufferLength(value, 'CShakeParams.customization', 512);
   if (TypedArrayPrototypeIncludes(value, 0)) throw notSupported('Unsupported CShakeParams customization');
 }
@@ -257,7 +270,7 @@ function aeadIv(value: Uint8Array, algorithm: Algorithm): void {
       validateMaxBufferLength(value, 'algorithm.iv');
       break;
     case 'AES-OCB':
-      if (value.byteLength > 15) throw operationError('AES-OCB algorithm.iv must be no more than 15 bytes');
+      if (TypedArrayPrototypeGetByteLength(value) > 15) throw operationError('AES-OCB algorithm.iv must be no more than 15 bytes');
       break;
   }
 }
@@ -397,7 +410,7 @@ const dictionaries = {
   ]),
   Argon2Params: dictionary('Argon2Params', [
     bytes('nonce', true, (value) => {
-      if (value.byteLength < 8) throw operationError('nonce must be at least 8 bytes');
+      if (TypedArrayPrototypeGetByteLength(value) < 8) throw operationError('nonce must be at least 8 bytes');
     }),
     unsignedLong('parallelism', true, (value) => {
       if (value === 0 || value > 16777215) throw operationError('parallelism must be > 0 and <= 16777215');
@@ -492,6 +505,20 @@ const names = new SafeMap<string, AlgorithmName>();
   for (let i = 0; i < all.length; i++) names.set(StringPrototypeToUpperCase(all[i]), all[i]);
 }
 
+/** Node's table: the names of each operation, with the dictionary of its parameters. */
+export const kSupportedAlgorithms: Record<string, Record<string, DictionaryName | null>> = ObjectSetPrototypeOf({}, null);
+{
+  const all = ObjectKeys(kAlgorithmDefinitions) as AlgorithmName[];
+  for (let i = 0; i < all.length; i++) {
+    const operations = kAlgorithmDefinitions[all[i]];
+    const own = ObjectKeys(operations) as Operation[];
+    for (let j = 0; j < own.length; j++) {
+      kSupportedAlgorithms[own[j]] ??= ObjectSetPrototypeOf({}, null);
+      kSupportedAlgorithms[own[j]][all[i]] = operations[own[j]] ?? null;
+    }
+  }
+}
+
 function registration(name: AlgorithmName, operation: Operation): DictionaryName | null | undefined {
   const operations = kAlgorithmDefinitions[name];
   return ObjectPrototypeHasOwnProperty(operations, operation) ? operations[operation] : undefined;
@@ -514,8 +541,8 @@ export function normalizeAlgorithm(algorithm: unknown, operation: Operation): Al
     emitExperimentalWarning(`The ${name} Web Crypto API algorithm`);
   }
   if (desired === null) return { name };
-  const { convert, members } = dictionaries[desired];
-  const converted = convert(algorithm, kNormalizeOptions);
+  const { convertMembers, members } = dictionaries[desired];
+  const converted = convertMembers(algorithm, kNormalizeOptions);
   converted.name = name;
   for (let i = 0; i < members.length; i++) {
     const { key, simple } = members[i];

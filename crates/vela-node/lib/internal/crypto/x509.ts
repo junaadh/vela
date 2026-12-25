@@ -6,6 +6,7 @@ import { codes } from 'node:internal/errors';
 import { customInspectSymbol as kInspect, kEmptyObject } from 'node:internal/util';
 import { inspect } from 'node:internal/util/inspect';
 import { isArrayBufferView } from 'node:internal/util/types';
+import { addHostClass } from 'node:internal/uncloneable';
 import { validateBoolean, validateObject, validateString } from 'node:internal/validators';
 import {
   KeyObject,
@@ -34,7 +35,6 @@ const {
   ObjectAssign,
   ObjectKeys,
   ObjectSetPrototypeOf,
-  WeakMap,
 } = primordials;
 
 const {
@@ -82,23 +82,8 @@ interface X509State {
   publicKey?: PublicKeyObject;
 }
 
-const kX509State = new WeakMap<object, X509State>();
-
-function getState(cert: unknown): X509State {
-  if (cert == null || typeof cert !== 'object') {
-    throw new ERR_INVALID_THIS('X509Certificate');
-  }
-  const state = kX509State.get(cert);
-  if (state === undefined) {
-    throw new ERR_INVALID_THIS('X509Certificate');
-  }
-  return state;
-}
-
-export function isX509Certificate(value: unknown): value is X509Certificate {
-  if (value == null || typeof value !== 'object') return false;
-  return kX509State.has(value);
-}
+let getState: (cert: unknown) => X509State;
+export let isX509Certificate: (value: unknown) => value is X509Certificate;
 
 function bufToNums(buf: Uint8Array): Uint8Array {
   return buf;
@@ -181,6 +166,17 @@ export function normalizeLegacyCert(rawObj: Record<string, unknown>): Record<str
 }
 
 export class X509Certificate {
+  readonly #state: X509State;
+
+  static {
+    isX509Certificate = (value): value is X509Certificate =>
+      value !== null && typeof value === 'object' && #state in value;
+    getState = (cert) => {
+      if (!isX509Certificate(cert)) throw new ERR_INVALID_THIS('X509Certificate');
+      return cert.#state;
+    };
+  }
+
   constructor(buffer: string | ArrayBufferView, issuerCertificate?: X509Certificate) {
     let buf: Uint8Array;
     if (typeof buffer === 'string') {
@@ -203,12 +199,12 @@ export class X509Certificate {
     }
     const meta = JSONParse(metaJson) as X509Meta;
     const der = numsToBuf(derNums);
-    kX509State.set(this, {
+    this.#state = {
       der,
       derNums,
       meta,
       issuerCertificate,
-    });
+    };
   }
 
   [kInspect](depth: number, options: Record<string, unknown>): unknown {
@@ -433,12 +429,25 @@ export class X509Certificate {
   }
 }
 
+addHostClass(X509Certificate);
+
+/** The certificate and those of its issuers that it holds, each in bytes of its own. */
+export function certificateChain(cert: X509Certificate): Uint8Array[] {
+  const chain: Uint8Array[] = [];
+  for (let at: X509Certificate | undefined = cert; at !== undefined; at = getState(at).issuerCertificate) {
+    chain[chain.length] = new Uint8Array(getState(at).der);
+  }
+  return chain;
+}
+
+export function certificateOf(chain: Uint8Array[]): X509Certificate {
+  let cert = new X509Certificate(chain[chain.length - 1]);
+  for (let i = chain.length - 2; i >= 0; i--) cert = new X509Certificate(chain[i], cert);
+  return cert;
+}
+
 export function cloneX509Certificate(cert: X509Certificate): X509Certificate {
-  const state = getState(cert);
-  const clonedIssuer = state.issuerCertificate
-    ? cloneX509Certificate(state.issuerCertificate)
-    : undefined;
-  return new X509Certificate(Buffer.from(state.der), clonedIssuer);
+  return certificateOf(certificateChain(cert));
 }
 
 export default {

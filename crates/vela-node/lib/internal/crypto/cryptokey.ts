@@ -4,13 +4,12 @@
 import { customInspectSymbol, defineToStringTag, makeEnumerable } from 'node:internal/util';
 import { inspect } from 'node:util';
 import { codes } from 'node:internal/errors';
-import { messaging_copy_symbol } from 'node:internal/per_context/domexception';
 import { addHostClass } from 'node:internal/uncloneable';
 
 const {
   ArrayPrototypeIncludes,
   ArrayPrototypePush,
-  ArrayPrototypeSlice,
+  ObjectPrototypeHasOwnProperty,
   Symbol,
   Uint8Array,
 } = primordials;
@@ -53,8 +52,16 @@ export let keyUsages: (key: CryptoKey) => readonly KeyUsage[];
 
 function copyAlgorithm(source: KeyAlgorithm): KeyAlgorithm {
   const copy: KeyAlgorithm = { ...source };
-  if (copy.hash !== undefined) copy.hash = { ...copy.hash };
-  if (copy.publicExponent !== undefined) copy.publicExponent = new Uint8Array(copy.publicExponent);
+  // Its own only: a program can put these names on `Object.prototype`.
+  if (ObjectPrototypeHasOwnProperty(source, 'hash')) copy.hash = { ...source.hash as { name: string } };
+  if (ObjectPrototypeHasOwnProperty(source, 'publicExponent')) copy.publicExponent = new Uint8Array(source.publicExponent as Uint8Array);
+  return copy;
+}
+
+/** A copy that asks nothing of `Array.prototype.constructor`. */
+export function copyUsages(usages: readonly KeyUsage[]): KeyUsage[] {
+  const copy: KeyUsage[] = [];
+  for (let i = 0; i < usages.length; i++) ArrayPrototypePush(copy, usages[i]);
   return copy;
 }
 
@@ -94,33 +101,28 @@ export class CryptoKey {
   }
 
   get type(): KeyType {
-    if (!(#raw in this)) throw new ERR_INVALID_THIS('CryptoKey');
+    if (!isCryptoKey(this)) throw new ERR_INVALID_THIS('CryptoKey');
     return this.#type;
   }
 
   get extractable(): boolean {
-    if (!(#raw in this)) throw new ERR_INVALID_THIS('CryptoKey');
+    if (!isCryptoKey(this)) throw new ERR_INVALID_THIS('CryptoKey');
     return this.#extractable;
   }
 
   get algorithm(): KeyAlgorithm {
-    if (!(#raw in this)) throw new ERR_INVALID_THIS('CryptoKey');
+    if (!isCryptoKey(this)) throw new ERR_INVALID_THIS('CryptoKey');
     return this.#publicAlgorithm ??= copyAlgorithm(this.#algorithm);
   }
 
   get usages(): KeyUsage[] {
-    if (!(#raw in this)) throw new ERR_INVALID_THIS('CryptoKey');
-    return this.#publicUsages ??= ArrayPrototypeSlice(this.#usages);
-  }
-
-  // The structured clone of a key: its own copy of all it holds.
-  [messaging_copy_symbol](): CryptoKey | undefined {
-    if (!(#raw in this)) return undefined;
-    return createKey(this.#type, this.#extractable, this.#algorithm, this.#usages, this.#raw);
+    if (!isCryptoKey(this)) throw new ERR_INVALID_THIS('CryptoKey');
+    return this.#publicUsages ??= copyUsages(this.#usages);
   }
 
   [customInspectSymbol](depth: number, options: { depth?: number | null }): unknown {
     if (depth < 0) return this;
+    if (!isCryptoKey(this)) throw new ERR_INVALID_THIS('CryptoKey');
     const inner = { ...options, depth: options.depth == null ? null : options.depth - 1 };
     return `CryptoKey ${inspect({
       type: this.#type,
@@ -129,6 +131,13 @@ export class CryptoKey {
       usages: this.#usages,
     }, inner)}`;
   }
+}
+
+/** What `createKey` takes to make a key again. */
+export type CryptoKeyParts = Parameters<typeof createKey>;
+
+export function cryptoKeyParts(key: CryptoKey): CryptoKeyParts {
+  return [keyType(key), keyExtractable(key), copyAlgorithm(keyAlgorithm(key)), keyUsages(key), new Uint8Array(rawKey(key))];
 }
 
 export function createKey(

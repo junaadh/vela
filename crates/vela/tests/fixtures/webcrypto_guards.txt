@@ -1,0 +1,10 @@
+subtle true
+subtle of {} TypeError ERR_INVALID_THIS Value of "this" must be of type Crypto
+subtle of the prototype TypeError ERR_INVALID_THIS Value of "this" must be of type Crypto
+clone true true SHA-256 sign,verify
+reads name,iv
+algorithms name,length,hash name,length
+usages 1 0
+pkcs8 its own private
+pkcs8 mixed DataError 0 Invalid keyData
+pkcs8 order DataError 0 Invalid keyData

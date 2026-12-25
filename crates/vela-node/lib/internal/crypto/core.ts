@@ -582,7 +582,7 @@ export const constants: Record<string, number | string> = {
   },
 };
 
-import { Crypto, CryptoKey, SubtleCrypto, subtle } from 'node:internal/crypto/webcrypto';
+import { Crypto, crypto as webcryptoInstance, CryptoKey, SubtleCrypto, subtle } from 'node:internal/crypto/webcrypto';
 import {
   DiffieHellman,
   DiffieHellmanGroup,
@@ -614,7 +614,7 @@ for (let i = 0; i < cryptoMethods.length; i++) {
   });
 }
 
-const webcryptoObject = Object.create(Crypto.prototype) as Crypto & {
+const webcryptoObject = webcryptoInstance as Crypto & {
   getRandomValues: typeof getRandomValues;
   randomUUID: typeof randomUUID;
 };

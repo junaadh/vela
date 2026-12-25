@@ -472,6 +472,7 @@ test/parallel/test-crypto-verify-failure.js
 test/parallel/test-crypto-webcrypto-aes-decrypt-tag-too-small.js
 test/parallel/test-crypto-worker-thread.js
 test/parallel/test-crypto-x509-brand-check.js
+test/parallel/test-crypto-x509-clone-transfer.js
 test/parallel/test-crypto-x509-hidden-slots.js
 test/parallel/test-crypto-x509-name-non-string.js
 test/parallel/test-cwd-enoent-preload.js
@@ -3171,7 +3172,10 @@ test/parallel/test-webcrypto-aead-decrypt-detached-buffer.js
 test/parallel/test-webcrypto-aes-gcm-iv-length.js
 test/parallel/test-webcrypto-aes-kw-short-input.js
 test/parallel/test-webcrypto-algorithm-name-ascii.js
+test/parallel/test-webcrypto-constructors.js
+test/parallel/test-webcrypto-cryptokey-brand-check.js
 test/parallel/test-webcrypto-cryptokey-clone-transfer.js
+test/parallel/test-webcrypto-cryptokey-hidden-slots.js
 test/parallel/test-webcrypto-cryptokey-no-own-symbols.js
 test/parallel/test-webcrypto-cryptokey-workers.js
 test/parallel/test-webcrypto-derivebits-ecdh.js
@@ -3187,8 +3191,10 @@ test/parallel/test-webcrypto-encrypt-decrypt-chacha20-poly1305.js
 test/parallel/test-webcrypto-encrypt-decrypt-rsa.js
 test/parallel/test-webcrypto-encrypt-decrypt.js
 test/parallel/test-webcrypto-enforce-range.js
+test/parallel/test-webcrypto-export-import-ec.js
 test/parallel/test-webcrypto-export-import-rsa.js
 test/parallel/test-webcrypto-export-import.js
+test/parallel/test-webcrypto-get-public-key.mjs
 test/parallel/test-webcrypto-getRandomValues.js
 test/parallel/test-webcrypto-getrandomvalues-properties.js
 test/parallel/test-webcrypto-hash-normalization.js
@@ -3201,6 +3207,7 @@ test/parallel/test-webcrypto-key-prototype.js
 test/parallel/test-webcrypto-keygen-kmac.js
 test/parallel/test-webcrypto-kmac-empty-output.js
 test/parallel/test-webcrypto-methods-not-async.js
+test/parallel/test-webcrypto-normalization-boundary.js
 test/parallel/test-webcrypto-parameter-species.js
 test/parallel/test-webcrypto-pbkdf2-iteration-limits.js
 test/parallel/test-webcrypto-random-backing-buffer.js
@@ -3209,12 +3216,14 @@ test/parallel/test-webcrypto-raw-format-aliases.js
 test/parallel/test-webcrypto-rsa-exponent-length.js
 test/parallel/test-webcrypto-rsa-jwk-sha3-alg.js
 test/parallel/test-webcrypto-rsa-modulus-length.js
+test/parallel/test-webcrypto-rsa-shared-key.js
 test/parallel/test-webcrypto-sign-verify-ecdsa.js
 test/parallel/test-webcrypto-sign-verify-hmac.js
 test/parallel/test-webcrypto-sign-verify-kmac.js
 test/parallel/test-webcrypto-sign-verify-rsa.js
 test/parallel/test-webcrypto-supports-overloads.js
 test/parallel/test-webcrypto-supports-receiver.js
+test/parallel/test-webcrypto-usages-species.js
 test/parallel/test-webcrypto-util.js
 test/parallel/test-webcrypto-webidl-brand.js
 test/parallel/test-webcrypto-webidl.js

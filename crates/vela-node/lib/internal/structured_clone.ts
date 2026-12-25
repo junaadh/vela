@@ -12,6 +12,8 @@ import type { MessagePort, PortTransfer } from 'node:internal/worker/io';
 import * as temporal from 'vela:node/temporal';
 import { cloneBlob, isBlob } from 'node:internal/blob';
 import { isMarkedAsUntransferable } from 'node:internal/buffer';
+import { createKey, CryptoKey, cryptoKeyParts, isCryptoKey } from 'node:internal/crypto/cryptokey';
+import { getKeyObjectHandle, isKeyObject, KeyObject, keyObjectOf } from 'node:internal/crypto/keys';
 import { X509Certificate, cloneX509Certificate, isX509Certificate } from 'node:internal/crypto/x509';
 import { isURLInstance, isURLSearchParamsInstance } from 'node:internal/url';
 import { isHeaders } from 'node:internal/fetch';
@@ -496,7 +498,13 @@ function cloneValue(val: unknown, seen: Map<object, unknown>): unknown {
   if (exoticProxies.has(obj)) throw dataCloneError('Cannot clone object of unsupported type.');
   const kind = builtinKind(obj);
   if (kind === 'proxy') fail(obj);
-  // A CryptoKey, which has its own copying, is cloned though marked, as in Node.
+  const key = isKeyObject(obj) ? keyObjectOf(getKeyObjectHandle(obj))
+    : isCryptoKey(obj) ? createKey(...cryptoKeyParts(obj)) : undefined;
+  if (key !== undefined) {
+    seen.set(obj, key);
+    return key;
+  }
+  // What has its own copying is cloned though marked, as in Node.
   if ((kind === 'object' || kind === 'error') && isMarkedUncloneable(obj) && !isUncloneable(obj, kind) &&
       (obj as Partial<HostObject>)[messaging_copy_symbol] === undefined) {
     throw dataCloneError('Cannot clone object of unsupported type.');
@@ -682,7 +690,8 @@ export function structuredClone<T>(value: T, options?: StructuredSerializeOption
     throw new ERR_MISSING_ARGS('The value argument must be specified');
   }
   if (!programMarked() && options === undefined && value !== null && typeof value === 'object') {
-    cloneMarks ??= [messaging_clone_symbol, messaging_copy_symbol, messaging_transfer_symbol, X509Certificate.prototype];
+    cloneMarks ??= [messaging_clone_symbol, messaging_copy_symbol, messaging_transfer_symbol,
+      X509Certificate.prototype, KeyObject.prototype, CryptoKey.prototype];
     const fast = __vela_native('structuredClonePlain', value, cloneMarks);
     if (fast !== undefined) return fast as T;
   }

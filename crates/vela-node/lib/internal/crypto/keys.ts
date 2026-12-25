@@ -7,7 +7,6 @@ import { codes } from 'node:internal/errors';
 import { isAnyArrayBuffer, isArrayBufferView } from 'node:internal/util/types';
 import { getDeprecationWarningEmitter } from 'node:internal/util';
 import { isURL } from 'node:internal/url';
-import { messaging_copy_symbol } from 'node:internal/per_context/domexception';
 import { addHostClass } from 'node:internal/uncloneable';
 import { validateObject, validateOneOf, validateString } from 'node:internal/validators';
 import { importKeyObject } from 'node:internal/crypto/webcrypto';
@@ -102,11 +101,6 @@ export class KeyObject {
       throw new ERR_INVALID_ARG_TYPE('otherKeyObject', 'KeyObject', otherKeyObject);
     }
     return getKeyObjectHandle(this).equals(getKeyObjectHandle(otherKeyObject));
-  }
-
-  // The structured clone of a key: its own copy of all it holds.
-  [messaging_copy_symbol](): KeyObject | undefined {
-    return #handle in this ? keyObjectOf(this.#handle) : undefined;
   }
 }
 

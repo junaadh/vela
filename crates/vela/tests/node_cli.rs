@@ -1292,6 +1292,13 @@ fn subtle_crypto_holds_a_key_to_its_usages() {
     fixture_agrees("webcrypto_usages", include_str!("fixtures/webcrypto_usages.txt"));
 }
 
+/// `crypto` and its keys refuse wrong receivers and mixed EC keys, and changed built-in
+/// prototypes do not reach them. The expected output is Node's.
+#[test]
+fn webcrypto_guards_are_nodes() {
+    fixture_agrees("webcrypto_guards", include_str!("fixtures/webcrypto_guards.txt"));
+}
+
 /// Every algorithm of `crypto.subtle`: its key formats, operations and refusals, and what
 /// `supports` says of them. The expected output is Node's.
 #[test]
@@ -1922,6 +1929,12 @@ fn ports_and_workers_behave_as_in_node() {
 #[test]
 fn ciphers_are_nodes() {
     fixture_agrees("ciphers", include_str!("fixtures/ciphers.txt"));
+}
+
+/// Certificates that go to a worker and come back. The expected output is Node's.
+#[test]
+fn certificates_reach_a_worker() {
+    fixture_agrees("worker_certificates", include_str!("fixtures/worker_certificates.txt"));
 }
 
 /// A response body comes off the socket as it is read. The expected output is Node's.

@@ -38,9 +38,7 @@ import {
   type NativeResource,
 } from 'node:internal/async_hooks';
 import { setImmediate } from 'node:timers';
-import {
-  createKey, isCryptoKey, keyAlgorithm, keyExtractable, keyType, keyUsages, rawKey,
-} from 'node:internal/crypto/cryptokey';
+import { createKey, cryptoKeyParts, isCryptoKey, type CryptoKeyParts } from 'node:internal/crypto/cryptokey';
 import type { KeyParts } from 'node:internal/crypto/keys';
 import { DOMException, isDOMException, messaging_transfer_symbol } from 'node:internal/per_context/domexception';
 import { Deserializer, kIsHostObject, kReceiveShared, Serializer } from 'node:internal/serdes';
@@ -99,9 +97,11 @@ export const resourceLimits: Record<string, number> = {};
 const HOST_EXCEPTION = 0;
 const HOST_KEY_OBJECT = 1;
 const HOST_CRYPTO_KEY = 2;
+const HOST_CERTIFICATE = 3;
 
 /** Loaded with the first key in a message: most programs send none. */
 const keys = () => require('node:internal/crypto/keys') as typeof import('node:internal/crypto/keys');
+const certificates = () => require('node:internal/crypto/x509') as typeof import('node:internal/crypto/x509');
 
 /** Writes messages as node_messaging.cc does. */
 class MessageSerializer extends Serializer {
@@ -118,14 +118,19 @@ class MessageSerializer extends Serializer {
     }
     if (isCryptoKey(object)) {
       this.writeUint32(HOST_CRYPTO_KEY);
-      // Its bytes are its own, not a part of a larger buffer that would go with them.
-      this.writeValue([keyType(object), keyExtractable(object), keyAlgorithm(object), keyUsages(object), rawKey(object)]);
+      this.writeValue(cryptoKeyParts(object));
       return;
     }
     const { getKeyObjectHandle, isKeyObject, keyObjectOf } = keys();
     if (isKeyObject(object)) {
       this.writeUint32(HOST_KEY_OBJECT);
       this.writeValue(getKeyObjectHandle(keyObjectOf(getKeyObjectHandle(object))));
+      return;
+    }
+    const { certificateChain, isX509Certificate } = certificates();
+    if (isX509Certificate(object)) {
+      this.writeUint32(HOST_CERTIFICATE);
+      this.writeValue(certificateChain(object));
       return;
     }
     if (ArrayPrototypeIncludes(this.transferred, object)) {
@@ -156,9 +161,9 @@ class MessageDeserializer extends Deserializer {
     const kind = this.readUint32();
     if (kind === HOST_KEY_OBJECT) return keys().keyObjectOf(this.readValue() as KeyParts);
     if (kind === HOST_CRYPTO_KEY) {
-      const { 0: type, 1: extractable, 2: algorithm, 3: usages, 4: raw } = this.readValue() as Parameters<typeof createKey>;
-      return createKey(type, extractable, algorithm, usages, raw);
+      return createKey(...this.readValue() as CryptoKeyParts);
     }
+    if (kind === HOST_CERTIFICATE) return certificates().certificateOf(this.readValue() as Uint8Array[]);
     const { 0: name, 1: message, 2: stack } = this.readValue() as [string, string, string];
     const exception = new DOMException(message, name);
     ObjectDefineProperty(exception, 'stack', { __proto__: null, value: stack, writable: true, enumerable: false, configurable: true });

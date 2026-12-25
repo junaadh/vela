@@ -3,12 +3,14 @@
 // stays in the modules that perform the operation.
 
 import { Buffer } from 'node:buffer';
+import { kSupportedAlgorithms } from 'node:internal/crypto/algorithms';
 import { codes } from 'node:internal/errors';
 import { isAnyArrayBuffer, isArrayBufferView, isDataView } from 'node:internal/util/types';
 import { validateString } from 'node:internal/validators';
 
 const {
   ArrayIsArray,
+  BigInt,
   DataViewPrototypeGetBuffer,
   DataViewPrototypeGetByteLength,
   DataViewPrototypeGetByteOffset,
@@ -18,6 +20,7 @@ const {
   TypedArrayPrototypeGetBuffer,
   TypedArrayPrototypeGetByteLength,
   TypedArrayPrototypeGetByteOffset,
+  TypedArrayPrototypeGetLength,
   TypedArrayPrototypeSet,
   Uint8Array,
 } = primordials;
@@ -66,36 +69,6 @@ function ownedBuffer(bytes: Uint8Array): Buffer {
   TypedArrayPrototypeSet(out, bytes);
   return out;
 }
-
-const DIGESTS = ['SHA-1', 'SHA-256', 'SHA-384', 'SHA-512'];
-const AES = ['AES-CBC', 'AES-CTR', 'AES-GCM', 'AES-KW'];
-const HMAC = ['HMAC'];
-const RSA = ['RSASSA-PKCS1-v1_5', 'RSA-PSS', 'RSA-OAEP'];
-const EC = ['ECDSA', 'ECDH'];
-const HKDF = ['HKDF'];
-const PBKDF2 = ['PBKDF2'];
-
-function bucket(names: readonly string[]): Record<string, true> {
-  const out: Record<string, true> = ObjectCreate(null);
-  for (let i = 0; i < names.length; i++) {
-    out[names[i]] = true;
-  }
-  return out;
-}
-
-const kSupportedAlgorithms: Record<string, Record<string, true>> = ObjectCreate(null);
-kSupportedAlgorithms.digest = bucket(DIGESTS);
-kSupportedAlgorithms.generateKey = bucket([...HMAC, ...AES, ...RSA, ...EC, ...HKDF, ...PBKDF2]);
-kSupportedAlgorithms.importKey = kSupportedAlgorithms.generateKey;
-kSupportedAlgorithms.exportKey = kSupportedAlgorithms.generateKey;
-kSupportedAlgorithms.sign = bucket([...HMAC, 'RSASSA-PKCS1-v1_5', 'RSA-PSS', 'ECDSA']);
-kSupportedAlgorithms.verify = kSupportedAlgorithms.sign;
-kSupportedAlgorithms.encrypt = bucket([...AES, 'RSA-OAEP']);
-kSupportedAlgorithms.decrypt = kSupportedAlgorithms.encrypt;
-kSupportedAlgorithms.deriveBits = bucket([...EC, ...HKDF, ...PBKDF2]);
-kSupportedAlgorithms.deriveKey = kSupportedAlgorithms.deriveBits;
-kSupportedAlgorithms.wrapKey = kSupportedAlgorithms.encrypt;
-kSupportedAlgorithms.unwrapKey = kSupportedAlgorithms.encrypt;
 
 function getOpenSSLSecLevel(): number {
   return 1;
@@ -152,9 +125,23 @@ function validateKeyOps(keyOps: unknown): void {
   }
 }
 
+function bigIntArrayToUnsignedBigInt(input: Uint8Array): bigint {
+  let result = 0n;
+  const length = TypedArrayPrototypeGetLength(input);
+
+  for (let n = 0; n < length; ++n) {
+    const n_reversed = length - n - 1;
+    result |= BigInt(input[n]) << 8n * BigInt(n_reversed);
+  }
+
+  return result;
+}
+
 const util = {
+  bigIntArrayToUnsignedBigInt,
   kHandle,
-  kSupportedAlgorithms,
+  // The algorithms may be evaluated after this module, which they import.
+  get kSupportedAlgorithms() { return kSupportedAlgorithms; },
   getOpenSSLSecLevel,
   getMacCache,
   bigIntArrayToUnsignedInt,
@@ -163,6 +150,7 @@ const util = {
 };
 
 export {
+  bigIntArrayToUnsignedBigInt,
   bufferSourceBytes,
   getBytes,
   getStringOption,

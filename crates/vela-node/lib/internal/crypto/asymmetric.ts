@@ -216,11 +216,20 @@ export function ecImport(
   let point: Uint8Array;
   let scalar: Uint8Array | undefined;
 
+  // Refuses a scalar that is out of range or not that of the point.
+  const checkPair = (scalar: Uint8Array, point: Uint8Array): void => {
+    const uncompressed = hostEcPoint(namedCurve, point, 4);
+    const derived = hostEcPublic(namedCurve, scalar, 4);
+    if (!uncompressed || !derived || Buffer.compare(derived, uncompressed) !== 0) throw dataError();
+  };
   const fromParsed = (parsed: Parsed): Uint8Array => {
     if (parsed.type !== 'ec') throw dataError('Invalid key type');
     const bits = der.spkiBits(parsed.spki);
     if (hostEcCurve(parsed.spki) !== kNamedCurves[namedCurve]) throw dataError('Named curve mismatch');
-    if (parsed.pkcs8) scalar = der.padLeft(der.ecScalar(parsed.pkcs8), size);
+    if (parsed.pkcs8) {
+      scalar = der.padLeft(der.ecScalar(parsed.pkcs8), size);
+      checkPair(scalar, bits);
+    }
     return bits;
   };
 
@@ -247,8 +256,7 @@ export function ecImport(
         der.padLeft(base64url(jwk.y as string), size)]);
       if (jwk.d !== undefined) {
         scalar = der.padLeft(base64url(jwk.d), size);
-        const derived = hostEcPublic(namedCurve, scalar, 4);
-        if (!derived || Buffer.compare(derived, point) !== 0) throw dataError();
+        checkPair(scalar, point);
       }
       break;
     }
@@ -368,14 +376,12 @@ export function ecJwk(curve: string, data: Uint8Array, spki: Uint8Array, secret:
     y: base64(part(point, 1 + size)),
     crv: curve,
   };
-  if (secret) jwk.d = base64(der.ecScalar(data));
-  return jwk;
+  return secret ? { ...jwk, d: base64(der.ecScalar(data)) } : jwk;
 }
 
 export function okpJwk(name: OkpName, data: Uint8Array, spki: Uint8Array, secret: boolean): JsonWebKey {
   const jwk: JsonWebKey = { kty: 'OKP', crv: name, x: base64(der.spkiBits(spki)) };
-  if (secret) jwk.d = base64(der.okpScalar(data));
-  return jwk;
+  return secret ? { ...jwk, d: base64(der.okpScalar(data)) } : jwk;
 }
 
 export function rsaJwk(data: Uint8Array, secret: boolean): JsonWebKey {

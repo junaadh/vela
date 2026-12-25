@@ -1,10 +1,11 @@
 // Ported from Node.js v26.12.1, lib/internal/crypto/webcrypto.js (MIT: see crates/vela-node/LICENSE).
 
 import { defineToStringTag, lazyDOMException, makeEnumerable } from 'node:internal/util';
+import { isPromise } from 'node:internal/util/types';
 import { codes } from 'node:internal/errors';
 import { converters as webidl, requiredArguments } from 'node:internal/webidl';
 import { Buffer } from 'node:buffer';
-import { createKey, CryptoKey, keyAlgorithm, keyExtractable, keyType, keyUsages, rawKey,
+import { copyUsages, createKey, CryptoKey, keyAlgorithm, keyExtractable, keyType, keyUsages, rawKey,
 } from 'node:internal/crypto/cryptokey';
 import type { KeyUsage } from 'node:internal/crypto/cryptokey';
 import {
@@ -21,13 +22,13 @@ import type { HashName, JsonWebKey } from 'node:internal/crypto/webcrypto_util';
 const {
   ArrayIsArray,
   ArrayPrototypeIncludes,
-  ArrayPrototypeSlice,
   JSONParse,
   JSONStringify,
   MathCeil,
   ObjectCreate,
   ObjectDefineProperty,
   ObjectKeys,
+  ObjectPrototypeHasOwnProperty,
   ObjectSetPrototypeOf,
   PromiseReject,
   PromiseResolve,
@@ -270,14 +271,15 @@ function exportJwk(key: CryptoKey): JsonWebKey | undefined {
       alg = symmetric.aesJwkName(name, algorithm.length as number);
   }
   // The members in the order OpenSSL adds them to what Node gives it.
-  const jwk: JsonWebKey = { key_ops: ArrayPrototypeSlice(keyUsages(key)) as string[], ext: keyExtractable(key) };
-  if (alg !== undefined) jwk.alg = alg;
-  if (keyType(key) === 'secret') {
-    jwk.kty = 'oct';
-    jwk.k = Buffer.from(rawKey(key)).toString('base64url');
-    return jwk;
-  }
-  return { ...jwk, ...asymmetric.asymmetricJwk(key) };
+  // None is assigned: a setter on `Object.prototype` would see the key.
+  return {
+    key_ops: copyUsages(keyUsages(key)) as string[],
+    ext: keyExtractable(key),
+    ...(alg === undefined ? undefined : { alg }),
+    ...(keyType(key) === 'secret'
+      ? { kty: 'oct', k: Buffer.from(rawKey(key)).toString('base64url') }
+      : asymmetric.asymmetricJwk(key)),
+  };
 }
 
 function exportSync(format: string, key: CryptoKey): ArrayBuffer | JsonWebKey {
@@ -733,11 +735,20 @@ export class SubtleCrypto {
 
 // A method never throws: what it throws, its promise rejects with.
 function promised(run: () => unknown): Promise<unknown> {
+  let value: unknown;
   try {
-    return PromiseResolve(run());
+    value = run();
   } catch (error) {
     return PromiseReject(error);
   }
+  if (value === null || typeof value !== 'object' || isPromise(value) || ObjectPrototypeHasOwnProperty(value, 'then')) {
+    return PromiseResolve(value);
+  }
+  // Resolving reads `then`: one of its own hides what a program put on a prototype.
+  ObjectDefineProperty(value, 'then', { __proto__: null, value: undefined, configurable: true });
+  const promise = PromiseResolve(value);
+  delete (value as { then?: undefined }).then;
+  return promise;
 }
 
 // Plain functions, as Node's are: each has its name, its `length` and a `prototype`.
@@ -825,9 +836,12 @@ export class Crypto {
   }
 
   get subtle(): SubtleCrypto {
+    if (this !== crypto) throw new ERR_INVALID_THIS('Crypto');
     return subtle;
   }
 }
+
+export const crypto = ObjectCreate(Crypto.prototype) as Crypto;
 
 defineToStringTag(Crypto, 'Crypto');
 defineToStringTag(SubtleCrypto, 'SubtleCrypto');
