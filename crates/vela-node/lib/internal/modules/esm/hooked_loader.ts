@@ -44,6 +44,7 @@ const {
   SafeMap,
   SafeSet,
   StringPrototypeEndsWith,
+  StringPrototypeSlice,
   StringPrototypeSplit,
   StringPrototypeStartsWith,
   encodeURIComponent,
@@ -53,6 +54,16 @@ const { decorateErrorStack } = internalBinding('util');
 
 function noAttributes(): ImportAttributes {
   return ObjectCreate(null) as ImportAttributes;
+}
+
+/** What Node calls evaluated code. */
+const kEvaluated = '[eval1]';
+
+/** The URL of the module in file `path`. Evaluated code, which Vela holds as `[eval1].mjs` or `.mts`, has Node's. */
+function moduleURL(path: string): string {
+  const at = path.length - kEvaluated.length - '.mjs'.length;
+  const evaluated = StringPrototypeStartsWith(path, `/${kEvaluated}.m`, at - 1);
+  return evaluated ? pathToFileURL(StringPrototypeSlice(path, 0, at)).href + kEvaluated : pathToFileURL(path).href;
 }
 
 /** The formats the compiler takes: text it can read. */
@@ -225,7 +236,7 @@ class HookedLoader {
 
   *#import(specifier: string, attributes: ImportAttributes | undefined, parent: string): Walk<unknown> {
     const wanted = attributes ?? noAttributes();
-    const parentURL = isAbsolute(parent) ? pathToFileURL(parent).href : parent;
+    const parentURL = isAbsolute(parent) ? moduleURL(parent) : parent;
     const { url, format, importAttributes } = (yield this.own === undefined ? this.resolve(specifier, parentURL, wanted) :
       this.own.resolve(specifier, parentURL, wanted)) as ModuleResolveResult;
     const graph: Graph = new SafeMap();

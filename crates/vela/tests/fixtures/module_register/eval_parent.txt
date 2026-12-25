@@ -1,0 +1,4 @@
+./b.mjs for [eval1]
+./b.mjs?2 for [eval1]
+[eval1]
+exit 0

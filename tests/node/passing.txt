@@ -157,6 +157,7 @@ test/es-module/test-vm-main-context-default-loader.js
 test/es-module/test-wasm-memory-out-of-bound.js
 test/es-module/test-wasm-simple.js
 test/module-hooks/test-async-loader-hooks-called-with-expected-args.mjs
+test/module-hooks/test-async-loader-hooks-called-with-register.mjs
 test/module-hooks/test-async-loader-hooks-globalpreload-no-warning-with-initialize.mjs
 test/module-hooks/test-async-loader-hooks-globalpreload-warning.mjs
 test/module-hooks/test-async-loader-hooks-initialize-in-sequence.mjs
@@ -168,9 +169,13 @@ test/module-hooks/test-async-loader-hooks-initialize-throw-null.mjs
 test/module-hooks/test-async-loader-hooks-mixed-opt-in.mjs
 test/module-hooks/test-async-loader-hooks-never-settling-import-meta-resolve.mjs
 test/module-hooks/test-async-loader-hooks-never-settling-load-cjs.mjs
+test/module-hooks/test-async-loader-hooks-never-settling-load-esm-no-warning.mjs
+test/module-hooks/test-async-loader-hooks-never-settling-load-esm-with-warning.mjs
 test/module-hooks/test-async-loader-hooks-never-settling-race-cjs.mjs
 test/module-hooks/test-async-loader-hooks-never-settling-race-esm.mjs
 test/module-hooks/test-async-loader-hooks-never-settling-resolve-cjs.mjs
+test/module-hooks/test-async-loader-hooks-never-settling-resolve-esm-no-warning.mjs
+test/module-hooks/test-async-loader-hooks-never-settling-resolve-esm-with-warning.mjs
 test/module-hooks/test-async-loader-hooks-no-leak-internals.mjs
 test/module-hooks/test-async-loader-hooks-process-exit-async.mjs
 test/module-hooks/test-async-loader-hooks-process-exit-sync.mjs

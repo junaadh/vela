@@ -65,6 +65,8 @@ fn key(url: &str) -> (PathBuf, String) {
     let end = url.find(['?', '#']).unwrap_or(url.len());
     let file = url.starts_with("file:").then(|| url::Url::parse(&url[..end]).ok()).flatten();
     match file.and_then(|file| modules::file_path(&file)) {
+        // Evaluated code: its file has an extension that its URL does not show.
+        Some(path) if path.ends_with(modules::EVALUATED) => (path.with_file_name(format!("{}.mjs", modules::EVALUATED)), url[end..].to_owned()),
         Some(path) => (path, url[end..].to_owned()),
         None => (url.into(), String::new()),
     }
