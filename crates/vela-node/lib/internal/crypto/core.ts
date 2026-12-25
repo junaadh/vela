@@ -10,6 +10,7 @@ import type {
   TransformOptions,
 } from 'node:internal/streams/transform';
 import { codes } from 'node:internal/errors';
+import { getOptionValue } from 'node:internal/options';
 import { validateBoolean, validateInt32, validateNumber, validateObject, validateUint32 } from 'node:internal/validators';
 import { generatePrime, generatePrimeSync, checkPrime, checkPrimeSync } from 'node:internal/crypto/random';
 import { createMac, getMacs } from 'node:internal/crypto/provider_mac';
@@ -842,6 +843,7 @@ import { X509Certificate } from 'node:internal/crypto/x509';
 // `defaultCipherList` getter `lib/crypto.js` installs on that object.
 const defaultCipherList =
   'TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES256-GCM-SHA384:DHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-SHA256:DHE-RSA-AES128-SHA256:ECDHE-RSA-AES256-SHA384:DHE-RSA-AES256-SHA384:ECDHE-RSA-AES256-SHA256:DHE-RSA-AES256-SHA256:HIGH:!aNULL:!eNULL:!EXPORT:!DES:!RC4:!MD5:!PSK:!SRP:!CAMELLIA';
+const cipherListProperty = { __proto__: null, writable: true, configurable: true, enumerable: true };
 export const constants: Record<string, number | string> = {
   OPENSSL_VERSION_NUMBER: 810549360,
   SSL_OP_ALL: 2147485776,
@@ -898,7 +900,15 @@ export const constants: Record<string, number | string> = {
   POINT_CONVERSION_COMPRESSED: 2,
   POINT_CONVERSION_UNCOMPRESSED: 4,
   POINT_CONVERSION_HYBRID: 6,
-  defaultCipherList,
+  // What it is depends on the command line, which is read when it is asked for.
+  get defaultCipherList(): string {
+    const value = String(getOptionValue('--tls-cipher-list'));
+    ObjectDefineProperty(this, 'defaultCipherList', { ...cipherListProperty, value });
+    return value;
+  },
+  set defaultCipherList(value: string) {
+    ObjectDefineProperty(this, 'defaultCipherList', { ...cipherListProperty, value });
+  },
 };
 
 import { Crypto, CryptoKey, SubtleCrypto, subtle } from 'node:internal/crypto/webcrypto';

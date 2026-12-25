@@ -1228,6 +1228,25 @@ fn both_ends_of_tls_agree_as_in_node() {
     fixture_agrees("tls_sessions", include_str!("fixtures/tls_sessions.txt"));
 }
 
+/// The options for TLS on the command line. The expected output is Node's.
+#[test]
+fn tls_options_on_the_command_line() {
+    let print = |args: &[&str], what: &str| {
+        let output = vela().args(args).args(["-p", what]).env_remove("NODE_EXTRA_CA_CERTS").output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    };
+    let versions = "tls.DEFAULT_MIN_VERSION + ' ' + tls.DEFAULT_MAX_VERSION";
+    assert_eq!(print(&[], versions), "TLSv1.2 TLSv1.3");
+    assert_eq!(print(&["--tls-min-v1.3"], versions), "TLSv1.3 TLSv1.3");
+    assert_eq!(print(&["--tls-max-v1.2", "--tls-min-v1.0"], versions), "TLSv1 TLSv1.2");
+    let ciphers = "tls.DEFAULT_CIPHERS + ' ' + crypto.constants.defaultCipherList";
+    assert_eq!(print(&["--tls-cipher-list=ABC"], ciphers), "ABC ABC");
+    let output = vela().args(["--tls-min-v1.3", "--tls-max-v1.2", "-p", "1"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(9));
+    assert!(String::from_utf8_lossy(&output.stderr).ends_with("either --tls-min-v1.3 or --tls-max-v1.2 can be used, not both\n"), "{output:?}");
+}
+
 /// `NODE_EXTRA_CA_CERTS` adds to the certificates that are trusted by default, and only to those.
 #[test]
 fn extra_certificates_are_trusted() {

@@ -27,11 +27,11 @@ macro_rules! switches {
             $(
                 // On whatever `=value` follows it, as in Node.
                 #[doc = $help]
-                #[arg(long, alias = stringify!($on), overrides_with = stringify!($off), hide = $hide,
+                #[arg(long = $key, alias = stringify!($on), overrides_with = stringify!($off), hide = $hide,
                     num_args = 0..=1, require_equals = true, default_missing_value = "", value_name = "VALUE")]
                 pub $on: Option<String>,
                 #[doc = $help]
-                #[arg(long, alias = stringify!($off), overrides_with = stringify!($on), hide = !$hide,
+                #[arg(long = concat!("no-", $key), alias = stringify!($off), overrides_with = stringify!($on), hide = !$hide,
                     num_args = 0..=1, require_equals = true, default_missing_value = "", value_name = "VALUE")]
                 pub $off: Option<String>,
             )*
@@ -56,6 +56,12 @@ macro_rules! switches {
             /// How long one address is tried before the next, in milliseconds.
             #[arg(long = "network-family-autoselection-attempt-timeout", value_name = "MS")]
             pub network_family_autoselection_attempt_timeout: Option<u32>,
+            /// The default of tls.DEFAULT_CIPHERS.
+            #[arg(long = "tls-cipher-list", alias = "tls_cipher_list", value_name = "CIPHERS")]
+            pub tls_cipher_list: Option<String>,
+            /// Log the keys of TLS connections to a file.
+            #[arg(long = "tls-keylog", alias = "tls_keylog", value_name = "FILE")]
+            pub tls_keylog: Option<String>,
         }
 
         impl NodeFlags {
@@ -87,7 +93,22 @@ macro_rules! switches {
                 if let Some(order) = &self.dns_result_order {
                     values.extend(["--dns-result-order".into(), order.clone()]);
                 }
+                for (name, value) in [("--tls-cipher-list", &self.tls_cipher_list), ("--tls-keylog", &self.tls_keylog)] {
+                    if let Some(value) = value {
+                        values.extend([name.into(), value.clone()]);
+                    }
+                }
                 values
+            }
+
+            /// Two options that Node does not take together.
+            pub fn conflict(&self) -> Option<&'static str> {
+                let found = [
+                    (&self.use_openssl_ca, &self.use_bundled_ca, "either --use-openssl-ca or --use-bundled-ca can be used, not both"),
+                    (&self.tls_min_v1_3, &self.tls_max_v1_2, "either --tls-min-v1.3 or --tls-max-v1.2 can be used, not both"),
+                    (&self.use_openssl_ca, &self.use_system_ca, "either --use-openssl-ca or --use-system-ca can be used, not both"),
+                ];
+                found.into_iter().find(|(one, other, _)| one.is_some() && other.is_some()).map(|(.., message)| message)
             }
         }
     }
@@ -111,6 +132,13 @@ switches! {
     insecure_http_parser, no_insecure_http_parser, "insecure-http-parser", "Use an HTTP parser that accepts invalid headers.", false;
     use_system_ca, no_use_system_ca, "use-system-ca", "Use the system CA store.", false;
     use_openssl_ca, no_use_openssl_ca, "use-openssl-ca", "Use OpenSSL's default CA store.", false;
+    use_bundled_ca, no_use_bundled_ca, "use-bundled-ca", "Use the bundled CA store.", false;
+    tls_min_v1_0, no_tls_min_v1_0, "tls-min-v1.0", "Set the default TLS minimum to TLSv1.0.", false;
+    tls_min_v1_1, no_tls_min_v1_1, "tls-min-v1.1", "Set the default TLS minimum to TLSv1.1.", false;
+    tls_min_v1_2, no_tls_min_v1_2, "tls-min-v1.2", "Set the default TLS minimum to TLSv1.2.", false;
+    tls_min_v1_3, no_tls_min_v1_3, "tls-min-v1.3", "Set the default TLS minimum to TLSv1.3.", false;
+    tls_max_v1_2, no_tls_max_v1_2, "tls-max-v1.2", "Set the default TLS maximum to TLSv1.2.", false;
+    tls_max_v1_3, no_tls_max_v1_3, "tls-max-v1.3", "Set the default TLS maximum to TLSv1.3.", false;
     network_family_autoselection, no_network_family_autoselection, "network-family-autoselection", "Try the addresses of both families of a host in turn.", true;
     strip_types, no_strip_types, "strip-types", "Look for tests in TypeScript files.", true;
     experimental_strip_types, no_experimental_strip_types, "strip-types", "Look for tests in TypeScript files.", true;
@@ -299,10 +327,9 @@ const NODE_ENV_SWITCHES: &[&str] = &[
     "perf-prof-unwinding-info", "permission", "permission-audit", "preserve-symlinks", "preserve-symlinks-main",
     "report-compact", "report-exclude-env", "report-exclude-network", "report-on-fatalerror", "report-on-signal",
     "report-uncaught-exception", "require-module", "strip-types", "test-coverage-include-all", "test-only",
-    "test-randomize", "throw-deprecation", "tls-max-v1.2", "tls-max-v1.3", "tls-min-v1.0", "tls-min-v1.1",
-    "tls-min-v1.2", "tls-min-v1.3", "trace-deprecation", "trace-env", "trace-env-js-stack", "trace-env-native-stack",
+    "test-randomize", "throw-deprecation", "trace-deprecation", "trace-env", "trace-env-js-stack", "trace-env-native-stack",
     "trace-events-enabled", "trace-exit", "trace-promises", "trace-sigint", "trace-sync-io", "trace-tls",
-    "trace-uncaught", "trace-warnings", "track-heap-objects", "use-bundled-ca", "use-env-proxy", "use-openssl-ca",
+    "trace-uncaught", "trace-warnings", "track-heap-objects", "use-env-proxy", "use-openssl-ca",
     "use-system-ca", "verify-base-objects", "warnings", "watch", "watch-preserve-output", "webstorage",
     "worker-snapshot", "zero-fill-buffers",
 ];
@@ -323,8 +350,7 @@ const NODE_ENV_VALUES: &[&str] = &[
     "require", "secure-heap", "secure-heap-min", "snapshot-blob", "stack-trace-limit", "test-coverage-branches",
     "test-coverage-exclude", "test-coverage-functions", "test-coverage-include", "test-coverage-lines",
     "test-global-setup", "test-isolation", "test-name-pattern", "test-random-seed", "test-reporter",
-    "test-reporter-destination", "test-rerun-failures", "test-shard", "test-skip-pattern", "title", "tls-cipher-list",
-    "tls-keylog", "trace-event-categories", "trace-event-file-pattern", "trace-require-module",
+    "test-reporter-destination", "test-rerun-failures", "test-shard", "test-skip-pattern", "title", "trace-event-categories", "trace-event-file-pattern", "trace-require-module",
     "unhandled-rejections", "use-largepages", "v8-pool-size", "watch-kill-signal", "watch-path",
 ];
 

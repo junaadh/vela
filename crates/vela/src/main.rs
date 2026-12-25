@@ -74,6 +74,13 @@ fn runtime_limits(heap: Option<usize>, steps: Option<u64>) -> vela::Limits {
 
 #[cfg(feature = "node")]
 impl Runtime {
+    /// Whether two options exclude each other, which is said.
+    fn conflicts(&self) -> bool {
+        let Some(message) = self.flags.conflict() else { return false };
+        eprintln!("{}: {message}", std::env::args().next().unwrap_or_default());
+        true
+    }
+
     fn values(&self) -> Vec<String> {
         let mut values = self.flags.values();
         values.extend(self.test.values());
@@ -546,6 +553,10 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         println!("{}", vela::NODE_VERSION);
         return Ok(0);
     }
+    #[cfg(feature = "node")]
+    if direct.runtime.conflicts() {
+        return Ok(9);
+    }
     let print_eval = direct.print_result || direct.print.is_some();
     // Node's checks of `--test` (EnvironmentOptions::CheckOptions).
     if direct.test {
@@ -870,6 +881,9 @@ fn run(
             }
             #[cfg(feature = "node")]
             {
+                if runtime.conflicts() {
+                    return Ok(9);
+                }
                 expose_internals = runtime.flags.expose_internals.is_some();
                 vela_node::set_node_flags(runtime.values());
                 vela_node::set_exec_argv(run_exec_argv(invocation), None);

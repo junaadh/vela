@@ -2844,6 +2844,8 @@ test/parallel/test-tls-cert-ext-encoding.js
 test/parallel/test-tls-cert-regression.js
 test/parallel/test-tls-certcb-sync-write.js
 test/parallel/test-tls-check-server-identity.js
+test/parallel/test-tls-cipher-list.js
+test/parallel/test-tls-cli-min-max-conflict.js
 test/parallel/test-tls-client-abort.js
 test/parallel/test-tls-client-abort2.js
 test/parallel/test-tls-client-allow-partial-trust-chain.js
@@ -2890,6 +2892,7 @@ test/parallel/test-tls-destroy-stream.js
 test/parallel/test-tls-destroy-whilst-write.js
 test/parallel/test-tls-econnreset.js
 test/parallel/test-tls-empty-sni-context.js
+test/parallel/test-tls-enable-keylog-cli.js
 test/parallel/test-tls-env-bad-extra-ca.js
 test/parallel/test-tls-env-extra-ca-no-crypto.js
 test/parallel/test-tls-env-extra-ca-with-options.js
