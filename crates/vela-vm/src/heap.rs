@@ -4290,6 +4290,12 @@ impl Heap {
         })
     }
 
+    /// Whether property `atom` of object `index` may be a parameter: an index, of a mapped
+    /// `arguments` object.
+    pub(crate) fn may_map(&mut self, pool: Pool<'_>, index: u32, atom: u32) -> Result<bool, RunError> {
+        Ok(index_name(self.atoms.name(pool, atom)).is_some() && self.arguments_map(index)?.is_some())
+    }
+
     /// When object `index` is a mapped `arguments` whose property `atom` is still its
     /// parameter: unmaps it, leaving the value the property has in the map, the
     /// parameter's from now on. Before `delete` or a redefinition as an accessor, and

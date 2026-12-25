@@ -3625,11 +3625,10 @@ impl Heap {
                 if rec.is_proxy() || rec.is_host() || self.is_global_object(target) {
                     return Ok(None);
                 }
-                // Some of a sloppy function's `arguments` are its parameters.
-                if self.arguments_map(index)?.is_some() {
+                let atom = self.key(pool, key)?;
+                if self.may_map(pool, index, atom)? {
                     return Ok(None);
                 }
-                let atom = self.key(pool, key)?;
                 self.descriptor_on_object(index, atom)
             }
             V::Array(index) => {
@@ -4092,12 +4091,7 @@ impl Heap {
             return Ok(None);
         }
         let (atom, mut holder) = match target.unpack() {
-            V::Object(index) => {
-                if !self.reflect_plain(index)? {
-                    return Ok(None);
-                }
-                (self.key(pool, key)?, index)
-            }
+            V::Object(index) => (self.key(pool, key)?, index),
             V::Array(index) => {
                 let rec = self.array(index)?;
                 if let Some(i) = array_index(key) {
@@ -4145,11 +4139,11 @@ impl Heap {
         };
         while holder != shape::NO_PROTO {
             let rec = self.object(holder)?;
-            if self.callable_protos.contains_key(&holder) || !self.reflect_plain(holder)? {
+            if self.callable_protos.contains_key(&holder) || !self.keeps_plainly(holder)? {
                 return Ok(None);
             }
             if let Some((slot, flags)) = self.shapes.property(rec.shape, atom) {
-                if flags & (shape::ACCESSOR | shape::EXPORT) != 0 {
+                if flags & (shape::ACCESSOR | shape::EXPORT) != 0 || self.may_map(pool, holder, atom)? {
                     return Ok(None);
                 }
                 let val = self.slots.data[(rec.start + slot) as usize];
@@ -4285,13 +4279,17 @@ impl Heap {
     /// Whether object `index` keeps its own properties as a plain object does, for the
     /// `Reflect` directs: no proxy, host, class, global or `arguments` object.
     fn reflect_plain(&mut self, index: u32) -> Result<bool, RunError> {
+        Ok(self.keeps_plainly(index)? && self.arguments_map(index)?.is_none())
+    }
+
+    /// [reflect_plain](Self::reflect_plain), or a sloppy function's `arguments`.
+    fn keeps_plainly(&self, index: u32) -> Result<bool, RunError> {
         let value = Val::object(index);
         let rec = self.object(index)?;
         Ok(!rec.is_proxy()
             && !rec.is_host()
             && !self.is_global_object(value)
-            && self.constructor(value).is_none()
-            && self.arguments_map(index)?.is_none())
+            && self.constructor(value).is_none())
     }
 
     /// Handler `handler`'s `apply`, when that is data, for stack traces.
