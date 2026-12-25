@@ -2102,7 +2102,7 @@ pub(crate) fn json_module(text: &str, file: &str) -> String {
 /// `binding` followed by the file's value, read by `JSON.parse` (so `"__proto__"` is
 /// a key like any other, as it is not in an object literal), or the `SyntaxError` the
 /// file is.
-fn json_source(text: &str, file: &str, binding: &str) -> String {
+pub(crate) fn json_source(text: &str, file: &str, binding: &str) -> String {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     match vela_ir::json::error(&text.encode_utf16().collect::<Vec<_>>()) {
         None => format!("{binding}JSON.parse({});", quote(text)),
@@ -2281,7 +2281,8 @@ pub(crate) fn literal(expr: &ast::Expr) -> Option<String> {
 /// resolved to) and `import.meta` into `%import_meta`.
 pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem]) -> Dynamic {
     use swc_ecma_visit::{VisitMut, VisitMutWith};
-    struct Rewrite(Dynamic);
+    // The second: what is imported so far, and whether as JSON.
+    struct Rewrite(Dynamic, HashMap<String, bool>);
     impl VisitMut for Rewrite {
         fn visit_mut_expr(&mut self, expr: &mut ast::Expr) {
             expr.visit_mut_children_with(self);
@@ -2291,8 +2292,11 @@ pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem]) -> Dynamic {
                     // when it runs.
                     let options = call.args.get(1).map(|options| json_option(&options.expr));
                     let specifier = call.args.first().and_then(|first| literal(&first.expr)).filter(|_| options != Some(false));
+                    // Asked for the other way as well: it is found when it runs, by both.
+                    let json = options == Some(true);
+                    let specifier = specifier.filter(|specifier| *self.1.entry(specifier.clone()).or_insert(json) == json);
                     if let Some(specifier) = &specifier
-                        && options == Some(true)
+                        && json
                     {
                         self.0.json.push(specifier.clone());
                     }
@@ -2382,7 +2386,20 @@ pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem]) -> Dynamic {
         };
         (parts.len() > 1 && (parts[0].starts_with("./") || parts[0].starts_with("../"))).then_some(parts)
     }
-    let mut rewrite = Rewrite(Dynamic::default());
+    let mut asked = HashMap::new();
+    for item in body.iter() {
+        let ast::ModuleItem::ModuleDecl(declaration) = item else { continue };
+        let (source, with) = match declaration {
+            ast::ModuleDecl::Import(import) => (Some(&import.src), &import.with),
+            ast::ModuleDecl::ExportNamed(export) => (export.src.as_ref(), &export.with),
+            ast::ModuleDecl::ExportAll(export) => (Some(&export.src), &export.with),
+            _ => continue,
+        };
+        if let Some(specifier) = source.and_then(|source| source.value.as_str()) {
+            asked.insert(specifier.to_owned(), with.is_some());
+        }
+    }
+    let mut rewrite = Rewrite(Dynamic::default(), asked);
     for item in body {
         item.visit_mut_with(&mut rewrite);
     }

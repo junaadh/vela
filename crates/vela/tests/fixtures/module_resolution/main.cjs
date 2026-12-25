@@ -56,6 +56,13 @@ const late = folder + '/late.mjs';
   await show('bad data json', () => import('data:application/json,{"a"', json));
   const once = await import('./j.json', json);
   console.log(once === (await import('./j.json', json)), once.default === require('./j.json'));
+  const [first, second] = [await import('./j.json?a', json), await import('./j.json?b', json)];
+  console.log(first.default === second.default, first.default === once.default, first === (await import('./j.json?a', json)));
+  const both = await Promise.allSettled([
+    import('./only.json'), import('./only.json', { with: { type: 'json' } }),
+    import('./from_data.mjs'), import('./from_data.mjs', { with: { type: 'json' } }),
+  ]);
+  console.log(both.map(({ status, reason }) => reason?.code ?? status));
   await show('json without', () => import('./j.json'));
   await show('json as css', () => import('./j.json', { with: { type: 'css' } }));
   await show('code as json', () => import('./main.cjs', json));

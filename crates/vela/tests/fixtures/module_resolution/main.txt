@@ -49,6 +49,13 @@ file from data [ 'default' ] a file
 data json [ 'default' ] [ 'a' ]
 bad data json SyntaxError undefined data:application/json,{"a": Expected ':' after property name in JSON at position 4 (line 1 column 5) []
 true true
+false false true
+[
+  'ERR_IMPORT_ATTRIBUTE_MISSING',
+  'fulfilled',
+  'fulfilled',
+  'ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE'
+]
 json without TypeError ERR_IMPORT_ATTRIBUTE_MISSING Module "file://./j.json" needs an import attribute of "type: json" [ 'code' ]
 json as css TypeError ERR_IMPORT_ATTRIBUTE_UNSUPPORTED Import attribute "type" with value "css" is not supported in file://./j.json [ 'code' ]
 code as json TypeError ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE Module "file://./main.cjs" is not of type "json" [ 'code' ]

@@ -2993,8 +2993,8 @@ impl Compiler<'_> {
         if json {
             check_json(url, &text)?;
         }
-        let name = if json { "<data>.json" } else { "<data>.mjs" };
-        let mut source = self.sources.parse(Path::new(name), text.into(), None, true)?;
+        let text = if json { modules::json_source(&text, url, "export default ") } else { text };
+        let mut source = self.sources.parse(Path::new("<data>.mjs"), text.into(), None, true)?;
         source.name = url.into();
         self.add(Some(key), source, None)
     }
@@ -3055,6 +3055,14 @@ impl Compiler<'_> {
             && let Some(kept) = self.find_kept(&key, &content)
         {
             return Ok(Found::Kept(key, kept, content));
+        }
+        // JSON with a query is read anew, for a module that `require` does not share.
+        if !query.is_empty() && path.extension().is_some_and(|extension| extension == "json") {
+            let name = path.display().to_string();
+            let text = modules::json_source(&content, &name, "export default ");
+            let mut source = self.sources.parse(&path.with_extension("mjs"), text.into(), None, true)?;
+            source.name = name;
+            return Ok(Found::Parsed(key, source));
         }
         let source = self.sources.parse(path, content, lint, true)?;
         Ok(Found::Parsed(key, source))
