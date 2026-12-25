@@ -396,7 +396,7 @@ pub(crate) fn install(registry: &mut Registry) {
                     let sl = salt.0;
                     let iters = iterations as u32;
                     let klen = keylen as usize;
-                    resolver.spawn_blocking(move || {
+                    resolver.spawn_work(move || {
                         let Some(alg) = HashAlg::parse(&digest) else {
                             return Ok::<_, String>((false, format!("Invalid digest: {digest}"), Typed(Vec::new())));
                         };
@@ -439,7 +439,7 @@ pub(crate) fn install(registry: &mut Registry) {
                     let salt = salt.0;
                     let info = info.0;
                     let klen = keylen as usize;
-                    resolver.spawn_blocking(move || {
+                    resolver.spawn_work(move || {
                         let Some(alg) = HashAlg::parse(&digest) else {
                             return Ok::<_, String>((false, format!("Invalid digest: {digest}"), Typed(Vec::new())));
                         };

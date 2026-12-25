@@ -31,8 +31,6 @@ enum Phase {
     Check,
 }
 
-/// The most threads host functions block at once (`accept`, `read`, `wait`, ...).
-pub(crate) const MAX_WORKERS: usize = 64;
 /// The most calls an addon's callbacks take before the loop goes on, as Node's.
 #[cfg(feature = "napi")]
 const MAX_ADDON_CALLS: usize = 1000;
@@ -69,14 +67,15 @@ pub struct Run<'rt> {
 
 /// A task for the worker pool, with the resolver its result settles.
 pub struct Job<'rt> {
+    threads: vela_host::Threads,
     task: Task,
     resolver: Resolver<'rt, ()>,
 }
 
 impl Job<'_> {
-    /// The task as work for a pool that may outlive the run.
-    pub(crate) fn detach(self) -> vela_host::Work {
-        Box::new(self.resolver.background_task(self.task))
+    /// The task as work for pools that may outlive the run.
+    pub(crate) fn detach(self) -> (vela_host::Threads, vela_host::Work) {
+        (self.threads, Box::new(self.resolver.background_task(self.task)))
     }
 
     /// Runs the task, on any thread, and settles its promise.
@@ -199,10 +198,10 @@ impl<'rt> Run<'rt> {
     }
 
     /// Runs the loop until nothing keeps the program alive, sleeping while it waits, with
-    /// a detached worker pool for [Resolver::spawn_blocking] so early exits (`process.exit`
+    /// detached worker pools for [Resolver::spawn_blocking] so early exits (`process.exit`
     /// or uncaught exceptions) return immediately without waiting on blocked syscalls.
     pub fn run_until_idle(&mut self) -> Result<(), Error> {
-        let pool = vela_host::Pool::new(MAX_WORKERS);
+        let pools = vela_host::Pools::default();
         loop {
             let state = match self.poll() {
                 Ok(state) => state,
@@ -213,7 +212,7 @@ impl<'rt> Run<'rt> {
             };
             let jobs = std::mem::take(&mut self.jobs);
             if !jobs.is_empty() {
-                pool.submit(jobs.into_iter().map(Job::detach));
+                pools.submit(jobs.into_iter().map(Job::detach));
             }
             if let Poll::Wait(_) = state {
                 self.rt.save_code(false);
@@ -557,7 +556,8 @@ impl<'rt> Run<'rt> {
                     self.rt.vm()?.settle_with(self.program, slot.index, outcome)?;
                     settled = true;
                 }
-                Completion::Spawn(slot, task) => self.jobs.push(Job {
+                Completion::Spawn(slot, threads, task) => self.jobs.push(Job {
+                    threads,
                     task,
                     resolver: host.resolver(slot),
                 }),

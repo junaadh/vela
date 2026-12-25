@@ -64,6 +64,7 @@ import {
   uptime,
   velaVersion,
   setAsyncContext,
+  setThreads,
 } from 'vela:node/process';
 
 const {
@@ -240,6 +241,8 @@ process.env = new Proxy(env, {
     target[name] = text;
     // Dates follow it at once.
     if (name === 'TZ') __vela_native('setZone', text);
+    // libuv reads it when it makes its threads, for the first work they get.
+    if (name === 'UV_THREADPOOL_SIZE') setThreads(text);
     return true;
   },
   defineProperty(target, key, descriptor) {
@@ -254,6 +257,7 @@ process.env = new Proxy(env, {
   deleteProperty(target, key) {
     if (typeof key !== 'symbol') delete target[String(key)];
     if (key === 'TZ') __vela_native('setZone', undefined);
+    if (key === 'UV_THREADPOOL_SIZE') setThreads(undefined);
     return true;
   },
   preventExtensions() {

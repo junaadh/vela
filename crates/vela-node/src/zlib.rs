@@ -6,7 +6,7 @@
 
 use crate::handles::Handles;
 use std::cell::RefCell;
-use vela_host::{Registry, Resolver, Typed};
+use vela_host::{Registry, Resolver, Threads, Typed};
 use vela_sys::compress::{brotli, zlib, zstd};
 use vela_vm::{Cx, JsValue, Throw, TypedArray};
 
@@ -730,6 +730,7 @@ fn install_streams(registry: &mut Registry) -> Result<(), vela_host::Registratio
                     return resolver.resolve(written);
                 }
                 resolver.spawn_blocking_map(
+                    Threads::Few,
                     move || {
                         let written = engine.write(flush as i32, room as usize);
                         (engine, written)

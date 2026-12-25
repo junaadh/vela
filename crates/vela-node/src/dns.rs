@@ -1,7 +1,7 @@
 //! Host functions backing `node:dns` (`vela:node/dns`).
 //!
 //! Pure safe Rust over `std::net::ToSocketAddrs`, dispatched on the event loop's worker pool
-//! via `Resolver::spawn_blocking`.
+//! via `Resolver::spawn_work`.
 
 use std::collections::HashSet;
 use std::net::{IpAddr, ToSocketAddrs};
@@ -18,7 +18,7 @@ pub(crate) fn install(registry: &mut Registry) {
             "lookup",
             |hostname: String, family: f64, resolver: Resolver<LookupResult>| {
                 let fam = family as i32;
-                resolver.spawn_blocking(move || {
+                resolver.spawn_work(move || {
                     if let Ok(ip) = hostname.parse::<IpAddr>() {
                         let ip_fam = if ip.is_ipv6() { 6 } else { 4 };
                         if fam == 0 || fam == ip_fam {

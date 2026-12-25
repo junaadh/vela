@@ -24,7 +24,7 @@ type AwaitInterrupt = Box<dyn Fn(AwaitStage) -> Result<bool, Error>>;
 
 pub struct Session {
     rt: Rt,
-    background: vela_host::Pool,
+    background: vela_host::Pools,
     next: std::cell::Cell<Poll>,
     pending_jobs: std::cell::Cell<bool>,
     await_interrupt: Option<AwaitInterrupt>,
@@ -69,7 +69,7 @@ impl Session {
             #[cfg(feature = "node")]
             formatter,
             rt,
-            background: vela_host::Pool::new(event_loop::MAX_WORKERS),
+            background: vela_host::Pools::default(),
             next: std::cell::Cell::new(Poll::Idle),
             pending_jobs: std::cell::Cell::new(false),
             await_interrupt: None,

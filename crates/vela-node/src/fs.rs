@@ -107,7 +107,7 @@ macro_rules! dir_call {
             })?
             .async_function(concat!($name, "Async"), |$($arg: $ty,)* resolver: Resolver<Outcome<$ret>>| {
                 let result: io::Result<$ret> = $body;
-                resolver.spawn_blocking(move || Ok::<_, String>(outcome(result)))
+                resolver.spawn_work(move || Ok::<_, String>(outcome(result)))
             })?
     };
 }
@@ -286,7 +286,7 @@ macro_rules! fs_call {
                 checked(cx, ctx, result, $syscall)
             })?
             .async_function(concat!($name, "Async"), |$($arg: $ty,)* resolver: Resolver<Outcome<$ret>>| {
-                resolver.spawn_blocking(move || {
+                resolver.spawn_work(move || {
                     let result: io::Result<$ret> = $body;
                     Ok::<_, String>(outcome(result))
                 })
@@ -320,7 +320,7 @@ fn register(registry: &mut Registry) -> Result<(), vela_host::RegistrationError>
         },
     )?;
     module.async_function("readAsync", |fd: f64, length: f64, position: f64, resolver: Resolver<Outcome<Typed<u8>>>| {
-        resolver.spawn_blocking(move || {
+        resolver.spawn_work(move || {
             let mut bytes = vec![0; length as usize];
             let result = sys::read(fd as i32, &mut bytes, position as i64).map(|n| {
                 bytes.truncate(n);
@@ -340,7 +340,7 @@ fn register(registry: &mut Registry) -> Result<(), vela_host::RegistrationError>
         },
     )?;
     module.async_function("writeAsync", |fd: f64, bytes: Typed<u8>, position: f64, resolver: Resolver<Outcome<f64>>| {
-        resolver.spawn_blocking(move || Ok::<_, String>(outcome(sys::write(fd as i32, &bytes, position as i64).map(|n| n as f64))))
+        resolver.spawn_work(move || Ok::<_, String>(outcome(sys::write(fd as i32, &bytes, position as i64).map(|n| n as f64))))
     })?;
     fs_call!(module, "fstat", "fstat", |fd: f64| -> Typed<f64> { sys::fstat(fd as i32).map(|s| Typed(s.to_vec())) });
     fs_call!(module, "stat", "stat", |path: String| -> Typed<f64> { sys::stat(&path).map(|s| Typed(s.to_vec())) });

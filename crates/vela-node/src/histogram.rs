@@ -1607,7 +1607,7 @@ pub(crate) fn install(registry: &mut Registry) {
                 "qrde",
                 |buckets: OfBuckets, probabilities: Typed<f64>, spread: u32, resolver: Resolver<(Typed<f64>, Typed<f64>, f64)>| {
                     let spread = [Spread::None, Spread::Hdr, Spread::All][spread.min(2) as usize];
-                    resolver.spawn_blocking(move || {
+                    resolver.spawn_work(move || {
                         let (quantiles, densities, corrections) = buckets.0.qrde(&probabilities, spread);
                         Ok::<_, String>((Typed(quantiles), Typed(densities), corrections))
                     });

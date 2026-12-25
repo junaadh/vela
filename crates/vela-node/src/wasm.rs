@@ -10,7 +10,7 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
-use vela_host::{Registry, Resolver, Typed};
+use vela_host::{Registry, Resolver, Threads, Typed};
 use store::{Calls, Memories, Shared};
 use vela_sys::region::Region;
 use vela_vm::{Arguments, ArrayBuffer, Cx, Invocation, JsValue, Kind, Root, Throw, TypedArray};
@@ -1094,7 +1094,7 @@ pub(crate) fn install(registry: &mut Registry) {
                 Ok(keep(compile(cx.slice(bytes)?.to_vec())))
             })?
             .async_function("compileAsync", |bytes: Typed<u8>, resolver: Resolver<(f64, String)>| {
-                resolver.spawn_blocking_map(move || compile(bytes.0), keep);
+                resolver.spawn_blocking_map(Threads::Many, move || compile(bytes.0), keep);
             })?
             .function("moduleExports", |id: f64| -> Result<Vec<String>, Throw> {
                 let compiled = self::module(id)?;

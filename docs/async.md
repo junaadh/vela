@@ -145,7 +145,7 @@ functions (docs/napi.md) and Node's I/O.
    the prelude's `loopTurn`). Async host functions (`Module::async_function`) return a
    promise kept in a rooted table in the heap; their `Resolver` (`Send`, borrowing the
    runtime) settles it now, from another thread, or through `spawn_blocking` on a pool of up to
-   four scoped workers; dropping it unsettled rejects the promise. `Rt::interrupter` stops a run
+   64 threads, or `spawn_work` on as many as libuv has (4, or `UV_THREADPOOL_SIZE`); dropping it unsettled rejects the promise. `Rt::interrupter` stops a run
    from another thread: running code notices within `FUEL` (65536) steps, because the
    interpreters take steps from the budget that many at a time and check on refuelling, so the
    step budget now covers the whole run, turns included. Nothing locks and nothing is

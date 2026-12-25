@@ -258,6 +258,9 @@ pub fn install(registry: &mut Registry) {
     registry
         .module("vela:node/process")
         .function("platform", |_: &mut Cx| -> String { platform().to_string() })
+        .and_then(|module| {
+            module.function("setThreads", |_: &mut Cx, size: Option<String>| vela_host::set_uv_threads(size.as_deref()))
+        })
         .and_then(|module| module.function("arch", |_: &mut Cx| -> String { arch().to_string() }))
         .and_then(|module| {
             module.function("cwd", |_: &mut Cx| -> Result<String, Throw> {

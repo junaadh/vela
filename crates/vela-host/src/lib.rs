@@ -1375,8 +1375,8 @@ pub type Task = Box<dyn FnOnce() -> Settler + Send>;
 pub enum Completion {
     /// Settle the promise in `slot`.
     Settle(Slot, Settler),
-    /// Run a task on the worker pool, then settle the promise in `slot` with its result.
-    Spawn(Slot, Task),
+    /// Run a task on the worker threads, then settle the promise in `slot` with its result.
+    Spawn(Slot, Threads, Task),
     /// Poll the future in this slot of the futures ([Registry::poll_future]).
     Poll(Slot),
     /// Resume an I/O operation on its owning loop.
@@ -1546,19 +1546,30 @@ impl<'a, R: IntoJs + Send + 'static> Resolver<'a, R> {
         self.send_settler(settler(outcome));
     }
 
-    /// Runs `work` on the worker pool and settles the promise with what it returns.
+    /// Runs `work`, which may wait as long as it likes, on a thread of the pool, and settles
+    /// the promise with what it returns.
     pub fn spawn_blocking<E: Into<HostError> + Send + 'static>(
-        mut self,
+        self,
         work: impl FnOnce() -> Result<R, E> + Send + 'static,
     ) {
-        let task: Task = Box::new(move || settler(work()));
-        self.send(Completion::Spawn(self.slot, task));
+        self.spawn(Threads::Many, Box::new(move || settler(work())));
+    }
+
+    /// [Self::spawn_blocking] for work that ends by itself, as reading a file does: on the few
+    /// threads that libuv has for it ([uv_threads]).
+    pub fn spawn_work<E: Into<HostError> + Send + 'static>(self, work: impl FnOnce() -> Result<R, E> + Send + 'static) {
+        self.spawn(Threads::Few, Box::new(move || settler(work())));
+    }
+
+    fn spawn(mut self, threads: Threads, task: Task) {
+        self.send(Completion::Spawn(self.slot, threads, task));
     }
 
     /// Run blocking work on the pool and transfer its result to the loop before
     /// assigning thread-local handles or converting the result to JavaScript.
     pub fn spawn_blocking_map<T: Send + 'static>(
-        mut self,
+        self,
+        threads: Threads,
         work: impl FnOnce() -> T + Send + 'static,
         finish: impl FnOnce(T) -> R + Send + 'static,
     ) {
@@ -1566,7 +1577,7 @@ impl<'a, R: IntoJs + Send + 'static> Resolver<'a, R> {
             let result = work();
             Box::new(move |cx| finish(result).into_js(cx))
         });
-        self.send(Completion::Spawn(self.slot, task));
+        self.spawn(threads, task);
     }
 
     /// Detaches this resolver from the current turn's lifetime so an I/O reactor or
@@ -1793,7 +1804,7 @@ impl Registry {
 
     /// Whether `completion` is for the current run.
     pub fn is_current(&self, completion: &Completion) -> bool {
-        let (Completion::Settle(slot, _) | Completion::Spawn(slot, _) | Completion::Poll(slot)
+        let (Completion::Settle(slot, _) | Completion::Spawn(slot, ..) | Completion::Poll(slot)
             | Completion::Resume(slot, _)) = completion;
         slot.run == self.run.get()
     }
@@ -2417,7 +2428,7 @@ mod classes;
 mod facts;
 mod pool;
 pub use classes::{Member, MemberKind};
-pub use pool::{Pool, Work};
+pub use pool::{Pool, Pools, Threads, Work, set_uv_threads, uv_threads};
 use classes::ClassInfo;
 pub use facts::SourceFacts;
 use facts::mentions_buffers;

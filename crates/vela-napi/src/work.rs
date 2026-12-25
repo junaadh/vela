@@ -21,10 +21,7 @@ pub(crate) const CANCELLED: u8 = 2;
 
 /// The pool's, of the size libuv's has: addons see it, for work that has begun cannot be
 /// cancelled.
-pub(crate) static POOL: LazyLock<Pool> = LazyLock::new(|| {
-    let size = std::env::var("UV_THREADPOOL_SIZE").map_or(4, |size| size.trim().parse().unwrap_or(1));
-    Pool::new(size.clamp(1, 1024))
-});
+pub(crate) static POOL: LazyLock<Pool> = LazyLock::new(|| Pool::new(vela_host::uv_threads()));
 
 /// What the pool's threads tell a loop: the ids of the works that ended.
 struct Ended {

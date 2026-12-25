@@ -13,6 +13,8 @@ declare module 'vela:node/process' {
   export function groupId(name: string): number;
   export function userName(id: number): string | undefined;
   export function platform(): string;
+  /** `UV_THREADPOOL_SIZE` was given this, or removed: the threads for files, names and ciphers. */
+  export function setThreads(size: string | undefined): void;
   export function arch(): string;
   export function cwd(): string;
   /** The environment as `[name, value, name, value, ...]`. */

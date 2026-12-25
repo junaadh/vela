@@ -2342,6 +2342,13 @@ fn a_worker_ends_with_a_parent_that_is_exiting() {
     fixture_agrees("worker_parent_exits", include_str!("fixtures/worker_parent_exits.txt"));
 }
 
+/// Files and ciphers share as many threads as libuv has, by `UV_THREADPOOL_SIZE`, also when the
+/// program sets it before the first work; watching a file takes none. The expected output is Node's.
+#[test]
+fn files_and_ciphers_share_libuvs_threads() {
+    fixture_agrees("thread_pool_size", include_str!("fixtures/thread_pool_size.txt"));
+}
+
 /// Copies within a buffer and between two, and `subarray`, also of a view that follows its
 /// buffer's length. The expected output is Node's.
 #[test]

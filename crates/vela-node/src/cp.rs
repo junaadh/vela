@@ -415,7 +415,7 @@ pub(crate) fn install(registry: &mut Registry) {
         })
         .and_then(|module| {
             module.async_function("cpCopyDirAsync", |src: String, dest: String, bits: f64, mode: f64, resolver: Resolver<Outcome>| {
-                resolver.spawn_blocking(move || Ok::<_, String>(outcome(copy_dir(&src, &dest, options(bits, Some(mode as i32))))))
+                resolver.spawn_work(move || Ok::<_, String>(outcome(copy_dir(&src, &dest, options(bits, Some(mode as i32))))))
             })
         })
         .expect("the copies of vela:node/fs register once");

@@ -575,6 +575,10 @@ rt.module("fs").async_function("read", |path: String, resolver: Resolver<String>
 })?;
 ```
 
+`spawn_blocking` is for work that may wait as long as it likes (up to 64 threads);
+`spawn_work` is for work that ends by itself, on the 4 threads (`UV_THREADPOOL_SIZE`) that
+`node:fs`, `dns`, `crypto` and `zlib` share, as in Node.
+
 `resolver.resolve(value)`, `reject(message)`, `settle(result)`; dropping it unsettled
 rejects the promise. The value converts on the loop's thread, so `R` only needs `Send`.
 
