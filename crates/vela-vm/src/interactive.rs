@@ -35,8 +35,7 @@ impl Interactive {
     pub fn append(&mut self, vm: &mut Vm, mut module: Module, slots: u32) -> Result<Program, RunError> {
         let first = self.cells.is_empty();
         // Entry points are replaced. Ordinary functions get unique module ids.
-        let externs = self.base.externs.iter().map(|(n, c)| (n.as_str(), *c));
-        vela_ir::verify_linked(&module, externs).map_err(RunError::InvalidIr)?;
+        vela_ir::verify_linked(&module, |name| self.base.captures(name).filter(|_| !name.starts_with('@'))).map_err(RunError::InvalidIr)?;
         let mut out = self.base.lowered.clone();
         out.names.remove(vela_ir::ASYNC_ENTRY);
         if first {
@@ -75,13 +74,6 @@ impl Interactive {
             self.base.lowered.prelude_sites = self.base.lowered.sites.len();
         }
         vm.heap.atoms.clear();
-        self.base.externs.extend(
-            module
-                .functions
-                .iter()
-                .filter(|f| !f.name.starts_with('@'))
-                .map(|f| (f.name.clone(), f.captures)),
-        );
         Ok(Program::from_lowered(self.base.lowered.clone()))
     }
 
@@ -99,7 +91,7 @@ impl Interactive {
         let heap = &mut vm.heap;
         let pool = program.pool();
         let mut value = match function {
-            Some(id) => Val::function(*program.names.get(id)?),
+            Some(id) => Val::function(program.names.get(id)?),
             None => *heap.cell_mut(*self.cells.get(slot as usize)?)?,
         };
         for key in path {

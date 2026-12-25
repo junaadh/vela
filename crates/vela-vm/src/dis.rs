@@ -115,7 +115,7 @@ impl Program {
     fn func_name(&self, func: u32) -> String {
         self.names
             .iter()
-            .find(|&(_, &i)| i == func)
+            .find(|&(_, i)| i == func)
             .map_or_else(|| format!("#{func}"), |(name, _)| name.to_string())
     }
 }

@@ -506,7 +506,7 @@ impl<'a> Cx<'a> {
     ) -> Result<Function, Throw> {
         let held = self.val(held)?;
         let pool = self.program.pool();
-        let func = *self
+        let func = self
             .vm
             .main_program_ref(self.program)
             .names

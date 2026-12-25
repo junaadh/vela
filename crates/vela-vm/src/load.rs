@@ -603,7 +603,7 @@ pub(crate) struct Lowered {
     pub funcs: Vec<FuncInfo>,
     /// Per function: what JavaScript sees of it as a value.
     pub meta: Vec<crate::heap::FnMeta>,
-    pub names: crate::Names,
+    pub names: crate::names::Names,
     pub pool: Vec<u16>,
     pub imports: Vec<(String, String)>,
     /// How many module globals the code uses.
@@ -1311,14 +1311,7 @@ impl Lowered {
                 }
             }
         }
-        // `names` is each function's IR name, in function order.
-        let mut names = vec![""; self.funcs.len()];
-        for (name, &index) in &self.names {
-            names[index as usize] = name;
-        }
-        for name in names {
-            out.str(name);
-        }
+        self.names.put(out);
         out.units(&self.pool);
         out.len(self.imports.len());
         for (module, export) in &self.imports {
@@ -1393,10 +1386,7 @@ impl Lowered {
             };
             Some(crate::heap::FnMeta { name, length, constructible, fresh, generator, is_async, source, realm_bound, sloppy })
         })?;
-        let mut names = crate::FastMap::with_capacity_and_hasher(funcs.len(), Default::default());
-        for index in 0..funcs.len() {
-            names.insert(input.text()?.into(), index as u32);
-        }
+        let names = crate::names::Names::get_from(input)?;
         let pool = input.units()?;
         let imports = input.list(|input| Some((input.string()?, input.string()?)))?;
         let globals = input.u32()?;
@@ -1532,7 +1522,10 @@ impl Lowered {
 /// left for later.
 pub(crate) fn lower_onto(mut out: Lowered, module: &Module, count: usize) -> Result<Lowered, RunError> {
     let first = out.funcs.len() as u32;
-    out.names.extend(module.functions.iter().enumerate().map(|(i, f)| (f.name.clone().into(), first + i as u32)));
+    out.names.reserve(module.functions.len());
+    for (i, function) in module.functions.iter().enumerate() {
+        out.names.insert(&function.name, first + i as u32);
+    }
     out.funcs.reserve(module.functions.len());
     out.meta.extend(module.functions.iter().map(|function| crate::heap::FnMeta {
         name: function.js_name.encode_utf16().collect(),
@@ -1566,7 +1559,7 @@ pub(crate) fn lower_onto(mut out: Lowered, module: &Module, count: usize) -> Res
 /// functions JavaScript sees `main`. The first has id `first`. One without blocks stays a stub.
 pub(crate) fn lower_dynamic(
     functions: &[Function],
-    names: &[&crate::Names],
+    names: &[&crate::names::Names],
     main: &[crate::heap::FnMeta],
     first: u32,
 ) -> Result<Lowered, RunError> {
@@ -1700,7 +1693,7 @@ struct FunctionLowering<'a> {
     function: &'a Function,
     out: &'a mut Lowered,
     import_ids: &'a mut HashMap<(String, String), u32>,
-    names: &'a [&'a crate::Names],
+    names: &'a [&'a crate::names::Names],
     /// The main program's functions, when it is lowered already.
     main: &'a [crate::heap::FnMeta],
     /// The function id `out.meta` starts at.
@@ -1752,7 +1745,7 @@ impl<'a> FunctionLowering<'a> {
         function: &'a Function,
         out: &'a mut Lowered,
         import_ids: &'a mut HashMap<(String, String), u32>,
-        names: &'a [&'a crate::Names],
+        names: &'a [&'a crate::names::Names],
         main: &'a [crate::heap::FnMeta],
         first: u32,
     ) -> Result<Self, RunError> {
@@ -2307,7 +2300,6 @@ impl<'a> FunctionLowering<'a> {
             .names
             .get(name)
             .or_else(|| self.names.iter().find_map(|names| names.get(name)))
-            .copied()
             .ok_or_else(|| RunError::UnknownFunction(name.into()))
     }
 

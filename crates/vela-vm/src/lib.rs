@@ -32,6 +32,7 @@ mod snapshot;
 mod sort;
 mod switch;
 mod table;
+mod names;
 mod native;
 #[cfg(feature = "threaded")]
 mod threaded;
@@ -51,8 +52,6 @@ use std::collections::HashMap;
 /// The VM's own hash maps: foldhash, seeded per process, which hashes far faster than
 /// the standard library's SipHash (interning property names is most of it).
 pub(crate) type FastMap<K, V> = HashMap<K, V, foldhash::fast::RandomState>;
-/// Functions' ids by their names in the IR. The base's names are borrowed from its bytes.
-pub(crate) type Names = FastMap<std::borrow::Cow<'static, str>, u32>;
 pub(crate) type FastSet<K> = std::collections::HashSet<K, foldhash::fast::RandomState>;
 use std::fmt;
 use vela_ir::{Module, Shown, Type, VerifyError, verify};
@@ -525,19 +524,19 @@ pub struct Program {
     nums: Table<f64>,
     bigints: Table<BigInt>,
     /// The module's string constants. Those after them are in `dyn_strs`.
-    strs: Box<[Str]>,
+    strs: Vec<Str>,
     /// Cells: one left for later ([FuncInfo::LATER]) is set when its code comes.
     funcs: Table<Cell<FuncInfo>>,
-    names: Names,
-    pool: Box<[u16]>,
+    names: names::Names,
+    pool: Vec<u16>,
     imports: Table<(String, String)>,
     /// The id of the first of `imports`: the others are its neighbours.
     import_base: u32,
     /// Module globals: the first cells of the heap at every top-level call.
     globals: u32,
-    atoms: Box<[Box<[u16]>]>,
+    atoms: Vec<Box<[u16]>>,
     atom_ids: FastMap<Box<[u16]>, u32>,
-    sites: Box<[load::Site]>,
+    sites: Vec<load::Site>,
     /// How many of `sites` are the base's: the prelude's own code, whose calls of an array's
     /// or a string's built-in methods mean those, whatever a program put in their place.
     prelude_sites: usize,
@@ -546,7 +545,7 @@ pub struct Program {
     /// Until then, those of what was lowered onto a lazily read base.
     own_debug: load::DebugInfo,
     /// Per function, what JavaScript sees of it as a value.
-    fn_meta: Box<[heap::FnMeta]>,
+    fn_meta: Vec<heap::FnMeta>,
     /// What of a base read from bytes is still to read.
     lazy: Option<load::Lazy>,
     /// Global function-id offset: 0 for the main program, >0 for those made when it had no
@@ -675,8 +674,6 @@ fn put_trampoline_code(code: &[Cell<Insn>], at: usize) {
 #[derive(Clone)]
 pub struct Base {
     lowered: load::Lowered,
-    /// Each function's name and capture count, for checking calls to it.
-    externs: Vec<(String, u32)>,
 }
 
 /// Bytes that do not read as Vela bytecode, met while running.
@@ -687,8 +684,7 @@ impl Base {
         verify(&module).map_err(RunError::InvalidIr)?;
         let mut lowered = load::lower(&module)?;
         lowered.prelude_sites = lowered.sites.len();
-        let externs = module.functions.iter().map(|function| (function.name.clone(), function.captures)).collect();
-        Ok(Self { lowered, externs })
+        Ok(Self { lowered })
     }
 
     /// It as bytes, for [Base::from_bytes] in the same build of Vela: how the prelude,
@@ -703,11 +699,6 @@ impl Base {
         } else {
             self.lowered.put(&mut out);
         }
-        out.len(self.externs.len());
-        for (name, captures) in &self.externs {
-            out.str(name);
-            out.u32(*captures);
-        }
         out.out
     }
 
@@ -717,13 +708,17 @@ impl Base {
     pub fn from_bytes(bytes: &'static [u8]) -> Option<Self> {
         let mut input = snapshot::Reader { input: bytes.strip_prefix(SNAPSHOT_MAGIC)? };
         let lowered = load::Lowered::get(&mut input)?;
-        let externs = input.list(|input| Some((input.string()?, input.u32()?)))?;
-        input.input.is_empty().then_some(Self { lowered, externs })
+        input.input.is_empty().then_some(Self { lowered })
+    }
+
+    /// The capture count of the function `name`, for checking calls to it.
+    fn captures(&self, name: &str) -> Option<u32> {
+        Some(self.lowered.funcs.get(self.lowered.names.get(name)? as usize)?.captures)
     }
 }
 
 /// What a [Base::to_bytes] snapshot starts with.
-const SNAPSHOT_MAGIC: &[u8] = b"vela-base\x04";
+const SNAPSHOT_MAGIC: &[u8] = b"vela-base\x05";
 
 impl Program {
     /// Keeps `value` with the program, for the host.
@@ -738,7 +733,7 @@ impl Program {
 
     /// Whether the program has a function named `name` to call.
     pub fn has_function(&self, name: &str) -> bool {
-        self.names.contains_key(name)
+        self.names.get(name).is_some()
     }
 
     pub(crate) fn pool(&self) -> Pool<'_> {
@@ -783,15 +778,13 @@ impl Program {
     /// `module` lowered after `base`, whose functions its code calls and names: the
     /// prelude, lowered once for every program (see [Base]).
     pub fn link(base: &Base, module: Module) -> Result<Self, RunError> {
-        let linked = base.externs.iter().map(|(name, captures)| (name.as_str(), *captures));
-        vela_ir::verify_linked(&module, linked).map_err(RunError::InvalidIr)?;
+        vela_ir::verify_linked(&module, |name| base.captures(name)).map_err(RunError::InvalidIr)?;
         Ok(Self::from_lowered(load::lower_onto(base.lowered.clone(), &module, module.functions.len())?))
     }
 
     /// [Program::link], with a base of its own: nothing copied.
     pub fn link_owned(base: Base, module: Module) -> Result<Self, RunError> {
-        let linked = base.externs.iter().map(|(name, captures)| (name.as_str(), *captures));
-        vela_ir::verify_linked(&module, linked).map_err(RunError::InvalidIr)?;
+        vela_ir::verify_linked(&module, |name| base.captures(name)).map_err(RunError::InvalidIr)?;
         Ok(Self::from_lowered(load::lower_onto(base.lowered, &module, module.functions.len())?))
     }
 
@@ -804,8 +797,7 @@ impl Program {
         let now = functions.len();
         functions.extend(waiting);
         module.functions = functions;
-        let linked = base.externs.iter().map(|(name, captures)| (name.as_str(), *captures));
-        vela_ir::verify_first(&module, now, linked).map_err(RunError::InvalidIr)?;
+        vela_ir::verify_first(&module, now, |name| base.captures(name)).map_err(RunError::InvalidIr)?;
         let program = Self::from_lowered(load::lower_onto(base.lowered, &module, now)?);
         let first = program.own_funcs as u32;
         Ok((program, Waiting::new(first, module.functions.split_off(now), source)))
@@ -1008,20 +1000,20 @@ impl Program {
                 operands: Table::with_room(room(room::OPERANDS, first.operands.len()))?,
                 nums: Table::with_room(room(room::NUMS, first.nums.len()))?,
                 bigints: Table::with_room(room(room::BIGINTS, first.bigints.len()))?,
-                strs: Box::new([]),
+                strs: Vec::new(),
                 funcs: Table::with_room(room(room::FUNCS, first.funcs.len()))?,
-                names: FastMap::default(),
-                pool: Box::new([]),
+                names: names::Names::default(),
+                pool: Vec::new(),
                 imports: Table::with_room(room(room::IMPORTS, first.imports.len()))?,
                 import_base,
                 globals: 0,
-                atoms: Box::new([]),
+                atoms: Vec::new(),
                 atom_ids: FastMap::default(),
-                sites: Box::new([]),
+                sites: Vec::new(),
                 prelude_sites: 0,
                 debug: std::sync::OnceLock::new(),
                 own_debug: load::DebugInfo::default(),
-                fn_meta: Box::new([]),
+                fn_meta: Vec::new(),
                 lazy: None,
                 func_base,
                 dyn_strs: Table::with_room(room(room::STRS, first.strs.len()))?,
@@ -1164,19 +1156,19 @@ impl Program {
             operands: Table::growing(lowered.operands, room::OPERANDS),
             nums: Table::growing(lowered.nums, room::NUMS),
             bigints: Table::growing(lowered.bigints, room::BIGINTS),
-            strs: lowered.strs.into(),
+            strs: lowered.strs,
             funcs: Table::growing(lowered.funcs.into_iter().map(Cell::new).collect(), room::FUNCS),
             names: lowered.names,
-            pool: lowered.pool.into(),
+            pool: lowered.pool,
             imports: Table::growing(lowered.imports, room::IMPORTS),
             globals: lowered.globals,
-            atoms: lowered.atoms.into(),
+            atoms: lowered.atoms,
             atom_ids: lowered.atom_ids,
-            sites: lowered.sites.into(),
+            sites: lowered.sites,
             prelude_sites: lowered.prelude_sites,
             debug,
             own_debug,
-            fn_meta: lowered.meta.into(),
+            fn_meta: lowered.meta,
             lazy: lowered.lazy,
             func_base: 0,
             import_base: 0,
@@ -1778,7 +1770,7 @@ impl JsonReplacer<'_> {
                 vm.run_call(prog, local_func, self.host, self.limits, self.call_base, callee, captures, this, args)
             }
             None => {
-                let apply_func = *vm.main_program_ref(self.current).names.get(APPLY).ok_or(Fault::WithoutApply)?;
+                let apply_func = vm.main_program_ref(self.current).names.get(APPLY).ok_or(Fault::WithoutApply)?;
                 let (prog, local_func) = vm.foreign(self.current, apply_func)?;
                 let list = vm.heap.new_array(args.iter().copied())?;
                 vm.run_call(
@@ -2375,7 +2367,7 @@ impl Vm {
         limits: Limits,
         fresh: bool,
     ) -> Result<Val, RunError> {
-        let func = *program
+        let func = program
             .names
             .get(name)
             .ok_or_else(|| RunError::UnknownFunction(name.into()))?;
@@ -4676,7 +4668,7 @@ impl Vm {
             Some((func, captures)) => (func, captures, callee, this, argc),
             // Classes, bound and built-in functions: `APPLY(callee, this, list)` tells them apart.
             None => {
-                let func = *self.main_program_ref(program).names.get(APPLY).ok_or(Fault::WithoutApply)?;
+                let func = self.main_program_ref(program).names.get(APPLY).ok_or(Fault::WithoutApply)?;
                 let list = self.heap.new_array(self.regs[top..top + argc].iter().copied())?;
                 let argc = self.pass_values(&[callee, this, list], top);
                 (func, None, Val::function(func), Val::UNDEFINED, argc)

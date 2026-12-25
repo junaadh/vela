@@ -6,11 +6,12 @@
 //! is is known only then.
 
 use crate::{
-    Fault, Added, FastMap, Host, NATIVE_LINK, NATIVE_MODULE, Names, Program, RunError, V, Val, Vm, api,
+    Fault, Added, FastMap, Host, NATIVE_LINK, NATIVE_MODULE, Program, RunError, V, Val, Vm, api,
     heap,
     load::{self, FuncInfo, Insn},
     value,
 };
+use crate::names::Names;
 use vela_ir::{Function, FunctionSource, Module, Shares};
 
 /// The functions a program left for later ([Program::link_waiting]).
@@ -113,8 +114,8 @@ impl Vm {
         let mut file = File { source, first_global: prelude_globals, shares: shares.is_some(), ..File::default() };
         self.add_functions(current, host, module.functions, &mut file, None)?;
         for name in shares.iter().flat_map(|shares| &shares.functions) {
-            if let Some(&id) = file.names.get(name.as_str()) {
-                self.late.names.insert(name.clone().into(), id);
+            if let Some(id) = file.names.get(name) {
+                self.late.names.insert(name, id);
             }
         }
         for &global in shares.iter().flat_map(|shares| &shares.globals) {
@@ -123,7 +124,7 @@ impl Vm {
                 self.late.cells.insert(global, cell);
             }
         }
-        let entry = file.names.get("@entry").copied().ok_or(RunError::UnknownFunction("@entry".into()))?;
+        let entry = file.names.get("@entry").ok_or(RunError::UnknownFunction("@entry".into()))?;
         if file.pending != 0 {
             self.late.files.push(file);
         }
@@ -227,7 +228,7 @@ impl Vm {
         let new = functions.len() - usize::from(stub.is_some());
         file.names.reserve(new);
         for (i, function) in functions[..new].iter().enumerate() {
-            file.names.insert(function.name.clone().into(), func_base + i as u32);
+            file.names.insert(&function.name, func_base + i as u32);
         }
         let mut lowered = load::lower_dynamic(&functions, &[&file.names, if file.shares { &self.late.names } else { &file.names }, &main.names], &main.fn_meta, func_base)?;
 

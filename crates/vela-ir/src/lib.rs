@@ -680,17 +680,17 @@ impl fmt::Display for VerifyError {
 impl std::error::Error for VerifyError {}
 
 pub fn verify(module: &Module) -> Result<(), Vec<VerifyError>> {
-    verify_linked(module, std::iter::empty())
+    verify_linked(module, |_| None)
 }
 
-/// [`verify`] for a module whose code may also call `linked`: functions of another
-/// module it is lowered after, by name and capture count.
-pub fn verify_linked<'a>(module: &'a Module, linked: impl IntoIterator<Item = (&'a str, u32)>) -> Result<(), Vec<VerifyError>> {
+/// [`verify`] for a module whose code may also call the functions of another module it is
+/// lowered after. `linked` gives the capture count of one, by its name.
+pub fn verify_linked(module: &Module, linked: impl Fn(&str) -> Option<u32>) -> Result<(), Vec<VerifyError>> {
     verify_first(module, module.functions.len(), linked)
 }
 
 /// [`verify_linked`], but only the code of the module's first `count` functions.
-pub fn verify_first<'a>(module: &'a Module, count: usize, linked: impl IntoIterator<Item = (&'a str, u32)>) -> Result<(), Vec<VerifyError>> {
+pub fn verify_first(module: &Module, count: usize, linked: impl Fn(&str) -> Option<u32>) -> Result<(), Vec<VerifyError>> {
     let mut errors = Vec::new();
     if module.version != IR_VERSION {
         errors.push(VerifyError {
@@ -702,17 +702,19 @@ pub fn verify_first<'a>(module: &'a Module, count: usize, linked: impl IntoItera
             ),
         });
     }
-    let mut names: HashMap<&str, u32> = linked.into_iter().collect();
+    let mut names: HashMap<&str, u32> = HashMap::with_capacity(module.functions.len());
     for function in &module.functions {
         if names
             .insert(function.name.as_str(), function.captures)
             .is_some()
+            || linked(&function.name).is_some()
         {
             errors.push(error(function, None, "duplicate function name"));
         }
     }
+    let captures = |name: &str| names.get(name).copied().or_else(|| linked(name));
     for function in &module.functions[..count] {
-        verify_function(function, &names, &mut errors);
+        verify_function(function, &captures, &mut errors);
     }
     if errors.is_empty() {
         Ok(())
@@ -729,7 +731,7 @@ fn error(function: &Function, block: Option<BlockId>, message: impl Into<String>
     }
 }
 
-fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut Vec<VerifyError>) {
+fn verify_function(function: &Function, captures_of: &dyn Fn(&str) -> Option<u32>, errors: &mut Vec<VerifyError>) {
     if function.blocks.is_empty() {
         errors.push(error(function, None, "function has no entry block"));
         return;
@@ -886,9 +888,7 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                         function: callee,
                         captures,
                     } => {
-                        if names
-                            .get(callee.as_str())
-                            .copied()
+                        if captures_of(callee)
                             .map(|count| count as usize)
                             != Some(captures.len())
                         {
@@ -928,7 +928,7 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                         function: callee,
                         args,
                     } => {
-                        if names.get(callee.as_str()) != Some(&0) {
+                        if captures_of(callee) != Some(0) {
                             errors.push(error(
                                 function,
                                 at,
