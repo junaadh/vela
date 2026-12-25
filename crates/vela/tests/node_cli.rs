@@ -1295,6 +1295,13 @@ fn regular_expressions_repeat_groups_and_match_pairs() {
     fixture_agrees("regexp_groups", include_str!("fixtures/regexp_groups.txt"));
 }
 
+/// Groups in a lookbehind keep their names, though it goes from right to left. The expected
+/// output is Node's.
+#[test]
+fn lookbehinds_have_their_groups_by_name() {
+    fixture_agrees("regexp_lookbehinds", include_str!("fixtures/regexp_lookbehinds.txt"));
+}
+
 /// Long strings that share their storage stay as they were. The expected output is Node's.
 #[test]
 fn long_strings_made_of_each_other_do_not_change() {

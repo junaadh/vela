@@ -8,7 +8,7 @@ Also for speed: with `utf16`, the start predicate is the code units a match can 
 
 And a fix: going back into a group, it has not ended (`EndCaptureGroup`), so a backreference to it inside it matches nothing.
 
-More fixes: a loop in a loop keeps its count when matching goes back into an earlier round (`EnterLoop`), without which some patterns never ended; a pattern in UTF-16 without `u` is read by code units (`Regex::from_utf16`); with `u` a search also tries the places between the halves of a pair, where only empty matches are and no backreference ends (`splits_pair`), and a backreference in its own group is nothing, all as in V8.
+More fixes: a loop in a loop keeps its count when matching goes back into an earlier round (`EnterLoop`), without which some patterns never ended; a pattern in UTF-16 without `u` is read by code units (`Regex::from_utf16`); with `u` a search also tries the places between the halves of a pair, where only empty matches are and no backreference ends (`splits_pair`), and a backreference in its own group is nothing, all as in V8; and the groups of a lookbehind, which are read from right to left, keep their names (`src/emit.rs`).
 
 The workspace uses it through `[patch.crates-io]`.
 

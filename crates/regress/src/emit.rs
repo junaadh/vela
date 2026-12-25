@@ -349,7 +349,12 @@ impl Emitter {
                     Node::CaptureGroup { id, contents, name } => {
                         let group = *id;
                         self.result.groups += 1;
-                        self.group_names.push(name.as_deref().unwrap_or("").into());
+                        // Vela: by its number, as a lookbehind has its groups from right to left.
+                        let at = usize::from(group);
+                        if self.group_names.len() <= at {
+                            self.group_names.resize(at + 1, "".into());
+                        }
+                        self.group_names[at] = name.as_deref().unwrap_or("").into();
                         self.emit_insn(Insn::BeginCaptureGroup(group));
                         stack.push(Emitter::EndCaptureGroup { group });
                         stack.push(Emitter::Node(contents));
