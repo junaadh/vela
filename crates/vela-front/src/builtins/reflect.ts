@@ -341,18 +341,18 @@ const { proxyMethod } = {
 __vela_native("setIntrinsic", 144, proxyConstructor);
 __vela_native("setIntrinsic", 145, proxyMethod);
 
+// Returned as it is made, so that it has no name.
+function revokerOf(proxy: object): () => void {
+  return () => __vela_native("revokeProxy", proxy);
+}
+
 class Proxy {
   constructor(target: object, handler: object) {
     return __vela_native("makeProxy", target, handler);
   }
   static revocable(target: object, handler: object): { proxy: object; revoke: () => void } {
     const proxy = __vela_native("makeProxy", target, handler);
-    return {
-      proxy,
-      revoke(): void {
-        __vela_native("revokeProxy", proxy);
-      },
-    };
+    return { proxy, revoke: revokerOf(proxy) };
   }
 }
 // What it makes inherits as the target does.

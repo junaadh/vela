@@ -47,6 +47,11 @@ function trapRefused(trap: unknown, handler: unknown, name: string): never {
   throw new TypeError("'" + shownReceiver(trap) + "' returned for property '" + name + "' of object '" + shownReceiver(handler) + "' is not a function");
 }
 
+/** V8's words for a trap `name` whose answer its target does not allow. */
+function trapLied(name: string, how: string): never {
+  throw new TypeError("'" + name + "' on proxy: " + how);
+}
+
 function trapFalsish(name: string, key: PropertyKey): never {
   throw new TypeError("'" + name + "' on proxy: trap returned falsish for property '" + shownText(key) + "'");
 }
@@ -59,11 +64,12 @@ function extensible(value: unknown): boolean {
   if (trap === undefined || trap === null) return extensible(target);
   if (typeof trap !== "function") trapRefused(trap, handler, "isExtensible");
   const result = !!__vela_call(trap, handler, target);
-  if (result !== extensible(target)) throw new TypeError("Inconsistent proxy extensibility");
+  if (result !== extensible(target)) trapLied("isExtensible", "trap result does not reflect extensibility of proxy target (which is '" + !result + "')");
   return result;
 }
 
-function preventExtensions(value: unknown): boolean {
+// With `strict` a trap that refuses is an error.
+function preventExtensions(value: unknown, strict = false): boolean {
   const pair = proxyPair(value, "preventExtensions");
   if (pair === undefined) {
     __vela_native("restrict", value, 1);
@@ -71,10 +77,10 @@ function preventExtensions(value: unknown): boolean {
   }
   const [target, handler] = pair;
   const trap = handler.preventExtensions;
-  if (trap === undefined || trap === null) return preventExtensions(target);
+  if (trap === undefined || trap === null) return preventExtensions(target, strict);
   if (typeof trap !== "function") trapRefused(trap, handler, "preventExtensions");
-  if (!__vela_call(trap, handler, target)) return false;
-  if (extensible(target)) throw new TypeError("Proxy target is still extensible");
+  if (!__vela_call(trap, handler, target)) return strict ? trapLied("preventExtensions", "trap returned falsish") : false;
+  if (extensible(target)) trapLied("preventExtensions", "trap returned truish but the proxy target is extensible");
   return true;
 }
 
@@ -142,32 +148,37 @@ function readDescriptor(input: unknown): PropertyDescriptor {
 // Both descriptor traps must respect fixed properties on the target. Even a
 // writable, non-configurable property cannot be reported read-only until the
 // trap has actually made that change.
-function checkDescriptor(old: PropertyDescriptor | undefined, desc: PropertyDescriptor, open: boolean, key?: PropertyKey): void {
-  const name = key === undefined ? "" : shownText(key);
-  if (!old) {
-    if (!open || desc.configurable === false) {
-      throw new TypeError("'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property '" + name + "' which is either non-existent or configurable in the proxy target");
-    }
-    return;
+function checkDescriptor(old: PropertyDescriptor | undefined, desc: PropertyDescriptor, open: boolean, key: PropertyKey, defines: boolean): void {
+  const trap = defines ? "defineProperty" : "getOwnPropertyDescriptor";
+  const name = "'" + shownText(key) + "'";
+  const incompatible = (): never => trapLied(trap, defines
+    ? "trap returned truish for adding property " + name + "  that is incompatible with the existing property in the proxy target"
+    : "trap returned descriptor for property " + name + " that is incompatible with the existing property in the proxy target");
+  if (!old && !open) {
+    if (defines) trapLied(trap, "trap returned truish for adding property " + name + "  to the non-extensible proxy target");
+    incompatible();
   }
-  if (old.configurable) {
+  if (!old || old.configurable) {
     if (desc.configurable === false) {
-      throw new TypeError("'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property '" + name + "' which is either non-existent or configurable in the proxy target");
+      trapLied(trap, (defines ? "trap returned truish for defining non-configurable property " : "trap reported non-configurability for property ") +
+        name + " which is either non-existent or configurable in the proxy target");
     }
     return;
   }
-  if (desc.configurable || ("enumerable" in desc && desc.enumerable !== old.enumerable)) {
-    throw new TypeError("Invalid attributes for fixed proxy property");
-  }
+  if (desc.configurable || ("enumerable" in desc && desc.enumerable !== old.enumerable)) incompatible();
   if ("value" in old) {
     if ("get" in desc || "set" in desc ||
-        ("writable" in desc && desc.writable !== old.writable) ||
-        (!old.writable && "value" in desc && !Object.is(old.value, desc.value))) {
-      throw new TypeError("Invalid fixed proxy data property");
+        (!old.writable && (desc.writable || ("value" in desc && !Object.is(old.value, desc.value))))) {
+      incompatible();
+    }
+    if (old.writable && desc.writable === false) {
+      trapLied(trap, defines
+        ? "trap returned truish for defining non-configurable property " + name + " which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object."
+        : "trap reported non-configurable and non-writable for property " + name + " which is non-configurable, writable in the proxy target");
     }
   } else if ("value" in desc || "writable" in desc ||
       ("get" in desc && desc.get !== old.get) || ("set" in desc && desc.set !== old.set)) {
-    throw new TypeError("Invalid fixed proxy accessor");
+    incompatible();
   }
 }
 
@@ -179,10 +190,17 @@ function ownDescriptor(value: unknown, key: PropertyKey): PropertyDescriptor | u
   if (trap === undefined || trap === null) return ownDescriptor(target, key);
   if (typeof trap !== "function") trapRefused(trap, handler, "getOwnPropertyDescriptor");
   const result = __vela_call(trap, handler, target, key);
-  if (result !== undefined && !isObject(result)) throw new TypeError("Invalid proxy descriptor");
+  if (result !== undefined && !isObject(result)) {
+    trapLied("getOwnPropertyDescriptor", "trap returned neither object nor undefined for property '" + shownText(key) + "'");
+  }
   const old = ownDescriptor(target, key);
   if (result === undefined) {
-    if (old && (!old.configurable || !extensible(target))) throw new TypeError("Missing required proxy property");
+    if (old && !old.configurable) {
+      trapLied("getOwnPropertyDescriptor", "trap returned undefined for property '" + shownText(key) + "' which is non-configurable in the proxy target");
+    }
+    if (old && !extensible(target)) {
+      trapLied("getOwnPropertyDescriptor", "trap returned undefined for property '" + shownText(key) + "' which exists in the non-extensible proxy target");
+    }
     return undefined;
   }
   const open = extensible(target);
@@ -190,7 +208,7 @@ function ownDescriptor(value: unknown, key: PropertyKey): PropertyDescriptor | u
   const desc = "get" in d || "set" in d
     ? { get: d.get, set: d.set, enumerable: !!d.enumerable, configurable: !!d.configurable }
     : { value: d.value, writable: !!d.writable, enumerable: !!d.enumerable, configurable: !!d.configurable };
-  checkDescriptor(old, desc, open, key);
+  checkDescriptor(old, desc, open, key, false);
   return desc;
 }
 
@@ -238,7 +256,7 @@ function defineOwn(value: object, key: PropertyKey, desc: PropertyDescriptor, st
   if ("enumerable" in desc) copy.enumerable = desc.enumerable;
   if ("configurable" in desc) copy.configurable = desc.configurable;
   if (!__vela_call(trap, handler, target, key, copy)) return strict ? trapFalsish("defineProperty", key) : false;
-  checkDescriptor(ownDescriptor(target, key), desc, extensible(target), key);
+  checkDescriptor(ownDescriptor(target, key), desc, extensible(target), key, true);
   return true;
 }
 
@@ -253,7 +271,7 @@ function setIntegrity<T>(value: T, frozen: boolean): T {
     }
     return __vela_native("restrict", value, frozen ? 3 : 2);
   }
-  if (!preventExtensions(value)) throw new TypeError("Cannot prevent extensions");
+  preventExtensions(value, true);
   for (const key of allOwnKeys(value)) {
     const desc: PropertyDescriptor = { configurable: false };
     if (frozen) {
@@ -413,8 +431,8 @@ function objectPrototype(value: unknown): object | null {
   if (trap === undefined || trap === null) return objectPrototype(target);
   if (typeof trap !== "function") trapRefused(trap, handler, "getPrototypeOf");
   const proto = __vela_call(trap, handler, target);
-  if (typeof proto !== "object" && typeof proto !== "function") throw new TypeError("Invalid proxy prototype");
-  if (!extensible(target) && proto !== objectPrototype(target)) throw new TypeError("Inconsistent proxy prototype");
+  if (typeof proto !== "object" && typeof proto !== "function") trapLied("getPrototypeOf", "trap returned neither object nor null");
+  if (!extensible(target) && proto !== objectPrototype(target)) trapLied("getPrototypeOf", "proxy target is non-extensible but the trap did not return its actual prototype");
   return proto;
 }
 
@@ -432,7 +450,12 @@ function deleteKey(value: unknown, key: PropertyKey, strict = false): boolean {
   if (typeof trap !== "function") trapRefused(trap, handler, "deleteProperty");
   if (!__vela_call(trap, handler, target, key)) return strict ? trapFalsish("deleteProperty", key) : false;
   const flags = ownFlags(target, key);
-  if (flags >= 0 && (!(flags & 4) || !extensible(target))) throw new TypeError("Invalid proxy deletion");
+  if (flags >= 0 && !(flags & 4)) {
+    trapLied("deleteProperty", "trap returned truish for property '" + shownText(key) + "' which is non-configurable in the proxy target");
+  }
+  if (flags >= 0 && !extensible(target)) {
+    trapLied("deleteProperty", "trap returned truish for property '" + shownText(key) + "' but the proxy target is non-extensible");
+  }
   return true;
 }
 
@@ -459,26 +482,28 @@ function allOwnKeys(value: unknown): (string | symbol)[] {
   if (trap === undefined || trap === null) return allOwnKeys(target);
   if (typeof trap !== "function") trapRefused(trap, handler, "ownKeys");
   const list = __vela_call(trap, handler, target) as ArrayLike<unknown>;
-  if (list === null || (typeof list !== "object" && typeof list !== "function")) throw new TypeError("Invalid ownKeys result");
+  if (list === null || (typeof list !== "object" && typeof list !== "function")) throw new TypeError("CreateListFromArrayLike called on non-object");
   const keys: (string | symbol)[] = [];
   const seen = new Set<string | symbol>();
+  let twice = false;
   const length = toLength(list.length);
   for (let i = 0; i < length; i++) {
     const key = list[i];
-    if (typeof key !== "string" && typeof key !== "symbol") throw new TypeError("Invalid property key");
-    if (seen.has(key)) throw new TypeError("Duplicate proxy key");
+    if (typeof key !== "string" && typeof key !== "symbol") throw new TypeError(shownReceiver(key) + " is not a valid property name");
+    if (seen.has(key)) twice = true;
     seen.add(key);
     keys.push(key);
   }
+  if (twice) trapLied("ownKeys", "trap returned duplicate entries");
   const open = extensible(target);
   const actual = allOwnKeys(target);
   for (const key of actual) {
     const flags = ownFlags(target, key);
     if (!seen.has(key) && (!open || (flags >= 0 && (flags & 4) === 0))) {
-      throw new TypeError("Missing required proxy key");
+      trapLied("ownKeys", "trap result did not include '" + shownText(key) + "'");
     }
   }
-  if (!open && keys.length !== actual.length) throw new TypeError("Extra proxy key");
+  if (!open && keys.length !== actual.length) trapLied("ownKeys", "trap returned extra keys but proxy target is non-extensible");
   return keys;
 }
 
@@ -717,7 +742,7 @@ class Object {
     return setIntegrity(value, false);
   }
   static preventExtensions<T>(value: T): T {
-    if (!preventExtensions(value)) throw new TypeError("Cannot prevent extensions");
+    preventExtensions(value, true);
     return value;
   }
   static isFrozen(value: unknown): boolean {

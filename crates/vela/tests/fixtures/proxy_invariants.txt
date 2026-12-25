@@ -1,0 +1,50 @@
+keys missing TypeError: 'ownKeys' on proxy: trap result did not include 'a'
+keys missing symbol TypeError: 'ownKeys' on proxy: trap result did not include 'Symbol(s)'
+keys closed missing TypeError: 'ownKeys' on proxy: trap result did not include 'b'
+keys closed extra TypeError: 'ownKeys' on proxy: trap returned extra keys but proxy target is non-extensible
+keys twice TypeError: 'ownKeys' on proxy: trap returned duplicate entries
+keys number TypeError: 1 is not a valid property name
+keys object TypeError: #<Object> is not a valid property name
+keys none TypeError: CreateListFromArrayLike called on non-object
+keys text TypeError: CreateListFromArrayLike called on non-object
+proto invalid TypeError: 'getPrototypeOf' on proxy: trap returned neither object nor null
+proto undefined TypeError: 'getPrototypeOf' on proxy: trap returned neither object nor null
+proto closed TypeError: 'getPrototypeOf' on proxy: proxy target is non-extensible but the trap did not return its actual prototype
+extensible TypeError: 'isExtensible' on proxy: trap result does not reflect extensibility of proxy target (which is 'true')
+extensible closed TypeError: 'isExtensible' on proxy: trap result does not reflect extensibility of proxy target (which is 'false')
+prevent TypeError: 'preventExtensions' on proxy: trap returned truish but the proxy target is extensible
+prevent false TypeError: 'preventExtensions' on proxy: trap returned falsish
+seal false TypeError: 'preventExtensions' on proxy: trap returned falsish
+freeze false TypeError: 'preventExtensions' on proxy: trap returned falsish
+prevent reflect false
+delete fixed TypeError: 'deleteProperty' on proxy: trap returned truish for property 'a' which is non-configurable in the proxy target
+delete closed TypeError: 'deleteProperty' on proxy: trap returned truish for property 'a' but the proxy target is non-extensible
+delete false TypeError: 'deleteProperty' on proxy: trap returned falsish for property 'a'
+gopd invalid TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property 'a'
+gopd null TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property 'a'
+gopd fixed hidden TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned undefined for property 'a' which is non-configurable in the proxy target
+gopd closed hidden TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned undefined for property 'a' which exists in the non-extensible proxy target
+gopd not there TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'a' which is either non-existent or configurable in the proxy target
+gopd configurable TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'a' which is either non-existent or configurable in the proxy target
+gopd closed new TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'a' that is incompatible with the existing property in the proxy target
+gopd other value TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'a' that is incompatible with the existing property in the proxy target
+gopd other attributes TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'a' that is incompatible with the existing property in the proxy target
+gopd accessor TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'a' that is incompatible with the existing property in the proxy target
+gopd writable TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurable and non-writable for property 'a' which is non-configurable, writable in the proxy target
+gopd symbol TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property 'Symbol(s)'
+define closed TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'a'  to the non-extensible proxy target
+define fixed new TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'a' which is either non-existent or configurable in the proxy target
+define fixed over TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'a' which is either non-existent or configurable in the proxy target
+define other TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'a'  that is incompatible with the existing property in the proxy target
+define accessor TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'a'  that is incompatible with the existing property in the proxy target
+define writable TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'a' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.
+define symbol TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'Symbol(s)'  to the non-extensible proxy target
+define false TypeError: 'defineProperty' on proxy: trap returned falsish for property 'a'
+has fixed TypeError: 'has' on proxy: trap returned falsish for property 'a' which exists in the proxy target as non-configurable
+has closed TypeError: 'has' on proxy: trap returned falsish for property 'a' but the proxy target is not extensible
+get fixed TypeError: 'get' on proxy: property 'a' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '1' but got '2')
+get accessor TypeError: 'get' on proxy: property 'a' is a non-configurable accessor property on the proxy target and does not have a getter function, but the trap did not return 'undefined' (got '2')
+set fixed TypeError: 'set' on proxy: trap returned truish for property 'a' which exists in the proxy target as a non-configurable and non-writable data property with a different value
+set accessor TypeError: 'set' on proxy: trap returned truish for property 'a' which exists in the proxy target as a non-configurable and non-writable accessor property without a setter
+construct TypeError: 'construct' on proxy: trap returned non-object ('1')
+revoke [ '""', 0, false, [ 'proxy', 'revoke' ] ]
