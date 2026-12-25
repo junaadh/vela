@@ -20,6 +20,21 @@ fn a_switch_on_literals_is_one_lookup() {
     assert!(!text.contains("jne") && !text.contains("strict_eq"), "{text}");
 }
 
+/// A built-in module calls a host's function itself, though it names it by its module.
+#[test]
+fn built_in_modules_call_the_host_directly() {
+    let dir = std::env::temp_dir().join(format!("vela-dis-host-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("main.cjs");
+    std::fs::write(&file, "require('buffer');").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_vela")).arg("dis").arg(&file).output().unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let from = text.find(":utf8Slice\"  frame").expect("the function is there");
+    let body = &text[from..][..text[from..].find("\nfn ").unwrap()];
+    assert!(body.contains("call.host") && body.contains("vela:node/buffer.utf8Slice\" (r0, r1, r2)"), "{body}");
+}
+
 #[test]
 fn conditions_make_no_booleans() {
     let text = bytecode(r#"function run(a, b) { if (a === b && !(typeof a === "string" || b == null) || a !== 5) { return 1; } a && b === a && run(b); return 2; }"#);

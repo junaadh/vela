@@ -76,43 +76,61 @@ function stringTooLong(): NativeError {
                      `Cannot create a string longer than 0x${kStringMaxLength.toString(16)} characters`);
 }
 
-/** A slice function, as Node's `StringSlice<encoding>`. */
-type Slice = (buf: unknown, start?: unknown, end?: unknown) => string;
-
 // Node's StringSlice: the string `slice` makes of `buf[start, end)`, too long when
 // `lengthOf` the bytes passes V8's limit. The host makes it at once when no argument has to
-// be converted or refused, and else gives undefined.
-function makeSlice(slice: (buf: unknown, start: unknown, end: unknown) => string | undefined,
-                   lengthOf: (bytes: number) => number): Slice {
-  return function(buf, start, end) {
-    const plain = slice(buf, start, end);
-    if (plain !== undefined) return plain;
-    const bytes = viewOf(buf);
-    const length = bytes.byteLength;
-    if (length === 0) return '';
-    const from = parseArrayIndex(start, 0);
-    let to = parseArrayIndex(end, length);
-    if (to < from) to = from;
-    if (to > length) {
-      throw nativeError(RangeError, 'ERR_OUT_OF_RANGE', 'Index out of range');
-    }
-    if (lengthOf(to - from) > kStringMaxLength) throw stringTooLong();
-    const string = slice(bytes, from, to);
-    if (string === undefined) throw stringTooLong();
-    return string;
-  };
+// be converted or refused, and else gives undefined: then this is asked.
+function checkedSlice(slice: (buf: unknown, start: unknown, end: unknown) => string | undefined,
+                      lengthOf: (bytes: number) => number, buf: unknown, start: unknown, end: unknown): string {
+  const bytes = viewOf(buf);
+  const length = bytes.byteLength;
+  if (length === 0) return '';
+  const from = parseArrayIndex(start, 0);
+  const to = parseArrayIndex(end, length);
+  if (to <= from) return '';
+  if (to > length) {
+    throw nativeError(RangeError, 'ERR_OUT_OF_RANGE', 'Index out of range');
+  }
+  if (lengthOf(to - from) > kStringMaxLength) throw stringTooLong();
+  const string = slice(bytes, from, to);
+  if (string === undefined) throw stringTooLong();
+  return string;
 }
 
 const sameLength = (bytes: number): number => bytes;
-const asciiSlice = makeSlice(host.asciiSlice, sameLength);
-const latin1Slice = makeSlice(host.latin1Slice, sameLength);
+const ucs2Length = (bytes: number): number => MathTrunc(bytes / 2);
+const hexLength = (bytes: number): number => bytes * 2;
+const base64Length = (bytes: number): number => MathTrunc((bytes + 2) / 3) * 4;
+const base64urlLength = (bytes: number): number => MathTrunc((bytes * 4 + 2) / 3);
+
+function asciiSlice(buf: unknown, start?: unknown, end?: unknown): string {
+  return host.asciiSlice(buf, start, end) ?? checkedSlice(host.asciiSlice, sameLength, buf, start, end);
+}
+
+function latin1Slice(buf: unknown, start?: unknown, end?: unknown): string {
+  return host.latin1Slice(buf, start, end) ?? checkedSlice(host.latin1Slice, sameLength, buf, start, end);
+}
+
 // UTF-8 decodes to at most as many units as it has bytes. The byte length is the
 // upper bound, so a buffer past the string limit throws before the VM rejects it.
-const utf8Slice = makeSlice(host.utf8Slice, sameLength);
-const ucs2Slice = makeSlice(host.ucs2Slice, (bytes) => MathTrunc(bytes / 2));
-const hexSlice = makeSlice(host.hexSlice, (bytes) => bytes * 2);
-const base64Slice = makeSlice(host.base64Slice, (bytes) => MathTrunc((bytes + 2) / 3) * 4);
-const base64urlSlice = makeSlice(host.base64urlSlice, (bytes) => MathTrunc((bytes * 4 + 2) / 3));
+function utf8Slice(buf: unknown, start?: unknown, end?: unknown): string {
+  return host.utf8Slice(buf, start, end) ?? checkedSlice(host.utf8Slice, sameLength, buf, start, end);
+}
+
+function ucs2Slice(buf: unknown, start?: unknown, end?: unknown): string {
+  return host.ucs2Slice(buf, start, end) ?? checkedSlice(host.ucs2Slice, ucs2Length, buf, start, end);
+}
+
+function hexSlice(buf: unknown, start?: unknown, end?: unknown): string {
+  return host.hexSlice(buf, start, end) ?? checkedSlice(host.hexSlice, hexLength, buf, start, end);
+}
+
+function base64Slice(buf: unknown, start?: unknown, end?: unknown): string {
+  return host.base64Slice(buf, start, end) ?? checkedSlice(host.base64Slice, base64Length, buf, start, end);
+}
+
+function base64urlSlice(buf: unknown, start?: unknown, end?: unknown): string {
+  return host.base64urlSlice(buf, start, end) ?? checkedSlice(host.base64urlSlice, base64urlLength, buf, start, end);
+}
 
 /** A write function, as Node's `SlowWriteString<encoding>`. */
 type Write = (buf: unknown, string: unknown, offset?: unknown, length?: unknown) => number;

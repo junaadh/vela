@@ -194,6 +194,13 @@ fn what_inspect_is_made_of() {
     fixture_agrees("inspected_parts", include_str!("fixtures/inspected_parts.txt"));
 }
 
+/// The slices of a `Buffer`, with plain arguments, and with ones that are converted or refused.
+/// The expected output is Node's.
+#[test]
+fn buffer_slices_take_any_range() {
+    fixture_agrees("buffer_slices", include_str!("fixtures/buffer_slices.txt"));
+}
+
 /// `substring` with every kind of position. The expected output is Node's.
 #[test]
 fn substring_takes_any_position() {

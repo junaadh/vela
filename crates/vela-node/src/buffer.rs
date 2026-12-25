@@ -750,9 +750,14 @@ pub fn install(registry: &mut Registry) {
         .and_then(|module| {
             // Invalid UTF-8 decodes to U+FFFD, one for each maximal subpart (WHATWG's
             // decoder, as V8's).
-            module.function("utf8Slice", |cx: &mut Cx, buf: JsValue, start: JsValue, end: JsValue| -> Result<Option<String>, Throw> {
+            module.function("utf8Slice", |cx: &mut Cx, buf: JsValue, start: JsValue, end: JsValue| -> Result<Option<JsString>, Throw> {
                 let Some(bytes) = plain_range(cx, buf, start, end, |n| n)? else { return Ok(None) };
-                Ok(Some(utf8_text(bytes).into_owned()))
+                if bytes.is_ascii() {
+                    let bytes = bytes.to_vec();
+                    return cx.string_from_latin1(&bytes).map(Some);
+                }
+                let text = utf8_text(bytes).into_owned();
+                cx.string(&text).map(Some)
             })
         })
         .and_then(|module| {

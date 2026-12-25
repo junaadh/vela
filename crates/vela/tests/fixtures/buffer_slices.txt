@@ -1,0 +1,185 @@
+asciiSlice() "hC)llo wC6rld, plain"
+asciiSlice(0) "hC)llo wC6rld, plain"
+asciiSlice(1,4) "C)l"
+asciiSlice(2,3) ")"
+asciiSlice(4,2) ""
+asciiSlice(1,5) "C)ll"
+asciiSlice(1.9,5.9) "C)ll"
+asciiSlice(undefined,4) "hC)l"
+asciiSlice(3,undefined) "llo wC6rld, plain"
+asciiSlice(object) ")llo wC6rld, plain"
+asciiSlice(-1,3) RangeError ERR_OUT_OF_RANGE Index out of range
+asciiSlice(0,99) RangeError ERR_OUT_OF_RANGE Index out of range
+asciiSlice(99) ""
+asciiSlice(99,99) ""
+asciiSlice(99,100) RangeError ERR_OUT_OF_RANGE Index out of range
+asciiSlice(99,3) ""
+asciiSlice(20,20) ""
+asciiSlice(20,21) RangeError ERR_OUT_OF_RANGE Index out of range
+asciiSlice(99,-1) RangeError ERR_OUT_OF_RANGE Index out of range
+asciiSlice(NaN,NaN) ""
+asciiSlice(object,3) "hC)"
+asciiSlice of a Uint16Array "hi!!"
+asciiSlice of a DataView "\u0000\u0000"
+asciiSlice of none TypeError ERR_INVALID_ARG_TYPE argument must be a buffer
+asciiSlice of nothing ""
+latin1Slice() "hÃ©llo wÃ¶rld, plain"
+latin1Slice(0) "hÃ©llo wÃ¶rld, plain"
+latin1Slice(1,4) "Ã©l"
+latin1Slice(2,3) "©"
+latin1Slice(4,2) ""
+latin1Slice(1,5) "Ã©ll"
+latin1Slice(1.9,5.9) "Ã©ll"
+latin1Slice(undefined,4) "hÃ©l"
+latin1Slice(3,undefined) "llo wÃ¶rld, plain"
+latin1Slice(object) "©llo wÃ¶rld, plain"
+latin1Slice(-1,3) RangeError ERR_OUT_OF_RANGE Index out of range
+latin1Slice(0,99) RangeError ERR_OUT_OF_RANGE Index out of range
+latin1Slice(99) ""
+latin1Slice(99,99) ""
+latin1Slice(99,100) RangeError ERR_OUT_OF_RANGE Index out of range
+latin1Slice(99,3) ""
+latin1Slice(20,20) ""
+latin1Slice(20,21) RangeError ERR_OUT_OF_RANGE Index out of range
+latin1Slice(99,-1) RangeError ERR_OUT_OF_RANGE Index out of range
+latin1Slice(NaN,NaN) ""
+latin1Slice(object,3) "hÃ©"
+latin1Slice of a Uint16Array "hi!!"
+latin1Slice of a DataView "\u0000\u0000"
+latin1Slice of none TypeError ERR_INVALID_ARG_TYPE argument must be a buffer
+latin1Slice of nothing ""
+utf8Slice() "héllo wörld, plain"
+utf8Slice(0) "héllo wörld, plain"
+utf8Slice(1,4) "él"
+utf8Slice(2,3) "�"
+utf8Slice(4,2) ""
+utf8Slice(1,5) "éll"
+utf8Slice(1.9,5.9) "éll"
+utf8Slice(undefined,4) "hél"
+utf8Slice(3,undefined) "llo wörld, plain"
+utf8Slice(object) "�llo wörld, plain"
+utf8Slice(-1,3) RangeError ERR_OUT_OF_RANGE Index out of range
+utf8Slice(0,99) RangeError ERR_OUT_OF_RANGE Index out of range
+utf8Slice(99) ""
+utf8Slice(99,99) ""
+utf8Slice(99,100) RangeError ERR_OUT_OF_RANGE Index out of range
+utf8Slice(99,3) ""
+utf8Slice(20,20) ""
+utf8Slice(20,21) RangeError ERR_OUT_OF_RANGE Index out of range
+utf8Slice(99,-1) RangeError ERR_OUT_OF_RANGE Index out of range
+utf8Slice(NaN,NaN) ""
+utf8Slice(object,3) "hé"
+utf8Slice of a Uint16Array "hi!!"
+utf8Slice of a DataView "\u0000\u0000"
+utf8Slice of none TypeError ERR_INVALID_ARG_TYPE argument must be a buffer
+utf8Slice of nothing ""
+ucs2Slice() "써沩潬眠뛃汲Ɽ瀠慬湩"
+ucs2Slice(0) "써沩潬眠뛃汲Ɽ瀠慬湩"
+ucs2Slice(1,4) "꧃"
+ucs2Slice(2,3) ""
+ucs2Slice(4,2) ""
+ucs2Slice(1,5) "꧃汬"
+ucs2Slice(1.9,5.9) "꧃汬"
+ucs2Slice(undefined,4) "써沩"
+ucs2Slice(3,undefined) "汬⁯썷状摬‬汰楡"
+ucs2Slice(object) "沩潬眠뛃汲Ɽ瀠慬湩"
+ucs2Slice(-1,3) RangeError ERR_OUT_OF_RANGE Index out of range
+ucs2Slice(0,99) RangeError ERR_OUT_OF_RANGE Index out of range
+ucs2Slice(99) ""
+ucs2Slice(99,99) ""
+ucs2Slice(99,100) RangeError ERR_OUT_OF_RANGE Index out of range
+ucs2Slice(99,3) ""
+ucs2Slice(20,20) ""
+ucs2Slice(20,21) RangeError ERR_OUT_OF_RANGE Index out of range
+ucs2Slice(99,-1) RangeError ERR_OUT_OF_RANGE Index out of range
+ucs2Slice(NaN,NaN) ""
+ucs2Slice(object,3) "써"
+ucs2Slice of a Uint16Array "楨℡"
+ucs2Slice of a DataView "\u0000"
+ucs2Slice of none TypeError ERR_INVALID_ARG_TYPE argument must be a buffer
+ucs2Slice of nothing ""
+hexSlice() "68c3a96c6c6f2077c3b6726c642c20706c61696e"
+hexSlice(0) "68c3a96c6c6f2077c3b6726c642c20706c61696e"
+hexSlice(1,4) "c3a96c"
+hexSlice(2,3) "a9"
+hexSlice(4,2) ""
+hexSlice(1,5) "c3a96c6c"
+hexSlice(1.9,5.9) "c3a96c6c"
+hexSlice(undefined,4) "68c3a96c"
+hexSlice(3,undefined) "6c6c6f2077c3b6726c642c20706c61696e"
+hexSlice(object) "a96c6c6f2077c3b6726c642c20706c61696e"
+hexSlice(-1,3) RangeError ERR_OUT_OF_RANGE Index out of range
+hexSlice(0,99) RangeError ERR_OUT_OF_RANGE Index out of range
+hexSlice(99) ""
+hexSlice(99,99) ""
+hexSlice(99,100) RangeError ERR_OUT_OF_RANGE Index out of range
+hexSlice(99,3) ""
+hexSlice(20,20) ""
+hexSlice(20,21) RangeError ERR_OUT_OF_RANGE Index out of range
+hexSlice(99,-1) RangeError ERR_OUT_OF_RANGE Index out of range
+hexSlice(NaN,NaN) ""
+hexSlice(object,3) "68c3a9"
+hexSlice of a Uint16Array "68692121"
+hexSlice of a DataView "0000"
+hexSlice of none TypeError ERR_INVALID_ARG_TYPE argument must be a buffer
+hexSlice of nothing ""
+base64Slice() "aMOpbGxvIHfDtnJsZCwgcGxhaW4="
+base64Slice(0) "aMOpbGxvIHfDtnJsZCwgcGxhaW4="
+base64Slice(1,4) "w6ls"
+base64Slice(2,3) "qQ=="
+base64Slice(4,2) ""
+base64Slice(1,5) "w6lsbA=="
+base64Slice(1.9,5.9) "w6lsbA=="
+base64Slice(undefined,4) "aMOpbA=="
+base64Slice(3,undefined) "bGxvIHfDtnJsZCwgcGxhaW4="
+base64Slice(object) "qWxsbyB3w7ZybGQsIHBsYWlu"
+base64Slice(-1,3) RangeError ERR_OUT_OF_RANGE Index out of range
+base64Slice(0,99) RangeError ERR_OUT_OF_RANGE Index out of range
+base64Slice(99) ""
+base64Slice(99,99) ""
+base64Slice(99,100) RangeError ERR_OUT_OF_RANGE Index out of range
+base64Slice(99,3) ""
+base64Slice(20,20) ""
+base64Slice(20,21) RangeError ERR_OUT_OF_RANGE Index out of range
+base64Slice(99,-1) RangeError ERR_OUT_OF_RANGE Index out of range
+base64Slice(NaN,NaN) ""
+base64Slice(object,3) "aMOp"
+base64Slice of a Uint16Array "aGkhIQ=="
+base64Slice of a DataView "AAA="
+base64Slice of none TypeError ERR_INVALID_ARG_TYPE argument must be a buffer
+base64Slice of nothing ""
+base64urlSlice() "aMOpbGxvIHfDtnJsZCwgcGxhaW4"
+base64urlSlice(0) "aMOpbGxvIHfDtnJsZCwgcGxhaW4"
+base64urlSlice(1,4) "w6ls"
+base64urlSlice(2,3) "qQ"
+base64urlSlice(4,2) ""
+base64urlSlice(1,5) "w6lsbA"
+base64urlSlice(1.9,5.9) "w6lsbA"
+base64urlSlice(undefined,4) "aMOpbA"
+base64urlSlice(3,undefined) "bGxvIHfDtnJsZCwgcGxhaW4"
+base64urlSlice(object) "qWxsbyB3w7ZybGQsIHBsYWlu"
+base64urlSlice(-1,3) RangeError ERR_OUT_OF_RANGE Index out of range
+base64urlSlice(0,99) RangeError ERR_OUT_OF_RANGE Index out of range
+base64urlSlice(99) ""
+base64urlSlice(99,99) ""
+base64urlSlice(99,100) RangeError ERR_OUT_OF_RANGE Index out of range
+base64urlSlice(99,3) ""
+base64urlSlice(20,20) ""
+base64urlSlice(20,21) RangeError ERR_OUT_OF_RANGE Index out of range
+base64urlSlice(99,-1) RangeError ERR_OUT_OF_RANGE Index out of range
+base64urlSlice(NaN,NaN) ""
+base64urlSlice(object,3) "aMOp"
+base64urlSlice of a Uint16Array "aGkhIQ"
+base64urlSlice of a DataView "AAA"
+base64urlSlice of none TypeError ERR_INVALID_ARG_TYPE argument must be a buffer
+base64urlSlice of nothing ""
+bigint TypeError undefined Cannot convert a BigInt value to a number
+symbol TypeError undefined Cannot convert a Symbol value to a number
+utf8 "éllo w�"
+latin1 "Ã©llo wÃ"
+ascii "C)llo wC"
+hex "c3a96c6c6f2077c3"
+base64 "w6lsbG8gd8M="
+base64url "w6lsbG8gd8M"
+ucs2 "꧃汬⁯썷"
+nope TypeError ERR_UNKNOWN_ENCODING Unknown encoding: nope
