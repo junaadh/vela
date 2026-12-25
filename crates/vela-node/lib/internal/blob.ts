@@ -259,7 +259,7 @@ export class Blob {
     this[kBlobData] = data.bytes;
     this[kBlobType] = data.type;
     this[kBlobFile] = undefined;
-    this[kBlobParts] = [data.bytes];
+    this[kBlobParts] = data.bytes.byteLength > 0 ? [data.bytes] : [];
   }
 
   arrayBuffer(): Promise<ArrayBuffer> {
@@ -447,7 +447,7 @@ export function cloneBlob(blob: Blob): Blob {
     throw new ERR_INVALID_STATE('File-backed Blobs are not cloneable');
   }
   const data = blob[kBlobData].slice();
-  const parts = [data];
+  const parts = data.byteLength > 0 ? [data] : [];
   if (blob instanceof File) {
     const out = new File([], blob.name, { type: blob.type, lastModified: blob.lastModified });
     out[kBlobData] = data;

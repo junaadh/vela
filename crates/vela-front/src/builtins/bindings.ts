@@ -138,7 +138,12 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         abandonScript(scope);
         // More than this script's when it was stopped: no `finally` ran inside it.
         while (asyncEnterStack.length > running) leaveAsyncPromise(asyncEnterStack[asyncEnterStack.length - 1]);
-        if (displayErrors) decorateErrorStack(error);
+        if (displayErrors) {
+          // Reading the stack may run the program's own `Error.prepareStackTrace`.
+          try {
+            decorateErrorStack(error);
+          } catch {}
+        }
         throw error;
       }
     },

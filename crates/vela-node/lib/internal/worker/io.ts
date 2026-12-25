@@ -15,29 +15,41 @@ import { isMarkedAsUntransferable, markAsUntransferable } from 'node:internal/bu
 import { inspect } from 'node:internal/util/inspect';
 import { adjustKeepAlive } from 'vela:node/process';
 import { createMessageEvent, type MessageEvent } from 'node:internal/events/websocket';
-import { structuredClone } from 'node:internal/structured_clone';
+import { cloneMessage, structuredClone } from 'node:internal/structured_clone';
 import { addHostClass, markAsUncloneable } from 'node:internal/uncloneable';
 import { messaging_transfer_symbol } from 'node:internal/per_context/domexception';
 import { codes } from 'node:internal/errors';
-import { validateString } from 'node:internal/validators';
+import {
+  destroyNativeResource,
+  enterNativeScope,
+  failNativeScope,
+  leaveNativeScope,
+  newNativeResource,
+  type NativeResource,
+} from 'node:internal/async_hooks';
 import { setImmediate } from 'node:timers';
 
 const {
   ArrayIsArray,
+  ArrayPrototypeIncludes,
+  ArrayPrototypeIndexOf,
   ArrayPrototypePush,
   ArrayPrototypeShift,
+  ArrayPrototypeSplice,
+  FunctionPrototypeBind,
   ObjectAssign,
   ObjectCreate,
   ObjectDefineProperty,
+  ObjectSetPrototypeOf,
   SafeMap,
-  SafeSet,
-  String,
+  Symbol,
 } = primordials;
 
 const {
+  ERR_CLOSED_MESSAGE_PORT,
   ERR_CONSTRUCT_CALL_INVALID,
-  ERR_CONSTRUCT_CALL_REQUIRED,
   ERR_INVALID_ARG_TYPE,
+  ERR_INVALID_THIS,
   ERR_MISSING_ARGS,
 } = codes;
 
@@ -76,40 +88,96 @@ export interface PortTransfer {
   commit(): void;
 }
 
-/** What waits on a port: a message, or that its other end closed. */
-type Item = { message: unknown } | null;
-
-// Set while a port is made: the constructor is for this module only, as in Node.
-let making: { remote: RemoteEnd | null } | null = null;
+/** What waits on a port: a message with the ports that came with it, or that its other end closed. */
+type Item = { message: unknown; ports: MessagePort[] } | null;
 
 let entangle: (port1: MessagePort, port2: MessagePort) => void;
 let enqueue: (port: MessagePort, item: Item) => void;
 let take: (port: MessagePort) => Item | undefined;
 let closePort: (port: MessagePort) => void;
-let deliver: (port: MessagePort) => void;
+let deliver: () => void;
 let move: (from: MessagePort, to: MessagePort) => void;
+let isPort: (value: unknown) => value is Port;
+let isPortOpen: (port: Port) => boolean;
+let postTo: (port: Port, message: unknown, transferList: unknown[] | undefined, group: Port[] | undefined) => void;
 
-export class MessagePort extends NodeEventTarget {
+// Ports with something to deliver. As libuv runs the handles that woke: in the order they were
+// made, each until it is empty, and one that wakes behind the running one waits for the next round.
+const ready: Port[] = [];
+let running: Port | undefined;
+let made = 0;
+
+/** What `MessagePort` is: the constructor of that name only throws, as Node's does. */
+class Port extends NodeEventTarget {
   static {
     entangle = (port1, port2) => {
       port1.#peer = port2;
       port2.#peer = port1;
     };
+    isPort = (value): value is Port => typeof value === 'object' && value !== null && #closed in value;
+    isPortOpen = (port) => !port.#closed;
+    const wake = (port: Port): void => {
+      if (!ArrayPrototypeIncludes(ready, port)) ArrayPrototypePush(ready, port);
+      // A callback for each, so that ticks and promise jobs run in between.
+      setImmediate(deliver);
+    };
     enqueue = (port, item) => {
       if (port.#closed) return;
       ArrayPrototypePush(port.#queue, item);
-      // A callback for each, so that ticks and promise jobs run in between.
-      if (port.#receiving || port.#queue[0] === null) setImmediate(deliver, port);
+      if (port.#receiving || port.#queue[0] === null) wake(port);
     };
     take = (port) => {
       const item = ArrayPrototypeShift(port.#queue);
       if (item === null) closePort(port);
       return item;
     };
-    deliver = (port) => {
-      if (port.#closed || port.#queue.length === 0 || (!port.#receiving && port.#queue[0] !== null)) return;
+    const next = (): Port | undefined => {
+      let first: Port | undefined;
+      let after: Port | undefined;
+      for (let i = 0; i < ready.length; i++) {
+        const port = ready[i];
+        if (first === undefined || port.#place < first.#place) first = port;
+        if (running !== undefined && port.#place > running.#place && (after === undefined || port.#place < after.#place)) {
+          after = port;
+        }
+      }
+      return after ?? first;
+    };
+    const waits = (port: Port): boolean => port.#queue.length > 0 && (port.#receiving || port.#queue[0] === null);
+    const rest = (port: Port): void => {
+      const at = ArrayPrototypeIndexOf(ready, port);
+      if (at !== -1) ArrayPrototypeSplice(ready, at, 1);
+      if (port.#draining) {
+        port.#draining = false;
+        finishClose(port);
+      }
+    };
+    deliver = () => {
+      while (running === undefined || !waits(running)) {
+        running = next();
+        if (running === undefined) return;
+        if (!waits(running)) rest(running);
+      }
+      const port = running;
       const item = take(port);
-      if (item) port[kHybridDispatch](item.message, 'message');
+      if (item) {
+        port.#receivingPorts = item.ports;
+        port.#delivering = true;
+        enterNativeScope(port.#resource, port);
+        let failed = true;
+        try {
+          port[kHybridDispatch](item.message, 'message');
+          failed = false;
+        } finally {
+          port.#delivering = false;
+          if (failed) failNativeScope();
+          else leaveNativeScope(false);
+        }
+      }
+      if (!waits(port)) {
+        rest(port);
+        if (ready.length === 0) running = undefined;
+      }
     };
     move = (from, to) => {
       const peer = from.#peer;
@@ -118,41 +186,92 @@ export class MessagePort extends NodeEventTarget {
         from.#peer = null;
       }
       to.#queue = from.#queue;
-      if (to.#queue[0] === null) setImmediate(deliver, to);
+      from.#queue = [];
+      if (to.#queue[0] === null) wake(to);
       closePort(from);
+    };
+    const finishClose = (port: Port): void => {
+      port.#queue = [];
+      // Node's comes when the loop closes handles, after its immediates.
+      setImmediate(() => {
+        setImmediate(() => {
+          port.#gone = true;
+          port.#keepAlive();
+          enterNativeScope(port.#resource, port);
+          port.dispatchEvent(new MessagePortCloseEvent());
+          leaveNativeScope(false);
+          if (port.#resource !== undefined) destroyNativeResource(port.#resource);
+        });
+      });
     };
     closePort = (port) => {
       if (port.#closed) return;
       port.#closed = true;
-      port.#queue = [];
-      port.#keepAlive();
       const peer = port.#peer;
       port.#peer = null;
       if (peer !== null && !peer.#closed) enqueue(peer, null);
-      // Node's comes when the loop closes handles, after its immediates.
-      setImmediate(() => {
-        setImmediate(() => port.dispatchEvent(new MessagePortCloseEvent()));
-      });
+      // What came with the message that closes it still arrives, as in Node.
+      if (port.#delivering && port.#queue.length > 0) port.#draining = true;
+      else finishClose(port);
+    };
+    postTo = (port, message, transferList, group) => {
+      // Sent to its own other end: the channel is gone, and the message with it.
+      let lost = false;
+      if (transferList !== undefined) {
+        for (let i = 0; i < transferList.length; i++) {
+          const item = transferList[i];
+          if (item === port) throw new DOMException('Transfer list contains source port', 'DataCloneError');
+          if (port.#peer !== null && item === port.#peer) lost = true;
+          // A port cannot move to another thread, which is a process.
+          if (port.#remote !== null && isPort(item)) {
+            throw new DOMException('Found invalid value in transferList.', 'DataCloneError');
+          }
+        }
+      }
+      const cloned: Item = transferList === undefined
+        ? { message: structuredClone(message), ports: [] }
+        : cloneMessage(message, transferList);
+      if (port.#closed) return;
+      if (lost) {
+        process.emitWarning('The target port was posted to itself, and the communication channel was lost');
+        closePort(port);
+      } else if (group !== undefined) {
+        for (let i = 0; i < group.length; i++) {
+          if (group[i] !== port) enqueue(group[i], i === 0 ? cloned : { message: structuredClone(message), ports: [] });
+        }
+      } else if (port.#remote !== null) {
+        port.#remote.send(cloned.message);
+      } else if (port.#peer !== null) {
+        enqueue(port.#peer, cloned);
+      }
     };
   }
 
   #peer: MessagePort | null = null;
   #remote: RemoteEnd | null;
   #queue: Item[] = [];
+  #receivingPorts: MessagePort[] | undefined;
+  readonly #place = made++;
+  #resource: NativeResource | undefined;
   #closed = false;
+  // Its 'close' event has come: until then it keeps what it kept.
+  #gone = false;
+  #delivering = false;
+  // Closed by one of its messages, with more to deliver.
+  #draining = false;
   #receiving = false;
   #refed = false;
   // Whether it keeps the program running now.
   #held = false;
 
-  constructor() {
-    if (making === null) throw new ERR_CONSTRUCT_CALL_INVALID();
+  constructor(remote: RemoteEnd | null) {
     super();
-    this.#remote = making.remote;
+    this.#remote = remote;
+    this.#resource = newNativeResource(this, 'MESSAGEPORT');
   }
 
   #keepAlive(): void {
-    const held = this.#refed && !this.#closed;
+    const held = this.#refed && !this.#gone;
     if (held === this.#held) return;
     this.#held = held;
     adjustKeepAlive(held ? 1 : -1);
@@ -178,13 +297,14 @@ export class MessagePort extends NodeEventTarget {
 
   [kCreateEvent](nodeValue: unknown, type: string): Event {
     if (type !== 'message' && type !== 'messageerror') return super[kCreateEvent](nodeValue, type);
-    return createMessageEvent(nodeValue);
+    const ports = this.#receivingPorts;
+    this.#receivingPorts = undefined;
+    return createMessageEvent(type, nodeValue, ports);
   }
 
   // `length` is 0, as Node's function is native.
   postMessage(...args: [value?: unknown, optionsOrTransferList?: Iterable<unknown> | { transfer?: Iterable<unknown> }]): void {
     if (args.length === 0) throw new ERR_MISSING_ARGS('value');
-    if (this.#closed) return;
     const value = args[0];
     const optionsOrTransferList = args[1];
     let transferList: unknown[] | undefined;
@@ -210,28 +330,7 @@ export class MessagePort extends NodeEventTarget {
         throw transferTypeError('Optional transferList argument must be an iterable');
       }
     }
-    // Sent to its own other end: the channel is gone, and the message with it.
-    let lost = false;
-    if (transferList) {
-      for (let i = 0; i < transferList.length; i++) {
-        const item = transferList[i];
-        if (item === this) throw new DOMException('Transfer list contains source port', 'DataCloneError');
-        if (this.#peer !== null && item === this.#peer) lost = true;
-        // A port cannot move to another thread, which is a process.
-        if (this.#remote !== null && item instanceof MessagePort) {
-          throw new DOMException('Found invalid value in transferList.', 'DataCloneError');
-        }
-      }
-    }
-    const cloned = transferList === undefined
-      ? structuredClone(value)
-      : structuredClone(value, { transfer: transferList as Iterable<ArrayBuffer | MessagePort> });
-    if (lost) return;
-    if (this.#remote !== null) {
-      this.#remote.send(cloned);
-    } else if (this.#peer !== null) {
-      enqueue(this.#peer, { message: cloned });
-    }
+    postTo(this, value, transferList, undefined);
   }
 
   [messaging_transfer_symbol](): PortTransfer | undefined {
@@ -243,7 +342,10 @@ export class MessagePort extends NodeEventTarget {
   start(): void {
     if (this.#closed || this.#receiving) return;
     this.#receiving = true;
-    for (let i = 0; i < this.#queue.length; i++) setImmediate(deliver, this);
+    if (this.#queue.length > 0) {
+      ArrayPrototypePush(ready, this);
+      for (let i = 0; i < this.#queue.length; i++) setImmediate(deliver);
+    }
     this.#remote?.receive();
   }
 
@@ -264,28 +366,37 @@ export class MessagePort extends NodeEventTarget {
 
   static {
     // Here for their places among the members.
-    MessagePort.prototype.hasRef = function hasRef(this: MessagePort): boolean {
+    Port.prototype.hasRef = function hasRef(this: Port): boolean {
       return this.#held;
     };
-    defineEventHandler(MessagePort.prototype, 'message');
-    defineEventHandler(MessagePort.prototype, 'messageerror');
-    ObjectDefineProperty(MessagePort.prototype, inspect.custom, {
+    defineEventHandler(Port.prototype, 'message');
+    defineEventHandler(Port.prototype, 'messageerror');
+    ObjectDefineProperty(Port.prototype, inspect.custom, {
       __proto__: null,
-      value: function inspect(this: MessagePort): object {
+      value: function inspect(this: Port): object {
         // What this returns, which `inspect` shows in turn.
         if (!(#closed in this)) return this;
-        const shown: object = ObjectCreate(MessagePort.prototype);
+        const shown: object = ObjectCreate(Port.prototype);
         return ObjectAssign(shown, this.#closed ? { active: false } : { active: true, refed: this.#refed }, this);
       },
     });
-    MessagePort.prototype.close = function close(this: MessagePort, callback?: () => void): void {
+    Port.prototype.close = function close(this: Port, callback?: () => void): void {
       if (typeof callback === 'function') this.once('close', callback);
       if (!this.#closed) this.#remote?.close();
       closePort(this);
     };
   }
 }
-addHostClass(MessagePort);
+
+export interface MessagePort extends Port {}
+
+export function MessagePort(this: MessagePort): void {
+  throw new ERR_CONSTRUCT_CALL_INVALID();
+}
+ObjectSetPrototypeOf(MessagePort, NodeEventTarget);
+ObjectDefineProperty(MessagePort, 'prototype', { __proto__: null, value: Port.prototype });
+ObjectDefineProperty(Port.prototype, 'constructor', { __proto__: null, value: MessagePort, writable: true, enumerable: false, configurable: true });
+addHostClass(Port);
 
 class MessagePortCloseEvent extends Event {
   constructor() {
@@ -295,16 +406,14 @@ class MessagePortCloseEvent extends Event {
 
 /** A port whose other end is `remote`, or none yet. */
 export function createPort(remote: RemoteEnd | null): MessagePort {
-  making = { remote };
-  try {
-    return new MessagePort();
-  } finally {
-    making = null;
-  }
+  return new Port(remote);
 }
 
 export function MessageChannel(this: MessageChannel): void {
-  if (new.target === undefined) throw new ERR_CONSTRUCT_CALL_REQUIRED('MessageChannel');
+  if (new.target === undefined) {
+    // Node's C++ words, not those of its errors.js.
+    throw ObjectAssign(new TypeError('Cannot call constructor without `new`'), { code: 'ERR_CONSTRUCT_CALL_REQUIRED' });
+  }
   this.port1 = createPort(null);
   this.port2 = createPort(null);
   entangle(this.port1, this.port2);
@@ -315,121 +424,136 @@ export interface MessageChannel {
   port2: MessagePort;
 }
 
-export function receiveMessageOnPort(port: MessagePort): { message: unknown } | undefined {
-  if (!(port instanceof MessagePort)) {
+export function receiveMessageOnPort(port: MessagePort | BroadcastChannel): { message: unknown } | undefined {
+  const from = isBroadcastChannel(port) ? port[kHandle] : port;
+  if (!isPort(from)) {
     const error = new TypeError('The "port" argument must be a MessagePort instance') as TypeError & { code: string };
     error.code = 'ERR_INVALID_ARG_TYPE';
     throw error;
   }
-  return take(port) ?? undefined;
+  const item = take(from);
+  return item ? { message: item.message } : undefined;
 }
 
-const broadcastChannels = new SafeMap<string, Set<BroadcastChannel>>();
+const kType: unique symbol = Symbol('kType') as typeof kType;
+const kName: unique symbol = Symbol('kName') as typeof kName;
+const kHandle: unique symbol = Symbol('kHandle') as typeof kHandle;
+const kOnMessage: unique symbol = Symbol('kOnMessage') as typeof kOnMessage;
+const kOnMessageError: unique symbol = Symbol('kOnMessageError') as typeof kOnMessageError;
+
+/** The open channels of each name, by their ports. Vela: those of this thread, as a worker is a process. */
+const broadcastGroups = new SafeMap<string, Port[]>();
+
+function onMessageEvent(this: EventTarget, type: string, data: unknown): void {
+  this.dispatchEvent(createMessageEvent(type, data));
+}
+
+function isBroadcastChannel(value: unknown): value is BroadcastChannel {
+  return (value as { [kType]?: string } | null | undefined)?.[kType] === 'BroadcastChannel';
+}
 
 export class BroadcastChannel extends EventTarget {
-  #name: string;
-  #closed = false;
-  #onmessage: ((ev: MessageEvent) => void) | null = null;
-  #onmessageerror: ((ev: MessageEvent) => void) | null = null;
+  [kType]: string;
+  [kName]: string;
+  [kHandle]: MessagePort | undefined;
+  [kOnMessage]: ((this: EventTarget, data: unknown) => void) | undefined;
+  [kOnMessageError]: ((this: EventTarget, data: unknown) => void) | undefined;
+  declare onmessage: ((ev: MessageEvent) => void) | null;
+  declare onmessageerror: ((ev: MessageEvent) => void) | null;
 
   constructor(name: string) {
-    if (arguments.length === 0) {
-      throw new ERR_MISSING_ARGS('name');
-    }
+    if (arguments.length === 0) throw new ERR_MISSING_ARGS('name');
     super();
-    this.#name = String(name);
-    let set = broadcastChannels.get(this.#name);
-    if (!set) {
-      set = new SafeSet();
-      broadcastChannels.set(this.#name, set);
-    }
-    set.add(this);
+    this[kType] = 'BroadcastChannel';
+    this[kName] = `${name}`;
+    const handle = createPort(null);
+    const group = broadcastGroups.get(this[kName]);
+    if (group === undefined) broadcastGroups.set(this[kName], [handle]);
+    else ArrayPrototypePush(group, handle);
+    this[kHandle] = handle;
+    this[kOnMessage] = FunctionPrototypeBind(onMessageEvent, this, 'message');
+    this[kOnMessageError] = FunctionPrototypeBind(onMessageEvent, this, 'messageerror');
+    // The port keeps the program running until the channel closes.
+    if (this[kOnMessage] !== undefined) handle.on('message', this[kOnMessage]);
+    if (this[kOnMessageError] !== undefined) handle.on('messageerror', this[kOnMessageError]);
+  }
+
+  [inspect.custom](depth: number, options: { depth?: number | null }): string {
+    if (!isBroadcastChannel(this)) throw new ERR_INVALID_THIS('BroadcastChannel');
+    if (depth < 0) return 'BroadcastChannel';
+
+    const opts = {
+      ...options,
+      depth: options.depth == null ? null : options.depth - 1,
+    };
+
+    return `BroadcastChannel ${inspect({
+      name: this[kName],
+      active: this[kHandle] !== undefined,
+    }, opts)}`;
   }
 
   get name(): string {
-    return this.#name;
-  }
-
-  get onmessage(): ((ev: MessageEvent) => void) | null {
-    return this.#onmessage;
-  }
-
-  set onmessage(fn: ((ev: MessageEvent) => void) | null) {
-    this.#onmessage = typeof fn === 'function' ? fn : null;
-  }
-
-  get onmessageerror(): ((ev: MessageEvent) => void) | null {
-    return this.#onmessageerror;
-  }
-
-  set onmessageerror(fn: ((ev: MessageEvent) => void) | null) {
-    this.#onmessageerror = typeof fn === 'function' ? fn : null;
-  }
-
-  postMessage(message: unknown): void {
-    if (this.#closed) {
-      const err = new Error('BroadcastChannel is closed') as Error & { code?: string };
-      err.code = 'ERR_INVALID_STATE';
-      throw err;
-    }
-    const set = broadcastChannels.get(this.#name);
-    if (!set) return;
-    const targets: BroadcastChannel[] = [];
-    set.forEach((ch) => {
-      if (ch !== this && !ch.#closed) {
-        ArrayPrototypePush(targets, ch);
-      }
-    });
-    for (let i = 0; i < targets.length; i++) {
-      const target = targets[i];
-      const cloned = structuredClone(message);
-      setImmediate(() => {
-        if (target.#closed) return;
-        const ev = createMessageEvent(cloned);
-        if (typeof target.#onmessage === 'function') {
-          target.#onmessage.call(target, ev);
-        }
-        target.dispatchEvent(ev);
-      });
-    }
+    if (!isBroadcastChannel(this)) throw new ERR_INVALID_THIS('BroadcastChannel');
+    return this[kName];
   }
 
   close(): void {
-    if (this.#closed) return;
-    this.#closed = true;
-    const set = broadcastChannels.get(this.#name);
-    if (set) {
-      set.delete(this);
-      if (set.size === 0) {
-        broadcastChannels.delete(this.name);
-      }
+    if (!isBroadcastChannel(this)) throw new ERR_INVALID_THIS('BroadcastChannel');
+    const handle = this[kHandle];
+    if (handle === undefined) return;
+    if (this[kOnMessage] !== undefined) handle.off('message', this[kOnMessage]);
+    if (this[kOnMessageError] !== undefined) handle.off('messageerror', this[kOnMessageError]);
+    this[kOnMessage] = undefined;
+    this[kOnMessageError] = undefined;
+    const group = broadcastGroups.get(this[kName]);
+    if (group !== undefined) {
+      if (group.length === 1) broadcastGroups.delete(this[kName]);
+      else ArrayPrototypeSplice(group, ArrayPrototypeIndexOf(group, handle), 1);
     }
+    handle.close();
+    this[kHandle] = undefined;
   }
 
+  postMessage(message: unknown): void {
+    if (!isBroadcastChannel(this)) throw new ERR_INVALID_THIS('BroadcastChannel');
+    if (arguments.length === 0) throw new ERR_MISSING_ARGS('message');
+    const handle = this[kHandle];
+    if (handle === undefined) throw new DOMException('BroadcastChannel is closed.', 'InvalidStateError');
+    postTo(handle, message, undefined, broadcastGroups.get(this[kName]) ?? []);
+  }
+
+  // The ref() method is Node.js specific and not part of the standard
+  // BroadcastChannel API definition. Typically we shouldn't extend Web
+  // Platform APIs with Node.js specific methods but ref and unref
+  // are a bit special.
   ref(): this {
+    if (!isBroadcastChannel(this)) throw new ERR_INVALID_THIS('BroadcastChannel');
+    this[kHandle]?.ref();
     return this;
   }
 
+  // The unref() method is Node.js specific and not part of the standard
+  // BroadcastChannel API definition. Typically we shouldn't extend Web
+  // Platform APIs with Node.js specific methods but ref and unref
+  // are a bit special.
   unref(): this {
+    if (!isBroadcastChannel(this)) throw new ERR_INVALID_THIS('BroadcastChannel');
+    this[kHandle]?.unref();
     return this;
-  }
-
-  [inspect.custom](depth: number, options: object): unknown {
-    if (depth < 0) return 'BroadcastChannel';
-    return `BroadcastChannel ${inspect({ name: this.#name, active: !this.#closed }, { ...options, depth: null })}`;
   }
 }
 
+// Vela: a port stays in the context it was made in.
 export function moveMessagePortToContext(port: MessagePort): MessagePort {
-  if (!(port instanceof MessagePort)) {
-    throw new ERR_INVALID_ARG_TYPE('port', 'MessagePort', port);
-  }
+  if (!isPort(port)) throw new ERR_INVALID_ARG_TYPE('port', 'MessagePort', port);
+  if (!isPortOpen(port)) throw new ERR_CLOSED_MESSAGE_PORT();
   return port;
 }
 
 /** Puts `message`, from its remote end, on `port`. */
 export function enqueueMessageOnPort(port: MessagePort, message: unknown): void {
-  enqueue(port, { message });
+  enqueue(port, { message, ports: [] });
 }
 
 /** Closes `port`, whose remote end is gone. */
@@ -441,7 +565,9 @@ defineToStringTag(MessageChannel, 'MessageChannel');
 defineToStringTag(MessagePort, 'MessagePort');
 defineToStringTag(BroadcastChannel, 'BroadcastChannel');
 makeEnumerable(MessagePort.prototype, ['hasRef', 'postMessage', 'ref', 'start', 'unref']);
-makeEnumerable(BroadcastChannel.prototype, ['close', 'name', 'onmessage', 'onmessageerror', 'postMessage']);
+makeEnumerable(BroadcastChannel.prototype, ['close', 'name', 'postMessage']);
+defineEventHandler(BroadcastChannel.prototype, 'message');
+defineEventHandler(BroadcastChannel.prototype, 'messageerror');
 
 export { markAsUncloneable };
 

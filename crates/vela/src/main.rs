@@ -522,10 +522,20 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         eval_code
     };
     let own = raw.len() - script_args.len();
-    let entry_file = if eval_code.is_none() && !test { script_args.next().map(PathBuf::from) } else { None };
+    let entry_file = if eval_code.is_none() && !test && std::env::var_os("__VELA_WORKER_EVAL").is_none() {
+        script_args.next().map(PathBuf::from)
+    } else {
+        None
+    };
     if direct.runtime.check {
         return check_syntax(entry_file, input_type.as_deref());
     }
+    // A `Worker` with `eval` has its script in a file, which it does not see.
+    let worker_eval = std::env::var_os("__VELA_WORKER_EVAL");
+    let (eval_code, entry_file) = match &worker_eval {
+        Some(script) => (Some(std::fs::read_to_string(script)?), None),
+        None => (eval_code, entry_file),
+    };
     // Node's internal/main/eval_stdin.js: `-`, or nothing to run and stdin not a terminal.
     let dash = entry_file.as_ref().is_some_and(|file| file.as_os_str() == "-");
     let from_stdin = eval_code.is_none()
@@ -571,7 +581,13 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
                 flags.extend(["--vela-eval-script".into(), "true".into()]);
                 flags.extend([
                     "--vela-eval-name".into(),
-                    if from_stdin { "[stdin]".into() } else { "[eval]".into() },
+                    if from_stdin {
+                        "[stdin]".into()
+                    } else if worker_eval.is_some() {
+                        "[worker eval]".into()
+                    } else {
+                        "[eval]".into()
+                    },
                 ]);
             }
         } else if node_repl {
@@ -684,7 +700,9 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
                 let mut argv = vec![
                     std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
                 ];
-                if dash {
+                if worker_eval.is_some() {
+                    argv.push("[worker eval]".into());
+                } else if dash {
                     argv.push("-".into());
                 } else if eval_source.is_none() {
                     argv.push(

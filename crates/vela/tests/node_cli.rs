@@ -1768,6 +1768,12 @@ fn worker_errors_reach_the_parent() {
     fixture_agrees("worker_errors", include_str!("fixtures/worker_errors.txt"));
 }
 
+/// Message ports, broadcast channels and the surface of `Worker`. The expected output is Node's.
+#[test]
+fn ports_and_workers_behave_as_in_node() {
+    fixture_agrees("worker_ports", include_str!("fixtures/worker_ports.txt"));
+}
+
 /// A response body comes off the socket as it is read. The expected output is Node's.
 #[test]
 fn a_fetch_body_waits_for_its_reader() {

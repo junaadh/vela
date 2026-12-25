@@ -6,6 +6,7 @@ import { Buffer } from 'node:buffer';
 import { environment } from 'vela:node/process';
 
 const {
+  ArrayPrototypeIndexOf,
   ArrayPrototypeLastIndexOf,
   ArrayPrototypePush,
   ArrayPrototypeSlice,
@@ -30,6 +31,12 @@ for (let i = 0; i < pairs.length; i += 2) {
     ArrayPrototypePush(ownEnvironment, pairs[i], pairs[i + 1]);
     if (pairs[i] === 'NODE_OPTIONS') startupOptions = pairs[i + 1];
   }
+}
+
+// macOS adds this one to every process; a worker given an environment without it has none in Node.
+if (told.__VELA_NO_CF_ENCODING !== undefined) {
+  const at = ArrayPrototypeIndexOf(ownEnvironment, '__CF_USER_TEXT_ENCODING');
+  if (at !== -1) ArrayPrototypeSplice(ownEnvironment, at, 2);
 }
 
 /** The `NODE_OPTIONS` this program's options came from, which a `Worker` given neither

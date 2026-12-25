@@ -698,6 +698,19 @@ export function structuredClone<T>(value: T, options?: StructuredSerializeOption
     }
     transferred = readTransfer(options as object);
   }
+  return cloneTransferring(value, transferred);
+}
+
+/** A message for a port: the clone, and the ports that came with it. */
+export function cloneMessage(value: unknown, transfer: Iterable<unknown>): { message: unknown; ports: MessagePort[] } {
+  const transferred = readTransfer({ transfer });
+  const message = cloneTransferring(value, transferred);
+  const ports: MessagePort[] = [];
+  for (let i = 0; i < transferred.ports.length; i++) ports[i] = transferred.ports[i].move.port;
+  return { message, ports };
+}
+
+function cloneTransferring<T>(value: T, transferred: Transfer | undefined): T {
   const seen = new SafeMap<object, unknown>();
   if (transferred !== undefined) {
     const { ports } = transferred;

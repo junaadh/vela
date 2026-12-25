@@ -1,0 +1,46 @@
+-- constructors
+MessagePort() TypeError ERR_CONSTRUCT_CALL_INVALID Constructor cannot be called
+new MessagePort() TypeError ERR_CONSTRUCT_CALL_INVALID Constructor cannot be called
+MessageChannel() TypeError ERR_CONSTRUCT_CALL_REQUIRED Cannot call constructor without `new`
+true true MessagePort
+-- closedPorts
+transfer closed DataCloneError 25 MessagePort in transfer list is already detached
+4
+move closed Error ERR_CLOSED_MESSAGE_PORT Cannot send data on closed MessagePort
+post on closed undefined
+post what cannot be cloned on closed DataCloneError 25 () => {} could not be cloned.
+closed false
+-- closeWhileReceiving
+got one
+tick one
+got two
+tick two
+got three
+tick three
+-- portsOfAnEvent
+message true 1 true
+-- order
+c at a, b at a, c at b, a at b, b at c, a at c
+-- broadcast
+symbol name TypeError undefined Cannot convert a Symbol value to a string
+no name TypeError ERR_MISSING_ARGS The "name" argument must be specified
+nothing TypeError ERR_MISSING_ARGS The "message" argument must be specified
+a channel DataCloneError 25 Object that needs transfer was found in message but not listed in transferList
+{ message: { value: 1 } } undefined
+BroadcastChannel { name: '1', active: true }
+BroadcastChannel { name: '1', active: false }
+after close InvalidStateError 11 BroadcastChannel is closed.
+of another TypeError ERR_INVALID_THIS Value of "this" must be of type BroadcastChannel
+-- hooks
+2 true true
+resource true
+-- workerEvent
+worker true
+out [ '[worker eval]', 'a', '1' ] [worker eval] function
+0 0 -1
+-- evalError
+said undefined
+-- threadIds
+above true
+-- terminated
+terminated 1

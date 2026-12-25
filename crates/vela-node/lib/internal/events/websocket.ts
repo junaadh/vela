@@ -342,14 +342,14 @@ class MessageEvent extends Event {
     isMessageEvent = (value: object): boolean => #eventInit in value;
   }
 
-  constructor(type: string | typeof kDeliver, eventInitDict: MessageEventInit | null | undefined = undefined) {
-    let eventType = 'message';
+  constructor(type: string | typeof kDeliver, eventInitDict: MessageEventInit | null | undefined = undefined, delivered = 'message') {
+    let eventType = delivered;
     let converted: MessageEventDictionary;
     let options: EventInit | undefined;
     if (type === kDeliver) {
       // Node's `createFastMessageEvent`: a delivered message has no dictionary to convert.
-      const data = (eventInitDict as { data: unknown }).data;
-      converted = { data: data === undefined ? null : data, origin: '', lastEventId: '', source: null, ports: [] };
+      const { data, ports } = eventInitDict as { data: unknown; ports: MessagePort[] };
+      converted = { data: data === undefined ? null : data, origin: '', lastEventId: '', source: null, ports };
     } else {
       argumentLengthCheck(arguments.length, 1, 'MessageEvent constructor');
       eventType = toDOMString(type, 'MessageEvent constructor', 'type');
@@ -432,8 +432,8 @@ function isUncloneableHere(value: object): boolean {
 }
 
 /** The `message` event a port or channel delivers. */
-function createMessageEvent(data: unknown): MessageEvent {
-  return new MessageEvent(kDeliver, { data });
+function createMessageEvent(type: string, data: unknown, ports: MessagePort[] = []): MessageEvent {
+  return new MessageEvent(kDeliver, { data, ports }, type);
 }
 
 defineToStringTag(CloseEvent, 'CloseEvent');

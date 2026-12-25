@@ -639,7 +639,7 @@ function onGlobalUncaughtException(er: unknown): number {
     }
     return code;
   } catch (error) {
-    if (getOptionValue('--abort-on-uncaught-exception')) abortOnUncaught(error);
+    if (abortsOnUncaught()) abortOnUncaught(error);
     if (workerHooks.reportError !== undefined) {
       workerHooks.reportError(error);
       reallyExit(kGenericUserError);
@@ -648,6 +648,10 @@ function onGlobalUncaughtException(er: unknown): number {
   } finally {
     setAsyncContext(undefined);
   }
+}
+/** Never a worker, whose parent hears of the error. */
+function abortsOnUncaught(): boolean {
+  return workerHooks.reportError === undefined && getOptionValue('--abort-on-uncaught-exception') === true;
 }
 function abortOnUncaught(er: unknown): never {
   runtimeProcess._rawDebug(`Uncaught ${isError(er) ? er.stack : String(er)}`);
@@ -659,7 +663,7 @@ function handleGlobalUncaughtException(er: unknown): number {
   const type = uncaughtOrigin;
   uncaughtOrigin = 'uncaughtException';
   // V8 aborts at the throw when nothing would capture it.
-  if (uncaughtExceptionCaptureCallback === null && getOptionValue('--abort-on-uncaught-exception')) abortOnUncaught(er);
+  if (uncaughtExceptionCaptureCallback === null && abortsOnUncaught()) abortOnUncaught(er);
   runtimeProcess.emit('uncaughtExceptionMonitor', er, type);
   if (uncaughtExceptionCaptureCallback !== null) {
     uncaughtExceptionCaptureCallback(er);
