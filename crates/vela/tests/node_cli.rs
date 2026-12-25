@@ -2880,6 +2880,12 @@ fn frames_under_jobs_are_nodes() {
     fixture_agrees("job_frames", include_str!("fixtures/job_frames.txt"));
 }
 
+/// Arrays with few elements for their length, up to 2^32 - 1. The expected output is Node's.
+#[test]
+fn sparse_arrays_are_nodes() {
+    fixture_agrees("array_sparse", include_str!("fixtures/array_sparse.txt"));
+}
+
 /// Which elements the array methods see where there are holes. The expected output is Node's.
 #[test]
 fn array_methods_skip_holes_as_nodes_do() {

@@ -15,7 +15,7 @@
 //! A `WeakMap`'s and a `WeakSet`'s store hold their keys weakly (see [super::weak]).
 
 use super::weak::Cells;
-use super::{ArrayRec, COLLECTION, Heap, ITERATED_SLOT, KIND_SLOT, LIVE, MAP_STORE, NEXT_INDEX_SLOT, PLAIN_ARRAY_ITERATOR, PLAIN_MAP_ITERATOR, PLAIN_SET_ITERATOR, SET_STORE, STORE_SLOT};
+use super::{ArrayRec, COLLECTION, Heap, ITERATED_SLOT, KIND_SLOT, LIVE, MAP_STORE, MAX_ARRAY, NEXT_INDEX_SLOT, PLAIN_ARRAY_ITERATOR, PLAIN_MAP_ITERATOR, PLAIN_SET_ITERATOR, SET_STORE, STORE_SLOT};
 use crate::shape;
 use crate::{Fault, RunError};
 use crate::value::{Pool, Units, V, Val, quick_eq, units};
@@ -576,6 +576,10 @@ impl Heap {
         let rec = self.arrays.items[index as usize];
         let len = rec.len + 1 + u32::from(value.is_some());
         if len > rec.capacity {
+            // Entries are read from the record: a store is never sparse.
+            if len > MAX_ARRAY {
+                return Err(RunError::Fault(Fault::ArrayTooLong));
+            }
             self.set_len(index, len)?;
         }
         let made = &mut self.arrays.items[index as usize];
@@ -886,7 +890,7 @@ impl Heap {
         };
         let ended = match items.unpack() {
             V::Undefined => true,
-            V::Array(index) => at >= self.array(index)?.len,
+            V::Array(index) => at >= self.len_of(index, &self.array(index)?),
             _ => return Ok(None),
         };
         if ended {

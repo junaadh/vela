@@ -6,7 +6,7 @@
 use super::buffers::{BUFFER_TAG, DATA_VIEW, ElementKind, TAG_MASK, VIEW_TAG};
 use super::{
     ARRAY_PROTO, BUFFER_MAX_BYTES, COLLECTION, CUSTOM_PROTO, DATE_VALUE, GLOBAL_OBJECT, HOLEY,
-    Heap, INDEX_PROPS, MAP_STORE, NO_CLASS_CALL, Kind, NO_OBJECT,
+    Heap, SPARSE, sparse, MAP_STORE, NO_CLASS_CALL, Kind, NO_OBJECT,
     OBJECT_PROTO, PLAIN_DATE, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, REGEXP_MATCHER,
     SET_STORE, TO_STRING_TAG, WEAK_MAP_STORE,
 };
@@ -52,6 +52,7 @@ enum Work {
     /// Clones slots `0..len` of object `dst` in place.
     Object { dst: u32, len: usize },
     Array { src: u32, dst: u32, len: usize },
+    Sparse { src: u32, dst: u32 },
     Collection { src_store: u32, dst_store: Val, stride: u32 },
 }
 
@@ -199,6 +200,14 @@ impl Heap {
                     }
                     if holey {
                         self.arrays.items[dst as usize].flags |= HOLEY;
+                    }
+                }
+                Work::Sparse { src, dst } => {
+                    for (i, item) in self.held_items(src) {
+                        let Some(cloned) = self.clone_node(pool, item, &mut seen, &mut work, &mut cx)? else {
+                            return Ok(Val::UNDEFINED);
+                        };
+                        self.put_held(dst, i, cloned);
                     }
                 }
                 Work::Collection { src_store, dst_store, stride } => {
@@ -350,7 +359,7 @@ impl Heap {
         cx: &mut CloneCx,
     ) -> Result<Option<Val>, RunError> {
         let rec = self.array(index)?;
-        if !self.array_proto_ok(cx) || rec.flags & (CUSTOM_PROTO | INDEX_PROPS | COLLECTION) != 0 {
+        if !self.array_proto_ok(cx) || rec.flags & (CUSTOM_PROTO | COLLECTION) != 0 || self.describes(index, &rec) {
             return Ok(None);
         }
         let len = rec.len as usize;
@@ -386,7 +395,12 @@ impl Heap {
             return Ok(None);
         };
         seen.insert(bits, out);
-        work.push(Work::Array { src: index, dst: out_index, len });
+        if rec.flags & SPARSE == 0 {
+            work.push(Work::Array { src: index, dst: out_index, len });
+        } else {
+            self.stretch(out_index, self.len_of(index, &rec), sparse::GAP)?;
+            work.push(Work::Sparse { src: index, dst: out_index });
+        }
         if !extra.is_empty() {
             let out_props = self.array_props(pool, out_index)?;
             let extra_len = extra.len();

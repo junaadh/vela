@@ -9,7 +9,7 @@ use super::collections::Holds;
 use super::record::Kind;
 use super::{
     ARRAY_PROTO, ArrayRec, Block, COLLECTION, CUSTOM_PROTO, ClosureRec, FUNCTION_PROTO, GLOBAL_OBJECT, HashMap, Heap, NO_ARRAY, NO_MADE_FUNC, NO_OBJECT, NO_PARENT, NO_PROTO,
-    ObjectRec,
+    ObjectRec, SPARSE,
 };
 use crate::RunError;
 use crate::value::{Big, Pool, S, V, Val, units};
@@ -386,6 +386,12 @@ impl<'a> Walk<'a> {
             Thing::Array(index) => {
                 let Some(&rec) = heap.arrays.get(index) else { return };
                 self.held_properties(rec.props, ARRAY_PROTO);
+                if rec.flags & SPARSE != 0 {
+                    for (at, value) in heap.held_items(index) {
+                        self.hold(Edge::Element, Name::Index(at), value);
+                    }
+                    return;
+                }
                 let elements = &heap.slots.data[rec.start as usize..(rec.start + rec.len) as usize];
                 if rec.flags & COLLECTION == 0 || heap.holds(index) == Holds::Strong {
                     return self.list(Edge::Element, elements);

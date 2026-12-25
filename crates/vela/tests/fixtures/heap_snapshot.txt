@@ -36,6 +36,7 @@ object Parcel 1
    property yes -> hidden true
 object Holder 1
    property self -> object Holder
+sparse true
 object Parcel 1
    property #hidden -> object Object
    property count -> number smi number

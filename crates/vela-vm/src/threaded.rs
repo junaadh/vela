@@ -424,7 +424,7 @@ fn take_each_given(
         _ if each.replaces() => {
             heap.push_fast(result, given)?;
         }
-        Each::Map | Each::From => heap.put_item(result, index, given),
+        Each::Map | Each::From => heap.put_item(result, index, given)?,
         Each::FlatMap => heap.push_mapped_fast(result, given)?,
         Each::Filter if truth => {
             heap.push_fast(result, item)?;
@@ -477,7 +477,8 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
         entry = vm.heap.entry_from(target.as_array()?, stride, next as u32);
         entry.map_or((0, 0), |(at, ..)| (at as i32, i32::MAX))
     } else if each.is_group_by() {
-        (next, vm.heap.arrays.get(target.as_array()?)?.len as i32)
+        // A sparse one's is not in its record.
+        (next, vm.heap.arrays.get(target.as_array()?).filter(|rec| rec.len != 0)?.len as i32)
     } else {
         (next, len)
     };

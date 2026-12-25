@@ -878,9 +878,10 @@ impl Write<'_, '_> {
         // V8 writes an array that ever had holes, or was frozen, by its keys.
         let dense = rec.flags & (HOLEY | INTEGRITY | INDEX_PROPS) == 0;
         self.to.out.push(if dense { tag::DENSE } else { tag::SPARSE });
-        put_varint(&mut self.to.out, u64::from(rec.len));
+        let len = self.heap.len_of(index, &rec);
+        put_varint(&mut self.to.out, u64::from(len));
         if !dense {
-            self.to.frames.push(Writing::Sparse { array: value, at: 0, len: rec.len, count: 0 });
+            self.to.frames.push(Writing::Sparse { array: value, at: 0, len, count: 0 });
             return Ok(());
         }
         let mut at = 0;
@@ -917,8 +918,8 @@ impl Write<'_, '_> {
                 return self.array_end(array, index, 0, End::Dense(len));
             }
             *at += 1;
-            match self.heap.elements(index).get(i as usize) {
-                Some(&item) if item != Val::HOLE => self.value(item)?,
+            match self.heap.own_item(index, i) {
+                Some(item) => self.value(item)?,
                 // Changed by a getter since: an accessor, or nothing.
                 _ => match self.index_property(index, i)? {
                     Some(_) => {
@@ -943,20 +944,15 @@ impl Write<'_, '_> {
             && let V::Array(index) = array.unpack()
         {
             let array = *array;
-            let elements = self.heap.elements(index);
-            let end = (*len as usize).min(elements.len());
-            let has_props = self.heap.arrays.get(index).is_some_and(|rec| rec.flags & INDEX_PROPS != 0);
-            if !has_props {
-                while (*at as usize) < end && elements[*at as usize] == Val::HOLE {
-                    *at += 1;
-                }
-            }
+            let end = (*len).min(self.heap.array_len(index));
+            let rec = self.heap.array(index)?;
+            *at = self.heap.next_own(self.pool, index, &rec, *at, end, false).map_or(*at, |next| next as u32);
             let (i, whole, written) = (*at, *len, *count);
-            if i as usize >= end {
+            if i >= end {
                 self.to.frames.pop();
                 return self.array_end(array, index, written, End::Sparse(whole));
             }
-            let mut item = elements[i as usize];
+            let mut item = self.heap.own_item(index, i).unwrap_or(Val::HOLE);
             if item == Val::HOLE {
                 match self.index_property(index, i)? {
                     Some((_, flags)) if flags & (shape::ENUMERABLE | shape::ACCESSOR) == shape::ENUMERABLE | shape::ACCESSOR => {
@@ -1384,7 +1380,7 @@ impl Read<'_, '_> {
                 let place = place.filter(|&place| place < len);
                 let taken = match (place, array.unpack()) {
                     (Some(place), V::Array(index)) => {
-                        self.heap.elements(index).get(place as usize).is_some_and(|&item| item != Val::HOLE)
+                        self.heap.own_item(index, place).is_some()
                     }
                     _ => self.heap.own_flags(self.pool, array, atom)?.is_some(),
                 };
@@ -1543,13 +1539,12 @@ impl Read<'_, '_> {
             tag::DENSE | tag::SPARSE => {
                 let dense = tag == tag::DENSE;
                 let len = self.input.varint().ok_or(Stop::Bad)?;
-                if len > super::MAX_ARRAY || dense && len as usize > self.input.left() {
+                if dense && len as usize > self.input.left() {
                     return Err(Stop::Bad);
                 }
-                let blank = if dense { Val::UNDEFINED } else { Val::HOLE };
-                let array = self.heap.new_array((0..len as usize).map(|_| blank))?;
-                if !dense && len != 0 && let V::Array(index) = array.unpack() {
-                    self.heap.arrays.items[index as usize].flags |= HOLEY;
+                let array = self.heap.new_array((0..if dense { len } else { 0 }).map(|_| Val::UNDEFINED))?;
+                if !dense && let V::Array(index) = array.unpack() {
+                    self.heap.stretch(index, len, super::sparse::GAP)?;
                 }
                 self.number(array);
                 self.from.frames.push(if dense {

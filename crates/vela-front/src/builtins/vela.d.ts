@@ -68,6 +68,8 @@ declare function __vela_native(name: "isArray", value: unknown): value is unknow
 declare function __vela_native(name: "holey", value: unknown): boolean;
 declare function __vela_native(name: "sortPresent", target: unknown, len: number): unknown[] | undefined;
 declare function __vela_native(name: "sortHoles", target: unknown): number;
+/** The next index after `at`, which `source` lacks, that it may have; `end` when it has none before. */
+declare function __vela_native(name: "nextItem", source: unknown, at: number, end: number): number;
 declare function __vela_native(name: "sortWrite", target: unknown, present: unknown[], len: number, holes: number): boolean;
 // Replaces `count` elements from `start` with `items`; false, with nothing done, unless
 // `array` is an array with no holes, accessors or restrictions.

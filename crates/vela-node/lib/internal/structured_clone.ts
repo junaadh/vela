@@ -126,7 +126,6 @@ const {
   SharedArrayBufferPrototypeGetMaxByteLength,
   String,
   StringIteratorPrototype,
-  StringPrototypeCharCodeAt,
   StringPrototypeSlice,
   StringPrototypeSplit,
   StringPrototypeValueOf,
@@ -329,19 +328,6 @@ function define(out: object, key: string, value: unknown, enumerable = true): vo
   });
 }
 
-function arrayIndex(key: string): number {
-  if (key.length === 0) return -1;
-  let n = 0;
-  for (let i = 0; i < key.length; i++) {
-    const c = StringPrototypeCharCodeAt(key, i);
-    if (c < 48 || c > 57) return -1;
-    if (i > 0 && n === 0) return -1;
-    n = n * 10 + (c - 48);
-    if (n >= 0xffffffff) return -1;
-  }
-  return n;
-}
-
 function errorClass(name: string): new (message?: string) => Error {
   if (name === 'EvalError') return EvalError;
   if (name === 'RangeError') return RangeError;
@@ -487,14 +473,10 @@ export function snapshotSet(set: Set<unknown>): unknown[] {
   }
 }
 
-function cloneKeys(src: object, out: object, seen: Map<object, unknown>, skipIndex: boolean, length: number): void {
+function cloneKeys(src: object, out: object, seen: Map<object, unknown>): void {
   const keys = ObjectKeys(src);
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i];
-    if (skipIndex) {
-      const index = arrayIndex(key);
-      if (index >= 0 && index < length) continue;
-    }
     // V8 skips a key a getter deleted; it does not ask again whether it is enumerable.
     if (!ObjectPrototypeHasOwnProperty(src, key)) continue;
     define(out, key, cloneValue(ReflectGet(src, key), seen));
@@ -659,18 +641,13 @@ function cloneValue(val: unknown, seen: Map<object, unknown>): unknown {
     const length = Number(ReflectGet(obj, 'length'));
     const out = new Array(length);
     seen.set(obj, out);
-    for (let i = 0; i < length; i++) {
-      const key = String(i);
-      if (!ObjectPrototypeHasOwnProperty(obj, key)) continue;
-      define(out, key, cloneValue(ReflectGet(obj, key), seen));
-    }
-    cloneKeys(obj, out, seen, true, length);
+    cloneKeys(obj, out, seen);
     return out;
   }
 
   const out = {};
   seen.set(obj, out);
-  cloneKeys(obj, out, seen, false, 0);
+  cloneKeys(obj, out, seen);
   return out;
 }
 

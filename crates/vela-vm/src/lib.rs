@@ -2054,7 +2054,7 @@ impl JsonReplacer<'_> {
             self.caller.vm().regs[self.key_slot] = key_val;
             let elem = match value.unpack() {
                 V::Array(idx) if i <= u64::from(u32::MAX) => {
-                    match self.caller.vm_ref().heap.array_item(idx, i as u32) {
+                    match self.caller.vm_ref().heap.own_item(idx, i as u32) {
                         Some(item) => item,
                         None => {
                             let got = self.caller.vm().heap.get_index(pool, value, Val::num(i as f64));
@@ -2926,7 +2926,7 @@ impl Vm {
             // hole, and throws for none.
             if each.reduces() && argc < 2 {
                 let first = if each.backwards() { len.wrapping_sub(1) } else { 0 };
-                let Some(item) = (first < len).then(|| self.heap.array_item(array, first)).flatten() else {
+                let Some(item) = (first < len).then(|| self.heap.own_item(array, first)).flatten() else {
                     return Ok(None);
                 };
                 second = item;
@@ -2939,7 +2939,8 @@ impl Vm {
         }
         let result = match each {
             Each::From if target.as_array().is_some() => self.heap.new_array_reserving(std::iter::empty(), len as usize)?,
-            Each::Map | Each::From => self.heap.new_array((0..len).map(|_| Val::UNDEFINED))?,
+            Each::Map => self.heap.new_array_long(len)?,
+            Each::From => self.heap.new_array((0..len).map(|_| Val::UNDEFINED))?,
             Each::Filter | Each::FlatMap => self.heap.new_array(std::iter::empty())?,
             Each::GroupBy => self.heap.new_object_proto(Val::NULL)?,
             Each::MapGroupBy => match self.heap.new_map()? {
@@ -3213,7 +3214,7 @@ impl Vm {
             let result = reg(self, RESULT);
             match each {
                 Each::From if reg(self, ARRAY).as_array().is_some() => self.heap.push_item(result, given)?,
-                Each::Map | Each::From => self.heap.put_item(result, index as u32, given),
+                Each::Map | Each::From => self.heap.put_own_item(result, index as u32, given),
                 Each::Reduce | Each::ReduceRight => self.regs[at + RESULT] = given,
                 Each::FlatMap if !self.heap.push_mapped(result, given)? => {
                     let flatten = self.heap.flatten();
@@ -3318,7 +3319,7 @@ impl Vm {
             return Ok(EachStep::Done(reg(self, RESULT)));
         };
         let item = if each == Each::From || each.is_group_by() {
-            if let V::Array(array) = target.unpack() && let Some(item) = self.heap.array_item(array, i) {
+            if let V::Array(array) = target.unpack() && let Some(item) = self.heap.own_item(array, i) {
                 item
             } else if each == Each::From && self.heap.is_plain_array_like(target) {
                 Val::UNDEFINED
@@ -3333,10 +3334,10 @@ impl Vm {
             };
             loop {
                 let at_i = Val::num(f64::from(i));
-                if let Some(item) = self.heap.array_item(array, i) {
+                if let Some(item) = self.heap.own_item(array, i) {
                     break item;
                 }
-                let next = if each.finds() { None } else { self.heap.past_holes(array, i, len, each.backwards()) };
+                let next = if each.finds() { None } else { self.heap.past_holes(program.pool(), array, i, len, each.backwards()) };
                 let next = match next {
                     Some(next) => next,
                     None => {
@@ -5548,7 +5549,7 @@ impl Vm {
     /// Puts what `...array` spreads at `top`, as arguments: how many there are.
     fn pass_spread(&mut self, program: &Program, array: Val, top: usize) -> Result<usize, RunError> {
         if let V::Array(index) = array.unpack() {
-            let len = self.heap.array(index)?.len as usize;
+            let len = self.heap.elements(index).len();
             let holey = self.heap.holey(array);
             self.reserve(top + len);
             if holey {
@@ -7343,15 +7344,23 @@ impl Vm {
                 let site = site(op(args))?;
                 self.needs_new_message(program, self.heap.value_cached(reg(site.obj.into()), site.ic)?)
             }
-            (Fault::NotExtensible | Fault::ReadOnly, Insn::CallMethod { args, .. }) if site(op(args))?.atom == value::PUSH => {
-                let length = self.heap.array_length(reg(site(op(args))?.obj.into()), value::LENGTH)?;
-                format!("Cannot add property {}, object is not extensible", show(length))
+            (Fault::NotExtensible, Insn::SetIndex { obj, .. }) if self.heap.length_is_fixed(reg(obj.into())) => {
+                format!("Cannot assign to read only property 'length' of {}", self.assign_target(program, reg(obj.into())))
             }
-            (Fault::Undeletable, Insn::CallMethod { args, .. }) if site(op(args))?.atom == value::POP => {
-                let target = reg(site(op(args))?.obj.into());
-                let index = self.heap.array_length(target, value::LENGTH)?.as_num()? as usize;
-                let key = index.checked_sub(1)?;
-                format!("Cannot delete property '{key}' of {}", self.object_text(program, target))
+            (Fault::NotExtensible | Fault::ReadOnly, Insn::CallMethod { args, .. }) if site(op(args))?.atom == value::PUSH => {
+                let length = self.heap.iter_len(program.pool(), reg(site(op(args))?.obj.into())).ok()?;
+                format!("Cannot add property {length}, object is not extensible")
+            }
+            // The last element stayed: setting `length` stopped there.
+            (Fault::Undeletable, Insn::CallMethod { .. } | Insn::SetProp { .. }) => {
+                let site = match insn {
+                    Insn::CallMethod { args, .. } => site(op(args)).filter(|site| site.atom == value::POP)?,
+                    Insn::SetProp { site: at, .. } => site(at).filter(|site| site.atom == value::LENGTH)?,
+                    _ => return None,
+                };
+                let target = reg(site.obj.into());
+                let last = self.heap.iter_len(program.pool(), target).ok()? - 1.0;
+                format!("Cannot delete property '{last}' of {}", self.object_text(program, target))
             }
             (Fault::ReadOnly, Insn::CallMethod { args, .. }) if site(op(args))?.atom == value::POP => {
                 let target = reg(site(op(args))?.obj.into());

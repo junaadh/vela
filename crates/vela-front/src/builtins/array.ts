@@ -194,6 +194,8 @@ function takeRange<T>(source: ArrayLike<T>, from: number, to: number, made: T[] 
   for (let i = from; i < to; i++) {
     if (i in source) {
       defineItem(made, i - from, source[i]);
+    } else {
+      i = __vela_native("nextItem", source, i, to) - 1;
     }
   }
   made.length = to > from ? to - from : 0;
@@ -210,6 +212,8 @@ function copyRange<T>(source: ArrayLike<T>, from: number, to: number): T[] {
   for (let i = from; i < to; i++) {
     if (i in source) {
       createDataProperty(out, i - from, source[i]);
+    } else {
+      i = __vela_native("nextItem", source, i, to) - 1;
     }
   }
   out.length = to > from ? to - from : 0;
@@ -223,6 +227,7 @@ function flatten(items: ArrayLike<unknown>, depth: number, out: unknown[], sourc
   const len = sourceLen === undefined ? items.length : sourceLen;
   for (let i = 0; i < len; i++) {
     if (holey && !(i in items)) {
+      i = __vela_native("nextItem", items, i, len) - 1;
       continue;
     }
     const item = items[i];
@@ -249,6 +254,7 @@ function isConcatSpreadable(value: unknown): boolean {
 }
 
 function appendAll<T>(out: T[], source: ArrayLike<T>, keepHoles: boolean): void {
+  arrayCreate(out.length + source.length);
   if (!keepHoles || !__vela_native("holey", source)) {
     for (let i = 0; i < source.length; i++) {
       createDataProperty(out, out.length, source[i]);
@@ -534,6 +540,8 @@ class Array<T> {
         for (let i = 0; i < length; i++) {
           if (i in source) {
             defineItem(made, n + i, source[i]);
+          } else {
+            i = __vela_native("nextItem", source, i, length) - 1;
           }
         }
         n += length;
@@ -545,6 +553,7 @@ class Array<T> {
     const out: T[] = native ? copyRange(self, 0, self.length) : [];
     for (const part of native ? items : [self, ...items]) {
       if (!isConcatSpreadable(part)) {
+        arrayCreate(out.length + 1);
         createDataProperty(out, out.length, part as T);
       } else if (__vela_native("arrayDirect", part)) {
         appendAll(out, part as T[], true);
@@ -556,6 +565,8 @@ class Array<T> {
         for (let i = 0; i < length; i++) {
           if (i in source) {
             createDataProperty(out, start + i, source[i]);
+          } else {
+            i = __vela_native("nextItem", source, i, length) - 1;
           }
         }
         out.length = start + length;
@@ -787,7 +798,9 @@ class Array<T> {
     }
     // Adding 0 makes -0 a 0: the index a match returns.
     for (let i = relative(fromIndex, len, 0) + 0; i < len; i++) {
-      if (i in source && source[i] === needle) {
+      if (!(i in source)) {
+        i = __vela_native("nextItem", source, i, len) - 1;
+      } else if (source[i] === needle) {
         return i;
       }
     }
@@ -911,7 +924,7 @@ class Array<T> {
       acc = initial[0];
     } else {
       while (i < len && !(i in source)) {
-        i++;
+        i = __vela_native("nextItem", source, i, len);
       }
       if (i >= len) {
         throw new TypeError("Reduce of empty array with no initial value");

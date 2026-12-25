@@ -4,7 +4,7 @@
 //! objects (`Math.floor`, `Number.parseInt`, `"s".toUpperCase()`, ...).
 
 use crate::{Fault, RunError, ieee754};
-use crate::heap::{Heap, Names, number_units};
+use crate::heap::{Heap, Names, array_index, number_units};
 use crate::value::{Pool, S, Units, V, Val, View, to_number};
 
 /// Every native, by the name the prelude calls it with, and the id the loader turns that
@@ -153,6 +153,7 @@ natives! {
     HOLEY = "holey",
     SORT_PRESENT = "sortPresent",
     SORT_HOLES = "sortHoles",
+    NEXT_ITEM = "nextItem",
     SORT_WRITE = "sortWrite",
     PUSH_HOLE = "pushHole",
     SPLICE_ELEMENTS = "spliceElements",
@@ -760,6 +761,14 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             }
         }
         id::SORT_HOLES => Ok(Val::num(f64::from(heap.sort_holes(arg(0))))),
+        id::NEXT_ITEM => {
+            let at = num(heap, 1)? + 1.0;
+            let next = match (arg(0).unpack(), array_index(Val::num(at)), arg(2).as_num().filter(|&end| end <= f64::from(u32::MAX))) {
+                (V::Array(index), Some(at), Some(end)) if f64::from(at) < end => heap.past_holes(pool, index, at, end as u32, false),
+                _ => None,
+            };
+            Ok(Val::num(next.map_or(at, |next| next as f64)))
+        }
         id::SORT_WRITE => {
             let len = arg(2).as_num().filter(|&n| n >= 0.0 && n <= f64::from(u32::MAX)).map(|n| n as u32);
             let holes = arg(3).as_num().filter(|&n| n >= 0.0 && n <= f64::from(u32::MAX)).map(|n| n as u32);

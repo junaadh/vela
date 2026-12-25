@@ -13,8 +13,8 @@
 //! the registry's callback ([Heap::next_finalized]), newest first, as V8 does.
 
 use super::collections::Holds;
-use super::{Heap, MARKED};
-use crate::RunError;
+use super::{Heap, MARKED, MAX_ARRAY};
+use crate::{Fault, RunError};
 use crate::value::{V, Val};
 use std::collections::HashMap;
 
@@ -262,6 +262,10 @@ impl Heap {
         let at = cells.free.pop().unwrap_or(len / CELL);
         let number = cells.next;
         cells.next += 1;
+        // Cells are read from the record: never sparse.
+        if at >= MAX_ARRAY / CELL {
+            return Err(RunError::Fault(Fault::ArrayTooLong));
+        }
         for (offset, value) in (0..).zip([target, held, token, Val::count(number)]) {
             self.set_element(index, at * CELL + offset, value)?;
         }

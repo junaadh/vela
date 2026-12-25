@@ -4,7 +4,7 @@
 //! a value is looked at where it lies, and only what it marks for the first time goes on
 //! the work list, to have its own values looked at.
 
-use super::{COLLECTION, Heap, Kind, NO_ARRAY, NO_OBJECT, NO_PARENT, ObjectRec};
+use super::{COLLECTION, Heap, Kind, NO_ARRAY, NO_OBJECT, NO_PARENT, ObjectRec, SPARSE};
 use crate::value::{Big, S, V, Val};
 
 impl Heap {
@@ -65,8 +65,14 @@ impl Heap {
                 if rec.props != NO_OBJECT {
                     self.shade(Val::object(rec.props), work);
                 }
-                if rec.flags & COLLECTION != 0 && self.trace_weak(index, work) {
-                    return;
+                if rec.flags & (COLLECTION | SPARSE) != 0 {
+                    if rec.flags & SPARSE != 0 {
+                        for value in self.sparse_values(index) {
+                            self.shade(value, work);
+                        }
+                    } else if self.trace_weak(index, work) {
+                        return;
+                    }
                 }
                 (rec.start, rec.len)
             }

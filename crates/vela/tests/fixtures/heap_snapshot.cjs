@@ -67,6 +67,8 @@ class Parcel {
   yes = true;
 }
 globalThis.parcel = new Parcel();
+globalThis.sparse = [];
+sparse[2e9] = new (class Far {})();
 globalThis.holder = new (class Holder { self = this; })();
 
 async function text(options) {
@@ -97,6 +99,8 @@ function run(flags, program) {
   console.log(plain.fields);
   show(plain, 'object', 'Parcel');
   show(plain, 'object', 'Holder');
+  console.log('sparse', plain.nodes.some(({ name, edges }) =>
+    name === 'Array' && edges.some(({ kind, label, to }) => kind === 'element' && label === 2e9 && plain.nodes[to].name === 'Far')));
   const numbers = parse(await text({ exposeNumericValues: true }));
   show(numbers, 'object', 'Parcel');
 

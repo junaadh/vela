@@ -3024,24 +3024,35 @@ impl Heap {
     }
 
     pub(crate) fn array_len(&self, array: u32) -> u32 {
-        self.arrays.get(array).map_or(0, |rec| rec.len)
+        self.arrays.get(array).map_or(0, |rec| self.len_of(array, rec))
     }
 
-    /// Element `i` of array `array`; `None` past its end and for a hole.
+    /// Element `i` of array `array`; `None` past its end and for a hole, and for those of a
+    /// sparse one. No calls, for the threaded handlers.
     #[inline(always)]
     pub(crate) fn array_item(&self, array: u32, i: u32) -> Option<Val> {
         let rec = self.arrays.get(array).filter(|rec| i < rec.len)?;
         self.slots.data.get((rec.start + i) as usize).copied().filter(|&item| item != Val::HOLE)
     }
 
-    /// Writes element `i` of `made`, an array that long no program has seen.
+    /// Element `i` of array `array`, sparse or not; `None` past its end and for a hole.
+    pub(crate) fn own_item(&self, array: u32, i: u32) -> Option<Val> {
+        self.item_of(array, self.arrays.get(array)?, i)
+    }
+
+    /// Writes element `i` of `made`, an array that long no program has seen. `None`, with
+    /// nothing done, when it is sparse. No calls, for the threaded handlers.
     #[inline(always)]
-    pub(crate) fn put_item(&mut self, made: Val, i: u32, item: Val) {
-        if let V::Array(array) = made.unpack()
-            && let Some(rec) = self.arrays.get(array)
-            && let Some(slot) = self.slots.data.get_mut((rec.start + i) as usize)
-        {
-            *slot = item;
+    pub(crate) fn put_item(&mut self, made: Val, i: u32, item: Val) -> Option<()> {
+        let rec = self.arrays.get(made.as_array()?).filter(|rec| i < rec.len)?;
+        *self.slots.data.get_mut((rec.start + i) as usize)? = item;
+        Some(())
+    }
+
+    /// [`put_item`](Self::put_item), of a sparse array too.
+    pub(crate) fn put_own_item(&mut self, made: Val, i: u32, item: Val) {
+        if let V::Array(array) = made.unpack() {
+            self.put_held(array, i, item);
         }
     }
 
@@ -3049,11 +3060,24 @@ impl Heap {
     pub(crate) fn leave_holes(&mut self, made: Val, from: u32, to: u32) {
         if let V::Array(array) = made.unpack()
             && let Some(rec) = self.arrays.get_mut(array)
+            && rec.flags & super::SPARSE == 0
         {
             rec.flags |= super::HOLEY;
             let start = rec.start as usize;
             self.slots.data[start + from as usize..start + to as usize].fill(Val::HOLE);
         }
+    }
+
+    /// An array of `len` elements for `put_item` and `leave_holes` to give it.
+    pub(crate) fn new_array_long(&mut self, len: u32) -> Result<Val, RunError> {
+        if len <= MAX_ARRAY {
+            return self.new_array((0..len).map(|_| Val::UNDEFINED));
+        }
+        let array = self.new_array(std::iter::empty())?;
+        if let V::Array(index) = array.unpack() {
+            self.set_len(index, len)?;
+        }
+        Ok(array)
     }
 
     pub(crate) fn push_item(&mut self, made: Val, item: Val) -> Result<(), RunError> {
@@ -3655,7 +3679,7 @@ impl Heap {
                 let atom = self.key(pool, key)?;
                 if atom == LENGTH {
                     let writable = rec.flags & (FROZEN | LENGTH_FIXED) == 0;
-                    return self.data_descriptor(Val::num(f64::from(rec.len)), writable, false, false);
+                    return self.data_descriptor(Val::num(f64::from(self.len_of(index, &rec))), writable, false, false);
                 }
                 if let Some(i) = index_name(self.atoms.name(pool, atom)) {
                     if rec.flags & INDEX_PROPS != 0 {
@@ -4140,7 +4164,7 @@ impl Heap {
                 }
                 let atom = self.key(pool, key)?;
                 if atom == LENGTH {
-                    return Ok(Some(Val::num(f64::from(rec.len))));
+                    return Ok(Some(Val::num(f64::from(self.len_of(index, &rec)))));
                 }
                 if index_name(self.atoms.name(pool, atom)).is_some() {
                     return Ok(None);
@@ -4579,7 +4603,7 @@ impl Heap {
         if kind == 1 {
             return Ok(ArrayIterPull::Item(Val::count(idx)));
         }
-        match self.array_item(arr_idx, idx) {
+        match self.own_item(arr_idx, idx) {
             Some(val) if kind == 0 => Ok(ArrayIterPull::Item(val)),
             Some(val) => Ok(ArrayIterPull::Item(self.new_array([Val::count(idx), val].into_iter())?)),
             None => Ok(ArrayIterPull::Missing { items, index: idx, kind }),
