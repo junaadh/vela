@@ -143,33 +143,60 @@ impl Chains {
 /// structures than its own cache holds finds most of them here.
 #[derive(Default)]
 pub(crate) struct Shared {
+    /// None, or a power of two of them.
     entries: Vec<(u32, u32, Ic)>,
+    /// Leaves as many bits of a hash as count the entries.
+    shift: u32,
+    filled: usize,
 }
 
 impl Shared {
-    const BITS: u32 = 14;
+    const FIRST: usize = 1 << 9;
+    const MOST: usize = 1 << 14;
+    const NONE: (u32, u32, Ic) = (u32::MAX, u32::MAX, Ic::EMPTY);
 
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
+        self.filled = 0;
     }
 
     #[inline(always)]
-    fn place(shape: u32, atom: u32) -> usize {
+    fn place(&self, shape: u32, atom: u32) -> usize {
         let mixed = shape.wrapping_mul(0x9E37_79B1) ^ atom.wrapping_mul(0x85EB_CA77);
-        (mixed >> (32 - Self::BITS)) as usize
+        (mixed >> self.shift) as usize
+    }
+
+    /// Has `len` places from here on. The place of an entry is the first bits of its hash, so
+    /// among more of them no two come to share one.
+    #[cold]
+    fn resize(&mut self, len: usize) {
+        let before = std::mem::replace(&mut self.entries, vec![Self::NONE; len]);
+        self.shift = 32 - len.trailing_zeros();
+        for entry in before.into_iter().filter(|entry| entry.0 != u32::MAX) {
+            let place = self.place(entry.0, entry.1);
+            self.entries[place] = entry;
+        }
     }
 
     /// The caller checks the chain.
     #[inline(always)]
     pub(crate) fn get(&self, shape: u32, atom: u32) -> Option<Ic> {
-        let &(of, name, ic) = self.entries.get(Self::place(shape, atom))?;
+        let &(of, name, ic) = self.entries.get(self.place(shape, atom))?;
         (of == shape && name == atom).then_some(ic)
     }
 
     pub(crate) fn put(&mut self, shape: u32, atom: u32, ic: Ic) {
         if self.entries.is_empty() {
-            self.entries.resize(1 << Self::BITS, (u32::MAX, u32::MAX, Ic::EMPTY));
+            self.resize(Self::FIRST);
         }
-        self.entries[Self::place(shape, atom)] = (shape, atom, ic);
+        let mut place = self.place(shape, atom);
+        let (of, name, _) = self.entries[place];
+        // One pushes another out: more room, if that is what they lack.
+        if of != u32::MAX && (of, name) != (shape, atom) && self.filled * 2 > self.entries.len() && self.entries.len() < Self::MOST {
+            self.resize(self.entries.len() * 2);
+            place = self.place(shape, atom);
+        }
+        self.filled += usize::from(self.entries[place].0 == u32::MAX);
+        self.entries[place] = (shape, atom, ic);
     }
 }
