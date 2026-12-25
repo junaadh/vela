@@ -3331,14 +3331,15 @@ impl Compiler<'_> {
             {
                 // Not a name Node has (`node:nope`), or one only its own modules may ask
                 // for (`node:internal/...`).
-                let message = format!("No such built-in module: {specifier}");
                 let unit = &self.units[index];
                 if !unit.lazy.contains(&specifier) {
-                    return Err(unit.source.error(Some(span), format!("{message} [ERR_UNKNOWN_BUILTIN_MODULE]")));
+                    let message = format!("No such built-in module: {specifier} [ERR_UNKNOWN_BUILTIN_MODULE]");
+                    return Err(unit.source.error(Some(span), message));
                 }
                 Dependency::Failed {
                     code: "ERR_UNKNOWN_BUILTIN_MODULE",
-                    message,
+                    // Its class makes the message of the name.
+                    message: specifier.clone(),
                     type_error: false,
                 }
             } else if let Some(text) = modules::data_module(&specifier) {

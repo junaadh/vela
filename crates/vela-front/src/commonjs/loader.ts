@@ -794,6 +794,7 @@ function unknownBuiltin(request: string): never {
 
 // A resolution error.
 export function failed(code: string, message: string, typeError: boolean, stack?: string[], awaits?: unknown[]): never {
+  if (code === "ERR_UNKNOWN_BUILTIN_MODULE") unknownBuiltin(message);
   const error = codedError(code, message, message, typeError);
   if (stack !== undefined) {
     Object.defineProperty(error, "requireStack", { value: stack, writable: true, configurable: true });
