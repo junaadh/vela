@@ -2132,6 +2132,16 @@ impl Heap {
                     room.get_mut(..digits.len())?.iter_mut().zip(digits).for_each(|(to, &from)| *to = from);
                     digits.len()
                 }
+                V::Bool(_) | V::Null | V::Undefined => {
+                    let text = match part.unpack() {
+                        V::Bool(true) => &b"true"[..],
+                        V::Bool(false) => b"false",
+                        V::Null => b"null",
+                        _ => b"undefined",
+                    };
+                    copy_few(text, room.get_mut(..text.len())?);
+                    text.len()
+                }
                 _ => return None,
             };
         }
