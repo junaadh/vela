@@ -1,8 +1,7 @@
 // Ported from Node.js v26.12.1, lib/internal/repl/history.js (MIT: see crates/vela-node/LICENSE).
 // The code is Node's; Vela's changes are types, ES module imports and exports in place of
 // `require` and `module.exports`, and node:fs, which is required when the history file
-// is first opened rather than when the module loads. Vela has no permission model, so
-// `[kHasWritePermission]` is always true (Node's `permission.isEnabled()` is false).
+// is first opened rather than when the module loads.
 
 const {
   ArrayPrototypeIndexOf,
@@ -23,6 +22,7 @@ import { validateNumber, validateArray } from 'node:internal/validators';
 
 import path from 'node:path';
 import os from 'node:os';
+import permission from 'node:internal/process/permission';
 import { debuglog } from 'node:internal/util/debuglog';
 import { clearTimeout, setTimeout } from 'node:timers';
 import {
@@ -343,8 +343,8 @@ class ReplHistory {
   }
 
   [kHasWritePermission](): boolean {
-    // Vela: no permission model (Node's `permission.isEnabled()` is false).
-    return true;
+    return !(permission.isEnabled() &&
+             permission.has('fs.write', this[kHistoryPath]) === false);
   }
 
   [kValidateOptions](options: ReplHistoryOptions): void {

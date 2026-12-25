@@ -174,7 +174,11 @@ interface ChildStdio extends StdioEntry {
   socket?: NetSocket;
 }
 
+/** Vela: the option that starts the process of a Worker. */
+export const kWorker: unique symbol = Symbol('kWorker') as typeof kWorker;
+
 interface ChildSpawnOptions {
+  [kWorker]?: boolean;
   file: string;
   args?: string[];
   cwd?: string | null;
@@ -584,6 +588,7 @@ ChildProcess.prototype.spawn = function spawn(this: ChildProcess, options) {
     spawnFlags,
     options.uid,
     options.gid,
+    options[kWorker],
   );
 
   // Run-time errors should emit an error, not throw an exception.

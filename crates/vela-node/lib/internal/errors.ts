@@ -1228,6 +1228,17 @@ export {
 //
 // Note: Node.js specific errors must begin with the prefix ERR_
 
+interface AccessDeniedError extends Error {
+  permission: string;
+  resource: string;
+}
+E('ERR_ACCESS_DENIED',
+  function(this: Error & Partial<AccessDeniedError>, msg: string, permission: string = '', resource: string = '') {
+    this.permission = permission;
+    this.resource = resource;
+    return msg;
+  },
+  Error);
 E('ERR_AMBIGUOUS_ARGUMENT', 'The "%s" argument is ambiguous. %s', TypeError);
 E('ERR_ARG_NOT_ITERABLE', '%s must be iterable', TypeError);
 E('ERR_ASYNC_CALLBACK', '%s must be a function', TypeError);

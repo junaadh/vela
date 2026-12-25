@@ -3,6 +3,7 @@
 
 use crate::handles::Handles;
 use crate::net::{self, Name, uv_errno};
+use crate::permission::{Scope, check};
 use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketType, sockopt};
 use std::cell::RefCell;
@@ -12,7 +13,7 @@ use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use vela_host::{DetachedResolver, Module, RegistrationError, Registry, Resolver, Typed};
 use vela_sys::reactor::{self, Interest};
 use vela_sys::socket;
-use vela_vm::Cx;
+use vela_vm::{Cx, Throw};
 
 // libuv's `uv_udp_flags`.
 const IPV6ONLY: u32 = 1;
@@ -29,6 +30,8 @@ struct Udp {
     v6: bool,
     connected: bool,
     receiving: bool,
+    /// The permission model let it be opened: what comes is then read, whatever is dropped after.
+    granted: bool,
     /// Which `recvStart` a `recv` belongs to.
     started: u32,
 }
@@ -50,6 +53,11 @@ fn with<R>(id: f64, f: impl FnOnce(&mut Udp) -> io::Result<R>) -> io::Result<R> 
         Some(udp) => f(udp),
         None => Err(error(libc::EBADF)),
     })
+}
+
+fn grant(udp: &mut Udp) -> io::Result<()> {
+    udp.granted = true;
+    Ok(())
 }
 
 fn with_socket<R>(id: f64, f: impl FnOnce(&UdpSocket, bool) -> io::Result<R>) -> io::Result<R> {
@@ -327,12 +335,17 @@ fn register(module: &mut Module<'_>) -> Result<(), RegistrationError> {
         cancel(udp.as_ref().and_then(|udp| udp.socket.as_ref()).map(AsRawFd::as_raw_fd));
     })?;
     module.function("fd", |_: &mut Cx, id: f64| -> f64 { with_socket(id, |socket, _| Ok(f64::from(socket.as_raw_fd()))).unwrap_or(-1.0) })?;
-    module.function("adopt", |_: &mut Cx, id: f64, fd: f64| -> f64 { status(adopt(id, fd as i32)) })?;
-    module.function("bind", |_: &mut Cx, id: f64, v6: bool, host: String, port: f64, flags: f64| -> f64 {
-        status(with(id, |udp| open_socket(udp, &parse(&host, port, v6)?, flags as u32)))
+    module.function("adopt", |cx: &mut Cx, id: f64, fd: f64| -> Result<f64, Throw> {
+        check(cx, Scope::Net, "")?;
+        Ok(status(adopt(id, fd as i32).and_then(|()| with(id, grant))))
     })?;
-    module.function("connect", |_: &mut Cx, id: f64, v6: bool, host: String, port: f64| -> f64 {
-        status(with(id, |udp| {
+    module.function("bind", |cx: &mut Cx, id: f64, v6: bool, host: String, port: f64, flags: f64| -> Result<f64, Throw> {
+        check(cx, Scope::Net, &host)?;
+        Ok(status(with(id, |udp| open_socket(udp, &parse(&host, port, v6)?, flags as u32).and_then(|()| grant(udp)))))
+    })?;
+    module.function("connect", |cx: &mut Cx, id: f64, v6: bool, host: String, port: f64| -> Result<f64, Throw> {
+        check(cx, Scope::Net, "")?;
+        Ok(status(with(id, |udp| {
             let to = parse(&host, port, v6)?;
             if udp.connected {
                 return Err(error(libc::EISCONN));
@@ -341,8 +354,8 @@ fn register(module: &mut Module<'_>) -> Result<(), RegistrationError> {
             let Some(socket) = &udp.socket else { return Err(error(libc::EBADF)) };
             socket.connect(to)?;
             udp.connected = true;
-            Ok(())
-        }))
+            grant(udp)
+        })))
     })?;
     module.function("disconnect", |_: &mut Cx, id: f64| -> f64 {
         status(with(id, |udp| {
@@ -357,11 +370,12 @@ fn register(module: &mut Module<'_>) -> Result<(), RegistrationError> {
             Ok(())
         }))
     })?;
-    module.function("send", |_: &mut Cx, id: f64, v6: bool, bytes: Typed<u8>, host: String, port: f64| -> f64 {
-        match with(id, |udp| send(udp, v6, &bytes.0, &host, port)) {
+    module.function("send", |cx: &mut Cx, id: f64, v6: bool, bytes: Typed<u8>, host: String, port: f64| -> Result<f64, Throw> {
+        check(cx, Scope::Net, "")?;
+        Ok(match with(id, |udp| send(udp, v6, &bytes.0, &host, port)) {
             Ok(sent) => sent as f64,
             Err(e) => uv_errno(&e),
-        }
+        })
     })?;
     module.async_function("writable", |id: f64, resolver: Resolver<()>| {
         let resolver = resolver.detached();
@@ -372,7 +386,10 @@ fn register(module: &mut Module<'_>) -> Result<(), RegistrationError> {
             Err(_) => resolver.resolve(()),
         }
     })?;
-    module.function("recvStart", |_: &mut Cx, id: f64, v6: bool| -> f64 {
+    module.function("recvStart", |cx: &mut Cx, id: f64, v6: bool| -> Result<f64, Throw> {
+        if !with(id, |udp| Ok(udp.granted)).unwrap_or(true) {
+            check(cx, Scope::Net, "")?;
+        }
         let started = with(id, |udp| {
             deferred_bind(udp, v6, 0)?;
             if udp.receiving {
@@ -380,12 +397,13 @@ fn register(module: &mut Module<'_>) -> Result<(), RegistrationError> {
             }
             udp.receiving = true;
             udp.started = udp.started.wrapping_add(1);
+            udp.granted = true;
             Ok(udp.started)
         });
-        match started {
+        Ok(match started {
             Ok(started) => f64::from(started),
             Err(e) => uv_errno(&e),
-        }
+        })
     })?;
     module.async_function("recv", |id: f64, started: f64, resolver: Resolver<Received>| {
         drive_recv(id as u32, started as u32, resolver.detached());

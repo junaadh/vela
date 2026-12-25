@@ -2087,6 +2087,9 @@ pub struct WithCx;
 pub struct WithStr;
 /// Marks [AsyncHostFn]s that return a future.
 pub struct FutureFn;
+/// Marks [AsyncHostFn]s that are a pair: what is asked first, which may throw or call
+/// JavaScript, and the function, which has its resolver only when nothing was thrown.
+pub struct Checked;
 
 /// What settles a promise with `future`'s output, once it is ready.
 async fn settled<R: IntoJs + 'static>(future: impl Future<Output = R>) -> LocalSettler {
@@ -2166,6 +2169,26 @@ macro_rules! host_fns {
             fn call(&self, cx: &mut Cx<'_>, args: &[JsValue], resolver: RawResolver<'_>) -> Result<(), Throw> {
                 $(let $arg = argument::<$arg>(cx, args, $index)?;)*
                 self($($arg,)* typed(resolver));
+                Ok(())
+            }
+            #[allow(unused_variables)]
+            fn signature(declarations: &mut Declarations) -> (Vec<String>, String) {
+                (vec![$($arg::ts_type(declarations)),*], R::ts_type(declarations))
+            }
+        }
+
+        impl<K, F, R, $($arg),*> AsyncHostFn<(Checked, fn($($arg,)*) -> R)> for (K, F)
+        where
+            K: Fn(&mut Cx<'_>, $(&$arg),*) -> Result<(), Throw> + 'static,
+            F: for<'r> Fn($($arg,)* Resolver<'r, R>) + 'static,
+            R: IntoJs + Send + 'static,
+            $($arg: FromJs,)*
+        {
+            #[allow(unused_variables, non_snake_case)]
+            fn call(&self, cx: &mut Cx<'_>, args: &[JsValue], resolver: RawResolver<'_>) -> Result<(), Throw> {
+                $(let $arg = argument::<$arg>(cx, args, $index)?;)*
+                (self.0)(cx, $(&$arg),*)?;
+                (self.1)($($arg,)* typed(resolver));
                 Ok(())
             }
             #[allow(unused_variables)]

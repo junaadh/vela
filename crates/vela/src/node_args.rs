@@ -62,6 +62,12 @@ macro_rules! switches {
             /// Log the keys of TLS connections to a file.
             #[arg(long = "tls-keylog", alias = "tls_keylog", value_name = "FILE")]
             pub tls_keylog: Option<String>,
+            /// Let a program under --permission read this file or folder, or `*` for all.
+            #[arg(long = "allow-fs-read", alias = "allow_fs_read", value_name = "PATH", value_parser = given::<String>)]
+            pub allow_fs_read: Vec<String>,
+            /// Let a program under --permission write this file or folder, or `*` for all.
+            #[arg(long = "allow-fs-write", alias = "allow_fs_write", value_name = "PATH", value_parser = given::<String>)]
+            pub allow_fs_write: Vec<String>,
         }
 
         impl NodeFlags {
@@ -83,6 +89,11 @@ macro_rules! switches {
                 }
                 if let Some(file) = &self.redirect_warnings {
                     values.extend(["--redirect-warnings".into(), file.clone()]);
+                }
+                for (name, paths) in [("--allow-fs-read", &self.allow_fs_read), ("--allow-fs-write", &self.allow_fs_write)] {
+                    for path in paths {
+                        values.extend([name.into(), path.clone()]);
+                    }
                 }
                 for code in &self.disable_warning {
                     values.extend(["--disable-warning".into(), code.clone()]);
@@ -137,6 +148,17 @@ switches! {
     expose_internals, no_expose_internals, "expose-internals", "Allow imports of internal Node modules.", false;
     experimental_stream_iter, no_experimental_stream_iter, "experimental-stream-iter", "Enable the iterable streams API.", false;
     experimental_vfs, no_experimental_vfs, "experimental-vfs", "Enable the virtual file system module.", false;
+    permission, no_permission, "permission", "Refuse files, processes, sockets and addons that no --allow- flag grants.", false;
+    permission_audit, no_permission_audit, "permission-audit", "Tell of what --permission would refuse, and allow it.", false;
+    allow_addons, no_allow_addons, "allow-addons", "Let a program under --permission load native addons.", false;
+    allow_child_process, no_allow_child_process, "allow-child-process", "Let a program under --permission start processes.", false;
+    allow_ffi, no_allow_ffi, "allow-ffi", "Let a program under --permission use the foreign function interface.", false;
+    allow_fs_vfs, no_allow_fs_vfs, "allow-fs-vfs", "Let a program under --permission mount virtual file systems.", false;
+    allow_inspector, no_allow_inspector, "allow-inspector", "Let a program under --permission use the inspector.", false;
+    allow_net, no_allow_net, "allow-net", "Let a program under --permission use the network.", false;
+    allow_openssl_store, no_allow_openssl_store, "allow-openssl-store", "Let a program under --permission load keys from stores.", false;
+    allow_wasi, no_allow_wasi, "allow-wasi", "Let a program under --permission use WASI.", false;
+    allow_worker, no_allow_worker, "allow-worker", "Let a program under --permission start workers.", false;
     experimental_websocket, no_experimental_websocket, "experimental-websocket", "Provide the WebSocket global.", true;
     experimental_webstorage, no_experimental_webstorage, "experimental-webstorage", "Provide the Web Storage globals.", true;
     force_node_api_uncaught_exceptions_policy, no_force_node_api_uncaught_exceptions_policy, "force-node-api-uncaught-exceptions-policy", "Report what thread-safe functions of addons throw as uncaught.", false;
@@ -347,7 +369,7 @@ const NODE_ENV_SWITCHES: &[&str] = &[
 ];
 
 /// Those of them that limit what a program can do: ignoring one is not left unsaid.
-const UNPROTECTED: &[&str] = &["disallow-code-generation-from-strings", "frozen-intrinsics", "permission"];
+const UNPROTECTED: &[&str] = &["disallow-code-generation-from-strings", "frozen-intrinsics"];
 
 /// The options of the same set that take a value.
 const NODE_ENV_VALUES: &[&str] = &[

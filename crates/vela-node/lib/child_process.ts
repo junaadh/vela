@@ -38,6 +38,7 @@ import {
   promisify,
 } from 'node:internal/util';
 import { debuglog, type DebugLoggerCallback } from 'node:internal/util/debuglog';
+import permission from 'node:internal/process/permission';
 import { isArrayBufferView } from 'node:internal/util/types';
 import {
   validateAbortSignal,
@@ -51,7 +52,7 @@ import {
   validateString,
 } from 'node:internal/validators';
 import child_process from 'node:internal/child_process';
-import { ChildProcess } from 'node:internal/child_process';
+import { ChildProcess, kWorker } from 'node:internal/child_process';
 import type { ChildStdio, SerializationMode, SpawnSyncResult } from 'node:internal/child_process';
 import { Pipe, constants as PipeConstants } from 'vela:node/pipe_wrap';
 import { getEnvPairs } from 'vela:node/process_wrap';
@@ -76,6 +77,8 @@ const {
   StringPrototypeIncludes,
   StringPrototypeIndexOf,
   StringPrototypeSlice,
+  StringPrototypeSplit,
+  StringPrototypeStartsWith,
   StringPrototypeToUpperCase,
 } = primordials;
 const SymbolDispose: typeof globalThis.Symbol.dispose = primordials.SymbolDispose;
@@ -102,6 +105,7 @@ const {
 const MAX_BUFFER = 1024 * 1024;
 
 interface SpawnOptions {
+  [kWorker]?: boolean;
   cwd?: string | URL | null;
   env?: Record<string, string | undefined> | null;
   argv0?: string;
@@ -548,6 +552,54 @@ function copyProcessEnvToEnv(
 // Vela: without Node's permission model, and what z/OS needs.
 
 let emittedDEP0190Already = false;
+let permissionModelFlagsToCopy: string[] | undefined;
+
+function getPermissionModelFlagsToCopy(): string[] {
+  if (permissionModelFlagsToCopy === undefined) {
+    permissionModelFlagsToCopy = [...permission.availableFlags(), '--permission'];
+  }
+  return permissionModelFlagsToCopy;
+}
+
+function hasPermissionFlagInEnv(nodeOptions: string | undefined): boolean {
+  // Parse NODE_OPTIONS into individual tokens and check if any token
+  // is an actual --permission or --permission-audit flag. We use exact
+  // token matching rather than substring matching to avoid false positives
+  // when unrelated option values contain '--permission' (e.g.,
+  // --title=--permission).
+  if (!nodeOptions) return false;
+  const tokens = StringPrototypeSplit(nodeOptions, /\s+/);
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token === '--permission' ||
+        StringPrototypeStartsWith(token, '--permission=') ||
+        token === '--permission-audit' ||
+        StringPrototypeStartsWith(token, '--permission-audit=')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function copyPermissionModelFlagsToEnv(env: Record<string, string | undefined>, key: string, args: string[]): void {
+  // Do not override if permission was already passed to file
+  if (ArrayPrototypeIncludes(args, '--permission') || ArrayPrototypeIncludes(args, '--permission-audit') ||
+      hasPermissionFlagInEnv(env[key])) {
+    return;
+  }
+
+  const flagsToCopy = getPermissionModelFlagsToCopy();
+  const { execArgv } = process;
+  for (let i = 0; i < execArgv.length; i++) {
+    const arg = execArgv[i];
+    for (let j = 0; j < flagsToCopy.length; j++) {
+      if (StringPrototypeStartsWith(arg, flagsToCopy[j])) {
+        env[key] = `${env[key] ? env[key] + ' ' + arg : arg}`;
+      }
+    }
+  }
+}
+
 function normalizeSpawnArguments<Options extends SpawnOptions>(
   file: string, args?: readonly string[] | Options | null, options?: Options,
 ): NormalizedSpawn & Options {
@@ -668,7 +720,7 @@ function normalizeSpawnArguments<Options extends SpawnOptions>(
   }
 
   let envPairs: string[];
-  if (!options.env) {
+  if (!options.env && !permission.isEnabled()) {
     // Default: the child inherits this process's environment. Take it as
     // 'KEY=value' strings in one native pass over the environment block
     // instead of copying process.env (one interceptor round trip and one
@@ -680,12 +732,17 @@ function normalizeSpawnArguments<Options extends SpawnOptions>(
       envPairs = dedupeWindowsEnvPairs(envPairs);
     }
   } else {
-    const { env } = options;
+    // Shallow copy to guarantee changes won't impact process.env
+    const env: Record<string, string | undefined> = options.env || { ...process.env };
     envPairs = [];
 
     // process.env.NODE_V8_COVERAGE always propagates, making it possible to
     // collect coverage for programs that spawn with white-listed environment.
     copyProcessEnvToEnv(env, 'NODE_V8_COVERAGE', options.env);
+
+    if (permission.isEnabled()) {
+      copyPermissionModelFlagsToEnv(env, 'NODE_OPTIONS', list);
+    }
 
     let envKeys: string[] = [];
     // Prototype values are intentionally included.

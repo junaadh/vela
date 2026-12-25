@@ -355,6 +355,7 @@ fn enable_compile_cache(
         system: System {
             crc32: vela_sys::compress::zlib::crc32,
             mkdir: vela_node::make_directories,
+            allowed: vela_node::permission::may_use,
             describe: |error| vela_sys::errors::uv_error(error.raw_os_error().unwrap_or_default()).2.into(),
         },
     });
@@ -504,7 +505,7 @@ fn show_place(cx: &mut Cx, thrown: JsValue) -> Result<(), Throw> {
     }
     let Some(place) = cx.thrown_place(thrown)? else { return Ok(()) };
     let line = vela_vm::eval_place(&place.file, place.line as usize).or_else(|| {
-        std::fs::read_to_string(diagnostic::path_of(&place.file)).ok()?.lines().nth(place.line.checked_sub(1)? as usize).map(|line| (line.to_string(), 0))
+        vela_front::read_to_string(Path::new(&diagnostic::path_of(&place.file))).ok()?.lines().nth(place.line.checked_sub(1)? as usize).map(|line| (line.to_string(), 0))
     });
     let Some((line, shift)) = line else { return Ok(()) };
     let before: String = char::decode_utf16(line.encode_utf16().take((place.column.saturating_add_signed(-shift) as usize).saturating_sub(1))).map(|c| c.unwrap_or(' ')).collect();
@@ -780,6 +781,8 @@ impl Rt {
         self.host
             .module("vela:addons")
             .function("load", move |cx: &mut Cx, path: String, global: JsValue, node: f64| {
+                #[cfg(feature = "node")]
+                let global = vela_node::permission::check_addon(cx, global)?;
                 vela_napi::load(cx, &path, global, library.get(), node as u32, script.clone())
             })
             .expect("vela:addons registers once")
@@ -977,7 +980,7 @@ impl Rt {
             sources
                 .get(path)
                 .cloned()
-                .or_else(|| std::fs::read_to_string(path).ok())
+                .or_else(|| vela_front::read_to_string(path.as_ref()).ok())
         })
     }
 

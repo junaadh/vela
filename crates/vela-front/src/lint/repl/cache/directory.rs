@@ -38,6 +38,8 @@ pub struct System {
     pub crc32: fn(u32, &[u8]) -> u32,
     /// Makes a directory and those above it.
     pub mkdir: fn(&Path) -> io::Result<()>,
+    /// Whether the program may read a path, or with `true` write it.
+    pub allowed: fn(&Path, bool) -> bool,
     /// libuv's words for an error.
     pub describe: fn(&io::Error) -> String,
 }
@@ -92,6 +94,11 @@ impl Directory {
         let made = Self { place, path, build, files: FxHashMap::default() };
         let shown = made.path.display();
         debug!(made, "[compile cache] resolved path {} + {tag} -> {shown}\n", made.place.given);
+        for (write, name) in [(true, "write"), (false, "read")] {
+            if !(write && made.place.read_only) && !(made.place.system.allowed)(&made.path, write) {
+                return Err(format!("Skipping compile cache because {name} permission for {shown} is not granted"));
+            }
+        }
         if made.place.read_only {
             let found = made.path.is_dir();
             debug!(made, "[compile cache] read-only cache directory {shown}...{}\n", if found { "found" } else { "not found" });

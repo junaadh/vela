@@ -6,6 +6,7 @@ import { hasObserver, startPerf, stopPerf, type PerfContext } from 'node:interna
 import { assignFunctionName } from 'node:internal/util';
 import { validateFunction, validateStringWithoutNullBytes } from 'node:internal/validators';
 import cares from 'vela:node/cares_wrap';
+import type { Refusal } from 'vela:node/refusal';
 
 const { ERR_INVALID_ARG_TYPE, ERR_INVALID_ARG_VALUE } = codes;
 
@@ -25,7 +26,7 @@ type QueryReq = InstanceType<typeof cares.QueryReqWrap> & {
   [kPerfHooksDnsLookupResolveContext]?: PerfContext;
 };
 
-function onresolve(this: QueryReq, err: string | number, result?: unknown, ttls?: number[]): void {
+function onresolve(this: QueryReq, err: string | number | Refusal, result?: unknown, ttls?: number[]): void {
   if (ttls && this.ttl) {
     result = ArrayPrototypeMap(result as string[], (address: string, index: number) => ({ address, ttl: ttls[index] }));
   }

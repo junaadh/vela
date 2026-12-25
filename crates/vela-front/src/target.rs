@@ -133,7 +133,7 @@ impl Target {
         let manifest = find_package(dir);
         let package = match &manifest {
             Some(path) => {
-                let text = std::fs::read_to_string(path)
+                let text = crate::files::read_to_string(path)
                     .map_err(|error| (Some(path.clone()), format!("cannot read it: {error}")))?;
                 let value: serde_json::Value = serde_json::from_str(&text)
                     .map_err(|error| (Some(path.clone()), format!("cannot parse it: {error}")))?;
@@ -196,7 +196,7 @@ impl Target {
 
 /// `vela.errors` of the `package.json` nearest to `file`: how uncaught errors are reported.
 pub fn package_errors(file: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(find_package(file.parent()?)?).ok()?;
+    let text = crate::files::read_to_string(&find_package(file.parent()?)?).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
     Some(value.pointer("/vela/errors")?.as_str()?.to_owned())
 }
@@ -490,7 +490,7 @@ fn find_package(dir: &Path) -> Option<PathBuf> {
     let mut dir = Some(dir);
     while let Some(here) = dir {
         let candidate = here.join("package.json");
-        if candidate.is_file() {
+        if candidate.is_file() && crate::files::may_read(&candidate) {
             return Some(candidate);
         }
         dir = here.parent();

@@ -2,6 +2,7 @@
 //! src/spawn_sync.cc) on [vela_sys::spawn]. The loop's poller tells that a child ended.
 
 use crate::handles::Handles;
+use crate::permission::{Scope, check, check_again, keeping};
 use crate::{EINVAL, net, uv_error};
 use rustix::io::Errno;
 use std::cell::RefCell;
@@ -80,6 +81,8 @@ const DETACHED: usize = 0;
 const UID: usize = 1;
 const GID: usize = 2;
 const TIMEOUT: usize = 3;
+/// For `spawn` alone: the child is a worker, which is this program again.
+const WORKER: usize = 3;
 const MAX_BUFFER: usize = 4;
 const KILL_SIGNAL: usize = 5;
 
@@ -286,11 +289,27 @@ fn register(module: &mut Module<'_>) -> Result<(), RegistrationError> {
     // The child's id and process id, or an error and 0.
     module.function(
         "spawn",
-        |_: &mut Cx, file: String, args: Vec<String>, cwd: String, env: Vec<String>, stdio: Vec<f64>, options: Vec<f64>| -> (f64, f64) {
-            match start(program(file, args, cwd, env, &options), &stdio) {
+        |cx: &mut Cx,
+         mut file: String,
+         args: Vec<String>,
+         cwd: String,
+         env: Vec<String>,
+         stdio: Vec<f64>,
+         options: Vec<f64>|
+         -> Result<(f64, f64), Throw> {
+            if options.get(WORKER) == Some(&1.0) {
+                check_again(cx, Scope::WorkerThreads, "")?;
+                // Whatever `process.execPath` became.
+                if let Some(own) = std::env::current_exe().ok().and_then(|own| own.into_os_string().into_string().ok()) {
+                    file = own;
+                }
+            } else {
+                check(cx, Scope::ChildProcess, &file)?;
+            }
+            Ok(match start(program(file, args, cwd, env, &options), &stdio) {
                 Ok((id, pid)) => (f64::from(id), f64::from(pid)),
                 Err(error) => (f64::from(error), 0.0),
-            }
+            })
         },
     )?;
     // The process id, what it returned (-1: it did not run), the signal that ended it, an error, and
@@ -306,6 +325,7 @@ fn register(module: &mut Module<'_>) -> Result<(), RegistrationError> {
          inputs: Array,
          options: Vec<f64>|
          -> Result<JsValue, Throw> {
+            let inputs = keeping(cx, inputs, |cx| check(cx, Scope::ChildProcess, &file))?;
             let mut given = Vec::new();
             for at in 0..cx.len(inputs)? {
                 let input = cx.index(inputs, at)?;

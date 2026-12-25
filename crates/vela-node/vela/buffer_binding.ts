@@ -273,9 +273,9 @@ function arrayBufferAlignedOffset(buffer: ArrayBuffer, alignment: number): numbe
   return host.arrayBufferAlignedOffset(buffer, alignment);
 }
 
-// Node's SetDetachKey: an ArrayBuffer only `key` may detach. Vela transfers no
-// ArrayBuffers (no workers or `transfer()` yet), so there is nothing to keep it from.
-// V8 then detaches it only for who has the key; here nobody has.
+declare function __vela_native(name: 'bufferPin', buffer: ArrayBuffer): void;
+
+// Node's SetDetachKey: an ArrayBuffer only who has `key` may detach; here nobody has.
 function setDetachKey(buffer: ArrayBuffer, _key: symbol): void {
   __vela_native('bufferPin', buffer);
 }

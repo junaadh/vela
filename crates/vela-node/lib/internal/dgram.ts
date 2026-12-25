@@ -26,6 +26,7 @@ import {
 } from 'node:internal/validators';
 import { UV_EINVAL } from 'node:internal/uv';
 import { UDP, SendWrap, constants as udpConstants } from 'vela:node/udp_wrap';
+import type { Refusal } from 'vela:node/refusal';
 
 const {
   ArrayIsArray,
@@ -188,9 +189,9 @@ function _createSocketHandle(
   addressType: string,
   fd?: number,
   flags?: number,
-): Handle | number {
+): Handle | number | Refusal {
   const handle = newHandle(addressType);
-  let err: number | undefined;
+  let err: number | Refusal | undefined;
 
   if (isInt32(fd) && (fd as number) > 0) {
     const type = guessHandleType(fd as number);

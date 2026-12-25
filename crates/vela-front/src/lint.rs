@@ -988,7 +988,7 @@ fn find_up(dir: &Path, name: &str) -> Option<PathBuf> {
     let mut dir = Some(dir);
     while let Some(here) = dir {
         let candidate = here.join(name);
-        if candidate.is_file() {
+        if candidate.is_file() && crate::files::may_read(&candidate) {
             return Some(candidate);
         }
         dir = here.parent();
@@ -1018,7 +1018,7 @@ pub(crate) fn jsx_options(config: Option<&crate::sources::Config>) -> swc_ecma_t
 
 /// `vela.lints` of a `package.json`, as name and level text.
 fn package_lints(path: &Path) -> Result<Vec<(String, String)>, String> {
-    let text = std::fs::read_to_string(path).map_err(|error| format!("cannot read it: {error}"))?;
+    let text = crate::files::read_to_string(path).map_err(|error| format!("cannot read it: {error}"))?;
     let value: serde_json::Value =
         serde_json::from_str(&text).map_err(|error| format!("cannot parse it: {error}"))?;
     let Some(lints) = value.get("vela").and_then(|vela| vela.get("lints")) else {

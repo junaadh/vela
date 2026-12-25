@@ -11,6 +11,7 @@ use swc_ecma_ast as ast;
 use swc_ecma_parser::{Syntax, parse_file_as_module};
 
 mod apart;
+mod files;
 mod commonjs;
 mod constant;
 pub mod hooked;
@@ -34,6 +35,7 @@ use names::{NameId, NameMap, NameSet, Names, THIS};
 use constant::Constant;
 use vela_ir::*;
 
+pub use files::{guard_files, read_to_string};
 pub use lint::{Diagnostic, Level, LintConfig};
 pub use packages::{Files, Gates, LoaderConfig};
 pub use sources::Origin;
@@ -1237,6 +1239,9 @@ enum Dependency {
     },
 }
 
+/// What Node says of a file that `--allow-fs-read` does not grant.
+const REFUSED: &str = "Access to this API has been restricted. Use --allow-fs-read to manage permissions.";
+
 /// `module.exports` as a CommonJS module's export (Node 23 on).
 const MODULE_EXPORTS: &str = "module.exports";
 
@@ -1258,7 +1263,7 @@ fn deferred_names(
         return;
     }
     // A file that does not read or parse says so when it is loaded.
-    let Some(source) = std::fs::read_to_string(&path).ok().and_then(|text| Source::parse(&path, text.into(), None, true).ok()) else {
+    let Some(source) = crate::files::read_to_string(&path).ok().and_then(|text| Source::parse(&path, text.into(), None, true).ok()) else {
         return;
     };
     if !source.commonjs {
@@ -1761,7 +1766,7 @@ fn parse_declarations(path: &Path) -> Result<ast::Module> {
             ..Default::default()
         })
     };
-    let content = std::fs::read_to_string(path).map_err(|e| error(e.to_string(), 0, 0))?;
+    let content = crate::files::read_to_string(path).map_err(|e| error(e.to_string(), 0, 0))?;
     let map: Arc<SourceMap> = Arc::default();
     let file = map.new_source_file(FileName::Real(path.to_owned()).into(), content);
     let syntax = Syntax::Typescript(swc_ecma_parser::TsSyntax {
@@ -2887,10 +2892,18 @@ impl Compiler<'_> {
         if let Some(on_load) = self.loader.on_load {
             on_load(path);
         }
+        if !files::may_read(path) {
+            return Err(Box::new(CompileError {
+                source: path.display().to_string(),
+                message: format!("Error [ERR_ACCESS_DENIED]: {REFUSED}"),
+                thrown: Some(Thrown { code: Some("ERR_ACCESS_DENIED"), message: REFUSED.into(), type_error: false, range: None }),
+                ..Default::default()
+            }));
+        }
         let content = if path.extension().is_some_and(|extension| extension == "node") {
             modules::addon_module(&path.display().to_string(), self.target.node_number())
         } else {
-            std::fs::read_to_string(path).map_err(io_error)?
+            crate::files::read_to_string(path).map_err(io_error)?
         };
         let heard = |settings: &LintConfig| !settings.silent() || content.contains("vela:") || !self.target.gated_globals().is_empty();
         let lint = self.lint_settings.as_ref().is_some_and(heard).then_some(self.target);
@@ -3034,7 +3047,7 @@ impl Compiler<'_> {
         if !self.loads_entry(&path, path.metadata().ok()?.len() as usize) || modules::kind(&path) == modules::Kind::Module {
             return None;
         }
-        let text = std::fs::read_to_string(&path).ok()?;
+        let text = crate::files::read_to_string(&path).ok()?;
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         let known = !text.contains("vela:") && code.has(&path, text);
         known.then(|| (path.clone(), path.parent().map(Path::to_path_buf)))
@@ -3477,6 +3490,15 @@ impl Compiler<'_> {
         let lazy = unit.lazy.contains(specifier);
         let wants_json = unit.json.contains(specifier);
         let extension = path.extension().and_then(|extension| extension.to_str());
+        // It may be granted by nobody and yet be in a `try`: `require` looks for it when it runs, and
+        // `import()` rejects then.
+        if lazy && files::guarded() && !packages::module_path(path, false).is_ok_and(|path| files::may_read(&path)) {
+            return Ok(if unit.dynamic_only.contains(specifier) {
+                Dependency::Failed { code: "ERR_ACCESS_DENIED", message: REFUSED.into(), type_error: false }
+            } else {
+                Dependency::Missing
+            });
+        }
         // `import()` of it is refused, when it runs.
         if unit.dynamic_only.contains(specifier) && wants_json != (extension == Some("json")) {
             return Ok(Dependency::Missing);
@@ -3485,7 +3507,7 @@ impl Compiler<'_> {
             // The module `require` makes of it too, so both see one object; a file that
             // is not JSON is an error before anything runs, as in Node.
             Some("json") if wants_json => {
-                let content = std::fs::read_to_string(path).unwrap_or_default();
+                let content = crate::files::read_to_string(path).unwrap_or_default();
                 if let Some(why) = vela_ir::json::error(&content.strip_prefix('\u{feff}').unwrap_or(&content).encode_utf16().collect::<Vec<_>>()) {
                     return Err(Box::new(CompileError {
                         source: path.display().to_string(),
@@ -4233,7 +4255,11 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                     None => import_computed(&parent_name),
                 },
             };
-            let failed = || self.import_callee(index, "", &format!("$$vela_dynamic_import_failed(\"ERR_MODULE_NOT_FOUND\", {})", modules::quote("Cannot load the module")));
+            let (code, message) = match specifier.as_ref().and_then(|name| self.units[index].resolved.get(name)) {
+                Some(&Dependency::Failed { code: code @ "ERR_ACCESS_DENIED", ref message, .. }) => (code, message.as_str()),
+                _ => ("ERR_MODULE_NOT_FOUND", "Cannot load the module"),
+            };
+            let failed = || self.import_callee(index, "", &format!("$$vela_dynamic_import_failed(\"{code}\", {})", modules::quote(message)));
             let loads = matches!(specifier.as_ref().and_then(|name| self.units[index].resolved.get(name)), Some(Dependency::Module(_) | Dependency::Host(_)));
             callees.push(if refuses && !loads { failed() } else { text });
         }

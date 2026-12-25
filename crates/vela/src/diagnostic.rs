@@ -42,7 +42,7 @@ impl std::str::FromStr for Errors {
 /// does not know render as their `Display`.
 pub fn render(error: &(dyn std::error::Error + 'static), style: Style) -> String {
     render_with(error, style, &|path| {
-        vela_vm::eval_source(path).map(|(text, shift)| shifted(&text, shift.lines)).or_else(|| std::fs::read_to_string(path).ok())
+        vela_vm::eval_source(path).map(|(text, shift)| shifted(&text, shift.lines)).or_else(|| vela_front::read_to_string(path.as_ref()).ok())
     })
 }
 

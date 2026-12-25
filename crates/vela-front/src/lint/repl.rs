@@ -1077,7 +1077,7 @@ fn collect_exports(
     {
         return;
     }
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let Ok(text) = crate::files::read_to_string(&path) else {
         return;
     };
     let Ok(source) = Source::parse(&path, text.into(), None, true) else {

@@ -7,6 +7,7 @@ import { setTimeout, clearTimeout } from 'node:timers';
 import { stat, kUsePromises } from 'vela:node/fs_binding';
 import { start as hostWatch, next as hostNext, stop as hostStop } from 'vela:node/fs_watch';
 import { KeepAlive } from 'vela:node/keepalive';
+import { checkRead } from 'vela:node/permission';
 
 export type FSEventCallback = (status: number, eventType: string, filename: string | Buffer | null) => void;
 
@@ -97,6 +98,7 @@ export class StatWatcher {
   }
 
   start(path: string, interval: number): number {
+    checkRead(path);
     this.#path = path;
     this.#interval = interval || 1;
     this.#poll();

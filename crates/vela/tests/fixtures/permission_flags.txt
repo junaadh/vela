@@ -1,0 +1,50 @@
+read *: . file file2 dir dir/ dir/a dir/sub/b dir/../file dir/../dir/a other/secret direct nope
+read file: file dir/../file
+read dir: dir dir/ dir/a dir/sub/b dir/../dir/a
+read dir/: dir dir/ dir/a dir/sub/b dir/../dir/a
+read dir/*: dir dir/ dir/a dir/sub/b dir/../dir/a
+read dir*: dir dir/ dir/a dir/sub/b dir/../dir/a direct
+read fil*: file file2 dir/../file
+read ./dir/../file: file dir/../file
+read TOP/dir/sub: dir/sub/b
+read nope: nope
+read nope/*: nope
+read .: . file file2 dir dir/ dir/a dir/sub/b dir/../file dir/../dir/a other/secret direct nope
+read dir file2: file2 dir dir/ dir/a dir/sub/b dir/../dir/a
+read file file2: file file2 dir/../file
+read dir/a dir/sub: dir/a dir/sub/b dir/../dir/a
+read other/../dir/sub/* other/secret: dir/sub/b other/secret
+nothing: 
+scopes: fs false,fs.read true,fs.write false,child false,worker true,net true,addon false,wasi false,inspector false,nope false
+all files: true
+drop: true true true, true true true, true false true, true false false, false false false
+no model: undefined
+readFile dir/a: text of dir/a
+readFile dir/link: text of other/secret
+readFile other/secret: ERR_ACCESS_DENIED other/secret
+readFile dir/../other/secret: ERR_ACCESS_DENIED dir/../other/secret
+writeFile: written,FileSystemWrite
+copyFile: FileSystemWrite
+entry: ERR_ACCESS_DENIED ERR_ACCESS_DENIED ERR_ACCESS_DENIED
+import ERR_ACCESS_DENIED
+entry and dir: dep ERR_ACCESS_DENIED ERR_ACCESS_DENIED
+import ERR_ACCESS_DENIED
+entry and all: dep not granted not granted
+entry not granted:  (1 ERR_ACCESS_DENIED)
+audit: text of filetrue FileSystemRead file,FileSystemRead file2
+child: true true false --permission --allow-fs-read=* --allow-child-process --allow-worker (0 stderr)
+child with an environment: true true false --permission --allow-fs-read=* --allow-child-process --allow-worker (0 stderr)
+child with options: true true false --no-warnings --permission --allow-fs-read=* --allow-child-process --allow-worker
+child with its own: true false false
+worker: true true false
+worker with options: true false true
+from NODE_OPTIONS: true
+no --permission:  (1 ERR_MISSING_OPTION)
+no path:  (9 stderr)
+[PERM0001] SecurityWarning: The flag --allow-addons must be used with extreme caution. It could invalidate the permission model.
+[PERM0002] SecurityWarning: The flag --allow-child-process must be used with extreme caution. It could invalidate the permission model.
+[PERM0004] SecurityWarning: The flag --allow-inspector must be used with extreme caution. It could invalidate the permission model.
+[PERM0005] SecurityWarning: The flag --allow-wasi must be used with extreme caution. It could invalidate the permission model.
+[PERM0006] SecurityWarning: The flag --allow-worker must be used with extreme caution. It could invalidate the permission model.
+ExperimentalWarning: The flag --allow-net is under experimental phase.
+Warning: The --allow-fs-read CLI flag has changed. Passing a comma-separated list of paths is no longer valid. Documentation can be found at https://nodejs.org/api/permissions.html#file-system-permissions

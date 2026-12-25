@@ -13,6 +13,7 @@
 //! read, for the port to copy, and `writeAsync` is given a copy.
 
 use crate::handles::Handles;
+use crate::permission::{Scope, check, check_copy, check_move, check_off, check_open, check_temporary, keeping};
 use crate::{checked, uv_error};
 use std::cell::RefCell;
 use std::io;
@@ -100,15 +101,29 @@ fn close_dir(id: f64) -> io::Result<()> {
 /// and its outcome comes back by way of the worker pool, as the others' do.
 macro_rules! dir_call {
     ($module:ident, $name:literal, $syscall:literal, |$($arg:ident: $ty:ty),*| -> $ret:ty $body:block) => {
+        dir_call!($module, $name, $syscall, |$($arg: $ty),*| -> $ret $body, |_cx| Ok(()))
+    };
+    ($module:ident, $name:literal, $syscall:literal, |$($arg:ident: $ty:ty),*| -> $ret:ty $body:block, |$cx:ident| $check:expr) => {
         $module
             .function($name, |cx: &mut Cx, $($arg: $ty,)* ctx: Object| -> Result<Option<$ret>, Throw> {
+                let ctx = keeping(cx, ctx, |$cx| {
+                    let ($($arg,)*) = ($(&$arg,)*);
+                    let _ = ($($arg,)*);
+                    $check
+                })?;
                 let result: io::Result<$ret> = $body;
                 checked(cx, ctx, result, $syscall)
             })?
-            .async_function(concat!($name, "Async"), |$($arg: $ty,)* resolver: Resolver<Outcome<$ret>>| {
-                let result: io::Result<$ret> = $body;
-                resolver.spawn_work(move || Ok::<_, String>(outcome(result)))
-            })?
+            .async_function(concat!($name, "Async"), (
+                |$cx: &mut Cx, $($arg: &$ty),*| -> Result<(), Throw> {
+                    let _ = ($($arg,)*);
+                    $check
+                },
+                |$($arg: $ty,)* resolver: Resolver<Outcome<$ret>>| {
+                    let result: io::Result<$ret> = $body;
+                    resolver.spawn_work(move || Ok::<_, String>(outcome(result)))
+                },
+            ))?
     };
 }
 
@@ -277,20 +292,35 @@ enum RmError {
     Errno(i32),
 }
 
-/// Registers a call that may fail with an errno, at once (`ctx`) and on the pool.
+/// Registers a call that may fail with an errno, at once (`ctx`) and on the pool. One that takes a
+/// path says what the permission model must grant for it.
 macro_rules! fs_call {
     ($module:ident, $name:literal, $syscall:literal, |$($arg:ident: $ty:ty),*| -> $ret:ty $body:block) => {
+        fs_call!($module, $name, $syscall, |$($arg: $ty),*| -> $ret $body, |_cx| Ok(()))
+    };
+    ($module:ident, $name:literal, $syscall:literal, |$($arg:ident: $ty:ty),*| -> $ret:ty $body:block, |$cx:ident| $check:expr) => {
         $module
             .function($name, |cx: &mut Cx, $($arg: $ty,)* ctx: Object| -> Result<Option<$ret>, Throw> {
+                let ctx = keeping(cx, ctx, |$cx| {
+                    let ($($arg,)*) = ($(&$arg,)*);
+                    let _ = ($($arg,)*);
+                    $check
+                })?;
                 let result: io::Result<$ret> = $body;
                 checked(cx, ctx, result, $syscall)
             })?
-            .async_function(concat!($name, "Async"), |$($arg: $ty,)* resolver: Resolver<Outcome<$ret>>| {
-                resolver.spawn_work(move || {
-                    let result: io::Result<$ret> = $body;
-                    Ok::<_, String>(outcome(result))
-                })
-            })?
+            .async_function(concat!($name, "Async"), (
+                |$cx: &mut Cx, $($arg: &$ty),*| -> Result<(), Throw> {
+                    let _ = ($($arg,)*);
+                    $check
+                },
+                |$($arg: $ty,)* resolver: Resolver<Outcome<$ret>>| {
+                    resolver.spawn_work(move || {
+                        let result: io::Result<$ret> = $body;
+                        Ok::<_, String>(outcome(result))
+                    })
+                },
+            ))?
     };
 }
 
@@ -306,7 +336,7 @@ fn register(registry: &mut Registry) -> Result<(), vela_host::RegistrationError>
     })?;
     fs_call!(module, "open", "open", |path: String, flags: f64, mode: f64| -> f64 {
         sys::open(&path, flags as i32, mode as u32).map(f64::from)
-    });
+    }, |cx| check_open(cx, path, *flags as i32));
     fs_call!(module, "close", "close", |fd: f64| -> () { sys::close(fd as i32) });
     // In place: `length` bytes into `buffer` from `offset`, which the port checked.
     module.function(
@@ -343,47 +373,48 @@ fn register(registry: &mut Registry) -> Result<(), vela_host::RegistrationError>
         resolver.spawn_work(move || Ok::<_, String>(outcome(sys::write(fd as i32, &bytes, position as i64).map(|n| n as f64))))
     })?;
     fs_call!(module, "fstat", "fstat", |fd: f64| -> Typed<f64> { sys::fstat(fd as i32).map(|s| Typed(s.to_vec())) });
-    fs_call!(module, "stat", "stat", |path: String| -> Typed<f64> { sys::stat(&path).map(|s| Typed(s.to_vec())) });
+    fs_call!(module, "stat", "stat", |path: String| -> Typed<f64> { sys::stat(&path).map(|s| Typed(s.to_vec())) }, |cx| check(cx, Scope::FileSystemRead, path));
     fs_call!(module, "lstat", "lstat", |path: String| -> Typed<f64> { sys::lstat(&path).map(|s| Typed(s.to_vec())) });
     module.function("bigStat", |cx: &mut Cx, values: TypedArray<f64>| -> Result<Typed<i64>, Throw> {
         Ok(Typed(cx.slice(values)?.iter().map(|&value| value as i64).collect()))
     })?;
-    fs_call!(module, "statfs", "statfs", |path: String| -> Typed<f64> { sys::statfs(&path).map(|s| Typed(s.to_vec())) });
-    fs_call!(module, "access", "access", |path: String, mode: f64| -> () { sys::access(&path, mode as i32) });
-    fs_call!(module, "rename", "rename", |from: String, to: String| -> () { std::fs::rename(&from, &to) });
+    fs_call!(module, "statfs", "statfs", |path: String| -> Typed<f64> { sys::statfs(&path).map(|s| Typed(s.to_vec())) }, |cx| check(cx, Scope::FileSystemRead, path));
+    fs_call!(module, "access", "access", |path: String, mode: f64| -> () { sys::access(&path, mode as i32) }, |cx| check(cx, Scope::FileSystemRead, path));
+    fs_call!(module, "rename", "rename", |from: String, to: String| -> () { std::fs::rename(&from, &to) }, |cx| check_move(cx, from, to));
     fs_call!(module, "ftruncate", "ftruncate", |fd: f64, length: f64| -> () { sys::ftruncate(fd as i32, length as i64) });
-    fs_call!(module, "rmdir", "rmdir", |path: String| -> () { std::fs::remove_dir(&path) });
-    fs_call!(module, "unlink", "unlink", |path: String| -> () { std::fs::remove_file(&path) });
-    fs_call!(module, "fsync", "fsync", |fd: f64| -> () { sys::fsync(fd as i32) });
-    fs_call!(module, "fdatasync", "fdatasync", |fd: f64| -> () { sys::fdatasync(fd as i32) });
+    fs_call!(module, "rmdir", "rmdir", |path: String| -> () { std::fs::remove_dir(&path) }, |cx| check(cx, Scope::FileSystemWrite, path));
+    fs_call!(module, "unlink", "unlink", |path: String| -> () { std::fs::remove_file(&path) }, |cx| check(cx, Scope::FileSystemWrite, path));
+    fs_call!(module, "fsync", "fsync", |fd: f64| -> () { sys::fsync(fd as i32) }, |cx| check_off(cx, "fsync"));
+    fs_call!(module, "fdatasync", "fdatasync", |fd: f64| -> () { sys::fdatasync(fd as i32) }, |cx| check_off(cx, "fdatasync"));
     fs_call!(module, "mkdir", "mkdir", |path: String, mode: f64, recursive: bool| -> Option<String> {
         mkdir(&path, mode as u32, recursive)
-    });
-    dir_call!(module, "dirOpen", "opendir", |path: String| -> f64 { open_dir(&path) });
+    }, |cx| check(cx, Scope::FileSystemWrite, path));
+    dir_call!(module, "dirOpen", "opendir", |path: String| -> f64 { open_dir(&path) }, |cx| check(cx, Scope::FileSystemRead, path));
     dir_call!(module, "dirRead", "scandir", |id: f64, count: f64| -> (Vec<String>, Vec<f64>) { read_dir_batch(id, count) });
     dir_call!(module, "dirClose", "closedir", |id: f64| -> () { close_dir(id) });
-    fs_call!(module, "readdir", "scandir", |path: String| -> (Vec<String>, Vec<f64>) { readdir(&path) });
+    fs_call!(module, "readdir", "scandir", |path: String| -> (Vec<String>, Vec<f64>) { readdir(&path) }, |cx| check(cx, Scope::FileSystemRead, path));
     fs_call!(module, "readlink", "readlink", |path: String| -> String {
         std::fs::read_link(&path).map(|target| target.display().to_string())
-    });
-    fs_call!(module, "symlink", "symlink", |target: String, path: String| -> () { symlink(&target, &path) });
-    fs_call!(module, "link", "link", |existing: String, path: String| -> () { std::fs::hard_link(&existing, &path) });
-    fs_call!(module, "chmod", "chmod", |path: String, mode: f64| -> () { chmod(&path, mode as u32) });
-    fs_call!(module, "fchmod", "fchmod", |fd: f64, mode: f64| -> () { sys::fchmod(fd as i32, mode as u32) });
-    fs_call!(module, "chown", "chown", |path: String, uid: f64, gid: f64| -> () { sys::chown(&path, uid as i64 as u32, gid as i64 as u32) });
-    fs_call!(module, "fchown", "fchown", |fd: f64, uid: f64, gid: f64| -> () { sys::fchown(fd as i32, uid as i64 as u32, gid as i64 as u32) });
-    fs_call!(module, "lchown", "lchown", |path: String, uid: f64, gid: f64| -> () { sys::lchown(&path, uid as i64 as u32, gid as i64 as u32) });
-    fs_call!(module, "utimes", "utime", |path: String, atime: f64, mtime: f64| -> () { sys::utimes(&path, atime, mtime, true) });
-    fs_call!(module, "futimes", "futime", |fd: f64, atime: f64, mtime: f64| -> () { sys::futimes(fd as i32, atime, mtime) });
-    fs_call!(module, "lutimes", "lutime", |path: String, atime: f64, mtime: f64| -> () { sys::utimes(&path, atime, mtime, false) });
+    }, |cx| check(cx, Scope::FileSystemRead, path));
+    fs_call!(module, "symlink", "symlink", |target: String, path: String| -> () { symlink(&target, &path) }, |cx| check_move(cx, target, path));
+    fs_call!(module, "link", "link", |existing: String, path: String| -> () { std::fs::hard_link(&existing, &path) }, |cx| check_move(cx, existing, path));
+    fs_call!(module, "chmod", "chmod", |path: String, mode: f64| -> () { chmod(&path, mode as u32) }, |cx| check(cx, Scope::FileSystemWrite, path));
+    fs_call!(module, "fchmod", "fchmod", |fd: f64, mode: f64| -> () { sys::fchmod(fd as i32, mode as u32) }, |cx| check_off(cx, "fchmod"));
+    fs_call!(module, "chown", "chown", |path: String, uid: f64, gid: f64| -> () { sys::chown(&path, uid as i64 as u32, gid as i64 as u32) }, |cx| check(cx, Scope::FileSystemWrite, path));
+    fs_call!(module, "fchown", "fchown", |fd: f64, uid: f64, gid: f64| -> () { sys::fchown(fd as i32, uid as i64 as u32, gid as i64 as u32) }, |cx| check_off(cx, "fchown"));
+    fs_call!(module, "lchown", "lchown", |path: String, uid: f64, gid: f64| -> () { sys::lchown(&path, uid as i64 as u32, gid as i64 as u32) }, |cx| check(cx, Scope::FileSystemWrite, path));
+    fs_call!(module, "utimes", "utime", |path: String, atime: f64, mtime: f64| -> () { sys::utimes(&path, atime, mtime, true) }, |cx| check(cx, Scope::FileSystemWrite, path));
+    fs_call!(module, "futimes", "futime", |fd: f64, atime: f64, mtime: f64| -> () { sys::futimes(fd as i32, atime, mtime) }, |cx| check_off(cx, "futimes"));
+    fs_call!(module, "lutimes", "lutime", |path: String, atime: f64, mtime: f64| -> () { sys::utimes(&path, atime, mtime, false) }, |cx| check(cx, Scope::FileSystemWrite, path));
     fs_call!(module, "realpath", "realpath", |path: String| -> String {
         std::fs::canonicalize(&path).map(|real| real.display().to_string())
-    });
-    fs_call!(module, "mkdtemp", "mkdtemp", |prefix: String| -> String { sys::mkdtemp(&prefix) });
-    fs_call!(module, "copyFile", "copyfile", |src: String, dest: String, mode: f64| -> () { copy_file(&src, &dest, mode as i32) });
-    fs_call!(module, "readFile", "open", |path: String, flags: f64| -> Typed<u8> { read_file(&path, flags as i32).map(Typed) });
+    }, |cx| check(cx, Scope::FileSystemRead, path));
+    fs_call!(module, "mkdtemp", "mkdtemp", |prefix: String| -> String { sys::mkdtemp(&prefix) }, |cx| check_temporary(cx, prefix));
+    fs_call!(module, "copyFile", "copyfile", |src: String, dest: String, mode: f64| -> () { copy_file(&src, &dest, mode as i32) }, |cx| check_copy(cx, src, dest));
+    fs_call!(module, "readFile", "open", |path: String, flags: f64| -> Typed<u8> { read_file(&path, flags as i32).map(Typed) }, |cx| check_open(cx, path, *flags as i32));
     fs_call!(module, "readFileFd", "read", |fd: f64| -> Typed<u8> { sys::read_to_end(fd as i32).map(Typed) });
     module.function("readFileUtf8", |cx: &mut Cx, path: String, flags: f64, ctx: Object| -> Result<Option<String>, Throw> {
+        let ctx = keeping(cx, ctx, |cx| check_open(cx, &path, flags as i32))?;
         let fd = match sys::open(&path, flags as i32, 0o666) {
             Ok(fd) => fd,
             Err(error) => return checked(cx, ctx, Err(error), "open"),
@@ -397,6 +428,7 @@ fn register(registry: &mut Registry) -> Result<(), vela_host::RegistrationError>
     });
     // Node names the call that failed, which decides whether the error has the path.
     module.function("writeFileUtf8", |cx: &mut Cx, path: String, data: String, flags: f64, mode: f64, ctx: Object| -> Result<Option<()>, Throw> {
+        let ctx = keeping(cx, ctx, |cx| check_open(cx, &path, flags as i32))?;
         let fd = match sys::open(&path, flags as i32, mode as u32) {
             Ok(fd) => fd,
             Err(error) => return checked(cx, ctx, Err(error), "open"),
@@ -407,18 +439,23 @@ fn register(registry: &mut Registry) -> Result<(), vela_host::RegistrationError>
     })?;
     fs_call!(module, "writeFile", "open", |path: String, data: Typed<u8>, flags: f64, mode: f64| -> () {
         write_file(&path, &data, flags as i32, mode as u32)
-    });
+    }, |cx| check_open(cx, path, *flags as i32));
     fs_call!(module, "writeFileUtf8Fd", "write", |fd: f64, data: String| -> () { write_all(fd as i32, data.as_bytes()) });
-    module.function("existsSync", |_: &mut Cx, path: String| -> bool { sys::access(&path, 0).is_ok() })?;
+    module.function("existsSync", |cx: &mut Cx, path: String| -> Result<bool, Throw> {
+        check(cx, Scope::FileSystemRead, &path)?;
+        Ok(sys::access(&path, 0).is_ok())
+    })?;
+    // Node asks for nothing here either: the loader finds what it may not read.
     module.function("internalModuleStat", |_: &mut Cx, path: String| -> f64 { internal_module_stat(&path) })?;
     // Node's RmSync: `-1` when the path is a directory and `recursive` is not set (the
     // port throws ERR_FS_EISDIR), the errno it ended with, or 0.
-    module.function("rmSync", |_: &mut Cx, path: String, retries: f64, recursive: bool, delay: f64| -> f64 {
-        match rm(&path, retries as i32, recursive, delay as i32) {
+    module.function("rmSync", |cx: &mut Cx, path: String, retries: f64, recursive: bool, delay: f64| -> Result<f64, Throw> {
+        check(cx, Scope::FileSystemWrite, &path)?;
+        Ok(match rm(&path, retries as i32, recursive, delay as i32) {
             Ok(()) => 0.0,
             Err(RmError::IsDir) => -1.0,
             Err(RmError::Errno(errno)) => f64::from(errno),
-        }
+        })
     })?;
     Ok(())
 }

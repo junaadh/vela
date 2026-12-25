@@ -14,6 +14,7 @@ import {
   sockname,
   typeOfService,
 } from 'vela:node/net';
+import { refusal, type Refusal } from 'vela:node/refusal';
 
 const { owner_symbol } = symbols;
 
@@ -60,11 +61,17 @@ class TCP extends LibuvStreamWrap {
     return listen(LibuvStreamWrap.idOf(this), backlog);
   }
 
-  connect(req: TCPConnectWrap, address: string, port: number): number {
-    return LibuvStreamWrap.connecting(this, req, 'TCPCONNECTWRAP', connect(LibuvStreamWrap.idOf(this), address, port));
+  connect(req: TCPConnectWrap, address: string, port: number): number | Refusal {
+    let begun: number;
+    try {
+      begun = connect(LibuvStreamWrap.idOf(this), address, port);
+    } catch (error) {
+      return refusal(error);
+    }
+    return LibuvStreamWrap.connecting(this, req, 'TCPCONNECTWRAP', begun);
   }
 
-  connect6(req: TCPConnectWrap, address: string, port: number): number {
+  connect6(req: TCPConnectWrap, address: string, port: number): number | Refusal {
     return this.connect(req, address, port);
   }
 

@@ -4,6 +4,7 @@
 //! side takes what happened with `nextEvent`, one thing for each callback Node makes.
 
 use crate::handles::Handles;
+use crate::permission::{Scope, check, check_adopt};
 use crate::{EINVAL, process_wrap, uv_error};
 use rustix::io::Errno;
 use rustix::net::{
@@ -830,8 +831,9 @@ fn register(module: &mut Module<'_>) -> Result<(), RegistrationError> {
         NET.with_borrow_mut(|net| f64::from(net.streams.insert(Stream { is, ..Stream::default() })))
     })?;
     // `uv_tcp_open` and `uv_pipe_open`.
-    module.function("adopt", |_: &mut Cx, id: f64, fd: f64| -> f64 {
-        call(id, |stream| {
+    module.function("adopt", |cx: &mut Cx, id: f64, fd: f64| -> Result<f64, Throw> {
+        check_adopt(cx, fd as i32)?;
+        Ok(call(id, |stream| {
             // It may be its own: a pipe that was bound.
             if stream.fd.as_ref().is_none_or(|own| own.as_raw_fd() != fd as i32) {
                 stream.fd = Some(socket::adopt(fd as i32).map_err(|error| io_code(&error))?);
@@ -839,25 +841,32 @@ fn register(module: &mut Module<'_>) -> Result<(), RegistrationError> {
             rustix::io::ioctl_fionbio(stream.fd()?, true).map_err(code)?;
             stream.set(READABLE | WRITABLE, true);
             Ok(())
-        })
+        }))
     })?;
-    module.function("bind", |_: &mut Cx, id: f64, host: String, port: f64, flags: f64| -> f64 {
-        call(id, |stream| stream.bind(address(&host, port)?, flags as u32))
+    module.function("bind", |cx: &mut Cx, id: f64, host: String, port: f64, flags: f64| -> Result<f64, Throw> {
+        check(cx, Scope::Net, "")?;
+        Ok(call(id, |stream| stream.bind(address(&host, port)?, flags as u32)))
     })?;
-    module.function("bindPath", |_: &mut Cx, id: f64, path: String| -> f64 { call(id, |stream| stream.bind_path(path)) })?;
-    module.function("listen", |_: &mut Cx, id: f64, backlog: f64| -> f64 {
+    module.function("bindPath", |cx: &mut Cx, id: f64, path: String| -> Result<f64, Throw> {
+        check(cx, Scope::Net, &path)?;
+        Ok(call(id, |stream| stream.bind_path(path)))
+    })?;
+    module.function("listen", |cx: &mut Cx, id: f64, backlog: f64| -> Result<f64, Throw> {
+        check(cx, Scope::Net, "")?;
         NET.with_borrow_mut(|net| {
             if net.spare.is_none() {
                 net.spare = open_spare();
             }
         });
-        call(id, |stream| stream.listen(backlog as i32))
+        Ok(call(id, |stream| stream.listen(backlog as i32)))
     })?;
-    module.function("connect", |_: &mut Cx, id: f64, host: String, port: f64| -> f64 {
-        call_and_feed(id, |stream| stream.connect(address(&host, port)?))
+    module.function("connect", |cx: &mut Cx, id: f64, host: String, port: f64| -> Result<f64, Throw> {
+        check(cx, Scope::Net, &host)?;
+        Ok(call_and_feed(id, |stream| stream.connect(address(&host, port)?)))
     })?;
-    module.function("connectPath", |_: &mut Cx, id: f64, path: String| -> f64 {
-        call_and_feed(id, |stream| stream.connect_path(&path))
+    module.function("connectPath", |cx: &mut Cx, id: f64, path: String| -> Result<f64, Throw> {
+        check(cx, Scope::Net, &path)?;
+        Ok(call_and_feed(id, |stream| stream.connect_path(&path)))
     })?;
     module.function("readStart", |_: &mut Cx, id: f64, into_memory: bool| -> f64 {
         call(id, |stream| {
@@ -1004,15 +1013,16 @@ fn register(module: &mut Module<'_>) -> Result<(), RegistrationError> {
         if failed == 0.0 { value } else { failed }
     })?;
     // Who may use a pipe's file: 1 to read, 2 to write.
-    module.function("setMode", |_: &mut Cx, id: f64, mode: f64| -> f64 {
-        call(id, |stream| {
+    module.function("setMode", |cx: &mut Cx, id: f64, mode: f64| -> Result<f64, Throw> {
+        check(cx, Scope::Net, "")?;
+        Ok(call(id, |stream| {
             use std::os::unix::fs::PermissionsExt;
             let path = stream.path.as_ref().ok_or(uv_error(libc::EBADF).0)?;
             let mut permissions = std::fs::metadata(path).map_err(|error| io_code(&error))?.permissions();
             let given = if mode as u32 & 1 != 0 { 0o444 } else { 0 } | if mode as u32 & 2 != 0 { 0o222 } else { 0 };
             permissions.set_mode(permissions.mode() | given);
             std::fs::set_permissions(path, permissions).map_err(|error| io_code(&error))
-        })
+        }))
     })?;
     // Bytes the kernel holds for it. The HTTP agent looks before it uses a socket again, also
     // while the loop is blocked.

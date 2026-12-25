@@ -29,6 +29,7 @@ pub mod loop_delay;
 pub mod net;
 mod path;
 mod performance;
+pub mod permission;
 mod pkcs12;
 mod process_wrap;
 mod signal;
@@ -46,6 +47,7 @@ mod zlib;
 
 pub use performance::{Milestone, reached};
 pub use process_wrap::send_signal;
+use permission::{Scope, check};
 pub use worker::{take_start, told, with_start};
 use std::io::Write;
 use std::sync::OnceLock;
@@ -319,11 +321,12 @@ pub fn install(registry: &mut Registry) {
         })
         .and_then(|module| {
             // Node's process_methods.chdir: 0, or libuv's (negative) error number.
-            module.function("chdir", |_: &mut Cx, directory: String| -> f64 {
-                match std::env::set_current_dir(&directory) {
+            module.function("chdir", |cx: &mut Cx, directory: String| -> Result<f64, Throw> {
+                check(cx, Scope::FileSystemRead, &directory)?;
+                Ok(match std::env::set_current_dir(&directory) {
                     Ok(()) => 0.0,
                     Err(error) => f64::from(-error.raw_os_error().unwrap_or(22)),
-                }
+                })
             })
         })
         .and_then(|module| {
@@ -356,15 +359,16 @@ pub fn install(registry: &mut Registry) {
         })
         .and_then(|module| {
             // Replaces the program, so that only a failure returns: its errno and text.
-            module.function("execve", |_: &mut Cx, path: String, args: Vec<String>, env: Vec<String>| -> (f64, String) {
+            module.function("execve", |cx: &mut Cx, path: String, args: Vec<String>, env: Vec<String>| -> Result<(f64, String), Throw> {
                 use std::os::unix::process::CommandExt as _;
+                check(cx, Scope::ChildProcess, &path)?;
                 // `execve` does not search `PATH`.
                 let mut command = std::process::Command::new(if path.contains('/') { path } else { format!("./{path}") });
                 if let Some((first, rest)) = args.split_first() {
                     command.arg0(first).args(rest);
                 }
                 command.env_clear().envs(env.chunks_exact(2).map(|pair| (&pair[0], &pair[1])));
-                system_error(Err(command.exec()))
+                Ok(system_error(Err(command.exec())))
             })
         })
         .and_then(|module| {
@@ -569,6 +573,12 @@ pub fn install(registry: &mut Registry) {
             })
         })
         .and_then(|module| module.function("unwatchLoop", |_: &mut Cx, id: u32| worker::unwatch_loop(id)))
+        .and_then(|module| {
+            // Vela's own file, so whatever the program may write.
+            module.function("removeLoopFile", |_: &mut Cx, path: String| {
+                let _ = std::fs::remove_file(path);
+            })
+        })
         .and_then(|module| module.function("execPath", |_: &mut Cx| -> String { exec_path() }))
         .and_then(|module| module.function("velaVersion", |_: &mut Cx| -> String { env!("CARGO_PKG_VERSION").to_string() }))
         .and_then(|module| module.function("pid", |_: &mut Cx| -> f64 { f64::from(std::process::id()) }))
@@ -673,6 +683,9 @@ pub fn install(registry: &mut Registry) {
             if let Some(text) = path.to_str().and_then(|path| vela_vm::eval_source_line(path, line_no)) {
                 return Some(text);
             }
+            if !permission::may_load(&path) {
+                return None;
+            }
             let text = std::fs::read_to_string(path).ok()?;
             text.lines().nth(line_no.checked_sub(1)?).map(str::to_string)
         })
@@ -680,6 +693,7 @@ pub fn install(registry: &mut Registry) {
     install_os(registry);
     buffer::install(registry);
     path::install(registry);
+    permission::install(registry);
     process_wrap::install(registry);
     crypto::install(registry);
     encoding::install(registry);

@@ -5,6 +5,7 @@ import { symbols } from 'node:internal/async_hooks';
 import { ConnectWrap, kIpcPipe, kPipe, LibuvStreamWrap } from 'vela:node/stream_wrap';
 import { TCP, constants as tcpConstants } from 'vela:node/tcp_wrap';
 import { bindPath, connectPath, listen, setMode } from 'vela:node/net';
+import { refusal, type Refusal } from 'vela:node/refusal';
 
 const { owner_symbol } = symbols;
 
@@ -49,8 +50,14 @@ class Pipe extends LibuvStreamWrap {
     return listen(LibuvStreamWrap.idOf(this), backlog);
   }
 
-  connect(req: PipeConnectWrap, path: string): number {
-    return LibuvStreamWrap.connecting(this, req, 'PIPECONNECTWRAP', connectPath(LibuvStreamWrap.idOf(this), path));
+  connect(req: PipeConnectWrap, path: string): number | Refusal {
+    let begun: number;
+    try {
+      begun = connectPath(LibuvStreamWrap.idOf(this), path);
+    } catch (error) {
+      return refusal(error);
+    }
+    return LibuvStreamWrap.connecting(this, req, 'PIPECONNECTWRAP', begun);
   }
 
   fchmod(mode: number): number {

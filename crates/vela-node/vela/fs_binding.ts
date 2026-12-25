@@ -21,6 +21,7 @@ import { isArrayBufferView, isUint8Array } from 'node:internal/util/types';
 import { validateInt32 } from 'node:internal/validators';
 import { kDeserialize, kDiscard, kReceiver, kTransfer, kTransferList, type Transferred } from 'node:internal/worker/js_transferable';
 import * as host from 'vela:node/fs';
+import { refusal } from 'vela:node/refusal';
 
 const {
   ArrayPrototypePush,
@@ -36,6 +37,7 @@ const {
   ObjectSetPrototypeOf,
   Promise,
   PromisePrototypeThen,
+  PromiseReject,
   Symbol,
   TypeError,
   TypedArrayPrototypeSet,
@@ -95,6 +97,8 @@ interface Site {
   syscall: string;
   path?: PathArg;
   dest?: PathArg;
+  /** Whether a request the permission model refuses throws, as some of Node's do, and is not told. */
+  throws?: boolean;
 }
 
 /**
@@ -153,25 +157,44 @@ function call<H, T>(req: Req<T>, site: Site,
     return map(value as H);
   }
   if (req instanceof UsePromises) {
-    return PromisePrototypeThen(later(), ({ 0: errno, 1: value }) => {
+    let started: Promise<host.Outcome<H>>;
+    try {
+      started = later();
+    } catch (error) {
+      return PromiseReject(refusal(error));
+    }
+    return PromisePrototypeThen(started, ({ 0: errno, 1: value }) => {
       if (errno !== 0) throw uvError(errno, site);
       return map(value as H);
     });
   }
-  runAsRequest(req, later, ({ 0: errno, 1: value }) => complete(req, site, errno, value, map));
+  runAsRequest(req, later, ({ 0: errno, 1: value }) => complete(req, site, errno, value, map),
+               (error) => {
+                 if (site.throws) throw error;
+                 FunctionPrototypeCall(req.oncomplete, req, error);
+               });
 }
 
 /**
  * Starts a call on the pool. `finish` runs as Node's FSReqCallback calls back: from the loop, as
  * the FSREQCALLBACK async_hooks see in `req`, so that what it throws is an uncaught exception.
- * Inside the promise reaction it would only reject a promise nobody holds.
+ * Inside the promise reaction it would only reject a promise nobody holds. `refused` is told of the
+ * permission model's refusal before this returns, as in Node.
  */
-function runAsRequest<O>(req: object, start: () => Promise<O>, finish: (outcome: O) => void): void {
+function runAsRequest<O>(req: object, start: () => Promise<O>, finish: (outcome: O) => void,
+                         refused: (error: Error) => void): void {
   const made = newNativeResource(req, 'FSREQCALLBACK');
   // Node's requests wait on no promise.
   hidePromises(true);
+  let refusedWith: Error | undefined;
   try {
-    PromisePrototypeThen(start(), (outcome) => setCompleted(() => {
+    let started: Promise<O>;
+    try {
+      started = start();
+    } catch (error) {
+      refusedWith = refusal(error);
+    }
+    if (refusedWith === undefined) PromisePrototypeThen(started!, (outcome) => setCompleted(() => {
       enterNativeScope(made, req);
       let failed = true;
       try {
@@ -185,6 +208,10 @@ function runAsRequest<O>(req: object, start: () => Promise<O>, finish: (outcome:
     }));
   } finally {
     hidePromises(false);
+  }
+  if (refusedWith !== undefined) {
+    destroyNativeResource(made);
+    refused(refusedWith);
   }
 }
 
@@ -461,7 +488,7 @@ export function rmdir(path: PathArg, req: FSReqCallback<void>): void;
 export function rmdir(path: PathArg, req: UsePromises): Promise<void>;
 export function rmdir(path: PathArg, req?: Req<void>) {
   const p = pathString(path);
-  return call(req, { syscall: 'rmdir', path }, (ctx) => host.rmdir(p, ctx), () => host.rmdirAsync(p), nothing);
+  return call(req, { syscall: 'rmdir', path, throws: true }, (ctx) => host.rmdir(p, ctx), () => host.rmdirAsync(p), nothing);
 }
 
 export function unlink(path: PathArg): void;
@@ -496,7 +523,7 @@ export function mkdir(path: PathArg, mode: number, recursive: boolean,
                       req: UsePromises): Promise<string | undefined>;
 export function mkdir(path: PathArg, mode: number, recursive: boolean, req?: Req<string | undefined>) {
   const p = pathString(path);
-  return call(req, { syscall: 'mkdir', path },
+  return call(req, { syscall: 'mkdir', path, throws: true },
               (ctx) => host.mkdir(p, mode, recursive, ctx), () => host.mkdirAsync(p, mode, recursive),
               (first: string | undefined) => first);
 }
@@ -652,7 +679,7 @@ export function readlink(path: PathArg, encoding: Encoding, req: FSReqCallback<s
 export function readlink(path: PathArg, encoding: Encoding, req: UsePromises): Promise<string | Buffer>;
 export function readlink(path: PathArg, encoding: Encoding, req?: Req<string | Buffer>) {
   const p = pathString(path);
-  return call(req, { syscall: 'readlink', path },
+  return call(req, { syscall: 'readlink', path, throws: true },
               (ctx) => host.readlink(p, ctx), () => host.readlinkAsync(p), (target: string) => encoded(target, encoding));
 }
 
@@ -664,7 +691,7 @@ export function symlink(target: PathArg, path: PathArg, flags: number, req?: Req
   void flags; // UV_FS_SYMLINK_DIR and _JUNCTION only matter on Windows.
   const t = pathString(target);
   const p = pathString(path);
-  return call(req, { syscall: 'symlink', path: target, dest: path },
+  return call(req, { syscall: 'symlink', path: target, dest: path, throws: true },
               (ctx) => host.symlink(t, p, ctx), () => host.symlinkAsync(t, p), nothing);
 }
 
@@ -683,7 +710,7 @@ export function chmod(path: PathArg, mode: number, req: FSReqCallback<void>): vo
 export function chmod(path: PathArg, mode: number, req: UsePromises): Promise<void>;
 export function chmod(path: PathArg, mode: number, req?: Req<void>) {
   const p = pathString(path);
-  return call(req, { syscall: 'chmod', path }, (ctx) => host.chmod(p, mode, ctx), () => host.chmodAsync(p, mode), nothing);
+  return call(req, { syscall: 'chmod', path, throws: true }, (ctx) => host.chmod(p, mode, ctx), () => host.chmodAsync(p, mode), nothing);
 }
 
 export function fchmod(fd: number, mode: number): void;
@@ -726,7 +753,7 @@ export function utimes(path: PathArg, atime: number, mtime: number, req: FSReqCa
 export function utimes(path: PathArg, atime: number, mtime: number, req: UsePromises): Promise<void>;
 export function utimes(path: PathArg, atime: number, mtime: number, req?: Req<void>) {
   const p = pathString(path);
-  return call(req, { syscall: 'utime', path },
+  return call(req, { syscall: 'utime', path, throws: true },
               (ctx) => host.utimes(p, atime, mtime, ctx), () => host.utimesAsync(p, atime, mtime), nothing);
 }
 
@@ -744,7 +771,7 @@ export function lutimes(path: PathArg, atime: number, mtime: number, req: FSReqC
 export function lutimes(path: PathArg, atime: number, mtime: number, req: UsePromises): Promise<void>;
 export function lutimes(path: PathArg, atime: number, mtime: number, req?: Req<void>) {
   const p = pathString(path);
-  return call(req, { syscall: 'lutime', path },
+  return call(req, { syscall: 'lutime', path, throws: true },
               (ctx) => host.lutimes(p, atime, mtime, ctx), () => host.lutimesAsync(p, atime, mtime), nothing);
 }
 
@@ -892,7 +919,7 @@ export class CpDirJob {
       else if (kind === CpFailure.Fifo) this.ondone(null, 'fifo', outcome[4]);
       else if (kind === CpFailure.Unknown) this.ondone(null, 'unknown', outcome[4]);
       else this.ondone(cpError(outcome));
-    });
+    }, (error) => this.ondone(error));
   }
 }
 
@@ -919,7 +946,7 @@ export class ReadFileJob<C = unknown> {
   }
 
   /**
-   * Starts the job: `undefined` (the permission model's refusal is never given). As
+   * Starts the job: `undefined` (the permission model's refusal goes to `ondone`). As
    * Node's DoThreadPoolWork: open and fstat; a file larger than the limit comes back as
    * its open fd and size; else it is read to its size (to EOF when its size is unknown,
    * as 0 is) and closed. Vela: each step is a call of its own on the pool.
@@ -1033,7 +1060,8 @@ export class WriteFileJob {
     void path;
     const site: Site = { syscall: 'open', path: this.#path };
     runAsRequest(this, () => host.writeFileAsync(pathString(this.#path), this.#data, this.#flags, this.#mode),
-                 ({ 0: errno }) => this.ondone(errno === 0 ? null : uvError(errno, site)));
+                 ({ 0: errno }) => this.ondone(errno === 0 ? null : uvError(errno, site)),
+                 (error) => this.ondone(error));
     return undefined;
   }
 }

@@ -510,7 +510,7 @@ struct Manifest {
 /// The `package.json` in `dir`, if there is one.
 fn manifest(dir: &Path) -> Result<Option<Manifest>, Problem> {
     let path = dir.join("package.json");
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let Ok(text) = crate::files::read_to_string(&path) else {
         return Ok(None);
     };
     let json = modules::json_value(&text)

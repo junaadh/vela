@@ -26,6 +26,7 @@ import {
   type WriteWrap,
 } from 'vela:node/stream_wrap';
 import type { TCP, TCPConnectWrap } from 'vela:node/tcp_wrap';
+import type { Refusal } from 'vela:node/refusal';
 import {
   approve,
   closeNotify,
@@ -942,12 +943,12 @@ class TLSWrap extends StreamBase {
     return this._parent.hasPendingRead?.() ?? false;
   }
 
-  connect(req: TCPConnectWrap | PipeConnectWrap, address: string, port: number): number {
+  connect(req: TCPConnectWrap | PipeConnectWrap, address: string, port: number): number | Refusal {
     const parent = this._parent as object as TCP | Pipe;
     return typeof parent.connect !== 'function' ? UV_EBADF : ReflectApply(parent.connect, parent, [req, address, port]);
   }
 
-  connect6(req: TCPConnectWrap, address: string, port: number): number {
+  connect6(req: TCPConnectWrap, address: string, port: number): number | Refusal {
     return this.connect(req, address, port);
   }
 

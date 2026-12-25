@@ -191,7 +191,7 @@ impl Sources {
             options.sort_unstable();
             options.hash(&mut hasher);
         }
-        modules::declaration_file(path).and_then(|types| std::fs::read(types).ok()).hash(&mut hasher);
+        modules::declaration_file(path).and_then(|types| crate::files::read(&types).ok()).hash(&mut hasher);
         hasher.finish()
     }
 
@@ -209,7 +209,7 @@ impl Sources {
             }
             visited.push(here.to_owned());
             let path = here.join("tsconfig.json");
-            if path.is_file() {
+            if path.is_file() && crate::files::may_read(&path) {
                 found = self.load(path, None);
                 break;
             }
@@ -325,7 +325,7 @@ impl Sources {
         if let Some(watch) = self.watch {
             watch(&path);
         }
-        let text = match std::fs::read_to_string(&path) {
+        let text = match crate::files::read_to_string(&path) {
             Ok(text) => text,
             Err(error) => {
                 let span = via.unwrap_or_else(|| {

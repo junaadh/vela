@@ -21,6 +21,7 @@ import { setHost as setLoaderHost } from 'node:internal/modules/cjs/loader';
 import { emitWarning, onWarning } from 'node:internal/process/warning';
 import { parseFileMode, validateInteger, validateString } from 'node:internal/validators';
 import { markBootstrapComplete } from 'vela:node/performance';
+import { enabled as permissionEnabled } from 'vela:node/permission';
 import { load as hostLoadAddon, setLibrary, version as napiVersion } from 'vela:addons';
 import {
   cacheKey,
@@ -78,6 +79,7 @@ const {
   ObjectFreeze,
   ObjectSetPrototypeOf,
   ReflectApply,
+  StringPrototypeIncludes,
   SymbolFor,
   SymbolToStringTag,
   TypeError,
@@ -1273,11 +1275,79 @@ if (typeof process._eval === 'string') {
   }
 }
 
+// Node's process/pre_execution.js `initializePermission`.
+function initializePermission(): void {
+  if (permissionEnabled()) {
+    defineValue('binding', function binding(_module: unknown): never {
+      const { codes } = require('node:internal/errors') as typeof import('node:internal/errors');
+      throw new codes.ERR_ACCESS_DENIED('process.binding');
+    });
+    // Guarantee path module isn't monkey-patched to bypass permission model
+    ObjectFreeze((require('node:path') as typeof import('node:path')).default);
+    const { has, drop } = (require('node:internal/process/permission') as typeof import('node:internal/process/permission')).default;
+    // Vela: no --allow-ffi (PERM0003), as in a Node built without it.
+    const warnFlags = [
+      ['--allow-addons', 'PERM0001'],
+      ['--allow-child-process', 'PERM0002'],
+      ['--allow-inspector', 'PERM0004'],
+      ['--allow-wasi', 'PERM0005'],
+      ['--allow-worker', 'PERM0006'],
+      ['--allow-openssl-store', 'PERM0007'],
+    ];
+    for (let i = 0; i < warnFlags.length; i++) {
+      const { 0: flag, 1: code } = warnFlags[i];
+      if (getOptionValue(flag)) {
+        process.emitWarning(
+          `The flag ${flag} must be used with extreme caution. ` +
+          'It could invalidate the permission model.', 'SecurityWarning', code);
+      }
+    }
+    const warnCommaFlags = ['--allow-fs-read', '--allow-fs-write'];
+    for (let i = 0; i < warnCommaFlags.length; i++) {
+      const flag = warnCommaFlags[i];
+      const value = getOptionValue(flag) as string[];
+      if (value.length === 1 && StringPrototypeIncludes(value[0], ',')) {
+        process.emitWarning(
+          `The ${flag} CLI flag has changed. ` +
+          'Passing a comma-separated list of paths is no longer valid. ' +
+          'Documentation can be found at ' +
+          'https://nodejs.org/api/permissions.html#file-system-permissions',
+          'Warning',
+        );
+      }
+    }
+    if (getOptionValue('--allow-net')) {
+      process.emitWarning('The flag --allow-net is under experimental phase.', 'ExperimentalWarning');
+    }
+
+    ObjectDefineProperty(process, 'permission', {
+      __proto__: null,
+      enumerable: true,
+      configurable: false,
+      value: { has, drop },
+    } as PropertyDescriptor);
+    return;
+  }
+  // Those of `availableFlags`.
+  const flags = [
+    '--allow-fs-read', '--allow-fs-write', '--allow-fs-vfs', '--allow-addons', '--allow-child-process', '--allow-net',
+    '--allow-inspector', '--allow-wasi', '--allow-worker', '--allow-openssl-store',
+  ];
+  for (let i = 0; i < flags.length; i++) {
+    const value = getOptionValue(flags[i]);
+    if (value === true || (typeof value === 'object' && value !== null && value.length > 0)) {
+      const { codes } = require('node:internal/errors') as typeof import('node:internal/errors');
+      throw new codes.ERR_MISSING_OPTION('--permission');
+    }
+  }
+}
+
 // Node's SelectLoadMode picks `internal/main/repl` for `-i` without a script; the CLI
 // says so with `--interactive`. It runs before the entry (the `-e` source, if any).
 // build.rs calls this last, after the built-in table `getBuiltinModule` reads.
 function startMain(): void {
   markBootstrapComplete();
+  initializePermission();
   reportDependencies?.();
   // The library's own matches do not show in `RegExp.$1`, `RegExp.lastMatch` and the rest.
   RegExp.prototype.exec.call(/(?:)/, '');

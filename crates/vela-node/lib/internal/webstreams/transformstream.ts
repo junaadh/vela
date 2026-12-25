@@ -245,7 +245,7 @@ class TransformStream {
     return [ this[kState].readable, this[kState].writable ];
   }
 
-  [kDeserialize]({ readable, writable }: { readable: ReadableStream; writable: WritableStream }): void {
+  [kDeserialize]({ readable, writable }: Pick<TransformStreamState, 'readable' | 'writable'>): void {
     this[kState].readable = readable;
     this[kState].writable = writable;
   }

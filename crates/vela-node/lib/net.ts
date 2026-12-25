@@ -60,6 +60,7 @@ import {
   type WriteCallback,
 } from 'vela:node/stream_wrap';
 import { TCP, TCPConnectWrap, constants as TCPConstants } from 'vela:node/tcp_wrap';
+import type { Refusal } from 'vela:node/refusal';
 import { Pipe, PipeConnectWrap, constants as PipeConstants } from 'vela:node/pipe_wrap';
 import { newAsyncId, defaultTriggerAsyncIdScope, symbols } from 'node:internal/async_hooks';
 import {
@@ -1695,7 +1696,7 @@ function internalConnect(
 
   // Vela: a TLS handle is not bound or connected here; what is, is one of these.
   const handle = self._handle as TCP;
-  let err: number;
+  let err: number | Refusal;
 
   if (localAddress || localPort) {
     if (addressType === 4) {
@@ -1805,7 +1806,7 @@ function internalConnectMultiple(context: ConnectContext, canceled?: boolean): v
   const { address, family: addressType } = context.addresses[current];
   const handle = self._handle as TCP;
   let localAddress: string | undefined;
-  let err: number;
+  let err: number | Refusal;
 
   if (localPort) {
     if (addressType === 4) {

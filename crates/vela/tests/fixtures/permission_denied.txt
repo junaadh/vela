@@ -1,0 +1,117 @@
+accessSync | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+appendFileSync | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+chmodSync | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+chownSync | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+copyFileSync | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+cpSync | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+lchownSync | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+linkSync | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+lstatSync | Error | EAD | Restricted | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+lutimesSync | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+mkdirSync | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+mkdtempSync | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NOXXXXXX | code,p,r | fs FileSystemWrite "NOXXXXXX" undefined
+openSync | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+opendirSync | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+readFileSync | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+readdirSync | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+readlinkSync | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+realpathSync | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | /vela-not-granted/x | code,p,r | fs FileSystemRead "/vela-not-granted/x" undefined
+renameSync | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+rmSync | Error | EAD | Restricted | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+rmdirSync | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+statSync | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+statfsSync | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+symlinkSync | Error | EAD | fs.symlink API requires full fs.read and fs.write permissions. |  |  | code,p,r | fs FileSystem "" undefined
+truncateSync | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+unlinkSync | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+utimesSync | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+writeFileSync | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+fchmodSync | Error | EAD | fchmod API is disabled when Permission Model is enabled. |  |  | code,p,r
+fchownSync | Error | EAD | fchown API is disabled when Permission Model is enabled. |  |  | code,p,r
+fdatasyncSync | Error | EAD | fdatasync API is disabled when Permission Model is enabled. |  |  | code,p,r
+fsyncSync | Error | EAD | fsync API is disabled when Permission Model is enabled. |  |  | code,p,r
+futimesSync | Error | EAD | futimes API is disabled when Permission Model is enabled. |  |  | code,p,r
+existsSync | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+watch | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+watchFile | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | /vela-not-granted/x | code,p,r | fs FileSystemRead "/vela-not-granted/x" undefined
+chdir | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | /vela-not-granted | code,p,r | fs FileSystemRead "/vela-not-granted" undefined
+require MODULE_NOT_FOUND
+binding | Error | EAD | process.binding |  |  | code,p,r
+dlopen | Error | ERR_DLOPEN_DISABLED | Cannot load native addon because loading addons is disabled. |  |  | code
+spawn | Error | EAD | Restricted. Use --allow-child-process | ChildProcess | ls | code,p,r | child ChildProcess "ls" undefined
+spawnSync | Error | EAD | Restricted. Use --allow-child-process | ChildProcess | ls | code,p,r | child ChildProcess "ls" undefined
+execSync | Error | EAD | Restricted. Use --allow-child-process | ChildProcess | /bin/sh | code,p,r | child ChildProcess "/bin/sh" undefined
+Worker | Error | EAD | Restricted. Use --allow-worker | WorkerThreads |  | code,p,r | worker WorkerThreads "" undefined
+listen | Error | EAD | Restricted. Use --allow-net | Net |  | code,p,r | net Net "" undefined
+listen on a path | Error | EAD | Restricted. Use --allow-net | Net | NO | code,p,r | net Net "NO" undefined
+path is frozen gave true
+permission gave [{"value":{},"writable":false,"enumerable":true,"configurable":false}]
+access at once | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+appendFile at once | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+chmod threw | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+chown at once | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+copyFile at once | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+cp later | Error | EAD | Restricted | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined | fs FileSystemRead "NOy" undefined
+lchown at once | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+link at once | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+lstat at once | Error | EAD | Restricted | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+lutimes threw | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+mkdir threw | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+mkdtemp at once | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NOXXXXXX | code,p,r | fs FileSystemWrite "NOXXXXXX" undefined
+open at once | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+opendir at once | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+readFile at once | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+readdir at once | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+readlink threw | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+realpath later | Error | EAD | Restricted | FileSystemRead | /vela-not-granted | code,p,r | fs FileSystemRead "/vela-not-granted" undefined
+rename at once | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+rm at once | Error | EAD | Restricted | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+rmdir threw | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+stat at once | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+statfs at once | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+symlink at once | Error | EAD | fs.symlink API requires full fs.read and fs.write permissions. |  |  | code,p,r | fs FileSystem "" undefined
+truncate at once | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+unlink at once | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+utimes threw | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+writeFile at once | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+fchmod at once | Error | EAD | fchmod API is disabled when Permission Model is enabled. |  |  | code,p,r
+fchown at once | Error | EAD | fchown API is disabled when Permission Model is enabled. |  |  | code,p,r
+fdatasync at once | Error | EAD | fdatasync API is disabled when Permission Model is enabled. |  |  | code,p,r
+fsync at once | Error | EAD | fsync API is disabled when Permission Model is enabled. |  |  | code,p,r
+futimes at once | Error | EAD | futimes API is disabled when Permission Model is enabled. |  |  | code,p,r
+promises.access | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+promises.appendFile | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+promises.chmod | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+promises.chown | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+promises.copyFile | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+promises.cp | Error | EAD | Restricted | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined | fs FileSystemRead "NOy" undefined
+promises.lchown | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+promises.link | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+promises.lstat | Error | EAD | Restricted | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+promises.lutimes | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+promises.mkdir | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+promises.mkdtemp | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NOXXXXXX | code,p,r | fs FileSystemWrite "NOXXXXXX" undefined
+promises.open | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+promises.opendir | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+promises.readFile | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+promises.readdir | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+promises.readlink | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+promises.realpath | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+promises.rename | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+promises.rm | Error | EAD | Restricted | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+promises.rmdir | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+promises.stat | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+promises.statfs | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+promises.symlink | Error | EAD | fs.symlink API requires full fs.read and fs.write permissions. |  |  | code,p,r | fs FileSystem "" undefined
+promises.truncate | Error | EAD | Restricted. Use --allow-fs-read | FileSystemRead | NO | code,p,r | fs FileSystemRead "NO" undefined
+promises.unlink | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+promises.utimes | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+promises.writeFile | Error | EAD | Restricted. Use --allow-fs-write | FileSystemWrite | NO | code,p,r | fs FileSystemWrite "NO" undefined
+import ERR_MODULE_NOT_FOUND
+connect | Error | EAD | connect EAD Restricted. Use --allow-net |  |  | errno,code,syscall,address,port | net Net "127.0.0.1" undefined
+connect to a path | Error | EAD | connect EAD Restricted. Use --allow-net |  |  | errno,code,syscall,address | net Net "NO" undefined
+dgram bind | Error | EAD | bind EAD Restricted. Use --allow-net |  |  | errno,code,syscall,address | net Net "127.0.0.1" undefined
+lookup | Error | EAD | getaddrinfo EAD localhost |  |  | errno,code,syscall,hostname | net Net "localhost" undefined
+resolve4 | Error | EAD | queryA EAD example.com |  |  | errno,code,syscall,hostname | net Net "example.com" undefined
+lookupService | Error | EAD | getnameinfo EAD |  |  | errno,code,syscall | net Net "127.0.0.1" undefined
+reverse | Error | EAD | getHostByAddr EAD 127.0.0.1 |  |  | errno,code,syscall,hostname | net Net "127.0.0.1" undefined

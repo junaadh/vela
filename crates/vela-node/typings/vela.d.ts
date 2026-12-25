@@ -78,6 +78,8 @@ declare module 'vela:node/process' {
   /** Milliseconds since the worker's loop started (-1: not yet), and those it slept. */
   export function watchedLoop(id: number): [number, number];
   export function unwatchLoop(id: number): void;
+  /** Removes the file `watchLoop` made, if it is there. */
+  export function removeLoopFile(path: string): void;
   /** `uv_getrusage_thread`: user and system CPU time in microseconds. */
   export function threadCpuUsage(): [number, number];
   /** The source `-e` or `-p` gave. */
@@ -1017,7 +1019,8 @@ declare module 'vela:node/processes' {
   /**
    * Starts a program: its id and process id, or an error and 0. `stdio` has two numbers for each stream:
    * 0 (none), 1 (a pipe, and the id of the stream that gets this end) or 2 (a descriptor). `options`
-   * are whether it is detached, its user and its group (-1: this one's).
+   * are whether it is detached, its user, its group (-1: this one's) and whether it is a worker's,
+   * for which workers must be granted and not processes: `file` is then this program's own.
    */
   export function spawn(
     file: string, args: string[], cwd: string, env: string[], stdio: number[], options: number[],
@@ -1090,6 +1093,8 @@ declare module 'vela:node/dns' {
     hostname: string,
     family: number,
   ): Promise<[number, string[], number[]]>;
+  /** `resolv.conf` (0), `hosts` (1) or `services` (2) as latin1, empty when it cannot be read. */
+  export function systemFile(which: number): string;
 }
 
 declare module 'vela:node/zlib' {
@@ -1142,6 +1147,23 @@ declare module 'vela:addons' {
   export function load(path: string, global: typeof globalThis, node: number): unknown;
   /** What Node-API uses of the library, whatever the program does to `globalThis` later. */
   export function setLibrary(library: () => typeof primordials, bufferPrototype: Buffer, nodeApi: () => object): void;
+}
+
+/** Node's permission model (src/permission.rs), which the host functions ask themselves. */
+declare module 'vela:node/permission' {
+  /** Whether `--permission` or `--permission-audit` was given. */
+  export function enabled(): boolean;
+  /** `--permission-audit`: what is not granted is told of, and done. */
+  export function auditing(): boolean;
+  /** `scope` is a name of `process.permission`; a path that is no text comes as its bytes. */
+  export function has(scope: string, reference?: string, bytes?: Uint8Array): boolean;
+  export function drop(scope: string, reference?: string, bytes?: Uint8Array): void;
+  /** These throw when the path, the network, or workers, are not granted. */
+  export function checkRead(path: string): void;
+  export function checkNet(resource: string): void;
+  export function checkWorker(): void;
+  /** `callback` is told of what is refused or dropped, with the scope's number. */
+  export function onPublish(callback: (scope: number, resource: string, dropped: boolean) => void): void;
 }
 
 /** What a program gives its worker, over the worker's channel and not in its environment. */

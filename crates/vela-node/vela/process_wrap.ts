@@ -97,6 +97,7 @@ class Process {
     flags: number,
     uid?: number | null,
     gid?: number | null,
+    worker?: boolean,
   ): number {
     LibuvStreamWrap.serve(Process.ended);
     const streams: number[] = [];
@@ -118,7 +119,7 @@ class Process {
       }
     }
     const { 0: id, 1: pid } = spawn(file, args === undefined ? [file] : asTexts(args), cwd ?? '', envPairs ?? getEnvPairs(), streams, [
-      flags & constants.kProcessFlagDetached, uid ?? -1, gid ?? -1,
+      flags & constants.kProcessFlagDetached, uid ?? -1, gid ?? -1, worker === true ? 1 : 0,
     ]);
     if (id < 0) return id;
     this.#id = id;

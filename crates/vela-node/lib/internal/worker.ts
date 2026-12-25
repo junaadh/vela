@@ -2,6 +2,8 @@
 
 import EventEmitter from 'node:events';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { kWorker } from 'node:internal/child_process';
+import { checkWorker } from 'vela:node/permission';
 import {
   asFrame,
   drainFrames,
@@ -22,7 +24,6 @@ import {
   workerHooks,
 } from 'node:internal/channel';
 import { deserializeError, serializeError } from 'node:internal/error_serdes';
-import { unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import type { Socket } from 'node:net';
 import pathModule from 'node:path';
@@ -55,7 +56,7 @@ import { internalEventLoopUtilization, type EventLoopUtilization } from 'node:in
 import { validateArray, validateNumber, validateObject, validateString, validateStringArray } from 'node:internal/validators';
 import { directory, joinDirectory } from 'vela:node/shared';
 import { give, take } from 'vela:node/worker_start';
-import { endWith, pid, processCpuUsage, shareLoop, unwatchLoop, watchedLoop, watchLoop } from 'vela:node/process';
+import { endWith, pid, processCpuUsage, removeLoopFile, shareLoop, unwatchLoop, watchedLoop, watchLoop } from 'vela:node/process';
 
 const {
   ArrayBufferIsView,
@@ -570,6 +571,8 @@ export class Worker extends EventEmitter {
       validateString(opts.name, 'options.name');
       name = StringPrototypeTrim(opts.name);
     }
+    // Where Node makes the worker's handle.
+    checkWorker();
     this.#name = name;
     this.#resource = newNativeResource({ hasRef: () => this.#refed }, 'WORKER');
     let data: Buffer | undefined;
@@ -583,6 +586,11 @@ export class Worker extends EventEmitter {
     // As Node: a worker given an environment or options reads its own `NODE_OPTIONS`.
     if (opts.execArgv === undefined && (opts.env === null || typeof opts.env !== 'object')) {
       childEnv.__VELA_NODE_OPTIONS = startupNodeOptions();
+    }
+    // Under the permission model a worker of `-e` may read no more than its flags say, as its options
+    // are this program's (env.cc).
+    if (opts.execArgv === undefined && (process._eval !== undefined || told.__VELA_EVALUATES !== undefined)) {
+      childEnv.__VELA_EVALUATES = '1';
     }
     childEnv.__VELA_WORKER_THREAD_ID = String(this.threadId);
     childEnv.__VELA_WORKER_PARENT = String(pid());
@@ -640,6 +648,7 @@ export class Worker extends EventEmitter {
       }
     }
     const child = spawn(process.execPath, [], {
+      [kWorker]: true,
       env: systemEnv,
       stdio: [opts.stdin ? 'pipe' : 'ignore', 'pipe', 'pipe', 'pipe'],
     });
@@ -747,7 +756,7 @@ export class Worker extends EventEmitter {
 
   #removeLoopFile(): void {
     if (this.#loopFile === null) return;
-    try { unlinkSync(this.#loopFile); } catch {}
+    removeLoopFile(this.#loopFile);
     this.#loopFile = null;
   }
 

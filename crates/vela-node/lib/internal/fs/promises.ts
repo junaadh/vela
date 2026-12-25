@@ -1,8 +1,7 @@
 // Ported from Node.js v26.12.1, lib/internal/fs/promises.js (MIT: see crates/vela-node/LICENSE).
 // The code is Node's; Vela's changes are types, ES module imports and exports, and
 // Vela's `internalBinding('fs')` (vela/fs_binding.ts). Left out: Node 26's VFS
-// hooks (`vfsState.handlers`, always null without `--experimental-vfs`), the permission
-// model branches (`permission.isEnabled()` is always false in Vela), and worker
+// hooks (`vfsState.handlers`, always null without `--experimental-vfs`) and worker
 // transfer hooks (`internal/worker/js_transferable`). What FileHandle has with
 // `--experimental-stream-iter` is in `internal/fs/iter`. Recursive readdir walks directory by directory, as in lib/fs.ts.
 
@@ -67,6 +66,7 @@ import type {
 } from 'node:internal/fs/utils';
 import type { FileWriter, FileWriterOptions } from 'node:internal/fs/iter';
 import { getOptionValue } from 'node:internal/options';
+import permission from 'node:internal/process/permission';
 import { DOMException } from 'node:internal/per_context/domexception';
 import type { AsyncBatches, SyncBatches } from 'node:internal/streams/iter/types';
 import { isIterable } from 'node:internal/streams/utils';
@@ -130,6 +130,7 @@ const {
 } = constants;
 
 const {
+  ERR_ACCESS_DENIED,
   ERR_FS_FILE_TOO_LARGE,
   ERR_INVALID_ARG_VALUE,
   ERR_INVALID_STATE,
@@ -1222,6 +1223,9 @@ async function rmdir(path: PathLike, options?: { recursive?: unknown; maxRetries
 }
 
 async function fdatasync(handle: FileHandle): Promise<void> {
+  if (permission.isEnabled()) {
+    throw new ERR_ACCESS_DENIED('fdatasync API is disabled when Permission Model is enabled.');
+  }
   return await PromisePrototypeThen(
     binding.fdatasync(handle.fd, kUsePromises),
     undefined,
@@ -1230,6 +1234,9 @@ async function fdatasync(handle: FileHandle): Promise<void> {
 }
 
 async function fsync(handle: FileHandle): Promise<void> {
+  if (permission.isEnabled()) {
+    throw new ERR_ACCESS_DENIED('fsync API is disabled when Permission Model is enabled.');
+  }
   return await PromisePrototypeThen(
     binding.fsync(handle.fd, kUsePromises),
     undefined,
@@ -1346,6 +1353,14 @@ async function symlink(target: PathLike, path: PathLike, type?: string | null): 
     }
   }
 
+  // Due to the nature of Node.js runtime, symlinks has different edge cases that can bypass
+  // the permission model security guarantees. Thus, this API is disabled unless fs.read
+  // and fs.write permission has been given.
+  if (permission.isEnabled() && !permission.has('fs') &&
+      !permission.isAuditMode()) {
+    throw new ERR_ACCESS_DENIED('fs.symlink API requires full fs.read and fs.write permissions.');
+  }
+
   const validatedTarget = getValidatedPath(target, 'target');
   const validatedPath = getValidatedPath(path);
   return await PromisePrototypeThen(
@@ -1393,6 +1408,12 @@ async function lstat(
     if (promise !== undefined) return await promise;
   }
   const validatedPath = getValidatedPath(path);
+  if (permission.isEnabled() && !permission.has('fs.read', validatedPath) &&
+      !permission.isAuditMode()) {
+    const resource = pathModule.toNamespacedPath(
+      typeof validatedPath === 'string' ? validatedPath : Buffer.from(validatedPath).toString());
+    throw new ERR_ACCESS_DENIED('Access to this API has been restricted', 'FileSystemRead', resource);
+  }
   const result = await raceWithSignal(
     PromisePrototypeThen(
       binding.lstat(validatedPath, options.bigint, kUsePromises),
@@ -1478,6 +1499,9 @@ async function unlink(path: PathLike): Promise<void> {
 }
 
 async function fchmod(handle: FileHandle, mode: OpenMode): Promise<void> {
+  if (permission.isEnabled()) {
+    throw new ERR_ACCESS_DENIED('fchmod API is disabled when Permission Model is enabled.');
+  }
   const parsedMode = parseFileMode(mode, 'mode');
   return await PromisePrototypeThen(
     binding.fchmod(handle.fd, parsedMode, kUsePromises),
@@ -1533,6 +1557,9 @@ async function lchown(path: PathLike, uid: number, gid: number): Promise<void> {
 async function fchown(handle: FileHandle, uid: number, gid: number): Promise<void> {
   validateInteger(uid, 'uid', -1, kMaxUserId);
   validateInteger(gid, 'gid', -1, kMaxUserId);
+  if (permission.isEnabled()) {
+    throw new ERR_ACCESS_DENIED('fchown API is disabled when Permission Model is enabled.');
+  }
   return await PromisePrototypeThen(
     binding.fchown(handle.fd, uid, gid, kUsePromises),
     undefined,
@@ -1573,6 +1600,9 @@ async function utimes(path: PathLike, atime: TimeLike, mtime: TimeLike): Promise
 }
 
 async function futimes(handle: FileHandle, atime: TimeLike, mtime: TimeLike): Promise<void> {
+  if (permission.isEnabled()) {
+    throw new ERR_ACCESS_DENIED('futimes API is disabled when Permission Model is enabled.');
+  }
   const a = toUnixTimestamp(atime, 'atime');
   const m = toUnixTimestamp(mtime, 'mtime');
   return await PromisePrototypeThen(

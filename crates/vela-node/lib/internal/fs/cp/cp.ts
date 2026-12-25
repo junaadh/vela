@@ -2,6 +2,7 @@
 
 import fsBinding from 'vela:node/fs_binding';
 import { codes } from 'node:internal/errors';
+import permission from 'node:internal/process/permission';
 import os from 'node:os';
 import {
   chmod,
@@ -332,10 +333,10 @@ async function onDir(srcStat: FileStats, destStat: BigIntStats | null, src: stri
 async function mkDirAndCopy(srcMode: number, src: string, dest: string, opts: CpOptions): Promise<void> {
   // A destination directory that does not exist yet is filled in one thread
   // pool request by the walk fs.cpSync() uses, unless a filter has to run per
-  // entry or links inside the tree must be dereferenced. Copying into an
-  // existing tree keeps the per-entry walk below and its rules for what may
-  // already be there.
-  if (!opts.filter && !opts.dereference) {
+  // entry, links inside the tree must be dereferenced, or the permission model
+  // has to check each path. Copying into an existing tree keeps the per-entry
+  // walk below and its rules for what may already be there.
+  if (!opts.filter && !opts.dereference && !permission.isEnabled()) {
     // Creates dest itself, with the mode of src.
     return copyDirNative(src, dest, opts);
   }

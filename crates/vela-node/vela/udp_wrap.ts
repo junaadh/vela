@@ -37,6 +37,7 @@ import {
   writable,
   open as openSocket,
 } from 'vela:node/dgram';
+import { refusal, type Refusal } from 'vela:node/refusal';
 
 const {
   ArrayPrototypePush,
@@ -167,12 +168,20 @@ class UDP {
     return adopt(this.#id, fd);
   }
 
-  bind(address: string, port: unknown, flags?: number): number {
-    return bind(this.#id, false, address, portNumber(port), flags ?? 0);
+  bind(address: string, port: unknown, flags?: number): number | Refusal {
+    try {
+      return bind(this.#id, false, address, portNumber(port), flags ?? 0);
+    } catch (error) {
+      return refusal(error);
+    }
   }
 
-  bind6(address: string, port: unknown, flags?: number): number {
-    return bind(this.#id, true, address, portNumber(port), flags ?? 0);
+  bind6(address: string, port: unknown, flags?: number): number | Refusal {
+    try {
+      return bind(this.#id, true, address, portNumber(port), flags ?? 0);
+    } catch (error) {
+      return refusal(error);
+    }
   }
 
   connect(address: string, port: number): number {

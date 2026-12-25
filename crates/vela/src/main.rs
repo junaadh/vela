@@ -318,6 +318,11 @@ fn keep_code(rt: &mut Rt, main: Option<&std::path::PathBuf>) {
         rt.compile_cache(&dir, is_set("NODE_COMPILE_CACHE_PORTABLE"), is_set("NODE_COMPILE_CACHE_READONLY"));
         return;
     }
+    // Vela's own cache is written nowhere the program was not granted.
+    #[cfg(feature = "node")]
+    if vela_node::permission::enabled() {
+        return;
+    }
     if let (Some(dir), Some(main)) = (code_cache_dir(), main) {
         rt.cache_code(&dir, main);
     }
@@ -585,6 +590,13 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         eval_code
     };
     let own = raw.len() - script_args.len();
+    #[cfg(feature = "node")]
+    {
+        let evaluates = eval_code.is_some() || direct.interactive;
+        let evaluates = if in_worker() { told("__VELA_EVALUATES").is_some() } else { evaluates };
+        let first = script_args.as_slice().first().filter(|_| !in_worker()).map_or("", String::as_str);
+        enable_permissions(&direct.runtime.flags, &direct.runtime.require, (!evaluates).then_some(first));
+    }
     // A `Worker` with `eval` or a `data:` URL has code, not a file.
     let worker_code = worker_code();
     let entry_file = if eval_code.is_none() && !test && worker_code.is_none() {
@@ -745,6 +757,9 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         expose_internals,
         #[cfg(feature = "node")]
         gates,
+        #[cfg(feature = "node")]
+        no_addons: no_addons || vela_node::permission::refuses_addons(),
+        #[cfg(not(feature = "node"))]
         no_addons,
         preserve_symlinks,
         preserve_symlinks_main,
@@ -796,6 +811,41 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         Err(err) => Err(err),
     };
     result
+}
+
+/// Turns Node's permission model on when `flags` ask for it. As in Node the program may read `entry`
+/// and what `--require` names; no entry (`None`) is code from the command line or a REPL, and an
+/// empty one the working folder.
+#[cfg(feature = "node")]
+fn enable_permissions(flags: &node_args::NodeFlags, require: &[String], entry: Option<&str>) {
+    use vela_node::permission::{self, Scope};
+    if flags.permission.is_none() && flags.permission_audit.is_none() {
+        return;
+    }
+    let mut read = flags.allow_fs_read.clone();
+    if let Some(entry) = entry {
+        read.extend(require.iter().cloned());
+        read.push(entry.to_owned());
+    }
+    let granted = [
+        (&flags.allow_addons, Scope::Addon),
+        (&flags.allow_child_process, Scope::ChildProcess),
+        (&flags.allow_ffi, Scope::Ffi),
+        (&flags.allow_inspector, Scope::Inspector),
+        (&flags.allow_net, Scope::Net),
+        (&flags.allow_openssl_store, Scope::OpensslStore),
+        (&flags.allow_wasi, Scope::Wasi),
+        (&flags.allow_worker, Scope::WorkerThreads),
+    ];
+    permission::enable(permission::Options {
+        audit: flags.permission_audit.is_some(),
+        read,
+        write: flags.allow_fs_write.clone(),
+        granted: granted.into_iter().filter(|(flag, _)| flag.is_some()).map(|(_, scope)| scope).collect(),
+        // A worker's is a pipe of its own, not one of its process.
+        channel: std::env::var("NODE_CHANNEL_FD").ok().filter(|_| !in_worker()).and_then(|fd| fd.parse().ok()),
+    });
+    vela_front::guard_files(permission::may_load);
 }
 
 /// `-A`, `-W` and `-D` in the order given: a later one overrides an earlier one, as in
@@ -875,6 +925,7 @@ fn run(
                 let mut parser = Runtime::augment_args(node_args::loader_options());
                 let runtime = Runtime::from_arg_matches(&parser.try_get_matches_from_mut(env_options)?)?;
                 vela_node::set_node_flags(runtime.values());
+                enable_permissions(&runtime.flags, &runtime.require, None);
                 (runtime.require, runtime.import)
             };
             #[cfg(not(feature = "node"))]
@@ -894,6 +945,7 @@ fn run(
                 gates = runtime.flags.gates();
                 vela_node::set_node_flags(runtime.values());
                 vela_node::set_exec_argv(run_exec_argv(invocation), None);
+                enable_permissions(&runtime.flags, &runtime.require, Some(&compile.file.display().to_string()));
             }
             heap_size = runtime.max_old_space_size;
             preloads = (runtime.require, runtime.import);
@@ -939,6 +991,9 @@ fn run(
         require: preloads.0,
         import: preloads.1,
         conditions: compile.loader.conditions,
+        #[cfg(feature = "node")]
+        no_addons: compile.loader.no_addons || vela_node::permission::refuses_addons(),
+        #[cfg(not(feature = "node"))]
         no_addons: compile.loader.no_addons,
         #[cfg(feature = "node")]
         expose_internals,

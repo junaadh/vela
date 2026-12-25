@@ -12,12 +12,13 @@ import {
   type NativeResource,
 } from 'node:internal/async_hooks';
 import { isIP } from 'node:internal/net';
-import type fsModule from 'node:fs';
 import type netModule from 'node:net';
 import type urlModule from 'node:url';
 import { close, connect, open, bind, recv, recvStart, send } from 'vela:node/dgram';
-import { lookup as hostLookup } from 'vela:node/dns';
+import { lookup as hostLookup, systemFile } from 'vela:node/dns';
 import { addressBytes, addressText, answer, encodeQuery, parseMessage, reverseName, Type, type Answer, type Message } from 'vela:node/dns_wire';
+import { checkNet } from 'vela:node/permission';
+import { refusal, type Refusal } from 'vela:node/refusal';
 
 const {
   ArrayPrototypeIndexOf,
@@ -78,15 +79,22 @@ interface Config {
   tries: number;
 }
 
-function readLines(path: string): string[] {
-  const fs = (require('node:fs') as { default: typeof fsModule }).default;
-  let text: string;
+/** What `systemFile` reads. */
+const kResolvConf = 0;
+const kHosts = 1;
+const kServices = 2;
+
+function readLines(which: number): string[] {
+  return StringPrototypeSplit(systemFile(which), '\n');
+}
+
+/** What the permission model refuses the network for `name` with, if it does. */
+function refused(name: string): Refusal | undefined {
   try {
-    text = fs.readFileSync(path, 'latin1') as string;
-  } catch {
-    return [];
+    checkNet(name);
+  } catch (error) {
+    return refusal(error);
   }
-  return StringPrototypeSplit(text, '\n');
 }
 
 /** The words of a line of a file of `/etc`, without its comment. */
@@ -101,7 +109,7 @@ function words(line: string): string[] {
 
 function systemConfig(): Config {
   const config: Config = { servers: [], timeout: kTimeout, tries: kTries };
-  const lines = readLines('/etc/resolv.conf');
+  const lines = readLines(kResolvConf);
   for (let i = 0; i < lines.length; i++) {
     const line = words(lines[i]);
     if (line[0] === 'nameserver' && line.length > 1) {
@@ -125,7 +133,7 @@ function systemConfig(): Config {
 function hostsNames(bytes: number[]): string[] | null {
   const wanted = addressText(bytes, 0, bytes.length);
   let found: string[] | null = null;
-  const lines = readLines('/etc/hosts');
+  const lines = readLines(kHosts);
   for (let i = 0; i < lines.length; i++) {
     const line = words(lines[i]);
     if (line.length < 2) continue;
@@ -142,7 +150,7 @@ function hostsNames(bytes: number[]): string[] | null {
 /** The TCP service of `port`, or the number. */
 function serviceName(port: number): string {
   const wanted = `${port}/tcp`;
-  const lines = readLines('/etc/services');
+  const lines = readLines(kServices);
   for (let i = 0; i < lines.length; i++) {
     const line = words(lines[i]);
     if (line[1] === wanted) return line[0];
@@ -342,7 +350,7 @@ class GetAddrInfoReqWrap extends ReqWrap {
 }
 
 class GetNameInfoReqWrap extends ReqWrap {
-  declare oncomplete: ((error: number, hostname: string | null, service: string | null) => void) | null;
+  declare oncomplete: ((error: number | Refusal, hostname: string | null, service: string | null) => void) | null;
 
   constructor() {
     super('GETNAMEINFOREQWRAP');
@@ -351,7 +359,7 @@ class GetNameInfoReqWrap extends ReqWrap {
 
 /** Node's `QueryReqWrap`: one query of a channel. */
 class QueryReqWrap extends ReqWrap {
-  declare oncomplete: ((error: string | number, result?: unknown, ttls?: number[]) => void) | null;
+  declare oncomplete: ((error: string | number | Refusal, result?: unknown, ttls?: number[]) => void) | null;
 
   constructor() {
     super('QUERYWRAP');
@@ -370,10 +378,16 @@ function ordered(addresses: string[], families: number[], order: number): string
   return [...new SafeArrayIterator(front), ...new SafeArrayIterator(back)];
 }
 
-function getaddrinfo(req: GetAddrInfoReqWrap, hostname: string, family: number, hints: number, order: number): number {
+function getaddrinfo(req: GetAddrInfoReqWrap, hostname: string, family: number, hints: number, order: number): number | Refusal {
   // `AI_V4MAPPED`: a name without an IPv6 address gives its IPv4 ones as such.
   const mapped = family === 6 && (hints & AI_V4MAPPED) !== 0;
-  hostLookup(asciiName(hostname), mapped ? 0 : family).then(
+  let started: ReturnType<typeof hostLookup>;
+  try {
+    started = hostLookup(asciiName(hostname), mapped ? 0 : family);
+  } catch (error) {
+    return refusal(error);
+  }
+  started.then(
     ({ 0: errno, 1: addresses, 2: families }) => setCompleted(() => {
       if (errno !== 0) {
         complete(req, req.oncomplete, errno, null);
@@ -400,6 +414,11 @@ function getaddrinfo(req: GetAddrInfoReqWrap, hostname: string, family: number, 
 function getnameinfo(req: GetNameInfoReqWrap, address: string, port: number): number {
   const bytes = addressBytes(address);
   if (bytes === null) return UV_EINVAL;
+  const error = refused(address);
+  if (error !== undefined) {
+    complete(req, req.oncomplete, error, null, null);
+    return 0;
+  }
   const named = (name: string): void => complete(req, req.oncomplete, 0, name, serviceName(port));
   const listed = hostsNames(bytes);
   if (listed !== null) {
@@ -448,6 +467,18 @@ class ChannelWrap {
   }
 
   #query(req: QueryReqWrap, type: Type, name: string): number {
+    return this.#refuses(req, name) ? 0 : this.#ask(req, type, name);
+  }
+
+  /** Whether the permission model refuses a query, which is told of it as of an answer. */
+  #refuses(req: QueryReqWrap, name: string): boolean {
+    const error = refused(name);
+    if (error === undefined) return false;
+    setImmediate(() => complete(req, req.oncomplete, error));
+    return true;
+  }
+
+  #ask(req: QueryReqWrap, type: Type, name: string): number {
     let query: Query | undefined;
     query = new Query(this.#asking(), type, asciiName(name), (found) => {
       this.#pending.delete(query!);
@@ -516,10 +547,11 @@ class ChannelWrap {
 
   /** The names of an address: those of `/etc/hosts` beyond the first, else its `PTR` records. */
   getHostByAddr(req: QueryReqWrap, address: string): number {
+    if (this.#refuses(req, address)) return 0;
     const bytes = addressBytes(address);
     if (bytes === null) return UV_EINVAL;
     const listed = hostsNames(bytes);
-    if (listed === null) return this.#query(req, Type.PTR, reverseName(bytes));
+    if (listed === null) return this.#ask(req, Type.PTR, reverseName(bytes));
     setImmediate(() => {
       const aliases: string[] = [];
       for (let i = 1; i < listed.length; i++) ArrayPrototypePush(aliases, listed[i]);

@@ -6,9 +6,10 @@ use std::fs::{self, Metadata};
 use std::io;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
+use crate::permission::check_copy;
 use vela_host::{Registry, Resolver};
 use vela_sys::fs as sys;
-use vela_vm::Cx;
+use vela_vm::{Cx, Throw};
 
 /// What kept a copy from being made. The numbers are `CpFailure`'s in `vela/fs_binding.ts`,
 /// which makes the errors.
@@ -400,23 +401,29 @@ fn options(bits: f64, fresh: Option<i32>) -> Options {
 pub(crate) fn install(registry: &mut Registry) {
     registry
         .module("vela:node/fs")
-        .function("cpCheckPaths", |_: &mut Cx, src: String, dest: String, dereference: bool, recursive: bool| -> Outcome {
-            outcome(check_paths(&src, &dest, dereference, recursive))
+        .function("cpCheckPaths", |cx: &mut Cx, src: String, dest: String, dereference: bool, recursive: bool| -> Result<Outcome, Throw> {
+            check_copy(cx, &src, &dest)?;
+            Ok(outcome(check_paths(&src, &dest, dereference, recursive)))
         })
         .and_then(|module| {
-            module.function("cpOverrideFile", |_: &mut Cx, src: String, dest: String, mode: f64, times: bool| -> Outcome {
-                outcome(override_file(&src, &dest, mode as i32, times))
+            module.function("cpOverrideFile", |cx: &mut Cx, src: String, dest: String, mode: f64, times: bool| -> Result<Outcome, Throw> {
+                check_copy(cx, &src, &dest)?;
+                Ok(outcome(override_file(&src, &dest, mode as i32, times)))
             })
         })
         .and_then(|module| {
-            module.function("cpCopyDir", |_: &mut Cx, src: String, dest: String, bits: f64| -> Outcome {
-                outcome(copy_dir(&src, &dest, options(bits, None)))
+            module.function("cpCopyDir", |cx: &mut Cx, src: String, dest: String, bits: f64| -> Result<Outcome, Throw> {
+                check_copy(cx, &src, &dest)?;
+                Ok(outcome(copy_dir(&src, &dest, options(bits, None))))
             })
         })
         .and_then(|module| {
-            module.async_function("cpCopyDirAsync", |src: String, dest: String, bits: f64, mode: f64, resolver: Resolver<Outcome>| {
-                resolver.spawn_work(move || Ok::<_, String>(outcome(copy_dir(&src, &dest, options(bits, Some(mode as i32))))))
-            })
+            module.async_function("cpCopyDirAsync", (
+                |cx: &mut Cx, src: &String, dest: &String, _: &f64, _: &f64| -> Result<(), Throw> { check_copy(cx, src, dest) },
+                |src: String, dest: String, bits: f64, mode: f64, resolver: Resolver<Outcome>| {
+                    resolver.spawn_work(move || Ok::<_, String>(outcome(copy_dir(&src, &dest, options(bits, Some(mode as i32))))))
+                },
+            ))
         })
         .expect("the copies of vela:node/fs register once");
 }

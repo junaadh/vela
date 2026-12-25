@@ -21,9 +21,8 @@
 // Ported from Node.js v26.12.1, lib/fs.js (MIT: see crates/vela-node/LICENSE).
 // The code is Node's; Vela's changes are types, ES module imports and exports, and
 // Vela's `internalBinding('fs')` (vela/fs_binding.ts), whose sync calls throw
-// Node's UVException themselves (so `writeSync` passes no `ctx`). Node 26's VFS
-// hooks (`vfsState.handlers`) are null until something is mounted. Left out: the permission model's branches (`permission.isEnabled()`
-// is always false in Vela). The binding has no native recursive readdir, so a recursive
+// Node's UVException themselves (so `writeSync` passes no `ctx`). Node 26's VFS hooks
+// (`vfsState.handlers`) are null until something is mounted. The binding has no native recursive readdir, so a recursive
 // readdir walks directory by directory, as Node's does under the permission model. Its
 // `rmSync` gives back what failed (-1: a directory without `recursive`; else an errno),
 // and `rmSync` here throws what Node's C++ RmSync does. fs/promises, streams, watchers,
@@ -146,10 +145,12 @@ import {
   kValidateObjectAllowNullable,
 } from 'node:internal/validators';
 import { errno as osErrno } from 'vela:node/os';
+import permission from 'node:internal/process/permission';
 import type { AbortSignal } from 'node:internal/abort_controller';
 import type { ReadFileContext as ReadFileContextClass } from 'node:internal/fs/read/context';
 
 const {
+  ERR_ACCESS_DENIED,
   ERR_FS_EISDIR,
   ERR_FS_FILE_TOO_LARGE,
   ERR_INVALID_ARG_VALUE,
@@ -1899,6 +1900,10 @@ function fdatasync(fd: number, callback: NoParamCallback): void {
   const h = vfsState.handlers;
   if (h !== null && vfsVoid(h.fdatasync(fd), callback)) return;
 
+  if (permission.isEnabled()) {
+    callback(new ERR_ACCESS_DENIED('fdatasync API is disabled when Permission Model is enabled.'));
+    return;
+  }
 
   const req = new FSReqCallback<void>();
   req.oncomplete = callback;
@@ -1920,6 +1925,9 @@ function fdatasyncSync(fd: number): void {
     if (result !== undefined) return;
   }
 
+  if (permission.isEnabled()) {
+    throw new ERR_ACCESS_DENIED('fdatasync API is disabled when Permission Model is enabled.');
+  }
   binding.fdatasync(fd);
 }
 
@@ -1935,6 +1943,10 @@ function fsync(fd: number, callback: NoParamCallback): void {
   const h = vfsState.handlers;
   if (h !== null && vfsVoid(h.fsync(fd), callback)) return;
 
+  if (permission.isEnabled()) {
+    callback(new ERR_ACCESS_DENIED('fsync API is disabled when Permission Model is enabled.'));
+    return;
+  }
 
   const req = new FSReqCallback<void>();
   req.oncomplete = callback;
@@ -1954,6 +1966,9 @@ function fsyncSync(fd: number): void {
     if (result !== undefined) return;
   }
 
+  if (permission.isEnabled()) {
+    throw new ERR_ACCESS_DENIED('fsync API is disabled when Permission Model is enabled.');
+  }
   binding.fsync(fd);
 }
 
@@ -2283,6 +2298,12 @@ function lstat(path: PathLike, options: StatOptions | null | StatsCallback = { _
 
   const done = makeStatsCallback(callback);
   path = getValidatedPath(path);
+  if (permission.isEnabled() && !permission.has('fs.read', path) &&
+      !permission.isAuditMode()) {
+    const resource = typeof path === 'string' ? path : Buffer.from(path).toString();
+    done(new ERR_ACCESS_DENIED('Access to this API has been restricted', 'FileSystemRead', resource));
+    return;
+  }
 
   if (options.signal !== undefined) validateAbortSignal(options.signal, 'options.signal');
   if (checkAborted(options.signal, done)) return;
@@ -2409,6 +2430,11 @@ function lstatSync(path: PathLike,
     }
   }
   path = getValidatedPath(path);
+  if (permission.isEnabled() && !permission.has('fs.read', path) &&
+      !permission.isAuditMode()) {
+    const resource = typeof path === 'string' ? path : Buffer.from(path).toString();
+    throw new ERR_ACCESS_DENIED('Access to this API has been restricted', 'FileSystemRead', resource);
+  }
   const stats = binding.lstat(
     path,
     options.bigint,
@@ -2539,6 +2565,14 @@ function symlink(target: PathLike, path: PathLike, type: SymlinkType | NoParamCa
   const done = callback;
   const linkType = typeof type === 'function' ? undefined : type;
 
+  // Due to the nature of Node.js runtime, symlinks has different edge cases that can bypass
+  // the permission model security guarantees. Thus, this API is disabled unless fs.read
+  // and fs.write permission has been given.
+  if (permission.isEnabled() && !permission.has('fs') &&
+      !permission.isAuditMode()) {
+    done(new ERR_ACCESS_DENIED('fs.symlink API requires full fs.read and fs.write permissions.'));
+    return;
+  }
 
   target = getValidatedPath(target, 'target');
   path = getValidatedPath(path);
@@ -2606,6 +2640,14 @@ function symlinkSync(target: PathLike, path: PathLike, type?: SymlinkType): void
     if (statSync(absoluteTarget, { throwIfNoEntry: false })?.isDirectory()) {
       type = 'dir';
     }
+  }
+
+  // Due to the nature of Node.js runtime, symlinks has different edge cases that can bypass
+  // the permission model security guarantees. Thus, this API is disabled unless fs.read
+  // and fs.write permission has been given.
+  if (permission.isEnabled() && !permission.has('fs') &&
+      !permission.isAuditMode()) {
+    throw new ERR_ACCESS_DENIED('fs.symlink API requires full fs.read and fs.write permissions.');
   }
 
   target = getValidatedPath(target, 'target');
@@ -2707,6 +2749,10 @@ function fchmod(fd: number, mode: Mode, callback: NoParamCallback): void {
   const h = vfsState.handlers;
   if (h !== null && vfsVoid(h.fchmod(fd, mode), callback)) return;
 
+  if (permission.isEnabled()) {
+    callback(new ERR_ACCESS_DENIED('fchmod API is disabled when Permission Model is enabled.'));
+    return;
+  }
 
   const req = new FSReqCallback<void>();
   req.oncomplete = callback;
@@ -2727,7 +2773,9 @@ function fchmodSync(fd: number, mode: Mode): void {
     if (result !== undefined) return;
   }
 
-
+  if (permission.isEnabled()) {
+    throw new ERR_ACCESS_DENIED('fchmod API is disabled when Permission Model is enabled.');
+  }
   binding.fchmod(fd, mode);
 }
 
@@ -2875,6 +2923,10 @@ function fchown(fd: number, uid: number, gid: number, callback: NoParamCallback)
   const h = vfsState.handlers;
   if (h !== null && vfsVoid(h.fchown(fd), callback)) return;
 
+  if (permission.isEnabled()) {
+    callback(new ERR_ACCESS_DENIED('fchown API is disabled when Permission Model is enabled.'));
+    return;
+  }
 
   const req = new FSReqCallback<void>();
   req.oncomplete = callback;
@@ -2897,7 +2949,9 @@ function fchownSync(fd: number, uid: number, gid: number): void {
     if (result !== undefined) return;
   }
 
-
+  if (permission.isEnabled()) {
+    throw new ERR_ACCESS_DENIED('fchown API is disabled when Permission Model is enabled.');
+  }
   binding.fchown(fd, uid, gid);
 }
 
@@ -3007,6 +3061,10 @@ function futimes(fd: number, atime: TimeLike, mtime: TimeLike, callback: NoParam
   const h = vfsState.handlers;
   if (h !== null && vfsVoid(h.futimes(fd, atime, mtime), callback)) return;
 
+  if (permission.isEnabled()) {
+    callback(new ERR_ACCESS_DENIED('futimes API is disabled when Permission Model is enabled.'));
+    return;
+  }
 
   const req = new FSReqCallback<void>();
   req.oncomplete = callback;
@@ -3031,7 +3089,9 @@ function futimesSync(fd: number, atime: TimeLike, mtime: TimeLike): void {
     if (result !== undefined) return;
   }
 
-
+  if (permission.isEnabled()) {
+    throw new ERR_ACCESS_DENIED('futimes API is disabled when Permission Model is enabled.');
+  }
   binding.futimes(fd, atime, mtime);
 }
 
@@ -3610,6 +3670,17 @@ function realpathSync(p: PathLike, options?: RealpathOptions | string | null): s
   }
   validatePath(p);
   p = pathModule.resolve(p);
+
+  // Check the resolved input path up front so that the lstat walk below cannot
+  // be used to probe the existence of paths outside the granted set.
+  if (permission.isEnabled() && !permission.has('fs.read', p) &&
+      !permission.isAuditMode()) {
+    throw new ERR_ACCESS_DENIED(
+      'Access to this API has been restricted. Use --allow-fs-read to manage permissions.',
+      'FileSystemRead',
+      p,
+    );
+  }
 
   const cache = options[realpathCacheKey];
   const maybeCachedResult = cache?.get(p);

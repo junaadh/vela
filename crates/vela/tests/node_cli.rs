@@ -418,7 +418,7 @@ fn node_help_keeps_compiler_options_separate() {
             assert!(node.contains(flag), "{text}");
         }
         assert!(
-            !node.contains("--allow") && !node.contains("--max-steps"),
+            !node.contains("--allow <") && !node.contains("--max-steps"),
             "{text}"
         );
     }
@@ -2579,4 +2579,19 @@ fn message_ports_cross_to_workers() {
     file_agrees("port_to_worker.mjs", include_str!("fixtures/port_to_worker.txt"));
     file_agrees("port_between_workers.mjs", include_str!("fixtures/port_between_workers.txt"));
     file_agrees("port_transfer_list.mjs", include_str!("fixtures/port_transfer_list.txt"));
+}
+
+/// What `--permission` refuses, in each form of a call, and what its channels tell of it. The
+/// expected output is Node's.
+#[test]
+fn the_permission_model_refuses_what_nodes_does() {
+    let output = vela().args(["--permission", "--no-warnings", "tests/fixtures/permission_denied.cjs"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/permission_denied.txt"), "{output:?}");
+}
+
+/// What the flags of the permission model grant, and what children and workers get of them. The
+/// expected output is Node's.
+#[test]
+fn the_flags_of_the_permission_model_grant_what_nodes_do() {
+    fixture_agrees("permission_flags", include_str!("fixtures/permission_flags.txt"));
 }

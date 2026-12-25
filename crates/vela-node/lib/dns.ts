@@ -29,6 +29,7 @@ import {
   validateStringWithoutNullBytes,
 } from 'node:internal/validators';
 import cares from 'vela:node/cares_wrap';
+import type { Refusal } from 'vela:node/refusal';
 
 const { ERR_INVALID_ARG_TYPE, ERR_INVALID_ARG_VALUE, ERR_MISSING_ARGS } = codes;
 
@@ -219,7 +220,7 @@ type LookupServiceReq = InstanceType<typeof GetNameInfoReqWrap> & {
   [kPerfHooksDnsLookupServiceContext]?: PerfContext;
 };
 
-function onlookupservice(this: LookupServiceReq, err: number, hostname: string | null, service: string | null): void {
+function onlookupservice(this: LookupServiceReq, err: number | Refusal, hostname: string | null, service: string | null): void {
   if (err) return this.callback(new DNSException(err, 'getnameinfo', this.hostname));
 
   this.callback(null, hostname, service);

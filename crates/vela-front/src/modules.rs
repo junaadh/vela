@@ -842,7 +842,7 @@ pub(crate) fn package_field(path: &Path, field: &str) -> Option<String> {
 
 /// The JSON object in the file at `path`, parsed as a JavaScript expression.
 pub(crate) fn json_object(path: &Path) -> Option<ast::ObjectLit> {
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = crate::files::read_to_string(path).ok()?;
     match *json_value(&text)? {
         ast::Expr::Object(object) => Some(object),
         _ => None,
