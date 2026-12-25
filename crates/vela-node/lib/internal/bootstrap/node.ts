@@ -706,11 +706,14 @@ function explainFailure(error: unknown, url: string, awaits: boolean): void {
   (require('node:internal/modules/esm/module_job') as typeof import('node:internal/modules/esm/module_job')).explainCommonJSGlobalLikeNotDefinedError(error, url, awaits);
 }
 internalBinding('vela_loop').setExplainFailure(explainFailure);
+let exitEmitted = false;
 internalBinding('vela_loop').setExitHooks(function emitBeforeExit(): void {
-  if (runtimeProcess._exiting) return;
   runtimeProcess.emit('beforeExit', exitCodeNumber());
 }, function emitExit(unsettled: boolean): number {
-  if (!runtimeProcess._exiting) {
+  // Once, though `process.exit()` was called and a handler took what its listeners threw. The
+  // loop asks again when that happened here.
+  if (!exitEmitted) {
+    exitEmitted = true;
     runtimeProcess._exiting = true;
     // Node's handleProcessExit (lib/internal/modules/run_main.js).
     if (unsettled) runtimeProcess.exitCode ??= 13;

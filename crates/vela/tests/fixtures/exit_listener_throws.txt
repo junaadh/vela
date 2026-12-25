@@ -1,0 +1,73 @@
+== none ends: 1
+beforeExit
+exit 0 undefined
+
+== none code: 3
+beforeExit
+exit 3 3
+
+== none exit: 4
+exit 4 4
+
+== none throw: 1
+exit 1 1
+
+== listener ends: 0
+beforeExit
+exit 0 undefined
+handled while it exits uncaughtException
+
+== listener code: 3
+beforeExit
+exit 3 3
+handled while it exits uncaughtException
+
+== listener exit: 4
+exit 4 4
+handled while it exits uncaughtException
+beforeExit
+exit 4 4
+handled while it exits uncaughtException
+
+== listener throw: 0
+handled first uncaughtException
+beforeExit
+exit 0 undefined
+handled while it exits uncaughtException
+
+== capture ends: 0
+beforeExit
+exit 0 undefined
+captured while it exits
+
+== capture code: 3
+beforeExit
+exit 3 3
+captured while it exits
+
+== capture exit: 4
+exit 4 4
+captured while it exits
+beforeExit
+exit 4 4
+captured while it exits
+
+== capture throw: 0
+captured first
+beforeExit
+exit 0 undefined
+captured while it exits
+
+== throws ends: 7
+beforeExit
+exit 0 undefined
+
+== throws code: 7
+beforeExit
+exit 3 3
+
+== throws exit: 7
+exit 4 4
+
+== throws throw: 7
+

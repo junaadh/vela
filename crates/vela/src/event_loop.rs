@@ -311,10 +311,17 @@ impl<'rt> Run<'rt> {
                                 continue;
                             }
                             // Node's 'exit': what it gives is the process's exit code.
-                            self.exited = true;
                             vela_host::count_loop(|metrics| metrics.ended = Some(Instant::now()));
                             let unsettled = self.rt.vm()?.entry_unsettled(self.program);
-                            let code = self.call_turn_with(4, Value::Boolean(unsettled))?;
+                            // A listener that throws is an uncaught throw as any: 'exit' is not
+                            // emitted again when that is handled, and the code is given then.
+                            let code = loop {
+                                match self.call_turn_with(4, Value::Boolean(unsettled)) {
+                                    Ok(code) => break code,
+                                    Err(error) => self.recover(error)?,
+                                }
+                            };
+                            self.exited = true;
                             self.rt.exit_code.set(Some(code as i32));
                         }
                         return Ok(Poll::Idle);
