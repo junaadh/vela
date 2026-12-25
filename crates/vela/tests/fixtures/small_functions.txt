@@ -1,0 +1,566 @@
+-- isDigit
+0 true
+1 true
+2 false
+3 false
+4 false
+5 false
+6 false
+7 false
+8 false
+9 false
+10 false
+11 false
+12 false
+13 false
+14 true
+15 false
+16 false
+17 false
+18 false
+19 false
+20 true
+21 false
+22 true
+23 true
+   valueOf,valueOf
+24 false
+   toString,toString
+25 true
+   number,number
+26 TypeError: Cannot convert a Symbol value to a number at isDigit at isDigit at attempt at Array.forEach 
+27 false
+-- isWord
+0 true
+1 true
+2 false
+3 true
+4 true
+5 false
+6 false
+7 false
+8 false
+9 false
+10 false
+11 false
+12 false
+13 false
+14 true
+15 false
+16 false
+17 false
+18 false
+19 false
+20 true
+21 false
+22 true
+23 true
+   valueOf,valueOf,valueOf,valueOf
+24 true
+   toString,toString
+25 true
+   number,number,number,number
+26 TypeError: Cannot convert a Symbol value to a number at isLetter at isWord at isWord at attempt at Array.forEach 
+27 false
+-- isPart
+0 true
+1 true
+2 false
+3 true
+4 true
+5 true
+6 false
+7 unicode
+   other
+8 false
+9 unicode
+   other
+10 unicode
+   other
+11 false
+12 false
+13 unicode
+   other
+14 true
+15 false
+16 false
+17 false
+18 false
+19 false
+20 true
+21 false
+22 true
+23 true
+   valueOf,valueOf,valueOf,valueOf
+24 true
+   toString,toString
+25 true
+   number,number,number,number
+26 TypeError: Cannot convert a Symbol value to a number at isLetter at isWord at isPart at isPart at attempt at Array.forEach 
+27 false
+-- jsx
+0 true
+1 true
+2 true
+3 true
+4 true
+5 true
+6 true
+7 unicode
+   other
+8 false
+9 unicode
+   other
+10 unicode
+   other
+11 false
+12 false
+13 unicode
+   other
+14 true
+15 false
+16 false
+17 false
+18 false
+19 false
+20 true
+21 false
+22 true
+23 true
+   valueOf,valueOf,valueOf,valueOf
+24 true
+   toString,toString
+25 true
+   number,number,number,number
+26 TypeError: Cannot convert a Symbol value to a number at isLetter at isWord at isPart at jsx at attempt at Array.forEach 
+27 false
+-- size
+0 1
+1 1
+2 1
+3 1
+4 1
+5 1
+6 1
+7 1
+8 0
+9 2
+10 2
+11 1
+12 1
+13 2
+14 1
+15 1
+16 1
+17 1
+18 1
+19 1
+20 1
+21 1
+22 1
+23 1
+   valueOf
+24 1
+   toString
+25 1
+   number
+26 TypeError: Cannot convert a Symbol value to a number at size at size at attempt at Array.forEach 
+27 1
+-- sum
+0 53
+1 62
+2 63
+3 102
+4 100
+5 41
+6 50
+7 205
+8 4
+9 65541
+10 1000000005
+11 NaN
+12 5
+13 Infinity
+14 505
+15 5
+16 NaN
+17 6
+18 5
+19 NaN
+20 TypeError: Cannot mix BigInt and other types, use explicit conversions at sum at sum at attempt at Array.forEach 
+21 NaN
+22 555
+23 55
+   valueOf
+24 665
+   toString
+25 TypeError: Cannot mix BigInt and other types, use explicit conversions at sum at sum at attempt at Array.forEach 
+   default
+26 TypeError: Cannot convert a Symbol value to a number at sum at sum at attempt at Array.forEach 
+27 NaN
+-- sum2
+0 98
+1 116
+2 118
+3 196
+4 192
+5 74
+6 92
+7 402
+8 0
+9 131074
+10 2000000002
+11 NaN
+12 2
+13 Infinity
+14 102
+15 2
+16 NaN
+17 4
+18 2
+19 NaN
+20 TypeError: Cannot mix BigInt and other types, use explicit conversions at sum at sum2 at attempt at Array.forEach 
+21 NaN
+22 112
+23 102
+   valueOf
+24 134
+   toString
+25 TypeError: Cannot mix BigInt and other types, use explicit conversions at sum at sum2 at attempt at Array.forEach 
+   number
+26 TypeError: Cannot convert a Symbol value to a number at sum at sum2 at attempt at Array.forEach 
+27 NaN
+-- bits
+0 6
+1 6
+2 29
+3 6
+4 47
+5 18
+6 22
+7 6
+8 2147483647
+9 6
+10 6
+11 6
+12 6
+13 6
+14 25
+15 6
+16 6
+17 6
+18 6
+19 6
+20 TypeError: Cannot mix BigInt and other types, use explicit conversions at bits at bits at attempt at Array.forEach 
+21 6
+22 27
+23 25
+   valueOf,valueOf
+24 33
+   toString,toString
+25 TypeError: Cannot mix BigInt and other types, use explicit conversions at bits at bits at attempt at Array.forEach 
+   number
+26 TypeError: Cannot convert a Symbol value to a number at bits at bits at attempt at Array.forEach 
+27 6
+-- kindOf
+0 48
+1 57
+2 58
+3 97
+4 95
+5 36
+6 45
+7 200
+8 -1
+9 65536
+10 1000000000
+11 NaN
+12 -0
+13 Infinity
+14 text
+15 text
+16 text
+17 true
+18 none
+19 none
+20 50n
+21 {}
+22 [ 55 ]
+23 { valueOf: [Function: valueOf] }
+24 { toString: [Function: toString] }
+25 { Symbol(Symbol.toPrimitive): [Function: [Symbol.toPrimitive]] }
+26 Symbol(s)
+27 Invalid Date
+-- first
+0 true
+1 true
+2 true
+3 true
+4 true
+5 true
+6 true
+7 true
+8 true
+9 true
+10 true
+11 NaN
+12 -0
+13 true
+14 true
+15 
+16 true
+17 true
+18 null
+19 undefined
+20 true
+21 true
+22 true
+23 true
+24 true
+25 true
+26 true
+27 true
+-- either
+0 48
+1 57
+2 58
+3 97
+4 95
+5 36
+6 45
+7 200
+8 -1
+9 65536
+10 1000000000
+11 b
+12 b
+13 Infinity
+14 50
+15 b
+16 a
+17 true
+18 b
+19 b
+20 50n
+21 {}
+22 [ 55 ]
+23 { valueOf: [Function: valueOf] }
+24 { toString: [Function: toString] }
+25 { Symbol(Symbol.toPrimitive): [Function: [Symbol.toPrimitive]] }
+26 Symbol(s)
+27 Invalid Date
+-- nested
+0 big
+1 big
+2 big
+3 big
+4 big
+5 big
+6 big
+7 big
+8 end
+9 big
+10 big
+11 end
+12 end
+13 big
+14 big
+15 end
+16 end
+17 end
+18 end
+19 end
+20 big
+21 end
+22 big
+23 big
+   valueOf
+24 big
+   toString
+25 big
+   number
+26 TypeError: Cannot convert a Symbol value to a number at nested at nested at attempt at Array.forEach 
+27 end
+-- falls
+0 undefined
+1 undefined
+2 undefined
+3 undefined
+4 undefined
+5 undefined
+6 undefined
+7 undefined
+8 undefined
+9 undefined
+10 undefined
+11 undefined
+12 undefined
+13 undefined
+14 undefined
+15 undefined
+16 undefined
+17 undefined
+18 undefined
+19 undefined
+20 undefined
+21 undefined
+22 undefined
+23 undefined
+24 undefined
+25 undefined
+26 undefined
+27 undefined
+-- negative
+0 -48
+1 -57
+2 -58
+3 -97
+4 -95
+5 -36
+6 -45
+7 -200
+8 1
+9 -65536
+10 -1000000000
+11 NaN
+12 0
+13 -Infinity
+14 -50
+15 -0
+16 NaN
+17 -1
+18 -0
+19 NaN
+20 -50n
+21 NaN
+22 -55
+23 -50
+   valueOf
+24 -66
+   toString
+25 -49n
+   number
+26 TypeError: Cannot convert a Symbol value to a number at negative at negative at attempt at Array.forEach 
+27 NaN
+-- tested
+0 yes
+1 yes
+2 no
+3 no
+4 no
+5 no
+6 no
+7 no
+8 no
+9 no
+10 no
+11 no
+12 no
+13 no
+14 yes
+15 no
+16 no
+17 no
+18 no
+19 no
+20 yes
+21 no
+22 yes
+23 yes
+   valueOf,valueOf
+24 no
+   toString,toString
+25 yes
+   number,number
+26 TypeError: Cannot convert a Symbol value to a number at isDigit at tested at attempt at Array.forEach 
+27 no
+-- joined
+0 2
+1 2
+2 1
+3 2
+4 2
+5 1
+6 1
+7 1
+8 2
+9 1
+10 1
+11 1
+12 1
+13 1
+14 2
+15 1
+16 1
+17 1
+18 1
+19 1
+20 2
+21 1
+22 2
+23 2
+   valueOf,valueOf,valueOf,valueOf
+24 2
+   toString,toString
+25 2
+   number,number,number,number
+26 TypeError: Cannot convert a Symbol value to a number at isLetter at isWord at joined at attempt at Array.forEach 
+27 1
+false 1 NaN none undefined undefined undefined undefined
+true undefined 2 [ 50, 1, 2, 3, 70000 ]
+true false 4 true text none 0 false 0 true false
+unicode false 1 9 47 4 [ 'a', 'b', 'other', 'b', 'a' ]
+getter Error: c at get at attempt 
+throws RangeError: unlucky 300 at other at isPart at attempt 
+type error TypeError: Cannot read properties of undefined (reading 'more') at other at isPart at attempt 
+BigInt TypeError: Cannot mix BigInt and other types, use explicit conversions at sum at attempt 
+BigInts TypeError: Cannot mix BigInt and other types, use explicit conversions at sum at attempt 
+Symbol TypeError: Cannot convert a Symbol value to a number at isLetter at isWord at attempt 
+deeper Error: valueOf at Object.valueOf at isLetter at isWord at caller at attempt  at Object.valueOf at isLetter at isWord at caller at attempt at Object.valueOf at isLetter at isWord at caller at attempt 
+true
+changed 1
+swapped
+counted TypeError: counted is not a function at attempt 
+2
+1
+assigned
+loop
+loop
+parameter
+var
+inner
+false true
+caught
+self
+true
+false
+true
+unset ReferenceError: Cannot access 'early' before initialization at attempt 
+false
+true [ true, false ] isDigit 1 function
+1 true
+true false false 0 0
+for ever [ 2, true ]
+97 true 98 true false 99 false 99 true false true false true true true true false true false aabbbc NaN true shadow 0 NaN,true NaN parameter
+[ 'one', true, 'aabbbc' ] [ 'two', true, 'zz' ]
+true
+3
+[ 'with', 'with' ]
+false digit false true digit last { value: true, done: true }
+call nothing(...) is not a function
+parens nothing(...) is not a function
+member five(...).x is not a function
+key same(...)[same(...)] is not a function
+argument same(...) is not a function
+boolean big(...) is not a function
+new five(...) is not a constructor
+new member same(...).x is not a constructor
+pattern Cannot destructure property 'x' of 'nothing(...)' as it is undefined.
+assigned Cannot destructure property 'x' of 'nothing(...)' as it is undefined.
+tag nothing(...) is not a function
+property Cannot read properties of undefined (reading 'x')
+optional true
+kept kept is not a function
+in Cannot use 'in' operator to search for 'x' in 5
+instanceof Right-hand side of 'instanceof' is not an object
+true 7

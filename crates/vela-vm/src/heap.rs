@@ -1073,6 +1073,9 @@ pub(crate) struct Heap {
     /// The shape of the last function `bind` was called on, and the slots there of its
     /// `name` and `length`, both data.
     bind_shape: (u32, u32, u32),
+    /// The structure of `String.prototype` when last asked, and the places of the methods
+    /// `unit_at` stands for.
+    unit_shape: (u32, [u32; 2]),
     /// See [Heap::set_iterates_plainly].
     set_iteration: Option<CollectionIteration>,
     /// See [Heap::map_iterates_plainly].
@@ -1433,6 +1436,7 @@ impl Heap {
         self.array_iteration = None;
         self.array_text_guard = None;
         self.bind_shape = (NO_SHAPE, 0, 0);
+        self.unit_shape = (NO_SHAPE, [0; 2]);
         self.set_iteration = None;
         self.map_iteration = None;
         self.string_iteration = None;

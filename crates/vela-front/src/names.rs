@@ -4,6 +4,7 @@
 //! around it. Reading the closure's body each time costs its size times its depth, so the
 //! bodies are read once, innermost first, before the module is lowered.
 
+use crate::pure::Bodies;
 use crate::{Mentions, ast};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use std::borrow::Cow;
@@ -49,6 +50,8 @@ pub(crate) struct Names {
     /// that address. A copy of a node is not here, and is read where it is needed.
     /// `None`: the scan gave up (see [Mentions]).
     functions: FxHashMap<usize, Option<Box<[NameId]>>>,
+    /// Its functions whose calls are lowered as their bodies.
+    pub(crate) bodies: Bodies,
 }
 
 fn address<T>(node: &T) -> usize {
@@ -60,7 +63,7 @@ impl Names {
     pub(crate) fn of(body: &[ast::ModuleItem]) -> Self {
         let mut table = Table::default();
         assert_eq!(table.intern("this"), THIS);
-        let mut reader = Reader(Self { table: RefCell::new(table), functions: FxHashMap::default() });
+        let mut reader = Reader(Self { table: RefCell::new(table), functions: FxHashMap::default(), bodies: Bodies::default() });
         for item in body {
             item.visit_with(&mut reader);
         }
@@ -69,8 +72,8 @@ impl Names {
 
     /// Reads the functions of `body`, a part of the same module: its names keep their ids.
     pub(crate) fn read_again(&mut self, body: &[ast::ModuleItem]) {
-        let table = std::mem::take(&mut self.table);
-        let mut reader = Reader(Self { table, functions: FxHashMap::default() });
+        let (table, bodies) = (std::mem::take(&mut self.table), std::mem::take(&mut self.bodies));
+        let mut reader = Reader(Self { table, functions: FxHashMap::default(), bodies });
         for item in body {
             item.visit_with(&mut reader);
         }
@@ -85,8 +88,9 @@ impl Names {
     /// Forgets every name but those `used`, which get new ids.
     pub(crate) fn keep_only<'n>(&mut self, used: impl Iterator<Item = &'n mut NameId>) {
         let before = std::mem::replace(self, Self::of(&[]));
+        self.bodies = before.bodies;
         for id in used {
-            *id = self.intern(&before.text(*id));
+            *id = self.intern(&before.table.borrow().texts[id.0 as usize]);
         }
         let table = self.table.get_mut();
         table.ids.shrink_to_fit();

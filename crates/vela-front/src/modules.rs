@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use crate::packages::Problem;
-use swc_common::{DUMMY_SP, Span, Spanned, SyntaxContext};
+use swc_common::{BytePos, DUMMY_SP, Span, Spanned, SyntaxContext};
 use swc_ecma_ast as ast;
 
 /// The local name of an anonymous default export. `default` is a reserved word, so no
@@ -941,16 +941,50 @@ pub(crate) fn value_uses(body: &[ast::ModuleItem], names: &HashSet<String>) -> H
     finder.found
 }
 
-/// The names `body` assigns anywhere (`x = 1`, `x += 1`, `x++`, `[x] = a`,
-/// `for (x of a)`), whatever binding each means: a cheap, conservative test.
-pub(crate) fn assigned_names(body: &[ast::ModuleItem]) -> HashSet<String> {
+/// What the code of a file does that decides how others of its code are lowered.
+#[derive(Default)]
+pub(crate) struct Uses {
+    /// The names it assigns anywhere (`x = 1`, `x += 1`, `x++`, `[x] = a`, `for (x of a)`),
+    /// whatever binding each means: a cheap, conservative test.
+    pub assigned: HashSet<String>,
+    /// It mentions `eval`, whose code may assign to any name.
+    pub evals: bool,
+    /// Where the callees are of calls whose value an error may be about, which then says how it
+    /// was written: `f(...) is not a function` for `f()()`.
+    pub told: HashSet<BytePos>,
+}
+
+pub(crate) fn uses(body: &[ast::ModuleItem]) -> Uses {
     use swc_ecma_visit::{Visit, VisitWith};
-    struct Finder(HashSet<String>);
+    struct Finder(Uses);
     impl Finder {
+        /// An error may show `value` as it is written.
+        fn told(&mut self, value: &ast::Expr) {
+            match value {
+                ast::Expr::Paren(inner) => self.told(&inner.expr),
+                ast::Expr::Member(member) => {
+                    self.told(&member.obj);
+                    if let ast::MemberProp::Computed(key) = &member.prop {
+                        self.told(&key.expr);
+                    }
+                }
+                ast::Expr::OptChain(chain) => match &*chain.base {
+                    ast::OptChainBase::Member(member) => self.told(&member.obj),
+                    ast::OptChainBase::Call(call) => self.told(&call.callee),
+                },
+                ast::Expr::Array(array) => array.elems.iter().flatten().for_each(|item| self.told(&item.expr)),
+                ast::Expr::Call(ast::CallExpr { callee: ast::Callee::Expr(callee), .. }) => {
+                    if let ast::Expr::Ident(name) = &**callee {
+                        self.0.told.insert(name.span.lo);
+                    }
+                }
+                _ => {}
+            }
+        }
         fn pattern(&mut self, pattern: &ast::Pat) {
             match pattern {
                 ast::Pat::Ident(name) => {
-                    self.0.insert(name.id.sym.to_string());
+                    self.0.assigned.insert(name.id.sym.to_string());
                 }
                 ast::Pat::Array(array) => array.elems.iter().flatten().for_each(|item| self.pattern(item)),
                 ast::Pat::Object(object) => {
@@ -958,7 +992,7 @@ pub(crate) fn assigned_names(body: &[ast::ModuleItem]) -> HashSet<String> {
                         match prop {
                             ast::ObjectPatProp::KeyValue(pair) => self.pattern(&pair.value),
                             ast::ObjectPatProp::Assign(short) => {
-                                self.0.insert(short.key.sym.to_string());
+                                self.0.assigned.insert(short.key.sym.to_string());
                             }
                             ast::ObjectPatProp::Rest(rest) => self.pattern(&rest.arg),
                         }
@@ -971,10 +1005,72 @@ pub(crate) fn assigned_names(body: &[ast::ModuleItem]) -> HashSet<String> {
         }
     }
     impl Visit for Finder {
+        fn visit_ident(&mut self, name: &ast::Ident) {
+            self.0.evals |= name.sym == "eval";
+        }
+        fn visit_call_expr(&mut self, call: &ast::CallExpr) {
+            if let ast::Callee::Expr(callee) = &call.callee {
+                match &**callee {
+                    // A helper the compiler calls, with what the program wrote.
+                    ast::Expr::Ident(name) if name.sym.starts_with('%') => call.args.iter().for_each(|arg| self.told(&arg.expr)),
+                    ast::Expr::Ident(_) => {}
+                    callee => self.told(callee),
+                }
+            }
+            call.visit_children_with(self);
+        }
+        fn visit_opt_call(&mut self, call: &ast::OptCall) {
+            self.told(&call.callee);
+            call.visit_children_with(self);
+        }
+        fn visit_expr_or_spread(&mut self, item: &ast::ExprOrSpread) {
+            if item.spread.is_some() {
+                self.told(&item.expr);
+            }
+            item.visit_children_with(self);
+        }
+        fn visit_new_expr(&mut self, new: &ast::NewExpr) {
+            self.told(&new.callee);
+            new.visit_children_with(self);
+        }
+        fn visit_tagged_tpl(&mut self, tagged: &ast::TaggedTpl) {
+            self.told(&tagged.tag);
+            tagged.visit_children_with(self);
+        }
+        fn visit_var_declarator(&mut self, item: &ast::VarDeclarator) {
+            if let Some(value) = &item.init
+                && !matches!(&item.name, ast::Pat::Ident(name) if !name.id.sym.starts_with('%'))
+            {
+                self.told(value);
+            }
+            item.visit_children_with(self);
+        }
+        fn visit_assign_expr(&mut self, assignment: &ast::AssignExpr) {
+            if matches!(&assignment.left, ast::AssignTarget::Pat(_)) || assignment.left.as_ident().is_some_and(|name| name.id.sym.starts_with('%')) {
+                self.told(&assignment.right);
+            }
+            assignment.visit_children_with(self);
+        }
+        fn visit_assign_pat(&mut self, pattern: &ast::AssignPat) {
+            if !pattern.left.is_ident() {
+                self.told(&pattern.right);
+            }
+            pattern.visit_children_with(self);
+        }
+        fn visit_for_of_stmt(&mut self, statement: &ast::ForOfStmt) {
+            self.told(&statement.right);
+            statement.visit_children_with(self);
+        }
+        fn visit_yield_expr(&mut self, value: &ast::YieldExpr) {
+            if let Some(value) = value.arg.as_ref().filter(|_| value.delegate) {
+                self.told(value);
+            }
+            value.visit_children_with(self);
+        }
         fn visit_assign_target(&mut self, target: &ast::AssignTarget) {
             match target {
                 ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(name)) => {
-                    self.0.insert(name.id.sym.to_string());
+                    self.0.assigned.insert(name.id.sym.to_string());
                 }
                 ast::AssignTarget::Pat(pattern) => {
                     let pattern: ast::Pat = pattern.clone().into();
@@ -986,7 +1082,7 @@ pub(crate) fn assigned_names(body: &[ast::ModuleItem]) -> HashSet<String> {
         }
         fn visit_update_expr(&mut self, update: &ast::UpdateExpr) {
             if let ast::Expr::Ident(name) = &*update.arg {
-                self.0.insert(name.sym.to_string());
+                self.0.assigned.insert(name.sym.to_string());
             }
             update.visit_children_with(self);
         }
@@ -997,7 +1093,7 @@ pub(crate) fn assigned_names(body: &[ast::ModuleItem]) -> HashSet<String> {
             head.visit_children_with(self);
         }
     }
-    let mut finder = Finder(HashSet::new());
+    let mut finder = Finder(Uses::default());
     body.visit_with(&mut finder);
     finder.0
 }

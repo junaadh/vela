@@ -121,6 +121,13 @@ fn comparisons_convert_and_combine_as_in_node() {
     fixture_agrees("comparisons", include_str!("fixtures/comparisons.txt"));
 }
 
+/// Small functions whose calls are lowered as their bodies, for operands of all kinds, with what
+/// may stand for them, their stacks and the variables they read. The expected output is Node's.
+#[test]
+fn small_functions_are_called_as_in_node() {
+    fixture_agrees("small_functions", include_str!("fixtures/small_functions.txt"));
+}
+
 /// The VM does `codePointAt` itself, and leaves the rest to the prelude. The expected output is
 /// Node's.
 #[test]

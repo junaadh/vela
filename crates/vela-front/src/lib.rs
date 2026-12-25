@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use swc_common::{BytePos, DUMMY_SP, FileName, SourceMap, Span, Spanned};
 use swc_ecma_ast as ast;
@@ -20,6 +21,7 @@ mod wording;
 mod with;
 mod modules;
 mod names;
+mod pure;
 mod sources;
 use sources::{FileId, Sources};
 pub mod lint;
@@ -318,9 +320,9 @@ struct Source {
     /// Decorators or `using` were lowered, with helpers and names for the whole file: its
     /// functions cannot be read from their text alone.
     rewritten: bool,
-    /// Names something assigns (`x = ...`, `x++`): a class declared under one is a
-    /// binding that changes (as `experimentalDecorators` makes them), not a constant.
-    assigned: HashSet<String>,
+    /// A class declared under a name something assigns is a binding that changes (as
+    /// `experimentalDecorators` makes them), not a constant.
+    uses: modules::Uses,
     /// Some function may read `new.target`.
     new_target: bool,
     /// There may be something for [`modules::dynamic_imports`] to rewrite.
@@ -490,7 +492,7 @@ impl Sources {
             lengths: HashMap::new(),
             commonjs: false,
             rewritten: false,
-            assigned: HashSet::new(),
+            uses: modules::Uses::default(),
             new_target: false,
             dynamic: true,
             imports: true,
@@ -815,10 +817,7 @@ impl Sources {
         source.wants_prelude = source.wants_prelude || (iteration && has_for_of(&body));
         // `super.x = v` writes through the prelude's `superSet`.
         source.wants_prelude |= has_super_write(&body);
-        // Asked only of classes.
-        if source.text.contains("class") {
-            source.assigned = modules::assigned_names(&body);
-        }
+        source.uses = modules::uses(&body);
         source.body = body;
         Ok(source)
     }
@@ -3611,7 +3610,7 @@ impl Compiler<'_> {
             if let ast::Stmt::Decl(ast::Decl::Class(class)) = statement
                 && !class.declare
             {
-                let mutable = source.assigned.contains(class.ident.sym.as_str());
+                let mutable = source.uses.assigned.contains(class.ident.sym.as_str());
                 declare(&mut unit, &class.ident, mutable, false)?;
                 continue;
             }
@@ -4946,6 +4945,16 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             prelude: id == PRELUDE,
             added: part == Part::Added,
         };
+        // What a script declares, another may change.
+        if !source.uses.evals && !source.script && !source.evaluated {
+            let functions = source.body.iter().filter_map(|item| match item {
+                ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Fn(declaration))) => {
+                    matches!(symbols.get(declaration.ident.sym.as_str()), Some(Callee::Local(_))).then_some(declaration)
+                }
+                _ => None,
+            });
+            names.bodies.read_module(functions, &|name| symbols.contains_key(name) || globals.own.contains_key(name));
+        }
         let mut statements = Vec::new();
         let reassigned_fns = &unit.reassigned_fns;
         for item in &source.body {
@@ -5883,6 +5892,21 @@ struct Binding {
     typed: Option<Type>,
     /// A module-level `let` or `const`: `slot` numbers the global, not a local.
     global: bool,
+    /// Its declaration (see [pure::Bodies::declare]); 0 when nothing asks.
+    id: u32,
+    kind: Declared,
+}
+
+/// What a call of a function that reads the binding, or is in it, may take for granted.
+#[derive(Clone, Copy, PartialEq)]
+enum Declared {
+    Plain,
+    /// A `var` or parameter: it has a value from the start.
+    Variable,
+    /// A function that may have a [pure::Body].
+    Function,
+    /// One that has, which reads variables.
+    Reader,
 }
 
 /// Module-level bindings by name.
@@ -6443,6 +6467,32 @@ struct Way {
     live: Vec<(Reg, Type)>,
 }
 
+/// What an arm of a conditional expression passes on: the values live around it, and its own.
+type Arm = (Vec<(Reg, Type)>, ExprValue);
+
+/// A call being lowered as its callee's body (see [pure]), once its arguments are evaluated.
+struct Reading<'t> {
+    callee: &'t ast::Expr,
+    /// The callee, when it was read first.
+    early: Option<Reg>,
+    args: Vec<Reg>,
+    tree: pure::Pure,
+    /// The body's inputs.
+    values: Vec<ExprValue>,
+    /// Where the ordinary call is made, and whether anything goes there.
+    leave: Way,
+    left: bool,
+}
+
+/// Calls the module's function `direct`, else the value `dynamic`.
+fn call_op(direct: Option<&Callee>, dynamic: Option<Reg>, args: Vec<Reg>) -> Op {
+    match direct {
+        Some(Callee::Local(function)) => Op::Call { function: function.clone(), args },
+        Some(Callee::Host { module, export }) => Op::HostCall { module: module.clone(), export: export.clone(), args },
+        None => Op::CallValue { callee: dynamic.expect("dynamic callee"), args },
+    }
+}
+
 /// The fewest cases a table of them is for: below it, comparing one by one is as fast.
 const TABLE_CASES: usize = 4;
 
@@ -6770,6 +6820,8 @@ impl<'a> Builder<'a> {
                 annotation,
                 typed: None,
                 global: false,
+                id: self.context.names.bodies.declare(),
+                kind: Declared::Plain,
             },
         );
         self.emit(Op::LocalDeclare(slot));
@@ -6813,6 +6865,8 @@ impl<'a> Builder<'a> {
                 annotation: None,
                 typed: None,
                 global: true,
+                id: 0,
+                kind: Declared::Plain,
             })
         })
     }
@@ -6881,6 +6935,7 @@ impl<'a> Builder<'a> {
         }
         for ((&binding, (reg, ty)), default) in bindings.iter().zip(regs).zip(&defaults) {
             let slot = self.declare(&binding.id, annotation(binding), true)?;
+            self.binding_mut(binding.id.sym.as_str()).kind = Declared::Variable;
             if default.is_none() && annotation(binding).is_some() {
                 self.typeable.push(slot);
             }
@@ -7195,6 +7250,7 @@ impl<'a> Builder<'a> {
                 continue;
             }
             let slot = self.declare(name, None, true)?;
+            self.binding_mut(&name.sym).kind = Declared::Variable;
             let undefined = self.emit(Op::Undefined);
             self.emit(Op::LocalInit(slot, undefined));
         }
@@ -7223,6 +7279,9 @@ impl<'a> Builder<'a> {
         // Slots a function declaration stores to rather than initializes.
         let mut initialized = HashSet::new();
         let mut declared = HashSet::new();
+        // Those a call may be lowered as the body of.
+        let mut small: Vec<pure::Candidate> = Vec::new();
+        let fixed = |name: &str| !self.context.source.uses.evals && !self.context.source.uses.assigned.contains(name);
         for statement in statements {
             match statement {
                 ast::Stmt::Decl(ast::Decl::Var(declaration))
@@ -7239,6 +7298,11 @@ impl<'a> Builder<'a> {
                             annotation(binding),
                             declaration.kind == ast::VarDeclKind::Let,
                         )?;
+                        if declaration.kind == ast::VarDeclKind::Const
+                            && let Some(code) = item.init.as_deref().and_then(pure::Code::of_value)
+                        {
+                            small.push(self.small(&binding.id.sym, code));
+                        }
                     }
                 }
                 ast::Stmt::Decl(ast::Decl::Fn(declaration)) => {
@@ -7249,7 +7313,21 @@ impl<'a> Builder<'a> {
                         && !lexical(name);
                     if !repeat {
                         declared.insert(self.declare(&declaration.ident, None, true)?);
-                    } else if let slot = self.binding(name).unwrap().slot
+                        if fixed(name)
+                            && let Some(code) = pure::Code::of(&declaration.function)
+                        {
+                            small.push(self.small(name, code));
+                        }
+                        continue;
+                    }
+                    // Which of them it is changes.
+                    let again = self.binding_mut(name);
+                    if again.kind == Declared::Function {
+                        again.kind = Declared::Plain;
+                        let id = again.id;
+                        small.retain(|function| function.id != id);
+                    }
+                    if let slot = self.binding(name).unwrap().slot
                         && !declared.contains(&slot)
                     {
                         initialized.insert(slot);
@@ -7258,10 +7336,22 @@ impl<'a> Builder<'a> {
                 ast::Stmt::Decl(ast::Decl::Class(declaration))
                     if !declaration.declare && !self.module_scope() =>
                 {
-                    let mutable = self.context.source.assigned.contains(declaration.ident.sym.as_str());
+                    let mutable = self.context.source.uses.assigned.contains(declaration.ident.sym.as_str());
                     self.declare(&declaration.ident, None, mutable)?;
                 }
                 _ => {}
+            }
+        }
+        if !small.is_empty() {
+            let names: Vec<(NameId, u32)> = small.iter().map(|function| (function.name, function.id)).collect();
+            self.context.names.bodies.read(small, &|name| self.meaning(name));
+            for (name, id) in names {
+                let kind = match self.context.names.bodies.get(id) {
+                    None => Declared::Plain,
+                    Some(body) if body.variables.is_empty() => Declared::Function,
+                    Some(_) => Declared::Reader,
+                };
+                self.scopes.last_mut().and_then(|scope| scope.get_mut(&name)).expect("it was declared here").kind = kind;
             }
         }
         for statement in statements {
@@ -7278,6 +7368,28 @@ impl<'a> Builder<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Function `name`, which was just declared, as one that may be read where it is called.
+    fn small<'t>(&mut self, name: &str, code: pure::Code<'t>) -> pure::Candidate<'t> {
+        let binding = self.binding_mut(name);
+        binding.kind = Declared::Function;
+        let id = binding.id;
+        pure::Candidate { name: self.context.names.intern(name), id, code }
+    }
+
+    /// What `name` is here, for the body of a function declared here.
+    fn meaning(&self, name: &str) -> pure::Meaning {
+        match self.binding(name) {
+            Some(Binding { global: false, id, kind: Declared::Function | Declared::Reader, .. }) => pure::Meaning::Function(id),
+            Some(Binding { global: false, id, kind: Declared::Variable, .. }) => pure::Meaning::Variable(id),
+            Some(_) => pure::Meaning::Other,
+            None if self.context.symbols.contains_key(name) => {
+                self.context.names.bodies.module_id(name).map_or(pure::Meaning::Other, pure::Meaning::Function)
+            }
+            None if name == "undefined" => pure::Meaning::Undefined,
+            None => pure::Meaning::Other,
+        }
     }
 
     /// Lowers statements whose bindings are already hoisted.
@@ -7329,6 +7441,8 @@ impl<'a> Builder<'a> {
                 annotation: None,
                 typed: None,
                 global: false,
+                id: 0,
+                kind: Declared::Plain,
             },
         );
         self.scopes.push(scope);
@@ -7443,6 +7557,21 @@ impl<'a> Builder<'a> {
                             found.push((depth, name, binding));
                         }
                     }
+                }
+            }
+        }
+        // Where it calls a function that is read there, it reads that one's variables.
+        for at in 0..found.len() {
+            let (.., Binding { id, kind: Declared::Reader, .. }) = found[at] else { continue };
+            let Some(body) = self.context.names.bodies.get(id) else { continue };
+            for (id, name) in &body.variables {
+                let Some(name) = self.context.names.get(name) else { continue };
+                let mut scopes = self.scopes.iter().rev().enumerate();
+                if let Some((depth, &binding)) = scopes.find_map(|(depth, scope)| Some((depth, scope.get(&name)?)))
+                    && binding.id == *id
+                    && found.iter().all(|(_, known, _)| *known != name)
+                {
+                    found.push((depth, name, binding));
                 }
             }
         }
@@ -7768,15 +7897,294 @@ impl<'a> Builder<'a> {
                 self.follow(right);
                 return self.decide(&binary.right, yes, no);
             }
+            ast::Expr::Call(call) if let ast::Callee::Expr(callee) = &call.callee => {
+                let outer = self.loc;
+                if let Some(loc) = self.context.source.locate(test.span()) {
+                    self.loc = loc;
+                }
+                if let Some(mut read) = self.start_reading(callee, call)? {
+                    let tree = std::mem::replace(&mut read.tree, pure::Pure::Leave);
+                    self.decide_read(&tree, yes, no, &mut read)?;
+                    if let Some(value) = self.call_unread(read)? {
+                        self.decide_value(value, yes, no);
+                    }
+                    self.loc = outer;
+                    return Ok(());
+                }
+                self.loc = outer;
+            }
             _ => {}
         }
         let value = self.expr(test)?;
+        self.decide_value(value, yes, no);
+        Ok(())
+    }
+
+    fn decide_value(&mut self, value: ExprValue, yes: &mut Way, no: &mut Way) {
         // Comparisons already give a boolean.
         let condition = if value.ty == Type::Boolean { value.reg } else { self.emit(Op::Truthy(value.reg)) };
         let on_true = self.way(yes);
         let on_false = self.way(no);
         self.seal(Terminator::Branch { condition, on_true, on_false });
+    }
+
+    /// The body to lower a call of `callee` as (see [pure]), with the variables it reads here.
+    fn body_of(&self, callee: &ast::Expr) -> Option<(Rc<pure::Body>, Vec<Binding>)> {
+        let name = callee.as_ident()?.sym.as_str();
+        let body = match self.binding(name) {
+            Some(Binding { global: false, id, kind: Declared::Function | Declared::Reader, .. }) => self.context.names.bodies.get(id)?,
+            None if self.context.symbols.contains_key(name) => self.context.names.bodies.of_module(name)?,
+            _ => return None,
+        };
+        // Another by the same name may be nearer here.
+        let here = body.variables.iter().map(|(id, name)| self.binding(name).filter(|binding| !binding.global && binding.id == *id));
+        let variables = here.collect::<Option<_>>()?;
+        Some((body, variables))
+    }
+
+    /// Evaluates the arguments of `call` and what else its callee's body needs. `None`, and
+    /// nothing is evaluated, when the call is an ordinary one.
+    fn start_reading<'t>(&mut self, callee: &'t ast::Expr, call: &'t ast::CallExpr) -> Result<Option<Reading<'t>>> {
+        let Some((body, variables)) = self.body_of(callee) else { return Ok(None) };
+        if has_spread(&call.args) || self.context.source.uses.told.contains(&callee.span_lo()) {
+            return Ok(None);
+        }
+        // What is written there may decide some of it.
+        let inputs: Vec<pure::Pure> = (0..body.params + variables.len())
+            .map(|at| match call.args.get(at) {
+                _ if at >= body.params => pure::Pure::Input(at),
+                Some(arg) => match arg.expr.unwrap_parens() {
+                    ast::Expr::Lit(ast::Lit::Num(value)) => pure::Pure::Number(value.value),
+                    ast::Expr::Lit(ast::Lit::Bool(value)) => pure::Pure::Boolean(value.value),
+                    ast::Expr::Lit(ast::Lit::Null(_)) => pure::Pure::Null,
+                    _ => pure::Pure::Input(at),
+                },
+                None => pure::Pure::Undefined,
+            })
+            .collect();
+        let number = |at: usize| body.numbers >> at & 1 != 0;
+        let fits = |(at, input): (usize, &pure::Pure)| !number(at) || matches!(input, pure::Pure::Input(_) | pure::Pure::Number(_));
+        let tree = body.tree.with(&inputs);
+        if tree == pure::Pure::Leave || !inputs.iter().enumerate().all(fits) {
+            return Ok(None);
+        }
+        // A `const` may not be set yet, which is an error before the arguments are evaluated.
+        let early = match self.binding(&callee.as_ident().expect("a name").sym) {
+            Some(Binding { mutable: false, .. }) => Some(self.expr(callee)?.reg),
+            _ => None,
+        };
+        let mut values = Vec::with_capacity(inputs.len());
+        for arg in &call.args {
+            values.push(self.expr(&arg.expr)?);
+        }
+        let args = values.iter().map(|value| value.reg).collect();
+        let mut leave = Way { block: self.block(), live: self.live.clone() };
+        // Evaluating an argument may have changed what is known of those before it.
+        let mut values: Vec<ExprValue> = values.into_iter().map(|value| self.refreshed(value)).collect();
+        let nothing = ExprValue { reg: Reg(u32::MAX), ty: Type::Value };
+        values.resize(body.params, nothing);
+        for (at, binding) in (body.params..).zip(variables) {
+            values.push(match binding.typed {
+                _ if !tree.reads(at) => nothing,
+                Some(ty) => self.value(Op::TypedGet(binding.slot, ty), ty),
+                None => self.value(Op::LocalGet(binding.slot), Type::Value),
+            });
+        }
+        let mut left = false;
+        let mut tree = tree;
+        let unsure: Vec<usize> = (0..values.len()).filter(|&at| number(at) && tree.reads(at) && values[at].ty != Type::Number).collect();
+        if unsure.iter().any(|&at| values[at].ty != Type::Value) {
+            tree = pure::Pure::Leave;
+        } else if !unsure.is_empty() {
+            let numbers = self.numbers(unsure.iter().map(|&at| values[at].reg).collect(), &mut leave);
+            left = true;
+            for (at, number) in unsure.into_iter().zip(numbers) {
+                values[at] = number;
+            }
+        }
+        Ok(Some(Reading { callee, early, args, tree, values, leave, left }))
+    }
+
+    /// `values` as numbers; where one is none it goes to `other`.
+    fn numbers(&mut self, values: Vec<Reg>, other: &mut Way) -> Vec<ExprValue> {
+        let next = self.block();
+        let args = values.iter().copied().chain(self.live.iter().map(|&(reg, _)| reg)).collect();
+        let numbers: Vec<(Reg, Type)> = values.iter().map(|_| (self.reg(), Type::Number)).collect();
+        let on_other = self.way(other);
+        self.seal(Terminator::Guard { ty: Type::Number, values, on_match: Target { block: next, args }, on_other });
+        self.open_with(next, numbers.iter().chain(&self.live).copied().collect());
+        self.live.extend(&numbers);
+        numbers.into_iter().map(|(reg, ty)| ExprValue { reg, ty }).collect()
+    }
+
+    /// The ordinary call, where the body was left for it; `None` when it never is.
+    fn call_unread(&mut self, read: Reading<'_>) -> Result<Option<ExprValue>> {
+        if !read.left {
+            return Ok(None);
+        }
+        self.follow(read.leave);
+        let direct = self.direct_callee(read.callee).cloned();
+        let dynamic = match (&direct, read.early) {
+            (None, None) => Some(self.expr(read.callee)?.reg),
+            (_, early) => early,
+        };
+        self.loc = self.context.source.call_position(read.callee).unwrap_or(self.loc);
+        Ok(Some(self.value(call_op(direct.as_ref(), dynamic, read.args), Type::Value)))
+    }
+
+    /// A call of `callee` as its body, when it has one (see [pure]).
+    fn read_call(&mut self, callee: &ast::Expr, call: &ast::CallExpr) -> Result<Option<ExprValue>> {
+        let kept = self.live.len();
+        let Some(mut read) = self.start_reading(callee, call)? else { return Ok(None) };
+        let tree = std::mem::replace(&mut read.tree, pure::Pure::Leave);
+        let (join, mut arms) = (self.block(), Vec::new());
+        self.read_arms(&tree, kept, join, &mut arms, &mut read)?;
+        if let Some(value) = self.call_unread(read)? {
+            arms.push(self.arm_end(kept, value, join));
+        }
+        Ok(Some(self.join(join, &arms)))
+    }
+
+    /// Evaluates `tree`, each of its results at the end of an arm to `join`.
+    fn read_arms(&mut self, tree: &pure::Pure, kept: usize, join: BlockId, arms: &mut Vec<Arm>, read: &mut Reading<'_>) -> Result<()> {
+        use pure::Pure::*;
+        let way = |this: &mut Self| Way { block: this.block(), live: this.live.clone() };
+        match tree {
+            Leave => {
+                let target = self.way(&mut read.leave);
+                self.seal(Terminator::Jump(target));
+                read.left = true;
+            }
+            And(..) | Or(..) | Not(_) | Choose(..) if tree.is_boolean() => {
+                let (mut yes, mut no) = (way(self), way(self));
+                self.decide_read(tree, &mut yes, &mut no, read)?;
+                let (can, cannot) = tree.ends();
+                for (way, value, there) in [(yes, true, can), (no, false, cannot)] {
+                    if there {
+                        self.follow(way);
+                        let value = self.value(Op::ConstBoolean(value), Type::Boolean);
+                        arms.push(self.arm_end(kept, value, join));
+                    }
+                }
+            }
+            Choose(test, a, b) => {
+                let (mut yes, mut no) = (way(self), way(self));
+                self.decide_read(test, &mut yes, &mut no, read)?;
+                let (can, cannot) = test.ends();
+                for (way, value, there) in [(yes, a, can), (no, b, cannot)] {
+                    if there {
+                        self.follow(way);
+                        self.read_arms(value, kept, join, arms, read)?;
+                    }
+                }
+            }
+            And(a, b) | Or(a, b) => {
+                let value = self.read_value(a, read)?;
+                let (mut yes, mut no) = (way(self), way(self));
+                self.decide_value(value, &mut yes, &mut no);
+                let (more, done) = if matches!(tree, And(..)) { (yes, no) } else { (no, yes) };
+                self.follow(done);
+                let value = self.refreshed(value);
+                arms.push(self.arm_end(kept, value, join));
+                self.follow(more);
+                self.read_arms(b, kept, join, arms, read)?;
+            }
+            _ => {
+                let value = self.read_value(tree, read)?;
+                arms.push(self.arm_end(kept, value, join));
+            }
+        }
         Ok(())
+    }
+
+    fn read_value(&mut self, tree: &pure::Pure, read: &mut Reading<'_>) -> Result<ExprValue> {
+        use pure::Pure::*;
+        let (op, ty) = match tree {
+            Input(at) => return Ok(read.values[*at]),
+            Number(value) => (Op::ConstNumber(*value), Type::Number),
+            Boolean(value) => (Op::ConstBoolean(*value), Type::Boolean),
+            Text(text) => (Op::ConstString(text.to_vec()), Type::String),
+            Null => (Op::Null, Type::Value),
+            Undefined => (Op::Undefined, Type::Value),
+            Binary(op, a, b) => {
+                let a = self.read_value(a, read)?;
+                let b = self.read_value(b, read)?;
+                self.binary(*op, a, b, &DUMMY_SP)?
+            }
+            Unit(point, text, at) => {
+                let text = self.read_value(text, read)?.reg;
+                let at = self.read_value(at, read)?.reg;
+                let point = self.emit(Op::ConstBoolean(*point));
+                let unit = self.value(Op::Native { name: "unitAt".into(), args: vec![text, at, point] }, Type::Value);
+                read.left = true;
+                return Ok(self.numbers(vec![unit.reg], &mut read.leave)[0]);
+            }
+            Not(a) if !matches!(**a, And(..) | Or(..) | Choose(..)) => (Op::Not(self.read_value(a, read)?.reg), Type::Boolean),
+            Negate(a) => (Op::NumberNeg(self.read_value(a, read)?.reg), Type::Number),
+            TypeOf(a) => (Op::TypeOf(self.read_value(a, read)?.reg), Type::String),
+            Not(_) | And(..) | Or(..) | Choose(..) | Leave => {
+                let (join, mut arms) = (self.block(), Vec::new());
+                self.read_arms(tree, self.live.len(), join, &mut arms, read)?;
+                return Ok(self.join(join, &arms));
+            }
+        };
+        Ok(self.value(op, ty))
+    }
+
+    /// [Builder::decide] for a body.
+    fn decide_read(&mut self, tree: &pure::Pure, yes: &mut Way, no: &mut Way, read: &mut Reading<'_>) -> Result<()> {
+        use pure::Pure::*;
+        let way = |this: &mut Self| Way { block: this.block(), live: this.live.clone() };
+        match tree {
+            Leave => {
+                let target = self.way(&mut read.leave);
+                self.seal(Terminator::Jump(target));
+                read.left = true;
+            }
+            _ if let Some(truth) = tree.truth() => {
+                let target = self.way(if truth { yes } else { no });
+                self.seal(Terminator::Jump(target));
+            }
+            Not(a) => self.decide_read(a, no, yes, read)?,
+            And(a, b) | Or(a, b) => {
+                let mut right = way(self);
+                let (can, cannot) = a.ends();
+                let goes_on = if matches!(tree, And(..)) {
+                    self.decide_read(a, &mut right, no, read)?;
+                    can
+                } else {
+                    self.decide_read(a, yes, &mut right, read)?;
+                    cannot
+                };
+                if goes_on {
+                    self.follow(right);
+                    self.decide_read(b, yes, no, read)?;
+                }
+            }
+            Choose(test, a, b) => {
+                let (mut first, mut second) = (way(self), way(self));
+                self.decide_read(test, &mut first, &mut second, read)?;
+                let (can, cannot) = test.ends();
+                for (way, value, there) in [(first, a, can), (second, b, cannot)] {
+                    if there {
+                        self.follow(way);
+                        self.decide_read(value, yes, no, read)?;
+                    }
+                }
+            }
+            _ => {
+                let value = self.read_value(tree, read)?;
+                self.decide_value(value, yes, no);
+            }
+        }
+        Ok(())
+    }
+
+    /// The module function `callee` names, unless a local binding shadows its name.
+    fn direct_callee(&self, callee: &ast::Expr) -> Option<&'a Callee> {
+        let context = self.context;
+        let name = callee.as_ident().filter(|name| self.binding(name.sym.as_str()).is_none())?;
+        context.symbols.get(name.sym.as_str())
     }
 
     /// Evaluates `expression`, whose value nothing reads: `a && b()` and `a ? b() : c()` are
@@ -10523,6 +10931,8 @@ impl<'a> Builder<'a> {
                 annotation: None,
                 typed: None,
                 global: false,
+                id: 0,
+                kind: Declared::Plain,
             },
         );
         self.emit(Op::LocalDeclare(slot));
@@ -12524,6 +12934,9 @@ impl<'a> Builder<'a> {
                     self.loc = self.context.source.call_position(callee).unwrap_or(self.loc);
                     return self.call_with_this(method, object, &call.args);
                 }
+                if let Some(value) = self.read_call(callee, call)? {
+                    return Ok(value);
+                }
                 if has_spread(&call.args) {
                     // A host function's value takes them (`value_uses` had it made).
                     let function = self.expr(callee)?.reg;
@@ -12531,13 +12944,7 @@ impl<'a> Builder<'a> {
                     self.loc = self.context.source.call_position(callee).unwrap_or(self.loc);
                     return self.call_with_this(function, this, &call.args);
                 }
-                // A module function, unless a local binding shadows its name.
-                let direct = match &**callee {
-                    ast::Expr::Ident(ident) if self.binding(ident.sym.as_str()).is_none() => {
-                        self.context.symbols.get(ident.sym.as_str())
-                    }
-                    _ => None,
-                };
+                let direct = self.direct_callee(callee);
                 let dynamic = if direct.is_none() {
                     Some(self.expr(callee)?.reg)
                 } else {
@@ -12545,22 +12952,7 @@ impl<'a> Builder<'a> {
                 };
                 let args = self.arguments(&call.args)?;
                 self.loc = self.context.source.call_position(callee).unwrap_or(self.loc);
-                let op = match direct {
-                    Some(Callee::Local(function)) => Op::Call {
-                        function: function.clone(),
-                        args,
-                    },
-                    Some(Callee::Host { module, export }) => Op::HostCall {
-                        module: module.clone(),
-                        export: export.clone(),
-                        args,
-                    },
-                    None => Op::CallValue {
-                        callee: dynamic.expect("dynamic callee"),
-                        args,
-                    },
-                };
-                (op, Type::Value)
+                (call_op(direct, dynamic, args), Type::Value)
             }
             ast::Expr::PrivateName(name) => {
                 let said = format!("Private field '#{}' must be declared in an enclosing class", name.name);

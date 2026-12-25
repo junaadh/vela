@@ -782,6 +782,22 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     279 280 281 282 283 284 285 286 287 288 289 290 291
 );
 
+/// What `codePointAt` gives for `at`, a whole number.
+fn code_point(text: Units<'_>, at: f64) -> Option<f64> {
+    if at < 0.0 {
+        return None;
+    }
+    let at = at as usize;
+    let first = u32::from(text.get(at)?);
+    if first & 0xfc00 == 0xd800
+        && let Some(second) = text.get(at + 1).map(u32::from)
+        && second & 0xfc00 == 0xdc00
+    {
+        return Some(f64::from(0x10000 + ((first & 0x3ff) << 10 | second & 0x3ff)));
+    }
+    Some(f64::from(first))
+}
+
 /// `args` as the fields of a `Date`, when they are all numbers.
 fn number_fields(args: &[Val]) -> Option<([f64; 7], usize)> {
     let mut fields = [0.0; 7];
@@ -835,6 +851,40 @@ impl Heap {
         }
         self.direct[at] = Some(entry);
         self.targets.clear();
+    }
+
+    /// `text.charCodeAt(at)`, or `text.codePointAt(at)` with `point`, where there is one and the
+    /// method is the built-in one, so that nothing of the program's runs. `None`: call it.
+    pub(crate) fn unit_at(&mut self, pool: Pool<'_>, text: Val, at: Val, point: bool) -> Option<f64> {
+        let (V::Str(text), V::Num(at)) = (text.unpack(), at.unpack()) else { return None };
+        let proto = *self.objects.get(self.intrinsics[STRING_PROTO].as_object()?)?;
+        if self.unit_shape.0 != proto.shape {
+            let slots = ["charCodeAt", "codePointAt"].map(|name| {
+                let atom = self.atom(pool, &name.encode_utf16().collect::<Vec<_>>());
+                self.shapes.peek(proto.shape, atom).filter(|(_, flags)| flags & (shape::ACCESSOR | shape::EXPORT) == 0)
+            });
+            let [Some((unit, _)), Some((point, _))] = slots else { return None };
+            self.unit_shape = (proto.shape, [unit, point]);
+        }
+        let slot = self.unit_shape.1[usize::from(point)];
+        let method = *self.slots.data.get((proto.start + slot) as usize)?;
+        let func = match method.unpack() {
+            V::Fn(func) => func,
+            V::Closure(index) => self.closure(index)?.func,
+            _ => return None,
+        };
+        if self.direct(func)?.direct != if point { Direct::CodePointAt } else { Direct::CharCodeAt } {
+            return None;
+        }
+        let at = if at.is_nan() { 0.0 } else { at.trunc() };
+        let text = units(pool, self, text);
+        if point {
+            code_point(text, at)
+        } else if at >= 0.0 {
+            text.get(at as usize).map(f64::from)
+        } else {
+            None
+        }
     }
 
     /// Whether `callee` is `Array.prototype.push`.
@@ -1315,14 +1365,11 @@ impl Heap {
                 let V::Str(text) = target.unpack() else {
                     return Ok(None);
                 };
+                if direct == Direct::CodePointAt {
+                    return Ok(Some(code_point(units(pool, self, text), at).map_or(Val::UNDEFINED, Val::num)));
+                }
                 let unit = if at >= 0.0 { units(pool, self, text).get(at as usize) } else { None };
                 Some(match (direct, unit) {
-                    (Direct::CodePointAt, None) => Val::UNDEFINED,
-                    (Direct::CodePointAt, Some(first @ 0xd800..=0xdbff)) => {
-                        let second = units(pool, self, text).get(at as usize + 1).filter(|second| (0xdc00..=0xdfff).contains(second));
-                        let pair = |second: u16| 0x10000 + (i32::from(first) - 0xd800) * 0x400 + (i32::from(second) - 0xdc00);
-                        Val::int(second.map_or(first.into(), pair))
-                    }
                     (Direct::CharAt, Some(_)) => self.substring(pool, text, at as usize, at as usize + 1)?,
                     (Direct::CharAt, None) => Val::str(crate::value::EMPTY),
                     (_, unit) => Val::num(unit.map_or(f64::NAN, f64::from)),
