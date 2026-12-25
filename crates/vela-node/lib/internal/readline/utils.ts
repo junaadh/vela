@@ -448,3 +448,14 @@ export {
   kSubstringSearch,
   CSI,
 };
+const readlineUtils = {
+  charLengthAt,
+  charLengthLeft,
+  commonPrefix,
+  emitKeys,
+  reverseString,
+  kSubstringSearch,
+  CSI,
+};
+export default readlineUtils;
+export { readlineUtils as 'module.exports' };

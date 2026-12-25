@@ -41,6 +41,7 @@ mod tls_session;
 mod tls_verify;
 mod url;
 mod wasm;
+mod width;
 mod zlib;
 
 pub use performance::{Milestone, reached};
@@ -617,15 +618,13 @@ pub fn install(registry: &mut Registry) {
         })
         .expect("vela:node/builtins registers once");
     // Node's `internalBinding('icu').getStringWidth`: the columns a string takes in a
-    // terminal, by Unicode's East Asian Width (Unicode 16 tables).
+    // terminal.
     registry
         .module("vela:node/icu")
         .function(
             "getStringWidth",
-            |_: &mut Cx, text: String, ambiguous_as_full_width: Option<bool>, _expand_emoji_sequence: Option<bool>| -> f64 {
-                use unicode_width::UnicodeWidthStr;
-                let width = if ambiguous_as_full_width == Some(true) { text.width_cjk() } else { text.width() };
-                width as f64
+            |_: &mut Cx, text: String, _ambiguous_as_full_width: Option<bool>, _expand_emoji_sequence: Option<bool>| -> f64 {
+                f64::from(width::string_width(&text))
             },
         )
         .expect("vela:node/icu registers once");

@@ -361,8 +361,12 @@ class TextEncoder {
     return this.#encoding;
   }
 
-  encode(input = ''): Uint8Array {
+  #encode(input: string): Uint8Array {
     return encodeUtf8(`${input}`);
+  }
+
+  encode(input = ''): Uint8Array {
+    return this.#encode(input);
   }
 
   encodeInto(src: string, dest: Uint8Array): { read: number; written: number } {
@@ -424,6 +428,10 @@ interface TextDecodeOptions {
   stream?: boolean;
 }
 
+let validateDecoder: (obj: unknown) => void;
+const kFlags = Symbol('flags');
+const kHandle = Symbol('handle');
+
 class TextDecoder {
   #encoding: string;
   #flags: number;
@@ -436,6 +444,14 @@ class TextDecoder {
   #legacy = -1;
   // The host's decoder of the stream under way, or 0.
   #stream = 0;
+
+  static {
+    validateDecoder = (obj) => {
+      if (typeof obj !== 'object' || obj === null || !(#flags in obj)) {
+        throw new ERR_INVALID_THIS('TextDecoder');
+      }
+    };
+  }
 
   constructor(encoding = 'utf-8', options: TextDecoderOptions | null = kEmptyObject as TextDecoderOptions) {
     const label = `${encoding}`;
@@ -472,21 +488,22 @@ class TextDecoder {
   }
 
   get encoding(): string {
+    validateDecoder(this);
     return this.#encoding;
   }
 
   get fatal(): boolean {
+    validateDecoder(this);
     return (this.#flags & CONVERTER_FLAGS_FATAL) === CONVERTER_FLAGS_FATAL;
   }
 
   get ignoreBOM(): boolean {
+    validateDecoder(this);
     return (this.#flags & CONVERTER_FLAGS_IGNORE_BOM) === CONVERTER_FLAGS_IGNORE_BOM;
   }
 
   decode(input: unknown = empty, options: TextDecodeOptions | null = kEmptyObject as TextDecodeOptions): string {
-    if (!(this instanceof TextDecoder)) {
-      throw new ERR_INVALID_THIS('TextDecoder');
-    }
+    validateDecoder(this);
     // Most often: all the bytes at once, and no options.
     if (options === kEmptyObject && this.#encoding === 'utf-8' && !this.#chunk) {
       const text = decodeUtf8(input, this.#ignoreBOM || this.#bomSeen, this.#fatal);
@@ -580,12 +597,20 @@ class TextDecoder {
   }
 
   [inspect](depth: number, opts: Record<string, unknown>): unknown {
-    if (typeof depth === 'number' && depth < 0) return this;
+    validateDecoder(this);
     const constructor = getConstructorOf(this) || TextDecoder;
+    // Node returns `this`, of whose symbols `inspect` then says no more than this.
+    if (typeof depth === 'number' && depth < 0) return `[${constructor.name}]`;
     const obj: Record<string, unknown> = Object.create({ constructor });
     obj.encoding = this.encoding;
     obj.fatal = this.fatal;
     obj.ignoreBOM = this.ignoreBOM;
+    if (opts.showHidden) {
+      const hidden: Record<symbol, unknown> = obj;
+      hidden[kFlags] = this.#flags;
+      // Vela: Node's is ICU's converter, for the encodings that need one.
+      hidden[kHandle] = undefined;
+    }
     lazyInspect ??= (require('node:internal/util/inspect') as { inspect: InspectFn }).inspect;
     return `${constructor.name} ${lazyInspect(obj, opts)}`;
   }

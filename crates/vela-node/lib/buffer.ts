@@ -304,7 +304,8 @@ const bufferWarning = 'Buffer() is deprecated due to security and usability ' +
 
 // Vela: Node's `--pending-deprecation`, which Vela takes from the environment only.
 function pendingDeprecation(): boolean {
-  return process.env.NODE_PENDING_DEPRECATION === '1';
+  const { getOptionValue } = require('node:internal/options') as typeof import('node:internal/options');
+  return Boolean(getOptionValue('--pending-deprecation'));
 }
 
 function showFlaggedDeprecation(): void {

@@ -2030,6 +2030,12 @@ fn private_methods_check_their_class() {
     fixture_agrees("private_brands", include_str!("fixtures/private_brands.txt"));
 }
 
+/// Encoders, consumers, proxies' keys and literal evals. The expected output is Node's.
+#[test]
+fn small_gaps_nodes_tests_found() {
+    fixture_agrees("small_node_gaps", include_str!("fixtures/small_node_gaps.txt"));
+}
+
 /// A response body comes off the socket as it is read. The expected output is Node's.
 #[test]
 fn a_fetch_body_waits_for_its_reader() {

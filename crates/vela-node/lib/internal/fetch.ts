@@ -311,7 +311,7 @@ export class Headers {
     };
     guardOf = (headers) => headers.#guard;
     headerPairs = (headers) => {
-      brand(#list in headers);
+      brand(isHeaders(headers));
       return headers.#list.sorted();
     };
   }
@@ -321,13 +321,13 @@ export class Headers {
   }
 
   append(name: string, value: string): void {
-    brand(#list in this);
+    brand(isHeaders(this));
     argumentCheck(arguments.length, 2, 'Headers.append');
     appendHeader(this.#list, this.#guard, name, value);
   }
 
   delete(name: string): void {
-    brand(#list in this);
+    brand(isHeaders(this));
     argumentCheck(arguments.length, 1, 'Headers.delete');
     const key = toByteString(name, 'Headers.delete', 'name');
     requireName(key, 'Headers.delete');
@@ -336,7 +336,7 @@ export class Headers {
   }
 
   get(name: string): string | null {
-    brand(#list in this);
+    brand(isHeaders(this));
     argumentCheck(arguments.length, 1, 'Headers.get');
     const key = toByteString(name, 'Headers.get', 'name');
     requireName(key, 'Headers.get');
@@ -344,12 +344,12 @@ export class Headers {
   }
 
   getSetCookie(): string[] {
-    brand(#list in this);
+    brand(isHeaders(this));
     return ArrayPrototypeSlice(this.#list.cookies);
   }
 
   has(name: string): boolean {
-    brand(#list in this);
+    brand(isHeaders(this));
     argumentCheck(arguments.length, 1, 'Headers.has');
     const key = toByteString(name, 'Headers.has', 'name');
     requireName(key, 'Headers.has');
@@ -357,7 +357,7 @@ export class Headers {
   }
 
   set(name: string, value: string): void {
-    brand(#list in this);
+    brand(isHeaders(this));
     argumentCheck(arguments.length, 2, 'Headers.set');
     const prefix = 'Headers.set';
     const key = toByteString(name, prefix, 'name');

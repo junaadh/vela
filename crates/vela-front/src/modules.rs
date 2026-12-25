@@ -2171,8 +2171,8 @@ pub(crate) struct Dynamic {
     pub(crate) patterns: HashMap<usize, Vec<String>>,
 }
 
-/// A single expression reading lexical bindings can use the enclosing
-/// capture analysis. Leave declarations and unsupported syntax to runtime
+/// Expressions, one or more statements of them, can use the enclosing capture analysis:
+/// the code becomes one expression, whose value is the last one's. Leave declarations and unsupported syntax to runtime
 /// eval, including malformed input that might never be executed.
 fn eval_expression(code: &str, span: Span, map: &swc_common::SourceMap) -> Option<Box<ast::Expr>> {
     use swc_ecma_visit::{VisitMut, VisitMutWith};
@@ -2183,6 +2183,22 @@ fn eval_expression(code: &str, span: Span, map: &swc_common::SourceMap) -> Optio
             ast::Expr::Member(member) => matches!(member.prop, ast::MemberProp::Ident(_)) && supported(&member.obj),
             ast::Expr::SuperProp(member) => matches!(member.prop, ast::SuperProp::Ident(_)),
             ast::Expr::Bin(bin) => supported(&bin.left) && supported(&bin.right),
+            ast::Expr::Unary(unary) => unary.op != ast::UnaryOp::Delete && supported(&unary.arg),
+            ast::Expr::Update(update) => supported(&update.arg),
+            ast::Expr::Cond(cond) => supported(&cond.test) && supported(&cond.cons) && supported(&cond.alt),
+            ast::Expr::Seq(seq) => seq.exprs.iter().all(|expr| supported(expr)),
+            ast::Expr::Array(array) => array.elems.iter().flatten().all(|item| item.spread.is_none() && supported(&item.expr)),
+            ast::Expr::Tpl(text) => text.exprs.iter().all(|expr| supported(expr)),
+            ast::Expr::Assign(assign) => {
+                let target = match &assign.left {
+                    ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(_)) => true,
+                    ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) => {
+                        matches!(member.prop, ast::MemberProp::Ident(_)) && supported(&member.obj)
+                    }
+                    _ => false,
+                };
+                target && supported(&assign.right)
+            }
             ast::Expr::Call(call) => {
                 let callee = match &call.callee {
                     ast::Callee::Super(_) => true,
@@ -2202,18 +2218,30 @@ fn eval_expression(code: &str, span: Span, map: &swc_common::SourceMap) -> Optio
         swc_ecma_parser::Syntax::Es(swc_ecma_parser::EsSyntax { allow_super_outside_method: true, ..Default::default() }),
         ast::EsVersion::latest(), None, &mut errors,
     ).ok()?;
-    if !errors.is_empty() || script.body.len() != 1 {
+    if !errors.is_empty() || script.body.is_empty() {
         return None;
     }
-    let ast::Stmt::Expr(mut statement) = script.body.pop()? else { return None };
-    if !supported(&statement.expr) { return None; }
+    // A directive, which may make the code strict.
+    if script.body.len() > 1 && matches!(&script.body[0], ast::Stmt::Expr(first) if matches!(&*first.expr, ast::Expr::Lit(ast::Lit::Str(_)))) {
+        return None;
+    }
+    let mut exprs = Vec::new();
+    for statement in std::mem::take(&mut script.body) {
+        let ast::Stmt::Expr(statement) = statement else { return None };
+        if !supported(&statement.expr) { return None; }
+        exprs.push(statement.expr);
+    }
+    let mut code = match exprs.len() {
+        1 => exprs.pop()?,
+        _ => Box::new(ast::Expr::Seq(ast::SeqExpr { span, exprs })),
+    };
     // The expression was parsed in a different file. Attribute it to the call.
     struct At(Span);
     impl VisitMut for At {
         fn visit_mut_span(&mut self, span: &mut Span) { *span = self.0; }
     }
-    statement.expr.visit_mut_with(&mut At(span));
-    Some(statement.expr)
+    code.visit_mut_with(&mut At(span));
+    Some(code)
 }
 
 /// `require("specifier")` in a built-in source, as Node's internal modules `require`

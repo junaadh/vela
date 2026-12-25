@@ -3381,7 +3381,6 @@ dependencies = [
  "siphasher",
  "stacker",
  "temporal",
- "unicode-width",
  "url",
  "vela-host",
  "vela-sys",

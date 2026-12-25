@@ -1,62 +1,32 @@
 // Ported from Node.js v26.12.1, lib/stream/consumers.js (MIT: see crates/vela-node/LICENSE).
 // The code is Node's; Vela's changes are types, ES module imports and exports in place of
-// `require` and `module.exports`, lazy loading of `node:internal/blob` (not yet ported),
-// and `StringDecoder('utf8')` / `Buffer.concat` for `text()` and `arrayBuffer()` until
-// `node:internal/encoding` and `node:internal/blob` are ported.
+// `require` and `module.exports`, and loading `node:internal/blob` when it is first used.
 
 const {
-  ArrayBuffer,
-  ArrayBufferIsView,
   JSONParse,
-  String,
-  TypedArrayPrototypeSet,
   Uint8Array,
 } = primordials;
 
+import { TextDecoder } from 'node:internal/encoding';
 import { Buffer, type BufferType } from 'node:buffer';
-import { StringDecoder } from 'node:string_decoder';
-import { isAnyArrayBuffer } from 'node:internal/util/types';
 
-interface BlobLike {
-  arrayBuffer(): Promise<ArrayBuffer>;
-}
-
-interface InternalBlobModule {
-  Blob: new (sources: unknown[]) => BlobLike;
-}
-
-let BlobCtor: InternalBlobModule['Blob'] | undefined;
+type BlobModule = typeof import('node:internal/blob');
+type Blob = InstanceType<BlobModule['Blob']>;
 
 /** Any async-iterable stream accepted by `stream/consumers`. */
 export type ConsumerStream = AsyncIterable<unknown>;
 
-async function blob(stream: ConsumerStream): Promise<BlobLike> {
-  BlobCtor ??= (require('node:internal/blob') as InternalBlobModule).Blob;
+async function blob(stream: ConsumerStream): Promise<Blob> {
+  const { Blob } = require('node:internal/blob') as BlobModule;
   const chunks: unknown[] = [];
   for await (const chunk of stream)
     chunks.push(chunk);
-  return new BlobCtor(chunks);
+  return new Blob(chunks);
 }
 
 async function arrayBuffer(stream: ConsumerStream): Promise<ArrayBuffer> {
-  const chunks: Uint8Array[] = [];
-  for await (const chunk of stream) {
-    if (typeof chunk === 'string') {
-      chunks.push(Buffer.from(chunk, 'utf8'));
-    } else if (chunk instanceof Uint8Array) {
-      chunks.push(chunk);
-    } else if (ArrayBufferIsView(chunk)) {
-      chunks.push(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
-    } else if (isAnyArrayBuffer(chunk)) {
-      chunks.push(new Uint8Array(chunk));
-    } else {
-      chunks.push(Buffer.from(String(chunk), 'utf8'));
-    }
-  }
-  const combined = Buffer.concat(chunks);
-  const out = new ArrayBuffer(combined.byteLength);
-  TypedArrayPrototypeSet(new Uint8Array(out), combined);
-  return out;
+  const ret = await blob(stream);
+  return ret.arrayBuffer();
 }
 
 async function buffer(stream: ConsumerStream): Promise<BufferType> {
@@ -68,22 +38,17 @@ async function bytes(stream: ConsumerStream): Promise<Uint8Array> {
 }
 
 async function text(stream: ConsumerStream): Promise<string> {
-  const dec = new StringDecoder('utf8');
+  const dec = new TextDecoder();
   let str = '';
   for await (const chunk of stream) {
-    if (typeof chunk === 'string') {
+    if (typeof chunk === 'string')
       str += chunk;
-    } else if (ArrayBufferIsView(chunk)) {
-      str += dec.write(chunk);
-    } else if (isAnyArrayBuffer(chunk)) {
-      str += dec.write(new Uint8Array(chunk));
-    } else {
-      str += dec.write(Buffer.from(String(chunk), 'utf8'));
-    }
+    else
+      str += dec.decode(chunk, { stream: true });
   }
-  // Flush the streaming decoder so that any pending
+  // Flush the streaming TextDecoder so that any pending
   // incomplete multibyte characters are handled.
-  str += dec.end();
+  str += dec.decode(undefined, { stream: false });
   return str;
 }
 

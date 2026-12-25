@@ -1,0 +1,30 @@
+┌─────────┬──────────┬──────┐
+│ (index) │ 0        │ 1    │
+├─────────┼──────────┼──────┤
+│ 0       │ '👨‍👩‍👦' │ '😀' │
+│ 1       │ 'é'      │ 'あ' │
+└─────────┴──────────┴──────┘
+decoder hidden 'TextDecoder {\n' +
+  "  encoding: 'utf-8',\n" +
+  '  fatal: false,\n' +
+  '  ignoreBOM: true,\n' +
+  '  Symbol(flags): 4,\n' +
+  '  Symbol(handle): undefined\n' +
+  '}'
+encoding TypeError ERR_INVALID_THIS Value of "this" must be of type TextDecoder
+fatal TypeError ERR_INVALID_THIS Value of "this" must be of type TextDecoder
+ignoreBOM TypeError ERR_INVALID_THIS Value of "this" must be of type TextDecoder
+decode TypeError ERR_INVALID_THIS Value of "this" must be of type TextDecoder
+encode TypeError undefined Receiver must be an instance of class TextEncoder
+headers TypeError ERR_INVALID_THIS Illegal invocation
+headers 1 TypeError ERR_INVALID_THIS Illegal invocation
+proxy keys TypeError undefined 'ownKeys' on proxy: trap result did not include 'length'
+proxy same undefined
+eval typeof 'function'
+eval two 6
+eval update [ 5, 6, [ 6, '6!' ] ]
+eval call undefined
+{ a: 1 } undefined
+ERR_INVALID_ARG_TYPE
+€x
+abc

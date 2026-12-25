@@ -272,6 +272,28 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       // symbols, as `filter` allows.
       getOwnNonIndexProperties: (object: object, filter: number): PropertyKey[] => {
         const keys: PropertyKey[] = [];
+        if (proxyParts(object) !== undefined) {
+          // Its traps, as V8 asks them: with no filter, only `ownKeys`, and indices too.
+          const all = Reflect.ownKeys(object);
+          for (let i = 0; i < all.length; i++) {
+            const key = all[i];
+            if (typeof key === "symbol" ? (filter & 16) !== 0 : (filter & 8) !== 0) continue;
+            const number = typeof key === "string" ? +key >>> 0 : 0;
+            const index = typeof key === "string" && number !== 4294967295 && `${number}` === key;
+            if (filter === 0) {
+              keys.push(index ? number : key);
+              continue;
+            }
+            if (index) continue;
+            const found = Reflect.getOwnPropertyDescriptor(object, key);
+            if (found === undefined) continue;
+            if ((filter & 1) !== 0 && found.writable !== true) continue;
+            if ((filter & 2) !== 0 && found.enumerable !== true) continue;
+            if ((filter & 4) !== 0 && found.configurable !== true) continue;
+            keys.push(key);
+          }
+          return keys;
+        }
         const consider = (key: PropertyKey): void => {
           const flags = __vela_native("propertyFlags", object, key);
           if (flags < 0) {
@@ -339,7 +361,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       },
       // Node's `getProxyDetails`: undefined unless `value` is a proxy. `full` is the
       // `[target, handler]` pair (both null once revoked); otherwise only the target.
-      getProxyDetails: (value: unknown, full: boolean): [object | null, object | null] | object | null | undefined => {
+      getProxyDetails: (value: unknown, full: boolean = true): [object | null, object | null] | object | null | undefined => {
         const pair = proxyParts(value);
         if (pair === undefined) {
           return undefined;

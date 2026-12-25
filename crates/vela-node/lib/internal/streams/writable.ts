@@ -667,7 +667,8 @@ function _write(
     throw new ERR_STREAM_NULL_VALUES();
   }
 
-  let enc = encoding ?? '';
+  // In object mode it goes on as it came, which may be `undefined`.
+  let enc = encoding as string;
   let normalizedChunk = chunk;
   if ((state[kState] & kObjectMode) === 0) {
     if (!enc) {
