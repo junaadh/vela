@@ -35,11 +35,19 @@ const missingBuiltin = (): never => {
 
 let reportUncaught: ((error: unknown, fromPromise: boolean) => boolean) | undefined;
 
+/** The source line and caret an error has that its `stack` does not begin with yet. */
+let hiddenArrow = (_error: unknown): string => "";
+
 const internalBinding = (function makeInternalBinding(): (name: string) => object {
   const arrowMessagePrivateSymbol = __vela_native("newPrivateSymbol", "node:arrowMessage");
   const decoratedPrivateSymbol = __vela_native("newPrivateSymbol", "node:decorated");
   const hostDefinedOptionSymbol = __vela_native("newPrivateSymbol", "node:host_defined_option_symbol");
   __vela_native("setIntrinsic", 146, arrowMessagePrivateSymbol);
+  hiddenArrow = (error: unknown): string => {
+    const marked = error as { [key: symbol]: unknown };
+    const arrow = marked[arrowMessagePrivateSymbol];
+    return typeof arrow === "string" && marked[decoratedPrivateSymbol] !== true ? arrow + "\n" : "";
+  };
   /** Node's `DecorateErrorStack`: an error's source line and caret go above its stack, once. */
   const decorateErrorStack = (error: unknown): void => {
     if (!isObject(error)) return;

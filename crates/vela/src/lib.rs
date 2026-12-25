@@ -448,6 +448,12 @@ fn bounded(cx: &mut Cx, bounds: Bounds, run: impl FnOnce(&mut Cx) -> Result<JsVa
 /// a `SyntaxError` with V8's message. For what Node compiles itself (`marked`: scripts and
 /// modules, not `eval` or `Function`) also where it is, under Node's private symbol.
 fn compile_error(cx: &mut Cx, error: Box<vela_front::CompileError>, marked: Option<Origin>) -> Throw {
+    marked_error(cx, error, marked, false)
+}
+
+/// `shown`: an error with a `code`, whose `stack` has no source line in Node, has one for the
+/// report of what nothing caught.
+fn marked_error(cx: &mut Cx, error: Box<vela_front::CompileError>, marked: Option<Origin>, shown: bool) -> Throw {
     let vela_front::CompileError { source, message, span, text, thrown, .. } = *error;
     let (kind, code, message, range) = match thrown {
         None => (ErrorKind::SyntaxError, None, message.strip_prefix("SyntaxError: ").unwrap_or(&message).to_string(), span),
@@ -457,14 +463,15 @@ fn compile_error(cx: &mut Cx, error: Box<vela_front::CompileError>, marked: Opti
                 Some(_) if thrown.type_error => ErrorKind::TypeError,
                 Some(_) => ErrorKind::Error,
             };
-            (kind, thrown.code, thrown.message, thrown.range)
+            (kind, thrown.code, thrown.message, thrown.range.or(span))
         }
     };
     let made = cx.new_error(kind, &message).and_then(|made| {
         if let Some(code) = code {
             let code = cx.string(code)?;
             cx.set(made, "code", code)?;
-        } else if let (Some(origin), Some(text), Some(range)) = (marked, text, range) {
+        }
+        if (code.is_none() || shown) && let (Some(origin), Some(text), Some(range)) = (marked, text, range) {
             cx.set_arrow(made, &arrow(&source, &text, range, origin))?;
         }
         Ok(Throw::Value(made.value()))
@@ -603,7 +610,8 @@ impl Rt {
             .expect("evalHooked registers once")
             .function("evalCode", move |cx: &mut Cx, code: String, filename: Option<String>| -> Result<JsValue, Throw> {
                 let file = filename.as_deref().unwrap_or(EVAL_FILE);
-                evaluate(cx, &loader.borrow(), &code, file, false).map_err(|error| compile_error(cx, error, filename.is_some().then(Origin::default)))?
+                evaluate(cx, &loader.borrow(), &code, file, false)
+                    .map_err(|error| marked_error(cx, error, filename.is_some().then(Origin::default), file == vela_front::ENTRY_EVAL))?
             })
             .expect("evalCode registers once")
             // `vm.Script`: the id of a script compiled and kept, and what its `sourceURL` and

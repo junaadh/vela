@@ -204,7 +204,7 @@ function importMainJob(load: () => unknown): Promise<unknown> {
     try {
       return load();
     } catch (error) {
-      decorateErrorStack(error);
+      if ((error as { code?: unknown }).code === undefined) { decorateErrorStack(error); }
       throw error;
     }
   });

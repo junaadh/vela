@@ -2494,6 +2494,17 @@ fn hooked_sources_are_not_cached_as_the_file() {
     }
 }
 
+/// A main file loaded after a preload that does not find an import, reported with its line.
+#[test]
+fn a_missing_import_after_a_preload_shows_its_line() {
+    for flags in [["--import", "./no_hooks.mjs"], ["--require", "./no_hooks.cjs"]] {
+        let output = vela().current_dir("tests/fixtures/module_hooks").args(flags).arg("imports_gone.mjs").output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let report = String::from_utf8_lossy(&output.stderr);
+        assert!(report.contains(" --> imports_gone.mjs:1:1") && report.contains("1 | import './gone.mjs';"), "{report}");
+    }
+}
+
 /// An entry that failed is not one still waiting: what a listener handled ends with 0. The
 /// expected output is Node's.
 #[test]

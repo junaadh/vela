@@ -418,7 +418,7 @@ const uncaughtReport = (thrown: unknown): unknown[] => {
     // A subclass that sets no name is known by its class.
     const name = (own === undefined || own === "Error") && typeof maker === "string" && maker !== "" ? maker : own;
     const message = read("message");
-    const entry = [relation, typeof name === "string" ? name : "Error", typeof message === "string" ? message : "", stack];
+    const entry = [relation, typeof name === "string" ? name : "Error", typeof message === "string" ? message : "", (guarded(() => hiddenArrow(error)) ?? "") + stack];
     for (const key of guarded(() => Object.keys(error as object)) ?? []) {
       if (!reportedKeys.includes(key)) entry.push(key, field(read(key)));
     }
