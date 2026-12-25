@@ -27,6 +27,7 @@ pub(crate) mod bigint;
 pub(crate) mod buffers;
 mod clone;
 mod collections;
+mod dump;
 mod sequence;
 pub(crate) mod direct;
 pub(crate) mod hosted;
@@ -1085,6 +1086,12 @@ pub(crate) enum ReceiverTypeKey {
 pub(crate) struct Heap {
     /// The Rust values host objects carry.
     pub(crate) hosted: hosted::Hosted,
+    /// The snapshot a host function asked for.
+    dump: Option<Box<dump::Dump>>,
+    /// What to do when the heap is full.
+    near_limit: Option<dump::NearLimit>,
+    /// How far the heap may go over its limit, by the snapshots made there.
+    headroom: usize,
     /// `ArrayBuffer` bytes and the views over them.
     pub(crate) buffers: buffers::Buffers,
     /// The BigInts too big for a value.
@@ -1526,6 +1533,9 @@ impl Heap {
         self.constructing = None;
         self.construct_call = false;
         self.hosted.clear();
+        self.dump = None;
+        self.near_limit = None;
+        self.headroom = 0;
         self.buffers.clear();
         self.bigints.clear();
         self.units.clear();
@@ -2405,6 +2415,7 @@ impl Heap {
     }
 
     fn collect_now(&mut self, roots: &[Val], limit: usize) -> Result<(), RunError> {
+        let limit = limit.saturating_add(self.headroom);
         self.key_atoms.clear();
         self.split_cache.clear();
         self.for_in_cache.entries.clear();
@@ -2433,6 +2444,9 @@ impl Heap {
         self.hosted.roots(&mut work);
         self.weak.roots(&mut work);
         self.mark(&work);
+        if self.dump.is_some() {
+            self.make_dump(&work, roots.len());
+        }
         self.drop_dead();
 
         self.regexp_text = (0, Vec::new());

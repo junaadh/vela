@@ -1,0 +1,77 @@
+[
+  [ 'type', 'name', 'id', 'self_size', 'edge_count', 'detachedness' ],
+  [ 'type', 'name_or_index', 'to_node' ],
+  [
+    'hidden',              'array',
+    'string',              'object',
+    'code',                'closure',
+    'regexp',              'number',
+    'native',              'synthetic',
+    'concatenated string', 'sliced string',
+    'symbol',              'bigint',
+    'object shape'
+  ],
+  [
+    'context',
+    'element',
+    'property',
+    'internal',
+    'hidden',
+    'shortcut',
+    'weak'
+  ]
+]
+object Parcel 1
+   property #hidden -> object Object
+   property label -> string to "me"
+é中
+   property big -> bigint bigint
+   property tag -> symbol symbol
+   property <symbol key> -> string by symbol
+   property send -> closure send
+   property map -> object Map
+   property bytes -> object Uint8Array
+   property nothing -> hidden null
+   property absent -> hidden undefined
+   property yes -> hidden true
+object Holder 1
+   property self -> object Holder
+object Parcel 1
+   property #hidden -> object Object
+   property count -> number smi number
+   property half -> number heap number
+   property label -> string to "me"
+é中
+   property big -> bigint bigint
+   property tag -> symbol symbol
+   property <symbol key> -> string by symbol
+   property send -> closure send
+   property map -> object Map
+   property bytes -> object Uint8Array
+   property nothing -> hidden null
+   property absent -> hidden undefined
+   property yes -> hidden true
+true 600
+object Holder 1
+   property self -> object Holder
+Error EISDIR open EISDIR: illegal operation on a directory, open '<folder>'
+Error ENOENT open ENOENT: no such file or directory, open '<folder>/none/x'
+TypeError ERR_INVALID_ARG_TYPE undefined The "path" argument must be of type string or an instance of Buffer or URL. Received type number (1)
+TypeError ERR_INVALID_ARG_VALUE undefined The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received 'a\x00b'
+TypeError ERR_INVALID_ARG_TYPE undefined The "options" argument must be of type object. Received null
+TypeError ERR_INVALID_ARG_TYPE undefined The "options" argument must be of type object. Received type number (1)
+TypeError ERR_INVALID_ARG_TYPE undefined The "options.exposeInternals" property must be of type boolean. Received type number (1)
+TypeError ERR_INVALID_ARG_TYPE undefined The "options.exposeNumericValues" property must be of type boolean. Received type string ('x')
+RangeError ERR_OUT_OF_RANGE undefined The value of "limit" is out of range. It must be >= 1 && <= 4294967295. Received 0
+TypeError ERR_INVALID_ARG_TYPE undefined The "limit" argument must be of type number. Received type string ('x')
+ 0 
+   . true true
+--heapsnapshot-signal=SIGUSR2 0 1
+   . true true
+--heapsnapshot-signal SIGUSR2 --diagnostic-dir=in 0 1
+   in true true
+--permission --allow-fs-read=* 0 ERR_ACCESS_DENIED FileSystemWrite false
+ERR_ACCESS_DENIED FileSystemWrite true
+ERR_ACCESS_DENIED FileSystemWrite true
+true 1 1 true
+true 1 1 true

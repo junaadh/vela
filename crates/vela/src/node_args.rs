@@ -77,6 +77,15 @@ macro_rules! switches {
             /// Write a diagnostic report when this signal comes, instead of SIGUSR2.
             #[arg(long = "report-signal", alias = "report_signal", value_name = "SIGNAL", value_parser = given::<String>)]
             pub report_signal: Option<String>,
+            /// Write a heap snapshot when this signal comes.
+            #[arg(long = "heapsnapshot-signal", alias = "heapsnapshot_signal", value_name = "SIGNAL", value_parser = given::<String>)]
+            pub heapsnapshot_signal: Option<String>,
+            /// Write this many heap snapshots at most when the heap is full, before that ends the program.
+            #[arg(long = "heapsnapshot-near-heap-limit", alias = "heapsnapshot_near_heap_limit", value_name = "N", value_parser = snapshots_near_limit, allow_hyphen_values = true)]
+            pub heapsnapshot_near_heap_limit: Option<u32>,
+            /// Where heap snapshots are written; the working directory without it.
+            #[arg(long = "diagnostic-dir", alias = "diagnostic_dir", value_name = "FOLDER", value_parser = given::<String>)]
+            pub diagnostic_dir: Option<String>,
             /// Let a program under --permission read this file or folder, or `*` for all.
             #[arg(long = "allow-fs-read", alias = "allow_fs_read", value_name = "PATH", value_parser = given::<String>)]
             pub allow_fs_read: Vec<String>,
@@ -116,6 +125,9 @@ macro_rules! switches {
                 for module in &self.experimental_loader {
                     values.extend(["--experimental-loader".into(), module.clone()]);
                 }
+                if let Some(count) = self.heapsnapshot_near_heap_limit {
+                    values.extend(["--heapsnapshot-near-heap-limit".into(), count.to_string()]);
+                }
                 for code in &self.disable_warning {
                     values.extend(["--disable-warning".into(), code.clone()]);
                 }
@@ -126,7 +138,8 @@ macro_rules! switches {
                     values.extend(["--dns-result-order".into(), order.clone()]);
                 }
                 for (name, value) in [("--tls-cipher-list", &self.tls_cipher_list), ("--tls-keylog", &self.tls_keylog),
-                    ("--report-dir", &self.report_dir), ("--report-filename", &self.report_filename), ("--report-signal", &self.report_signal)] {
+                    ("--report-dir", &self.report_dir), ("--report-filename", &self.report_filename), ("--report-signal", &self.report_signal),
+                    ("--heapsnapshot-signal", &self.heapsnapshot_signal), ("--diagnostic-dir", &self.diagnostic_dir)] {
                     if let Some(value) = value {
                         values.extend([name.into(), value.clone()]);
                     }
@@ -294,6 +307,14 @@ fn given<T: std::str::FromStr<Err: std::fmt::Display>>(value: &str) -> Result<T,
         return Err("requires an argument".to_owned());
     }
     value.parse().map_err(|error: T::Err| error.to_string())
+}
+
+#[cfg(feature = "node")]
+fn snapshots_near_limit(value: &str) -> Result<u32, String> {
+    match value.parse::<i64>() {
+        Ok(count) => u32::try_from(count).map_err(|_| "must not be negative".to_owned()),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 #[cfg(feature = "node")]

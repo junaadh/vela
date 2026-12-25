@@ -2938,3 +2938,11 @@ fn diagnostic_reports_are_laid_out_as_nodes() {
 fn modules_that_cannot_be_linked_throw_what_nodes_do() {
     file_agrees("link_errors/main.mjs", include_str!("fixtures/link_errors.txt"));
 }
+
+/// Heap snapshots: the format, what the program's objects look like in one, the errors, the
+/// permission, and the flags that write one on a signal or when the heap is full. The expected
+/// output is Node's.
+#[test]
+fn heap_snapshots_are_in_v8s_format() {
+    fixture_agrees("heap_snapshot", include_str!("fixtures/heap_snapshot.txt"));
+}

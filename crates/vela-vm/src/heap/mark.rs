@@ -4,7 +4,7 @@
 //! a value is looked at where it lies, and only what it marks for the first time goes on
 //! the work list, to have its own values looked at.
 
-use super::{COLLECTION, Heap, Kind, NO_ARRAY, NO_OBJECT, NO_PARENT};
+use super::{COLLECTION, Heap, Kind, NO_ARRAY, NO_OBJECT, NO_PARENT, ObjectRec};
 use crate::value::{Big, S, V, Val};
 
 impl Heap {
@@ -92,15 +92,22 @@ impl Heap {
         }
     }
 
-    /// What object `index` refers to besides its slots: a class's constructor, or a
-    /// generator's, a promise's, a host object's or a proxy's values.
+    /// Shades what object `index` refers to besides its slots.
     #[cold]
     #[inline(never)]
     fn trace_more(&mut self, index: u32, work: &mut Vec<Val>) {
         let rec = self.objects.items[index as usize];
+        for value in self.beside(&rec) {
+            self.shade(value, work);
+        }
+    }
+
+    /// What `rec` refers to besides its slots: a class's constructor, or a generator's, a promise's, a
+    /// host object's or a proxy's values.
+    pub(super) fn beside(&self, rec: &ObjectRec) -> Vec<Val> {
         let mut values = Vec::new();
         if rec.is_class() {
-            values.push(self.links.constructor(&rec));
+            values.push(self.links.constructor(rec));
         }
         if rec.is_generator()
             && let Some(task) = self.tasks.items.get(rec.task as usize)
@@ -110,22 +117,20 @@ impl Heap {
             values.push(task.realm);
             task.receiver.trace(&mut values);
         }
-        if let Some(promise) = self.links.get(&rec, Kind::Promise) {
+        if let Some(promise) = self.links.get(rec, Kind::Promise) {
             self.promises.trace(promise, &mut values);
         }
-        if let Some(host) = self.links.get(&rec, Kind::Host) {
+        if let Some(host) = self.links.get(rec, Kind::Host) {
             self.buffers.trace(host, &mut values);
             if host & super::buffers::TAG_MASK == 0 {
                 self.hosted.trace(host, &mut values);
             }
         }
-        if let Some(proxy) = self.links.get(&rec, Kind::Proxy)
+        if let Some(proxy) = self.links.get(rec, Kind::Proxy)
             && let Some(proxy) = self.proxies.get(proxy as usize)
         {
             values.extend([proxy.target, proxy.handler]);
         }
-        for value in values {
-            self.shade(value, work);
-        }
+        values
     }
 }

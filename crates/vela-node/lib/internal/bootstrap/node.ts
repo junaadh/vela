@@ -68,7 +68,7 @@ import {
   setAsyncContext,
   setThreads,
 } from 'vela:node/process';
-import { isOn as reportsOn, versions as hostVersions } from 'vela:node/report';
+import { isOn as reportsOn, snapshotNearHeapLimit, versions as hostVersions } from 'vela:node/report';
 
 const {
   ArrayIsArray,
@@ -293,6 +293,8 @@ ObjectDefineProperty(process, 'sourceMapsEnabled', {
   configurable: true,
 });
 if (getOptionValue('--enable-source-maps')) setSourceMapsEnabled(true);
+const snapshots = getOptionValue('--heapsnapshot-near-heap-limit') as number;
+if (snapshots > 0) snapshotNearHeapLimit(snapshots, false);
 defineValue('argv0', argv0());
 defineValue('execArgv', execArgv());
 defineValue('_eval', evalSource());
@@ -530,6 +532,12 @@ if (told.__VELA_WORKER_THREAD_ID === undefined) {
   // `initializeReportSignalHandlers`.
   if (reportsOn(kReportsOnSignal)) {
     (require('node:internal/process/report') as typeof import('node:internal/process/report')).addSignalHandler();
+  }
+  // `initializeHeapSnapshotSignalHandlers`.
+  const snapshotSignal = getOptionValue('--heapsnapshot-signal') as string;
+  if (snapshotSignal) {
+    const { writeOnSignal } = require('node:internal/heap_utils') as typeof import('node:internal/heap_utils');
+    writeOnSignal(snapshotSignal, getOptionValue('--diagnostic-dir') as string);
   }
 } else {
   // Node's does_not_own_process_state.js and worker_thread_only.js.

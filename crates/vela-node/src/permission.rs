@@ -517,7 +517,7 @@ pub(crate) fn install(registry: &mut Registry) {
             .function("checkRead", |cx: &mut Cx, path: String| -> Result<(), Throw> {
                 check(cx, Scope::FileSystemRead, &path)
             })?
-            // For Node's trace file, which Vela does not write.
+            // For Node's trace file, which Vela does not write, and heap snapshots.
             .function("checkWrite", |cx: &mut Cx, path: String| -> Result<(), Throw> {
                 check(cx, Scope::FileSystemWrite, &path)
             })?

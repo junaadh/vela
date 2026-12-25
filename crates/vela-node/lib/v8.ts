@@ -2,11 +2,15 @@
 
 import { Buffer } from 'node:buffer';
 import { FastBuffer } from 'node:internal/buffer';
+import { getValidatedPath } from 'node:internal/fs/utils';
+import { getHeapSnapshotOptions, HeapSnapshotStream, type HeapSnapshotOptions } from 'node:internal/heap_utils';
 import { Deserializer, Serializer } from 'node:internal/serdes';
 import { inspect } from 'node:internal/util/inspect';
-import { validateString } from 'node:internal/validators';
+import { getOptionValue } from 'node:internal/options';
+import { validateString, validateUint32 } from 'node:internal/validators';
 import { heapStatistics } from 'vela:node/process';
-import { heapSpaces } from 'vela:node/report';
+import { takeHeapSnapshot, triggerHeapSnapshot } from 'vela:node/heap_utils';
+import { heapSpaces, snapshotNearHeapLimit } from 'vela:node/report';
 import { ignoreCollections, listenToCollections, type GarbageCollection, type HeapSizes } from 'vela:node/collections';
 import promiseHooks from 'node:internal/promise_hooks';
 
@@ -32,6 +36,32 @@ const {
 } = primordials;
 
 export { Deserializer, Serializer };
+
+/** Writes a snapshot of the heap to a file, and returns the file's name. */
+export function writeHeapSnapshot(filename?: string | Uint8Array | URL, options?: HeapSnapshotOptions): string | Uint8Array {
+  const path = filename === undefined ? undefined : getValidatedPath(filename);
+  const optionArray = getHeapSnapshotOptions(options);
+  return triggerHeapSnapshot(path, optionArray);
+}
+
+let heapSnapshotNearHeapLimitCallbackAdded = false;
+/** Writes up to `limit` snapshots when the heap is full, before that ends the program. */
+export function setHeapSnapshotNearHeapLimit(limit: number): void {
+  validateUint32(limit, 'limit', true);
+  if (heapSnapshotNearHeapLimitCallbackAdded ||
+      getOptionValue('--heapsnapshot-near-heap-limit') as number > 0
+  ) {
+    return;
+  }
+  heapSnapshotNearHeapLimitCallbackAdded = true;
+  snapshotNearHeapLimit(limit, true);
+}
+
+/** A stream of a snapshot of the heap. */
+export function getHeapSnapshot(options?: HeapSnapshotOptions): HeapSnapshotStream {
+  const optionArray = getHeapSnapshotOptions(options);
+  return new HeapSnapshotStream(takeHeapSnapshot(optionArray));
+}
 
 Serializer.prototype._getDataCloneError = Error;
 
@@ -292,6 +322,7 @@ export const startupSnapshot = {
 
 const v8Exports = {
   cachedDataVersionTag,
+  getHeapSnapshot,
   getHeapStatistics,
   getHeapSpaceStatistics,
   getHeapCodeStatistics,
@@ -302,8 +333,10 @@ const v8Exports = {
   DefaultDeserializer,
   serialize,
   deserialize,
+  writeHeapSnapshot,
   promiseHooks,
   startupSnapshot,
+  setHeapSnapshotNearHeapLimit,
   GCProfiler,
 };
 

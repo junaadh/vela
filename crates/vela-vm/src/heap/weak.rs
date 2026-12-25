@@ -81,7 +81,7 @@ impl Heap {
     }
 
     /// Whether `value` is marked, or never freed.
-    fn is_marked(&self, value: Val) -> bool {
+    pub(super) fn is_marked(&self, value: Val) -> bool {
         let state = match value.unpack() {
             V::Object(index) => self.objects.state.get(index as usize),
             V::Array(index) => self.arrays.state.get(index as usize),

@@ -48,6 +48,11 @@ impl Bigints {
         }
     }
 
+    /// The bytes of entry `index`.
+    pub(super) fn size(&self, index: u32) -> usize {
+        self.items.get(index as usize).and_then(Option::as_ref).map_or(0, bytes)
+    }
+
     /// Frees the unmarked entries and unmarks the rest; the bytes still held.
     pub(super) fn sweep(&mut self) -> usize {
         let mut live = 0;

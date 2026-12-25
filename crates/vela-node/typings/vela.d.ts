@@ -63,6 +63,9 @@ declare module 'vela:node/process' {
   export function resourceUsage(): number[];
   /** The heap's bytes: total, used, external, `ArrayBuffer`s, ever allocated, limit. */
   export function heapStatistics(): [number, number, number, number, number, number];
+  /** Walks the heap when it returns, with the numbers in it or without; `heapSnapshot` gives what was found, once. */
+  export function requestHeapSnapshot(numbers: boolean): void;
+  export function heapSnapshot(): Uint8Array;
   /** `uv_resident_set_memory`, in bytes. */
   export function residentMemory(): number;
   /** `uv_get_available_memory`, in bytes. */
@@ -1581,6 +1584,10 @@ declare module 'vela:eval' {
 declare module 'vela:node/report' {
   /** `process.versions` as name, version, name, version, ...; `napi` is that of Node-API. */
   export function versions(napi: string): string[];
+  /** `DiagnosticFilename`: `<prefix>.<date>.<time>.<process>.<thread>.<number>.<extension>`. */
+  export function diagnosticName(prefix: string, extension: string): string;
+  /** Has a full heap write a snapshot and go on, `count` times. `checked`: only with the permission to. */
+  export function snapshotNearHeapLimit(count: number, checked: boolean): void;
   /** The names of V8's heap spaces. */
   export function heapSpaces(): string[];
   /** A `--report-*` switch or name, by its place in the host's `SWITCHES` or `NAMES`. */

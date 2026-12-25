@@ -1104,7 +1104,7 @@ macro_rules! handler {
                     if $cx.vm.heap.due() {
                         let top = $cx.top;
                         let limit = $cx.limits.heap_bytes;
-                        if let Err(error) = $cx.vm.collect_heap(top, limit) {
+                        if let Err(error) = $cx.vm.collect_heap($cx.program.pool(), top, limit) {
                             fail!(error)
                         }
                     }

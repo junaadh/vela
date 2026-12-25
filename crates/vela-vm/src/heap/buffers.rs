@@ -517,6 +517,14 @@ impl Buffers {
         }
     }
 
+    /// The bytes the buffer named by `host` owns; 0 when it names something else.
+    pub(super) fn held_by(&self, host: u32) -> usize {
+        if !matches!(host & TAG_MASK, BUFFER_TAG | SHARED_TAG) {
+            return 0;
+        }
+        self.buffers.get((host & !TAG_MASK) as usize).and_then(Option::as_ref).map_or(0, |buffer| buffer.words.len() * size_of::<u64>())
+    }
+
     /// Bytes of the buffers themselves.
     pub(crate) fn held(&self) -> usize {
         self.bytes

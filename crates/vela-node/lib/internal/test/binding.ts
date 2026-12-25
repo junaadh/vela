@@ -9,6 +9,7 @@ import {
   clearBlockedSPKIsForTesting,
 } from 'node:internal/tls/native-context';
 import fsBinding from 'vela:node/fs_binding';
+import * as heapUtils from 'vela:node/heap_utils';
 import * as fsEventWrap from 'vela:node/fs_event_wrap';
 import cares from 'vela:node/cares_wrap';
 import tlsWrap from 'vela:node/tls_wrap';
@@ -90,6 +91,7 @@ function filteredInternalBinding(id: string): object {
   if (id === 'http_parser') return httpParser;
   if (id === 'js_stream') return jsStreamBinding;
   if (id === 'http2') return http2Binding;
+  if (id === 'heap_utils') return heapUtils;
   if (id === 'os') return osBinding;
   if (id === 'buffer') return bufferBinding;
   if (id === 'performance') return performanceBinding;

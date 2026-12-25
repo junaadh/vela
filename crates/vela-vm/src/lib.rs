@@ -2044,7 +2044,7 @@ impl JsonReplacer<'_> {
         for i in 0..len {
             if self.caller.vm_ref().heap.due() {
                 let vm = self.caller.vm();
-                vm.collect_heap(self.call_base, self.limits.heap_bytes)?;
+                vm.collect_heap(pool, self.call_base, self.limits.heap_bytes)?;
             }
             if i > 0 {
                 self.bufs.write_byte(b',');
@@ -2481,14 +2481,14 @@ impl Vm {
     }
 
     /// Collects, keeping realm objects named by the running frames and by closures.
-    pub(crate) fn collect_heap(&mut self, top: usize, limit: usize) -> Result<(), RunError> {
-        self.collect_heap_keeping(top, limit, &[])
+    pub(crate) fn collect_heap(&mut self, pool: Pool<'_>, top: usize, limit: usize) -> Result<(), RunError> {
+        self.collect_heap_keeping(Some(pool), top, limit, &[])
     }
 
     /// `collect_heap` where `keep` is in use too, in no register.
     #[cold]
     #[inline(never)]
-    fn collect_heap_keeping(&mut self, top: usize, limit: usize, keep: &[Val]) -> Result<(), RunError> {
+    fn collect_heap_keeping(&mut self, pool: Option<Pool<'_>>, top: usize, limit: usize, keep: &[Val]) -> Result<(), RunError> {
         self.unwritten = self.unwritten.max(top);
         let mut roots = self.regs[..top].to_vec();
         roots.extend(keep);
@@ -2502,7 +2502,10 @@ impl Vm {
             roots.push(stack.this);
             roots.push(stack.callee_val);
         }
-        self.heap.collect(&roots, limit)
+        match self.heap.collect(&roots, limit) {
+            Err(RunError::HeapLimit) => self.heap.dump_at_limit(pool, &roots, limit),
+            result => result,
+        }
     }
 
     fn run_any_inner<H: Host>(&mut self, program: &Program, func: u32, host: &H, limits: Limits, base: usize) -> Result<Val, RunError> {
@@ -5009,7 +5012,7 @@ impl Vm {
         } else if info.rest {
             // The function may make nothing else, and then never collect.
             if self.heap.due() {
-                self.collect_heap_keeping(base + argc.max(fixed), limits.heap_bytes, &keep)?;
+                self.collect_heap_keeping(None, base + argc.max(fixed), limits.heap_bytes, &keep)?;
             }
             let rest = self.regs[base + fixed..base + argc.max(fixed)].iter().copied();
             self.regs[base + fixed] = self.heap.new_array(rest)?;
@@ -8749,7 +8752,7 @@ impl Vm {
         loop {
             // Between instructions every value is in a register: a safe point.
             if self.heap.due() {
-                self.collect_heap(top, limits.heap_bytes)?;
+                self.collect_heap(pool, top, limits.heap_bytes)?;
             }
             #[cfg(feature = "threaded")]
             if HANDBACK && threaded::THREADED[code[pc].get().tag() as usize] {

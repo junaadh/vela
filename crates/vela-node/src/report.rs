@@ -574,12 +574,28 @@ fn handles(json: &mut Json, script: &Script, exclude_network: bool) {
 }
 
 /// `DiagnosticFilename`.
-fn default_name() -> String {
+fn diagnostic_name(prefix: &str, extension: &str) -> String {
     let [year, month, day, hour, minute, second] = vela_sys::local_time();
     let sequence = NAMED.get() + 1;
     NAMED.set(sequence);
     let (process, thread) = (process_id(), thread_id());
-    format!("report.{year:04}{month:02}{day:02}.{hour:02}{minute:02}{second:02}.{process}.{thread}.{sequence:03}.json")
+    format!("{prefix}.{year:04}{month:02}{day:02}.{hour:02}{minute:02}{second:02}.{process}.{thread}.{sequence:03}.{extension}")
+}
+
+/// `--diagnostic-dir`, or else the working directory.
+fn diagnostic_dir() -> String {
+    let mut flags = crate::NODE_FLAGS.get().map_or(&[][..], Vec::as_slice).chunks_exact(2);
+    let given = flags.find(|pair| pair[0] == "--diagnostic-dir").map(|pair| pair[1].clone());
+    given.unwrap_or_else(|| std::env::current_dir().unwrap_or_default().to_string_lossy().into_owned())
+}
+
+/// `Environment::HeapSnapshotNearHeapLimitCallback`.
+fn write_full_heap(snapshot: Vec<u8>) {
+    let path = format!("{}/{}", diagnostic_dir(), diagnostic_name("Heap", "heapsnapshot"));
+    match std::fs::write(&path, snapshot) {
+        Ok(()) => eprintln!("Wrote snapshot to {path}"),
+        Err(error) => eprintln!("Failed to write snapshot to {path}: {error}"),
+    }
 }
 
 /// Where a report goes: its name, and its path when that is a file.
@@ -594,7 +610,7 @@ impl Place {
     fn new(file: Option<String>) -> Self {
         let names = settings(|settings| settings.names.clone());
         let named = file.filter(|name| !name.is_empty()).or_else(|| Some(names[FILENAME].clone()).filter(|name| !name.is_empty()));
-        let filename = named.unwrap_or_else(default_name);
+        let filename = named.unwrap_or_else(|| diagnostic_name("report", "json"));
         let directory = names[DIRECTORY].clone();
         let path = match filename.as_str() {
             "stdout" | "stderr" => None,
@@ -658,6 +674,15 @@ pub(crate) fn install(registry: &mut Registry) {
                 versions().into_iter().flat_map(|(name, version)| [name.to_owned(), version]).collect()
             })?
             .function("heapSpaces", |_: &mut Cx| -> Vec<String> { HEAP_SPACES.map(str::to_owned).to_vec() })?
+            .function("diagnosticName", |_: &mut Cx, prefix: String, extension: String| -> String { diagnostic_name(&prefix, &extension) })?
+            // `checked`: the program asks, not the command line.
+            .function("snapshotNearHeapLimit", |cx: &mut Cx, count: u32, checked: bool| -> Result<(), Throw> {
+                if checked {
+                    check(cx, Scope::FileSystemWrite, &diagnostic_dir())?;
+                }
+                cx.snapshot_near_heap_limit(count, write_full_heap);
+                Ok(())
+            })?
             .function("isOn", |_: &mut Cx, which: u32| -> bool { settings(|settings| settings.switches[which as usize]) })?
             .function("turn", |_: &mut Cx, which: u32, on: bool| settings(|settings| settings.switches[which as usize] = on))?
             .function("name", |_: &mut Cx, which: u32| -> String { settings(|settings| settings.names[which as usize].clone()) })?

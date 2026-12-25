@@ -59,7 +59,7 @@ use std::time::{Duration, Instant};
 use vela_host::{Registry, SourceFacts};
 use vela_sys::errors::{UV_ERRORS, uv_code, uv_error};
 use vela_sys::reactor;
-use vela_vm::{Cx, JsValue, Object, RunError, Throw};
+use vela_vm::{Cx, JsValue, Object, RunError, Throw, TypedArray};
 
 /// `process.argv` as the embedder gave it ([set_argv]).
 static ARGV: OnceLock<Vec<String>> = OnceLock::new();
@@ -547,6 +547,16 @@ pub fn install(registry: &mut Registry) {
                 let values = [heap.total, heap.used, heap.external, heap.buffers, heap.allocated, limit];
                 let values = values.map(|value| cx.number(value as f64));
                 Ok(cx.array_of(&values)?.value())
+            })
+        })
+        .and_then(|module| {
+            // The heap is walked when this returns; `heapSnapshot` then gives the text.
+            module.function("requestHeapSnapshot", |cx: &mut Cx, numbers: bool| cx.request_heap_snapshot(numbers))
+        })
+        .and_then(|module| {
+            module.function("heapSnapshot", |cx: &mut Cx| -> Result<TypedArray<u8>, Throw> {
+                let text = cx.heap_snapshot().unwrap_or_default();
+                cx.new_typed_array(&text)
             })
         })
         .and_then(|module| {

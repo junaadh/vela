@@ -372,6 +372,22 @@ impl<'a> Cx<'a> {
         self.vm.heap.request_collection();
     }
 
+    /// Collects as [Cx::request_collection] does, and makes a snapshot of the heap then, which
+    /// [Cx::heap_snapshot] gives. `numbers`: with the numbers that objects hold.
+    pub fn request_heap_snapshot(&mut self, numbers: bool) {
+        self.vm.heap.ask_dump(self.program.pool(), numbers);
+    }
+
+    /// The snapshot that was asked for, as the text of a `.heapsnapshot` file of V8's.
+    pub fn heap_snapshot(&mut self) -> Option<Vec<u8>> {
+        self.vm.heap.take_dump(self.program.pool())
+    }
+
+    /// Has a heap that is full make a snapshot, which `write` gets, and go on, `count` times.
+    pub fn snapshot_near_heap_limit(&mut self, count: u32, write: fn(Vec<u8>)) {
+        self.vm.heap.dump_near_limit(count, write);
+    }
+
     /// Has the heap note each collection, for [Cx::take_collections], or no longer.
     pub fn track_collections(&mut self, on: bool) {
         let tracked = &mut self.vm.heap.tracked;
