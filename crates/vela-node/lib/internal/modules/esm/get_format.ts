@@ -3,6 +3,8 @@
 // Vela: the compiler finds a file's package and whether its source has module syntax.
 
 import { codes } from 'node:internal/errors';
+import type { ImportAttributes } from 'node:internal/modules/customization_hooks';
+import { getOptionValue } from 'node:internal/options';
 import { fileURLToPath, pathToFileURL, type URL } from 'node:internal/url';
 import { isAbsolute } from 'node:path';
 import { moduleRequests, packageScope } from 'vela:eval';
@@ -35,6 +37,13 @@ function mimeToFormat(mime: string | null): string | null {
   ) { return 'module'; }
   if (mime === 'application/json') { return 'json'; }
   if (mime === 'application/wasm') { return 'wasm'; }
+  if (
+    getOptionValue('--experimental-import-text') &&
+    RegExpPrototypeExec(
+      /^\s*text\/plain\s*(;\s*charset=utf-?8\s*)?$/i,
+      mime,
+    ) !== null
+  ) { return 'text'; }
   return null;
 }
 
@@ -103,8 +112,13 @@ function getFormat(url: URL, source: string | undefined, ignoreErrors: boolean):
   }
 }
 
-export function defaultGetFormatWithoutErrors(url: URL): string | null | undefined {
-  return getFormat(url, undefined, true);
+/** If the caller explicitly requests text format via import attributes, honor it regardless of file extension. */
+function isExperimentalTextImport(importAttributes: ImportAttributes | undefined): boolean {
+  return importAttributes?.type === 'text' && getOptionValue('--experimental-import-text') === true;
+}
+
+export function defaultGetFormatWithoutErrors(url: URL, importAttributes?: ImportAttributes): string | null | undefined {
+  return isExperimentalTextImport(importAttributes) ? 'text' : getFormat(url, undefined, true);
 }
 
 /** The format of a file from its name and package, for `require`. */
@@ -112,6 +126,6 @@ export function formatOfFile(filename: string): string | undefined {
   return isAbsolute(filename) ? defaultGetFormatWithoutErrors(pathToFileURL(filename)) ?? undefined : undefined;
 }
 
-export function defaultGetFormat(url: URL, source: string): string | null | undefined {
-  return getFormat(url, source, false);
+export function defaultGetFormat(url: URL, source: string, importAttributes?: ImportAttributes): string | null | undefined {
+  return isExperimentalTextImport(importAttributes) ? 'text' : getFormat(url, source, false);
 }

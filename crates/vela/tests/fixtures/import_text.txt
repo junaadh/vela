@@ -1,0 +1,196 @@
+$ --experimental-import-text main.mjs
+[
+  'hi é\n"q" ${x}\n',
+  'bom�!',
+  'globalThis.ran=(globalThis.ran||0)+1; export default "code"; export const n = 1',
+  'code',
+  { a: 1 },
+  '{"a":1}',
+  'hi é\n"q" ${x}\n',
+  ''
+] [Module: null prototype] { default: 'hi é\n"q" ${x}\n' } [ 'again' ] 1
+true false code true
+text ./a.txt [Module: null prototype] { default: 'hi é\n"q" ${x}\n' }
+none ./a.txt TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for <path>a.txt
+json ./a.txt TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for <path>a.txt
+text ./a.txt?q=1#h [Module: null prototype] { default: 'hi é\n"q" ${x}\n' }
+none ./a.txt?q=1#h TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for <path>a.txt
+json ./a.txt?q=1#h TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for <path>a.txt
+text ./bom.txt [Module: null prototype] { default: 'bom�!' }
+none ./bom.txt TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for <path>bom.txt
+json ./bom.txt TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for <path>bom.txt
+text ./e.cjs [Module: null prototype] { default: 'module.exports=1' }
+none ./e.cjs object
+json ./e.cjs TypeError ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE Module "<dir>e.cjs" is not of type "json"
+text ./d.json [Module: null prototype] { default: '{"a":1}' }
+none ./d.json TypeError ERR_IMPORT_ATTRIBUTE_MISSING Module "<dir>d.json" needs an import attribute of "type: json"
+json ./d.json object
+text ./none.txt Error ERR_MODULE_NOT_FOUND Cannot find module '<path>none.txt' imported from <path>main.mjs
+none ./none.txt Error ERR_MODULE_NOT_FOUND Cannot find module '<path>none.txt' imported from <path>main.mjs
+json ./none.txt Error ERR_MODULE_NOT_FOUND Cannot find module '<path>none.txt' imported from <path>main.mjs
+text ./ Error ERR_UNSUPPORTED_DIR_IMPORT Directory import '<path>' is not supported resolving ES modules imported from <path>main.mjs
+none ./ Error ERR_UNSUPPORTED_DIR_IMPORT Directory import '<path>' is not supported resolving ES modules imported from <path>main.mjs
+json ./ Error ERR_UNSUPPORTED_DIR_IMPORT Directory import '<path>' is not supported resolving ES modules imported from <path>main.mjs
+text node:fs TypeError ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE Module "node:fs" is not of type "text"
+none node:fs object
+json node:fs TypeError ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE Module "node:fs" is not of type "json"
+text node:nope TypeError ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE Module "node:nope" is not of type "text"
+none node:nope Error ERR_UNKNOWN_BUILTIN_MODULE No such built-in module: node:nope
+json node:nope TypeError ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE Module "node:nope" is not of type "json"
+text nopkg Error ERR_MODULE_NOT_FOUND Cannot find package 'nopkg' imported from <path>main.mjs
+none nopkg Error ERR_MODULE_NOT_FOUND Cannot find package 'nopkg' imported from <path>main.mjs
+json nopkg Error ERR_MODULE_NOT_FOUND Cannot find package 'nopkg' imported from <path>main.mjs
+text data:text/plain,a%20b [Module: null prototype] { default: 'a b' }
+none data:text/plain,a%20b TypeError ERR_IMPORT_ATTRIBUTE_MISSING Module "data:text/plain,a%20b" needs an import attribute of "type: text"
+json data:text/plain,a%20b TypeError ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE Module "data:text/plain,a%20b" is not of type "json"
+text data:text/plain;charset=utf-8,%C3%A9 [Module: null prototype] { default: 'é' }
+none data:text/plain;charset=utf-8,%C3%A9 TypeError ERR_IMPORT_ATTRIBUTE_MISSING Module "data:text/plain;charset=utf-8,%C3%A9" needs an import attribute of "type: text"
+json data:text/plain;charset=utf-8,%C3%A9 TypeError ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE Module "data:text/plain;charset=utf-8,%C3%A9" is not of type "json"
+text data:text/plain;base64,aGk= [Module: null prototype] { default: 'hi' }
+none data:text/plain;base64,aGk= TypeError ERR_IMPORT_ATTRIBUTE_MISSING Module "data:text/plain;base64,aGk=" needs an import attribute of "type: text"
+json data:text/plain;base64,aGk= TypeError ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE Module "data:text/plain;base64,aGk=" is not of type "json"
+text data:application/json,{} [Module: null prototype] { default: '{}' }
+none data:application/json,{} TypeError ERR_IMPORT_ATTRIBUTE_MISSING Module "data:application/json,{}" needs an import attribute of "type: json"
+json data:application/json,{} object
+text data:text/css,a{} [Module: null prototype] { default: 'a{}' }
+none data:text/css,a{} RangeError ERR_UNKNOWN_MODULE_FORMAT Unknown module format: text/css for URL data:text/css,a{}
+json data:text/css,a{} RangeError ERR_UNKNOWN_MODULE_FORMAT Unknown module format: text/css for URL data:text/css,a{}
+text data:text/css TypeError ERR_INVALID_URL Invalid URL
+none data:text/css TypeError ERR_INVALID_URL Invalid URL
+json data:text/css TypeError ERR_INVALID_URL Invalid URL
+text data:,x [Module: null prototype] { default: 'x' }
+none data:,x RangeError ERR_UNKNOWN_MODULE_FORMAT Unknown module format: null for URL data:,x
+json data:,x RangeError ERR_UNKNOWN_MODULE_FORMAT Unknown module format: null for URL data:,x
+text https://x.y/z Error ERR_UNSUPPORTED_ESM_URL_SCHEME Only URLs with a scheme in: file and data are supported by the default ESM loader. Received protocol 'https:'
+none https://x.y/z Error ERR_UNSUPPORTED_ESM_URL_SCHEME Only URLs with a scheme in: file and data are supported by the default ESM loader. Received protocol 'https:'
+json https://x.y/z Error ERR_UNSUPPORTED_ESM_URL_SCHEME Only URLs with a scheme in: file and data are supported by the default ESM loader. Received protocol 'https:'
+text data:text/plain,a#b [Module: null prototype] { default: 'a' }
+none data:text/plain,a#b TypeError ERR_IMPORT_ATTRIBUTE_MISSING Module "data:text/plain,a#b" needs an import attribute of "type: text"
+json data:text/plain,a#b TypeError ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE Module "data:text/plain,a#b" is not of type "json"
+text data:text/plain,a?b [Module: null prototype] { default: 'a?b' }
+none data:text/plain,a?b TypeError ERR_IMPORT_ATTRIBUTE_MISSING Module "data:text/plain,a?b" needs an import attribute of "type: text"
+json data:text/plain,a?b TypeError ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE Module "data:text/plain,a?b" is not of type "json"
+bytes TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for <path>a.txt
+other [Module: null prototype] { default: 'hi é\n"q" ${x}\n' }
+literal [Module: null prototype] { default: 'hi é\n"q" ${x}\n' }
+literal missing Error ERR_MODULE_NOT_FOUND Cannot find module '<path>none.txt' imported from <path>main.mjs
+literal data [Module: null prototype] { default: 'zz' }
+static fs TypeError ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE Module "node:fs" is not of type "text"
+static missing Error ERR_MODULE_NOT_FOUND Cannot find module '<path>none.txt' imported from <path>missing.mjs
+static named SyntaxError undefined The requested module './a.txt' does not provide an export named 'y'
+static untyped TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for <path>a.txt
+static data TypeError ERR_IMPORT_ATTRIBUTE_MISSING Module "data:text/plain,a" needs an import attribute of "type: text"
+nested in
+literal fs TypeError ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE Module "node:fs" is not of type "text"
+$ --experimental-import-text hooks.mjs
+resolve ./a.txt { type: 'text' } text undefined
+load <dir>a.txt text { type: 'text' }
+ loaded text Buffer
+1 [Module: null prototype] { default: 'HI É\n"Q" ${X}\n' }
+resolve ./a.txt { type: 'text' } text undefined
+2 [Module: null prototype] { default: 'HI É\n"Q" ${X}\n' }
+resolve ./uses.mjs {} module undefined
+load <dir>uses.mjs module {}
+ loaded module Buffer
+resolve ./a.txt { type: 'text' } text undefined
+resolve ./c.mjs { type: 'text' } text undefined
+load <dir>c.mjs text { type: 'text' }
+ loaded text Buffer
+resolve ./c.mjs {} module undefined
+load <dir>c.mjs module {}
+ loaded module Buffer
+3 [Module: null prototype] {
+  a: 'HI É\n"Q" ${X}\n',
+  c: 'globalThis.ran=(globalThis.ran||0)+1; export default "code"; export const n = 1',
+  d: [Module: null prototype] { default: 'code', n: 1 }
+}
+resolve ./a.txt?virtual {} undefined undefined
+load <dir>a.txt?virtual undefined {}
+4 [Module: null prototype] { default: 'V' }
+resolve ./a.txt?virtual { type: 'text' } text undefined
+load <dir>a.txt?virtual text { type: 'text' }
+5 [Module: null prototype] { default: 'V' }
+resolve ./a.txt?b.txt { type: 'text' } text undefined
+load <dir>a.txt?b.txt text { type: 'text' }
+6 [Module: null prototype] { default: 42 }
+resolve data:text/plain,x { type: 'text' } undefined undefined
+load data:text/plain,x undefined { type: 'text' }
+ loaded text Buffer
+7 [Module: null prototype] { default: 'x' }
+resolve ./a.txt?z {} undefined undefined
+load <dir>a.txt?z undefined {}
+8 TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for <path>a.txt
+resolve ./bom.txt { type: 'text' } text undefined
+load <dir>bom.txt text { type: 'text' }
+ loaded text Buffer
+9 [Module: null prototype] { default: 'bom�!' }
+resolve ./c.mjs { type: 'text' } text undefined
+10 [Module: null prototype] {
+  default: 'globalThis.ran=(globalThis.ran||0)+1; export default "code"; export const n = 1'
+}
+resolve ./c.mjs {} module undefined
+11 [Module: null prototype] { default: 'code', n: 1 }
+resolve ./a.txt { type: 'json' } undefined undefined
+load <dir>a.txt undefined { type: 'json' }
+12 TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for <path>a.txt
+resolve node:fs { type: 'text' } undefined undefined
+load node:fs undefined { type: 'text' }
+13 TypeError ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE Module "node:fs" is not of type "text"
+$ --experimental-import-text register.mjs
+1 [Module: null prototype] { default: '[text]hi é\n"q" ${x}\n' }
+3 [Module: null prototype] {
+  a: '[text]hi é\n"q" ${x}\n',
+  c: 'globalThis.ran=(globalThis.ran||0)+1; export default "code"; export const n = 1',
+  d: [Module: null prototype] { default: 'code', n: 1 }
+}
+4 [Module: null prototype] { default: 'V' }
+8 TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for /a.txt
+$ hooks.mjs
+resolve ./a.txt { type: 'text' } undefined undefined
+load <dir>a.txt undefined { type: 'text' }
+1 TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for <path>a.txt
+resolve ./a.txt { type: 'text' } undefined undefined
+load <dir>a.txt undefined { type: 'text' }
+2 TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for <path>a.txt
+resolve ./uses.mjs {} module undefined
+load <dir>uses.mjs module {}
+ loaded module Buffer
+resolve ./a.txt { type: 'text' } undefined undefined
+load <dir>a.txt undefined { type: 'text' }
+3 TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for <path>a.txt
+resolve ./a.txt?virtual {} undefined undefined
+load <dir>a.txt?virtual undefined {}
+4 [Module: null prototype] { default: 'V' }
+resolve ./a.txt?virtual { type: 'text' } undefined undefined
+load <dir>a.txt?virtual undefined { type: 'text' }
+5 [Module: null prototype] { default: 'V' }
+resolve ./a.txt?b.txt { type: 'text' } undefined undefined
+load <dir>a.txt?b.txt undefined { type: 'text' }
+6 [Module: null prototype] { default: 42 }
+resolve data:text/plain,x { type: 'text' } undefined undefined
+load data:text/plain,x undefined { type: 'text' }
+7 TypeError ERR_INVALID_RETURN_PROPERTY_VALUE Expected a string to be returned for the "format" from the "load" hook but got null.
+resolve ./a.txt?z {} undefined undefined
+load <dir>a.txt?z undefined {}
+8 TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for <path>a.txt
+resolve ./bom.txt { type: 'text' } undefined undefined
+load <dir>bom.txt undefined { type: 'text' }
+9 TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for <path>bom.txt
+resolve ./c.mjs { type: 'text' } module undefined
+load <dir>c.mjs module { type: 'text' }
+10 TypeError ERR_IMPORT_ATTRIBUTE_UNSUPPORTED Import attribute "type" with value "text" is not supported in <dir>c.mjs
+resolve ./c.mjs {} module undefined
+load <dir>c.mjs module {}
+ loaded module Buffer
+11 [Module: null prototype] { default: 'code', n: 1 }
+resolve ./a.txt { type: 'json' } undefined undefined
+load <dir>a.txt undefined { type: 'json' }
+12 TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for <path>a.txt
+resolve node:fs { type: 'text' } undefined undefined
+load node:fs undefined { type: 'text' }
+13 TypeError ERR_IMPORT_ATTRIBUTE_UNSUPPORTED Import attribute "type" with value "text" is not supported in node:fs
+$ register.mjs
+1 TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for /a.txt
+3 TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for /a.txt
+4 [Module: null prototype] { default: 'V' }
+8 TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".txt" for /a.txt

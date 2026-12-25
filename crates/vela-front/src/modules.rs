@@ -2179,13 +2179,50 @@ pub(crate) fn json_source(text: &str, file: &str, binding: &str) -> String {
     }
 }
 
-/// Whether import attributes `with` say `type: "json"`: the only attribute Node knows,
-/// and the only type it takes besides none.
-pub(crate) fn json_attribute(source: &crate::Source, with: Option<&ast::ObjectLit>) -> crate::Result<bool> {
+/// Ends the specifier, and the query, of a module that is imported as text: the same file may be a
+/// module of its own too.
+pub(crate) const TEXT: &str = "\0text";
+
+/// The `type` in import attributes: what they say a module is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Attribute {
+    /// None: JavaScript, or what else needs no attribute.
+    #[default]
+    Implicit,
+    Json,
+    Text,
+}
+
+impl Attribute {
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "json" => Some(Self::Json),
+            "text" => Some(Self::Text),
+            _ => None,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Implicit => "",
+            Self::Json => "json",
+            Self::Text => "text",
+        }
+    }
+}
+
+/// The module that has `text` as its default export.
+pub(crate) fn text_module(text: &str) -> String {
+    format!("import {{ emitExperimentalWarning }} from \"node:internal/util\";\nemitExperimentalWarning(\"Text import\");\nexport default {};\n", quote(text))
+}
+
+/// The `type` of import attributes `with`: the only attribute Node knows. Whether text may be
+/// imported is for the loader to say.
+pub(crate) fn attribute(source: &crate::Source, with: Option<&ast::ObjectLit>) -> crate::Result<Attribute> {
+    let mut found = Attribute::Implicit;
     let Some(with) = with else {
-        return Ok(false);
+        return Ok(found);
     };
-    let mut json = false;
     for prop in &with.props {
         let ast::PropOrSpread::Prop(prop) = prop else {
             return Err(source.error(Some(with.span), "import attributes must be plain keys and strings"));
@@ -2202,15 +2239,15 @@ pub(crate) fn json_attribute(source: &crate::Source, with: Option<&ast::ObjectLi
             return Err(source.error(Some(with.span), "import attributes must be plain keys and strings"));
         };
         let value = value.value.to_string_lossy().into_owned();
-        if key != "type" || value != "json" {
+        let Some(kind) = Attribute::named(&value).filter(|_| key == "type") else {
             return Err(source.error(
                 Some(with.span),
                 format!("Import attribute \"{key}\" with value \"{value}\" is not supported [ERR_IMPORT_ATTRIBUTE_UNSUPPORTED]"),
             ));
-        }
-        json = true;
+        };
+        found = kind;
     }
-    Ok(json)
+    Ok(found)
 }
 
 /// `"__proto__": value` in a JSON object is an own property, as `JSON.parse` makes
@@ -2359,16 +2396,18 @@ pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem]) -> Dynamic {
             expr.visit_mut_children_with(self);
             match expr {
                 ast::Expr::Call(call) if matches!(call.callee, ast::Callee::Import(_)) => {
-                    // Options but `{ with: { type: "json" } }`, and spelled-out ones, are looked at
-                    // when it runs.
-                    let options = call.args.get(1).map(|options| json_option(&options.expr));
+                    // Options but `{ with: { type: "json" } }` and `"text"`, and spelled-out ones, are
+                    // looked at when it runs.
+                    let options = call.args.get(1).map(|options| type_option(&options.expr));
                     let source = matches!(call.callee, ast::Callee::Import(ast::Import { phase: ast::ImportPhase::Source, .. }));
                     if source {
                         self.0.sources.insert(self.0.imports.len());
                     }
-                    let specifier = call.args.first().and_then(|first| literal(&first.expr)).filter(|_| options != Some(false) && !source);
+                    let specifier = call.args.first().and_then(|first| literal(&first.expr)).filter(|_| options != Some(None) && !source);
                     // Asked for the other way as well: it is found when it runs, by both.
-                    let json = options == Some(true);
+                    let json = options == Some(Some(Attribute::Json));
+                    let text = options == Some(Some(Attribute::Text));
+                    let specifier = specifier.map(|specifier| if text { specifier + TEXT } else { specifier });
                     let specifier = specifier.filter(|specifier| *self.1.entry(specifier.clone()).or_insert(json) == json);
                     if let Some(specifier) = &specifier
                         && json
@@ -2406,8 +2445,8 @@ pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem]) -> Dynamic {
             }
         }
     }
-    /// Whether `expr` is `{ with: { type: "json" } }`.
-    fn json_option(expr: &ast::Expr) -> bool {
+    /// The type when `expr` is `{ with: { type: "json" } }` or the like.
+    fn type_option(expr: &ast::Expr) -> Option<Attribute> {
         fn only<'a>(expr: &'a ast::Expr, name: &str) -> Option<&'a ast::Expr> {
             let ast::Expr::Object(object) = expr else { return None };
             let [ast::PropOrSpread::Prop(prop)] = &object.props[..] else { return None };
@@ -2419,9 +2458,8 @@ pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem]) -> Dynamic {
             };
             named.then_some(&*pair.value)
         }
-        only(expr, "with")
-            .and_then(|with| only(with, "type"))
-            .is_some_and(|kind| matches!(kind, ast::Expr::Lit(ast::Lit::Str(text)) if text.value.as_str() == Some("json")))
+        let ast::Expr::Lit(ast::Lit::Str(kind)) = only(only(expr, "with")?, "type")? else { return None };
+        Attribute::named(kind.value.as_str()?)
     }
     // A template or a `+` chain that starts with a relative path: its literal parts,
     // a wildcard between each two.
@@ -2569,15 +2607,29 @@ pub(crate) fn is_data(path: &Path) -> bool {
     scheme.is_some_and(|scheme| scheme.len() > 1 && scheme.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"+-.".contains(&byte)))
 }
 
-/// The text in `specifier` when it is a `data:` URL of JavaScript or JSON, and whether it is JSON.
-pub(crate) fn data_module(specifier: &str) -> Option<(String, bool)> {
-    let (head, body) = specifier.strip_prefix("data:")?.split_once(',')?;
-    let mut parts = head.split(';').map(str::trim);
-    let json = match parts.next()?.to_ascii_lowercase().as_str() {
-        "text/javascript" | "application/javascript" => false,
-        "application/json" => true,
+/// The text in `specifier` when it is a `data:` URL of JavaScript, JSON or plain text, and the
+/// attribute that needs.
+pub(crate) fn data_module(specifier: &str) -> Option<(String, Attribute)> {
+    let head = specifier.strip_prefix("data:")?.split([',', ';']).next()?;
+    let kind = match head.trim().to_ascii_lowercase().as_str() {
+        "text/javascript" | "application/javascript" => Attribute::Implicit,
+        "application/json" => Attribute::Json,
+        "text/plain" => Attribute::Text,
         _ => return None,
     };
+    Some((data_text(specifier)?, kind))
+}
+
+/// What Node calls the type of the `data:` URL `specifier`: `null` without one. `None` for what is no URL.
+pub(crate) fn data_type(specifier: &str) -> Option<&str> {
+    let (head, _) = specifier.strip_prefix("data:")?.split_once(',')?;
+    let mime = head.split(';').next()?.trim();
+    Some(if mime.contains('/') { mime } else { "null" })
+}
+
+/// The text in the `data:` URL `specifier`, whatever its type.
+pub(crate) fn data_text(specifier: &str) -> Option<String> {
+    let (head, body) = specifier.strip_prefix("data:")?.split_once(',')?;
     let mut bytes = Vec::with_capacity(body.len());
     let mut rest = body.split('#').next()?.as_bytes();
     while let [first, tail @ ..] = rest {
@@ -2592,18 +2644,23 @@ pub(crate) fn data_module(specifier: &str) -> Option<(String, bool)> {
             rest = tail;
         }
     }
-    if parts.any(|part| part.eq_ignore_ascii_case("base64")) {
+    if head.split(';').skip(1).any(|part| part.trim().eq_ignore_ascii_case("base64")) {
         bytes = base64(&bytes)?;
     }
-    Some((String::from_utf8_lossy(&bytes).into_owned(), json))
+    Some(decoded(&bytes))
 }
 
-pub(crate) fn needs_json(url: &str) -> String {
-    format!("Module \"{url}\" needs an import attribute of \"type: json\"")
+/// UTF-8 text as Node reads modules: without a byte order mark, U+FFFD for what is not valid.
+pub(crate) fn decoded(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)).into_owned()
 }
 
-pub(crate) fn is_not_json(url: &str) -> String {
-    format!("Module \"{url}\" is not of type \"json\"")
+pub(crate) fn needs_type(kind: Attribute, url: &str) -> String {
+    format!("Module \"{url}\" needs an import attribute of \"type: {}\"", kind.name())
+}
+
+pub(crate) fn is_not_type(kind: Attribute, url: &str) -> String {
+    format!("Module \"{url}\" is not of type \"{}\"", kind.name())
 }
 
 pub(crate) fn unsupported_type(kind: &str, url: &str) -> String {

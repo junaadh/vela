@@ -113,6 +113,7 @@ export function findTopLevelAwaits(filename: string): AwaitLocation[] {
       });
     }
     for (let at = 0; at < requests.length; at += 2) {
+      if (requests[at + 1] === 'text') { continue; }
       const next = resolve(requests[at], url, requests[at + 1]);
       if (StringPrototypeStartsWith(next, 'file:') && !seen.has(next)) {
         seen.add(next);

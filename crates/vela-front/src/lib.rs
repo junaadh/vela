@@ -91,18 +91,29 @@ pub fn resolve_import(
     asked: Option<&[&str]>,
 ) -> std::result::Result<String, ImportProblem> {
     let problem = |code, message| Err(ImportProblem { code, message, url: None, cause: None });
+    let texts = loader.gates.has(packages::Gates::IMPORT_TEXT);
+    // The types a module can be asked for as. Any file can be text.
+    let known = |kind: &str| modules::Attribute::named(kind).filter(|&kind| texts || kind != modules::Attribute::Text);
+    let as_text = kind.flatten().and_then(known) == Some(modules::Attribute::Text);
+    let builtin = |url: String| match kind.flatten() {
+        None => Ok(url),
+        Some(asked) => match known(asked) {
+            Some(kind) => problem("ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE", modules::is_not_type(kind, &url)),
+            None => problem("ERR_IMPORT_ATTRIBUTE_UNSUPPORTED", modules::unsupported_type(asked, &url)),
+        },
+    };
     let is_host = |name: &str| loader.hosts.as_ref().is_some_and(|hosts| hosts.iter().any(|host| host == name));
     let name = specifier.strip_prefix("node:").unwrap_or(specifier);
     if loader.has_builtin(name) && !is_host(specifier) {
-        return Ok(format!("node:{name}"));
+        return builtin(format!("node:{name}"));
     }
     if is_host(specifier)
         || loader.host_sources.contains_key(specifier) && !specifier.starts_with("node:internal/") && !loader.withholds(specifier)
     {
-        return Ok(specifier.into());
+        return builtin(specifier.into());
     }
     if specifier.starts_with("node:") {
-        return problem("ERR_UNKNOWN_BUILTIN_MODULE", format!("No such built-in module: {specifier}"));
+        return builtin(specifier.into()).and_then(|_| problem("ERR_UNKNOWN_BUILTIN_MODULE", format!("No such built-in module: {specifier}")));
     }
     let parent = Path::new(filename);
     let directory = filename.ends_with('/').then_some(parent);
@@ -129,13 +140,18 @@ pub fn resolve_import(
         return problem("ERR_MODULE_NOT_FOUND", format!("Cannot find package '' imported from {filename}"));
     } else if specifier.starts_with("data:") {
         let Some(kind) = kind else { return Ok(specifier.into()) };
-        let mime = specifier["data:".len()..].split_once(',').map(|(head, _)| head.split(';').next().unwrap_or_default().trim());
-        return match (modules::data_module(specifier), kind) {
-            (Some((_, false)), None) | (Some((_, true)), Some("json")) => Ok(specifier.into()),
-            (Some((_, true)), None) => problem("ERR_IMPORT_ATTRIBUTE_MISSING", modules::needs_json(specifier)),
-            (Some(_), Some("json")) => problem("ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE", modules::is_not_json(specifier)),
-            (Some(_), Some(other)) => problem("ERR_IMPORT_ATTRIBUTE_UNSUPPORTED", modules::unsupported_type(other, specifier)),
-            (None, _) => match mime {
+        if as_text && modules::data_text(specifier).is_some() {
+            return Ok(specifier.into());
+        }
+        let found = modules::data_module(specifier).filter(|&(_, needed)| texts || needed != modules::Attribute::Text);
+        return match (found, kind) {
+            (Some((_, needed)), kind) if needed.name() == kind.unwrap_or_default() => Ok(specifier.into()),
+            (Some((_, needed)), None) => problem("ERR_IMPORT_ATTRIBUTE_MISSING", modules::needs_type(needed, specifier)),
+            (Some(_), Some(asked)) => match known(asked) {
+                Some(kind) => problem("ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE", modules::is_not_type(kind, specifier)),
+                None => problem("ERR_IMPORT_ATTRIBUTE_UNSUPPORTED", modules::unsupported_type(asked, specifier)),
+            },
+            (None, _) => match modules::data_type(specifier) {
                 Some(mime) => Err(ImportProblem { code: "ERR_UNKNOWN_MODULE_FORMAT", message: mime.into(), url: Some(specifier.into()), cause: None }),
                 None => problem("ERR_INVALID_URL", "Invalid URL".into()),
             },
@@ -159,7 +175,7 @@ pub fn resolve_import(
     };
     refused(&path)?;
     let url = modules::file_url(&path.display().to_string()) + &query;
-    let Some(kind) = kind else { return Ok(url) };
+    let Some(kind) = kind.filter(|_| !as_text) else { return Ok(url) };
     let json = match path.extension().map(|extension| extension.to_string_lossy()).as_deref() {
         Some("wasm") if loader.host_sources.contains_key(wasm::LIBRARY) => false,
         None | Some("js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts" | "tsx" | "node") => false,
@@ -170,10 +186,10 @@ pub fn resolve_import(
     };
     match kind {
         Some("json") if !json => {
-            problem("ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE", modules::is_not_json(&url))
+            problem("ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE", modules::is_not_type(modules::Attribute::Json, &url))
         }
         None if json => {
-            problem("ERR_IMPORT_ATTRIBUTE_MISSING", modules::needs_json(&url))
+            problem("ERR_IMPORT_ATTRIBUTE_MISSING", modules::needs_type(modules::Attribute::Json, &url))
         }
         None | Some("json") => Ok(url),
         Some(other) => {
@@ -443,8 +459,9 @@ struct Source {
     commonjs: bool,
     /// A `.json` file: a CommonJS module whose `module.exports` is its value.
     json: bool,
-    /// What a `.wasm` file's module is (`wasm::module`).
-    wasm: bool,
+    /// The compiler's own text for what is no JavaScript (`wasm::module`, `modules::text_module`):
+    /// it may ask for Node's internal modules.
+    synthetic: bool,
     /// An ES module with `await` (or `for await`) at its top level: its body runs as an
     /// async function, and the modules that import it wait for it.
     top_level_await: bool,
@@ -589,6 +606,8 @@ impl Sources {
         let addon = shape == Shape::File && path.extension().is_some_and(|extension| extension == "node");
         let (content, lint) = if json {
             (modules::json_module(&content, &path.display().to_string()).into(), None)
+        } else if given == Some(hooked::Format::Text) {
+            (modules::text_module(&content).into(), None)
         } else if addon {
             (content, None)
         } else {
@@ -642,7 +661,7 @@ impl Sources {
             mark: mark(shape, &text),
             text,
             json,
-            wasm: false,
+            synthetic: given == Some(hooked::Format::Text),
             body: Vec::new(),
             top_level_await: false,
             awaits: Vec::new(),
@@ -3201,17 +3220,19 @@ impl Compiler<'_> {
     /// The `data:` URL that unit `index` imports.
     fn data(&mut self, index: usize, url: &str, span: Span) -> Result<Dependency> {
         let unit = &self.units[index];
-        let wants_json = unit.json.contains(url);
-        let found = modules::data_module(url);
+        let wanted = if unit.json.contains(url) { modules::Attribute::Json } else { modules::Attribute::Implicit };
+        let texts = self.loader.gates.has(packages::Gates::IMPORT_TEXT);
+        let found = modules::data_module(url).filter(|&(_, needed)| texts || needed != modules::Attribute::Text);
         let refused = match &found {
-            Some((_, json)) if *json == wants_json => None,
+            Some((_, needed)) if *needed == wanted => None,
             // `import()` of it is refused, when it runs.
             _ if unit.dynamic_only.contains(url) => return Ok(Dependency::Missing),
-            Some((_, true)) => Some(("ERR_IMPORT_ATTRIBUTE_MISSING", modules::needs_json(url), true)),
-            Some((_, false)) => Some(("ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE", modules::is_not_json(url), true)),
-            None => match url["data:".len()..].split_once(',') {
-                Some((head, _)) => {
-                    let mime = head.split(';').next().unwrap_or_default().trim();
+            Some((_, needed)) if wanted == modules::Attribute::Implicit => {
+                Some(("ERR_IMPORT_ATTRIBUTE_MISSING", modules::needs_type(*needed, url), true))
+            }
+            Some(_) => Some(("ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE", modules::is_not_type(wanted, url), true)),
+            None => match modules::data_type(url) {
+                Some(mime) => {
                     Some(("ERR_UNKNOWN_MODULE_FORMAT", format!("Unknown module format: {mime} for URL {url}"), false))
                 }
                 None => Some(("ERR_INVALID_URL", "Invalid URL".into(), true)),
@@ -3222,21 +3243,27 @@ impl Compiler<'_> {
             error.thrown = Some(Thrown { code: Some(code), message, type_error, range: None, ..Default::default() });
             return Err(error);
         }
-        let (text, json) = found.unwrap_or_default();
-        Ok(Dependency::Module(self.load_data(url, text, json)?))
+        let (text, kind) = found.unwrap_or_default();
+        Ok(Dependency::Module(self.load_data(url, text, kind)?))
     }
 
-    /// The module a `data:` URL holds: its code, or JSON.
-    fn load_data(&mut self, url: &str, text: String, json: bool) -> Result<usize> {
-        let key = (PathBuf::from(url), String::new());
+    /// The module a `data:` URL holds: its code, JSON or text.
+    fn load_data(&mut self, url: &str, text: String, kind: modules::Attribute) -> Result<usize> {
+        let as_text = kind == modules::Attribute::Text;
+        let key = (PathBuf::from(if as_text { format!("{url}{}", modules::TEXT) } else { url.into() }), String::new());
         if let Some(index) = self.by_path.get(&key).copied().or_else(|| self.link_loaded(&key)) {
             return Ok(index);
         }
-        if json {
-            check_json(url, &text)?;
-        }
-        let text = if json { modules::json_source(&text, url, "export default ") } else { text };
+        let text = match kind {
+            modules::Attribute::Implicit => text,
+            modules::Attribute::Json => {
+                check_json(url, &text)?;
+                modules::json_source(&text, url, "export default ")
+            }
+            modules::Attribute::Text => modules::text_module(&text),
+        };
         let mut source = self.sources.parse(Path::new("<data>.mjs"), text.into(), None, true)?;
+        source.synthetic = as_text;
         source.name = url.into();
         self.add(Some(key), source, None)
     }
@@ -3300,6 +3327,13 @@ impl Compiler<'_> {
                 ..Default::default()
             }));
         }
+        if query.ends_with(modules::TEXT) {
+            let text = modules::text_module(&modules::decoded(&files::read(path).map_err(io_error)?));
+            let mut source = self.sources.parse(&path.with_extension("mjs"), text.into(), None, true)?;
+            source.name = path.display().to_string();
+            source.synthetic = true;
+            return Ok(Found::Parsed(key, source));
+        }
         let extension = path.extension().and_then(|extension| extension.to_str());
         // Without an extension its first bytes say so, but for a main file that is CommonJS.
         let may_be = extension.is_none() && !(self.entering && !matches!(modules::kind(path), modules::Kind::Module));
@@ -3313,7 +3347,7 @@ impl Compiler<'_> {
                 };
                 let mut source = self.sources.parse(&path.with_extension("mjs"), text.into(), None, true)?;
                 source.name = name;
-                source.wasm = true;
+                source.synthetic = true;
                 return Ok(Found::Parsed(key, source));
             }
         }
@@ -3702,6 +3736,8 @@ impl Compiler<'_> {
                 Dependency::Module(self.commonjs_runtime()?)
             } else if let Some(dependency) = self.hooked_dependency(index, &specifier)? {
                 dependency
+            } else if let Some(specifier) = specifier.strip_suffix(modules::TEXT) {
+                self.text(index, specifier, span)?
             } else if self.units[index].host.as_ref() == Some(&specifier) {
                 if self.host_needs_prelude(&specifier) {
                     self.units[index].source.wants_prelude = true;
@@ -3722,7 +3758,7 @@ impl Compiler<'_> {
                 && !self.loader.withholds(&specifier)
                 && (!(specifier.starts_with("node:internal/") || specifier.starts_with("vela:node/"))
                     || self.units[index].host.is_some()
-                    || self.units[index].source.wasm && specifier == wasm::LIBRARY)
+                    || self.units[index].source.synthetic)
             {
                 Dependency::Module(self.host_source(&specifier)?)
             } else if let Some(name) = specifier.strip_prefix("node:")
@@ -4162,23 +4198,67 @@ impl Compiler<'_> {
     /// The module of `import source x from "specifier"` in unit `index`, whose default export is
     /// the `WebAssembly.Module` of the file. No other files have such an object.
     fn source_phase(&mut self, index: usize, specifier: &str, span: Span) -> Result<Dependency> {
-        let unit = &self.units[index];
-        let from = unit.path.clone().or_else(|| Some(unit.base.as_ref()?.join(&unit.source.name))).unwrap_or_default();
-        let found = resolve_import(self.loader, &self.sources.files, specifier, &from.display().to_string(), None, None);
-        let refused = |code, message: String, url| {
-            let mut error = unit.source.error(Some(span), format!("{message} [{code}]"));
-            error.thrown = Some(Thrown { code: Some(code), message, url, ..Default::default() });
-            error
-        };
-        let url = found.map_err(|problem| refused(problem.code, problem.message, problem.url))?;
+        let refused = |problem| self.refused(index, span, problem);
+        let url = self.url_of(index, specifier, None).map_err(refused)?;
         let file = url::Url::parse(&url).ok().filter(|url| url.scheme() == "file");
         let path = file.as_ref().and_then(modules::file_path);
         let (Some(file), Some(path)) = (file, path.filter(|path| path.extension().is_some_and(|extension| extension == "wasm") && self.loads_wasm())) else {
-            return Err(refused(SOURCE_PHASE, format!("Source phase import object is not defined for module '{url}'"), None));
+            let message = format!("Source phase import object is not defined for module '{url}'");
+            return Err(refused(ImportProblem { code: SOURCE_PHASE, message, url: None, cause: None }));
         };
         let mark = |mark: char, text: Option<&str>| text.map_or_else(String::new, |text| format!("{mark}{text}"));
         let query = mark('?', file.query()) + &mark('#', file.fragment()) + wasm::SOURCE;
         Ok(Dependency::Module(self.load(&path, &query)?))
+    }
+
+    /// What `import x from "specifier" with { type: "text" }` in unit `index` loads.
+    fn text(&mut self, index: usize, specifier: &str, span: Span) -> Result<Dependency> {
+        let unit = &self.units[index];
+        let lazy = unit.dynamic_only.contains(&format!("{specifier}{}", modules::TEXT));
+        // See [Compiler::load_found].
+        if lazy && files::guarded() && !(self.imports && index == 0) {
+            return Ok(Dependency::Missing);
+        }
+        let url = match self.url_of(index, specifier, Some(modules::Attribute::Text)) {
+            Ok(url) => url,
+            // It is refused when it runs.
+            Err(_) if lazy => return Ok(Dependency::Missing),
+            Err(problem) => return Err(self.refused(index, span, problem)),
+        };
+        let found = match modules::data_text(&url) {
+            Some(text) => self.load_data(&url, text, modules::Attribute::Text)?,
+            None => {
+                let (path, query) = hooked::key(&url);
+                self.load(&path, &(query + modules::TEXT))?
+            }
+        };
+        Ok(Dependency::Module(found))
+    }
+
+    /// The URL of what unit `index` imports as `specifier`.
+    fn url_of(&self, index: usize, specifier: &str, kind: Option<modules::Attribute>) -> std::result::Result<String, ImportProblem> {
+        let unit = &self.units[index];
+        let from = unit.path.clone().or_else(|| Some(unit.base.as_ref()?.join(&unit.source.name))).unwrap_or_default();
+        let kind = kind.map(|kind| Some(kind.name()));
+        resolve_import(self.loader, &self.sources.files, specifier, &from.display().to_string(), kind, None)
+    }
+
+    /// The error for an import in unit `index`, at `span`, that has this problem.
+    fn refused(&self, index: usize, span: Span, problem: ImportProblem) -> Box<CompileError> {
+        let ImportProblem { code, message, url, cause } = problem;
+        let mut error = self.units[index].source.error(Some(span), format!("{message} [{code}]"));
+        let type_error = matches!(
+            code,
+            "ERR_IMPORT_ATTRIBUTE_MISSING"
+                | "ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE"
+                | "ERR_IMPORT_ATTRIBUTE_UNSUPPORTED"
+                | "ERR_INVALID_MODULE_SPECIFIER"
+                | "ERR_INVALID_URL"
+                | "ERR_PACKAGE_IMPORT_NOT_DEFINED"
+                | "ERR_UNKNOWN_FILE_EXTENSION"
+        );
+        error.thrown = Some(Thrown { code: Some(code), message, url, type_error, cause, ..Default::default() });
+        error
     }
 
     /// Whether the host registered `vela:addons`, which loads native addons.
@@ -4220,6 +4300,17 @@ impl Compiler<'_> {
             if !unit.requests.iter().any(|(known, _)| known == specifier) {
                 unit.requests.push((specifier.to_string(), span));
             }
+        };
+        // What a module is asked for as, by its attributes too.
+        let asked = |unit: &mut Unit, specifier: &str, with: Option<&ast::ObjectLit>| -> Result<String> {
+            Ok(match modules::attribute(&source, with)? {
+                modules::Attribute::Implicit => specifier.into(),
+                modules::Attribute::Json => {
+                    unit.json.insert(specifier.into());
+                    specifier.into()
+                }
+                modules::Attribute::Text => format!("{specifier}{}", modules::TEXT),
+            })
         };
         let name_of = |name: &ast::ModuleExportName| -> Result<String> {
             match name {
@@ -4270,10 +4361,7 @@ impl Compiler<'_> {
                         source.error(Some(import.src.span), "module name must be valid UTF-8")
                     })?;
                     let phased = matches!(import.phase, ast::ImportPhase::Source).then(|| format!("{specifier}{}", wasm::SOURCE));
-                    let specifier = phased.as_deref().unwrap_or(specifier);
-                    if modules::json_attribute(&source, import.with.as_deref())? {
-                        unit.json.insert(specifier.to_string());
-                    }
+                    let specifier = &*asked(&mut unit, phased.as_deref().unwrap_or(specifier), import.with.as_deref())?;
                     request(&mut unit, specifier, import.span);
                     for specifier_item in &import.specifiers {
                         let (local, kind, span) = match specifier_item {
@@ -4314,11 +4402,9 @@ impl Compiler<'_> {
                             let specifier = src.value.as_str().ok_or_else(|| {
                                 source.error(Some(src.span), "module name must be valid UTF-8")
                             })?;
-                            if modules::json_attribute(&source, export.with.as_deref())? {
-                                unit.json.insert(specifier.to_string());
-                            }
-                            request(&mut unit, specifier, export.span);
-                            Some(specifier.to_string())
+                            let specifier = asked(&mut unit, specifier, export.with.as_deref())?;
+                            request(&mut unit, &specifier, export.span);
+                            Some(specifier)
                         }
                         None => None,
                     };
@@ -4361,9 +4447,7 @@ impl Compiler<'_> {
                     let specifier = export.src.value.as_str().ok_or_else(|| {
                         source.error(Some(export.src.span), "module name must be valid UTF-8")
                     })?;
-                    if modules::json_attribute(&source, export.with.as_deref())? {
-                        unit.json.insert(specifier.to_string());
-                    }
+                    let specifier = &*asked(&mut unit, specifier, export.with.as_deref())?;
                     request(&mut unit, specifier, export.span);
                     unit.stars.push(specifier.to_string());
                 }

@@ -4,16 +4,13 @@
 
 import { Buffer } from 'node:buffer';
 import { codes } from 'node:internal/errors';
-import type { ImportAttributes, ModuleLoadContext, ModuleLoadResult, ModuleSource } from 'node:internal/modules/customization_hooks';
+import type { ModuleLoadContext, ModuleLoadResult, ModuleSource } from 'node:internal/modules/customization_hooks';
+import { validateAttributes } from 'node:internal/modules/esm/assert';
 import { defaultGetFormat } from 'node:internal/modules/esm/get_format';
 import { URL } from 'node:internal/url';
-import { validateString } from 'node:internal/validators';
 import { readFileSync } from 'node:fs';
 
 const {
-  ObjectCreate,
-  ObjectKeys,
-  ObjectPrototypeHasOwnProperty,
   RegExpPrototypeExec,
   StringPrototypeIndexOf,
   StringPrototypeSlice,
@@ -33,31 +30,6 @@ function getSourceSync(url: URL): Buffer {
   const body = decodeURIComponent(StringPrototypeSlice(pathname, comma + 1) + url.search);
   const base64 = RegExpPrototypeExec(/;\s*base64\s*$/i, StringPrototypeSlice(pathname, 0, comma)) !== null;
   return Buffer.from(body, base64 ? 'base64' : 'utf8');
-}
-
-/** Node's `validateAttributes` (internal/modules/esm/assert). */
-function validateAttributes(url: string, format: string | null | undefined, attributes: ImportAttributes | undefined): void {
-  const unsupported = (key: string, value: unknown) =>
-    new codes.ERR_IMPORT_ATTRIBUTE_UNSUPPORTED(`Import attribute "${key}" with value "${value}" is not supported in ${url}`);
-  const given = attributes ?? ObjectCreate(null) as ImportAttributes;
-  const keys = ObjectKeys(given);
-  for (let i = 0; i < keys.length; i++) {
-    if (keys[i] !== 'type') { throw unsupported(keys[i], given[keys[i]]); }
-  }
-  // Other formats take any, to allow new ones in the future.
-  const json = format === 'json';
-  if (!json && format !== 'builtin' && format !== 'commonjs' && format !== 'module' && format !== 'wasm') { return; }
-  if (!ObjectPrototypeHasOwnProperty(given, 'type')) {
-    if (json) {
-      throw new codes.ERR_IMPORT_ATTRIBUTE_MISSING(`Module "${url}" needs an import attribute of "type: json"`);
-    }
-    return;
-  }
-  const { type } = given;
-  if (json && type === 'json') { return; }
-  validateString(type, 'type');
-  if (type !== 'json') { throw unsupported('type', type); }
-  throw new codes.ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE(`Module "${url}" is not of type "json"`);
 }
 
 /** `forHooks`: as the last step of the hooks of `module.register`, which leave the source of a
@@ -84,7 +56,7 @@ function loadSource(url: string, context: ModuleLoadContext, forHooks: boolean):
     source ??= getSourceSync(parsed);
     // Now that we have the source for the module, run `defaultGetFormat` to detect its format.
     if (format == null) {
-      format = defaultGetFormat(parsed, `${source}`);
+      format = defaultGetFormat(parsed, `${source}`, importAttributes);
       if (forHooks && format === 'commonjs') { source = null; }
     }
   }

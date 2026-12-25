@@ -136,7 +136,7 @@ export function defaultResolve(
   given: string | URL, context: Partial<ModuleResolveContext> = kEmptyObject, defaults?: readonly string[],
 ): ModuleResolveResult {
   const specifier = `${given}`;
-  const { parentURL, conditions } = context;
+  const { parentURL, conditions, importAttributes } = context;
   if (parentURL !== undefined && typeof parentURL !== 'string' && !isURL(parentURL)) {
     throw new codes.ERR_INVALID_ARG_TYPE('parentURL', ['string', 'URL'], parentURL);
   }
@@ -163,12 +163,12 @@ export function defaultResolve(
   }
   // Only the load refuses what is no file.
   if (parsed !== null && parsed.protocol !== 'file:') {
-    return { __proto__: null, url: parsed.href, format: defaultGetFormatWithoutErrors(parsed) } as ModuleResolveResult;
+    return { __proto__: null, url: parsed.href, format: defaultGetFormatWithoutErrors(parsed, importAttributes) } as ModuleResolveResult;
   }
   const from = base === undefined || !StringPrototypeStartsWith(base, 'file:') ? `${process.cwd()}/` : base;
   const url = resolve(specifier, from, undefined, conditions === defaults ? undefined : conditions);
   const found = new URL(url);
-  return { __proto__: null, url, format: defaultGetFormatWithoutErrors(found) } as ModuleResolveResult;
+  return { __proto__: null, url, format: defaultGetFormatWithoutErrors(found, importAttributes) } as ModuleResolveResult;
 }
 
 /**

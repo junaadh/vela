@@ -3152,6 +3152,26 @@ fn the_main_file_is_loaded_once() {
     assert_eq!(shown, include_str!("fixtures/run_main.txt"));
 }
 
+/// `import text from "./a.txt" with { type: "text" }`, with and without hooks. The expected output is
+/// Node's.
+#[test]
+fn text_is_imported_as_in_node() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/import_text");
+    let mut shown = String::new();
+    for args in [
+        &["--experimental-import-text", "main.mjs"][..],
+        &["--experimental-import-text", "hooks.mjs"],
+        &["--experimental-import-text", "register.mjs"],
+        &["hooks.mjs"],
+        &["register.mjs"],
+    ] {
+        let output = vela().current_dir(dir).arg("--no-warnings").args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        shown.push_str(&format!("$ {}\n{}", args.join(" "), String::from_utf8_lossy(&output.stdout)));
+    }
+    assert_eq!(shown, include_str!("fixtures/import_text.txt"));
+}
+
 /// `node:bench` and `--bench`. The expected output is Node's.
 #[test]
 fn benchmarks_run_as_in_node() {

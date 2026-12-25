@@ -662,8 +662,9 @@ const dynamicImportComputed = (specifier: unknown, options: unknown, parent: str
     if (typeof resolve !== "function" || typeof evaluate !== "function") {
       throw new Error("import('" + name + "'): this host loads modules before the program runs");
     }
-    const url = resolve(name, parent, type, attributes) as string;
-    const given = type === "" ? "" : ", { with: { type: 'json' } }";
+    // As text it is another module (`modules::TEXT`).
+    const url = (resolve(name, parent, type, attributes) as string) + (type === "text" ? "\0text" : "");
+    const given = type === "json" ? ", { with: { type: 'json' } }" : "";
     return moduleJobs[url] ?? evaluate("import(" + jsonText(url) + given + ")", "<import>.mjs") as ModuleJob;
   });
 };

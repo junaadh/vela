@@ -14,6 +14,7 @@ pub enum Format {
     Module,
     CommonJs,
     Json,
+    Text,
     ModuleTypescript,
     CommonJsTypescript,
     /// JavaScript or TypeScript whose file says neither: Node looks for module syntax.
@@ -28,6 +29,7 @@ impl Format {
             "module" => Self::Module,
             "commonjs" => Self::CommonJs,
             "json" => Self::Json,
+            "text" => Self::Text,
             "module-typescript" => Self::ModuleTypescript,
             "commonjs-typescript" => Self::CommonJsTypescript,
             "" => Self::Detect,
@@ -42,7 +44,7 @@ impl Format {
 
     pub(crate) fn kind(self) -> modules::Kind {
         match self {
-            Self::Module | Self::ModuleTypescript => modules::Kind::Module,
+            Self::Module | Self::ModuleTypescript | Self::Text => modules::Kind::Module,
             Self::CommonJs | Self::CommonJsTypescript | Self::Json => modules::Kind::CommonJs,
             Self::Detect | Self::DetectTypescript => modules::Kind::Detect,
         }
@@ -78,9 +80,9 @@ fn request_name(specifier: &str, at: usize) -> String {
 
 const REQUEST: &str = "\0request:";
 
-/// The specifier that the code has.
+/// The specifier that the code has: [REQUEST] or the like may follow it.
 pub(crate) fn written(specifier: &str) -> &str {
-    specifier.split_once(REQUEST).map_or(specifier, |(written, _)| written)
+    specifier.split_once('\0').map_or(specifier, |(written, _)| written)
 }
 
 /// The imports in the code of a `vm` module, each once, in order. The code asks for each by
@@ -140,8 +142,8 @@ pub fn vm_module(name: &str, origin: Origin, text: &str) -> Result<(Vec<Request>
 pub type Hooked = HashMap<String, HookedModule>;
 
 /// What a module is known by that has this URL: its file, or the URL itself, and the query.
-fn key(url: &str) -> (PathBuf, String) {
-    let end = url.find(['?', '#']).unwrap_or(url.len());
+pub(crate) fn key(url: &str) -> (PathBuf, String) {
+    let end = url.find(['?', '#', '\0']).unwrap_or(url.len());
     let file = url.starts_with("file:").then(|| url::Url::parse(&url[..end]).ok()).flatten();
     match file.and_then(|file| modules::file_path(&file)) {
         // Evaluated code: its file has an extension that its URL does not show.
@@ -155,9 +157,12 @@ fn parse(sources: &mut Sources, url: &str, format: Format, text: Arc<str>) -> Re
     sources.parse_as(Shape::Given(format), &key(url).0, text, None, true)
 }
 
-/// The static imports of a module with this source, in source order, each with whether it is
-/// imported as JSON; `None` for a CommonJS module.
-pub fn module_requests(url: &str, format: Format, text: &str) -> Result<Option<Vec<(String, bool)>>> {
+/// The static imports of a module with this source, in source order, each with the type it is
+/// imported as; `None` for a CommonJS module.
+pub fn module_requests(url: &str, format: Format, text: &str) -> Result<Option<Vec<(String, modules::Attribute)>>> {
+    if format == Format::Text {
+        return Ok(Some(Vec::new()));
+    }
     let mut compiler = Compiler::default();
     let source = parse(&mut compiler.sources, url, format, text.into())?;
     if source.commonjs {
@@ -166,8 +171,11 @@ pub fn module_requests(url: &str, format: Format, text: &str) -> Result<Option<V
     let unit = compiler.declare(source, "0".into())?;
     let requests = unit.requests.into_iter().filter(|(specifier, _)| !unit.lazy.contains(specifier));
     Ok(Some(requests.map(|(specifier, _)| {
-        let json = unit.json.contains(&specifier);
-        (specifier, json)
+        if let Some(written) = specifier.strip_suffix(modules::TEXT) {
+            return (written.to_owned(), modules::Attribute::Text);
+        }
+        let kind = if unit.json.contains(&specifier) { modules::Attribute::Json } else { modules::Attribute::Implicit };
+        (specifier, kind)
     }).collect()))
 }
 

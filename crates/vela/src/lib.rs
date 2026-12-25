@@ -714,8 +714,7 @@ impl Rt {
             .function("moduleRequests", |url: String, format: String, source: String| -> Option<Vec<String>> {
                 let format = vela_front::hooked::Format::named(&format)?;
                 let Ok(requests) = vela_front::hooked::module_requests(&url, format, &source) else { return Some(Vec::new()) };
-                let kind = |json| String::from(if json { "json" } else { "" });
-                requests.map(|requests| requests.into_iter().flat_map(|(specifier, json)| [specifier, kind(json)]).collect())
+                requests.map(|requests| requests.into_iter().flat_map(|(specifier, kind)| [specifier, kind.name().into()]).collect())
             })
             .expect("moduleRequests registers once")
             .function("stripTypes", |code: String| -> Vec<String> {

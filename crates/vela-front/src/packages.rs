@@ -476,6 +476,8 @@ impl Gates {
     pub const VM_MODULES: Self = Self(4);
     /// `--experimental-bench`.
     pub const BENCH: Self = Self(8);
+    /// `--experimental-import-text`.
+    pub const IMPORT_TEXT: Self = Self(16);
     pub(crate) const ALL: Self = Self(u8::MAX);
 
     /// These, with `gate` too when its flag was `given`.

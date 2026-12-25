@@ -72,11 +72,16 @@ function moduleURL(path: string): string {
 
 /** The formats the compiler takes: text it can read. */
 function isCompiled(format: string): boolean {
-  return format === 'module' || format === 'commonjs' || format === 'json' || format === 'module-typescript' ||
+  return format === 'module' || format === 'commonjs' || format === 'json' || format === 'text' || format === 'module-typescript' ||
     format === 'commonjs-typescript' || format === 'typescript';
 }
 
-/** A module as the compiler takes it: URL, format, source, and each specifier with its URL. */
+/** What the compiler knows the module at `url` by: imported as text it is another one. */
+function named(url: string, attributes: ImportAttributes): string {
+  return attributes.type === 'text' ? `${url}\0text` : url;
+}
+
+/** A module as the compiler takes it: its name (see `named`), format, source, and each specifier with its URL. */
 interface LinkedModule {
   url: string;
   format: string;
@@ -188,7 +193,8 @@ class HookedLoader {
 
   /** Loads the module at `url` and, depth first, what it imports, unless it is there. */
   *#link(url: string, format: string | null | undefined, attributes: ImportAttributes, graph: Graph): Walk<void> {
-    if (graph.has(url) || this.#has(url)) { return; }
+    const name = named(url, attributes);
+    if (graph.has(name) || this.#has(name)) { return; }
     const result = (yield this.own === undefined ? this.#load(url, format, attributes) :
       this.own.load(url, { format, importAttributes: attributes })) as ModuleLoadResult;
     if (result.format === 'builtin') {
@@ -196,21 +202,24 @@ class HookedLoader {
       this.#loaded.add(url);
       return;
     }
-    yield* this.#add(url, result, graph);
+    yield* this.#add(url, result, graph, name);
   }
 
-  *#add(url: string, result: ModuleLoadResult, graph: Graph): Walk<void> {
+  *#add(url: string, result: ModuleLoadResult, graph: Graph, name = url): Walk<void> {
     const { format } = result;
     if (format == null || !isCompiled(format)) { throwUnknownModuleFormat(url, format); }
+    if (format === 'text' && result.source == null) {
+      throw new codes.ERR_INVALID_RETURN_PROPERTY_VALUE('string, array buffer, or typed array', 'load', 'source', result.source);
+    }
     if (result.source == null && this.#registered) {
-      graph.set(url, { url, ...commonjsFacade(url) });
+      graph.set(name, { url: name, ...commonjsFacade(url) });
       this.#asked.add(convertURLToCJSFilename(url));
       return;
     }
     // A CommonJS module without a source is one the file has.
     const source = result.source == null ? readFileSync(convertURLToCJSFilename(url), 'utf8') as string : textOf(result.source);
     const imports: string[] = [];
-    graph.set(url, { url, format, source, imports });
+    graph.set(name, { url: name, format, source, imports });
     const requests = moduleRequests(url, format, source);
     if (requests === undefined) { return; }
     for (let i = 0; i < requests.length; i += 2) {
@@ -218,8 +227,9 @@ class HookedLoader {
       if (requests[i + 1] !== '') { attributes.type = requests[i + 1]; }
       const found = (yield this.own === undefined ? this.resolve(requests[i], url, attributes) :
         this.own.resolve(requests[i], url, attributes)) as ModuleResolveResult;
-      ArrayPrototypePush(imports, requests[i], found.url);
-      yield* this.#link(found.url, found.format, found.importAttributes ?? attributes, graph);
+      const given = found.importAttributes ?? attributes;
+      ArrayPrototypePush(imports, named(requests[i], attributes), named(found.url, given));
+      yield* this.#link(found.url, found.format, given, graph);
     }
   }
 
@@ -246,8 +256,10 @@ class HookedLoader {
     const { url, format, importAttributes } = (yield this.own === undefined ? this.resolve(specifier, parentURL, wanted) :
       this.own.resolve(specifier, parentURL, wanted)) as ModuleResolveResult;
     const graph: Graph = new SafeMap();
-    if (moduleJob(url) === undefined) { yield* this.#link(url, format, importAttributes ?? wanted, graph); }
-    return moduleJob(url) ?? this.#evaluate(`import(${JSONStringify(url)})`, '<import>.mjs', graph);
+    const given = importAttributes ?? wanted;
+    const name = named(url, given);
+    if (moduleJob(name) === undefined) { yield* this.#link(url, format, given, graph); }
+    return moduleJob(name) ?? this.#evaluate(`import(${JSONStringify(name)})`, '<import>.mjs', graph);
   }
 
   /** The job of `import(specifier)` in `parent`, a file or a module's URL. */
