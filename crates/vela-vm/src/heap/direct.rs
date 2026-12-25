@@ -233,9 +233,10 @@ pub(crate) enum Direct {
     ReflectHas,
     ReflectOwnKeys,
     ReflectGetPrototypeOf,
-    /// `TypedArray.prototype.fill` and `slice`.
+    /// `TypedArray.prototype.fill`, `slice` and `subarray`.
     TypedFill,
     TypedSlice,
+    TypedSubarray,
     /// `Object.is`, `getPrototypeOf`, `getOwnPropertySymbols`, `create` and `propertyIsEnumerable`.
     ObjectIs,
     ObjectGetPrototypeOf,
@@ -441,7 +442,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 292] = [
+const ALL: [Direct; 293] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -720,6 +721,7 @@ const ALL: [Direct; 292] = [
     Direct::NewProxy,
     Direct::CallProxy,
     Direct::CallProxy,
+    Direct::TypedSubarray,
     Direct::GetProxyDetails,
     Direct::GetOwnNonIndexProperties,
     Direct::HasSlot(ARGUMENTS_TAG as u8),
@@ -779,7 +781,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     240 241 242 243 244 245 246 247 248 249 250 251 252 253 254
     255 256 257 258 259 260 261
     262 263 264 265 266 267 268 269 270 271 272 273 274 275 276 277 278
-    279 280 281 282 283 284 285 286 287 288 289 290 291
+    279 280 281 282 283 284 285 286 287 288 289 290 291 292
 );
 
 /// What `codePointAt` gives for `at`, a whole number.
@@ -1313,6 +1315,7 @@ impl Heap {
             Direct::ReflectGetPrototypeOf => self.direct_reflect_get_prototype_of(pool, arg(0))?,
             Direct::TypedFill => return self.direct_typed_fill(pool, target, args),
             Direct::TypedSlice => return self.direct_typed_slice(pool, target, args),
+            Direct::TypedSubarray => return self.direct_typed_subarray(pool, target, args),
             Direct::ObjectCreate => {
                 if arg(1) != Val::UNDEFINED {
                     return Ok(None);

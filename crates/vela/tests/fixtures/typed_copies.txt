@@ -1,0 +1,20 @@
+Uint8Array 0,1,0,1,2,3,4,5 Uint8Array 3,4,5,6,7,5,6,7 Uint8Array 0,1,2,3,4,3,4,5 Uint8Array 0,1,2,3,4,5,6,7
+Uint8Array 0,1,0,1,2,3,4,7
+Uint8Array 1,2,3,4,7,3,4,7
+Uint8Array 1,0,2,0,3,0,4,0
+BigUint64Array 0,18446744073709551615,2
+Uint8Array 1,2,3,0,3,0 Uint8Array 0,1,2 Uint8Array 1,2,3,0,3,0 Uint8Array  Uint8Array 1,2
+RangeError: offset is out of bounds
+Uint16Array 2,3,4,5 Uint16Array 4,5 Uint16Array 2,3,4 Uint16Array  Uint16Array 2 Uint16Array 1,2,3,4,5 Uint16Array 
+Uint16Array 1,2,9,4,5 4 2 true
+[object Uint8Array] bc
+Uint16Array 2 2
+14 14 6
+2 2 0
+species 3 1 2
+Mine 0,0 Uint8Array 0,0
+species 3 1 undefined
+Mine 1,2
+TypeError
+TypeError
+TypeError

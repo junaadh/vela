@@ -412,6 +412,31 @@ pub(crate) struct Buffers {
 }
 
 impl Buffers {
+    /// Copies `count` bytes at `from` of a buffer to `to` of another, or of the same one as
+    /// `memmove` does. Nothing when either has fewer.
+    fn copy(&mut self, [source, target]: [u32; 2], from: usize, to: usize, count: usize) -> Option<()> {
+        let (read, written) = (from..from.checked_add(count)?, to..to.checked_add(count)?);
+        if source == target {
+            let bytes = self.buffers.get_mut(source as usize)?.as_mut()?.bytes_mut();
+            if read.end > bytes.len() || written.end > bytes.len() {
+                return None;
+            }
+            bytes.copy_within(read, to);
+            return Some(());
+        }
+        let [Some(source), Some(target)] = self.buffers.get_disjoint_mut([source as usize, target as usize]).ok()? else {
+            return None;
+        };
+        if source.region.is_some() && target.region.is_some() {
+            // Memory that neither owns may be the same.
+            let bytes = source.bytes().get(read)?.to_vec();
+            target.bytes_mut().get_mut(written)?.copy_from_slice(&bytes);
+        } else {
+            target.bytes_mut().get_mut(written)?.copy_from_slice(source.bytes().get(read)?);
+        }
+        Some(())
+    }
+
     /// Ends the program for a buffer of `len` bytes that alone passes its limit.
     fn allow(&self, len: usize) -> Result<(), RunError> {
         if len > self.most { Err(RunError::HeapLimit) } else { Ok(()) }
@@ -984,26 +1009,7 @@ impl Heap {
         let bad = || RunError::Fault(Fault::BufferCopyRange);
         let source_index = self.buffer_index(source).ok_or_else(bad)?;
         let target_index = self.buffer_index(target).ok_or_else(bad)?;
-        if source_index == target_index {
-            let bytes = self.buffer_bytes_mut(source).ok_or_else(bad)?;
-            if from + count > bytes.len() || to + count > bytes.len() {
-                return Err(bad());
-            }
-            bytes.copy_within(from..from + count, to);
-            return Ok(());
-        }
-        let chunk = self
-            .buffer_bytes(source)
-            .ok_or_else(bad)?
-            .get(from..from + count)
-            .ok_or_else(bad)?
-            .to_vec();
-        self.buffer_bytes_mut(target)
-            .ok_or_else(bad)?
-            .get_mut(to..to + count)
-            .ok_or_else(bad)?
-            .copy_from_slice(&chunk);
-        Ok(())
+        self.buffers.copy([source_index, target_index], from, to, count).ok_or_else(bad)
     }
 
     /// Moves or copies `source`'s bytes into `target` (`target` already has `new_len`
@@ -1758,25 +1764,35 @@ impl Heap {
         let Some(out) = self.host_view(Some(kind), buffer, 0, count, None)? else {
             return Ok(None);
         };
-        if bytes_len > 0
-            && let Some(dst_idx) = self.buffer_index(buffer)
-        {
-            let src_idx = view.store as usize;
-            let dst_idx = dst_idx as usize;
+        if let Some(made) = self.buffer_index(buffer) {
             let from = view.offset as usize + first * size;
-            if src_idx < dst_idx {
-                let (left, right) = self.buffers.buffers.split_at_mut(dst_idx);
-                if let (Some(src), Some(dst)) = (left[src_idx].as_ref(), right[0].as_mut()) {
-                    dst.bytes_mut()[..bytes_len].copy_from_slice(&src.bytes()[from..from + bytes_len]);
-                }
-            } else if dst_idx < src_idx {
-                let (left, right) = self.buffers.buffers.split_at_mut(src_idx);
-                if let (Some(dst), Some(src)) = (left[dst_idx].as_mut(), right[0].as_ref()) {
-                    dst.bytes_mut()[..bytes_len].copy_from_slice(&src.bytes()[from..from + bytes_len]);
-                }
-            }
+            self.buffers.copy([view.store, made], from, 0, bytes_len).ok_or(Fault::TypedCopyRange)?;
         }
         Ok(Some(out))
+    }
+
+    /// Direct `TypedArray.prototype.subarray(start, end)`, on the same terms.
+    pub(crate) fn direct_typed_subarray(&mut self, pool: Pool<'_>, target: Val, args: &[Val]) -> Result<Option<Val>, RunError> {
+        let Some((view, kind)) = self.typed_array(target) else {
+            return Ok(None);
+        };
+        // One that follows its buffer's length may give one that does.
+        if view.tracks || self.view_out_of_bounds(&view) {
+            return Ok(None);
+        }
+        let arg = |i: usize| args.get(i).copied().unwrap_or(Val::UNDEFINED);
+        let len = view.length as usize;
+        let Some(first) = self.typed_relative(pool, arg(0), len, 0)? else {
+            return Ok(None);
+        };
+        let Some(last) = self.typed_relative(pool, arg(1), len, len)? else {
+            return Ok(None);
+        };
+        if !self.plain_typed_species(target, kind) {
+            return Ok(None);
+        }
+        let offset = view.offset as usize + first * kind.size();
+        self.host_view(Some(kind), view.buffer, offset, last.saturating_sub(first), None)
     }
 
     /// Constructs typed array `this` of `kind`/`element` from plain array `src` (already
@@ -2264,13 +2280,14 @@ impl Heap {
             return Err(RunError::Fault(Fault::BigIntMix));
         }
         let (ss, ts) = (sk.size(), tk.size());
-        let chunk = self.view_bytes(&sv)[from as usize * ss..(from + count) as usize * ss].to_vec();
-        let out = &mut self.view_bytes_mut(&tv)[to as usize * ts..(to + count) as usize * ts];
         // The two BigInt kinds hold the same bits.
         if sk == tk || sk.is_bigint() {
-            out.copy_from_slice(&chunk);
-            return Ok(());
+            let from = sv.offset as usize + from as usize * ss;
+            let to = tv.offset as usize + to as usize * ts;
+            return self.buffers.copy([sv.store, tv.store], from, to, count as usize * ss).ok_or_else(bad);
         }
+        let chunk = self.view_bytes(&sv)[from as usize * ss..(from + count) as usize * ss].to_vec();
+        let out = &mut self.view_bytes_mut(&tv)[to as usize * ts..(to + count) as usize * ts];
         for i in 0..count as usize {
             let value = sk.decode(&chunk[i * ss..(i + 1) * ss], None);
             tk.encode(value, &mut out[i * ts..(i + 1) * ts], None);

@@ -269,9 +269,6 @@ function typedLength(value: unknown, name = ""): number {
   }
   // A detached buffer leaves its views out of bounds too.
   if (__vela_native("viewOutOfBounds", value)) {
-    if (name === "Construct") {
-      throw new TypeError("Cannot perform Construct on a detached ArrayBuffer");
-    }
     const method = name === "" ? "a TypedArray method" : "%TypedArray%.prototype." + name;
     const tail = name === "keys" || name === "reduce" ? "detached ArrayBuffer" : "detached or out-of-bounds ArrayBuffer";
     throw new TypeError("Cannot perform " + method + " on a " + tail);
@@ -757,11 +754,13 @@ class TypedArray {
     return this;
   }
   subarray(start: unknown, end: unknown): TypedArray {
-    const len = typedLength(this, "Construct");
     const kind: number = __vela_native("viewKind", this);
+    // One out of bounds has no length; the constructor refuses a detached buffer.
+    const len = __vela_native("viewOutOfBounds", this) ? 0 : typedLength(this, "subarray");
     const first = relative(start, len, 0);
     const last = relative(end, len, len);
-    const count = last > first ? last - first : 0;
+    // Of one that follows its buffer's length, the rest does too.
+    const count = __vela_native("viewTracks", this) && end === undefined ? undefined : last > first ? last - first : 0;
     const offset: number = __vela_native("viewOffset", this);
     const buffer = __vela_native("viewBuffer", this);
     const begin = offset + first * typedSizes[kind];
@@ -769,7 +768,7 @@ class TypedArray {
     // Buffer, a subclass's is the subclass.
     const S = typedSpeciesOf(this);
     if (S === undefined) {
-      const C = typedClasses[kind] as unknown as new (b: unknown, o: number, n: number) => TypedArray;
+      const C = typedClasses[kind] as unknown as new (b: unknown, o: number, n: number | undefined) => TypedArray;
       return new C(buffer, begin, count);
     }
     const made = new S(buffer, begin, count);
