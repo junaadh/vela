@@ -464,7 +464,31 @@ fn span_of(text: &str, frame: &StackFrame) -> std::ops::Range<usize> {
         0 => start + token(&line[start..]),
         len => byte(column + len as usize).max(start),
     };
+    // A name a statement reads first has the place of all up to its end.
+    let name = start + before_name(&line[start..]);
+    let (start, end) = match name + token(&line[name..]) {
+        ends if frame.len == 0 || ends == end => (name, ends),
+        _ => (start, end),
+    };
     line_start + start..line_start + end
+}
+
+/// How far into `code` the first name it reads is, when `code` starts a statement with a keyword
+/// or an operator: what fails there is that name (see `first_name` in vela-front).
+fn before_name(code: &str) -> usize {
+    let is_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$');
+    let mut rest = code;
+    loop {
+        let word = rest.find(|c| !is_name(c)).unwrap_or(rest.len());
+        let skipped = match &rest[..word] {
+            "return" | "throw" | "if" | "switch" | "void" | "typeof" | "delete" | "await" | "yield" => word,
+            "" if rest.starts_with(['!', '~']) && !rest.starts_with("!=") => 1,
+            "" if rest.len() < code.len() && rest.starts_with(['(', '+', '-', ' ']) => 1,
+            "" => return 0,
+            _ => return code.len() - rest.len(),
+        };
+        rest = &rest[skipped..];
+    }
 }
 
 /// How much of `code` the name, or `new` with what it makes, at its start covers.

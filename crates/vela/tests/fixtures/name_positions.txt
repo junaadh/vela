@@ -1,0 +1,136 @@
+"return nope"                      ReferenceError 1:19
+"throw nope"                       ReferenceError 1:19
+"  void nope"                      ReferenceError 1:21
+"typeof nope.x"                    ReferenceError 1:19
+"!nope"                            ReferenceError 1:19
+"-nope"                            ReferenceError 1:19
+"a = nope"                         ReferenceError 1:19
+"a + nope"                         ReferenceError 1:23
+"return a + nope"                  ReferenceError 1:30
+"return 1 + nope"                  ReferenceError 1:30
+"return nope + a"                  ReferenceError 1:19
+"f(nope)"                          ReferenceError 1:21
+"return f(nope)"                   ReferenceError 1:28
+"var x = nope"                     ReferenceError 1:27
+"let y = 1, z = nope"              ReferenceError 1:34
+"if (nope) {}"                     ReferenceError 1:19
+"while (nope) {}"                  ReferenceError 1:26
+"return [nope]"                    ReferenceError 1:27
+"return {q: nope}"                 ReferenceError 1:30
+"return nope()"                    ReferenceError 1:19
+"return nope.b"                    ReferenceError 1:19
+"return (0, nope)"                 ReferenceError 1:30
+"return a ? nope : 1"              ReferenceError 1:30
+"return a, nope"                   ReferenceError 1:29
+"switch (nope) {}"                 ReferenceError 1:19
+"for (const q of nope) {}"         ReferenceError 1:35
+"for (nope;;) {}"                  ReferenceError 1:24
+"return `${nope}`"                 ReferenceError 1:19
+"await0(nope)"                     ok
+"return !nope"                     ReferenceError 1:19
+"return -nope"                     ReferenceError 1:19
+"return typeof nope.y"             ReferenceError 1:19
+"a.b = nope"                       ReferenceError 1:25
+"a[nope]"                          ReferenceError 1:21
+"return a[nope]"                   ReferenceError 1:28
+"new nope"                         ReferenceError 1:19
+"return new nope"                  ReferenceError 1:19
+"other = 1; return nope"           ReferenceError 1:30
+"return true && nope"              ReferenceError 1:19
+"return 1 && nope"                 ReferenceError 1:19
+"return 0 || nope"                 ReferenceError 1:19
+"return \"\" || nope"              ReferenceError 1:19
+"return false ? 1 : nope"          ReferenceError 1:19
+"return 1 ?? nope"                 ok
+"return true ? nope : 1"           ReferenceError 1:19
+"return 1 && 2 && nope"            ReferenceError 1:19
+"if (true && nope) {}"             ReferenceError 1:31
+"return (() => nope)()"            ReferenceError 1:33
+"return a || nope"                 ok
+"return a && nope"                 ReferenceError 1:31
+"return null ?? nope"              ReferenceError 1:19
+"a += nope"                        ReferenceError 1:24
+"return class extends nope {}"     ReferenceError 1:40
+"const {k} = nope"                 ReferenceError 1:31
+"return a.u.v"                     TypeError 1:30
+"a.u.v"                            TypeError 1:23
+"return a.u()"                     TypeError 1:28
+"throw a.u.v"                      TypeError 1:29
+"nope`x`"                          ReferenceError 1:19
+"return async () => nope"          ok
+"delete nope.x"                    ReferenceError 1:19
+"x1 = nope.b"                      ReferenceError 1:19
+"return function(){ return nope }()" ReferenceError 1:38
+"({[nope]:1})"                     ReferenceError 1:22
+"return a === nope"                ReferenceError 1:32
+"return a.z + nope"                ReferenceError 1:32
+"return tz; let tz"                ReferenceError 1:19
+"throw tz; let tz"                 ReferenceError 1:19
+"!tz; let tz"                      ReferenceError 1:19
+"a = tz; let tz"                   ReferenceError 1:19
+"return tz.b; let tz"              ReferenceError 1:19
+"return tz(); let tz"              ReferenceError 1:19
+"if (tz) {} let tz"                ReferenceError 1:19
+"return `x${nope}`"                ReferenceError 1:30
+"return `${a}${nope}`"             ReferenceError 1:33
+"return await nope"                ok
+"await nope"                       ok
+"(nope)"                           ReferenceError 1:19
+"(nope).b"                         ReferenceError 1:19
+"return (nope)"                    ReferenceError 1:19
+"nope++"                           ReferenceError 1:19
+"nope += 1"                        ReferenceError 1:19
+"++nope"                           ReferenceError 1:19
+"return nope?.b"                   ReferenceError 1:19
+"return nope?.()"                  ReferenceError 1:19
+"nope.b = 1"                       ReferenceError 1:19
+"nope[a] = 1"                      ReferenceError 1:19
+"nope.b(1)"                        ReferenceError 1:19
+"a.b.c"                            TypeError 1:23
+"return void nope"                 ReferenceError 1:19
+"return +nope"                     ReferenceError 1:19
+"return nope in a"                 ReferenceError 1:19
+"return nope instanceof a"         ReferenceError 1:19
+"return nope == 1"                 ReferenceError 1:19
+"return nope ? 1 : 2"              ReferenceError 1:19
+"if (nope && a) {}"                ReferenceError 1:19
+"if (!nope) {}"                    ReferenceError 1:19
+"if (nope.x) {}"                   ReferenceError 1:19
+"if (a === nope) {}"               ReferenceError 1:29
+"nope, 1"                          ReferenceError 1:19
+"nope || 1"                        ReferenceError 1:19
+"yield nope"                       ReferenceError 1:20
+"return nope[a]"                   ReferenceError 1:19
+"a = nope.b"                       ReferenceError 1:19
+"a = -nope"                        ReferenceError 1:19
+"a = b = nope"                     ReferenceError 1:19
+"a.b = nope.c"                     ReferenceError 1:25
+"var {q} = nope"                   ReferenceError 1:29
+"for (const q in nope) {}"         ReferenceError 1:35
+"do {} while (nope)"               ReferenceError 1:32
+"for (;nope;) {}"                  ReferenceError 1:25
+"switch (a) { case nope: }"        ReferenceError 1:37
+"lbl: nope"                        ReferenceError 1:24
+"{ nope }"                         ReferenceError 1:21
+"return (nope, 1)"                 ReferenceError 1:19
+"return [...nope]"                 ReferenceError 1:19
+"return import(nope)"              ReferenceError 1:33
+"\"use strict\"; nope"             ReferenceError 1:33
+"var q = 1; nope;"                 ReferenceError 1:30
+"return function(){}.call(nope)"   ReferenceError 1:44
+"delete nope.y.z"                  ReferenceError 1:19
+"return nope.y``"                  ReferenceError 1:19
+"return new nope.x"                ReferenceError 1:19
+"return new (nope)()"              ReferenceError 1:19
+"f`${nope}`"                       ReferenceError 1:23
+"return this.x.y"                  TypeError 1:33
+"this.x.y"                         TypeError 1:26
+"return arguments[5].x"            TypeError 1:39
+"return super1.x"                  ReferenceError 1:19
+"[nope.x] = [1]"                   ReferenceError 1:20
+"({a: nope.x} = {})"               ReferenceError 1:24
+"return nope\n.b"                  ReferenceError 1:19
+{ x: 2, y: 'k', z: 3 }
+async await0(nope)                       ReferenceError 1:25
+async return await nope                  ReferenceError 1:25
+async await nope                         ReferenceError 1:25

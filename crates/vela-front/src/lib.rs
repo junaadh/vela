@@ -371,6 +371,16 @@ impl Source {
 }
 
 /// Decorators and `accessor` fields parse everywhere: tsc and bundlers run them.
+/// The error a parse that ended with `last` is said to have: V8 stops at a bad target of an
+/// update or an assignment, which swc notes among `errors` and reads on after.
+fn stopped_by(errors: Vec<swc_ecma_parser::error::Error>, last: swc_ecma_parser::error::Error) -> swc_ecma_parser::error::Error {
+    use swc_ecma_parser::error::SyntaxError;
+    let target = |error: &swc_ecma_parser::error::Error| {
+        matches!(error.kind(), SyntaxError::TS2406 | SyntaxError::InvalidAssignTarget) && error.span().lo < last.span().lo
+    };
+    errors.into_iter().find(target).unwrap_or(last)
+}
+
 /// A script's first parse error, past those about what sloppy code may do and swc does not
 /// know: a function as an `if` branch (Annex B.3.3). Strict code's are early errors
 /// (see [modules::early_error]).
@@ -489,7 +499,11 @@ impl Sources {
                 ast::EsVersion::latest(),
                 Some(&comments),
                 &mut errors,
-            )?;
+            );
+            let script = match script {
+                Ok(script) => script,
+                Err(last) => return Err(stopped_by(errors, last)),
+            };
             match first_script_error(errors, &script.body) {
                 Some(error) => Err(error),
                 None => Ok(ast::Module {
@@ -850,6 +864,8 @@ impl Source {
                 [b' ' | b'\t' | b'\n' | b'\r', ..] => at += 1,
                 [b'/', b'*', ..] => at += 2 + self.text.get(at + 2..)?.find("*/")? + 2,
                 [b'/', b'/', ..] => at += self.text.get(at..)?.find('\n')? + 1,
+                // A call's `(` is after it.
+                [b'?', b'.', ..] => at += 2,
                 _ => break,
             }
         }
@@ -5681,6 +5697,71 @@ struct OpenBlock {
     instructions: Vec<Instruction>,
 }
 
+/// Whether a constant is truthy, and whether it is `null`.
+fn constant(expression: &ast::Expr) -> Option<(bool, bool)> {
+    let expression = expression.unwrap_parens();
+    if let ast::Expr::Bin(binary) = expression {
+        return match (binary.op, constant(&binary.left)?) {
+            (ast::BinaryOp::LogicalAnd, (true, _)) | (ast::BinaryOp::LogicalOr, (false, _)) => constant(&binary.right),
+            _ => None,
+        };
+    }
+    match expression.as_lit()? {
+        ast::Lit::Null(_) => Some((false, true)),
+        ast::Lit::Bool(value) => Some((value.value, false)),
+        ast::Lit::Num(value) => Some((value.value != 0.0 && !value.value.is_nan(), false)),
+        ast::Lit::Str(value) => Some((!value.value.is_empty(), false)),
+        _ => None,
+    }
+}
+
+/// The name `expression` reads before it does anything else. V8 gives the first thing a
+/// statement does the statement's place, and reading a name has none of its own: when `x` is
+/// not defined, `return !x` fails at the `return`.
+fn first_name(expression: &ast::Expr) -> Option<Span> {
+    match expression {
+        ast::Expr::Ident(name) => (!name.span.is_dummy()).then_some(name.span),
+        ast::Expr::Paren(inner) => first_name(&inner.expr),
+        ast::Expr::TsAs(inner) => first_name(&inner.expr),
+        ast::Expr::TsNonNull(inner) => first_name(&inner.expr),
+        ast::Expr::TsSatisfies(inner) => first_name(&inner.expr),
+        ast::Expr::Unary(unary) => first_name(&unary.arg),
+        ast::Expr::Update(update) => first_name(&update.arg),
+        // V8 leaves out a side that a constant decides.
+        ast::Expr::Bin(binary) => first_name(match (binary.op, constant(&binary.left)) {
+            (ast::BinaryOp::LogicalAnd, Some((true, _)))
+            | (ast::BinaryOp::LogicalOr, Some((false, _)))
+            | (ast::BinaryOp::NullishCoalescing, Some((_, true))) => &binary.right,
+            _ => &binary.left,
+        }),
+        ast::Expr::Cond(choice) => first_name(match constant(&choice.test) {
+            Some((true, _)) => &choice.cons,
+            Some((false, _)) => &choice.alt,
+            None => &choice.test,
+        }),
+        ast::Expr::Seq(sequence) => first_name(sequence.exprs.first()?),
+        ast::Expr::Member(member) => first_name(&member.obj),
+        ast::Expr::New(made) => first_name(&made.callee),
+        ast::Expr::TaggedTpl(tagged) => first_name(&tagged.tag),
+        ast::Expr::Await(waited) => first_name(&waited.arg),
+        ast::Expr::Yield(given) => first_name(given.arg.as_ref()?),
+        ast::Expr::Tpl(template) if template.quasis.first()?.raw.is_empty() => first_name(template.exprs.first()?),
+        ast::Expr::Array(array) => array.elems.first()?.as_ref().filter(|item| item.spread.is_some()).and_then(|item| first_name(&item.expr)),
+        ast::Expr::Assign(assignment) if assignment.op == ast::AssignOp::Assign && assignment.left.as_ident().is_some() => first_name(&assignment.right),
+        ast::Expr::OptChain(chain) => match &*chain.base {
+            ast::OptChainBase::Member(member) => first_name(&member.obj),
+            ast::OptChainBase::Call(call) => first_name(&call.callee),
+        },
+        ast::Expr::Call(call) => match &call.callee {
+            // What another expression was rewritten into.
+            ast::Callee::Expr(callee) if matches!(&**callee, ast::Expr::Ident(name) if name.sym.starts_with('%')) => first_name(&call.args.first()?.expr),
+            ast::Callee::Expr(callee) => first_name(callee),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 struct Builder<'a> {
     name: String,
     /// The name stack traces show.
@@ -5742,6 +5823,9 @@ struct Builder<'a> {
     /// A local with the completion value of code compiled at runtime, when statements
     /// inside others may decide it (`if`, `try`, loops).
     nested_completion: Option<u32>,
+    /// The names the statements around read before anything else, and where each is said to
+    /// be read: at its statement's start (see [first_name]).
+    first_names: Vec<(BytePos, Loc)>,
     /// Local writes lowered so far; numbers the resume points.
     sites: usize,
     /// Generic copy: resume points by write site.
@@ -6126,6 +6210,7 @@ impl<'a> Builder<'a> {
             completion_ty: Type::Value,
             completion_slot: None,
             nested_completion: None,
+            first_names: Vec::new(),
             locals: 0,
             captures: 0,
             children: vec![],
@@ -6960,6 +7045,7 @@ impl<'a> Builder<'a> {
                 self.statements(&block.stmts)?
             }
             ast::ArrowFunctionBody::Expr(expression) => {
+                self.starts_with(expression.span(), expression);
                 let result = self.expr(expression)?;
                 if self.meta.is_async {
                     self.return_value(result.reg)?;
@@ -7125,9 +7211,56 @@ impl<'a> Builder<'a> {
             let undefined = self.emit(Op::Undefined);
             self.emit(Op::LocalSet(slot, undefined));
         }
+        let around = self.first_names.len();
+        match statement {
+            ast::Stmt::Expr(ast::ExprStmt { expr, .. })
+            | ast::Stmt::Throw(ast::ThrowStmt { arg: expr, .. })
+            | ast::Stmt::Return(ast::ReturnStmt { arg: Some(expr), .. })
+            | ast::Stmt::Switch(ast::SwitchStmt { discriminant: expr, .. }) => self.starts_with(statement.span(), expr),
+            // A constant's jump comes first.
+            ast::Stmt::If(ast::IfStmt { test, .. }) if test.as_bin().is_some_and(|test| constant(&test.left).is_some()) => {}
+            ast::Stmt::If(ast::IfStmt { test, .. }) => self.starts_with(statement.span(), test),
+            ast::Stmt::While(ast::WhileStmt { test: expr, .. })
+            | ast::Stmt::DoWhile(ast::DoWhileStmt { test: expr, .. })
+            | ast::Stmt::ForOf(ast::ForOfStmt { right: expr, .. }) => self.starts_with(expr.span(), expr),
+            ast::Stmt::Decl(ast::Decl::Var(declaration)) => self.declarations_start(declaration),
+            ast::Stmt::For(each) => {
+                match &each.init {
+                    Some(ast::VarDeclOrExpr::VarDecl(declaration)) => self.declarations_start(declaration),
+                    Some(ast::VarDeclOrExpr::Expr(expr)) => self.starts_with(expr.span(), expr),
+                    None => {}
+                }
+                for expr in each.test.iter().chain(&each.update) {
+                    self.starts_with(expr.span(), expr);
+                }
+            }
+            _ => {}
+        }
         let result = self.statement_at(statement);
+        self.first_names.truncate(around);
         self.loc = outer;
         result
+    }
+
+    /// Notes that `expression` is evaluated first in what starts at `start`.
+    fn starts_with(&mut self, start: Span, expression: &ast::Expr) {
+        if let Some(name) = first_name(expression)
+            && name.lo > start.lo
+            && let Some(loc) = self.context.source.locate(start.with_hi(name.hi))
+        {
+            self.first_names.push((name.lo, loc));
+        }
+    }
+
+    /// Where `name` is said to be read when it is the first thing a statement does.
+    fn first_place(&self, name: &ast::Ident) -> Option<Loc> {
+        self.first_names.iter().rev().find(|(first, _)| *first == name.span.lo).map(|(_, loc)| *loc)
+    }
+
+    fn declarations_start(&mut self, declaration: &ast::VarDecl) {
+        for value in declaration.decls.iter().filter_map(|item| item.init.as_ref()) {
+            self.starts_with(value.span(), value);
+        }
     }
 
     /// A function's name from where it is bound, for stack traces.
@@ -8493,11 +8626,13 @@ impl<'a> Builder<'a> {
                     ast::Pat::Ident(binding) => {
                         self.assign(&Place::Local(binding.id.clone()), element);
                     }
-                    ast::Pat::Expr(expr) if matches!(expr.unwrap_parens(), ast::Expr::SuperProp(_)) => {
-                        let ast::Expr::SuperProp(member) = expr.unwrap_parens() else {
-                            unreachable!("matched above")
+                    ast::Pat::Expr(target) => {
+                        let place = match target.unwrap_parens() {
+                            ast::Expr::Ident(name) => Place::Local(name.clone()),
+                            ast::Expr::Member(member) => self.member_place(member)?,
+                            ast::Expr::SuperProp(member) => self.super_place(member)?,
+                            other => return Err(self.error(other, "unsupported assignment target")),
                         };
-                        let place = self.super_place(member)?;
                         self.assign(&place, element);
                     }
                     other => return Err(self.error(other, "destructuring is unsupported")),
@@ -8913,7 +9048,12 @@ impl<'a> Builder<'a> {
         for expression in &tagged.tpl.exprs {
             values.push(self.expr(expression)?.reg);
         }
-        Ok(self.value(Op::CallThis { callee, this, args: values }, Type::Value))
+        // V8 calls the tag where the template starts.
+        let outer = self.loc;
+        self.loc = self.context.source.locate(tagged.tpl.span).unwrap_or(outer);
+        let result = self.value(Op::CallThis { callee, this, args: values }, Type::Value);
+        self.loc = outer;
+        Ok(result)
     }
 
     /// An untagged template literal: the strings and the values converted to strings,
@@ -9128,7 +9268,10 @@ impl<'a> Builder<'a> {
             Place::Super { .. } => (self.load(&place)?.reg, Type::Value),
             _ => {
                 let (read, ty) = match &place {
-                    Place::Local(name) => self.read(name)?,
+                    Place::Local(name) => {
+                        self.loc = self.first_place(name).unwrap_or(self.loc);
+                        self.read(name)?
+                    }
                     Place::Prop(object, name) => (Op::GetProp(*object, name.clone()), Type::Value),
                     Place::Index(object, key) => (Op::GetIndex(*object, *key), Type::Value),
                     Place::Private(object, key) => (
@@ -11649,7 +11792,8 @@ impl<'a> Builder<'a> {
 
     fn expr(&mut self, expression: &ast::Expr) -> Result<ExprValue> {
         let outer = self.loc;
-        if let Some(loc) = self.context.source.locate(expression.span()) {
+        let first = expression.as_ident().and_then(|name| self.first_place(name));
+        if let Some(loc) = first.or_else(|| self.context.source.locate(expression.span())) {
             self.loc = loc;
         }
         let result = self.expr_at(expression);

@@ -1611,6 +1611,12 @@ fn scripts_share_their_names() {
     fixture_agrees("vm_script_names", include_str!("fixtures/vm_script_names.txt"));
 }
 
+/// The place of a name that is not defined. The expected output is Node's.
+#[test]
+fn undefined_names_are_where_node_says() {
+    fixture_agrees("name_positions", include_str!("fixtures/name_positions.txt"));
+}
+
 /// Code that does not parse: V8's messages, and the source line with a caret above the
 /// stack of what `require` throws. The expected output is Node's.
 #[test]
