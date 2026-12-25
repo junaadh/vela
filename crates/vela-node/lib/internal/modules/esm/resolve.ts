@@ -58,7 +58,8 @@ export function resolveImported(specifier: string, parent: string, type: string,
 }
 
 /** Throws what the compiler's search found wrong: the error's code, message and URL, or for
- * `require` of a file a package names that is not there, the package. */
+ * `require` of a file a package names that is not there, the package, and of one that may not be
+ * read, its path. */
 export function refuse(problem: readonly string[], specifier: string): never {
   const { 0: code, 1: message, 2: missing } = problem;
   if (code === 'ERR_UNKNOWN_BUILTIN_MODULE') {
@@ -69,6 +70,9 @@ export function refuse(problem: readonly string[], specifier: string): never {
   }
   if (code === 'ERR_UNKNOWN_MODULE_FORMAT') {
     throw new codes.ERR_UNKNOWN_MODULE_FORMAT(message, missing);
+  }
+  if (code === 'ERR_ACCESS_DENIED') {
+    throw new codes.ERR_ACCESS_DENIED(message, 'FileSystemRead', missing);
   }
   if (code === 'MODULE_NOT_FOUND') {
     // Node's `finalizeEsmResolution`.

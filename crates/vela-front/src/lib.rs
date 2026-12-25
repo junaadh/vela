@@ -46,8 +46,19 @@ pub use sources::Origin;
 pub struct ImportProblem {
     pub code: &'static str,
     pub message: String,
-    /// Of the file that is not there.
+    /// Of the file that is not there; the path of one that may not be read.
     pub url: Option<String>,
+}
+
+/// The code of an error about a file the program may not read.
+pub const ACCESS_DENIED: &str = "ERR_ACCESS_DENIED";
+
+/// The problem with `path`, found as what a program asks for, when it may not be read ([guard_files]).
+fn refused(path: &Path) -> std::result::Result<(), ImportProblem> {
+    if files::may_read(path) {
+        return Ok(());
+    }
+    Err(ImportProblem { code: ACCESS_DENIED, message: REFUSED.into(), url: Some(path.display().to_string()) })
 }
 
 /// The URL `import(specifier)` in file `filename` loads, by which the registry of modules
@@ -62,7 +73,7 @@ pub fn resolve_import(
     kind: Option<Option<&str>>,
     asked: Option<&[&str]>,
 ) -> std::result::Result<String, ImportProblem> {
-    let refused = |code, message| Err(ImportProblem { code, message, url: None });
+    let problem = |code, message| Err(ImportProblem { code, message, url: None });
     let is_host = |name: &str| loader.hosts.as_ref().is_some_and(|hosts| hosts.iter().any(|host| host == name));
     let name = specifier.strip_prefix("node:").unwrap_or(specifier);
     if loader.has_builtin(name) && !is_host(specifier) {
@@ -74,7 +85,7 @@ pub fn resolve_import(
         return Ok(specifier.into());
     }
     if specifier.starts_with("node:") {
-        return refused("ERR_UNKNOWN_BUILTIN_MODULE", format!("No such built-in module: {specifier}"));
+        return problem("ERR_UNKNOWN_BUILTIN_MODULE", format!("No such built-in module: {specifier}"));
     }
     let parent = Path::new(filename);
     let failed = |problem: packages::Problem| ImportProblem {
@@ -89,29 +100,29 @@ pub fn resolve_import(
             (modules::Found::Code(path), query) => (files.module_path(path, loader.preserve_symlinks), query),
             (modules::Found::Types(path), _) => {
                 let message = format!("'{specifier}' has only type declarations ({}): nothing to import at run time", path.display());
-                return refused("ERR_MODULE_NOT_FOUND", message);
+                return problem("ERR_MODULE_NOT_FOUND", message);
             }
             (modules::Found::Builtin(name), _) => return Ok(name),
         }
     } else if specifier.is_empty() {
-        return refused("ERR_MODULE_NOT_FOUND", format!("Cannot find package '' imported from {filename}"));
+        return problem("ERR_MODULE_NOT_FOUND", format!("Cannot find package '' imported from {filename}"));
     } else if specifier.starts_with("data:") {
         let Some(kind) = kind else { return Ok(specifier.into()) };
         let mime = specifier["data:".len()..].split_once(',').map(|(head, _)| head.split(';').next().unwrap_or_default().trim());
         return match (modules::data_module(specifier), kind) {
             (Some((_, false)), None) | (Some((_, true)), Some("json")) => Ok(specifier.into()),
-            (Some((_, true)), None) => refused("ERR_IMPORT_ATTRIBUTE_MISSING", modules::needs_json(specifier)),
-            (Some(_), Some("json")) => refused("ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE", modules::is_not_json(specifier)),
-            (Some(_), Some(other)) => refused("ERR_IMPORT_ATTRIBUTE_UNSUPPORTED", modules::unsupported_type(other, specifier)),
+            (Some((_, true)), None) => problem("ERR_IMPORT_ATTRIBUTE_MISSING", modules::needs_json(specifier)),
+            (Some(_), Some("json")) => problem("ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE", modules::is_not_json(specifier)),
+            (Some(_), Some(other)) => problem("ERR_IMPORT_ATTRIBUTE_UNSUPPORTED", modules::unsupported_type(other, specifier)),
             (None, _) => match mime {
                 Some(mime) => Err(ImportProblem { code: "ERR_UNKNOWN_MODULE_FORMAT", message: mime.into(), url: Some(specifier.into()) }),
-                None => refused("ERR_INVALID_URL", "Invalid URL".into()),
+                None => problem("ERR_INVALID_URL", "Invalid URL".into()),
             },
         };
     } else if let Ok(url) = url::Url::parse(specifier) {
         let known = if matches!(url.scheme(), "http" | "https") { "file and data are" } else { "file, data, and node are" };
         let message = format!("Only URLs with a scheme in: {known} supported by the default ESM loader. Received protocol '{}:'", url.scheme());
-        return refused("ERR_UNSUPPORTED_ESM_URL_SCHEME", message);
+        return problem("ERR_UNSUPPORTED_ESM_URL_SCHEME", message);
     } else {
         let own = packages::conditions(packages::Mode::Import, true, loader);
         let found = packages::resolve(files, specifier, dir, packages::Mode::Import, asked.unwrap_or(&own), loader.preserve_symlinks, false);
@@ -120,29 +131,30 @@ pub fn resolve_import(
             Some(modules::Found::Builtin(name)) => return Ok(format!("node:{}", name.strip_prefix("node:").unwrap_or(&name))),
             None => {
                 let message = format!("Cannot find package '{}' imported from {filename}", packages::package_name(specifier));
-                return refused("ERR_MODULE_NOT_FOUND", message);
+                return problem("ERR_MODULE_NOT_FOUND", message);
             }
         }
     };
+    refused(&path)?;
     let url = modules::file_url(&path.display().to_string()) + &query;
     let Some(kind) = kind else { return Ok(url) };
     let json = match path.extension().map(|extension| extension.to_string_lossy()).as_deref() {
         None | Some("js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts" | "tsx" | "node") => false,
         Some("json") => true,
         Some(other) => {
-            return refused("ERR_UNKNOWN_FILE_EXTENSION", unknown_extension(other, &path));
+            return problem("ERR_UNKNOWN_FILE_EXTENSION", unknown_extension(other, &path));
         }
     };
     match kind {
         Some("json") if !json => {
-            refused("ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE", modules::is_not_json(&url))
+            problem("ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE", modules::is_not_json(&url))
         }
         None if json => {
-            refused("ERR_IMPORT_ATTRIBUTE_MISSING", modules::needs_json(&url))
+            problem("ERR_IMPORT_ATTRIBUTE_MISSING", modules::needs_json(&url))
         }
         None | Some("json") => Ok(url),
         Some(other) => {
-            refused("ERR_IMPORT_ATTRIBUTE_UNSUPPORTED", modules::unsupported_type(other, &url))
+            problem("ERR_IMPORT_ATTRIBUTE_UNSUPPORTED", modules::unsupported_type(other, &url))
         }
     }
 }
@@ -199,7 +211,22 @@ pub fn resolve_require(
         };
         Ok(Some(found.display().to_string()))
     };
-    if asked.is_some() { find() } else { files.required(parent_dir, specifier, find) }
+    let found = if asked.is_some() { find() } else { files.required(parent_dir, specifier, find) }?;
+    if files::guarded() {
+        match &found {
+            Some(path) => refused(Path::new(path))?,
+            // Of a folder Node asks for the `package.json`, there or not.
+            None if modules::is_relative(specifier) => {
+                if let Ok(folder) = Path::new(parent_dir).join(specifier).canonicalize()
+                    && folder.is_dir()
+                {
+                    refused(&folder.join("package.json"))?;
+                }
+            }
+            None => {}
+        }
+    }
+    Ok(found)
 }
 pub use target::TargetConfig;
 
@@ -3073,8 +3100,8 @@ impl Compiler<'_> {
         if !files::may_read(path) {
             return Err(Box::new(CompileError {
                 source: path.display().to_string(),
-                message: format!("Error [ERR_ACCESS_DENIED]: {REFUSED}"),
-                thrown: Some(Thrown { code: Some("ERR_ACCESS_DENIED"), message: REFUSED.into(), type_error: false, range: None }),
+                message: format!("Error [{ACCESS_DENIED}]: {REFUSED}"),
+                thrown: Some(Thrown { code: Some(ACCESS_DENIED), message: REFUSED.into(), type_error: false, range: None }),
                 ..Default::default()
             }));
         }
@@ -3694,14 +3721,14 @@ impl Compiler<'_> {
         let lazy = unit.lazy.contains(specifier);
         let wants_json = unit.json.contains(specifier);
         let extension = path.extension().and_then(|extension| extension.to_str());
-        // It may be granted by nobody and yet be in a `try`: `require` looks for it when it runs, and
-        // `import()` rejects then.
-        if lazy && files::guarded() && !packages::module_path(path, false).is_ok_and(|path| files::may_read(&path)) {
-            return Ok(if unit.dynamic_only.contains(specifier) {
-                Dependency::Failed { code: "ERR_ACCESS_DENIED", message: REFUSED.into(), type_error: false }
-            } else {
-                Dependency::Missing
-            });
+        // It may be granted by nobody and yet be in a `try`: `require` and `import()` look for it when
+        // they run, and are refused then. By then the program may have dropped what allows an
+        // `import()` now; the one of `import("url")` is running.
+        if lazy && files::guarded() {
+            let later = unit.dynamic_only.contains(specifier) && !(self.imports && index == 0);
+            if later || !packages::module_path(path, false).is_ok_and(|path| files::may_read(&path)) {
+                return Ok(Dependency::Missing);
+            }
         }
         // `import()` of it is refused, when it runs.
         if unit.dynamic_only.contains(specifier) && wants_json != (extension == Some("json")) {
@@ -4544,11 +4571,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                     None => import_computed(&parent_name),
                 },
             };
-            let (code, message) = match specifier.as_ref().and_then(|name| self.units[index].resolved.get(name)) {
-                Some(&Dependency::Failed { code: code @ "ERR_ACCESS_DENIED", ref message, .. }) => (code, message.as_str()),
-                _ => ("ERR_MODULE_NOT_FOUND", "Cannot load the module"),
-            };
-            let failed = || self.import_callee(index, "", &format!("$$vela_dynamic_import_failed(\"{code}\", {})", modules::quote(message)));
+            let failed = || self.import_callee(index, "", "$$vela_dynamic_import_failed(\"ERR_MODULE_NOT_FOUND\", \"Cannot load the module\")");
             let loads = matches!(specifier.as_ref().and_then(|name| self.units[index].resolved.get(name)), Some(Dependency::Module(_) | Dependency::Host(_)));
             callees.push(if refuses && !loads { failed() } else { text });
         }

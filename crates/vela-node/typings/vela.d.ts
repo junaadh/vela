@@ -1176,6 +1176,7 @@ declare module 'vela:node/permission' {
   export function drop(scope: string, reference?: string, bytes?: Uint8Array): void;
   /** These throw when the path, the network, or workers, are not granted. */
   export function checkRead(path: string): void;
+  export function checkWrite(path: string): void;
   export function checkNet(resource: string): void;
   export function checkWorker(): void;
   /** `callback` is told of what is refused or dropped, with the scope's number. */

@@ -1,0 +1,45 @@
+== --permission --allow-fs-read=FOLDER/in in/main.cjs 0
+require ../out/a.js Error ERR_ACCESS_DENIED FileSystemRead ../out/a.js code,permission,resource Access to this API has been restricted. Use --allow-fs-read to manage permissions.
+resolve ../out/a.js Error ERR_ACCESS_DENIED FileSystemRead ../out/a.js code,permission,resource Access to this API has been restricted. Use --allow-fs-read to manage permissions.
+require ../out/a Error ERR_ACCESS_DENIED FileSystemRead ../out/a.js code,permission,resource Access to this API has been restricted. Use --allow-fs-read to manage permissions.
+resolve ../out/a Error ERR_ACCESS_DENIED FileSystemRead ../out/a.js code,permission,resource Access to this API has been restricted. Use --allow-fs-read to manage permissions.
+require ../out/b.mjs Error ERR_ACCESS_DENIED FileSystemRead ../out/b.mjs code,permission,resource Access to this API has been restricted. Use --allow-fs-read to manage permissions.
+resolve ../out/b.mjs Error ERR_ACCESS_DENIED FileSystemRead ../out/b.mjs code,permission,resource Access to this API has been restricted. Use --allow-fs-read to manage permissions.
+require ../out/c.json Error ERR_ACCESS_DENIED FileSystemRead ../out/c.json code,permission,resource Access to this API has been restricted. Use --allow-fs-read to manage permissions.
+resolve ../out/c.json Error ERR_ACCESS_DENIED FileSystemRead ../out/c.json code,permission,resource Access to this API has been restricted. Use --allow-fs-read to manage permissions.
+require ../out Error ERR_ACCESS_DENIED FileSystemRead ../out/package.json code,permission,resource Access to this API has been restricted. Use --allow-fs-read to manage permissions.
+resolve ../out Error ERR_ACCESS_DENIED FileSystemRead ../out/package.json code,permission,resource Access to this API has been restricted. Use --allow-fs-read to manage permissions.
+require ../out/no Error MODULE_NOT_FOUND undefined undefined code,requireStack Cannot find module '../out/no'
+resolve ../out/no Error MODULE_NOT_FOUND undefined undefined code,requireStack Cannot find module '../out/no'
+require ./no Error MODULE_NOT_FOUND undefined undefined code,requireStack Cannot find module './no'
+resolve ./no Error MODULE_NOT_FOUND undefined undefined code,requireStack Cannot find module './no'
+require ./in.cjs gave object
+resolve ./in.cjs gave in.cjs
+import ../out/a.js Error ERR_ACCESS_DENIED FileSystemRead ../out/a.js code,permission,resource Access to this API has been restricted. Use --allow-fs-read to manage permissions.
+import ../out/b.mjs Error ERR_ACCESS_DENIED FileSystemRead ../out/b.mjs code,permission,resource Access to this API has been restricted. Use --allow-fs-read to manage permissions.
+import ../out/c.json Error ERR_ACCESS_DENIED FileSystemRead ../out/c.json code,permission,resource Access to this API has been restricted. Use --allow-fs-read to manage permissions.
+import ../out Error ERR_UNSUPPORTED_DIR_IMPORT undefined undefined code,url Directory import 'FOLDER/out' is not supported resolving ES modules imported from FOLDER/in/main.cjs
+import ../out/no.mjs Error ERR_MODULE_NOT_FOUND undefined undefined code,url Cannot find module 'FOLDER/out/no.mjs' imported from FOLDER/in/main.cjs
+import ./nested.mjs Error ERR_ACCESS_DENIED FileSystemRead ../out/b.mjs code,permission,resource Access to this API has been restricted. Use --allow-fs-read to manage permissions.
+import ./nested.cjs Error ERR_ACCESS_DENIED FileSystemRead ../out/a.js code,permission,resource Access to this API has been restricted. Use --allow-fs-read to manage permissions.
+literal import Error ERR_ACCESS_DENIED FileSystemRead ../out/b.mjs code,permission,resource Access to this API has been restricted. Use --allow-fs-read to manage permissions.
+import of JSON Error ERR_ACCESS_DENIED FileSystemRead ../out/c.json code,permission,resource Access to this API has been restricted. Use --allow-fs-read to manage permissions.
+trace Error ERR_ACCESS_DENIED FileSystemWrite ../node_trace.1.log code,permission,resource Access to this API has been restricted. Use --allow-fs-write to manage permissions.
+true
+trace again gave undefined
+dropped require Error ERR_ACCESS_DENIED FileSystemRead late.cjs code,permission,resource Access to this API has been restricted. Use --allow-fs-read to manage permissions.
+dropped import Error ERR_ACCESS_DENIED FileSystemRead late.mjs code,permission,resource Access to this API has been restricted. Use --allow-fs-read to manage permissions.
+== --permission --allow-fs-read=FOLDER/in out/a.js 0
+a.js runs false
+== --permission --allow-fs-read=FOLDER/in out/b.mjs 0
+b.mjs runs false
+== --permission --allow-fs-read=FOLDER/in -r ./out/a.js in/in.cjs 0
+a.js runs false
+== --permission --allow-fs-read=FOLDER/in --import ./out/b.mjs in/in.cjs 1
+ true
+== --permission --allow-fs-read=FOLDER/in in/nested.cjs 1
+ true
+== --permission --allow-fs-read=FOLDER/in in/nested.mjs 1
+ true
+==  one --two 0
+[ '', 'one', '--two' ] [stdin]

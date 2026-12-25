@@ -1,13 +1,16 @@
 // Ported from Node.js v26.12.1, lib/trace_events.js (MIT: see crates/vela-node/LICENSE).
 
 import { codes } from 'node:internal/errors';
+import { getOptionValue } from 'node:internal/options';
 import { validateObject, validateStringArray } from 'node:internal/validators';
+import { checkWrite } from 'vela:node/permission';
 
 const {
   ArrayFrom,
   ArrayPrototypeJoin,
   SafeMap,
   SafeSet,
+  StringPrototypeReplaceAll,
 } = primordials;
 
 const {
@@ -18,6 +21,12 @@ const enabledCounts = new SafeMap<string, number>();
 
 export interface CreateTracingOptions {
   categories: string[];
+}
+
+/** `GetTraceFilePath` (src/tracing/trace_event_helper.cc) of the first file. */
+function traceFile(): string {
+  const pattern = `${getOptionValue('--trace-event-file-pattern')}`;
+  return StringPrototypeReplaceAll(StringPrototypeReplaceAll(pattern, '${pid}', `${process.pid}`), '${rotation}', '1');
 }
 
 export class Tracing {
@@ -31,6 +40,8 @@ export class Tracing {
   enable(): void {
     if (this.#enabled) return;
     this.#enabled = true;
+    // `NodeCategorySet::Enable` (src/node_trace_events.cc) asks for the file it would write.
+    checkWrite(traceFile());
     for (let i = 0; i < this.#categories.length; i++) {
       const cat = this.#categories[i];
       enabledCounts.set(cat, (enabledCounts.get(cat) ?? 0) + 1);

@@ -532,6 +532,12 @@ fn marked_error(cx: &mut Cx, error: Box<vela_front::CompileError>, marked: Optio
             let code = cx.string(code)?;
             cx.set(made, "code", code)?;
         }
+        if code == Some(vela_front::ACCESS_DENIED) {
+            for (name, value) in [("permission", "FileSystemRead"), ("resource", source.as_str())] {
+                let value = cx.string(value)?;
+                cx.set(made, name, value)?;
+            }
+        }
         if (code.is_none() || shown) && let (Some(origin), Some(text), Some(range)) = (marked, text, range) {
             cx.set_arrow(made, &arrow(&source, &text, range, origin))?;
         }

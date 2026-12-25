@@ -2733,6 +2733,13 @@ fn the_permission_model_refuses_what_nodes_does() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/permission_denied.txt"), "{output:?}");
 }
 
+/// What `require`, `import` and tracing say of a file `--permission` refuses. The expected output is
+/// Node's.
+#[test]
+fn a_refused_module_says_which_permission_it_needs() {
+    fixture_agrees("permission_loads", include_str!("fixtures/permission_loads.txt"));
+}
+
 /// What the flags of the permission model grant, and what children and workers get of them. The
 /// expected output is Node's.
 #[test]

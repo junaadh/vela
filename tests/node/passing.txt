@@ -2496,6 +2496,7 @@ test/parallel/test-permission-drop-worker.js
 test/parallel/test-permission-fs-absolute-path.js
 test/parallel/test-permission-fs-filehandle-sync.js
 test/parallel/test-permission-fs-filehandle-utimes.js
+test/parallel/test-permission-fs-read-entrypoint.js
 test/parallel/test-permission-fs-read.js
 test/parallel/test-permission-fs-relative-path.js
 test/parallel/test-permission-fs-repeat-path.js
@@ -2507,6 +2508,7 @@ test/parallel/test-permission-fs-symlink.js
 test/parallel/test-permission-fs-traversal-path.js
 test/parallel/test-permission-fs-wildcard.js
 test/parallel/test-permission-fs-write-report.js
+test/parallel/test-permission-fs-write-trace-events.js
 test/parallel/test-permission-fs-write.js
 test/parallel/test-permission-has-reference-types.js
 test/parallel/test-permission-has.js

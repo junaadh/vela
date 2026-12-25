@@ -646,16 +646,18 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         None
     };
     if direct.runtime.check {
-        return check_syntax(entry_file, input_type.as_deref());
+        return check_syntax(entry_file.filter(|file| !file.as_os_str().is_empty()), input_type.as_deref());
     }
     let worker_module = worker_code.as_ref().is_some_and(|&(_, module)| module);
     let worker_eval = worker_code.is_some() && !worker_module;
-    let (eval_code, entry_file) = match worker_code {
+    let (eval_code, mut entry_file) = match worker_code {
         Some((code, _)) => (Some(code), None),
         None => (eval_code, entry_file),
     };
     // Node's internal/main/eval_stdin.js: `-`, or nothing to run and stdin not a terminal.
-    let dash = entry_file.as_ref().is_some_and(|file| file.as_os_str() == "-");
+    // An empty name is no file either; `process.argv` has both.
+    let stand_in = entry_file.take_if(|file| file.as_os_str() == "-" || file.as_os_str().is_empty());
+    let dash = stand_in.as_ref().is_some_and(|file| !file.as_os_str().is_empty());
     let from_stdin = eval_code.is_none()
         && !test
         && !direct.interactive
@@ -834,8 +836,8 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
                 ];
                 if worker_eval {
                     argv.push("[worker eval]".into());
-                } else if dash {
-                    argv.push("-".into());
+                } else if let Some(name) = stand_in {
+                    argv.push(name.display().to_string());
                 } else if eval_source.is_none() {
                     argv.push(
                         std::path::absolute(&file_to_run)

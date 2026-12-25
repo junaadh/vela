@@ -517,6 +517,10 @@ pub(crate) fn install(registry: &mut Registry) {
             .function("checkRead", |cx: &mut Cx, path: String| -> Result<(), Throw> {
                 check(cx, Scope::FileSystemRead, &path)
             })?
+            // For Node's trace file, which Vela does not write.
+            .function("checkWrite", |cx: &mut Cx, path: String| -> Result<(), Throw> {
+                check(cx, Scope::FileSystemWrite, &path)
+            })?
             .function("checkWorker", |cx: &mut Cx| -> Result<(), Throw> { check(cx, Scope::WorkerThreads, "") })?
             .function("onPublish", |_: &mut Cx, callback: Publish| PUBLISH.set(Some(callback)))?;
         Ok::<_, vela_host::RegistrationError>(())
