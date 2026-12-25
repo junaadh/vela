@@ -2382,6 +2382,13 @@ fn a_worker_ends_with_a_parent_that_is_exiting() {
     fixture_agrees("worker_parent_exits", include_str!("fixtures/worker_parent_exits.txt"));
 }
 
+/// What each sync call of `node:fs` throws when it fails, the paths it takes, and that a failure
+/// is told once. The expected output is Node's.
+#[test]
+fn a_sync_fs_call_fails_as_nodes_does() {
+    fixture_agrees("fs_failures", include_str!("fixtures/fs_failures.txt"));
+}
+
 /// Files and ciphers share as many threads as libuv has, by `UV_THREADPOOL_SIZE`, also when the
 /// program sets it before the first work; watching a file takes none. The expected output is Node's.
 #[test]

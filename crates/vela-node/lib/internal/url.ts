@@ -1013,9 +1013,8 @@ ObjectDefineProperties(URLSearchParams.prototype, {
  * @returns {self is URL}
  */
 function isURL(self: unknown): self is URL {
-  // Vela: a value of any type, its properties read through its object (a primitive's
-  // wrapper reads the same prototype's), as TypeScript reads only an object's.
-  const shape: URLShape | null | undefined = self === null || self === undefined ? self : Object(self);
+  // Vela: a value of any type, typed as what is asked of it.
+  const shape = self as URLShape | null | undefined;
   return Boolean(shape?.href && shape.protocol && shape.auth === undefined && shape.path === undefined);
 }
 

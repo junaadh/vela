@@ -132,30 +132,29 @@ function uvError(errno: number, site: Site): Error {
   return error;
 }
 
-/** A sync call's failure (`ctx` filled in by the host) as the error Node throws. */
-function throwIfFailed(ctx: VelaUVContext, site: Site): void {
-  if (ctx.errno !== undefined) {
-    throw uvError(ctx.errno, site);
-  }
+/**
+ * Where the host tells why a sync call failed. Every call has the same one, looked at as soon as
+ * it is back. It must not reach Object.prototype: a test there may define `errno` on it.
+ */
+const failure: VelaUVContext = {
+  __proto__: null, errno: undefined, code: undefined, message: undefined, syscall: undefined,
+} as VelaUVContext;
+
+/** What a sync call gave (`failure` filled in by the host if it failed), or the error Node throws. */
+function settled<T>(value: T | undefined, syscall: string, path?: PathArg, dest?: PathArg): T {
+  const { errno } = failure;
+  if (errno === undefined) return value as T;
+  failure.errno = undefined;
+  throw uvError(errno, { syscall, path, dest });
 }
 
 /**
- * Runs a call: at once when `req` is undefined; else on the pool, completing `req` or
- * the promise. `map` turns the host's value into Node's.
+ * Runs a call on the pool, completing `req` or the promise. `map` turns the host's value into
+ * Node's.
  */
-function call<H, T>(req: Req<T>, site: Site,
-                    now: (ctx: VelaUVContext) => H | undefined,
+function call<H, T>(req: FSReqCallback<T> | UsePromises, site: Site,
                     later: () => Promise<host.Outcome<H>>,
-                    map: (value: H) => T | undefined): T | undefined | void | Promise<T | undefined> {
-  if (req === undefined) {
-    const ctx: VelaUVContext = {};
-    // Node's C++ fills no JS object; this one must not reach Object.prototype (a test
-    // there may define `errno` on it).
-    ObjectSetPrototypeOf(ctx, null);
-    const value = now(ctx);
-    throwIfFailed(ctx, site);
-    return map(value as H);
-  }
+                    map: (value: H) => T | undefined): void | Promise<T | undefined> {
   if (req instanceof UsePromises) {
     let started: Promise<host.Outcome<H>>;
     try {
@@ -314,9 +313,9 @@ export function access(path: PathArg, mode: number, req: FSReqCallback<void>): v
 export function access(path: PathArg, mode: number, req: UsePromises): Promise<void>;
 export function access(path: PathArg, mode: number, req?: Req<void>) {
   const p = pathString(path);
-  mode = fileMode(mode);
-  return call(req, { syscall: 'access', path },
-              (ctx) => host.access(p, mode, ctx), () => host.accessAsync(p, mode), nothing);
+  const how = fileMode(mode);
+  if (req === undefined) return settled(host.access(p, how, failure), 'access', path);
+  return call(req, { syscall: 'access', path }, () => host.accessAsync(p, how), nothing);
 }
 
 export function existsSync(path: PathArg): boolean {
@@ -328,16 +327,17 @@ export function open(path: PathArg, flags: number, mode: number, req: FSReqCallb
 export function open(path: PathArg, flags: number, mode: number, req: UsePromises): Promise<number>;
 export function open(path: PathArg, flags: number, mode: number, req?: Req<number>) {
   const p = pathString(path);
-  return call(req, { syscall: 'open', path },
-              (ctx) => host.open(p, flags, mode, ctx), () => host.openAsync(p, flags, mode), same);
+  if (req === undefined) return settled(host.open(p, flags, mode, failure), 'open', path);
+  return call(req, { syscall: 'open', path }, () => host.openAsync(p, flags, mode), same);
 }
 
 export function close(fd: number): void;
 export function close(fd: number, req: FSReqCallback<void>): void;
 export function close(fd: number, req: UsePromises): Promise<void>;
 export function close(fd: number, req?: Req<void>) {
-  fd = getValidatedFd(fd);
-  return call(req, { syscall: 'close' }, (ctx) => host.close(fd, ctx), () => host.closeAsync(fd), nothing);
+  const file = getValidatedFd(fd);
+  if (req === undefined) return settled(host.close(file, failure), 'close');
+  return call(req, { syscall: 'close' }, () => host.closeAsync(file), nothing);
 }
 
 let nextHandleAsyncId = 1;
@@ -386,14 +386,13 @@ export function read(fd: number, buffer: ArrayBufferView, offset: number, length
                      req: UsePromises): Promise<number>;
 export function read(fd: number, buffer: ArrayBufferView, offset: number, length: number, position: Position,
                      req?: Req<number>) {
-  fd = getValidatedFd(fd);
+  const file = getValidatedFd(fd);
   const bytes = bytesOf(buffer);
   const at = offsetOf(position);
+  if (req === undefined) return settled(host.read(file, bytes, offset, length, at, failure), 'read');
   return call(req, { syscall: 'read' },
-              (ctx) => host.read(fd, bytes, offset, length, at, ctx),
-              () => host.readAsync(fd, length, at),
-              (read: number | Uint8Array) => {
-                if (typeof read === 'number') return read;
+              () => host.readAsync(file, length, at),
+              (read: Uint8Array) => {
                 TypedArrayPrototypeSet(bytes, read, offset);
                 return read.length;
               });
@@ -405,17 +404,16 @@ export function readBuffers(fd: number, buffers: ArrayBufferView[], position: Po
 export function readBuffers(fd: number, buffers: ArrayBufferView[], position: Position,
                             req: UsePromises): Promise<number>;
 export function readBuffers(fd: number, buffers: ArrayBufferView[], position: Position, req?: Req<number>) {
-  fd = getValidatedFd(fd);
+  const file = getValidatedFd(fd);
   const at = offsetOf(position);
   let length = 0;
   for (let i = 0; i < buffers.length; i++) length += buffers[i].byteLength;
+  if (req === undefined) {
+    const all = new Uint8Array(length);
+    return scatter(all.subarray(0, settled(host.read(file, all, 0, length, at, failure), 'read')), buffers);
+  }
   return call(req, { syscall: 'read' },
-              (ctx) => {
-                const all = new Uint8Array(length);
-                const read = host.read(fd, all, 0, length, at, ctx);
-                return read === undefined ? undefined : all.subarray(0, read);
-              },
-              () => host.readAsync(fd, length, at),
+              () => host.readAsync(file, length, at),
               (bytes: Uint8Array) => scatter(bytes, buffers));
 }
 
@@ -427,15 +425,15 @@ export function writeBuffer(fd: number, buffer: ArrayBufferView, offset: number,
                             position: Position, req: UsePromises): Promise<number>;
 export function writeBuffer(fd: number, buffer: ArrayBufferView, offset: number, length: number,
                             position: Position, req?: Req<number>) {
-  fd = getValidatedFd(fd);
-  return writeBytes(fd, bytesOf(buffer), offset, length, position, req);
+  const file = getValidatedFd(fd);
+  return writeBytes(file, bytesOf(buffer), offset, length, position, req);
 }
 
 function writeBytes(fd: number, bytes: Uint8Array, offset: number, length: number, position: Position,
                     req: Req<number>) {
   const at = offsetOf(position);
+  if (req === undefined) return settled(host.write(fd, bytes, offset, length, at, failure), 'write');
   return call(req, { syscall: 'write' },
-              (ctx) => host.write(fd, bytes, offset, length, at, ctx),
               () => host.writeAsync(fd, bytes.slice(offset, offset + length), at),
               same);
 }
@@ -446,9 +444,9 @@ export function writeBuffers(fd: number, buffers: ArrayBufferView[], position: P
 export function writeBuffers(fd: number, buffers: ArrayBufferView[], position: Position,
                              req: UsePromises): Promise<number>;
 export function writeBuffers(fd: number, buffers: ArrayBufferView[], position: Position, req?: Req<number>) {
-  fd = getValidatedFd(fd);
+  const file = getValidatedFd(fd);
   const bytes = joined(buffers);
-  return writeBytes(fd, bytes, 0, bytes.length, position, req);
+  return writeBytes(file, bytes, 0, bytes.length, position, req);
 }
 
 /** Node's WriteString: `text` encoded with `encoding`, at `position`. */
@@ -459,9 +457,9 @@ export function writeString(fd: number, text: string, position: Position, encodi
                             req: UsePromises): Promise<number>;
 export function writeString(fd: number, text: string, position: Position, encoding: Encoding,
                             req?: Req<number>) {
-  fd = getValidatedFd(fd);
+  const file = getValidatedFd(fd);
   const bytes = Buffer.from(text, encoding ?? 'utf8');
-  return writeBytes(fd, bytes, 0, bytes.length, position, req);
+  return writeBytes(file, bytes, 0, bytes.length, position, req);
 }
 
 export function rename(from: PathArg, to: PathArg): void;
@@ -470,17 +468,17 @@ export function rename(from: PathArg, to: PathArg, req: UsePromises): Promise<vo
 export function rename(from: PathArg, to: PathArg, req?: Req<void>) {
   const a = pathString(from);
   const b = pathString(to);
-  return call(req, { syscall: 'rename', path: from, dest: to },
-              (ctx) => host.rename(a, b, ctx), () => host.renameAsync(a, b), nothing);
+  if (req === undefined) return settled(host.rename(a, b, failure), 'rename', from, to);
+  return call(req, { syscall: 'rename', path: from, dest: to }, () => host.renameAsync(a, b), nothing);
 }
 
 export function ftruncate(fd: number, length: number): void;
 export function ftruncate(fd: number, length: number, req: FSReqCallback<void>): void;
 export function ftruncate(fd: number, length: number, req: UsePromises): Promise<void>;
 export function ftruncate(fd: number, length: number, req?: Req<void>) {
-  fd = getValidatedFd(fd);
-  return call(req, { syscall: 'ftruncate' },
-              (ctx) => host.ftruncate(fd, length, ctx), () => host.ftruncateAsync(fd, length), nothing);
+  const file = getValidatedFd(fd);
+  if (req === undefined) return settled(host.ftruncate(file, length, failure), 'ftruncate');
+  return call(req, { syscall: 'ftruncate' }, () => host.ftruncateAsync(file, length), nothing);
 }
 
 export function rmdir(path: PathArg): void;
@@ -488,7 +486,8 @@ export function rmdir(path: PathArg, req: FSReqCallback<void>): void;
 export function rmdir(path: PathArg, req: UsePromises): Promise<void>;
 export function rmdir(path: PathArg, req?: Req<void>) {
   const p = pathString(path);
-  return call(req, { syscall: 'rmdir', path, throws: true }, (ctx) => host.rmdir(p, ctx), () => host.rmdirAsync(p), nothing);
+  if (req === undefined) return settled(host.rmdir(p, failure), 'rmdir', path);
+  return call(req, { syscall: 'rmdir', path, throws: true }, () => host.rmdirAsync(p), nothing);
 }
 
 export function unlink(path: PathArg): void;
@@ -496,24 +495,26 @@ export function unlink(path: PathArg, req: FSReqCallback<void>): void;
 export function unlink(path: PathArg, req: UsePromises): Promise<void>;
 export function unlink(path: PathArg, req?: Req<void>) {
   const p = pathString(path);
-  return call(req, { syscall: 'unlink', path }, (ctx) => host.unlink(p, ctx), () => host.unlinkAsync(p), nothing);
+  if (req === undefined) return settled(host.unlink(p, failure), 'unlink', path);
+  return call(req, { syscall: 'unlink', path }, () => host.unlinkAsync(p), nothing);
 }
 
 export function fsync(fd: number): void;
 export function fsync(fd: number, req: FSReqCallback<void>): void;
 export function fsync(fd: number, req: UsePromises): Promise<void>;
 export function fsync(fd: number, req?: Req<void>) {
-  fd = getValidatedFd(fd);
-  return call(req, { syscall: 'fsync' }, (ctx) => host.fsync(fd, ctx), () => host.fsyncAsync(fd), nothing);
+  const file = getValidatedFd(fd);
+  if (req === undefined) return settled(host.fsync(file, failure), 'fsync');
+  return call(req, { syscall: 'fsync' }, () => host.fsyncAsync(file), nothing);
 }
 
 export function fdatasync(fd: number): void;
 export function fdatasync(fd: number, req: FSReqCallback<void>): void;
 export function fdatasync(fd: number, req: UsePromises): Promise<void>;
 export function fdatasync(fd: number, req?: Req<void>) {
-  fd = getValidatedFd(fd);
-  return call(req, { syscall: 'fdatasync' },
-              (ctx) => host.fdatasync(fd, ctx), () => host.fdatasyncAsync(fd), nothing);
+  const file = getValidatedFd(fd);
+  if (req === undefined) return settled(host.fdatasync(file, failure), 'fdatasync');
+  return call(req, { syscall: 'fdatasync' }, () => host.fdatasyncAsync(file), nothing);
 }
 
 export function mkdir(path: PathArg, mode: number, recursive: boolean): string | undefined;
@@ -523,15 +524,31 @@ export function mkdir(path: PathArg, mode: number, recursive: boolean,
                       req: UsePromises): Promise<string | undefined>;
 export function mkdir(path: PathArg, mode: number, recursive: boolean, req?: Req<string | undefined>) {
   const p = pathString(path);
+  if (req === undefined) return settled(host.mkdir(p, mode, recursive, failure), 'mkdir', path);
   return call(req, { syscall: 'mkdir', path, throws: true },
-              (ctx) => host.mkdir(p, mode, recursive, ctx), () => host.mkdirAsync(p, mode, recursive),
-              (first: string | undefined) => first);
+              () => host.mkdirAsync(p, mode, recursive), (first: string | undefined) => first);
 }
 
 type Names = (string | Buffer)[];
 
 /** What a read of a folder's handle gives: each entry's name and `UV_DIRENT_*` type in turn. */
 export type DirBatch = (string | Buffer | number)[] | null;
+
+/** A folder's entries as the host gives them. */
+type Listing = [names: string[], types: number[]];
+
+function dirBatch({ 0: names, 1: types }: Listing, encoding: Encoding): DirBatch {
+  if (names.length === 0) return null;
+  const out: (string | Buffer | number)[] = [];
+  for (let i = 0; i < names.length; i++) ArrayPrototypePush(out, encoded(names[i], encoding), types[i]);
+  return out;
+}
+
+function listed({ 0: names, 1: types }: Listing, encoding: Encoding, withTypes: boolean): Names | [Names, number[]] {
+  const out: Names = [];
+  for (let i = 0; i < names.length; i++) ArrayPrototypePush(out, encoded(names[i], encoding));
+  return withTypes ? [out, types] : out;
+}
 
 /** Node's `DirHandle` (src/node_dir.cc): an open folder, read some entries at a time. */
 export class DirHandle {
@@ -548,22 +565,19 @@ export class DirHandle {
   read(encoding: Encoding, bufferSize: number, req: FSReqCallback<DirBatch>): void;
   read(encoding: Encoding, bufferSize: number, req?: FSReqCallback<DirBatch>) {
     const id = this.#id;
+    if (req === undefined) {
+      return dirBatch(settled(host.dirRead(id, bufferSize, failure), 'scandir', this.#path), encoding);
+    }
     return call(req, { syscall: 'scandir', path: this.#path },
-                (ctx) => host.dirRead(id, bufferSize, ctx), () => host.dirReadAsync(id, bufferSize),
-                ({ 0: names, 1: types }): DirBatch => {
-                  if (names.length === 0) return null;
-                  const out: (string | Buffer | number)[] = [];
-                  for (let i = 0; i < names.length; i++) ArrayPrototypePush(out, encoded(names[i], encoding), types[i]);
-                  return out;
-                });
+                () => host.dirReadAsync(id, bufferSize), (read: Listing) => dirBatch(read, encoding));
   }
 
   close(): void;
   close(req: FSReqCallback<void>): void;
   close(req?: FSReqCallback<void>) {
     const id = this.#id;
-    return call(req, { syscall: 'closedir', path: this.#path },
-                (ctx) => host.dirClose(id, ctx), () => host.dirCloseAsync(id), nothing);
+    if (req === undefined) return settled(host.dirClose(id, failure), 'closedir', this.#path);
+    return call(req, { syscall: 'closedir', path: this.#path }, () => host.dirCloseAsync(id), nothing);
   }
 }
 
@@ -573,9 +587,8 @@ export function opendir(path: PathArg): DirHandle;
 export function opendir(path: PathArg, req?: FSReqCallback<DirHandle>) {
   const p = pathString(path);
   // Node's synchronous `opendir` names no path.
-  return call(req, { syscall: 'opendir', path: req === undefined ? undefined : path },
-              (ctx) => host.dirOpen(p, ctx), () => host.dirOpenAsync(p),
-              (id): DirHandle => new DirHandle(id, path));
+  if (req === undefined) return new DirHandle(settled(host.dirOpen(p, failure), 'opendir'), path);
+  return call(req, { syscall: 'opendir', path }, () => host.dirOpenAsync(p), (id): DirHandle => new DirHandle(id, path));
 }
 
 export function readdir(path: PathArg, encoding: Encoding,
@@ -599,48 +612,45 @@ export function readdir(path: PathArg, encoding: Encoding, withTypes: boolean,
 export function readdir(path: PathArg, encoding: Encoding, withTypes: boolean,
                         req?: Req<Names | [Names, number[]]>) {
   const p = pathString(path);
+  if (req === undefined) return listed(settled(host.readdir(p, failure), 'scandir', path), encoding, withTypes);
   return call(req, { syscall: 'scandir', path },
-              (ctx) => host.readdir(p, ctx), () => host.readdirAsync(p),
-              ({ 0: names, 1: types }): Names | [Names, number[]] => {
-                const out: Names = [];
-                for (let i = 0; i < names.length; i++) ArrayPrototypePush(out, encoded(names[i], encoding));
-                return withTypes ? [out, types] : out;
-              });
+              () => host.readdirAsync(p), (read: Listing) => listed(read, encoding, withTypes));
+}
+
+/** Whether `errno` is a missing entry's (ENOENT, ENOTDIR), which throwIfNoEntry: false makes no error. */
+function isMissing(errno: number): boolean {
+  const name = uvErrmapGet(errno);
+  return name !== undefined && (name[0] === 'ENOENT' || name[0] === 'ENOTDIR');
+}
+
+/** What a sync stat gave: `undefined` for a missing entry under throwIfNoEntry: false. */
+function statted(values: Float64Array | undefined, syscall: string, path: PathArg | undefined, bigint: boolean,
+                 quietIfMissing: boolean): Float64Array | BigInt64Array | undefined {
+  if (quietIfMissing && failure.errno !== undefined && isMissing(failure.errno)) {
+    failure.errno = undefined;
+    return undefined;
+  }
+  return statArray(settled(values, syscall, path), bigint);
 }
 
 function statCall(syscall: string, path: PathArg | undefined, bigint: boolean,
-                  req: Req<Float64Array | BigInt64Array>, quietIfMissing: boolean,
-                  now: (ctx: VelaUVContext) => Float64Array | undefined,
+                  req: FSReqCallback<Float64Array | BigInt64Array> | UsePromises, quietIfMissing: boolean,
                   later: () => Promise<host.Outcome<Float64Array>>) {
-  const site: Site = { syscall, path };
-  // `undefined`: a missing entry under throwIfNoEntry: false.
   const map = (values: Float64Array | undefined) => (values === undefined ? undefined : statArray(values, bigint));
-  if (!quietIfMissing) return call(req, site, now, later, map);
-  // throwIfNoEntry: false: a missing entry (ENOENT, ENOTDIR) is `undefined`, not an error.
-  const missing = (errno: number) => {
-    const name = uvErrmapGet(errno);
-    return name !== undefined && (name[0] === 'ENOENT' || name[0] === 'ENOTDIR');
-  };
-  if (req === undefined) {
-    const ctx: VelaUVContext = {};
-    const values = now(ctx);
-    if (ctx.errno !== undefined && missing(ctx.errno)) return undefined;
-    throwIfFailed(ctx, site);
-    return map(values);
-  }
-  return call(req, site, now, () => PromisePrototypeThen(later(), (outcome: host.Outcome<Float64Array>) =>
-    (missing(outcome[0]) ? [0] as host.Outcome<Float64Array> : outcome)), map);
+  if (!quietIfMissing) return call(req, { syscall, path }, later, map);
+  return call(req, { syscall, path }, () => PromisePrototypeThen(later(), (outcome: host.Outcome<Float64Array>) =>
+    (isMissing(outcome[0]) ? [0] as host.Outcome<Float64Array> : outcome)), map);
 }
 
 export function fstat(fd: number, bigint: boolean | undefined, req?: undefined, shouldNotThrow?: boolean): Float64Array | BigInt64Array;
 export function fstat(fd: number, bigint: boolean | undefined, req: FSReqCallback<Float64Array | BigInt64Array>): void;
 export function fstat(fd: number, bigint: boolean | undefined, req: UsePromises): Promise<Float64Array | BigInt64Array>;
 export function fstat(fd: number, bigint: boolean | undefined, req?: Req<Float64Array | BigInt64Array>, shouldNotThrow?: boolean) {
-  fd = getValidatedFd(fd);
+  const file = getValidatedFd(fd);
   // Node's FStat reads `shouldNotThrow` from the request's place, so it is never set.
   void shouldNotThrow;
-  return statCall('fstat', undefined, bigint === true, req, false,
-                  (ctx) => host.fstat(fd, ctx), () => host.fstatAsync(fd));
+  if (req === undefined) return statted(host.fstat(file, failure), 'fstat', undefined, bigint === true, false);
+  return statCall('fstat', undefined, bigint === true, req, false, () => host.fstatAsync(file));
 }
 
 export function stat(path: PathArg, bigint: true, req: undefined, throwIfNoEntry?: boolean): BigInt64Array | undefined;
@@ -650,8 +660,8 @@ export function stat(path: PathArg, bigint: boolean | undefined, req: FSReqCallb
 export function stat(path: PathArg, bigint: boolean | undefined, req: UsePromises, throwIfNoEntry?: boolean): Promise<Float64Array | BigInt64Array | undefined>;
 export function stat(path: PathArg, bigint: boolean | undefined, req?: Req<Float64Array | BigInt64Array>, throwIfNoEntry?: boolean) {
   const p = pathString(path);
-  return statCall('stat', path, bigint === true, req, throwIfNoEntry === false,
-                  (ctx) => host.stat(p, ctx), () => host.statAsync(p));
+  if (req === undefined) return statted(host.stat(p, failure), 'stat', path, bigint === true, throwIfNoEntry === false);
+  return statCall('stat', path, bigint === true, req, throwIfNoEntry === false, () => host.statAsync(p));
 }
 
 export function lstat(path: PathArg, bigint: true, req: undefined, throwIfNoEntry?: boolean): BigInt64Array | undefined;
@@ -661,9 +671,9 @@ export function lstat(path: PathArg, bigint: boolean | undefined, req: FSReqCall
 export function lstat(path: PathArg, bigint: boolean | undefined, req: UsePromises): Promise<Float64Array | BigInt64Array>;
 export function lstat(path: PathArg, bigint: boolean | undefined, req?: Req<Float64Array | BigInt64Array>, throwIfNoEntry?: boolean) {
   const p = pathString(path);
+  if (req === undefined) return statted(host.lstat(p, failure), 'lstat', path, bigint === true, throwIfNoEntry === false);
   // Node's LStat honours throwIfNoEntry only when it runs at once.
-  return statCall('lstat', path, bigint === true, req, req === undefined && throwIfNoEntry === false,
-                  (ctx) => host.lstat(p, ctx), () => host.lstatAsync(p));
+  return statCall('lstat', path, bigint === true, req, false, () => host.lstatAsync(p));
 }
 
 export function statfs(path: PathArg, bigint: boolean | undefined): Float64Array | BigInt64Array;
@@ -671,7 +681,8 @@ export function statfs(path: PathArg, bigint: boolean | undefined, req: FSReqCal
 export function statfs(path: PathArg, bigint: boolean | undefined, req: UsePromises): Promise<Float64Array | BigInt64Array>;
 export function statfs(path: PathArg, bigint: boolean | undefined, req?: Req<Float64Array | BigInt64Array>) {
   const p = pathString(path);
-  return statCall('statfs', path, bigint === true, req, false, (ctx) => host.statfs(p, ctx), () => host.statfsAsync(p));
+  if (req === undefined) return statted(host.statfs(p, failure), 'statfs', path, bigint === true, false);
+  return statCall('statfs', path, bigint === true, req, false, () => host.statfsAsync(p));
 }
 
 export function readlink(path: PathArg, encoding: Encoding): string | Buffer;
@@ -679,8 +690,8 @@ export function readlink(path: PathArg, encoding: Encoding, req: FSReqCallback<s
 export function readlink(path: PathArg, encoding: Encoding, req: UsePromises): Promise<string | Buffer>;
 export function readlink(path: PathArg, encoding: Encoding, req?: Req<string | Buffer>) {
   const p = pathString(path);
-  return call(req, { syscall: 'readlink', path, throws: true },
-              (ctx) => host.readlink(p, ctx), () => host.readlinkAsync(p), (target: string) => encoded(target, encoding));
+  if (req === undefined) return encoded(settled(host.readlink(p, failure), 'readlink', path), encoding);
+  return call(req, { syscall: 'readlink', path, throws: true }, () => host.readlinkAsync(p), (target: string) => encoded(target, encoding));
 }
 
 /** Node's Symlink: an error names the target as `path` and the link as `dest`. */
@@ -691,8 +702,8 @@ export function symlink(target: PathArg, path: PathArg, flags: number, req?: Req
   void flags; // UV_FS_SYMLINK_DIR and _JUNCTION only matter on Windows.
   const t = pathString(target);
   const p = pathString(path);
-  return call(req, { syscall: 'symlink', path: target, dest: path, throws: true },
-              (ctx) => host.symlink(t, p, ctx), () => host.symlinkAsync(t, p), nothing);
+  if (req === undefined) return settled(host.symlink(t, p, failure), 'symlink', target, path);
+  return call(req, { syscall: 'symlink', path: target, dest: path, throws: true }, () => host.symlinkAsync(t, p), nothing);
 }
 
 export function link(existing: PathArg, path: PathArg): void;
@@ -701,8 +712,8 @@ export function link(existing: PathArg, path: PathArg, req: UsePromises): Promis
 export function link(existing: PathArg, path: PathArg, req?: Req<void>) {
   const e = pathString(existing);
   const p = pathString(path);
-  return call(req, { syscall: 'link', path: existing, dest: path },
-              (ctx) => host.link(e, p, ctx), () => host.linkAsync(e, p), nothing);
+  if (req === undefined) return settled(host.link(e, p, failure), 'link', existing, path);
+  return call(req, { syscall: 'link', path: existing, dest: path }, () => host.linkAsync(e, p), nothing);
 }
 
 export function chmod(path: PathArg, mode: number): void;
@@ -710,15 +721,17 @@ export function chmod(path: PathArg, mode: number, req: FSReqCallback<void>): vo
 export function chmod(path: PathArg, mode: number, req: UsePromises): Promise<void>;
 export function chmod(path: PathArg, mode: number, req?: Req<void>) {
   const p = pathString(path);
-  return call(req, { syscall: 'chmod', path, throws: true }, (ctx) => host.chmod(p, mode, ctx), () => host.chmodAsync(p, mode), nothing);
+  if (req === undefined) return settled(host.chmod(p, mode, failure), 'chmod', path);
+  return call(req, { syscall: 'chmod', path, throws: true }, () => host.chmodAsync(p, mode), nothing);
 }
 
 export function fchmod(fd: number, mode: number): void;
 export function fchmod(fd: number, mode: number, req: FSReqCallback<void>): void;
 export function fchmod(fd: number, mode: number, req: UsePromises): Promise<void>;
 export function fchmod(fd: number, mode: number, req?: Req<void>) {
-  fd = getValidatedFd(fd);
-  return call(req, { syscall: 'fchmod' }, (ctx) => host.fchmod(fd, mode, ctx), () => host.fchmodAsync(fd, mode), nothing);
+  const file = getValidatedFd(fd);
+  if (req === undefined) return settled(host.fchmod(file, mode, failure), 'fchmod');
+  return call(req, { syscall: 'fchmod' }, () => host.fchmodAsync(file, mode), nothing);
 }
 
 export function chown(path: PathArg, uid: number, gid: number): void;
@@ -726,17 +739,17 @@ export function chown(path: PathArg, uid: number, gid: number, req: FSReqCallbac
 export function chown(path: PathArg, uid: number, gid: number, req: UsePromises): Promise<void>;
 export function chown(path: PathArg, uid: number, gid: number, req?: Req<void>) {
   const p = pathString(path);
-  return call(req, { syscall: 'chown', path },
-              (ctx) => host.chown(p, uid, gid, ctx), () => host.chownAsync(p, uid, gid), nothing);
+  if (req === undefined) return settled(host.chown(p, uid, gid, failure), 'chown', path);
+  return call(req, { syscall: 'chown', path }, () => host.chownAsync(p, uid, gid), nothing);
 }
 
 export function fchown(fd: number, uid: number, gid: number): void;
 export function fchown(fd: number, uid: number, gid: number, req: FSReqCallback<void>): void;
 export function fchown(fd: number, uid: number, gid: number, req: UsePromises): Promise<void>;
 export function fchown(fd: number, uid: number, gid: number, req?: Req<void>) {
-  fd = getValidatedFd(fd);
-  return call(req, { syscall: 'fchown' },
-              (ctx) => host.fchown(fd, uid, gid, ctx), () => host.fchownAsync(fd, uid, gid), nothing);
+  const file = getValidatedFd(fd);
+  if (req === undefined) return settled(host.fchown(file, uid, gid, failure), 'fchown');
+  return call(req, { syscall: 'fchown' }, () => host.fchownAsync(file, uid, gid), nothing);
 }
 
 export function lchown(path: PathArg, uid: number, gid: number): void;
@@ -744,8 +757,8 @@ export function lchown(path: PathArg, uid: number, gid: number, req: FSReqCallba
 export function lchown(path: PathArg, uid: number, gid: number, req: UsePromises): Promise<void>;
 export function lchown(path: PathArg, uid: number, gid: number, req?: Req<void>) {
   const p = pathString(path);
-  return call(req, { syscall: 'lchown', path },
-              (ctx) => host.lchown(p, uid, gid, ctx), () => host.lchownAsync(p, uid, gid), nothing);
+  if (req === undefined) return settled(host.lchown(p, uid, gid, failure), 'lchown', path);
+  return call(req, { syscall: 'lchown', path }, () => host.lchownAsync(p, uid, gid), nothing);
 }
 
 export function utimes(path: PathArg, atime: number, mtime: number): void;
@@ -753,17 +766,17 @@ export function utimes(path: PathArg, atime: number, mtime: number, req: FSReqCa
 export function utimes(path: PathArg, atime: number, mtime: number, req: UsePromises): Promise<void>;
 export function utimes(path: PathArg, atime: number, mtime: number, req?: Req<void>) {
   const p = pathString(path);
-  return call(req, { syscall: 'utime', path, throws: true },
-              (ctx) => host.utimes(p, atime, mtime, ctx), () => host.utimesAsync(p, atime, mtime), nothing);
+  if (req === undefined) return settled(host.utimes(p, atime, mtime, failure), 'utime', path);
+  return call(req, { syscall: 'utime', path, throws: true }, () => host.utimesAsync(p, atime, mtime), nothing);
 }
 
 export function futimes(fd: number, atime: number, mtime: number): void;
 export function futimes(fd: number, atime: number, mtime: number, req: FSReqCallback<void>): void;
 export function futimes(fd: number, atime: number, mtime: number, req: UsePromises): Promise<void>;
 export function futimes(fd: number, atime: number, mtime: number, req?: Req<void>) {
-  fd = getValidatedFd(fd);
-  return call(req, { syscall: 'futime' },
-              (ctx) => host.futimes(fd, atime, mtime, ctx), () => host.futimesAsync(fd, atime, mtime), nothing);
+  const file = getValidatedFd(fd);
+  if (req === undefined) return settled(host.futimes(file, atime, mtime, failure), 'futime');
+  return call(req, { syscall: 'futime' }, () => host.futimesAsync(file, atime, mtime), nothing);
 }
 
 export function lutimes(path: PathArg, atime: number, mtime: number): void;
@@ -771,8 +784,8 @@ export function lutimes(path: PathArg, atime: number, mtime: number, req: FSReqC
 export function lutimes(path: PathArg, atime: number, mtime: number, req: UsePromises): Promise<void>;
 export function lutimes(path: PathArg, atime: number, mtime: number, req?: Req<void>) {
   const p = pathString(path);
-  return call(req, { syscall: 'lutime', path, throws: true },
-              (ctx) => host.lutimes(p, atime, mtime, ctx), () => host.lutimesAsync(p, atime, mtime), nothing);
+  if (req === undefined) return settled(host.lutimes(p, atime, mtime, failure), 'lutime', path);
+  return call(req, { syscall: 'lutime', path, throws: true }, () => host.lutimesAsync(p, atime, mtime), nothing);
 }
 
 export function realpath(path: PathArg, encoding: Encoding): string | Buffer;
@@ -780,8 +793,8 @@ export function realpath(path: PathArg, encoding: Encoding, req: FSReqCallback<s
 export function realpath(path: PathArg, encoding: Encoding, req: UsePromises): Promise<string | Buffer>;
 export function realpath(path: PathArg, encoding: Encoding, req?: Req<string | Buffer>) {
   const p = pathString(path);
-  return call(req, { syscall: 'realpath', path },
-              (ctx) => host.realpath(p, ctx), () => host.realpathAsync(p), (real: string) => encoded(real, encoding));
+  if (req === undefined) return encoded(settled(host.realpath(p, failure), 'realpath', path), encoding);
+  return call(req, { syscall: 'realpath', path }, () => host.realpathAsync(p), (real: string) => encoded(real, encoding));
 }
 
 export function mkdtemp(prefix: PathArg, encoding: Encoding): string | Buffer;
@@ -789,8 +802,8 @@ export function mkdtemp(prefix: PathArg, encoding: Encoding, req: FSReqCallback<
 export function mkdtemp(prefix: PathArg, encoding: Encoding, req: UsePromises): Promise<string | Buffer>;
 export function mkdtemp(prefix: PathArg, encoding: Encoding, req?: Req<string | Buffer>) {
   const p = pathString(prefix);
-  return call(req, { syscall: 'mkdtemp', path: `${p}XXXXXX` },
-              (ctx) => host.mkdtemp(p, ctx), () => host.mkdtempAsync(p), (made: string) => encoded(made, encoding));
+  if (req === undefined) return encoded(settled(host.mkdtemp(p, failure), 'mkdtemp', `${p}XXXXXX`), encoding);
+  return call(req, { syscall: 'mkdtemp', path: `${p}XXXXXX` }, () => host.mkdtempAsync(p), (made: string) => encoded(made, encoding));
 }
 
 export function copyFile(src: PathArg, dest: PathArg, mode: number): void;
@@ -799,36 +812,25 @@ export function copyFile(src: PathArg, dest: PathArg, mode: number, req: UseProm
 export function copyFile(src: PathArg, dest: PathArg, mode: number, req?: Req<void>) {
   const s = pathString(src);
   const d = pathString(dest);
-  mode = fileMode(mode);
-  return call(req, { syscall: 'copyfile', path: src, dest },
-              (ctx) => host.copyFile(s, d, mode, ctx), () => host.copyFileAsync(s, d, mode), nothing);
+  const how = fileMode(mode);
+  if (req === undefined) return settled(host.copyFile(s, d, how, failure), 'copyfile', src, dest);
+  return call(req, { syscall: 'copyfile', path: src, dest }, () => host.copyFileAsync(s, d, how), nothing);
 }
 
 /** Node's ReadFileUtf8: a path opened with `flags`, or a descriptor read from where it is. */
 export function readFileUtf8(path: PathArg | number, flags: number): string {
-  const ctx: VelaUVContext = {};
-  if (typeof path === 'number') {
-    const text = host.readFileUtf8Fd(path, ctx);
-    throwIfFailed(ctx, { syscall: 'read' });
-    return text as string;
-  }
-  const text = host.readFileUtf8(pathString(path), flags, ctx);
+  if (typeof path === 'number') return settled(host.readFileUtf8Fd(path, failure), 'read');
+  const text = host.readFileUtf8(pathString(path), flags, failure);
   // Node names the path only when it could not be opened.
-  throwIfFailed(ctx, ctx.syscall === 'read' ? { syscall: 'read' } : { syscall: 'open', path });
-  return text as string;
+  return failure.syscall === 'read' ? settled(text, 'read') : settled(text, 'open', path);
 }
 
 /** Node's WriteFileUtf8: to a path opened with `flags` and `mode`, or a descriptor. */
 export function writeFileUtf8(path: PathArg | number, data: string, flags: number, mode: number): void {
-  const ctx: VelaUVContext = {};
-  if (typeof path === 'number') {
-    host.writeFileUtf8Fd(path, data, ctx);
-    throwIfFailed(ctx, { syscall: 'write' });
-    return;
-  }
-  host.writeFileUtf8(pathString(path), data, flags, mode, ctx);
+  if (typeof path === 'number') return settled(host.writeFileUtf8Fd(path, data, failure), 'write');
+  const written = host.writeFileUtf8(pathString(path), data, flags, mode, failure);
   // Node names the path only when it could not be opened.
-  throwIfFailed(ctx, ctx.syscall === 'write' ? { syscall: 'write' } : { syscall: 'open', path });
+  return failure.syscall === 'write' ? settled(written, 'write') : settled(written, 'open', path);
 }
 
 export function internalModuleStat(path: PathArg): number {

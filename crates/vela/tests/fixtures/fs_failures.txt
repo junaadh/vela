@@ -1,0 +1,62 @@
+accessSync Error ENOENT: no such file or directory, access 'DIR/none' -2 ENOENT access DIR/none undefined code,errno,path,syscall
+openSync Error ENOENT: no such file or directory, open 'DIR/none' -2 ENOENT open DIR/none undefined code,errno,path,syscall
+statSync Error ENOENT: no such file or directory, stat 'DIR/none' -2 ENOENT stat DIR/none undefined code,errno,path,syscall
+lstatSync Error ENOENT: no such file or directory, lstat 'DIR/none' -2 ENOENT lstat DIR/none undefined code,errno,path,syscall
+readFileSync Error ENOENT: no such file or directory, open 'DIR/none' -2 ENOENT open DIR/none undefined code,errno,path,syscall
+readFileSync Error ENOENT: no such file or directory, open 'DIR/none' -2 ENOENT open DIR/none undefined code,errno,path,syscall
+readdirSync Error ENOENT: no such file or directory, scandir 'DIR/none' -2 ENOENT scandir DIR/none undefined code,errno,path,syscall
+readlinkSync Error ENOENT: no such file or directory, readlink 'DIR/none' -2 ENOENT readlink DIR/none undefined code,errno,path,syscall
+realpathSync Error ENOENT: no such file or directory, lstat 'DIR/none' -2 ENOENT lstat DIR/none undefined code,errno,path,syscall
+unlinkSync Error ENOENT: no such file or directory, unlink 'DIR/none' -2 ENOENT unlink DIR/none undefined code,errno,path,syscall
+rmdirSync Error ENOENT: no such file or directory, rmdir 'DIR/none' -2 ENOENT rmdir DIR/none undefined code,errno,path,syscall
+chmodSync Error ENOENT: no such file or directory, chmod 'DIR/none' -2 ENOENT chmod DIR/none undefined code,errno,path,syscall
+chownSync Error ENOENT: no such file or directory, chown 'DIR/none' -2 ENOENT chown DIR/none undefined code,errno,path,syscall
+utimesSync Error ENOENT: no such file or directory, utime 'DIR/none' -2 ENOENT utime DIR/none undefined code,errno,path,syscall
+lutimesSync Error ENOENT: no such file or directory, lutime 'DIR/none' -2 ENOENT lutime DIR/none undefined code,errno,path,syscall
+truncateSync Error ENOENT: no such file or directory, open 'DIR/none' -2 ENOENT open DIR/none undefined code,errno,path,syscall
+opendirSync Error ENOENT: no such file or directory, opendir -2 ENOENT opendir undefined undefined code,errno,syscall
+statfsSync Error ENOENT: no such file or directory, statfs 'DIR/none' -2 ENOENT statfs DIR/none undefined code,errno,path,syscall
+realpathSync.native Error ENOENT: no such file or directory, realpath 'DIR/none' -2 ENOENT realpath DIR/none undefined code,errno,path,syscall
+renameSync Error ENOENT: no such file or directory, rename 'DIR/none' -> 'DIR/file' -2 ENOENT rename DIR/none DIR/file code,dest,errno,path,syscall
+linkSync Error ENOENT: no such file or directory, link 'DIR/none' -> 'DIR/other' -2 ENOENT link DIR/none DIR/other code,dest,errno,path,syscall
+symlinkSync Error EEXIST: file already exists, symlink 'target' -> 'DIR/file' -17 EEXIST symlink target DIR/file code,dest,errno,path,syscall
+copyFileSync Error ENOENT: no such file or directory, copyfile 'DIR/none' -> 'DIR/file' -2 ENOENT copyfile DIR/none DIR/file code,dest,errno,path,syscall
+mkdirSync Error EEXIST: file already exists, mkdir 'DIR/file' -17 EEXIST mkdir DIR/file undefined code,errno,path,syscall
+mkdirSync recursive Error ENOTDIR: not a directory, mkdir 'DIR/file/below' -20 ENOTDIR mkdir DIR/file/below undefined code,errno,path,syscall
+mkdtempSync Error ENOENT: no such file or directory, mkdtemp 'DIR/none/xXXXXXX' -2 ENOENT mkdtemp DIR/none/xXXXXXX undefined code,errno,path,syscall
+writeFileSync Error ENOENT: no such file or directory, open 'DIR/none/x' -2 ENOENT open DIR/none/x undefined code,errno,path,syscall
+readFileSync of a folder Error EISDIR: illegal operation on a directory, read -21 EISDIR read undefined undefined code,errno,syscall
+readdirSync of a file Error ENOTDIR: not a directory, scandir 'DIR/file' -20 ENOTDIR scandir DIR/file undefined code,errno,path,syscall
+statSync quiet gave undefined
+statSync quiet below a file gave undefined
+lstatSync quiet bigint gave undefined
+existsSync gave false
+writeSync Error EBADF: bad file descriptor, write -9 EBADF write undefined undefined code,errno,syscall
+ftruncateSync Error EINVAL: invalid argument, ftruncate -22 EINVAL ftruncate undefined undefined code,errno,syscall
+closeSync closed Error EBADF: bad file descriptor, close -9 EBADF close undefined undefined code,errno,syscall
+fstatSync closed Error EBADF: bad file descriptor, fstat -9 EBADF fstat undefined undefined code,errno,syscall
+readSync closed Error EBADF: bad file descriptor, read -9 EBADF read undefined undefined code,errno,syscall
+readvSync closed Error EBADF: bad file descriptor, read -9 EBADF read undefined undefined code,errno,syscall
+writevSync closed Error EBADF: bad file descriptor, write -9 EBADF write undefined undefined code,errno,syscall
+fsyncSync closed Error EBADF: bad file descriptor, fsync -9 EBADF fsync undefined undefined code,errno,syscall
+fdatasyncSync closed Error EBADF: bad file descriptor, fdatasync -9 EBADF fdatasync undefined undefined code,errno,syscall
+fchmodSync closed Error EBADF: bad file descriptor, fchmod -9 EBADF fchmod undefined undefined code,errno,syscall
+futimesSync closed Error EBADF: bad file descriptor, futime -9 EBADF futime undefined undefined code,errno,syscall
+readFileSync closed Error EBADF: bad file descriptor, read -9 EBADF read undefined undefined code,errno,syscall
+string true 6
+wide true 1
+buffer true 6
+bytes true 1
+url true 6
+wideUrl true 1
+like TypeError ERR_INVALID_FILE_URL_HOST File URL host must be "localhost" or empty on darwin
+web TypeError ERR_INVALID_URL_SCHEME The URL must be of scheme file
+nul TypeError ERR_INVALID_ARG_VALUE The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received 'DIR/file\x00'
+number TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string or an instance of Buffer or URL. Received type number (5)
+none TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string or an instance of Buffer or URL. Received undefined
+object TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string or an instance of Buffer or URL. Received an instance of Object
+boxed TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string or an instance of Buffer or URL. Received an instance of String
+array TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string or an instance of Buffer or URL. Received an instance of Array
+string
+6 abcdef
+2 <Buffer 61 62 63 64> 6 <Buffer 61 62 63 64> Uint8Array(4) [ 101, 102, 0, 0 ] 0

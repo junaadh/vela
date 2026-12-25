@@ -880,8 +880,13 @@ impl<'a> Units<'a> {
 
     /// As Rust's UTF-8; lone surrogates become U+FFFD.
     pub(crate) fn lossy(&self) -> String {
+        // Paths and most else are ASCII, which is copied at once.
         match self.view() {
+            View::One(units) if units.is_ascii() => String::from_utf8_lossy(units).into_owned(),
             View::One(units) => units.iter().map(|&unit| char::from(unit)).collect(),
+            View::Two(units) if units.iter().fold(0, |all, unit| all | unit) < 0x80 => {
+                String::from_utf8(units.iter().map(|&unit| unit as u8).collect()).unwrap_or_default()
+            }
             View::Two(units) => String::from_utf16_lossy(units),
         }
     }
