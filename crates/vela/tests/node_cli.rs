@@ -1597,6 +1597,13 @@ fn super_in_and_spread_are_nodes() {
     fixture_agrees("super_in_spread", include_str!("fixtures/super_in_spread.txt"));
 }
 
+/// Defaults in declarations, assignments, parameters, loops and `catch`. The expected output
+/// is Node's.
+#[test]
+fn defaults_are_named() {
+    fixture_agrees("default_names", include_str!("fixtures/default_names.txt"));
+}
+
 /// Arrays of rest parameters count towards a collection, and one there keeps the call.
 #[test]
 fn rest_arrays_are_collected() {

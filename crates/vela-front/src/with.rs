@@ -484,11 +484,11 @@ fn declare(body: &mut Vec<ast::Stmt>, temps: Vec<String>) {
     body.insert(at, var_temps(temps));
 }
 
-fn text(value: &str) -> Box<ast::Expr> {
+pub(crate) fn text(value: &str) -> Box<ast::Expr> {
     Box::new(ast::Expr::Lit(ast::Lit::Str(value.into())))
 }
 
-fn sequence(span: Span, exprs: Vec<Box<ast::Expr>>) -> ast::Expr {
+pub(crate) fn sequence(span: Span, exprs: Vec<Box<ast::Expr>>) -> ast::Expr {
     ast::Expr::Paren(ast::ParenExpr { span, expr: Box::new(ast::Expr::Seq(ast::SeqExpr { span, exprs })) })
 }
 
@@ -507,18 +507,12 @@ fn set(temp: &str, value: Box<ast::Expr>) -> Box<ast::Expr> {
 }
 
 /// `value`, named `name` when it is a function or class without a name.
-fn named(name: &ast::Ident, value: Box<ast::Expr>) -> Box<ast::Expr> {
-    let anonymous = match &*value {
+pub(crate) fn named(name: &ast::Ident, value: Box<ast::Expr>) -> Box<ast::Expr> {
+    let anonymous = match value.unwrap_parens() {
         ast::Expr::Arrow(_) => true,
         ast::Expr::Fn(function) => function.ident.is_none(),
         ast::Expr::Class(class) => class.ident.is_none(),
         _ => false,
     };
-    if !anonymous || name.sym == "__proto__" {
-        return value;
-    }
-    let key = ast::IdentName::new(name.sym.clone(), DUMMY_SP);
-    let prop = ast::Prop::KeyValue(ast::KeyValueProp { key: ast::PropName::Ident(key.clone()), value });
-    let object = ast::ObjectLit { span: DUMMY_SP, props: vec![ast::PropOrSpread::Prop(Box::new(prop))] };
-    Box::new(ast::Expr::Member(ast::MemberExpr { span: DUMMY_SP, obj: Box::new(ast::Expr::Object(object)), prop: ast::MemberProp::Ident(key) }))
+    if anonymous { call("%named", [text(&name.sym), value]) } else { value }
 }

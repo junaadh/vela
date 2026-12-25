@@ -11085,6 +11085,15 @@ impl<'a> Builder<'a> {
                 let this = self.value(Op::Undefined, Type::Value).reg;
                 self.call_with_this(callee, this, args)
             }
+            "%named" => {
+                let [text, value] = args else {
+                    return Err(self.error(name, "%named needs a name and a value"));
+                };
+                if let ast::Expr::Lit(ast::Lit::Str(text)) = &*text.expr {
+                    self.hint_name(&text.value.to_string_lossy(), &value.expr);
+                }
+                self.expr(&value.expr)
+            }
             "%property_key" => {
                 let key = self.property_key(&args[0].expr)?;
                 Ok(ExprValue { reg: key, ty: Type::Value })

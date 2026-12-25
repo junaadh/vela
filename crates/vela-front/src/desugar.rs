@@ -251,7 +251,11 @@ impl Desugar {
                 other => self.fail(other.span(), "unsupported destructuring target"),
             },
             ast::Pat::Assign(assign) => {
-                let value = self.defaulted(src, assign.right.clone(), steps);
+                let default = match &*assign.left {
+                    ast::Pat::Ident(name) => crate::with::named(&name.id, assign.right.clone()),
+                    _ => assign.right.clone(),
+                };
+                let value = self.defaulted(src, default, steps);
                 self.expand(&assign.left, value, steps);
             }
             ast::Pat::Array(array) if self.iteration && stepwise(array, &src) => self.expand_stepwise(array, src, steps),
@@ -387,7 +391,7 @@ impl Desugar {
                                 )),
                             ));
                             let value = match &prop.value {
-                                Some(default) => self.defaulted(value, default.clone(), steps),
+                                Some(default) => self.defaulted(value, crate::with::named(&prop.key.id, default.clone()), steps),
                                 None => value,
                             };
                             steps.push((Target::Name(prop.key.id.clone()), value));
