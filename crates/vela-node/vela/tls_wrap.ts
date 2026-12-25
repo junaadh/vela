@@ -45,7 +45,6 @@ import {
   proceed,
   setMaxSendFragment,
   sharedSigalgs,
-  takeClear,
   takeKeylog,
   takeOcsp,
   takeOutput,
@@ -58,6 +57,7 @@ const {
   ArrayPrototypePush,
   DateNow,
   Error,
+  Int32Array,
   ReflectApply,
   SafeFinalizationRegistry,
   TypeError,
@@ -87,6 +87,9 @@ const kReadBytesOrError = 0;
 const { owner_symbol } = symbols;
 
 const nothing = new Uint8Array(0);
+
+// Where `next` leaves the event and whether there is output.
+const told = new Int32Array(2);
 
 const sessions = new SafeFinalizationRegistry<number>(closeSession);
 
@@ -199,6 +202,8 @@ class TLSWrap extends StreamBase {
   #inWrite = false;
   /** How often the state has to be looked at, as Node's `cycle_depth_`. */
   #cycles = 0;
+  /** Whether the session may have encrypted bytes. */
+  #hasOutput = false;
   /** Encrypted bytes not sent yet. */
   #output: Uint8Array = nothing;
   #writing = false;
@@ -228,6 +233,7 @@ class TLSWrap extends StreamBase {
 
   #opened(id: number): void {
     this.#id = id;
+    this.#hasOutput = true;
     sessions.register(this, id, this);
     if (this.#tellsKeys) logKeys(id);
   }
@@ -349,14 +355,22 @@ class TLSWrap extends StreamBase {
   #clearIn(): void {
     const pending = this.#pending;
     if (pending === null || this.#id === 0) return;
-    if (write(this.#id, pending)) this.#pending = null;
+    if (this.#encrypt(pending)) this.#pending = null;
+  }
+
+  /** False when the session takes nothing yet. */
+  #encrypt(bytes: Uint8Array): boolean {
+    this.#hasOutput = true;
+    return write(this.#id, bytes);
   }
 
   /** Goes through what the session has to tell. */
   #clearOut(): void {
     while (!this.#eof && this.#id !== 0) {
       const id = this.#id;
-      switch (next(id)) {
+      const bytes = next(id, told);
+      this.#hasOutput = told[1] !== 0;
+      switch (told[0]) {
         case kNone:
           return;
         case kHello:
@@ -366,11 +380,9 @@ class TLSWrap extends StreamBase {
           this.#established = true;
           this.#callFromLibrary(() => this.onhandshakedone?.());
           break;
-        case kData: {
-          const bytes = takeClear(id);
-          this.#call(() => this.emitRead(bytes));
+        case kData:
+          this.#call(() => this.emitRead(bytes!));
           break;
-        }
         case kEnd:
           this.#eof = true;
           this.#call(() => this.emitEnd(UV_EOF));
@@ -471,6 +483,7 @@ class TLSWrap extends StreamBase {
     const flags = (this.#requestCert ? kRequestCert : 0) |
       (this.#requestCert && this.#rejectUnauthorized ? kNeedCert : 0) |
       (this.#tellsSessions ? kKeepSessions : 0);
+    this.#hasOutput = true;
     proceed(this.#id, contexts, flags, alpn, this.#ocsp, this.#loaded);
     this.#cycle();
   }
@@ -533,7 +546,10 @@ class TLSWrap extends StreamBase {
   }
 
   #takeOutput(): Uint8Array {
-    if (this.#output.length === 0 && this.#id !== 0) this.#output = takeOutput(this.#id);
+    if (this.#hasOutput && this.#output.length === 0 && this.#id !== 0) {
+      this.#hasOutput = false;
+      this.#output = takeOutput(this.#id);
+    }
     return this.#output;
   }
 
@@ -582,6 +598,10 @@ class TLSWrap extends StreamBase {
     this.#pending = this.#pending === null ? new Uint8Array(bytes) : Buffer.concat([this.#pending, bytes]);
   }
 
+  protected override get takesOne(): boolean {
+    return true;
+  }
+
   doWrite(req: WriteWrap, buffers: Uint8Array[]): number {
     if (this.#destroyed) {
       req.error = 'Write after DestroySSL';
@@ -617,7 +637,7 @@ class TLSWrap extends StreamBase {
       this.#encOut();
       return 0;
     }
-    if (this.#pending !== null || this.#id === 0 || !write(this.#id, bytes)) {
+    if (this.#pending !== null || this.#id === 0 || !this.#encrypt(bytes)) {
       if (this.#established && failure(this.#id)[0] !== '') return UV_EPROTO;
       this.#keep(bytes);
     }
@@ -640,7 +660,10 @@ class TLSWrap extends StreamBase {
       setNativeImmediate(() => this.#cycle());
       return 0;
     }
-    if (this.#id !== 0) closeNotify(this.#id);
+    if (this.#id !== 0) {
+      this.#hasOutput = true;
+      closeNotify(this.#id);
+    }
     this.#shutdown = true;
     this.#encOut();
     return this.doShutdown(req);

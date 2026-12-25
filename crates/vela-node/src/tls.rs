@@ -1042,9 +1042,18 @@ pub(crate) fn install(registry: &mut Registry) {
             })
         })
         .and_then(|module| {
-            module.function("next", |_: &mut Cx, id: f64| -> f64 {
-                let event = SESSIONS.with_borrow_mut(|sessions| sessions.get(id as u32).map(Session::next));
-                f64::from(event.unwrap_or(Event::None) as u8)
+            // The event and whether there is output go to `told`; what a record held is the result.
+            module.function("next", |cx: &mut Cx, id: f64, told: TypedArray<i32>| -> Result<Option<Typed<u8>>, Throw> {
+                let (event, sends, clear) = SESSIONS.with_borrow_mut(|sessions| {
+                    let Some(session) = sessions.get(id as u32) else { return (Event::None, false, None) };
+                    let event = session.next();
+                    let clear = (event == Event::Data).then(|| Typed(session.take_clear()));
+                    (event, session.has_output(), clear)
+                });
+                if let [first, second, ..] = cx.slice_mut(told)? {
+                    (*first, *second) = (event as i32, i32::from(sends));
+                }
+                Ok(clear)
             })
         })
         .and_then(|module| {
@@ -1066,11 +1075,6 @@ pub(crate) fn install(registry: &mut Registry) {
         .and_then(|module| {
             module.function("takeOutput", |_: &mut Cx, id: f64| -> Typed<u8> {
                 Typed(with_session(id, Session::take_output))
-            })
-        })
-        .and_then(|module| {
-            module.function("takeClear", |_: &mut Cx, id: f64| -> Typed<u8> {
-                Typed(with_session(id, Session::take_clear))
             })
         })
         .and_then(|module| {

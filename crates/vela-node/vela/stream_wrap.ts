@@ -30,6 +30,7 @@ import {
   readStart,
   readStop,
   receive,
+  joined,
   setRef,
   shutdown,
   writeBuffer,
@@ -304,7 +305,13 @@ abstract class StreamBase implements StreamHandle {
     return this.#write(req, [data]);
   }
 
-  writev(req: WriteWrap | null, chunks: readonly unknown[], allBuffers?: boolean): number | WriteWrap {
+  /** Whether `doWrite` would only join what it is given. */
+  protected get takesOne(): boolean {
+    return false;
+  }
+
+  writev(req: WriteWrap | null, chunks: readonly unknown[], allBuffers = false): number | WriteWrap {
+    if (this.takesOne) return this.#write(req, [joined(allBuffers ? chunks : encodedChunks(chunks), !allBuffers)]);
     const buffers: Uint8Array[] = [];
     for (let i = 0; i < chunks.length; i += allBuffers ? 1 : 2) {
       const chunk = chunks[i];
@@ -314,19 +321,19 @@ abstract class StreamBase implements StreamHandle {
   }
 
   writeUtf8String(req: WriteWrap | null, data: string): number | WriteWrap {
-    return this.#write(req, [Buffer.from(data, 'utf8')]);
+    return this.#write(req, [this.takesOne ? joined([data, kUtf8], true) : Buffer.from(data, 'utf8')]);
   }
 
   writeAsciiString(req: WriteWrap | null, data: string): number | WriteWrap {
-    return this.#write(req, [Buffer.from(data, 'latin1')]);
+    return this.#write(req, [this.takesOne ? joined([data, kLatin1], true) : Buffer.from(data, 'latin1')]);
   }
 
   writeLatin1String(req: WriteWrap | null, data: string): number | WriteWrap {
-    return this.#write(req, [Buffer.from(data, 'latin1')]);
+    return this.#write(req, [this.takesOne ? joined([data, kLatin1], true) : Buffer.from(data, 'latin1')]);
   }
 
   writeUcs2String(req: WriteWrap | null, data: string): number | WriteWrap {
-    return this.#write(req, [Buffer.from(data, 'utf16le')]);
+    return this.#write(req, [this.takesOne ? joined([data, kUcs2], true) : Buffer.from(data, 'utf16le')]);
   }
 }
 addHostClass(StreamBase);
@@ -364,6 +371,22 @@ function encodingNumber(encoding: unknown): number {
     default:
       return kUtf8;
   }
+}
+
+/** Chunks that are each followed by their encoding, as the host knows it. */
+function encodedChunks(chunks: readonly unknown[]): unknown[] {
+  const encoded: unknown[] = [];
+  for (let i = 0; i < chunks.length; i += 2) {
+    const chunk = chunks[i];
+    const encoding = chunks[i + 1];
+    const number = encodingNumber(encoding);
+    if (typeof chunk === 'string' && number === kUtf8 && encoding !== 'utf8' && encoding !== 'utf-8') {
+      ArrayPrototypePush(encoded, Buffer.from(chunk, encoding as string), kUtf8);
+    } else {
+      ArrayPrototypePush(encoded, chunk, number);
+    }
+  }
+  return encoded;
 }
 
 /** The host's streams by the slot in their id, which the low bits are. */
@@ -659,18 +682,7 @@ abstract class LibuvStreamWrap implements StreamHandle {
 
   writev(req: WriteWrap | null, chunks: readonly unknown[], allBuffers?: boolean): number | WriteWrap {
     if (allBuffers) return this.#wrote(req, writev(this.#id, chunks, false));
-    const encoded: unknown[] = [];
-    for (let i = 0; i < chunks.length; i += 2) {
-      const chunk = chunks[i];
-      const encoding = chunks[i + 1];
-      const number = encodingNumber(encoding);
-      if (typeof chunk === 'string' && number === kUtf8 && encoding !== 'utf8' && encoding !== 'utf-8') {
-        ArrayPrototypePush(encoded, Buffer.from(chunk, encoding as string), kUtf8);
-      } else {
-        ArrayPrototypePush(encoded, chunk, number);
-      }
-    }
-    return this.#wrote(req, writev(this.#id, encoded, true));
+    return this.#wrote(req, writev(this.#id, encodedChunks(chunks), true));
   }
 
   writeUtf8String(req: WriteWrap | null, data: string, passed?: { readonly fd: number } | null): number | WriteWrap {

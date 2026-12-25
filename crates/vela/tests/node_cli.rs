@@ -2409,3 +2409,10 @@ fn proxies_descriptors_are_checked() {
 fn stores_of_a_shared_constructor_ask_each_class() {
     fixture_agrees("shared_stores", include_str!("fixtures/shared_stores.txt"));
 }
+
+/// What a TLS socket sends of strings in every encoding, alone and corked. The expected output is
+/// Node's.
+#[test]
+fn tls_sends_strings_in_their_encoding() {
+    fixture_agrees("tls_writes", include_str!("fixtures/tls_writes.txt"));
+}

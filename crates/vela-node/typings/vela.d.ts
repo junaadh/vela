@@ -908,6 +908,8 @@ declare module 'vela:node/net' {
   export function writeString(id: number, data: string, encoding: number): number;
   /** As `writeBuffer`; with `encoded`, each chunk is followed by its encoding. */
   export function writev(id: number, chunks: readonly unknown[], encoded: boolean): number;
+  /** The chunks `writev` would write, as one. */
+  export function joined(chunks: readonly unknown[], encoded: boolean): Uint8Array;
   export function shutdown(id: number): number;
   export function close(id: number, reset: boolean): number;
   /** The callbacks of a stream that was closed were made. */
@@ -986,14 +988,14 @@ declare module 'vela:node/tls' {
   export function feed(id: number, data: Uint8Array): void;
   /** Gives it what the event loop read last. */
   export function feedRead(id: number): void;
-  export function next(id: number): number;
+  /** What is to be told next: `told` gets it and whether there is output. What a record held is the result. */
+  export function next(id: number, told: Int32Array): Uint8Array | undefined;
   export function approve(id: number): void;
   export function logKeys(id: number): void;
   export function setMaxSendFragment(id: number, size: number): void;
   export function write(id: number, data: Uint8Array): boolean;
   export function closeNotify(id: number): void;
   export function takeOutput(id: number): Uint8Array;
-  export function takeClear(id: number): Uint8Array;
   export function takeKeylog(id: number): string[];
   export function takeOcsp(id: number): Uint8Array;
   export function takeTicket(id: number, keep: boolean): [id: Uint8Array, session: Uint8Array];

@@ -16,7 +16,7 @@ use std::mem::MaybeUninit;
 use std::net::{IpAddr, SocketAddr, SocketAddrV6};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::time::Duration;
-use vela_host::{Module, RegistrationError, Registry};
+use vela_host::{Module, RegistrationError, Registry, Typed};
 use vela_sys::{poller, socket};
 use vela_vm::{Array, ArrayBuffer, Cx, JsString, JsValue, Throw, TypedArray};
 
@@ -793,7 +793,24 @@ fn write_all(cx: &mut Cx, id: f64, chunks: Array, encoded: bool) -> Result<f64, 
     Ok(write(id, &mut slices))
 }
 
+/// The chunks `write_all` takes, as one.
+fn joined(cx: &mut Cx, chunks: Array, encoded: bool) -> Result<Typed<u8>, Throw> {
+    let mut bytes = Vec::new();
+    for at in (0..cx.len(chunks)?).step_by(if encoded { 2 } else { 1 }) {
+        let chunk = cx.index(chunks, at)?;
+        if let Some(string) = cx.as_string(chunk)? {
+            let encoding = cx.index(chunks, at + 1)?;
+            let encoding = cx.as_number(encoding)?.unwrap_or(1.0);
+            encode(cx, string, encoding, &mut bytes)?;
+        } else if let Some(chunk) = cx.as_typed_array::<u8>(chunk)? {
+            bytes.extend_from_slice(cx.slice(chunk)?);
+        }
+    }
+    Ok(Typed(bytes))
+}
+
 fn register(module: &mut Module<'_>) -> Result<(), RegistrationError> {
+    module.function("joined", joined)?;
     module.function("open", |_: &mut Cx, kind: f64| -> f64 {
         let is = match kind as u8 {
             1 => PIPE,
