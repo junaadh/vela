@@ -1,5 +1,6 @@
-//! `normalizeString` of Node's lib/path.js, as a host function in `vela:node/path`: programs
-//! that build call it for every file they touch, most often with a path that is normal already.
+//! `normalizeString` of Node's lib/path.js and what its `relative` does with two resolved paths,
+//! as host functions in `vela:node/path`: programs that build call them for every file they
+//! touch, most often with a path that is normal already.
 
 use vela_host::Registry;
 use vela_vm::{Cx, JsString, Throw};
@@ -89,6 +90,65 @@ fn normalize_string(path: &[u16], above_root: bool, windows: bool) -> Vec<u16> {
     res
 }
 
+/// Where the normal form of an absolute `path` is in it, without the slash at the start.
+fn below_root<T: Copy + Into<u16>>(path: &[T]) -> Option<(usize, usize)> {
+    if path.len() == 1 { Some((1, 1)) } else { normal(path, false) }
+}
+
+/// The way from one absolute normal path to another, both without the slash at the start: up
+/// how many directories, then down what of `to` starts here.
+fn way<T: Copy + Into<u16>, U: Copy + Into<u16>>(from: &[T], to: &[U]) -> (usize, usize) {
+    let same = from.iter().zip(to).take_while(|&(&a, &b)| a.into() == b.into()).count();
+    let ends = |unit: Option<u16>| unit.is_none_or(|unit| unit == SLASH);
+    let (next_from, next_to) = (from.get(same).map(|&unit| unit.into()), to.get(same).map(|&unit| unit.into()));
+    // What both begin with, up to the end of a segment.
+    let shared = if ends(next_from) && ends(next_to) {
+        same
+    } else {
+        to[..same].iter().rposition(|&unit| unit.into() == SLASH).unwrap_or(0)
+    };
+    let left = &from[shared..];
+    let slashes = left.iter().filter(|&&unit| unit.into() == SLASH).count();
+    // Each segment of `left` has a slash before it, but the first of a whole path.
+    let up = if shared > 0 || left.is_empty() { slashes } else { slashes + 1 };
+    (up, if shared > 0 { (shared + 1).min(to.len()) } else { 0 })
+}
+
+/// `..` as often as `up` says, at least once, then `rest`.
+fn climb<T: Copy + From<u8>>(up: usize, rest: &[T]) -> Vec<T> {
+    let mut path = Vec::with_capacity(3 * up + rest.len());
+    for _ in 0..up {
+        path.extend(b"../".map(T::from));
+    }
+    path.extend(rest);
+    if rest.is_empty() {
+        path.pop();
+    }
+    path
+}
+
+/// `path.posix.relative` of two absolute paths.
+fn relative(cx: &mut Cx, from: JsString, to: JsString) -> Result<JsString, Throw> {
+    // Mostly both are normal and a byte a unit.
+    let plain = cx.with_latin1(from, |from| {
+        cx.with_latin1(to, |to| {
+            let ((from_start, from_end), (start, end)) = (below_root(from)?, below_root(to)?);
+            let (up, down) = way(&from[from_start..from_end], &to[start..end]);
+            Some(if up == 0 { Ok((start + down, end)) } else { Err(climb(up, &to[start + down..end])) })
+        })
+    })?;
+    match plain.transpose()?.flatten().flatten() {
+        Some(Ok((start, end))) => cx.substring(to, start, end),
+        Some(Err(path)) => cx.string_from_latin1(&path),
+        None => {
+            let from = normalize_string(&cx.units(from)?, false, false);
+            let to = normalize_string(&cx.units(to)?, false, false);
+            let (up, down) = way(&from, &to);
+            cx.string_from_units(&if up == 0 { to[down..].to_vec() } else { climb(up, &to[down..]) })
+        }
+    }
+}
+
 pub(crate) fn install(registry: &mut Registry) {
     registry
         .module("vela:node/path")
@@ -103,5 +163,6 @@ pub(crate) fn install(registry: &mut Registry) {
             let res = normalize_string(&cx.units(path)?, above_root, windows);
             cx.string_from_units(&res)
         })
+        .and_then(|module| module.function("relative", relative))
         .expect("vela:node/path registers once");
 }

@@ -429,6 +429,8 @@ declare module 'vela:node/histogram' {
 declare module 'vela:node/path' {
   /** Node's function of this name in lib/path.js; `windows` for both separators and `\\` between segments. */
   export function normalizeString(path: string, allowAboveRoot: boolean, windows: boolean): string;
+  /** `path.posix.relative` of two absolute paths, normal or not. */
+  export function relative(from: string, to: string): string;
 }
 
 declare module 'vela:node/os' {

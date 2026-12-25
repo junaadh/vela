@@ -1569,6 +1569,12 @@ fn paths_normalize_as_in_node() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/path_normalize.txt"), "{output:?}");
 }
 
+/// `path.relative` between paths of every kind: Node's output.
+#[test]
+fn relative_paths_are_those_of_node() {
+    fixture_agrees("path_relative", include_str!("fixtures/path_relative.txt"));
+}
+
 /// `TextDecoder.decode`, of all the bytes and in parts, and what it refuses: Node's output.
 #[test]
 fn text_decodes_at_once_and_in_parts() {

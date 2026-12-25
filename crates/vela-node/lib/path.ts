@@ -100,7 +100,7 @@ import {
   getLazy,
 } from 'node:internal/util';
 import { codes } from 'node:internal/errors';
-import { normalizeString } from 'vela:node/path';
+import { normalizeString, relative as relativeOfAbsolute } from 'vela:node/path';
 
 const lazyMatchGlobPattern = getLazy((): (path: string, pattern: string, windows: boolean) => boolean => {
   return (require('node:internal/fs/glob') as typeof import('node:internal/fs/glob')).matchGlobPattern;
@@ -1333,69 +1333,12 @@ const posix: PlatformPath = {
     if (from === to)
       return '';
 
-    // Trim leading forward slashes.
-    from = posix.resolve(from);
-    to = posix.resolve(to);
-
-    if (from === to)
-      return '';
-
-    const fromStart = 1;
-    const fromEnd = from.length;
-    const fromLen = fromEnd - fromStart;
-    const toStart = 1;
-    const toLen = to.length - toStart;
-
-    // Compare paths to find the longest common path from root
-    const length = (fromLen < toLen ? fromLen : toLen);
-    let lastCommonSep = -1;
-    let i = 0;
-    for (; i < length; i++) {
-      const fromCode = StringPrototypeCharCodeAt(from, fromStart + i);
-      if (fromCode !== StringPrototypeCharCodeAt(to, toStart + i))
-        break;
-      else if (fromCode === CHAR_FORWARD_SLASH)
-        lastCommonSep = i;
-    }
-    if (i === length) {
-      if (toLen > length) {
-        if (StringPrototypeCharCodeAt(to, toStart + i) === CHAR_FORWARD_SLASH) {
-          // We get here if `from` is the exact base path for `to`.
-          // For example: from='/foo/bar'; to='/foo/bar/baz'
-          return StringPrototypeSlice(to, toStart + i + 1);
-        }
-        if (i === 0) {
-          // We get here if `from` is the root
-          // For example: from='/'; to='/foo'
-          return StringPrototypeSlice(to, toStart + i);
-        }
-      } else if (fromLen > length) {
-        if (StringPrototypeCharCodeAt(from, fromStart + i) ===
-            CHAR_FORWARD_SLASH) {
-          // We get here if `to` is the exact base path for `from`.
-          // For example: from='/foo/bar/baz'; to='/foo/bar'
-          lastCommonSep = i;
-        } else if (i === 0) {
-          // We get here if `to` is the root.
-          // For example: from='/foo/bar'; to='/'
-          lastCommonSep = 0;
-        }
-      }
-    }
-
-    let out = '';
-    // Generate the relative path based on the path difference between `to`
-    // and `from`.
-    for (i = fromStart + lastCommonSep + 1; i <= fromEnd; ++i) {
-      if (i === fromEnd ||
-          StringPrototypeCharCodeAt(from, i) === CHAR_FORWARD_SLASH) {
-        out += out.length === 0 ? '..' : '/..';
-      }
-    }
-
-    // Lastly, append the rest of the destination (`to`) path that comes after
-    // the common path parts.
-    return `${out}${StringPrototypeSlice(to, toStart + lastCommonSep)}`;
+    // The host normalizes and compares them, as Node does here a character at a time.
+    if (from[0] !== '/')
+      from = posix.resolve(from);
+    if (to[0] !== '/')
+      to = posix.resolve(to);
+    return relativeOfAbsolute(from, to);
   },
 
   /**
