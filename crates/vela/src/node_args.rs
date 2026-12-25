@@ -200,6 +200,7 @@ impl NodeFlags {
             .with(vela::Gates::STREAM_ITER, self.experimental_stream_iter.is_some())
             .with(vela::Gates::VFS, self.experimental_vfs.is_some())
             .with(vela::Gates::VM_MODULES, self.experimental_vm_modules.is_some())
+            .with(vela::Gates::BENCH, self.experimental_bench.is_some())
     }
 }
 
@@ -215,6 +216,7 @@ switches! {
     expose_gc, no_expose_gc, "expose-gc", "Expose the garbage collector as gc().", false;
     expose_internals, no_expose_internals, "expose-internals", "Allow imports of internal Node modules.", false;
     experimental_stream_iter, no_experimental_stream_iter, "experimental-stream-iter", "Enable the iterable streams API.", false;
+    experimental_bench, no_experimental_bench, "experimental-bench", "Enable the benchmark module and runner.", false;
     experimental_vfs, no_experimental_vfs, "experimental-vfs", "Enable the virtual file system module.", false;
     permission, no_permission, "permission", "Refuse files, processes, sockets and addons that no --allow- flag grants.", false;
     permission_audit, no_permission_audit, "permission-audit", "Tell of what --permission would refuse, and allow it.", false;
@@ -336,6 +338,65 @@ test_values! {
     }
 }
 
+/// The options of Node's benchmark runner that take a value.
+#[cfg(feature = "node")]
+#[derive(Args, Default)]
+#[command(next_help_heading = "Benchmark runner")]
+pub struct BenchFlags {
+    /// How the benchmark files are kept apart: `process` or `none`.
+    #[arg(long, value_name = "MODE", value_parser = bench_isolation)]
+    pub bench_isolation: Option<String>,
+    /// Run the benchmarks whose name matches.
+    #[arg(long, value_name = "PATTERN", value_parser = given::<String>)]
+    pub bench_name_pattern: Option<String>,
+    /// Report benchmark results with spec, json or a module.
+    #[arg(long, value_name = "REPORTER", value_parser = given::<String>)]
+    pub bench_reporter: Vec<String>,
+    /// Where the reporter of the same position writes.
+    #[arg(long, value_name = "FILE", value_parser = given::<String>)]
+    pub bench_reporter_destination: Vec<String>,
+    /// How many samples of each benchmark are measured.
+    #[arg(long, value_name = "COUNT", value_parser = |value: &str| count(value, "--bench-samples"))]
+    pub bench_samples: Option<u64>,
+    /// How many samples are taken, and not reported, before those.
+    #[arg(long, value_name = "COUNT", value_parser = |value: &str| count(value, "--bench-warmup"))]
+    pub bench_warmup: Option<u64>,
+}
+
+#[cfg(feature = "node")]
+impl BenchFlags {
+    pub fn values(&self) -> Vec<String> {
+        let mut values = Vec::new();
+        let one = [
+            ("--bench-isolation", self.bench_isolation.clone()),
+            ("--bench-name-pattern", self.bench_name_pattern.clone()),
+            ("--bench-samples", self.bench_samples.map(|count| count.to_string())),
+            ("--bench-warmup", self.bench_warmup.map(|count| count.to_string())),
+        ];
+        for (name, value) in one {
+            values.extend(value.into_iter().flat_map(|value| [name.into(), value]));
+        }
+        for (name, list) in [("--bench-reporter", &self.bench_reporter), ("--bench-reporter-destination", &self.bench_reporter_destination)] {
+            values.extend(list.iter().flat_map(|value| [name.into(), value.clone()]));
+        }
+        values
+    }
+}
+
+/// A whole number: Node reads these strictly.
+#[cfg(feature = "node")]
+fn count(value: &str, option: &str) -> Result<u64, String> {
+    value.parse().map_err(|_| format!("invalid value for {option}"))
+}
+
+#[cfg(feature = "node")]
+fn bench_isolation(value: &str) -> Result<String, String> {
+    match value {
+        "process" | "none" => Ok(value.to_owned()),
+        _ => Err("invalid value for --bench-isolation".to_owned()),
+    }
+}
+
 /// Node takes `--name=` for an option without its value.
 #[cfg(feature = "node")]
 fn given<T: std::str::FromStr<Err: std::fmt::Display>>(value: &str) -> Result<T, String> {
@@ -426,7 +487,7 @@ pub fn split_node_options(value: &str) -> Result<Vec<String>, &'static str> {
 /// prints or tests instead of running a program, Vela's own `--errors`, `--env-file`, which
 /// Node reads before `NODE_OPTIONS`. `--stack-size` is V8's and not one of the few V8 options Node lets through.
 const NOT_IN_ENV: &[&str] = &[
-    "node_version", "eval", "print", "print_result", "check", "interactive", "test", "stack_size",
+    "node_version", "eval", "print", "print_result", "check", "interactive", "test", "bench", "stack_size",
     "env_file", "env_file_if_exists", "experimental_test_tag_filter", "expose_internals", "no_expose_internals",
     "test_force_exit", "no_test_force_exit", "test_concurrency", "test_timeout", "test_update_snapshots",
     "no_test_update_snapshots", "experimental_test_coverage", "no_experimental_test_coverage",

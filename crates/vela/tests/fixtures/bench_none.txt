@@ -1,0 +1,10 @@
+[ 'node:bench', 'node:bench/reporters' ] false true
+benchmark | samples | mean rate | 95% CI | median rate | warning
+plain [kind="x", size=4] | 1 | 100.00M ops/s | [-, -] | 100.00M ops/s | 
+skipped | 0 | - | - | - | skipped
+done early | 0 | - | - | - | skipped: name pattern
+fails | 0 | - | - | - | skipped: name pattern
+no record | 0 | - | - | - | skipped: name pattern
+module functionfunction | 1 | 500.00M ops/s | [-, -] | 500.00M ops/s | 
+
+2 completed, 0 failed, 4 skipped

@@ -87,7 +87,7 @@ const kDefaultPattern = `**/{${ArrayPrototypeJoin(kPatterns, ',')}}.{${ArrayProt
 
 /**
  * Node's internalBinding('util').getCallerLocation() replacement:
- * returns `[line, column, file]` of the first stack frame outside `node:internal/test_runner/`.
+ * returns `[line, column, file]` of the first stack frame outside the test runner's and the benchmark runner's modules.
  */
 function getCallerLocation(): [number, number, string] {
   const stack = new Error().stack;
@@ -108,7 +108,8 @@ function getCallerLocation(): [number, number, string] {
     if (
       StringPrototypeStartsWith(rest, 'node:internal/test_runner/') ||
       StringPrototypeStartsWith(rest, 'node:test') ||
-      StringPrototypeIncludes(rest, 'node:internal/test_runner/')
+      StringPrototypeIncludes(rest, 'node:internal/test_runner/') ||
+      StringPrototypeIncludes(rest, 'node:internal/bench_runner/')
     ) {
       continue;
     }

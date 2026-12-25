@@ -3082,6 +3082,37 @@ fn modules_are_mocked() {
     assert_eq!(run(&[]), "no mock.module\n");
 }
 
+/// `node:bench` and `--bench`. The expected output is Node's.
+#[test]
+fn benchmarks_run_as_in_node() {
+    let run = |options: &[&str]| {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/bench");
+        let output = vela().current_dir(dir).arg("--no-warnings").args(options).output().unwrap();
+        (String::from_utf8(output.stdout).unwrap(), String::from_utf8(output.stderr).unwrap(), output.status.code())
+    };
+    let shown = |options: &[&str]| {
+        let (stdout, _, code) = run(options);
+        (stdout, code)
+    };
+    assert_eq!(shown(&["--experimental-bench", "--bench", "one.cjs"]), (include_str!("fixtures/bench_spec.txt").into(), Some(1)));
+    let together = ["--experimental-bench", "--bench", "--bench-isolation=none", "--bench-samples=1", "--bench-name-pattern=module|plain", "one.cjs", "two.mjs"];
+    assert_eq!(shown(&together), (include_str!("fixtures/bench_none.txt").into(), Some(0)));
+    assert_eq!(shown(&["--experimental-bench", "run.cjs"]), (include_str!("fixtures/bench_run.txt").into(), Some(0)));
+
+    let refused = |options: &[&str], message: &str| {
+        let (_, stderr, code) = run(options);
+        assert!(stderr.ends_with(&format!(": {message}\n")), "{options:?}: {stderr}");
+        assert_eq!(code, Some(9), "{options:?}");
+    };
+    refused(&["--bench", "one.cjs"], "--experimental-bench is required to use --bench or related options");
+    refused(&["--bench-samples=1", "one.cjs"], "--experimental-bench is required to use --bench or related options");
+    refused(&["--experimental-bench", "--bench", "--bench-samples=0", "one.cjs"], "--bench-samples must be greater than 0");
+    refused(&["--experimental-bench", "--bench", "--test", "one.cjs"], "either --bench or --test can be used, not both");
+    refused(&["--experimental-bench", "--bench", "--watch", "one.cjs"], "either --bench or --watch can be used, not both");
+    let (_, stderr, code) = run(&["two.mjs"]);
+    assert!(stderr.contains("No such built-in module: node:bench") && code == Some(1), "{stderr}");
+}
+
 /// The expected output is Node's.
 #[test]
 fn internal_modules_have_a_default_export() {

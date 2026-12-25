@@ -5,10 +5,12 @@ import { getOptionValue } from 'node:internal/options';
 
 const { ArrayPrototypeFilter, SafeMap } = primordials;
 
-const schemeOnly: readonly string[] = ['sea', 'test', 'test/reporters', 'vfs'];
+const schemeOnly: readonly string[] = ['bench', 'bench/reporters', 'sea', 'test', 'test/reporters', 'vfs'];
 
 // The built-ins only a flag gives (Node's `builtinModulePolicies`).
 const flagOf = new SafeMap<string, string>([
+  ['bench', '--experimental-bench'],
+  ['bench/reporters', '--experimental-bench'],
   ['stream/iter', '--experimental-stream-iter'],
   ['vfs', '--experimental-vfs'],
   ['zlib/iter', '--experimental-stream-iter'],

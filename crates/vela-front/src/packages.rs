@@ -397,6 +397,8 @@ impl Gates {
     pub const VFS: Self = Self(2);
     /// `--experimental-vm-modules`: what `node:vm` exports with it.
     pub const VM_MODULES: Self = Self(4);
+    /// `--experimental-bench`.
+    pub const BENCH: Self = Self(8);
     pub(crate) const ALL: Self = Self(u8::MAX);
 
     /// These, with `gate` too when its flag was `given`.
@@ -412,8 +414,13 @@ impl Gates {
 
 /// Node's built-ins behind a flag: the name, the flag, and whether the bare name is the
 /// built-in too (`node:vfs` has the `node:` prefix only, as `node:test`).
-const GATED: &[(&str, Gates, bool)] =
-    &[("stream/iter", Gates::STREAM_ITER, true), ("vfs", Gates::VFS, false), ("zlib/iter", Gates::STREAM_ITER, true)];
+const GATED: &[(&str, Gates, bool)] = &[
+    ("bench", Gates::BENCH, false),
+    ("bench/reporters", Gates::BENCH, false),
+    ("stream/iter", Gates::STREAM_ITER, true),
+    ("vfs", Gates::VFS, false),
+    ("zlib/iter", Gates::STREAM_ITER, true),
+];
 
 impl LoaderConfig {
     /// Whether a built-in, one behind a flag only with it, has the bare name `name`.

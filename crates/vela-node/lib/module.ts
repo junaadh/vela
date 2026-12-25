@@ -20,7 +20,7 @@ const publicBuiltinIds: string[] = [
   '_http_agent', '_http_client', '_http_common', '_http_incoming', '_http_outgoing',
   '_http_server', '_stream_duplex', '_stream_passthrough', '_stream_readable',
   '_stream_transform', '_stream_wrap', '_stream_writable', '_tls_common', '_tls_wrap',
-  'assert', 'assert/strict', 'async_hooks', 'buffer', 'child_process', 'cluster',
+  'assert', 'assert/strict', 'async_hooks', 'bench', 'bench/reporters', 'buffer', 'child_process', 'cluster',
   'console', 'constants', 'crypto', 'dgram', 'diagnostics_channel', 'dns', 'dns/promises',
   'domain', 'events', 'fs', 'fs/promises', 'http', 'http2', 'https', 'inspector',
   'inspector/promises', 'module', 'net', 'os', 'path', 'path/posix', 'path/win32',
@@ -32,7 +32,7 @@ const publicBuiltinIds: string[] = [
 ].filter((id) => !BuiltinModule.isWithheld(id));
 
 // The ones only `node:` names (realm.js's `schemelessBlockList`, less those behind a flag).
-const schemeOnlyIds = new SafeSet(['sea', 'test', 'test/reporters', 'vfs']);
+const schemeOnlyIds = new SafeSet(['bench', 'bench/reporters', 'sea', 'test', 'test/reporters', 'vfs']);
 
 const canBeRequiredByUsersList = new SafeSet(publicBuiltinIds);
 const canBeRequiredByUsersWithoutSchemeList = new SafeSet(

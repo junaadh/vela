@@ -1,0 +1,43 @@
+bench:plan x 5 5 undefined undefined undefined undefined
+bench:plan x 6 5 undefined undefined undefined undefined
+bench:start x 5 5 undefined undefined undefined undefined
+bench:sample x undefined undefined undefined undefined undefined undefined
+bench:sample x undefined undefined undefined undefined undefined undefined
+bench:complete x 5 5 undefined [Object: null prototype] {
+  mean: 1000000,
+  median: 1000000,
+  min: 1000000,
+  max: 1000000,
+  stddev: 0,
+  coefficientOfVariation: 0,
+  confidenceInterval: [Object: null prototype] {
+    lower: 999999.9999999999,
+    upper: 999999.9999999999
+  },
+  medianConfidenceInterval: [Object: null prototype] {
+    lower: 999997.571072,
+    upper: 1000001.765375
+  },
+  skewness: 0
+} undefined undefined
+bench:complete x 6 5 Invalid state: duplicate benchmark identity for "x" undefined undefined undefined
+bench:summary undefined undefined undefined undefined undefined [Object: null prototype] {
+  completed: 1,
+  failed: 1,
+  skipped: 0,
+  total: 2
+} false
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string or an instance of Buffer or URL. Received type number (1)
+TypeError ERR_INVALID_ARG_VALUE The property 'options.execArgv[0]' is not compatible with benchmark execution. Received '--check'
+TypeError ERR_INVALID_ARG_VALUE The property 'options.execArgv' must not contain benchmark runner options. Received [ '--bench' ]
+TypeError ERR_INVALID_ARG_VALUE The property 'options.execArgv[0]' must be followed by a value. Received '-r'
+TypeError ERR_INVALID_ARG_VALUE The property 'options.execArgv[0]' must include a non-empty value. Received '--import='
+TypeError ERR_INVALID_ARG_TYPE The "options.env" property must be of type object. Received type number (1)
+plain 3 undefined undefined undefined
+skipped 0 undefined undefined true
+done early 2 undefined undefined undefined
+fails 0 TypeError no undefined
+no record 0 Error Invalid state: benchmark callback did not call start() or record() undefined
+ERR_INVALID_STATE Invalid state: benchmark execution has already started
+ERR_INVALID_STATE Invalid state: benchmarks cannot be declared after execution has started
+undefined

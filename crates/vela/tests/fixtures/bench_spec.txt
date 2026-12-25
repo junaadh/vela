@@ -1,0 +1,10 @@
+benchmark | samples | mean rate | 95% CI | median rate | warning
+plain [kind="x", size=4] | 3 | 100.00M ops/s | [100.00M ops/s, 100.00M ops/s] | 100.00M ops/s | 
+skipped | 0 | - | - | - | skipped
+done early | 2 | 100.00M ops/s | [100.00M ops/s, 100.00M ops/s] | 100.00M ops/s | 
+fails | 0 | - | - | - | error: no
+no record | 0 | - | - | - | error: Invalid state: benchmark callback did not call start() or record()
+diagnostic: note
+diagnostic: note
+
+2 completed, 2 failed, 1 skipped

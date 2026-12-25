@@ -60,6 +60,9 @@ struct Runtime {
     #[cfg(feature = "node")]
     #[command(flatten)]
     test: node_args::TestFlags,
+    #[cfg(feature = "node")]
+    #[command(flatten)]
+    bench: node_args::BenchFlags,
 }
 
 fn heap_mib(value: &str) -> Result<usize, String> {
@@ -94,6 +97,7 @@ impl Runtime {
     fn values(&self) -> Vec<String> {
         let mut values = self.flags.values();
         values.extend(self.test.values());
+        values.extend(self.bench.values());
         for (name, modules) in [("--require", &self.require), ("--import", &self.import)] {
             for module in modules {
                 values.extend([name.into(), module.clone()]);
@@ -170,6 +174,11 @@ struct Direct {
     /// Run test files: those named, else those found in the working directory.
     #[arg(long)]
     test: bool,
+
+    /// Run benchmark files: those named or matching a pattern.
+    #[cfg(feature = "node")]
+    #[arg(long)]
+    bench: bool,
 
     // Accepted for child processes. These switches do not provide V8
     // tuning and are excluded from the suite's supported directives.
@@ -554,7 +563,7 @@ fn run_main() -> std::process::ExitCode {
             // watches.
             let supervised = std::env::var_os(watch::CHILD).is_some() || in_worker();
             // The test runner does its own watching.
-            let testing = matches.subcommand().is_none() && cli.direct.test;
+            let testing = matches.subcommand().is_none() && (cli.direct.test || cli.direct.bench);
             if runtime.watch.enabled() && !supervised && !testing {
                 return exit_from_result(runtime.watch.run(file, &raw_args, args), style);
             }
@@ -629,20 +638,44 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         return Ok(9);
     }
     let print_eval = direct.print_result || direct.print.is_some();
-    // Node's checks of `--test` (EnvironmentOptions::CheckOptions).
-    if direct.test {
+    // Node's checks of `--test` and `--bench` (EnvironmentOptions::CheckOptions).
+    #[cfg(feature = "node")]
+    let (bench, watches) = (direct.bench, direct.runtime.watch.enabled());
+    #[cfg(not(feature = "node"))]
+    let (bench, watches) = (false, false);
+    if direct.test || bench {
+        let runner = if bench { "--bench" } else { "--test" };
         let other = [
+            (bench && direct.test, "--test"),
             (direct.runtime.check, "--check"),
             (print_eval || direct.eval.is_some(), "--eval"),
             (direct.interactive, "--interactive"),
+            (bench && watches, "--watch"),
         ];
         if let Some((_, name)) = other.iter().find(|(given, _)| *given) {
-            eprintln!("{}: either --test or {name} can be used, not both", std::env::args().next().unwrap_or_default());
+            eprintln!("{}: either {runner} or {name} can be used, not both", std::env::args().next().unwrap_or_default());
+            return Ok(9);
+        }
+    }
+    #[cfg(feature = "node")]
+    {
+        let refused = if bench && direct.runtime.bench.bench_samples == Some(0) {
+            Some("--bench-samples must be greater than 0")
+        } else if direct.runtime.flags.experimental_bench.is_none() && (bench || !direct.runtime.bench.values().is_empty()) {
+            Some("--experimental-bench is required to use --bench or related options")
+        } else {
+            None
+        };
+        if let Some(message) = refused {
+            eprintln!("{}: {message}", std::env::args().next().unwrap_or_default());
             return Ok(9);
         }
     }
     // A worker of a test file runs its own script.
     let test = cfg!(feature = "node") && direct.test && !in_worker();
+    let bench = bench && !in_worker();
+    // Vela's library finds the files to run.
+    let runner = test || bench;
     let eval_code = direct.print.or(direct.eval);
     // Not for the worker of `module.register`'s hooks, which runs Vela's own, nor a web worker,
     // whose `type` says it.
@@ -669,7 +702,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     }
     // A `Worker` with `eval` or a `data:` URL has code, not a file.
     let worker_code = worker_code();
-    let mut entry_file = if eval_code.is_none() && !test && worker_code.is_none() {
+    let mut entry_file = if eval_code.is_none() && !runner && worker_code.is_none() {
         script_args.next().map(PathBuf::from)
     } else {
         None
@@ -700,7 +733,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     let stand_in = entry_file.take_if(|file| file.as_os_str() == "-" || file.as_os_str().is_empty());
     let dash = stand_in.as_ref().is_some_and(|file| !file.as_os_str().is_empty());
     let from_stdin = eval_code.is_none()
-        && !test
+        && !runner
         && !direct.interactive
         && (dash || (entry_file.is_none() && !std::io::IsTerminal::is_terminal(&std::io::stdin())));
     let (eval_code, entry_file) = if from_stdin {
@@ -731,6 +764,9 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
             if direct.runtime.watch.enabled() {
                 flags.extend(["--watch".into(), "true".into()]);
             }
+        }
+        if bench {
+            flags.extend(["--bench".into(), "true".into()]);
         }
         if node_repl {
             flags.extend(["--interactive".into(), "true".into()]);
@@ -768,7 +804,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     let mut eval_source: Option<String> = None;
     #[cfg(feature = "node")]
     let eval_code = if node_repl { Some(eval_code.unwrap_or_default()) } else { eval_code };
-    let file_to_run = if test {
+    let file_to_run = if runner {
         eval_source = Some(MAIN_STUB.into());
         std::env::current_dir()
             .unwrap_or_else(|_| std::env::temp_dir())
@@ -829,7 +865,8 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     #[cfg(feature = "node")]
     let (require, import) = match direct.runtime.test.test_isolation.as_deref() {
         Some("none") if test => (Vec::new(), Vec::new()),
-        _ if test => (direct.runtime.require, Vec::new()),
+        // Each imports them for itself.
+        _ if runner => (direct.runtime.require, Vec::new()),
         // The worker of `module.register`'s hooks is not where the program runs.
         _ if told("__VELA_HOOKS_WORKER").is_some() => (direct.runtime.require, Vec::new()),
         _ => (direct.runtime.require, direct.runtime.import),

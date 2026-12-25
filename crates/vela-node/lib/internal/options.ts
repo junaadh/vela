@@ -28,6 +28,13 @@ const defaults: [name: string, value: OptionValue][] = [
   ['--allow-wasi', false],
   ['--allow-worker', false],
   ['--async-context-frame', true],
+  ['--bench', false],
+  ['--bench-isolation', 'process'],
+  ['--bench-name-pattern', ''],
+  ['--bench-reporter', []],
+  ['--bench-reporter-destination', []],
+  ['--bench-samples', 0],
+  ['--bench-warmup', 0],
   ['--build-snapshot', false],
   ['--build-snapshot-config', ''],
   ['--check', false],
@@ -56,6 +63,7 @@ const defaults: [name: string, value: OptionValue][] = [
   ['--env-file-if-exists', ''],
   ['--experimental-addon-modules', false],
   ['--experimental-async-context-frame', false],
+  ['--experimental-bench', false],
   ['--experimental-config-file', ''],
   ['--experimental-default-config-file', false],
   ['--experimental-default-type', ''],
@@ -131,6 +139,7 @@ const defaults: [name: string, value: OptionValue][] = [
   ['--no-allow-wasi', true],
   ['--no-allow-worker', true],
   ['--no-async-context-frame', false],
+  ['--no-bench', true],
   ['--no-build-snapshot', true],
   ['--no-check', true],
   ['--no-completion-bash', true],
@@ -146,6 +155,7 @@ const defaults: [name: string, value: OptionValue][] = [
   ['--no-entry-url', true],
   ['--no-experimental-addon-modules', true],
   ['--no-experimental-async-context-frame', true],
+  ['--no-experimental-bench', true],
   ['--no-experimental-default-config-file', true],
   ['--no-experimental-detect-module', false],
   ['--no-experimental-eventsource', true],
@@ -342,6 +352,8 @@ const defaults: [name: string, value: OptionValue][] = [
   ['[has_env_file_string]', false],
   ['--vela-eval-name', ''],
   ['--vela-eval-script', false],
+  ['[has_bench_samples]', false],
+  ['[has_bench_warmup]', false],
   ['[has_eval_string]', true],
   ['[has_test_random_seed]', false],
   ['[ssl_openssl_cert_store]', false],
@@ -366,6 +378,8 @@ function getCLIOptionsFromBinding(): Map<string, OptionValue> {
     } else if (typeof current === 'number' || name === '--stack-trace-limit' || name === '--max-http-header-size') {
       options.set(name, Number(value));
       if (name === '--test-random-seed') options.set('[has_test_random_seed]', true);
+      if (name === '--bench-samples') options.set('[has_bench_samples]', true);
+      if (name === '--bench-warmup') options.set('[has_bench_warmup]', true);
     } else {
       options.set(name, value === 'true');
       options.set('--no-' + name.slice(2), value !== 'true');
@@ -417,6 +431,22 @@ function getOptionsAsFlagsFromBinding(): string[] {
   return flags;
 }
 
+const shortOptions = new SafeMap<string, string>([
+  ['--loader', '--experimental-loader'],
+  ['-C', '--conditions'],
+  ['-r', '--require'],
+]);
+
+/** Whether option `name`, one of Node's own, takes a value. */
+function optionNeedsValue(name: string): boolean {
+  const options = getCLIOptionsFromBinding();
+  let value = options.get(shortOptions.get(name) ?? name);
+  if (value === undefined && StringPrototypeStartsWith(name, '--no-')) {
+    value = options.get(`--${StringPrototypeSlice(name, 5)}`);
+  }
+  return value !== undefined && typeof value !== 'boolean';
+}
+
 /** Node's `getEmbedderOptions`: what the embedder (Vela) set: Node's own defaults. */
 const embedderOptions = ObjectFreeze({
   __proto__: null,
@@ -451,9 +481,11 @@ export default {
   getOptionsAsFlagsFromBinding,
   getAllowUnauthorized,
   getEmbedderOptions,
+  optionNeedsValue,
   refreshOptions,
 };
 export {
+  optionNeedsValue,
   getOptionValue,
   getOptionsAsFlagsFromBinding,
   getAllowUnauthorized,

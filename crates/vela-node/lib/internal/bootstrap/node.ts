@@ -1520,9 +1520,10 @@ function startMain(): void {
   }
   // `-e`, `-p` and stdin: the stub entry runs this after `--require` preloads, as Node
   // runs `eval_string` after those preloads. The REPL, when `-i` started one, is already up.
-  // So does `--test`, whose files are the test runner's.
+  // So do `--test` and `--bench`, whose files are their runner's.
   const testing = getOptionValue('--test') === true;
-  if (testing || getOptionValue('--vela-eval-script') === true) {
+  const benching = getOptionValue('--bench') === true;
+  if (testing || benching || getOptionValue('--vela-eval-script') === true) {
     ObjectDefineProperty(globalThis, '__velaRunMain', {
       __proto__: null,
       configurable: true,
@@ -1532,6 +1533,8 @@ function startMain(): void {
         Reflect.deleteProperty(globalThis, '__velaRunMain');
         if (testing) {
           require('node:internal/main/test_runner');
+        } else if (benching) {
+          require('node:internal/main/bench_runner');
         } else if (told.__VELA_HOOKS_WORKER !== undefined) {
           const { workerData, parentPort } = require('node:internal/worker') as typeof import('node:internal/worker');
           const { setupModuleWorker } = require('node:internal/modules/esm/worker') as typeof import('node:internal/modules/esm/worker');
