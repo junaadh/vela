@@ -64,11 +64,20 @@ class FinalizationRegistry<T> {
     const cells = registry[registryCells];
     const at = __vela_native("registryAdd", cells, target, holdings, token);
     if (token === undefined) return;
+    // Most tokens have one place, kept as it is; one with more has a collection of them.
     const tokens = registry[registryTokens];
-    let places = __vela_native("collectionGet", tokens, token) as Store | undefined;
-    if (places === undefined) {
+    const known = __vela_native("collectionGet", tokens, token) as Store | number | undefined;
+    if (known === undefined || (typeof known === "number" && !__vela_native("registryHas", cells, known, token))) {
+      __vela_native("collectionSet", tokens, token, at);
+      return;
+    }
+    let places: Store;
+    if (typeof known === "number") {
       places = __vela_native("collectionNew", 1);
+      __vela_native("collectionSet", places, known, known);
       __vela_native("collectionSet", tokens, token, places);
+    } else {
+      places = known;
     }
     const count: number = __vela_native("collectionSize", places);
     if (count >= 16 && (count & (count - 1)) === 0) {
@@ -86,9 +95,10 @@ class FinalizationRegistry<T> {
       throw new TypeError(unregisterText(token));
     }
     const tokens = registry[registryTokens];
-    const places = __vela_native("collectionGet", tokens, token) as Store | undefined;
+    const places = __vela_native("collectionGet", tokens, token) as Store | number | undefined;
     if (places === undefined) return false;
     __vela_native("collectionDelete", tokens, token);
+    if (typeof places === "number") return __vela_native("registryRemove", registry[registryCells], places, token);
     let found = false;
     eachEntry(places, (entry) => {
       if (__vela_native("registryRemove", registry[registryCells], places[entry] as number, token)) found = true;

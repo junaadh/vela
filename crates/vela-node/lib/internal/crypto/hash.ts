@@ -54,6 +54,8 @@ function normalizeAlgorithm(name: string): string {
 }
 
 function isXof(algorithm: string): boolean {
+  // Vela: every hash asks this, and few names are as long as these.
+  if (algorithm.length < 8 || algorithm.length > 9) return false;
   const normalized = normalizeAlgorithm(algorithm);
   return normalized === 'shake128' || normalized === 'shake256';
 }
