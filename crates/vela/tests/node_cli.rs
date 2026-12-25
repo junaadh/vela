@@ -2782,3 +2782,25 @@ fn parameters_have_a_scope_of_their_own() {
 fn async_scopes_nest_and_end_as_in_node() {
     fixture_agrees("async_scopes", include_str!("fixtures/async_scopes.txt"));
 }
+
+/// Other threads read the certificates once `node:tls` is loaded: which ones, as Node says with
+/// `NODE_DEBUG_NATIVE=crypto`; one the program itself may not read; and a file that is not there.
+#[test]
+fn certificates_are_loaded_by_other_threads() {
+    let cert = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/module_symbols.cjs");
+    let run = |args: &[&str], extra: &str, code: &str| {
+        let output = vela().args(args).args(["-e", code]).env("NODE_EXTRA_CA_CERTS", extra).env("NODE_DEBUG_NATIVE", "http2, crypto").output().unwrap();
+        assert!(output.status.success());
+        let mut lines: Vec<String> = String::from_utf8(output.stderr).unwrap().lines().map(str::to_owned).collect();
+        lines.sort();
+        (String::from_utf8(output.stdout).unwrap(), lines)
+    };
+    let started = |what: &str| format!("Started loading {what} root certificates off-thread");
+    let ask = "const tls = require('tls'); for (const type of ['bundled', 'extra', 'system']) tls.getCACertificates(type); console.log(tls.getCACertificates('extra').length)";
+    assert_eq!(run(&[], cert, ask), ("0\n".into(), vec![started("bundled"), started("extra")]));
+    assert_eq!(run(&["--use-system-ca"], cert, ask), ("0\n".into(), vec![started("bundled"), started("extra"), started("system")]));
+    assert_eq!(run(&["--use-openssl-ca"], cert, ask), ("0\n".into(), vec![]));
+    assert_eq!(run(&["--permission"], cert, ask), ("0\n".into(), vec![started("bundled"), started("extra")]));
+    let missing = "Warning: Ignoring extra certs from `/no/such`, load failed: error:80000002:system library::No such file or directory";
+    assert_eq!(run(&[], "/no/such", ask), ("0\n".into(), vec![started("bundled"), started("extra"), missing.into()]));
+}

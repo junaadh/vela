@@ -974,7 +974,12 @@ declare module 'vela:node/tls' {
   export function freeContext(id: number): void;
   export function isRevocationList(pem: string): boolean;
   export function parsePfx(data: Uint8Array, passphrase: string): [boolean, string, string, string, string, string];
-  export function rootCertificates(): string[];
+  /** Has other threads read the certificates that the next three give. */
+  export function startLoadingCertificates(extraPath: string, system: boolean, debug: boolean): void;
+  export function bundledCertificates(): string[];
+  export function systemCertificates(): string[];
+  /** The text of the file, or none, which it says on stderr. */
+  export function extraCertificates(path: string): string;
   /** The number of a new session, or 0 and why there is none. */
   export function openClient(
     context: number,

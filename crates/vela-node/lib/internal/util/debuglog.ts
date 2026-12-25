@@ -18,6 +18,7 @@ const {
   StringPrototypeSplit,
   StringPrototypeToLowerCase,
   StringPrototypeToUpperCase,
+  StringPrototypeTrim,
 } = primordials;
 import { inspect, format, formatWithOptions } from 'node:internal/util/inspect';
 import {
@@ -53,6 +54,15 @@ export type DebugLoggerCallback = (debug: DebugImpl) => void;
 let debugImpls: Record<string, DebugImpl>;
 let testEnabled: (str: string) => boolean;
 
+
+/** Whether Node's C++ would write what it does about `category`: `NODE_DEBUG_NATIVE` names it. */
+function isNativeDebug(category: string): boolean {
+  const names = StringPrototypeSplit(StringPrototypeToLowerCase(process.env.NODE_DEBUG_NATIVE ?? ''), ',');
+  for (let i = 0; i < names.length; i++) {
+    if (StringPrototypeTrim(names[i]) === category) return true;
+  }
+  return false;
+}
 
 // `debugEnv` is initial value of process.env.NODE_DEBUG
 function initializeDebugEnv(debugEnv: string | undefined): void {
@@ -373,6 +383,7 @@ function timeLog(
 export {
   debuglog,
   initializeDebugEnv,
+  isNativeDebug,
   kNone,
   kSkipLog,
   kSkipTrace,

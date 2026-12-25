@@ -35,7 +35,7 @@ import {
 } from 'node:internal/validators';
 import type { X509Certificate } from 'node:internal/crypto/x509';
 import { checkServerIdentity, convertALPNProtocols } from 'node:internal/tls/identity';
-import { getCACertificates, rootCertificates, setDefaultCACertificates } from 'node:internal/tls/ca';
+import { getCACertificates, setDefaultCACertificates } from 'node:internal/tls/ca';
 import { SecureContext, SecureContextClass, bindTls, createSecureContext } from 'node:internal/tls/common';
 import { NativeSecureContext } from 'node:internal/tls/native-context';
 import { Pipe, constants as PipeConstants } from 'vela:node/pipe_wrap';
@@ -1893,6 +1893,10 @@ function getCiphers(): string[] {
 function getCertificateCompressionAlgorithms(): string[] {
   return [];
 }
+
+// A program can import it by name, so its value is needed now. Read here and not before, to leave
+// the thread that loads it its time.
+const rootCertificates = getCACertificates('bundled');
 
 const tls = {
   CLIENT_RENEG_LIMIT,

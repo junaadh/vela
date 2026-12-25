@@ -7,6 +7,7 @@ use crate::crypto_x509::{
 };
 use crate::handles::Handles;
 use crate::tls_errors::SslError;
+use crate::tls_roots;
 use crate::tls_session::{ClientSessions, Event, Hello, Keylog, Resumable, ServerSessions, Session, Ticket, tell_local, tell_ocsp, tell_sealed};
 use crate::tls_verify::TrustStore;
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
@@ -29,7 +30,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::BufReader;
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use vela_host::{Registry, Typed};
 use vela_vm::{Cx, Throw, TypedArray};
 
@@ -789,41 +790,6 @@ fn find_session(id: &[u8]) -> Option<Resumable> {
     })
 }
 
-fn load_system_root_pems() -> Vec<String> {
-    let candidates = [
-        "/etc/ssl/cert.pem",
-        "/etc/ssl/certs/ca-certificates.crt",
-        "/etc/pki/tls/certs/ca-bundle.crt",
-    ];
-    for path in candidates {
-        if let Ok(content) = std::fs::read_to_string(path) {
-            let mut certs = Vec::new();
-            let mut cur = String::new();
-            let mut in_cert = false;
-            for line in content.lines() {
-                if line.starts_with("-----BEGIN CERTIFICATE-----") {
-                    in_cert = true;
-                    cur.clear();
-                    cur.push_str(line);
-                    cur.push('\n');
-                } else if in_cert {
-                    cur.push_str(line);
-                    cur.push('\n');
-                    if line.starts_with("-----END CERTIFICATE-----") {
-                        certs.push(cur.trim_end().to_string());
-                        cur.clear();
-                        in_cert = false;
-                    }
-                }
-            }
-            if !certs.is_empty() {
-                return certs;
-            }
-        }
-    }
-    Vec::new()
-}
-
 fn with_session<R: Default>(id: f64, f: impl FnOnce(&mut Session) -> R) -> R {
     SESSIONS.with_borrow_mut(|sessions| sessions.get(id as u32).map(f)).unwrap_or_default()
 }
@@ -965,10 +931,14 @@ pub(crate) fn install(registry: &mut Registry) {
             )
         })
         .and_then(|module| {
-            module.function("rootCertificates", |_: &mut Cx| -> Vec<String> {
-                static ROOTS: OnceLock<Vec<String>> = OnceLock::new();
-                ROOTS.get_or_init(load_system_root_pems).clone()
+            module.function("startLoadingCertificates", |_: &mut Cx, extra: String, system: bool, debug: bool| {
+                tls_roots::start(extra, system, debug);
             })
+        })
+        .and_then(|module| module.function("bundledCertificates", |_: &mut Cx| tls_roots::bundled()))
+        .and_then(|module| module.function("systemCertificates", |_: &mut Cx| tls_roots::system()))
+        .and_then(|module| {
+            module.function("extraCertificates", |_: &mut Cx, path: String| tls_roots::extra(&path))
         })
         // Sessions.
         .and_then(|module| {

@@ -3094,6 +3094,8 @@ test/parallel/test-tls-no-cert-required.js
 test/parallel/test-tls-no-rsa-key.js
 test/parallel/test-tls-no-sslv23.js
 test/parallel/test-tls-off-thread-cert-loading-disabled.js
+test/parallel/test-tls-off-thread-cert-loading-system.js
+test/parallel/test-tls-off-thread-cert-loading.js
 test/parallel/test-tls-on-empty-socket.js
 test/parallel/test-tls-onread-static-buffer.js
 test/parallel/test-tls-options-boolean-check.js

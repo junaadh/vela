@@ -17,6 +17,7 @@ import { now } from 'node:internal/perf/utils';
 import { UV_ECANCELED, UV_EOF, UV_EPIPE } from 'node:internal/uv';
 import { addHostClass } from 'node:internal/uncloneable';
 import { constants, nameForErrorCode, nghttp2ErrorString } from 'vela:node/http2_constants';
+import { isNativeDebug } from 'node:internal/util/debuglog';
 import { JSStream } from 'vela:node/js_stream';
 import * as host from 'vela:node/nghttp2';
 import { StreamBase, WriteWrap, type ShutdownWrap, type StreamHandle } from 'vela:node/stream_wrap';
@@ -28,7 +29,6 @@ const {
   ArrayPrototypeSplice,
   Float64Array,
   ReflectApply,
-  RegExpPrototypeExec,
   SafeMap,
   Uint32Array,
   Uint8Array,
@@ -151,7 +151,7 @@ function setCallbackFunctions(
 }
 
 /** `NODE_DEBUG_NATIVE=http2`: what Node's C++ prints, except for what is said about each frame. */
-const isDebug = RegExpPrototypeExec(/(?:^|,)\s*http2\s*(?:,|$)/i, process.env.NODE_DEBUG_NATIVE ?? '') !== null;
+const isDebug = isNativeDebug('http2');
 
 function debug(about: Connection | StreamRecord, message: string): void {
   process._rawDebug(`${about.debugName} ${message}`);

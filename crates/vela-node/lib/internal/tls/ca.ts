@@ -3,27 +3,27 @@
 // with the store of `crypto_context.cc`.
 
 import { Buffer } from 'node:buffer';
-import { readFileSync } from 'node:fs';
 import { codes } from 'node:internal/errors';
 import { getOptionValue } from 'node:internal/options';
-import { getSystemErrorMessage } from 'node:internal/util';
+import { isNativeDebug } from 'node:internal/util/debuglog';
 import { validateArray, validateString } from 'node:internal/validators';
 import { isArrayBufferView } from 'node:internal/util/types';
 import { X509Certificate } from 'node:internal/crypto/x509';
-import { rootCertificates as hostRootCertificates } from 'vela:node/tls';
+import {
+  bundledCertificates,
+  extraCertificates,
+  startLoadingCertificates,
+  systemCertificates,
+} from 'vela:node/tls';
 
 const {
   ArrayPrototypeJoin,
   ArrayPrototypePush,
   Error,
-  NumberPrototypeToString,
   ObjectFreeze,
   RegExpPrototypeExec,
   SafeSet,
   StringPrototypeSplit,
-  StringPrototypePadStart,
-  StringPrototypeSlice,
-  StringPrototypeToUpperCase,
   StringPrototypeTrimEnd,
 } = primordials;
 
@@ -33,7 +33,12 @@ const {
   ERR_INVALID_ARG_VALUE,
 } = codes;
 
-const rootCertificates: readonly string[] = ObjectFreeze(hostRootCertificates());
+const extraPath = process.env.NODE_EXTRA_CA_CERTS ?? '';
+
+// As early as possible, so that they are there by the time of the first connection.
+if (!getOptionValue('--use-openssl-ca')) {
+  startLoadingCertificates(extraPath, getOptionValue('--use-system-ca') === true, isNativeDebug('crypto'));
+}
 
 // Passed to the TLS host when setDefaultCACertificates([]) replaced the roots.
 // An empty ca string still means "use the built-in roots".
@@ -83,13 +88,13 @@ function pemCertificates(text: string): string[] {
 
 let bundledCACertificates: readonly string[] | undefined;
 function cacheBundledCACertificates(): readonly string[] {
-  bundledCACertificates ??= rootCertificates;
+  bundledCACertificates ??= ObjectFreeze(bundledCertificates());
   return bundledCACertificates;
 }
 
 let systemCACertificates: readonly string[] | undefined;
 function cacheSystemCACertificates(): readonly string[] {
-  systemCACertificates ??= ObjectFreeze(hostRootCertificates());
+  systemCACertificates ??= ObjectFreeze(systemCertificates());
   return systemCACertificates;
 }
 
@@ -98,22 +103,7 @@ function cacheExtraCACertificates(): readonly string[] {
   if (extraCACertificates !== undefined) {
     return extraCACertificates;
   }
-  const path = process.env.NODE_EXTRA_CA_CERTS;
-  if (path === undefined || path === '') {
-    extraCACertificates = ObjectFreeze([]);
-    return extraCACertificates;
-  }
-  let text = '';
-  try {
-    text = readFileSync(path, 'utf8');
-  } catch (error) {
-    const { errno, code } = error as { errno?: number; code?: string };
-    const number = `80${StringPrototypePadStart(NumberPrototypeToString(-(errno ?? 0), 16), 6, '0')}`;
-    const reason = getSystemErrorMessage(errno ?? 0) ?? String(code);
-    process._rawDebug(`Warning: Ignoring extra certs from \`${path}\`, load failed: ` +
-      `error:${number}:system library::${StringPrototypeToUpperCase(reason[0])}${StringPrototypeSlice(reason, 1)}`);
-  }
-  extraCACertificates = ObjectFreeze(pemCertificates(text));
+  extraCACertificates = ObjectFreeze(extraPath === '' ? [] : pemCertificates(extraCertificates(extraPath)));
   return extraCACertificates;
 }
 
@@ -223,4 +213,4 @@ function defaultCaPem(): string {
   return certs.join('\n');
 }
 
-export { BUNDLED_CA_STORE, EMPTY_CA_STORE, cacheDefaultCACertificates, defaultCaPem, getCACertificates, pemCertificates, rootCertificates, setDefaultCACertificates };
+export { BUNDLED_CA_STORE, EMPTY_CA_STORE, cacheDefaultCACertificates, defaultCaPem, getCACertificates, pemCertificates, setDefaultCACertificates };
