@@ -1,0 +1,70 @@
+Error Unserializable host object: SecretKeyObject [KeyObject] {}
+Error Unserializable host object: CryptoKey {
+  type: 'secret',
+  extractable: true,
+  algorithm: { name: 'AES-CBC', length: 128 },
+  usages: [ 'encrypt', 'decrypt' ]
+}
+DataCloneError Object that needs transfer was found in message but not listed in transferList
+DataCloneError Object that needs transfer was found in message but not listed in transferList
+hmac true
+rsa true
+ec true
+equal true true true
+worker [
+  [ 'SecretKeyObject', 'secret', undefined, undefined, 16 ],
+  [
+    'PublicKeyObject',
+    'public',
+    'ec',
+    { namedCurve: 'prime256v1' },
+    undefined
+  ],
+  [
+    'PrivateKeyObject',
+    'private',
+    'ec',
+    { namedCurve: 'prime256v1' },
+    undefined
+  ],
+  [
+    'CryptoKey',
+    'secret',
+    true,
+    { name: 'AES-CBC', length: 128 },
+    [ 'encrypt', 'decrypt' ]
+  ],
+  [
+    'CryptoKey',
+    'private',
+    true,
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    [ 'sign' ]
+  ],
+  'pair',
+  'pair',
+  [ 'Array', undefined, undefined, undefined, undefined ]
+]
+same secret true true
+[
+  'CryptoKey',
+  'secret',
+  true,
+  { name: 'HMAC', length: 512, hash: { name: 'SHA-256' } },
+  [ 'sign', 'verify' ]
+] [
+  'CryptoKey',
+  'secret',
+  true,
+  { name: 'AES-CBC', length: 128 },
+  [ 'encrypt', 'decrypt' ]
+] [
+  'CryptoKey',
+  'secret',
+  false,
+  { name: 'AES-GCM', length: 256 },
+  [ 'encrypt' ]
+]
+InvalidAccessError key is not extractable
+exit 0
+verified true true

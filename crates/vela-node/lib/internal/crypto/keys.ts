@@ -106,13 +106,19 @@ export class KeyObject {
 
   // The structured clone of a key: its own copy of all it holds.
   [messaging_copy_symbol](): KeyObject | undefined {
-    if (!(#handle in this)) return undefined;
-    const { type, data, spki, kind, pss, explicit } = this.#handle;
-    const copy = new Uint8Array(data);
-    const handle = new KeyObjectHandle(type, copy, type === 'public' ? copy : spki && new Uint8Array(spki), kind, pss, explicit);
-    if (type === 'secret') return new SecretKeyObject(handle);
-    return type === 'public' ? new PublicKeyObject(handle) : new PrivateKeyObject(handle);
+    return #handle in this ? keyObjectOf(this.#handle) : undefined;
   }
+}
+
+/** What a `KeyObjectHandle` holds, which a message to a worker has as a plain object. */
+export type KeyParts = Pick<KeyObjectHandle, 'type' | 'data' | 'spki' | 'kind' | 'pss' | 'explicit'>;
+
+/** A key with its own copy of `parts`. */
+export function keyObjectOf({ type, data, spki, kind, pss, explicit }: KeyParts): KeyObject {
+  const copy = new Uint8Array(data);
+  const handle = new KeyObjectHandle(type, copy, type === 'public' ? copy : spki && new Uint8Array(spki), kind, pss, explicit);
+  if (type === 'secret') return new SecretKeyObject(handle);
+  return type === 'public' ? new PublicKeyObject(handle) : new PrivateKeyObject(handle);
 }
 
 ObjectDefineProperty(KeyObject.prototype, SymbolToStringTag, {

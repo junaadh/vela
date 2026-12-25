@@ -2024,3 +2024,10 @@ fn a_worker_leaves_no_files() {
     assert!(left().is_empty(), "{:?}", left());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Keys in messages to and from a worker and in its `workerData`, and what cannot be sent.
+/// The expected output is Node's.
+#[test]
+fn keys_reach_a_worker() {
+    fixture_agrees("worker_keys", include_str!("fixtures/worker_keys.txt"));
+}

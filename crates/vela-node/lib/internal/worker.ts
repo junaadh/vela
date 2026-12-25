@@ -38,7 +38,11 @@ import {
   type NativeResource,
 } from 'node:internal/async_hooks';
 import { setImmediate } from 'node:timers';
-import { DOMException, isDOMException } from 'node:internal/per_context/domexception';
+import {
+  createKey, isCryptoKey, keyAlgorithm, keyExtractable, keyType, keyUsages, rawKey,
+} from 'node:internal/crypto/cryptokey';
+import type { KeyParts } from 'node:internal/crypto/keys';
+import { DOMException, isDOMException, messaging_transfer_symbol } from 'node:internal/per_context/domexception';
 import { Deserializer, kIsHostObject, kReceiveShared, Serializer } from 'node:internal/serdes';
 import { receiveShared, sendShared } from 'node:internal/atomics';
 import { internalEventLoopUtilization, type EventLoopUtilization } from 'node:internal/perf/event_loop_utilization';
@@ -49,6 +53,8 @@ import { adjustKeepAlive, endWith, pid, processCpuUsage, shareLoop, unwatchLoop,
 
 const {
   ArrayBufferIsView,
+  ArrayIsArray,
+  ArrayPrototypeIncludes,
   ArrayPrototypeMap,
   ArrayPrototypePush,
   ArrayPrototypeUnshift,
@@ -89,14 +95,50 @@ export const isInternalThread = false;
 export const threadName: string = told.__VELA_WORKER_NAME ?? '';
 export const resourceLimits: Record<string, number> = {};
 
+// Which object of Node's own a message has: before what is written of it.
+const HOST_EXCEPTION = 0;
+const HOST_KEY_OBJECT = 1;
+const HOST_CRYPTO_KEY = 2;
+
+/** Loaded with the first key in a message: most programs send none. */
+const keys = () => require('node:internal/crypto/keys') as typeof import('node:internal/crypto/keys');
+
 /** Writes messages as node_messaging.cc does. */
 class MessageSerializer extends Serializer {
+  /** What the sender lists to be moved. */
+  transferred: unknown[] = [];
   /** What `sendShared` gave for the shared buffers, which are written as their places here. */
   shared: number[] = [];
 
   override _writeHostObject(object: object): void {
-    const { name, message, stack } = object as DOMException;
-    this.writeValue([name, message, stack]);
+    if (isDOMException(object)) {
+      this.writeUint32(HOST_EXCEPTION);
+      this.writeValue([object.name, object.message, object.stack]);
+      return;
+    }
+    if (isCryptoKey(object)) {
+      this.writeUint32(HOST_CRYPTO_KEY);
+      // Its bytes are its own, not a part of a larger buffer that would go with them.
+      this.writeValue([keyType(object), keyExtractable(object), keyAlgorithm(object), keyUsages(object), rawKey(object)]);
+      return;
+    }
+    const { getKeyObjectHandle, isKeyObject, keyObjectOf } = keys();
+    if (isKeyObject(object)) {
+      this.writeUint32(HOST_KEY_OBJECT);
+      this.writeValue(getKeyObjectHandle(keyObjectOf(getKeyObjectHandle(object))));
+      return;
+    }
+    if (ArrayPrototypeIncludes(this.transferred, object)) {
+      // Vela: a worker is a process, which nothing moves to: it gets the reason instead.
+      this.writeUint32(HOST_EXCEPTION);
+      this.writeValue(['DataCloneError', 'Vela cannot transfer this object to a worker', undefined]);
+      return;
+    }
+    throw new DOMException(
+      (object as { [messaging_transfer_symbol]?: unknown })[messaging_transfer_symbol] === undefined ?
+        'Cannot clone object of unsupported type.' :
+        'Object that needs transfer was found in message but not listed in transferList',
+      'DataCloneError');
   }
 }
 MessageSerializer.prototype._getDataCloneError = (message) => new DOMException(message, 'DataCloneError');
@@ -111,6 +153,12 @@ class MessageDeserializer extends Deserializer {
   shared: number[] = [];
 
   override _readHostObject(): object {
+    const kind = this.readUint32();
+    if (kind === HOST_KEY_OBJECT) return keys().keyObjectOf(this.readValue() as KeyParts);
+    if (kind === HOST_CRYPTO_KEY) {
+      const { 0: type, 1: extractable, 2: algorithm, 3: usages, 4: raw } = this.readValue() as Parameters<typeof createKey>;
+      return createKey(type, extractable, algorithm, usages, raw);
+    }
     const { 0: name, 1: message, 2: stack } = this.readValue() as [string, string, string];
     const exception = new DOMException(message, name);
     ObjectDefineProperty(exception, 'stack', { __proto__: null, value: stack, writable: true, enumerable: false, configurable: true });
@@ -126,8 +174,10 @@ const frameHead = Buffer.alloc(FRAME_HEAD);
 
 /** `head` and a value as bytes, cloned as `postMessage` clones: the value, then for each of its shared
  * buffers the number `sendShared` gave, and how many those are. */
-const serializeMessage = (value: unknown, head: Buffer): Buffer => {
+const serializeMessage = (value: unknown, head: Buffer, transfer?: unknown): Buffer => {
   const serializer = new MessageSerializer();
+  const listed = ArrayIsArray(transfer) ? transfer : (transfer as { transfer?: unknown } | null | undefined)?.transfer;
+  if (ArrayIsArray(listed)) serializer.transferred = listed;
   serializer.writeRawBytes(head);
   serializer.writeHeader();
   serializer.writeValue(value);
@@ -147,7 +197,8 @@ const deserializeMessage = (bytes: Buffer): unknown => {
   return deserializer.readValue();
 };
 
-const messageFrame = (value: unknown): Buffer => asFrame(FRAME_MESSAGE, serializeMessage(value, frameHead));
+const messageFrame = (value: unknown, transfer?: unknown): Buffer =>
+  asFrame(FRAME_MESSAGE, serializeMessage(value, frameHead, transfer));
 
 /** What the parent gave this worker: `workerData` (0) or the environment data (1). */
 const takeGiven = (which: number): unknown => {
@@ -345,7 +396,7 @@ export class Worker extends EventEmitter {
     }
     this.#name = name;
     this.#resource = newNativeResource({ hasRef: () => this.#refed }, 'WORKER');
-    const data = opts.workerData === undefined ? undefined : serializeMessage(opts.workerData, noHead);
+    const data = opts.workerData === undefined ? undefined : serializeMessage(opts.workerData, noHead, opts.transferList);
     this.threadId = nextThreadId++;
 
     childEnv.__VELA_CHANNEL_FD = '3';
@@ -522,9 +573,9 @@ export class Worker extends EventEmitter {
     return PromiseResolve(prev ? { user: user - prev.user, system: system - prev.system } : { user, system });
   }
 
-  postMessage(value: unknown): void {
+  postMessage(value: unknown, transfer?: unknown): void {
     if (this.#exited || this.#channel === null) return;
-    this.#channel.write(messageFrame(value));
+    this.#channel.write(messageFrame(value, transfer));
   }
 
   terminate(): Promise<number | undefined> {

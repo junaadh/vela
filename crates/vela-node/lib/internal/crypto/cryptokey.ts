@@ -5,6 +5,7 @@ import { customInspectSymbol, defineToStringTag, makeEnumerable } from 'node:int
 import { inspect } from 'node:util';
 import { codes } from 'node:internal/errors';
 import { messaging_copy_symbol } from 'node:internal/per_context/domexception';
+import { addHostClass } from 'node:internal/uncloneable';
 
 const {
   ArrayPrototypeIncludes,
@@ -146,4 +147,6 @@ export function isCryptoKey(value: unknown): value is CryptoKey {
 }
 
 defineToStringTag(CryptoKey, 'CryptoKey');
+// `v8.serialize` refuses one, rather than write it as a plain object.
+addHostClass(CryptoKey);
 makeEnumerable(CryptoKey.prototype, ['type', 'extractable', 'algorithm', 'usages']);
