@@ -179,6 +179,12 @@ interface ErrorConstructor {
 // Node's `internalBinding`, for the bindings the prelude gives (see its bindings.ts);
 // Node's typings give their types.
 interface VelaInternalBindings {
+  builtins: {
+    /** `process.moduleLoadList`. */
+    readonly moduleLoadList: string[];
+    /** Adds a built-in module to it: the last thing each does (build.rs). */
+    loaded(id: string): void;
+  };
   types: import('./internalBinding/types').TypesBinding;
   util: import('./internalBinding/util').UtilBinding;
   timers: {

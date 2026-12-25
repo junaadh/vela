@@ -78,15 +78,18 @@ fn main() {
         println!("cargo:rerun-if-changed={}", path.display());
         let name = named(&path);
         let mut text = std::fs::read_to_string(&path).unwrap();
-        if name == "node:internal/bootstrap/node" {
-            text = format!("{text}\n{lookup}");
-        }
+        // What a module does last: the bootstrap starts the program, others are listed as loaded
+        // (Node's `compileForInternalLoader`).
+        let last = if name == "node:internal/bootstrap/node" {
+            lookup.clone()
+        } else if let Some(id) = name.strip_prefix("node:") {
+            format!("internalBinding('builtins').loaded('{id}');\n")
+        } else {
+            String::new()
+        };
+        text = format!("{text}\n{last}");
         writeln!(known, "    {:?},", facts::SourceFacts::of(&text)).unwrap();
-        if name == "node:internal/bootstrap/node" {
-            writeln!(table, r#"    ("{name}", concat!(include_str!({:?}), "\n", {lookup:?})),"#, path.display().to_string()).unwrap();
-            continue;
-        }
-        writeln!(table, "    (\"{name}\", include_str!({:?})),", path.display().to_string()).unwrap();
+        writeln!(table, r#"    ("{name}", concat!(include_str!({:?}), "\n", {last:?})),"#, path.display().to_string()).unwrap();
     }
     table.push(']');
     known.push(']');

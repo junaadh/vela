@@ -132,6 +132,13 @@ ObjectDefineProperty(process, SymbolToStringTag, {
   value: 'process',
 });
 
+ObjectDefineProperty(process, 'moduleLoadList', {
+  __proto__: null,
+  value: internalBinding('builtins').moduleLoadList,
+  configurable: true,
+  enumerable: true,
+  writable: false,
+});
 defineValue('platform', platform());
 defineValue('arch', arch());
 // Node's does_own_process_state.js: the working directory, cached until `chdir`.

@@ -2868,6 +2868,12 @@ fn error_prepare_stack_trace_has_a_default() {
     file_agrees("prepare_stack_trace_default.mjs", include_str!("fixtures/prepare_stack_trace_default.txt"));
 }
 
+/// `process.moduleLoadList` names a built-in module once it ran. The expected output is Node's.
+#[test]
+fn module_load_list_names_what_ran() {
+    file_agrees("module_load_list.cjs", include_str!("fixtures/module_load_list.txt"));
+}
+
 /// The warning of `--experimental-loader`, with what to write instead.
 #[test]
 fn the_loader_flag_says_what_replaces_it() {

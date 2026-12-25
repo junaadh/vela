@@ -1,0 +1,6 @@
+true { writable: false, enumerable: true, configurable: true }
+true false false
+true false true
+true
+true
+true

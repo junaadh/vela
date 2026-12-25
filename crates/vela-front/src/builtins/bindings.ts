@@ -183,7 +183,17 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
     return result;
   };
   let bufferDirectsSet = false;
+  const moduleLoadList: string[] = [];
+  const bindingsUsed = __vela_native("createObject", null) as Record<string, boolean | undefined>;
   const bindings: Record<string, object> = {
+    builtins: {
+      /** `process.moduleLoadList`: the bindings asked for and the built-in modules that ran, in order. */
+      moduleLoadList,
+      /** What each built-in module does last (vela-node's build.rs). */
+      loaded: (id: string): void => {
+        moduleLoadList.push("NativeModule " + id);
+      },
+    },
     types: {
       // Node's binding: true for async functions and async generators.
       isAsyncFunction: (value: unknown): boolean => {
@@ -792,6 +802,10 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
     const binding = bindings[name];
     if (binding === undefined || !Object.prototype.hasOwnProperty.call(bindings, name)) {
       throw new Error("No such binding: " + name);
+    }
+    if (bindingsUsed[name] === undefined) {
+      bindingsUsed[name] = true;
+      moduleLoadList.push("Internal Binding " + name);
     }
     return binding;
   };
