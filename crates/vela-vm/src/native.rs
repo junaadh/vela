@@ -283,6 +283,7 @@ natives! {
     FRAME_PARTS = "frameParts",
     CURRENT_REALM = "currentRealm",
     SET_REALM = "setRealm",
+    RENEW_STRUCTURE = "renewStructure",
     PLAIN_SET_STORE = "plainSetStore",
     SET_ITERATION_HOLDS = "setIterationHolds",
     ARRAY_SPREADS = "arraySpreads",
@@ -451,6 +452,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             vm.set_realm(arg(0));
             Ok(Val::UNDEFINED)
         }
+        id::RENEW_STRUCTURE => heap.renew_structure(arg(0)).map(|()| Val::UNDEFINED),
         id::RANDOM => Ok(Val::num(heap.random())),
         // Of an array of numbers.
         id::MAX | id::MIN | id::HYPOT => match arg(0).unpack() {

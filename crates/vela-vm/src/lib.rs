@@ -1350,7 +1350,7 @@ pub struct Vm {
     /// The `vm` context lookups use now. `undefined` is the main realm.
     pub(crate) current_realm: Val,
     /// The realm of the running entry function, restored when a return leaves no frame.
-    run_realm: Val,
+    pub(crate) run_realm: Val,
     /// The function being entered, for the callee's `callee` instruction. Set only for
     /// functions that read it (`FuncInfo::callee`).
     callee: Val,
@@ -1451,7 +1451,7 @@ struct Interrupted {
     task_floor: usize,
     this_arg: Val,
     current_realm: Val,
-    run_realm: Val,
+    pub(crate) run_realm: Val,
     callee: Val,
     resume_mode: Val,
     fault_pc: usize,
@@ -9058,15 +9058,13 @@ impl Vm {
                     // `[site, callee, len, slots...]`
                     let list = args as usize;
                     let site = self.sites[ops[list] as usize];
-                    let mut done = None;
-                    if self.current_realm == Val::UNDEFINED {
-                        if matches!(insn, Insn::GetFree { .. }) {
-                            done = self.heap.free_ic(pool, site.atom).and_then(|ic| self.heap.own_cached(self.heap.free_names()?, ic));
-                        } else {
-                            let value = r!(ops[list + 2 + ops[list + 2] as usize]);
-                            done = self.heap.set_free(pool, site.atom, value).map(|_| value);
-                        }
-                    }
+                    let realm = self.current_realm;
+                    let done = if matches!(insn, Insn::GetFree { .. }) {
+                        self.heap.free_ic(pool, realm, site.atom).and_then(|(_, ic)| self.heap.free_cached(realm, ic))
+                    } else {
+                        let value = r!(ops[list + 2 + ops[list + 2] as usize]);
+                        self.heap.set_free(pool, realm, site.atom, value).map(|_| value)
+                    };
                     if let Some(value) = done {
                         r!(dst) = value;
                         continue;

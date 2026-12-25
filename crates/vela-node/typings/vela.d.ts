@@ -172,6 +172,16 @@ interface VelaInternalBindings {
   contextify: {
     startSigintWatchdog(): boolean;
     stopSigintWatchdog(): boolean;
+    /** `object` is the global object of a `vm` context from here on. */
+    makeContext(object: Record<string, unknown>, contextified: boolean, strings: boolean, wasm: boolean): void;
+    /** The context made with `object`, for `vela:eval` to run code in. */
+    contextScope(object: object): object | undefined;
+    /** After a script threw: its `let`s and the rest without a value never get one. */
+    abandonScript(scope: object | undefined): void;
+    /** Throws an `EvalError` where the running code may not make functions from strings. */
+    checkStrings(): void;
+    /** Whether the running code may compile WebAssembly. */
+    allowsWasm(): boolean;
   };
   errors: {
     /** V8's SetPrepareStackTraceCallback. The trace is the frames' record ids. */
@@ -217,11 +227,6 @@ interface VelaInternalBindings {
       capture: (() => unknown) | undefined,
       run: ((ctx: unknown, asyncId: number, triggerAsyncId: number, fn: () => void) => void) | undefined,
     ): void;
-    /** Restore the `vm` context a timer or immediate was scheduled in. */
-    setVmContextHooks(
-      capture: (() => unknown) | undefined,
-      run: ((ctx: unknown, fn: () => void) => void) | undefined,
-    ): void;
     /** Promise init/resolve/before/after for `async_hooks`. */
     setPromiseHooks(
       init: ((promise: object, parent?: object) => void) | undefined,
@@ -264,8 +269,6 @@ declare function internalBinding(binding: string): object;
 // Node's `global`: the global object, as bootstrap/node.js sets it.
 declare const __vela_node_version: number;
 declare const evalIntrinsic: { value: unknown };
-declare const __velaWasmCodeGenAllowed: (() => boolean) | undefined;
-declare const __velaCheckStringsCodeGen: (() => void) | undefined;
 declare var global: typeof globalThis;
 
 // Globals installed by internal/bootstrap/node. Use the port's own types
@@ -1264,7 +1267,8 @@ declare module 'vela:eval' {
   /**
    * It is stopped after `timeout` ms, or by SIGINT if `breakOnSigint`: an error whose
    * `code` says which. With `runMicrotasks` it has a microtask queue of its own, which
-   * that function runs before it returns.
+   * that function runs before it returns. `scope`: the `vm` context (`contextScope`) it
+   * runs in, else the main one.
    */
   export function evalScript(
     code: string,
@@ -1272,6 +1276,7 @@ declare module 'vela:eval' {
     timeout?: number,
     breakOnSigint?: boolean,
     runMicrotasks?: () => void,
+    scope?: object,
   ): unknown;
   /** The function Node runs a CommonJS module in, or undefined when `code` is an ES module. */
   export function compileWrapper(code: string, filename: string): import('node:internal/modules/cjs/loader').Wrapper | undefined;

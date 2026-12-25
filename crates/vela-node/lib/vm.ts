@@ -1,8 +1,8 @@
 // Ported from Node.js v26.12.1, lib/vm.js (MIT: see crates/vela-node/LICENSE).
 
+import { evalScript } from 'vela:eval';
 import { codes } from 'node:internal/errors';
 import { Parser } from 'node:internal/deps/acorn/acorn/dist/acorn';
-import { createHook } from 'node:internal/promise_hooks';
 import {
   validateArray,
   validateBoolean,
@@ -23,7 +23,6 @@ const {
   ObjectGetOwnPropertyDescriptor,
   ObjectKeys,
   PromiseResolve,
-  SafeWeakMap,
   SafeWeakSet,
   StringPrototypeTrim,
   Symbol,
@@ -39,6 +38,7 @@ const ownQueues = new SafeWeakSet<object>();
 /** Contexts made with `DONT_CONTEXTIFY`: ordinary globals, with no interceptor. */
 const uncontextified = new SafeWeakSet<object>();
 const { asyncDepth, leaveAsync, runMicrotasks } = internalBinding('vela_loop');
+const { abandonScript, contextScope, makeContext } = internalBinding('contextify');
 
 export const constants = ObjectFreeze({
   USE_MAIN_CONTEXT_DEFAULT_LOADER: Symbol('vm_dynamic_import_default_internal'),
@@ -261,96 +261,9 @@ export function createContext(
   if (options?.microtaskMode === 'afterEvaluate') ownQueues.add(contextObject);
   // The sandbox stays the object `createContext` returns. `this` inside the
   // context is a proxy, which is what Node's contextified global is.
-  if (typeof contextifyHook === 'function') contextifyHook(contextObject);
   applyCodeGeneration(contextObject, options);
   return contextObject;
 }
-
-// Captured at load. After a sandbox is active, `globalThis` names that sandbox.
-const contextifyHook = (globalThis as Record<string, unknown>).__velaContextify as
-  | ((ctx: object) => void)
-  | undefined;
-const vmEnterHook = (globalThis as Record<string, unknown>).__velaVmEnter as
-  | ((ctx: Record<string, unknown>) => void)
-  | undefined;
-const vmLeaveHook = (globalThis as Record<string, unknown>).__velaVmLeave as (() => void) | undefined;
-const currentRealmHook = (globalThis as Record<string, unknown>).__velaCurrentRealm as
-  | (() => unknown)
-  | undefined;
-
-// Promise continuations created inside a vm context must see that context again.
-// The script itself leaves the context when it returns, including when it returns
-// a promise, so the continuation re-enters from the promise hooks.
-const activeVmContexts: Record<string, unknown>[] = [];
-const promiseVmContext = new SafeWeakMap<object, Record<string, unknown>>();
-let vmPromiseHooks = false;
-
-function ensureVmPromiseHooks(): void {
-  if (vmPromiseHooks) return;
-  vmPromiseHooks = true;
-  createHook({
-    init(promise: object): void {
-      const ctx = currentRealm();
-      if (ctx !== undefined) promiseVmContext.set(promise, ctx);
-    },
-    before(promise: object): void {
-      const ctx = promiseVmContext.get(promise);
-      if (ctx !== undefined) vmEnter(ctx);
-    },
-    after(promise: object): void {
-      if (promiseVmContext.has(promise)) vmLeave();
-    },
-  });
-}
-
-function currentRealm(): Record<string, unknown> | undefined {
-  if (typeof currentRealmHook !== 'function') return undefined;
-  const ctx = currentRealmHook();
-  if (ctx === undefined || ctx === null || typeof ctx !== 'object') return undefined;
-  return ctx as Record<string, unknown>;
-}
-
-function vmEnter(ctx: Record<string, unknown>): void {
-  ensureVmPromiseHooks();
-  activeVmContexts.push(ctx);
-  if (typeof vmEnterHook === 'function') {
-    vmEnterHook(ctx);
-  }
-}
-
-function vmLeave(): void {
-  activeVmContexts.pop();
-  if (typeof vmLeaveHook === 'function') {
-    vmLeaveHook();
-  }
-}
-
-// A callback scheduled while a context is active must run in that context.
-// The test passes the outer `setTimeout` into the sandbox, so the timer itself
-// is what has to re-enter.
-// Named, as Node's `processImmediate` and `listOnTimeout` are: the REPL cuts a stack
-// at the last frame without a name, which must be the user's callback.
-internalBinding('vela_loop').setVmContextHooks(
-  () => currentRealm(),
-  function runInScheduledContext(ctx: unknown, fn: () => void): void {
-    vmEnter(ctx as Record<string, unknown>);
-    try {
-      fn();
-    } finally {
-      vmLeave();
-    }
-  },
-);
-
-const evalScriptHook = (globalThis as Record<string, unknown>).__velaEvalScript as
-  | typeof import('vela:eval').evalScript
-  | undefined;
-const setScriptStrict = (globalThis as Record<string, unknown>).__velaSetScriptStrict as
-  | ((on: boolean) => void)
-  | undefined;
-const setContextCodeGeneration = (globalThis as Record<string, unknown>).__velaSetContextCodeGeneration as
-  | ((ctx: object, strings: boolean, wasm: boolean) => void)
-  | undefined;
 
 function contextOptionsFromRun(options?: RunningScriptOptions): ContextOptions | undefined {
   if (options === undefined) return undefined;
@@ -385,9 +298,7 @@ function applyCodeGeneration(ctx: object, options?: ContextOptions): void {
       wasm = given.wasm;
     }
   }
-  if (typeof setContextCodeGeneration === 'function') {
-    setContextCodeGeneration(ctx, strings, wasm);
-  }
+  makeContext(ctx as Record<string, unknown>, !uncontextified.has(ctx), strings, wasm);
 }
 
 /** Whether `code` starts with a directive prologue that includes `"use strict"`. */
@@ -452,70 +363,6 @@ function restoreLegacyCaptures(saved: string[]): void {
     `^${sep}(.*)${sep}(.*)${sep}(.*)${sep}(.*)${sep}(.*)${sep}(.*)${sep}(.*)${sep}(.*)${sep}(.*)$`,
   );
   matcher.exec(saved.join(sep));
-}
-
-function isIdentChar(ch: string): boolean {
-  return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch === '_' || ch === '$';
-}
-
-// Node vm scripts are sloppy, so a top-level `this` is the sandbox. Vela eval is
-// strict and leaves `this` undefined. Rewrite only top-level `this`; a function's
-// own `this` stays as written.
-function rewriteTopLevelThis(code: string): string {
-  let out = '';
-  let i = 0;
-  let depth = 0;
-  while (i < code.length) {
-    const ch = code[i];
-    const next = i + 1 < code.length ? code[i + 1] : '';
-    if (ch === '/' && next === '/') {
-      const end = code.indexOf('\n', i);
-      const stop = end < 0 ? code.length : end;
-      out += code.slice(i, stop);
-      i = stop;
-      continue;
-    }
-    if (ch === '/' && next === '*') {
-      const end = code.indexOf('*/', i + 2);
-      const stop = end < 0 ? code.length : end + 2;
-      out += code.slice(i, stop);
-      i = stop;
-      continue;
-    }
-    if (ch === '\'' || ch === '"' || ch === '`') {
-      let j = i + 1;
-      while (j < code.length) {
-        if (code[j] === '\\') {
-          j += 2;
-          continue;
-        }
-        if (code[j] === ch) {
-          j += 1;
-          break;
-        }
-        j += 1;
-      }
-      out += code.slice(i, j);
-      i = j;
-      continue;
-    }
-    if (ch === '{') depth += 1;
-    if (ch === '}' && depth > 0) depth -= 1;
-    if (
-      depth === 0 &&
-      ch === 't' &&
-      code.slice(i, i + 4) === 'this' &&
-      (i === 0 || !isIdentChar(code[i - 1])) &&
-      (i + 4 === code.length || !isIdentChar(code[i + 4]))
-    ) {
-      out += 'globalThis';
-      i += 4;
-      continue;
-    }
-    out += ch;
-    i += 1;
-  }
-  return out;
 }
 
 /**
@@ -644,33 +491,15 @@ function evalInObject(
   options: RunningScriptOptions,
 ): unknown {
   const { filename, displayErrors = true, lineOffset = 0, columnOffset = 0, timeout, breakOnSigint } = options;
-  // Free names resolve through the sandbox while it is the active vm context.
-  // Eval keeps the script completion value. Top-level `this` is rewritten to
-  // `globalThis`, which the sandbox lookup returns as the context.
   if (StringPrototypeTrim(code).length === 0) return undefined;
-  if (typeof evalScriptHook !== 'function') {
-    throw new ERR_INVALID_ARG_TYPE('code', 'string', code);
-  }
-  const source = rewriteTopLevelThis(code);
-  const depth = activeVmContexts.length;
   const running = asyncDepth();
-  vmEnter(ctx);
-  if (typeof setScriptStrict === 'function') setScriptStrict(hasUseStrictDirective(code));
-  let left = false;
-  const leave = (): void => {
-    if (!left) {
-      left = true;
-      if (typeof setScriptStrict === 'function') setScriptStrict(false);
-      // More than this script's when it was stopped: no `finally` ran inside it.
-      leaveAsync(running);
-      while (activeVmContexts.length > depth) vmLeave();
-    }
-  };
+  const scope = contextScope(ctx);
   try {
-    return evalScriptHook(source, filename, timeout, breakOnSigint, ownQueues.has(ctx) ? runMicrotasks : undefined);
+    return evalScript(code, filename, timeout, breakOnSigint, ownQueues.has(ctx) ? runMicrotasks : undefined, scope);
   } catch (err) {
-    // Leave before the exception reaches the uncaught handler, which reads `process`.
-    leave();
+    abandonScript(scope);
+    // More than this script's when it was stopped: no `finally` ran inside it.
+    leaveAsync(running);
     // Node's default `displayErrors` puts `filename:line` and the source line
     // above the stack. The REPL passes `displayErrors: false` and prints the
     // stack itself, so that prefix must stay off.
@@ -698,8 +527,6 @@ function evalInObject(
       }
     }
     throw err;
-  } finally {
-    leave();
   }
 }
 
@@ -927,33 +754,17 @@ export function compileFunction(
   // `new Function` stays here so a syntax error throws from compileFunction.
   let inner: (...args: unknown[]) => unknown;
   if (merged) {
-    vmEnter(merged);
-    try {
-      inner = new Function(...paramNames, code) as (...args: unknown[]) => unknown;
-    } finally {
-      vmLeave();
-    }
+    makeContext(merged, true, true, true);
+    inner = evalScript(`(function (${paramList}) {\n${code}\n})`, '<eval>.js', undefined, false, undefined, contextScope(merged)) as (...args: unknown[]) => unknown;
   } else {
     inner = new Function(...paramNames, code) as (...args: unknown[]) => unknown;
   }
   const wrapped = function (this: unknown, ...args: unknown[]): unknown {
-    if (merged) vmEnter(merged);
-    let left = false;
-    const leave = (): void => {
-      if (merged && !left) {
-        left = true;
-        vmLeave();
-      }
-    };
     try {
       return inner.apply(this, args);
     } catch (err) {
-      // Leave before rewriting: the stack rewrite reads Error, and a sandbox hides it.
-      leave();
       if (err instanceof Error) rewriteCompiledStack(err, filename, lineOffset, columnOffset, code);
       throw err;
-    } finally {
-      leave();
     }
   };
   ObjectDefineProperty(wrapped, 'toString', {

@@ -703,7 +703,11 @@ fn compile_now(
     // Strict indirect eval code keeps every declaration to itself, as module code does.
     let kind = kind.filter(|kind| !kind.is_global_code() || !crate::has_use_strict_directive(text));
     let script = kind.is_some();
-    let shape = if wrapper { Shape::Wrapper } else if script { Shape::Script } else { Shape::Eval };
+    let shape = match kind {
+        _ if wrapper => Shape::Wrapper,
+        Some(kind) => Shape::Script(crate::desugar::Script { lexical: kind == ScriptKind::Vm }),
+        None => Shape::Eval,
+    };
     let mut source = compiler.sources.parse_as(shape, path, text.clone(), None, true)?;
     // It may link to the program's modules, and add to them. A file `require` loads that
     // imports nothing cannot: numbered on its own, its code can be kept for another run.
@@ -722,38 +726,9 @@ fn compile_now(
     if let Some(ScriptKind::Function(body_at)) = asked {
         check_function(&source, body_at)?;
     }
-    // Parsing made a classic script sloppy unless its directive prologue says otherwise.
-    source.script = script;
-    // Strict eval code has a variable environment of its own: nothing to publish.
-    let publishes = script && (kind == Some(ScriptKind::Vm) || source.sloppy);
     let text = source.text.clone();
     if repeats {
         keep_last_functions(&mut source.body);
-    }
-    // A classic script publishes its bindings after the body. The publish is a `var`
-    // declaration, so it does not replace the completion value. `void 0` is decided
-    // from the script's own last statement, before that declaration is added.
-    if publishes {
-        // Hoist before the body so `this.b` sees a function declaration, and so a
-        // `var` reads the context property that was already there. `void` keeps this
-        // from becoming the completion value.
-        let hoist = script_hoist_source(&source.body, kind.is_some_and(ScriptKind::is_global_code));
-        if !hoist.is_empty() {
-            let mut hoisted: Vec<ast::ModuleItem> = modules::synthesize(&hoist)
-                .into_iter()
-                .map(ast::ModuleItem::Stmt)
-                .collect();
-            hoisted.append(&mut source.body);
-            source.body = hoisted;
-        }
-        let publish = script_publish_source(&source.body, kind == Some(ScriptKind::Vm));
-        if !publish.is_empty() {
-            source.body.extend(
-                modules::synthesize(&publish)
-                    .into_iter()
-                    .map(ast::ModuleItem::Stmt),
-            );
-        }
     }
     // An empty script completes with `undefined`. A script that ends in a declaration
     // keeps the value before it, which the compiler already tracks.
@@ -825,52 +800,6 @@ fn compile_now(
     Ok((Evaluated { module, prelude_globals, late, file: shown, text, shares }, alone))
 }
 
-/// A `var` declaration that copies a classic script's bindings out, without changing
-/// the completion value. `var` and `function` become global properties. `let`, `const`
-/// and `class` stay lexical, visible to the next script and not as properties.
-/// Binds a classic script's `var` and function names on the context before the body.
-/// Functions are already initialized when this statement runs.
-/// `deletable`: they may be deleted, as eval code's may.
-fn script_hoist_source(body: &[ast::ModuleItem], deletable: bool) -> String {
-    let statements: Vec<&ast::Stmt> = body
-        .iter()
-        .filter_map(|item| match item {
-            ast::ModuleItem::Stmt(statement) => Some(statement),
-            ast::ModuleItem::ModuleDecl(_) => None,
-        })
-        .collect();
-    let mut vars = Vec::new();
-    var_names(statements.iter().copied(), &mut vars);
-    let mut var_names: Vec<String> = written_names(&vars);
-    var_names.sort();
-    var_names.dedup();
-    let mut functions = Vec::new();
-    for statement in &statements {
-        if let ast::Stmt::Decl(ast::Decl::Fn(declaration)) = statement {
-            functions.push(declaration.ident.sym.to_string());
-        }
-    }
-    functions.sort();
-    functions.dedup();
-    // Eval code's `let`, `const` and `class` are its own.
-    let lexicals: Vec<String> = if deletable { Vec::new() } else { lexical_names(&statements).into_iter().map(|(name, _)| name).collect() };
-    if var_names.is_empty() && functions.is_empty() && lexicals.is_empty() {
-        return String::new();
-    }
-    let list = |names: &[String]| {
-        let names: Vec<String> = names.iter().map(|name| serde_json_string(name)).collect();
-        format!("[{}]", names.join(", "))
-    };
-    let mut parts = vec![format!("__velaDeclareScript({}, {}, {}, {deletable})", list(&lexicals), list(&functions), list(&var_names))];
-    for name in &functions {
-        parts.push(format!("__velaScriptFn({}, {name}, {deletable})", serde_json_string(name)));
-    }
-    for name in &var_names {
-        parts.push(format!("{name} = __velaScriptVar({}, {deletable})", serde_json_string(name)));
-    }
-    format!("void ({});\n", parts.join(", "))
-}
-
 /// Drops the top-level functions that a later one of the same name replaces before any
 /// code runs.
 fn keep_last_functions(body: &mut Vec<ast::ModuleItem>) {
@@ -884,97 +813,6 @@ fn keep_last_functions(body: &mut Vec<ast::ModuleItem>) {
         })
         .collect();
     body.retain(|_| keep.pop().unwrap_or(true));
-}
-
-/// The names the script itself declares. The compiler's own start with `%`.
-fn written_names(vars: &[&ast::Ident]) -> Vec<String> {
-    vars.iter().filter(|name| !name.sym.starts_with('%')).map(|name| name.sym.to_string()).collect()
-}
-
-/// The names of a script's `let`, `const` and `class`, in its order, and whether each may
-/// be assigned.
-fn lexical_names(statements: &[&ast::Stmt]) -> Vec<(String, bool)> {
-    let mut lexicals = Vec::new();
-    for statement in statements {
-        match statement {
-            ast::Stmt::Decl(ast::Decl::Var(declaration)) if declaration.kind != ast::VarDeclKind::Var && !declaration.declare => {
-                let mutable = declaration.kind == ast::VarDeclKind::Let;
-                for item in &declaration.decls {
-                    if let ast::Pat::Ident(binding) = &item.name
-                        && !binding.id.sym.starts_with('%')
-                    {
-                        lexicals.push((binding.id.sym.to_string(), mutable));
-                    }
-                }
-            }
-            ast::Stmt::Decl(ast::Decl::Class(declaration)) if !declaration.declare => {
-                lexicals.push((declaration.ident.sym.to_string(), false));
-            }
-            _ => {}
-        }
-    }
-    lexicals
-}
-
-/// With `lexical`, the script's `let`, `const` and `class` too.
-fn script_publish_source(body: &[ast::ModuleItem], lexical: bool) -> String {
-    let statements: Vec<&ast::Stmt> = body
-        .iter()
-        .filter_map(|item| match item {
-            ast::ModuleItem::Stmt(statement) => Some(statement),
-            ast::ModuleItem::ModuleDecl(_) => None,
-        })
-        .collect();
-    let mut vars = Vec::new();
-    var_names(statements.iter().copied(), &mut vars);
-    let functions = statements.iter().filter_map(|statement| match statement {
-        ast::Stmt::Decl(ast::Decl::Fn(declaration)) => Some(declaration.ident.sym.to_string()),
-        _ => None,
-    });
-    let mut var_names: Vec<String> = written_names(&vars);
-    var_names.extend(functions);
-    var_names.sort();
-    var_names.dedup();
-    let mut lexicals = if lexical { lexical_names(&statements) } else { Vec::new() };
-    lexicals.sort();
-    lexicals.dedup();
-    if var_names.is_empty() && lexicals.is_empty() {
-        return String::new();
-    }
-    let object = |names: &[String]| {
-        let entries: Vec<String> = names
-            .iter()
-            .map(|name| format!("{}: {}", serde_json_string(name), name))
-            .collect();
-        format!("{{{}}}", entries.join(", "))
-    };
-    let lexical_names: Vec<String> = lexicals.iter().map(|(name, _)| name.clone()).collect();
-    let mutable = |names: &[(String, bool)]| {
-        let entries: Vec<String> = names
-            .iter()
-            .map(|(name, mutable)| format!("{}: {}", serde_json_string(name), if *mutable { "true" } else { "false" }))
-            .collect();
-        format!("{{{}}}", entries.join(", "))
-    };
-    format!(
-        "const __velaScriptPublished = __velaPublishScript({}, {}, {});\n",
-        object(&var_names),
-        object(&lexical_names),
-        mutable(&lexicals),
-    )
-}
-
-fn serde_json_string(name: &str) -> String {
-    let mut out = String::from("\"");
-    for ch in name.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            _ => out.push(ch),
-        }
-    }
-    out.push('"');
-    out
 }
 
 /// One editor line. Refresh on the next prompt so installs and edits show up.

@@ -228,6 +228,8 @@ declare function __vela_native(name: "collectionPin", store: unknown[], delta: n
 declare function __vela_native(name: "currentRealm"): unknown;
 declare function __vela_native(name: "timersRefed"): number;
 declare function __vela_native(name: "setRealm", context: unknown): void;
+/** Gives `object` a structure of its own, so that code that cached where its properties are looks again. */
+declare function __vela_native(name: "renewStructure", object: object): void;
 declare function __vela_native(name: "bufferNew", target: object, byteLength: number, shared?: boolean): object;
 declare function __vela_native(name: "bufferLength", value: unknown): number;
 declare function __vela_native(name: "bufferDetached", value: unknown): number;

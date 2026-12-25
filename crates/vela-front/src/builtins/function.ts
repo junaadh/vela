@@ -35,8 +35,7 @@ function functionOfSource(kind: string, args: unknown[], constructor: unknown, m
     params.push(stringOf(args[i]));
   }
   const body = last < 0 ? "" : stringOf(args[last]);
-  const check = globalObject.__velaCheckStringsCodeGen;
-  if (typeof check === "function") (check as () => void)();
+  checkStringsCodeGen();
   const evaluate = globalObject.__velaEvalFunction as ((kind: string, params: string, body: string) => unknown) | undefined;
   if (evaluate === undefined) {
     throw new EvalError("Code generation from strings disallowed for this context");

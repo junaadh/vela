@@ -1604,6 +1604,13 @@ fn defaults_are_named() {
     fixture_agrees("default_names", include_str!("fixtures/default_names.txt"));
 }
 
+/// What `vm` scripts declare: seen by other scripts, functions and the program as it changes,
+/// also when one script runs in several contexts. The expected output is Node's.
+#[test]
+fn scripts_share_their_names() {
+    fixture_agrees("vm_script_names", include_str!("fixtures/vm_script_names.txt"));
+}
+
 /// Arrays of rest parameters count towards a collection, and one there keeps the call.
 #[test]
 fn rest_arrays_are_collected() {

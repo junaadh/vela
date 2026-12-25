@@ -336,6 +336,17 @@ impl<'a> Cx<'a> {
         result
     }
 
+    /// Does `f` in a `vm` context, `realm` its `Scope` (`undefined`: the main realm): the
+    /// top level of code it loads runs there, and so do the functions that code makes.
+    pub fn in_realm<R>(&mut self, realm: impl Into<JsValue>, f: impl FnOnce(&mut Self) -> R) -> Result<R, Throw> {
+        let realm = self.val(realm)?;
+        let saved = (self.vm.current_realm, self.vm.run_realm);
+        (self.vm.current_realm, self.vm.run_realm) = (realm, realm);
+        let result = f(self);
+        (self.vm.current_realm, self.vm.run_realm) = saved;
+        Ok(result)
+    }
+
     /// The program can ask for a collection and see what it frees: calls no longer leave
     /// behind what earlier ones held.
     pub fn expose_collection(&mut self) {

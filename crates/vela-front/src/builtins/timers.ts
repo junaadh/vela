@@ -18,28 +18,12 @@ const timerAsyncId: unique symbol = __vela_native("newPrivateSymbol", "asyncId")
 const timerKnown: unique symbol = __vela_native("newPrivateSymbol", "hasPrimitive");
 const timerAsyncCtx: unique symbol = __vela_native("newPrivateSymbol", "asyncCtx");
 const timerTriggerId: unique symbol = __vela_native("newPrivateSymbol", "triggerId");
-const timerVmCtx: unique symbol = __vela_native("newPrivateSymbol", "vmCtx");
 
 const timerAsyncHooks: {
   capture: (() => unknown) | undefined;
   run: ((ctx: unknown, asyncId: number, triggerAsyncId: number, fn: () => void) => void) | undefined;
   handled: (() => void) | undefined;
 } = { capture: undefined, run: undefined, handled: undefined };
-
-// A timer scheduled inside a `vm` context runs its callback in that context.
-// `vm` installs the hooks; they stay off until then.
-const timerVmHooks: {
-  capture: (() => unknown) | undefined;
-  run: ((ctx: unknown, fn: () => void) => void) | undefined;
-} = { capture: undefined, run: undefined };
-
-function runInTimerVm(ctx: unknown, fn: () => void): void {
-  if (ctx !== undefined && timerVmHooks.run !== undefined) {
-    timerVmHooks.run(ctx, fn);
-  } else {
-    fn();
-  }
-}
 
 const timerResourceInit: {
   hook: ((resource: object, type: string) => number) | undefined;
@@ -127,7 +111,6 @@ class Timeout {
   declare [timerKnown]: boolean;
   declare [timerAsyncCtx]: unknown;
   declare [timerTriggerId]: number;
-  declare [timerVmCtx]: unknown;
   constructor(callback: unknown, after: number, args: unknown[] | undefined, repeat: boolean) {
     this._idleTimeout = after;
     this._idlePrev = null;
@@ -145,7 +128,6 @@ class Timeout {
     this[timerRecord] = -1;
     this[timerAsyncCtx] = timerAsyncHooks.capture !== undefined ? timerAsyncHooks.capture() : undefined;
     this[timerTriggerId] = capturedTrigger(this[timerAsyncCtx]);
-    this[timerVmCtx] = timerVmHooks.capture !== undefined ? timerVmHooks.capture() : undefined;
     scheduleTimer(this, -1);
   }
   ref(): this {
@@ -212,17 +194,14 @@ function unenrollTimer(timer: Timeout): void {
   destroyTimerResource(timer[timerAsyncId]);
 }
 
-// Calls the callback of `timer`, in the async and `vm` contexts it was made in if any.
+// Calls the callback of `timer`, in the async context it was made in if any.
 function callTimer(timer: Timeout | Immediate, callback: Callable, args: unknown[] | undefined): void {
-  const context = timer[timerVmCtx];
   const hooked = timerAsyncHooks.run;
-  if (hooked !== undefined || context !== undefined) {
-    const run = () => runInTimerVm(context, () => {
+  if (hooked !== undefined) {
+    hooked(timer[timerAsyncCtx], timer[timerAsyncId], timer[timerTriggerId], () => {
       if (args === undefined) __vela_call(callback, timer);
       else __vela_call(callback, timer, ...args);
     });
-    if (hooked !== undefined) hooked(timer[timerAsyncCtx], timer[timerAsyncId], timer[timerTriggerId], run);
-    else run();
   } else if (args === undefined) {
     __vela_call(callback, timer);
   } else {
@@ -314,7 +293,6 @@ class Immediate {
   declare [timerAsyncCtx]: unknown;
   declare [timerAsyncId]: number;
   declare [timerTriggerId]: number;
-  declare [timerVmCtx]: unknown;
   constructor(callback: unknown, args: unknown[] | undefined) {
     this._idleNext = null;
     this._idlePrev = null;
@@ -324,7 +302,6 @@ class Immediate {
     this[timerRefed] = true;
     this[timerAsyncCtx] = timerAsyncHooks.capture !== undefined ? timerAsyncHooks.capture() : undefined;
     this[timerTriggerId] = capturedTrigger(this[timerAsyncCtx]);
-    this[timerVmCtx] = timerVmHooks.capture !== undefined ? timerVmHooks.capture() : undefined;
     this[timerAsyncId] = timerResourceInit.hook !== undefined
       ? timerResourceInit.hook(this, "Immediate")
       : 0;

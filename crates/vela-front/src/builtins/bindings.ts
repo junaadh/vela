@@ -485,14 +485,6 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       uncaughtHandled: (): void => {
         if (timerAsyncHooks.handled !== undefined) timerAsyncHooks.handled();
       },
-      // `vm` restores the context a timer or immediate was scheduled in.
-      setVmContextHooks: (
-        capture: (() => unknown) | undefined,
-        run: ((ctx: unknown, fn: () => void) => void) | undefined,
-      ): void => {
-        timerVmHooks.capture = capture;
-        timerVmHooks.run = run;
-      },
       setPromiseHooks: (
         init: ((promise: object, parent?: object) => void) | undefined,
         resolve: ((promise: object) => void) | undefined,
@@ -560,6 +552,13 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
     contextify: {
       startSigintWatchdog: (): boolean => true,
       stopSigintWatchdog: (): boolean => false,
+      makeContext,
+      contextScope,
+      abandonScript,
+      /** Whether the code running now may make functions from strings: else an `EvalError`. */
+      checkStrings: checkStringsCodeGen,
+      /** Whether it may compile WebAssembly. */
+      allowsWasm: (): boolean => currentScope().wasm,
     },
   };
   for (const name of Reflect.ownKeys(bindings)) {

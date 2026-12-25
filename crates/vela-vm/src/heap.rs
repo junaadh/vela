@@ -376,9 +376,13 @@ const PLAIN_DATE: usize = 45;
 pub(crate) const STRING_OF: usize = 46;
 /// The main realm's global object.
 const GLOBAL_OBJECT: usize = 47;
-/// `undefined` until a classic script declares a `let`, `const` or `class`: those hide the
-/// global object's properties.
-const SCRIPT_LEXICALS: usize = 48;
+/// The main realm's `Scope` (builtins/global.ts), from when a classic script first declares a
+/// `let`, `const` or `class`: those hide the global object's properties.
+const MAIN_SCOPE: usize = 48;
+/// A `Scope`'s fields, by slot.
+const SCOPE_GLOBAL: u32 = 0;
+const SCOPE_LEXICALS: u32 = 1;
+const SCOPE_PENDING: u32 = 2;
 /// `Symbol.isConcatSpreadable`.
 const SPREADABLE_SYMBOL: usize = 49;
 /// The `arguments` object of a call without any.
@@ -1472,7 +1476,7 @@ impl Heap {
         self.arrays.clear();
         self.slots.clear();
         self.shapes.reset();
-        self.proxy_shape = self.shapes.lone(NO_PROTO);
+        self.proxy_shape = self.shapes.lone(NO_PROTO, true);
         self.chains.clear();
         self.shared.clear();
         self.written.clear();
@@ -2877,7 +2881,7 @@ impl Heap {
             && let V::Object(proto) = value.unpack()
         {
             self.object_root = self.shapes.root(proto);
-            self.proxy_shape = self.shapes.lone(proto);
+            self.proxy_shape = self.shapes.lone(proto, true);
         }
         Ok(())
     }
@@ -8372,33 +8376,100 @@ impl Heap {
         self.elements(pair).get(half).copied()
     }
 
-    /// The global object, while a name nothing declares can only be a property of it.
+    /// Where code of `realm` finds a name nothing declares: the object with its scripts'
+    /// `let`, `const` and `class` (`undefined` while they have none), and its global object.
     #[inline(always)]
-    pub(crate) fn free_names(&self) -> Option<Val> {
-        (self.intrinsics[SCRIPT_LEXICALS] == Val::UNDEFINED).then_some(self.intrinsics[GLOBAL_OBJECT])
+    pub(crate) fn free_names(&self, realm: Val) -> Option<(Val, Val)> {
+        let scope = if realm == Val::UNDEFINED { self.intrinsics[MAIN_SCOPE] } else { realm };
+        if scope == Val::UNDEFINED {
+            return Some((scope, self.intrinsics[GLOBAL_OBJECT]));
+        }
+        Some((self.scope_field(scope, SCOPE_LEXICALS)?, self.scope_field(scope, SCOPE_GLOBAL)?))
     }
 
-    /// The structure of `free_names()` and the attributes of its own property `atom`.
-    fn free_property(&mut self, atom: u32) -> Option<(Val, u8)> {
-        let global = self.free_names()?;
+    #[inline(always)]
+    fn scope_field(&self, scope: Val, field: u32) -> Option<Val> {
+        let rec = self.objects.get(scope.as_object()?)?;
+        self.slots.data.get((rec.start + field) as usize).copied()
+    }
+
+    /// The value `ic` finds for a name nothing declares. A context's own global object is
+    /// something else to its code (`contextGlobal` in builtins/global.ts).
+    #[inline(always)]
+    pub(crate) fn free_cached(&self, realm: Val, ic: Ic) -> Option<Val> {
+        let (lexicals, global) = self.free_names(realm)?;
+        if lexicals != Val::UNDEFINED
+            && let Some(value) = self.own_cached(lexicals, ic)
+        {
+            return Some(value);
+        }
+        self.own_cached(global, ic).filter(|value| realm == Val::UNDEFINED || *value != global)
+    }
+
+    /// Writes where `ic` finds such a name.
+    #[inline(always)]
+    pub(crate) fn set_free_cached(&mut self, realm: Val, ic: Ic, value: Val) -> Option<()> {
+        let (lexicals, global) = self.free_names(realm)?;
+        if lexicals != Val::UNDEFINED && self.set_cached(lexicals, ic, value).is_some() {
+            return Some(());
+        }
+        self.set_cached(global, ic, value)
+    }
+
+    /// The object of `realm` with name `atom` as its own property, and its attributes. A
+    /// `let` that hides a global object's property gives that object a structure of its own
+    /// (`renew_structure`), so no cache made before finds the property.
+    fn free_property(&mut self, realm: Val, atom: u32) -> Option<(Val, u8)> {
+        let (lexicals, global) = self.free_names(realm)?;
+        if lexicals != Val::UNDEFINED {
+            let shape = self.objects.get(lexicals.as_object()?)?.shape;
+            if let Some((_, flags)) = self.shapes.property(shape, atom) {
+                return Some((lexicals, flags));
+            }
+        }
+        // Declared, and without a value yet: the prelude knows what to throw.
+        let scope = if realm == Val::UNDEFINED { self.intrinsics[MAIN_SCOPE] } else { realm };
+        if let Some(pending) = self.scope_field(scope, SCOPE_PENDING).and_then(Val::as_object) {
+            let shape = self.objects.get(pending)?.shape;
+            if self.shapes.property(shape, atom).is_some() {
+                return None;
+            }
+        }
         let rec = *self.objects.get(global.as_object()?)?;
         let (_, flags) = self.shapes.property(rec.shape, atom)?;
         (!rec.is_proxy()).then_some((global, flags))
     }
 
-    /// The cache that reads the global object's own property `atom`.
-    pub(crate) fn free_ic(&mut self, pool: Pool<'_>, atom: u32) -> Option<Ic> {
-        let (global, _) = self.free_property(atom)?;
-        self.site_ic(pool, global, atom)
+    /// The object with name `atom` as its own property, and the cache that reads it.
+    pub(crate) fn free_ic(&mut self, pool: Pool<'_>, realm: Val, atom: u32) -> Option<(Val, Ic)> {
+        let (holder, _) = self.free_property(realm, atom)?;
+        Some((holder, self.site_ic(pool, holder, atom)?))
     }
 
-    /// Writes the global object's own property `atom`, unless only the prelude can.
-    pub(crate) fn set_free(&mut self, pool: Pool<'_>, atom: u32, value: Val) -> Option<Ic> {
-        let (global, flags) = self.free_property(atom)?;
+    /// Writes such a name, unless only the prelude can.
+    pub(crate) fn set_free(&mut self, pool: Pool<'_>, realm: Val, atom: u32, value: Val) -> Option<Ic> {
+        let (holder, flags) = self.free_property(realm, atom)?;
         if flags & shape::ACCESSOR != 0 || flags & shape::WRITABLE == 0 {
             return None;
         }
-        self.set(pool, global, atom, value).ok()
+        self.set(pool, holder, atom, value).ok()
+    }
+
+    /// Gives `target` a structure nothing else has: every cache that found its properties
+    /// looks them up again.
+    pub(crate) fn renew_structure(&mut self, target: Val) -> Result<(), RunError> {
+        let Some(index) = target.as_object() else { return Ok(()) };
+        let rec = self.object(index)?;
+        if rec.is_proxy() {
+            return Ok(());
+        }
+        let (proto, extensible) = (self.shapes.proto(rec.shape), self.shapes.extensible(rec.shape));
+        let mut shape = self.shapes.lone(proto, extensible);
+        for (atom, flags) in self.shapes.properties(rec.shape) {
+            shape = self.shapes.add_with(shape, atom, flags);
+        }
+        self.restructure(index, shape);
+        Ok(())
     }
 
     /// The cache that finds `target.atom` again, unless only `get` can tell.

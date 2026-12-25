@@ -2726,11 +2726,9 @@ handler! {
         let Some(&s) = cx.vm.sites.get(site as usize) else {
             fail!(RunError::Fault(Fault::SiteRange))
         };
-        if cx.vm.current_realm == Val::UNDEFINED
-            && let Some(global) = cx.vm.heap.free_names()
-            && let Some(ic) = cx.vm.heap.free_ic(cx.program.pool(), s.atom)
-        {
-            if let Some(value) = cx.vm.heap.own_cached(global, ic) {
+        let realm = cx.vm.current_realm;
+        if let Some((global, ic)) = cx.vm.heap.free_ic(cx.program.pool(), realm, s.atom) {
+            if let Some(value) = cx.vm.heap.free_cached(realm, ic) {
                 cx.vm.cache(site as usize, ic);
                 w!(dst, value);
                 next!(pc + 1)
@@ -2765,9 +2763,8 @@ handler! {
             fail!(RunError::Fault(Fault::SiteRange))
         };
         let value = r!(src);
-        if cx.vm.current_realm == Val::UNDEFINED
-            && let Some(ic) = cx.vm.heap.set_free(cx.program.pool(), s.atom, value)
-        {
+        let realm = cx.vm.current_realm;
+        if let Some(ic) = cx.vm.heap.set_free(cx.program.pool(), realm, s.atom, value) {
             cx.vm.cache(site as usize, ic);
             next!(pc + 1)
         }
@@ -4147,16 +4144,14 @@ handlers! {
         slow!(op_call_value_other)
     }
 
-    /// A name nothing declares, by the site's cache of the global object.
+    /// A name nothing declares, by the site's cache of the object that has it.
     GetFree { dst, args } => fn op_get_free(code, pc, cx) {
         check!(dst);
         let Some(&site) = cx.program.operands.get(args as usize) else { slow!(op_get_free_slow) };
         let Some(s) = cx.vm.sites.get(site as usize) else { slow!(op_get_free_slow) };
         let ic = s.ic;
-        if cx.vm.current_realm != Val::UNDEFINED {
-            slow!(op_get_free_slow)
-        }
-        let Some(value) = heap!().free_names().and_then(|global| heap!().own_cached(global, ic)) else {
+        let realm = cx.vm.current_realm;
+        let Some(value) = heap!().free_cached(realm, ic) else {
             slow!(op_get_free_slow)
         };
         w!(dst, value);
@@ -4171,11 +4166,9 @@ handlers! {
         };
         let Some(s) = cx.vm.sites.get(site as usize) else { slow!(op_set_free_slow) };
         let ic = s.ic;
-        if cx.vm.current_realm != Val::UNDEFINED {
-            slow!(op_set_free_slow)
-        }
+        let realm = cx.vm.current_realm;
         let value = r!(src);
-        if heap!().free_names().and_then(|global| heap!().set_cached(global, ic, value)).is_none() {
+        if heap!().set_free_cached(realm, ic, value).is_none() {
             slow!(op_set_free_slow)
         }
         next!(pc + 1)

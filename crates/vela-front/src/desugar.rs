@@ -31,13 +31,21 @@ pub(crate) struct Desugared {
     pub arguments: bool,
 }
 
+/// A classic script: its top-level names are the context's (see [crate::script]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Script {
+    /// So are its `let`, `const` and `class`, which eval code keeps to itself.
+    pub lexical: bool,
+}
+
 /// Rewrites every destructuring pattern in `body`, and with `iteration`, makes spread
 /// and array patterns over anything but an array go through the iterator protocol.
 pub(crate) fn patterns(
     body: &mut Vec<ast::ModuleItem>,
     iteration: bool,
     strict: bool,
-) -> Result<Desugared, (Span, &'static str)> {
+    script: Option<Script>,
+) -> Result<Desugared, (Span, std::borrow::Cow<'static, str>)> {
     let mut desugar = Desugar {
         strict,
         next: 0,
@@ -55,9 +63,14 @@ pub(crate) fn patterns(
         desugar.block_functions(&mut statements, &[], false);
         *body = statements.into_iter().map(ast::ModuleItem::Stmt).collect();
     }
+    if let Some(script) = script {
+        let mut statements: Vec<ast::Stmt> = std::mem::take(body).into_iter().filter_map(|item| item.stmt()).collect();
+        crate::script::lower(&mut statements, script.lexical)?;
+        *body = statements.into_iter().map(ast::ModuleItem::Stmt).collect();
+    }
     body.visit_mut_with(&mut desugar);
-    if let Some(error) = desugar.error {
-        return Err(error);
+    if let Some((span, message)) = desugar.error {
+        return Err((span, message.into()));
     }
     let temps = desugar.temps.pop().unwrap_or_default();
     if !temps.is_empty() {
@@ -1630,30 +1643,8 @@ fn redeclares(statements: &[ast::Stmt], names: &[String]) -> bool {
 /// functions) when `vars`, and the `let`, `const`, `class` and function declarations
 /// directly in `statements`.
 pub(crate) fn declared_names(statements: &[ast::Stmt], vars: bool) -> Vec<String> {
-    struct Vars(Vec<String>);
-    impl Visit for Vars {
-        fn visit_var_decl(&mut self, declaration: &ast::VarDecl) {
-            if declaration.kind == ast::VarDeclKind::Var {
-                for declarator in &declaration.decls {
-                    self.0.extend(crate::lint::pattern_names(&declarator.name).iter().map(|ident| ident.sym.to_string()));
-                }
-            }
-            declaration.visit_children_with(self);
-        }
-        // Sloppy block functions are function-scoped too (Annex B).
-        fn visit_fn_decl(&mut self, declaration: &ast::FnDecl) {
-            self.0.push(declaration.ident.sym.to_string());
-        }
-        fn visit_function(&mut self, _: &ast::Function) {}
-        fn visit_arrow_expr(&mut self, _: &ast::ArrowExpr) {}
-        fn visit_class(&mut self, _: &ast::Class) {}
-    }
-    let mut names = Vec::new();
-    if vars {
-        let mut finder = Vars(Vec::new());
-        statements.visit_with(&mut finder);
-        names = finder.0;
-    }
+    // Sloppy block functions are function-scoped too (Annex B).
+    let mut names = if vars { hoisted_names(statements, true) } else { Vec::new() };
     for statement in statements {
         match statement {
             ast::Stmt::Decl(ast::Decl::Var(declaration)) if declaration.kind != ast::VarDeclKind::Var => {
@@ -1667,6 +1658,36 @@ pub(crate) fn declared_names(statements: &[ast::Stmt], vars: bool) -> Vec<String
         }
     }
     names
+}
+
+/// The names `var` declares throughout `statements`, but not in nested functions, and with
+/// `functions` those of function declarations.
+pub(crate) fn hoisted_names(statements: &[ast::Stmt], functions: bool) -> Vec<String> {
+    struct Hoisted {
+        names: Vec<String>,
+        functions: bool,
+    }
+    impl Visit for Hoisted {
+        fn visit_var_decl(&mut self, declaration: &ast::VarDecl) {
+            if declaration.kind == ast::VarDeclKind::Var {
+                for declarator in &declaration.decls {
+                    self.names.extend(crate::lint::pattern_names(&declarator.name).iter().map(|ident| ident.sym.to_string()));
+                }
+            }
+            declaration.visit_children_with(self);
+        }
+        fn visit_fn_decl(&mut self, declaration: &ast::FnDecl) {
+            if self.functions {
+                self.names.push(declaration.ident.sym.to_string());
+            }
+        }
+        fn visit_function(&mut self, _: &ast::Function) {}
+        fn visit_arrow_expr(&mut self, _: &ast::ArrowExpr) {}
+        fn visit_class(&mut self, _: &ast::Class) {}
+    }
+    let mut finder = Hoisted { names: Vec::new(), functions };
+    statements.visit_with(&mut finder);
+    finder.names
 }
 
 /// Rewrites the bindings `names` of one scope where no inner binding of the same

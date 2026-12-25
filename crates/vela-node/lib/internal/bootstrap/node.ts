@@ -20,7 +20,7 @@ import { setHost as setLoaderHost } from 'node:internal/modules/cjs/loader';
 import { emitWarning, onWarning } from 'node:internal/process/warning';
 import { parseFileMode, validateInteger, validateString } from 'node:internal/validators';
 import { load as hostLoadAddon, setLibrary, version as napiVersion } from 'vela:addons';
-import { compileWrapper, evalCode as hostEvalCode, evalFunction as hostEvalFunction, evalGlobal as hostEvalGlobal, evalScript as hostEvalScript, resolveRequire as hostResolveRequire } from 'vela:eval';
+import { compileWrapper, evalCode as hostEvalCode, evalFunction as hostEvalFunction, evalGlobal as hostEvalGlobal, resolveRequire as hostResolveRequire } from 'vela:eval';
 import {
   abort as hostAbort,
   arch,
@@ -918,10 +918,7 @@ if (getOptionValue('--experimental-webstorage') !== false && getOptionValue('--n
 const { setPrepareStackTraceCallback } = internalBinding('errors');
 setPrepareStackTraceCallback(prepareStackTraceCallback);
 
-// Captured at load. A `vm` sandbox hides this hook from `globalThis`.
-const checkStringsCodeGen = (globalThis as Record<string, unknown>).__velaCheckStringsCodeGen as
-  | (() => void)
-  | undefined;
+const { checkStrings } = internalBinding('contextify');
 
 // Runtime `eval` and `Function` support backed by `vela:eval`.
 ObjectDefineProperty(globalThis, '__velaResolveImport', {
@@ -934,13 +931,6 @@ ObjectDefineProperty(globalThis, '__velaResolveImport', {
 ObjectDefineProperty(globalThis, '__velaEvalCode', {
   __proto__: null,
   value: hostEvalCode,
-  writable: true,
-  enumerable: false,
-  configurable: true,
-});
-ObjectDefineProperty(globalThis, '__velaEvalScript', {
-  __proto__: null,
-  value: hostEvalScript,
   writable: true,
   enumerable: false,
   configurable: true,
@@ -967,7 +957,7 @@ ObjectDefineProperty(globalThis, 'eval', {
       };
       return createRequire(process.cwd() + '/');
     }
-    if (typeof checkStringsCodeGen === 'function') checkStringsCodeGen();
+    checkStrings();
     // Global code, as a classic script: sloppy unless it says "use strict", its `var`s
     // and functions are the global object's, and the result is its completion value.
     return hostEvalGlobal(code);

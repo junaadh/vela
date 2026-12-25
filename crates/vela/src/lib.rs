@@ -327,11 +327,15 @@ impl Rt {
                       filename: Option<String>,
                       timeout: Option<f64>,
                       sigint: Option<bool>,
-                      checkpoint: Option<JsValue>|
+                      checkpoint: Option<JsValue>,
+                      realm: Option<JsValue>|
                       -> Result<JsValue, Throw> {
                     let file = filename.as_deref().unwrap_or(EVAL_FILE);
                     let bounds = Bounds { timeout, sigint: sigint.unwrap_or(false), checkpoint };
-                    evaluate_script(cx, &scripts.borrow(), &code, file, false, Some((ScriptKind::Vm, bounds))).map_err(syntax_error)?
+                    let realm = realm.unwrap_or_else(|| cx.undefined());
+                    cx.in_realm(realm, |cx| {
+                        evaluate_script(cx, &scripts.borrow(), &code, file, false, Some((ScriptKind::Vm, bounds))).map_err(syntax_error)
+                    })??
                 },
             )
             .expect("evalScript registers once")

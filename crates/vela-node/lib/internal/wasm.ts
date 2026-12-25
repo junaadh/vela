@@ -666,11 +666,7 @@ function instantiate(source?: unknown, imports?: unknown): Promise<Instantiated>
 }
 
 function codeGenerationAllowed(): boolean {
-  const hook: unknown = (globalThis as Record<string, unknown>).__velaWasmCodeGenAllowed;
-  if (typeof hook === 'function') return Boolean(hook());
-  // A vm sandbox hides the hook on `globalThis`. The prelude still exposes the
-  // same function as a free name, and that lookup reaches the real global.
-  return typeof __velaWasmCodeGenAllowed === 'function' ? __velaWasmCodeGenAllowed() : true;
+  return internalBinding('contextify').allowsWasm();
 }
 
 export const WebAssembly: Record<string, unknown> = {};
