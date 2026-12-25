@@ -1045,7 +1045,7 @@ mod tests {
         assert!(root.names.contains(&"Cargo.toml".to_string()));
         let input = "require('./tests/fixtures/modu";
         let folder = complete(&session, "", input);
-        assert_eq!(folder.names, ["modules/"]);
+        assert_eq!(folder.names, ["module_hooks/", "modules/"]);
         assert_eq!(&input[folder.start..], "modu");
         assert_eq!(
             complete(&session, "", "await import('./tests/fixtures/modules/esm/coun").names,

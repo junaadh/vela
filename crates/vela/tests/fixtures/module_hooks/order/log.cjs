@@ -1,0 +1,3 @@
+const {registerHooks}=require('module');const s=u=>String(u).replace(/file:.*\//,'');
+registerHooks({resolve(x,c,n){console.log('resolve>',x,s(c.parentURL),JSON.stringify(c.importAttributes),Array.isArray(c.conditions)&&c.conditions.join(),Object.keys(c).join());const r=n(x,c);console.log('resolve<',x,s(r.url),r.format,JSON.stringify(r.importAttributes));return r},
+load(u,c,n){console.log('load>',s(u),c.format,JSON.stringify(c.importAttributes));const r=n(u,c);console.log('load<',s(u),r.format,r.source==null?r.source:r.source.constructor.name,Object.keys(r).join());return r}});

@@ -3,24 +3,64 @@
 // `resolve_import`), which literal imports use too.
 
 import { codes } from 'node:internal/errors';
+import type { ModuleResolveContext, ModuleResolveResult } from 'node:internal/modules/customization_hooks';
+import { defaultGetFormatWithoutErrors } from 'node:internal/modules/esm/get_format';
+import { fileURLToPath, isURL, URL } from 'node:internal/url';
 import { resolveImport } from 'vela:eval';
 
-const { StringPrototypeSlice, StringPrototypeStartsWith } = primordials;
+const { ArrayIsArray, StringPrototypeStartsWith } = primordials;
 
 /**
- * The URL `import(specifier)` in the file `parent` loads. `type` is its `type` attribute,
- * `''` without one; `undefined` for `import.meta.resolve`, which does not look at the file.
+ * The URL `import(specifier)` in the file or module `parent` loads. `type` is its `type`
+ * attribute, `''` without one; `undefined` for `import.meta.resolve`, which does not look at the
+ * file. `conditions`: other ones than Node's own and the command line's.
  */
-export function resolve(specifier: string, parent: string, type?: string): string {
+export function resolve(specifier: string, parent: string, type?: string, conditions?: readonly string[]): string {
   // Code from the command line is in no file: it is in the working directory.
-  const from = StringPrototypeStartsWith(parent, '/') ? parent : `${process.cwd()}/${parent}`;
-  const found = resolveImport(specifier, from, type);
+  const from = StringPrototypeStartsWith(parent, '/') ? parent :
+    StringPrototypeStartsWith(parent, 'file:') ? fileURLToPath(parent) : `${process.cwd()}/${parent}`;
+  const found = resolveImport(specifier, from, type, conditions);
   if (found.length === 1) {
     return found[0];
   }
-  const { 0: code, 1: message } = found;
+  const { 0: code, 1: message, 2: missing } = found;
   if (code === 'ERR_UNKNOWN_BUILTIN_MODULE') {
     throw new codes.ERR_UNKNOWN_BUILTIN_MODULE(specifier);
   }
-  throw new codes[code](message);
+  const error: Error & { url?: string } = new codes[code](message);
+  if (missing !== '') { error.url = missing; }
+  throw error;
+}
+
+function shouldBeTreatedAsRelativeOrAbsolutePath(specifier: string): boolean {
+  if (specifier === '') { return false; }
+  if (specifier[0] === '/') { return true; }
+  return specifier === '.' || specifier === '..' ||
+    StringPrototypeStartsWith(specifier, './') || StringPrototypeStartsWith(specifier, '../');
+}
+
+/** Node's `defaultResolve`: what a specifier is when no hook says otherwise. */
+export function defaultResolve(specifier: string, context: ModuleResolveContext, defaults: readonly string[]): ModuleResolveResult {
+  const { parentURL, conditions } = context;
+  if (parentURL !== undefined && typeof parentURL !== 'string' && !isURL(parentURL)) {
+    throw new codes.ERR_INVALID_ARG_TYPE('parentURL', ['string', 'URL'], parentURL);
+  }
+  const base = parentURL === undefined ? undefined : `${parentURL}`;
+  const relative = shouldBeTreatedAsRelativeOrAbsolutePath(specifier);
+  const parsed = relative ? URL.parse(specifier, base) : URL.parse(specifier);
+  if (parsed?.protocol === 'data:') {
+    return { __proto__: null, url: parsed.href } as ModuleResolveResult;
+  }
+  if (parsed?.protocol === 'node:') {
+    return { __proto__: null, url: specifier } as ModuleResolveResult;
+  }
+  if (conditions !== undefined && !ArrayIsArray(conditions)) {
+    throw new codes.ERR_INVALID_ARG_VALUE('conditions', conditions, 'expected an array');
+  }
+  // Relative to a module that is no file, it is a URL as well.
+  const wanted = relative && parsed !== null && parsed.protocol !== 'file:' ? parsed.href : specifier;
+  const from = base === undefined || !StringPrototypeStartsWith(base, 'file:') ? `${process.cwd()}/` : base;
+  const url = resolve(wanted, from, undefined, conditions === defaults ? undefined : conditions);
+  const found = new URL(url);
+  return { __proto__: null, url, format: defaultGetFormatWithoutErrors(found) } as ModuleResolveResult;
 }

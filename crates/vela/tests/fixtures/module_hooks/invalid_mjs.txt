@@ -1,0 +1,30 @@
+no short circuit TypeError ERR_INVALID_RETURN_PROPERTY_VALUE Expected true to be returned for the "shortCircuit" from the "resolve" hook but got undefined. undefined
+load no short circuit TypeError ERR_INVALID_RETURN_PROPERTY_VALUE Expected true to be returned for the "shortCircuit" from the "load" hook but got undefined. undefined
+url number TypeError ERR_INVALID_RETURN_PROPERTY_VALUE Expected a URL string to be returned for the "url" from the "resolve" hook but got type number (1). undefined
+url not a url TypeError ERR_INVALID_URL Invalid URL undefined
+source TypeError ERR_INVALID_RETURN_PROPERTY_VALUE Expected a string, an ArrayBuffer, or a TypedArray to be returned for the "source" from the "load" hook but got type number (1). undefined
+source null TypeError ERR_INVALID_RETURN_PROPERTY_VALUE Expected a string, an ArrayBuffer, or a TypedArray to be returned for the "source" from the "load" hook but got null. undefined
+commonjs null [Module: null prototype] { default: 2, 'module.exports': 2 }
+unknown format RangeError ERR_UNKNOWN_MODULE_FORMAT Unknown module format: weird for URL file://./dep.mjs?8 undefined
+no format RangeError ERR_UNKNOWN_MODULE_FORMAT Unknown module format: undefined for URL file://./dep.mjs?9 undefined
+syntax SyntaxError undefined Identifier 'a' has already been declared undefined
+missing import Error ERR_MODULE_NOT_FOUND Cannot find module './nowhere.mjs' imported from ./dep.mjs nowhere.mjs
+missing export SyntaxError undefined The requested module './dep.mjs?second' does not provide an export named 'nope' undefined
+throws Error undefined body undefined
+missing Error ERR_MODULE_NOT_FOUND Cannot find module './missing.mjs' imported from ./invalid.mjs missing.mjs?14
+directory Error ERR_UNSUPPORTED_DIR_IMPORT Directory import './sub' is not supported resolving ES modules imported from ./invalid.mjs sub?15
+missing package Error ERR_MODULE_NOT_FOUND Cannot find package 'missing-package' imported from ./invalid.mjs undefined
+unknown builtin Error ERR_UNKNOWN_BUILTIN_MODULE No such built-in module: node:missing undefined
+http Error ERR_UNSUPPORTED_ESM_URL_SCHEME Only URLs with a scheme in: file and data are supported by the default ESM loader. Received protocol 'http:' undefined
+scheme Error ERR_UNSUPPORTED_ESM_URL_SCHEME Only URLs with a scheme in: file, data, and node are supported by the default ESM loader. Received protocol 'odd:' undefined
+data [Module: null prototype] { default: 1 }
+data json [Module: null prototype] { default: { a: 2 } }
+data base64 [Module: null prototype] { default: 3 }
+data css TypeError ERR_INVALID_RETURN_PROPERTY_VALUE Expected a string to be returned for the "format" from the "load" hook but got null. undefined
+json TypeError ERR_IMPORT_ATTRIBUTE_MISSING Module "file://./dep.json?16" needs an import attribute of "type: json" undefined
+json with [Module: null prototype] { default: { a: 1 } }
+js with json TypeError ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE Module "file://./dep.mjs?18" is not of type "json" undefined
+type css TypeError ERR_IMPORT_ATTRIBUTE_UNSUPPORTED Import attribute "type" with value "css" is not supported in file://./dep.mjs?19 undefined
+extension TypeError ERR_UNKNOWN_FILE_EXTENSION Unknown file extension ".odd" for ./dep.odd undefined
+conditions TypeError ERR_INVALID_ARG_VALUE The argument 'conditions' expected an array. Received 1 undefined
+builtin replaced [Module: null prototype] { fake: 1 }

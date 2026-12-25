@@ -22,13 +22,17 @@ export interface Host {
   /** A built-in module, or undefined when `id` is not one. */
   builtin(id: string): unknown;
   /** The file `request` names for a module in `directory`, or undefined. */
-  resolve(request: string, directory: string): string | undefined;
+  resolve(request: string, directory: string, conditions?: string[]): string | undefined;
   cwd(): string;
   read(filename: string): string;
   /** The function Node wraps a module in, or undefined when `source` is an ES module. */
-  compile(source: string, filename: string): Wrapper | undefined;
+  compile(source: string, filename: string, format?: string | null): Wrapper | undefined;
   /** Runs an ES module: what `require` of it gives. */
   evaluate(filename: string): unknown;
+  /** Node's format of the file from its name and package. */
+  format(filename: string): string | undefined;
+  /** Node's `runEntryPointWithESMLoader`: imports the program's main file. */
+  importMain(filename: string): Promise<unknown> | undefined;
   addon(module: Module, filename: string): void;
   /** `util.inspect`. */
   inspect(value: unknown): string;
@@ -38,6 +42,36 @@ export interface Host {
   execPath(): string;
   /** `path.resolve`. */
   resolvePath(...segments: string[]): string;
+}
+
+/** What the hooks of `module.registerHooks` say a request is. */
+export interface Resolved {
+  /** Undefined until a hook asks: the default resolution makes no URL. */
+  url?: string;
+  format?: string | null;
+  filename: string;
+}
+
+/** What they give for a module. */
+export interface Loaded {
+  format?: string | null;
+  source?: unknown;
+}
+
+/** The steps of `require` that go through hooks, while `module.registerHooks` has any. */
+export interface Hooks {
+  /** `resolve` is the search without hooks. */
+  resolve(
+    request: string,
+    parentURL: string | undefined,
+    resolve: (request: string, conditions: string[] | undefined) => Resolved,
+  ): Resolved;
+  /** `format`: what is known of it, `"builtin"` for a built-in module. */
+  load(url: string, format: string | null | undefined, filename: string): Loaded;
+  /** The URL of what `require` knows as `filename`. */
+  url(filename: string): string;
+  /** `Host.evaluate` for a module whose source the hooks gave. */
+  evaluate(url: string, format: string, source: string): unknown;
 }
 
 interface CodedError extends Error {
@@ -51,12 +85,27 @@ export function setHost(given: Host): void {
   Module._initPaths();
 }
 
+let hooks: Hooks | undefined;
+/** Whether there ever were any: what they answered for a `require` stays. */
+let hadHooks = false;
+/** `undefined` once no hook is left. */
+export function setHooks(given: Hooks | undefined): void {
+  hooks = given;
+  hadHooks = true;
+}
+/** Node's `kURL`, `kFormat` and `kModuleSource` of a module loaded while there were hooks. */
+const hooked = new WeakMap<Module, { url: string; format?: string | null; source?: string }>();
+/** Node's `relativeResolveCache`, by directory and request: hooks are asked once. */
+const requested: Record<string, Record<string, string>> = Object.create(null);
+
 /** Node's `modulePaths`: the global lookup directories `Module._initPaths` found. */
 let modulePaths: string[] = [];
 
 const hasOwnProperty = Object.prototype.hasOwnProperty;
 export const cache: Record<string, Module> = Object.create(null);
 let mainModule: Module | undefined;
+/** The main file's import, when it turned out to be an ES module. */
+let mainImport: Promise<unknown> | undefined;
 
 /** `-e` / stdin have no main module: drop the stub entry the CLI compiled. */
 export function unsetMain(): void {
@@ -79,12 +128,19 @@ function hosted(): Host {
   return host;
 }
 
+const typescript = /\.(?:[cm]?ts|tsx)$/;
 const extensions: Record<string, Extension> = Object.create(null);
 extensions[".js"] = (module, filename) => {
-  module._compile(hosted().read(filename), filename);
+  const source = sourceOf(module, filename);
+  let format = hooked.get(module)?.format;
+  if (format == null) {
+    if (typescript.test(filename)) format = hosted().format(filename) ?? "typescript";
+    else if (filename.endsWith(".cjs")) format = "commonjs";
+  }
+  module._compile(source, filename, format);
 };
 extensions[".json"] = (module, filename) => {
-  const text = hosted().read(filename);
+  const text = sourceOf(module, filename);
   try {
     module.exports = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
   } catch (error) {
@@ -104,6 +160,11 @@ function extensionOf(filename: string): string {
     if (extension !== "." && extensions[extension]) return extension;
   }
   return ".js";
+}
+
+interface ResolveOptions {
+  paths?: string[];
+  conditions?: string[];
 }
 
 export class Module {
@@ -163,16 +224,14 @@ export class Module {
     return Module.wrapper[0] + script + Module.wrapper[1];
   }
 
-  static _resolveFilename(request: string, parent?: Module | null, _isMain?: boolean, options?: { paths?: string[] }): string {
+  static _resolveFilename(request: string, parent?: Module | null, _isMain?: boolean, options?: ResolveOptions): string {
     const found = resolveRequest(request, parent, options);
     if (found === undefined) throw notFoundError(request, parent);
     return found;
   }
 
   static _load(request: string, parent?: Module | null, isMain = false): unknown {
-    // A program that replaced `_resolveFilename` decides for every module.
-    const dispatch = parent && Module._resolveFilename === resolveFilename ? dispatchers.get(parent) : undefined;
-    return dispatch === undefined ? loadFile(request, parent, isMain) : dispatch(request, parent as Module);
+    return hadHooks ? loadHooked(request, parent, isMain) : loadPlain(request, parent, isMain);
   }
 
   constructor(id = "", parent?: Module | null) {
@@ -207,7 +266,10 @@ export class Module {
   load(filename: string): void {
     this.filename = filename;
     this.paths = nodeModulePaths(directoryOf(filename));
-    if (filename.endsWith(".mjs") && !extensions[".mjs"]) {
+    const format = hooked.get(this)?.format;
+    if (format != null) {
+      extensions[format === "addon" ? ".node" : format === "json" ? ".json" : ".js"](this, filename);
+    } else if (filename.endsWith(".mjs") && !extensions[".mjs"] && hooks === undefined) {
       this.exports = outsideVmContext(() => hosted().evaluate(filename));
     } else {
       extensions[extensionOf(filename)](this, filename);
@@ -215,20 +277,34 @@ export class Module {
     this.loaded = true;
   }
 
-  _compile(content: string, filename: string): unknown {
+  _compile(content: string, filename: string, format?: string | null): unknown {
     const directory = directoryOf(filename);
     if (this.filename === null) this.filename = filename;
     if (this.paths === undefined) this.paths = nodeModulePaths(directory);
     let wrapper: Wrapper | undefined;
-    try {
-      // Outside it too: the function belongs to the context it is made in.
-      wrapper = outsideVmContext(() => hosted().compile(content, filename));
-    } catch (err) {
-      internalBinding("util").decorateErrorStack(err);
-      throw err;
+    if (format !== "module" && format !== "module-typescript") {
+      try {
+        // Outside it too: the function belongs to the context it is made in.
+        wrapper = outsideVmContext(() => hosted().compile(content, filename, format));
+      } catch (err) {
+        internalBinding("util").decorateErrorStack(err);
+        throw err;
+      }
     }
     if (wrapper === undefined) {
-      this.exports = outsideVmContext(() => hosted().evaluate(filename));
+      if (this === mainModule) {
+        // An ES module is no `require.main`, and is imported.
+        mainModule = undefined;
+        mainImport = outsideVmContext(() => hosted().importMain(filename));
+        return undefined;
+      }
+      const given = hooks === undefined ? undefined : hooked.get(this);
+      const asked = hooks;
+      this.exports = outsideVmContext(() =>
+        given === undefined || asked === undefined
+          ? hosted().evaluate(filename)
+          : asked.evaluate(given.url, format === "typescript" ? "module-typescript" : format?.startsWith("module") ? format : "module", content),
+      );
       return undefined;
     }
     return outsideVmContext(() => wrapper.call(this.exports, this.exports, makeRequire(this), this, filename, directory));
@@ -251,19 +327,81 @@ function updateChildren(parent: Module | null | undefined, child: Module, scan: 
   }
 }
 
-function resolveRequest(request: string, parent?: Module | null, options?: { paths?: string[] }): string | undefined {
+function resolveRequest(request: string, parent?: Module | null, options?: ResolveOptions): string | undefined {
   if (host === undefined) return undefined;
   if (host.builtin(request) !== undefined) return request;
-  if (options?.paths === undefined) return host.resolve(request, parent?.path || host.cwd());
+  if (options?.paths === undefined) return host.resolve(request, parent?.path || host.cwd(), options?.conditions);
   for (const path of options.paths) {
-    const found = host.resolve(request, path);
+    const found = host.resolve(request, path, options.conditions);
     if (found !== undefined) return found;
   }
   return undefined;
 }
 
+/** Node's `loadSource`: the text of `module`, which the hooks are asked for once. */
+function sourceOf(module: Module, filename: string): string {
+  const known = hooked.get(module);
+  if (known?.source !== undefined) return known.source;
+  if (hooks === undefined) return hosted().read(filename);
+  const url = known?.url ?? hooks.url(filename);
+  const format = known?.format ?? hosted().format(filename);
+  const given = hooks.load(url, format, filename);
+  const source = given.source as string;
+  hooked.set(module, { url, format: given.format ?? format, source });
+  return source;
+}
+
+/** Node's `resolveForCJSWithHooks`. `options`: `require.resolve`'s, whose built-in modules are
+ * only those there are. */
+function resolveHooked(request: string, parent: Module | null | undefined, isMain: boolean, asked: Hooks, options?: ResolveOptions): Resolved {
+  const parentURL = parent ? (hooked.get(parent)?.url ?? (parent.filename ? asked.url(parent.filename) : undefined)) : undefined;
+  return asked.resolve(request, parentURL, (request, conditions) => {
+    if (options === undefined && request.startsWith("node:")) {
+      if (host?.builtin(request) === undefined) failed("ERR_UNKNOWN_BUILTIN_MODULE", "No such built-in module: " + request, false);
+      return { url: request, format: "builtin", filename: request.slice(5) };
+    }
+    return { filename: String(Module._resolveFilename(request, parent, isMain, conditions === undefined ? options : { ...options, conditions })) };
+  });
+}
+
+/** Node's `Module._load` with hooks. */
+function loadHooked(request: string, parent: Module | null | undefined, isMain: boolean): unknown {
+  const earlier = parent ? requested[parent.path]?.[request] : undefined;
+  const again = earlier === undefined ? undefined : cache[earlier];
+  if (again !== undefined) {
+    updateChildren(parent, again, true);
+    return again.exports;
+  }
+  const asked = hooks;
+  if (asked === undefined) return loadPlain(request, parent, isMain);
+  const { url = "", format, filename } = resolveHooked(request, parent, isMain, asked);
+  let given: Loaded | undefined;
+  const cached = request === url && request.startsWith("node:") ? undefined : cache[filename];
+  if (cached !== undefined) {
+    updateChildren(parent, cached, true);
+    return cached.exports;
+  }
+  const builtin = host?.builtin(url.startsWith("node:") ? url : filename);
+  if (builtin !== undefined) {
+    given = asked.load(url, format || "builtin", filename);
+    if (!given.format || given.format === "builtin") return builtin;
+  }
+  if (parent) (requested[parent.path] ??= Object.create(null))[request] = filename;
+  return loadOnce(filename, parent, isMain, (module) => {
+    hooked.set(module, { url, format: given === undefined ? format : given.format, source: given?.source as string | undefined });
+    module.load(filename);
+  });
+}
+
+function loadPlain(request: string, parent: Module | null | undefined, isMain: boolean): unknown {
+  // A program that replaced `_resolveFilename` decides for every module.
+  const dispatch = parent && Module._resolveFilename === resolveFilename ? dispatchers.get(parent) : undefined;
+  return dispatch === undefined ? loadFile(request, parent, isMain) : dispatch(request, parent as Module);
+}
+
 /** `require` of what the compiler did not link: a built-in or a file, loaded once. */
 function loadFile(request: string, parent: Module | null | undefined, isMain: boolean): unknown {
+  if (hooks !== undefined) return loadHooked(request, parent, isMain);
   const builtin = host?.builtin(request);
   if (builtin !== undefined) return builtin;
   // `require.resolve` of one says only that it is not found.
@@ -271,6 +409,24 @@ function loadFile(request: string, parent: Module | null | undefined, isMain: bo
   const filename = Module._resolveFilename(request, parent, isMain);
   // Resolved by the program's own `_resolveFilename`, it may be a built-in after all.
   return host?.builtin(filename) ?? loadOnce(filename, parent, isMain, (module) => module.load(filename));
+}
+
+/** Runs the program's main file, after what is loaded before it. `imported`: by the loader of
+ * ES modules, as Node does after an `--import`. A promise when it is one. */
+export function runMain(filename: string, imported: boolean): Promise<unknown> | undefined {
+  if (imported) return hosted().importMain(filename);
+  Module._load(filename, null, true);
+  return mainImport;
+}
+
+/** The main file as Node's loader of ES modules runs a CommonJS one. */
+export function importedMain(filename: string, given: { url: string; format?: string | null; source?: string } | undefined): Promise<unknown> | undefined {
+  loadOnce(filename, undefined, true, (module) => {
+    module.id = filename;
+    if (given !== undefined) hooked.set(module, given);
+    module.load(filename);
+  });
+  return mainImport;
 }
 
 /** The exports of the module `filename`, which `run` loads unless the cache has it. One
@@ -367,6 +523,10 @@ function validateString(value: unknown, name: string): asserts value is string {
 function makeRequire(module: Module, resolveLinked?: Resolve): Require {
   const resolve = function resolve(request: string, options?: { paths?: string[] }): string {
     validateString(request, "request");
+    if (hooks !== undefined) {
+      const { url, filename } = resolveHooked(request, module, false, hooks, options ?? {});
+      return url === request && request.startsWith("node:") ? url : filename;
+    }
     if (resolveLinked !== undefined && options?.paths === undefined && Module._resolveFilename === resolveFilename) {
       return resolveLinked(request, module);
     }

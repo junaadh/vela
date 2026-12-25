@@ -159,6 +159,20 @@ fn compile_script(
     vela_front::lint::repl::compile_eval_script(Path::new(file), code, loader, wrapper, kind, referrer.as_deref())
 }
 
+/// What `evalHooked` was given (see `typings/vela.d.ts`).
+fn hooked_modules(given: Vec<String>) -> vela_front::hooked::Hooked {
+    let mut given = given.into_iter();
+    let mut modules = vela_front::hooked::Hooked::new();
+    while let (Some(url), Some(format), Some(source), Some(count)) = (given.next(), given.next(), given.next(), given.next()) {
+        let count = count.parse().unwrap_or(0);
+        let imports = (0..count).filter_map(|_| Some((given.next()?, given.next()?))).collect();
+        if let Some(format) = vela_front::hooked::Format::named(&format) {
+            modules.insert(url, vela_front::hooked::HookedModule { format, source: source.into(), imports });
+        }
+    }
+    modules
+}
+
 /// How many texts `vm` finds compiled: V8's compilation cache.
 const FOUND_SCRIPTS: usize = 256;
 
@@ -540,27 +554,53 @@ impl Rt {
         };
         *self.runtime_loader.borrow_mut() = loader;
         let made: RefCell<HashMap<String, (vela_vm::Loaded, std::sync::Arc<str>)>> = RefCell::default();
-        let [imports, requires, loader, scripts, globals, functions, wrappers, compiler, enabling, directory, flushing] = std::array::from_fn(|_| self.runtime_loader.clone());
+        let [known, hooked, imports, requires, loader, scripts, globals, functions, wrappers, compiler, enabling, directory, flushing] = std::array::from_fn(|_| self.runtime_loader.clone());
         let compiled = std::rc::Rc::new(RefCell::new(Scripts::default()));
         let (run, made_functions, keys) = (compiled.clone(), compiled.clone(), compiled.clone());
         self.host
             .module("vela:eval")
             // The URL, or why there is none: the error's code and message. `kind`: the
             // `type` attribute, `""` without one; none for `import.meta.resolve`.
-            .function("resolveImport", move |specifier: String, filename: String, kind: Option<String>| -> Vec<String> {
+            .function("resolveImport", move |specifier: String, filename: String, kind: Option<String>, conditions: Option<Vec<String>>| -> Vec<String> {
                 let loader = imports.borrow();
                 let kind = kind.as_deref().map(|kind| Some(kind).filter(|kind| !kind.is_empty()));
-                match vela_front::resolve_import(loader.config(), loader.files(), &specifier, &filename, kind) {
+                let conditions: Option<Vec<&str>> = conditions.as_ref().map(|given| given.iter().map(String::as_str).collect());
+                match vela_front::resolve_import(loader.config(), loader.files(), &specifier, &filename, kind, conditions.as_deref()) {
                     Ok(url) => vec![url],
-                    Err(problem) => vec![problem.code.into(), problem.message],
+                    Err(problem) => vec![problem.code.into(), problem.message, problem.url.unwrap_or_default()],
                 }
             })
             .expect("resolveImport registers once")
-            .function("resolveRequire", move |specifier: String, parent_dir: String| {
+            .function("resolveRequire", move |specifier: String, parent_dir: String, conditions: Option<Vec<String>>| {
                 let loader = requires.borrow();
-                vela_front::resolve_require(loader.config(), loader.files(), &specifier, &parent_dir).unwrap_or_default()
+                let conditions: Option<Vec<&str>> = conditions.as_ref().map(|given| given.iter().map(String::as_str).collect());
+                vela_front::resolve_require(loader.config(), loader.files(), &specifier, &parent_dir, conditions.as_deref()).unwrap_or_default()
             })
             .expect("resolveRequire registers once")
+            // For `module.registerHooks`, which walks the graph of imports itself.
+            .function("moduleRequests", |url: String, format: String, source: String| -> Option<Vec<String>> {
+                let format = vela_front::hooked::Format::named(&format)?;
+                let Ok(requests) = vela_front::hooked::module_requests(&url, format, &source) else { return Some(Vec::new()) };
+                let kind = |json| String::from(if json { "json" } else { "" });
+                requests.map(|requests| requests.into_iter().flat_map(|(specifier, json)| [specifier, kind(json)]).collect())
+            })
+            .expect("moduleRequests registers once")
+            .function("packageType", |filename: String| vela_front::hooked::package_type(&filename))
+            .expect("packageType registers once")
+            .function("hasModule", move |url: String| known.borrow().has_module(&url))
+            .expect("hasModule registers once")
+            .function("evalHooked", move |cx: &mut Cx, code: String, filename: String, given: Vec<String>| -> Result<JsValue, Throw> {
+                let loader = hooked.borrow();
+                let modules = hooked_modules(given);
+                loader.with_hooked(modules, || compile_script(cx, &loader, &code, &filename, false, None))
+                    .map_err(|error| compile_error(cx, error, Some(Origin::default())))
+                    .and_then(|compiled| {
+                        drop(loader);
+                        vela_vm::note_eval_source(&compiled.file, &compiled.text, Shift::default());
+                        cx.eval_ir_module(compiled.module, compiled.prelude_globals, compiled.late, compiled.shares)
+                    })
+            })
+            .expect("evalHooked registers once")
             .function("evalCode", move |cx: &mut Cx, code: String, filename: Option<String>| -> Result<JsValue, Throw> {
                 let file = filename.as_deref().unwrap_or(EVAL_FILE);
                 evaluate(cx, &loader.borrow(), &code, file, false).map_err(|error| compile_error(cx, error, filename.is_some().then(Origin::default)))?
@@ -705,10 +745,13 @@ impl Rt {
                 }
             })
             .expect("flushCompileCache registers once")
-            .function("compileWrapper", move |cx: &mut Cx, code: String, filename: String| -> Result<Option<JsValue>, Throw> {
-                match evaluate(cx, &wrappers.borrow(), &code, &filename, true) {
+            .function("compileWrapper", move |cx: &mut Cx, code: String, filename: String, format: Option<String>| -> Result<Option<JsValue>, Throw> {
+                use vela_front::hooked::Format;
+                let format = format.as_deref().and_then(Format::named).unwrap_or(Format::Detect);
+                let loader = wrappers.borrow();
+                match loader.with_format(format, || evaluate(cx, &loader, &code, &filename, true)) {
                     Ok(function) => function.map(Some),
-                    Err(error) if error.module_syntax => Ok(None),
+                    Err(error) if error.module_syntax && matches!(format, Format::Detect | Format::DetectTypescript) => Ok(None),
                     Err(error) => Err(compile_error(cx, error, Some(Origin::default()))),
                 }
             })

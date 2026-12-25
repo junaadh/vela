@@ -454,9 +454,19 @@ const importModule = (load: () => ModuleJob): unknown => {
   return result;
 };
 
+// While `module.registerHooks` has hooks, they say what every `import()` loads: the job of it,
+// and what `import.meta.resolve` gives. `parent`: a file's path or a module's URL.
+interface ImportHooks {
+  load(specifier: string, attributes: Properties | undefined, parent: string): ModuleJob;
+  resolve(specifier: string, parent: string): string;
+}
+let importHooks: ImportHooks | undefined;
+
 // `import("x")` of a module the compiler loaded.
-const dynamicImport = (url: string, make: () => ModuleJob): unknown =>
-  importModule((): ModuleJob => (url === "" ? undefined : moduleJobs[url]) ?? make());
+const dynamicImport = (url: string, make: () => ModuleJob, specifier: unknown, options: unknown, parent: string): unknown =>
+  importHooks === undefined
+    ? importModule((): ModuleJob => (url === "" ? undefined : moduleJobs[url]) ?? make())
+    : dynamicImportComputed(specifier, options, parent);
 
 // `import("name")` of a module that cannot be had.
 const dynamicImportFailed = (code: string, message: string): never => {
@@ -492,9 +502,6 @@ const importAttributes = (options: unknown): Properties | undefined => {
   return found;
 };
 
-// The `type` one, `""` without it. Node ignores other attributes.
-const importType = (options: unknown): string => (importAttributes(options)?.type as string | undefined) ?? "";
-
 // `import()` in code of `vm`: Node's `importModuleDynamicallyCallback` is asked, once there is
 // one. The compiler knows a script's host defined option, a symbol, by its place here.
 type AskedImport = (option: symbol, specifier: string, phase: number, attributes: Properties, referrer: string) => unknown;
@@ -528,24 +535,28 @@ const dynamicImportAsked = (specifier: unknown, options: unknown, id: number, re
 // URL modules have their jobs by, and compiled as `import("url")`, which gives its job.
 const dynamicImportComputed = (specifier: unknown, options: unknown, parent: string): unknown => {
   let name: string;
-  let type: string;
+  let attributes: Properties | undefined;
   try {
     name = stringOf(specifier);
-    type = importType(options);
+    attributes = importAttributes(options);
   } catch (error) {
     const promise = newPromise();
     rejectPromise(promise, error);
     return promise;
   }
   return importModule((): ModuleJob => {
+    if (importHooks !== undefined) {
+      return importHooks.load(name, attributes, parent);
+    }
+    const type = (attributes?.type as string | undefined) ?? "";
     const resolve = globalObject.__velaResolveImport;
     const evaluate = globalObject.__velaEvalCode;
     if (typeof resolve !== "function" || typeof evaluate !== "function") {
       throw new Error("import('" + name + "'): this host loads modules before the program runs");
     }
     const url = resolve(name, parent, type) as string;
-    const attributes = type === "" ? "" : ", { with: { type: 'json' } }";
-    return moduleJobs[url] ?? evaluate("import(" + JSON.stringify(url) + attributes + ")", "<import>.mjs") as ModuleJob;
+    const given = type === "" ? "" : ", { with: { type: 'json' } }";
+    return moduleJobs[url] ?? evaluate("import(" + JSON.stringify(url) + given + ")", "<import>.mjs") as ModuleJob;
   });
 };
 
@@ -578,6 +589,9 @@ const makeImportMeta = (
 // `import.meta.resolve(specifier)`: a URL as is, a path against the module's URL
 // (whether or not the file exists, as in Node), a bare name as the loader resolved it.
 function resolveModuleUrl(specifier: string, base: string, resolved: Record<string, string>, filename: string): string {
+  if (importHooks !== undefined) {
+    return importHooks.resolve(specifier, base);
+  }
   if (Object.prototype.hasOwnProperty.call(resolved, specifier)) {
     return resolved[specifier];
   }

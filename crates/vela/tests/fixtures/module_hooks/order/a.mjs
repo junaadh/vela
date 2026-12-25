@@ -1,0 +1,1 @@
+import './b.mjs'; import {c} from './c.cjs'; import fs from 'node:fs'; import d from './d.json' with {type:'json'}; console.log('a', c, typeof fs.readFileSync, d); export {}; await import('./e.mjs');

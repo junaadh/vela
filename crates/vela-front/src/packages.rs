@@ -190,6 +190,8 @@ pub(crate) struct Problem {
     pub require_names_parent: bool,
     /// More than Node says, for a compile error: what to do about it.
     pub help: Option<String>,
+    /// Of the file that is not there (the error's `url`).
+    pub url: Option<String>,
 }
 
 impl Problem {
@@ -201,6 +203,7 @@ impl Problem {
             type_error: false,
             require_names_parent: false,
             help: None,
+            url: None,
         }
     }
 
@@ -633,11 +636,13 @@ impl Resolver<'_> {
                 ),
             );
             problem.help = suggestion();
+            problem.url = Some(crate::modules::file_url(&path.display().to_string()));
             return Err(problem);
         }
         Err(match self.mode {
             Mode::Import => Problem {
                 help: suggestion(),
+                url: Some(crate::modules::file_url(&path.display().to_string())),
                 ..Problem::new(
                     "ERR_MODULE_NOT_FOUND",
                     format!("Cannot find module '{}'", path.display()),

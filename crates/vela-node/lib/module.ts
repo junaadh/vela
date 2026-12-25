@@ -57,12 +57,19 @@ function createRequire(filename: unknown): Require {
 }
 
 import { constants, enableCompileCache, flushCompileCache, getCompileCacheDir } from 'node:internal/modules/compile_cache';
+import type { ModuleHooks } from 'node:internal/modules/customization_hooks';
 import { SourceMap } from 'node:internal/source_map/source_map';
 import { findSourceMap, getSourceMapsSupport, setSourceMapsSupport } from 'node:internal/source_map/source_map_cache';
 
-const NodeModule = ObjectAssign(Module, { builtinModules, isBuiltin, createRequire, constants, enableCompileCache, flushCompileCache, getCompileCacheDir, SourceMap, getSourceMapsSupport, setSourceMapsSupport, findSourceMap, Module });
+/** Its module is read by the programs that call it: hooks are rare. */
+function registerHooks(hooks: Parameters<typeof import('node:internal/modules/customization_hooks').registerHooks>[0]): ModuleHooks {
+  const { registerHooks: register } = require('node:internal/modules/customization_hooks') as typeof import('node:internal/modules/customization_hooks');
+  return register(hooks);
+}
+
+const NodeModule = ObjectAssign(Module, { builtinModules, isBuiltin, createRequire, constants, enableCompileCache, flushCompileCache, getCompileCacheDir, SourceMap, getSourceMapsSupport, setSourceMapsSupport, findSourceMap, registerHooks, Module });
 
 // Vela: Node's ES module facade for a built-in, written out: `module.exports` as the
 // default and `"module.exports"` export, and each of its properties by name.
 export default NodeModule;
-export { NodeModule as 'module.exports', NodeModule as Module, builtinModules, isBuiltin, createRequire, constants, enableCompileCache, flushCompileCache, getCompileCacheDir, SourceMap, getSourceMapsSupport, setSourceMapsSupport, findSourceMap };
+export { NodeModule as 'module.exports', NodeModule as Module, builtinModules, isBuiltin, createRequire, constants, enableCompileCache, flushCompileCache, getCompileCacheDir, SourceMap, getSourceMapsSupport, setSourceMapsSupport, findSourceMap, registerHooks };

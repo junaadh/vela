@@ -1,0 +1,31 @@
+virtual:text [Module: null prototype] { default: 'text', url: 'virtual:text' }
+virtual:buffer [Module: null prototype] {
+  all: [Module: null prototype] { dep: 'dep.mjs' },
+  default: 'text'
+}
+{ named: 1, file: 'string', os: 'function' } [Module: null prototype] { late: 'late' }
+virtual:arraybuffer [Module: null prototype] {
+  a: 'arraybuffer',
+  default: { a: 'arraybuffer' },
+  'module.exports': { a: 'arraybuffer' }
+}
+virtual:json [Module: null prototype] { default: { json: true } }
+virtual:ts [Module: null prototype] { ts: 5 }
+virtual:cts [Module: null prototype] {
+  cts: 6,
+  default: { cts: 6 },
+  'module.exports': { cts: 6 }
+}
+require virtual:text [Module: null prototype] {
+  __esModule: true,
+  default: 'text',
+  url: 'file://./virtual:text'
+}
+require virtual:cjs { named: 1, file: 'string', os: 'function' }
+require virtual:arraybuffer { a: 'arraybuffer' }
+require virtual:json { json: true }
+require virtual:ts [Module: null prototype] { ts: 5 }
+require virtual:cts { cts: 6 }
+true
+virtual:never Error ERR_UNSUPPORTED_ESM_URL_SCHEME Only URLs with a scheme in: file, data, and node are supported by the default ESM loader. Received protocol 'virtual:'
+Error MODULE_NOT_FOUND

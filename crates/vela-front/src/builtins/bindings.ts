@@ -744,6 +744,16 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       setImportModuleDynamicallyCallback: (callback: AskedImport): void => {
         askedImport = callback;
       },
+      /** What the hooks of `module.registerHooks` answer; undefined once there are none. */
+      setImportHooks: (hooks: ImportHooks | undefined): void => {
+        importHooks = hooks;
+      },
+      /** The job `import()` had for this URL. */
+      moduleJob: (url: string): ModuleJob | undefined => moduleJobs[url],
+      /** Whether the graph of an `import()`, or `require`, had this module. */
+      isModuleLinked: (url: string): boolean => linkedModules[url] !== undefined,
+      /** Runs the job `load` finds, as `import()` does. */
+      importJob: importModule,
       /** Node's default loader: `import(specifier)` as in the file `parent`. */
       importFrom: (specifier: string, attributes: object | undefined, parent: string): unknown =>
         dynamicImportComputed(specifier, attributes === undefined ? undefined : { with: attributes }, parent),

@@ -1,0 +1,3 @@
+[Module: null prototype] { one: 1 } [Module: null prototype] { two: 2 } { three: 3 } [Module: null prototype] { one: 1 }
+SyntaxError Unexpected token 'export'
+SyntaxError Unexpected token 'export'

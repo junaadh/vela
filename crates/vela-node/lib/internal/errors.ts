@@ -1527,6 +1527,10 @@ E('ERR_INVALID_FILE_URL_PATH', function(this: InvalidURLError, reason: string, i
 E('ERR_INVALID_REPL_EVAL_CONFIG',
   'Cannot specify both "breakEvalOnSigint" and "eval" for REPL', TypeError);
 E('ERR_INVALID_REPL_INPUT', '%s', TypeError);
+E('ERR_INVALID_RETURN_PROPERTY_VALUE', (input: string, name: string, prop: string, value: unknown) => {
+  return `Expected ${input} to be returned for the "${prop}" from the` +
+         ` "${name}" hook but got ${determineSpecificType(value)}.`;
+}, TypeError);
 E('ERR_INVALID_RETURN_VALUE', (input: string, name: string, value: unknown) => {
   const type = determineSpecificType(value);
 
@@ -1797,6 +1801,7 @@ E('ERR_UNKNOWN_BUILTIN_MODULE', 'No such built-in module: %s', Error);
 E('ERR_UNKNOWN_CREDENTIAL', '%s identifier does not exist: %s', Error);
 E('ERR_UNKNOWN_ENCODING', 'Unknown encoding: %s', TypeError);
 E('ERR_UNKNOWN_FILE_EXTENSION', '%s', TypeError);
+E('ERR_UNKNOWN_MODULE_FORMAT', 'Unknown module format: %s for URL %s', RangeError);
 E('ERR_UNKNOWN_SIGNAL', 'Unknown signal: %s', TypeError, HideStackFramesError);
 E('ERR_UNSUPPORTED_DIR_IMPORT', '%s', Error);
 E('ERR_UNSUPPORTED_ESM_URL_SCHEME', '%s', Error);

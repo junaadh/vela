@@ -1,0 +1,56 @@
+resolve> ./order/g.js order.cjs undefined require,node,node-addons,module-sync parentURL,importAttributes,conditions
+resolve< ./order/g.js g.js undefined undefined
+load> g.js undefined undefined
+load< g.js undefined String source,format
+g
+resolve> ./order/a.mjs order.cjs {} node,import,module-sync,node-addons parentURL,importAttributes,conditions
+resolve< ./order/a.mjs a.mjs module undefined
+load> a.mjs module {}
+load< a.mjs module Buffer format,responseURL,source
+resolve> ./b.mjs a.mjs {} node,import,module-sync,node-addons parentURL,importAttributes,conditions
+resolve< ./b.mjs b.mjs module undefined
+load> b.mjs module {}
+load< b.mjs module Buffer format,responseURL,source
+resolve> fs b.mjs {} node,import,module-sync,node-addons parentURL,importAttributes,conditions
+resolve< fs node:fs builtin undefined
+load> node:fs builtin {}
+load< node:fs builtin null format,responseURL,source
+resolve> ./f.mjs b.mjs {} node,import,module-sync,node-addons parentURL,importAttributes,conditions
+resolve< ./f.mjs f.mjs module undefined
+load> f.mjs module {}
+load< f.mjs module Buffer format,responseURL,source
+resolve> ./b.mjs f.mjs {} node,import,module-sync,node-addons parentURL,importAttributes,conditions
+resolve< ./b.mjs b.mjs module undefined
+resolve> ./c.cjs a.mjs {} node,import,module-sync,node-addons parentURL,importAttributes,conditions
+resolve< ./c.cjs c.cjs commonjs undefined
+load> c.cjs commonjs {}
+load< c.cjs commonjs Buffer format,responseURL,source
+resolve> node:fs a.mjs {} node,import,module-sync,node-addons parentURL,importAttributes,conditions
+resolve< node:fs node:fs undefined undefined
+resolve> ./d.json a.mjs {"type":"json"} node,import,module-sync,node-addons parentURL,importAttributes,conditions
+resolve< ./d.json d.json json undefined
+load> d.json json {"type":"json"}
+load< d.json json Buffer format,responseURL,source
+resolve> ./zz.mjs f.mjs {} node,import,module-sync,node-addons parentURL,importAttributes,conditions
+f f.mjs zz.mjs
+b
+resolve> path c.cjs undefined require,node,node-addons,module-sync parentURL,importAttributes,conditions
+resolve< path node:path undefined undefined
+load> node:path builtin undefined
+load< node:path builtin null source,format
+resolve> node:os c.cjs undefined require,node,node-addons,module-sync parentURL,importAttributes,conditions
+resolve< node:os node:os builtin undefined
+load> node:os builtin undefined
+load< node:os builtin null source,format
+resolve> ./g.js c.cjs undefined require,node,node-addons,module-sync parentURL,importAttributes,conditions
+resolve< ./g.js g.js undefined undefined
+resolve> ./h.js c.cjs undefined require,node,node-addons,module-sync parentURL,importAttributes,conditions
+resolve< ./h.js h.js undefined undefined
+c true
+a 1 function { d: 1 }
+resolve> ./e.mjs a.mjs {} node,import,module-sync,node-addons parentURL,importAttributes,conditions
+resolve< ./e.mjs e.mjs module undefined
+load> e.mjs module {}
+load< e.mjs module Buffer format,responseURL,source
+e
+done

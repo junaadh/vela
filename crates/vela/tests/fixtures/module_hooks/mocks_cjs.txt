@@ -1,0 +1,16 @@
+{ mocked: true, id: 'mock:fs', filename: 'mock:fs', dirname: '.' } true
+true
+mock:fs node:os os path
+[Module: null prototype] {
+  __esModule: true,
+  changed: 'dep.mjs',
+  default: 1
+} [Module: null prototype] {
+  __esModule: true,
+  changed: 'esm.js',
+  default: 1
+}
+{ n: 7 }
+{ a: 1 }
+undefined
+true function dep.mjs

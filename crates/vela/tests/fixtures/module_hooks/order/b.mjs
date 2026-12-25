@@ -1,0 +1,1 @@
+import 'fs'; import './f.mjs'; console.log('b')

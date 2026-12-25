@@ -2430,3 +2430,65 @@ fn stores_of_a_shared_constructor_ask_each_class() {
 fn tls_sends_strings_in_their_encoding() {
     fixture_agrees("tls_writes", include_str!("fixtures/tls_writes.txt"));
 }
+
+/// `module.registerHooks`: the order of its calls and their contexts, modules of its own, chains
+/// and `deregister`, wrong results, and `require`. The expected output is Node's.
+#[test]
+fn registered_hooks_load_modules_as_in_node() {
+    for (file, expected) in [
+        ("order.cjs", include_str!("fixtures/module_hooks/order_cjs.txt")),
+        ("virtual.mjs", include_str!("fixtures/module_hooks/virtual_mjs.txt")),
+        ("chain.cjs", include_str!("fixtures/module_hooks/chain_cjs.txt")),
+        ("invalid.cjs", include_str!("fixtures/module_hooks/invalid_cjs.txt")),
+        ("invalid.mjs", include_str!("fixtures/module_hooks/invalid_mjs.txt")),
+        ("mocks.cjs", include_str!("fixtures/module_hooks/mocks_cjs.txt")),
+    ] {
+        assert_eq!(module_hooks(&[file]), expected, "{file}");
+    }
+}
+
+/// The main file is loaded after `--require` and `--import`, through the hooks they registered.
+/// The expected output is Node's.
+#[test]
+fn the_main_file_is_loaded_after_preloads() {
+    let mut got = String::new();
+    for main in ["entry.mjs", "entry.cjs", "main.mjs", "main_esm.js", "main_ts.cts"] {
+        for (flag, name) in [("--import", "preload.mjs"), ("--require", "preload.cjs"), ("--import", "no_hooks.mjs"), ("--require", "no_hooks.cjs")] {
+            let preload = format!("./{name}");
+            got += &format!("== {flag} {preload} {main}\n{}", module_hooks(&[flag, &preload, main]));
+        }
+    }
+    assert_eq!(got, include_str!("fixtures/module_hooks/preloads.txt"));
+}
+
+/// `require` of TypeScript with a computed name. The expected output is Node's.
+#[test]
+fn require_loads_typescript_as_it_runs() {
+    assert_eq!(module_hooks(&["require_ts.cjs"]), include_str!("fixtures/module_hooks/require_ts_cjs.txt"));
+}
+
+/// The compile cache never gives a file what a hook made of it, nor a hook the file.
+#[test]
+fn hooked_sources_are_not_cached_as_the_file() {
+    let cache = tempfile::tempdir().unwrap();
+    let run = |preload: &str| {
+        let output = vela()
+            .current_dir("tests/fixtures/module_hooks")
+            .env("NODE_COMPILE_CACHE", cache.path())
+            .args(["--no-warnings", "--require", preload, "entry.cjs"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().lines().find(|line| line.starts_with("hello")).map(str::to_owned)
+    };
+    for _ in 0..2 {
+        assert_eq!(run("./no_hooks.cjs").as_deref(), Some("hello WORLD WORLD true false"));
+        assert_eq!(run("./preload.cjs").as_deref(), Some("hello hooks hooks true false"));
+    }
+}
+
+fn module_hooks(args: &[&str]) -> String {
+    let output = vela().current_dir("tests/fixtures/module_hooks").arg("--no-warnings").args(args).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}

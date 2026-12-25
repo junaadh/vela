@@ -1,0 +1,37 @@
+c resolve ./dep.cjs
+b resolve ./dep.cjs
+a resolve ./dep.cjs
+a resolved dep.cjs parentURL,importAttributes,conditions,c,b,a
+b resolved dep.cjs parentURL,importAttributes,conditions,c,b,a
+c resolved dep.cjs parentURL,importAttributes,conditions,c,b,a
+c load dep.cjs commonjs
+b load dep.cjs commonjs
+a load dep.cjs commonjs
+a loaded commonjs
+b loaded commonjs
+c loaded commonjs
+{ dep: 'dep.cjs', main: false }
+c resolve ./dep2.cjs
+a resolve ./dep2.cjs
+a resolved dep2.cjs parentURL,importAttributes,conditions,c,a
+c resolved dep2.cjs parentURL,importAttributes,conditions,c,a
+c load dep2.cjs commonjs
+a load dep2.cjs commonjs
+a loaded commonjs
+c loaded commonjs
+2
+c resolve ./dep.mjs
+a resolve ./dep.mjs
+a resolved dep.mjs parentURL,importAttributes,conditions,c,a
+c resolved dep.mjs parentURL,importAttributes,conditions,c,a
+c load dep.mjs module
+a load dep.mjs module
+a loaded module
+c loaded module
+[Module: null prototype] { dep: 'dep.mjs' }
+3
+dep.cjs ModuleHooks {
+  resolve: [Function: resolve],
+  load: [Function: load],
+  Symbol(kModuleHooksIdKey): Symbol(module-hook-0)
+} true

@@ -74,6 +74,17 @@ export interface ContextifyBinding {
   };
   /** Node's, of its module_wrap binding: what `import()` in code of `vm` asks. */
   setImportModuleDynamicallyCallback(callback: ImportCallback): void;
+  /** What `import()` and `import.meta.resolve` ask while `module.registerHooks` has hooks. */
+  setImportHooks(hooks: {
+    load(specifier: string, attributes: Record<string, string> | undefined, parent: string): unknown;
+    resolve(specifier: string, parent: string): string;
+  } | undefined): void;
+  /** What `import()` of this URL gave before. */
+  moduleJob(url: string): unknown;
+  /** Whether the graph of an `import()`, or `require`, had this module. */
+  isModuleLinked(url: string): boolean;
+  /** Runs the job `load` finds, as `import()` does. */
+  importJob(load: () => unknown): Promise<unknown>;
   /** `import(specifier)` as in the file `parent`. */
   importFrom(specifier: string, attributes: object | undefined, parent: string): Promise<unknown>;
   /** Throws an `EvalError` where the running code may not make functions from strings. */

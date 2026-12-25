@@ -33,7 +33,7 @@ pub(crate) struct CachedModule {
     namespace: Option<Global>,
     top_level_await: bool,
     /// See `Unit::linked`.
-    linked: bool,
+    pub(crate) linked: bool,
     globals: Globals,
     symbols: HashMap<String, Callee>,
 }
@@ -452,6 +452,10 @@ pub struct EvalLoader {
     cache: std::rc::Rc<cache::Cache>,
     /// The modules of the program that runs, and of what was compiled since.
     modules: std::cell::RefCell<Arc<LoadedModules>>,
+    /// What hooks gave the code that is compiled now.
+    hooked: std::cell::RefCell<Option<Arc<crate::hooked::Hooked>>>,
+    /// The file being compiled for `require` is TypeScript.
+    typescript: std::cell::Cell<bool>,
 }
 
 /// What [compile_eval] makes: `@init` returns the script's completion value.
@@ -483,7 +487,29 @@ impl EvalLoader {
             waits_from: WAITS_FROM,
             cache: Default::default(),
             modules: Default::default(),
+            hooked: Default::default(),
+            typescript: Default::default(),
         }
+    }
+
+    /// Compiles a file `require` loads, whose format may be TypeScript's.
+    pub fn with_format<T>(&self, format: crate::hooked::Format, compile: impl FnOnce() -> T) -> T {
+        let outer = self.typescript.replace(format.typescript());
+        let made = compile();
+        self.typescript.set(outer);
+        made
+    }
+
+    /// Compiles with the modules hooks gave: no kept code of a file is theirs.
+    pub fn with_hooked<T>(&self, hooked: crate::hooked::Hooked, compile: impl FnOnce() -> T) -> T {
+        *self.hooked.borrow_mut() = Some(Arc::new(hooked));
+        let made = compile();
+        *self.hooked.borrow_mut() = None;
+        made
+    }
+
+    pub(crate) fn modules(&self) -> Arc<LoadedModules> {
+        self.modules.borrow().clone()
     }
 
     /// Where what files compile to is kept, once it has a place.
@@ -494,7 +520,7 @@ impl EvalLoader {
     /// The same, if it has one. Not with another [waits_from](Self::waits_from): that is for
     /// comparing what is compiled when.
     fn kept(&self) -> Option<&std::rc::Rc<cache::Cache>> {
-        Some(&self.cache).filter(|cache| self.waits_from == WAITS_FROM && cache.is_on())
+        Some(&self.cache).filter(|cache| self.waits_from == WAITS_FROM && cache.is_on() && self.hooked.borrow().is_none())
     }
 
     /// For compiling one of its files again.
@@ -507,6 +533,8 @@ impl EvalLoader {
             waits_from: self.waits_from,
             cache: Default::default(),
             modules: Default::default(),
+            hooked: Default::default(),
+            typescript: Default::default(),
         }
     }
 
@@ -701,8 +729,10 @@ fn compile_now(
         defers: attempt.defers,
         fresh: attempt.fresh,
         code: eval.kept().cloned(),
+        hooked: eval.hooked.borrow().clone(),
         asks: origin.imports,
-        imports: file_name == Some(IMPORT_EVAL),
+        imports: matches!(file_name, Some(IMPORT_EVAL | ENTRY_EVAL)),
+        imports_main: file_name == Some(ENTRY_EVAL),
         next_global: prelude_globals,
         next_module: 1,
         library,
@@ -722,7 +752,7 @@ fn compile_now(
     let kind = kind.filter(|kind| !kind.is_global_code() || !crate::has_use_strict_directive(text));
     let script = kind.is_some();
     let shape = match kind {
-        _ if wrapper => Shape::Wrapper,
+        _ if wrapper => Shape::Wrapper { typescript: eval.typescript.get() },
         Some(kind) => Shape::Script(crate::desugar::Script { lexical: !kind.is_global_code() }),
         None => Shape::Eval,
     };

@@ -1,0 +1,28 @@
+resolve number TypeError ERR_INVALID_ARG_TYPE The "hooks.resolve" property must be of type function. Received type number (1)
+load string TypeError ERR_INVALID_ARG_TYPE The "hooks.load" property must be of type function. Received type string ('x')
+nothing TypeError undefined Cannot destructure property 'resolve' of 'hooks' as it is undefined.
+no short circuit TypeError ERR_INVALID_RETURN_PROPERTY_VALUE Expected true to be returned for the "shortCircuit" from the "resolve" hook but got undefined.
+load no short circuit TypeError ERR_INVALID_RETURN_PROPERTY_VALUE Expected true to be returned for the "shortCircuit" from the "load" hook but got undefined.
+url number TypeError ERR_INVALID_RETURN_PROPERTY_VALUE Expected a URL string to be returned for the "url" from the "resolve" hook but got type number (1).
+format number TypeError ERR_INVALID_RETURN_PROPERTY_VALUE Expected a string to be returned for the "format" from the "resolve" hook but got type number (1).
+attributes TypeError ERR_INVALID_RETURN_PROPERTY_VALUE Expected an object to be returned for the "importAttributes" from the "resolve" hook but got type number (1).
+resolve nothing TypeError undefined Cannot read properties of undefined (reading 'shortCircuit')
+load nothing TypeError undefined Cannot read properties of undefined (reading 'shortCircuit')
+source TypeError ERR_INVALID_RETURN_PROPERTY_VALUE Expected a string, an ArrayBuffer, or a TypedArray to be returned for the "source" from the "load" hook but got type number (1).
+source null TypeError ERR_INVALID_RETURN_PROPERTY_VALUE Expected a string, an ArrayBuffer, or a TypedArray to be returned for the "source" from the "load" hook but got null.
+load format TypeError ERR_INVALID_RETURN_PROPERTY_VALUE Expected a string to be returned for the "format" from the "load" hook but got type number (1).
+unknown format 9
+throws RangeError undefined mine
+missing Error MODULE_NOT_FOUND Cannot find module './missing.cjs'
+Require stack:
+- ./invalid.cjs
+missing package Error MODULE_NOT_FOUND Cannot find module 'missing-package'
+Require stack:
+- ./invalid.cjs
+unknown builtin Error ERR_UNKNOWN_BUILTIN_MODULE No such built-in module: node:missing
+http Error ENOENT ENOENT: no such file or directory, open 'http://x.invalid/a.js'
+conditions TypeError ERR_INVALID_ARG_VALUE The property 'context.conditions' expected an array. Received 1
+syntax SyntaxError undefined let is disallowed as a lexically bound name
+fine 2
+replaced replaced
+context source 2

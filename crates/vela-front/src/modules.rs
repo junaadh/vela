@@ -406,13 +406,16 @@ pub(crate) fn resolve_import(dir: &Path, specifier: &str, guesses: bool) -> std:
     {
         return Ok((found, query));
     }
-    if target.is_dir() {
-        return Err(Problem::new(
+    let mut problem = if target.is_dir() {
+        Problem::new(
             "ERR_UNSUPPORTED_DIR_IMPORT",
             format!("Directory import '{shown}' is not supported resolving ES modules"),
-        ));
-    }
-    Err(missing(&shown))
+        )
+    } else {
+        missing(&shown)
+    };
+    problem.url = Some(url.into());
+    Err(problem)
 }
 
 /// Whether imports in the file at `path` may leave out extensions: TypeScript's, whose
@@ -2613,9 +2616,10 @@ pub(crate) fn module_url(path: &Path, query: &str) -> String {
     }
 }
 
-/// Whether a module's `path` is a `data:` URL.
+/// Whether a module's `path` is a URL that names no file: `data:`, or one that hooks load.
 pub(crate) fn is_data(path: &Path) -> bool {
-    path.to_str().is_some_and(|path| path.starts_with("data:"))
+    let scheme = path.to_str().and_then(|path| path.split_once(':')).map(|(scheme, _)| scheme);
+    scheme.is_some_and(|scheme| scheme.len() > 1 && scheme.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"+-.".contains(&byte)))
 }
 
 /// The code in `specifier` when it is a `data:text/javascript` URL.

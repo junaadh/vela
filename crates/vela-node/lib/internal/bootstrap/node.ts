@@ -1199,12 +1199,12 @@ const reportDependencies = env.WATCH_REPORT_DEPENDENCIES && process.send ? (): v
 // What the CommonJS loader asks for when `require` finds a module only at runtime.
 setLoaderHost({
   builtin: (id) => process.getBuiltinModule(id),
-  resolve: (request, directory) => hostResolveRequire(request, directory) || undefined,
+  resolve: (request, directory, conditions) => hostResolveRequire(request, directory, conditions) || undefined,
   cwd: () => process.cwd(),
   read: (filename) => require('node:fs').readFileSync(filename, 'utf8'),
-  compile: reportDependencies === undefined ? compileWrapper : (source, filename) => {
+  compile: reportDependencies === undefined ? compileWrapper : (source, filename, format) => {
     try {
-      return compileWrapper(source, filename);
+      return compileWrapper(source, filename, format);
     } finally {
       reportDependencies();
     }
@@ -1213,6 +1213,8 @@ setLoaderHost({
   // links the same facade a static `require` does (`module.exports`, or `__esModule`
   // beside a default). The value is already what `require` returns.
   evaluate: (filename) => hostEvalCode(`import * as ns from ${JSON.stringify('file://' + filename)}; ns;`, '<require-esm>.mjs'),
+  format: (filename) => (require('node:internal/modules/esm/get_format') as typeof import('node:internal/modules/esm/get_format')).formatOfFile(filename),
+  importMain: (filename) => (require('node:internal/modules/esm/hooked_loader') as typeof import('node:internal/modules/esm/hooked_loader')).importMain(filename),
   addon: (module, filename) => process.dlopen(module, filename),
   inspect: (value) => require('node:internal/util/inspect').inspect(value),
   env: (name) => process.env[name],

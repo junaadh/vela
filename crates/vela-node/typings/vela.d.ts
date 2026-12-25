@@ -1453,8 +1453,25 @@ declare module 'vela:eval' {
   export function compileCacheDirectory(): string;
   export function flushCompileCache(): void;
   /** The URL `import(specifier)` in `filename` loads, or the code and message of the error. */
-  export function resolveImport(specifier: string, filename: string, type?: string): [string] | [string, string];
-  export function resolveRequire(specifier: string, parentDir: string): string;
+  export function resolveImport(
+    specifier: string, filename: string, type?: string, conditions?: readonly string[],
+  ): [url: string] | [code: string, message: string, missing: string];
+  export function resolveRequire(specifier: string, parentDir: string, conditions?: readonly string[]): string;
+  /**
+   * The static imports of a module with this source: specifier and `type` attribute (`''`
+   * without one) in turn. Undefined for a CommonJS module. `format`: Node's, `''` to find out.
+   * Source that does not parse has none: compiling it says why.
+   */
+  export function moduleRequests(url: string, format: string, source: string): string[] | undefined;
+  /** The `"type"` of the package the file is in. */
+  export function packageType(filename: string): string | undefined;
+  /** Whether the program imports the module with this URL before it runs. */
+  export function hasModule(url: string): boolean;
+  /**
+   * `evalCode` with modules that hooks gave: of each its URL, format, source, how many
+   * specifiers it imports, and each of those followed by the URL it resolved to.
+   */
+  export function evalHooked(code: string, filename: string, modules: string[]): unknown;
   export function evalCode(code: string, filename?: string): unknown;
   /** Indirect `eval`: global code, a classic script whose `let` and `const` are its own. */
   export function evalGlobal(code: string): unknown;
@@ -1486,8 +1503,11 @@ declare module 'vela:eval' {
   ): [Record<string, unknown>, string | undefined, string | undefined];
   /** What `cachedData` for the script, or else for `code`, says, in hexadecimal digits. */
   export function cacheKey(script: number | undefined, code: string | undefined): string;
-  /** The function Node runs a CommonJS module in, or undefined when `code` is an ES module. */
-  export function compileWrapper(code: string, filename: string): import('node:internal/modules/cjs/loader').Wrapper | undefined;
+  /**
+   * The function Node runs a CommonJS module in, or undefined when `code` is an ES module and
+   * `format`, Node's, does not say `commonjs`.
+   */
+  export function compileWrapper(code: string, filename: string, format?: string | null): import('node:internal/modules/cjs/loader').Wrapper | undefined;
 }
 
 declare module 'vela:node/signal' {

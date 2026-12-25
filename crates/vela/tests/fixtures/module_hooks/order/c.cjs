@@ -1,0 +1,1 @@
+const p=require('path'); require('node:os'); require('./g.js'); require.resolve('./h.js'); exports.c=1; console.log('c', module.id===__filename)

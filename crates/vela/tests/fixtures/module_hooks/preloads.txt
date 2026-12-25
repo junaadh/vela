@@ -1,0 +1,102 @@
+== --import ./preload.mjs entry.mjs
+resolve entry.mjs undefined module
+load entry.mjs module
+resolve who.mjs entry.mjs module
+load who.mjs module
+resolve dep2.cjs entry.mjs commonjs
+load dep2.cjs commonjs
+hello hooks hooks 2
+== --require ./preload.cjs entry.mjs
+resolve entry.mjs undefined module
+load entry.mjs module
+resolve who.mjs entry.mjs module
+load who.mjs module
+resolve dep2.cjs entry.mjs commonjs
+load dep2.cjs commonjs
+hello hooks hooks 2
+== --import ./no_hooks.mjs entry.mjs
+hello WORLD WORLD 2
+== --require ./no_hooks.cjs entry.mjs
+hello WORLD WORLD 2
+== --import ./preload.mjs entry.cjs
+resolve entry.cjs undefined commonjs
+load entry.cjs commonjs
+resolve who.cjs entry.cjs undefined
+load who.cjs commonjs
+hello hooks hooks true true
+resolve who.mjs entry.cjs module
+load who.mjs module
+[Module: null prototype] { who: 'hooks' }
+== --require ./preload.cjs entry.cjs
+resolve entry.cjs undefined undefined
+load entry.cjs commonjs
+resolve who.cjs entry.cjs undefined
+load who.cjs commonjs
+hello hooks hooks true false
+resolve who.mjs entry.cjs module
+load who.mjs module
+[Module: null prototype] { who: 'hooks' }
+== --import ./no_hooks.mjs entry.cjs
+hello WORLD WORLD true true
+[Module: null prototype] { who: 'WORLD' }
+== --require ./no_hooks.cjs entry.cjs
+hello WORLD WORLD true false
+[Module: null prototype] { who: 'WORLD' }
+== --import ./preload.mjs main.mjs
+resolve main.mjs undefined module
+load main.mjs module
+resolve not_main.mjs main.mjs module
+load not_main.mjs module
+true true undefined false
+micro
+tick
+timeout
+== --require ./preload.cjs main.mjs
+resolve main.mjs undefined module
+load main.mjs module
+resolve not_main.mjs main.mjs module
+load not_main.mjs module
+true true undefined false
+micro
+tick
+timeout
+== --import ./no_hooks.mjs main.mjs
+true true 1 false
+micro
+tick
+timeout
+== --require ./no_hooks.cjs main.mjs
+true true 1 false
+micro
+tick
+timeout
+== --import ./preload.mjs main_esm.js
+resolve main_esm.js undefined null
+load main_esm.js module
+resolve dep.mjs main_esm.js module
+load dep.mjs module
+dep.mjs true undefined
+== --require ./preload.cjs main_esm.js
+resolve main_esm.js undefined undefined
+load main_esm.js undefined
+resolve main_esm.js undefined null
+load main_esm.js module
+resolve dep.mjs main_esm.js module
+load dep.mjs module
+dep.mjs true undefined
+== --import ./no_hooks.mjs main_esm.js
+dep.mjs true undefined
+== --require ./no_hooks.cjs main_esm.js
+dep.mjs true undefined
+== --import ./preload.mjs main_ts.cts
+resolve main_ts.cts undefined commonjs-typescript
+load main_ts.cts commonjs-typescript
+1 true true undefined
+== --require ./preload.cjs main_ts.cts
+resolve main_ts.cts undefined undefined
+load main_ts.cts commonjs-typescript
+1 true false null
+== --import ./no_hooks.mjs main_ts.cts
+1 true true undefined
+== --require ./no_hooks.cjs main_ts.cts
+1 true false null

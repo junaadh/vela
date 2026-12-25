@@ -1,0 +1,1 @@
+import './b.mjs'; console.log('f', import.meta.url.split('/').pop(), import.meta.resolve('./zz.mjs').split('/').pop())

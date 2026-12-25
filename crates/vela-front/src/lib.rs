@@ -13,6 +13,7 @@ use swc_ecma_parser::{Syntax, parse_file_as_module};
 mod apart;
 mod commonjs;
 mod constant;
+pub mod hooked;
 mod jsdoc;
 mod late;
 mod packages;
@@ -41,19 +42,23 @@ pub use sources::Origin;
 pub struct ImportProblem {
     pub code: &'static str,
     pub message: String,
+    /// Of the file that is not there.
+    pub url: Option<String>,
 }
 
 /// The URL `import(specifier)` in file `filename` loads, by which the registry of modules
 /// knows it, as Node's ESM loader resolves it. `kind`: the `type` its attributes give, or
-/// for `import.meta.resolve`, which does not look at the file, `None`.
+/// for `import.meta.resolve`, which does not look at the file, `None`. `asked`: the conditions, when
+/// a hook gave them.
 pub fn resolve_import(
     loader: &LoaderConfig,
     files: &Files,
     specifier: &str,
     filename: &str,
     kind: Option<Option<&str>>,
+    asked: Option<&[&str]>,
 ) -> std::result::Result<String, ImportProblem> {
-    let refused = |code, message| Err(ImportProblem { code, message });
+    let refused = |code, message| Err(ImportProblem { code, message, url: None });
     let is_host = |name: &str| loader.hosts.as_ref().is_some_and(|hosts| hosts.iter().any(|host| host == name));
     let name = specifier.strip_prefix("node:").unwrap_or(specifier);
     if loader.has_builtin(name) && !is_host(specifier) {
@@ -71,6 +76,7 @@ pub fn resolve_import(
     let failed = |problem: packages::Problem| ImportProblem {
         code: problem.code,
         message: problem.text(packages::Mode::Import, parent),
+        url: problem.url,
     };
     let dir = parent.parent().unwrap_or(Path::new("/"));
     let (path, query) = if modules::is_relative(specifier) {
@@ -90,8 +96,8 @@ pub fn resolve_import(
         let message = format!("Only URLs with a scheme in: {known} supported by the default ESM loader. Received protocol '{}:'", url.scheme());
         return refused("ERR_UNSUPPORTED_ESM_URL_SCHEME", message);
     } else {
-        let conditions = packages::conditions(packages::Mode::Import, true, loader);
-        let found = packages::resolve(files, specifier, dir, packages::Mode::Import, &conditions, loader.preserve_symlinks, false);
+        let own = packages::conditions(packages::Mode::Import, true, loader);
+        let found = packages::resolve(files, specifier, dir, packages::Mode::Import, asked.unwrap_or(&own), loader.preserve_symlinks, false);
         match found.map_err(failed)? {
             Some(path) => (path, String::new()),
             None => {
@@ -133,11 +139,12 @@ pub fn resolve_main(path: &Path) -> PathBuf {
     packages::resolve_main(path)
 }
 
-pub fn resolve_require(loader: &LoaderConfig, files: &Files, specifier: &str, parent_dir: &str) -> Option<String> {
+/// `asked`: the conditions, when a hook gave them.
+pub fn resolve_require(loader: &LoaderConfig, files: &Files, specifier: &str, parent_dir: &str, asked: Option<&[&str]>) -> Option<String> {
     if loader.is_builtin(specifier) {
         return None;
     }
-    files.required(parent_dir, specifier, || {
+    let find = || {
         let dir = std::path::Path::new(parent_dir);
         let found = if specifier.starts_with("./")
             || specifier.starts_with("../")
@@ -152,11 +159,12 @@ pub fn resolve_require(loader: &LoaderConfig, files: &Files, specifier: &str, pa
             };
             files.module_path(path, loader.preserve_symlinks)
         } else {
-            let conditions = packages::conditions(packages::Mode::Require, true, loader);
-            packages::resolve(files, specifier, dir, packages::Mode::Require, &conditions, loader.preserve_symlinks, false).ok()??
+            let own = packages::conditions(packages::Mode::Require, true, loader);
+            packages::resolve(files, specifier, dir, packages::Mode::Require, asked.unwrap_or(&own), loader.preserve_symlinks, false).ok()??
         };
         Some(found.display().to_string())
-    })
+    };
+    if asked.is_some() { find() } else { files.required(parent_dir, specifier, find) }
 }
 pub use target::TargetConfig;
 
@@ -168,8 +176,10 @@ pub const REQUIRE_ESM_EVAL: &str = "<require-esm>.mjs";
 /// Filename of the `eval` a computed `import(x)` becomes: `import("url")`, of the module it
 /// resolved to.
 pub const IMPORT_EVAL: &str = "<import>.mjs";
+/// The same, for the program's main file, when others are loaded before it.
+pub const ENTRY_EVAL: &str = "<entry>.mjs";
 /// What the host module `vela:eval` has.
-pub const EVAL_EXPORTS: [&str; 13] = [
+pub const EVAL_EXPORTS: [&str; 17] = [
     "cacheKey",
     "compileCacheDirectory",
     "compileFunction",
@@ -179,7 +189,11 @@ pub const EVAL_EXPORTS: [&str; 13] = [
     "evalCode",
     "evalFunction",
     "evalGlobal",
+    "evalHooked",
     "flushCompileCache",
+    "hasModule",
+    "moduleRequests",
+    "packageType",
     "resolveImport",
     "resolveRequire",
     "runScript",
@@ -283,6 +297,8 @@ type Result<T> = std::result::Result<T, Box<CompileError>>;
 enum Shape {
     /// A file, read as its extension and package say.
     File,
+    /// A module whose format hooks gave, whatever its name.
+    Given(hooked::Format),
     /// Built-in TypeScript compiled independently of the application.
     Host,
     /// JavaScript evaluated at runtime, as a module.
@@ -291,7 +307,7 @@ enum Shape {
     Script(desugar::Script),
     /// The body of the function Node runs a CommonJS module in, which is the module's one
     /// statement.
-    Wrapper,
+    Wrapper { typescript: bool },
 }
 
 #[derive(Default)]
@@ -358,7 +374,7 @@ fn mark(shape: Shape, text: &str) -> u64 {
         Shape::Host => 0,
         Shape::Eval | Shape::Script(_) => EVALUATED.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         // The same for the same text, as the code kept on disk has it.
-        Shape::File | Shape::Wrapper => std::hash::BuildHasher::hash_one(&rustc_hash::FxBuildHasher, text),
+        Shape::File | Shape::Wrapper { .. } | Shape::Given(_) => std::hash::BuildHasher::hash_one(&rustc_hash::FxBuildHasher, text),
     }
 }
 
@@ -445,7 +461,8 @@ impl Sources {
         lint: Option<target::Target>,
         iteration: bool,
     ) -> Result<Source> {
-        let json = shape == Shape::File && path.extension().is_some_and(|extension| extension == "json");
+        let given = if let Shape::Given(format) = shape { Some(format) } else { None };
+        let json = given == Some(hooked::Format::Json) || shape == Shape::File && path.extension().is_some_and(|extension| extension == "json");
         // A native addon arrives as its module's text (`modules::addon_module`).
         let addon = shape == Shape::File && path.extension().is_some_and(|extension| extension == "node");
         let (content, lint) = if json {
@@ -461,7 +478,12 @@ impl Sources {
             ..Default::default()
         };
         let syntax = match path.extension().and_then(|ext| ext.to_str()) {
-            _ if matches!(shape, Shape::Eval | Shape::Script(_) | Shape::Wrapper) => Syntax::Es(es),
+            Some("tsx") if shape == (Shape::Wrapper { typescript: true }) => Syntax::Typescript(swc_ecma_parser::TsSyntax { tsx: true, ..ts }),
+            _ if shape == (Shape::Wrapper { typescript: true }) => Syntax::Typescript(ts),
+            _ if matches!(shape, Shape::Eval | Shape::Script(_) | Shape::Wrapper { .. }) => Syntax::Es(es),
+            Some("tsx") if given.is_some_and(hooked::Format::typescript) => Syntax::Typescript(swc_ecma_parser::TsSyntax { tsx: true, ..ts }),
+            _ if given.is_some_and(hooked::Format::typescript) => Syntax::Typescript(ts),
+            _ if given.is_some() => Syntax::Es(if json { Default::default() } else { es }),
             Some("ts" | "mts" | "cts") => Syntax::Typescript(ts),
             Some("tsx") => Syntax::Typescript(swc_ecma_parser::TsSyntax { tsx: true, ..ts }),
             Some("json") => Syntax::Es(Default::default()),
@@ -474,8 +496,8 @@ impl Sources {
             })),
         };
         let typescript = matches!(syntax, Syntax::Typescript(_));
-        let jsx = matches!(shape, Shape::File | Shape::Host) && matches!(path.extension().and_then(|ext| ext.to_str()), Some("jsx" | "tsx"));
-        let project = shape == Shape::File && iteration && !json && !addon;
+        let jsx = (matches!(shape, Shape::File | Shape::Host) || typescript) && matches!(path.extension().and_then(|ext| ext.to_str()), Some("jsx" | "tsx"));
+        let project = (shape == Shape::File || given.is_some_and(hooked::Format::typescript)) && iteration && !json && !addon;
         let text = sources::unmarked(content);
         let file = self.add(path, text.clone(), project);
         let mut source = Source {
@@ -486,7 +508,7 @@ impl Sources {
             origin: Origin::default(),
             typescript,
             // Code compiled as the program runs is linked with the prelude anyway.
-            wants_prelude: matches!(shape, Shape::Eval | Shape::Script(_) | Shape::Wrapper) || mentions_prelude(&text),
+            wants_prelude: matches!(shape, Shape::Eval | Shape::Script(_) | Shape::Wrapper { .. }) || mentions_prelude(&text),
             mark: mark(shape, &text),
             text,
             json,
@@ -510,6 +532,8 @@ impl Sources {
         let config = self.config(source.file);
         let kind = if json || addon {
             modules::Kind::CommonJs
+        } else if let Some(format) = given {
+            format.kind()
         } else if shape != Shape::File {
             modules::Kind::Module
         } else if iteration {
@@ -596,11 +620,11 @@ impl Sources {
         // parses (`import`, `export`, `import.meta`, a top-level `await`).
         let mut detected_commonjs = false;
         // Parsed by swc as a script, whose strict mode it does not check.
-        let parsed_script = shape == Shape::Wrapper
+        let parsed_script = matches!(shape, Shape::Wrapper { .. })
             || matches!(shape, Shape::Script(_))
             || (!typescript && matches!(kind, modules::Kind::CommonJs | modules::Kind::Detect));
         let parsed = match kind {
-            _ if shape == Shape::Wrapper => modules::wrapped(as_commonjs().map_err(|error| {
+            _ if matches!(shape, Shape::Wrapper { .. }) => modules::wrapped(as_commonjs().map_err(|error| {
                 let mut error = parse_error(error);
                 error.module_syntax = as_module().is_ok();
                 error
@@ -642,9 +666,9 @@ impl Sources {
         if let Some((span, reason)) = special.invalid_import {
             return Err(source.error(Some(span), format!("SyntaxError: {reason}")));
         }
-        source.directive = modules::file_directive(&parsed.body, shape == Shape::Wrapper);
+        source.directive = modules::file_directive(&parsed.body, matches!(shape, Shape::Wrapper { .. }));
         // Only a script or CommonJS code is not strict from the start.
-        let strict = !(parsed_script && (shape != Shape::File || source.commonjs)) || source.directive.is_some();
+        let strict = !(parsed_script && (!matches!(shape, Shape::File | Shape::Given(_)) || source.commonjs)) || source.directive.is_some();
         let in_method = matches!(shape, Shape::Script(script) if script.lexical);
         if !json
             && !addon
@@ -662,7 +686,7 @@ impl Sources {
         }
         // A function wrapper's and a classic script's code is sloppy unless it says
         // otherwise.
-        if matches!(shape, Shape::Wrapper | Shape::Script(_)) {
+        if matches!(shape, Shape::Wrapper { .. } | Shape::Script(_)) {
             source.sloppy = source.directive.is_none();
         }
         if source.commonjs {
@@ -969,6 +993,14 @@ impl Source {
         }
     }
 
+    /// `name` declared a second time in the module.
+    fn redeclared(&self, span: Span, name: &str) -> Box<CompileError> {
+        let mut error = self.error(Some(span), format!("`{name}` is already declared in this module"));
+        let message = format!("Identifier '{name}' has already been declared");
+        error.thrown = Some(Thrown { code: None, message, type_error: false, range: error.span.clone() });
+        error
+    }
+
     fn error(&self, span: Option<Span>, message: impl Into<String>) -> Box<CompileError> {
         let span = span.filter(|span| !span.is_dummy() && span.lo >= self.file.start
             && (span.lo - self.file.start).0 as usize <= self.text.len());
@@ -1086,6 +1118,8 @@ struct Unit {
     loaded: bool,
     /// The program imports it before it runs (see `Compiler::mark_linked`).
     linked: bool,
+    /// Its URL, when hooks gave it (see [hooked]).
+    hooked: Option<String>,
     /// The host module it is the source of (see `LoaderConfig::host_sources`): an
     /// import of that name in it is the host's own module.
     host: Option<String>,
@@ -1210,7 +1244,7 @@ fn deferred_names(
     seen: &mut HashSet<PathBuf>,
     names: &mut Vec<String>,
 ) {
-    let Some(path) = resolve_require(loader, files, specifier, &directory.display().to_string()).map(PathBuf::from) else {
+    let Some(path) = resolve_require(loader, files, specifier, &directory.display().to_string(), None).map(PathBuf::from) else {
         return;
     };
     if path.extension().is_some_and(|extension| extension == "json" || extension == "node") || !seen.insert(path.clone()) {
@@ -1483,6 +1517,8 @@ struct Compiler<'a> {
     deferrable: bool,
     /// The entry is the one `import("url")` a computed `import(x)` became.
     imports: bool,
+    /// What it imports is the program's main module.
+    imports_main: bool,
     /// Whom the entry's `import()`s are asked of (see [Origin::imports]): none is linked.
     asks: Option<u32>,
     sources: Sources,
@@ -1490,6 +1526,9 @@ struct Compiler<'a> {
     by_host: HashMap<String, usize>,
     /// The host module the unit being added is the source of.
     adding_host: Option<String>,
+    /// The modules hooks gave this program, and the URL of the one being added.
+    hooked: Option<Arc<hooked::Hooked>>,
+    adding_hooked: Option<String>,
     initializers: Vec<String>,
     /// With a top-level `await` in the graph, the modules' initializers in evaluation
     /// order, whether each awaits at its top level, and each one's dependencies (by
@@ -2918,6 +2957,9 @@ impl Compiler<'_> {
         // loads its `index`. `process.argv[1]` stays the path the caller gave.
         let resolved = packages::resolve_main(path);
         let path = resolved.as_path();
+        if let Some(index) = self.load_after_preloads(path)? {
+            return Ok(index);
+        }
         if let Some((path, base)) = self.checked_entry(path) {
             return self.load_by_loader(&path, base);
         }
@@ -2937,11 +2979,37 @@ impl Compiler<'_> {
         self.load_by_loader(&path, base)
     }
 
+    /// With `--require` or `--import`, the entry is loaded once those ran, as in Node: they may
+    /// register hooks, which then give it.
+    fn load_after_preloads(&mut self, path: &Path) -> Result<Option<usize>> {
+        let loader = self.loader;
+        if loader.require.is_empty() && loader.import.is_empty()
+            || loader.preserve_symlinks_main
+            || self.target.node != target::Target::default().node
+            || !self.compiles_later()
+        {
+            return Ok(None);
+        }
+        let Ok(path) = packages::module_path(path, false) else { return Ok(None) };
+        let base = path.parent().map(Path::to_path_buf);
+        if !self.lint_settings.as_ref().is_none_or(LintConfig::silent)
+            && let Ok(Found::Parsed(_, mut source)) = self.parse_file(&path, "", false)
+        {
+            self.report_lints(&mut source, base.as_deref());
+        }
+        self.keeping = None;
+        let imported = !loader.import.is_empty() || modules::kind(&path) == modules::Kind::Module;
+        let text = format!(
+            "import {{ runMain }} from {};\nconst running = runMain({}, {imported});\nif (running !== undefined) await running;\n",
+            modules::quote(commonjs::RUNTIME_SPECIFIER),
+            modules::quote(&path.display().to_string()),
+        );
+        self.add_main(&path, text, base).map(Some)
+    }
+
     /// Whether Node's loader runs the entry, a CommonJS file.
     fn loads_entry(&self, path: &Path, length: usize) -> bool {
-        // What is loaded before it can turn on the code cache, for it too.
-        let after_others = !self.loader.require.is_empty() || !self.loader.import.is_empty();
-        (length >= LOADED_ENTRY || after_others)
+        length >= LOADED_ENTRY
             && path.extension().is_none_or(|extension| extension == "js" || extension == "cjs")
             && !self.loader.preserve_symlinks_main
             && self.target.node == target::Target::default().node
@@ -2973,6 +3041,11 @@ impl Compiler<'_> {
             modules::quote(commonjs::RUNTIME_SPECIFIER),
             modules::quote(&path.display().to_string()),
         );
+        self.add_main(path, text, base)
+    }
+
+    /// The entry in place of the file at `path`: code of Vela's that has it run.
+    fn add_main(&mut self, path: &Path, text: String, base: Option<PathBuf>) -> Result<usize> {
         let mut main = self.sources.parse(&path.with_extension("mjs"), text.into(), None, true)?;
         // No frame of its own in traces.
         main.name = "vela:main".into();
@@ -3114,6 +3187,7 @@ impl Compiler<'_> {
         unit.dynamic = dynamic;
         unit.base = base;
         unit.host = self.adding_host.take();
+        unit.hooked = self.adding_hooked.take();
         let index = self.units.len();
         if let Some(key) = key {
             (unit.path, unit.query) = (Some(key.0.clone()), key.1.clone());
@@ -3131,6 +3205,8 @@ impl Compiler<'_> {
                 Dependency::Missing
             } else if specifier == commonjs::RUNTIME_SPECIFIER {
                 Dependency::Module(self.commonjs_runtime()?)
+            } else if let Some(dependency) = self.hooked_dependency(index, &specifier)? {
+                dependency
             } else if self.units[index].host.as_ref() == Some(&specifier) {
                 if self.host_needs_prelude(&specifier) {
                     self.units[index].source.wants_prelude = true;
@@ -3528,10 +3604,7 @@ impl Compiler<'_> {
                     let local = declaration.ident.sym.to_string();
                     if reassigned_fns.contains(&local) {
                         if unit.symbols.contains_key(&local) || unit.globals.contains_key(&local) {
-                            return Err(source.error(
-                                Some(declaration.ident.span),
-                                format!("`{local}` is already declared in this module"),
-                            ));
+                            return Err(source.redeclared(declaration.ident.span, &local));
                         }
                         let slot = self.next_global;
                         self.next_global += 1;
@@ -3548,10 +3621,7 @@ impl Compiler<'_> {
                     } else {
                         let name = format!("{id}:{local}");
                         if unit.symbols.insert(local.clone(), Callee::Local(name)).is_some() {
-                            return Err(source.error(
-                                Some(declaration.ident.span),
-                                format!("`{local}` is already declared in this module"),
-                            ));
+                            return Err(source.redeclared(declaration.ident.span, &local));
                         }
                     }
                 }
@@ -3588,10 +3658,7 @@ impl Compiler<'_> {
                         };
                         let name = local.sym.to_string();
                         if unit.symbols.contains_key(&name) || unit.imports.contains_key(&name) {
-                            return Err(source.error(
-                                Some(local.span),
-                                format!("`{name}` is already declared in this module"),
-                            ));
+                            return Err(source.redeclared(local.span, &name));
                         }
                         unit.imports.insert(
                             name,
@@ -3670,10 +3737,7 @@ impl Compiler<'_> {
         let mut declare = |unit: &mut Unit, ident: &ast::Ident, mutable, var| {
             let name = ident.sym.to_string();
             if unit.symbols.contains_key(&name) || unit.globals.contains_key(&name) || unit.imports.contains_key(&name) {
-                return Err(source.error(
-                    Some(ident.span),
-                    format!("`{name}` is already declared in this module"),
-                ));
+                return Err(source.redeclared(ident.span, &name));
             }
             let slot = self.next_global;
             self.next_global += 1;
@@ -4133,7 +4197,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         }
         // What `import("url")` could not load, though it was found, is not looked for again.
         let refuses = self.imports && index == 0;
-        let parent_name = self.units[index].path.as_ref().map_or_else(|| self.units[index].source.name.clone(), |path| path.display().to_string());
+        let parent_name = self.import_parent(index);
         let mut callees = Vec::with_capacity(imports.len());
         for (at, (specifier, _)) in imports.iter().enumerate() {
             if let Some(id) = self.asks {
@@ -4168,6 +4232,16 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         for (at, text) in callees.iter().enumerate() {
             let text = format!("function $$vela_dyn_{at}(specifier, options) {{ return ({text})(specifier, options); }}");
             self.add_function(index, format!("%dyn:{at}"), modules::synthesize(&text));
+        }
+    }
+
+    /// Where the `import()`s of module `index` start from: its file, or its URL when that says more.
+    fn import_parent(&self, index: usize) -> String {
+        let unit = &self.units[index];
+        match &unit.path {
+            Some(path) if unit.query.is_empty() => path.display().to_string(),
+            Some(path) => modules::module_url(path, &unit.query),
+            None => unit.source.name.clone(),
         }
     }
 
@@ -4284,7 +4358,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         if self.imports && index == 0 {
             return format!("(specifier) => {job}");
         }
-        format!("(specifier) => $$vela_dynamic_import({}, () => {job})", modules::quote(url))
+        let parent = modules::quote(&self.import_parent(index));
+        format!("(specifier, options) => $$vela_dynamic_import({}, () => {job}, specifier, options, {parent})", modules::quote(url))
     }
 
     /// Marks what the program's static imports link before it runs.
@@ -4422,6 +4497,10 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         if self.units[index].dynamic.meta.is_none() {
             return;
         }
+        let main = if self.imports_main { self.units[entry].resolved.values().find_map(|found| match found {
+                Dependency::Module(main) => Some(*main),
+                _ => None,
+            }).unwrap_or(entry) } else { entry };
         let has = self.target.import_meta();
         let unit = &self.units[index];
         let filename = unit.path.as_ref().map_or_else(|| unit.source.name.clone(), |path| path.display().to_string());
@@ -4455,7 +4534,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             modules::quote(&url),
             modules::quote(&filename),
             modules::quote(&dirname),
-            index == entry,
+            index == main,
             resolved.join(", ")
         );
         let slot = self.next_global;
@@ -4693,7 +4772,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                             let text = format!("the module '{}' has no export named '{name}'", import.specifier);
                             let mut error = self.units[index].source.error(Some(import.span), text);
                             let message = format!("The requested module '{}' does not provide an export named '{name}'", import.specifier);
-                            error.thrown = Some(Thrown { code: None, message, type_error: false, range: None });
+                            error.thrown = Some(Thrown { code: None, message, type_error: false, range: error.span.clone() });
                             Err(error)
                         }
                     },
