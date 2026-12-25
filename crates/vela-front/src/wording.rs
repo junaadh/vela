@@ -20,6 +20,12 @@ const KEYWORDS: [&str; 35] = [
     "while", "with",
 ];
 
+/// Whether `name` is one of the words that are no identifier anywhere, which V8's parser tells
+/// from the others before a `(`.
+pub(crate) fn reserved(name: &str) -> bool {
+    name == "enum" || (name != "super" && KEYWORDS.contains(&name))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Token {
     End,

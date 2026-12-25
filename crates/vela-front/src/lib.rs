@@ -1062,6 +1062,13 @@ impl Source {
     /// Where the operator after `left` (a binary expression's left operand) is: past
     /// whitespace and comments, as V8 places an operator in stack traces.
     fn operator_after(&self, left: Span) -> Option<Loc> {
+        let at = self.token_after(left)?;
+        let len = self.text.as_bytes()[at..].iter().take_while(|byte| b"+-*/%<>=!&|^?~".contains(byte)).count().max(1);
+        Some(self.place(at as u32, (at + len) as u32))
+    }
+
+    /// Where the text goes on after `left`: past whitespace, comments and a `?.`.
+    fn token_after(&self, left: Span) -> Option<usize> {
         if left.is_dummy() || left.hi < self.file.start {
             return None;
         }
@@ -1074,11 +1081,9 @@ impl Source {
                 [b'/', b'/', ..] => at += self.text.get(at..)?.find('\n')? + 1,
                 // A call's `(` is after it.
                 [b'?', b'.', ..] => at += 2,
-                _ => break,
+                _ => return Some(at),
             }
         }
-        let len = bytes[at..].iter().take_while(|byte| b"+-*/%<>=!&|^?~".contains(byte)).count().max(1);
-        Some(self.place(at as u32, (at + len) as u32))
     }
 
     /// Where V8 places an operation on `expression`'s value, such as a compound
@@ -1101,6 +1106,7 @@ impl Source {
                 ast::OptChainBase::Member(member) => self.locate(member.prop.span()),
                 ast::OptChainBase::Call(call) => match &*call.callee {
                     ast::Expr::OptChain(method) => match &*method.base {
+                        ast::OptChainBase::Member(ast::MemberExpr { prop: ast::MemberProp::Ident(name), .. }) => self.method_position(name),
                         ast::OptChainBase::Member(member) => self.locate(member.prop.span()),
                         ast::OptChainBase::Call(_) => self.position(&call.callee),
                     },
@@ -1127,9 +1133,32 @@ impl Source {
     fn call_position(&self, callee: &ast::Expr) -> Option<Loc> {
         match callee {
             ast::Expr::Ident(_) => self.locate(callee.span()),
-            ast::Expr::Member(ast::MemberExpr { prop: ast::MemberProp::Ident(name), .. }) => self.locate(name.span),
+            ast::Expr::Member(ast::MemberExpr { prop: ast::MemberProp::Ident(name), .. }) => self.method_position(name),
             _ => self.operator_after(callee.span()),
         }
+    }
+
+    /// Where V8 places the call of method `name`: at the name, or for a reserved word
+    /// (`promise.catch(f)`) at the `(`. That place covers two characters, by which the VM
+    /// knows it: the read of the method, which is one instruction with the call, is at the name.
+    fn method_position(&self, name: &ast::IdentName) -> Option<Loc> {
+        if !wording::reserved(&name.sym) {
+            return self.locate(name.span);
+        }
+        let at = self.token_after(name.span)? as u32;
+        Some(self.place(at, at + 2))
+    }
+
+    /// Whether the read of `name` and its call need instructions, and so places, of their own.
+    fn apart_from_call(&self, name: &ast::MemberProp) -> bool {
+        name.as_ident().is_some_and(|name| {
+            wording::reserved(&name.sym)
+                && (name.sym.len() == 2
+                    || (name.span.hi - name.span.lo).0 as usize != name.sym.len()
+                    || self.token_after(name.span).is_none_or(|at| {
+                        at as u32 != name.span.hi.0.saturating_sub(self.file.start.0) || self.text[at..].starts_with(['\n', '\r']) || self.text[at + 1..].starts_with(['\n', '\r'])
+                    }))
+        })
     }
 
     /// `name` declared a second time in the module.
@@ -13441,8 +13470,13 @@ impl<'a> Builder<'a> {
                     (&place, rest.split_first())
                 {
                     let (object, name) = (*object, name.clone());
-                    let at = self.context.source.locate(prop.span()).unwrap_or(self.loc);
-                    if !self.calm(args) {
+                    let source = &self.context.source;
+                    let at = match prop {
+                        ast::MemberProp::Ident(name) => source.method_position(name),
+                        prop => source.locate(prop.span()),
+                    };
+                    let at = at.unwrap_or(self.loc);
+                    if source.apart_from_call(prop) || !self.calm(args) {
                         let method = self.load(&place)?.reg;
                         self.loc = at;
                         let result = self.call_with_this(method, object, args)?;
@@ -13993,7 +14027,7 @@ impl<'a> Builder<'a> {
                     let at = self.context.source.call_position(written);
                     let asks = desugar::asks_what_applies(&call.args);
                     // In parentheses the read and the call have places of their own.
-                    let grouped = callee.span() != written.span();
+                    let grouped = callee.span() != written.span() || self.context.source.apart_from_call(&member.prop);
                     if asks || grouped && !has_spread(&call.args) || !self.calm(&call.args) {
                         let outer = self.loc;
                         self.loc = self.context.source.position(callee).unwrap_or(outer);

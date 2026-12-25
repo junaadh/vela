@@ -2880,6 +2880,12 @@ fn frames_under_jobs_are_nodes() {
     fixture_agrees("job_frames", include_str!("fixtures/job_frames.txt"));
 }
 
+/// Calls of methods whose names are reserved words. The expected output is Node's.
+#[test]
+fn method_calls_are_where_node_says() {
+    fixture_agrees("method_places", include_str!("fixtures/method_places.txt"));
+}
+
 /// Arrays with few elements for their length, up to 2^32 - 1. The expected output is Node's.
 #[test]
 fn sparse_arrays_are_nodes() {

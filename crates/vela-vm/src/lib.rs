@@ -5820,6 +5820,7 @@ impl Vm {
         }
         self.heap.pending = None;
         let refused = matches!(error, RunError::Fault(Fault::NeedsNew)).then(|| self.refused_call(program)).flatten();
+        let unread = if matches!(error, RunError::Fault(Fault::ReadNullish)) { self.unread_method(program) } else { None };
         let error = self.detail(program, error);
         // An error's own stack says where it was made; a `finally` or a rethrow it passed on
         // the way out does not. Thrown right there, the trace says it with the code's extent.
@@ -5828,6 +5829,13 @@ impl Vm {
         if let Some(refused) = refused {
             frames.insert(0, refused);
             frames.truncate(limit);
+        }
+        // The call of a method with a reserved word as its name is at the `(`, two characters;
+        // the read that failed is at the name before it.
+        if let Some(name) = unread
+            && let Some(top) = frames.first_mut().filter(|top| top.len == 2 && name > 2 && top.column > name)
+        {
+            (top.column, top.len) = (top.column - name, name);
         }
         let made = std::mem::take(&mut self.uncaught_frames);
         if matches!(error, RunError::Uncaught { .. })
@@ -8218,6 +8226,16 @@ impl Vm {
             _ => return None,
         };
         Some(self.frameless_call(program, callee)?.to_frame(0))
+    }
+
+    /// The length of the name of the method that the failed instruction was to read and call.
+    fn unread_method(&self, program: &Program) -> Option<u32> {
+        let (Insn::CallMethod { args, .. } | Insn::CallMethodSpread { args, .. }) = program.code.get(self.fault_pc)?.get().plain() else {
+            return None;
+        };
+        let at = *program.operands.get(args as usize)? as usize;
+        let site = self.sites.get(at).or_else(|| program.sites.get(at))?;
+        u32::try_from(self.heap.atoms.name(program.pool(), site.atom).len()).ok()
     }
 
     /// Memoizes static per-site information independent of receiver.
