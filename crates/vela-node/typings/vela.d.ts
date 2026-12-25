@@ -2,6 +2,8 @@
 // (Node's `internalBinding`), and `process` as the prelude makes it.
 
 declare module 'vela:node/process' {
+  /** Replaces the program; only a failure returns, with its errno. `env` is names and values in turn. */
+  export function execve(path: string, args: string[], env: string[]): number;
   export function platform(): string;
   export function arch(): string;
   export function cwd(): string;
@@ -497,6 +499,10 @@ interface VelaProcess extends VelaEmitter {
   connected?: boolean;
   dlopen(module: { exports: unknown }, filename: string): void;
   getBuiltinModule(id: string): unknown;
+  loadEnvFile(path?: string | URL | Uint8Array): void;
+  execve(execPath: string, args?: readonly string[], env?: Record<string, string>): never;
+  finalization: unknown;
+  allowedNodeEnvironmentFlags: Set<string>;
   readonly sourceMapsEnabled: boolean;
   setSourceMapsEnabled(enabled: boolean): void;
   readonly execArgv: string[];

@@ -60,10 +60,11 @@ fn main() {
     }
     lookup.push_str(
         "}; defineValue('getBuiltinModule', function getBuiltinModule(id: string): unknown { \
-         const bare = typeof id === 'string' && !id.startsWith('node:'); \
+         if (typeof id !== 'string') { const { codes } = require('node:internal/errors'); throw new codes.ERR_INVALID_ARG_TYPE('id', 'string', id); } \
+         const bare = !id.startsWith('node:'); \
          if (bare && BuiltinModule.getSchemeOnlyModuleNames().includes(id)) return undefined; \
-         const key = typeof id === 'string' && !bare ? id.slice(5) : id; \
-         if (typeof key === 'string' && key.startsWith('internal/') && !getOptionValue('--expose-internals')) return undefined; \
+         const key = bare ? id : id.slice(5); \
+         if (key.startsWith('internal/') && !getOptionValue('--expose-internals')) return undefined; \
          const mod = builtinLoaders[key]?.(); \
          return mod?.['module.exports'] ?? mod; });",
     );

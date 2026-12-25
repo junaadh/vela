@@ -1720,6 +1720,13 @@ fn fs_callbacks_run_as_their_requests() {
     fixture_agrees("fs_hooks", include_str!("fixtures/fs_hooks.txt"));
 }
 
+/// `process.execve`, `loadEnvFile`, the environment's flags and other members. The expected
+/// output is Node's.
+#[test]
+fn process_members_are_as_in_node() {
+    fixture_agrees("process_parts", include_str!("fixtures/process_parts.txt"));
+}
+
 /// A response body comes off the socket as it is read. The expected output is Node's.
 #[test]
 fn a_fetch_body_waits_for_its_reader() {

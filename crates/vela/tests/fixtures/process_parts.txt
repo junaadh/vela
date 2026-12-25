@@ -1,0 +1,31 @@
+process true 
+delete TypeError   false
+builtin TypeError ERR_INVALID_ARG_TYPE  false
+undefined function
+set symbol key TypeError   false
+set symbol value TypeError   false
+undefined false true
+undefined null
+symbol ref,unref
+true true true true
+--perf_basic_prof true
+perf-basic-prof true
+-r true
+r true
+--stack-trace-limit=100 true
+--r false
+-R false
+--cheeseburgers false
+false false true
+yes false
+missing Error ENOENT open false
+[ 'register', 'registerBeforeExit', 'unregister' ]
+execve number TypeError ERR_INVALID_ARG_TYPE  false
+execve args TypeError ERR_INVALID_ARG_VALUE  false
+execve env TypeError ERR_INVALID_ARG_VALUE  false
+execve missing Error ENOENT execve true
+0 replaced arg execve true
+7 true
+false true
+true true
+warning ExperimentalWarning 

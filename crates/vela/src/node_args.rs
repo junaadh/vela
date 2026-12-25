@@ -47,6 +47,12 @@ macro_rules! switches {
             /// The order of the addresses `dns.lookup` gives: verbatim, ipv4first or ipv6first.
             #[arg(long = "dns-result-order", alias = "dns_result_order", value_name = "ORDER")]
             pub dns_result_order: Option<String>,
+            /// Write process warnings to a file instead of stderr.
+            #[arg(long = "redirect-warnings", alias = "redirect_warnings", value_name = "FILE")]
+            pub redirect_warnings: Option<String>,
+            /// Do not print warnings of this code or type.
+            #[arg(long = "disable-warning", alias = "disable_warning", value_name = "CODE")]
+            pub disable_warning: Vec<String>,
         }
 
         impl NodeFlags {
@@ -65,6 +71,12 @@ macro_rules! switches {
                 }
                 if let Some(size) = self.max_http_header_size {
                     values.extend(["--max-http-header-size".into(), size.to_string()]);
+                }
+                if let Some(file) = &self.redirect_warnings {
+                    values.extend(["--redirect-warnings".into(), file.clone()]);
+                }
+                for code in &self.disable_warning {
+                    values.extend(["--disable-warning".into(), code.clone()]);
                 }
                 if let Some(order) = &self.dns_result_order {
                     values.extend(["--dns-result-order".into(), order.clone()]);

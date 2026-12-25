@@ -108,7 +108,10 @@ pub fn set_exec_argv(args: Vec<String>, eval: Option<String>) {
 }
 
 fn exec_path() -> String {
-    std::env::current_exe().map(|path| path.display().to_string()).unwrap_or_default()
+    // `uv_exepath` gives the file itself, not a link to it.
+    std::env::current_exe()
+        .map(|path| path.canonicalize().unwrap_or(path).display().to_string())
+        .unwrap_or_default()
 }
 
 fn strings(cx: &mut Cx, items: &[String]) -> Result<JsValue, Throw> {
@@ -306,6 +309,19 @@ pub fn install(registry: &mut Registry) {
                     Ok(()) => 0.0,
                     Err(error) => errno(error),
                 }
+            })
+        })
+        .and_then(|module| {
+            // Replaces the program, so that only a failure returns: its errno.
+            module.function("execve", |_: &mut Cx, path: String, args: Vec<String>, env: Vec<String>| -> f64 {
+                use std::os::unix::process::CommandExt as _;
+                // `execve` does not search `PATH`.
+                let mut command = std::process::Command::new(if path.contains('/') { path } else { format!("./{path}") });
+                if let Some((first, rest)) = args.split_first() {
+                    command.arg0(first).args(rest);
+                }
+                command.env_clear().envs(env.chunks_exact(2).map(|pair| (&pair[0], &pair[1])));
+                f64::from(command.exec().raw_os_error().unwrap_or(libc::EINVAL))
             })
         })
         .and_then(|module| module.function("getuid", |_: &mut Cx| -> f64 { f64::from(rustix::process::getuid().as_raw()) }))

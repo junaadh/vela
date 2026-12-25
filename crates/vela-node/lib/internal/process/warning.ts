@@ -1,17 +1,17 @@
 // Ported from Node.js v26.12.1, lib/internal/process/warning.js (MIT: see crates/vela-node/LICENSE).
-// Vela: no command-line options yet, so no --redirect-warnings file and no
-// --disable-warning list: warnings go to stderr through the global console.
 
 const {
   ArrayIsArray,
   Error,
   ErrorCaptureStackTrace,
   ErrorPrototypeToString,
+  SafeSet,
   String,
 } = primordials;
 
 import assert from 'node:internal/assert';
 import { codes, isErrorStackTraceLimitWritable } from 'node:internal/errors';
+import { getOptionValue } from 'node:internal/options';
 import { validateString } from 'node:internal/validators';
 
 const { ERR_INVALID_ARG_TYPE } = codes;
@@ -44,11 +44,43 @@ function writeOut(message: string): void {
   write(message);
 }
 
+/** `--redirect-warnings`, or `NODE_REDIRECT_WARNINGS`: the file warnings go to. */
+let warningFile: string | undefined;
+let warningFd: number | undefined;
+
+function writeToFile(message: string): void {
+  const fs = require('node:fs') as typeof import('node:fs');
+  if (warningFd === undefined) {
+    try {
+      warningFd = fs.openSync(warningFile!, 'a');
+    } catch {
+      return writeOut(message);
+    }
+    process.on('exit', () => {
+      try {
+        fs.closeSync(warningFd!);
+      } catch {
+        // Nothing to be done at this point.
+      }
+    });
+  }
+  fs.appendFile(warningFd, `${message}\n`, (err) => {
+    if (err) writeOut(message);
+  });
+}
+
+/** What `--disable-warning` names, by code or by type. */
+let disabled: Set<string> | undefined;
+
 function doEmitWarning(warning: ProcessWarning): void {
   process.emit('warning', warning);
 }
 
 function onWarning(warning: unknown): void {
+  disabled ??= new SafeSet(getOptionValue('--disable-warning') as string[]);
+  const named = warning as { code?: string; name?: string } | undefined;
+  if ((named?.code && disabled.has(named.code)) || (named?.name && disabled.has(named.name))) return;
+
   if (!(warning instanceof Error)) return;
   const processWarning: ProcessWarning = warning;
 
@@ -77,6 +109,8 @@ function onWarning(warning: unknown): void {
            'was created)';
     traceWarningHelperShown = true;
   }
+  warningFile ??= (getOptionValue('--redirect-warnings') as string) || process.env.NODE_REDIRECT_WARNINGS || '';
+  if (warningFile) return writeToFile(msg);
   writeOut(msg);
 }
 

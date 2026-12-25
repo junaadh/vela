@@ -41,6 +41,7 @@ import {
   envFiles,
   evalSource,
   execArgv,
+  execve as hostExecve,
   exposeGC,
   requestGC,
   takeDependencies,
@@ -76,6 +77,7 @@ const {
   ObjectFreeze,
   ObjectSetPrototypeOf,
   ReflectApply,
+  SymbolFor,
   SymbolToStringTag,
   TypeError,
 } = primordials;
@@ -99,6 +101,16 @@ function defineValue(name: string, value: unknown): void {
 const processPrototype: object = ObjectCreate(EventEmitter.prototype);
 ObjectSetPrototypeOf(process, processPrototype);
 FunctionPrototypeCall(EventEmitter, process);
+// `process.constructor`, whose name also shows in errors about `#<process>`.
+const Process = function process(): void {};
+Process.prototype = processPrototype;
+ObjectDefineProperty(processPrototype, 'constructor', {
+  __proto__: null,
+  value: Process,
+  writable: true,
+  enumerable: false,
+  configurable: true,
+});
 ObjectDefineProperty(globalThis, SymbolToStringTag, {
   __proto__: null,
   configurable: true,
@@ -192,6 +204,8 @@ function badVariable(message: string): Error {
   return error;
 }
 
+/** DEP0104 is told once. */
+let toldEnvType = false;
 // Node's `process.env` stores every assignment as a string (`EnvSetter` in
 // `src/node_env_var.cc`). The raw object above is what bootstrap itself writes.
 process.env = new Proxy(env, {
@@ -200,11 +214,21 @@ process.env = new Proxy(env, {
     return target[String(key)];
   },
   set(target, key, value) {
-    if (typeof key === 'symbol') return Reflect.set(target, key, value);
+    if (typeof key === 'symbol') throw new TypeError('Cannot convert a Symbol value to a string');
     const name = String(key);
     // Node drops an empty name and a name that starts with '=' (`MapKVStore::Set`).
     if (name.length === 0 || name.charCodeAt(0) === 61) return true;
-    const text = String(value);
+    const kind = typeof value;
+    if (kind !== 'string' && kind !== 'number' && kind !== 'boolean' && !toldEnvType) {
+      toldEnvType = true;
+      emitWarning(
+        'Assigning any value other than a string, number, or boolean to a ' +
+        'process.env property is deprecated. Please make sure to convert the value ' +
+        'to a string before setting process.env with it.',
+        'DeprecationWarning', 'DEP0104');
+    }
+    // A template, so that a symbol throws.
+    const text = `${value}`;
     target[name] = text;
     // Dates follow it at once.
     if (name === 'TZ') __vela_native('setZone', text);
@@ -314,15 +338,92 @@ defineValue('_getActiveHandles', function _getActiveHandles(): unknown[] {
 defineValue('_getActiveRequests', function _getActiveRequests(): unknown[] {
   return [];
 });
-defineValue('ref', function ref(maybeRefable: unknown): void {
-  if (maybeRefable && typeof (maybeRefable as { ref?: () => void }).ref === 'function') {
-    (maybeRefable as { ref: () => void }).ref();
+type Refable = Partial<Record<string | symbol, unknown>> | null | undefined;
+defineValue('ref', function ref(maybeRefable: Refable): void {
+  const fn = maybeRefable?.[SymbolFor('nodejs.ref')] || maybeRefable?.ref;
+  if (typeof fn === 'function') FunctionPrototypeCall(fn, maybeRefable);
+});
+defineValue('unref', function unref(maybeRefable: Refable): void {
+  const fn = maybeRefable?.[SymbolFor('nodejs.unref')] || maybeRefable?.unref;
+  if (typeof fn === 'function') FunctionPrototypeCall(fn, maybeRefable);
+});
+
+// Node's process.loadEnvFile (node_dotenv.cc): a variable already set stays.
+defineValue('loadEnvFile', function loadEnvFile(path: unknown = undefined): void {
+  const { getValidatedPath } = require('node:internal/fs/utils') as typeof import('node:internal/fs/utils');
+  const file = path != null ? getValidatedPath(path as string) : '.env';
+  const fs = require('node:fs') as typeof import('node:fs');
+  const parsed = internalBinding('util').parseEnv(fs.readFileSync(file, 'utf8') as string);
+  const names = primordials.ObjectKeys(parsed);
+  for (let i = 0; i < names.length; i++) {
+    if (!(names[i] in env)) env[names[i]] = parsed[names[i]];
   }
 });
-defineValue('unref', function unref(maybeRefable: unknown): void {
-  if (maybeRefable && typeof (maybeRefable as { unref?: () => void }).unref === 'function') {
-    (maybeRefable as { unref: () => void }).unref();
+
+// Node's process.execve (per_thread.js): the program is replaced, or this throws.
+let toldExecve = false;
+defineValue('execve', function execve(execPath: unknown, args: unknown = [], environment: unknown = process.env): void {
+  if (!toldExecve) {
+    toldExecve = true;
+    emitWarning('process.execve is an experimental feature and might change at any time', 'ExperimentalWarning');
   }
+  const { codes } = require('node:internal/errors');
+  const validators: typeof import('node:internal/validators') = require('node:internal/validators');
+  if (told.__VELA_WORKER_THREAD_ID !== undefined) throw new codes.ERR_WORKER_UNSUPPORTED_OPERATION('Calling process.execve');
+
+  validateString(execPath, 'execPath');
+  validators.validateArray(args, 'args');
+  const given = args as unknown[];
+  for (let i = 0; i < given.length; i++) {
+    const arg = given[i];
+    if (typeof arg !== 'string' || arg.includes('\0')) {
+      throw new codes.ERR_INVALID_ARG_VALUE(`args[${i}]`, arg, 'must be a string without null bytes');
+    }
+  }
+
+  const pairs: string[] = [];
+  validators.validateObject(environment, 'env');
+  const entries = primordials.ObjectEntries(environment as Record<string, unknown>);
+  for (let i = 0; i < entries.length; i++) {
+    const { 0: key, 1: value } = entries[i];
+    if (typeof value !== 'string' || key.includes('\0') || value.includes('\0')) {
+      throw new codes.ERR_INVALID_ARG_VALUE('env', environment, 'must be an object with string keys and values without null bytes');
+    }
+    pairs.push(key, value);
+  }
+
+  // Only the failure comes back.
+  const errno = hostExecve(execPath as string, given as string[], pairs);
+  const { ErrnoException } = require('node:internal/errors');
+  const error = new ErrnoException(-errno, 'execve');
+  error.errno = errno;
+  throw error;
+});
+
+// Made at the first read, as most programs read neither.
+let finalization: unknown;
+ObjectDefineProperty(process, 'finalization', {
+  __proto__: null,
+  configurable: true,
+  enumerable: true,
+  get(): unknown {
+    return finalization ??= (require('node:internal/process/finalization') as typeof import('node:internal/process/finalization')).createFinalization();
+  },
+  set(value: unknown) {
+    finalization = value;
+  },
+});
+let allowedFlags: unknown;
+ObjectDefineProperty(process, 'allowedNodeEnvironmentFlags', {
+  __proto__: null,
+  configurable: true,
+  enumerable: true,
+  get(): unknown {
+    return allowedFlags ??= (require('node:internal/process/env_flags') as typeof import('node:internal/process/env_flags')).buildAllowedFlags();
+  },
+  set(value: unknown) {
+    allowedFlags = value;
+  },
 });
 let uncaughtExceptionCaptureCallback: ((err: unknown) => void) | null = null;
 const uncaughtExceptionAuxiliaryCallbacks: Array<(err: unknown) => boolean | void> = [];
