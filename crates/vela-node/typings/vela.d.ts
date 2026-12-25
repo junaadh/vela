@@ -1643,7 +1643,7 @@ declare module 'vela:node/fs_watch' {
   export function start(path: string, recursive: boolean): [number, number];
   /**
    * Waits for the watch's events: `'r' + name` for a rename, `'c' + name` for a
-   * change. Empty once the watch stopped.
+   * change, without a name when it is not known. Empty once the watch stopped.
    */
   export function next(id: number): Promise<string[]>;
   /** Whether the loop waits for it, which only a report asks. */

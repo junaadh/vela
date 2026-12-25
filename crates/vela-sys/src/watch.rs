@@ -1,9 +1,9 @@
 //! File system change notification behind `fs.watch`, as libuv's `uv_fs_event_*` makes
-//! it: FSEvents on macOS, inotify on Linux. The kernel tells us what changed; nothing
-//! polls. A watch is a number, as a descriptor is.
+//! it: FSEvents on macOS, with a kernel queue for a single file, and inotify on Linux. The
+//! kernel tells us what changed; nothing polls. A watch is a number, as a descriptor is.
 //!
-//! `start` begins a watch, `next` blocks until there are events (or the watch stops),
-//! and `stop` ends it, waking a blocked `next`.
+//! `start` begins a watch, `wait` has a function called once there may be events (or the
+//! watch stopped), which `take` gives, and `stop` ends it. No thread waits for a watch.
 
 use std::collections::HashMap;
 use std::io;
@@ -11,14 +11,19 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 
+use crate::reactor::{self, Interest};
+
 /// What `fs.watch` calls an event: `rename` for a name that appeared, vanished or
 /// moved, `change` for contents or metadata.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
     pub rename: bool,
-    /// Relative to the watched directory (or the file's own name).
-    pub name: String,
+    /// Relative to the watched directory (or the file's own name). None when the system does
+    /// not say it: the file has no name any more.
+    pub name: Option<String>,
 }
+
+type Callback = Box<dyn FnOnce() + Send>;
 
 struct Watch {
     /// The path as it was given.
@@ -31,7 +36,11 @@ struct Watch {
     target: Option<PathBuf>,
     recursive: bool,
     pending: Vec<Event>,
+    /// Called when there are events, or the watch stops.
+    waiter: Option<Callback>,
     backend: Option<backend::Backend>,
+    /// The one file, where the kernel watches that itself.
+    file: Option<vnode::File>,
 }
 
 struct Table {
@@ -46,7 +55,7 @@ fn table() -> MutexGuard<'static, Table> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Woken whenever a watch gets an event or stops.
+/// Woken whenever a watch gets an event or stops, for `changed`.
 static READY: Condvar = Condvar::new();
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 
@@ -74,16 +83,43 @@ pub(crate) fn deliver(id: u32, path: &Path, rename: bool) {
     // FSEvents keeps a file's old `Created` flag while it is rewritten: a watched file
     // that is still there changed, it did not appear.
     let rename = rename && !(watch.target.is_some() && path.exists());
-    let event = Event { rename, name };
+    let event = Event { rename, name: Some(name) };
     if watch.pending.last() != Some(&event) {
         watch.pending.push(event);
     }
+    let waiter = watch.waiter.take();
+    drop(table);
     READY.notify_all();
+    if let Some(waiter) = waiter {
+        waiter();
+    }
 }
 
 /// Starts watching `path` (a file or a directory). Errors carry the system's errno,
 /// so a missing path is `ENOENT`.
 pub fn start(path: &str, recursive: bool) -> io::Result<u32> {
+    let Some(file) = vnode::File::open(path)? else { return supervise(path, recursive) };
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    table().watches.insert(
+        id,
+        Watch {
+            path: path.to_owned(),
+            refed: true,
+            root: PathBuf::new(),
+            target: None,
+            recursive,
+            pending: Vec::new(),
+            waiter: None,
+            backend: None,
+            file: Some(file),
+        },
+    );
+    Ok(id)
+}
+
+/// [start] for [changed]: a file is watched through its directory, so that it is still seen
+/// after another took its place.
+pub fn supervise(path: &str, recursive: bool) -> io::Result<u32> {
     let real = std::fs::canonicalize(path)?;
     let (root, target) = if std::fs::metadata(&real)?.is_dir() {
         (real, None)
@@ -102,7 +138,9 @@ pub fn start(path: &str, recursive: bool) -> io::Result<u32> {
             target,
             recursive,
             pending: Vec::new(),
+            waiter: None,
             backend: None,
+            file: None,
         },
     );
     match backend::Backend::start(id, &root, recursive) {
@@ -119,16 +157,37 @@ pub fn start(path: &str, recursive: bool) -> io::Result<u32> {
     }
 }
 
-/// Blocks until the watch has events and takes them, or gives `None` once it stopped.
-pub fn next(id: u32) -> Option<Vec<Event>> {
-    let mut guard = table();
-    loop {
-        let watch = guard.watches.get_mut(&id)?;
-        if !watch.pending.is_empty() {
-            return Some(std::mem::take(&mut watch.pending));
+/// Calls `ready`, on any thread, once the watch may have events for [take], or when it stops.
+pub fn wait(id: u32, ready: Callback) {
+    let mut table = table();
+    let ready = match table.watches.get_mut(&id) {
+        Some(Watch { file: Some(file), .. }) => match file.arm() {
+            Some(queue) => {
+                drop(table);
+                // Without a reactor `ready` is dropped, which says so to who waits.
+                let _ = reactor::wait(queue, Interest::Read, ready);
+                return;
+            }
+            None => ready,
+        },
+        Some(watch) if watch.pending.is_empty() => {
+            watch.waiter = Some(ready);
+            return;
         }
-        guard = READY.wait(guard).unwrap_or_else(|poisoned| poisoned.into_inner());
-    }
+        _ => ready,
+    };
+    drop(table);
+    ready();
+}
+
+/// The events there are now, or `None` once the watch stopped.
+pub fn take(id: u32) -> Option<Vec<Event>> {
+    let mut table = table();
+    let watch = table.watches.get_mut(&id)?;
+    Some(match &watch.file {
+        Some(file) => file.take().into_iter().collect(),
+        None => std::mem::take(&mut watch.pending),
+    })
 }
 
 /// Wait for any of a supervisor's watches, consuming their pending events.
@@ -139,7 +198,7 @@ pub fn changed(ids: &[u32], timeout: std::time::Duration, interested: impl Fn(&P
     let mut changed = false;
     for id in ids {
         if let Some(watch) = guard.watches.get_mut(id) {
-            changed |= watch.pending.iter().any(|event| interested(&watch.root.join(&event.name)));
+            changed |= watch.pending.iter().flat_map(|event| &event.name).any(|name| interested(&watch.root.join(name)));
             watch.pending.clear();
         }
     }
@@ -181,13 +240,140 @@ pub fn all() -> Vec<(u32, String, bool)> {
     all
 }
 
-/// Ends the watch and wakes a `next` blocked on it. Stopping twice is harmless.
+/// Ends the watch and calls who waits for it. Stopping twice is harmless.
 pub fn stop(id: u32) {
     let removed = table().watches.remove(&id);
     READY.notify_all();
+    let Some(watch) = removed else { return };
     // Outside the lock: stopping a backend can wait for its callback, which takes it.
-    if let Some(Watch { backend: Some(backend), .. }) = removed {
+    if let Some(backend) = watch.backend {
         backend.stop();
+    }
+    if let Some(file) = watch.file {
+        reactor::cancel(file.queue());
+    }
+    if let Some(waiter) = watch.waiter {
+        waiter();
+    }
+}
+
+/// The watch of one file, which FSEvents cannot do and libuv leaves to a kernel queue: it sees
+/// the file it opened, under whatever name, and not what takes its place.
+#[cfg(target_os = "macos")]
+mod vnode {
+    use super::Event;
+    use std::io;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::path::Path;
+
+    pub(super) struct File {
+        file: std::fs::File,
+        /// Readable when something happened to the file since it was armed.
+        queue: OwnedFd,
+        /// Not armed yet. libuv does that when its loop next waits, so what the program does to
+        /// the file right after it began to watch it is not told.
+        fresh: bool,
+    }
+
+    impl File {
+        /// None for a directory.
+        pub(super) fn open(path: &str) -> io::Result<Option<File>> {
+            let file = std::fs::File::open(path)?;
+            if file.metadata()?.is_dir() {
+                return Ok(None);
+            }
+            // SAFETY: makes a queue, which is owned here from then on.
+            let queue = unsafe {
+                let queue = libc::kqueue();
+                if queue < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                libc::fcntl(queue, libc::F_SETFD, libc::FD_CLOEXEC);
+                OwnedFd::from_raw_fd(queue)
+            };
+            Ok(Some(File { file, queue, fresh: true }))
+        }
+
+        pub(super) fn queue(&self) -> i32 {
+            self.queue.as_raw_fd()
+        }
+
+        /// Has the queue tell the next change, once: what happens until [Self::arm] is called
+        /// again is not told, as with libuv. The first call only gives None, for the loop to go
+        /// around.
+        pub(super) fn arm(&mut self) -> Option<i32> {
+            if std::mem::take(&mut self.fresh) {
+                return None;
+            }
+            let change = libc::kevent {
+                ident: self.file.as_raw_fd() as usize,
+                filter: libc::EVFILT_VNODE,
+                flags: libc::EV_ADD | libc::EV_ONESHOT,
+                fflags: libc::NOTE_ATTRIB
+                    | libc::NOTE_WRITE
+                    | libc::NOTE_RENAME
+                    | libc::NOTE_DELETE
+                    | libc::NOTE_EXTEND
+                    | libc::NOTE_REVOKE,
+                data: 0,
+                udata: std::ptr::null_mut(),
+            };
+            // SAFETY: one change, of descriptors that are open.
+            unsafe { libc::kevent(self.queue(), &raw const change, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+            Some(self.queue())
+        }
+
+        /// What happened since it was armed: one event for all of it.
+        pub(super) fn take(&self) -> Option<Event> {
+            let now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+            // SAFETY: room for one event, which is read only when the kernel wrote it.
+            let changes = unsafe {
+                let mut event: libc::kevent = std::mem::zeroed();
+                let found = libc::kevent(self.queue(), std::ptr::null(), 0, &raw mut event, 1, &raw const now);
+                if found != 1 {
+                    return None;
+                }
+                event.fflags
+            };
+            Some(Event { rename: changes & (libc::NOTE_ATTRIB | libc::NOTE_EXTEND) == 0, name: self.name() })
+        }
+
+        /// The name the file has now.
+        fn name(&self) -> Option<String> {
+            let mut path = [0u8; libc::PATH_MAX as usize];
+            // SAFETY: `F_GETPATH` writes at most `PATH_MAX` bytes, with a NUL.
+            if unsafe { libc::fcntl(self.file.as_raw_fd(), libc::F_GETPATH, path.as_mut_ptr()) } != 0 {
+                return None;
+            }
+            let path = std::ffi::CStr::from_bytes_until_nul(&path).ok()?.to_string_lossy();
+            Some(Path::new(&*path).file_name()?.to_string_lossy().into_owned())
+        }
+    }
+}
+
+/// Elsewhere the directory's watch serves for a file too.
+#[cfg(not(target_os = "macos"))]
+mod vnode {
+    use super::Event;
+
+    pub(super) enum File {}
+
+    impl File {
+        pub(super) fn open(_path: &str) -> std::io::Result<Option<File>> {
+            Ok(None)
+        }
+
+        pub(super) fn queue(&self) -> i32 {
+            match *self {}
+        }
+
+        pub(super) fn arm(&mut self) -> Option<i32> {
+            match *self {}
+        }
+
+        pub(super) fn take(&self) -> Option<Event> {
+            match *self {}
+        }
     }
 }
 
@@ -299,6 +485,9 @@ mod backend {
     const REMOVED: u32 = 0x200;
     const RENAMED: u32 = 0x800;
     const CHANGED: u32 = 0x400 | 0x1000 | 0x2000 | 0x4000 | 0x8000;
+    const IS_DIR: u32 = 0x20000;
+    /// `kFSEventStreamEventFlag*` for what happened to the stream or a volume, not to a path.
+    const SYSTEM: u32 = 0x02 | 0x04 | 0x08 | 0x10 | 0x20 | 0x40 | 0x80;
     /// Seconds FSEvents batches events for.
     const LATENCY: f64 = 0.02;
 
@@ -325,20 +514,15 @@ mod backend {
         for i in 0..count {
             // SAFETY: FSEvents passes `count` paths and flags, valid for this call.
             let (path, flag) = unsafe { (*paths.add(i), *flags.add(i)) };
-            if path.is_null() {
+            if path.is_null() || flag & SYSTEM != 0 {
                 continue;
             }
             // SAFETY: a NUL-terminated string.
             let path = unsafe { std::ffi::CStr::from_ptr(path) }.to_string_lossy().into_owned();
             let path = PathBuf::from(path);
-            let rename = flag & (CREATED | REMOVED | RENAMED) != 0;
-            if rename {
-                deliver(id, &path, true);
-            }
-            // A new file that was also written is a rename, then a change.
-            if flag & CHANGED != 0 {
-                deliver(id, &path, false);
-            }
+            // One event for each path, as libuv: a new file that was also written is a rename.
+            let change = flag & CHANGED != 0 || flag & IS_DIR == 0;
+            deliver(id, &path, flag & (CREATED | REMOVED | RENAMED) != 0 || !change);
         }
     }
 
@@ -586,11 +770,19 @@ mod tests {
         std::fs::canonicalize(dir).unwrap()
     }
 
+    /// Waits until the watch may have events, and takes them.
+    fn ready(id: u32) -> Option<Vec<Event>> {
+        let (send, receive) = std::sync::mpsc::channel();
+        wait(id, Box::new(move || drop(send.send(()))));
+        receive.recv().unwrap();
+        take(id)
+    }
+
     /// Takes events until one is named `name`, or gives up after a few seconds.
     fn wait_for(id: u32, name: &str) -> Option<Event> {
         let (send, receive) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            while let Some(events) = next(id) {
+            while let Some(events) = ready(id) {
                 for event in events {
                     if send.send(event).is_err() {
                         return;
@@ -601,7 +793,7 @@ mod tests {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
             match receive.recv_timeout(left) {
-                Ok(event) if event.name == name => return Some(event),
+                Ok(event) if event.name.as_deref() == Some(name) => return Some(event),
                 Ok(_) => {}
                 Err(_) => return None,
             }
@@ -617,7 +809,7 @@ mod tests {
         std::fs::write(dir.join("a.txt"), "hi").unwrap();
         assert!(wait_for(id, "a.txt").is_some(), "an event for a.txt");
         stop(id);
-        assert!(next(id).is_none());
+        assert!(ready(id).is_none());
     }
 
     #[test]
@@ -638,10 +830,10 @@ mod tests {
     }
 
     #[test]
-    fn stop_wakes_a_blocked_next() {
+    fn stop_calls_who_waits() {
         let dir = temp("stop");
         let id = start(dir.to_str().unwrap(), false).unwrap();
-        let waiter = std::thread::spawn(move || next(id));
+        let waiter = std::thread::spawn(move || ready(id));
         std::thread::sleep(Duration::from_millis(100));
         stop(id);
         assert!(waiter.join().unwrap().is_none());

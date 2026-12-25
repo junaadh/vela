@@ -80,7 +80,7 @@ impl Watch {
                 Some(Reports::open(&mut command)?)
             } else {
                 for path in &self.watch_path {
-                    files.ids.push(watch::start(path, true)?);
+                    files.ids.push(watch::supervise(path, true)?);
                 }
                 None
             };
@@ -164,7 +164,7 @@ impl Files {
         if let Some(dir) = path.parent()
             && self.directories.insert(dir.to_owned())
         {
-            self.ids.push(watch::start(&dir.to_string_lossy(), false)?);
+            self.ids.push(watch::supervise(&dir.to_string_lossy(), false)?);
         }
         self.modules.insert(path);
         Ok(())

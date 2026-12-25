@@ -41,8 +41,9 @@ export class FSEvent {
       for (let i = 0; i < events.length && this.#id === id; i++) {
         const event = events[i];
         const name = event.slice(1);
-        let filename: string | Buffer = name;
-        if (encoding === 'buffer') filename = Buffer.from(name);
+        let filename: string | Buffer | null = name;
+        if (name === '') filename = null;
+        else if (encoding === 'buffer') filename = Buffer.from(name);
         else if (encoding && encoding !== 'utf8' && encoding !== 'utf-8') filename = Buffer.from(name).toString(encoding);
         try {
           this.onchange?.(0, event[0] === 'r' ? 'rename' : 'change', filename);

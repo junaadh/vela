@@ -1,0 +1,18 @@
+written right after the watch began: nothing
+same size: rename file
+longer: change file
+shorter: change file
+twice at once: change file
+mode: change file
+renamed: rename file2
+written under its new name: change file2
+another file under the old name: nothing
+closed: nothing
+written by its own listener: nothing
+1
+through a link: change file
+locked EACCES watch
+shut EACCES watch
+new rename
+sub/new rename
+last rename

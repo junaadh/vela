@@ -2090,6 +2090,13 @@ fn directories_are_read_through_a_handle() {
     fixture_agrees("fs_dir", include_str!("fixtures/fs_dir.txt"));
 }
 
+/// What `fs.watch` tells of each change, which depends on the system. The expected output is Node's.
+#[cfg(target_os = "macos")]
+#[test]
+fn watches_tell_what_node_tells() {
+    fixture_agrees("fs_watch_events", include_str!("fixtures/fs_watch_events.txt"));
+}
+
 /// `fs.watch` and `fs.watchFile`. The expected output is Node's.
 #[test]
 fn files_are_watched_as_node_does() {
