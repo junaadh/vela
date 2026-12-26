@@ -391,9 +391,11 @@ impl Desugar {
                 let rest = array.elems.iter().any(|element| matches!(element, Some(ast::Pat::Rest(_))));
                 let src = self.iterable_taking(src, (!rest).then_some(array.elems.len()));
                 let name = self.named(src, steps);
-                // Fails on what is not iterable, as the iterator protocol would.
-                let check = self.fresh("d");
-                steps.push((Target::Temp(check), call("%iter_len", vec![ident(&name)])));
+                if !self.iteration {
+                    // Fails on what is not iterable, as `%iterable` does.
+                    let check = self.fresh("d");
+                    steps.push((Target::Temp(check), call("%iter_len", vec![ident(&name)])));
+                }
                 for (i, element) in array.elems.iter().enumerate() {
                     match element {
                         None => {}
@@ -1097,6 +1099,15 @@ fn stepwise(array: &ast::ArrayPat, src: &ast::Expr) -> bool {
     let name = |target: &ast::Pat| match target {
         ast::Pat::Ident(_) => true,
         ast::Pat::Expr(target) => matches!(&**target, ast::Expr::Ident(_)),
+        // When a default that runs nothing is worked out shows to no one.
+        ast::Pat::Assign(assign) => {
+            let target = match &*assign.left {
+                ast::Pat::Ident(_) => true,
+                ast::Pat::Expr(target) => target.is_ident(),
+                _ => false,
+            };
+            target && runs_nothing(&assign.right)
+        }
         _ => false,
     };
     let more = array.elems.iter().flatten().any(|element| match element {
@@ -1111,6 +1122,20 @@ fn stepwise(array: &ast::ArrayPat, src: &ast::Expr) -> bool {
         _ => false,
     };
     more && !known_array
+}
+
+/// Whether working `value` out calls nothing, reads no variable and cannot fail.
+fn runs_nothing(value: &ast::Expr) -> bool {
+    match value {
+        ast::Expr::Lit(value) => !matches!(value, ast::Lit::Regex(_)),
+        ast::Expr::Paren(inner) => runs_nothing(&inner.expr),
+        ast::Expr::Unary(unary) => matches!((unary.op, &*unary.arg), (ast::UnaryOp::Minus, ast::Expr::Lit(ast::Lit::Num(_))) | (ast::UnaryOp::Void | ast::UnaryOp::Bang, ast::Expr::Lit(_))),
+        ast::Expr::Tpl(template) => template.exprs.is_empty(),
+        ast::Expr::Array(array) => array.elems.iter().flatten().all(|item| item.spread.is_none() && runs_nothing(&item.expr)),
+        ast::Expr::Object(object) => object.props.is_empty(),
+        ast::Expr::Arrow(_) | ast::Expr::Fn(_) => true,
+        _ => false,
+    }
 }
 
 /// `test ? cons : alt`.

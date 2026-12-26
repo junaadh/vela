@@ -242,7 +242,7 @@ mod tests {
             ("function f(a = x) { var x; return x; }", &["x"]),
             ("function f(a, b = a) { return b; }", &[]),
             // Bound from the array of what was given.
-            ("function f(a = b, b) { return a; }", &["%iter_len", "undefined"]),
+            ("function f(a = b, b) { return a; }", &["undefined"]),
             ("function f() { { let x; } return x; }", &["x"]),
             ("function f() { { var x; } return x; }", &[]),
             ("function f() { for (let i = 0; i < n; i++) { g(i); } return i; }", &["g", "i", "n"]),
