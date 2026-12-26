@@ -2680,13 +2680,10 @@ impl Heap {
         };
         let this = args.first().copied().unwrap_or(Val::UNDEFINED);
         let first = args.get(1..).unwrap_or(&[]);
-        let parts = self.new_array((0..4 + first.len()).map(|i| match i {
-            0 => target,
-            1 => this,
-            2 => name,
-            3 => Val::num(count.trunc()),
-            _ => first[i - 4],
-        }))?;
+        let (parts, start) = self.new_array_room(4 + first.len(), 0)?;
+        let slots = &mut self.slots.data[start..start + 4 + first.len()];
+        slots[..4].copy_from_slice(&[target, this, name, Val::num(count.trunc())]);
+        slots[4..].copy_from_slice(first);
         self.new_bound(pool, parts).map(Some)
     }
 

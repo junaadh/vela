@@ -3537,3 +3537,8 @@ fn iterator_reads_and_closes_in_order() {
 fn template_sites_keep_identity_and_receiver() {
     fixture_agrees("template_sites_keep_identity_and_receiver", include_str!("fixtures/template_sites_keep_identity_and_receiver.txt"));
 }
+
+#[test]
+fn bound_arguments_follow_the_receiver() {
+    fixture_agrees("bound_arguments_follow_the_receiver", include_str!("fixtures/bound_arguments_follow_the_receiver.txt"));
+}
