@@ -3371,3 +3371,9 @@ fn options_go_on_after_the_code_to_print() {
     assert_eq!(output.status.code(), Some(9));
     assert!(String::from_utf8(output.stderr).unwrap().contains(": bad option: --env-filex=1\n"));
 }
+
+/// The classes `structuredClone` knows without loading them. The expected output is Node's.
+#[test]
+fn clones_know_the_library_s_classes() {
+    fixture_agrees("clone_classes", include_str!("fixtures/clone_classes.txt"));
+}

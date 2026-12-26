@@ -6,6 +6,7 @@ import { resolveObjectURL, URL, URLSearchParams } from 'node:internal/url';
 import { Blob, File, blobBytes, isBlob } from 'node:internal/blob';
 import { AbortController, AbortSignal } from 'node:internal/abort_controller';
 import { MIMEType } from 'node:internal/mime';
+import { refuseClones } from 'node:internal/uncloneable';
 import { formatWithOptions, inspect } from 'node:internal/util/inspect';
 import { TransformStream } from 'node:internal/webstreams/transformstream';
 import { codes } from 'node:internal/errors';
@@ -302,6 +303,7 @@ export class Headers {
   #guard: Guard = 'none';
 
   static {
+    refuseClones((value) => #list in value);
     isHeaders = (value: unknown): value is Headers =>
       typeof value === 'object' && value !== null && #list in value;
     listOfHeaders = (headers) => headers.#list;
@@ -402,6 +404,7 @@ export class FormData {
   #boundary: string | undefined = undefined;
 
   static {
+    refuseClones((value) => #entries in value);
     formEntries = (form) => {
       brand(#entries in form);
       return form.#entries;
@@ -1032,6 +1035,7 @@ export class Request {
   #referrerPolicy = '';
 
   static {
+    refuseClones((value) => #own in value);
     requestOwner = (value) => {
       brand(typeof value === 'object' && value !== null && #own in value);
       return (value as Request).#own;
@@ -1251,6 +1255,7 @@ export class Response {
   #state: ResponseState = { status: 200, statusText: '', url: '', redirected: false, type: 'default' };
 
   static {
+    refuseClones((value) => #own in value);
     responseOwner = (value) => {
       brand(typeof value === 'object' && value !== null && #own in value);
       return (value as Response).#own;
@@ -2062,5 +2067,4 @@ ObjectDefineProperty(Request.prototype, 'attribute', { __proto__: null, enumerab
 makeEnumerable(Response, ['error', 'json', 'redirect']);
 makeEnumerable(Response.prototype, ['clone', 'headers', 'ok', 'redirected', 'status', 'statusText', 'type', 'url']);
 
-export { isHeaders };
 export default { Headers, Request, Response, FormData, fetch };

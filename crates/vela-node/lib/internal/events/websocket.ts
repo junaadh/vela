@@ -4,6 +4,7 @@
 
 import { Event, type EventInit } from 'node:internal/event_target';
 import { defineToStringTag, makeEnumerable, setOwnProperty } from 'node:internal/util';
+import { refuseClones } from 'node:internal/uncloneable';
 
 const {
   ArrayPrototypePush,
@@ -426,10 +427,7 @@ class MessageEvent extends Event {
   }
 }
 
-/** Whether `value` is one of these events. */
-function isUncloneableHere(value: object): boolean {
-  return isCloseEvent(value) || isErrorEvent(value) || isMessageEvent(value);
-}
+refuseClones((value) => isCloseEvent(value) || isErrorEvent(value) || isMessageEvent(value));
 
 /** The `message` event a port or channel delivers. */
 function createMessageEvent(type: string, data: unknown, ports: MessagePort[] = []): MessageEvent {
@@ -450,7 +448,6 @@ export {
   argumentLengthCheck,
   createMessageEvent,
   illegalInvocation,
-  isUncloneableHere,
   toDOMString,
   toUSVString,
 };

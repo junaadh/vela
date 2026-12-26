@@ -40,6 +40,45 @@ export function cloneWasm(value: object): object | null | undefined {
   return wasmClone?.(value);
 }
 
+type HostClone = (value: object) => object | undefined;
+// The same of the classes of Node's own that have copies, or none, each set as its module loads:
+// `structuredClone` loads none of them.
+const hostClones: HostClone[] = [];
+const refusedClasses: Array<(value: object) => boolean> = [];
+let untagged: object | undefined;
+
+/** `clone` gives the copy of an instance of a class, and `undefined` for anything else. */
+export function addHostClone(clone: HostClone): void {
+  hostClones[hostClones.length] = clone;
+}
+
+export function cloneHost(value: object): object | undefined {
+  for (let i = 0; i < hostClones.length; i++) {
+    const made = hostClones[i](value);
+    if (made !== undefined) return made;
+  }
+}
+
+/** `test` says whether a value is an instance of a class without copies. */
+export function refuseClones(test: (value: object) => boolean): void {
+  refusedClasses[refusedClasses.length] = test;
+}
+
+export function isRefused(value: object): boolean {
+  for (let i = 0; i < refusedClasses.length; i++) if (refusedClasses[i](value)) return true;
+  return false;
+}
+
+/** The prototype of the one class with copies whose instances have no `Symbol.toStringTag`, by
+ * which the VM's own walk tells the others. */
+export function setUntagged(prototype: object): void {
+  untagged = prototype;
+}
+
+export function untaggedPrototype(): object | undefined {
+  return untagged;
+}
+
 /** A program can hold a marked object now: see `programMarked`. */
 export function noteMark(): void {
   marked = true;

@@ -7,7 +7,7 @@ import { codes } from 'node:internal/errors';
 import { isAnyArrayBuffer, isArrayBufferView } from 'node:internal/util/types';
 import { getDeprecationWarningEmitter } from 'node:internal/util';
 import { isURL } from 'node:internal/url';
-import { addHostClass } from 'node:internal/uncloneable';
+import { addHostClass, addHostClone } from 'node:internal/uncloneable';
 import { validateObject, validateOneOf, validateString } from 'node:internal/validators';
 import { importKeyObject } from 'node:internal/crypto/webcrypto';
 import {
@@ -122,6 +122,7 @@ ObjectDefineProperty(KeyObject.prototype, SymbolToStringTag, {
 });
 // `v8.serialize` refuses one, rather than write it as a plain object.
 addHostClass(KeyObject);
+addHostClone((value) => isKeyObject(value) ? keyObjectOf(getKeyObjectHandle(value)) : undefined);
 
 type ExportOptions = {
   format?: string;

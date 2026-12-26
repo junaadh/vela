@@ -13,15 +13,10 @@ import { exists as builtinExists } from 'vela:node/builtins';
 import * as temporal from 'vela:node/temporal';
 import { cloneBlob, isBlob } from 'node:internal/blob';
 import { isMarkedAsUntransferable } from 'node:internal/buffer';
-import { createKey, CryptoKey, cryptoKeyParts, isCryptoKey } from 'node:internal/crypto/cryptokey';
-import { getKeyObjectHandle, isKeyObject, KeyObject, keyObjectOf } from 'node:internal/crypto/keys';
-import { X509Certificate, cloneX509Certificate, isX509Certificate } from 'node:internal/crypto/x509';
 import { isURLInstance, isURLSearchParamsInstance } from 'node:internal/url';
-import { isHeaders } from 'node:internal/fetch';
-import { isUncloneableHere } from 'node:internal/events/websocket';
 import { codes } from 'node:internal/errors';
 import { exoticProxies } from 'node:internal/util';
-import { cloneWasm, isMarkedUncloneable, programMarked } from 'node:internal/uncloneable';
+import { cloneHost, cloneWasm, isMarkedUncloneable, isRefused, programMarked, untaggedPrototype } from 'node:internal/uncloneable';
 import {
   kClone,
   kCloneable,
@@ -178,7 +173,7 @@ declare function __vela_native(name: 'viewOffset', view: object): number;
 declare function __vela_native(name: 'viewLength', view: object): number;
 declare function __vela_native(name: 'viewTracks', view: object): boolean;
 declare function __vela_native(name: 'propertyFlags', target: unknown, key: unknown): number;
-// What the native clone leaves alone; filled on first use, as the modules may still be loading.
+// What the native clone leaves alone. It knows a list by its identity.
 let cloneMarks: readonly unknown[] | undefined;
 
 declare function __vela_native(name: 'structuredClonePlain', value: unknown, marks: readonly unknown[]): unknown;
@@ -534,11 +529,10 @@ function cloneValue(val: unknown, seen: Map<object, unknown>): unknown {
   if (exoticProxies.has(obj)) throw dataCloneError('Cannot clone object of unsupported type.');
   const kind = builtinKind(obj);
   if (kind === 'proxy') fail(obj);
-  const key = isKeyObject(obj) ? keyObjectOf(getKeyObjectHandle(obj))
-    : isCryptoKey(obj) ? createKey(...cryptoKeyParts(obj)) : undefined;
-  if (key !== undefined) {
-    seen.set(obj, key);
-    return key;
+  const made = cloneHost(obj);
+  if (made !== undefined) {
+    seen.set(obj, made);
+    return made;
   }
   // What has its own copying is cloned though marked, as in Node.
   if ((kind === 'object' || kind === 'error') && isMarkedUncloneable(obj) && !isUncloneable(obj, kind) &&
@@ -559,11 +553,6 @@ function cloneValue(val: unknown, seen: Map<object, unknown>): unknown {
   // A Blob itself, not an object that inherits from one.
   if (isBlob(obj) && !isBlob(ObjectGetPrototypeOf(obj))) {
     const out = cloneBlob(obj);
-    seen.set(obj, out);
-    return out;
-  }
-  if (isX509Certificate(obj)) {
-    const out = cloneX509Certificate(obj);
     seen.set(obj, out);
     return out;
   }
@@ -633,7 +622,7 @@ function cloneValue(val: unknown, seen: Map<object, unknown>): unknown {
   if (isUncloneable(obj, kind)) {
     fail(obj);
   }
-  if (isURLInstance(obj) || isURLSearchParamsInstance(obj) || isHeaders(obj) || isUncloneableHere(obj)) {
+  if (isURLInstance(obj) || isURLSearchParamsInstance(obj) || isRefused(obj)) {
     throw dataCloneError('Cannot clone object of unsupported type.');
   }
 
@@ -759,8 +748,10 @@ export function structuredClone<T>(value: T, options?: StructuredSerializeOption
     throw new ERR_MISSING_ARGS('The value argument must be specified');
   }
   if (!programMarked() && options === undefined && value !== null && typeof value === 'object') {
-    cloneMarks ??= [messaging_clone_symbol, messaging_copy_symbol, messaging_transfer_symbol,
-      X509Certificate.prototype, KeyObject.prototype, CryptoKey.prototype];
+    const untagged = untaggedPrototype();
+    if (cloneMarks === undefined || cloneMarks[3] !== untagged) {
+      cloneMarks = [messaging_clone_symbol, messaging_copy_symbol, messaging_transfer_symbol, untagged];
+    }
     const fast = __vela_native('structuredClonePlain', value, cloneMarks);
     if (fast !== undefined) return fast as T;
   }

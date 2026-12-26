@@ -6,7 +6,7 @@ import { codes } from 'node:internal/errors';
 import { customInspectSymbol as kInspect, kEmptyObject } from 'node:internal/util';
 import { inspect } from 'node:internal/util/inspect';
 import { isArrayBufferView } from 'node:internal/util/types';
-import { addHostClass } from 'node:internal/uncloneable';
+import { addHostClass, addHostClone, isMarkedUncloneable, setUntagged } from 'node:internal/uncloneable';
 import { validateBoolean, validateObject, validateString } from 'node:internal/validators';
 import {
   KeyObject,
@@ -430,6 +430,9 @@ export class X509Certificate {
 }
 
 addHostClass(X509Certificate);
+setUntagged(X509Certificate.prototype);
+// One that is marked is refused, unlike a key.
+addHostClone((value) => isX509Certificate(value) && !isMarkedUncloneable(value) ? cloneX509Certificate(value) : undefined);
 
 /** The certificate and those of its issuers that it holds, each in bytes of its own. */
 export function certificateChain(cert: X509Certificate): Uint8Array[] {

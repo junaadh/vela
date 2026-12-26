@@ -1,0 +1,22 @@
+false
+a certificate true true C=US
+ST=CA
+L=SF
+O=Joyent
+OU=Node.js
+CN=agent1
+emailAddress=ry@tinyclouds.org
+one marked DataCloneError Cannot clone object of unsupported type.
+a key true true secret
+one marked true true secret
+headers DataCloneError Cannot clone object of unsupported type.
+response DataCloneError Cannot clone object of unsupported type.
+request DataCloneError Cannot clone object of unsupported type.
+form DataCloneError Cannot clone object of unsupported type.
+close DataCloneError Cannot clone object of unsupported type.
+message DataCloneError Cannot clone object of unsupported type.
+error DataCloneError Cannot clone object of unsupported type.
+url DataCloneError Cannot clone object of unsupported type.
+derived DataCloneError Cannot clone object of unsupported type.
+blob true true 
+a CryptoKey true true secret
