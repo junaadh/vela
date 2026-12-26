@@ -3622,3 +3622,9 @@ fn require_and_workers_are_published_to_channels() {
 fn a_throw_in_a_callback_is_followed_as_in_node() {
     file_agrees("uncaught_in_callbacks.cjs", include_str!("fixtures/uncaught_in_callbacks.txt"));
 }
+
+/// The requests of files under way. The expected output is Node's.
+#[test]
+fn requests_of_files_are_listed() {
+    file_agrees("active_requests.cjs", include_str!("fixtures/active_requests.txt"));
+}

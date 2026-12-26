@@ -347,10 +347,22 @@ defineValue('uptime', function uptime_(): number {
 defineValue('memoryUsage', memoryUsage);
 defineValue('cpuUsage', cpuUsage);
 defineValue('threadCpuUsage', threadCpuUsage);
-// Vela: only the timers so far, not the handles and requests Node also lists.
+/** The requests under way: of files so far. */
+function requestsUnderWay(): object[] {
+  const { activeRequests } = require('vela:node/fs_binding') as typeof import('vela:node/fs_binding');
+  const requests: object[] = [];
+  for (const request of activeRequests) requests.push(request);
+  return requests;
+}
+// Vela: the requests of files and the timers, not the handles Node also lists.
 defineValue('getActiveResourcesInfo', function getActiveResourcesInfo(): string[] {
   const { 0: timeouts, 1: immediates } = internalBinding('vela_loop').activeTimers();
   const active: string[] = [];
+  const requests = requestsUnderWay();
+  for (let i = 0; i < requests.length; i++) {
+    // Vela reads and writes a whole file in one request of its own class: Node's are callbacks.
+    active.push(requests[i].constructor.name === 'FSReqPromise' ? 'FSReqPromise' : 'FSReqCallback');
+  }
   for (let i = 0; i < timeouts; i++) active.push('Timeout');
   for (let i = 0; i < immediates; i++) active.push('Immediate');
   return active;
@@ -383,7 +395,7 @@ defineValue('_getActiveHandles', function _getActiveHandles(): unknown[] {
   return [];
 });
 defineValue('_getActiveRequests', function _getActiveRequests(): unknown[] {
-  return [];
+  return requestsUnderWay();
 });
 type Refable = Partial<Record<string | symbol, unknown>> | null | undefined;
 defineValue('ref', function ref(maybeRefable: Refable): void {

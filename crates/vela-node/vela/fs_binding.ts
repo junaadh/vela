@@ -38,6 +38,7 @@ const {
   Promise,
   PromisePrototypeThen,
   PromiseReject,
+  SafeSet,
   Symbol,
   TypeError,
   TypedArrayPrototypeSet,
@@ -86,6 +87,12 @@ export class FSReqCallback<T = unknown, C = unknown> {
     this.bigint = bigint === true;
   }
 }
+
+/** Node's FSReqPromise, here only what `process.getActiveResourcesInfo` lists. */
+class FSReqPromise {}
+
+/** The requests under way, oldest first: Node's `req_wrap_queue`, of files only. */
+export const activeRequests = new SafeSet<object>();
 
 type Req<T> = FSReqCallback<T> | UsePromises | undefined;
 
@@ -162,7 +169,10 @@ function call<H, T>(req: FSReqCallback<T> | UsePromises, site: Site,
     } catch (error) {
       return PromiseReject(refusal(error));
     }
+    const request = new FSReqPromise();
+    activeRequests.add(request);
     return PromisePrototypeThen(started, ({ 0: errno, 1: value }) => {
+      activeRequests.delete(request);
       if (errno !== 0) throw uvError(errno, site);
       return map(value as H);
     });
@@ -193,18 +203,22 @@ function runAsRequest<O>(req: object, start: () => Promise<O>, finish: (outcome:
     } catch (error) {
       refusedWith = refusal(error);
     }
-    if (refusedWith === undefined) PromisePrototypeThen(started!, (outcome) => setCompleted(() => {
-      enterNativeScope(made, req);
-      let failed = true;
-      try {
-        finish(outcome);
-        failed = false;
-      } finally {
-        if (failed) failNativeScope();
-        else leaveNativeScope(false);
-        destroyNativeResource(made);
-      }
-    }));
+    if (refusedWith === undefined) {
+      activeRequests.add(req);
+      PromisePrototypeThen(started!, (outcome) => setCompleted(() => {
+        enterNativeScope(made, req);
+        let failed = true;
+        try {
+          finish(outcome);
+          failed = false;
+        } finally {
+          activeRequests.delete(req);
+          if (failed) failNativeScope();
+          else leaveNativeScope(false);
+          destroyNativeResource(made);
+        }
+      }));
+    }
   } finally {
     hidePromises(false);
   }

@@ -2769,6 +2769,8 @@ test/parallel/test-process-external-stdio-close-spawn.js
 test/parallel/test-process-external-stdio-close.js
 test/parallel/test-process-features.js
 test/parallel/test-process-finalization.mjs
+test/parallel/test-process-getactiverequests.js
+test/parallel/test-process-getactiveresources-track-active-requests.js
 test/parallel/test-process-getactiveresources-track-interval-lifetime.js
 test/parallel/test-process-getactiveresources-track-multiple-timers.js
 test/parallel/test-process-getactiveresources-track-timer-lifetime.js
