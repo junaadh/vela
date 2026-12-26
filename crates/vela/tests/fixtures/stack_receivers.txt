@@ -1,0 +1,62 @@
+"a" at Object.a
+   at K.az
+"$a" at Object.$a
+   at K.$az
+"_a" at Object._a
+   at K._az
+"a1" at Object.a1
+   at K.a1z
+"1" at 1
+   at 1z
+"1a" at 1a
+   at 1az
+"é" at Object.é
+   at K.éz
+"a-b" at a-b
+   at a-bz
+"a b" at a b
+   at a bz
+"#x" at #x
+   at #xz
+"a.b" at a.b
+   at a.bz
+".a" at .a
+   at .az
+"a." at a.
+   at a.z
+"if" at Object.if
+   at K.ifz
+"a/b" at a/b
+   at a/bz
+"日" at Object.日
+   at K.日z
+"😀" at 😀
+   at 😀z
+"a‍" at Object.a‍
+   at K.a‍z
+"" at Object.<anonymous>
+   at K.z
+"Object" at Object
+   at K.Objectz
+"Objectx" at Object.Objectx
+   at K.Objectxz
+"Object.a" at Object.a
+   at Object.az
+"get x" at get x
+   at get xz
+"~" at ~
+   at ~z
+"a:b" at a:b
+   at a:bz
+"<a>" at <a>
+   at <a>z
+"[a]" at [a]
+   at [a]z
+"Object c" at Object c
+   at Object cz
+"a·" at Object.a·
+   at K.a·z
+at get a b at get ab at c d at Object.cd
+at async e f
+at async Object.ef
+at async e.f

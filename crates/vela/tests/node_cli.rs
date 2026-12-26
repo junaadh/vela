@@ -1538,6 +1538,12 @@ fn string_methods_have_nodes_lengths_and_names() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/string_shapes.txt"), "{output:?}");
 }
 
+/// The receivers of methods with all kinds of names, in stack traces. The expected output is Node's.
+#[test]
+fn stack_traces_name_the_receiver_of_an_identifier() {
+    file_agrees("stack_receivers.mjs", include_str!("fixtures/stack_receivers.txt"));
+}
+
 /// Reserved words as the names of exports and imports. The expected output is Node's.
 #[test]
 fn any_word_names_an_export() {

@@ -899,6 +899,15 @@ fn ends_with_method(name: &str, method: &str) -> bool {
             && name.as_bytes()[name.len() - method.len() - 1] == b'.')
 }
 
+/// Whether V8 writes the receiver before `name`: only where the two read as a property access,
+/// and not when `name` says what the receiver is.
+fn takes_receiver(name: &str, receiver: &str) -> bool {
+    let mut chars = name.chars();
+    name != receiver
+        && chars.next().is_some_and(|first| matches!(first, '$' | '_') || unicode_id_start::is_id_start(first))
+        && chars.all(|next| matches!(next, '$' | '\u{200c}' | '\u{200d}') || unicode_id_start::is_id_continue(next))
+}
+
 impl StackFrame {
     /// The file of a built-in's frame, as V8 writes it.
     pub(crate) const NO_FILE: &str = "<anonymous>";
@@ -912,16 +921,15 @@ impl StackFrame {
         is_async: bool,
         is_toplevel: bool,
     ) -> String {
-        let function_name = function_name.filter(|&name| name != "<module>");
+        let function_name = function_name.filter(|&name| !name.is_empty() && name != "<module>");
+        let method_name = method_name.filter(|name| !name.is_empty());
         let mut out = String::new();
         if is_async {
             out.push_str("async ");
         }
         if !is_toplevel && !is_constructor {
             if let Some(f) = function_name {
-                if !f.contains('.') && !f.starts_with(['#', '[']) && !f.starts_with("get ") && !f.starts_with("set ")
-                    && let Some(ty) = type_name
-                {
+                if let Some(ty) = type_name.filter(|ty| takes_receiver(f, ty)) {
                     out.push_str(ty);
                     out.push('.');
                 }

@@ -23,6 +23,8 @@ num-bigint = "0.4"
 num-traits = "0.2"
 regress = { version = "0.12", default-features = false, features = ["backend-pikevm", "std", "utf16", "prohibit-unsafe"] }
 ryu-js = "1"
+# Which names are identifiers (already built for the parser).
+unicode-id-start = "1"
 vela-ir = { path = "../vela-ir" }
 # Reserved address space for the heap's arenas.
 vela-sys = { path = "../vela-sys" }

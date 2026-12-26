@@ -3419,6 +3419,7 @@ dependencies = [
  "num-traits",
  "regress",
  "ryu-js",
+ "unicode-id-start",
  "vela-ir",
  "vela-sys",
 ]
