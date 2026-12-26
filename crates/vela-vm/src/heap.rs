@@ -7874,6 +7874,14 @@ impl Heap {
         Ok(())
     }
 
+    /// Whether `object` has the properties `made` has, and its prototype.
+    fn has_shape_of(&self, object: Val, made: Val) -> bool {
+        let (V::Object(object), V::Object(made)) = (object.unpack(), made.unpack()) else {
+            return false;
+        };
+        matches!((self.objects.get(object), self.objects.get(made)), (Some(object), Some(made)) if object.shape == made.shape)
+    }
+
     /// Whether `object` is new and empty, and `new` would give it the prototype of `made`.
     fn made_like(&self, object: Val, made: Val) -> bool {
         let (V::Object(object), V::Object(made)) = (object.unpack(), made.unpack()) else {

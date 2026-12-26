@@ -2052,6 +2052,10 @@ impl Heap {
         if proto == self.intrinsics[SET_ITERATOR_PROTO] || proto == self.intrinsics[MAP_ITERATOR_PROTO] {
             return self.plain_collection_iterator(pool, value, limit);
         }
+        // All of what `matchAll` gave; a pattern that takes a few goes on to call `return`.
+        if limit.is_none() && self.has_shape_of(value, self.intrinsics[super::PLAIN_MATCH_ITERATOR]) {
+            return self.match_drain(pool, value);
+        }
         Ok(None)
     }
 

@@ -381,6 +381,12 @@ class Array<T> {
     const iterator = __vela_call(method, source) as Iterator<unknown>;
     if (!isObject(iterator)) throw new TypeError("Iterator is not an object");
     const next = iterator.next;
+    // All of a `matchAll` at once, as spread takes it: only its own iterator is asked, for
+    // the VM takes a `Set` or a `Map` given as one too.
+    if (mapper === undefined && !construct && hasSlot(iterator, matchStateSlot)) {
+      const all = __vela_native("plainIterable", iterator);
+      if (all !== undefined) return all;
+    }
     let i = 0;
     for (;;) {
       const step = __vela_call(next, iterator) as IteratorResult<unknown>;

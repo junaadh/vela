@@ -1188,23 +1188,63 @@ impl Heap {
         Ok(Some(out))
     }
 
-    /// `next` of a `matchAll` iterator whose `RegExp` is still plain. Its slots are those of
-    /// the prelude's `RegExpStringIterator`.
+    /// `next` of a `matchAll` iterator whose `RegExp` is still plain.
     pub(super) fn match_iterator_next(&mut self, pool: Pool<'_>, target: Val) -> Result<Option<Val>, RunError> {
-        let (V::Object(index), V::Object(made)) = (target.unpack(), self.intrinsics[super::PLAIN_MATCH_ITERATOR].unpack()) else {
+        let Some(matched) = self.match_step(pool, target)? else {
             return Ok(None);
         };
-        let (rec, shape) = (self.object(index)?, self.object(made)?.shape);
-        if rec.shape != shape {
+        let done = matched == Val::NULL;
+        self.new_iterator_result(pool, if done { Val::UNDEFINED } else { matched }, done).map(Some)
+    }
+
+    /// What spreading a `matchAll` iterator gives, finishing it as `next` would, or `None`,
+    /// with nothing done, when only the iterator protocol can tell: an iterator of its own
+    /// properties, a `next` or `Symbol.iterator` that is not the prelude's, or a `RegExp`
+    /// that is not plain.
+    pub(super) fn match_drain(&mut self, pool: Pool<'_>, iterator: Val) -> Result<Option<Val>, RunError> {
+        let next = match self.data_get(iterator, crate::value::NEXT).map(|next| next.unpack()) {
+            Some(V::Fn(func)) => Some(func),
+            Some(V::Closure(index)) => self.closure(index).map(|rec| rec.func),
+            _ => None,
+        };
+        if !next.and_then(|func| self.direct(func)).is_some_and(|entry| entry.direct == Direct::MatchAllNext) {
             return Ok(None);
         }
-        let start = rec.start as usize;
+        let symbol = self.key(pool, self.intrinsics[super::ITERATOR_SYMBOL])?;
+        let own = self.intrinsics[super::ITERATOR_SELF];
+        if own == Val::UNDEFINED || self.data_get(iterator, symbol) != Some(own) {
+            return Ok(None);
+        }
+        let Some(mut matched) = self.match_step(pool, iterator)? else {
+            return Ok(None);
+        };
+        let out = self.new_array(std::iter::empty())?;
+        while matched != Val::NULL {
+            self.push_item(out, matched)?;
+            // What took the first step takes the others: no code of the program runs between.
+            matched = self.match_step(pool, iterator)?.ok_or(Fault::RegExpPattern)?;
+        }
+        Ok(Some(out))
+    }
+
+    /// The next match of a `matchAll` iterator, `null` when there is none. Its slots are
+    /// those of the prelude's `RegExpStringIterator`. `None`, with nothing done, when only
+    /// the prelude can tell.
+    fn match_step(&mut self, pool: Pool<'_>, target: Val) -> Result<Option<Val>, RunError> {
+        let made = self.intrinsics[super::PLAIN_MATCH_ITERATOR];
+        let V::Object(index) = target.unpack() else {
+            return Ok(None);
+        };
+        if !self.has_shape_of(target, made) {
+            return Ok(None);
+        }
+        let start = self.object(index)?.start as usize;
         let [regexp, subject, state] = self.slots.data[start..start + 3] else {
             return Ok(None);
         };
         let state = state.as_num().unwrap_or(0.0);
         if state == 0.0 {
-            return self.new_iterator_result(pool, Val::UNDEFINED, true).map(Some);
+            return Ok(Some(Val::NULL));
         }
         let Some(matched) = self.regexp_call(pool, Direct::RegExpExec, regexp, &[subject])? else {
             return Ok(None);
@@ -1224,7 +1264,7 @@ impl Heap {
             let pair = state == 3.0 && (0xD800..0xDC00).contains(&unit(at as usize)) && (0xDC00..0xE000).contains(&unit(at as usize + 1));
             self.slots.data[last] = Val::num(at + if pair { 2.0 } else { 1.0 });
         }
-        self.new_iterator_result(pool, if done { Val::UNDEFINED } else { matched }, done).map(Some)
+        Ok(Some(matched))
     }
 
     /// The names of `found`'s named groups and what each matched. The engine tells them of its
