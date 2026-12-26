@@ -280,19 +280,24 @@ const serializeMessage = (value: unknown, head: Buffer, transferred?: readonly u
   return serializer.releaseBuffer();
 };
 const deserializeMessage = (bytes: Buffer, links?: PortLinks): { value: unknown; ports: MessagePort[] } => {
-  const deserializer = new MessageDeserializer(bytes);
   let at = bytes.length - 8;
+  const shared: number[] = [];
   for (let left = bytes.readDoubleLE(at); left > 0; left--) {
     at -= 8;
-    ArrayPrototypeUnshift(deserializer.shared, bytes.readDoubleLE(at));
+    ArrayPrototypeUnshift(shared, bytes.readDoubleLE(at));
   }
   at -= 8;
+  const given: number[] = [];
+  for (let left = bytes.readDoubleLE(at); left > 0; left--) {
+    at -= 8;
+    ArrayPrototypeUnshift(given, bytes.readDoubleLE(at));
+  }
+  // Only the value: after a buffer the reader looks for a view of it, and a number may look like one.
+  const deserializer = new MessageDeserializer(bytes.subarray(0, at));
+  deserializer.shared = shared;
   const ports: MessagePort[] = [];
   if (links !== undefined) {
-    for (let left = bytes.readDoubleLE(at); left > 0; left--) {
-      at -= 8;
-      ArrayPrototypeUnshift(ports, deserializer.take(bytes.readDoubleLE(at), links));
-    }
+    for (let i = 0; i < given.length; i++) ArrayPrototypePush(ports, deserializer.take(given[i], links));
   }
   deserializer.links = links;
   deserializer.readHeader();

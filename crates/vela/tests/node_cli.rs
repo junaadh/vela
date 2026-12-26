@@ -3805,6 +3805,13 @@ fn sea_is_not_one_here() {
     file_agrees("sea_outside.cjs", include_str!("fixtures/sea_outside.txt"));
 }
 
+/// A shared buffer arrives whatever its number is. The expected output is Node's.
+#[test]
+fn many_shared_buffers_reach_the_parent() {
+    let output = vela().arg("tests/fixtures/many_shared_buffers.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "3000 0\n", "{output:?}");
+}
+
 /// `node:sqlite`: databases, statements, functions, tables, sessions and backups. The expected output is Node's.
 #[test]
 fn sqlite_does_what_nodes_does() {
