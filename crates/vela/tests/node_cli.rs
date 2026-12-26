@@ -1913,6 +1913,7 @@ fn direct_buffers_and_regexps_are_nodes() {
         ("match_arrays", include_str!("fixtures/match_arrays.txt")),
         ("regexp_flags", include_str!("fixtures/regexp_flags.txt")),
         ("date_receivers", include_str!("fixtures/date_receivers.txt")),
+        ("bigint_shifts", include_str!("fixtures/bigint_shifts.txt")),
         ("direct_sets", include_str!("fixtures/direct_sets.txt")),
         ("direct_uri", include_str!("fixtures/direct_uri.txt")),
         ("direct_typed", include_str!("fixtures/direct_typed.txt")),

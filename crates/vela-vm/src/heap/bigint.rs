@@ -602,9 +602,31 @@ fn binary(op: Arith, x: &Numeric<'_>, y: &Numeric<'_>) -> Result<Outcome, RunErr
     {
         return Ok(Outcome::Wide(n));
     }
+    let too_big = || RunError::Fault(Fault::BigIntTooBig);
+    // Without a BigInt made of an operand that fits, which would only be read once.
+    match (op, x, y) {
+        (Arith::Shl | Arith::Shr, _, &Numeric::Wide(count)) => {
+            let a = x.big();
+            let left = (op == Arith::Shl) != (count < 0);
+            // One past a `u64` is as good as the largest: both are past every BigInt.
+            let count = u64::try_from(count.unsigned_abs()).unwrap_or(u64::MAX);
+            return Ok(Outcome::Big(if a.is_zero() {
+                BigInt::zero()
+            } else if left {
+                if count > MAX_BITS.saturating_sub(a.bits()) {
+                    return Err(too_big());
+                }
+                a.as_ref() << count
+            } else if count <= a.bits() {
+                a.as_ref() >> count
+            } else {
+                BigInt::from(if a.is_negative() { -1 } else { 0 })
+            }));
+        }
+        _ => {}
+    }
     let (a, b) = (x.big(), y.big());
     let (a, b) = (a.as_ref(), b.as_ref());
-    let too_big = || RunError::Fault(Fault::BigIntTooBig);
     Ok(Outcome::Big(match op {
         Arith::Add => a + b,
         Arith::Sub => a - b,
@@ -645,22 +667,16 @@ fn binary(op: Arith, x: &Numeric<'_>, y: &Numeric<'_>) -> Result<Outcome, RunErr
         Arith::BitAnd => a & b,
         Arith::BitOr => a | b,
         Arith::BitXor => a ^ b,
+        // A count past an `i128`: more bits than any BigInt has.
         Arith::Shl | Arith::Shr => {
             let left = (op == Arith::Shl) != b.is_negative();
-            let count = b.magnitude();
             if left {
-                match count
-                    .to_u64()
-                    .filter(|&c| a.is_zero() || a.bits() + c <= MAX_BITS)
-                {
-                    Some(c) => a << c,
-                    None => return Err(too_big()),
+                if !a.is_zero() {
+                    return Err(too_big());
                 }
+                BigInt::zero()
             } else {
-                match count.to_u64().filter(|&c| c < a.bits() + 1) {
-                    Some(c) => a >> c,
-                    None => BigInt::from(if a.is_negative() { -1 } else { 0 }),
-                }
+                BigInt::from(if a.is_negative() { -1 } else { 0 })
             }
         }
         Arith::UShr => return Err(RunError::Fault(Fault::BigIntUnsignedShift)),
