@@ -3699,3 +3699,18 @@ fn preloaded_modules_know_they_are_preloaded() {
     let output = vela().args(["--require", "./tests/fixtures/preload_state_first.cjs", "tests/fixtures/preload_state.cjs"]).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/preload_state.txt"), "{output:?}");
 }
+
+/// With `-i`, what `--require` names runs before the REPL says anything, as in Node.
+#[test]
+fn preloads_run_before_the_repl() {
+    let mut child = vela()
+        .env("NODE_REPL_HISTORY", "")
+        .args(["-i", "--require", "./tests/fixtures/preload_state_first.cjs"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), b".exit\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(String::from_utf8_lossy(&output.stdout).starts_with("preload true true\n"), "{output:?}");
+}

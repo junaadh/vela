@@ -2720,6 +2720,7 @@ test/parallel/test-pipe-writev.js
 test/parallel/test-preload-print-process-argv.js
 test/parallel/test-preload-self-referential.js
 test/parallel/test-preload-worker.js
+test/parallel/test-preload.js
 test/parallel/test-primitive-timer-leak.js
 test/parallel/test-primordials-apply.js
 test/parallel/test-primordials-promise.js

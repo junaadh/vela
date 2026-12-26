@@ -1625,14 +1625,11 @@ function startMain(): void {
   }
   // The library's own matches do not show in `RegExp.$1`, `RegExp.lastMatch` and the rest.
   RegExpPrototype.exec.call(/(?:)/, '');
-  if (getOptionValue('--interactive') === true) {
-    require('node:internal/main/repl');
-  }
   if (getOptionValue('--entry-url') === true && process._eval === undefined && told.__VELA_WORKER_THREAD_ID === undefined) {
     (require('node:internal/util') as typeof import('node:internal/util')).emitExperimentalWarning('--entry-url');
   }
-  // `-e`, `-p` and stdin: the stub entry runs this after `--require` preloads, as Node
-  // runs `eval_string` after those preloads. The REPL, when `-i` started one, is already up.
+  // `-e`, `-p`, stdin and the REPL of `-i`: the stub entry runs this after `--require`
+  // preloads, as Node runs its main scripts after those.
   // So do `--test` and `--bench`, whose files are their runner's.
   const testing = getOptionValue('--test') === true;
   const benching = getOptionValue('--bench') === true;
@@ -1644,6 +1641,9 @@ function startMain(): void {
       writable: true,
       value: function velaRunMain(): void {
         ReflectDeleteProperty(globalThis, '__velaRunMain');
+        if (getOptionValue('--interactive') === true) {
+          require('node:internal/main/repl');
+        }
         if (testing) {
           require('node:internal/main/test_runner');
         } else if (benching) {
