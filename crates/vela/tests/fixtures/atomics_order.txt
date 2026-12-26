@@ -1,0 +1,879 @@
+load S Int 0 t none index0 0 -> RangeError: Invalid atomic access index index 
+load S Int 0 t none index0 5 -> RangeError: Invalid atomic access index index 
+load S Int 0 t grow index0 0 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+load S Int 0 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+load S Int 16 t none index0 0 -> 0 index 0,0,0,0
+load S Int 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+load S Int 16 t grow index0 0 -> 0 index 0,0,0,0,0,0,0,0
+load S Int 16 t grow index0 1 -> 0 index 0,0,0,0,0,0,0,0
+load S Int 16 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+load S Int 16 f none index0 0 -> 0 index 0,0,0,0
+load S Int 16 f none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+load S Big 16 t none index0 0 -> 0 index 0,0
+load S Big 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0
+load S Big 16 t grow index0 0 -> 0 index 0,0,0,0
+load S Big 16 t grow index0 1 -> 0 index 0,0,0,0
+load S Big 16 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+load A Int 0 t none index0 0 -> RangeError: Invalid atomic access index index 
+load A Int 0 t none index0 5 -> RangeError: Invalid atomic access index index 
+load A Int 0 t grow index0 0 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+load A Int 0 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+load A Int 0 t shrink index0 0 -> RangeError: Invalid atomic access index index 
+load A Int 0 t shrink index0 5 -> RangeError: Invalid atomic access index index 
+load A Int 0 t some index0 0 -> RangeError: Invalid atomic access index index 0,0
+load A Int 0 t some index0 5 -> RangeError: Invalid atomic access index index 0,0
+load A Int 0 t detach index0 0 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+load A Int 0 t detach index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+load A Int 16 t none index0 0 -> 0 index 0,0,0,0
+load A Int 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+load A Int 16 t grow index0 0 -> 0 index 0,0,0,0,0,0,0,0
+load A Int 16 t grow index0 1 -> 0 index 0,0,0,0,0,0,0,0
+load A Int 16 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+load A Int 16 t shrink index0 0 -> TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer index 
+load A Int 16 t shrink index0 1 -> TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer index 
+load A Int 16 t shrink index0 5 -> RangeError: Invalid atomic access index index 
+load A Int 16 t some index0 0 -> 0 index 0,0
+load A Int 16 t some index0 1 -> 0 index 0,0
+load A Int 16 t some index0 5 -> RangeError: Invalid atomic access index index 0,0
+load A Int 16 t detach index0 0 -> TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+load A Int 16 t detach index0 1 -> TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+load A Int 16 t detach index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+load A Int 16 f none index0 0 -> 0 index 0,0,0,0
+load A Int 16 f none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+load A Int 16 f shrink index0 0 -> TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+load A Int 16 f shrink index0 1 -> TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+load A Int 16 f shrink index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+load A Int 16 f detach index0 0 -> TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+load A Int 16 f detach index0 1 -> TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+load A Int 16 f detach index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+load A Big 16 t none index0 0 -> 0 index 0,0
+load A Big 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0
+load A Big 16 t grow index0 0 -> 0 index 0,0,0,0
+load A Big 16 t grow index0 1 -> 0 index 0,0,0,0
+load A Big 16 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+load A Big 16 t shrink index0 0 -> TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer index 
+load A Big 16 t shrink index0 1 -> TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer index 
+load A Big 16 t shrink index0 5 -> RangeError: Invalid atomic access index index 
+load A Big 16 t some index0 0 -> 0 index 0
+load A Big 16 t some index0 1 -> TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer index 0
+load A Big 16 t some index0 5 -> RangeError: Invalid atomic access index index 0
+load A Big 16 t detach index0 0 -> TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+load A Big 16 t detach index0 1 -> TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+load A Big 16 t detach index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store S Int 0 t none index0 0 -> RangeError: Invalid atomic access index index 
+store S Int 0 t none index0 5 -> RangeError: Invalid atomic access index index 
+store S Int 0 t grow index0 0 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+store S Int 0 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+store S Int 0 t grow value1 0 -> RangeError: Invalid atomic access index index 
+store S Int 0 t grow value1 5 -> RangeError: Invalid atomic access index index 
+store S Int 16 t none index0 0 -> 0 index,value 0,0,0,0
+store S Int 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+store S Int 16 t grow index0 0 -> 0 index,value 0,0,0,0,0,0,0,0
+store S Int 16 t grow index0 1 -> 0 index,value 0,0,0,0,0,0,0,0
+store S Int 16 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+store S Int 16 t grow value1 0 -> 0 index,value 0,0,0,0,0,0,0,0
+store S Int 16 t grow value1 1 -> 0 index,value 0,0,0,0,0,0,0,0
+store S Int 16 t grow value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+store S Int 16 f none index0 0 -> 0 index,value 0,0,0,0
+store S Int 16 f none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+store S Big 16 t none index0 0 -> 0 index,value 0,0
+store S Big 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0
+store S Big 16 t grow index0 0 -> 0 index,value 0,0,0,0
+store S Big 16 t grow index0 1 -> 0 index,value 0,0,0,0
+store S Big 16 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+store S Big 16 t grow value1 0 -> 0 index,value 0,0,0,0
+store S Big 16 t grow value1 1 -> 0 index,value 0,0,0,0
+store S Big 16 t grow value1 5 -> RangeError: Invalid atomic access index index 0,0
+store A Int 0 t none index0 0 -> RangeError: Invalid atomic access index index 
+store A Int 0 t none index0 5 -> RangeError: Invalid atomic access index index 
+store A Int 0 t grow index0 0 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+store A Int 0 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+store A Int 0 t grow value1 0 -> RangeError: Invalid atomic access index index 
+store A Int 0 t grow value1 5 -> RangeError: Invalid atomic access index index 
+store A Int 0 t shrink index0 0 -> RangeError: Invalid atomic access index index 
+store A Int 0 t shrink index0 5 -> RangeError: Invalid atomic access index index 
+store A Int 0 t shrink value1 0 -> RangeError: Invalid atomic access index index 
+store A Int 0 t shrink value1 5 -> RangeError: Invalid atomic access index index 
+store A Int 0 t some index0 0 -> RangeError: Invalid atomic access index index 0,0
+store A Int 0 t some index0 5 -> RangeError: Invalid atomic access index index 0,0
+store A Int 0 t some value1 0 -> RangeError: Invalid atomic access index index 
+store A Int 0 t some value1 5 -> RangeError: Invalid atomic access index index 
+store A Int 0 t detach index0 0 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Int 0 t detach index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Int 0 t detach value1 0 -> RangeError: Invalid atomic access index index 
+store A Int 0 t detach value1 5 -> RangeError: Invalid atomic access index index 
+store A Int 16 t none index0 0 -> 0 index,value 0,0,0,0
+store A Int 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+store A Int 16 t grow index0 0 -> 0 index,value 0,0,0,0,0,0,0,0
+store A Int 16 t grow index0 1 -> 0 index,value 0,0,0,0,0,0,0,0
+store A Int 16 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+store A Int 16 t grow value1 0 -> 0 index,value 0,0,0,0,0,0,0,0
+store A Int 16 t grow value1 1 -> 0 index,value 0,0,0,0,0,0,0,0
+store A Int 16 t grow value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+store A Int 16 t shrink index0 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value 
+store A Int 16 t shrink index0 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value 
+store A Int 16 t shrink index0 5 -> RangeError: Invalid atomic access index index 
+store A Int 16 t shrink value1 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value 
+store A Int 16 t shrink value1 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value 
+store A Int 16 t shrink value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+store A Int 16 t some index0 0 -> 0 index,value 0,0
+store A Int 16 t some index0 1 -> 0 index,value 0,0
+store A Int 16 t some index0 5 -> RangeError: Invalid atomic access index index 0,0
+store A Int 16 t some value1 0 -> 0 index,value 0,0
+store A Int 16 t some value1 1 -> 0 index,value 0,0
+store A Int 16 t some value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+store A Int 16 t detach index0 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Int 16 t detach index0 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Int 16 t detach index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Int 16 t detach value1 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Int 16 t detach value1 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Int 16 t detach value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+store A Int 16 f none index0 0 -> 0 index,value 0,0,0,0
+store A Int 16 f none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+store A Int 16 f shrink index0 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Int 16 f shrink index0 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Int 16 f shrink index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Int 16 f shrink value1 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Int 16 f shrink value1 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Int 16 f shrink value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+store A Int 16 f detach index0 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Int 16 f detach index0 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Int 16 f detach index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Int 16 f detach value1 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Int 16 f detach value1 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Int 16 f detach value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+store A Big 16 t none index0 0 -> 0 index,value 0,0
+store A Big 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0
+store A Big 16 t grow index0 0 -> 0 index,value 0,0,0,0
+store A Big 16 t grow index0 1 -> 0 index,value 0,0,0,0
+store A Big 16 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+store A Big 16 t grow value1 0 -> 0 index,value 0,0,0,0
+store A Big 16 t grow value1 1 -> 0 index,value 0,0,0,0
+store A Big 16 t grow value1 5 -> RangeError: Invalid atomic access index index 0,0
+store A Big 16 t shrink index0 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value 
+store A Big 16 t shrink index0 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value 
+store A Big 16 t shrink index0 5 -> RangeError: Invalid atomic access index index 
+store A Big 16 t shrink value1 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value 
+store A Big 16 t shrink value1 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value 
+store A Big 16 t shrink value1 5 -> RangeError: Invalid atomic access index index 0,0
+store A Big 16 t some index0 0 -> 0 index,value 0
+store A Big 16 t some index0 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value 0
+store A Big 16 t some index0 5 -> RangeError: Invalid atomic access index index 0
+store A Big 16 t some value1 0 -> 0 index,value 0
+store A Big 16 t some value1 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value 0
+store A Big 16 t some value1 5 -> RangeError: Invalid atomic access index index 0,0
+store A Big 16 t detach index0 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Big 16 t detach index0 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Big 16 t detach index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Big 16 t detach value1 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Big 16 t detach value1 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+store A Big 16 t detach value1 5 -> RangeError: Invalid atomic access index index 0,0
+add S Int 0 t none index0 0 -> RangeError: Invalid atomic access index index 
+add S Int 0 t none index0 5 -> RangeError: Invalid atomic access index index 
+add S Int 0 t grow index0 0 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+add S Int 0 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+add S Int 0 t grow value1 0 -> RangeError: Invalid atomic access index index 
+add S Int 0 t grow value1 5 -> RangeError: Invalid atomic access index index 
+add S Int 16 t none index0 0 -> 0 index,value 0,0,0,0
+add S Int 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+add S Int 16 t grow index0 0 -> 0 index,value 0,0,0,0,0,0,0,0
+add S Int 16 t grow index0 1 -> 0 index,value 0,0,0,0,0,0,0,0
+add S Int 16 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+add S Int 16 t grow value1 0 -> 0 index,value 0,0,0,0,0,0,0,0
+add S Int 16 t grow value1 1 -> 0 index,value 0,0,0,0,0,0,0,0
+add S Int 16 t grow value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+add S Int 16 f none index0 0 -> 0 index,value 0,0,0,0
+add S Int 16 f none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+add S Big 16 t none index0 0 -> 0 index,value 0,0
+add S Big 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0
+add S Big 16 t grow index0 0 -> 0 index,value 0,0,0,0
+add S Big 16 t grow index0 1 -> 0 index,value 0,0,0,0
+add S Big 16 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+add S Big 16 t grow value1 0 -> 0 index,value 0,0,0,0
+add S Big 16 t grow value1 1 -> 0 index,value 0,0,0,0
+add S Big 16 t grow value1 5 -> RangeError: Invalid atomic access index index 0,0
+add A Int 0 t none index0 0 -> RangeError: Invalid atomic access index index 
+add A Int 0 t none index0 5 -> RangeError: Invalid atomic access index index 
+add A Int 0 t grow index0 0 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+add A Int 0 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+add A Int 0 t grow value1 0 -> RangeError: Invalid atomic access index index 
+add A Int 0 t grow value1 5 -> RangeError: Invalid atomic access index index 
+add A Int 0 t shrink index0 0 -> RangeError: Invalid atomic access index index 
+add A Int 0 t shrink index0 5 -> RangeError: Invalid atomic access index index 
+add A Int 0 t shrink value1 0 -> RangeError: Invalid atomic access index index 
+add A Int 0 t shrink value1 5 -> RangeError: Invalid atomic access index index 
+add A Int 0 t some index0 0 -> RangeError: Invalid atomic access index index 0,0
+add A Int 0 t some index0 5 -> RangeError: Invalid atomic access index index 0,0
+add A Int 0 t some value1 0 -> RangeError: Invalid atomic access index index 
+add A Int 0 t some value1 5 -> RangeError: Invalid atomic access index index 
+add A Int 0 t detach index0 0 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Int 0 t detach index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Int 0 t detach value1 0 -> RangeError: Invalid atomic access index index 
+add A Int 0 t detach value1 5 -> RangeError: Invalid atomic access index index 
+add A Int 16 t none index0 0 -> 0 index,value 0,0,0,0
+add A Int 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+add A Int 16 t grow index0 0 -> 0 index,value 0,0,0,0,0,0,0,0
+add A Int 16 t grow index0 1 -> 0 index,value 0,0,0,0,0,0,0,0
+add A Int 16 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+add A Int 16 t grow value1 0 -> 0 index,value 0,0,0,0,0,0,0,0
+add A Int 16 t grow value1 1 -> 0 index,value 0,0,0,0,0,0,0,0
+add A Int 16 t grow value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+add A Int 16 t shrink index0 0 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value 
+add A Int 16 t shrink index0 1 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value 
+add A Int 16 t shrink index0 5 -> RangeError: Invalid atomic access index index 
+add A Int 16 t shrink value1 0 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value 
+add A Int 16 t shrink value1 1 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value 
+add A Int 16 t shrink value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+add A Int 16 t some index0 0 -> 0 index,value 0,0
+add A Int 16 t some index0 1 -> 0 index,value 0,0
+add A Int 16 t some index0 5 -> RangeError: Invalid atomic access index index 0,0
+add A Int 16 t some value1 0 -> 0 index,value 0,0
+add A Int 16 t some value1 1 -> 0 index,value 0,0
+add A Int 16 t some value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+add A Int 16 t detach index0 0 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Int 16 t detach index0 1 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Int 16 t detach index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Int 16 t detach value1 0 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Int 16 t detach value1 1 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Int 16 t detach value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+add A Int 16 f none index0 0 -> 0 index,value 0,0,0,0
+add A Int 16 f none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+add A Int 16 f shrink index0 0 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Int 16 f shrink index0 1 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Int 16 f shrink index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Int 16 f shrink value1 0 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Int 16 f shrink value1 1 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Int 16 f shrink value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+add A Int 16 f detach index0 0 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Int 16 f detach index0 1 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Int 16 f detach index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Int 16 f detach value1 0 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Int 16 f detach value1 1 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Int 16 f detach value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+add A Big 16 t none index0 0 -> 0 index,value 0,0
+add A Big 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0
+add A Big 16 t grow index0 0 -> 0 index,value 0,0,0,0
+add A Big 16 t grow index0 1 -> 0 index,value 0,0,0,0
+add A Big 16 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+add A Big 16 t grow value1 0 -> 0 index,value 0,0,0,0
+add A Big 16 t grow value1 1 -> 0 index,value 0,0,0,0
+add A Big 16 t grow value1 5 -> RangeError: Invalid atomic access index index 0,0
+add A Big 16 t shrink index0 0 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value 
+add A Big 16 t shrink index0 1 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value 
+add A Big 16 t shrink index0 5 -> RangeError: Invalid atomic access index index 
+add A Big 16 t shrink value1 0 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value 
+add A Big 16 t shrink value1 1 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value 
+add A Big 16 t shrink value1 5 -> RangeError: Invalid atomic access index index 0,0
+add A Big 16 t some index0 0 -> 0 index,value 0
+add A Big 16 t some index0 1 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value 0
+add A Big 16 t some index0 5 -> RangeError: Invalid atomic access index index 0
+add A Big 16 t some value1 0 -> 0 index,value 0
+add A Big 16 t some value1 1 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value 0
+add A Big 16 t some value1 5 -> RangeError: Invalid atomic access index index 0,0
+add A Big 16 t detach index0 0 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Big 16 t detach index0 1 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Big 16 t detach index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Big 16 t detach value1 0 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Big 16 t detach value1 1 -> TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer index,value TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+add A Big 16 t detach value1 5 -> RangeError: Invalid atomic access index index 0,0
+compareExchange S Int 0 t none index0 0 -> RangeError: Invalid atomic access index index 
+compareExchange S Int 0 t none index0 5 -> RangeError: Invalid atomic access index index 
+compareExchange S Int 0 t grow index0 0 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+compareExchange S Int 0 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+compareExchange S Int 0 t grow value1 0 -> RangeError: Invalid atomic access index index 
+compareExchange S Int 0 t grow value1 5 -> RangeError: Invalid atomic access index index 
+compareExchange S Int 0 t grow value22 0 -> RangeError: Invalid atomic access index index 
+compareExchange S Int 0 t grow value22 5 -> RangeError: Invalid atomic access index index 
+compareExchange S Int 16 t none index0 0 -> 0 index,value,value2 7,0,0,0
+compareExchange S Int 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+compareExchange S Int 16 t grow index0 0 -> 0 index,value,value2 7,0,0,0,0,0,0,0
+compareExchange S Int 16 t grow index0 1 -> 0 index,value,value2 0,7,0,0,0,0,0,0
+compareExchange S Int 16 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+compareExchange S Int 16 t grow value1 0 -> 0 index,value,value2 7,0,0,0,0,0,0,0
+compareExchange S Int 16 t grow value1 1 -> 0 index,value,value2 0,7,0,0,0,0,0,0
+compareExchange S Int 16 t grow value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+compareExchange S Int 16 t grow value22 0 -> 0 index,value,value2 7,0,0,0,0,0,0,0
+compareExchange S Int 16 t grow value22 1 -> 0 index,value,value2 0,7,0,0,0,0,0,0
+compareExchange S Int 16 t grow value22 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+compareExchange S Int 16 f none index0 0 -> 0 index,value,value2 7,0,0,0
+compareExchange S Int 16 f none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+compareExchange S Big 16 t none index0 0 -> 0 index,value,value2 7,0
+compareExchange S Big 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0
+compareExchange S Big 16 t grow index0 0 -> 0 index,value,value2 7,0,0,0
+compareExchange S Big 16 t grow index0 1 -> 0 index,value,value2 0,7,0,0
+compareExchange S Big 16 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+compareExchange S Big 16 t grow value1 0 -> 0 index,value,value2 7,0,0,0
+compareExchange S Big 16 t grow value1 1 -> 0 index,value,value2 0,7,0,0
+compareExchange S Big 16 t grow value1 5 -> RangeError: Invalid atomic access index index 0,0
+compareExchange S Big 16 t grow value22 0 -> 0 index,value,value2 7,0,0,0
+compareExchange S Big 16 t grow value22 1 -> 0 index,value,value2 0,7,0,0
+compareExchange S Big 16 t grow value22 5 -> RangeError: Invalid atomic access index index 0,0
+compareExchange A Int 0 t none index0 0 -> RangeError: Invalid atomic access index index 
+compareExchange A Int 0 t none index0 5 -> RangeError: Invalid atomic access index index 
+compareExchange A Int 0 t grow index0 0 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+compareExchange A Int 0 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+compareExchange A Int 0 t grow value1 0 -> RangeError: Invalid atomic access index index 
+compareExchange A Int 0 t grow value1 5 -> RangeError: Invalid atomic access index index 
+compareExchange A Int 0 t grow value22 0 -> RangeError: Invalid atomic access index index 
+compareExchange A Int 0 t grow value22 5 -> RangeError: Invalid atomic access index index 
+compareExchange A Int 0 t shrink index0 0 -> RangeError: Invalid atomic access index index 
+compareExchange A Int 0 t shrink index0 5 -> RangeError: Invalid atomic access index index 
+compareExchange A Int 0 t shrink value1 0 -> RangeError: Invalid atomic access index index 
+compareExchange A Int 0 t shrink value1 5 -> RangeError: Invalid atomic access index index 
+compareExchange A Int 0 t shrink value22 0 -> RangeError: Invalid atomic access index index 
+compareExchange A Int 0 t shrink value22 5 -> RangeError: Invalid atomic access index index 
+compareExchange A Int 0 t some index0 0 -> RangeError: Invalid atomic access index index 0,0
+compareExchange A Int 0 t some index0 5 -> RangeError: Invalid atomic access index index 0,0
+compareExchange A Int 0 t some value1 0 -> RangeError: Invalid atomic access index index 
+compareExchange A Int 0 t some value1 5 -> RangeError: Invalid atomic access index index 
+compareExchange A Int 0 t some value22 0 -> RangeError: Invalid atomic access index index 
+compareExchange A Int 0 t some value22 5 -> RangeError: Invalid atomic access index index 
+compareExchange A Int 0 t detach index0 0 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 0 t detach index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 0 t detach value1 0 -> RangeError: Invalid atomic access index index 
+compareExchange A Int 0 t detach value1 5 -> RangeError: Invalid atomic access index index 
+compareExchange A Int 0 t detach value22 0 -> RangeError: Invalid atomic access index index 
+compareExchange A Int 0 t detach value22 5 -> RangeError: Invalid atomic access index index 
+compareExchange A Int 16 t none index0 0 -> 0 index,value,value2 7,0,0,0
+compareExchange A Int 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+compareExchange A Int 16 t grow index0 0 -> 0 index,value,value2 7,0,0,0,0,0,0,0
+compareExchange A Int 16 t grow index0 1 -> 0 index,value,value2 0,7,0,0,0,0,0,0
+compareExchange A Int 16 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0,0,0,0,0
+compareExchange A Int 16 t grow value1 0 -> 0 index,value,value2 7,0,0,0,0,0,0,0
+compareExchange A Int 16 t grow value1 1 -> 0 index,value,value2 0,7,0,0,0,0,0,0
+compareExchange A Int 16 t grow value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+compareExchange A Int 16 t grow value22 0 -> 0 index,value,value2 7,0,0,0,0,0,0,0
+compareExchange A Int 16 t grow value22 1 -> 0 index,value,value2 0,7,0,0,0,0,0,0
+compareExchange A Int 16 t grow value22 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+compareExchange A Int 16 t shrink index0 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 
+compareExchange A Int 16 t shrink index0 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 
+compareExchange A Int 16 t shrink index0 5 -> RangeError: Invalid atomic access index index 
+compareExchange A Int 16 t shrink value1 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 
+compareExchange A Int 16 t shrink value1 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 
+compareExchange A Int 16 t shrink value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+compareExchange A Int 16 t shrink value22 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 
+compareExchange A Int 16 t shrink value22 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 
+compareExchange A Int 16 t shrink value22 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+compareExchange A Int 16 t some index0 0 -> 0 index,value,value2 7,0
+compareExchange A Int 16 t some index0 1 -> 0 index,value,value2 0,7
+compareExchange A Int 16 t some index0 5 -> RangeError: Invalid atomic access index index 0,0
+compareExchange A Int 16 t some value1 0 -> 0 index,value,value2 7,0
+compareExchange A Int 16 t some value1 1 -> 0 index,value,value2 0,7
+compareExchange A Int 16 t some value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+compareExchange A Int 16 t some value22 0 -> 0 index,value,value2 7,0
+compareExchange A Int 16 t some value22 1 -> 0 index,value,value2 0,7
+compareExchange A Int 16 t some value22 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+compareExchange A Int 16 t detach index0 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 16 t detach index0 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 16 t detach index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 16 t detach value1 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 16 t detach value1 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 16 t detach value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+compareExchange A Int 16 t detach value22 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 16 t detach value22 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 16 t detach value22 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+compareExchange A Int 16 f none index0 0 -> 0 index,value,value2 7,0,0,0
+compareExchange A Int 16 f none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+compareExchange A Int 16 f shrink index0 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 16 f shrink index0 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 16 f shrink index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 16 f shrink value1 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 16 f shrink value1 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 16 f shrink value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+compareExchange A Int 16 f shrink value22 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 16 f shrink value22 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 16 f shrink value22 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+compareExchange A Int 16 f detach index0 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 16 f detach index0 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 16 f detach index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 16 f detach value1 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 16 f detach value1 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 16 f detach value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+compareExchange A Int 16 f detach value22 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 16 f detach value22 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Int 16 f detach value22 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+compareExchange A Big 16 t none index0 0 -> 0 index,value,value2 7,0
+compareExchange A Big 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0
+compareExchange A Big 16 t grow index0 0 -> 0 index,value,value2 7,0,0,0
+compareExchange A Big 16 t grow index0 1 -> 0 index,value,value2 0,7,0,0
+compareExchange A Big 16 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+compareExchange A Big 16 t grow value1 0 -> 0 index,value,value2 7,0,0,0
+compareExchange A Big 16 t grow value1 1 -> 0 index,value,value2 0,7,0,0
+compareExchange A Big 16 t grow value1 5 -> RangeError: Invalid atomic access index index 0,0
+compareExchange A Big 16 t grow value22 0 -> 0 index,value,value2 7,0,0,0
+compareExchange A Big 16 t grow value22 1 -> 0 index,value,value2 0,7,0,0
+compareExchange A Big 16 t grow value22 5 -> RangeError: Invalid atomic access index index 0,0
+compareExchange A Big 16 t shrink index0 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 
+compareExchange A Big 16 t shrink index0 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 
+compareExchange A Big 16 t shrink index0 5 -> RangeError: Invalid atomic access index index 
+compareExchange A Big 16 t shrink value1 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 
+compareExchange A Big 16 t shrink value1 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 
+compareExchange A Big 16 t shrink value1 5 -> RangeError: Invalid atomic access index index 0,0
+compareExchange A Big 16 t shrink value22 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 
+compareExchange A Big 16 t shrink value22 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 
+compareExchange A Big 16 t shrink value22 5 -> RangeError: Invalid atomic access index index 0,0
+compareExchange A Big 16 t some index0 0 -> 0 index,value,value2 7
+compareExchange A Big 16 t some index0 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 0
+compareExchange A Big 16 t some index0 5 -> RangeError: Invalid atomic access index index 0
+compareExchange A Big 16 t some value1 0 -> 0 index,value,value2 7
+compareExchange A Big 16 t some value1 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 0
+compareExchange A Big 16 t some value1 5 -> RangeError: Invalid atomic access index index 0,0
+compareExchange A Big 16 t some value22 0 -> 0 index,value,value2 7
+compareExchange A Big 16 t some value22 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 0
+compareExchange A Big 16 t some value22 5 -> RangeError: Invalid atomic access index index 0,0
+compareExchange A Big 16 t detach index0 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Big 16 t detach index0 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Big 16 t detach index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Big 16 t detach value1 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Big 16 t detach value1 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Big 16 t detach value1 5 -> RangeError: Invalid atomic access index index 0,0
+compareExchange A Big 16 t detach value22 0 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Big 16 t detach value22 1 -> TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer index,value,value2 TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+compareExchange A Big 16 t detach value22 5 -> RangeError: Invalid atomic access index index 0,0
+wait S Int 0 t none index0 0 -> RangeError: Invalid atomic access index index 
+wait S Int 0 t none index0 5 -> RangeError: Invalid atomic access index index 
+wait S Int 0 t grow index0 0 -> timed-out index,value,time 0,0,0,0,0,0,0,0
+wait S Int 0 t grow index0 5 -> timed-out index,value,time 0,0,0,0,0,0,0,0
+wait S Int 0 t grow value1 0 -> RangeError: Invalid atomic access index index 
+wait S Int 0 t grow value1 5 -> RangeError: Invalid atomic access index index 
+wait S Int 0 t grow time2 0 -> RangeError: Invalid atomic access index index 
+wait S Int 0 t grow time2 5 -> RangeError: Invalid atomic access index index 
+wait S Int 16 t none index0 0 -> timed-out index,value,time 0,0,0,0
+wait S Int 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+wait S Int 16 t grow index0 0 -> timed-out index,value,time 0,0,0,0,0,0,0,0
+wait S Int 16 t grow index0 1 -> timed-out index,value,time 0,0,0,0,0,0,0,0
+wait S Int 16 t grow index0 5 -> timed-out index,value,time 0,0,0,0,0,0,0,0
+wait S Int 16 t grow value1 0 -> timed-out index,value,time 0,0,0,0,0,0,0,0
+wait S Int 16 t grow value1 1 -> timed-out index,value,time 0,0,0,0,0,0,0,0
+wait S Int 16 t grow value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+wait S Int 16 t grow time2 0 -> timed-out index,value,time 0,0,0,0,0,0,0,0
+wait S Int 16 t grow time2 1 -> timed-out index,value,time 0,0,0,0,0,0,0,0
+wait S Int 16 t grow time2 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+wait S Int 16 f none index0 0 -> timed-out index,value,time 0,0,0,0
+wait S Int 16 f none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+wait S Big 16 t none index0 0 -> timed-out index,value,time 0,0
+wait S Big 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0
+wait S Big 16 t grow index0 0 -> timed-out index,value,time 0,0,0,0
+wait S Big 16 t grow index0 1 -> timed-out index,value,time 0,0,0,0
+wait S Big 16 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+wait S Big 16 t grow value1 0 -> timed-out index,value,time 0,0,0,0
+wait S Big 16 t grow value1 1 -> timed-out index,value,time 0,0,0,0
+wait S Big 16 t grow value1 5 -> RangeError: Invalid atomic access index index 0,0
+wait S Big 16 t grow time2 0 -> timed-out index,value,time 0,0,0,0
+wait S Big 16 t grow time2 1 -> timed-out index,value,time 0,0,0,0
+wait S Big 16 t grow time2 5 -> RangeError: Invalid atomic access index index 0,0
+wait A Int 0 t none index0 0 -> TypeError: not a shared typed array.  
+wait A Int 0 t none index0 5 -> TypeError: not a shared typed array.  
+wait A Int 0 t grow index0 0 -> TypeError: not a shared typed array.  
+wait A Int 0 t grow index0 5 -> TypeError: not a shared typed array.  
+wait A Int 0 t grow value1 0 -> TypeError: not a shared typed array.  
+wait A Int 0 t grow value1 5 -> TypeError: not a shared typed array.  
+wait A Int 0 t grow time2 0 -> TypeError: not a shared typed array.  
+wait A Int 0 t grow time2 5 -> TypeError: not a shared typed array.  
+wait A Int 0 t shrink index0 0 -> TypeError: not a shared typed array.  
+wait A Int 0 t shrink index0 5 -> TypeError: not a shared typed array.  
+wait A Int 0 t shrink value1 0 -> TypeError: not a shared typed array.  
+wait A Int 0 t shrink value1 5 -> TypeError: not a shared typed array.  
+wait A Int 0 t shrink time2 0 -> TypeError: not a shared typed array.  
+wait A Int 0 t shrink time2 5 -> TypeError: not a shared typed array.  
+wait A Int 0 t some index0 0 -> TypeError: not a shared typed array.  
+wait A Int 0 t some index0 5 -> TypeError: not a shared typed array.  
+wait A Int 0 t some value1 0 -> TypeError: not a shared typed array.  
+wait A Int 0 t some value1 5 -> TypeError: not a shared typed array.  
+wait A Int 0 t some time2 0 -> TypeError: not a shared typed array.  
+wait A Int 0 t some time2 5 -> TypeError: not a shared typed array.  
+wait A Int 0 t detach index0 0 -> TypeError: not a shared typed array.  
+wait A Int 0 t detach index0 5 -> TypeError: not a shared typed array.  
+wait A Int 0 t detach value1 0 -> TypeError: not a shared typed array.  
+wait A Int 0 t detach value1 5 -> TypeError: not a shared typed array.  
+wait A Int 0 t detach time2 0 -> TypeError: not a shared typed array.  
+wait A Int 0 t detach time2 5 -> TypeError: not a shared typed array.  
+wait A Int 16 t none index0 0 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t none index0 5 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t grow index0 0 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t grow index0 1 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t grow index0 5 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t grow value1 0 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t grow value1 1 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t grow value1 5 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t grow time2 0 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t grow time2 1 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t grow time2 5 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t shrink index0 0 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t shrink index0 1 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t shrink index0 5 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t shrink value1 0 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t shrink value1 1 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t shrink value1 5 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t shrink time2 0 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t shrink time2 1 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t shrink time2 5 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t some index0 0 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t some index0 1 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t some index0 5 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t some value1 0 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t some value1 1 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t some value1 5 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t some time2 0 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t some time2 1 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t some time2 5 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t detach index0 0 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t detach index0 1 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t detach index0 5 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t detach value1 0 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t detach value1 1 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t detach value1 5 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t detach time2 0 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t detach time2 1 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 t detach time2 5 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 f none index0 0 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 f none index0 5 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 f shrink index0 0 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 f shrink index0 1 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 f shrink index0 5 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 f shrink value1 0 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 f shrink value1 1 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 f shrink value1 5 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 f shrink time2 0 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 f shrink time2 1 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 f shrink time2 5 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 f detach index0 0 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 f detach index0 1 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 f detach index0 5 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 f detach value1 0 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 f detach value1 1 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 f detach value1 5 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 f detach time2 0 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 f detach time2 1 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Int 16 f detach time2 5 -> TypeError: not a shared typed array.  0,0,0,0
+wait A Big 16 t none index0 0 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t none index0 5 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t grow index0 0 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t grow index0 1 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t grow index0 5 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t grow value1 0 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t grow value1 1 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t grow value1 5 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t grow time2 0 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t grow time2 1 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t grow time2 5 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t shrink index0 0 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t shrink index0 1 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t shrink index0 5 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t shrink value1 0 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t shrink value1 1 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t shrink value1 5 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t shrink time2 0 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t shrink time2 1 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t shrink time2 5 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t some index0 0 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t some index0 1 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t some index0 5 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t some value1 0 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t some value1 1 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t some value1 5 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t some time2 0 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t some time2 1 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t some time2 5 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t detach index0 0 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t detach index0 1 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t detach index0 5 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t detach value1 0 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t detach value1 1 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t detach value1 5 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t detach time2 0 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t detach time2 1 -> TypeError: not a shared typed array.  0,0
+wait A Big 16 t detach time2 5 -> TypeError: not a shared typed array.  0,0
+waitAsync S Int 0 t none index0 0 -> RangeError: Invalid atomic access index index 
+waitAsync S Int 0 t none index0 5 -> RangeError: Invalid atomic access index index 
+waitAsync S Int 0 t grow index0 0 -> {"async":false,"value":"timed-out"} index,value,time 0,0,0,0,0,0,0,0
+waitAsync S Int 0 t grow index0 5 -> {"async":false,"value":"timed-out"} index,value,time 0,0,0,0,0,0,0,0
+waitAsync S Int 0 t grow value1 0 -> RangeError: Invalid atomic access index index 
+waitAsync S Int 0 t grow value1 5 -> RangeError: Invalid atomic access index index 
+waitAsync S Int 0 t grow time2 0 -> RangeError: Invalid atomic access index index 
+waitAsync S Int 0 t grow time2 5 -> RangeError: Invalid atomic access index index 
+waitAsync S Int 16 t none index0 0 -> {"async":false,"value":"timed-out"} index,value,time 0,0,0,0
+waitAsync S Int 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+waitAsync S Int 16 t grow index0 0 -> {"async":false,"value":"timed-out"} index,value,time 0,0,0,0,0,0,0,0
+waitAsync S Int 16 t grow index0 1 -> {"async":false,"value":"timed-out"} index,value,time 0,0,0,0,0,0,0,0
+waitAsync S Int 16 t grow index0 5 -> {"async":false,"value":"timed-out"} index,value,time 0,0,0,0,0,0,0,0
+waitAsync S Int 16 t grow value1 0 -> {"async":false,"value":"timed-out"} index,value,time 0,0,0,0,0,0,0,0
+waitAsync S Int 16 t grow value1 1 -> {"async":false,"value":"timed-out"} index,value,time 0,0,0,0,0,0,0,0
+waitAsync S Int 16 t grow value1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+waitAsync S Int 16 t grow time2 0 -> {"async":false,"value":"timed-out"} index,value,time 0,0,0,0,0,0,0,0
+waitAsync S Int 16 t grow time2 1 -> {"async":false,"value":"timed-out"} index,value,time 0,0,0,0,0,0,0,0
+waitAsync S Int 16 t grow time2 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+waitAsync S Int 16 f none index0 0 -> {"async":false,"value":"timed-out"} index,value,time 0,0,0,0
+waitAsync S Int 16 f none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+waitAsync S Big 16 t none index0 0 -> {"async":false,"value":"timed-out"} index,value,time 0,0
+waitAsync S Big 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0
+waitAsync S Big 16 t grow index0 0 -> {"async":false,"value":"timed-out"} index,value,time 0,0,0,0
+waitAsync S Big 16 t grow index0 1 -> {"async":false,"value":"timed-out"} index,value,time 0,0,0,0
+waitAsync S Big 16 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+waitAsync S Big 16 t grow value1 0 -> {"async":false,"value":"timed-out"} index,value,time 0,0,0,0
+waitAsync S Big 16 t grow value1 1 -> {"async":false,"value":"timed-out"} index,value,time 0,0,0,0
+waitAsync S Big 16 t grow value1 5 -> RangeError: Invalid atomic access index index 0,0
+waitAsync S Big 16 t grow time2 0 -> {"async":false,"value":"timed-out"} index,value,time 0,0,0,0
+waitAsync S Big 16 t grow time2 1 -> {"async":false,"value":"timed-out"} index,value,time 0,0,0,0
+waitAsync S Big 16 t grow time2 5 -> RangeError: Invalid atomic access index index 0,0
+waitAsync A Int 0 t none index0 0 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t none index0 5 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t grow index0 0 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t grow index0 5 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t grow value1 0 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t grow value1 5 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t grow time2 0 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t grow time2 5 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t shrink index0 0 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t shrink index0 5 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t shrink value1 0 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t shrink value1 5 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t shrink time2 0 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t shrink time2 5 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t some index0 0 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t some index0 5 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t some value1 0 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t some value1 5 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t some time2 0 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t some time2 5 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t detach index0 0 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t detach index0 5 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t detach value1 0 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t detach value1 5 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t detach time2 0 -> TypeError: not a shared typed array.  
+waitAsync A Int 0 t detach time2 5 -> TypeError: not a shared typed array.  
+waitAsync A Int 16 t none index0 0 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t none index0 5 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t grow index0 0 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t grow index0 1 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t grow index0 5 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t grow value1 0 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t grow value1 1 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t grow value1 5 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t grow time2 0 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t grow time2 1 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t grow time2 5 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t shrink index0 0 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t shrink index0 1 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t shrink index0 5 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t shrink value1 0 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t shrink value1 1 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t shrink value1 5 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t shrink time2 0 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t shrink time2 1 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t shrink time2 5 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t some index0 0 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t some index0 1 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t some index0 5 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t some value1 0 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t some value1 1 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t some value1 5 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t some time2 0 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t some time2 1 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t some time2 5 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t detach index0 0 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t detach index0 1 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t detach index0 5 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t detach value1 0 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t detach value1 1 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t detach value1 5 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t detach time2 0 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t detach time2 1 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 t detach time2 5 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 f none index0 0 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 f none index0 5 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 f shrink index0 0 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 f shrink index0 1 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 f shrink index0 5 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 f shrink value1 0 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 f shrink value1 1 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 f shrink value1 5 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 f shrink time2 0 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 f shrink time2 1 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 f shrink time2 5 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 f detach index0 0 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 f detach index0 1 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 f detach index0 5 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 f detach value1 0 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 f detach value1 1 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 f detach value1 5 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 f detach time2 0 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 f detach time2 1 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Int 16 f detach time2 5 -> TypeError: not a shared typed array.  0,0,0,0
+waitAsync A Big 16 t none index0 0 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t none index0 5 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t grow index0 0 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t grow index0 1 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t grow index0 5 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t grow value1 0 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t grow value1 1 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t grow value1 5 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t grow time2 0 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t grow time2 1 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t grow time2 5 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t shrink index0 0 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t shrink index0 1 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t shrink index0 5 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t shrink value1 0 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t shrink value1 1 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t shrink value1 5 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t shrink time2 0 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t shrink time2 1 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t shrink time2 5 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t some index0 0 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t some index0 1 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t some index0 5 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t some value1 0 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t some value1 1 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t some value1 5 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t some time2 0 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t some time2 1 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t some time2 5 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t detach index0 0 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t detach index0 1 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t detach index0 5 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t detach value1 0 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t detach value1 1 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t detach value1 5 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t detach time2 0 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t detach time2 1 -> TypeError: not a shared typed array.  0,0
+waitAsync A Big 16 t detach time2 5 -> TypeError: not a shared typed array.  0,0
+notify S Int 0 t none index0 0 -> RangeError: Invalid atomic access index index 
+notify S Int 0 t none index0 5 -> RangeError: Invalid atomic access index index 
+notify S Int 0 t grow index0 0 -> 0 index,time 0,0,0,0,0,0,0,0
+notify S Int 0 t grow index0 5 -> 0 index,time 0,0,0,0,0,0,0,0
+notify S Int 0 t grow time1 0 -> RangeError: Invalid atomic access index index 
+notify S Int 0 t grow time1 5 -> RangeError: Invalid atomic access index index 
+notify S Int 16 t none index0 0 -> 0 index,time 0,0,0,0
+notify S Int 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+notify S Int 16 t grow index0 0 -> 0 index,time 0,0,0,0,0,0,0,0
+notify S Int 16 t grow index0 1 -> 0 index,time 0,0,0,0,0,0,0,0
+notify S Int 16 t grow index0 5 -> 0 index,time 0,0,0,0,0,0,0,0
+notify S Int 16 t grow time1 0 -> 0 index,time 0,0,0,0,0,0,0,0
+notify S Int 16 t grow time1 1 -> 0 index,time 0,0,0,0,0,0,0,0
+notify S Int 16 t grow time1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+notify S Int 16 f none index0 0 -> 0 index,time 0,0,0,0
+notify S Int 16 f none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+notify S Big 16 t none index0 0 -> 0 index,time 0,0
+notify S Big 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0
+notify S Big 16 t grow index0 0 -> 0 index,time 0,0,0,0
+notify S Big 16 t grow index0 1 -> 0 index,time 0,0,0,0
+notify S Big 16 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+notify S Big 16 t grow time1 0 -> 0 index,time 0,0,0,0
+notify S Big 16 t grow time1 1 -> 0 index,time 0,0,0,0
+notify S Big 16 t grow time1 5 -> RangeError: Invalid atomic access index index 0,0
+notify A Int 0 t none index0 0 -> RangeError: Invalid atomic access index index 
+notify A Int 0 t none index0 5 -> RangeError: Invalid atomic access index index 
+notify A Int 0 t grow index0 0 -> 0 index,time 0,0,0,0,0,0,0,0
+notify A Int 0 t grow index0 5 -> 0 index,time 0,0,0,0,0,0,0,0
+notify A Int 0 t grow time1 0 -> RangeError: Invalid atomic access index index 
+notify A Int 0 t grow time1 5 -> RangeError: Invalid atomic access index index 
+notify A Int 0 t shrink index0 0 -> RangeError: Invalid atomic access index index 
+notify A Int 0 t shrink index0 5 -> RangeError: Invalid atomic access index index 
+notify A Int 0 t shrink time1 0 -> RangeError: Invalid atomic access index index 
+notify A Int 0 t shrink time1 5 -> RangeError: Invalid atomic access index index 
+notify A Int 0 t some index0 0 -> 0 index,time 0,0
+notify A Int 0 t some index0 5 -> RangeError: Invalid atomic access index index 0,0
+notify A Int 0 t some time1 0 -> RangeError: Invalid atomic access index index 
+notify A Int 0 t some time1 5 -> RangeError: Invalid atomic access index index 
+notify A Int 0 t detach index0 0 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Int 0 t detach index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Int 0 t detach time1 0 -> RangeError: Invalid atomic access index index 
+notify A Int 0 t detach time1 5 -> RangeError: Invalid atomic access index index 
+notify A Int 16 t none index0 0 -> 0 index,time 0,0,0,0
+notify A Int 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+notify A Int 16 t grow index0 0 -> 0 index,time 0,0,0,0,0,0,0,0
+notify A Int 16 t grow index0 1 -> 0 index,time 0,0,0,0,0,0,0,0
+notify A Int 16 t grow index0 5 -> 0 index,time 0,0,0,0,0,0,0,0
+notify A Int 16 t grow time1 0 -> 0 index,time 0,0,0,0,0,0,0,0
+notify A Int 16 t grow time1 1 -> 0 index,time 0,0,0,0,0,0,0,0
+notify A Int 16 t grow time1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+notify A Int 16 t shrink index0 0 -> RangeError: Invalid atomic access index index 
+notify A Int 16 t shrink index0 1 -> RangeError: Invalid atomic access index index 
+notify A Int 16 t shrink index0 5 -> RangeError: Invalid atomic access index index 
+notify A Int 16 t shrink time1 0 -> 0 index,time 
+notify A Int 16 t shrink time1 1 -> 0 index,time 
+notify A Int 16 t shrink time1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+notify A Int 16 t some index0 0 -> 0 index,time 0,0
+notify A Int 16 t some index0 1 -> 0 index,time 0,0
+notify A Int 16 t some index0 5 -> RangeError: Invalid atomic access index index 0,0
+notify A Int 16 t some time1 0 -> 0 index,time 0,0
+notify A Int 16 t some time1 1 -> 0 index,time 0,0
+notify A Int 16 t some time1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+notify A Int 16 t detach index0 0 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Int 16 t detach index0 1 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Int 16 t detach index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Int 16 t detach time1 0 -> 0 index,time TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Int 16 t detach time1 1 -> 0 index,time TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Int 16 t detach time1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+notify A Int 16 f none index0 0 -> 0 index,time 0,0,0,0
+notify A Int 16 f none index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+notify A Int 16 f shrink index0 0 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Int 16 f shrink index0 1 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Int 16 f shrink index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Int 16 f shrink time1 0 -> 0 index,time TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Int 16 f shrink time1 1 -> 0 index,time TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Int 16 f shrink time1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+notify A Int 16 f detach index0 0 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Int 16 f detach index0 1 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Int 16 f detach index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Int 16 f detach time1 0 -> 0 index,time TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Int 16 f detach time1 1 -> 0 index,time TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Int 16 f detach time1 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+notify A Big 16 t none index0 0 -> 0 index,time 0,0
+notify A Big 16 t none index0 5 -> RangeError: Invalid atomic access index index 0,0
+notify A Big 16 t grow index0 0 -> 0 index,time 0,0,0,0
+notify A Big 16 t grow index0 1 -> 0 index,time 0,0,0,0
+notify A Big 16 t grow index0 5 -> RangeError: Invalid atomic access index index 0,0,0,0
+notify A Big 16 t grow time1 0 -> 0 index,time 0,0,0,0
+notify A Big 16 t grow time1 1 -> 0 index,time 0,0,0,0
+notify A Big 16 t grow time1 5 -> RangeError: Invalid atomic access index index 0,0
+notify A Big 16 t shrink index0 0 -> RangeError: Invalid atomic access index index 
+notify A Big 16 t shrink index0 1 -> RangeError: Invalid atomic access index index 
+notify A Big 16 t shrink index0 5 -> RangeError: Invalid atomic access index index 
+notify A Big 16 t shrink time1 0 -> 0 index,time 
+notify A Big 16 t shrink time1 1 -> 0 index,time 
+notify A Big 16 t shrink time1 5 -> RangeError: Invalid atomic access index index 0,0
+notify A Big 16 t some index0 0 -> 0 index,time 0
+notify A Big 16 t some index0 1 -> RangeError: Invalid atomic access index index 0
+notify A Big 16 t some index0 5 -> RangeError: Invalid atomic access index index 0
+notify A Big 16 t some time1 0 -> 0 index,time 0
+notify A Big 16 t some time1 1 -> 0 index,time 0
+notify A Big 16 t some time1 5 -> RangeError: Invalid atomic access index index 0,0
+notify A Big 16 t detach index0 0 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Big 16 t detach index0 1 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Big 16 t detach index0 5 -> RangeError: Invalid atomic access index index TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Big 16 t detach time1 0 -> 0 index,time TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Big 16 t detach time1 1 -> 0 index,time TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+notify A Big 16 t detach time1 5 -> RangeError: Invalid atomic access index index 0,0
+isLockFree true
+isLockFree false
+isLockFree false
+isLockFree true
+isLockFree false
+isLockFree false
+isLockFree true
+isLockFree false
+isLockFree true
+isLockFree false
+isLockFree false
+isLockFree true
+isLockFree false
+isLockFree false
+isLockFree false
+isLockFree false
+isLockFree true
+isLockFree true
+isLockFree true
+load TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer
+store TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer
+add TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer
+and TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer
+exchange TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer
+or TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer
+sub TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer
+xor TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer
+compareExchange TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer
+wait TypeError: Cannot perform Atomics.wait on a detached or out-of-bounds ArrayBuffer
+waitAsync TypeError: Cannot perform Atomics.wait on a detached or out-of-bounds ArrayBuffer
+notify TypeError: Cannot perform Atomics.notify on a detached or out-of-bounds ArrayBuffer

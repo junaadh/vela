@@ -1438,7 +1438,31 @@ function atomicsIndex(typedArray: unknown, index: unknown, method: string): numb
 
 function atomicsAttached(typedArray: unknown, method: string): void {
   if (__vela_native("viewOutOfBounds", typedArray) || __vela_native("bufferDetached", __vela_native("viewBuffer", typedArray)) === 1) {
-    throw new TypeError("Cannot perform Atomics." + method + " on a detached or out-of-bounds ArrayBuffer");
+    atomicsGone(method);
+  }
+}
+
+function atomicsGone(method: string): never {
+  throw new TypeError("Cannot perform Atomics." + method + " on a detached or out-of-bounds ArrayBuffer");
+}
+
+// The index of an operation on one element. Unlike `wait` and `notify` in V8, the length is
+// the one from before the index was converted.
+function atomicsElement(typedArray: unknown, index: unknown, method: string): number {
+  atomicsAttached(typedArray, method);
+  const length: number = __vela_native("viewLength", typedArray);
+  const i = toIndex(index, "Invalid atomic access index");
+  if (i >= length) {
+    throw new RangeError("Invalid atomic access index");
+  }
+  return i;
+}
+
+// After the conversions, which may have run code that detached or shrank the buffer.
+function atomicsStillThere(typedArray: unknown, i: number, method: string): void {
+  atomicsAttached(typedArray, method);
+  if (i >= __vela_native("viewLength", typedArray)) {
+    atomicsGone(method);
   }
 }
 
@@ -1453,23 +1477,23 @@ function atomicsUpdate(method: string, how: number, typedArray: unknown, index: 
     return done;
   }
   const kind = atomicsKind(typedArray, false);
-  const i = atomicsIndex(typedArray, index, method);
+  const i = atomicsElement(typedArray, index, method);
   const next = atomicsValue(kind, value);
-  // The conversion may have run code that detached it.
-  atomicsAttached(typedArray, method);
+  atomicsStillThere(typedArray, i, method);
   return __vela_native("atomicsUpdate", typedArray, how, i, next, undefined)!;
 }
 
 // What `wait` and `waitAsync` do first: the index, the value and the time to wait, or how
 // it ended already.
 function atomicsWaiting(
-  typedArray: unknown, index: unknown, value: unknown, timeout: unknown, method: string,
+  typedArray: unknown, index: unknown, value: unknown, timeout: unknown,
 ): { index: number; value: AtomicsValue; ms: number } | "not-equal" | "timed-out" {
   const kind = atomicsKind(typedArray, true);
+  atomicsAttached(typedArray, "wait");
   if (!__vela_native("bufferShared", __vela_native("viewBuffer", typedArray))) {
     throw new TypeError(atomicsShown(typedArray) + " is not a shared typed array.");
   }
-  const i = atomicsIndex(typedArray, index, method);
+  const i = atomicsIndex(typedArray, index, "wait");
   const want = kind >= BIGINT_KIND ? __vela_native("bigintAsN", 64, toBigInt(value), true) : toNumber(value) | 0;
   const time = timeout === undefined ? Infinity : toNumber(timeout);
   const ms = time !== time ? Infinity : time < 0 ? 0 : time;
@@ -1486,8 +1510,8 @@ const Atomics = {
       return done;
     }
     atomicsKind(typedArray, false);
-    const i = atomicsIndex(typedArray, index, "load");
-    atomicsAttached(typedArray, "load");
+    const i = atomicsElement(typedArray, index, "load");
+    atomicsStillThere(typedArray, i, "load");
     return __vela_native("atomicsUpdate", typedArray, ATOMICS_LOAD, i, undefined, undefined)!;
   },
   store(typedArray: unknown, index: unknown, value: unknown): AtomicsValue {
@@ -1517,18 +1541,20 @@ const Atomics = {
       return done;
     }
     const kind = atomicsKind(typedArray, false);
-    const i = atomicsIndex(typedArray, index, "compareExchange");
+    // V8 names `store` in these.
+    const i = atomicsElement(typedArray, index, "store");
     const want = atomicsValue(kind, expected);
     const next = atomicsValue(kind, replacement);
-    atomicsAttached(typedArray, "compareExchange");
+    atomicsStillThere(typedArray, i, "store");
     return __vela_native("atomicsUpdate", typedArray, ATOMICS_COMPARE_EXCHANGE, i, want, next)!;
   },
   isLockFree(size: unknown): boolean {
-    const n = toInteger(size);
+    // Not an integer of it first, as the specification has it: V8 says no to 1.5.
+    const n = toNumber(size);
     return n === 1 || n === 2 || n === 4 || n === 8;
   },
   wait(typedArray: unknown, index: unknown, value: unknown, timeout: unknown): string {
-    const waiting = atomicsWaiting(typedArray, index, value, timeout, "wait");
+    const waiting = atomicsWaiting(typedArray, index, value, timeout);
     if (typeof waiting === "string") {
       return waiting;
     }
@@ -1538,7 +1564,7 @@ const Atomics = {
   // Its `value` when it has to wait is for a host with threads, which puts a promise there
   // (vela-node's internal/atomics).
   waitAsync(typedArray: unknown, index: unknown, value: unknown, timeout: unknown): { async: boolean; value: unknown } {
-    const waiting = atomicsWaiting(typedArray, index, value, timeout, "waitAsync");
+    const waiting = atomicsWaiting(typedArray, index, value, timeout);
     return { async: typeof waiting !== "string", value: waiting };
   },
   notify(typedArray: unknown, index: unknown, count: unknown): number {

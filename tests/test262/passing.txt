@@ -4561,7 +4561,6 @@ built-ins/Atomics/exchange/not-a-constructor.js
 built-ins/Atomics/exchange/validate-arraytype-before-index-coercion.js
 built-ins/Atomics/exchange/validate-arraytype-before-value-coercion.js
 built-ins/Atomics/isLockFree/bigint/expected-return-value.js
-built-ins/Atomics/isLockFree/corner-cases.js
 built-ins/Atomics/isLockFree/expected-return-value.js
 built-ins/Atomics/isLockFree/length.js
 built-ins/Atomics/isLockFree/name.js
@@ -4599,7 +4598,6 @@ built-ins/Atomics/notify/not-a-typedarray-throws.js
 built-ins/Atomics/notify/not-an-object-throws.js
 built-ins/Atomics/notify/null-bufferdata-throws.js
 built-ins/Atomics/notify/out-of-range-index-throws.js
-built-ins/Atomics/notify/retrieve-length-before-index-coercion.js
 built-ins/Atomics/notify/symbol-for-index-throws.js
 built-ins/Atomics/notify/validate-arraytype-before-count-coercion.js
 built-ins/Atomics/notify/validate-arraytype-before-index-coercion.js
@@ -4669,7 +4667,6 @@ built-ins/Atomics/wait/null-for-timeout.js
 built-ins/Atomics/wait/object-for-timeout.js
 built-ins/Atomics/wait/out-of-range-index-throws.js
 built-ins/Atomics/wait/poisoned-object-for-timeout-throws.js
-built-ins/Atomics/wait/retrieve-length-before-index-coercion.js
 built-ins/Atomics/wait/symbol-for-index-throws.js
 built-ins/Atomics/wait/symbol-for-timeout-throws.js
 built-ins/Atomics/wait/symbol-for-value-throws.js

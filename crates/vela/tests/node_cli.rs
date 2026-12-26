@@ -2491,6 +2491,11 @@ fn object_to_string_texts() {
     fixture_agrees("object_to_string_texts", include_str!("fixtures/object_to_string_texts.txt"));
 }
 
+#[test]
+fn atomics_order_is_nodes() {
+    fixture_agrees("atomics_order", include_str!("fixtures/atomics_order.txt"));
+}
+
 /// The expected output is Node's, its bytes too: they are V8's format.
 #[test]
 fn serialized_values_are_v8s_bytes() {
