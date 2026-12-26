@@ -3221,7 +3221,7 @@ impl Compiler<'_> {
                 ..Default::default()
             })
         };
-        let path = packages::module_path(path, preserve).map_err(io_error)?;
+        let path = self.sources.files.known_as(path, preserve).map_err(io_error)?;
         let key = (path, query.to_owned());
         if let Some(index) = self.by_path.get(&key).copied().or_else(|| self.link_loaded(&key)) {
             return Ok(Found::Loaded(index));
@@ -3390,7 +3390,7 @@ impl Compiler<'_> {
             return Ok(None);
         }
         // One that is not there may be what a hook gives a module for.
-        let (path, exists) = match packages::module_path(path, false) {
+        let (path, exists) = match self.sources.files.known_as(path, false) {
             Ok(path) => (path, true),
             Err(_) => (std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()), false),
         };
@@ -3427,7 +3427,7 @@ impl Compiler<'_> {
         if !self.lint_settings.as_ref().is_none_or(LintConfig::silent) || !self.target.gated_globals().is_empty() {
             return None;
         }
-        let path = packages::module_path(path, false).ok()?;
+        let path = self.sources.files.known_as(path, false).ok()?;
         if !self.loads_entry(&path, path.metadata().ok()?.len() as usize) || modules::kind(&path) == modules::Kind::Module {
             return None;
         }
@@ -3996,7 +3996,7 @@ impl Compiler<'_> {
         // `import()` now; the one of `import("url")` is running.
         if lazy && files::guarded() {
             let later = unit.dynamic_only.contains(specifier) && !(self.imports && index == 0);
-            if later || !packages::module_path(path, false).is_ok_and(|path| files::may_read(&path)) {
+            if later || !self.sources.files.known_as(path, false).is_ok_and(|path| files::may_read(&path)) {
                 return Ok(Dependency::Missing);
             }
         }

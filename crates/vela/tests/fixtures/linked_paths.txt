@@ -1,0 +1,11 @@
+pkg /store/pkg/lib/file.js /store/pkg/lib/file.js
+./linked/pkg /store/pkg/lib/file.js /store/pkg/lib/file.js
+./linked/pkg/lib/again /store/pkg/lib/file.js /store/pkg/lib/file.js
+../store/pkg/lib/absolute.js /store/pkg/lib/file.js /store/pkg/lib/file.js
+../loop-a.js MODULE_NOT_FOUND Cannot find module '../loop-a.js'
+../dangling.js MODULE_NOT_FOUND Cannot find module '../dangling.js'
+pkg/esm.mjs file:///store/pkg/esm.mjs
+./linked/pkg/esm.mjs file:///store/pkg/esm.mjs
+../loop-a.js ERR_MODULE_NOT_FOUND Cannot find module '/loop-a.js' imported from /app/main.js
+../dangling.js ERR_MODULE_NOT_FOUND Cannot find module '/dangling.js' imported from /app/main.js
+false CASE.js 2

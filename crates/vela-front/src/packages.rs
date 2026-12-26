@@ -209,17 +209,43 @@ impl Files {
         Ok(found)
     }
 
-    /// [module_path], or `path` itself where that fails.
+    /// [Files::known_as], or `path` itself where that fails.
     pub(crate) fn module_path(&self, path: PathBuf, preserve: bool) -> PathBuf {
-        if preserve {
-            return module_path(&path, preserve).unwrap_or(path);
+        self.known_as(&path, preserve).unwrap_or(path)
+    }
+
+    /// `path` as Node knows a module: the file its symbolic links lead to, or with
+    /// `preserve`, the path itself made absolute (`.` and `..` removed).
+    pub(crate) fn known_as(&self, path: &Path, preserve: bool) -> std::io::Result<PathBuf> {
+        if !preserve {
+            return self.real_path(path, 0);
         }
-        if let Some(real) = self.real.borrow().get(&path) {
-            return real.clone();
+        let clean = absolute(path)?;
+        if clean.is_file() || clean.is_dir() { Ok(clean) } else { Err(std::io::ErrorKind::NotFound.into()) }
+    }
+
+    /// Node's `fs.realpathSync`, after `links` links: it looks at a name in a folder it knows
+    /// once, and keeps the case a name is asked with.
+    fn real_path(&self, path: &Path, links: usize) -> std::io::Result<PathBuf> {
+        if let Some(real) = self.real.borrow().get(path) {
+            return Ok(real.clone());
         }
-        let Ok(real) = module_path(&path, preserve) else { return path };
-        self.real.borrow_mut().insert(path, real.clone());
-        real
+        let plain = absolute(path)?;
+        let (Some(folder), Some(name)) = (plain.parent(), plain.file_name()) else { return Ok(plain) };
+        let mut real = self.real_path(folder, links)?;
+        let link = real.join(name);
+        if link.symlink_metadata()?.is_symlink() {
+            if links == MAX_LINKS {
+                return Err(std::io::ErrorKind::InvalidInput.into());
+            }
+            // From the folder the link is in, unless it is absolute.
+            real.push(link.read_link()?);
+            real = self.real_path(&real, links + 1)?;
+        } else {
+            real = link;
+        }
+        self.real.borrow_mut().insert(path.to_path_buf(), real.clone());
+        Ok(real)
     }
 
     /// What `require(specifier)` in `dir` finds: what it found before, else what `find` does.
@@ -275,22 +301,8 @@ impl Files {
     }
 }
 
-/// `path` as Node knows a module: the file its symbolic links lead to, or with
-/// `preserve`, the path itself made absolute (`.` and `..` removed).
-pub(crate) fn module_path(path: &Path, preserve: bool) -> std::io::Result<PathBuf> {
-    if !preserve {
-        return path.canonicalize();
-    }
-    let clean = absolute(path)?;
-    if clean.is_file() || clean.is_dir() {
-        Ok(clean)
-    } else {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "No such file or directory",
-        ))
-    }
-}
+/// How many links a path may lead through (the kernel's `MAXSYMLINKS`).
+const MAX_LINKS: usize = 32;
 
 /// `path` from the working directory, without `.` and `..`.
 fn absolute(path: &Path) -> std::io::Result<PathBuf> {

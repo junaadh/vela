@@ -3235,6 +3235,12 @@ fn the_resolver_warns_and_hints_as_node_does() {
     assert_eq!(shown.replace(&format!("{folder}/"), "/"), include_str!("fixtures/resolver_warnings.txt"));
 }
 
+/// The expected output is Node's.
+#[test]
+fn links_lead_where_they_do_in_node() {
+    fixture_agrees("linked_paths", include_str!("fixtures/linked_paths.txt"));
+}
+
 /// A request is resolved once for a folder. The expected output is Node's.
 #[test]
 fn a_request_is_resolved_once() {
