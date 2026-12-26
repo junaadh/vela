@@ -48,6 +48,7 @@ test/es-module/test-esm-import-attributes-1.mjs
 test/es-module/test-esm-import-attributes-2.mjs
 test/es-module/test-esm-import-attributes-3.mjs
 test/es-module/test-esm-import-attributes-validation-text.js
+test/es-module/test-esm-import-attributes-validation.js
 test/es-module/test-esm-import-json-named-export.mjs
 test/es-module/test-esm-import-meta-main-eval.mjs
 test/es-module/test-esm-import-meta-main.mjs
@@ -80,6 +81,7 @@ test/es-module/test-esm-loader-programmatically.mjs
 test/es-module/test-esm-loader-resolve-type.mjs
 test/es-module/test-esm-loader-search.js
 test/es-module/test-esm-loader-spawn-promisified.mjs
+test/es-module/test-esm-loader-text-format.mjs
 test/es-module/test-esm-loader-thenable.mjs
 test/es-module/test-esm-loader-with-source.mjs
 test/es-module/test-esm-loader-with-syntax-error.mjs
@@ -346,6 +348,7 @@ test/parallel/test-assert-fail.js
 test/parallel/test-assert-first-line.js
 test/parallel/test-assert-if-error.js
 test/parallel/test-assert-myers-diff.js
+test/parallel/test-assert-partial-deep-equal.js
 test/parallel/test-assert-typedarray-deepequal.js
 test/parallel/test-async-hooks-async-await.js
 test/parallel/test-async-hooks-asyncresource-constructor.js
@@ -500,6 +503,7 @@ test/parallel/test-buffer-writeuint.js
 test/parallel/test-buffer-zero-fill-cli.js
 test/parallel/test-buffer-zero-fill-reset.js
 test/parallel/test-buffer-zero-fill.js
+test/parallel/test-c-ares.js
 test/parallel/test-child-process-advanced-serialization-largebuffer.js
 test/parallel/test-child-process-advanced-serialization-splitted-length-field.js
 test/parallel/test-child-process-advanced-serialization.js
@@ -697,6 +701,8 @@ test/parallel/test-common-expect-warning.js
 test/parallel/test-common-gc.js
 test/parallel/test-common-must-not-call.js
 test/parallel/test-common-must-not-mutate-object-deep.mjs
+test/parallel/test-common-wpt-allowed-rejections.js
+test/parallel/test-common-wpt-webworker-error.js
 test/parallel/test-common.js
 test/parallel/test-compile-cache-api-env.js
 test/parallel/test-compile-cache-api-error.js
@@ -851,8 +857,10 @@ test/parallel/test-crypto-x509.js
 test/parallel/test-cwd-enoent-preload.js
 test/parallel/test-cwd-enoent-repl.js
 test/parallel/test-cwd-enoent.js
+test/parallel/test-data-url.js
 test/parallel/test-debug-v8-fast-api.js
 test/parallel/test-delayed-require.js
+test/parallel/test-destroy-socket-in-lookup.js
 test/parallel/test-dgram-abort-closed.js
 test/parallel/test-dgram-address.js
 test/parallel/test-dgram-async-dispose.mjs
@@ -1080,8 +1088,11 @@ test/parallel/test-domexception-subclass.js
 test/parallel/test-dotenv-edge-cases.js
 test/parallel/test-dotenv-node-options.js
 test/parallel/test-dotenv.js
+test/parallel/test-double-tls-client.js
+test/parallel/test-double-tls-server.js
 test/parallel/test-duplex-error.js
 test/parallel/test-emit-after-uncaught-exception.js
+test/parallel/test-env-newprotomethod-remove-unnecessary-prototypes.js
 test/parallel/test-env-var-no-warnings.js
 test/parallel/test-error-aggregateTwoErrors.js
 test/parallel/test-error-prepare-stack-trace.js
@@ -1160,6 +1171,7 @@ test/parallel/test-fastutf8stream-write-arraybufferview.js
 test/parallel/test-fastutf8stream-write-buffer.js
 test/parallel/test-fastutf8stream-write.js
 test/parallel/test-fetch-mock.js
+test/parallel/test-fetch.mjs
 test/parallel/test-file-read-noexist.js
 test/parallel/test-file-validate-mode-flag.js
 test/parallel/test-file-write-stream.js
@@ -1175,6 +1187,7 @@ test/parallel/test-find-package-json.js
 test/parallel/test-fixed-queue.js
 test/parallel/test-force-repl-with-eval.js
 test/parallel/test-force-repl.js
+test/parallel/test-freelist.js
 test/parallel/test-fs-access.js
 test/parallel/test-fs-append-file-flush.js
 test/parallel/test-fs-append-file-sync.js
@@ -1291,6 +1304,7 @@ test/parallel/test-fs-fchown.js
 test/parallel/test-fs-filehandle-use-after-close.js
 test/parallel/test-fs-fmap.js
 test/parallel/test-fs-fsync.js
+test/parallel/test-fs-glob-no-follow-symlink-globstar.mjs
 test/parallel/test-fs-glob-throw.mjs
 test/parallel/test-fs-glob.mjs
 test/parallel/test-fs-internal-assertencoding.js
@@ -1374,6 +1388,7 @@ test/parallel/test-fs-read-stream-fd.js
 test/parallel/test-fs-read-stream-file-handle.js
 test/parallel/test-fs-read-stream-inherit.js
 test/parallel/test-fs-read-stream-patch-open.js
+test/parallel/test-fs-read-stream-pos.js
 test/parallel/test-fs-read-stream-resume.js
 test/parallel/test-fs-read-stream-throw-type-error.js
 test/parallel/test-fs-read-stream.js
@@ -1540,6 +1555,7 @@ test/parallel/test-fs-writev-sync.js
 test/parallel/test-fs-writev.js
 test/parallel/test-gc-http-client-connaborted.js
 test/parallel/test-gc-net-timeout.js
+test/parallel/test-gc-tls-external-memory.js
 test/parallel/test-global-console-exists.js
 test/parallel/test-global-customevent.js
 test/parallel/test-global-domexception.js
@@ -1581,6 +1597,7 @@ test/parallel/test-http-agent-maxtotalsockets.js
 test/parallel/test-http-agent-no-protocol.js
 test/parallel/test-http-agent-null.js
 test/parallel/test-http-agent-remove.js
+test/parallel/test-http-agent-reuse-drained-socket-only.js
 test/parallel/test-http-agent-scheduling.js
 test/parallel/test-http-agent-timeout-option.js
 test/parallel/test-http-agent-timeout.js
@@ -1969,6 +1986,7 @@ test/parallel/test-http-write-head.js
 test/parallel/test-http-write-information.js
 test/parallel/test-http-zero-length-write.js
 test/parallel/test-http-zerolengthbuffer.js
+test/parallel/test-http.js
 test/parallel/test-http2-allow-http1.js
 test/parallel/test-http2-alpn.js
 test/parallel/test-http2-altsvc.js
@@ -2312,6 +2330,7 @@ test/parallel/test-https-timeout-server.js
 test/parallel/test-https-timeout.js
 test/parallel/test-https-truncate.js
 test/parallel/test-https-unix-socket-self-signed.js
+test/parallel/test-icu-stringwidth.js
 test/parallel/test-inspector-has-inspector-false.js
 test/parallel/test-inspector-stops-no-file.js
 test/parallel/test-instanceof.js
@@ -2543,6 +2562,7 @@ test/parallel/test-next-tick-when-exiting.js
 test/parallel/test-next-tick.js
 test/parallel/test-no-addons-resolution-condition.js
 test/parallel/test-nodeeventtarget.js
+test/parallel/test-openssl-ca-options.js
 test/parallel/test-os-checked-function.js
 test/parallel/test-os-constants-signals.js
 test/parallel/test-os-eol.js
@@ -2694,6 +2714,7 @@ test/parallel/test-preload-print-process-argv.js
 test/parallel/test-preload-self-referential.js
 test/parallel/test-preload-worker.js
 test/parallel/test-primitive-timer-leak.js
+test/parallel/test-primordials-apply.js
 test/parallel/test-primordials-promise.js
 test/parallel/test-process-abort.js
 test/parallel/test-process-argv-0.js
@@ -2801,6 +2822,9 @@ test/parallel/test-querystring-escape.js
 test/parallel/test-querystring-maxKeys-non-finite.js
 test/parallel/test-querystring-multichar-separator.js
 test/parallel/test-querystring.js
+test/parallel/test-queue-microtask-uncaught-asynchooks.js
+test/parallel/test-queue-microtask.js
+test/parallel/test-quotaexceedederror.js
 test/parallel/test-readable-from-iterator-closing.js
 test/parallel/test-readable-from-web-enqueue-then-close.js
 test/parallel/test-readable-from.js
@@ -2994,6 +3018,7 @@ test/parallel/test-runner-reporters.js
 test/parallel/test-runner-root-after-with-refed-handles.js
 test/parallel/test-runner-root-duration.js
 test/parallel/test-runner-run-coverage.mjs
+test/parallel/test-runner-run-files-undefined.mjs
 test/parallel/test-runner-run-global-hooks.mjs
 test/parallel/test-runner-run.mjs
 test/parallel/test-runner-seeded-generator.js
@@ -3031,8 +3056,10 @@ test/parallel/test-socket-address.js
 test/parallel/test-socket-options-invalid.js
 test/parallel/test-socket-write-after-fin-error.js
 test/parallel/test-socket-write-after-fin.js
+test/parallel/test-socket-writes-before-passed-to-tls-socket.js
 test/parallel/test-source-map-invalid-url.js
 test/parallel/test-stack-size-limit.js
+test/parallel/test-startup-empty-regexp-statics.mjs
 test/parallel/test-stdin-child-proc.js
 test/parallel/test-stdin-from-file-spawn.js
 test/parallel/test-stdin-from-file.js
@@ -3590,6 +3617,7 @@ test/parallel/test-uncaught-exception-handler-stack-overflow-on-stack-overflow.j
 test/parallel/test-uncaught-exception-handler-stack-overflow.js
 test/parallel/test-unhandled-exception-rethrow-error.js
 test/parallel/test-unhandled-exception-with-worker-inuse.js
+test/parallel/test-unicode-node-options.js
 test/parallel/test-url-domain-ascii-unicode.js
 test/parallel/test-url-fileurltopath.js
 test/parallel/test-url-format-invalid-input.js
@@ -3646,6 +3674,7 @@ test/parallel/test-v8-collect-gc-profile-in-worker.js
 test/parallel/test-v8-collect-gc-profile-using.js
 test/parallel/test-v8-collect-gc-profile.js
 test/parallel/test-v8-deserialize-buffer.js
+test/parallel/test-v8-flag-pool-size-0.js
 test/parallel/test-v8-flag-type-check.js
 test/parallel/test-v8-flags.js
 test/parallel/test-v8-getheapsnapshot-twice.js
@@ -3858,6 +3887,7 @@ test/parallel/test-vm-timeout-escape-promise.js
 test/parallel/test-vm-timeout.js
 test/parallel/test-vm-util-lazy-properties.js
 test/parallel/test-watch-file-shared-dependency.mjs
+test/parallel/test-watch-mode-files_watcher.mjs
 test/parallel/test-watch-mode-kill-signal-default.mjs
 test/parallel/test-weakref.js
 test/parallel/test-webapi-sharedarraybuffer-rejection.js
@@ -4030,6 +4060,7 @@ test/parallel/test-worker-error-primitive.js
 test/parallel/test-worker-error-stack-getter-throws.js
 test/parallel/test-worker-esm-exit.js
 test/parallel/test-worker-esmodule.js
+test/parallel/test-worker-eval-typescript.js
 test/parallel/test-worker-event.js
 test/parallel/test-worker-execargv.js
 test/parallel/test-worker-exit-code.js
@@ -4251,11 +4282,13 @@ test/sequential/test-cluster-send-handle-large-payload.js
 test/sequential/test-crypto-timing-safe-equal-fast.js
 test/sequential/test-crypto-timing-safe-equal.js
 test/sequential/test-deprecation-flags.js
+test/sequential/test-dgram-implicit-bind-failure.js
 test/sequential/test-dgram-pingpong.js
 test/sequential/test-error-serdes.js
 test/sequential/test-fs-opendir-recursive.js
 test/sequential/test-fs-readdir-recursive.js
 test/sequential/test-fs-stat-sync-overflow.js
+test/sequential/test-fs-watch.js
 test/sequential/test-gc-http-client-onerror.js
 test/sequential/test-gc-http-client-timeout.js
 test/sequential/test-gc-http-client.js
@@ -4302,11 +4335,14 @@ test/sequential/test-stream2-fs.js
 test/sequential/test-stream2-stderr-sync.js
 test/sequential/test-timers-block-eventloop.js
 test/sequential/test-timers-set-interval-excludes-callback-duration.js
+test/sequential/test-tls-connect.js
 test/sequential/test-tls-lookup.js
 test/sequential/test-util-debug.js
 test/sequential/test-vm-break-on-sigint.js
+test/sequential/test-vm-timeout-escape-promise-module-2.js
 test/sequential/test-vm-timeout-rethrow.js
 test/sequential/test-watch-mode-process-timeout.mjs
+test/sequential/test-watch-mode-watch-flags.mjs
 test/sequential/test-worker-fshandles-error-on-termination.js
 test/sequential/test-worker-fshandles-open-close-on-termination.js
 test/sequential/test-worker-heapsnapshot-options.js
