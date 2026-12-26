@@ -48,7 +48,8 @@ const asyncIteratorMethods = {
         resolveCapability(capability, undefined);
       } else {
         const result = __vela_call(close as Callable, this, undefined);
-        invokeThen(promiseResolve(Promise, result), () => resolveCapability(capability, undefined), (reason: unknown) => rejectCapability(capability, reason));
+        // PerformPromiseThen into the capability's own promise: no other is made.
+        thenInto(promiseResolve(Promise, result), () => undefined, undefined, capability);
       }
     } catch (error) {
       rejectCapability(capability, error);
@@ -118,15 +119,15 @@ function asyncGeneratorAwaitReturn(record: AsyncGeneratorRecord): void {
   const request = record.first as AsyncGeneratorRequest;
   let promise: unknown;
   try {
-    promise = promiseResolve(Promise, request.value);
+    promise = awaitedPromise(request.value, request.promise);
   } catch (error) {
     record.state = AG_DONE;
     asyncGeneratorCompleteStep(record, true, error, true);
     asyncGeneratorDrain(record);
     return;
   }
-  __vela_native(
-    "performThen",
+  // Under promise hooks the reaction has a promise, as an `await`'s.
+  thenInto(
     promise,
     (value: unknown): void => {
       record.state = AG_DONE;
@@ -138,9 +139,7 @@ function asyncGeneratorAwaitReturn(record: AsyncGeneratorRecord): void {
       asyncGeneratorCompleteStep(record, true, reason, true);
       asyncGeneratorDrain(record);
     },
-    undefined,
-    undefined,
-    undefined,
+    { promise: promiseHooksOn() ? newPromise(promise as object) : undefined, resolve: undefined, reject: undefined },
   );
 }
 
@@ -330,7 +329,7 @@ function asyncFromSyncContinuation(result: object, promise: object, iterator: ob
           closeQuietly(iterator);
           throw error;
         };
-  __vela_native("performThen", wrapper, (inner: unknown): object => ({ value: inner, done }), onRejected, promise, undefined, undefined);
+  thenInto(wrapper, (inner: unknown): object => ({ value: inner, done }), onRejected, { promise, resolve: undefined, reject: undefined });
   return promise;
 }
 

@@ -1504,17 +1504,18 @@ impl Heap {
                 promise
             }
         };
-        self.await_promise(owner, promise)?;
+        self.await_promise(owner, promise, Val::UNDEFINED)?;
         Ok(true)
     }
 
-    /// `awaitPromise(owner, promise)`: PerformPromiseThen on `promise` (one of ours) with
-    /// a reaction that resumes `owner`'s task.
-    pub(crate) fn await_promise(&mut self, owner: Val, promise: Val) -> Result<(), RunError> {
+    /// `awaitPromise(owner, promise, hooked)`: PerformPromiseThen on `promise` (one of ours)
+    /// with a reaction that resumes `owner`'s task. Under promise hooks `hooked` is the
+    /// reaction's own promise, which the prelude resumes it inside; else `undefined`.
+    pub(crate) fn await_promise(&mut self, owner: Val, promise: Val, hooked: Val) -> Result<(), RunError> {
         let index = self
             .promise_index(promise)
             .ok_or(Fault::NotPromise)?;
-        self.perform_then(index, Reaction::resume(owner));
+        self.perform_then(index, Reaction { resolve: hooked, ..Reaction::resume(owner) });
         Ok(())
     }
 
@@ -1543,6 +1544,10 @@ impl Heap {
         threw: bool,
         result: Val,
     ) -> Result<Option<f64>, RunError> {
+        // The handlers of `thenInto` under promise hooks settle for themselves.
+        if reaction.resolve == Val::TRUE {
+            return Ok(None);
+        }
         if reaction.kind == ReactionKind::Finally {
             if threw {
                 self.promise_reject(reaction.derived, result);
@@ -1664,7 +1669,7 @@ impl Heap {
                     if reaction.kind == ReactionKind::Resume {
                         self.promises.async_ctx = reaction.async_ctx;
                         let mode = if rejected { RESUME_REJECTED } else { RESUME_FULFILLED };
-                        self.write_slots(slots, &[reaction.derived, argument, Val::num(mode)])?;
+                        self.write_slots(slots, &[reaction.derived, argument, Val::num(mode), reaction.resolve])?;
                         self.promises.resumed = reaction.derived;
                         let kind = if self.is_promise(reaction.derived) { JOB_RESUME } else { JOB_RESUME_GENERATOR };
                         return Ok(Val::num(kind));
@@ -1721,7 +1726,9 @@ impl Heap {
                     // The original `then` on a promise of ours, whose species is
                     // `Promise`: what it would do, with the resolving functions' steps
                     // as a reaction that passes the outcome on. The same ticks.
-                    if then == self.promises.then
+                    // Under promise hooks `then` is called, for the promise it makes.
+                    if !self.promises.hooked
+                        && then == self.promises.then
                         && let Some(index) = self.promise_index(thenable)
                         && self.plain_species(thenable, self.promises.class, self.promises.species_getter)
                     {

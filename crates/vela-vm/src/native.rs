@@ -745,7 +745,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             Ok(Val::UNDEFINED)
         }
         id::NEXT_JOB => heap.next_job(arg(0), arg(1).truthy(), arg(2)),
-        id::AWAIT_PROMISE => heap.await_promise(arg(0), arg(1)).map(|()| Val::UNDEFINED),
+        id::AWAIT_PROMISE => heap.await_promise(arg(0), arg(1), arg(2)).map(|()| Val::UNDEFINED),
         id::TIMER_START => Ok(Val::num(f64::from(heap.timer_start(arg(0), num(heap, 1)?, arg(2).truthy(), num(heap, 3)?)))),
         id::TIMER_CLEAR => {
             heap.timer_clear(num(heap, 0)?);

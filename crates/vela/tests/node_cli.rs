@@ -2535,6 +2535,11 @@ fn promise_hook_dispatch_is_nodes() {
     fixture_agrees("promise_hook_dispatch", include_str!("fixtures/promise_hook_dispatch.txt"));
 }
 
+#[test]
+fn async_hook_sequences_are_nodes() {
+    fixture_agrees("async_hook_sequence", include_str!("fixtures/async_hook_sequence.txt"));
+}
+
 /// The expected output is Node's, its bytes too: they are V8's format.
 #[test]
 fn serialized_values_are_v8s_bytes() {

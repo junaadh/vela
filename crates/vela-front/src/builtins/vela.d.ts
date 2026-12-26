@@ -191,7 +191,7 @@ declare function __vela_native(name: "regexpLegacySet", subject: string, found: 
 declare function __vela_native(name: "traceCombination", element: unknown, promise: unknown, which: number, index: number): void;
 declare function __vela_native(name: "nextJob", slots: unknown[], threw: boolean, result: unknown): number;
 declare function __vela_native(name: "nextUnhandled", slots: unknown[]): boolean;
-declare function __vela_native(name: "awaitPromise", owner: object, promise: unknown): void;
+declare function __vela_native(name: "awaitPromise", owner: object, promise: unknown, reaction: object | undefined): void;
 
 // Timers and the event loop (vela-vm src/heap/timers.rs).
 declare function __vela_native(name: "timerStart", timeout: object, delay: number, refed: boolean, start: number): number;

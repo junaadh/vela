@@ -23,7 +23,7 @@ const jobQueues = {
 };
 
 // What `nextJob` hands over: a job's function and values.
-const jobSlots: unknown[] = [undefined, undefined, undefined];
+const jobSlots: unknown[] = [undefined, undefined, undefined, undefined];
 
 // V8's microtask checkpoint: every job, including those the jobs queue. `nextJob` runs
 // what needs no JavaScript and stops at what does, which runs here; a handler's outcome
@@ -64,18 +64,20 @@ function runMicrotasks(): void {
       const task = slots[0] as Callable;
       task();
     } else if (kind === 3) {
-      resolveThenableJob(slots[0], slots[1], slots[2]);
-    } else if (kind === 6) {
-      const owner = slots[0] as object;
-      enterAsyncPromise(owner);
-      try {
-        __vela_resume(slots[0], slots[1], slots[2] as number);
-      } finally {
-        leaveAsyncPromise(owner);
-        flushPromiseResolves();
+      if (promiseHooksOn()) {
+        resolveThenableJobHooked(slots[0] as object, slots[1], slots[2]);
+      } else {
+        resolveThenableJob(slots[0], slots[1], slots[2]);
       }
-    } else if (kind === 7) {
-      __vela_resume(slots[0], slots[1], slots[2] as number);
+    } else if (kind === 6 || kind === 7) {
+      // An `await` made under promise hooks has a promise of its own for its reaction.
+      const reaction = slots[3] as object | undefined;
+      if (reaction === undefined) {
+        __vela_resume(slots[0], slots[1], slots[2] as number);
+      } else {
+        slots[3] = undefined;
+        resumeInReaction(reaction, slots[0], slots[1], slots[2] as number);
+      }
     } else if (kind === 4) {
       resolvePromise(slots[0], slots[1]);
     } else if (kind === 9) {
@@ -211,10 +213,12 @@ function flushPromiseResolves(): void {
   }
 }
 
+// `before` and `after` around a job, as V8 has them around a reaction's job and a
+// thenable's, with the job's promise. Those entered and not left are on `asyncEnterStack`,
+// for a script stopped where no `finally` runs.
 function enterAsyncPromise(promise: object): void {
   const before = promiseAsyncHooks.before;
-  if (before === undefined) return;
-  before(promise);
+  if (before !== undefined) before(promise);
   asyncEnterStack.push(promise);
 }
 
@@ -225,42 +229,77 @@ function leaveAsyncPromise(promise: object): void {
   if (after !== undefined) after(promise);
 }
 
-function wrapPromiseHandler(promise: object, handler: unknown, rejected: boolean): unknown {
-  if (promiseAsyncHooks.before === undefined && promiseAsyncHooks.after === undefined) return handler;
-  return function promiseHookHandler(value: unknown): unknown {
-    const before = promiseAsyncHooks.before;
-    if (before !== undefined) before(promise);
+// PerformPromiseThen on `source` for `derived`. Under `before` or `after` the handlers
+// settle what the reaction settles themselves, inside the two, so that `resolve` hears of
+// it there.
+function thenInto(source: unknown, onFulfilled: unknown, onRejected: unknown, capability: PromiseCapability): void {
+  const derived = capability.resolve === undefined ? capability.promise : undefined;
+  const promise = capability.promise;
+  if ((promiseAsyncHooks.before === undefined && promiseAsyncHooks.after === undefined) || !isObject(promise)) {
+    __vela_native("performThen", source, onFulfilled, onRejected, derived, capability.resolve, capability.reject);
+    return;
+  }
+  // `true` for `resolve`: the VM keeps `derived` for stack traces and settles nothing.
+  __vela_native(
+    "performThen",
+    source,
+    settlingHandler(promise, onFulfilled, false, capability),
+    settlingHandler(promise, onRejected, true, capability),
+    derived,
+    true,
+    undefined,
+  );
+}
+
+function settlingHandler(promise: object, handler: unknown, rejected: boolean, capability: PromiseCapability): unknown {
+  return function promiseHookHandler(value: unknown): void {
+    enterAsyncPromise(promise);
     try {
-      if (typeof handler === "function") return (handler as Callable)(value);
-      if (rejected) throw value;
-      return value;
+      let result = value;
+      let failed = rejected;
+      if (typeof handler === "function") {
+        try {
+          result = (handler as Callable)(value);
+          failed = false;
+        } catch (error) {
+          result = error;
+          failed = true;
+        }
+      }
+      // A subclass's own function may throw: uncaught, as from the job.
+      try {
+        if (failed) rejectCapability(capability, result);
+        else resolveCapability(capability, result);
+      } catch (error) {
+        __vela_native("enqueueCallback", (): never => {
+          throw error;
+        });
+      }
     } finally {
-      // Read after the callback: the callback may remove the hook.
-      const after = promiseAsyncHooks.after;
-      if (after !== undefined) after(promise);
+      leaveAsyncPromise(promise);
     }
   };
 }
 
-// The two reactions of an `await` under promise hooks: what `wrapPromiseHandler` gives a
-// handler that only settles `target`, as one function.
-function awaitHandler(reaction: object, target: object, rejected: boolean): unknown {
-  const hooked = promiseAsyncHooks.before !== undefined || promiseAsyncHooks.after !== undefined;
-  return function promiseHookHandler(value: unknown): unknown {
-    if (hooked) {
-      const before = promiseAsyncHooks.before;
-      if (before !== undefined) before(reaction);
-    }
-    try {
-      if (rejected) rejectPromise(target, value);
-      else resolvePromise(target, value);
-      return value;
-    } finally {
-      // Read after the callback: the callback may remove the hook.
-      const after = hooked ? promiseAsyncHooks.after : undefined;
-      if (after !== undefined) after(reaction);
-    }
-  };
+// The reaction of an `await` made under promise hooks: it resumes the function, inside
+// the `before` and `after` of its own promise.
+function resumeInReaction(reaction: object, owner: unknown, value: unknown, mode: number): void {
+  enterAsyncPromise(reaction);
+  try {
+    __vela_resume(owner, value, mode);
+    resolvePromise(reaction, undefined);
+  } finally {
+    leaveAsyncPromise(reaction);
+  }
+}
+
+function resolveThenableJobHooked(promise: object, thenable: unknown, then: unknown): void {
+  enterAsyncPromise(promise);
+  try {
+    resolveThenableJob(promise, thenable, then);
+  } finally {
+    leaveAsyncPromise(promise);
+  }
 }
 
 function resolutionSettlesNow(resolution: unknown): boolean {
@@ -434,56 +473,40 @@ function resolvePromise(promise: unknown, resolution: unknown): void {
 // function's promise, made before its parameters: it also owns the function's task once
 // the first `await` suspends it. The VM does what these four do itself (`async.step`)
 // while no promise hook is on and nothing runs JavaScript.
-const asyncStart = (): object => {
-  const promise = newPromise();
-  enterAsyncPromise(promise);
+const asyncStart = (): object => newPromise();
+
+// PromiseResolve(%Promise%, value), a promise it makes having `parent` to the hooks.
+function awaitedPromise(value: unknown, parent: object | undefined): object {
+  if (__vela_native("isPromise", value) && (value as Properties).constructor === Promise) return value as object;
+  const promise = newPromise(parent);
+  resolvePromise(promise, value);
   return promise;
-};
+}
 
 // `await value` in the function whose promise is `owner`, before it suspends: Await's
-// PromiseResolve(%Promise%, value), and a reaction that resumes the function.
+// PromiseResolve(%Promise%, value), and a reaction that resumes the function. Under
+// promise hooks the reaction has a promise, triggered by the awaited one, as V8 gives it.
 const asyncAwait = (owner: object, value: unknown): void => {
-  if (promiseHooksOn()) {
-    const awaited = promiseResolve(Promise, value);
-    // Node's await reaction is its own promise, triggered by the awaited one.
-    const reaction = newPromise(isObject(awaited) ? awaited : undefined);
-    const fulfill = awaitHandler(reaction, reaction, false);
-    const reject = awaitHandler(reaction, reaction, true);
-    __vela_native("performThen", awaited, fulfill, reject, reaction, undefined, undefined);
-    // `awaitPromise` resumes the async function and marks `reaction` handled.
-    __vela_native("awaitPromise", owner, reaction);
-  } else {
-    __vela_native("awaitPromise", owner, promiseResolve(Promise, value));
+  if (!promiseHooksOn()) {
+    __vela_native("awaitPromise", owner, promiseResolve(Promise, value), undefined);
+    return;
   }
-  leaveAsyncPromise(owner);
+  // A promise made for the value has the function's as its parent, an async generator's
+  // that of the request it runs: V8's Await.
+  const outer = __vela_native("isPromise", owner)
+    ? owner
+    : (__vela_native("asyncGeneratorRecord", owner) as AsyncGeneratorRecord).first?.promise;
+  const awaited = awaitedPromise(value, outer);
+  __vela_native("awaitPromise", owner, awaited, newPromise(awaited));
 };
 
-// The body returned `value`, or threw `reason`. A return awaits `value`, as the
-// specification's ReturnStatement does: when promise hooks are on, that await is its
-// own promise, triggered by the returned one, and the async function's promise settles
-// from the reaction.
+// The body returned `value`, or threw `reason`.
 const asyncResolve = (promise: object, value: unknown): void => {
-  if (promiseHooksOn()) {
-    const awaited = promiseResolve(Promise, value);
-    const reaction = newPromise(isObject(awaited) ? awaited : undefined);
-    const fulfill = awaitHandler(reaction, promise, false);
-    const reject = awaitHandler(reaction, promise, true);
-    if (isObject(awaited)) {
-      __vela_native("performThen", awaited, fulfill, reject, reaction, undefined, undefined);
-      // The async function's promise takes the rejection; the reaction is only the await.
-      __vela_native("promiseMarkHandled", reaction);
-    } else {
-      resolvePromise(promise, value);
-    }
-  } else {
-    resolvePromise(promise, value);
-  }
-  leaveAsyncPromise(promise);
+  resolvePromise(promise, value);
   flushPromiseResolves();
 };
 const asyncReject = (promise: object, reason: unknown): void => {
   rejectPromise(promise, reason);
-  leaveAsyncPromise(promise);
   flushPromiseResolves();
 };
 
@@ -756,16 +779,11 @@ class Promise<T> {
     const C = promiseSpecies(this as object);
     if (C === Promise) {
       const promise = newPromise(this as object);
-      const wrappedFulfilled = wrapPromiseHandler(promise, onFulfilled, false);
-      const wrappedRejected = wrapPromiseHandler(promise, onRejected, true);
-      __vela_native("performThen", this, wrappedFulfilled, wrappedRejected, promise, undefined, undefined);
+      thenInto(this, onFulfilled, onRejected, { promise, resolve: undefined, reject: undefined });
       return promise;
     }
     const capability = newPromiseCapability(C, false);
-    const derived = capability.promise;
-    const wrappedFulfilled = isObject(derived) ? wrapPromiseHandler(derived, onFulfilled, false) : onFulfilled;
-    const wrappedRejected = isObject(derived) ? wrapPromiseHandler(derived, onRejected, true) : onRejected;
-    __vela_native("performThen", this, wrappedFulfilled, wrappedRejected, undefined, capability.resolve, capability.reject);
+    thenInto(this, onFulfilled, onRejected, capability);
     return capability.promise;
   }
   catch(onRejected?: unknown): unknown {

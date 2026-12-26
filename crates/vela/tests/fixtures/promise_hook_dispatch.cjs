@@ -28,20 +28,16 @@ function work() {
   new Promise(() => {}).then();
 }
 
-// Of a reaction, Node says `settled` inside before/after and Vela after it, so a hook here
-// hears of the one or of the other.
-function collect(tag, settled) {
-  const hook = { init(promise, parent) { log.push(tag + 'i:' + name(promise) + '<' + name(parent)); } };
-  if (settled) {
-    hook.settled = (promise) => { log.push(tag + 's:' + name(promise)); };
-  } else {
-    hook.before = (promise) => { log.push(tag + 'b:' + name(promise)); };
-    hook.after = (promise) => { log.push(tag + 'a:' + name(promise)); };
-  }
-  return hook;
+function collect(tag) {
+  return {
+    init(promise, parent) { log.push(tag + 'i:' + name(promise) + '<' + name(parent)); },
+    before(promise) { log.push(tag + 'b:' + name(promise)); },
+    after(promise) { log.push(tag + 'a:' + name(promise)); },
+    settled(promise) { log.push(tag + 's:' + name(promise)); },
+  };
 }
 
-function ids(tag, settled) {
+function ids(tag) {
   const known = new Map();
   const id = (asyncId) => {
     if (!known.has(asyncId)) known.set(asyncId, 'n' + known.size);
@@ -52,17 +48,14 @@ function ids(tag, settled) {
       if (type === 'PROMISE') log.push(tag + 'i:' + id(asyncId) + '<' + (known.get(triggerAsyncId) ?? 'outer'));
     },
   };
-  if (settled) {
-    hook.promiseResolve = (asyncId) => { if (known.has(asyncId)) log.push(tag + 's:' + id(asyncId)); };
-  } else {
-    hook.before = (asyncId) => {
-      if (known.has(asyncId)) {
-        log.push(tag + 'b:' + id(asyncId) + (asyncHooks.executionAsyncId() === asyncId ? '' : '?') +
-          ':' + (known.get(asyncHooks.triggerAsyncId()) ?? 'outer'));
-      }
-    };
-    hook.after = (asyncId) => { if (known.has(asyncId)) log.push(tag + 'a:' + id(asyncId)); };
-  }
+  hook.promiseResolve = (asyncId) => { if (known.has(asyncId)) log.push(tag + 's:' + id(asyncId)); };
+  hook.before = (asyncId) => {
+    if (known.has(asyncId)) {
+      log.push(tag + 'b:' + id(asyncId) + (asyncHooks.executionAsyncId() === asyncId ? '' : '?') +
+        ':' + (known.get(asyncHooks.triggerAsyncId()) ?? 'outer'));
+    }
+  };
+  hook.after = (asyncId) => { if (known.has(asyncId)) log.push(tag + 'a:' + id(asyncId)); };
   return asyncHooks.createHook(hook);
 }
 
@@ -79,20 +72,19 @@ function run(title, then) {
   });
 }
 
-function round(settled, then) {
-  const tag = settled ? 'settled, ' : '';
-  const one = v8.promiseHooks.createHook(collect('', settled));
-  run(tag + 'one v8 hook:', () => {
-    const two = v8.promiseHooks.createHook(collect('2', settled));
-    run(tag + 'two v8 hooks:', () => {
+function round(then) {
+  const one = v8.promiseHooks.createHook(collect(''));
+  run('one v8 hook:', () => {
+    const two = v8.promiseHooks.createHook(collect('2'));
+    run('two v8 hooks:', () => {
       one();
       two();
-      const first = ids('', settled);
+      const first = ids('');
       first.enable();
-      run(tag + 'one async hook:', () => {
-        const second = ids('2', settled);
+      run('one async hook:', () => {
+        const second = ids('2');
         second.enable();
-        run(tag + 'two async hooks:', () => {
+        run('two async hooks:', () => {
           first.disable();
           second.disable();
           then();
@@ -106,7 +98,7 @@ async function rest() {
   // A promise made before the hooks: nothing is said of it when it settles.
   let settle;
   const early = new Promise((resolve) => { settle = resolve; });
-  const stop = v8.promiseHooks.createHook(collect('', true));
+  const stop = v8.promiseHooks.createHook(collect(''));
   log.length = 0;
   names.clear();
   settle(early === 0);
@@ -130,4 +122,4 @@ async function rest() {
   show('throws first:');
 }
 
-round(false, () => round(true, () => rest()));
+round(() => rest());
