@@ -88,7 +88,7 @@ Vela can follow an older Node or TypeScript. It takes the version from `package.
 }
 ```
 
-Without that it uses `engines.node` and the `typescript` dependency, then the latest it knows. `vela run --node 18 app.ts` overrides them. An API that release did not have is then missing here too:
+Without that it uses `engines.node` and the `typescript` dependency, then what the workspace's root `package.json` says, then the latest it knows. `vela run --node 18 app.ts` overrides them. An API that release did not have is then missing here too:
 
 ```console
 $ vela run --node 18 app.ts

@@ -575,6 +575,28 @@ fn bin_link_uses_the_consuming_workspace_target() {
 }
 
 #[test]
+fn a_package_that_names_no_target_has_its_workspaces() {
+    let dir = project();
+    let root = dir.path();
+    for app in ["src", "apps/api", "apps/own"] {
+        fs::create_dir_all(root.join(app)).unwrap();
+        fs::write(root.join(app).join("main.cjs"), "console.log(typeof require('buffer').SlowBuffer)").unwrap();
+    }
+    fs::write(root.join("apps/api/package.json"), r#"{"name":"api"}"#).unwrap();
+    fs::write(root.join("apps/own/package.json"), r#"{"engines":{"node":"26"}}"#).unwrap();
+    let run = |entry: &str| String::from_utf8(invoke(&dir, VELA, &[entry]).stdout).unwrap();
+    // A package.json above that is no workspace's says nothing of the packages below it.
+    fs::write(root.join("package.json"), r#"{"engines":{"node":"<23"}}"#).unwrap();
+    assert_eq!(run("../apps/api/main.cjs"), "undefined\n");
+    fs::write(root.join("pnpm-workspace.yaml"), "packages: ['apps/*']\n").unwrap();
+    assert_eq!(run("../apps/api/main.cjs"), "function\n");
+    fs::remove_file(root.join("pnpm-workspace.yaml")).unwrap();
+    fs::write(root.join("package.json"), r#"{"workspaces":["apps/*"],"engines":{"node":"<23"}}"#).unwrap();
+    assert_eq!(run("../apps/api/main.cjs"), "function\n");
+    assert_eq!(run("../apps/own/main.cjs"), "undefined\n");
+}
+
+#[test]
 fn runtime_imports_use_the_entry_library_on_older_targets() {
     let dir = project();
     let root = dir.path().join("src");

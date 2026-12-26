@@ -1,7 +1,8 @@
 //! Which Node and TypeScript a program's semantics follow, where they differ by version
 //! (Node 18 on, TypeScript 4.0 on):
 //! `"vela": { "node": "22", "typescript": "5.4" }` in the nearest `package.json`, else
-//! its `engines.node` and its `typescript` dependency, else the latest of each.
+//! its `engines.node` and its `typescript` dependency, else what the `package.json` of the
+//! workspace around it says in the same way, else the latest of each.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -125,28 +126,21 @@ impl Target {
     }
 
     /// The target for the program whose entry is in `dir`: `config`'s ranges first,
-    /// then the nearest `package.json`, then the latest versions.
+    /// then the nearest `package.json`, then its workspace's, then the latest versions.
     pub(crate) fn resolve(
         dir: &Path,
         config: &TargetConfig,
     ) -> Result<Self, (Option<PathBuf>, String)> {
-        let manifest = find_package(dir);
-        let package = match &manifest {
-            Some(path) => {
-                let text = crate::files::read_to_string(path)
-                    .map_err(|error| (Some(path.clone()), format!("cannot read it: {error}")))?;
-                let value: serde_json::Value = serde_json::from_str(&text)
-                    .map_err(|error| (Some(path.clone()), format!("cannot parse it: {error}")))?;
-                Some(value)
-            }
-            None => None,
-        };
-        let field = |pointer: &str| {
-            package
-                .as_ref()
-                .and_then(|value| value.pointer(pointer))
-                .and_then(|value| value.as_str())
-        };
+        let mut manifests = Vec::new();
+        if let Some(path) = find_package(dir) {
+            let text = crate::files::read_to_string(&path)
+                .map_err(|error| (Some(path.clone()), format!("cannot read it: {error}")))?;
+            let value: serde_json::Value = serde_json::from_str(&text)
+                .map_err(|error| (Some(path.clone()), format!("cannot parse it: {error}")))?;
+            let workspace = find_workspace(&path);
+            manifests.push((path, value));
+            manifests.extend(workspace);
+        }
         let pick = |runtime: Runtime,
                     flag: &Option<String>,
                     sources: &[(&str, &str)]|
@@ -154,8 +148,8 @@ impl Target {
             if let Some(range) = flag {
                 return runtime.pick(range).map_err(|message| (None, message));
             }
-            for (pointer, shown) in sources {
-                if let Some(range) = field(pointer) {
+            for ((manifest, package), (pointer, shown)) in manifests.iter().flat_map(|from| sources.iter().map(move |source| (from, source))) {
+                if let Some(range) = package.pointer(pointer).and_then(|value| value.as_str()) {
                     // A dependency's `workspace:*` or git URL says nothing of the version.
                     if !pointer.starts_with("/vela/") && parse_range(range).is_none() {
                         continue;
@@ -167,7 +161,7 @@ impl Target {
                     }
                     return runtime
                         .pick(range)
-                        .map_err(|message| (manifest.clone(), format!("`{shown}`: {message}")));
+                        .map_err(|message| (Some(manifest.clone()), format!("`{shown}`: {message}")));
                 }
             }
             Ok(runtime.latest())
@@ -496,6 +490,22 @@ fn find_package(dir: &Path) -> Option<PathBuf> {
         dir = crate::files::above(here);
     }
     None
+}
+
+/// The `package.json` of the workspace that the package of `manifest` is in: the nearest one
+/// above it with `workspaces`, or beside a `pnpm-workspace.yaml`.
+fn find_workspace(manifest: &Path) -> Option<(PathBuf, serde_json::Value)> {
+    // A program named by a relative path has a relative one too, which ends below the root.
+    let manifest = std::path::absolute(manifest).ok()?;
+    crate::files::ancestors(manifest.parent()?).skip(1).find_map(|root| {
+        let path = root.join("package.json");
+        if !crate::files::is_file(&path) || !crate::files::may_read(&path) {
+            return None;
+        }
+        let value: serde_json::Value = serde_json::from_str(&crate::files::read_to_string(&path).ok()?).ok()?;
+        let workspace = value.get("workspaces").is_some() || crate::files::is_file(&root.join("pnpm-workspace.yaml"));
+        workspace.then_some((path, value))
+    })
 }
 
 #[cfg(test)]
