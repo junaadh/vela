@@ -17,14 +17,14 @@ interface AsyncGeneratorRequest {
   mode: number;
   value: unknown;
   promise: object;
+  next: AsyncGeneratorRequest | undefined;
 }
 
 // What the VM keeps for each async generator (in its task; see `newAsyncGenerator`).
 interface AsyncGeneratorRecord {
   state: number;
-  queue: AsyncGeneratorRequest[];
-  // Set by `yield` just before the body suspends: its resumer serves the next request.
-  yielded: boolean;
+  first: AsyncGeneratorRequest | undefined;
+  last: AsyncGeneratorRequest | undefined;
   // `yield*`'s step: the mode it was resumed in, what the awaited result means
   // (0 a method's result, 1 a value to return, 2 `return()`'s result before failing for
   // a missing `throw`), and the value the compiled code reads next.
@@ -72,8 +72,8 @@ function asyncGeneratorRecordOf(generator: unknown): AsyncGeneratorRecord {
 const newAsyncGenerator = (proto: unknown): object => {
   const record: AsyncGeneratorRecord = {
     state: AG_START,
-    queue: [],
-    yielded: false,
+    first: undefined,
+    last: undefined,
     delegateMode: 0,
     action: 0,
     value: undefined,
@@ -81,39 +81,24 @@ const newAsyncGenerator = (proto: unknown): object => {
   return __vela_native("newAsyncGenerator", isObject(proto) ? proto : AsyncGeneratorPrototype, record);
 };
 
-// Runs `generator` from where it suspended (modes 3 and 4 after an `await`, 5 to 7 for
-// a request), then again each time it stops at a `yield` with requests waiting
-// (AsyncGeneratorYield: "execution continues without suspending").
-const asyncGeneratorRun = (generator: object, value: unknown, mode: number): void => {
-  const record = asyncGeneratorRecordOf(generator);
-  __vela_resume(generator, value, mode);
-  while (record.yielded) {
-    record.yielded = false;
-    const queue = record.queue;
-    if (queue.length === 0) {
-      record.state = AG_YIELD;
-      return;
-    }
-    const next = queue[0];
-    __vela_resume(generator, next.value, next.mode + 5);
-  }
-};
-
 // AsyncGeneratorCompleteStep: settles the request at the head of the queue.
 function asyncGeneratorCompleteStep(record: AsyncGeneratorRecord, thrown: boolean, value: unknown, done: boolean): void {
-  const request = __vela_call(arrayShift, record.queue) as AsyncGeneratorRequest;
+  // Advance before resolving. A then getter can enqueue another request.
+  const request = record.first as AsyncGeneratorRequest;
+  const promise = request.promise;
+  record.first = request.next;
+  if (request.next === undefined) record.last = undefined;
   if (thrown) {
-    rejectPromise(request.promise, value);
+    rejectPromise(promise, value);
   } else {
-    resolvePromise(request.promise, { value, done });
+    resolvePromise(promise, { value, done });
   }
 }
 
 // AsyncGeneratorDrainQueue, once the generator is done.
 function asyncGeneratorDrain(record: AsyncGeneratorRecord): void {
-  const queue = record.queue;
-  while (queue.length > 0) {
-    const request = queue[0];
+  while (record.first !== undefined) {
+    const request = record.first;
     if (request.mode === 2) {
       record.state = AG_AWAITING_RETURN;
       asyncGeneratorAwaitReturn(record);
@@ -130,7 +115,7 @@ function asyncGeneratorDrain(record: AsyncGeneratorRecord): void {
 // AsyncGeneratorAwaitReturn: a `return(value)` on a generator that is done (or never
 // started) waits for `value`.
 function asyncGeneratorAwaitReturn(record: AsyncGeneratorRecord): void {
-  const request = record.queue[0];
+  const request = record.first as AsyncGeneratorRequest;
   let promise: unknown;
   try {
     promise = promiseResolve(Promise, request.value);
@@ -186,7 +171,11 @@ function asyncGeneratorRequest(generator: unknown, mode: number, value: unknown,
       return promise;
     }
   }
-  record.queue.push({ mode, value, promise });
+  const request: AsyncGeneratorRequest = { mode, value, promise, next: undefined };
+  const last = record.last;
+  if (last === undefined) record.first = request;
+  else last.next = request;
+  record.last = request;
   if (mode === 2 && (state === AG_START || state === AG_DONE)) {
     if (state === AG_START) {
       __vela_native("taskEnd", generator);
@@ -195,7 +184,7 @@ function asyncGeneratorRequest(generator: unknown, mode: number, value: unknown,
     asyncGeneratorAwaitReturn(record);
   } else if (state === AG_START || state === AG_YIELD) {
     record.state = AG_EXECUTING;
-    asyncGeneratorRun(generator as object, value, mode + 5);
+    __vela_resume(generator as object, value, mode + 5);
   }
   return promise;
 }
@@ -213,11 +202,13 @@ const asyncGeneratorMethods = {
 };
 
 // The compiler's helpers for the body. `yield`: the head request gets `{ value, done: false }`,
-// then the body suspends.
-const asyncGeneratorYield = (generator: object, value: unknown): void => {
+// then the body continues immediately if another request is waiting.
+const asyncGeneratorYield = (generator: object, value: unknown): AsyncGeneratorRequest | undefined => {
   const record = asyncGeneratorRecordOf(generator);
   asyncGeneratorCompleteStep(record, false, value, false);
-  record.yielded = true;
+  if (record.first !== undefined) return record.first;
+  record.state = AG_YIELD;
+  return undefined;
 };
 
 // The body returned `value` (or fell off its end), or threw `reason`.

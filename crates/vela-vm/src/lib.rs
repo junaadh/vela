@@ -6381,7 +6381,7 @@ impl Vm {
         }
         let owner = self.heap.tasks.items[index as usize].program_base;
         if owner == program.func_base {
-            self.heap.tasks.items[index as usize].by_job = is_async;
+            self.heap.tasks.items[index as usize].by_job = awaited;
             return self.resume(index, value, mode, dst, pc, base, top);
         }
         // A task outlives the call that created it. Its saved PC and handlers

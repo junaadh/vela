@@ -75,7 +75,7 @@ function runMicrotasks(): void {
         flushPromiseResolves();
       }
     } else if (kind === 7) {
-      asyncGeneratorRun(slots[0] as object, slots[1], slots[2] as number);
+      __vela_resume(slots[0], slots[1], slots[2] as number);
     } else if (kind === 4) {
       resolvePromise(slots[0], slots[1]);
     } else if (kind === 9) {
@@ -373,7 +373,7 @@ function isObject(value: unknown): value is object {
 // A pending `Promise`, made as `new Promise` would make it, without an executor.
 function newPromise(parent?: object): object {
   const promise = __vela_native("newPromise");
-  notePromiseInit(promise, parent);
+  if (promiseAsyncHooks.init !== undefined) notePromiseInit(promise, parent);
   return promise;
 }
 
@@ -387,8 +387,10 @@ function rejectPromise(promise: unknown, reason: unknown): void {
 // own. The VM takes them when they run nothing.
 function resolvePromise(promise: unknown, resolution: unknown): void {
   if (__vela_native("promiseResolveFast", promise, resolution)) {
-    if (resolutionSettlesNow(resolution)) notePromiseResolve(promise);
-    flushPromiseResolves();
+    if (promiseAsyncHooks.resolve !== undefined) {
+      if (resolutionSettlesNow(resolution)) notePromiseResolve(promise);
+      flushPromiseResolves();
+    }
     return;
   }
   if (resolution === promise) {

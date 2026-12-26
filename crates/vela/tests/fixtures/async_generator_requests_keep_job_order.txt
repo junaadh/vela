@@ -1,0 +1,45 @@
+tick start
+tick break
+micro start
+then start
+micro break
+then break
+chain start
+chain break
+loop break one
+micro break body
+then break body
+finally break
+chain break body
+closed break
+after break
+micro queued
+then queued
+chain queued
+1 queued one false
+caught boom
+2 queued two false
+3 recovered false
+finally queued
+closed queued
+4 early true
+5 undefined true
+6 error late
+7 9 true
+8 undefined true
+9 error rejected
+10 undefined true
+micro all
+then all
+chain all
+all all one
+all all two
+finally all
+closed all
+micro end
+then end
+chain end
+tick break body
+tick queued
+tick all
+tick end

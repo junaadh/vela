@@ -35,8 +35,7 @@ const JOB_CAPABILITY: f64 = 5.0;
 /// Resume the async function suspended on task owner `slots[0]` with `slots[1]`, in mode
 /// `slots[2]` (`RESUME_FULFILLED` or `RESUME_REJECTED`).
 const JOB_RESUME: f64 = 6.0;
-/// Resume the async generator `slots[0]` the same way: through the prelude's
-/// `asyncGeneratorRun`, which serves its queue after.
+/// Resume the async generator `slots[0]` without the async function's promise hooks.
 const JOB_RESUME_GENERATOR: f64 = 7.0;
 /// Call `finally` handler `slots[0]()` with no arguments; pass the outcome to `nextJob`.
 const JOB_FINALLY: f64 = 8.0;
@@ -694,10 +693,9 @@ impl Heap {
     /// The promise of the request at the head of async generator task `task`'s queue.
     fn async_generator_request_promise(&mut self, pool: Pool<'_>, task: u32) -> Option<Val> {
         let record = self.tasks.items.get(task as usize)?.data;
-        let queue_atom = self.atom(pool, &"queue".encode_utf16().collect::<Vec<u16>>());
         let promise_atom = self.atom(pool, &"promise".encode_utf16().collect::<Vec<u16>>());
-        let queue = self.data_get(record, queue_atom)?;
-        let request = self.element(queue, Val::num(0.0))?;
+        let first_atom = self.atom(pool, &"first".encode_utf16().collect::<Vec<u16>>());
+        let request = self.data_get(record, first_atom)?;
         let promise = self.data_get(request, promise_atom)?;
         self.is_promise(promise).then_some(promise)
     }
@@ -1409,7 +1407,7 @@ impl Heap {
         Ok(done.then_some(Val::UNDEFINED))
     }
 
-    /// The next job, taken from the queue, when all it does is resume an async function
+    /// The next job, taken from the queue, when all it does is resume an async function or generator
     /// suspended in the program at `program_base`: its task, the value and the mode.
     pub(crate) fn next_resumption(&mut self, program_base: u32) -> Option<(u32, Val, Val)> {
         if self.promises.hooked || self.promises.current.is_some() {
@@ -1418,7 +1416,7 @@ impl Heap {
         let &Job::Reaction { reaction, argument, rejected } = self.promises.jobs.front()? else {
             return None;
         };
-        if reaction.kind != ReactionKind::Resume || !self.is_promise(reaction.derived) {
+        if reaction.kind != ReactionKind::Resume {
             return None;
         }
         let index = self.task_of(reaction.derived);

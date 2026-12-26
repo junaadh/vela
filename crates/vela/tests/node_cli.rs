@@ -3517,3 +3517,8 @@ fn patterns_bind_from_argument_slots() {
 fn rest_length_observes_the_array_when_needed() {
     fixture_agrees("rest_length_observes_the_array_when_needed", include_str!("fixtures/rest_length_observes_the_array_when_needed.txt"));
 }
+
+#[test]
+fn async_generator_requests_keep_job_order() {
+    fixture_agrees("async_generator_requests_keep_job_order", include_str!("fixtures/async_generator_requests_keep_job_order.txt"));
+}

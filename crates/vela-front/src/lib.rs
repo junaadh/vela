@@ -12361,23 +12361,50 @@ impl<'a> Builder<'a> {
     }
 
     /// AsyncGeneratorYield(value): settles the request at the head of the queue with
-    /// `{ value, done: false }` and suspends; its resumer (`asyncGeneratorRun`) goes on
-    /// at once when more requests wait. The locals of what it was resumed with and how
-    /// (0, 1, 2), a `return`'s value awaited (AsyncGeneratorUnwrapYieldResumption: a
-    /// rejection makes it a throw).
+    /// `{ value, done: false }` and suspends only if no more requests wait.
+    /// Returns the locals of the sent value and mode (0, 1, 2) after awaiting
+    /// a `return`'s value (AsyncGeneratorUnwrapYieldResumption).
     fn async_yield(&mut self, value: Reg) -> Result<(u32, u32)> {
         let owner = self.async_promise.expect("an async generator has its object");
         let start = self.live.clone();
         let pass: Vec<Reg> = start.iter().map(|&(reg, _)| reg).collect();
         let helper = self.read_hidden("%agen_yield");
         let generator = self.emit(Op::LocalGet(owner));
-        self.emit(Op::CallValue {
+        let request = self.emit(Op::CallValue {
             callee: helper,
             args: vec![generator, value],
         });
         let undefined = self.emit(Op::Undefined);
+        let idle = self.emit(Op::StrictEq(request, undefined));
+        let (wait, queued, join) = (self.block(), self.block(), self.block());
+        let mut ready = pass.clone();
+        ready.push(request);
+        self.seal(Terminator::Branch {
+            condition: idle,
+            on_true: Target { block: wait, args: pass.clone() },
+            on_false: Target { block: queued, args: ready },
+        });
+        self.open_with(wait, start.clone());
+        let undefined = self.emit(Op::Undefined);
         let sent = self.emit(Op::Suspend(undefined));
         let mode = self.emit(Op::ResumeMode);
+        let mut args = pass.clone();
+        args.extend([sent, mode]);
+        self.seal(Terminator::Jump(Target { block: join, args }));
+
+        // Already executing on this task's stack. Take the next request without
+        // swapping to the resumer and immediately back.
+        let mut params = start.clone();
+        params.push((request, Type::Value));
+        self.open_with(queued, params);
+        let received = self.emit(Op::GetProp(request, "value".encode_utf16().collect()));
+        let how = self.emit(Op::GetProp(request, "mode".encode_utf16().collect()));
+        let mut args = pass.clone();
+        args.extend([received, how]);
+        self.seal(Terminator::Jump(Target { block: join, args }));
+        let mut params = start.clone();
+        params.extend([(sent, Type::Value), (mode, Type::Value)]);
+        self.open_with(join, params);
         let sent = self.hidden_local(sent);
         let mode_slot = self.hidden_local(mode);
         let two = self.emit(Op::ConstNumber(2.0));
