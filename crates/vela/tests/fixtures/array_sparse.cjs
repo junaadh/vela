@@ -104,3 +104,18 @@ for (const restrict of ['preventExtensions', 'seal', 'freeze']) {
   show('inherited', [a[4000], 4000 in a, a.indexOf('up'), own(a.slice(3999, 4002)), a.map((x) => x)[4000], strictly('a[4000] = 1', a)].join());
   delete Array.prototype[4000];
 }
+{
+  // Appended to until enough of it is there for slots again.
+  const a = [];
+  a[2000] = 2000;
+  const lost = [];
+  for (let i = 2001; i < 4000; i++) {
+    a[i] = i;
+    if (a[i] !== i || a.length !== i + 1) lost.push(i);
+  }
+  const b = [];
+  b[2000] = 2000;
+  while (b.length < 4000) b.push(b.length);
+  const filled = (list) => [list.length, list.reduce((n, x, i) => n + (x === i), 0), 1999 in list, list[2666], list[3999]].join();
+  show('filled at the end', [lost.length, filled(a), filled(b)].join('|'));
+}

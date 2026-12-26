@@ -5132,8 +5132,9 @@ impl Heap {
                 self.put_held(index, i, value);
                 return Ok(());
             }
-            if i == len {
-                // Only the new last element, which is written next: no hole.
+            if i == len && rec.flags & SPARSE == 0 {
+                // Only the new last element, which is written next: no hole. An array that was
+                // sparse until now has the flags its slots gave it.
                 self.arrays.items[index as usize].flags = rec.flags;
             }
             rec = self.array(index)?;
