@@ -3235,6 +3235,12 @@ fn the_resolver_warns_and_hints_as_node_does() {
     assert_eq!(shown.replace(&format!("{folder}/"), "/"), include_str!("fixtures/resolver_warnings.txt"));
 }
 
+/// A request is resolved once for a folder. The expected output is Node's.
+#[test]
+fn a_request_is_resolved_once() {
+    fixture_agrees("requests_again", include_str!("fixtures/requests_again.txt"));
+}
+
 #[test]
 fn the_library_knows_the_loader_s_options() {
     let options = "for (const name of ['--conditions', '--addons', '--preserve-symlinks']) console.log(require('internal/options').getOptionValue(name))";

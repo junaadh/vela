@@ -1,0 +1,18 @@
+first ["./a"]
+true
+again []
+true 1
+another file of the folder []
+true
+forgotten []
+MODULE_NOT_FOUND
+missing ["./b"]
+b
+there now ["./b"]
+once
+throws ["./t"]
+2
+then not ["./t"]
+{ js: 1 } { x: 1 } true true
+kinds ["./c","./c.json","fs"]
+{ js: 1 } true a

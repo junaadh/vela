@@ -115,7 +115,7 @@ export function setHooks(given: Hooks | undefined): void {
 }
 /** Node's `kURL`, `kFormat` and `kModuleSource` of a module loaded while there were hooks. */
 const hooked = new WeakMap<Module, { url: string; format?: string | null; source?: string }>();
-/** Node's `relativeResolveCache`, by directory and request: hooks are asked once. */
+/** Node's `relativeResolveCache`, by directory and request: each is resolved once. */
 const requested: Record<string, Record<string, string>> = Object.create(null);
 
 /** Node's `modulePaths`: the global lookup directories `Module._initPaths` found. */
@@ -394,10 +394,15 @@ function resolveHooked(request: string, parent: Module | null | undefined, isMai
   });
 }
 
+/** The module that `request` gave before in the directory of `parent`, if it is still loaded. */
+function loadedBefore(request: string, parent: Module | null | undefined): Module | undefined {
+  const earlier = parent ? requested[parent.path]?.[request] : undefined;
+  return earlier === undefined ? undefined : cache[earlier];
+}
+
 /** Node's `Module._load` with hooks. */
 function loadHooked(request: string, parent: Module | null | undefined, isMain: boolean): unknown {
-  const earlier = parent ? requested[parent.path]?.[request] : undefined;
-  const again = earlier === undefined ? undefined : cache[earlier];
+  const again = loadedBefore(request, parent);
   if (again !== undefined) return exportsOf(again, parent);
   const asked = hooks;
   if (asked === undefined) return loadPlain(request, parent, isMain);
@@ -426,13 +431,22 @@ function loadPlain(request: string, parent: Module | null | undefined, isMain: b
 /** `require` of what the compiler did not link: a built-in or a file, loaded once. */
 function loadFile(request: string, parent: Module | null | undefined, isMain: boolean): unknown {
   if (hooks !== undefined) return loadHooked(request, parent, isMain);
-  const builtin = host?.builtin(request);
-  if (builtin !== undefined) return builtin;
-  // `require.resolve` of one says only that it is not found.
-  if (request.startsWith("node:")) unknownBuiltin(request);
+  const again = loadedBefore(request, parent);
+  if (again !== undefined) return exportsOf(again, parent);
+  // A program that replaced `_resolveFilename` is asked for `fs` too, and not for `node:fs`.
+  const scheme = request.startsWith("node:");
+  if (scheme || Module._resolveFilename === resolveFilename) {
+    const builtin = host?.builtin(request);
+    if (builtin !== undefined) return builtin;
+    // `require.resolve` of one says only that it is not found.
+    if (scheme) unknownBuiltin(request);
+  }
   const filename = Module._resolveFilename(request, parent, isMain);
   // Resolved by the program's own `_resolveFilename`, it may be a built-in after all.
-  return host?.builtin(filename) ?? loadOnce(filename, parent, isMain, (module) => module.load(filename));
+  const given = host?.builtin(filename);
+  if (given !== undefined) return given;
+  if (parent) (requested[parent.path] ??= Object.create(null))[request] = filename;
+  return loadOnce(filename, parent, isMain, (module) => module.load(filename));
 }
 
 /** Runs the program's main file, after what is loaded before it. `imported`: by the loader of
