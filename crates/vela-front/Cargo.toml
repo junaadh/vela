@@ -10,6 +10,7 @@ clap = ["dep:clap"]
 [dependencies]
 clap = { version = "4", optional = true }
 vela-ir = { path = "../vela-ir" }
+vela-sys = { path = "../vela-sys" }
 rustc-hash = "2"
 swc_common = "28"
 # The type `swc_common` keeps a file's text in.

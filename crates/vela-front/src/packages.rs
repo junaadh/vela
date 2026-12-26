@@ -220,11 +220,14 @@ impl Files {
     /// `path` as Node knows a module: the file its symbolic links lead to, or with
     /// `preserve`, the path itself made absolute (`.` and `..` removed).
     pub(crate) fn known_as(&self, path: &Path, preserve: bool) -> std::io::Result<PathBuf> {
+        if let Some(real) = crate::files::real(path).filter(|_| !preserve) {
+            return real;
+        }
         if !preserve {
             return self.real_path(path, 0);
         }
         let clean = absolute(path)?;
-        if clean.is_file() || clean.is_dir() { Ok(clean) } else { Err(std::io::ErrorKind::NotFound.into()) }
+        if crate::files::is_file(&clean) || crate::files::is_dir(&clean) { Ok(clean) } else { Err(std::io::ErrorKind::NotFound.into()) }
     }
 
     /// Node's `fs.realpathSync`, after `links` links: it looks at a name in a folder it knows
@@ -292,7 +295,7 @@ impl Files {
     /// The `package.json` that governs `dir`: the nearest one, not looking past a
     /// `node_modules` directory.
     fn scope(&self, dir: &Path) -> Result<Option<Rc<Manifest>>, Problem> {
-        for here in dir.ancestors() {
+        for here in crate::files::ancestors(dir) {
             if here.file_name().is_some_and(|name| name == "node_modules") {
                 return Ok(None);
             }
@@ -841,7 +844,7 @@ impl Resolver<'_> {
             let package_dir = modules_dir.join(name);
             // Most folders above have no `node_modules`: one look instead of one for each name
             // the package could have there.
-            if !(if self.mode == Mode::Import { &package_dir } else { &modules_dir }).is_dir() {
+            if !crate::files::is_dir(if self.mode == Mode::Import { &package_dir } else { &modules_dir }) {
                 continue;
             }
             let found = self.installed(&package_dir, &subpath);
@@ -898,7 +901,7 @@ impl Resolver<'_> {
             candidates.extend(INDEXES.map(|index| main.join(index)));
         }
         candidates.extend(INDEXES.map(|index| dir.join(index)));
-        let Some(path) = candidates.into_iter().find(|path| path.is_file()) else {
+        let Some(path) = candidates.into_iter().find(|path| crate::files::is_file(path)) else {
             return Err(Problem::new("ERR_MODULE_NOT_FOUND", format!("Cannot find package '{}/'", dir.display())));
         };
         let path = absolute(&path).unwrap_or(path);
@@ -924,13 +927,13 @@ impl Resolver<'_> {
     /// A file `exports` or `imports` named must exist; `import` takes no directory. `package`:
     /// what `require` gives as the error's `path`.
     fn finish(&self, place: Place, package: &Path) -> Result<Place, Problem> {
-        if place.path.is_file() {
+        if crate::files::is_file(&place.path) {
             return Ok(place);
         }
         let Place { path, query } = place;
         let url = || Some(crate::modules::file_url(&path.display().to_string()) + &query);
         // Node takes any path with a slash at its end for a directory.
-        if self.mode == Mode::Import && (path.is_dir() || path.as_os_str().as_encoded_bytes().ends_with(b"/")) {
+        if self.mode == Mode::Import && (crate::files::is_dir(&path) || path.as_os_str().as_encoded_bytes().ends_with(b"/")) {
             let mut problem = Problem::new(
                 "ERR_UNSUPPORTED_DIR_IMPORT",
                 format!(
@@ -1389,7 +1392,7 @@ fn has_empty_segment(path: &str) -> bool {
 }
 
 pub(crate) fn module_roots(dir: &Path) -> impl Iterator<Item = PathBuf> + '_ {
-    dir.ancestors()
+    crate::files::ancestors(dir)
         .filter(|here| !here.file_name().is_some_and(|name| name == "node_modules"))
         .map(|here| here.join("node_modules"))
 }
@@ -1437,7 +1440,7 @@ fn file_or_directory(files: &Files, target: &Path) -> Result<Option<PathBuf>, Pr
 }
 
 fn as_directory(files: &Files, target: &Path) -> Result<Option<PathBuf>, Problem> {
-    if !target.is_dir() {
+    if !crate::files::is_dir(target) {
         return Ok(None);
     }
     if let Some(manifest) = files.manifest(target)?
@@ -1463,13 +1466,13 @@ fn as_directory(files: &Files, target: &Path) -> Result<Option<PathBuf>, Problem
 }
 
 fn as_file(target: &Path) -> Option<PathBuf> {
-    if target.is_file() {
+    if crate::files::is_file(target) {
         return Some(target.to_path_buf());
     }
     [".js", ".json", ".node"]
         .into_iter()
         .map(|extension| with_suffix(target, extension))
-        .find(|path| path.is_file())
+        .find(|path| crate::files::is_file(path))
 }
 
 /// Node's `Module._findPath` for the main script: the file, then `.js`, `.json`,
@@ -1479,7 +1482,7 @@ pub(crate) fn resolve_main(path: &Path) -> PathBuf {
     if let Some(found) = as_file(path) {
         return found;
     }
-    if path.is_dir()
+    if crate::files::is_dir(path)
         && let Some(found) = as_index(path)
     {
         return found;
@@ -1491,7 +1494,7 @@ fn as_index(target: &Path) -> Option<PathBuf> {
     ["index.js", "index.json", "index.node"]
         .into_iter()
         .map(|index| target.join(index))
-        .find(|path| path.is_file())
+        .find(|path| crate::files::is_file(path))
 }
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {

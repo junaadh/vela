@@ -191,7 +191,7 @@ impl Directory {
         match self.checked(&file) {
             Ok(bytes) => {
                 debug!(self, " success, size={}\n", bytes.len());
-                file.entry = super::read(bytes, self.build).and_then(|mut state| state.entries.remove(&file.key));
+                file.entry = super::read(super::Bytes::Read(bytes), Some(self.build)).and_then(|mut state| state.entries.remove(&file.key));
                 if let Some(entry) = &mut file.entry {
                     entry.at.take_if(|at| *at == key.path);
                 }

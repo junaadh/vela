@@ -930,7 +930,7 @@ pub(crate) const RUNTIME_SPECIFIER: &str = "%commonjs";
 /// Node's `Module._nodeModulePaths(dir)`: each `node_modules` folder from `dir` up.
 pub(crate) fn node_module_paths(dir: &std::path::Path) -> Vec<String> {
     let mut paths = Vec::new();
-    for here in dir.ancestors() {
+    for here in crate::files::ancestors(dir) {
         if here.file_name().is_some_and(|name| name == "node_modules") {
             continue;
         }

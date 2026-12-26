@@ -38,10 +38,33 @@ const UNUSED: Duration = DAY.saturating_mul(14);
 /// Between writes of a program that goes on, unless its code doubled.
 const PAUSE: Duration = Duration::from_secs(3);
 
+enum Bytes {
+    Read(Vec<u8>),
+    /// Of the pack in the application this executable is.
+    Embedded(&'static [u8]),
+}
+
+impl Default for Bytes {
+    fn default() -> Self {
+        Self::Embedded(&[])
+    }
+}
+
+impl std::ops::Deref for Bytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Read(bytes) => bytes,
+            Self::Embedded(bytes) => bytes,
+        }
+    }
+}
+
 /// Bytes of a pack, or ones made in this run.
 #[derive(Clone, Default)]
 pub(crate) struct Blob {
-    of: Arc<Vec<u8>>,
+    of: Arc<Bytes>,
     start: u32,
     end: u32,
 }
@@ -49,7 +72,7 @@ pub(crate) struct Blob {
 impl Blob {
     fn new(bytes: Vec<u8>) -> Self {
         let end = bytes.len() as u32;
-        Self { of: Arc::new(bytes), start: 0, end }
+        Self { of: Arc::new(Bytes::Read(bytes)), start: 0, end }
     }
 
     /// It without the first `length` bytes.
@@ -153,6 +176,8 @@ pub struct Cache {
     /// When this run last wrote it, or began.
     written: Cell<Instant>,
     directory: RefCell<Option<Directory>>,
+    /// It is the application's, or is to be: on, and written nowhere.
+    embedded: Cell<bool>,
 }
 
 impl Default for Cache {
@@ -163,6 +188,7 @@ impl Default for Cache {
             state: RefCell::default(),
             written: Cell::new(Instant::now()),
             directory: RefCell::default(),
+            embedded: Cell::new(false),
         }
     }
 }
@@ -181,8 +207,27 @@ impl Cache {
     pub fn open(&self, dir: &Path, main: &Path) {
         let (Ok(main), Some(build)) = (std::path::absolute(main), self.build()) else { return };
         let file = dir.join(format!("{:016x}.pack", hash(main.as_os_str().as_encoded_bytes())));
-        self.state.replace(std::fs::read(&file).ok().and_then(|bytes| read(bytes, build)).unwrap_or_default());
+        self.state.replace(std::fs::read(&file).ok().and_then(|bytes| read(Bytes::Read(bytes), Some(build))).unwrap_or_default());
         self.pack.replace(Some(file));
+    }
+
+    /// Uses `pack`, which [embeddable](Self::embeddable) made in this build of Vela; an empty one
+    /// is where an application's begins.
+    pub fn embed(&self, pack: &'static [u8]) {
+        self.embedded.set(true);
+        self.state.replace(read(Bytes::Embedded(pack), None).unwrap_or_default());
+    }
+
+    /// All that is kept, as a pack for [embed](Self::embed).
+    pub fn embeddable(&self) -> io::Result<Vec<u8>> {
+        let mut entries: Vec<_> = self.state.borrow().entries.clone().into_iter().collect();
+        entries.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        packed(0, &entries)
+    }
+
+    /// Whether the code of the ES module at `path` is here.
+    pub fn has_module(&self, path: &Path) -> bool {
+        self.state.borrow().entries.contains_key(&Key { form: Form::Esm, ..Key::required(path) })
     }
 
     /// Uses the directory `place` for what is compiled from now on, or says why it cannot.
@@ -208,7 +253,7 @@ impl Cache {
 
     /// Whether anything is kept.
     pub fn is_on(&self) -> bool {
-        self.pack.borrow().is_some() || self.in_directory()
+        self.embedded.get() || self.pack.borrow().is_some() || self.in_directory()
     }
 
     pub(crate) fn in_directory(&self) -> bool {
@@ -279,7 +324,7 @@ impl Cache {
     pub(super) fn keep(self: &Rc<Self>, path: &Path, made: &mut Evaluated, eval: &EvalLoader) {
         let of_file = |function: &Function| function.source.as_ref().is_none_or(|source| std::ptr::eq(source.text.as_bytes(), made.text.as_bytes()));
         // Code under a made-up name may have another one in each run.
-        if !made.module.functions.iter().all(of_file) || !path.is_file() {
+        if !made.module.functions.iter().all(of_file) || !crate::files::is_file(path) {
             return;
         }
         let Ok(bytes) = postcard::to_stdvec(&made.module.functions) else { return };
@@ -323,7 +368,7 @@ impl Cache {
     }
 
     pub(crate) fn keep_module(&self, key: Key, text: &str, around: u64, first_global: u32, made: &Kept) {
-        if !Path::new(&key.path).is_file() {
+        if !crate::files::is_file(Path::new(&key.path)) {
             return;
         }
         let Ok(bytes) = made.bytes() else { return };
@@ -417,9 +462,15 @@ fn build() -> Option<u64> {
     Some(hasher.finish())
 }
 
-fn read(bytes: Vec<u8>, build: u64) -> Option<State> {
+/// `build`: what the pack was made by, if that is to be asked. One in the executable is of it.
+fn read(bytes: Bytes, build: Option<u64>) -> Option<State> {
     let number = |at: usize| Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?));
-    if bytes.get(..8)? != MAGIC || number(8)? != build || number(16)? != hash(bytes.get(24..)?) {
+    if bytes.get(..8)? != MAGIC {
+        return None;
+    }
+    if let Some(build) = build
+        && (number(8)? != build || number(16)? != hash(bytes.get(24..)?))
+    {
         return None;
     }
     let length = u32::from_le_bytes(bytes.get(24..HEADER)?.try_into().ok()?) as usize;
@@ -447,7 +498,7 @@ impl Pack {
     /// Writes it in place of the one there, without the files that are gone. A reader sees
     /// one or the other, whole.
     pub fn write(mut self) -> io::Result<()> {
-        self.entries.retain(|(key, _)| Path::new(&key.path).is_file());
+        self.entries.retain(|(key, _)| crate::files::is_file(Path::new(&key.path)));
         self.entries.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         let out = packed(self.build, &self.entries)?;
         let dir = self.file.parent().ok_or(io::ErrorKind::NotFound)?;

@@ -490,10 +490,10 @@ fn find_package(dir: &Path) -> Option<PathBuf> {
     let mut dir = Some(dir);
     while let Some(here) = dir {
         let candidate = here.join("package.json");
-        if candidate.is_file() && crate::files::may_read(&candidate) {
+        if crate::files::is_file(&candidate) && crate::files::may_read(&candidate) {
             return Some(candidate);
         }
-        dir = here.parent();
+        dir = crate::files::above(here);
     }
     None
 }

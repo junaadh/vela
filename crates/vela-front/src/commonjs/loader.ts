@@ -755,11 +755,13 @@ function nodeModulePaths(from: string): string[] {
   if (from === "/") return ["/node_modules"];
   const paths: string[] = [];
   const parts = from.split("/");
-  for (let i = parts.length; i > 1; i--) {
+  // A virtual file system ends at its root (`/dev/null/vfs/0`).
+  const virtual = from.startsWith("/dev/null/vfs/");
+  for (let i = parts.length; i > (virtual ? 4 : 1); i--) {
     if (parts[i - 1] === "node_modules") continue;
     paths.push(parts.slice(0, i).join("/") + "/node_modules");
   }
-  paths.push("/node_modules");
+  if (!virtual) paths.push("/node_modules");
   return paths;
 }
 

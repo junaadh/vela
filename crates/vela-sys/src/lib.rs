@@ -13,6 +13,8 @@ pub mod clock;
 #[cfg(not(target_family = "wasm"))]
 pub mod compress;
 #[cfg(not(target_family = "wasm"))]
+pub mod embedded;
+#[cfg(not(target_family = "wasm"))]
 pub mod errors;
 #[cfg(not(target_family = "wasm"))]
 pub mod fs;

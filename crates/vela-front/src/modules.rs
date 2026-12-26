@@ -394,7 +394,7 @@ pub(crate) fn resolve_import(dir: &Path, specifier: &str, guesses: bool) -> std:
     let target = file_path(&url).ok_or_else(|| missing(specifier))?;
     let shown = target.display().to_string();
     let query = query_of(&url);
-    if target.is_file() && !shown.ends_with('/') && !is_declaration_file(&target) {
+    if crate::files::is_file(&target) && !shown.ends_with('/') && !is_declaration_file(&target) {
         return Ok((Found::Code(target), query));
     }
     let named = target.extension().and_then(|extension| extension.to_str());
@@ -404,7 +404,7 @@ pub(crate) fn resolve_import(dir: &Path, specifier: &str, guesses: bool) -> std:
     {
         return Ok((found, query));
     }
-    let mut problem = if target.is_dir() {
+    let mut problem = if crate::files::is_dir(&target) {
         Problem::new(
             "ERR_UNSUPPORTED_DIR_IMPORT",
             format!("Directory import '{shown}' is not supported resolving ES modules"),
@@ -464,7 +464,7 @@ pub(crate) fn guesses_extensions(path: Option<&Path>) -> bool {
 pub(crate) fn resolve(dir: &Path, specifier: &str) -> Option<Found> {
     if specifier.starts_with("file:") {
         let path = file_path(&url::Url::parse(specifier).ok()?)?;
-        return path.is_file().then_some(Found::Code(path));
+        return crate::files::is_file(&path).then_some(Found::Code(path));
     }
     // `.`, `..` and `x/`: a directory (Node's LOAD_AS_DIRECTORY), so its index file.
     if specifier == "." || specifier == ".." || specifier.ends_with('/') {
@@ -481,11 +481,11 @@ pub(crate) fn resolve(dir: &Path, specifier: &str) -> Option<Found> {
         return ["index.ts", "index.tsx", "index.js", "index.jsx", "index.mjs", "index.json"]
             .iter()
             .map(|index| directory.join(index))
-            .find(|path| path.is_file())
+            .find(|path| crate::files::is_file(path))
             .map(Found::Code);
     }
     let target = dir.join(specifier);
-    if target.is_file() && !is_declaration_file(&target) {
+    if crate::files::is_file(&target) && !is_declaration_file(&target) {
         return Some(Found::Code(target));
     }
     let file_name = target.file_name()?.to_str()?.to_string();
@@ -515,7 +515,7 @@ pub(crate) fn resolve(dir: &Path, specifier: &str) -> Option<Found> {
             candidates.push(target.join(index));
         }
     }
-    if let Some(found) = candidates.into_iter().find(|path| path.is_file()) {
+    if let Some(found) = candidates.into_iter().find(|path| crate::files::is_file(path)) {
         return Some(Found::Code(found));
     }
     declaration_file(&target).map(Found::Types)
@@ -541,7 +541,7 @@ pub(crate) fn declaration_file(path: &Path) -> Option<PathBuf> {
         None if !name.contains('.') => path.with_file_name(format!("{name}.d.ts")),
         None => return None,
     };
-    candidate.is_file().then_some(candidate)
+    crate::files::is_file(&candidate).then_some(candidate)
 }
 
 pub(crate) fn is_declaration_file(path: &Path) -> bool {
@@ -857,10 +857,10 @@ pub(crate) fn package_type(dir: Option<&Path>) -> Option<String> {
 pub(crate) fn package_file(mut dir: Option<&Path>) -> Option<PathBuf> {
     while let Some(here) = dir.filter(|here| here.file_name().is_none_or(|name| name != "node_modules")) {
         let manifest = here.join("package.json");
-        if manifest.is_file() {
+        if crate::files::is_file(&manifest) {
             return Some(manifest);
         }
-        dir = here.parent();
+        dir = crate::files::above(here);
     }
     None
 }
@@ -2781,6 +2781,46 @@ pub(crate) fn literal(expr: &ast::Expr) -> Option<String> {
     }
 }
 
+/// A template or a `+` chain that starts with a relative path: its literal parts,
+/// a wildcard between each two.
+pub(crate) fn pattern(expr: &ast::Expr) -> Option<Vec<String>> {
+    let parts = match expr {
+        ast::Expr::Tpl(template) => template
+            .quasis
+            .iter()
+            .map(|quasi| quasi.cooked.as_ref().and_then(|text| text.as_str().map(str::to_owned)))
+            .collect::<Option<Vec<String>>>()?,
+        ast::Expr::Bin(_) => {
+            // `"lit" + x + "lit"`: concatenation from the left, as the first term is
+            // a string.
+            fn terms<'a>(expr: &'a ast::Expr, out: &mut Vec<&'a ast::Expr>) {
+                match expr {
+                    ast::Expr::Bin(bin) if bin.op == ast::BinaryOp::Add => {
+                        terms(&bin.left, out);
+                        out.push(&bin.right);
+                    }
+                    ast::Expr::Paren(inner) if out.is_empty() => terms(&inner.expr, out),
+                    other => out.push(other),
+                }
+            }
+            let mut list = Vec::new();
+            terms(expr, &mut list);
+            // The first term is a string, so every `+` concatenates.
+            literal(list.first()?)?;
+            let mut parts = vec![String::new()];
+            for term in list {
+                match literal(term) {
+                    Some(text) => parts.last_mut().expect("never empty").push_str(&text),
+                    None => parts.push(String::new()),
+                }
+            }
+            parts
+        }
+        _ => return None,
+    };
+    (parts.len() > 1 && (parts[0].starts_with("./") || parts[0].starts_with("../"))).then_some(parts)
+}
+
 /// Rewrites `import(x)` into `%dyn:i(x)` (the loader makes each what its specifier
 /// resolved to) and `import.meta` into `%import_meta`.
 pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem]) -> Dynamic {
@@ -2861,45 +2901,6 @@ pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem]) -> Dynamic {
         let ast::Expr::Lit(ast::Lit::Str(kind)) = only(only(expr, "with")?, "type")? else { return None };
         Attribute::named(kind.value.as_str()?)
     }
-    // A template or a `+` chain that starts with a relative path: its literal parts,
-    // a wildcard between each two.
-    fn pattern(expr: &ast::Expr) -> Option<Vec<String>> {
-        let parts = match expr {
-            ast::Expr::Tpl(template) => template
-                .quasis
-                .iter()
-                .map(|quasi| quasi.cooked.as_ref().and_then(|text| text.as_str().map(str::to_owned)))
-                .collect::<Option<Vec<String>>>()?,
-            ast::Expr::Bin(_) => {
-                // `"lit" + x + "lit"`: concatenation from the left, as the first term is
-                // a string.
-                fn terms<'a>(expr: &'a ast::Expr, out: &mut Vec<&'a ast::Expr>) {
-                    match expr {
-                        ast::Expr::Bin(bin) if bin.op == ast::BinaryOp::Add => {
-                            terms(&bin.left, out);
-                            out.push(&bin.right);
-                        }
-                        ast::Expr::Paren(inner) if out.is_empty() => terms(&inner.expr, out),
-                        other => out.push(other),
-                    }
-                }
-                let mut list = Vec::new();
-                terms(expr, &mut list);
-                // The first term is a string, so every `+` concatenates.
-                literal(list.first()?)?;
-                let mut parts = vec![String::new()];
-                for term in list {
-                    match literal(term) {
-                        Some(text) => parts.last_mut().expect("never empty").push_str(&text),
-                        None => parts.push(String::new()),
-                    }
-                }
-                parts
-            }
-            _ => return None,
-        };
-        (parts.len() > 1 && (parts[0].starts_with("./") || parts[0].starts_with("../"))).then_some(parts)
-    }
     let mut asked = HashMap::new();
     for item in body.iter() {
         let ast::ModuleItem::ModuleDecl(declaration) = item else { continue };
@@ -2956,15 +2957,11 @@ pub(crate) fn pattern_files(base: &std::path::Path, parts: &[String]) -> Vec<Str
     let mut found = Vec::new();
     let mut stack = vec![(base.join(prefix), prefix.to_string())];
     while let Some((dir, spec)) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        let mut entries: Vec<_> = entries.flatten().collect();
-        entries.sort_by_key(|entry| entry.file_name());
-        for entry in entries {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let path = entry.path();
-            if path.is_dir() {
+        let Ok(entries) = crate::files::list(&dir) else { continue };
+        for (name, is_folder) in entries {
+            if is_folder {
                 if name != "node_modules" && !name.starts_with('.') {
-                    stack.push((path, format!("{spec}{name}/")));
+                    stack.push((dir.join(&name), format!("{spec}{name}/")));
                 }
                 continue;
             }

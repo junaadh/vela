@@ -13,6 +13,7 @@ use swc_ecma_parser::{Syntax, parse_file_as_module};
 
 mod apart;
 mod files;
+pub mod graph;
 mod commonjs;
 mod constant;
 pub mod hooked;
@@ -229,7 +230,7 @@ pub fn resolve_require(
             let path = match packages::relative_require(files, dir, specifier) {
                 Some(modules::Found::Code(path)) => path,
                 // Also handle exact file paths with non-JS extensions (e.g. `.css`, `.wasm`, `.node`, `.json`).
-                _ => match Some(dir.join(specifier)).filter(|candidate| candidate.is_file()) {
+                _ => match Some(dir.join(specifier)).filter(|candidate| crate::files::is_file(candidate)) {
                     Some(path) => path,
                     None => return Ok(None),
                 },
@@ -258,8 +259,8 @@ pub fn resolve_require(
             Some(path) => refused(Path::new(path))?,
             // Of a folder Node asks for the `package.json`, there or not.
             None if modules::is_relative(specifier) => {
-                if let Ok(folder) = Path::new(parent_dir).join(specifier).canonicalize()
-                    && folder.is_dir()
+                if let Ok(folder) = files::canonicalize(&Path::new(parent_dir).join(specifier))
+                    && crate::files::is_dir(&folder)
                 {
                     refused(&folder.join("package.json"))?;
                 }
@@ -3220,7 +3221,7 @@ impl Compiler<'_> {
         let entry = match content {
             Some(content) => {
                 let source = self.sources.parse(path, content.into(), Some(self.target), true);
-                let base = path.parent().filter(|dir| dir.is_dir()).map(Path::to_path_buf);
+                let base = path.parent().filter(|dir| crate::files::is_dir(dir)).map(Path::to_path_buf);
                 let module = match &source {
                     Ok(source) => !source.commonjs,
                     // Said once the preloads ran, as Node does.
@@ -3640,7 +3641,7 @@ impl Compiler<'_> {
             return None;
         }
         let path = self.sources.files.known_as(path, false).ok()?;
-        if !self.loads_entry(&path, path.metadata().ok()?.len() as usize) || modules::kind(&path) == modules::Kind::Module {
+        if !self.loads_entry(&path, files::length(&path).ok()?) || modules::kind(&path) == modules::Kind::Module {
             return None;
         }
         let text = crate::files::read_to_string(&path).ok()?;

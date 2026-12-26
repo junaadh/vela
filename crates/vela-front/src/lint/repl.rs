@@ -602,6 +602,26 @@ impl EvalLoader {
     }
 }
 
+/// Compiles all of the CommonJS file at `path` as `require` loads it, the functions that would wait
+/// for a call too: for the cache to have it.
+pub fn compile_required(path: &Path, eval: &EvalLoader) -> Result<()> {
+    let Ok(text) = crate::files::read_to_string(path) else { return Ok(()) };
+    let typescript = path.extension().is_some_and(|extension| extension == "ts" || extension == "cts" || extension == "tsx");
+    let format = if typescript { crate::hooked::Format::CommonJsTypescript } else { crate::hooked::Format::CommonJs };
+    let made = eval.with_format(format, || compile_eval(path, &text, eval, true))?;
+    let Some(mut late) = made.late else { return Ok(()) };
+    let stubs = |functions: &[vela_ir::Function]| functions.iter().filter(|function| function.blocks.is_empty()).map(|function| function.name.clone()).collect::<Vec<_>>();
+    let mut left = stubs(&made.module.functions);
+    while let Some(name) = left.pop() {
+        match late.compile(&name) {
+            Ok(functions) => left.extend(stubs(&functions)),
+            // It says so when it is called.
+            Err(_) => continue,
+        }
+    }
+    Ok(())
+}
+
 /// Compiles a JavaScript source string for runtime `eval()` / `Function()` / dynamic `require()`.
 /// Links against the shared prelude (so all built-ins and globalThis hooks work) and returns
 /// `(module, prelude_globals)` where `@init` returns the script's completion value. That is

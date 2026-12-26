@@ -3314,6 +3314,7 @@ dependencies = [
  "swc_ecma_visit",
  "url",
  "vela-ir",
+ "vela-sys",
 ]
 
 [[package]]

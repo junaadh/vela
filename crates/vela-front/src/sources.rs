@@ -202,14 +202,14 @@ impl Sources {
     fn nearest_config(&mut self, dir: &Path) -> Option<FileId> {
         let mut visited = Vec::new();
         let mut found = None;
-        for here in dir.ancestors() {
+        for here in crate::files::ancestors(dir) {
             if let Some(id) = self.nearest.get(here) {
                 found = *id;
                 break;
             }
             visited.push(here.to_owned());
             let path = here.join("tsconfig.json");
-            if path.is_file() && crate::files::may_read(&path) {
+            if crate::files::is_file(&path) && crate::files::may_read(&path) {
                 found = self.load(path, None);
                 break;
             }
@@ -310,7 +310,7 @@ impl Sources {
     }
 
     fn load(&mut self, path: PathBuf, via: Option<Span>) -> Option<FileId> {
-        let path = path.canonicalize().unwrap_or(path);
+        let path = crate::files::canonicalize(&path).unwrap_or(path);
         if let Some(&id) = self.loaded.get(&path) {
             if self.active.contains(&id) {
                 if let Some(span) = via {
@@ -498,13 +498,13 @@ fn valid_mapping(key: &str, values: &Value) -> bool {
 
 fn config_file(dir: &Path, base: &str) -> Option<PathBuf> {
     let probe = |mut path: PathBuf| {
-        if path.is_dir() {
+        if crate::files::is_dir(&path) {
             let config = packages::tsconfig_entry(&path).unwrap_or_else(|| "tsconfig.json".into());
             path.push(config);
-        } else if !path.is_file() {
+        } else if !crate::files::is_file(&path) {
             path.as_mut_os_string().push(".json");
         }
-        path.is_file().then_some(path)
+        crate::files::is_file(&path).then_some(path)
     };
     if base.starts_with('.') || base.starts_with('/') {
         probe(dir.join(base))
