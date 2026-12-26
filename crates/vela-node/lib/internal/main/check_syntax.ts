@@ -5,12 +5,11 @@
 import { getOptionValue } from 'node:internal/options';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { Module } from 'node:internal/modules/cjs/loader';
+import { Module, wrapSafe } from 'node:internal/modules/cjs/loader';
 import { defaultResolve } from 'node:internal/modules/esm/resolve';
 import { defaultGetFormatWithoutErrors } from 'node:internal/modules/esm/get_format';
 import { ModuleWrap } from 'node:internal/modules/module_wrap';
 import { URL, pathToFileURL } from 'node:internal/url';
-import { compileWrapper } from 'vela:eval';
 
 const { ArrayPrototypePush, ArrayPrototypeJoin } = primordials;
 
@@ -47,8 +46,8 @@ function parse(source: string, filename: string): void {
   }
 
   // A file with no format of its own is a module if it only parses as one, which
-  // compileWrapper says by giving nothing back.
-  if (compileWrapper(source, filename, format ?? '') === undefined) {
+  // wrapSafe says by giving nothing back.
+  if (wrapSafe(source, filename, format ?? '') === undefined) {
     new ModuleWrap(filename, undefined, source, 0, 0);
   }
 }

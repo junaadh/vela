@@ -4305,6 +4305,7 @@ test/sequential/test-child-process-pass-fd.js
 test/sequential/test-cli-syntax-bad.js
 test/sequential/test-cli-syntax-file-not-found.js
 test/sequential/test-cli-syntax-good.js
+test/sequential/test-cli-syntax-require.js
 test/sequential/test-cluster-net-listen-ipv6only-none.js
 test/sequential/test-cluster-net-listen-ipv6only-rr.js
 test/sequential/test-cluster-port-reuse-between-workers.js

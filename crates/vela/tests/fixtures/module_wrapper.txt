@@ -1,0 +1,8 @@
+none
+by an element true
+by the wrapper
+by wrap
+for a literal require
+SyntaxError
+1 true true
+1 true true

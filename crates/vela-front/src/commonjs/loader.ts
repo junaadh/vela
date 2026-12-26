@@ -27,6 +27,8 @@ export interface Host {
   read(filename: string): string;
   /** The function Node wraps a module in, or undefined when `source` is an ES module. */
   compile(source: string, filename: string, format?: string | null): Wrapper | undefined;
+  /** What `source`, a file wrapped by a program's own `Module.wrap`, evaluates to as a script. */
+  script(source: string, filename: string): unknown;
   /** Runs an ES module: what `require` of it gives. */
   evaluate(filename: string): unknown;
   /** Not with `--no-require-module`: `require` of an ES module throws. */
@@ -325,7 +327,7 @@ export class Module {
     if (format !== "module" && format !== "module-typescript") {
       try {
         // Outside it too: the function belongs to the context it is made in.
-        wrapper = outsideVmContext(() => hosted().compile(content, filename, format));
+        wrapper = outsideVmContext(() => wrapSafe(content, filename, format));
       } catch (err) {
         internalBinding("util").decorateErrorStack(err);
         throw err;
@@ -365,6 +367,23 @@ defineProperty(Module.prototype, "constructor", {
   configurable: false,
 });
 const resolveFilename = Module._resolveFilename;
+const { wrapper: ownWrapper, wrap: ownWrap } = Module;
+const { 0: wrapperHead, 1: wrapperTail } = ownWrapper;
+
+/** Whether the program has its own `Module.wrap` or `Module.wrapper`, which then wraps each
+ * file compiled from here on. Looked at rather than trapped: a start costs nothing for it. */
+function wrapperReplaced(): boolean {
+  return Module.wrap !== ownWrap || Module.wrapper !== ownWrapper || ownWrapper[0] !== wrapperHead || ownWrapper[1] !== wrapperTail;
+}
+
+/** Node's `wrapSafe`: the function a file's source is, or undefined when it is an ES module. */
+export function wrapSafe(content: string, filename: string, format?: string | null): Wrapper | undefined {
+  // What is TypeScript or said to be a module is never wrapped by the program.
+  if (wrapperReplaced() && (format == null || format === "" || format === "commonjs")) {
+    return hosted().script(Module.wrap(content), filename) as Wrapper;
+  }
+  return hosted().compile(content, filename, format);
+}
 
 /** Whether what `--require` names is loading: the program's roots around those say so. */
 let preloading = false;
@@ -875,6 +894,9 @@ export function load(
   run: (module: Module, require: Require) => void,
 ): unknown {
   return loadOnce(filename, parent, isMain, (module) => {
+    // Its function was made from the file as it is: a wrapper replaced since has the file compiled
+    // anew. Not the main module's, which may be no file (`-e`'s stub).
+    if (!isMain && wrapperReplaced()) return void module.load(filename);
     module.filename = filename;
     module.paths = paths;
     dispatchers.set(module, dispatch);

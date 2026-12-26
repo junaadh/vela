@@ -1447,6 +1447,14 @@ setLoaderHost({
   },
   cwd: () => process.cwd(),
   read: (filename) => require('node:fs').readFileSync(filename, 'utf8'),
+  script: (source, filename) => {
+    const { makeContextifyScript, runScriptInThisContext } = require('node:internal/vm') as typeof import('node:internal/vm');
+    const script = makeContextifyScript(
+      source, filename, 0, 0, undefined, false, undefined, Symbol(filename),
+      (specifier, _, importAttributes) => contextify.importFrom(specifier, importAttributes, filename),
+    );
+    return runScriptInThisContext(script, true, false);
+  },
   packageOf: (filename) => packageScope(filename)[0],
   error: (code, ...args) => {
     const { codes } = require('node:internal/errors') as typeof import('node:internal/errors');

@@ -3775,10 +3775,17 @@ fn a_broken_typescript_file_fails_the_check_once() {
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("broken.ts");
     std::fs::write(&file, "const a: = 1;\n").unwrap();
-    for errors in ["node", "vela"] {
+    for errors in ["node", "detailed"] {
         let output = Command::new(env!("CARGO_BIN_EXE_vela")).arg("--check").arg(&file).env("VELA_ERRORS", errors).output().unwrap();
         let said = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{said}");
         assert_eq!(said.matches("SyntaxError: ").count(), 1, "{said}");
     }
+}
+
+/// A program's own `Module.wrap` and `Module.wrapper` wrap what is loaded after. The expected
+/// output is Node's.
+#[test]
+fn a_replaced_module_wrapper_is_used() {
+    fixture_agrees("module_wrapper", include_str!("fixtures/module_wrapper.txt"));
 }
