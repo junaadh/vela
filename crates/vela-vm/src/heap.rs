@@ -50,8 +50,9 @@ use record::{Kind, Links, NO_CLASS_CALL, ObjectRec};
 
 /// What a structure costs, roughly, counted against the heap limit.
 const SHAPE_BYTES: usize = 64;
-/// Bytes allocated before the first collection, and the least between any two.
-const MIN_TRIGGER: usize = 1 << 20;
+/// Bytes allocated before the first collection, and the least between any two: each marks
+/// all that lives, the library's objects too, so it is not done for every megabyte.
+const MIN_TRIGGER: usize = 8 << 20;
 /// The heap may grow this many percent over the live size before the next collection.
 const GROWTH_PERCENT: usize = 250;
 /// Node's 64-bit string limit. A saturated 24-bit length reads the full
