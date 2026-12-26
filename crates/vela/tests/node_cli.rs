@@ -1581,6 +1581,12 @@ fn dates_are_written_as_json() {
     fixture_agrees("json_dates", include_str!("fixtures/json_dates.txt"));
 }
 
+/// The parts of every short path, and what a path that is none throws: Node's output.
+#[test]
+fn parts_of_paths_are_those_of_node() {
+    fixture_agrees("path_parts", include_str!("fixtures/path_parts.txt"));
+}
+
 /// `path.relative` between paths of every kind: Node's output.
 #[test]
 fn relative_paths_are_those_of_node() {

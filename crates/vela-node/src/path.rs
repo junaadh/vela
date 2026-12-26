@@ -1,6 +1,7 @@
-//! `normalizeString` of Node's lib/path.js and what its `relative` does with two resolved paths,
-//! as host functions in `vela:node/path`: programs that build call them for every file they
-//! touch, most often with a path that is normal already.
+//! `normalizeString` of Node's lib/path.js, what its `relative` does with two resolved paths,
+//! and its searches for the parts of a POSIX path, as host functions in `vela:node/path`:
+//! programs that build call them for every file they touch, most often with a path that is
+//! normal already.
 
 use vela_host::Registry;
 use vela_vm::{Cx, JsString, Throw};
@@ -149,6 +150,78 @@ fn relative(cx: &mut Cx, from: JsString, to: JsString) -> Result<JsString, Throw
     }
 }
 
+/// `end`, the end of the last segment of `path` without the slashes after it, and where that
+/// segment starts. None when there are only slashes.
+fn last_segment<T: Copy + Into<u16>>(path: &[T]) -> Option<(usize, usize)> {
+    let is_slash = |&unit: &T| unit.into() == SLASH;
+    let end = path.iter().rposition(|unit| !is_slash(unit))? + 1;
+    Some((path[..end].iter().rposition(is_slash).map_or(0, |at| at + 1), end))
+}
+
+/// What `path.posix.dirname` gives for a `path` that is not empty.
+enum Dirname {
+    Root,
+    /// `//`, for what is right below two slashes.
+    TwoSlashes,
+    Here,
+    Until(usize),
+}
+
+fn dirname<T: Copy + Into<u16>>(path: &[T]) -> Dirname {
+    let rooted = path[0].into() == SLASH;
+    // The slash before the last segment, but for one the path starts with.
+    match last_segment(path).and_then(|(start, _)| start.checked_sub(1)) {
+        None | Some(0) if rooted => Dirname::Root,
+        None | Some(0) => Dirname::Here,
+        Some(1) if rooted => Dirname::TwoSlashes,
+        Some(end) => Dirname::Until(end),
+    }
+}
+
+/// Where `path.posix.basename` is in `path`, without `suffix` if it ends with that and is more.
+fn basename<T: Copy + Into<u16>>(path: &[T], suffix: &[u16]) -> (usize, usize) {
+    // A suffix longer than the path is none.
+    let suffix = if suffix.len() <= path.len() { suffix } else { &[] };
+    let same = |(&unit, &other): (&T, &u16)| unit.into() == other;
+    if suffix.len() == path.len() && path.iter().zip(suffix).all(same) {
+        return (0, 0);
+    }
+    let Some((start, end)) = last_segment(path) else {
+        // Node gives the slashes back when it was to look for a suffix.
+        return (0, if suffix.is_empty() { 0 } else { path.len() });
+    };
+    let segment = &path[start..end];
+    let matched = segment.iter().rev().zip(suffix.iter().rev()).take_while(|&pair| same(pair)).count();
+    if matched == suffix.len() {
+        // All of it is the suffix: it stays.
+        return (start, if matched == segment.len() { end } else { end - matched });
+    }
+    // The start of the path came before it was known whether the suffix is there: Node then
+    // takes the path to its end.
+    (start, if matched == segment.len() { path.len() } else { end })
+}
+
+/// Where `path.posix.extname` is in `path`.
+fn extname<T: Copy + Into<u16>>(path: &[T]) -> (usize, usize) {
+    let Some((start, end)) = last_segment(path) else { return (0, 0) };
+    let is_dot = |&unit: &T| unit.into() == DOT;
+    match path[start..end].iter().rposition(is_dot) {
+        // Not of a name that starts with its only dot, nor of `..`.
+        Some(at) if at > 0 && !(at == 1 && end - start == 2 && is_dot(&path[start])) => (start + at, end),
+        _ => (0, 0),
+    }
+}
+
+/// `$f(units of $path, ...)`, for units of either width.
+macro_rules! of_units {
+    ($cx:ident, $path:ident, $f:ident $(, $more:expr)*) => {
+        match $cx.with_latin1($path, |path| $f(path $(, $more)*))? {
+            Some(found) => found,
+            None => $f(&$cx.units($path)? $(, $more)*),
+        }
+    };
+}
+
 pub(crate) fn install(registry: &mut Registry) {
     registry
         .module("vela:node/path")
@@ -164,5 +237,36 @@ pub(crate) fn install(registry: &mut Registry) {
             cx.string_from_units(&res)
         })
         .and_then(|module| module.function("relative", relative))
+        .and_then(|module| {
+            module.function("dirname", |cx: &mut Cx, path: JsString| -> Result<JsString, Throw> {
+                match of_units!(cx, path, dirname) {
+                    Dirname::Root => cx.string("/"),
+                    Dirname::TwoSlashes => cx.string("//"),
+                    Dirname::Here => cx.string("."),
+                    Dirname::Until(end) => cx.substring(path, 0, end),
+                }
+            })
+        })
+        .and_then(|module| {
+            module.function("basename", |cx: &mut Cx, path: JsString| -> Result<JsString, Throw> {
+                let (start, end) = of_units!(cx, path, basename, &[]);
+                cx.substring(path, start, end)
+            })
+        })
+        .and_then(|module| {
+            module.function("basenameWithout", |cx: &mut Cx, path: JsString, suffix: JsString| -> Result<JsString, Throw> {
+                let (start, end) = {
+                    let suffix = cx.units(suffix)?;
+                    of_units!(cx, path, basename, &suffix)
+                };
+                cx.substring(path, start, end)
+            })
+        })
+        .and_then(|module| {
+            module.function("extname", |cx: &mut Cx, path: JsString| -> Result<JsString, Throw> {
+                let (start, end) = of_units!(cx, path, extname);
+                cx.substring(path, start, end)
+            })
+        })
         .expect("vela:node/path registers once");
 }

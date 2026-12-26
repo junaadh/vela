@@ -1,0 +1,67 @@
+"" 90b14d3b3cfe
+"/" 415c0da7124e
+"//" 98cdab92770c
+"." 387bc8917df6
+".." a5447a69ee93
+"a" 38b179341bd4
+"b" 3ab1c2b6aa3a
+".a" 2dbb2d970830
+"a." bd4738432f71
+"a.b" d1732f7a4d95
+"\\" 3c299aaeb151
+"é" 28d908b7b3ee
+"€" 7eda5b9f80f6
+"€.b" 1148f2910bad
+76832 6e28dd3bbe18a411127321b462a7b87bb749cc49085bb3bd321990ef915757c7
+dirname 1
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received undefined at dirname  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received null at dirname  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received type number (1) at dirname  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received an instance of Object at dirname  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received an instance of Array at dirname  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received an instance of String at dirname  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received type symbol (Symbol(s)) at dirname  | at show 
+basename 2
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received undefined at basename  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received null at basename  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received type number (1) at basename  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received an instance of Object at basename  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received an instance of Array at basename  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received an instance of String at basename  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received type symbol (Symbol(s)) at basename  | at show 
+extname 1
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received undefined at extname  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received null at extname  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received type number (1) at extname  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received an instance of Object at extname  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received an instance of Array at extname  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received an instance of String at extname  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received type symbol (Symbol(s)) at extname  | at show 
+join 0
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received undefined at join  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received null at join  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received type number (1) at join  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received an instance of Object at join  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received an instance of Array at join  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received an instance of String at join  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received type symbol (Symbol(s)) at join  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "suffix" argument must be of type string. Received null at basename  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "suffix" argument must be of type string. Received type number (1) at basename  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "suffix" argument must be of type string. Received type number (2) at basename  | at show 
+"."
+"."
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received type number (1) at join  | at show 
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received type number (1) at join  | at show 
+/// [ '/', '', '///', '' ]
+/ [ '/', '', '/', '' ]
+//a [ '//', 'a', 'a', '' ]
+/a [ '/', 'a', 'a', '' ]
+a [ '.', 'a', 'a', '' ]
+a/ [ '.', 'a', 'a', '' ]
+/a/b// [ '/a', 'b', 'b', '' ]
+.bashrc [ '.', '.bashrc', '.bashrc', '' ]
+a.. [ '.', 'a..', 'a..', '.' ]
+a.b.c [ '.', 'a.b.c', 'a.b.c', '.c' ]
+... [ '.', '...', '...', '.' ]
+..a [ '.', '..a', '..a', '.a' ]
+/x/.. [ '/x', '..', '..', '' ]

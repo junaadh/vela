@@ -431,6 +431,13 @@ declare module 'vela:node/path' {
   export function normalizeString(path: string, allowAboveRoot: boolean, windows: boolean): string;
   /** `path.posix.relative` of two absolute paths, normal or not. */
   export function relative(from: string, to: string): string;
+  /** `path.posix.dirname` of a path that is not empty. */
+  export function dirname(path: string): string;
+  /** `path.posix.basename`, and that with a suffix, which is not empty. */
+  export function basename(path: string): string;
+  export function basenameWithout(path: string, suffix: string): string;
+  /** `path.posix.extname`. */
+  export function extname(path: string): string;
 }
 
 declare module 'vela:node/os' {

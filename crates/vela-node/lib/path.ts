@@ -100,7 +100,14 @@ import {
   getLazy,
 } from 'node:internal/util';
 import { codes } from 'node:internal/errors';
-import { normalizeString, relative as relativeOfAbsolute } from 'vela:node/path';
+import {
+  basename as basenameOf,
+  basenameWithout,
+  dirname as dirnameOf,
+  extname as extnameOf,
+  normalizeString,
+  relative as relativeOfAbsolute,
+} from 'vela:node/path';
 
 const lazyMatchGlobPattern = getLazy((): (path: string, pattern: string, windows: boolean) => boolean => {
   return (require('node:internal/fs/glob') as typeof import('node:internal/fs/glob')).matchGlobPattern;
@@ -1358,26 +1365,7 @@ const posix: PlatformPath = {
     validateString(path, 'path');
     if (path.length === 0)
       return '.';
-    const hasRoot = StringPrototypeCharCodeAt(path, 0) === CHAR_FORWARD_SLASH;
-    let end = -1;
-    let matchedSlash = true;
-    for (let i = path.length - 1; i >= 1; --i) {
-      if (StringPrototypeCharCodeAt(path, i) === CHAR_FORWARD_SLASH) {
-        if (!matchedSlash) {
-          end = i;
-          break;
-        }
-      } else {
-        // We saw the first non-path separator
-        matchedSlash = false;
-      }
-    }
-
-    if (end === -1)
-      return hasRoot ? '/' : '.';
-    if (hasRoot && end === 1)
-      return '//';
-    return StringPrototypeSlice(path, 0, end);
+    return dirnameOf(path);
   },
 
   /**
@@ -1390,74 +1378,7 @@ const posix: PlatformPath = {
       validateString(suffix, 'suffix');
     validateString(path, 'path');
 
-    let start = 0;
-    let end = -1;
-    let matchedSlash = true;
-
-    if (suffix !== undefined && suffix.length > 0 && suffix.length <= path.length) {
-      if (suffix === path)
-        return '';
-      let extIdx = suffix.length - 1;
-      let firstNonSlashEnd = -1;
-      for (let i = path.length - 1; i >= 0; --i) {
-        const code = StringPrototypeCharCodeAt(path, i);
-        if (code === CHAR_FORWARD_SLASH) {
-          // If we reached a path separator that was not part of a set of path
-          // separators at the end of the string, stop now
-          if (!matchedSlash) {
-            start = i + 1;
-            break;
-          }
-        } else {
-          if (firstNonSlashEnd === -1) {
-            // We saw the first non-path separator, remember this index in case
-            // we need it if the extension ends up not matching
-            matchedSlash = false;
-            firstNonSlashEnd = i + 1;
-          }
-          if (extIdx >= 0) {
-            // Try to match the explicit extension
-            if (code === StringPrototypeCharCodeAt(suffix, extIdx)) {
-              if (--extIdx === -1) {
-                // We matched the extension, so mark this as the end of our path
-                // component
-                end = i;
-              }
-            } else {
-              // Extension does not match, so our result is the entire path
-              // component
-              extIdx = -1;
-              end = firstNonSlashEnd;
-            }
-          }
-        }
-      }
-
-      if (start === end)
-        end = firstNonSlashEnd;
-      else if (end === -1)
-        end = path.length;
-      return StringPrototypeSlice(path, start, end);
-    }
-    for (let i = path.length - 1; i >= 0; --i) {
-      if (StringPrototypeCharCodeAt(path, i) === CHAR_FORWARD_SLASH) {
-        // If we reached a path separator that was not part of a set of path
-        // separators at the end of the string, stop now
-        if (!matchedSlash) {
-          start = i + 1;
-          break;
-        }
-      } else if (end === -1) {
-        // We saw the first non-path separator, mark this as the end of our
-        // path component
-        matchedSlash = false;
-        end = i + 1;
-      }
-    }
-
-    if (end === -1)
-      return '';
-    return StringPrototypeSlice(path, start, end);
+    return suffix ? basenameWithout(path, suffix) : basenameOf(path);
   },
 
   /**
@@ -1466,54 +1387,7 @@ const posix: PlatformPath = {
    */
   extname(path: string): string {
     validateString(path, 'path');
-    let startDot = -1;
-    let startPart = 0;
-    let end = -1;
-    let matchedSlash = true;
-    // Track the state of characters (if any) we see before our first dot and
-    // after any path separator we find
-    let preDotState = 0;
-    for (let i = path.length - 1; i >= 0; --i) {
-      const char = path[i];
-      if (char === '/') {
-        // If we reached a path separator that was not part of a set of path
-        // separators at the end of the string, stop now
-        if (!matchedSlash) {
-          startPart = i + 1;
-          break;
-        }
-        continue;
-      }
-      if (end === -1) {
-        // We saw the first non-path separator, mark this as the end of our
-        // extension
-        matchedSlash = false;
-        end = i + 1;
-      }
-      if (char === '.') {
-        // If this is our first dot, mark it as the start of our extension
-        if (startDot === -1)
-          startDot = i;
-        else if (preDotState !== 1)
-          preDotState = 1;
-      } else if (startDot !== -1) {
-        // We saw a non-dot and non-path separator before our dot, so we should
-        // have a good chance at having a non-empty extension
-        preDotState = -1;
-      }
-    }
-
-    if (startDot === -1 ||
-        end === -1 ||
-        // We saw a non-dot character immediately before the dot
-        preDotState === 0 ||
-        // The (right-most) trimmed path component is exactly '..'
-        (preDotState === 1 &&
-         startDot === end - 1 &&
-         startDot === startPart + 1)) {
-      return '';
-    }
-    return StringPrototypeSlice(path, startDot, end);
+    return extnameOf(path);
   },
 
   format: FunctionPrototypeBind(_format, null, '/'),
