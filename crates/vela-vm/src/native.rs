@@ -231,6 +231,7 @@ natives! {
     IS_PROMISE = "isPromise",
     FUNCTION_KIND = "functionKind",
     PROMISE_STATE = "promiseState",
+    FUNCTION_SLOPPY = "functionSloppy",
     PROMISE_HANDLED = "promiseHandled",
     PROMISE_RESULT = "promiseResult",
     PROMISE_MARK_HANDLED = "promiseMarkHandled",
@@ -668,6 +669,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         // Bound functions report their target's kind, as V8 does.
         id::FUNCTION_KIND => Ok(Val::num(heap.function_kind(pool, arg(0)))),
         // V8's Promise::State: 0 pending, 1 fulfilled, 2 rejected.
+        id::FUNCTION_SLOPPY => Ok(Val::bool(heap.function_sloppy(pool, arg(0)))),
         id::PROMISE_STATE => Ok(Val::num(match heap.settled(arg(0)) {
             None => 0.0,
             Some(Ok(_)) => 1.0,

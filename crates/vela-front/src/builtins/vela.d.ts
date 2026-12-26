@@ -149,6 +149,7 @@ declare function __vela_native(name: "newPromise"): object;
 declare function __vela_native(name: "isPromise", value: unknown): boolean;
 /** 0 not a function, 1 ordinary, 2 generator, 3 async, 4 async generator. */
 declare function __vela_native(name: "functionKind", value: unknown): number;
+declare function __vela_native(name: "functionSloppy", value: unknown): boolean;
 // V8's Promise::State: 0 pending, 1 fulfilled, 2 rejected; and what a settled one holds.
 declare function __vela_native(name: "promiseState", promise: unknown): number;
 declare function __vela_native(name: "promiseHandled", promise: unknown): boolean;

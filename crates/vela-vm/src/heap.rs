@@ -8090,20 +8090,28 @@ impl Heap {
         if self.bound_parts(value).is_some() {
             return 1.0;
         }
-        let func = match value.unpack() {
-            V::Fn(func) => func,
-            V::Closure(index) => match self.closure(index) {
-                Some(rec) => rec.func,
-                None => return 0.0,
-            },
-            _ => return 0.0,
-        };
-        match self.fn_meta(pool, func) {
+        match self.code_of(pool, value) {
             Some(meta) if meta.generator && meta.is_async => 4.0,
             Some(meta) if meta.generator => 2.0,
             Some(meta) if meta.is_async => 3.0,
             _ => 1.0,
         }
+    }
+
+    /// What function `value` runs.
+    fn code_of<'a>(&'a self, pool: Pool<'a>, value: Val) -> Option<&'a FnMeta> {
+        let func = match value.unpack() {
+            V::Fn(func) => func,
+            V::Closure(index) => self.closure(index)?.func,
+            _ => return None,
+        };
+        self.fn_meta(pool, func)
+    }
+
+    /// Whether `value` is an ordinary function of sloppy code: no arrow, method or generator.
+    pub(crate) fn function_sloppy(&self, pool: Pool<'_>, value: Val) -> bool {
+        self.bound_parts(value).is_none()
+            && self.code_of(pool, value).is_some_and(|meta| meta.sloppy && meta.constructible && !meta.generator && !meta.is_async)
     }
 
     /// The parts of bound function `value` (see `ClosureRec::bound`).

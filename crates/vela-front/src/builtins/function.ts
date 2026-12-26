@@ -130,12 +130,10 @@ __vela_native("defineProperty", functionPrototype, "constructor", Function, 5);
 
 // `caller` and `arguments` (AddRestrictedFunctionProperties): V8 gives `null` for an
 // ordinary sloppy function and ignores a write to it, and throws for any other value:
-// strict functions, arrows, methods, built-ins and `Function.prototype` itself. Vela runs
-// CommonJS files strict, so it gives `null` for every function but `Function.prototype`,
-// where V8 gives it for the sloppy ones that code would have.
+// strict functions, arrows, methods and built-ins.
 const restrictedMessage = "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them";
 function restrictedReceiver(receiver: unknown): void {
-  if (typeof receiver !== "function" || receiver === functionPrototype) {
+  if (!__vela_native("functionSloppy", receiver)) {
     throw new TypeError(restrictedMessage);
   }
 }
