@@ -642,7 +642,8 @@ fn header(json: &mut Json, event: &str, trigger: &str, filename: Option<&str>, e
 }
 
 fn javascript_stack(json: &mut Json, script: &Script) {
-    if let Some((message, frames)) = &script.frames {
+    // One that was stopped where only the library ran has none to show.
+    if let Some((message, frames)) = script.frames.as_ref().filter(|(_, frames)| !frames.is_empty()) {
         json.text("message", message);
         json.array("stack", |json| frames.iter().for_each(|frame| json.element(frame)));
         return json.object("errorProperties", |_| {});
@@ -849,8 +850,7 @@ pub fn out_of_memory(heap: HeapStatistics, limit: usize, frames: Vec<String>) {
     if place.path.as_ref().is_some_and(|path| !crate::permission::may_use(Path::new(path), true)) {
         return;
     }
-    let frames = (!frames.is_empty()).then(|| (TRIGGER.to_owned(), frames));
-    let script = Script { heap: Some((heap, limit)), frames, ..Script::default() };
+    let script = Script { heap: Some((heap, limit)), frames: Some((TRIGGER.to_owned(), frames)), ..Script::default() };
     eprint!("{}", place.write("Allocation failed - JavaScript heap out of memory", TRIGGER, &script).1);
 }
 
@@ -863,7 +863,7 @@ pub(crate) fn timed_out(cx: &mut Cx, frames: Vec<String>, polled: Vec<String>, l
         return;
     }
     let mut script = Script::of(cx, TRIGGER, None, polled, Some(end));
-    script.frames = (!frames.is_empty()).then(|| (TRIGGER.to_owned(), frames));
+    script.frames = Some((TRIGGER.to_owned(), frames));
     script.heap = script.heap.map(|(heap, _)| (heap, limit));
     eprint!("{}", place.write("Process timed out (--process-timeout)", TRIGGER, &script).1);
 }
@@ -930,6 +930,20 @@ mod tests {
         for (number, text) in cases {
             assert_eq!(General(number).to_string(), text);
         }
+    }
+
+    /// Node's text for a thread with no frames to show: one that was stopped in the library is as one
+    /// that waits.
+    #[test]
+    fn no_frames_are_no_stack() {
+        let stack = |frames: Option<Vec<String>>| {
+            let mut json = Json::new(true);
+            javascript_stack(&mut json, &Script { frames: frames.map(|frames| ("GetReport".into(), frames)), ..Script::default() });
+            json.out
+        };
+        assert_eq!(stack(None), r#"{"message":"No stack.","stack":["Unavailable."],"errorProperties":{}"#);
+        assert_eq!(stack(Some(Vec::new())), stack(None));
+        assert_eq!(stack(Some(vec!["at a (b:1:2)".into()])), r#"{"message":"GetReport","stack":["at a (b:1:2)"],"errorProperties":{}"#);
     }
 
     #[test]
