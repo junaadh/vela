@@ -1,0 +1,29 @@
+set [1,2,3] 3
+map [["a",1],["b",2]] 2
+keys ["a","b"] 2
+values [1,2] 2
+entries [[1,1],[2,2],[3,3]] 3
+string ["a","😀","b"] 3
+after delete [1,3,4] 3
+empty [] 0
+between [0,1,3,4,9,"a","b"] 7
+half used ["b"] 1
+used up [] 0
+{ value: undefined, done: true }
+5 7 { value: 8, done: false }
+only none
+its own [1,3,4] 3
+patched Set iterator
+patched ["p"] 1
+own iterator ["own"] 1
+subclass ["sub"] 1
+own next [] 0
+patched next ["a","b"] 2
+3
+patched string ["patched"] 1
+0,length mine
+one undefined
+TypeError true
+TypeError true
+TypeError true
+TypeError true

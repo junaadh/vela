@@ -2462,6 +2462,13 @@ fn workers_spinning_in_new_answer() {
     fixture_agrees("worker_spins_making", include_str!("fixtures/worker_spins_making.txt"));
 }
 
+/// Spread of collections, their iterators and strings, patched and not. The expected output
+/// is Node's.
+#[test]
+fn spread_of_collections_is_nodes() {
+    fixture_agrees("spread_collections", include_str!("fixtures/spread_collections.txt"));
+}
+
 /// The expected output is Node's, its bytes too: they are V8's format.
 #[test]
 fn serialized_values_are_v8s_bytes() {
