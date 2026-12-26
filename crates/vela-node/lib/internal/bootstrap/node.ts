@@ -1566,6 +1566,20 @@ function startMain(): void {
   initializePermission();
   emitNotices();
   reportDependencies?.();
+  // Node freezes after what `--require` names: the preload after those calls this.
+  if (getOptionValue('--frozen-intrinsics') === true) {
+    ObjectDefineProperty(globalThis, '__velaFreezeIntrinsics', {
+      __proto__: null,
+      configurable: true,
+      enumerable: false,
+      writable: true,
+      value: function velaFreezeIntrinsics(): void {
+        Reflect.deleteProperty(globalThis, '__velaFreezeIntrinsics');
+        (require('node:internal/util') as typeof import('node:internal/util')).emitExperimentalWarning('Frozen intristics');
+        (require('node:internal/freeze_intrinsics') as typeof import('node:internal/freeze_intrinsics')).default();
+      },
+    });
+  }
   // The library's own matches do not show in `RegExp.$1`, `RegExp.lastMatch` and the rest.
   RegExp.prototype.exec.call(/(?:)/, '');
   if (getOptionValue('--interactive') === true) {

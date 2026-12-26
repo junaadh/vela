@@ -3635,6 +3635,13 @@ fn imports_are_published_to_the_channel() {
     file_agrees("module_import_channel.cjs", include_str!("fixtures/module_import_channel.txt"));
 }
 
+/// `--frozen-intrinsics`: what is frozen and what may still be overridden. The expected output is Node's.
+#[test]
+fn frozen_intrinsics_are_frozen_as_in_node() {
+    let output = vela().args(["--no-warnings", "--frozen-intrinsics", "tests/fixtures/frozen_intrinsics.cjs"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/frozen_intrinsics.txt"), "{output:?}");
+}
+
 /// `--trace-exit` says where `process.exit()` was called from.
 #[test]
 fn trace_exit_shows_where_the_program_left() {

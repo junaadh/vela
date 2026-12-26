@@ -1,0 +1,3 @@
+TypeError: Cannot add property x, object is not extensible TypeError: Cannot assign to read only property 'defineProperty' of function 'function Object() { [native code] }' ok
+true true true false undefined
+true

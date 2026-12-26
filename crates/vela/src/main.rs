@@ -924,6 +924,8 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         import,
         #[cfg(feature = "node")]
         hooks: !test && !direct.runtime.flags.experimental_loader.is_empty() && told("__VELA_HOOKS_WORKER").is_none(),
+        #[cfg(feature = "node")]
+        frozen_intrinsics: direct.runtime.flags.frozen_intrinsics.is_some(),
         conditions,
         package_map,
         #[cfg(feature = "node")]

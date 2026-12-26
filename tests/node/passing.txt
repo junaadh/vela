@@ -1105,6 +1105,7 @@ test/parallel/test-error-reporting.js
 test/parallel/test-error-value-type-detection.mjs
 test/parallel/test-errors-aborterror.js
 test/parallel/test-errors-hide-stack-frames.js
+test/parallel/test-errors-systemerror-frozen-intrinsics.js
 test/parallel/test-errors-systemerror-stackTraceLimit-custom-setter.js
 test/parallel/test-errors-systemerror-stackTraceLimit-deleted-and-Error-sealed.js
 test/parallel/test-errors-systemerror-stackTraceLimit-deleted.js
@@ -1193,6 +1194,7 @@ test/parallel/test-fixed-queue.js
 test/parallel/test-force-repl-with-eval.js
 test/parallel/test-force-repl.js
 test/parallel/test-freelist.js
+test/parallel/test-freeze-intrinsics.js
 test/parallel/test-fs-access.js
 test/parallel/test-fs-append-file-flush.js
 test/parallel/test-fs-append-file-sync.js

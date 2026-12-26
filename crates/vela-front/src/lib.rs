@@ -3239,7 +3239,7 @@ impl Compiler<'_> {
         };
         // Separate roots keep the main module's identity, source positions and
         // resolution base intact. Node runs all requires before the first import.
-        if !loader.require.is_empty() || !loader.import.is_empty() || loader.hooks {
+        if !loader.require.is_empty() || !loader.import.is_empty() || loader.hooks || loader.frozen_intrinsics {
             let later = self.compiles_later();
             let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
             let mut preload = |name: &str, code: String| -> Result<()> {
@@ -3256,6 +3256,10 @@ impl Compiler<'_> {
                     .map(|specifier| format!("require({});\n", modules::quote(specifier)))
                     .collect();
                 preload("[preload].cjs", code)?;
+            }
+            // The bootstrap defines it; a name of its own keeps the two wrappers apart.
+            if loader.frozen_intrinsics {
+                preload("[freeze].cjs", "__velaFreezeIntrinsics();\n".into())?;
             }
             if loader.hooks && later {
                 let runtime = modules::quote(commonjs::RUNTIME_SPECIFIER);

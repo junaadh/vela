@@ -25,6 +25,8 @@ pub struct LoaderConfig {
     pub import: Vec<String>,
     /// `--experimental-loader`: the bootstrap's host starts hooks after `require`.
     pub hooks: bool,
+    /// `--frozen-intrinsics`: the built-ins are frozen after `require`, before `import`.
+    pub frozen_intrinsics: bool,
     /// Allow application imports of Node internal modules.
     pub expose_internals: bool,
     /// The flags given that have built-ins of their own ([`GATED`]).
@@ -64,6 +66,7 @@ static DEFAULT_LOADER: LoaderConfig = LoaderConfig {
     require: Vec::new(),
     import: Vec::new(),
     hooks: false,
+    frozen_intrinsics: false,
     expose_internals: false,
     gates: Gates(0),
     conditions: Vec::new(),
