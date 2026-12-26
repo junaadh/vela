@@ -5712,7 +5712,13 @@ impl Vm {
         if self.frames.len() >= limits.call_depth {
             return Err(RunError::CallLimit);
         }
-        let Some((cell_val, resolve, reject)) = self.heap.promise_resolving(this, self.current_realm)? else {
+        // The synthetic catch rejects through the cell. Only the executor
+        // can see the second closure, including through rest or arguments.
+        let needs_reject = program.is_local_func(func).is_none_or(|local| {
+            let info = program.funcs[local as usize].get();
+            info.entry == load::FuncInfo::LATER || info.params >= 2 || info.rest
+        });
+        let Some((cell_val, resolve, reject)) = self.heap.promise_resolving(this, self.current_realm, needs_reject)? else {
             return Ok(None);
         };
         self.heap.promise_init(this)?;

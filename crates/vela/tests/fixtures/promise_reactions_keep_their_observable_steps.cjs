@@ -1,0 +1,30 @@
+'use strict';
+const log = console.log;
+(async () => {
+  const original = Promise.prototype.then;
+  const p = Promise.resolve(1);
+  for (let i=0;i<10;i++) await p.then(x=>x+1);
+  Promise.prototype.then = function(...args) { log('then'); return original.apply(this,args); };
+  const same = p.then(v=>v+2);
+  Promise.prototype.then = original;
+  log(await same);
+  class Child extends Promise {}
+  const desc = Object.getOwnPropertyDescriptor(Promise,Symbol.species);
+  Object.defineProperty(Promise,Symbol.species,{configurable:true,get(){log('species');return Child;}});
+  const child = p.then(x=>x);
+  Object.defineProperty(Promise,Symbol.species,desc);
+  log(child instanceof Child,await child);
+  Object.defineProperty(p,'constructor',{get(){log('constructor');return Child;}});
+  log(p.then() instanceof Child);
+  const seen = [];
+  const multi = new Promise(resolve => queueMicrotask(()=>resolve(3)));
+  await Promise.all([multi.then(x=>seen.push(x)),multi.then(x=>seen.push(2*x)),multi.then(x=>seen.push(3*x))]);
+  log(seen.join());
+  log(await Promise.resolve(2).then(x=>({get then(){log('read');return f=>{log('run');f(x+4);};}})));
+  await new Promise(resolve=>{throw 'executor';}).catch(log);
+  await new Promise((resolve,reject)=>reject('reject')).catch(log);
+  await new Promise(function(resolve){log(arguments.length);arguments[1]('args');}).catch(log);
+  await new Promise((...args)=>args[1]('rest')).catch(log);
+  await new Promise(new Proxy(function(){},{apply(f,t,a){ a[1]('proxy'); }})).catch(log);
+  log(await new Promise(resolve=>{queueMicrotask(()=>resolve('later'));resolve('first');throw 'ignored';}));
+})();

@@ -3522,3 +3522,8 @@ fn rest_length_observes_the_array_when_needed() {
 fn async_generator_requests_keep_job_order() {
     fixture_agrees("async_generator_requests_keep_job_order", include_str!("fixtures/async_generator_requests_keep_job_order.txt"));
 }
+
+#[test]
+fn promise_reactions_keep_their_observable_steps() {
+    fixture_agrees("promise_reactions_keep_their_observable_steps", include_str!("fixtures/promise_reactions_keep_their_observable_steps.txt"));
+}

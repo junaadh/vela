@@ -772,19 +772,24 @@ impl Heap {
             .is_some_and(|index| self.promises.items[index as usize].handled)
     }
 
+    /// The prototype itself or an ordinary instance with no own overrides.
+    #[inline]
+    fn original_promise_properties(&mut self, value: Val) -> bool {
+        let (V::Object(index), V::Object(proto)) = (value.unpack(), self.promises.proto.unpack()) else {
+            return false;
+        };
+        let Some(rec) = self.objects.get(index).copied() else { return false };
+        let instances = self.objects.items[proto as usize].instances;
+        !rec.is_proxy() && (index == proto || (instances != NO_SHAPE && rec.shape == instances))
+            && self.promise_guard_holds()
+    }
+
     /// `value[atom]` when reading it runs nothing: through data properties only. `None`
     /// for accessors, proxy traps, functions and arrays with named properties.
     pub(super) fn data_get(&mut self, value: Val, atom: u32) -> Option<Val> {
-        if let V::Object(index) = value.unpack() {
+        if value.as_object().is_some() {
             if (atom == self.promises.then_atom || atom == self.promises.constructor_atom)
-                && let V::Object(proto) = self.promises.proto.unpack()
-                && let Some(rec) = self.objects.get(index).copied()
-                && !rec.is_proxy()
-                && (index == proto || {
-                    let instances = self.objects.items[proto as usize].instances;
-                    instances != NO_SHAPE && rec.shape == instances
-                })
-                && self.promise_guard_holds()
+                && self.original_promise_properties(value)
             {
                 return Some(if atom == self.promises.then_atom {
                     self.promises.then
@@ -904,14 +909,14 @@ impl Heap {
     /// anything: `value`'s `constructor` is `class` through data properties, and
     /// `class[Symbol.species]` is still `getter`, the original.
     pub(super) fn plain_species(&mut self, value: Val, class: Val, getter: Val) -> bool {
-        if self.data_get(value, self.promises.constructor_atom) != Some(class) {
-            return false;
-        }
-        if class == self.promises.class
-            && getter == self.promises.species_getter
-            && self.promise_guard_holds()
+        // The guard checks both constructor and species in one pass.
+        if class == self.promises.class && getter == self.promises.species_getter
+            && self.original_promise_properties(value)
         {
             return true;
+        }
+        if self.data_get(value, self.promises.constructor_atom) != Some(class) {
+            return false;
         }
         let V::Object(index) = class.unpack() else {
             return false;
@@ -1120,7 +1125,7 @@ impl Heap {
 
     /// Makes the shared cell and `(resolve, reject)` closures of `resolvingFunctions` for
     /// `promise`. `None` when hooks are on, in a `vm` realm, or before registration.
-    pub(crate) fn promise_resolving(&mut self, promise: Val, realm: Val) -> Result<Option<(Val, Val, Val)>, RunError> {
+    pub(crate) fn promise_resolving(&mut self, promise: Val, realm: Val, needs_reject: bool) -> Result<Option<(Val, Val, Val)>, RunError> {
         if self.promises.hooked || realm != Val::UNDEFINED {
             return Ok(None);
         }
@@ -1136,7 +1141,11 @@ impl Heap {
             *slot = promise;
         }
         let resolve = self.new_closure_in(resolve_fn, &[cell], Val::UNDEFINED)?;
-        let reject = self.new_closure_in(reject_fn, &[cell], Val::UNDEFINED)?;
+        let reject = if needs_reject {
+            self.new_closure_in(reject_fn, &[cell], Val::UNDEFINED)?
+        } else {
+            Val::UNDEFINED
+        };
         Ok(Some((cell_val, resolve, reject)))
     }
 
@@ -1147,7 +1156,7 @@ impl Heap {
             return Ok(None);
         }
         let promise = self.new_promise()?;
-        let Some((_, resolve, reject)) = self.promise_resolving(promise, realm)? else {
+        let Some((_, resolve, reject)) = self.promise_resolving(promise, realm, true)? else {
             return Ok(None);
         };
         let out = self.new_object(3)?;
@@ -1311,22 +1320,22 @@ impl Heap {
         }
         rec.state = state;
         rec.result = value;
-        let first = rec.first.take();
-        let rest = std::mem::take(&mut rec.rest);
         if state == REJECTED && !rec.handled {
             self.promises.rejected.push(promise);
         }
         if let Some(settled) = &mut self.promises.settled {
             settled.push_back(promise);
         }
-        let rejected = state == REJECTED;
+        // Most promises settle with zero or one subscriber. Only take the
+        // overflow allocation when a second reaction was actually registered.
+        let Some(first) = rec.first.take() else { return };
         let jobs = &mut self.promises.jobs;
-        for reaction in first.into_iter().chain(rest) {
-            jobs.push_back(Job::Reaction {
-                reaction,
-                argument: value,
-                rejected,
-            });
+        let job = |reaction| Job::Reaction { reaction, argument: value, rejected: state == REJECTED };
+        jobs.push_back(job(first));
+        if !rec.rest.is_empty() {
+            for reaction in std::mem::take(&mut rec.rest) {
+                jobs.push_back(job(reaction));
+            }
         }
     }
 
