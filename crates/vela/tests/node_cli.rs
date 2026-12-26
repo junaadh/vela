@@ -3502,3 +3502,8 @@ fn a_function_is_called_by_its_name_now_in_traces() {
 fn a_method_read_after_a_call_fails_at_the_dot() {
     fixture_agrees("dotted_reads", include_str!("fixtures/dotted_reads.txt"));
 }
+
+#[test]
+fn predicate_callbacks_stop_at_the_match() {
+    fixture_agrees("predicate_callbacks_stop_at_the_match", include_str!("fixtures/predicate_callbacks_stop_at_the_match.txt"));
+}

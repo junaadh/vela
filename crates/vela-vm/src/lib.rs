@@ -654,6 +654,20 @@ mod each_reg {
     pub(crate) const FRAME: usize = 8;
 }
 
+impl Each {
+    /// A predicate can finish the search before the next element is read.
+    #[inline(always)]
+    fn found(self, truth: bool, item: Val, index: Val) -> Option<Val> {
+        match self {
+            Each::Some if truth => Some(Val::TRUE),
+            Each::Every if !truth => Some(Val::FALSE),
+            Each::Find | Each::FindLast if truth => Some(item),
+            Each::FindIndex | Each::FindLastIndex if truth => Some(index),
+            _ => None,
+        }
+    }
+}
+
 /// What the loop of `array.forEach(f)` does next.
 pub(crate) enum EachStep {
     /// Call `f`, the function `func` with `captures`, with the `argc` arguments above the
@@ -3242,12 +3256,11 @@ impl Vm {
                     self.call_foreign_values(program, host, limits, at + FRAME, func, flatten, captures, Val::UNDEFINED, &args)?;
                 }
                 Each::Filter if given.truthy() => self.heap.push_item(result, reg(self, ITEM))?,
-                Each::Some if given.truthy() => return Ok(EachStep::Done(Val::bool(true))),
-                Each::Find | Each::FindLast if given.truthy() => return Ok(EachStep::Done(reg(self, ITEM))),
-                Each::FindIndex | Each::FindLastIndex if given.truthy() => {
-                    return Ok(EachStep::Done(Val::num(index as f64)));
+                Each::Some | Each::Every | Each::Find | Each::FindLast | Each::FindIndex | Each::FindLastIndex => {
+                    if let Some(value) = each.found(given.truthy(), reg(self, ITEM), reg(self, INDEX)) {
+                        return Ok(EachStep::Done(value));
+                    }
                 }
-                Each::Every if !given.truthy() => return Ok(EachStep::Done(Val::bool(false))),
                 Each::GroupBy => {
                     let key = if given.converts() {
                         if let Some(text) = self.heap.array_text(program.pool(), given) {

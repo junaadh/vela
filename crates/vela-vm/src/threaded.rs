@@ -448,7 +448,6 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
     let each = if KIND < Each::ALL.len() { Each::ALL[KIND] } else { each };
     let finds = if BACK { each.finds() } else { matches!(each, Each::Find | Each::FindIndex) };
     let reduces = each == if BACK { Each::ReduceRight } else { Each::Reduce };
-    let program = cx.program;
     let vm = &mut *cx.vm;
     let (at, top) = (cx.base, cx.top);
     if top != at + FRAME {
@@ -457,18 +456,12 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
     let held: &[Val; FRAME] = vm.regs.get(at..top)?.try_into().ok()?;
     let &[given, result, item, target, callee, this, index, len] = held;
     let replaces = each.replaces();
-    // The steps that end the loop early are the slow path's.
     let truth = match each {
         Each::Some | Each::Every | Each::Filter => given.plain_truth()?,
         _ if finds => given.plain_truth()?,
         _ => false,
     };
-    let ends = match each {
-        Each::Some => truth,
-        _ if finds => truth,
-        Each::Every => !truth,
-        _ => false,
-    };
+    let found = each.found(truth, item, index);
     let (index, len) = (index.as_int()?, len.as_int()?);
     // Before the first element, going back, is past every length.
     let next = if BACK { index.wrapping_sub(1) } else { index.wrapping_add(1) };
@@ -483,10 +476,10 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
     } else {
         (next, len)
     };
-    if ends || index < 0 {
+    if index < 0 {
         return None;
     }
-    if next as u32 >= len as u32 {
+    if found.is_some() || next as u32 >= len as u32 {
         if replaces || each == Each::From || vm.frames.is_empty() {
             return None;
         }
@@ -504,7 +497,7 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
         return Some(EachFast::Done {
             dst: caller.dst,
             ret_pc: caller.ret_pc as usize,
-            value: if reduces { given } else { result },
+            value: found.unwrap_or(if reduces { given } else { result }),
         });
     }
     if vm.frames.len() >= cx.limits.call_depth || vm.frames.len() == vm.frames.capacity() {
@@ -550,33 +543,23 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
             }
         }
     };
-    let (func, captures) = match callee.unpack() {
-        V::Fn(func) => (func, None),
-        V::Closure(index) => {
-            let rec = vm.heap.closure(index)?;
-            (rec.func, Some(rec))
-        }
-        _ => return None,
-    };
-    if vm.heap.direct(func).is_some() {
+    // A callback runs repeatedly with the same target. Reuse the call handlers'
+    // checks and capture range, including their invalidation on collection.
+    if vm.current_realm != Val::UNDEFINED {
         return None;
     }
-    let local = program.is_local_func(func)?;
-    let info = program.funcs.get(local as usize)?.get();
-    // A rest parameter allocates, and a callee read needs the function: `enter` does those.
-    if info.rest && !info.counting || info.callee || info.forwarding || info.entry == crate::load::FuncInfo::LATER {
-        return None;
-    }
-    let (params, locals) = (info.params as usize, info.cleared as usize);
-    let new_top = top + info.frame as usize;
-    let caps = captures.map_or(Some(0), |rec| vm.heap.captures(rec).map(<[u32]>::len))?;
-    if !vm.main_realm(captures) || new_top > vm.regs.len() || params + locals > info.frame as usize || caps > locals {
+    let callback = target_of(cx, callee)?;
+    let vm = &mut *cx.vm;
+    let (params, locals) = (usize::from(callback.params), usize::from(callback.cleared));
+    let new_top = top + usize::from(callback.frame);
+    let caps = usize::from(callback.caps_len);
+    if new_top > vm.regs.len() || params + locals > usize::from(callback.frame) || caps > locals {
         return None;
     }
     // From here on nothing fails but what changes nothing.
     take_each_given(&mut vm.heap, each, target, result, item, index, given, truth)?;
     let acc = if reduces { given } else { result };
-    let caps = captures.and_then(|rec| vm.heap.captures(rec)).unwrap_or(&[]);
+    let caps = vm.heap.captures_at(callback.caps_start, caps)?;
     // In range, checked above. Not `[]`: a panic is a call.
     let (held, frame) = vm.regs.get_mut(at..new_top)?.split_first_chunk_mut::<FRAME>()?;
     held[RESULT] = acc;
@@ -601,7 +584,7 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
             };
         }
     }
-    if info.counting {
+    if callback.counting {
         let given = match each {
             _ if replaces => replace_slice.2,
             _ if reduces => 4,
@@ -621,7 +604,7 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
     }
     vm.frames
         .push_within_capacity(Frame {
-            closure: captures.map_or(0, |rec| rec.identity),
+            closure: callback.identity,
             ret_pc: ret_pc as u32,
             base: at as u32,
             top: top as u32,
@@ -629,10 +612,11 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
             realm: vm.current_realm,
         })
         .ok()?;
+    vm.callee = callee;
     vm.this_arg = this;
     cx.base = top;
     cx.top = new_top;
-    Some(EachFast::Enter(info.entry as usize))
+    Some(EachFast::Enter(callback.entry as usize))
 }
 
 /// Defines a handler. The body names the code, the pc and the context
