@@ -90,7 +90,7 @@ impl Watch {
             files.begin();
             let mut child = command.spawn()?;
             let mut finished = false;
-            loop {
+            let trigger = loop {
                 if let Some(reports) = &mut reports
                     && let Err(error) = reports.receive(&mut files)
                 {
@@ -104,13 +104,14 @@ impl Watch {
                     } else {
                         "Failed running"
                     };
-                    eprintln!("{message} '{label}'. Waiting for file changes before restarting...");
+                    say(&format!("{message} '{label}'. Waiting for file changes before restarting..."));
                     finished = true;
                 }
-                if watch::shutdown_signal() != 0 || files.changed() {
-                    break;
+                let trigger = files.changed();
+                if watch::shutdown_signal() != 0 || trigger.is_some() {
+                    break trigger;
                 }
-            }
+            };
             if !finished {
                 // Give the server a chance to release sockets before restarting.
                 vela_node::send_signal(child.id(), 15);
@@ -130,9 +131,17 @@ impl Watch {
             if !self.watch_preserve_output && std::io::stdout().is_terminal() {
                 print!("\x1b[2J\x1b[H");
             }
-            eprintln!("Restarting '{label}'");
+            if let Some(trigger) = trigger {
+                say(&format!("Change detected in '{}'", trigger.display()));
+            }
+            say(&format!("Restarting '{label}'"));
         }
     }
+}
+
+/// What the supervisor says is on stdout, as Node's is; the program goes on without one.
+fn say(message: &str) {
+    let _ = writeln!(io::stdout(), "{message}");
 }
 
 /// How far a file's change time may lag the clock: some kernels stamp files with the time
@@ -170,7 +179,8 @@ impl Files {
         Ok(())
     }
 
-    fn changed(&self) -> bool {
+    /// A file that did.
+    fn changed(&self) -> Option<PathBuf> {
         watch::changed(&self.ids, Duration::from_millis(75), |path| {
             (self.modules.is_empty() || self.modules.contains(path)) && self.is_new(path)
         })

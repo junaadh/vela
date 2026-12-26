@@ -613,22 +613,29 @@ fn watch_restarts_after_a_dependency_changes() {
         let mut child = command
             .args(["--watch-preserve-output", "main.mjs", "--watch"])
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let stderr = child.stderr.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 if tx.send(line).is_err() {
                     break;
                 }
             }
         });
-        let first = rx.recv_timeout(Duration::from_secs(10));
+        // The lines of a run, up to what the supervisor says at its end.
+        let run = || {
+            let mut lines = Vec::new();
+            while !lines.last().is_some_and(|line: &String| line.starts_with("Completed")) {
+                let Ok(line) = rx.recv_timeout(Duration::from_secs(10)) else { break };
+                lines.push(line);
+            }
+            lines.join("\n")
+        };
+        let first = run();
         fs::write(&dep, "console.log('two')").unwrap();
-        let restart = rx.recv_timeout(Duration::from_secs(10));
-        let second = rx.recv_timeout(Duration::from_secs(10));
+        let second = run();
         vela_node::send_signal(child.id(), 15);
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
         while child.try_wait().unwrap().is_none() {
@@ -638,11 +645,15 @@ fn watch_restarts_after_a_dependency_changes() {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        let output = child.wait_with_output().unwrap();
+        child.wait().unwrap();
+        // Node's lines.
+        let rest = "--watch-preserve-output --watch\nCompleted running 'main.mjs --watch'. Waiting for file changes before restarting...";
+        assert_eq!(first, format!("one\n{rest}"), "{flag}");
+        let changed = dep.canonicalize().unwrap();
         assert_eq!(
-            output.stdout,
-            b"one\n--watch-preserve-output --watch\ntwo\n--watch-preserve-output --watch\n",
-            "{flag}: {first:?}, {restart:?}, {second:?}"
+            second,
+            format!("Change detected in '{}'\nRestarting 'main.mjs --watch'\ntwo\n{rest}", changed.display()),
+            "{flag}"
         );
     }
 }

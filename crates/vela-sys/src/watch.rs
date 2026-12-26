@@ -191,14 +191,14 @@ pub fn take(id: u32) -> Option<Vec<Event>> {
 }
 
 /// Wait for any of a supervisor's watches, consuming their pending events.
-pub fn changed(ids: &[u32], timeout: std::time::Duration, interested: impl Fn(&Path) -> bool) -> bool {
+pub fn changed(ids: &[u32], timeout: std::time::Duration, interested: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     let (mut guard, _) = READY.wait_timeout_while(table(), timeout, |table| {
         ids.iter().all(|id| table.watches.get(id).is_none_or(|watch| watch.pending.is_empty()))
     }).unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut changed = false;
+    let mut changed = None;
     for id in ids {
         if let Some(watch) = guard.watches.get_mut(id) {
-            changed |= watch.pending.iter().flat_map(|event| &event.name).any(|name| interested(&watch.root.join(name)));
+            changed = changed.or_else(|| watch.pending.iter().flat_map(|event| &event.name).map(|name| watch.root.join(name)).find(|path| interested(path)));
             watch.pending.clear();
         }
     }
