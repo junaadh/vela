@@ -1,0 +1,8 @@
+undefined undefined
+undefined undefined undefined
+function gc 0 undefined function false
+[] true
+false number
+undefined
+undefined
+undefined function function

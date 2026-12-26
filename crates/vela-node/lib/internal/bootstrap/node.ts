@@ -7,6 +7,7 @@
 
 import { getSourceMapsSupport, noteCode, setSourceMapsEnabled } from 'node:internal/source_map/source_map_cache';
 import { getOptionValue } from 'node:internal/options';
+import { contextGC } from 'node:internal/gc';
 import EventEmitter from 'node:events';
 import { initializeGlobalConsole } from 'node:internal/console/constructor';
 import { ownEnvironment, told, workerHooks } from 'node:internal/channel';
@@ -51,8 +52,6 @@ import {
   evalSource,
   execArgv,
   execve as hostExecve,
-  exposeGC,
-  requestGC,
   takeDependencies,
   chdir as hostChdir,
   cwd,
@@ -98,7 +97,6 @@ const {
   Error,
   JSONStringify,
   Number,
-  PromiseResolve,
   ReferenceError,
   ReflectDeleteProperty,
   ReflectGet,
@@ -715,14 +713,7 @@ if (disabledProto === 'delete') {
   process.exit(12);
 }
 if (getOptionValue('--expose-gc')) {
-  exposeGC();
-  ObjectDefineProperty(globalThis, 'gc', {
-    enumerable: true, writable: true, configurable: false,
-    value: function gc(options?: { execution?: string }): void | Promise<void> {
-      if (options?.execution === 'async') return PromiseResolve().then(() => requestGC());
-      requestGC();
-    },
-  });
+  ObjectDefineProperty(globalThis, 'gc', { enumerable: true, writable: true, configurable: false, value: contextGC() });
 }
 
 // Node's is_main_thread.js (`internal/process/stdio` makes the streams).

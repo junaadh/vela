@@ -134,6 +134,8 @@ class Scope {
   ownQueue: boolean;
   /** How many `pending` has. */
   waiting: number;
+  /** Its `gc`, when its object is not V8's own global object, which has it (`--expose-gc`). */
+  gc: unknown;
   constructor(global: Record<string, unknown>, contextified: boolean, strings: boolean, wasm: boolean, ownQueue: boolean) {
     this.global = global;
     this.lexicals = undefined;
@@ -146,6 +148,7 @@ class Scope {
     this.wasm = wasm;
     this.ownQueue = ownQueue;
     this.waiting = 0;
+    this.gc = undefined;
   }
 }
 
@@ -301,6 +304,13 @@ const makeContext = (
   return global;
 };
 
+/** Gives the context made with `object` its `gc`. */
+const setContextGC = (object: object, gc: unknown): void => {
+  const scope = contextScope(object) as Scope;
+  if (scope.contextified) scope.gc = gc;
+  else __vela_native("defineProperty", scope.global, "gc", gc, 3);
+};
+
 /** The context made with `object`, for the host to run code in. */
 const contextScope = (object: object): Scope | undefined => __vela_call(weakMapGet, contextScopes, object);
 
@@ -452,6 +462,7 @@ const contextGlobal = (scope: Scope): unknown => {
   const proxy = new Proxy(scope.global, {
     get(target: Record<string, unknown>, key: PropertyKey, receiver: unknown): unknown {
       if (typeof key === "string" && isKept(scope, key) && !(key in target)) return (scope.kept as Record<string, unknown>)[key];
+      if (key === "gc" && scope.gc !== undefined && !(key in target)) return scope.gc;
       const value = reflectRead(target, key, receiver);
       // A property that stores the object is observed as the global proxy.
       return value === target ? proxy : value;
@@ -511,6 +522,7 @@ const globalGet = (name: string): unknown => {
   if (isKept(scope, name)) return (scope.kept as Record<string, unknown>)[name];
   if (scope !== mainScope) {
     if (name === "globalThis") return contextGlobal(scope);
+    if (name === "gc" && scope.gc !== undefined) return scope.gc;
     if (__vela_call(setHas, vmBuiltins, name) && name in globalObject) return globalObject[name];
   }
   throw new ReferenceError(name + " is not defined");
@@ -521,6 +533,7 @@ const globalPeek = (name: string): unknown => {
   const scope = currentScope();
   if (isLexical(scope, name) || isPending(scope, name) || name in scope.global || isKept(scope, name)) return globalGet(name);
   if (scope === mainScope) return undefined;
+  if (name === "gc" && scope.gc !== undefined) return scope.gc;
   return name === "globalThis" || __vela_call(setHas, vmBuiltins, name) ? globalGet(name) : undefined;
 };
 

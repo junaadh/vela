@@ -685,6 +685,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         return made;
       },
       isContext: (object: object): boolean => contextScope(object) !== undefined,
+      setContextGC,
       constants: { measureMemory: { mode: { SUMMARY: 0, DETAILED: 1 }, execution: { DEFAULT: 0, EAGER: 1 } } },
       setImportModuleDynamicallyCallback: (callback: AskedImport): void => {
         askedImport = callback;

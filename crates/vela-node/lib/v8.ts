@@ -7,6 +7,7 @@ import { getHeapSnapshotOptions, HeapSnapshotStream, type HeapSnapshotOptions } 
 import { Deserializer, Serializer } from 'node:internal/serdes';
 import { inspect } from 'node:internal/util/inspect';
 import { getOptionValue } from 'node:internal/options';
+import { setExposeGC } from 'node:internal/gc';
 import { validateString, validateUint32 } from 'node:internal/validators';
 import { allowNativesSyntax, heapStatistics } from 'vela:node/process';
 import { takeHeapSnapshot, triggerHeapSnapshot } from 'vela:node/heap_utils';
@@ -314,10 +315,13 @@ export function getHeapCodeStatistics(): Record<string, number> {
 
 export function setFlagsFromString(flags: string): void {
   validateString(flags, 'flags');
-  // Of V8's flags one means something here. V8 takes `_` for `-`, and `no` with and without one.
+  // Of V8's flags two mean something here. V8 takes `_` for `-`, and `no` with and without one.
   for (const flag of new SafeArrayIterator(RegExpPrototypeSymbolSplit(/\s+/, flags))) {
-    const match = RegExpPrototypeExec(/^--?(no-?)?allow-natives-syntax$/, StringPrototypeReplaceAll(flag, '_', '-'));
-    if (match !== null) allowNativesSyntax(match[1] === undefined);
+    const match = RegExpPrototypeExec(/^--?(no-?)?(allow-natives-syntax|expose-gc)$/, StringPrototypeReplaceAll(flag, '_', '-'));
+    if (match === null) continue;
+    const on = match[1] === undefined;
+    if (match[2] === 'expose-gc') setExposeGC(on);
+    else allowNativesSyntax(on);
   }
 }
 

@@ -24,6 +24,7 @@ import {
   type ImportModuleDynamically,
 } from 'node:internal/vm';
 import { getOptionValue } from 'node:internal/options';
+import { contextGC } from 'node:internal/gc';
 import { Module, SourceTextModule, SyntheticModule } from 'node:internal/vm/module';
 import type { ContextifyScript as CompiledScript, MemoryMeasurement } from '../typings/internalBinding/contextify';
 
@@ -37,7 +38,7 @@ const {
   Symbol,
 } = primordials;
 
-const { ContextifyScript, constants: bindingConstants, makeContext } = internalBinding('contextify');
+const { ContextifyScript, constants: bindingConstants, makeContext, setContextGC } = internalBinding('contextify');
 const { ERR_CONTEXT_NOT_INITIALIZED, ERR_INVALID_ARG_TYPE } = codes;
 const { vm_context_no_contextify, vm_dynamic_import_main_context_default } = internalBinding('symbols');
 const kParsingContext = Symbol('script parsing context');
@@ -268,6 +269,8 @@ function createContext(
     getHostDefinedOptionId(importModuleDynamically, name);
 
   const result = makeContext(contextObject, name, origin, strings, wasm, microtaskQueue, hostDefinedOptionId);
+  const gc = contextGC();
+  if (gc !== undefined) setContextGC(result, gc);
   // Register the context scope callback after the context was initialized.
   registerImportModuleDynamically(result, importModuleDynamically);
   return result;

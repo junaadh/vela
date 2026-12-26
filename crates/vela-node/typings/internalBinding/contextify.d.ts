@@ -71,6 +71,8 @@ export interface ContextifyBinding {
     ownMicrotaskQueue: boolean, hostDefinedOptionId: symbol,
   ): Record<string, unknown>;
   isContext(object: object): boolean;
+  /** Gives the context of `object` its `gc`. */
+  setContextGC(object: object, gc: unknown): void;
   readonly constants: {
     readonly measureMemory: {
       readonly mode: { readonly SUMMARY: number; readonly DETAILED: number };
