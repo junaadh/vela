@@ -3403,7 +3403,7 @@ handler! {
                 fail!(RunError::Fault(Fault::NotConstructor))
             }
         }
-        let proto = if callee != crate::load::NO_CALLEE { cx.vm.heap.instance_proto(r!(proto)) } else { r!(proto) };
+        let proto = if callee != crate::load::NO_CALLEE { cx.vm.heap.instance_proto(r!(proto)) } else { cx.vm.heap.literal_proto(r!(proto)) };
         let proto = match cx.vm.heap.prototype_object(cx.program.pool(), proto) {
             Ok(proto) => proto,
             Err(error) => fail!(error),

@@ -14184,7 +14184,21 @@ impl<'a> Builder<'a> {
             }
         }
         let null_proto = if proto_count == 1 { proto_null } else { None };
-        let object = if null_proto.is_some() {
+        // One that comes first is there from the start too.
+        let first = literal.props.first().and_then(|property| match property {
+            ast::PropOrSpread::Prop(property) => match &**property {
+                ast::Prop::KeyValue(pair) if proto_count == 1 && is_proto_key(&pair.key) => Some(&pair.value),
+                _ => None,
+            },
+            ast::PropOrSpread::Spread(_) => None,
+        });
+        let object = if let (None, Some(proto)) = (null_proto, first) {
+            let proto = self.expr(proto)?.reg;
+            let made = self.value(Op::NewObjectProto(proto), Type::Value);
+            // The object takes the place of the prototype among the live values.
+            self.live.remove(self.live.len() - 2);
+            made
+        } else if null_proto.is_some() {
             let null = self.emit(Op::Null);
             self.value(Op::NewObjectProto(null), Type::Value)
         } else {
@@ -14192,7 +14206,7 @@ impl<'a> Builder<'a> {
         };
         let home = literal_home(self.context.names, literal);
         for (at, property) in literal.props.iter().enumerate() {
-            if null_proto == Some(at) {
+            if null_proto == Some(at) || at == 0 && first.is_some() {
                 continue;
             }
             let property = match property {

@@ -6048,6 +6048,12 @@ impl Heap {
         }
     }
 
+    /// What `{ __proto__: proto }` inherits from: `proto`, or what `{}` does when that is
+    /// neither an object nor `null`.
+    pub(crate) fn literal_proto(&self, proto: Val) -> Val {
+        if proto == Val::NULL { proto } else { self.instance_proto(proto) }
+    }
+
     pub(crate) fn new_object_proto(&mut self, proto: Val) -> Result<Val, RunError> {
         let proto = match proto.unpack() {
             V::Object(index) => {

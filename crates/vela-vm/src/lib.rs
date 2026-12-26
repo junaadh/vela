@@ -9747,7 +9747,7 @@ impl Vm {
                     if callee != load::NO_CALLEE && !self.heap.constructible(pool, r!(callee)) {
                         return Err(RunError::Fault(Fault::NotConstructor));
                     }
-                    let prototype = if callee != load::NO_CALLEE { self.heap.instance_proto(r!(proto)) } else { r!(proto) };
+                    let prototype = if callee != load::NO_CALLEE { self.heap.instance_proto(r!(proto)) } else { self.heap.literal_proto(r!(proto)) };
                     let prototype = self.heap.prototype_object(pool, prototype)?;
                     r!(dst) = self.heap.new_object_proto(prototype)?;
                     if callee != load::NO_CALLEE {
