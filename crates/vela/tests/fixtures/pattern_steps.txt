@@ -1,0 +1,24 @@
+ReferenceError: Cannot access 'x' before initialization ReferenceError: Cannot access 'y' before initialization ReferenceError: Cannot access 'x' before initialization ReferenceError: Cannot access 'x' before initialization number
+ReferenceError: Cannot access 'q' before initialization
+ReferenceError: Cannot access 'q2' before initialization ReferenceError: Cannot access 'q3' before initialization
+undefined ReferenceError: Cannot access 'a' before initialization ReferenceError: Cannot access 'b' before initialization
+1 | true | function | 7 | ReferenceError: Cannot access 'c' before initialization | g | h | "" | "" | q | "" | q | q | q | q | own | c
+decl default iter,next,return threw boom
+param default iter,next,return threw boom
+assign default iter,next,return threw boom
+assign target iter,return threw boom
+order iter,t,next,set,t,k,next,set,return undefined
+setter throws iter,next,return threw set
+setter throws dflt iter,next,return threw set
+nested iter,next,return threw undefined is not iterable (cannot read property Symbol(Symbol.iterator))
+nested decl iter,next,return threw undefined is not iterable (cannot read property Symbol(Symbol.iterator))
+nested decl {} iter,next,return threw Cannot read properties of undefined (reading 'a')
+rest target return threw boom
+gen decl iter,next,return {"value":7,"done":true}
+gen assign iter,next,return {"value":7,"done":true}
+gen throw iter,next,return threw T
+for of assign iter,return threw boom
+plain iter,next,next,return undefined
+plain decl iter,next,next,return undefined
+const tdz iter,next,return threw Cannot access 'c' before initialization
+obj order t,k,get a,set undefined

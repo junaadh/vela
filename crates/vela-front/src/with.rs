@@ -9,12 +9,12 @@
 //! rest likewise. An inner `with` is rewritten before the one around it, whose own
 //! rewrite then reaches the names the inner object may not have.
 
-use swc_common::{DUMMY_SP, Span, Spanned};
+use swc_common::{DUMMY_SP, Span, Spanned, util::take::Take};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{VisitMut, VisitMutWith};
 
 use crate::desugar::{
-    arg, binding, block_body, call, call_at, cond, declaration, declarator, declare_temps, declared_names, ident, lexical_head, param_names, var_temps,
+    arg, binding, block_body, call, call_at, cond, declaration, declarator, declare_temps, declared_names, ident, lexical_head, param_names, var_temps, without,
 };
 use crate::eval::{Given, Kind, is_directive, kept_vars};
 use crate::modules::opens_strict;
@@ -627,6 +627,41 @@ fn assign(span: Span, place: ast::Expr, value: Box<ast::Expr>) -> Box<ast::Expr>
 
 fn set(temp: &str, value: Box<ast::Expr>) -> Box<ast::Expr> {
     assign(DUMMY_SP, *ident(temp), value)
+}
+
+/// Names what `using` declares, before it is rewritten as calls.
+pub(crate) struct Used;
+
+impl VisitMut for Used {
+    fn visit_mut_using_decl(&mut self, using: &mut ast::UsingDecl) {
+        using.visit_mut_children_with(self);
+        for item in &mut using.decls {
+            if let ast::Pat::Ident(name) = &item.name
+                && let Some(value) = item.init.take()
+            {
+                item.init = Some(named(&name.id, value));
+            }
+        }
+    }
+
+    /// `for (using x of xs) body` is `for (const %used of xs) { using x = %used; body }`: the
+    /// transform gives a loop of a file's top level one `var x` for all its turns.
+    fn visit_mut_for_of_stmt(&mut self, statement: &mut ast::ForOfStmt) {
+        let names = lexical_head(&statement.left);
+        if let ast::ForHead::UsingDecl(using) = &mut statement.left {
+            let mut using = std::mem::replace(using, Box::new(ast::UsingDecl::dummy()));
+            without(&mut statement.right, names);
+            for item in &mut using.decls {
+                item.init = Some(ident("%used"));
+            }
+            let head = ast::VarDecl { kind: ast::VarDeclKind::Const, decls: vec![declarator(binding("%used"), None, DUMMY_SP)], ..Default::default() };
+            statement.left = ast::ForHead::VarDecl(Box::new(head));
+            let body = std::mem::replace(&mut statement.body, Box::new(ast::Stmt::Empty(ast::EmptyStmt { span: DUMMY_SP })));
+            let stmts = vec![ast::Stmt::Decl(ast::Decl::Using(using)), *body];
+            *statement.body = ast::Stmt::Block(ast::BlockStmt { stmts, ..Default::default() });
+        }
+        statement.visit_mut_children_with(self);
+    }
 }
 
 /// `value`, named `name` when it is a function or class without a name.

@@ -2093,6 +2093,20 @@ fn early_errors_are_nodes() {
     fixture_agrees("early_errors", include_str!("fixtures/early_errors.txt"));
 }
 
+/// Array patterns: closed iterators, the order of their steps, and names without a value yet.
+/// The expected output is Node's.
+#[test]
+fn array_patterns_step_as_in_node() {
+    fixture_agrees("pattern_steps", include_str!("fixtures/pattern_steps.txt"));
+}
+
+/// `caller`, `using` in loops, optional calls, templates, BigInt keys and `__proto__:`. The
+/// expected output is Node's.
+#[test]
+fn smaller_rules_of_the_language_are_kept() {
+    fixture_agrees("language_rules", include_str!("fixtures/language_rules.txt"));
+}
+
 /// Two `export *` with different bindings of a name, imported statically and by `import()`. The
 /// expected output is Node's.
 #[test]

@@ -148,6 +148,7 @@ natives! {
     CONSTRUCTOR_NAME = "constructorName",
     NOTE_CONSTRUCTOR = "noteConstructor",
     SET_PROTOTYPE = "setPrototype",
+    LITERAL_PROTOTYPE = "literalPrototype",
     CREATE_OBJECT = "createObject",
     SET_INTRINSIC = "setIntrinsic",
     GET_INTRINSIC = "getIntrinsic",
@@ -230,8 +231,8 @@ natives! {
     NEW_PROMISE = "newPromise",
     IS_PROMISE = "isPromise",
     FUNCTION_KIND = "functionKind",
-    PROMISE_STATE = "promiseState",
     FUNCTION_SLOPPY = "functionSloppy",
+    PROMISE_STATE = "promiseState",
     PROMISE_HANDLED = "promiseHandled",
     PROMISE_RESULT = "promiseResult",
     PROMISE_MARK_HANDLED = "promiseMarkHandled",
@@ -668,8 +669,8 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         // 0 not a function, 1 function, 2 generator, 3 async, 4 async generator.
         // Bound functions report their target's kind, as V8 does.
         id::FUNCTION_KIND => Ok(Val::num(heap.function_kind(pool, arg(0)))),
-        // V8's Promise::State: 0 pending, 1 fulfilled, 2 rejected.
         id::FUNCTION_SLOPPY => Ok(Val::bool(heap.function_sloppy(pool, arg(0)))),
+        // V8's Promise::State: 0 pending, 1 fulfilled, 2 rejected.
         id::PROMISE_STATE => Ok(Val::num(match heap.settled(arg(0)) {
             None => 0.0,
             Some(Ok(_)) => 1.0,
@@ -1027,6 +1028,11 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             vm.sync_class_parent(program, arg(0), arg(1));
             Ok(arg(0))
         }
+        // `{ __proto__: value }`: a value that can be no prototype changes nothing.
+        id::LITERAL_PROTOTYPE => match heap.set_prototype(pool, arg(0), arg(1)) {
+            Ok(()) | Err(RunError::Fault(Fault::BadPrototype)) => Ok(Val::UNDEFINED),
+            Err(error) => Err(error),
+        },
         // `Object.create(proto)`: `proto` an object or `null`.
         id::CREATE_OBJECT => {
             let proto = heap.prototype_object(pool, arg(0))?;

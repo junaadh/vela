@@ -824,11 +824,16 @@ class TypedArray {
     const n = toInteger(index);
     const k = n < 0 ? len + n : n;
     const number = elementOf(__vela_native("viewKind", this), value);
-    if (k < 0 || k >= len) {
+    // The conversions may have shrunk the buffer: what is no longer there is `undefined`.
+    const left: number = __vela_native("viewOutOfBounds", this) ? 0 : __vela_native("viewLength", this);
+    if (k < 0 || k >= left) {
       throw new RangeError("Invalid typed array index");
     }
     const out = typedCreateSame(this, len);
-    __vela_native("typedCopy", this, 0, out, 0, len);
+    __vela_native("typedCopy", this, 0, out, 0, left < len ? left : len);
+    for (let i = left; i < len; i++) {
+      if (i !== k) (out as unknown as Elements)[i] = elementOf(__vela_native("viewKind", this), undefined);
+    }
     (out as unknown as Elements)[k] = number;
     return out;
   }

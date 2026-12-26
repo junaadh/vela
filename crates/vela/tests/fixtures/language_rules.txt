@@ -1,0 +1,75 @@
+1 TypeError: Cannot read properties of undefined (reading 'a')
+2 TypeError: Cannot read properties of undefined (reading 'a')
+4 TypeError: Cannot read properties of undefined (reading 'a')
+7 TypeError: Cannot read properties of undefined (reading 'a')
+8 TypeError: Cannot read properties of undefined (reading 'a')
+9 TypeError: Cannot read properties of undefined (reading 'a')
+11 TypeError: undefined is not iterable (cannot read property Symbol(Symbol.iterator))
+12 TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator))
+15 TypeError: number 2 is not iterable (cannot read property Symbol(Symbol.iterator))
+c1 ReferenceError: Cannot access 'c' before initialization
+c2 ReferenceError: Cannot access 'c' before initialization
+c3 TypeError: Assignment to constant variable.
+rhs
+c4 ReferenceError: Cannot access 'c' before initialization
+c5 ReferenceError: Cannot access 'c' before initialization
+c6 ReferenceError: Cannot access 'c' before initialization
+c7 TypeError: Assignment to constant variable.
+b [{"1":2},{"16":3},["12345678901234567890"]]
+b2 6
+b3 4,7,9
+b4 2{"3":4}
+sloppy caller null
+sloppy arguments null
+sloppy write null
+strict caller TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+strict arguments TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+strict write TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+arrow caller TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+arrow arguments TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+arrow write TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+class caller TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+class arguments TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+class write TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+generator caller TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+generator arguments TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+generator write TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+method caller TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+method arguments TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+method write TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+async caller TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+async arguments TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+async write TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+bound caller TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+bound arguments TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+bound write TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+prototype caller TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+prototype arguments TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+prototype write TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+built in caller TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+built in arguments TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+built in write TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+using 1,2 1,2
+using names 
+using in its head ReferenceError: Cannot access 'x' before initialization
+count 5,5,3,1,1
+calls 42,42,42,42
+super call 7
+lines ["a\nb\nc","a\nb\nc"]
+lines plain "a\nb1\n\rA\n"
+escape [[null,"\\8"],[null,"\\01"]]
+chained tags x,y,z
+catch outside
+with 9,0,0,0
+with out RangeError: Invalid typed array index
+p true
+p true
+p true
+p true
+p true
+p true
+p true
+p true
+p true
+p true
+del true,b

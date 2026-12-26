@@ -54,6 +54,14 @@ fn array_patterns_defaults_and_rest() {
 }
 
 #[test]
+fn a_step_that_throws_closes_the_iterator() {
+    agree(
+        "function run() { const log = []; const it = () => { let n = 0; return { [Symbol.iterator]() { return { next() { log.push(\"n\"); return { done: false, value: n++ ? undefined : {} }; }, return() { log.push(\"r\"); return {}; } }; } }; }; const boom = () => { throw \"x\"; }; const o = { set p(v) { log.push(\"set\"); } }; try { const [a, b = boom()] = it(); } catch (e) { log.push(e); } try { [o[boom()]] = it(); } catch (e) { log.push(e); } [o.p, o.p] = it(); const [{ q }, r = [1]] = it(); return log.join() + q + r; }",
+        "n,n,r,x,r,x,n,set,n,set,r,n,n,rundefined1",
+    );
+}
+
+#[test]
 fn object_rest() {
     agree(
         "function run() { const { a, ...others } = { a: 1, b: 2, c: 3 }; let ks = 0; for (const k of [others.a, others.b, others.c]) { ks = ks + (k === undefined ? 100 : k); } return a + \",\" + ks; }",

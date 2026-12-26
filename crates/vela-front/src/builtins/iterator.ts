@@ -167,26 +167,32 @@ const closeIterator = (iterator: unknown): void => {
 // element as the element binds.
 interface PatternRecord {
   iterator: Properties;
+  next: unknown;
   done: boolean;
 }
 
-const patternIterator = (value: unknown): PatternRecord => ({ iterator: getIterator(value) as unknown as Properties, done: false });
+const patternIterator = (value: unknown): PatternRecord => {
+  const iterator = getIterator(value) as unknown as Properties;
+  return { iterator, next: iterator.next, done: false };
+};
 
 // The next value, or undefined once the iterator is done.
 const patternStep = (record: PatternRecord): unknown => {
   if (record.done) {
     return undefined;
   }
-  const result = __vela_call(record.iterator.next, record.iterator) as Properties;
+  // An iterator that fails is done: nothing closes it.
+  record.done = true;
+  const result = __vela_call(record.next, record.iterator) as Properties;
   if (result === null || (typeof result !== "object" && typeof result !== "function")) {
-    record.done = true;
     throw new TypeError("Iterator result " + shownText(result) + " is not an object");
   }
   if (result.done) {
-    record.done = true;
     return undefined;
   }
-  return result.value;
+  const value = result.value;
+  record.done = false;
+  return value;
 };
 
 // A rest element: everything left.
@@ -201,9 +207,10 @@ const patternRest = (record: PatternRecord): unknown[] => {
   return out;
 };
 
-// After the last element: the iterator closes unless it is done.
-const patternClose = (record: PatternRecord): void => {
-  if (!record.done) {
+// After the last element, or a `return` out of the pattern: the iterator closes unless it is
+// done. An array has no record.
+const patternClose = (record: PatternRecord | null): void => {
+  if (record !== null && !record.done) {
     record.done = true;
     closeIterator(record.iterator);
   }
@@ -219,6 +226,14 @@ const closeIteratorThrowing = (iterator: unknown): void => {
     }
   } catch (ignored) {
     // The loop's own throw wins.
+  }
+};
+
+// After a throw in the pattern.
+const patternFail = (record: PatternRecord | null): void => {
+  if (record !== null && !record.done) {
+    record.done = true;
+    closeIteratorThrowing(record.iterator);
   }
 };
 

@@ -58,6 +58,18 @@ impl Program {
         (!past).then_some((at, insn))
     }
 
+    /// Whether `slot` at `pc` is what a pattern took from an iterator, or from an array as
+    /// one: the last to set it is a call of a function the program has no name for.
+    fn steps_to(&self, pc: usize, slot: u16) -> bool {
+        let Some(start) = self.entry_of(pc) else { return false };
+        let set = (start..pc).rev().find(|&at| self.code[at].get().plain().dst() == Some(slot));
+        let Some(at) = set else { return false };
+        let Insn::CallValue { args, .. } = self.code[at].get().plain() else { return false };
+        let Some(&callee) = self.operands.get(args as usize) else { return false };
+        matches!(self.made_at(at, callee as u16), Some((at, Insn::GetGlobal { cell, .. }))
+            if self.global_name(at, cell).is_none_or(|name| name.starts_with('%')))
+    }
+
     /// The source's name of `slot`: `None` for one the compiler made.
     fn named(&self, pc: usize, slot: u16) -> Option<String> {
         self.local_name(pc, slot).filter(|name| !name.starts_with('%'))
@@ -192,7 +204,7 @@ impl Vm {
             && program.named(at, src).is_none()
         {
             let Some(made) = program.made_at(at, src) else {
-                return Some(String::new());
+                return (!program.steps_to(at, src)).then(String::new);
             };
             (at, insn) = made;
         }

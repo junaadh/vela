@@ -147,6 +147,84 @@ enum Target {
     Super(ast::SuperPropExpr),
     /// A temporary.
     Temp(String),
+    /// One of an array pattern's, whose iterator this record of has: it closes when the step
+    /// fails (see [Desugar::expand_stepwise]).
+    Closing(Box<Target>, String),
+}
+
+impl Target {
+    /// Where it is, and the records it closes, innermost first.
+    fn records(self) -> (Self, Vec<String>) {
+        let (mut target, mut records) = (self, Vec::new());
+        while let Self::Closing(inner, record) = target {
+            records.push(record);
+            target = *inner;
+        }
+        (target, records)
+    }
+}
+
+/// `value`, which closes the iterators of `records` when it fails. Only what can fail does.
+fn closing(value: Box<ast::Expr>, records: &[String]) -> Box<ast::Expr> {
+    if records.is_empty() || !may_fail(&value) {
+        return value;
+    }
+    match *value {
+        ast::Expr::Cond(either) if !may_fail(&either.test) => cond(either.test, closing(either.cons, records), closing(either.alt, records)),
+        value if records.len() == 1 && is_small(&value) => {
+            let value = Box::new(value);
+            cond(is_null(&records[0]), value.clone(), call("%closing", [ident(&records[0]), value]))
+        }
+        value => records.iter().fold(Box::new(value), |value, record| call("%closing", [ident(record), value])),
+    }
+}
+
+/// Whether `value` is worth having twice, for no `try` around the one for a plain array: a
+/// property of a name, or a write of one.
+fn is_small(value: &ast::Expr) -> bool {
+    match value {
+        ast::Expr::Member(ast::MemberExpr { obj, prop: ast::MemberProp::Ident(_), .. }) => matches!(&**obj, ast::Expr::Ident(_) | ast::Expr::This(_)),
+        ast::Expr::Assign(ast::AssignExpr { left: ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(target)), right, .. }) => {
+            !finds(target) && !may_fail(right)
+        }
+        _ => false,
+    }
+}
+
+/// `name === null`.
+fn is_null(name: &str) -> Box<ast::Expr> {
+    Box::new(ast::Expr::Bin(ast::BinExpr {
+        span: DUMMY_SP,
+        op: ast::BinaryOp::EqEqEq,
+        left: ident(name),
+        right: Box::new(ast::Expr::Lit(ast::Lit::Null(ast::Null { span: DUMMY_SP }))),
+    }))
+}
+
+/// Whether `value`, in a step of an array pattern, can throw or wait. What takes the iterator's
+/// next step can, but leaves nothing to close.
+fn may_fail(value: &ast::Expr) -> bool {
+    match value {
+        ast::Expr::Lit(_) | ast::Expr::Arrow(_) | ast::Expr::Fn(_) | ast::Expr::This(_) => false,
+        ast::Expr::Ident(name) => !name.sym.starts_with('%') && name.sym != "undefined",
+        ast::Expr::Paren(inner) => may_fail(&inner.expr),
+        ast::Expr::Bin(test) => test.op != ast::BinaryOp::EqEqEq || may_fail(&test.left) || may_fail(&test.right),
+        ast::Expr::Cond(either) => may_fail(&either.test) || may_fail(&either.cons) || may_fail(&either.alt),
+        // An element of an array the pattern reads by index.
+        ast::Expr::Member(ast::MemberExpr { obj, prop: ast::MemberProp::Computed(at), .. }) => !matches!(&*at.expr, ast::Expr::Lit(ast::Lit::Num(_))) || may_fail(obj),
+        ast::Expr::Call(ast::CallExpr { callee: ast::Callee::Expr(callee), args, .. }) => match &**callee {
+            ast::Expr::Ident(name) if matches!(&*name.sym, "%pattern_step" | "%pattern_rest" | "%elements_after" | "%is_array" | "%spread_array" | "%iter_len") => false,
+            ast::Expr::Ident(name) if name.sym == "%named" => args.iter().any(|arg| may_fail(&arg.expr)),
+            _ => true,
+        },
+        _ => true,
+    }
+}
+
+/// Whether finding the property `member` is runs code of the program's, or can fail.
+fn finds(member: &ast::MemberExpr) -> bool {
+    let simple = |expr: &ast::Expr| matches!(expr, ast::Expr::Ident(_) | ast::Expr::This(_) | ast::Expr::Lit(_));
+    !simple(&member.obj) || matches!(&member.prop, ast::MemberProp::Computed(key) if !simple(&key.expr))
 }
 
 impl Desugar {
@@ -282,12 +360,23 @@ impl Desugar {
                 other => self.fail(other.span(), "unsupported destructuring target"),
             },
             ast::Pat::Assign(assign) => {
+                // The property is found before its value is read.
+                let found = match &*assign.left {
+                    ast::Pat::Expr(target) => match &**target {
+                        ast::Expr::Member(member) if finds(member) => Some(self.found(member, steps)),
+                        _ => None,
+                    },
+                    _ => None,
+                };
                 let default = match &*assign.left {
                     ast::Pat::Ident(name) => crate::with::named(&name.id, assign.right.clone()),
                     _ => assign.right.clone(),
                 };
                 let value = self.defaulted(src, default, steps);
-                self.expand(&assign.left, value, steps);
+                match found {
+                    Some(member) => steps.push((Target::Member(member), value)),
+                    None => self.expand(&assign.left, value, steps),
+                }
             }
             ast::Pat::Array(array) if self.iteration && stepwise(array, &src) => self.expand_stepwise(array, src, steps),
             ast::Pat::Array(array) => {
@@ -364,7 +453,12 @@ impl Desugar {
                                     computed_key(ast::Expr::Lit(ast::Lit::Num(key.clone())))
                                 }
                                 ast::PropName::Computed(key) => {
-                                    if has_rest {
+                                    let target = match &*prop.value {
+                                        ast::Pat::Assign(assign) => &*assign.left,
+                                        other => other,
+                                    };
+                                    let found = matches!(target, ast::Pat::Expr(target) if matches!(&**target, ast::Expr::Member(member) if finds(member)));
+                                    if has_rest || found {
                                         let key_temp = self.fresh("k");
                                         steps.push((
                                             Target::Temp(key_temp.clone()),
@@ -419,6 +513,21 @@ impl Desugar {
         }
     }
 
+    /// `member` with its object and its key in temporaries.
+    fn found(&mut self, member: &ast::MemberExpr, steps: &mut Vec<(Target, Box<ast::Expr>)>) -> ast::MemberExpr {
+        let object = self.fresh("d");
+        steps.push((Target::Temp(object.clone()), member.obj.clone()));
+        let prop = match &member.prop {
+            ast::MemberProp::Computed(key) if !matches!(&*key.expr, ast::Expr::Lit(_)) => {
+                let name = self.fresh("d");
+                steps.push((Target::Temp(name.clone()), key.expr.clone()));
+                ast::MemberProp::Computed(ast::ComputedPropName { span: key.span, expr: ident(&name) })
+            }
+            other => other.clone(),
+        };
+        ast::MemberExpr { span: member.span, obj: ident(&object), prop }
+    }
+
     /// Like `expand`, but a nested pattern reads its value once, into a temporary.
     fn expand_named(
         &mut self,
@@ -436,9 +545,9 @@ impl Desugar {
         }
     }
 
-    /// An array pattern with defaults, one iterator step per element as it binds, so each
-    /// default runs between the steps as in JavaScript (`[a = f()] = it` calls `next()`,
-    /// then `f`). An array is read by index; anything else goes through
+    /// An array pattern with defaults, patterns or properties in it, one iterator step per element
+    /// as it binds, so each default runs between the steps as in JavaScript (`[a = f()] = it`
+    /// calls `next()`, then `f`), and what fails closes the iterator. An array is read by index; anything else goes through
     /// `%pattern_iterator`, `%pattern_step` and `%pattern_rest`, and is closed after
     /// the last element unless done (`%pattern_close`).
     fn expand_stepwise(
@@ -460,18 +569,11 @@ impl Desugar {
                 call("%pattern_iterator", [ident(&source)]),
             ),
         ));
-        let indexed = |record: &str| {
-            Box::new(ast::Expr::Bin(ast::BinExpr {
-                span: DUMMY_SP,
-                op: ast::BinaryOp::EqEqEq,
-                left: ident(record),
-                right: Box::new(ast::Expr::Lit(ast::Lit::Null(ast::Null { span: DUMMY_SP }))),
-            }))
-        };
         let mut rest = false;
         for (i, element) in array.elems.iter().enumerate() {
             let at = Box::new(member(ident(&source), computed_key(*number(i as f64))));
-            let step = cond(indexed(&record), at, call("%pattern_step", [ident(&record)]));
+            let step = cond(is_null(&record), at, call("%pattern_step", [ident(&record)]));
+            let from = steps.len();
             match element {
                 // A hole still takes a step.
                 None => {
@@ -480,16 +582,19 @@ impl Desugar {
                 }
                 Some(ast::Pat::Rest(pattern)) => {
                     rest = true;
-                    let remaining = cond(indexed(&record), elements_after(&source, i, pattern.span), call("%pattern_rest", [ident(&record)]));
+                    let remaining = cond(is_null(&record), elements_after(&source, i, pattern.span), call("%pattern_rest", [ident(&record)]));
                     self.expand_named(&pattern.arg, remaining, steps);
                 }
                 Some(element) => self.expand_named(element, step, steps),
+            }
+            for (target, value) in steps.drain(from..).collect::<Vec<_>>() {
+                steps.push((Target::Closing(Box::new(target), record.clone()), value));
             }
         }
         if !rest {
             let closed = self.fresh("d");
             let close = cond(
-                indexed(&record),
+                is_null(&record),
                 ident(&record),
                 call("%pattern_close", [ident(&record)]),
             );
@@ -643,7 +748,12 @@ impl VisitMut for Desugar {
         if function.is_generator
             && let Some(body) = &mut function.body
         {
-            body.stmts.insert(0, generator_start());
+            // Temporaries a default reads as well (see [crate::with]) are made before.
+            let directives = body.stmts.iter().take_while(|statement| crate::eval::is_directive(statement)).count();
+            let temps = body.stmts[directives..].iter().take_while(|statement| is_temps(statement)).count();
+            let mut made: Vec<ast::Stmt> = body.stmts.drain(directives..directives + temps).collect();
+            made.push(generator_start());
+            body.stmts.splice(0..0, made);
         }
         if !self.strict && self.mapped_arguments(function) {
             self.temps.push(Vec::new());
@@ -757,15 +867,42 @@ impl VisitMut for Desugar {
     }
 
     fn visit_mut_catch_clause(&mut self, clause: &mut ast::CatchClause) {
+        // What the block declares is not there for the parameter.
+        let own = declared_names(&clause.body.stmts, false);
+        let apart = clause.param.as_ref().is_some_and(|param| {
+            let bound = param_names([param]);
+            !param.is_ident() && own.iter().any(|name| !bound.contains(name) && mentions(param, name))
+        });
         if let Some(param) = &mut clause.param
             && let Some(declaration) = self.lift(param, ast::VarDeclKind::Let)
         {
+            if apart {
+                let block = std::mem::take(&mut clause.body.stmts);
+                clause.body.stmts.push(ast::Stmt::Block(ast::BlockStmt { span: clause.body.span, stmts: block, ..Default::default() }));
+            }
             clause.body.stmts.insert(0, declaration);
         }
         clause.visit_mut_children_with(self);
     }
 
+    fn visit_mut_prop_name(&mut self, name: &mut ast::PropName) {
+        // `{ 1n: v }` is `{ "1": v }`.
+        if let ast::PropName::BigInt(key) = name {
+            *name = ast::PropName::Str(ast::Str { span: key.span, value: key.value.to_string().as_str().into(), raw: None });
+        }
+        name.visit_mut_children_with(self);
+    }
+
     fn visit_mut_for_of_stmt(&mut self, statement: &mut ast::ForOfStmt) {
+        // What the head declares is there for its value, without one of its own yet.
+        let unread = lexical_head(&statement.left);
+        let of = match &mut *statement.right {
+            ast::Expr::Call(keys) if matches!(&keys.callee, ast::Callee::Expr(callee) if matches!(&**callee, ast::Expr::Ident(name) if name.sym == "%for_in_keys")) => {
+                &mut keys.args[0].expr
+            }
+            _ => &mut statement.right,
+        };
+        without(of, unread);
         let head = match &mut statement.left {
             ast::ForHead::VarDecl(declaration) if declaration.decls.len() == 1 => {
                 let kind = declaration.kind;
@@ -841,7 +978,10 @@ impl VisitMut for Desugar {
             let name = self.named(init, &mut steps);
             self.expand(&item.name, ident(&name), &mut steps);
             for (target, value) in steps {
+                let (target, records) = target.records();
+                let value = closing(value, &records);
                 let pattern = match target {
+                    Target::Closing(..) => unreachable!("taken off above"),
                     Target::Name(name) => ast::Pat::Ident(name.into()),
                     Target::Temp(name) => binding(&name),
                     Target::Member(member) => {
@@ -903,7 +1043,12 @@ impl VisitMut for Desugar {
         self.expand(&pattern, ident(&name), &mut steps);
         let mut exprs = Vec::new();
         for (target, value) in steps {
+            let (target, records) = target.records();
+            // Finding a property, and writing it, can fail as well.
+            let writes = matches!(target, Target::Member(_) | Target::Super(_));
+            let value = if writes { value } else { closing(value, &records) };
             let left = match target {
+                Target::Closing(..) => unreachable!("taken off above"),
                 Target::Name(name) => {
                     ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(name.into()))
                 }
@@ -922,12 +1067,13 @@ impl VisitMut for Desugar {
                     ))
                 }
             };
-            exprs.push(Box::new(ast::Expr::Assign(ast::AssignExpr {
+            let written = Box::new(ast::Expr::Assign(ast::AssignExpr {
                 span,
                 op: ast::AssignOp::Assign,
                 left,
                 right: value,
-            })));
+            }));
+            exprs.push(if writes { closing(written, &records) } else { written });
         }
         exprs.push(ident(&name));
         *expression = ast::Expr::Paren(ast::ParenExpr {
@@ -937,10 +1083,18 @@ impl VisitMut for Desugar {
     }
 }
 
-/// Whether an array pattern binds step by step (see `expand_stepwise`): it has a
-/// default, and its source may be something other than an array.
+/// Whether an array pattern binds step by step (see `expand_stepwise`): more than names are
+/// in it, and its source may be something other than an array.
 fn stepwise(array: &ast::ArrayPat, src: &ast::Expr) -> bool {
-    let defaults = array.elems.iter().any(|element| matches!(element, Some(ast::Pat::Assign(_))));
+    let name = |target: &ast::Pat| match target {
+        ast::Pat::Ident(_) => true,
+        ast::Pat::Expr(target) => matches!(&**target, ast::Expr::Ident(_)),
+        _ => false,
+    };
+    let more = array.elems.iter().flatten().any(|element| match element {
+        ast::Pat::Rest(rest) => !name(&rest.arg),
+        other => !name(other),
+    });
     let known_array = match src {
         ast::Expr::Array(_) => true,
         // Same as `iterable_taking`: only the rewritten rest array is known. `arguments`
@@ -948,7 +1102,7 @@ fn stepwise(array: &ast::ArrayPat, src: &ast::Expr) -> bool {
         ast::Expr::Ident(name) => name.sym.starts_with("%params"),
         _ => false,
     };
-    defaults && !known_array
+    more && !known_array
 }
 
 /// `test ? cons : alt`.
@@ -980,15 +1134,37 @@ pub(crate) fn number(value: f64) -> Box<ast::Expr> {
     })))
 }
 
-/// The property name a number key denotes, for excluding it from an object rest.
-/// Whether any of `params` is a destructuring pattern (with or without a default).
+/// Whether any of `params` is a destructuring pattern (with or without a default), or is named in
+/// a default up to its own: that one may not read it yet, and a function in it reads it later.
 fn has_patterns<'p>(mut params: impl Iterator<Item = &'p ast::Pat>) -> bool {
+    let mut defaulted: Vec<&ast::Expr> = Vec::new();
     params.any(|param| match param {
         ast::Pat::Array(_) | ast::Pat::Object(_) => true,
-        ast::Pat::Assign(assign) => !matches!(&*assign.left, ast::Pat::Ident(_)),
-        ast::Pat::Rest(rest) => !matches!(&*rest.arg, ast::Pat::Ident(_)),
+        ast::Pat::Assign(assign) => {
+            defaulted.push(&assign.right);
+            !matches!(&*assign.left, ast::Pat::Ident(name) if !defaulted.iter().any(|default| mentions(*default, &name.id.sym)))
+        }
+        // The count of the arguments is there before any default runs.
+        ast::Pat::Rest(rest) => !matches!(&*rest.arg, ast::Pat::Ident(name) if &*name.id.sym == COUNT || !defaulted.iter().any(|default| mentions(*default, &name.id.sym))),
+        ast::Pat::Ident(name) => defaulted.iter().any(|default| mentions(*default, &name.id.sym)),
         _ => false,
     })
+}
+
+/// What looks for a name, and whether it is there.
+struct Finder<'n>(&'n str, bool);
+
+/// Whether `code` has `name` as a name, in a function in it too.
+fn mentions(code: &impl for<'n> VisitWith<Finder<'n>>, name: &str) -> bool {
+    let mut finder = Finder(name, false);
+    code.visit_with(&mut finder);
+    finder.1
+}
+
+impl Visit for Finder<'_> {
+    fn visit_ident(&mut self, ident: &ast::Ident) {
+        self.1 |= &*ident.sym == self.0;
+    }
 }
 
 /// `...name` and `let [params...] = name;`: a parameter list bound from one rest array.
@@ -1225,6 +1401,7 @@ impl Visit for ArgumentsFinder {
     fn visit_constructor(&mut self, _: &ast::Constructor) {}
 }
 
+/// The property name a number key denotes, for excluding it from an object rest.
 fn number_key(value: f64) -> String {
     if value.fract() == 0.0 && value.abs() < 1e21 {
         format!("{value:.0}")
@@ -1449,6 +1626,12 @@ pub(crate) fn declare_temps(kind: ast::VarDeclKind, temps: Vec<String>) -> ast::
     )
 }
 
+/// Whether `statement` is what [var_temps] writes.
+fn is_temps(statement: &ast::Stmt) -> bool {
+    matches!(statement, ast::Stmt::Decl(ast::Decl::Var(made)) if made.kind == ast::VarDeclKind::Var
+        && made.decls.iter().all(|item| item.init.is_none() && matches!(&item.name, ast::Pat::Ident(name) if name.sym.starts_with('%'))))
+}
+
 /// An arrow's body as a block, converting `=> e` to `=> { return e; }`.
 pub(crate) fn block_body(arrow: &mut ast::ArrowExpr) -> &mut Vec<ast::Stmt> {
     if let ast::ArrowFunctionBody::Expr(expr) = &mut *arrow.body {
@@ -1505,6 +1688,8 @@ impl Desugar {
             && params.iter().all(simple)
             && params.iter().all(|param| ArgumentsUse::of(&**param) == ArgumentsUse::Length)
             && ArgumentsUse::of(body) == ArgumentsUse::Length
+            // Those are all bound from one array, which has the length.
+            && !has_patterns(params.iter().map(|param| &**param))
             && !crate::eval::binds_inside(&params.iter().map(|param| &**param).collect::<Vec<_>>(), &body.stmts);
         if !only_length {
             return None;
@@ -1994,6 +2179,15 @@ impl VisitMut for AliasParams<'_> {
     fn visit_mut_for_of_stmt(&mut self, statement: &mut ast::ForOfStmt) {
         let names = lexical_head(&statement.left);
         self.scoped(names, |this| statement.visit_mut_children_with(this));
+    }
+}
+
+/// `value`, in which reading one of `names` throws: they have no value yet.
+pub(crate) fn without(value: &mut Box<ast::Expr>, mut names: Vec<String>) {
+    names.retain(|name| mentions(&**value, name));
+    if !names.is_empty() {
+        let plain = std::mem::replace(value, ident("%unused"));
+        *value = call("%unread", std::iter::once(plain).chain(names.iter().map(|name| ident(name))));
     }
 }
 

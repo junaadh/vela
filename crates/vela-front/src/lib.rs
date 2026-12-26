@@ -1,5 +1,6 @@
 //! SWC parsing and lowering for the Vela prototype.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::ops::Range;
@@ -968,6 +969,7 @@ impl Sources {
                 use swc_ecma_transforms_base::helpers::{HELPERS, Helpers, inject_helpers};
                 let mut program = ast::Program::Module(module);
                 let helpers = Helpers::new(false);
+                program.visit_mut_with(&mut with::Used);
                 HELPERS.set(&helpers, || {
                     swc_ecma_transforms_proposal::explicit_resource_management::explicit_resource_management()
                         .process(&mut program);
@@ -2029,6 +2031,7 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%pattern_step", "patternStep"),
     ("%pattern_rest", "patternRest"),
     ("%pattern_close", "patternClose"),
+    ("%pattern_fail", "patternFail"),
     ("%new_async_generator", "newAsyncGenerator"),
     ("%agen_yield", "asyncGeneratorYield"),
     ("%agen_complete", "asyncGeneratorComplete"),
@@ -2200,6 +2203,20 @@ fn vela_number_name(value: f64) -> String {
     } else {
         value.to_string()
     }
+}
+
+/// A template's text with each line's end a line feed, as JavaScript reads it.
+fn line_feeds(raw: &str) -> Cow<'_, str> {
+    if raw.contains('\r') { raw.replace("\r\n", "\n").replace('\r', "\n").into() } else { raw.into() }
+}
+
+/// What part `element` of a template literal says; `None` with an escape that says nothing.
+fn template_text(element: &ast::TplElement) -> Option<Vec<u16>> {
+    // The parser takes `\8` for an 8.
+    if modules::legacy_escape(&element.raw) {
+        return None;
+    }
+    Some(element.cooked.as_ref()?.to_ill_formed_utf16().collect())
 }
 
 /// An anonymous function or class, which takes its name from where it is put.
@@ -7644,6 +7661,9 @@ enum Close {
     /// `for await`: the iterator in this local, through `AsyncIteratorClose`, which awaits.
     /// The region is also a VM handler, whose throws close the iterator too.
     Async(u32),
+    /// A step of an array pattern: the iterator of the record in this local, if it has one.
+    /// The region is also a VM handler.
+    Pattern(u32),
 }
 
 #[derive(Clone)]
@@ -9193,6 +9213,15 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// A function or class without a name takes that of the variable it is assigned to.
+    fn name_assigned(&mut self, assignment: &ast::AssignExpr) {
+        if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(name)) = &assignment.left
+            && !name.id.sym.starts_with('%')
+        {
+            self.hint_name(&name.id.sym, &assignment.right);
+        }
+    }
+
     fn statement_at(&mut self, statement: &ast::Stmt) -> Result<()> {
         match statement {
             ast::Stmt::Empty(_) => {}
@@ -9978,6 +10007,11 @@ impl<'a> Builder<'a> {
             let mut region = self.tries.pop().expect("a region above keep");
             match region.close {
                 Some(Close::Sync(heads)) => self.close_iterator(heads),
+                Some(Close::Pattern(record)) => {
+                    self.emit(Op::TryExit(1));
+                    self.live.clear();
+                    self.close_pattern("%pattern_close", record);
+                }
                 Some(Close::Async(iterator)) => {
                     self.emit(Op::TryExit(1));
                     result = self.async_close(iterator);
@@ -10034,6 +10068,37 @@ impl<'a> Builder<'a> {
             (Exit::Return(_), None) => unreachable!("a return has a value"),
         }
         Ok(())
+    }
+
+    /// Has the prelude's `how` close the iterator of the pattern record in local `record`.
+    fn close_pattern(&mut self, how: &str, record: u32) {
+        let callee = self.read_hidden(how);
+        let record = self.emit(Op::LocalGet(record));
+        self.emit(Op::CallValue { callee, args: vec![record] });
+    }
+
+    /// `value`, a step of the array pattern whose record is `record` (see [crate::desugar]): a
+    /// throw out of it, or a `return` where it yields, closes the iterator.
+    fn closing(&mut self, record: &ast::Expr, value: &ast::Expr) -> Result<ExprValue> {
+        let kept = self.live.len();
+        let record = self.expr(record)?.reg;
+        let record = self.hidden_local(record);
+        let (handler, join) = (self.block(), self.block());
+        self.emit(Op::TryEnter(handler, true));
+        self.tries.push(TryRegion { finally: None, close: Some(Close::Pattern(record)) });
+        let value = self.expr(value);
+        self.tries.pop();
+        let value = value?;
+        self.emit(Op::TryExit(1));
+        let arm = self.arm_end(kept, value, join);
+        let thrown = self.reg();
+        self.open_with(handler, vec![(thrown, Type::Value)]);
+        self.live.clear();
+        let thrown = self.hidden_local(thrown);
+        self.close_pattern("%pattern_fail", record);
+        let thrown = self.emit(Op::LocalGet(thrown));
+        self.seal(Terminator::Throw(thrown));
+        Ok(self.join(join, &[arm]))
     }
 
     /// Closes a `for...of` loop's iterator, unless it loops over an array. A plain `Set`
@@ -11174,6 +11239,7 @@ impl<'a> Builder<'a> {
         let current = self.load(&place)?;
         self.short_circuit(op, current, |this| {
             this.inferred_name = next_inferred;
+            this.name_assigned(assignment);
             let value = this.expr(&assignment.right)?;
             Ok(this.assign(&place, value))
         })
@@ -11331,15 +11397,15 @@ impl<'a> Builder<'a> {
                 (callee, self.value(Op::Undefined, Type::Value).reg)
             }
         };
-        let site = format!("{}:{}:{}", self.context.source.name, self.context.source.mark, tagged.span.lo.0.saturating_sub(self.context.source.file.start.0));
+        let site = format!("{}:{}:{}", self.context.source.name, self.context.source.mark, tagged.tpl.span.lo.0.saturating_sub(self.context.source.file.start.0));
         let mut args = vec![self.value(Op::ConstString(units(&site)), Type::String).reg];
         for element in &tagged.tpl.quasis {
-            let cooked = match &element.cooked {
-                Some(cooked) => self.value(Op::ConstString(cooked.to_ill_formed_utf16().collect()), Type::String).reg,
+            let cooked = match template_text(element) {
+                Some(cooked) => self.value(Op::ConstString(cooked), Type::String).reg,
                 None => self.value(Op::Undefined, Type::Value).reg,
             };
             args.push(cooked);
-            let raw = self.value(Op::ConstString(units(&element.raw)), Type::String).reg;
+            let raw = self.value(Op::ConstString(units(&line_feeds(&element.raw))), Type::String).reg;
             args.push(raw);
         }
         let helper = self.read_hidden("%template_object");
@@ -11360,11 +11426,7 @@ impl<'a> Builder<'a> {
     /// concatenated left to right.
     fn template(&mut self, template: &ast::Tpl) -> Result<ExprValue> {
         let text = |this: &Self, element: &ast::TplElement| -> Result<Vec<u16>> {
-            let cooked = element
-                .cooked
-                .as_ref()
-                .ok_or_else(|| this.error(element, "invalid escape in a template literal"))?;
-            Ok(cooked.to_ill_formed_utf16().collect())
+            template_text(element).ok_or_else(|| this.error(element, "invalid escape in a template literal"))
         };
         let first = text(self, &template.quasis[0])?;
         let mut parts = Vec::with_capacity(template.exprs.len() * 2 + 1);
@@ -12734,15 +12796,6 @@ impl<'a> Builder<'a> {
                 private_names.push((name.to_string(), owner));
             }
         }
-        for (name, owner) in &private_names {
-            let description = self.emit(Op::ConstString(units(&format!("#{name}{owner}"))));
-            let symbol = self.emit(Op::Native {
-                name: "newPrivateSymbol".into(),
-                args: vec![description],
-            });
-            let slot = self.hidden_binding(&format!("%#{name}"));
-            self.emit(Op::LocalInit(slot, symbol));
-        }
         let derived = class.super_class.is_some();
         let instance_home = class_instance_home(self.context.names, class);
         let static_home = class_static_home(self.context.names, class);
@@ -12772,6 +12825,16 @@ impl<'a> Builder<'a> {
             }
             None => self.emit(Op::NewObject),
         };
+        // What the class extends does not see them.
+        for (name, owner) in &private_names {
+            let description = self.emit(Op::ConstString(units(&format!("#{name}{owner}"))));
+            let symbol = self.emit(Op::Native {
+                name: "newPrivateSymbol".into(),
+                args: vec![description],
+            });
+            let slot = self.hidden_binding(&format!("%#{name}"));
+            self.emit(Op::LocalInit(slot, symbol));
+        }
         // Live: a computed member key may branch before the last method that uses it.
         self.live.push((prototype, Type::Value));
         // The bindings the constructor reads, declared before it is made: computed field
@@ -13554,6 +13617,27 @@ impl<'a> Builder<'a> {
                 }
                 self.expr(&value.expr)
             }
+            "%closing" => {
+                let [record, value] = args else {
+                    return Err(self.error(name, "%closing needs a record and a value"));
+                };
+                self.closing(&record.expr, &value.expr)
+            }
+            // The first, where the other names are declared and have no value yet.
+            "%unread" => {
+                let [value, names @ ..] = args else {
+                    return Err(self.error(name, "%unread needs a value"));
+                };
+                self.scopes.push(Scope::default());
+                for name in names {
+                    if let ast::Expr::Ident(name) = &*name.expr {
+                        self.declare(name, None, false)?;
+                    }
+                }
+                let value = self.expr(&value.expr);
+                self.scopes.pop();
+                value
+            }
             "%property_key" => {
                 let key = self.property_key(&args[0].expr)?;
                 Ok(ExprValue { reg: key, ty: Type::Value })
@@ -13901,8 +13985,23 @@ impl<'a> Builder<'a> {
                 base => break base,
             }
         };
-        // `o.m?.()` calls with `this` = `o`: start the chain at `o`.
-        let base = match (base, links.last()) {
+        // `o.m?.()` calls with `this` = `o`: start the chain at `o`. So does `(o.m)?.()`.
+        let called = matches!(links.last(), Some((_, Link::Call(..))));
+        if called
+            && let Some((method, this)) = self.grouped_chain(base.unwrap_parens())?
+        {
+            links.reverse();
+            return self.chain_links(ExprValue { reg: method, ty: Type::Value }, Some(this), &links, nullish);
+        }
+        if called
+            && let ast::Expr::SuperProp(member) = base.unwrap_parens()
+        {
+            links.reverse();
+            let method = self.super_get(member)?;
+            let this = self.this_value();
+            return self.chain_links(ExprValue { reg: method, ty: Type::Value }, Some(this), &links, nullish);
+        }
+        let base = match (if called { base.unwrap_parens() } else { base }, links.last()) {
             (ast::Expr::Member(member), Some((_, Link::Call(..)))) => {
                 links.push((false, Link::Member(&member.prop)));
                 &*member.obj
@@ -14020,6 +14119,14 @@ impl<'a> Builder<'a> {
                 // The prelude's own binding is fixed; the global object's property is not.
                 Some(binding) if !binding.mutable && !(binding.global && self.live_global(name.sym.as_str())) => {
                     if binding.kind != Declared::OwnName || !self.meta.sloppy {
+                        // One that has no value yet fails as a read of it does.
+                        if binding.kind != Declared::OwnName {
+                            let live = self.live.len();
+                            if let Ok(value) = self.load(place) {
+                                self.emit(Op::Truthy(value.reg));
+                            }
+                            self.live.truncate(live);
+                        }
                         self.fail_at_runtime("assignConst", &name.sym);
                     }
                     value
@@ -14124,16 +14231,17 @@ impl<'a> Builder<'a> {
                     };
                     match name {
                         // `__proto__: value` sets the prototype to an object or null and
-                        // ignores anything else, as the `__proto__` setter does.
+                        // ignores anything else, without the `__proto__` setter.
                         Some(name) => {
-                            if anonymous_function(&property.value) {
+                            let proto = is_proto_key(&property.key);
+                            if !proto && anonymous_function(&property.value) {
                                 self.name_next(Some(String::from_utf16_lossy(&name)));
                             }
                             let value = self.expr(&property.value)?;
-                            // `__proto__: value` invokes the prototype setter. Any other
-                            // name is an own data property, even if the prototype has a getter.
-                            if name == "__proto__".encode_utf16().collect::<Vec<_>>() {
-                                self.emit(Op::SetProp(object.reg, name, value.reg));
+                            // Any other name is an own data property, even if the prototype
+                            // has a getter.
+                            if proto {
+                                self.emit(Op::Native { name: "literalPrototype".into(), args: vec![object.reg, value.reg] });
                             } else {
                                 self.define_with(object.reg, Key::Name(name), value.reg, 7);
                             }
@@ -14419,6 +14527,7 @@ impl<'a> Builder<'a> {
                 if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) = &assignment.left {
                     self.inferred_name = self.member_inferred(inferred, member);
                 }
+                self.name_assigned(assignment);
                 let value = self.expr(&assignment.right)?;
                 self.loc = self.context.source.position(expression).unwrap_or(self.loc);
                 return Ok(self.assign(&place, value));
