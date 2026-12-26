@@ -2026,7 +2026,7 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%yield_iterator", "yieldIterator"),
     ("%close_iterator", "closeIterator"),
     ("%close_iterator_throwing", "closeIteratorThrowing"),
-    ("%close_plain_set", "closePlainSet"),
+    ("%close_walked", "closeWalked"),
     ("%pattern_iterator", "patternIterator"),
     ("%pattern_step", "patternStep"),
     ("%pattern_rest", "patternRest"),
@@ -7634,21 +7634,24 @@ struct Builder<'a> {
     counting: bool,
 }
 
-/// Locals a `for...of` keeps for the array, plain-`Set` and iterator paths.
+/// Locals a `for...of` keeps for the array, walking and iterator paths.
 #[derive(Clone, Copy)]
 struct ForOfHeads {
     /// Typed boolean: the array path.
     is_array: u32,
-    /// Typed boolean: the plain-`Set` path, which walks the store.
-    is_set: u32,
+    /// Typed boolean: the walking path, over the store of a plain `Set` or `Map`.
+    walks: u32,
     /// The iterator, when the loop takes the iterator path,
     iterator: u32,
     /// and its `next`, read once.
     next: u32,
-    /// The `Set`'s store, when the loop takes the plain-`Set` path.
+    /// The `Set`'s store, when the loop takes the walking path.
     store: u32,
-    /// The next store position to visit, on the plain-`Set` path.
+    /// The next store position to visit, on the walking path.
     at: u32,
+    /// A `Map`'s `[key, value]`, one for all passes, when an array pattern takes it apart
+    /// at once and nothing else sees it.
+    pair: Option<u32>,
 }
 
 /// How leaving a loop's region closes its iterator.
@@ -10101,7 +10104,7 @@ impl<'a> Builder<'a> {
         Ok(self.join(join, &[arm]))
     }
 
-    /// Closes a `for...of` loop's iterator, unless it loops over an array. A plain `Set`
+    /// Closes a `for...of` loop's iterator, unless it loops over an array. A plain `Set` or `Map`
     /// rebuilds an iterator so a `return` added during the body still runs.
     fn close_iterator(&mut self, heads: ForOfHeads) {
         self.live.clear();
@@ -10114,10 +10117,10 @@ impl<'a> Builder<'a> {
         self.emit(Op::TryExit(1));
         let set_close = self.block();
         let iterator_close = self.block();
-        let set = self.emit(Op::TypedGet(heads.is_set, Type::Boolean));
+        let set = self.emit(Op::TypedGet(heads.walks, Type::Boolean));
         self.branch(set, set_close, iterator_close);
         self.open(set_close);
-        self.close_plain_set(heads, false);
+        self.close_walked(heads, false);
         self.jump_if_reachable(after);
         self.open(iterator_close);
         let helper = self.read_hidden("%close_iterator");
@@ -10132,10 +10135,10 @@ impl<'a> Builder<'a> {
 
     /// Hands a real `SetIterator`, positioned after the current element, to
     /// `closeIterator` or `closeIteratorThrowing`.
-    fn close_plain_set(&mut self, heads: ForOfHeads, throwing: bool) {
-        let helper = self.read_hidden("%close_plain_set");
+    fn close_walked(&mut self, heads: ForOfHeads, throwing: bool) {
+        let helper = self.read_hidden("%close_walked");
         let store = self.emit(Op::LocalGet(heads.store));
-        let at = self.emit(Op::TypedGet(heads.at, Type::Number));
+        let at = self.emit(Op::LocalGet(heads.at));
         let flag = self.emit(Op::ConstBoolean(throwing));
         self.emit(Op::CallValue {
             callee: helper,
@@ -10143,8 +10146,8 @@ impl<'a> Builder<'a> {
         });
     }
 
-    /// Releases the pin a plain-`Set` `for...of` took on `store`.
-    fn unpin_set(&mut self, store: u32) {
+    /// Releases the pin a walking `for...of` took on `store`.
+    fn unpin_walked(&mut self, store: u32) {
         let target = self.emit(Op::LocalGet(store));
         let delta = self.emit(Op::ConstNumber(-1.0));
         self.emit(Op::Native {
@@ -10548,12 +10551,18 @@ impl<'a> Builder<'a> {
             }
         };
         let iterable = self.hidden_local(iterable);
-        // Outside the prelude, anything but an array or a plain `Set` goes through the
+        // Outside the prelude, anything but an array or a plain `Set` or `Map` goes through the
         // iterator protocol (`getIterator`, then `next()` until `done`), with one copy of
-        // the body: the header picks the array, plain-`Set` or iterator path each time.
+        // the body: the header picks the array, walking or iterator path each time.
         let outer = self.loc;
         self.loc = self.context.source.position(&statement.right).unwrap_or(outer);
-        let protocol = (!self.context.prelude && each_in.is_none()).then(|| self.iterator_setup(iterable));
+        let protocol = (!self.context.prelude && each_in.is_none()).then(|| {
+            let pair = match &statement.left {
+                ast::ForHead::VarDecl(declaration) => declaration.decls.first().and_then(|item| item.name.as_ident()),
+                _ => None,
+            };
+            self.iterator_setup(iterable, pair.is_some_and(|name| name.id.sym.starts_with(crate::desugar::PAIR)))
+        });
         self.loc = outer;
         // The index is always a number: a typed local, so the loop test and increment
         // are numeric instructions in both copies.
@@ -10577,25 +10586,27 @@ impl<'a> Builder<'a> {
         let body = self.block();
         let next = self.block();
         let exit = self.block();
-        // A throw out of the body on the iterator or plain-`Set` path closes the iterator:
+        // A throw out of the body on the iterator or walking path closes the iterator:
         // those paths enter a `try` region before each pass (arrays need none, and skip it).
         let handler = protocol.map(|_| self.block());
         self.jump_if_reachable(header);
         self.open(header);
         let mut array_pass = header;
+        let mut other_pass = header;
         let element = match protocol {
             None => None,
             Some(heads) => {
                 let array_head = self.block();
                 array_pass = array_head;
                 let other_head = self.block();
+                other_pass = other_head;
                 let iterator_head = self.block();
-                let set_head = self.block();
+                let walk_head = self.block();
                 let flag = self.emit(Op::TypedGet(heads.is_array, Type::Boolean));
                 self.branch(flag, array_head, other_head);
                 self.open(other_head);
-                let set = self.emit(Op::TypedGet(heads.is_set, Type::Boolean));
-                self.branch(set, set_head, iterator_head);
+                let set = self.emit(Op::TypedGet(heads.walks, Type::Boolean));
+                self.branch(set, walk_head, iterator_head);
                 // `const r = iterator.next(); if (r.done) break; element = r.value`
                 self.open(iterator_head);
                 let outer = self.loc;
@@ -10628,34 +10639,32 @@ impl<'a> Builder<'a> {
                     args: vec![value],
                 }));
                 // Walk the store: the next live entry, without an iterator result.
-                self.open(set_head);
+                self.open(walk_head);
                 let store = self.emit(Op::LocalGet(heads.store));
-                let from = self.emit(Op::TypedGet(heads.at, Type::Number));
-                let at = self.emit(Op::Native {
-                    name: "collectionNext".into(),
-                    args: vec![store, from],
-                });
-                let zero = self.emit(Op::ConstNumber(0.0));
-                let more = self.emit(Op::JsGreaterEq(at, zero));
-                let set_read = self.block();
-                let set_done = self.block();
+                let from = self.emit(Op::LocalGet(heads.at));
+                let at = self.emit(Op::Native { name: "walkNext".into(), args: vec![store, from] });
+                let undefined = self.emit(Op::Undefined);
+                let ended = self.emit(Op::StrictEq(at, undefined));
+                let walk_read = self.block();
+                let walk_done = self.block();
                 self.seal(Terminator::Branch {
-                    condition: more,
-                    on_true: Target { block: set_read, args: vec![at] },
-                    on_false: Target { block: set_done, args: Vec::new() },
+                    condition: ended,
+                    on_true: Target { block: walk_done, args: Vec::new() },
+                    on_false: Target { block: walk_read, args: vec![at] },
                 });
-                self.open(set_done);
-                self.unpin_set(heads.store);
+                self.open(walk_done);
+                self.unpin_walked(heads.store);
                 self.jump_if_reachable(exit);
-                self.open_with(set_read, vec![(at, Type::Value)]);
+                self.open_with(walk_read, vec![(at, Type::Value)]);
                 self.live.clear();
-                let at_num = self.emit(Op::JsUnary(UnaryOp::ToNumber, at));
-                let one = self.emit(Op::ConstNumber(1.0));
-                let next_at = self.emit(Op::NumberAdd(at_num, one));
-                self.emit(Op::TypedSet(heads.at, next_at));
+                self.emit(Op::LocalSet(heads.at, at));
                 let store = self.emit(Op::LocalGet(heads.store));
-                let value = self.emit(Op::GetIndex(store, at));
-                self.emit(Op::TryEnter(handler.expect("the set path has a handler"), true));
+                let mut args = vec![store, at];
+                if let Some(pair) = heads.pair {
+                    args.push(self.emit(Op::LocalGet(pair)));
+                }
+                let value = self.emit(Op::Native { name: "walkedItem".into(), args });
+                self.emit(Op::TryEnter(handler.expect("the walking path has a handler"), true));
                 self.seal(Terminator::Jump(Target {
                     block: body,
                     args: vec![value],
@@ -10733,7 +10742,7 @@ impl<'a> Builder<'a> {
         result?;
         self.jump_if_reachable(next);
         self.open(next);
-        // The end of a pass, and `continue`: the iterator and plain-`Set` paths' region
+        // The end of a pass, and `continue`: the iterator and walking paths' region
         // ends here.
         if let Some(heads) = protocol {
             let leave = self.block();
@@ -10747,9 +10756,9 @@ impl<'a> Builder<'a> {
             let i = self.emit(Op::NumberAdd(i, one));
             self.emit(Op::TypedSet(index, i));
         }
-        self.jump_if_reachable(header);
+        self.jump_if_reachable(other_pass);
         // A throw out of the body (or its binding): the iterator closes, whatever its
-        // `return` does ignored, and the throw goes on (IteratorClose). A plain `Set`
+        // `return` does ignored, and the throw goes on (IteratorClose). A plain `Set` or `Map`
         // rebuilds an iterator for that close.
         if let (Some(handler), Some(heads)) = (handler, protocol) {
             let thrown = self.reg();
@@ -10758,10 +10767,10 @@ impl<'a> Builder<'a> {
             let thrown = self.hidden_local(thrown);
             let set_close = self.block();
             let iterator_close = self.block();
-            let set = self.emit(Op::TypedGet(heads.is_set, Type::Boolean));
+            let set = self.emit(Op::TypedGet(heads.walks, Type::Boolean));
             self.branch(set, set_close, iterator_close);
             self.open(set_close);
-            self.close_plain_set(heads, true);
+            self.close_walked(heads, true);
             let thrown_set = self.emit(Op::LocalGet(thrown));
             self.seal(Terminator::Throw(thrown_set));
             self.open(iterator_close);
@@ -10781,9 +10790,9 @@ impl<'a> Builder<'a> {
     }
 
     /// Before a `for...of` over the value in local `iterable`: whether it is an array or
-    /// a plain `Set`, and its iterator when it is neither (else `undefined`). A plain
+    /// a plain `Set` or `Map`, and its iterator when it is neither (else `undefined`). A plain
     /// `Set` pins its store here.
-    fn iterator_setup(&mut self, iterable: u32) -> ForOfHeads {
+    fn iterator_setup(&mut self, iterable: u32, takes_apart: bool) -> ForOfHeads {
         let target = self.emit(Op::LocalGet(iterable));
         let array = self.emit(Op::Native {
             name: self.context.index_check().into(),
@@ -10802,24 +10811,25 @@ impl<'a> Builder<'a> {
         self.open(set_check);
         // Only here: a loop over an array asks for none of these.
         let no = self.emit(Op::ConstBoolean(false));
-        let is_set = self.locals;
+        let walks = self.locals;
         self.locals += 1;
-        self.emit(Op::LocalDeclare(is_set));
-        self.emit(Op::TypedSet(is_set, no));
+        self.emit(Op::LocalDeclare(walks));
+        self.emit(Op::TypedSet(walks, no));
         let undefined = self.emit(Op::Undefined);
         let iterator = self.hidden_local(undefined);
         let undefined = self.emit(Op::Undefined);
         let next = self.hidden_local(undefined);
         let undefined = self.emit(Op::Undefined);
         let store = self.hidden_local(undefined);
+        let pair = takes_apart.then(|| {
+            let undefined = self.emit(Op::Undefined);
+            self.hidden_local(undefined)
+        });
         let zero = self.emit(Op::ConstNumber(0.0));
-        let at = self.locals;
-        self.locals += 1;
-        self.emit(Op::LocalDeclare(at));
-        self.emit(Op::TypedSet(at, zero));
+        let at = self.hidden_local(zero);
         let target = self.emit(Op::LocalGet(iterable));
         let walked = self.emit(Op::Native {
-            name: "plainSetStore".into(),
+            name: "walkedStore".into(),
             args: vec![target],
         });
         let undefined = self.emit(Op::Undefined);
@@ -10832,8 +10842,12 @@ impl<'a> Builder<'a> {
         self.open_with(set_start, vec![(walked, Type::Value)]);
         self.live.clear();
         let yes = self.emit(Op::ConstBoolean(true));
-        self.emit(Op::TypedSet(is_set, yes));
+        self.emit(Op::TypedSet(walks, yes));
         self.emit(Op::LocalSet(store, walked));
+        if let Some(pair) = pair {
+            let made = self.emit(Op::Native { name: "walkedPair".into(), args: vec![walked] });
+            self.emit(Op::LocalSet(pair, made));
+        }
         let pin = self.emit(Op::ConstNumber(1.0));
         self.emit(Op::Native {
             name: "collectionPin".into(),
@@ -10856,11 +10870,12 @@ impl<'a> Builder<'a> {
         self.open(start);
         ForOfHeads {
             is_array,
-            is_set,
+            walks,
             iterator,
             next,
             store,
             at,
+            pair,
         }
     }
 

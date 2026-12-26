@@ -2970,6 +2970,37 @@ handler! {
 
 handler! {
     #[inline(never)]
+    fn op_array_is_slow(code, pc, cx) {
+        decode!(Insn::ArrayIs { dst, args });
+        check!(dst);
+        let ops = &cx.program.operands[args as usize..];
+        let (native, target) = (ops[0], r!(ops[2]));
+        match crate::native::call(cx.vm, cx.program, native, &[target]) {
+            Ok(value) => w!(dst, value),
+            Err(error) => accessor_or_fail!(error, u32::from(dst)),
+        }
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    /// A `Map`'s entry in an array of its own.
+    #[inline(never)]
+    fn op_walk_item_slow(code, pc, cx) {
+        decode!(Insn::WalkItem { dst, args });
+        check!(dst);
+        let ops = &cx.program.operands[args as usize..];
+        match cx.vm.heap.walked_entry(r!(ops[0]), r!(ops[1])) {
+            Ok(entry) => w!(dst, entry),
+            Err(error) => fail!(error),
+        }
+        safepoint!();
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    #[inline(never)]
     fn op_for_in_still_slow(code, pc, cx) {
         decode!(Insn::ForInStill { dst, args });
         check!(dst);
@@ -3744,6 +3775,27 @@ handlers! {
         next!(pc + 1)
     }
 
+    WalkNext { dst, store, at } => fn op_walk_next(code, pc, cx) {
+        check!(dst, store, at);
+        match cx.vm.heap.walk_next(r!(store), r!(at)) {
+            Ok(next) => w!(dst, next),
+            Err(error) => fail!(error),
+        }
+        next!(pc + 1)
+    }
+
+    WalkItem { dst, args } => fn op_walk_item(code, pc, cx) {
+        check!(dst);
+        let Some(&[store, next, pair]) = cx.program.operands.get(args as usize..args as usize + 3) else {
+            slow!(op_walk_item_slow)
+        };
+        let Ok(Some(item)) = cx.vm.heap.walked_item(r!(store), r!(next), r!(pair)) else {
+            slow!(op_walk_item_slow)
+        };
+        w!(dst, item);
+        next!(pc + 1)
+    }
+
     HasProp { dst, key, obj } => fn op_has_prop(code, pc, cx) {
         let _ = (dst, key, obj);
         slow!(op_has_prop_slow)
@@ -3778,6 +3830,20 @@ handlers! {
     Int { dst, value } => fn op_int(code, pc, cx) {
         check!(dst);
         w!(dst, Val::int(value));
+        next!(pc + 1)
+    }
+    /// With the `GetIndex` after it. What is no array's element is left to that.
+    IntIndex { dst, value } => fn op_int_index(code, pc, cx) {
+        check!(dst);
+        let key = Val::int(value);
+        w!(dst, key);
+        if let Some(Insn::GetIndex { dst, obj, .. }) = code.get(pc + 1).map(std::cell::Cell::get)
+            && let Some(value) = cx.vm.heap.array_element(r!(obj), key)
+        {
+            check!(dst);
+            w!(dst, value);
+            next!(pc + 2)
+        }
         next!(pc + 1)
     }
     /// With the comparison and the branch after it. A branch backwards runs by itself: it
@@ -4707,25 +4773,35 @@ handlers! {
         next!(entry)
     }
 
+    /// What every spread, array pattern and `for...of` asks, of an ordinary array.
+    ArrayIs { dst, args } => fn op_array_is(code, pc, cx) {
+        check!(dst);
+        let ops = &cx.program.operands[..];
+        let at = args as usize;
+        let target = r!(ops[at + 2]);
+        let holds = cx.vm.heap.surely_spreads_plainly(target);
+        if !holds && (target.is_array() || ops[at] == crate::native::id::READS_BY_INDEX && matches!(target.unpack(), V::Str(_))) {
+            slow!(op_array_is_slow)
+        }
+        w!(dst, Val::bool(holds));
+        if let Some(Insn::Branch { cond, on_true, on_false }) = code.get(pc + 1).map(std::cell::Cell::get)
+            && cond == dst
+        {
+            let to = crate::load::target(pc + 1, if holds { on_true } else { on_false }.into());
+            if to > pc {
+                next!(to)
+            }
+        }
+        next!(pc + 1)
+    }
+
     Native { dst, args } => fn op_native(code, pc, cx) {
         check!(dst);
         let ops = &cx.program.operands[..];
         let at = args as usize;
         let len = ops[at + 1] as usize;
-        // What every spread, array pattern and `for...of` asks, of an ordinary array.
-        if matches!(ops[at], crate::native::id::ARRAY_SPREADS | crate::native::id::ARRAY_ITERATES | crate::native::id::READS_BY_INDEX) {
-            let target = r!(ops[at + 2]);
-            if cx.vm.heap.surely_spreads_plainly(target) {
-                w!(dst, Val::TRUE);
-                next!(pc + 1)
-            }
-            if !target.is_array() && (ops[at] != crate::native::id::READS_BY_INDEX || !matches!(target.unpack(), V::Str(_))) {
-                w!(dst, Val::FALSE);
-                next!(pc + 1)
-            }
-        }
         // The next thing `for...of` asks; a generator has none.
-        if ops[at] == crate::native::id::PLAIN_SET_STORE && cx.vm.heap.task_of(r!(ops[at + 2])) != crate::heap::NO_TASK {
+        if ops[at] == crate::native::id::WALKED_STORE && cx.vm.heap.task_of(r!(ops[at + 2])) != crate::heap::NO_TASK {
             w!(dst, Val::UNDEFINED);
             next!(pc + 1)
         }

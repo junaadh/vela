@@ -8897,7 +8897,7 @@ impl Vm {
                 Insn::Null { dst } => r!(dst) = Val::NULL,
                 Insn::Bool { dst, value } => r!(dst) = Val::bool(value),
                 Insn::Num { dst, value } => r!(dst) = Val::num(program.nums[value as usize]),
-                Insn::Int { dst, value } => r!(dst) = Val::int(value),
+                Insn::Int { dst, value } | Insn::IntIndex { dst, value } => r!(dst) = Val::int(value),
                 Insn::IntTest { dst, imm, .. } | Insn::IntJump { dst, imm, .. } => r!(dst) = Val::int(imm.into()),
                 Insn::Str { dst, value } => {
                     r!(dst) = program.string_constant(value).ok_or(Fault::StringRange)?;
@@ -9488,6 +9488,15 @@ impl Vm {
                     };
                     r!(dst) = Val::bool(still);
                 }
+                Insn::WalkNext { dst, store, at } => r!(dst) = self.heap.walk_next(r!(store), r!(at))?,
+                Insn::WalkItem { dst, args } => {
+                    let at = args as usize;
+                    let (store, next) = (r!(ops[at]), r!(ops[at + 1]));
+                    r!(dst) = match self.heap.walked_item(store, next, r!(ops[at + 2]))? {
+                        Some(item) => item,
+                        None => self.heap.walked_entry(store, next)?,
+                    };
+                }
                 Insn::WithHas { dst, site } => {
                     let site = self.sites[site as usize];
                     r!(dst) = Val::bool(self.heap.with_has(pool, r!(site.obj), site.atom)?);
@@ -9665,7 +9674,7 @@ impl Vm {
                     Some(value) => r!(dst) = value,
                     None => (base, top, pc) = self.enter_async_step(program, args, dst, pc, base, top, &limits)?,
                 },
-                Insn::Native { dst, args } => {
+                Insn::Native { dst, args } | Insn::ArrayIs { dst, args } => {
                     // `[native, len, slots...]`
                     let at = args as usize;
                     let len = ops[at + 1] as usize;

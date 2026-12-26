@@ -157,7 +157,7 @@ impl Line<'_> {
             // dst and a constant
             Bool { dst, value } => op("bool", format!("r{dst}, {value}")),
             Num { dst, value } => op("num", format!("r{dst}, {}", p.nums[value as usize])),
-            Int { dst, value } => op("int", format!("r{dst}, {value}")),
+            Int { dst, value } | IntIndex { dst, value } => op("int", format!("r{dst}, {value}")),
             IntTest { dst, imm, .. } | IntJump { dst, imm, .. } => op("int", format!("r{dst}, {imm}")),
             AddImm { dst, a, imm, .. } => op("add.imm", format!("r{dst}, r{a}, {imm}")),
             SubImm { dst, a, imm, .. } => op("sub.imm", format!("r{dst}, r{a}, {imm}")),
@@ -242,6 +242,11 @@ impl Line<'_> {
                 let ops = &p.operands[args as usize..];
                 op("for_in.still", format!("r{dst}, r{}, r{}, r{}", ops[0], ops[1], ops[2]))
             }
+            WalkNext { dst, store, at } => op("walk.next", format!("r{dst}, r{store}, r{at}")),
+            WalkItem { dst, args } => {
+                let ops = &p.operands[args as usize..];
+                op("walk.item", format!("r{dst}, r{}, r{}, r{}", ops[0], ops[1], ops[2]))
+            }
             WithHas { dst, site } => {
                 let site = p.sites[site as usize];
                 op("with.has", format!("r{dst}, r{}.{}", site.obj, p.atom(site.atom)))
@@ -264,7 +269,7 @@ impl Line<'_> {
                 let step = vela_ir::AsyncOp::ALL[self.program.operands[args as usize] as usize].1;
                 op("async.step", format!("r{dst}, {step}, {}", self.list(args + 1, "r")))
             }
-            Native { dst, args } => {
+            Native { dst, args } | ArrayIs { dst, args } => {
                 let name = crate::native::NATIVES
                     .get(self.program.operands[args as usize] as usize)
                     .copied()

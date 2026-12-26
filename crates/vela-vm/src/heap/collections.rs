@@ -212,6 +212,11 @@ pub(crate) enum SetOp {
     IsDisjointFrom,
 }
 
+/// The entry a `for...of` that goes on at `next` is at.
+fn walked_at(next: Val) -> u32 {
+    (next.as_num().unwrap_or(1.0) as u32).saturating_sub(1)
+}
+
 impl Heap {
     /// Runs `op` on two plain `Set` stores (`this_store`, `other_store`), returning the
     /// result store (`Ok(val)`) for set-returning ops or a boolean (`Err(bool)`) for
@@ -817,6 +822,60 @@ impl Heap {
     pub(crate) fn collection_next(&self, store: Val, from: Val) -> Result<f64, RunError> {
         let (index, record) = self.store(store)?;
         Ok(self.next_live(index, self.stores.get(record).stride, from))
+    }
+
+    /// Where a `for...of` over `store`, whose next entry is at `from` or later, goes on after
+    /// it; `undefined` when there is none.
+    #[inline]
+    pub(crate) fn walk_next(&self, store: Val, from: Val) -> Result<Val, RunError> {
+        let (index, record) = self.store(store)?;
+        let at = self.next_live(index, self.stores.get(record).stride, from);
+        Ok(if at < 0.0 { Val::UNDEFINED } else { Val::num(at + 1.0) })
+    }
+
+    /// What the entry before position `next` of `store` gives a `for...of` when that takes no
+    /// new array: a `Set`'s value, or a `Map`'s `[key, value]` in `pair`, an array only a
+    /// pattern reads.
+    #[inline]
+    pub(crate) fn walked_item(&mut self, store: Val, next: Val, pair: Val) -> Result<Option<Val>, RunError> {
+        let (index, record) = self.store(store)?;
+        let stride = self.stores.get(record).stride;
+        let from = (self.array(index)?.start + walked_at(next) * stride) as usize;
+        if stride == 1 {
+            return Ok(Some(self.slots.data[from]));
+        }
+        // A program's own array iterator would get to see it.
+        if let V::Array(made) = pair.unpack()
+            && self.array_iteration_holds()
+        {
+            let to = self.array(made)?.start as usize;
+            self.slots.data.copy_within(from..from + 2, to);
+            return Ok(Some(pair));
+        }
+        Ok(None)
+    }
+
+    /// The new `[key, value]` of a `Map` where [Heap::walked_item] has none.
+    pub(crate) fn walked_entry(&mut self, store: Val, next: Val) -> Result<Val, RunError> {
+        let (index, record) = self.store(store)?;
+        self.collection_item(index, self.stores.get(record).stride, walked_at(next), 4)
+    }
+
+    /// A pair for [Heap::walked_item] to write to; `undefined` for a `Set`.
+    pub(crate) fn walked_pair(&mut self, store: Val) -> Result<Val, RunError> {
+        let (_, record) = self.store(store)?;
+        match self.stores.get(record).stride {
+            2 => self.new_array([Val::UNDEFINED; 2].into_iter()),
+            _ => Ok(Val::UNDEFINED),
+        }
+    }
+
+    /// 0 while what `store` belongs to iterates as the prelude defines it, else the stride.
+    pub(crate) fn changed_iteration(&self, store: Val) -> Result<u32, RunError> {
+        let (_, record) = self.store(store)?;
+        let stride = self.stores.get(record).stride;
+        let holds = if stride == 2 { self.map_iteration_holds() } else { self.set_iteration_holds() };
+        Ok(if holds { 0 } else { stride })
     }
 
     /// The first live entry of store `index` at or after `from`, or `-1`.

@@ -299,8 +299,11 @@ natives! {
     CURRENT_REALM = "currentRealm",
     SET_REALM = "setRealm",
     RENEW_STRUCTURE = "renewStructure",
-    PLAIN_SET_STORE = "plainSetStore",
-    SET_ITERATION_HOLDS = "setIterationHolds",
+    WALKED_STORE = "walkedStore",
+    WALK_NEXT = "walkNext",
+    WALKED_ITEM = "walkedItem",
+    WALKED_PAIR = "walkedPair",
+    CHANGED_ITERATION = "changedIteration",
     ARRAY_SPREADS = "arraySpreads",
     PLAIN_ITERABLE = "plainIterable",
     APPEND_ELEMENT = "appendElement",
@@ -811,8 +814,9 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             Ok(Val::UNDEFINED)
         }
         id::NEW_GENERATOR => heap.new_generator(pool, arg(0)),
-        // Instructions (`Insn::StepNext`, `Insn::StepResult`); by themselves nothing.
-        id::STEP_NEXT | id::STEP_RESULT => Ok(Val::UNDEFINED),
+        // Instructions (`Insn::StepNext`, `Insn::StepResult`, `Insn::WalkNext`,
+        // `Insn::WalkItem`); by themselves nothing.
+        id::STEP_NEXT | id::STEP_RESULT | id::WALK_NEXT | id::WALKED_ITEM => Ok(Val::UNDEFINED),
         // `lastResult(value)`: `{ value, done: true }`.
         id::LAST_RESULT => heap.new_iterator_result(pool, arg(0), true),
         id::DRAIN_INTO => heap.drain_into(pool, arg(0), arg(1)).map(Val::bool),
@@ -1071,10 +1075,12 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::READS_BY_INDEX => Ok(Val::bool(heap.text_reads_by_index(pool, arg(0))?)),
         // `arraySpreads(value)`: a spread may copy this array by index.
         id::ARRAY_SPREADS => Ok(Val::bool(heap.spreads_plainly(pool, arg(0))?)),
-        // `plainSetStore(value)`: the store of a `Set` whose iterator is the prelude's, or `undefined`.
-        id::PLAIN_SET_STORE => Ok(heap.plain_set_store(pool, arg(0))?.unwrap_or(Val::UNDEFINED)),
-        // `setIterationHolds()`: whether the shapes `plainSetStore` checked are unchanged, so no `return` was added.
-        id::SET_ITERATION_HOLDS => Ok(Val::bool(heap.set_iteration_holds())),
+        // `walkedStore(value)`: the store of a `Set` or `Map` whose iterator is the prelude's, or `undefined`.
+        id::WALKED_STORE => Ok(heap.walked_store(pool, arg(0))?.unwrap_or(Val::UNDEFINED)),
+        id::WALKED_PAIR => heap.walked_pair(arg(0)),
+        // `changedIteration(store)`: 0 while the shapes `walkedStore` checked are unchanged, so no
+        // `return` was added; else the store's stride.
+        id::CHANGED_ITERATION => heap.changed_iteration(arg(0)).map(Val::count),
         // `propertyKey(value)`: `value`, or the key an object converts to.
         id::PROPERTY_KEY if arg(0).converts() => Err(heap.convert_key(arg(0), false)),
         id::PROPERTY_KEY => Ok(arg(0)),

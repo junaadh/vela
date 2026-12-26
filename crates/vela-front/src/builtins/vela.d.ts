@@ -80,8 +80,9 @@ declare function __vela_native(name: "plainSpecies", value: unknown): boolean;
 declare function __vela_native(name: "arrayItself", value: unknown): value is unknown[];
 declare function __vela_native(name: "arrayIterates", value: unknown): value is unknown[];
 declare function __vela_native(name: "arraySpreads", value: unknown): value is unknown[];
-declare function __vela_native(name: "plainSetStore", value: unknown): unknown[] | undefined;
-declare function __vela_native(name: "setIterationHolds"): boolean;
+// What became of the iterator chain of the `Set` or `Map` with `store`: 0 when it is the
+// library's, else 1 for a `Set` and 2 for a `Map`.
+declare function __vela_native(name: "changedIteration", store: unknown[]): number;
 // What `value`'s built-in iterator gives, in a fresh array, or `undefined` when only the
 // iterator protocol can tell. `count` is how many to take, or omitted for the rest.
 declare function __vela_native(name: "plainIterable", value: unknown, count?: number): unknown[] | undefined;

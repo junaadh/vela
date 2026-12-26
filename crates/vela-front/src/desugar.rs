@@ -118,6 +118,14 @@ pub(crate) fn param_length<'p>(params: impl IntoIterator<Item = &'p ast::Pat>) -
 /// `arguments`: called what it stands for, which no other can be, and errors show.
 pub(crate) const COUNT: &str = "arguments.length";
 
+/// What the name of a value starts with that an array pattern, and nothing else, reads.
+pub(crate) const PAIR: &str = "%pair";
+
+/// What to call the value that `pattern` takes apart.
+fn taken_by(pattern: &ast::Pat) -> &'static str {
+    if pattern.is_array() { &PAIR[1..] } else { "p" }
+}
+
 struct Desugar {
     /// The code being rewritten is strict: its functions' `arguments` map nothing.
     strict: bool,
@@ -639,7 +647,7 @@ impl Desugar {
             }
             _ => return None,
         };
-        let name = self.fresh("p");
+        let name = self.fresh(taken_by(target));
         let span = target.span();
         let lifted = std::mem::replace(target, binding(&name));
         Some(declaration(
@@ -912,7 +920,7 @@ impl VisitMut for Desugar {
                 if matches!(&**pattern, ast::Pat::Array(_) | ast::Pat::Object(_)) =>
             {
                 // `for ([a, b] of xs)`: a fresh `const` each iteration, assigned to the pattern.
-                let name = self.fresh("p");
+                let name = self.fresh(taken_by(pattern));
                 let pattern = std::mem::replace(&mut **pattern, binding(&name));
                 let target = match pattern {
                     ast::Pat::Array(array) => ast::AssignTargetPat::Array(array),

@@ -57,6 +57,8 @@ pub(crate) enum Insn {
     Num { dst: u16, value: u32 },
     /// A number that is an `i32`, in its integer form.
     Int { dst: u16, value: i32 },
+    /// `Int` that is the key of the `GetIndex` right after it: does both for an array's element.
+    IntIndex { dst: u16, value: i32 },
     /// `Int` of `imm`, which the comparison after it compares `a` with and the `Branch`
     /// after that asks about: does all three when `a` is a number. `test`: which orders of
     /// `a` and `imm` pass (see [order]). Else just the `Int`, and those run as they are.
@@ -224,6 +226,11 @@ pub(crate) enum Insn {
     PrivateAdd { obj: u16, key: u16, src: u16 },
     /// Whether `for...in` still visits the current key. `args`: `[obj, key, deletions]`.
     ForInStill { dst: u16, args: u32 },
+    /// A `for...of` over a `Set`'s or `Map`'s store: where it goes on after the next entry
+    /// from `at`, or `undefined`.
+    WalkNext { dst: u16, store: u16, at: u16 },
+    /// What that entry gives it. `args`: `[store, next, pair]` (see `Heap::walked_item`).
+    WalkItem { dst: u16, args: u32 },
     /// The object of a call of generator function `callee`.
     NewGenerator { dst: u16, callee: u16 },
     /// Before `for...of`'s `const r = next.call(iterator); if (r.done) break; r.value`: does
@@ -272,6 +279,9 @@ pub(crate) enum Insn {
     Stack { dst: u16 },
     /// `args`: `[native, len, slots...]`, `native` indexing `native::NATIVES`.
     Native { dst: u16, args: u32 },
+    /// A `Native` that asks whether a value is read by index (`arrayIterates`, `arraySpreads`,
+    /// `readsByIndex`), with the `Branch` on it when that comes right after.
+    ArrayIs { dst: u16, args: u32 },
     /// `args`: `[step, len, slots...]`, `step` an [vela_ir::AsyncOp].
     AsyncStep { dst: u16, args: u32 },
     /// `callee`: the function `new` calls, checked first; `NO_CALLEE` for none.
@@ -318,6 +328,8 @@ impl Insn {
             Insn::GetPropGet { dst, site } | Insn::GetPropBranch { dst, site } => Insn::GetProp { dst, site },
             Insn::GetCellGet { dst, slot } | Insn::GetCellInc { dst, slot } => Insn::GetCell { dst, slot },
             Insn::GetGlobalIndex { dst, cell } | Insn::GetGlobalProp { dst, cell } => Insn::GetGlobal { dst, cell },
+            Insn::IntIndex { dst, value } => Insn::Int { dst, value },
+            Insn::ArrayIs { dst, args } => Insn::Native { dst, args },
             Insn::IntTest { dst, imm, .. } | Insn::IntJump { dst, imm, .. } => Insn::Int { dst, value: imm.into() },
             other => other,
         }
@@ -369,6 +381,7 @@ impl Insn {
             | Num { dst, .. }
             | Int { dst, .. }
             | IntTest { dst, .. }
+            | IntIndex { dst, .. }
             | IntJump { dst, .. }
             | AddImm { dst, .. }
             | UnitAt { dst, .. }
@@ -437,6 +450,8 @@ impl Insn {
             | GetIndex { dst, .. }
             | PrivateGet { dst, .. }
             | ForInStill { dst, .. }
+            | WalkNext { dst, .. }
+            | WalkItem { dst, .. }
             | NewGenerator { dst, .. }
             | LastResult { dst, .. }
             | HasProp { dst, .. }
@@ -455,6 +470,7 @@ impl Insn {
             | Resume { dst, .. }
             | Stack { dst }
             | Native { dst, .. }
+            | ArrayIs { dst, .. }
             | AsyncStep { dst, .. }
             | NewObjectProto { dst, .. }
             | MakeClass { dst, .. }
@@ -1665,7 +1681,9 @@ impl Shift {
                 | SetFree { args: at, .. }
                 | Resume { args: at, .. }
                 | Native { args: at, .. }
+                | ArrayIs { args: at, .. }
                 | ForInStill { args: at, .. }
+                | WalkItem { args: at, .. }
                 | AsyncStep { args: at, .. }
                 | CallThis { args: at, .. }
                 | CopyProps { args: at, .. }
@@ -1703,8 +1721,8 @@ impl Shift {
                 | TryExit { .. } | ArmSuper {} | Throw { .. } | NewObject { .. } | GetIndex { .. } | SetIndex { .. }
                 | PrivateGet { .. } | PrivateSet { .. } | PrivateAdd { .. } | HasProp { .. } | IterLen { .. } | ArrayNext { .. } | This { .. } | Callee { .. } | Suspend { .. } | Yield { .. }
                 | ResumeMode { .. } | Stack { .. } | NewObjectProto { .. } | MakeClass { .. }
-                | ConstructResult { .. } | InstanceOf { .. } | ArrayPush { .. } | ArrayExtend { .. } | Int { .. } | IntTest { .. } | IntJump { .. }
-                | NewGenerator { .. } | LastResult { .. } | StepNext { .. } | StepResult { .. } | AddImm { .. } | SubImm { .. } | MulImm { .. } | RemImm { .. } | StrictEqImm { .. } | UnitAt { .. } | AddLoop { .. } | IncLoop { .. } => {}
+                | ConstructResult { .. } | InstanceOf { .. } | ArrayPush { .. } | ArrayExtend { .. } | Int { .. } | IntIndex { .. } | IntTest { .. } | IntJump { .. }
+                | WalkNext { .. } | NewGenerator { .. } | LastResult { .. } | StepNext { .. } | StepResult { .. } | AddImm { .. } | SubImm { .. } | MulImm { .. } | RemImm { .. } | StrictEqImm { .. } | UnitAt { .. } | AddLoop { .. } | IncLoop { .. } => {}
             }
         }
     }
@@ -3000,6 +3018,18 @@ impl<'a> FunctionLowering<'a> {
                         self.emit(Insn::LastResult { dst, src: r(value) });
                         return Ok(());
                     }
+                    (crate::native::id::WALK_NEXT, [store, at]) => {
+                        self.emit(Insn::WalkNext { dst, store: r(store), at: r(at) });
+                        return Ok(());
+                    }
+                    (crate::native::id::WALKED_ITEM, [store, next, pair @ ..]) => {
+                        let start = self.out.operands.len() as u32;
+                        // Without a pair: the position, which is no array.
+                        let pair = pair.first().unwrap_or(next);
+                        self.out.operands.extend([store, next, pair].map(|reg| u32::from(r(reg))));
+                        self.emit(Insn::WalkItem { dst, args: start });
+                        return Ok(());
+                    }
                     (crate::native::id::FOR_IN_STILL, [object, key, deletions]) => {
                         let start = self.out.operands.len() as u32;
                         self.out.operands.extend([object, key, deletions].map(|reg| u32::from(r(reg))));
@@ -3012,7 +3042,10 @@ impl<'a> FunctionLowering<'a> {
                 let start = self.out.operands.len() as u32;
                 self.out.operands.push(native);
                 self.list(slots);
-                Insn::Native { dst, args: start }
+                match native {
+                    crate::native::id::ARRAY_SPREADS | crate::native::id::ARRAY_ITERATES | crate::native::id::READS_BY_INDEX => Insn::ArrayIs { dst, args: start },
+                    _ => Insn::Native { dst, args: start },
+                }
             }
             Op::NewInstance(callee, proto) => Insn::NewObjectProto {
                 fused: false,
@@ -3301,11 +3334,18 @@ pub(crate) mod order {
 }
 
 /// Marks each small `Int` that is only there to be compared with, right before the comparison
-/// and the jump that depends on it: `ch >= 65` is then one step.
+/// and the jump that depends on it: `ch >= 65` is then one step. So is `list[0]`.
 fn fused_tests(code: &mut [Insn], entry: usize) {
     use order::{EQUAL, GREATER, LESS};
     for at in entry..code.len().saturating_sub(1) {
         let Insn::Int { dst, value } = code[at] else { continue };
+        if let Insn::GetIndex { key, obj, .. } = code[at + 1]
+            && key == dst
+            && obj != dst
+        {
+            code[at] = Insn::IntIndex { dst, value };
+            continue;
+        }
         let Ok(imm) = i16::try_from(value) else { continue };
         let (passes, result, a, b) = match code[at + 1] {
             Insn::Less { dst, a, b } | Insn::LessNum { dst, a, b } => (LESS, Some(dst), a, b),

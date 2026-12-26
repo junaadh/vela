@@ -1713,13 +1713,16 @@ impl Heap {
         Ok(self.array_iteration_holds())
     }
 
-    /// The store of `value` when it is a `Set` whose iterator is the one the prelude
+    /// The store of `value` when it is a `Set` or `Map` whose iterator is the one the prelude
     /// defines, with its `next` and no `return`: iterating it is walking that store.
-    pub(crate) fn plain_set_store(&mut self, pool: Pool<'_>, value: Val) -> Result<Option<Val>, RunError> {
-        if !self.set_iterates_plainly(pool, value)? {
-            return Ok(None);
+    pub(crate) fn walked_store(&mut self, pool: Pool<'_>, value: Val) -> Result<Option<Val>, RunError> {
+        if self.set_iterates_plainly(pool, value)? {
+            return self.store_of(pool, value, SET_STORE);
         }
-        self.store_of(pool, value, SET_STORE)
+        if self.map_iterates_plainly(pool, value)? {
+            return self.store_of(pool, value, MAP_STORE);
+        }
+        Ok(None)
     }
 
     /// Whether `value` is a `Set` whose iterator is the one the prelude defines, with its
@@ -1762,13 +1765,13 @@ impl Heap {
 
     /// Whether what [Heap::check_collection_iteration] found for a `Set` is still so.
     #[inline]
-    pub(crate) fn set_iteration_holds(&self) -> bool {
+    pub(super) fn set_iteration_holds(&self) -> bool {
         self.collection_iteration_holds(self.set_iteration.as_ref(), SET_VALUES, SET_ITERATOR_NEXT)
     }
 
     /// Whether what [Heap::check_collection_iteration] found for a `Map` is still so.
     #[inline]
-    fn map_iteration_holds(&self) -> bool {
+    pub(super) fn map_iteration_holds(&self) -> bool {
         self.collection_iteration_holds(self.map_iteration.as_ref(), MAP_ENTRIES, MAP_ITERATOR_NEXT)
     }
 
