@@ -86,6 +86,8 @@ pub(crate) enum Direct {
     DateUtc(u8),
     /// `Date.prototype.get*` of the same fields, and 8 for `getTimezoneOffset`.
     DateLocal(u8),
+    /// `Number.isInteger`, or with `safe` `Number.isSafeInteger`.
+    NumberIsInteger { safe: bool },
     /// `Date.UTC`.
     DateUtcOf,
     /// `Date.prototype.set*`, from the field it sets first (see `Heap::time_set`).
@@ -473,7 +475,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 313] = [
+const ALL: [Direct; 315] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -773,6 +775,8 @@ const ALL: [Direct; 313] = [
     Direct::DateSet { first: 5, local: false },
     Direct::DateSet { first: 6, local: true },
     Direct::DateSet { first: 6, local: false },
+    Direct::NumberIsInteger { safe: false },
+    Direct::NumberIsInteger { safe: true },
     Direct::GetProxyDetails,
     Direct::GetOwnNonIndexProperties,
     Direct::HasSlot(ARGUMENTS_TAG as u8),
@@ -833,7 +837,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     255 256 257 258 259 260 261
     262 263 264 265 266 267 268 269 270 271 272 273 274 275 276 277 278
     279 280 281 282 283 284 285 286 287 288 289 290 291 292 293 294 295 296 297 298
-    299 300 301 302 303 304 305 306 307 308 309 310 311 312
+    299 300 301 302 303 304 305 306 307 308 309 310 311 312 313 314
 );
 
 /// What `codePointAt` gives for `at`, a whole number.
@@ -1061,6 +1065,9 @@ impl Heap {
             Direct::DateUtcOf => number_fields(args).map(|(fields, len)| Val::num(self.time_of(&fields[..len], false))),
             Direct::DateUtc(field) => self.date_value(target).and_then(Val::as_num).map(|t| Val::num(super::date::utc_field(t, field))),
             Direct::DateSet { first, local } => self.set_date(target, usize::from(first), args, local),
+            Direct::NumberIsInteger { safe } => Some(Val::bool(arg(0).as_num().is_some_and(|n| {
+                n.is_finite() && n.trunc() == n && (!safe || n.abs() <= 9_007_199_254_740_991.0)
+            }))),
             Direct::ReturnThis => Some(target),
             Direct::TypedLength => self.typed_array(target).map(|(view, _)| Val::num(f64::from(view.length))),
             Direct::TypedByteLength => self.typed_array(target).map(|(view, kind)| Val::num((view.length as usize * kind.size()) as f64)),

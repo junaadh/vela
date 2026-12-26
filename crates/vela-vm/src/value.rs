@@ -1310,7 +1310,13 @@ pub(crate) fn to_number(pool: Pool<'_>, heap: &Heap, v: Val) -> Result<f64, RunE
         V::Bool(b) => f64::from(u8::from(b)),
         V::Null => 0.0,
         V::Undefined => f64::NAN,
-        V::Str(s) => parse_number(&units(pool, heap, s).wide()),
+        V::Str(s) => {
+            let text = units(pool, heap, s);
+            match short_integer(&text) {
+                Some(n) => n,
+                None => parse_number(&text.wide()),
+            }
+        }
         // `"[object Object]"` is not a number.
         V::Object(_) => f64::NAN,
         // `[]` is 0, `[5]` is 5, `[1, 2]` is NaN: the joined string, converted.
@@ -1342,6 +1348,19 @@ pub(crate) fn is_whitespace(c: u16) -> bool {
             | 0x3000
             | 0xFEFF
     )
+}
+
+/// What a few digits and nothing else are, as most strings of a number are: no more than
+/// 15, so that each step is exact.
+fn short_integer(text: &Units<'_>) -> Option<f64> {
+    if !(1..=15).contains(&text.len()) {
+        return None;
+    }
+    let add = |all: f64, unit: u16| matches!(unit, 0x30..=0x39).then(|| all * 10.0 + f64::from(unit - 0x30));
+    match text.view() {
+        View::One(units) => units.iter().try_fold(0.0, |all, &unit| add(all, u16::from(unit))),
+        View::Two(units) => units.iter().try_fold(0.0, |all, &unit| add(all, unit)),
+    }
 }
 
 /// StringToNumber. Short inputs are converted on the stack.
