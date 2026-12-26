@@ -5,7 +5,7 @@
 use super::Heap;
 use crate::{Fault, RunError};
 use crate::value::{Big, Pool, SMALL_MAX, SMALL_MIN, V, Val, is_whitespace, to_int32, units};
-use num_bigint::BigInt;
+use num_bigint::{BigInt, Sign};
 use num_traits::{FromPrimitive, One, Signed, ToPrimitive, Zero};
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -605,6 +605,7 @@ fn binary(op: Arith, x: &Numeric<'_>, y: &Numeric<'_>) -> Result<Outcome, RunErr
     let too_big = || RunError::Fault(Fault::BigIntTooBig);
     // Without a BigInt made of an operand that fits, which would only be read once.
     match (op, x, y) {
+        (Arith::Mul, &Numeric::Wide(a), &Numeric::Wide(b)) => return Ok(Outcome::Big(product(a, b))),
         (Arith::Shl | Arith::Shr, _, &Numeric::Wide(count)) => {
             let a = x.big();
             let left = (op == Arith::Shl) != (count < 0);
@@ -682,6 +683,30 @@ fn binary(op: Arith, x: &Numeric<'_>, y: &Numeric<'_>) -> Result<Outcome, RunErr
         Arith::UShr => return Err(RunError::Fault(Fault::BigIntUnsignedShift)),
         _ => unreachable!("a unary operator in binary"),
     }))
+}
+
+/// `a * b`, which no `i128` holds: multiplied on the stack, so that the result is the one
+/// thing allocated, at its size.
+fn product(a: i128, b: i128) -> BigInt {
+    let halves = |n: u128| [n as u64, (n >> 64) as u64];
+    let (x, y) = (halves(a.unsigned_abs()), halves(b.unsigned_abs()));
+    let mut limbs = [0u64; 4];
+    for (i, &x) in x.iter().enumerate() {
+        let mut carry = 0;
+        for (j, &y) in y.iter().enumerate() {
+            let t = u128::from(x) * u128::from(y) + u128::from(limbs[i + j]) + carry;
+            limbs[i + j] = t as u64;
+            carry = t >> 64;
+        }
+        limbs[i + 2] = carry as u64;
+    }
+    let mut words = [0u32; 8];
+    for (pair, limb) in words.chunks_exact_mut(2).zip(limbs) {
+        pair.copy_from_slice(&[limb as u32, (limb >> 32) as u32]);
+    }
+    let len = words.iter().rposition(|&word| word != 0).map_or(0, |i| i + 1);
+    let sign = if (a < 0) == (b < 0) { Sign::Plus } else { Sign::Minus };
+    BigInt::from_slice(sign, &words[..len])
 }
 
 /// `n` modulo 2^`bits`, as a signed or an unsigned `bits`-bit integer.
