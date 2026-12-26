@@ -707,6 +707,22 @@ impl Desugar {
         }
     }
 
+    /// Bind patterns from individual argument slots. All source bindings stay in
+    /// one lexical declaration, so defaults see earlier parameters and the TDZ of
+    /// later ones. Keep the list when another operation needs it.
+    fn bind_parameters(&mut self, params: Vec<ast::Pat>, list: &str, span: Span, needs_list: bool) -> (Vec<ast::Pat>, ast::Stmt) {
+        if needs_list || params.iter().any(|param| matches!(param, ast::Pat::Rest(_))) {
+            let (rest, prologue) = bind_from_rest(params, list, span);
+            return (vec![rest], prologue);
+        }
+        let (slots, decls) = params.into_iter().map(|pattern| {
+            let slot = self.fresh("arg");
+            let span = pattern.span();
+            (binding(&slot), declarator(pattern, Some(ident(&slot)), span))
+        }).unzip();
+        (slots, declaration(ast::VarDeclKind::Let, decls))
+    }
+
     /// Lifts every pattern parameter and returns the declarations, in order.
     fn parameters<'p>(&mut self, params: impl Iterator<Item = &'p mut ast::Pat>) -> Vec<ast::Stmt> {
         params
@@ -856,8 +872,8 @@ impl VisitMut for Desugar {
                 self.apart_from_params(&params.iter().collect::<Vec<_>>(), true, &mut body.stmts);
             }
             let span = params.first().map_or(DUMMY_SP, |param| param.span());
-            let (rest, prologue) = bind_from_rest(params, &name, span);
-            arrow.params = vec![rest];
+            let (slots, prologue) = self.bind_parameters(params, &name, span, kept);
+            arrow.params = slots;
             block_body(arrow).insert(0, prologue);
             if kept {
                 crate::eval::make_first(block_body(arrow));
@@ -1860,12 +1876,7 @@ impl Desugar {
     }
 
     fn unmapped_function(&mut self, function: &mut ast::Function) {
-        // A function that reads `arguments`, or has pattern parameters, takes one rest
-        // parameter and binds its own from it, in order: `function f([a], b = a)` becomes
-        // `function f(...%params) { let [[a], b = a] = %params; ... }`, so each default
-        // sees the parameters before it and finds the ones after it uninitialized.
-        // `arguments` is that list as an object, made before the bindings so a default
-        // can read it.
+        // When a default needs `arguments`, make the object before binding parameters.
         let mut prologue_arguments: Option<ast::Stmt> = None;
         let mut kept = false;
         if let Some(body) = &mut function.body {
@@ -1890,13 +1901,14 @@ impl Desugar {
                 let params = std::mem::take(&mut function.params);
                 self.apart_from_params(&params.iter().map(|param| &param.pat).collect::<Vec<_>>(), false, &mut body.stmts);
                 let span = params.first().map_or(DUMMY_SP, |param| param.span);
-                let (rest, prologue) =
-                    bind_from_rest(params.into_iter().map(|param| param.pat).collect(), &name, span);
-                function.params = vec![ast::Param {
+                let (slots, prologue) = self.bind_parameters(
+                    params.into_iter().map(|param| param.pat).collect(), &name, span, arguments.is_some() || kept,
+                );
+                function.params = slots.into_iter().map(|pat| ast::Param {
                     span,
                     decorators: Vec::new(),
-                    pat: rest,
-                }];
+                    pat,
+                }).collect();
                 body.stmts.insert(0, prologue);
                 prologue_arguments = self.arguments_from(arguments, body, &name);
             }

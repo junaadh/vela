@@ -3507,3 +3507,8 @@ fn a_method_read_after_a_call_fails_at_the_dot() {
 fn predicate_callbacks_stop_at_the_match() {
     fixture_agrees("predicate_callbacks_stop_at_the_match", include_str!("fixtures/predicate_callbacks_stop_at_the_match.txt"));
 }
+
+#[test]
+fn patterns_bind_from_argument_slots() {
+    fixture_agrees("patterns_bind_from_argument_slots", include_str!("fixtures/patterns_bind_from_argument_slots.txt"));
+}
