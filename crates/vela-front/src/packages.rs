@@ -1438,12 +1438,23 @@ fn as_directory(files: &Files, target: &Path) -> Result<Option<PathBuf>, Problem
         return Ok(None);
     }
     if let Some(manifest) = files.manifest(target)?
-        && let Some(main) = &manifest.main
+        && let Some(named) = &manifest.main
     {
-        let main = target.join(main);
+        let main = target.join(named);
         if let Some(found) = as_file(&main).or_else(|| as_index(&main)) {
             return Ok(Some(found));
         }
+        let index = as_index(target);
+        if index.is_some() && !named.is_empty() {
+            let file = target.join("package.json");
+            let file = absolute(&file).unwrap_or(file);
+            let message = format!("Invalid 'main' field in '{}' of '{named}'. Please either fix that or report it to the module author", file.display());
+            // Said once: the compiler and `require` both look.
+            if SAID.with_borrow_mut(|said| said.insert(message.clone())) {
+                notice("DeprecationWarning", Some("DEP0128"), message);
+            }
+        }
+        return Ok(index);
     }
     Ok(as_index(target))
 }

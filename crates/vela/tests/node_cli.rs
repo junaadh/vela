@@ -3567,3 +3567,9 @@ fn flags_about_the_collector_are_taken() {
 fn disable_proto_takes_the_accessor_away() {
     file_agrees("disable_proto.cjs", include_str!("fixtures/disable_proto.txt"));
 }
+
+/// What Node warns of around `require`. The expected output is Node's.
+#[test]
+fn require_warns_as_node_does() {
+    file_agrees("require_warnings.cjs", include_str!("fixtures/require_warnings.txt"));
+}

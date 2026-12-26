@@ -1409,11 +1409,28 @@ setLoaderHost({
   },
   useLoaders: () => (require('node:internal/modules/esm/hooked_loader') as typeof import('node:internal/modules/esm/hooked_loader')).useLoaders(),
   addon: (module, filename) => process.dlopen(module, filename),
+  isProxy: (value) => (require('node:internal/util/types') as typeof import('node:internal/util/types')).isProxy(value),
+  warn: (message) => process.emitWarning(message),
   inspect: (value) => require('node:internal/util/inspect').inspect(value),
   env: (name) => process.env[name],
   execPath: () => process.execPath,
   resolvePath: (...segments) => require('node:path').resolve(...segments),
 });
+
+// Node's `Module.prototype.parent` with --pending-deprecation: DEP0144, once.
+if (getOptionValue('--pending-deprecation')) {
+  const { Module } = require('node:module') as { Module: { prototype: object } };
+  const { pendingDeprecate } = require('node:internal/util') as typeof import('node:internal/util');
+  const parent = ObjectGetOwnPropertyDescriptor(Module.prototype, 'parent')!;
+  const message = 'module.parent is deprecated due to accuracy issues. Please use require.main to find program entry point instead.';
+  ObjectDefineProperty(Module.prototype, 'parent', {
+    __proto__: null,
+    get: pendingDeprecate(parent.get!, message, 'DEP0144'),
+    set: pendingDeprecate(parent.set!, message, 'DEP0144'),
+    enumerable: parent.enumerable,
+    configurable: parent.configurable,
+  });
+}
 
 // Node's `internal/main/eval_string.js`: `-e` and `-p` see built-in modules as globals.
 if (typeof process._eval === 'string') {

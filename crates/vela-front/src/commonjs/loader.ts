@@ -48,6 +48,10 @@ export interface Host {
   /** Starts the hooks of `--experimental-loader`. */
   useLoaders(): void;
   addon(module: Module, filename: string): void;
+  /** `util.types.isProxy`. */
+  isProxy(value: unknown): boolean;
+  /** `process.emitWarning`. */
+  warn(message: string): void;
   /** `util.inspect`. */
   inspect(value: unknown): string;
   /** An environment variable, as Node's `safeGetenv` reads it. */
@@ -298,6 +302,7 @@ export class Module {
       extensions[extensionOf(filename)](this, filename);
     }
     this.loaded = true;
+    loadedExports(this);
   }
 
   _compile(content: string, filename: string, format?: string | null): unknown {
@@ -516,7 +521,47 @@ function exportsOf(cached: Module, parent: Module | null | undefined): unknown {
     const from = parents.get(cached);
     failed("ERR_REQUIRE_CYCLE_MODULE", "Cannot require() ES Module " + cached.filename + " in a cycle." + (from ? " (from " + from.filename + ")" : ""), false);
   }
+  if (!cached.loaded) watchCycle(cached.exports);
   return cached.exports;
+}
+
+/** Node's `CircularRequirePrototypeWarningProxy`: the prototype a plain `module.exports` has
+ * while its module is still loading and something else asks for it. */
+const circular: object = new Proxy({}, {
+  __proto__: null,
+  get(target: Record<PropertyKey, unknown>, key: PropertyKey): unknown {
+    // Transpiled code asks for `__esModule` of anything.
+    if (key in target || key === "__esModule") return target[key as string];
+    warnOfCycle(key);
+    return undefined;
+  },
+  getOwnPropertyDescriptor(target: object, key: PropertyKey): PropertyDescriptor | undefined {
+    if (hasOwnProperty.call(target, key) || key === "__esModule") return Object.getOwnPropertyDescriptor(target, key);
+    warnOfCycle(key);
+    return undefined;
+  },
+} as ProxyHandler<object>);
+
+function warnOfCycle(key: PropertyKey): void {
+  host?.warn("Accessing non-existent property '" + String(key) + "' of module exports inside circular dependency");
+}
+
+/** Node's `getExportsForCircularRequire`. */
+function watchCycle(exports: unknown): void {
+  if (
+    typeof exports === "object" && exports !== null && host !== undefined && !host.isProxy(exports) &&
+    Object.getPrototypeOf(exports) === Object.prototype && !(exports as { __esModule?: unknown }).__esModule
+  ) {
+    Object.setPrototypeOf(exports, circular);
+  }
+}
+
+/** `module` has run: its exports are plain again. */
+function loadedExports(module: Module): void {
+  const exports = module.exports;
+  if (typeof exports === "object" && exports !== null && host !== undefined && !host.isProxy(exports) && Object.getPrototypeOf(exports) === circular) {
+    Object.setPrototypeOf(exports, Object.prototype);
+  }
 }
 
 /** `require` of an ES module whose imports are still being run. */
@@ -809,6 +854,7 @@ export function load(
     dispatchers.set(module, dispatch);
     outsideVmContext(() => run(module, requireOf(module, resolveLinked)));
     module.loaded = true;
+    loadedExports(module);
   });
 }
 
