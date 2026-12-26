@@ -42,6 +42,11 @@ declare namespace primordials {
   export function uncurryThis<T extends (...args: unknown[]) => unknown>(fn: T): UncurryThis<T>;
   export function makeSafe<T extends NewableFunction>(unsafe: NewableFunction, safe: T, next?: Function): T;
 
+  export import Atomics = globalThis.Atomics;
+  export import FinalizationRegistry = globalThis.FinalizationRegistry;
+  export const FinalizationRegistryPrototype: typeof globalThis.FinalizationRegistry.prototype
+  export import WeakRef = globalThis.WeakRef;
+  export const WeakRefPrototype: typeof globalThis.WeakRef.prototype
   export import decodeURI = globalThis.decodeURI;
   export import decodeURIComponent = globalThis.decodeURIComponent;
   export import encodeURI = globalThis.encodeURI;

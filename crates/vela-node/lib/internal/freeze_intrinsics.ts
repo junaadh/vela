@@ -35,7 +35,6 @@ const {
   ArrayPrototypePush,
   AsyncFunctionPrototype,
   AsyncGeneratorFunctionPrototype,
-  AsyncGeneratorFunctionPrototypePrototype,
   AsyncIteratorPrototype,
   Atomics,
   BigInt,
@@ -65,7 +64,6 @@ const {
   Function,
   FunctionPrototype,
   GeneratorFunctionPrototype,
-  GeneratorFunctionPrototypePrototype,
   Int16Array,
   Int16ArrayPrototype,
   Int32Array,
@@ -137,10 +135,12 @@ const {
   decodeURIComponent,
   encodeURI,
   encodeURIComponent,
-  escape,
   globalThis,
-  unescape,
 } = primordials;
+// Not among Vela's primordials.
+const { prototype: GeneratorFunctionPrototypePrototype } = GeneratorFunctionPrototype as Function & Constructed;
+const { prototype: AsyncGeneratorFunctionPrototypePrototype } = AsyncGeneratorFunctionPrototype as Function & Constructed;
+const { escape, unescape } = globalThis;
 
 /** A class as far as its prototype goes. */
 interface Constructed { prototype: object }
@@ -241,7 +241,7 @@ export default function freezeIntrinsics(): void {
   ];
   const intrinsics = [
     // 10.2.4.1 ThrowTypeError
-    ObjectGetOwnPropertyDescriptor(FunctionPrototype, 'caller').get,
+    ObjectGetOwnPropertyDescriptor(FunctionPrototype, 'caller')!.get,
 
     // 19 The Global Object
     // 19.2 Function Properties of the Global Object
