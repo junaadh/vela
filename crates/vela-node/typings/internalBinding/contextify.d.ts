@@ -84,6 +84,8 @@ export interface ContextifyBinding {
   } | undefined): void;
   /** Modules that load from here on have no `import.meta.resolve`. */
   disallowMetaResolve(): void;
+  /** What the `module.import` tracing channel puts around every `import()`. */
+  setImportTracer(tracer: (specifier: unknown, parent: string, run: () => Promise<unknown>) => Promise<unknown>): void;
   /** The number the compiler knows a host defined option by. */
   importOptionId(option: symbol): number;
   /** What `vm` does for its modules, by their host defined options. */

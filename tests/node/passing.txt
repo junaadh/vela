@@ -970,6 +970,8 @@ test/parallel/test-diagnostics-channel-http2-server-stream-error.js
 test/parallel/test-diagnostics-channel-http2-server-stream-finish.js
 test/parallel/test-diagnostics-channel-http2-server-stream-start.js
 test/parallel/test-diagnostics-channel-many-channels.js
+test/parallel/test-diagnostics-channel-module-import-error.js
+test/parallel/test-diagnostics-channel-module-import.js
 test/parallel/test-diagnostics-channel-module-require-error.js
 test/parallel/test-diagnostics-channel-module-require.js
 test/parallel/test-diagnostics-channel-net-client-socket-tls.js

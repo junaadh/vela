@@ -809,6 +809,19 @@ setRequireTracer((id, parentFilename, load) => {
   return onRequire.hasSubscribers ? onRequire.traceSync(load, { __proto__: null, parentFilename, id }) : load();
 });
 
+// Node's `ModuleLoader.import` (lib/internal/modules/esm/loader.js), of `import()`.
+let onImport: TracingChannel | undefined;
+internalBinding('contextify').setImportTracer((specifier, parent, run) => {
+  onImport ??= tracingChannel('module.import');
+  if (!onImport.hasSubscribers) return run();
+  let parentURL = parent;
+  if (parent[0] === '/') {
+    const { pathToFileURL } = require('node:internal/url') as typeof import('node:internal/url');
+    parentURL = pathToFileURL(parent).href;
+  }
+  return onImport.tracePromise(run, { __proto__: null, parentURL, url: specifier });
+});
+
 function tracingChannel(nameOrChannels: string | TracingChannelChannels): TracingChannel {
   return new TracingChannel(nameOrChannels);
 }

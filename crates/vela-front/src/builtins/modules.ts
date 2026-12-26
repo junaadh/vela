@@ -595,10 +595,18 @@ const importTraced = async (load: () => ModuleJob, source: boolean): Promise<unk
 };
 const importByLoader = async (load: () => ModuleJob, source: boolean): Promise<unknown> => importTraced(load, source);
 const importCallback = async (load: () => ModuleJob, source: boolean): Promise<unknown> => importByLoader(load, source);
+// What the `module.import` tracing channel puts around an `import()`, once
+// `diagnostics_channel` is loaded.
+type ImportTracer = (specifier: unknown, parent: string, run: () => Promise<unknown>) => Promise<unknown>;
+let importTracer: ImportTracer | undefined;
+
 // The engine passes on what the host's promise becomes.
-const importModule = (load: () => ModuleJob, source = false): unknown => {
+const importModule = (load: () => ModuleJob, specifier: unknown, parent: string, source = false): unknown => {
   const result = newPromise();
-  __vela_native("performThen", importCallback(load, source), undefined, undefined, result, undefined, undefined);
+  const imported = importTracer === undefined
+    ? importCallback(load, source)
+    : importTracer(specifier, parent, (): Promise<unknown> => importCallback(load, source));
+  __vela_native("performThen", imported, undefined, undefined, result, undefined, undefined);
   return result;
 };
 
@@ -615,7 +623,7 @@ let metaResolves = true;
 // `import("x")` of a module the compiler loaded.
 const dynamicImport = (url: string, make: () => ModuleJob, specifier: unknown, options: unknown, parent: string): unknown =>
   importHooks === undefined
-    ? importModule((): ModuleJob => (url === "" ? undefined : moduleJobs[url]) ?? make())
+    ? importModule((): ModuleJob => (url === "" ? undefined : moduleJobs[url]) ?? make(), specifier, parent)
     : dynamicImportComputed(specifier, options, parent);
 
 // `import("name")` of a module that cannot be had.
@@ -725,7 +733,7 @@ const dynamicImportComputed = (specifier: unknown, options: unknown, parent: str
     const url = (resolve(name, parent, type, attributes) as string) + (type === "text" ? "\0text" : "") + (deferred ? "\0defer" : "");
     const given = type === "json" ? ", { with: { type: 'json' } }" : "";
     return moduleJobs[url] ?? evaluate("import(" + jsonText(url) + given + ")", "<import>.mjs") as ModuleJob;
-  });
+  }, name, parent);
 };
 
 const dynamicImportDefer = (specifier: unknown, options: unknown, parent: string): unknown => dynamicImportComputed(specifier, options, parent, true);
@@ -750,7 +758,7 @@ const dynamicImportSource = (specifier: unknown, options: unknown, parent: strin
     }
     const url = (resolve(name, parent) as string) + "\0source";
     return moduleJobs[url] ?? evaluate("import(" + jsonText(url) + ")", "<import>.mjs") as ModuleJob;
-  }, true);
+  }, name, parent, true);
 };
 
 // `import.meta`: a null-prototype object with Node's properties, in Node's order.

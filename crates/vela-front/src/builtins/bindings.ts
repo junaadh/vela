@@ -693,6 +693,9 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       disallowMetaResolve: (): void => {
         metaResolves = false;
       },
+      setImportTracer: (tracer: ImportTracer): void => {
+        importTracer = tracer;
+      },
       setImportHooks: (hooks: ImportHooks | undefined): void => {
         importHooks = hooks;
       },

@@ -1,0 +1,17 @@
+start path true undefined undefined
+end path true undefined undefined
+asyncStart path true object undefined
+asyncEnd path true object undefined
+imported
+start no-such-module true undefined undefined
+end no-such-module true undefined undefined
+error no-such-module true undefined ERR_MODULE_NOT_FOUND
+asyncStart no-such-module true undefined ERR_MODULE_NOT_FOUND
+asyncEnd no-such-module true undefined ERR_MODULE_NOT_FOUND
+ERR_MODULE_NOT_FOUND
+start ./module_import_channel.cjs true undefined undefined
+end ./module_import_channel.cjs true undefined undefined
+asyncStart ./module_import_channel.cjs true object undefined
+asyncEnd ./module_import_channel.cjs true object undefined
+imported
+done

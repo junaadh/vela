@@ -3628,3 +3628,9 @@ fn a_throw_in_a_callback_is_followed_as_in_node() {
 fn requests_of_files_are_listed() {
     file_agrees("active_requests.cjs", include_str!("fixtures/active_requests.txt"));
 }
+
+/// The `module.import` tracing channel. The expected output is Node's.
+#[test]
+fn imports_are_published_to_the_channel() {
+    file_agrees("module_import_channel.cjs", include_str!("fixtures/module_import_channel.txt"));
+}
