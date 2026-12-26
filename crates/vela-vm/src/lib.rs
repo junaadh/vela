@@ -8004,7 +8004,7 @@ impl Vm {
                         let at = args as usize;
                         self.passed_to(slot(at)?, slot(at + 1)?, given(at + 2), frame_func)
                     }
-                    Insn::CallSpread { args, .. } => self.passed_to(slot(args as usize)?, slot(args as usize + 1)?, [None; 2], frame_func),
+                    Insn::CallSpread { args, .. } | Insn::CallForward { args, .. } => self.passed_to(slot(args as usize)?, slot(args as usize + 1)?, [None; 2], frame_func),
                     // `f.call(this, ...)` as a function of its own, which enters `f` itself.
                     Insn::CallValue { args, .. } => {
                         let (callee, args) = (slot(args as usize)?, given(args as usize + 1));
@@ -8434,23 +8434,31 @@ impl Vm {
         site_idx: u32,
         receiver: ReceiverSource<'_>,
     ) -> (u32, u32) {
-        let entry_len = memo.entries[site_idx as usize].len;
-        let default_id = memo.entries[site_idx as usize].default_id;
-        if made {
-            return (default_id, entry_len);
-        }
         let site = &memo.entries[site_idx as usize];
-        let Some((recv, callee)) = site.func.and_then(|func| self.resolve_receiver(receiver, func)) else {
-            return (default_id, entry_len);
+        let entry_len = site.len;
+        let pool = program.pool();
+        let found = site.func.and_then(|func| self.resolve_receiver(receiver, func));
+        // What is called by its name, with no receiver, is the function itself.
+        let callee = found.map(|(_, callee)| callee).or(site.func.map(Val::function));
+        let given: Option<Box<str>> = callee.filter(|_| !site.built_in).and_then(|callee| self.heap.given_name(pool, callee)).and_then(|name| match name.unpack() {
+            V::Str(name) => Some(Box::from(units(pool, &self.heap, name).lossy())),
+            _ => None,
+        });
+        let named = |id: u32, table: &mut heap::FrameTable| match (&given, table.get(id)) {
+            (Some(name), Some((record, _))) => {
+                let function_name = Some(name.clone()).filter(|name| !name.is_empty());
+                let record = heap::FrameRecord { function_name, ..record.clone() };
+                (table.intern(record), entry_len)
+            }
+            _ => (id, entry_len),
+        };
+        let Some((recv, callee)) = found.filter(|_| !made) else {
+            return named(site.default_id, table);
         };
         if recv.is_nullish() || self.heap.is_global_object(recv) {
-            return (memo.entries[site_idx as usize].bare_id, entry_len);
+            return named(site.bare_id, table);
         }
-        let pool = program.pool();
-        let fn_atoms = memo.entries[site_idx as usize].fn_atoms;
-        let method_atom = self.heap.find_method_atom(pool, recv, callee, fn_atoms);
-        // A method with a computed name has it as its `name`.
-        let computed = memo.entries[site_idx as usize].fn_name.is_empty().then(|| self.heap.computed_name(pool, callee)).flatten();
+        let method_atom = self.heap.find_method_atom(pool, recv, callee, site.fn_atoms);
         let generator = self.heap.tasks.items.get(self.heap.task_of(recv) as usize);
         // By the name its function has now, which another of the same code may not have.
         let generator = generator.and_then(|task| self.generator_name(program, task));
@@ -8464,10 +8472,10 @@ impl Vm {
             Ok(name) => (name, None),
             Err(Ok(type_key)) => {
                 let method_key = (site_idx, type_key, method_atom);
-                if computed.is_none() && let Some(&id) = memo.methods.get(&method_key) {
+                if given.is_none() && let Some(&id) = memo.methods.get(&method_key) {
                     return (id, entry_len);
                 }
-                (self.receiver_type_text(program, type_key), Some(method_key).filter(|_| computed.is_none()))
+                (self.receiver_type_text(program, type_key), Some(method_key).filter(|_| given.is_none()))
             }
             Err(Err(tag)) => match tag.unpack() {
                 V::Str(tag) => (units(pool, &self.heap, tag).lossy(), None),
@@ -8477,7 +8485,7 @@ impl Vm {
         let entry = &memo.entries[site_idx as usize];
         let id = table.intern(heap::FrameRecord {
             type_name: Some(type_name.into()),
-            function_name: computed.or_else(|| (!entry.fn_name.is_empty()).then(|| entry.fn_name.clone())),
+            function_name: Some(given.unwrap_or_else(|| entry.fn_name.clone())).filter(|name| !name.is_empty()),
             method_name: method_atom.map(|a| String::from_utf16_lossy(self.heap.atoms.name(pool, a)).into()),
             file: entry.file.clone(),
             line: entry.line,

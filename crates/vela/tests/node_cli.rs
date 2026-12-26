@@ -3400,3 +3400,9 @@ fn a_chain_of_imports_may_be_as_long_as_it_likes() {
 fn a_borrowed_method_is_its_receiver_s_in_traces() {
     fixture_agrees("borrowed_methods", include_str!("fixtures/borrowed_methods.txt"));
 }
+
+/// What a trace calls functions and classes whose `name` is not the one in their code. The expected output is Node's.
+#[test]
+fn a_function_is_called_by_its_name_now_in_traces() {
+    fixture_agrees("given_names", include_str!("fixtures/given_names.txt"));
+}

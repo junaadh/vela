@@ -1,0 +1,44 @@
+by name | at renamed 
+method | at Object.renamed [as plain] 
+other key | at Object.renamed [as g] 
+call | at Object.renamed 
+bound | at renamed 
+empty | at 
+empty method | at Object.g 
+number | at g 
+getter | at g 
+deleted | at 
+deleted method | at Object.g 
+arrow | at arrow 
+anonymous | at given 
+closures | at at a ,at b ,at a
+callback | at cb 
+new | at new Made 
+class | at new Made 
+class method | at Made.m 
+class empty | at K.m 
+super | at new Base <at new Derived 
+inherited | at D.m 
+static name | at S.m 
+static name of an instance | at S.m 
+static name method | at K.m 
+static of anonymous | at Function.m 
+prototype | at P.mm [as m] 
+own key too | at Object.b [as a] 
+computed | at Object.key 
+computed function | at Object.key 
+computed arrow | at Object.key 
+computed symbol | at [sym] 
+computed symbol function | at [sym] 
+computed taken out | at key 
+computed symbol taken out | at [sym] 
+computed class | at K.key 
+computed static | at [sym] 
+Function | at eval (eval at <anonymous> 
+Function named | at made (eval at <anonymous> 
+assigned | at o.f 
+assigned named | at Object.z [as f] 
+with prototype | at Object.f 
+generator | at gen <at gen.next (<anonymous>)
+async | at later <at async wait 
+async method | at Object.later [as m] <at async outer <at async wait 

@@ -1067,6 +1067,8 @@ impl FrameTable {
     }
 }
 
+const NAME_U16: &[u16] = &[b'n' as u16, b'a' as u16, b'm' as u16, b'e' as u16];
+
 /// Allocation-free key identifying a method frame's receiver type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ReceiverTypeKey {
@@ -8575,12 +8577,19 @@ impl Heap {
         orig != Val::UNDEFINED && value == orig
     }
 
-    /// The `name` function `callee` has for a symbol as its key: `[Symbol.iterator]`.
-    pub(crate) fn computed_name(&self, pool: Pool<'_>, callee: Val) -> Option<Box<str>> {
-        let name = self.lookup_atom(pool, &"name".encode_utf16().collect::<Vec<_>>())?;
-        let V::Str(name) = self.data_get_readonly(callee, name)?.unpack() else { return None };
-        let name = units(pool, self, name).lossy();
-        name.contains('[').then(|| name.into())
+    /// The `name` function or class `callee` was given, a string, when its code has another:
+    /// by a computed key, a static `name` or `defineProperty`.
+    pub(crate) fn given_name(&self, pool: Pool<'_>, callee: Val) -> Option<Val> {
+        if !matches!(callee.unpack(), V::Object(_)) && self.function_props(callee).is_none() {
+            return None;
+        }
+        let atom = self.lookup_atom(pool, NAME_U16)?;
+        let given = self.data_get_readonly(callee, atom)?;
+        let V::Str(text) = given.unpack() else { return None };
+        let code = self.fn_meta(pool, self.ctor_func(callee)?)?.name.units(pool.units);
+        let text = units(pool, self, text);
+        let same = text == Units::Two(code) || text.len() == 0 && Units::One(b"<anonymous>") == Units::Two(code);
+        (!same).then_some(given)
     }
 
     /// Whether `value` is the intrinsic `Array.prototype.toString`.
@@ -8601,7 +8610,6 @@ impl Heap {
 
     /// A function or class's `name` property as a string, without running JS or allocating.
     pub(crate) fn function_own_name_readonly(&self, pool: Pool<'_>, value: Val) -> Option<String> {
-        const NAME_U16: &[u16] = &[b'n' as u16, b'a' as u16, b'm' as u16, b'e' as u16];
         let has_props = matches!(value.unpack(), V::Object(_)) || self.function_props(value).is_some();
         if has_props {
             let name_atom = self.lookup_atom(pool, NAME_U16)?;
@@ -8716,11 +8724,15 @@ impl Heap {
         if self.intrinsic_symbol_atom(ARGUMENTS_TAG).and_then(|atom| self.own_slot_val(receiver, atom)).is_some() {
             return Ok(ReceiverTypeKey::Arguments);
         }
+        let empty = |name: Val| matches!(name.unpack(), V::Str(text) if units(pool, self, text).len() == 0);
+        // The name function `made_by` has in its code, if it has one.
+        let mut called = |made_by: Val| self.ctor_func(made_by).filter(|&func| has_fn_name(func)).map(ReceiverTypeKey::FnId);
         if receiver.is_function() || self.constructor(receiver).is_some() {
-            return Ok(match self.ctor_func(receiver) {
-                Some(func) if has_fn_name(func) => ReceiverTypeKey::FnId(func),
-                _ => ReceiverTypeKey::Function,
-            });
+            return match self.given_name(pool, receiver) {
+                Some(name) if !empty(name) => Err(name),
+                Some(_) => Ok(ReceiverTypeKey::Function),
+                None => Ok(called(receiver).unwrap_or(ReceiverTypeKey::Function)),
+            };
         }
         let ctor_atom = self.lookup_atom(pool, CONSTRUCTOR_U16);
         let tag_atom = match self.intrinsics[TO_STRING_TAG].unpack() {
@@ -8737,10 +8749,17 @@ impl Heap {
             && let Some(ctor_atom) = ctor_atom
             && let Some((slot, flags)) = self.shapes.peek(rec.shape, ctor_atom)
             && flags & shape::ACCESSOR == 0
-            && let Some(func) = self.ctor_func(self.slots.data[(rec.start + slot) as usize])
-            && has_fn_name(func)
+            && let made_by = self.slots.data[(rec.start + slot) as usize]
+            && let Some(key) = called(made_by)
         {
-            return Ok(ReceiverTypeKey::FnId(func));
+            // V8 asks a class that extends another for the name in its code.
+            let extends = made_by.as_object().and_then(|class| self.objects.get(class)).is_some_and(|class| {
+                Val::object(self.shapes.proto(class.shape)) != self.intrinsics[FUNCTION_PROTO]
+            });
+            return match self.given_name(pool, made_by) {
+                Some(name) if !extends && !empty(name) => Err(name),
+                _ => Ok(key),
+            };
         }
         if let Some(found) = self.walk_receiver_protos(receiver, |_, rec| {
             if let Some(tag_atom) = tag_atom
@@ -8776,10 +8795,9 @@ impl Heap {
             {
                 let ctor = self.slots.data[(rec.start + slot) as usize];
                 if (ctor.is_function() || self.constructor(ctor).is_some())
-                    && let Some(func) = self.ctor_func(ctor)
-                    && has_fn_name(func)
+                    && let Some(key) = called(ctor)
                 {
-                    return Some(Ok(ReceiverTypeKey::FnId(func)));
+                    return Some(Ok(key));
                 }
             }
             None
