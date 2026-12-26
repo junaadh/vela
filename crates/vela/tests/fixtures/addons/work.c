@@ -126,6 +126,19 @@ static napi_value gate_value(napi_env env, napi_callback_info info) {
     return result;
 }
 
+// The variable of the process's environment, as a library the addon loads reads it.
+static napi_value variable(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1], result;
+    char name[64];
+    OK(napi_get_cb_info(env, info, &argc, argv, NULL, NULL));
+    OK(napi_get_value_string_utf8(env, argv[0], name, sizeof name, NULL));
+    const char *value = getenv(name);
+    if (!value) return NULL;
+    OK(napi_create_string_utf8(env, value, NAPI_AUTO_LENGTH, &result));
+    return result;
+}
+
 // What bad arguments give.
 static napi_value statuses(napi_env env, napi_callback_info info) {
     napi_value result, name, value;
@@ -151,7 +164,7 @@ NAPI_MODULE_INIT() {
     main_thread = pthread_self();
     napi_property_descriptor all[] = {
 #define F(name) {#name, NULL, name, NULL, NULL, NULL, napi_default, NULL}
-        F(queue), F(cancel), F(open_gate), F(stats), F(silent), F(gate_value), F(statuses)};
+        F(queue), F(cancel), F(open_gate), F(stats), F(variable), F(silent), F(gate_value), F(statuses)};
     OK(napi_define_properties(env, exports, sizeof all / sizeof *all, all));
     return exports;
 }

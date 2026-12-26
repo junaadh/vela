@@ -15,6 +15,8 @@ declare module 'vela:node/process' {
   export function platform(): string;
   /** `UV_THREADPOOL_SIZE` was given this, or removed: the threads for files, names and ciphers. */
   export function setThreads(size: string | undefined): void;
+  /** `process.env` of the main thread set or, with `undefined`, removed a variable: `getenv` sees it. */
+  export function setVariable(name: string, value: string | undefined): void;
   export function arch(): string;
   /** `undefined` when the call failed: `ctx` then says why. */
   export function cwd(ctx: { errno?: number; code?: string; message?: string; syscall?: string }): string | undefined;

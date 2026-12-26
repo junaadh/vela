@@ -72,6 +72,7 @@ import {
   uptime,
   setAsyncContext,
   setThreads,
+  setVariable,
 } from 'vela:node/process';
 import { isOn as reportsOn, onProcessTimeout, snapshotNearHeapLimit, versions as hostVersions } from 'vela:node/report';
 
@@ -247,6 +248,10 @@ if (filedZone !== undefined && env.TZ === undefined) {
   env.TZ = filedZone;
   __vela_native('setZone', filedZone);
 }
+// What the main thread's `process.env` is told is in the process's environment too, as in Node,
+// where an addon reads it. A worker's is a copy.
+const realEnv = env.__VELA_WORKER_THREAD_ID === undefined;
+if (realEnv) for (let i = 0; i < filed.length; i += 2) setVariable(filed[i], env[filed[i]]);
 // As node.cc's errors are: the code is a property like any other.
 function badVariable(message: string): Error {
   const error: Error & { code?: string } = new TypeError(message);
@@ -293,6 +298,7 @@ process.env = new Proxy(env, {
     // A template, so that a symbol throws.
     const text = `${value}`;
     target[name] = text;
+    if (realEnv) setVariable(name, text);
     if (tracesEnv !== false) traceEnv('set', name);
     // Dates follow it at once.
     if (name === 'TZ') __vela_native('setZone', text);
@@ -310,7 +316,10 @@ process.env = new Proxy(env, {
     return ReflectSet(process.env, key, descriptor.value);
   },
   deleteProperty(target, key) {
-    if (typeof key !== 'symbol') delete target[String(key)];
+    if (typeof key !== 'symbol') {
+      delete target[String(key)];
+      if (realEnv) setVariable(key, undefined);
+    }
     if (tracesEnv !== false) traceEnv('delete', key);
     if (key === 'TZ') __vela_native('setZone', undefined);
     if (key === 'UV_THREADPOOL_SIZE') setThreads(undefined);

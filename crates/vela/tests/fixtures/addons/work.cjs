@@ -46,6 +46,12 @@ const run = (options) => new Promise((resolve) => addon.queue(options, (...args)
   addon.queue({}, () => { throw new Error('thrown by the callback'); });
   await both;
 
+  // What the program sets in process.env, `getenv` sees.
+  process.env.ADDON_SEES = 'set';
+  log('getenv', addon.variable('ADDON_SEES'));
+  delete process.env.ADDON_SEES;
+  log('getenv', addon.variable('ADDON_SEES'));
+
   process.on('exit', () => log('exit, silent work done:', addon.gate_value() === 7));
   addon.silent();
 })();

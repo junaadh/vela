@@ -160,6 +160,23 @@ pub fn receive_ready(fd: i32, bytes: &mut [u8], ms: i32) -> usize {
     usize::try_from(count).unwrap_or(0)
 }
 
+/// Sets or, with no `value`, removes a variable of this process, for what of its own reads it with
+/// `getenv`: an addon, a library it loads. As libuv's `uv_os_setenv`, which Node's `process.env`
+/// is made of.
+pub fn set_variable(name: &str, value: Option<&str>) {
+    if name.is_empty() || name.contains(['=', '\0']) || value.is_some_and(|value| value.contains('\0')) {
+        return;
+    }
+    // SAFETY: `std` holds its lock for this, and for every read of its own. What reads the
+    // environment without it is in the hazard Node puts it in; the C library keeps the old text.
+    unsafe {
+        match value {
+            Some(value) => std::env::set_var(name, value),
+            None => std::env::remove_var(name),
+        }
+    }
+}
+
 /// Makes `variables` the environment of this process, for what reads it later. Other processes go
 /// on seeing the one it started with. Only for a process that has one thread: else it fails.
 pub fn replace_environment<'a>(variables: impl Iterator<Item = (&'a str, &'a str)>) -> io::Result<()> {

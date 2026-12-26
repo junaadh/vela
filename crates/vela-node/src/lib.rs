@@ -294,6 +294,11 @@ pub fn install(registry: &mut Registry) {
         .and_then(|module| {
             module.function("setThreads", |_: &mut Cx, size: Option<String>| vela_host::set_uv_threads(size.as_deref()))
         })
+        .and_then(|module| {
+            module.function("setVariable", |_: &mut Cx, name: String, value: Option<String>| {
+                vela_sys::process::set_variable(&name, value.as_deref())
+            })
+        })
         .and_then(|module| module.function("arch", |_: &mut Cx| -> String { arch().to_string() }))
         .and_then(|module| {
             module.function("cwd", |cx: &mut Cx, ctx: Object| -> Result<Option<String>, Throw> {
