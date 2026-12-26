@@ -335,7 +335,15 @@ pub(crate) fn math_of_numbers(id: u32, args: &[Val]) -> Option<f64> {
         let max = id == id::MAX;
         let mut best = if max { f64::NEG_INFINITY } else { f64::INFINITY };
         for arg in args {
-            best = better_extreme(best, arg.as_num()?, max);
+            let v = arg.as_num()?;
+            // Most are plainly more or less than the best: only a tie (`-0`) or a NaN asks.
+            if v > best {
+                best = if max { v } else { best };
+            } else if v < best {
+                best = if max { best } else { v };
+            } else {
+                best = better_extreme(best, v, max);
+            }
         }
         return Some(best);
     }

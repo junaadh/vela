@@ -2462,6 +2462,12 @@ fn workers_spinning_in_new_answer() {
     fixture_agrees("worker_spins_making", include_str!("fixtures/worker_spins_making.txt"));
 }
 
+/// `Math.max` and `Math.min` over zeros, NaNs and ties. The expected output is Node's.
+#[test]
+fn math_extremes_are_nodes() {
+    fixture_agrees("math_extremes", include_str!("fixtures/math_extremes.txt"));
+}
+
 /// Spread of collections, their iterators and strings, patched and not. The expected output
 /// is Node's.
 #[test]
