@@ -3714,3 +3714,10 @@ fn preloads_run_before_the_repl() {
     let output = child.wait_with_output().unwrap();
     assert!(String::from_utf8_lossy(&output.stdout).starts_with("preload true true\n"), "{output:?}");
 }
+
+/// What a program puts in `require.cache` under a built-in's name is what `require` of the
+/// name gives, but not of its `node:` spelling. The expected output is Node's.
+#[test]
+fn require_cache_stands_for_a_built_in() {
+    file_agrees("require_cache_builtin.cjs", include_str!("fixtures/require_cache_builtin.txt"));
+}

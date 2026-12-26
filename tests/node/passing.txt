@@ -2960,6 +2960,7 @@ test/parallel/test-repl-unsupported-option.js
 test/parallel/test-repl-use-global.js
 test/parallel/test-repl-user-error-handler.js
 test/parallel/test-repl.js
+test/parallel/test-require-cache.js
 test/parallel/test-require-delete-array-iterator.js
 test/parallel/test-require-dot.js
 test/parallel/test-require-empty-main.js

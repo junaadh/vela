@@ -461,7 +461,12 @@ function loadFile(request: string, parent: Module | null | undefined, isMain: bo
   const scheme = request.startsWith("node:");
   if (scheme || Module._resolveFilename === resolveFilename) {
     const builtin = host?.builtin(request);
-    if (builtin !== undefined) return builtin;
+    if (builtin !== undefined) {
+      // What a program puts in `require.cache` under a built-in's name stands for it, but not
+      // for the `node:` spelling.
+      const stand = scheme ? undefined : Module._cache[request];
+      return stand === undefined ? builtin : stand.exports;
+    }
     // `require.resolve` of one says only that it is not found.
     if (scheme) unknownBuiltin(request);
   }
