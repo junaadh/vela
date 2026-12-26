@@ -995,6 +995,7 @@ test/parallel/test-diagnostics-channel-tracing-channel-sync.js
 test/parallel/test-diagnostics-channel-udp.js
 test/parallel/test-diff.js
 test/parallel/test-directory-import.js
+test/parallel/test-disable-proto-throw.js
 test/parallel/test-dns-cancel-reverse-lookup.js
 test/parallel/test-dns-channel-cancel-promise.js
 test/parallel/test-dns-channel-cancel.js

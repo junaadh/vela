@@ -1,0 +1,6 @@
+undefined false
+set
+null
+Error ERR_PROTO_ACCESS Accessing Object.prototype.__proto__ has been disallowed with --disable-proto=throw
+ERR_PROTO_ACCESS
+null

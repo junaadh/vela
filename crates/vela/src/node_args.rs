@@ -71,6 +71,9 @@ macro_rules! switches {
             /// How many threads V8 may use: there is none of its pool here.
             #[arg(long, alias = "v8_pool_size", value_name = "N", hide = true, allow_hyphen_values = true)]
             pub v8_pool_size: Option<i32>,
+            /// What `Object.prototype.__proto__` is: delete or throw.
+            #[arg(long = "disable-proto", alias = "disable_proto", value_name = "MODE")]
+            pub disable_proto: Option<String>,
             /// The initial process.title.
             #[arg(long, value_name = "TITLE", value_parser = given::<String>)]
             pub title: Option<String>,
@@ -182,7 +185,8 @@ macro_rules! switches {
                 for (name, value) in [("--tls-cipher-list", &self.tls_cipher_list), ("--tls-keylog", &self.tls_keylog),
                     ("--report-dir", &self.report_dir), ("--report-filename", &self.report_filename), ("--report-signal", &self.report_signal),
                     ("--heapsnapshot-signal", &self.heapsnapshot_signal), ("--diagnostic-dir", &self.diagnostic_dir), ("--process-timeout", &self.process_timeout),
-                    ("--title", &self.title)] {
+                    ("--title", &self.title),
+                    ("--disable-proto", &self.disable_proto)] {
                     if let Some(value) = value {
                         values.extend([name.into(), value.clone()]);
                     }

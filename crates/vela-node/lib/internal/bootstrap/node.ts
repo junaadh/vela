@@ -85,6 +85,8 @@ const {
   ObjectCreate,
   ObjectDefineProperty,
   ObjectFreeze,
+  ObjectGetOwnPropertyDescriptor,
+  ObjectPrototype,
   ObjectSetPrototypeOf,
   ReflectApply,
   StringPrototypeIncludes,
@@ -626,6 +628,27 @@ if (getOptionValue('--trace-deprecation')) defineValue('traceDeprecation', true)
 if (getOptionValue('--throw-deprecation')) defineValue('throwDeprecation', true);
 const stackLimit = getOptionValue('--stack-trace-limit');
 if (typeof stackLimit === 'number') Error.stackTraceLimit = stackLimit;
+// Node's `--disable-proto` (src/api/environment.cc): the accessor goes, or throws.
+const disabledProto = getOptionValue('--disable-proto') as string;
+if (disabledProto === 'delete') {
+  delete (ObjectPrototype as { __proto__?: unknown }).__proto__;
+} else if (disabledProto === 'throw') {
+  const refuse = function (): never {
+    const error = new Error('Accessing Object.prototype.__proto__ has been disallowed with --disable-proto=throw') as Error & { code?: string };
+    error.code = 'ERR_PROTO_ACCESS';
+    throw error;
+  };
+  ObjectDefineProperty(ObjectPrototype, '__proto__', {
+    __proto__: null,
+    get: refuse,
+    set: refuse,
+    enumerable: false,
+    configurable: true,
+  });
+} else if (disabledProto !== '') {
+  process._rawDebug(`${process.execPath}: invalid mode passed to --disable-proto`);
+  process.exit(12);
+}
 if (getOptionValue('--expose-gc')) {
   exposeGC();
   ObjectDefineProperty(globalThis, 'gc', {
