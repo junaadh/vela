@@ -225,7 +225,9 @@ const validateStringWithoutNullBytes = hideStackFrames((value: any, name: string
 
 /** @type {validateNumber} */
 const validateNumber: Validator<number, [min?: number, max?: number]> = ObjectAssign((value: unknown, name: string, min?: number, max?: number): void => {
-  if (typeof value !== 'number' || min !== undefined || max !== undefined) refuse(validateNumber, value, name, min, max);
+  if (typeof value !== 'number' || (min !== undefined && !(value >= min)) || (max !== undefined && !(value <= max))) {
+    refuse(validateNumber, value, name, min, max);
+  }
 }, { withoutStackTrace: (value: any, name: string, min: number | undefined = undefined, max?: number): void => {
   if (typeof value !== 'number')
     throw new ERR_INVALID_ARG_TYPE(name, 'number', value);

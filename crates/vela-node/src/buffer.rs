@@ -266,18 +266,23 @@ const BASE64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrst
 const BASE64URL_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 /// Base64 with `=` padding, or base64url without it.
-fn base64_encode(bytes: &[u8], url: bool) -> String {
+fn base64_encode(bytes: &[u8], url: bool) -> Vec<u8> {
     let table = if url { BASE64URL_TABLE } else { BASE64_TABLE };
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = (u32::from(chunk[0]) << 16) | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8) | u32::from(*chunk.get(2).unwrap_or(&0));
-        let digits = chunk.len() + 1;
-        for k in 0..4 {
-            if k < digits {
-                out.push(table[(n >> (18 - 6 * k) & 0x3F) as usize] as char);
-            } else if !url {
-                out.push('=');
-            }
+    let digit = |n: u32, k: u32| table[(n >> (18 - 6 * k) & 0x3F) as usize];
+    let mut out = vec![b'='; bytes.len().div_ceil(3) * 4];
+    let (whole, rest) = bytes.as_chunks::<3>();
+    for (to, &[a, b, c]) in out.as_chunks_mut::<4>().0.iter_mut().zip(whole) {
+        let n = u32::from_be_bytes([0, a, b, c]);
+        *to = [digit(n, 0), digit(n, 1), digit(n, 2), digit(n, 3)];
+    }
+    let written = whole.len() * 4;
+    if let &[a, ref more @ ..] = rest {
+        let n = u32::from_be_bytes([0, a, more.first().copied().unwrap_or(0), 0]);
+        for (k, to) in (0..).zip(&mut out[written..written + rest.len() + 1]) {
+            *to = digit(n, k);
+        }
+        if url {
+            out.truncate(written + rest.len() + 1);
         }
     }
     out
@@ -722,7 +727,7 @@ pub fn install(registry: &mut Registry) {
                     return Ok(cx.number(-1.0));
                 }
                 let bytes: Vec<u8> = units.iter().map(|&unit| unit as u8).collect();
-                Ok(cx.string(&base64_encode(&bytes, false))?.value())
+                Ok(cx.string_from_latin1(&base64_encode(&bytes, false))?.value())
             })
         })
         .and_then(|module| {
@@ -761,27 +766,28 @@ pub fn install(registry: &mut Registry) {
             })
         })
         .and_then(|module| {
-            module.function("hexSlice", |cx: &mut Cx, buf: JsValue, start: JsValue, end: JsValue| -> Result<Option<String>, Throw> {
+            module.function("hexSlice", |cx: &mut Cx, buf: JsValue, start: JsValue, end: JsValue| -> Result<Option<JsString>, Throw> {
                 let Some(bytes) = plain_range(cx, buf, start, end, |n| n * 2)? else { return Ok(None) };
                 const DIGITS: &[u8; 16] = b"0123456789abcdef";
-                let mut out = String::with_capacity(bytes.len() * 2);
-                for &byte in bytes {
-                    out.push(DIGITS[usize::from(byte >> 4)] as char);
-                    out.push(DIGITS[usize::from(byte & 15)] as char);
+                let mut out = vec![0; bytes.len() * 2];
+                for (to, &byte) in out.as_chunks_mut::<2>().0.iter_mut().zip(bytes) {
+                    *to = [DIGITS[usize::from(byte >> 4)], DIGITS[usize::from(byte & 15)]];
                 }
-                Ok(Some(out))
+                cx.string_from_latin1(&out).map(Some)
             })
         })
         .and_then(|module| {
-            module.function("base64Slice", |cx: &mut Cx, buf: JsValue, start: JsValue, end: JsValue| -> Result<Option<String>, Throw> {
+            module.function("base64Slice", |cx: &mut Cx, buf: JsValue, start: JsValue, end: JsValue| -> Result<Option<JsString>, Throw> {
                 let Some(bytes) = plain_range(cx, buf, start, end, |n| n.div_ceil(3) * 4)? else { return Ok(None) };
-                Ok(Some(base64_encode(bytes, false)))
+                let out = base64_encode(bytes, false);
+                cx.string_from_latin1(&out).map(Some)
             })
         })
         .and_then(|module| {
-            module.function("base64urlSlice", |cx: &mut Cx, buf: JsValue, start: JsValue, end: JsValue| -> Result<Option<String>, Throw> {
+            module.function("base64urlSlice", |cx: &mut Cx, buf: JsValue, start: JsValue, end: JsValue| -> Result<Option<JsString>, Throw> {
                 let Some(bytes) = plain_range(cx, buf, start, end, |n| (n * 4).div_ceil(3))? else { return Ok(None) };
-                Ok(Some(base64_encode(bytes, true)))
+                let out = base64_encode(bytes, true);
+                cx.string_from_latin1(&out).map(Some)
             })
         })
         .and_then(|module| {
@@ -843,8 +849,8 @@ mod tests {
         assert_eq!(base64_decode(&units("aGVs=bG8"), 100), b"hel");
         assert_eq!(base64_decode(&units("_-_-"), 100), [0xFF, 0xEF, 0xFE]);
         assert_eq!(base64_decode(&units("aGVsbG8="), 2), b"he");
-        assert_eq!(base64_encode(b"hello", false), "aGVsbG8=");
-        assert_eq!(base64_encode(b"hello", true), "aGVsbG8");
+        assert_eq!(base64_encode(b"hello", false), b"aGVsbG8=");
+        assert_eq!(base64_encode(b"hello", true), b"aGVsbG8");
     }
 
     #[test]

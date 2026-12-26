@@ -1175,6 +1175,10 @@ pub(crate) fn less(
     if let (Some(x), Some(y)) = (heap.wide(a), heap.wide(b)) {
         return Ok(if or_equal { x <= y } else { x < y });
     }
+    // `undefined` is NaN, below or above no number: what an argument not given compares as.
+    if matches!((a.unpack(), b.unpack()), (V::Undefined, V::Num(_)) | (V::Num(_), V::Undefined)) {
+        return Ok(false);
+    }
     Ok(match (prim(pool, heap, a)?, prim(pool, heap, b)?) {
         (Prim::Str(x), Prim::Str(y)) => {
             if or_equal {
