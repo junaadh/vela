@@ -1201,6 +1201,7 @@ fn property_names(env: &Env, cx: &mut Cx<'_>, object: Handle, prototypes: bool, 
             let array = cx.as_array(keys)?.ok_or(status(NAPI_GENERIC_FAILURE))?;
             cx.len(array)?
         };
+        let before = seen.len();
         for i in 0..count {
             let key = {
                 let keys = cx.handle_at(keys)?;
@@ -1210,17 +1211,6 @@ fn property_names(env: &Env, cx: &mut Cx<'_>, object: Handle, prototypes: bool, 
             };
             let key_value = cx.handle_at(key)?;
             let symbol = cx.kind(key_value)? == Kind::Symbol;
-            // A key met before (shadowed) is not listed again.
-            let mut shadowed = false;
-            for &earlier in &seen {
-                if cx.strict_equals(cx.handle_at(earlier)?, key_value)? {
-                    shadowed = true;
-                    break;
-                }
-            }
-            if shadowed {
-                continue;
-            }
             seen.push(key);
             if (symbol && filter & SKIP_SYMBOLS != 0) || (!symbol && filter & SKIP_STRINGS != 0) {
                 continue;
@@ -1238,6 +1228,18 @@ fn property_names(env: &Env, cx: &mut Cx<'_>, object: Handle, prototypes: bool, 
                 {
                     continue;
                 }
+            }
+            // A key an object before this one has (shadowed) is not listed again.
+            let key_value = cx.handle_at(key)?;
+            let mut shadowed = false;
+            for &earlier in &seen[..before] {
+                if cx.strict_equals(cx.handle_at(earlier)?, key_value)? {
+                    shadowed = true;
+                    break;
+                }
+            }
+            if shadowed {
+                continue;
             }
             let mut listed = cx.handle_at(key)?;
             if numbers

@@ -3,8 +3,9 @@
 use crate::scope::{Resource, leave, throws_uncaught};
 use crate::*;
 use std::sync::{
-    Arc, Condvar, LazyLock, Mutex,
-    atomic::{AtomicUsize, Ordering},
+    Arc, Condvar, LazyLock, Mutex, RwLock,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    mpsc::{Receiver, Sender, channel},
 };
 use vela_sys::poller::Waker;
 
@@ -15,11 +16,15 @@ const CLOSING: napi_status = 16;
 struct State {
     pending: VecDeque<usize>,
     users: usize,
-    referenced: bool,
     aborted: bool,
+    /// The loop was told that there is something to do, and has not taken all of it.
+    told: bool,
 }
 struct Queue {
     owner: Waker,
+    /// Where the loop is told of this queue, by its id.
+    ready: Sender<usize>,
+    referenced: AtomicBool,
     state: Mutex<State>,
     space: Condvar,
     context: usize,
@@ -28,37 +33,69 @@ struct Queue {
 
 // Opaque IDs let a racing worker observe closing without dereferencing a freed handle.
 static NEXT: AtomicUsize = AtomicUsize::new(1);
-static QUEUES: LazyLock<Mutex<HashMap<usize, Arc<Queue>>>> = LazyLock::new(Default::default);
+static QUEUES: LazyLock<RwLock<HashMap<usize, Arc<Queue>>>> = LazyLock::new(Default::default);
+
+/// The functions of a loop. An addon can have thousands (a bundler has some for each plugin), so
+/// those with something to do are told of and not looked for.
+struct Local {
+    functions: HashMap<usize, (Root, Arc<Queue>)>,
+    ready: Sender<usize>,
+    told: Receiver<usize>,
+    /// The ids that came from `told`, in turn.
+    waiting: VecDeque<usize>,
+}
+
+impl Default for Local {
+    fn default() -> Self {
+        let (ready, told) = channel();
+        Local { functions: HashMap::new(), ready, told, waiting: VecDeque::new() }
+    }
+}
+
 thread_local! {
-    static LOCAL: RefCell<VecDeque<(usize,Root,Arc<Queue>)>> = RefCell::default();
+    static LOCAL: RefCell<Local> = RefCell::default();
+}
+
+impl Queue {
+    /// Tells the loop that `state`, this queue's, has something for it.
+    fn tell(&self, id: usize, state: &mut State) {
+        if !std::mem::replace(&mut state.told, true) {
+            // A loop that has ended has nobody to tell.
+            let _ = self.ready.send(id);
+        }
+        self.owner.wake();
+    }
 }
 fn lookup(handle: *mut c_void) -> Option<Arc<Queue>> {
-    QUEUES.lock().unwrap().get(&(handle as usize)).cloned()
+    QUEUES.read().unwrap().get(&(handle as usize)).cloned()
 }
 
 pub(crate) fn alive(cx: &mut Cx<'_>) -> bool {
-    LOCAL.with_borrow(|list| {
-        list.iter().any(|(_, root, q)| {
-            if cx.rooted(*root).is_err() {
-                return false;
-            }
-            let s = q.state.lock().unwrap();
-            s.referenced || !s.pending.is_empty() || s.users == 0
-        })
+    LOCAL.with_borrow_mut(|local| {
+        local.waiting.extend(local.told.try_iter());
+        let lives = |root: Root| cx.rooted(root).is_ok();
+        local.functions.values().any(|(root, q)| q.referenced.load(Ordering::Relaxed) && lives(*root))
+            || local.waiting.iter().filter_map(|id| local.functions.get(id)).any(|(root, _)| lives(*root))
     })
 }
 
 pub(crate) fn ready(cx: &mut Cx<'_>) -> Option<JsValue> {
-    LOCAL.with_borrow_mut(|list| {
-        for _ in 0..list.len() {
-            let (id, root, q) = list.pop_front()?;
-            let callback = cx.rooted(root).ok();
-            let ready = {
-                let s = q.state.lock().unwrap();
-                s.users == 0 || !s.pending.is_empty()
+    LOCAL.with_borrow_mut(|local| {
+        local.waiting.extend(local.told.try_iter());
+        for _ in 0..local.waiting.len() {
+            let id = local.waiting.pop_front()?;
+            let Some((root, q)) = local.functions.get(&id) else { continue };
+            let callback = cx.rooted(*root).ok();
+            // A call takes one item, and the last one ends a function nobody uses.
+            let more = callback.is_none() || {
+                let mut s = q.state.lock().unwrap();
+                s.told = s.pending.len() + usize::from(s.users == 0) > 1;
+                s.told
             };
-            list.push_back((id, root, q));
-            if ready && callback.is_some() {
+            if more {
+                local.waiting.push_back(id);
+            }
+            if callback.is_some() {
                 return callback;
             }
         }
@@ -97,13 +134,15 @@ pub unsafe extern "C" fn napi_create_threadsafe_function(
         let resource = Resource::new(env, cx, resource, name)?;
         let q = Arc::new(Queue {
             owner: Waker::current(),
+            ready: LOCAL.with_borrow(|local| local.ready.clone()),
+            referenced: AtomicBool::new(true),
             context: context as usize,
             limit,
             state: Mutex::new(State {
                 pending: VecDeque::new(),
                 users,
-                referenced: true,
                 aborted: false,
+                told: false,
             }),
             space: Condvar::new(),
         });
@@ -155,17 +194,10 @@ pub unsafe extern "C" fn napi_create_threadsafe_function(
                     }
                 }
             } else if done {
-                QUEUES.lock().unwrap().remove(&id);
-                LOCAL.with_borrow_mut(|list| {
-                    list.retain(|(key, root, _)| {
-                        if *key == id {
-                            cx.unroot(*root);
-                            false
-                        } else {
-                            true
-                        }
-                    })
-                });
+                QUEUES.write().unwrap().remove(&id);
+                if let Some((root, _)) = LOCAL.with_borrow_mut(|local| local.functions.remove(&id)) {
+                    cx.unroot(root);
+                }
                 if let Some(f) = finalize {
                     // SAFETY: last release, all queued calls consumed.
                     unsafe { f(ptr, finalize_data, context) }
@@ -192,8 +224,8 @@ pub unsafe extern "C" fn napi_create_threadsafe_function(
             Ok(cx.undefined())
         })?;
         let root = cx.root(dispatcher)?;
-        QUEUES.lock().unwrap().insert(id, q.clone());
-        LOCAL.with_borrow_mut(|list| list.push_back((id, root, q)));
+        QUEUES.write().unwrap().insert(id, q.clone());
+        LOCAL.with_borrow_mut(|local| local.functions.insert(id, (root, q)));
         write(result, id as *mut c_void)
     })
 }
@@ -221,7 +253,7 @@ pub unsafe extern "C" fn napi_call_threadsafe_function(
         return CLOSING;
     }
     s.pending.push_back(data as usize);
-    q.owner.wake();
+    q.tell(handle as usize, &mut s);
     NAPI_OK
 }
 #[unsafe(no_mangle)]
@@ -268,14 +300,16 @@ pub unsafe extern "C" fn napi_release_threadsafe_function(
         s.users = 0;
     }
     q.space.notify_all();
-    q.owner.wake();
+    if s.users == 0 {
+        q.tell(handle as usize, &mut s);
+    }
     NAPI_OK
 }
 fn reference(handle: *mut c_void, value: bool) -> napi_status {
     let Some(q) = lookup(handle) else {
         return NAPI_INVALID_ARG;
     };
-    q.state.lock().unwrap().referenced = value;
+    q.referenced.store(value, Ordering::Relaxed);
     NAPI_OK
 }
 #[unsafe(no_mangle)]

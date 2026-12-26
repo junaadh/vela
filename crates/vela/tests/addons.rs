@@ -252,6 +252,13 @@ fn callbacks_run_in_their_async_context_as_in_node() {
     prints_as_node("async");
 }
 
+/// Thread-safe functions called from threads, beside thousands that wait; and property names.
+#[cfg(feature = "node")]
+#[test]
+fn threads_call_functions_as_in_node() {
+    prints_as_node("ready");
+}
+
 /// `napi_run_script`, objects made with their properties, and cleanup hooks that end later.
 #[cfg(feature = "node")]
 #[test]
