@@ -259,6 +259,20 @@ fn random() -> io::Result<u64> {
     Ok(u64::from_ne_bytes(bytes))
 }
 
+const DIRECTORY_PREFIX: &str = "vela-shared-";
+
+/// Removes a path [directory] made, with what is there. Any other is left alone: a worker is
+/// told the path in its environment, which is no reason to remove what else it may name.
+pub(crate) fn remove_directory(path: &Path) {
+    let made = path
+        .file_name()
+        .and_then(|name| name.to_str()?.strip_prefix(DIRECTORY_PREFIX))
+        .is_some_and(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    if made {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
+
 /// A path under `parent` that nobody can guess, for the program that starts the workers.
 /// What is there is removed when this process exits.
 pub fn directory(parent: &Path) -> io::Result<PathBuf> {
@@ -271,7 +285,7 @@ pub fn directory(parent: &Path) -> io::Result<PathBuf> {
     if let Some(path) = MADE.get() {
         return Ok(path.clone());
     }
-    let path = parent.join(format!("vela-shared-{:016x}{:016x}", random()?, random()?));
+    let path = parent.join(format!("{DIRECTORY_PREFIX}{:016x}{:016x}", random()?, random()?));
     if MADE.set(path.clone()).is_ok() {
         // SAFETY: `remove` touches a static that is never dropped.
         unsafe { libc::atexit(remove) };
@@ -328,6 +342,22 @@ use futex::{futex_wait, futex_wake};
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_directory_made_here_is_removed() {
+        let parent = std::env::temp_dir().join(format!("vela-remove-{}", std::process::id()));
+        let id = "0123456789abcdef".repeat(2);
+        let made = parent.join(format!("vela-shared-{id}"));
+        let others = ["work".to_owned(), "vela-shared-".to_owned(), "vela-shared-notes".to_owned(), format!("my-{id}")];
+        for path in others.iter().map(|name| parent.join(name)).chain([made.clone()]) {
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join("file"), "").unwrap();
+            super::remove_directory(&path);
+        }
+        assert!(!made.exists());
+        assert!(others.iter().all(|name| parent.join(name).join("file").exists()));
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
+
     use super::*;
 
     fn place() -> PathBuf {

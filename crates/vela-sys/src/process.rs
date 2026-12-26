@@ -218,8 +218,10 @@ pub fn end_with(pid: i32, files: Vec<String>) -> io::Result<()> {
 
 fn end(files: &[String]) -> ! {
     for file in files {
-        // One of them may be a directory, with all in it.
-        let _ = std::fs::remove_file(file).or_else(|_| std::fs::remove_dir_all(file));
+        // One of them may be the directory of what the program's threads share.
+        if std::fs::remove_file(file).is_err() {
+            crate::shared::remove_directory(file.as_ref());
+        }
     }
     exit_now(1)
 }
