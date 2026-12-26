@@ -20,15 +20,12 @@ impl Program {
             let func = own.partition_point(|info| info.get().entry as usize <= pc);
             return Some(own.get(func.checked_sub(1)?)?.get().entry as usize);
         }
-        let frames = self.frames.borrow();
-        let func = frames.partition_point(|&(entry, _)| entry as usize <= pc);
-        Some(frames.get(func.checked_sub(1)?)?.0 as usize)
+        self.late_at(pc).map(|(entry, ..)| entry as usize)
     }
 
     /// How many of the registers of the function holding `pc` are variables.
     fn locals_at(&self, pc: usize) -> Option<u32> {
-        let entry = self.entry_of(pc)?;
-        self.funcs.iter().map(|info| info.get()).find(|info| info.entry as usize == entry).map(|info| info.locals)
+        Some(self.funcs.get(self.func_at(pc)? as usize)?.get().locals)
     }
 
     /// The instruction before `pc`, in its function, that gave `slot` its value.

@@ -1,0 +1,12 @@
+["at plain59 / at steps59","Cannot read properties of undefined (reading 'call')","o.list[0] is not a function",59]
+["at plain3 / at steps3","Cannot read properties of undefined (reading 'call')","o.list[0] is not a function",3]
+["at plain31 / at steps31","Cannot read properties of undefined (reading 'call')","o.list[0] is not a function",31]
+["at plain0 / at steps0","Cannot read properties of undefined (reading 'call')","o.list[0] is not a function",0]
+["at plain58 / at steps58","Cannot read properties of undefined (reading 'call')","o.list[0] is not a function",58]
+["at plain1 / at steps1","Cannot read properties of undefined (reading 'call')","o.list[0] is not a function",1]
+["at plain30 / at steps30","Cannot read properties of undefined (reading 'call')","o.list[0] is not a function",30]
+["at plain2 / at steps2","Cannot read properties of undefined (reading 'call')","o.list[0] is not a function",2]
+["at plain7 / at steps7","Cannot read properties of undefined (reading 'call')","o.list[0] is not a function",7]
+["at plain8 / at steps8","Cannot read properties of undefined (reading 'call')","o.list[0] is not a function",8]
+at evaluated at made
+o.nothing is not a function

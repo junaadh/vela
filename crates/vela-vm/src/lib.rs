@@ -597,9 +597,9 @@ pub struct Program {
     /// tables, with the pc its code starts at.
     filled: Cell<usize>,
     files: std::cell::RefCell<Vec<(u32, load::DebugInfo)>>,
-    /// For code loaded at runtime: where each function starts, in order, and its frame.
-    /// The module's own `funcs` are in that order.
-    frames: std::cell::RefCell<Vec<(u32, u32)>>,
+    /// For code loaded at runtime: where each function starts, in order, its frame and its
+    /// place in `funcs`, where one compiled when first called keeps the place it had.
+    frames: std::cell::RefCell<Vec<(u32, u32, u32)>>,
     /// For programs beside the main one, that one, which owns the shared pool.
     pool_owner: Option<*const Program>,
     /// What the host keeps with it (see [Program::keep]).
@@ -1118,8 +1118,12 @@ impl Program {
         }
         added.debug.shrink();
         self.files.borrow_mut().push((start as u32, added.debug));
-        let here = added.funcs.iter().filter(|info| info.entry != FuncInfo::LATER);
-        self.frames.borrow_mut().extend(here.map(|info| (info.entry, info.frame)));
+        let (first, last) = (self.funcs.len() as u32, added.funcs.len().wrapping_sub(1));
+        let here = added.funcs.iter().enumerate().filter(|(_, info)| info.entry != FuncInfo::LATER);
+        self.frames.borrow_mut().extend(here.map(|(at, info)| {
+            let place = instead.filter(|_| at == last).unwrap_or(first + at as u32);
+            (info.entry, info.frame, place)
+        }));
         if let Some(local) = instead
             && let Some(info) = added.funcs.pop()
         {
@@ -1140,22 +1144,23 @@ impl Program {
         }
     }
 
-    /// The function holding `pc`, by its place in `funcs`. Functions compiled late are out of
-    /// order there, so this looks at each: for paths that rarely run.
+    /// The function holding `pc`, by its place in `funcs`.
     fn func_at(&self, pc: usize) -> Option<u32> {
         if self.each_at_pc(pc).is_some() || self.is_promise_pc(pc) || self.is_iter_catch_pc(pc) || self.is_group_catch_pc(pc) {
             return None;
         }
-        let (own, added) = self.funcs.split_at(self.own_funcs);
         if pc < self.own_code {
+            let own = &self.funcs[..self.own_funcs];
             return own.partition_point(|info| info.get().entry as usize <= pc).checked_sub(1).map(|at| at as u32);
         }
-        (self.own_funcs as u32..)
-            .zip(added)
-            .map(|(at, info)| (info.get().entry, at))
-            .filter(|&(entry, _)| entry != FuncInfo::LATER && entry as usize <= pc)
-            .max()
-            .map(|(_, at)| at)
+        self.late_at(pc).map(|(_, _, at)| at)
+    }
+
+    /// Of the code added after the program's own, the entry of `frames` for `pc`.
+    fn late_at(&self, pc: usize) -> Option<(u32, u32, u32)> {
+        let frames = self.frames.borrow();
+        let after = frames.partition_point(|&(entry, ..)| entry as usize <= pc);
+        frames.get(after.checked_sub(1)?).copied()
     }
 
     /// The frame size of the function holding `pc`.
@@ -1171,9 +1176,7 @@ impl Program {
             let func = own.partition_point(|info| info.get().entry as usize <= pc);
             return Some(own.get(func.checked_sub(1)?)?.get().frame);
         }
-        let frames = self.frames.borrow();
-        let func = frames.partition_point(|&(entry, _)| entry as usize <= pc);
-        Some(frames.get(func.checked_sub(1)?)?.1)
+        self.late_at(pc).map(|(_, frame, _)| frame)
     }
 
     fn from_lowered(lowered: load::Lowered) -> Self {
