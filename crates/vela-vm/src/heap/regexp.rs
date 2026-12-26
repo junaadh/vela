@@ -1217,6 +1217,15 @@ impl Heap {
         self.new_iterator_result(pool, if done { Val::UNDEFINED } else { matched }, done).map(Some)
     }
 
+    /// The names of `found`'s named groups and what each matched. The engine tells them of its
+    /// own matches; a `Sequence`'s are where the pattern's names say.
+    fn group_values(&self, pattern: Val, found: &Found) -> Vec<(Vec<u16>, Option<std::ops::Range<usize>>)> {
+        match self.names_of(pattern).filter(|_| found.groups.is_none()) {
+            Some(names) => names.iter().map(|(name, at)| (name.to_vec(), found.captures().get(*at).cloned().flatten())).collect(),
+            None => found.named_groups().map(|(name, range)| (name.encode_utf16().collect(), range)).collect(),
+        }
+    }
+
     /// The `groups` of `found`, a match of compiled `pattern`: `undefined` without a named one.
     fn named_captures(&mut self, pool: Pool<'_>, pattern: Val, text: S, found: &Found) -> Result<Val, RunError> {
         let place = pattern.as_num().unwrap_or(0.0) as usize;
@@ -1242,11 +1251,10 @@ impl Heap {
             return Ok(made);
         }
         let mut groups = Val::UNDEFINED;
-        for (name, range) in found.named_groups() {
+        for (units, range) in self.group_values(pattern, found) {
             if groups == Val::UNDEFINED {
                 groups = self.new_object_proto(Val::NULL)?;
             }
-            let units: Vec<u16> = name.encode_utf16().collect();
             let atom = self.atom(pool, &units);
             let value = match range {
                 Some(range) => self.substring(pool, text, range.start, range.end)?,
@@ -1314,12 +1322,7 @@ impl Heap {
         for capture in found.captures() {
             out.extend(span(capture.clone()));
         }
-        let named: Vec<(String, Option<std::ops::Range<usize>>)> = found
-            .named_groups()
-            .map(|(name, range)| (name.to_string(), range))
-            .collect();
-        for (name, group) in named {
-            let units: Vec<u16> = name.encode_utf16().collect();
+        for (units, group) in self.group_values(pattern, &found) {
             out.push(self.alloc_str(&units)?);
             out.extend(span(group));
         }

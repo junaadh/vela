@@ -1908,6 +1908,7 @@ fn direct_buffers_and_regexps_are_nodes() {
         ("function_text", include_str!("fixtures/function_text.txt")),
         ("date_local", include_str!("fixtures/date_local.txt")),
         ("date_setters", include_str!("fixtures/date_setters.txt")),
+        ("sequence_classes", include_str!("fixtures/sequence_classes.txt")),
         ("direct_sets", include_str!("fixtures/direct_sets.txt")),
         ("direct_uri", include_str!("fixtures/direct_uri.txt")),
         ("direct_typed", include_str!("fixtures/direct_typed.txt")),

@@ -1,8 +1,9 @@
-//! Patterns that are no more than characters in a row, such as `/\/+$/`, `/^\/*/` and
+//! Patterns that are no more than characters in a row, in groups with or without names, such as `/\/+$/`, `/^\/*/` and
 //! `/\/:(\w+)/g`: no choice, no lookaround, nothing repeated but single characters. Matching
 //! one takes no memory, reads a string of one-byte units as it is, and gives what the
 //! engine would.
 
+use crate::value::is_whitespace;
 use std::ops::Range;
 
 /// The most characters, repeated or not, of a pattern.
@@ -12,20 +13,47 @@ const MOST: usize = 24;
 #[derive(Clone, Copy)]
 struct Set {
     ascii: u128,
-    /// Whether those from 128 on match.
-    others: bool,
-    /// `.`: of those, not the line ends U+2028 and U+2029.
-    lines: bool,
+    others: Others,
+}
+
+/// Which of the units from 128 on match.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Others {
+    No,
+    All,
+    /// `.`: not the line ends.
+    NotLines,
+    /// `\s` and `\S`.
+    Space,
+    NotSpace,
+}
+
+impl Others {
+    /// Those in either, in a class: `.` is not one.
+    fn or(self, other: Others) -> Others {
+        match (self, other) {
+            (a, b) if a == b => a,
+            (Others::No, b) => b,
+            (a, Others::No) => a,
+            _ => Others::All,
+        }
+    }
 }
 
 impl Set {
-    const EMPTY: Set = Set { ascii: 0, others: false, lines: false };
+    const EMPTY: Set = Set { ascii: 0, others: Others::No };
 
     #[inline(always)]
     fn has(&self, unit: u16) -> bool {
         match unit {
             0..128 => self.ascii >> unit & 1 != 0,
-            _ => self.others && !(self.lines && (unit == 0x2028 || unit == 0x2029)),
+            _ => match self.others {
+                Others::No => false,
+                Others::All => true,
+                Others::NotLines => unit != 0x2028 && unit != 0x2029,
+                Others::Space => is_whitespace(unit),
+                Others::NotSpace => !is_whitespace(unit),
+            },
         }
     }
 
@@ -47,10 +75,16 @@ impl Set {
     }
 
     fn negated(self) -> Set {
-        Set { ascii: !self.ascii, others: !self.others, lines: false }
+        let others = match self.others {
+            Others::No => Others::All,
+            Others::All | Others::NotLines => Others::No,
+            Others::Space => Others::NotSpace,
+            Others::NotSpace => Others::Space,
+        };
+        Set { ascii: !self.ascii, others }
     }
 
-    /// `\d`, `\w` and their opposites.
+    /// `\d`, `\w`, `\s` and their opposites.
     fn class(name: u8) -> Option<Set> {
         let mut set = Set::EMPTY;
         match name {
@@ -60,6 +94,11 @@ impl Set {
                 set.add(b'A', b'Z');
                 set.add(b'a', b'z');
                 set.add(b'_', b'_');
+            }
+            b's' | b'S' => {
+                set.add(b'\t', b'\r');
+                set.add(b' ', b' ');
+                set.others = Others::Space;
             }
             _ => return None,
         }
@@ -111,8 +150,16 @@ impl Sequence {
             at += 1;
             let mut set = match byte {
                 b'(' => {
+                    // `(?<name>` is a group as any other: its name is the pattern's.
                     if source.get(at) == Some(&b'?') {
-                        return None;
+                        if source.get(at + 1) != Some(&b'<') || matches!(source.get(at + 2), Some(b'=' | b'!')) {
+                            return None;
+                        }
+                        let name = source[at + 2..].iter().position(|&byte| byte == b'>' || byte == b'\\')?;
+                        if source[at + 2 + name] != b'>' {
+                            return None;
+                        }
+                        at += name + 3;
                     }
                     open.push(out.groups.len());
                     out.groups.push((out.places.len(), 0));
@@ -135,7 +182,7 @@ impl Sequence {
                     let mut ends = Set::EMPTY;
                     ends.add(b'\n', b'\n');
                     ends.add(b'\r', b'\r');
-                    Set { lines: true, ..ends.negated() }
+                    Set { others: Others::NotLines, ..ends.negated() }
                 }
                 b'[' => class(&source, &mut at, any_case)?,
                 b'\\' => escape(&source, &mut at)?,
@@ -226,6 +273,9 @@ impl Sequence {
 
     /// The groups of the match `ends` is from.
     pub(super) fn captures(&self, ends: &Ends) -> Box<[Option<Range<usize>>]> {
+        if self.groups.is_empty() {
+            return Box::default();
+        }
         self.groups.iter().map(|&(first, last)| Some(ends[first]..ends[last])).collect()
     }
 }
@@ -259,7 +309,7 @@ fn class(source: &[u8], at: &mut usize, any_case: bool) -> Option<Set> {
         let byte = *source.get(*at)?;
         *at += 1;
         let found = if byte == b'\\' { escape(source, at)? } else { one(byte) };
-        let single = (found.ascii.count_ones() == 1 && !found.others).then(|| found.ascii.trailing_zeros() as u8);
+        let single = (found.ascii.count_ones() == 1 && found.others == Others::No).then(|| found.ascii.trailing_zeros() as u8);
         Some((found, single))
     };
     while *source.get(*at)? != b']' {
@@ -272,7 +322,7 @@ fn class(source: &[u8], at: &mut usize, any_case: bool) -> Option<Set> {
             continue;
         }
         set.ascii |= found.ascii;
-        set.others |= found.others;
+        set.others = set.others.or(found.others);
     }
     *at += 1;
     if any_case {
@@ -300,15 +350,20 @@ mod tests {
             seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
             (seed >> 16) as usize % below
         };
-        let sets = ["a", "b", "/", "K", "\\/", "\\w", "\\d", "\\W", "\\D", ".", "[ab]", "[^a/]", "[a-c1-]", "[\\w-]", "[^\\W1]", "\\*", "[\\]/]", "\\n", "[A-Z]", "[^k]"];
-        let units: Vec<u16> = "abBA/kK1*]-\n_\u{e9}\u{2028}\u{212a}\u{17f}s".encode_utf16().collect();
+        let sets = ["a", "b", "/", "K", "\\/", "\\w", "\\d", "\\W", "\\D", ".", "[ab]", "[^a/]", "[a-c1-]", "[\\w-]", "[^\\W1]", "\\*", "[\\]/]", "\\n", "[A-Z]", "[^k]", "\\s", "\\S", "[\\s\\S]", "[^\\s]", "[\\s\\d]", "[^\\S\\n]", " "];
+        let units: Vec<u16> = "abBA/kK1*]-\n_ \t\u{a0}\u{feff}\u{3000}\u{85}\u{e9}\u{2028}\u{212a}\u{17f}s".encode_utf16().collect();
         let (mut taken, mut found) = (0, 0);
         for _ in 0..30_000 {
             let mut source = String::from(if next(4) == 0 { "^" } else { "" });
             let mut open = 0;
             for _ in 0..1 + next(5) {
                 if next(5) == 0 {
-                    source.push('(');
+                    // Named ones too, each name its own.
+                    if next(3) == 0 {
+                        source += &format!("(?<g{}>", source.len());
+                    } else {
+                        source.push('(');
+                    }
                     open += 1;
                 }
                 source += sets[next(sets.len())];
@@ -345,7 +400,7 @@ mod tests {
 
     #[test]
     fn leaves_the_rest_to_the_engine() {
-        for source in ["", "^", "a|b", "(?:a)", "(a)+", "a{2}", "a*?", "a+?", "(?=a)", "\\1", "\\b", "\\s", "[\\s]", "a^", "$a", "[b-a]", "[\\w-z]", "(a", "a)", "a**", "\\u{41}", "\\x41", "\\cA", "\\k", "{", "]", "\u{e9}", "[", "\\"] {
+        for source in ["", "^", "a|b", "(?:a)", "(a)+", "a{2}", "a*?", "a+?", "(?=a)", "(?<=a)", "(?<!a)", "\\1", "\\b", "a^", "$a", "[b-a]", "[\\w-z]", "(a", "a)", "a**", "\\u{41}", "\\x41", "\\cA", "\\k", "{", "]", "\u{e9}", "[", "\\"] {
             let wide: Vec<u16> = source.encode_utf16().collect();
             assert!(Sequence::of(&wide, "").is_none(), "{source}");
         }

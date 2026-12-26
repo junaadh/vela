@@ -1,0 +1,222 @@
+["\\s",[" ","\t","\n","\u000b","\f","\r"," "," "," "," "," "," "," "," ","　","﻿"," "," "],["a","","","","","","","","","","","","","","","","᠎​ab_1é😀a","","b"],"a----------------᠎​ab_1é😀a--b",true,1]
+["\\S",["a","","᠎","​","a","b","_","1","é","\ud83d","\ude00","a","b"],[""," \t\n\u000b\f\r        　﻿","","","","","","","","","","","  ",""],"- \t\n\u000b\f\r        　﻿-----------  -",true,0]
+["[\\s]",[" ","\t","\n","\u000b","\f","\r"," "," "," "," "," "," "," "," ","　","﻿"," "," "],["a","","","","","","","","","","","","","","","","᠎​ab_1é😀a","","b"],"a----------------᠎​ab_1é😀a--b",true,1]
+["[^\\s]",["a","","᠎","​","a","b","_","1","é","\ud83d","\ude00","a","b"],[""," \t\n\u000b\f\r        　﻿","","","","","","","","","","","  ",""],"- \t\n\u000b\f\r        　﻿-----------  -",true,0]
+["[\\s\\S]",["a"," ","\t","\n","\u000b","\f","\r"," "," "," "," "," "," "," "," ","　","﻿","","᠎","​","a","b","_","1","é","\ud83d","\ude00","a"," "," ","b"],["","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","",""],"-------------------------------",true,0]
+["[^\\s\\S]",null,["a \t\n\u000b\f\r        　﻿᠎​ab_1é😀a  b"],"a \t\n\u000b\f\r        　﻿᠎​ab_1é😀a  b",false,-1]
+["[\\s\\d]",[" ","\t","\n","\u000b","\f","\r"," "," "," "," "," "," "," "," ","　","﻿","1"," "," "],["a","","","","","","","","","","","","","","","","᠎​ab_","é😀a","","b"],"a----------------᠎​ab_-é😀a--b",true,1]
+["[^\\S\\n]",[" ","\t","\u000b","\f","\r"," "," "," "," "," "," "," "," ","　","﻿"," "," "],["a","","\n","","","","","","","","","","","","","᠎​ab_1é😀a","","b"],"a--\n-------------᠎​ab_1é😀a--b",true,1]
+["[\\s.]",[" ","\t","\n","\u000b","\f","\r"," "," "," "," "," "," "," "," ","　","﻿"," "," "],["a","","","","","","","","","","","","","","","","᠎​ab_1é😀a","","b"],"a----------------᠎​ab_1é😀a--b",true,1]
+["\\s+",[" \t\n\u000b\f\r        　﻿","  "],["a","᠎​ab_1é😀a","b"],"a-᠎​ab_1é😀a-b",true,1]
+["a\\s*b",["ab","a  b"],["a \t\n\u000b\f\r        　﻿᠎​","_1é😀",""],"a \t\n\u000b\f\r        　﻿᠎​-_1é😀-",true,20]
+[["2024-05","2024","05"],0,[["year","2024"],["month","05"]],null]
+[["2024-05","2024","05"],0,[["year","2024"],["month","05"]],null]
+[["2024-05","2024","05"],0,[["year","2024"],["month","05"]],null]
+["<2024|||2024|05|> and 1999-12","[\"2024-05\",\"2024\",\"05\",0,\"2024-05 and 1999-12\",{\"year\":\"2024\",\"month\":\"05\"}] and 1999-12"]
+["","2024","05"," and ","1999","12",""]
+null
+null
+null
+["x 1x2yz","x 1x2yz"]
+["x 1x2yz"]
+null
+null
+null
+["The quick  brown fox","The quick  brown fox"]
+["The quick  brown fox"]
+null
+null
+null
+["ABC abc q","ABC abc q"]
+["ABC abc q"]
+null
+null
+null
+["",""]
+[""]
+null
+null
+null
+["2024-05 and 1999-12","2024-05 and 1999-12"]
+[]
+["2024-05 and 1999-12"]
+[["x","","",""],0,[["y",""],["z",""]],null]
+[["1x2yz","1","2","yz"],2,[["y","1"],["z","yz"]],null]
+null
+["<|||||> <|1||1|2|>","[\"x\",\"\",\"\",\"\",0,\"x 1x2yz\",{\"y\":\"\",\"z\":\"\"}] [\"1x2yz\",\"1\",\"2\",\"yz\",2,\"x 1x2yz\",{\"y\":\"1\",\"z\":\"yz\"}]"]
+[[["x","","",""],0,[["y",""],["z",""]],null],[["1x2yz","1","2","yz"],2,[["y","1"],["z","yz"]],null]]
+["","","",""," ","1","2","yz",""]
+[["x","","",""],19,[["y",""],["z",""]],null]
+null
+[["x","","",""],19,[["y",""],["z",""]],null]
+["The quick  brown fo<|||||>","The quick  brown fo[\"x\",\"\",\"\",\"\",19,\"The quick  brown fox\",{\"y\":\"\",\"z\":\"\"}]"]
+[[["x","","",""],19,[["y",""],["z",""]],null]]
+["The quick  brown fo","","","",""]
+null
+null
+null
+["ABC abc q","ABC abc q"]
+[]
+["ABC abc q"]
+null
+null
+null
+["",""]
+[]
+[""]
+[["2024-05 and 1999-12","2024-05","and 1999-12"],0,[["head","2024-05"],["tail","and 1999-12"]],null]
+[["2024-05 and 1999-12","2024-05","and 1999-12"],0,[["head","2024-05"],["tail","and 1999-12"]],null]
+[["2024-05 and 1999-12","2024-05","and 1999-12"],0,[["head","2024-05"],["tail","and 1999-12"]],null]
+["<||2024-05|2024-05|and 1999-12|>","[\"2024-05 and 1999-12\",\"2024-05\",\"and 1999-12\",0,\"2024-05 and 1999-12\",{\"head\":\"2024-05\",\"tail\":\"and 1999-12\"}]"]
+["","2024-05","and 1999-12",""]
+[["x 1x2yz","x","1x2yz"],0,[["head","x"],["tail","1x2yz"]],null]
+[["x 1x2yz","x","1x2yz"],0,[["head","x"],["tail","1x2yz"]],null]
+[["x 1x2yz","x","1x2yz"],0,[["head","x"],["tail","1x2yz"]],null]
+["<||x|x|1x2yz|>","[\"x 1x2yz\",\"x\",\"1x2yz\",0,\"x 1x2yz\",{\"head\":\"x\",\"tail\":\"1x2yz\"}]"]
+["","x","1x2yz",""]
+[["The quick  brown fox","The","quick  brown fox"],0,[["head","The"],["tail","quick  brown fox"]],null]
+[["The quick  brown fox","The","quick  brown fox"],0,[["head","The"],["tail","quick  brown fox"]],null]
+[["The quick  brown fox","The","quick  brown fox"],0,[["head","The"],["tail","quick  brown fox"]],null]
+["<||The|The|quick  brown fox|>","[\"The quick  brown fox\",\"The\",\"quick  brown fox\",0,\"The quick  brown fox\",{\"head\":\"The\",\"tail\":\"quick  brown fox\"}]"]
+["","The","quick  brown fox",""]
+[["ABC abc q","ABC","abc q"],0,[["head","ABC"],["tail","abc q"]],null]
+[["ABC abc q","ABC","abc q"],0,[["head","ABC"],["tail","abc q"]],null]
+[["ABC abc q","ABC","abc q"],0,[["head","ABC"],["tail","abc q"]],null]
+["<||ABC|ABC|abc q|>","[\"ABC abc q\",\"ABC\",\"abc q\",0,\"ABC abc q\",{\"head\":\"ABC\",\"tail\":\"abc q\"}]"]
+["","ABC","abc q",""]
+null
+null
+null
+["",""]
+[""]
+[["05 and","05","and"],5,null,null]
+[["05 and","05","and"],5,null,null]
+[["05 and","05","and"],5,null,null]
+["2024-<$<year>|$<y>|$<head>|05|and|$<nope>> 1999-12","2024-[\"05 and\",\"05\",\"and\",5,\"2024-05 and 1999-12\"] 1999-12"]
+["2024-","05","and"," 1999-12"]
+[["x 1x2yz","x","1x2yz"],0,null,null]
+[["x 1x2yz","x","1x2yz"],0,null,null]
+[["x 1x2yz","x","1x2yz"],0,null,null]
+["<$<year>|$<y>|$<head>|x|1x2yz|$<nope>>","[\"x 1x2yz\",\"x\",\"1x2yz\",0,\"x 1x2yz\"]"]
+["","x","1x2yz",""]
+[["The quick","The","quick"],0,null,null]
+[["The quick","The","quick"],0,null,null]
+[["The quick","The","quick"],0,null,null]
+["<$<year>|$<y>|$<head>|The|quick|$<nope>>  brown fox","[\"The quick\",\"The\",\"quick\",0,\"The quick  brown fox\"]  brown fox"]
+["","The","quick","  ","brown","fox",""]
+[["ABC abc","ABC","abc"],0,null,null]
+[["ABC abc","ABC","abc"],0,null,null]
+[["ABC abc","ABC","abc"],0,null,null]
+["<$<year>|$<y>|$<head>|ABC|abc|$<nope>> q","[\"ABC abc\",\"ABC\",\"abc\",0,\"ABC abc q\"] q"]
+["","ABC","abc"," q"]
+null
+null
+null
+["",""]
+[""]
+null
+null
+null
+["2024-05 and 1999-12","2024-05 and 1999-12"]
+["2024-05 and 1999-12"]
+null
+null
+null
+["x 1x2yz","x 1x2yz"]
+["x 1x2yz"]
+null
+null
+null
+["The quick  brown fox","The quick  brown fox"]
+["The quick  brown fox"]
+[["ABC","ABC","B"],0,[["a","ABC"],["b","B"]],null]
+[["ABC","ABC","B"],0,[["a","ABC"],["b","B"]],null]
+[["ABC","ABC","B"],0,[["a","ABC"],["b","B"]],null]
+["<|||ABC|B|> abc q","[\"ABC\",\"ABC\",\"B\",0,\"ABC abc q\",{\"a\":\"ABC\",\"b\":\"B\"}] abc q"]
+["","ABC","B"," ","abc","b"," q"]
+null
+null
+null
+["",""]
+[""]
+null
+null
+null
+["2024-05 and 1999-12","2024-05 and 1999-12"]
+["2024-05 and 1999-12"]
+null
+null
+null
+["x 1x2yz","x 1x2yz"]
+["x 1x2yz"]
+[["q","q"],4,[["$_1","q"]],null]
+[["q","q"],4,[["$_1","q"]],null]
+[["q","q"],4,[["$_1","q"]],null]
+["The <|||q|$2|>uick  brown fox","The [\"q\",\"q\",4,\"The quick  brown fox\",{\"$_1\":\"q\"}]uick  brown fox"]
+["The ","q","uick  brown fox"]
+[["q","q"],8,[["$_1","q"]],null]
+[["q","q"],8,[["$_1","q"]],null]
+[["q","q"],8,[["$_1","q"]],null]
+["ABC abc <|||q|$2|>","ABC abc [\"q\",\"q\",8,\"ABC abc q\",{\"$_1\":\"q\"}]"]
+["ABC abc ","q",""]
+null
+null
+null
+["",""]
+[""]
+[["2024-05","2024","05"],0,[["year","2024"],["month","05"]],null]
+"05/2024"
+[[["a1","a","1"],0,[["l","a"],["d","1"]],null],[["b2","b","2"],3,[["l","b"],["d","2"]],null]]
+["0","0","0",false,true]
+["7","7","7",false,true]
+["007","7","7",false,true]
+["1234","1234","1234",false,true]
+["999999999999999","999999999999999","999999999999999",false,true]
+["1000000000000000","1000000000000000","1000000000000000",false,true]
+["9007199254740993","9007199254740992","9007199254740992",false,true]
+["12345678901234567890","12345678901234567000","12345678901234567000",false,true]
+["","0","0",false,true]
+[" ","0","0",false,true]
+["1 ","1","1",false,true]
+["1a","NaN","NaN",false,false]
+["-1","-1","-1",false,true]
+["-0","0","0",true,true]
+["+5","5","5",false,true]
+["1.5","1.5","1.5",false,true]
+["1e3","1000","1000",false,true]
+["0x10","16","16",false,true]
+["١","NaN","NaN",false,false]
+["1é","NaN","NaN",false,false]
+[true,true]
+[true,true]
+[true,true]
+[false,false]
+[true,true]
+[false,false]
+[false,false]
+[false,false]
+[true,false]
+[true,true]
+[true,false]
+[false,false]
+[true,false]
+[false,false]
+[false,false]
+[false,false]
+[false,false]
+[false,false]
+[false,false]
+[false,false]
+[false,false,"isInteger",1,true]
+[[],[],[],[],[]]
+[[97,98,99],[97,98,99],[97,98,99],[97,98,99],[97,98,99]]
+[[99,97,102,233,32,189,32,160,120,178],[99,97,102,101,769,32,189,32,160,120,178],[99,97,102,233,32,49,8260,50,32,32,120,50],[99,97,102,101,769,32,49,8260,50,32,32,120,50],[99,97,102,233,32,189,32,160,120,178]]
+[[233],[101,769],[233],[101,769],[233]]
+[[7835,803],[383,803,775],[7785],[115,803,775],[7835,803]]
+[[97,55296,233],[97,55296,101,769],[97,55296,233],[97,55296,101,769],[97,55296,233]]
+[[767,256],[767,65,772],[767,256],[767,65,772],[767,256]]
+[[768],[768],[768],[768],[768]]
+[[197],[65,778],[197],[65,778],[197]]
+["RangeError","The normalization form should be one of NFC, NFD, NFKC, NFKD."]
+["RangeError","The normalization form should be one of NFC, NFD, NFKC, NFKD."]
+["RangeError","The normalization form should be one of NFC, NFD, NFKC, NFKD."]
