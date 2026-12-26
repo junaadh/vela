@@ -1136,13 +1136,22 @@ impl Heap {
         let entries = rec.len / stride;
         let limit = limit.unwrap_or(usize::MAX);
         let first = (from.as_num().unwrap_or(0.0).max(0.0) as u32).min(entries);
-        // A `Set` with nothing deleted, all of what is left: its elements as they are.
-        if stride == 1 && kind / 2 < 2 && self.stores.get(record).live == entries && limit > (entries - first) as usize {
-            let count = (entries - first) as usize;
+        // Keys or values with nothing deleted: each entry's, at one stride.
+        if kind / 2 < 2 && self.stores.get(record).live == entries {
+            let count = limit.min((entries - first) as usize);
             let (out, to) = self.new_array_room(count, 0)?;
-            let from = (rec.start + first) as usize;
-            self.slots.data.copy_within(from..from + count, to);
-            return Ok((out, -1.0));
+            let from = (rec.start + first * stride) as usize + if kind / 2 == 1 { stride as usize - 1 } else { 0 };
+            if stride == 1 {
+                self.slots.data.copy_within(from..from + count, to);
+            } else if count > 0 {
+                let Ok([source, out]) = self.slots.data.get_disjoint_mut([from..from + count * 2 - 1, to..to + count]) else {
+                    return Err(RunError::Fault(Fault::ArrayRange));
+                };
+                for (slot, item) in out.iter_mut().zip(source.iter().step_by(2)) {
+                    *slot = *item;
+                }
+            }
+            return Ok((out, if count == limit { f64::from(first) + count as f64 } else { -1.0 }));
         }
         let (mut end, mut count) = (first, 0);
         while end < entries && count < limit {
