@@ -3406,3 +3406,9 @@ fn a_borrowed_method_is_its_receiver_s_in_traces() {
 fn a_function_is_called_by_its_name_now_in_traces() {
     fixture_agrees("given_names", include_str!("fixtures/given_names.txt"));
 }
+
+/// Where the read of a method fails that follows a call or a `?.`: at the `.`, not at the name. The expected output is Node's.
+#[test]
+fn a_method_read_after_a_call_fails_at_the_dot() {
+    fixture_agrees("dotted_reads", include_str!("fixtures/dotted_reads.txt"));
+}

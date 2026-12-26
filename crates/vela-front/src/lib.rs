@@ -1137,7 +1137,7 @@ impl Source {
                 ast::OptChainBase::Member(member) => self.locate(member.prop.span()),
                 ast::OptChainBase::Call(call) => match &*call.callee {
                     ast::Expr::OptChain(method) => match &*method.base {
-                        ast::OptChainBase::Member(ast::MemberExpr { prop: ast::MemberProp::Ident(name), .. }) => self.method_position(name),
+                        ast::OptChainBase::Member(ast::MemberExpr { prop: ast::MemberProp::Ident(name), .. }) => self.method_position(name, true),
                         ast::OptChainBase::Member(member) => self.locate(member.prop.span()),
                         ast::OptChainBase::Call(_) => self.position(&call.callee),
                     },
@@ -1164,32 +1164,44 @@ impl Source {
     fn call_position(&self, callee: &ast::Expr) -> Option<Loc> {
         match callee {
             ast::Expr::Ident(_) => self.locate(callee.span()),
-            ast::Expr::Member(ast::MemberExpr { prop: ast::MemberProp::Ident(name), .. }) => self.method_position(name),
+            ast::Expr::Member(ast::MemberExpr { prop: ast::MemberProp::Ident(name), obj, .. }) => self.method_position(name, after_call(obj)),
             _ => self.operator_after(callee.span()),
         }
     }
 
     /// Where V8 places the call of method `name`: at the name, or for a reserved word
-    /// (`promise.catch(f)`) at the `(`. That place covers two characters, by which the VM
-    /// knows it: the read of the method, which is one instruction with the call, is at the name.
-    fn method_position(&self, name: &ast::IdentName) -> Option<Loc> {
-        if !wording::reserved(&name.sym) {
-            return self.locate(name.span);
+    /// (`promise.catch(f)`) at the `(`. The read of the method, which is one instruction with
+    /// the call, is at the name, or when `dotted` at the `.` before it (see [Self::dot_before]).
+    /// The VM tells by how much the place covers (`Vm::unread_place`): the name, and with the
+    /// `.` one character more; two characters from the `(`, and with the `.` three.
+    fn method_position(&self, name: &ast::IdentName, dotted: bool) -> Option<Loc> {
+        let more = u32::from(dotted && !self.apart(name, dotted));
+        if wording::reserved(&name.sym) {
+            let at = self.token_after(name.span)? as u32;
+            return Some(self.place(at, at + 2 + more));
         }
-        let at = self.token_after(name.span)? as u32;
-        Some(self.place(at, at + 2))
+        self.locate(Span { hi: swc_common::BytePos(name.span.hi.0 + more), ..name.span })
     }
 
     /// Whether the read of `name` and its call need instructions, and so places, of their own.
-    fn apart_from_call(&self, name: &ast::MemberProp) -> bool {
-        name.as_ident().is_some_and(|name| {
-            wording::reserved(&name.sym)
-                && (name.sym.len() == 2
-                    || (name.span.hi - name.span.lo).0 as usize != name.sym.len()
-                    || self.token_after(name.span).is_none_or(|at| {
-                        at as u32 != name.span.hi.0.saturating_sub(self.file.start.0) || self.text[at..].starts_with(['\n', '\r']) || self.text[at + 1..].starts_with(['\n', '\r'])
-                    }))
-        })
+    fn apart_from_call(&self, name: &ast::MemberProp, dotted: bool) -> bool {
+        name.as_ident().is_none_or(|name| self.apart(name, dotted))
+    }
+
+    /// That of a name: when what a place covers cannot say where the read is.
+    fn apart(&self, name: &ast::IdentName, dotted: bool) -> bool {
+        let reserved = wording::reserved(&name.sym);
+        if !reserved && !dotted || name.span.is_dummy() || name.span.lo < self.file.start {
+            return false;
+        }
+        let (start, end) = ((name.span.lo - self.file.start).0 as usize, (name.span.hi - self.file.start).0 as usize);
+        let (Some(before), Some(after)) = (self.text.get(..start), self.text.get(end..)) else { return true };
+        let covered = if reserved { 2 + usize::from(dotted) } else { 1 };
+        end - start != name.sym.len()
+            || dotted && !before.ends_with('.')
+            || reserved && (name.sym.len() <= covered || !after.starts_with('('))
+            || after.len() < covered
+            || after.as_bytes()[..covered].iter().any(|byte| b"\r\n".contains(byte) || !byte.is_ascii())
     }
 
     /// `name` declared a second time in the module.
@@ -11029,7 +11041,11 @@ impl<'a> Builder<'a> {
             ast::Expr::Member(member) if !matches!(member.prop, ast::MemberProp::PrivateName(_)) => {
                 let object = self.expr(&member.obj)?.reg;
                 let place = self.place_on(object, &member.prop)?;
-                (self.load(&place)?.reg, object)
+                let outer = self.loc;
+                self.loc = self.context.source.position(tag).unwrap_or(outer);
+                let method = self.load(&place)?.reg;
+                self.loc = outer;
+                (method, object)
             }
             ast::Expr::Member(member) => {
                 let object = self.expr(&member.obj)?.reg;
@@ -13679,11 +13695,11 @@ impl<'a> Builder<'a> {
                     let (object, name) = (*object, name.clone());
                     let source = &self.context.source;
                     let at = match prop {
-                        ast::MemberProp::Ident(name) => source.method_position(name),
+                        ast::MemberProp::Ident(name) => source.method_position(name, true),
                         prop => source.locate(prop.span()),
                     };
                     let at = at.unwrap_or(self.loc);
-                    if source.apart_from_call(prop) || !self.calm(args) {
+                    if source.apart_from_call(prop, true) || !self.calm(args) {
                         let method = self.load(&place)?.reg;
                         self.loc = at;
                         let result = self.call_with_this(method, object, args)?;
@@ -14240,7 +14256,7 @@ impl<'a> Builder<'a> {
                     let at = self.context.source.call_position(written);
                     let asks = desugar::asks_what_applies(&call.args);
                     // In parentheses the read and the call have places of their own.
-                    let grouped = callee.span() != written.span() || self.context.source.apart_from_call(&member.prop);
+                    let grouped = callee.span() != written.span() || self.context.source.apart_from_call(&member.prop, after_call(&member.obj));
                     if asks || grouped && !has_spread(&call.args) || !self.calm(&call.args) {
                         let outer = self.loc;
                         self.loc = self.context.source.position(callee).unwrap_or(outer);

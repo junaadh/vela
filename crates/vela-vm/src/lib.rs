@@ -5860,7 +5860,8 @@ impl Vm {
         }
         self.heap.pending = None;
         let refused = matches!(error, RunError::Fault(Fault::NeedsNew)).then(|| self.refused_call(program)).flatten();
-        let unread = if matches!(error, RunError::Fault(Fault::ReadNullish)) { self.unread_method(program) } else { None };
+        let nullish = matches!(error, RunError::Fault(Fault::ReadNullish));
+        let unread = if nullish || matches!(error, RunError::Fault(Fault::NotFunction)) { self.unread_method(program) } else { None };
         let error = self.detail(program, error);
         // An error's own stack says where it was made; a `finally` or a rethrow it passed on
         // the way out does not. Thrown right there, the trace says it with the code's extent.
@@ -5870,12 +5871,10 @@ impl Vm {
             frames.insert(0, refused);
             frames.truncate(limit);
         }
-        // The call of a method with a reserved word as its name is at the `(`, two characters;
-        // the read that failed is at the name before it.
         if let Some(name) = unread
-            && let Some(top) = frames.first_mut().filter(|top| top.len == 2 && name > 2 && top.column > name)
+            && let Some(top) = frames.first_mut()
         {
-            (top.column, top.len) = (top.column - name, name);
+            Self::unread_place(top, name, nullish);
         }
         let made = std::mem::take(&mut self.uncaught_frames);
         if matches!(error, RunError::Uncaught { .. })
@@ -8234,6 +8233,23 @@ impl Vm {
             _ => return None,
         };
         Some(self.frameless_call(program, callee)?.to_frame(0))
+    }
+
+    /// Moves `top`, the place of the call of a method whose name is `name` long, to that of the
+    /// read, when that is what failed (`read`). How much the place covers says where it is:
+    /// `method_position` in vela-front.
+    fn unread_place(top: &mut StackFrame, name: u32, read: bool) {
+        let (back, len) = match top.len {
+            len if len == name + 1 => (1, len),
+            2 if name > 2 => (name, name),
+            3 if name > 3 => (name + 1, name + 1),
+            _ => return,
+        };
+        if !read {
+            top.len = top.len.min(name);
+        } else if top.column > back {
+            (top.column, top.len) = (top.column - back, len);
+        }
     }
 
     /// The length of the name of the method that the failed instruction was to read and call.
