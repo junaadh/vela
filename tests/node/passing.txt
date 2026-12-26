@@ -332,6 +332,8 @@ test/parallel/test-abortsignal-any-source-gc.mjs
 test/parallel/test-abortsignal-any.mjs
 test/parallel/test-abortsignal-cloneable.js
 test/parallel/test-abortsignal-drop-settled-signals.mjs
+test/parallel/test-als-defaultvalue-original.js
+test/parallel/test-als-defaultvalue.js
 test/parallel/test-arm-math-illegal-instruction.js
 test/parallel/test-assert-async.js
 test/parallel/test-assert-checktag.js
@@ -424,6 +426,7 @@ test/parallel/test-bench-validation.js
 test/parallel/test-bench-yield-between-samples.js
 test/parallel/test-blob-createobjecturl.js
 test/parallel/test-blob-file-backed.js
+test/parallel/test-blob-stream-gc.js
 test/parallel/test-blob.js
 test/parallel/test-broadcastchannel-custom-inspect.js
 test/parallel/test-btoa-atob.js
@@ -494,6 +497,7 @@ test/parallel/test-buffer-writedouble.js
 test/parallel/test-buffer-writefloat.js
 test/parallel/test-buffer-writeint.js
 test/parallel/test-buffer-writeuint.js
+test/parallel/test-buffer-zero-fill-cli.js
 test/parallel/test-buffer-zero-fill-reset.js
 test/parallel/test-buffer-zero-fill.js
 test/parallel/test-child-process-advanced-serialization-largebuffer.js
@@ -747,6 +751,7 @@ test/parallel/test-crypto-dh-curves.js
 test/parallel/test-crypto-dh-errors.js
 test/parallel/test-crypto-dh-generate-keys.js
 test/parallel/test-crypto-dh-group-setters.js
+test/parallel/test-crypto-dh-leak.js
 test/parallel/test-crypto-dh-modp2-views.js
 test/parallel/test-crypto-dh-modp2.js
 test/parallel/test-crypto-dh-odd-key.js
@@ -1032,6 +1037,7 @@ test/parallel/test-domain-ee-implicit.js
 test/parallel/test-domain-ee.js
 test/parallel/test-domain-emit-error-handler-stack.js
 test/parallel/test-domain-enter-exit.js
+test/parallel/test-domain-error-types.js
 test/parallel/test-domain-from-timer.js
 test/parallel/test-domain-fs-enoent-stream.js
 test/parallel/test-domain-http-server.js
@@ -2306,6 +2312,7 @@ test/parallel/test-https-unix-socket-self-signed.js
 test/parallel/test-inspector-has-inspector-false.js
 test/parallel/test-inspector-stops-no-file.js
 test/parallel/test-instanceof.js
+test/parallel/test-internal-async-context-frame-disable.js
 test/parallel/test-internal-async-context-frame-enabled.js
 test/parallel/test-internal-errors.js
 test/parallel/test-internal-fs-syncwritestream.js
@@ -3071,6 +3078,7 @@ test/parallel/test-stream-events-prepend.js
 test/parallel/test-stream-filter.js
 test/parallel/test-stream-finished-async-local-storage.js
 test/parallel/test-stream-finished-bindAsyncResource-path.js
+test/parallel/test-stream-finished-default-path.js
 test/parallel/test-stream-finished.js
 test/parallel/test-stream-flatMap.js
 test/parallel/test-stream-forEach.js
@@ -4063,6 +4071,7 @@ test/parallel/test-worker-mjs-workerdata.js
 test/parallel/test-worker-nested-on-process-exit.js
 test/parallel/test-worker-nested-uncaught.js
 test/parallel/test-worker-nexttick-terminate.js
+test/parallel/test-worker-no-sab.js
 test/parallel/test-worker-no-stdin-stdout-interaction.js
 test/parallel/test-worker-non-fatal-uncaught-exception.js
 test/parallel/test-worker-on-process-exit.js
@@ -4077,6 +4086,7 @@ test/parallel/test-worker-ref.js
 test/parallel/test-worker-relative-path-double-dot.js
 test/parallel/test-worker-relative-path.js
 test/parallel/test-worker-safe-getters.js
+test/parallel/test-worker-sharedarraybuffer-from-worker-thread.js
 test/parallel/test-worker-spec-differences.js
 test/parallel/test-worker-stack-overflow.js
 test/parallel/test-worker-stdio-flush-inflight.js
@@ -4165,6 +4175,7 @@ test/parallel/test-zlib-reset-incomplete-output.js
 test/parallel/test-zlib-sync-no-event.js
 test/parallel/test-zlib-truncated.js
 test/parallel/test-zlib-type-error.js
+test/parallel/test-zlib-unused-weak.js
 test/parallel/test-zlib-unzip-one-byte-chunks.js
 test/parallel/test-zlib-write-after-close.js
 test/parallel/test-zlib-write-after-end.js

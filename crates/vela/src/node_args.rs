@@ -278,6 +278,16 @@ switches! {
     experimental_web_worker, no_experimental_web_worker, "experimental-web-worker", "Have the browsers' Worker as a global.", false;
     experimental_vm_modules, no_experimental_vm_modules, "experimental-vm-modules", "Have vm.SourceTextModule and vm.SyntheticModule.", false;
     experimental_print_required_tla, no_experimental_print_required_tla, "experimental-print-required-tla", "Show where a module that require() refuses awaits.", false;
+    zero_fill_buffers, no_zero_fill_buffers, "zero-fill-buffers", "Zero every new Buffer: always on.", false;
+    async_context_frame, no_async_context_frame, "async-context-frame", "Node's choice of how async context is kept.", true;
+    concurrent_array_buffer_sweeping, no_concurrent_array_buffer_sweeping, "concurrent-array-buffer-sweeping", "A V8 flag about its collector: nothing to do.", true;
+    concurrent_recompilation, noconcurrent_recompilation, "concurrent-recompilation", "A V8 flag about its compiler: nothing to do.", true;
+    debug_arraybuffer_allocations, no_debug_arraybuffer_allocations, "debug-arraybuffer-allocations", "A Node debug flag: nothing to do.", false;
+    enable_sharedarraybuffer_per_context, no_enable_sharedarraybuffer_per_context, "enable-sharedarraybuffer-per-context", "A V8 flag: nothing to do.", false;
+    gc_interval, no_gc_interval, "gc-interval", "A V8 flag about its collector: nothing to do.", false;
+    maglev, no_maglev, "maglev", "A V8 flag about its compiler: nothing to do.", true;
+    predictable_gc_schedule, no_predictable_gc_schedule, "predictable-gc-schedule", "A V8 flag about its collector: nothing to do.", false;
+    stress_compaction, no_stress_compaction, "stress-compaction", "A V8 flag about its collector: nothing to do.", false;
     report_compact, no_report_compact, "report-compact", "Write diagnostic reports on one line.", false;
     report_exclude_env, no_report_exclude_env, "report-exclude-env", "Leave the environment out of diagnostic reports.", false;
     report_exclude_network, no_report_exclude_network, "report-exclude-network", "Leave the network interfaces out of diagnostic reports.", false;

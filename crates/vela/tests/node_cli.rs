@@ -3549,3 +3549,16 @@ fn bound_arguments_follow_the_receiver() {
 fn array_pattern_positions() {
     fixture_agrees("array_pattern_positions", include_str!("fixtures/array_pattern_positions.txt"));
 }
+
+/// Flags of V8 and Node that change nothing here are taken, as Node takes them.
+#[test]
+fn flags_about_the_collector_are_taken() {
+    let flags = [
+        "--no-concurrent-array-buffer-sweeping", "--noconcurrent_recompilation", "--gc-interval=100", "--stress-compaction",
+        "--predictable-gc-schedule", "--debug-arraybuffer-allocations", "--enable-sharedarraybuffer-per-context", "--no-maglev",
+        "--zero-fill-buffers", "--no-async-context-frame",
+    ];
+    let output = vela().args(flags).args(["-p", "process.execArgv.slice(0, 10).join(' ')"]).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), flags.join(" "));
+}
