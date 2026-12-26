@@ -61,12 +61,14 @@ test/es-module/test-esm-loader-custom-condition.mjs
 test/es-module/test-esm-loader-dependency.mjs
 test/es-module/test-esm-loader-entry-url.mjs
 test/es-module/test-esm-loader-event-loop.mjs
+test/es-module/test-esm-loader-http-imports.mjs
 test/es-module/test-esm-loader-invalid-format.mjs
 test/es-module/test-esm-loader-invalid-url.mjs
 test/es-module/test-esm-loader-mock.mjs
 test/es-module/test-esm-loader-not-found.mjs
 test/es-module/test-esm-loader-programmatically.mjs
 test/es-module/test-esm-loader-resolve-type.mjs
+test/es-module/test-esm-loader-search.js
 test/es-module/test-esm-loader-spawn-promisified.mjs
 test/es-module/test-esm-loader-thenable.mjs
 test/es-module/test-esm-loader-with-source.mjs
@@ -4276,6 +4278,7 @@ test/sequential/test-tls-lookup.js
 test/sequential/test-util-debug.js
 test/sequential/test-vm-break-on-sigint.js
 test/sequential/test-vm-timeout-rethrow.js
+test/sequential/test-watch-mode-process-timeout.mjs
 test/sequential/test-worker-fshandles-error-on-termination.js
 test/sequential/test-worker-fshandles-open-close-on-termination.js
 test/sequential/test-worker-heapsnapshot-options.js
