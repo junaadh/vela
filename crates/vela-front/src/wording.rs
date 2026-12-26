@@ -389,6 +389,7 @@ pub(crate) fn of(kind: &SyntaxError, text: &str, range: Range<usize>, strict: bo
         SyntaxError::TS1102 => return here("Delete of an unqualified identifier in strict mode."),
         SyntaxError::TS1100 | SyntaxError::EvalAndArgumentsInStrict => return here("Unexpected eval or arguments in strict mode"),
         SyntaxError::InvalidIdentInStrict(name) if &**name != "enum" => return here("Unexpected strict mode reserved word"),
+        SyntaxError::ReservedWordInImport | SyntaxError::ExportExpectFrom(_) => return here("Unexpected reserved word"),
         SyntaxError::InvalidIdentInStrict(_) | SyntaxError::InvalidIdentInAsync => return here("Unexpected reserved word"),
         SyntaxError::TS2406 | SyntaxError::InvalidAssignTarget => bad_target(text, range),
         SyntaxError::NotSimpleAssign | SyntaxError::InvalidPat => return here("Invalid destructuring assignment target"),

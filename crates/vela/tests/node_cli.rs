@@ -1538,6 +1538,12 @@ fn string_methods_have_nodes_lengths_and_names() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/string_shapes.txt"), "{output:?}");
 }
 
+/// Reserved words as the names of exports and imports. The expected output is Node's.
+#[test]
+fn any_word_names_an_export() {
+    file_agrees("export_names/main.mjs", include_str!("fixtures/export_names.txt"));
+}
+
 /// WeakMap, WeakSet, WeakRef, FinalizationRegistry and what Node builds on them, over
 /// collections. The expected output is Node's.
 #[test]

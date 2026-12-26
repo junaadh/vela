@@ -1647,6 +1647,14 @@ impl EarlyErrors<'_> {
             self.fail(span, "Keyword must not contain escaped characters");
         }
     }
+    /// A variable in the braces of an `import` or `export`.
+    fn listed(&mut self, variable: &ast::Ident) {
+        if self.strict && strict_reserved(&variable.sym) {
+            self.fail(variable.span, "Unexpected reserved word");
+        }
+        self.escaped(variable.span, &variable.sym, Word::Name);
+    }
+
 
     /// The `get`, `set` or `async` before the `key` of a method that starts at `lo`: written
     /// plainly, and `async` on the key's line.
@@ -2102,6 +2110,30 @@ impl swc_ecma_visit::Visit for EarlyErrors<'_> {
             self.fail(ident.span, "Unexpected strict mode reserved word");
         }
         self.escaped(ident.span, &ident.sym, Word::Name);
+    /// The name something is imported or exported by, which any word may be.
+    fn visit_module_export_name(&mut self, name: &ast::ModuleExportName) {
+        match name {
+            ast::ModuleExportName::Ident(name) => self.escaped(name.span, &name.sym, Word::Property),
+            ast::ModuleExportName::Str(name) => self.visit_str(name),
+        }
+    }
+    /// `export { a as b }` is of a variable, `export { a as b } from 'x'` of a name there.
+    fn visit_named_export(&mut self, export: &ast::NamedExport) {
+        use swc_ecma_visit::VisitWith;
+        for specifier in export.specifiers.iter().filter(|_| export.src.is_none()) {
+            if let ast::ExportSpecifier::Named(named) = specifier
+                && let ast::ModuleExportName::Ident(variable) = &named.orig
+            {
+                self.listed(variable);
+            }
+        }
+        export.visit_children_with(self);
+    }
+    fn visit_import_named_specifier(&mut self, import: &ast::ImportNamedSpecifier) {
+        use swc_ecma_visit::VisitWith;
+        self.listed(&import.local);
+        import.visit_children_with(self);
+    }
     }
     fn visit_if_stmt(&mut self, statement: &ast::IfStmt) {
         use swc_ecma_visit::VisitWith;
