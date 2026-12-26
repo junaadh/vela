@@ -8456,7 +8456,8 @@ impl Vm {
         let found = site.func.and_then(|func| self.resolve_receiver(receiver, func));
         // What is called by its name, with no receiver, is the function itself.
         let callee = found.map(|(_, callee)| callee).or(site.func.map(Val::function));
-        let given: Option<Box<str>> = callee.filter(|_| !site.built_in).and_then(|callee| self.heap.given_name(pool, callee)).and_then(|name| match name.unpack() {
+        // Of the built-ins, only those with a symbol as their key have no name in their code.
+        let given: Option<Box<str>> = callee.filter(|_| !site.built_in || site.fn_name.is_empty()).and_then(|callee| self.heap.given_name(pool, callee)).and_then(|name| match name.unpack() {
             V::Str(name) => Some(Box::from(units(pool, &self.heap, name).lossy())),
             _ => None,
         });
