@@ -14,6 +14,8 @@ use std::any::{Any, TypeId};
 pub(crate) struct Hosted {
     slots: Vec<Slot>,
     free: Vec<u32>,
+    /// What an object keeps alive besides, by its slot ([Heap::keep_beside]): only as long as any did.
+    kept: Vec<Val>,
     /// Each class's prototype or wrapper template, rooted for the run.
     classes: Vec<(TypeId, Val, bool)>,
 }
@@ -71,6 +73,7 @@ impl Hosted {
     pub(crate) fn clear(&mut self) {
         self.slots.clear();
         self.free.clear();
+        self.kept.clear();
         self.classes.clear();
     }
 
@@ -93,6 +96,9 @@ impl Hosted {
             *slot = Slot::Free;
             self.free.push(index);
         }
+        if let Some(kept) = self.kept.get_mut(index as usize) {
+            *kept = Val::UNDEFINED;
+        }
     }
 
     pub(crate) fn roots(&self, work: &mut Vec<Val>) {
@@ -104,6 +110,7 @@ impl Hosted {
         if let Some(Slot::Serial(serial)) = self.slots.get(index as usize) {
             serial.trace(work);
         }
+        work.extend(self.kept.get(index as usize));
     }
 
     pub(crate) fn count(&self) -> usize {
@@ -205,6 +212,22 @@ impl Heap {
         {
             *entry = Slot::Serial(serial);
         }
+    }
+
+    /// Has `object`, which carries a value, keep `kept` alive instead of what it kept before: false
+    /// if it carries none.
+    pub(crate) fn keep_beside(&mut self, object: Val, kept: Val) -> bool {
+        let Some(slot) = self.host_slot(object).map(|slot| slot as usize) else { return false };
+        if self.hosted.kept.len() <= slot {
+            self.hosted.kept.resize(slot + 1, Val::UNDEFINED);
+        }
+        self.hosted.kept[slot] = kept;
+        true
+    }
+
+    /// What [Heap::keep_beside] gave `object`.
+    pub(crate) fn kept(&self, object: Val) -> Option<Val> {
+        self.hosted.kept.get(self.host_slot(object)? as usize).copied()
     }
 
     /// The body of a native function `object` carries.

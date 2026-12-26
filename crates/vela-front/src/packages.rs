@@ -500,7 +500,9 @@ impl Gates {
     pub const IMPORT_TEXT: Self = Self(16);
     /// `--js-defer-import-eval`: `import defer`.
     pub const DEFER: Self = Self(32);
-    pub(crate) const ALL: Self = Self(u8::MAX);
+    /// `--no-experimental-sqlite`: `node:sqlite` is there without a flag.
+    pub const NO_SQLITE: Self = Self(64);
+    pub(crate) const ALL: Self = Self(63);
 
     /// These, with `gate` too when its flag was `given`.
     #[must_use]
@@ -534,11 +536,15 @@ impl LoaderConfig {
         specifier.starts_with("node:") || self.has_builtin(specifier)
     }
 
-    /// A built-in behind a flag, asked for without it: as if there were no such built-in.
+    /// A built-in behind a flag, asked for without it, or one that a flag takes away: as if there were
+    /// no such built-in.
     pub(crate) fn withholds(&self, specifier: &str) -> bool {
         specifier
             .strip_prefix("node:")
-            .is_some_and(|name| GATED.iter().any(|&(gated, gate, _)| gated == name && !self.gates.has(gate)))
+            .is_some_and(|name| match name {
+                "sqlite" => self.gates.has(Gates::NO_SQLITE),
+                _ => GATED.iter().any(|&(gated, gate, _)| gated == name && !self.gates.has(gate)),
+            })
     }
 }
 

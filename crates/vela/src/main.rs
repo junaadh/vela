@@ -1059,8 +1059,11 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
             }
             let ran = rt.run_compiled(compiled);
             #[cfg(feature = "node")]
-            if let Err(error) = &ran {
-                report_full_heap(&rt, error);
+            {
+                vela_node::sqlite::end(ran.is_ok());
+                if let Err(error) = &ran {
+                    report_full_heap(&rt, error);
+                }
             }
             match ran {
                 Ok(_) => Ok(rt.exit_code().unwrap_or(0)),
@@ -1311,8 +1314,11 @@ fn run(
             let print_value = !compiled.entry_commonjs;
             let ran = rt.run_compiled(compiled);
             #[cfg(feature = "node")]
-            if let Err(error) = &ran {
-                report_full_heap(&rt, error);
+            {
+                vela_node::sqlite::end(ran.is_ok());
+                if let Err(error) = &ran {
+                    report_full_heap(&rt, error);
+                }
             }
             match ran {
                 Ok(result) if print_value => print_result(result),

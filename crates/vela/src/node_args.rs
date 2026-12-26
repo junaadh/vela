@@ -226,6 +226,7 @@ impl NodeFlags {
             .with(vela::Gates::BENCH, self.experimental_bench.is_some())
             .with(vela::Gates::IMPORT_TEXT, self.experimental_import_text.is_some())
             .with(vela::Gates::DEFER, self.js_defer_import_eval.is_some())
+            .with(vela::Gates::NO_SQLITE, self.no_experimental_sqlite.is_some())
     }
 }
 
@@ -244,6 +245,7 @@ switches! {
     experimental_stream_iter, no_experimental_stream_iter, "experimental-stream-iter", "Enable the iterable streams API.", false;
     experimental_bench, no_experimental_bench, "experimental-bench", "Enable the benchmark module and runner.", false;
     experimental_import_text, no_experimental_import_text, "experimental-import-text", "Let import attributes say type: 'text'.", false;
+    experimental_sqlite, no_experimental_sqlite, "experimental-sqlite", "Enable the SQLite module.", true;
     experimental_vfs, no_experimental_vfs, "experimental-vfs", "Enable the virtual file system module.", false;
     permission, no_permission, "permission", "Refuse files, processes, sockets and addons that no --allow- flag grants.", false;
     permission_audit, no_permission_audit, "permission-audit", "Tell of what --permission would refuse, and allow it.", false;

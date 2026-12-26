@@ -1,10 +1,11 @@
-//! The unsafe part of WebAssembly: a store that calls nest in, the `Cx` that imports run
-//! with, and memories that `ArrayBuffer`s show.
+//! The unsafe part of WebAssembly: a store that calls nest in, and memories that
+//! `ArrayBuffer`s show.
 //!
 //! What it relies on:
-//! 1. One thread. A [Shared] and a [Calls] belong to a VM, which never leaves its thread.
+//! 1. One thread. A [Shared] belongs to a VM, which never leaves its thread.
 //! 2. Turns. JavaScript and wasm code never run at once: wasm code runs inside
-//!    [Calls::enter], and JavaScript inside that only through [Calls::with].
+//!    [enter](crate::calls::Calls::enter), and JavaScript inside that only through
+//!    [with](crate::calls::Calls::with).
 //! 3. No reference is kept across a turn. After a call that may run the other side, callers
 //!    ask [Shared::get] again, or use the `Caller` wasmtime gave them.
 //! 4. Memories never move: [Growable] reserves all of the room when it is made.
@@ -13,7 +14,6 @@ use std::cell::Cell;
 use std::ptr::NonNull;
 use std::sync::Arc;
 use vela_sys::region::{Growable, Region};
-use vela_vm::Cx;
 use wasmtime::{LinearMemory, Memory, MemoryCreator, MemoryRequest, SharedMemory, Store};
 
 thread_local! {
@@ -51,42 +51,6 @@ impl Drop for Shared {
         // SAFETY: `new` leaked this box, and it is dropped once. No call is in progress: one
         // holds the state this is part of.
         drop(unsafe { Box::from_raw(self.0.as_ptr()) });
-    }
-}
-
-/// The calls into wasm code in progress, one inside the other.
-#[derive(Default)]
-pub(super) struct Calls {
-    /// The `&mut Cx` that the innermost was made with.
-    cx: Cell<Option<NonNull<()>>>,
-}
-
-impl Calls {
-    /// Whether no wasm code runs.
-    pub(super) fn none(&self) -> bool {
-        self.cx.get().is_none()
-    }
-
-    /// Runs `f`, which calls wasm code; its imports get `cx` from [Calls::with].
-    pub(super) fn enter<R>(&self, cx: &mut Cx<'_>, f: impl FnOnce() -> R) -> R {
-        struct Leave<'a>(&'a Calls, Option<NonNull<()>>);
-        impl Drop for Leave<'_> {
-            fn drop(&mut self) {
-                self.0.cx.set(self.1);
-            }
-        }
-        // `cx` stays borrowed until this returns, and `f` cannot name it.
-        let _leave = Leave(self, self.cx.replace(Some(NonNull::from(cx).cast())));
-        f()
-    }
-
-    /// Runs `f` with the `Cx` of the innermost call; `None` outside one.
-    pub(super) fn with<R>(&self, f: impl FnOnce(&mut Cx<'_>) -> R) -> Option<R> {
-        let cx = self.cx.get()?;
-        // SAFETY: [Calls::enter] has it borrowed and does not use it while wasm code runs;
-        // it takes the pointer back when it returns. A call made by `f` puts its own `Cx` in
-        // place and this one back, so only the innermost is ever used.
-        Some(f(unsafe { &mut *cx.as_ptr().cast::<Cx<'_>>() }))
     }
 }
 

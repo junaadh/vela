@@ -80,6 +80,10 @@ fn parse(input: &str, base: Option<&str>) -> Option<Url> {
     }
 }
 
+pub(crate) fn can_parse(input: &str) -> bool {
+    parse(input, None).is_some()
+}
+
 /// Node's `kProtocol` .. `kHref` (`url_update_action`).
 const K_PROTOCOL: u32 = 0;
 const K_HOST: u32 = 1;

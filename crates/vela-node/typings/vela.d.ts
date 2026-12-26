@@ -871,6 +871,41 @@ declare module 'vela:node/sea' {
   export function link(path: string): string | undefined;
 }
 
+declare module 'vela:node/sqlite' {
+  type NativeClass = new (...args: unknown[]) => object;
+  interface Made {
+    Database: NativeClass;
+    Statement: NativeClass;
+    Session: NativeClass;
+    constants: Record<string, number>;
+    limitNames: string[];
+    /** Limit `index` of an open database, after it is set to `value` if that is given. */
+    limit(database: object, index: number, value?: unknown): number;
+    /** Takes the arguments of `backup`. There is no id when the backup cannot be made. */
+    startBackup(...args: unknown[]): [id: number | undefined, rate: number, progress: Function | undefined, error: object | undefined];
+  }
+  /** What makes the classes, once. */
+  export function prepareSetup(): (
+    keys: typeof Object.keys,
+    hasOwn: typeof Object.hasOwn,
+    limitsOf: (database: object) => object,
+    publish: (message: object) => void,
+    iterator: symbol,
+    dispose: symbol,
+    type: symbol,
+    iteratorPrototype: object,
+  ) => Made;
+  /** Whether queries are told of. */
+  export function setTraced(on: boolean): void;
+  /** Copies up to `pages` pages: SQLite's result, how many there are and how many are left. */
+  export function stepBackup(id: number, pages: number): Promise<[result: number, total: number, left: number]>;
+  export function endBackup(id: number): void;
+  /** What went wrong with the copy. */
+  export function backupError(id: number): object;
+  /** The error for one of SQLite's results. */
+  export function resultError(result: number): object;
+}
+
 declare module 'vela:node/icu' {
   /**
    * Node's `internalBinding('icu').getStringWidth` (src/node_i18n.cc): the columns `str`

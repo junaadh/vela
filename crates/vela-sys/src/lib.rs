@@ -42,6 +42,8 @@ pub mod socket;
 pub mod spawn;
 pub mod stack;
 #[cfg(not(target_family = "wasm"))]
+pub mod sqlite;
+#[cfg(not(target_family = "wasm"))]
 pub mod tty;
 #[cfg(not(target_family = "wasm"))]
 pub mod watch;

@@ -83,7 +83,7 @@ fn settings<R>(with: impl FnOnce(&mut Settings) -> R) -> R {
 }
 
 /// `process.versions`, in its order.
-fn versions() -> [(&'static str, String); 6] {
+fn versions() -> [(&'static str, String); 7] {
     [
         ("node", "26.12.1".into()),
         ("modules", "147".into()),
@@ -91,6 +91,7 @@ fn versions() -> [(&'static str, String); 6] {
         ("vela", env!("CARGO_PKG_VERSION").into()),
         ("zlib", "1.3.1".into()),
         ("openssl", "3.0.0".into()),
+        ("sqlite", vela_sys::sqlite::version().into()),
     ]
 }
 

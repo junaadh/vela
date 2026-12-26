@@ -514,18 +514,18 @@ fn unavailable_builtins_fail_at_the_right_time() {
     let mut s = Session::new().unwrap();
     let code = "ERR_UNKNOWN_BUILTIN_MODULE";
     assert!(
-        s.eval("import * as unported from 'node:sqlite'")
+        s.eval("import * as unported from 'node:quic'")
             .unwrap_err()
             .to_string()
             .contains(code)
     );
     assert_eq!(
-        s.eval("await import('node:sqlite').catch(e => e.code)")
+        s.eval("await import('node:quic').catch(e => e.code)")
             .unwrap(),
         Value::from(code)
     );
     assert_eq!(
-        s.eval("let failure; try { require('node:sqlite') } catch (e) { failure = e.code }; failure")
+        s.eval("let failure; try { require('node:quic') } catch (e) { failure = e.code }; failure")
             .unwrap(),
         Value::from(code)
     );

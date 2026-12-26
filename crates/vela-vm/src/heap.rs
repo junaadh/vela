@@ -6091,6 +6091,24 @@ impl Heap {
         Ok(object)
     }
 
+    /// An object with `like`'s structure whose properties hold `values`, in the order they were
+    /// added; none when it does not have that many.
+    pub(crate) fn new_object_like(&mut self, like: Val, values: &[Val]) -> Result<Option<Val>, RunError> {
+        let V::Object(index) = like.unpack() else { return Ok(None) };
+        let shape = self.object(index)?.shape;
+        if self.shapes.len(shape) as usize != values.len() {
+            return Ok(None);
+        }
+        let object = self.new_object(values.len())?;
+        if let V::Object(index) = object.unpack() {
+            let rec = &mut self.objects.items[index as usize];
+            rec.shape = shape;
+            let start = rec.start as usize;
+            self.slots.data[start..start + values.len()].copy_from_slice(values);
+        }
+        Ok(Some(object))
+    }
+
     /// What `...src` spreads, appended to `out`: an array's elements or a string's code
     /// units (one-unit strings). Anything else is not iterable.
     pub(crate) fn spread_values(

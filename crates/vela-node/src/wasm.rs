@@ -11,7 +11,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 use vela_host::{Registry, Resolver, Threads, Typed};
-use store::{Calls, Memories, Shared};
+use crate::calls::Calls;
+use store::{Memories, Shared};
 use vela_sys::region::Region;
 use vela_vm::{Arguments, ArrayBuffer, Cx, Invocation, JsValue, Kind, Root, Throw, TypedArray};
 use wasmparser::{Parser, Payload, TypeRef, Validator, WasmFeatures};
@@ -914,7 +915,7 @@ fn setup(cx: &mut Cx, coerce: JsValue, trap: JsValue, exception: JsValue, list: 
         ids: RefCell::default(),
         functions: RefCell::default(),
         shown: RefCell::default(),
-        calls: Calls::default(),
+        calls: Calls::new(),
         fatal: RefCell::default(),
         thrown: RefCell::default(),
         exn_type: OnceCell::new(),

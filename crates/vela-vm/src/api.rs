@@ -631,6 +631,11 @@ impl<'a> Cx<'a> {
         }
     }
 
+    /// The receiver of a native call, also once the handles made before are spent.
+    pub fn receiver(&self, args: Arguments) -> Result<JsValue, Throw> {
+        self.handle_at(Handle(args.this))
+    }
+
     /// Argument `index` of a call: `undefined` when it has fewer.
     pub fn argument(&self, args: Arguments, index: usize) -> Result<JsValue, Throw> {
         args.get(index).map_or(Ok(self.undefined()), |handle| self.handle_at(handle))
@@ -877,6 +882,18 @@ impl<'a> Cx<'a> {
     /// The `T` that `value` carries, in place; none also while a call has taken it out.
     pub fn hosted<T: Any>(&self, value: impl Into<JsValue>) -> Option<&T> {
         self.vm.heap.hosted(self.val(value).ok()?)
+    }
+
+    /// Has `object`, a host object, keep `value` alive as a property would, but where JavaScript
+    /// cannot see it. It keeps one value, the last given.
+    pub fn keep(&mut self, object: impl Into<JsValue>, value: impl Into<JsValue>) -> Result<(), Throw> {
+        let (object, value) = (self.val(object)?, self.val(value)?);
+        if self.vm.heap.keep_beside(object, value) { Ok(()) } else { Err(Throw::type_error("Illegal invocation")) }
+    }
+
+    /// The value that `object` keeps ([Cx::keep]), or `undefined`.
+    pub fn kept(&self, object: impl Into<JsValue>) -> Result<JsValue, Throw> {
+        Ok(self.handle(self.vm.heap.kept(self.val(object)?).unwrap_or(Val::UNDEFINED)))
     }
 
     /// Whether `value` is an object carrying a `T`.
@@ -1567,6 +1584,63 @@ impl Cx<'_> {
     pub fn new_object_with(&mut self, capacity: usize) -> Result<Object, Throw> {
         let val = self.heap().new_object(capacity)?;
         Ok(Object(self.handle(val)))
+    }
+
+    /// A new object that inherits from `proto`: an object, or `null`.
+    pub fn new_object_from(&mut self, proto: impl Into<JsValue>) -> Result<Object, Throw> {
+        let proto = self.val(proto)?;
+        let val = self.heap().new_object_proto(proto)?;
+        Ok(Object(self.handle(val)))
+    }
+
+    /// A new object with the properties and prototype of `like`, which holds `values` in the
+    /// order that `like` got them. For many objects made alike: only plain values may be in
+    /// `like`. None when it has another number of properties.
+    pub fn new_object_like(&mut self, like: impl Into<JsValue>, values: &[JsValue]) -> Result<Option<Object>, Throw> {
+        let like = self.val(like)?;
+        if values.iter().any(|value| value.epoch != self.vm.epoch) {
+            return Err(Throw::Vm(RunError::Fault(Fault::HandleScope)));
+        }
+        let mut few = [Val::UNDEFINED; 16];
+        let many: Vec<Val>;
+        let vals = if values.len() <= few.len() {
+            values.iter().zip(&mut few).for_each(|(value, place)| *place = value.val);
+            &few[..values.len()]
+        } else {
+            many = values.iter().map(|value| value.val).collect();
+            &many
+        };
+        let made = self.heap().new_object_like(like, vals)?;
+        Ok(made.map(|val| Object(self.handle(val))))
+    }
+
+    /// `Object.setPrototypeOf(object, proto)`.
+    pub fn set_prototype(&mut self, object: impl Into<JsValue>, proto: impl Into<JsValue>) -> Result<(), Throw> {
+        let (object, proto) = (self.val(object)?, self.val(proto)?);
+        Ok(self.vm.heap.set_prototype(self.program.pool(), object, proto)?)
+    }
+
+    /// Defines `object[key]` with `getter` and no setter, enumerable but not configurable.
+    pub fn define_getter(&mut self, object: impl Into<JsValue>, key: impl Into<JsValue>, getter: Function) -> Result<(), Throw> {
+        let (object, key, getter) = (self.val(object)?, self.val(key)?, self.val(getter)?);
+        let pool = self.program.pool();
+        let atom = self.vm.heap.key(pool, key)?;
+        Ok(self.vm.heap.define_accessor(pool, object, atom, getter, Val::UNDEFINED, 3, crate::shape::ENUMERABLE)?)
+    }
+
+    /// The values on the handle stack from `start` on, as an array.
+    pub fn array_of_handles(&mut self, start: usize) -> Result<Array, Throw> {
+        let vals = self.vm.heap.handles.get(start..).unwrap_or_default().to_vec();
+        let val = self.heap().new_array(vals.into_iter())?;
+        Ok(Array(self.handle(val)))
+    }
+
+    pub fn is_promise(&self, value: impl Into<JsValue>) -> Result<bool, Throw> {
+        Ok(self.vm.heap.is_promise(self.val(value)?))
+    }
+
+    pub fn is_proxy(&self, value: impl Into<JsValue>) -> Result<bool, Throw> {
+        Ok(self.vm.heap.proxy_id(self.val(value)?).is_some())
     }
 
     /// Returns the current `AsyncLocalStorage` context value propagated across microtasks.

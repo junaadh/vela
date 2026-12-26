@@ -27,6 +27,18 @@ use std::sync::Arc;
 use std::task::{Context, Wake, Waker};
 use vela_vm::Host;
 
+/// An Error with `code`, thrown.
+pub fn coded_error(cx: &mut Cx<'_>, kind: ErrorKind, message: &str, code: &str) -> Throw {
+    let error = match cx.new_error(kind, message) {
+        Ok(error) => error,
+        Err(thrown) => return thrown,
+    };
+    if let Err(thrown) = cx.string(code).and_then(|code| cx.set(error, "code", code)) {
+        return thrown;
+    }
+    Throw::Value(error.value())
+}
+
 /// What this thread's event loop did, as libuv counts it (`uv_metrics_info`).
 #[derive(Clone, Copy, Default)]
 pub struct LoopMetrics {

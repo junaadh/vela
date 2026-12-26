@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -3791,6 +3792,46 @@ fn require_cache_stands_for_a_built_in() {
 #[test]
 fn sea_is_not_one_here() {
     file_agrees("sea_outside.cjs", include_str!("fixtures/sea_outside.txt"));
+}
+
+/// `node:sqlite`: databases, statements, functions, tables, sessions and backups. The expected output is Node's.
+#[test]
+fn sqlite_does_what_nodes_does() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("sqlite");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let output = vela().arg("tests/fixtures/sqlite.cjs").arg(&folder).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/sqlite.txt"), "{output:?}");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}
+
+/// A database still open is closed when its program ends by itself, which leaves nothing of SQLite's log
+/// beside it. After `process.exit()` or a throw the log stays, as in Node.
+#[test]
+fn an_open_database_is_closed_at_the_end() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("sqlite_wal");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    for (how, code, has_log) in [("end", 0, false), ("exit", 0, true), ("throw", 1, true)] {
+        let database = folder.join(how);
+        let output = vela().arg("tests/fixtures/sqlite_wal.cjs").arg(&database).arg(how).output().unwrap();
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        assert_eq!(folder.join(format!("{how}-wal")).exists(), has_log, "{how}");
+    }
+}
+
+/// `--no-experimental-sqlite` takes `node:sqlite` away, and it has no name without `node:`.
+#[test]
+fn sqlite_can_be_taken_away() {
+    let code = "try { require(process.argv[1]) } catch (e) { console.log(e.code) }; console.log(require('module').isBuiltin(process.argv[1]))";
+    for (args, said) in [
+        (&["-e", code, "node:sqlite"][..], "true\n"),
+        (&["-e", code, "sqlite"], "MODULE_NOT_FOUND\nfalse\n"),
+        (&["--no-experimental-sqlite", "-e", code, "node:sqlite"], "ERR_UNKNOWN_BUILTIN_MODULE\nfalse\n"),
+    ] {
+        let output = vela().args(args).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout), said, "{output:?}");
+    }
 }
 
 /// `-c` and `--check` check the syntax in the library, after what `--require` names. The expected output is Node's.

@@ -8,6 +8,7 @@
 //! [install] gives a registry both.
 
 mod buffer;
+mod calls;
 mod channel;
 mod cp;
 mod crypto;
@@ -38,6 +39,7 @@ mod process_wrap;
 pub mod report;
 mod sea;
 mod signal;
+pub mod sqlite;
 mod temporal;
 mod worker;
 mod tls;
@@ -699,8 +701,8 @@ pub fn install(registry: &mut Registry) {
         .module("vela:node/diagnostics_channel")
         .function("subscribers", |cx: &mut Cx| -> Result<JsValue, Throw> { Ok(cx.new_typed_array::<u32>(&[])?.value()) })
         .and_then(|module| module.function("linkNativeChannel", |_: &mut Cx, _callback: JsValue| {}))
-        .and_then(|module| module.function("notifyChannelActive", |_: &mut Cx, _index: f64| {}))
-        .and_then(|module| module.function("notifyChannelInactive", |_: &mut Cx, _index: f64| {}))
+        .and_then(|module| module.function("notifyChannelActive", |_: &mut Cx, _index: f64| sqlite::set_traced(true)))
+        .and_then(|module| module.function("notifyChannelInactive", |_: &mut Cx, _index: f64| sqlite::set_traced(false)))
         .expect("vela:node/diagnostics_channel registers once");
     // Node's `internalBinding('uv')`: libuv's error numbers, names and messages.
     registry
@@ -763,6 +765,7 @@ pub fn install(registry: &mut Registry) {
     http_parser::install(registry);
     report::install(registry);
     signal::install(registry);
+    sqlite::install(registry);
     tls::install(registry);
     url::install(registry);
     wasm::install(registry);

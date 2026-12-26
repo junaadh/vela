@@ -1,0 +1,431 @@
+exports [
+  'Database',
+  'DatabaseSync',
+  'Statement',
+  'StatementSync',
+  'Session',
+  'constants',
+  'backup'
+]
+plain call [
+  '[object Error]',
+  'TypeError',
+  'ERR_CONSTRUCT_CALL_REQUIRED',
+  'Cannot call constructor without `new`',
+  undefined,
+  undefined,
+  [ 'code' ]
+]
+illegal [
+  '[object Error]',
+  'Error',
+  'ERR_ILLEGAL_CONSTRUCTOR',
+  'Illegal constructor',
+  undefined,
+  undefined,
+  [ 'code' ]
+]
+receiver [
+  '[object Error]',
+  'TypeError',
+  undefined,
+  'Illegal invocation',
+  undefined,
+  undefined,
+  []
+]
+path undefined [
+  '[object Error]',
+  'TypeError',
+  'ERR_INVALID_ARG_TYPE',
+  'The "path" argument must be a string, Uint8Array, or URL without null bytes.',
+  undefined,
+  undefined,
+  [ 'code' ]
+]
+path number [
+  '[object Error]',
+  'TypeError',
+  'ERR_INVALID_ARG_TYPE',
+  'The "path" argument must be a string, Uint8Array, or URL without null bytes.',
+  undefined,
+  undefined,
+  [ 'code' ]
+]
+path string [
+  '[object Error]',
+  'TypeError',
+  'ERR_INVALID_ARG_TYPE',
+  'The "path" argument must be a string, Uint8Array, or URL without null bytes.',
+  undefined,
+  undefined,
+  [ 'code' ]
+]
+path object [
+  '[object Error]',
+  'TypeError',
+  'ERR_INVALID_URL_SCHEME',
+  'The URL must be of scheme file:',
+  undefined,
+  undefined,
+  [ 'code' ]
+]
+path object [
+  '[object Error]',
+  'TypeError',
+  'ERR_INVALID_URL',
+  'Invalid URL',
+  undefined,
+  undefined,
+  [ 'code' ]
+]
+open failure [
+  '[object Error]',
+  'Error',
+  'ERR_SQLITE_ERROR',
+  'unable to open database file',
+  14,
+  'unable to open database file',
+  [ 'code', 'errcode', 'errstr' ]
+]
+own {
+  get: [Function (anonymous)],
+  set: undefined,
+  enumerable: true,
+  configurable: false
+}
+type 'node:sqlite'
+limits {
+  length: 1000000000,
+  sqlLength: 1000000000,
+  column: 2000,
+  exprDepth: 1000,
+  compoundSelect: 500,
+  vdbeOp: 250000000,
+  functionArg: 1000,
+  attach: 10,
+  likePatternLength: 50000,
+  variableNumber: 9,
+  triggerDepth: 1000
+}
+limit set [ 3, 11, true, true ]
+limit [
+  '[object Error]',
+  'RangeError',
+  'ERR_OUT_OF_RANGE',
+  'Limit value must be non-negative.',
+  undefined,
+  undefined,
+  [ 'code' ]
+]
+limit [
+  '[object Error]',
+  'TypeError',
+  'ERR_INVALID_ARG_TYPE',
+  'Limit value must be a non-negative integer or Infinity.',
+  undefined,
+  undefined,
+  [ 'code' ]
+]
+run { changes: 1, lastInsertRowid: 1 }
+run { changes: 1, lastInsertRowid: 2 }
+run { changes: 1, lastInsertRowid: 3 }
+all [
+  [Object: null prototype] {
+    id: 1,
+    name: 'é😀',
+    score: 1.5,
+    raw: Uint8Array(3) [ 1, 2, 3 ]
+  },
+  [Object: null prototype] {
+    id: 2,
+    name: 'lone �',
+    score: -1e+300,
+    raw: Uint8Array(4) [ 1, 0, 2, 0 ]
+  },
+  [Object: null prototype] {
+    id: 3,
+    name: null,
+    score: null,
+    raw: Uint8Array(2) [ 0, 0 ]
+  }
+]
+columns [
+  [Object: null prototype] {
+    column: 'id',
+    database: 'main',
+    name: 'id',
+    table: 't',
+    type: 'INTEGER'
+  },
+  [Object: null prototype] {
+    column: 'name',
+    database: 'main',
+    name: 'name',
+    table: 't',
+    type: 'TEXT'
+  },
+  [Object: null prototype] {
+    column: 'score',
+    database: 'main',
+    name: 'score',
+    table: 't',
+    type: 'REAL'
+  },
+  [Object: null prototype] {
+    column: 'raw',
+    database: 'main',
+    name: 'raw',
+    table: 't',
+    type: 'BLOB'
+  }
+]
+row prototype null
+duplicates [Object: null prototype] { a: 3, b: 2 }
+numeric names [Object: null prototype] { '1': 2, '2': 1, b: 3 }
+no rows [ undefined, [] ]
+constraint [
+  '[object Error]',
+  'Error',
+  'ERR_SQLITE_ERROR',
+  'UNIQUE constraint failed: t.id',
+  1555,
+  'constraint failed',
+  [ 'code', 'errcode', 'errstr' ]
+]
+syntax [
+  '[object Error]',
+  'Error',
+  'ERR_SQLITE_ERROR',
+  'near "selec": syntax error',
+  1,
+  'SQL logic error',
+  [ 'code', 'errcode', 'errstr' ]
+]
+empty [
+  '[object Error]',
+  'TypeError',
+  'ERR_INVALID_ARG_VALUE',
+  'The SQL query contains no statements.',
+  undefined,
+  undefined,
+  [ 'code' ]
+]
+bind { changes: 1, lastInsertRowid: 4 }
+bind [
+  '[object Error]',
+  'TypeError',
+  'ERR_INVALID_ARG_TYPE',
+  'Provided value cannot be bound to SQLite parameter 1.',
+  undefined,
+  undefined,
+  [ 'code' ]
+]
+bind [
+  '[object Error]',
+  'TypeError',
+  'ERR_INVALID_ARG_VALUE',
+  'BigInt value is too large to bind.',
+  undefined,
+  undefined,
+  [ 'code' ]
+]
+too many [
+  '[object Error]',
+  'Error',
+  'ERR_SQLITE_ERROR',
+  'column index out of range',
+  25,
+  'column index out of range',
+  [ 'code', 'errcode', 'errstr' ]
+]
+large [
+  '[object Error]',
+  'RangeError',
+  'ERR_OUT_OF_RANGE',
+  'Value is too large to be represented as a JavaScript number: 9007199254740993',
+  undefined,
+  undefined,
+  [ 'code' ]
+]
+big [Object: null prototype] { n: 9007199254740993n, r: 1.5 }
+named [Object: null prototype] { a: 1, b: 2, c: 3 }
+named again [Object: null prototype] { a: 1, b: null, c: null }
+unknown [
+  '[object Error]',
+  'Error',
+  'ERR_INVALID_STATE',
+  "Unknown named parameter 'z'",
+  undefined,
+  undefined,
+  [ 'code' ]
+]
+conflict [
+  '[object Error]',
+  'Error',
+  'ERR_INVALID_STATE',
+  "Cannot create bare named parameter 'a' because of conflicting names '$a' and ':a'.",
+  undefined,
+  undefined,
+  [ 'code' ]
+]
+getters [ 'a', 'b' ]
+proxy [Object: null prototype] { a: 1, b: null, c: null }
+expanded [
+  'select 1.0 as a, NULL as b, NULL as c',
+  'select $a as a, :b as b, @c as c'
+]
+iterator [ StatementIterator [Iterator] {}, '[object Iterator]', true ]
+next 1
+invalidated [
+  '[object Error]',
+  'Error',
+  'ERR_INVALID_STATE',
+  'iterator was invalidated',
+  undefined,
+  undefined,
+  [ 'code' ]
+]
+first 1
+helpers [ 1, 2, 3, 4 ]
+function [Object: null prototype] { n: 3, m: 0 }
+function throws [
+  '[object Error]',
+  'RangeError',
+  undefined,
+  'from js',
+  undefined,
+  undefined,
+  []
+]
+function result [
+  '[object Error]',
+  'Error',
+  'ERR_SQLITE_ERROR',
+  'Returned JavaScript value cannot be converted to a SQLite value',
+  1,
+  'SQL logic error',
+  [ 'code', 'errcode', 'errstr' ]
+]
+nested [Object: null prototype] { n: 3 }
+aggregate [Object: null prototype] { j: '1+2+3+4' }
+window [
+  [Object: null prototype] { s: 1 },
+  [Object: null prototype] { s: 3 },
+  [Object: null prototype] { s: 5 },
+  [Object: null prototype] { s: 7 }
+]
+module [
+  [Object: null prototype] { value: 3 },
+  [Object: null prototype] { value: 4 },
+  [Object: null prototype] { value: 5 }
+]
+module limit [
+  [
+    [Object: null prototype] { value: 1 },
+    [Object: null prototype] { value: 2 }
+  ],
+  [ 5, 1000000 ]
+]
+ignored [Object: null prototype] { id: 1, score: null }
+denied [
+  '[object Error]',
+  'Error',
+  'ERR_SQLITE_ERROR',
+  'not authorized',
+  23,
+  'authorization denied',
+  [ 'code', 'errcode', 'errstr' ]
+]
+authorizer result [
+  '[object Error]',
+  'TypeError',
+  undefined,
+  'Authorizer callback must return an integer authorization code',
+  undefined,
+  undefined,
+  []
+]
+changeset [ 41, 30, false ]
+changeset skipped true
+changeset misuse [
+  '[object Error]',
+  'Error',
+  'ERR_SQLITE_ERROR',
+  'bad parameter or other API misuse',
+  21,
+  undefined,
+  [ 'code', 'errcode' ]
+]
+session closed [
+  '[object Error]',
+  'Error',
+  'ERR_INVALID_STATE',
+  'session is not open',
+  undefined,
+  undefined,
+  [ 'code' ]
+]
+tags [
+  [Object: null prototype] { a: 1, b: 'x' },
+  [
+    [Object: null prototype] { id: 2 },
+    [Object: null prototype] { id: 3 },
+    [Object: null prototype] { id: 4 }
+  ],
+  2,
+  2,
+  true
+]
+serialized [Object: null prototype] { n: 4 }
+channel [
+  [
+    'select * from t',
+    true,
+    'number',
+    [ 'sql', 'database', 'duration' ]
+  ],
+  [ 'select 7', true, 'number', [ 'sql', 'database', 'duration' ] ]
+]
+closed [
+  '[object Error]',
+  'Error',
+  'ERR_INVALID_STATE',
+  'database is not open',
+  undefined,
+  undefined,
+  [ 'code' ]
+]
+finalized [
+  '[object Error]',
+  'Error',
+  'ERR_INVALID_STATE',
+  'statement has been finalized',
+  undefined,
+  undefined,
+  [ 'code' ]
+]
+closed twice [
+  '[object Error]',
+  'Error',
+  'ERR_INVALID_STATE',
+  'database is not open',
+  undefined,
+  undefined,
+  [ 'code' ]
+]
+dispose undefined
+reopened [ true, 3, [Object: null prototype] { n: 0 } ]
+backup [ true, true, [ 'totalPages', 'remainingPages' ] ]
+copied [Object: null prototype] { n: 20000 }
+read only [
+  '[object Error]',
+  'Error',
+  'ERR_SQLITE_ERROR',
+  'attempt to write a readonly database',
+  8,
+  'attempt to write a readonly database',
+  [ 'code', 'errcode', 'errstr' ]
+]
+backup fails [ 'ERR_SQLITE_ERROR', 'unable to open database file', 14 ]
+progress throws 'enough'

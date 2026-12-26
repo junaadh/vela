@@ -29,6 +29,7 @@ mod work;
 use std::cell::{Cell, RefCell, UnsafeCell};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use vela_host::coded_error;
 use vela_vm::api::ErrorKind;
 use vela_vm::{Arguments, Cx, Handle, Invocation, JsValue, Kind, Root, Throw, WeakRoot};
 
@@ -643,18 +644,6 @@ thread_local! {
     /// Each loaded library's registered module, by its handle: a library loads once, so
     /// its static constructors run once, but a run may load it again.
     static REGISTERED: RefCell<HashMap<usize, usize>> = RefCell::default();
-}
-
-/// An Error with `code`, thrown.
-pub(crate) fn coded_error(cx: &mut Cx<'_>, kind: ErrorKind, message: &str, code: &str) -> Throw {
-    let error = match cx.new_error(kind, message) {
-        Ok(error) => error,
-        Err(thrown) => return thrown,
-    };
-    if let Err(thrown) = cx.string(code).and_then(|code| cx.set(error, "code", code)) {
-        return thrown;
-    }
-    Throw::Value(error.value())
 }
 
 /// An addon among the files of the application this executable is, where the system can load it: in
