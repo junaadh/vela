@@ -1,0 +1,4 @@
+1 1 undefined 2 undefined
+4
+3
+Accessing non-existent property 'late' of module exports inside circular dependency

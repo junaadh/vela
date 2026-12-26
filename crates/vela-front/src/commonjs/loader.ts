@@ -126,7 +126,13 @@ const requested: Record<string, Record<string, string>> = Object.create(null);
 let modulePaths: string[] = [];
 
 const hasOwnProperty = Object.prototype.hasOwnProperty;
-export const cache: Record<string, Module> = Object.create(null);
+// As they were at the start: these run after code of the program, which may replace `Object` and the like.
+const { getPrototypeOf, setPrototypeOf, getOwnPropertyDescriptor, defineProperty, create, assign, keys, prototype: objectPrototype } = Object;
+const { isArray } = Array;
+const { parse } = JSON;
+const { toString: tagOf } = objectPrototype;
+const stringOf = String;
+export const cache: Record<string, Module> = create(null);
 let mainModule: Module | undefined;
 /** The main file's import, when it turned out to be an ES module. */
 let mainImport: Promise<unknown> | undefined;
@@ -153,7 +159,7 @@ function hosted(): Host {
 }
 
 const typescript = /\.(?:[cm]?ts|tsx)$/;
-const extensions: Record<string, Extension> = Object.create(null);
+const extensions: Record<string, Extension> = create(null);
 extensions[".js"] = (module, filename) => {
   const source = sourceOf(module, filename);
   let format = hooked.get(module)?.format;
@@ -166,7 +172,7 @@ extensions[".js"] = (module, filename) => {
 extensions[".json"] = (module, filename) => {
   const text = sourceOf(module, filename);
   try {
-    module.exports = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+    module.exports = parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
   } catch (error) {
     if (error instanceof Error) error.message = filename + ": " + error.message;
     throw error;
@@ -345,7 +351,7 @@ export class Module {
   }
 }
 // An accessor, as in Node: `util.inspect` then shows a module without its class.
-Object.defineProperty(Module.prototype, "constructor", {
+defineProperty(Module.prototype, "constructor", {
   get: function () {
     return Module;
   },
@@ -365,7 +371,7 @@ function resolveRequest(request: string, parent?: Module | null, options?: Resol
   if (host === undefined) return undefined;
   if (host.builtin(request) !== undefined) return request;
   if (options?.paths === undefined) return host.resolve(request, parent?.path || host.cwd(), options?.conditions, parent?.filename ?? undefined);
-  if (!Array.isArray(options.paths)) throw host.error("ERR_INVALID_ARG_VALUE", "options.paths", options.paths);
+  if (!isArray(options.paths)) throw host.error("ERR_INVALID_ARG_VALUE", "options.paths", options.paths);
   for (const path of options.paths) {
     const found = host.resolve(request, path, options.conditions, parent?.filename ?? undefined);
     if (found !== undefined) return found;
@@ -395,7 +401,7 @@ function resolveHooked(request: string, parent: Module | null | undefined, isMai
       if (host?.builtin(request) === undefined) unknownBuiltin(request);
       return { url: request, format: "builtin", filename: request.slice(5) };
     }
-    return { filename: String(Module._resolveFilename(request, parent, isMain, conditions === undefined ? options : { ...options, conditions })) };
+    return { filename: stringOf(Module._resolveFilename(request, parent, isMain, conditions === undefined ? options : { ...options, conditions })) };
   });
 }
 
@@ -420,7 +426,7 @@ function loadHooked(request: string, parent: Module | null | undefined, isMain: 
     given = asked.load(url, format || "builtin", filename);
     if (!given.format || given.format === "builtin") return builtin;
   }
-  if (parent) (requested[parent.path] ??= Object.create(null))[request] = filename;
+  if (parent) (requested[parent.path] ??= create(null))[request] = filename;
   return loadOnce(filename, parent, isMain, (module) => {
     hooked.set(module, { url, format: given === undefined ? format : given.format, source: given?.source as string | undefined });
     module.load(filename);
@@ -450,7 +456,7 @@ function loadFile(request: string, parent: Module | null | undefined, isMain: bo
   // Resolved by the program's own `_resolveFilename`, it may be a built-in after all.
   const given = host?.builtin(filename);
   if (given !== undefined) return given;
-  if (parent) (requested[parent.path] ??= Object.create(null))[request] = filename;
+  if (parent) (requested[parent.path] ??= create(null))[request] = filename;
   return loadOnce(filename, parent, isMain, (module) => module.load(filename));
 }
 
@@ -536,31 +542,31 @@ const circular: object = new Proxy({}, {
     return undefined;
   },
   getOwnPropertyDescriptor(target: object, key: PropertyKey): PropertyDescriptor | undefined {
-    if (hasOwnProperty.call(target, key) || key === "__esModule") return Object.getOwnPropertyDescriptor(target, key);
+    if (hasOwnProperty.call(target, key) || key === "__esModule") return getOwnPropertyDescriptor(target, key);
     warnOfCycle(key);
     return undefined;
   },
 } as ProxyHandler<object>);
 
 function warnOfCycle(key: PropertyKey): void {
-  host?.warn("Accessing non-existent property '" + String(key) + "' of module exports inside circular dependency");
+  host?.warn("Accessing non-existent property '" + stringOf(key) + "' of module exports inside circular dependency");
 }
 
 /** Node's `getExportsForCircularRequire`. */
 function watchCycle(exports: unknown): void {
   if (
     typeof exports === "object" && exports !== null && host !== undefined && !host.isProxy(exports) &&
-    Object.getPrototypeOf(exports) === Object.prototype && !(exports as { __esModule?: unknown }).__esModule
+    getPrototypeOf(exports) === objectPrototype && !(exports as { __esModule?: unknown }).__esModule
   ) {
-    Object.setPrototypeOf(exports, circular);
+    setPrototypeOf(exports, circular);
   }
 }
 
 /** `module` has run: its exports are plain again. */
 function loadedExports(module: Module): void {
   const exports = module.exports;
-  if (typeof exports === "object" && exports !== null && host !== undefined && !host.isProxy(exports) && Object.getPrototypeOf(exports) === circular) {
-    Object.setPrototypeOf(exports, Object.prototype);
+  if (typeof exports === "object" && exports !== null && host !== undefined && !host.isProxy(exports) && getPrototypeOf(exports) === circular) {
+    setPrototypeOf(exports, objectPrototype);
   }
 }
 
@@ -654,14 +660,14 @@ function received(value: unknown): string {
     case "boolean":
       return "type boolean (" + value + ")";
     case "symbol":
-      return "type symbol (" + String(value) + ")";
+      return "type symbol (" + stringOf(value) + ")";
     case "function":
       return "function " + value.name;
     case "object":
       if (value.constructor && "name" in value.constructor) return "an instance of " + value.constructor.name;
-      return Object.keys(value).length === 0 ? "[Object: null prototype] {}" : "[Object: null prototype]";
+      return keys(value).length === 0 ? "[Object: null prototype] {}" : "[Object: null prototype]";
     default: {
-      const given = String(value);
+      const given = stringOf(value);
       const text = given.length > 28 ? given.slice(0, 25) + "..." : given;
       return text.indexOf("'") === -1 ? "type string ('" + text + "')" : "type string (" + quoted(text) + ")";
     }
@@ -696,8 +702,8 @@ function makeRequire(module: Module, resolveLinked?: Resolve): Require {
   const require = function require(path: string): unknown {
     return module.require(path);
   };
-  return Object.assign(require, {
-    resolve: Object.assign(resolve, { paths }),
+  return assign(require, {
+    resolve: assign(resolve, { paths }),
     main: mainModule,
     extensions,
     cache,
@@ -716,7 +722,7 @@ function requireOf(module: Module, resolveLinked?: Resolve): Require {
   const require = function require(path: string): unknown {
     return module.require(path);
   };
-  return Object.assign(require, {
+  return assign(require, {
     resolve: function resolve(request: string): string {
       const { url, filename } = resolveHooked(request, module, false, asked, {});
       return url?.startsWith("node:") ? url : filename;
@@ -749,7 +755,7 @@ interface FileURL {
 function invalidFilename(filename: unknown): never {
   const error: CodedError = new TypeError("The argument 'filename' " + createRequireError + ". Received " + inspectArgument(filename));
   error.code = "ERR_INVALID_ARG_VALUE";
-  Object.defineProperty(error, "toString", {
+  defineProperty(error, "toString", {
     value: function (this: Error) {
       return this.name + " [ERR_INVALID_ARG_VALUE]: " + this.message;
     },
@@ -768,10 +774,10 @@ function inspectArgument(value: unknown): string {
   }
   if (typeof value === "string") return value.indexOf("'") === -1 ? "'" + value + "'" : quoted(value);
   if (typeof value === "bigint") return value + "n";
-  if (typeof value === "symbol") return String(value);
+  if (typeof value === "symbol") return stringOf(value);
   if (typeof value === "function") return "[Function: " + value.name + "]";
-  if (value === null || typeof value !== "object") return String(value);
-  return Object.prototype.toString.call(value);
+  if (value === null || typeof value !== "object") return stringOf(value);
+  return tagOf.call(value);
 }
 
 // Node's `fileURLToPath` on POSIX, for a `file:` URL (a string or a URL object).
@@ -905,7 +911,7 @@ function codedError(code: string, argument: string, message: string, typeError: 
   if (host !== undefined && !plain) return host.error(code, argument);
   const error: CodedError = typeError ? new TypeError(message) : new Error(message);
   if (!plain) {
-    Object.defineProperty(error, "toString", {
+    defineProperty(error, "toString", {
       value: function (this: Error) {
         return this.name + " [" + code + "]: " + this.message;
       },
@@ -926,10 +932,10 @@ export function failed(code: string, message: string, typeError: boolean, stack?
   if (code === "ERR_UNKNOWN_BUILTIN_MODULE") unknownBuiltin(message);
   const error = codedError(code, message, message, typeError);
   if (stack !== undefined) {
-    Object.defineProperty(error, "requireStack", { value: stack, writable: true, configurable: true });
+    defineProperty(error, "requireStack", { value: stack, writable: true, configurable: true });
   }
   if (awaits !== undefined) {
-    Object.defineProperty(error, "topLevelAwaitLocations", { value: awaits, writable: true, configurable: true });
+    defineProperty(error, "topLevelAwaitLocations", { value: awaits, writable: true, configurable: true });
   }
   throw error;
 }

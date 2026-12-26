@@ -3601,6 +3601,12 @@ fn require_warns_as_node_does() {
     file_agrees("require_warnings.cjs", include_str!("fixtures/require_warnings.txt"));
 }
 
+/// `require` after a program replaced `Object` and others. The expected output is Node's.
+#[test]
+fn require_works_after_globals_are_replaced() {
+    file_agrees("replaced_object.cjs", include_str!("fixtures/replaced_object.txt"));
+}
+
 #[test]
 fn utf8_stream_takes_a_write_that_says_nothing() {
     file_agrees("utf8_stream_write.cjs", include_str!("fixtures/utf8_stream_write.txt"));
