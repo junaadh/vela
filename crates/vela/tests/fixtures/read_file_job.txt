@@ -1,0 +1,144 @@
+byCallback
+empty [ 'Buffer', 0, 0, 0, true ]
+empty [ 'string', 0, 0 ] [ 'string', 0, 0 ]
+one [ 'Buffer', 1, 128, 0, true ]
+one [ 'string', 1, 128 ] [ 'string', 1, 128 ]
+text [ 'Buffer', 1000, 365679080, 0, true ]
+text [ 'string', 800, 365679080 ] [ 'string', 1000, 3465775096 ]
+page [ 'Buffer', 65536, 3894891589, 0, true ]
+page [ 'string', 52429, 3894891589 ] [ 'string', 65536, 3506028236 ]
+chunk [ 'Buffer', 524288, 150265894, 0, true ]
+chunk [ 'string', 419431, 4248711986 ] [ 'string', 524288, 4130539113 ]
+more [ 'Buffer', 524289, 111617378, 0, true ]
+more [ 'string', 419431, 111617378 ] [ 'string', 524289, 3496142222 ]
+large [ 'Buffer', 1500000, 750078816, 0, true ]
+large [ 'string', 1200000, 750078816 ] [ 'string', 1500000, 3311014176 ]
+none [
+  'Error',
+  'ENOENT',
+  -2,
+  'open',
+  "ENOENT: no such file or directory, open 'DIR/none'",
+  'none',
+  'errno,code,syscall,path'
+]
+secret [
+  'Error',
+  'EACCES',
+  -13,
+  'open',
+  "EACCES: permission denied, open 'DIR/secret'",
+  'secret',
+  'errno,code,syscall,path'
+]
+ [
+  'Error',
+  'EISDIR',
+  -21,
+  'read',
+  "EISDIR: illegal operation on a directory, read 'DIR'",
+  '',
+  'errno,code,syscall,path'
+]
+one/x [
+  'Error',
+  'ENOTDIR',
+  -20,
+  'open',
+  "ENOTDIR: not a directory, open 'DIR/one/x'",
+  'one/x',
+  'errno,code,syscall,path'
+]
+null device [ 'Buffer', 0, 0, 0, true ] [ 'string', 2000, 3463572400 ]
+written [ 'Buffer', 0, 0, 0, true ] [
+  'Error',
+  'EEXIST',
+  -17,
+  'open',
+  "EEXIST: file already exists, open 'DIR/one'",
+  'one',
+  'errno,code,syscall,path'
+]
+fifo [ 'Buffer', 150000, 4214288624, 0, true ]
+aborted [
+  'AbortError',
+  'ABORT_ERR',
+  undefined,
+  undefined,
+  'The operation was aborted',
+  'no path',
+  'code,name'
+]
+byPromise
+empty [ 'Buffer', 0, 0, 0, true ]
+empty [ 'string', 0, 0 ] [ 'string', 0, 0 ]
+one [ 'Buffer', 1, 128, 0, true ]
+one [ 'string', 1, 128 ] [ 'string', 1, 128 ]
+text [ 'Buffer', 1000, 365679080, 0, true ]
+text [ 'string', 800, 365679080 ] [ 'string', 1000, 3465775096 ]
+page [ 'Buffer', 65536, 3894891589, 0, true ]
+page [ 'string', 52429, 3894891589 ] [ 'string', 65536, 3506028236 ]
+chunk [ 'Buffer', 524288, 150265894, 0, true ]
+chunk [ 'string', 419431, 4248711986 ] [ 'string', 524288, 4130539113 ]
+more [ 'Buffer', 524289, 111617378, 0, true ]
+more [ 'string', 419431, 111617378 ] [ 'string', 524289, 3496142222 ]
+large [ 'Buffer', 1500000, 750078816, 0, true ]
+large [ 'string', 1200000, 750078816 ] [ 'string', 1500000, 3311014176 ]
+none [
+  'Error',
+  'ENOENT',
+  -2,
+  'open',
+  "ENOENT: no such file or directory, open 'DIR/none'",
+  'none',
+  'errno,code,syscall,path'
+]
+secret [
+  'Error',
+  'EACCES',
+  -13,
+  'open',
+  "EACCES: permission denied, open 'DIR/secret'",
+  'secret',
+  'errno,code,syscall,path'
+]
+ [
+  'Error',
+  'EISDIR',
+  -21,
+  'read',
+  "EISDIR: illegal operation on a directory, read 'DIR'",
+  '',
+  'errno,code,syscall,path'
+]
+one/x [
+  'Error',
+  'ENOTDIR',
+  -20,
+  'open',
+  "ENOTDIR: not a directory, open 'DIR/one/x'",
+  'one/x',
+  'errno,code,syscall,path'
+]
+null device [ 'Buffer', 0, 0, 0, true ] [ 'string', 2000, 3463572400 ]
+written [ 'Buffer', 0, 0, 0, true ] [
+  'Error',
+  'EEXIST',
+  -17,
+  'open',
+  "EEXIST: file already exists, open 'DIR/one'",
+  'one',
+  'errno,code,syscall,path'
+]
+fifo [ 'Buffer', 150000, 4214288624, 0, true ]
+aborted [
+  'AbortError',
+  'ABORT_ERR',
+  undefined,
+  undefined,
+  'The operation was aborted',
+  'no path',
+  'code,name'
+]
+descriptors left 0
+FSREQCALLBACK

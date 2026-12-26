@@ -213,6 +213,61 @@ fn read_file(path: &str, flags: i32) -> io::Result<Vec<u8>> {
     closed.map(|()| bytes)
 }
 
+/// The call a `readFileJob` failed in, by the number the port knows it by.
+#[derive(Clone, Copy)]
+enum Step {
+    Open,
+    Fstat,
+    Read,
+    Close,
+}
+
+/// What a `readFileJob` found.
+enum FileRead {
+    Whole(Vec<u8>),
+    /// Larger than it was to read: open still, and its size.
+    Larger(i32, f64),
+}
+
+/// The first buffer for a file whose size is unknown (Node's kUnknownSizeChunk).
+const UNKNOWN_SIZE_CHUNK: usize = 64 * 1024;
+
+/// Node's `ReadFileJob`, on one thread in one go: open, fstat, then what a regular file's size
+/// says (to its end when that is 0, or it is no regular file), and close.
+fn read_file_job(path: &str, flags: i32, limit: f64) -> Result<FileRead, (Step, io::Error)> {
+    let fd = sys::open(path, flags, 0o666).map_err(|error| (Step::Open, error))?;
+    let quit = |step, error| {
+        // Nobody asks how this went (Node's CloseQuietly).
+        let _ = sys::close(fd);
+        (step, error)
+    };
+    let stat = sys::fstat(fd).map_err(|error| quit(Step::Fstat, error))?;
+    let regular = stat[1] as u32 & u32::from(libc::S_IFMT) == u32::from(libc::S_IFREG);
+    let size = if regular { stat[8] } else { 0.0 };
+    if size > limit {
+        return Ok(FileRead::Larger(fd, size));
+    }
+    let known = size > 0.0;
+    let mut bytes = vec![0; if known { size as usize } else { UNKNOWN_SIZE_CHUNK }];
+    let mut length = 0;
+    loop {
+        if length == bytes.len() {
+            if known {
+                break;
+            }
+            bytes.resize(2 * length, 0);
+        }
+        match sys::read(fd, &mut bytes[length..], -1) {
+            Ok(0) => break,
+            Ok(read) => length += read,
+            Err(error) => return Err(quit(Step::Read, error)),
+        }
+    }
+    bytes.truncate(length);
+    sys::close(fd).map_err(|error| (Step::Close, error))?;
+    Ok(FileRead::Whole(bytes))
+}
+
 fn write_file(path: &str, data: &[u8], flags: i32, mode: u32) -> io::Result<()> {
     let fd = sys::open(path, flags, mode)?;
     let written = write_all(fd, data);
@@ -412,6 +467,19 @@ fn register(registry: &mut Registry) -> Result<(), vela_host::RegistrationError>
     fs_call!(module, "mkdtemp", "mkdtemp", |prefix: String| -> String { sys::mkdtemp(&prefix) }, |cx| check_temporary(cx, prefix));
     fs_call!(module, "copyFile", "copyfile", |src: String, dest: String, mode: f64| -> () { copy_file(&src, &dest, mode as i32) }, |cx| check_copy(cx, src, dest));
     fs_call!(module, "readFile", "open", |path: String, flags: f64| -> Typed<u8> { read_file(&path, flags as i32).map(Typed) }, |cx| check_open(cx, path, *flags as i32));
+    // `[0, bytes]`, `[0, undefined, fd, size]` or `[errno, undefined, step]`.
+    module.async_function("readFileJobAsync", (
+        |cx: &mut Cx, path: &String, flags: &f64, _: &f64| check_open(cx, path, *flags as i32),
+        |path: String, flags: f64, limit: f64, resolver: Resolver<(f64, Option<Typed<u8>>, f64, f64)>| {
+            resolver.spawn_work(move || {
+                Ok::<_, String>(match read_file_job(&path, flags as i32, limit) {
+                    Ok(FileRead::Whole(bytes)) => (0.0, Some(Typed(bytes)), -1.0, 0.0),
+                    Ok(FileRead::Larger(fd, size)) => (0.0, None, f64::from(fd), size),
+                    Err((step, error)) => (outcome::<()>(Err(error)).0, None, f64::from(step as i32), 0.0),
+                })
+            })
+        },
+    ))?;
     fs_call!(module, "readFileFd", "read", |fd: f64| -> Typed<u8> { sys::read_to_end(fd as i32).map(Typed) });
     module.function("readFileUtf8", |cx: &mut Cx, path: String, flags: f64, ctx: Object| -> Result<Option<String>, Throw> {
         let ctx = keeping(cx, ctx, |cx| check_open(cx, &path, flags as i32))?;

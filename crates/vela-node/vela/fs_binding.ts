@@ -927,8 +927,8 @@ export class CpDirJob {
 
 /**
  * Node's ReadFileJob: open, fstat and read a file of up to `limit` bytes, then close it; a
- * larger file comes back open, with its size, for node:fs's chunked reader. Node does it
- * in one trip to the pool; here each step is a trip of its own.
+ * larger file comes back open, with its size, for node:fs's chunked reader. All of it is
+ * one trip to the pool.
  */
 export class ReadFileJob<C = unknown> {
   /** What the caller keeps with the job (Node's JS sets it before `run`). */
@@ -947,102 +947,30 @@ export class ReadFileJob<C = unknown> {
     this.#limit = limit < 0 ? 0 : limit;
   }
 
-  /**
-   * Starts the job: `undefined` (the permission model's refusal goes to `ondone`). As
-   * Node's DoThreadPoolWork: open and fstat; a file larger than the limit comes back as
-   * its open fd and size; else it is read to its size (to EOF when its size is unknown,
-   * as 0 is) and closed. Vela: each step is a call of its own on the pool.
-   */
+  /** Starts the job: `undefined` (the permission model's refusal goes to `ondone`). */
   run(path: PathArg): undefined {
     void path;
-    const opened = new FSReqCallback<number>();
-    opened.oncomplete = (err, fd) => {
-      if (err) {
-        this.#fail(err);
-        return;
-      }
-      const statted = new FSReqCallback<Float64Array | BigInt64Array>();
-      statted.oncomplete = (err, stats) => {
-        if (err) {
-          this.#fail(err);
-          closeQuietly(fd);
-          return;
-        }
-        const regular = (Number(stats[1]) & constants.S_IFMT) === constants.S_IFREG;
-        const size = regular ? Number(stats[8]) : 0;
-        if (size > this.#limit) {
-          // Too large to read in one go here: hand the fd back.
-          FunctionPrototypeCall(this.ondone, this, null, undefined, fd, size, undefined);
-          return;
-        }
-        this.#read(fd, size);
-      };
-      fstat(fd, false, statted);
-    };
-    open(this.#path, this.#flags, 0o666, opened);
+    runAsRequest(this, () => host.readFileJobAsync(pathString(this.#path), this.#flags, this.#limit),
+                 ({ 0: errno, 1: bytes, 2: fd, 3: size }) => {
+                   if (errno !== 0) {
+                     const error = uvError(errno, { syscall: kReadFileSteps[fd], path: this.#path });
+                     FunctionPrototypeCall(this.ondone, this, error);
+                   } else if (bytes === undefined) {
+                     // Too large to read in one go: the fd is the caller's.
+                     FunctionPrototypeCall(this.ondone, this, null, undefined, fd, size, undefined);
+                   } else {
+                     FunctionPrototypeCall(this.ondone, this, null,
+                                           Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+                                           -1, undefined, undefined);
+                   }
+                 },
+                 (error) => FunctionPrototypeCall(this.ondone, this, error));
     return undefined;
   }
-
-  #fail(err: Error): void {
-    FunctionPrototypeCall(this.ondone, this, err);
-  }
-
-  /** Reads `size` bytes (to EOF when `size` is 0), then closes `fd`. */
-  #read(fd: number, size: number): void {
-    let data = Buffer.allocUnsafe(size > 0 ? size : kUnknownSizeChunk);
-    let length = 0;
-    const finish = (error: Error | null) => {
-      const closed = new FSReqCallback<void>();
-      closed.oncomplete = (closeErr) => {
-        if (error !== null) {
-          this.#fail(error);
-          return;
-        }
-        FunctionPrototypeCall(this.ondone, this, null, data.subarray(0, length), -1, undefined,
-                              closeErr ?? undefined);
-      };
-      close(fd, closed);
-    };
-    const next = () => {
-      if (length === data.length) {
-        if (size > 0) {
-          // Read all of the announced size.
-          finish(null);
-          return;
-        }
-        // A file that claims size 0 keeps growing until EOF.
-        const grown = Buffer.allocUnsafe(data.length * 2);
-        TypedArrayPrototypeSet(grown, data);
-        data = grown;
-      }
-      const req = new FSReqCallback<number>();
-      req.oncomplete = (err, bytesRead) => {
-        if (err) {
-          finish(err);
-          return;
-        }
-        if (bytesRead === 0) {
-          finish(null);
-          return;
-        }
-        length += bytesRead;
-        next();
-      };
-      read(fd, data, length, data.length - length, -1, req);
-    };
-    next();
-  }
 }
 
-/** The first buffer for a file whose size is unknown (Node's kUnknownSizeChunk). */
-const kUnknownSizeChunk = 64 * 1024;
-
-/** Closes an fd whose close error nobody asks for (Node's CloseQuietly). */
-function closeQuietly(fd: number): void {
-  const req = new FSReqCallback<void>();
-  req.oncomplete = () => {};
-  close(fd, req);
-}
+/** The calls a ReadFileJob makes, by the host's number for each. */
+const kReadFileSteps = ['open', 'fstat', 'read', 'close'];
 
 /** Node's WriteFileJob: open, write all of `data` and close in one trip to the pool. */
 export class WriteFileJob {

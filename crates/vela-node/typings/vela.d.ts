@@ -686,6 +686,9 @@ declare module 'vela:node/fs' {
   export function readFile(path: string, flags: number, ctx: VelaUVContext): Uint8Array | undefined;
   export function readFileAsync(path: string, flags: number): Promise<Outcome<Uint8Array>>;
   /** The rest of an open file's bytes. */
+  /** Node's ReadFileJob: `[0, bytes]`; for a file of more than `limit` bytes its open fd and size; or the errno and the step that failed. */
+  export function readFileJobAsync(path: string, flags: number, limit: number):
+    Promise<[errno: number, bytes: Uint8Array<ArrayBuffer> | undefined, fdOrStep: number, size: number]>;
   export function readFileFd(fd: number, ctx: VelaUVContext): Uint8Array | undefined;
   export function readFileFdAsync(fd: number): Promise<Outcome<Uint8Array>>;
   export function readFileUtf8(path: string, flags: number, ctx: VelaUVContext): string | undefined;

@@ -1587,6 +1587,12 @@ fn parts_of_paths_are_those_of_node() {
     fixture_agrees("path_parts", include_str!("fixtures/path_parts.txt"));
 }
 
+/// `readFile` of files of every kind and size, and its errors: Node's output.
+#[test]
+fn files_read_in_one_go_as_in_node() {
+    fixture_agrees("read_file_job", include_str!("fixtures/read_file_job.txt"));
+}
+
 /// `path.relative` between paths of every kind: Node's output.
 #[test]
 fn relative_paths_are_those_of_node() {
