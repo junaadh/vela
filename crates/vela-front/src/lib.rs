@@ -1874,8 +1874,9 @@ struct Compiler<'a> {
     loaded: Option<Arc<lint::repl::LoadedModules>>,
     /// More code may be compiled while this runs, which can ask for any module here.
     keeps: bool,
-    /// Leaves what `import("literal")` asks for until it runs: something it needs did not
-    /// compile, and then that `import()` fails, not the program.
+    /// Leaves what `import("literal")` asks for until it runs, as Node does: most of a large
+    /// program can be behind one. Code that is only compiled has all of it, unless something
+    /// there does not compile: that `import()` fails then, not the program.
     defers: bool,
     /// Something is there for `defers` to leave.
     deferrable: bool,
@@ -3157,6 +3158,7 @@ fn compile_program(
         ..Default::default()
     };
     compiler.keeps = compiler.compiles_later();
+    compiler.defers |= compiler.keeps && waits_from != usize::MAX;
     compiler.sources.watch = loader.on_load;
     compiler.sources.files = Files::of(loader);
     // Then the library's, when this program can link against it.
@@ -3165,7 +3167,7 @@ fn compile_program(
         compiler.next_global = library.next_global;
     }
     let made = compiler.program(path, content);
-    *again = Again { deferrable: compiler.deferrable, kept: compiler.used_kept };
+    *again = Again { deferrable: compiler.deferrable && !compiler.defers, kept: compiler.used_kept };
     made?;
     // The library's code is in the prelude's bytecode: a program using it links with it.
     let library = compiler.library_used.then(|| Box::new((loader.clone(), options)));
@@ -3857,6 +3859,8 @@ impl Compiler<'_> {
     /// What `specifier` in unit `index` is, loaded. `defers`: see `Compiler::defers`.
     fn dependency(&mut self, index: usize, specifier: &str, span: Span, defers: bool) -> Result<Dependency> {
         if let Some(asked) = specifier.strip_suffix(modules::DEFER) {
+            // The same file can be asked for by an `import()` too.
+            let defers = defers && self.units[index].dynamic_only.contains(specifier);
             return Ok(match self.dependency(index, asked, span, defers)? {
                 Dependency::Module(module) => Dependency::Module(self.deferred(module)),
                 other => other,

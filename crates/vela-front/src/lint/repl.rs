@@ -729,7 +729,7 @@ fn shown(path: &Path) -> String {
     std::path::absolute(path).unwrap_or_else(|_| path.to_owned()).display().to_string()
 }
 
-/// [compile_now], and once more without what its `import("literal")`s ask for if that fails.
+/// [compile_now], and once more without the code that was kept if that fails.
 fn compile_again(
     path: &Path,
     text: &Arc<str>,
@@ -763,7 +763,7 @@ fn compile_now(
     let file_name = path.file_name().and_then(|name| name.to_str());
     let origin = kind.map_or_else(Origin::default, ScriptKind::origin);
     let mut compiler = Compiler {
-        defers: attempt.defers,
+        defers: true,
         fresh: attempt.fresh,
         code: eval.kept().cloned(),
         hooked: eval.hooked.borrow().clone(),
@@ -874,7 +874,7 @@ fn compile_now(
         (None, Some(kept)) => compiler.add_kept_as(None, *kept, path, text.clone(), base),
         (None, None) => unreachable!("parsed when nothing was kept"),
     };
-    *again = Again { deferrable: compiler.deferrable, kept: compiler.used_kept };
+    again.kept = compiler.used_kept;
     let entry = entry?;
     compiler.load_vm_modules()?;
     // `require()` of an ES module: link the facade (`__esModule` beside a default) before

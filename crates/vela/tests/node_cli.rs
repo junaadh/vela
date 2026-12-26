@@ -1544,6 +1544,12 @@ fn stack_traces_name_the_receiver_of_an_identifier() {
     file_agrees("stack_receivers.mjs", include_str!("fixtures/stack_receivers.txt"));
 }
 
+/// `import()` of files that the program makes and changes first. The expected output is Node's.
+#[test]
+fn an_import_is_read_when_it_is_reached() {
+    file_agrees("import_when_reached.mjs", include_str!("fixtures/import_when_reached.txt"));
+}
+
 /// Reserved words as the names of exports and imports. The expected output is Node's.
 #[test]
 fn any_word_names_an_export() {
