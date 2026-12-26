@@ -20,10 +20,24 @@ function isDateObject(value: unknown): value is DateSlots {
   return hasSlot(value, dateValue);
 }
 
-// thisTimeValue.
+// thisTimeValue, as the getters have it: V8 words what they refuse in one way.
 function thisTimeValue(value: unknown): number {
   if (!isDateObject(value)) {
     throw new TypeError("this is not a Date object.");
+  }
+  return value[dateValue];
+}
+
+// What the other methods say of a receiver that is no Date.
+function incompatibleDate(method: string, value: unknown): TypeError {
+  const shown = isObject(value) ? describeReceiver(value) : shownText(value);
+  return new TypeError("Method Date.prototype." + method + " called on incompatible receiver " + shown);
+}
+
+// [[DateValue]] of the receiver of `method`.
+function receiverTime(value: unknown, method: string): number {
+  if (!isDateObject(value)) {
+    throw incompatibleDate(method, value);
   }
   return value[dateValue];
 }
@@ -210,13 +224,16 @@ const TIME_PATTERN = "\x0f:\x16:\x18 \x1c";
 const STRING_PATTERN = "\x0b \x06 \x09 \x01 \x12:\x16:\x18 GMT\x1f (\x1e)";
 
 function dateLocaleText(date: unknown, kind: string, pattern: string, locales: unknown, options: unknown): string {
-  if (locales !== undefined || options !== undefined || !isDateObject(date)) {
+  if (!isDateObject(date)) {
+    throw incompatibleDate(kind, date);
+  }
+  if (locales !== undefined || options !== undefined) {
     const hook = __vela_native("getIntrinsic", 112);
     if (typeof hook === "function") {
       return hook(date, kind, locales, options) as string;
     }
   }
-  const tv = thisTimeValue(date);
+  const tv = date[dateValue];
   return tv !== tv ? "Invalid Date" : (__vela_native("dateFormat", undefined, tv, pattern) as string);
 }
 
@@ -305,7 +322,7 @@ class Date {
     return t !== t ? NaN : yearFromTime(t);
   }
   getYear(): number {
-    const t = thisTimeValue(this);
+    const t = receiverTime(this, "getYear");
     return t !== t ? NaN : yearFromTime(localTime(t)) - 1900;
   }
   getMonth(): number {
@@ -365,7 +382,7 @@ class Date {
     return t !== t ? NaN : msFromTime(t);
   }
   setTime(time: unknown): number {
-    thisTimeValue(this);
+    receiverTime(this, "setTime");
     return setTimeValue(this, timeClip(toNumber(time)));
   }
   setMilliseconds(ms: unknown): number {
@@ -411,7 +428,7 @@ class Date {
     return setDateFields(this, false, 0, arguments.length, [year, month, date]);
   }
   setYear(year: unknown): number {
-    const t = thisTimeValue(this);
+    const t = receiverTime(this, "setYear");
     const y = toNumber(year);
     if (y !== y) {
       return setTimeValue(this, NaN);
@@ -424,13 +441,16 @@ class Date {
     return setTimeValue(this, timeClip(utcOf(makeDate(d, timeWithinDay(local)))));
   }
   toISOString(): string {
-    const tv = thisTimeValue(this);
+    const tv = receiverTime(this, "toISOString");
     if (!finite(tv)) {
       throw new RangeError("Invalid time value");
     }
     return __vela_native("dateIso", tv);
   }
   toJSON(_key?: unknown): unknown {
+    if (this === undefined || this === null) {
+      throw new TypeError("Cannot convert undefined or null to object");
+    }
     const O = this as unknown as Properties;
     const tv = toPrimitive(O, false, "number");
     if (typeof tv === "number" && !finite(tv)) {
@@ -443,7 +463,7 @@ class Date {
     return __vela_call(toISO, O);
   }
   toString(): string {
-    const tv = thisTimeValue(this);
+    const tv = receiverTime(this, "toString");
     if (tv !== tv) {
       return "Invalid Date";
     }
@@ -458,15 +478,15 @@ class Date {
     return dateString(t) + " " + timeString(t) + timeZoneString(tv);
   }
   toDateString(): string {
-    const tv = thisTimeValue(this);
+    const tv = receiverTime(this, "toDateString");
     return tv !== tv ? "Invalid Date" : dateString(localTime(tv));
   }
   toTimeString(): string {
-    const tv = thisTimeValue(this);
+    const tv = receiverTime(this, "toTimeString");
     return tv !== tv ? "Invalid Date" : timeString(localTime(tv)) + timeZoneString(tv);
   }
   toUTCString(): string {
-    const tv = thisTimeValue(this);
+    const tv = receiverTime(this, "toUTCString");
     if (tv !== tv) {
       return "Invalid Date";
     }
@@ -486,7 +506,9 @@ class Date {
     return dateLocaleText(this, "toLocaleTimeString", TIME_PATTERN, arguments[0], arguments[1]);
   }
   toTemporalInstant(): unknown {
-    if (isDateObject(this)) {
+    if (!isDateObject(this)) {
+      throw incompatibleDate("toTemporalInstant", this);
+    } else {
       const tv = this[dateValue];
       if (tv !== tv) {
         throw new RangeError("The number NaN cannot be converted to a BigInt because it is not an integer");
@@ -503,7 +525,10 @@ class Date {
 // The time setters: `first` is the first field given (0 hours, 1 minutes, 2 seconds,
 // 3 milliseconds); fields not given keep their values.
 function setTimeFields(date: unknown, local: boolean, first: number, given: number, values: unknown[]): number {
-  const tv = thisTimeValue(date);
+  if (!isDateObject(date)) {
+    throw incompatibleDate((local ? "set" : "setUTC") + ["Hours", "Minutes", "Seconds", "Milliseconds"][first], date);
+  }
+  const tv = date[dateValue];
   const t = local && tv === tv ? localTime(tv) : tv;
   const fields = [hourFromTime(t), minFromTime(t), secFromTime(t), msFromTime(t)];
   const count = given < 1 ? 1 : given;
@@ -520,7 +545,10 @@ function setTimeFields(date: unknown, local: boolean, first: number, given: numb
 // The date setters: `first` is 0 for the year, 1 the month, 2 the day of the month.
 // `setFullYear` on an invalid date starts from +0.
 function setDateFields(date: unknown, local: boolean, first: number, given: number, values: unknown[]): number {
-  const tv = thisTimeValue(date);
+  if (!isDateObject(date)) {
+    throw incompatibleDate((local ? "set" : "setUTC") + ["FullYear", "Month", "Date"][first], date);
+  }
+  const tv = date[dateValue];
   let t = local && tv === tv ? localTime(tv) : tv;
   if (t !== t) {
     if (first !== 0) {
@@ -550,7 +578,7 @@ __vela_native("defineProperty", Date.prototype, "toGMTString", Date.prototype.to
 const dateToPrimitive = {
   "[Symbol.toPrimitive]"(this: unknown, hint: unknown): unknown {
     if (!isObject(this)) {
-      throw new TypeError("Date.prototype [ @@toPrimitive ] called on non-object");
+      throw new TypeError("Method Date.prototype [ @@toPrimitive ] called on incompatible receiver " + shownText(this));
     }
     let order: string[];
     if (hint === "string" || hint === "default") {
