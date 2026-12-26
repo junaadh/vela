@@ -6297,16 +6297,20 @@ impl Heap {
             return Ok(Some(out));
         };
         if entries {
-            for i in 0..count {
-                let Some(&key) = self.shapes.listing(shape).as_ref().and_then(|listing| listing.keys.get(i)) else {
-                    return Ok(None);
-                };
-                let src_start = self.objects.items[index as usize].start as usize;
-                let val = self.slots.data[src_start + i];
-                let pair = self.new_array([key, val].into_iter())?;
-                let dst_start = self.arrays.items[out_index as usize].start as usize;
+            let (src_start, dst_start) = (self.objects.items[index as usize].start as usize, self.arrays.items[out_index as usize].start as usize);
+            // Out of its place meanwhile, as the pairs are made in the same heap.
+            let listing = self.shapes.listing(shape).take();
+            let made = listing.as_ref().map_or(&[][..], |listing| &listing.keys).iter().enumerate().try_for_each(|(i, &key)| {
+                let (pair, at) = self.new_array_room(2, 0)?;
+                let value = self.slots.data[src_start + i];
+                if let Some(room) = self.slots.data[at..].first_chunk_mut::<2>() {
+                    *room = [key, value];
+                }
                 self.slots.data[dst_start + i] = pair;
-            }
+                Ok::<(), RunError>(())
+            });
+            *self.shapes.listing(shape) = listing;
+            made?;
         } else {
             let src_start = self.objects.items[index as usize].start as usize;
             let dst_start = self.arrays.items[out_index as usize].start as usize;
