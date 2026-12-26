@@ -1,76 +1,335 @@
 # Vela
 
-Vela is an experimental JavaScript and TypeScript runtime written in Rust. It compiles JS, TS, JSX, and TSX with SWC into a bytecode VM where type annotations and local inference select specialized operations when possible, with runtime guards preserving JavaScript semantics when assumptions fail.
+**A JavaScript and TypeScript runtime written in Rust.** Vela runs TypeScript directly, follows Node.js 26's behaviour and built-in modules, starts in about 10 ms, and embeds in Rust programs through a typed API.
 
-Vela can be used as an **embedded scripting runtime** for Rust applications or as a **standalone CLI and interactive REPL** with a growing port of Node.js 26's standard library.
+```ts
+// notes.ts
+import { DatabaseSync } from "node:sqlite";
 
-> Vela is a research prototype. See the [language guide](docs/language.md) for feature-by-feature status and known differences from JavaScript, and the [embedding guide](docs/embedding.md) for the Rust host API.
+const db = new DatabaseSync(":memory:");
+db.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, text TEXT NOT NULL, stars INTEGER)");
 
----
+const add = db.prepare("INSERT INTO notes (text, stars) VALUES (?, ?)");
+add.run("Write the README", 5);
+add.run("Take a break", 3);
 
-## Quick start
-
-```sh
-# Install the CLI (requires the pinned nightly toolchain in rust-toolchain.toml).
-# On macOS the binary needs macOS 12 or later. For an older one, set MACOSX_DEPLOYMENT_TARGET
-# (such as 11.0) when building: it then starts a little slower.
-cargo install --path crates/vela
-
-# Run TypeScript, JavaScript, TSX, or JSX directly
-vela run app.ts
-vela app.js arg1 arg2
-
-# Node runtime options work in both forms
-vela --trace-warnings app.js --verbose
-vela run --trace-warnings app.js -- --verbose
-
-# Run a package.json script or an installed binary
-vela run dev -- --port 5173
-vela dev
-vela x vite --version
-velax vite --version
-
-# Node-style one-liners and preloads
-vela -e "console.log(process.versions.vela)"
-vela -p "1 + 2"
-vela -r ./setup.js app.js
-
-# Start the interactive REPL
-vela repl
-
-# Inspect compiler lints, IR, or bytecode
-vela lints
-vela emit-ir app.ts
-vela dis app.ts
+db.function("shout", (text) => String(text).toUpperCase() + "!");
+for (const row of db.prepare("SELECT shout(text) AS text FROM notes WHERE stars > ?").iterate(4)) {
+  console.log(row.text);
+}
 ```
 
-For a Vite project with `"scripts": { "dev": "vite" }` and dependencies already installed, run `vela run dev`. Vela finds the nearest `package.json` and runs the script with `/bin/sh` in that directory. Existing files take precedence over script names. Use the explicit `run` form for scripts named after CLI commands. Arguments after the script name are forwarded, with an optional `--` separator.
+```console
+$ vela notes.ts
+WRITE THE README!
+$ vela compile notes.ts -o notes && ./notes
+WRITE THE README!
+```
 
-`vela x` and its alias `velax` look for an executable in `node_modules/.bin` from the current directory up through its parents. Both scripts and binaries get a private `PATH` where `node` invokes Vela, including for `#!/usr/bin/env node` executables. These commands do not install packages or download missing tools.
+> [!NOTE]
+> Vela is experimental, at version 0.1.0. It runs real tools and servers, but it is not a drop-in replacement for Node.js yet: see [Compatibility](#compatibility).
 
-Compiler diagnostics are lints (like Clippy), never hard refusals: `-A`, `-W`, and `-D` configure lint levels (`-D warnings`). `--node <range>` and `--typescript <range>` select target semantics (also read from `package.json`), and `--conditions` / `--preserve-symlinks` mirror Node's package resolution flags.
+**Contents:** [Why Vela](#why-vela) · [Install](#install) · [Run programs](#run-programs) · [Examples](#examples) · [Errors and lints](#errors-and-lints) · [Single executables](#single-executables) · [REPL](#repl) · [Embed in Rust](#embed-in-rust) · [Compatibility](#compatibility) · [Performance](#performance) · [How it works](#how-it-works) · [Development](#development) · [Documentation](#documentation)
 
----
+## Why Vela
 
-## Interactive REPL (`vela repl`)
+- **TypeScript without a build step.** `.ts`, `.tsx` and `.jsx` run as they are, including enums, namespaces and parameter properties, which Node's type stripping refuses.
+- **Node's library.** The `node:*` modules are ports of Node 26.12.1's own sources, and are checked against Node's own tests.
+- **Types make code faster, never different.** Annotations and inference choose specialized instructions. Guards check them, so a wrong type costs speed and does not change the result.
+- **Problems are explained.** Errors show the source, and mistakes the compiler can see are lints in the style of Clippy.
+- **One file to ship.** `vela compile` puts a program, its dependencies and its compiled code in one executable.
+- **Made to be embedded.** Rust functions, structs and classes become JavaScript modules, with generated `.d.ts` files, execution limits and an event loop the host can drive.
 
-`vela repl` is a TypeScript- and JavaScript-aware terminal editor backed by a persistent VM session:
+## Install
 
-- **Live-value completion without side effects:** `[].ma` suggests `map`, `"hello".to` suggests `toUpperCase`, and session variables inspect their own properties and prototypes without ever invoking getters or user functions.
-- **Fuzzy matching & JSDoc summaries:** Abbreviation matching (e.g. `rdfl` → `readFile`), inline call signatures following the innermost open `(` (e.g. `path.join(`), type-position completion, and JSDoc summaries for the highlighted suggestion.
-- **Import completion:** Completes `node:` built-ins, installed `node_modules` packages (respecting `exports` subpaths), relative paths one segment at a time, and exported names inside `import { }`.
-- **Live previews & background execution:** Side-effect-free expressions preview their result beneath the prompt before you press Enter. Timers and promises keep running between keystrokes; `_` holds the last result and `_error` holds the last uncaught value.
-- **Non-destructive Ctrl-C:** Pressing `Ctrl-C` interrupts infinite loops (e.g. `while (true) {}`), cancels pending `await`s, or clears the current input without losing session bindings or exiting the REPL. Press `Ctrl-C` twice at an empty prompt or `Ctrl-D` to exit.
-- **Editing & dot commands:** Syntax highlighting, auto-closing brackets/quotes, multi-line indentation, `Ctrl-R` incremental history search (`~/.vela_repl_history`, configurable via `VELA_REPL_HISTORY`), and `.help`, `.editor`, `.inspect`, `.time`, `.load`, `.save`, `.clear`, `.exit`.
+Vela is built from source. You need [rustup](https://rustup.rs), which installs the nightly toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml), and a C compiler, which builds the SQLite inside `node:sqlite`.
 
----
+```sh
+git clone https://github.com/junaadh/vela.git
+cd vela
+cargo install --path crates/vela
 
-## Embedding in Rust
+vela --version
+```
 
-Vela exposes a typed Rust host API (`#[vela::function]`, `#[vela::object]`, `#[vela::class]`, `#[vela::methods]`) with async worker-pool functions (`Resolver::spawn_blocking`), typed-array slice borrows (`&mut [f64]`), `BigInt` interop, execution limits (steps, call depth, heap bytes), generated `.d.ts` host declarations, and a step-by-step embedder-driven event loop.
+This installs `vela` and `velax`, a short form of `vela x`. Development happens on macOS on Apple silicon. Linux has code of its own for system calls and native addons, but gets less testing. The default macOS build needs macOS 12 or later; set `MACOSX_DEPLOYMENT_TARGET` when building for an older one.
+
+For completions in your shell:
+
+```sh
+vela completions zsh > ~/.zfunc/_vela
+```
+
+## Run programs
+
+| Command | What it does |
+|---|---|
+| `vela app.ts one two` | Runs a file; what follows it goes to the program |
+| `vela run app.ts -- one two` | The same, with compiler lints shown |
+| `vela run dev` | Runs the `dev` script of the nearest `package.json` |
+| `vela x vite --version` | Runs a binary from `node_modules/.bin` |
+| `vela --test` | Runs test files with Node's test runner |
+| `vela --watch server.ts` | Runs again when a loaded file changes |
+| `vela -p "1 + 2"` | Evaluates code and prints the result |
+| `vela compile app.ts -o app` | Makes one executable |
+| `vela repl` | Starts an interactive session |
+
+Vela does not install packages: use npm, pnpm, Yarn or Bun for that. In scripts and binaries that Vela starts, `node` is Vela, so tools with a `#!/usr/bin/env node` line run on it too.
+
+Many of Node's options work as they do there, among them `--import`, `--require`, `--env-file`, `--conditions`, `--permission` and `--enable-source-maps`. `vela --help` lists them all, and the [language guide](docs/language.md#node-command-line-options) gives their limits.
+
+### Choose the version to follow
+
+Vela can follow an older Node or TypeScript. It takes the version from `package.json`:
+
+```json
+{
+  "vela": { "node": "22", "typescript": "5.4" }
+}
+```
+
+Without that it uses `engines.node` and the `typescript` dependency, then the latest it knows. `vela run --node 18 app.ts` overrides them. An API that release did not have is then missing here too:
+
+```console
+$ vela run --node 18 app.ts
+TypeError: Object.groupBy is not a function
+```
+
+## Examples
+
+### An HTTP server
+
+```ts
+// server.ts
+import { createServer } from "node:http";
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url ?? "/", "http://localhost");
+  if (url.pathname === "/hello") {
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ hello: url.searchParams.get("name") ?? "world" }));
+    return;
+  }
+  res.writeHead(404).end("not found\n");
+});
+
+server.listen(3000, () => console.log("http://localhost:3000"));
+```
+
+```console
+$ vela server.ts
+http://localhost:3000
+$ curl "localhost:3000/hello?name=Vela"
+{"hello":"Vela"}
+```
+
+### Tests
+
+```ts
+// cart.ts
+export const total = (prices: number[]): number => prices.reduce((sum, p) => sum + p, 0);
+```
+
+```ts
+// cart.test.ts
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { total } from "./cart.ts";
+
+describe("total", () => {
+  it("adds prices", () => assert.equal(total([2, 3, 5]), 10));
+  it("is zero for an empty cart", () => assert.equal(total([]), 0));
+});
+```
+
+```console
+$ vela --test cart.test.ts
+▶ total
+  ✔ adds prices (0.219291ms)
+  ✔ is zero for an empty cart (0.068416ms)
+✔ total (0.449041ms)
+```
+
+### Worker threads
+
+```ts
+// primes.ts
+import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
+
+if (isMainThread) {
+  const ranges = [[2, 50_000], [50_000, 100_000]];
+  const counts = await Promise.all(ranges.map((range) => new Promise<number>((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), { workerData: range });
+    worker.once("message", resolve);
+    worker.once("error", reject);
+  })));
+  console.log(counts, counts.reduce((a, b) => a + b));
+} else {
+  const [from, to] = workerData as [number, number];
+  let count = 0;
+  for (let n = from; n < to; n++) {
+    let prime = true;
+    for (let d = 2; d * d <= n; d++) if (n % d === 0) { prime = false; break; }
+    if (prime) count++;
+  }
+  parentPort!.postMessage(count);
+}
+```
+
+```console
+$ vela primes.ts
+[ 5133, 4459 ] 9592
+```
+
+Each worker is a process of its own. `SharedArrayBuffer`, `Atomics`, message ports and `BroadcastChannel` work between them.
+
+### Streams, compression and hashing
+
+```ts
+// pipe.ts
+import { createReadStream, createWriteStream } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
+import { createGzip, gunzipSync } from "node:zlib";
+import { createHash } from "node:crypto";
+
+await writeFile("log.txt", "line\n".repeat(10_000));
+await pipeline(createReadStream("log.txt"), createGzip(), createWriteStream("log.txt.gz"));
+
+const packed = await readFile("log.txt.gz");
+const digest = createHash("sha256").update(gunzipSync(packed)).digest("hex");
+console.log(packed.length < 1_000, digest.slice(0, 16));
+```
+
+```console
+$ vela pipe.ts
+true 5f5f405775bdc97d
+```
+
+### JSX
+
+JSX follows TypeScript's `jsx` settings in `tsconfig.json`, or the comments of a file:
+
+```tsx
+// page.tsx
+/** @jsxRuntime classic */
+/** @jsx h */
+type Props = Record<string, unknown> | null;
+
+function h(tag: string, props: Props, ...children: unknown[]): string {
+  const attrs = Object.entries(props ?? {}).map(([k, v]) => ` ${k}="${v}"`).join("");
+  return `<${tag}${attrs}>${children.flat().join("")}</${tag}>`;
+}
+
+const items = ["fast", "typed", "small"];
+console.log(<ul class="list">{items.map((item) => <li>{item}</li>)}</ul>);
+```
+
+```console
+$ vela page.tsx
+<ul class="list"><li>fast</li><li>typed</li><li>small</li></ul>
+```
+
+### Native addons
+
+`require` loads `.node` addons built for Node-API, whether they are written in C, C++ or Rust with napi-rs:
+
+```js
+const addon = require("./build/Release/addon.node");
+```
+
+[docs/napi.md](docs/napi.md) lists what is supported.
+
+## Errors and lints
+
+An uncaught error shows where it happened:
+
+```console
+$ vela crash.ts
+TypeError: Cannot read properties of undefined (reading 'name')
+ --> crash.ts:2:31
+  |
+1 | function parse(text: string) {
+2 |   return JSON.parse(text).user.name;
+  |                               ^^^^^
+3 | }
+  |
+  = stack: at parse (crash.ts:2:31)
+           at crash.ts:4:1
+```
+
+This is only the report: inside the program, `error.message` and `error.stack` read as they do in Node.
+
+`vela run` also reports what the compiler can see before the code runs. These are lints: the program still starts unless you deny them.
+
+```console
+$ vela run -D warnings typo.ts
+error[undeclared-name]: `totl` is not declared: a ReferenceError when this runs, unless `globalThis` has it by then
+ --> typo.ts:2:13
+  |
+2 | console.log(totl + 1);
+  |             ^^^^
+  |
+  = note: set by the lint settings (`-A`, `-W`, `-D`)
+  = help: a similar name is in scope: `total`
+```
+
+Set levels for a project in `package.json`, or for one line in a comment:
+
+```json
+{ "vela": { "lints": { "pedantic": "warn", "loose-equality": "deny" } } }
+```
+
+```ts
+// vela: allow(loose-equality)
+if (input == 1) start();
+```
+
+`vela lints` prints every lint. See [docs/lints.md](docs/lints.md). Vela is not a type checker: keep `tsc` for that.
+
+## Single executables
+
+```console
+$ vela compile notes.ts -o notes
+notes: 2 files, 1 KiB, and 3 KiB of compiled code
+$ ./notes
+WRITE THE README!
+```
+
+The executable needs neither Vela nor `node_modules` where it runs. Vela follows imports, `require`, workers made with `new URL("./worker.ts", import.meta.url)` and paths built from `import.meta.dirname`. Add anything else with `--include`:
+
+```sh
+vela compile server.ts -o server --include ./public
+```
+
+An executable holds the whole runtime, so the smallest is about 128 MB. Node's own format works as well, with `vela --build-sea sea-config.json` and `node:sea`. [docs/sea.md](docs/sea.md) has the details and limits.
+
+## REPL
+
+`vela repl` is an editor for TypeScript and JavaScript on a live session:
+
+- **Completion** from live values, imports, installed packages and types, without running getters or your functions.
+- **Previews** of expressions that have no side effects, before you press Enter.
+- **A session that goes on:** timers and promises keep running while you type, and Ctrl-C stops a loop without losing your variables.
+- **Commands** such as `.editor`, `.inspect`, `.time`, `.load` and `.save`; `.help` lists them. Ctrl-R searches the history.
+
+## Embed in Rust
+
+Vela is not on crates.io, so take it from Git. It uses a patched copy of the `regress` crate, which your project has to name too:
+
+```toml
+[dependencies]
+vela = { git = "https://github.com/junaadh/vela.git" }
+
+[patch.crates-io]
+regress = { git = "https://github.com/junaadh/vela.git" }
+```
+
+Then copy two files from this repository into your project: [rust-toolchain.toml](rust-toolchain.toml), for the nightly compiler, and [.cargo/config.toml](.cargo/config.toml), for the parts of SQLite that `node:sqlite` uses.
+
+### Give JavaScript a Rust module
 
 ```rust
-use vela::prelude::*;
 use vela::{Rt, Value};
 
 #[vela::function]
@@ -98,134 +357,265 @@ impl Counter {
 
 fn main() -> Result<(), vela::Error> {
     let mut rt = Rt::new();
-    rt.module("host")
-        .functions(vela::functions![greet])?
-        .class::<Counter>()?;
-    let value = rt.eval(r#"
+    rt.module("host").functions(vela::functions![greet])?.class::<Counter>()?;
+
+    let value = rt.run_source("main.ts", r#"
         import { greet, Counter } from "host";
-        const c = new Counter(41);
-        `${greet("Vela")} (${c.inc()})`;
+        const counter = new Counter(41);
+        `${greet("Vela")} (${counter.inc()})`;
     "#)?;
     assert_eq!(value, Value::from("Hello, Vela! (42)"));
     Ok(())
 }
 ```
 
-For a full end-to-end showcase—combining TypeScript, TSX ([examples/report.tsx](examples/report.tsx)), JSON imports ([examples/formulas.json](examples/formulas.json)), `BigInt`, `RegExp` match indices, async generators, worker-thread `Float64Array` sampling, and `#[vela::class]`—run the π verification example ([examples/pi.ts](examples/pi.ts) + [crates/vela/examples/pi.rs](crates/vela/examples/pi.rs)):
+`rt.run("main.ts")` runs a file in the same way.
 
-```sh
-cargo run -q -p vela --example pi
-# ✓ 1. Machin = Størmer to 60 digits: 3.141592653589793238462643383279502884197169399375105820974944
-# ✓ 2. Simpson converges at order 6: 5.998, 6.000, 5.999
-# ✓ 3. the BigInt value rounds to Math.PI: 3.141592653589793
-# ✓ 4. six 9s begin at decimal 762: 999999 at decimals 762–767
-# ✓ 5. Størmer came 190 years after Machin: 1706-01-01 → 1896-01-01
-# 5/5 claims hold ∎
-# {"target":"π","claims":5,"proven":true,"digits":800}
+### Share data, and get the types
+
+Structs cross as plain objects, and typed arrays are borrowed without a copy:
+
+```rust
+use vela::prelude::*;
+
+#[vela::object]
+struct User {
+    id: u32,
+    display_name: String,
+    email: Option<String>,
+}
+
+/// Finds a user by id.
+#[vela::function]
+fn find_user(id: u32) -> Option<User> {
+    (id == 7).then(|| User { id, display_name: "Ada".into(), email: None })
+}
+
+/// Scales samples in place, without a copy.
+#[vela::function]
+fn scale(cx: &mut Cx, samples: TypedArray<f32>, by: f32) -> Result<(), Throw> {
+    for sample in cx.slice_mut(samples)? {
+        *sample *= by;
+    }
+    Ok(())
+}
 ```
 
-`vela compile app.ts` makes one executable of a program and everything it loads, and `node:sea` and `--build-sea` are Node's: see [docs/sea.md](docs/sea.md).
+After `rt.module("app").functions(vela::functions![find_user, scale])?`, `rt.declaration("app")` writes the TypeScript side:
 
-See [docs/embedding.md](docs/embedding.md) for `Rt::compile_file`, `Program::new`, `Rt::call`, `Persistent` roots, and driving the event loop directly.
+```ts
+declare module "app" {
+  export interface User {
+    id: number;
+    displayName: string;
+    email?: string;
+  }
+  /** Finds a user by id. */
+  export function findUser(id: number): User | undefined;
+  /** Scales samples in place, without a copy. */
+  export function scale(samples: Float32Array, by: number): void;
+}
+```
 
----
+### Do slow work on other threads
 
-## Language & runtime support
+The caller gets a promise, and the closure runs on a worker pool:
 
-| Area | Supported |
+```rust
+rt.module("files").async_function("read", |path: String, resolver: Resolver<String>| {
+    resolver.spawn_blocking(move || std::fs::read_to_string(path))
+})?;
+```
+
+```ts
+import { read } from "files";
+const text = await read("Cargo.toml");
+```
+
+### Limit what a program may use
+
+```rust
+use vela::Limits;
+
+rt.set_limits(Limits { steps: 1_000_000, call_depth: 500, heap_bytes: 64 << 20 });
+let error = rt.run_source("main.ts", "while (true) {}").unwrap_err();
+assert_eq!(error.to_string(), "execution step limit exceeded");
+```
+
+These limits stop runaway programs. They do not make a sandbox for hostile code.
+
+### Drive the event loop yourself
+
+```rust
+let program = rt.load("main.ts")?;
+let mut run = rt.start(&program)?;
+loop {
+    match run.poll()? {                     // one turn; never sleeps
+        Poll::Idle => break,
+        Poll::Ready => {}
+        Poll::Wait(until) => wait(until),   // your own loop goes on until then
+    }
+}
+```
+
+[docs/embedding.md](docs/embedding.md) covers handles, callbacks, async Rust functions, whole modules from a Rust `mod`, and the rest of the API. For a complete program, run `cargo run --release -p vela --example pi`: it checks facts about π with TypeScript, TSX, BigInt and Rust worker threads.
+
+## Compatibility
+
+Vela is tested with the suites of the projects it follows. The numbers are the tests that must pass before a change lands:
+
+| Suite | Passing | Of |
+|---|---:|---:|
+| Node 26.12.1, `test/parallel` and `test/sequential` | 4,057 | 5,179 (78%) |
+| Node 26.12.1, `test/es-module` | 217 | 248 (88%) |
+| [test262](https://github.com/tc39/test262), the ECMAScript suite | 45,659 | 52,505 (87%) |
+
+Some of the tests that do not pass need features Vela leaves out, such as QUIC.
+
+### Node modules
+
+| Area | Modules |
 |---|---|
-| **Values & expressions** | Primitives, arrays, objects, template literals, arithmetic, comparisons, bitwise operators, property access, optional chaining, nullish coalescing, logical assignments. |
-| **Functions** | Declarations, arrows, closures, default/rest parameters, spread arguments, `this`, `arguments`, generators, async functions, async generators. |
-| **Control flow** | `if`, loops, `for...of`, `for await`, `for...in`, `switch`, labels, `break`, `continue`, `try`/`catch`/`finally`. |
-| **Objects & classes** | Computed properties, getters/setters, spread, prototype chains, class fields, inheritance, `super`, static members, `new`, `instanceof`. |
-| **Standard library** | `Array`, `String`, `Object`, `Math`, `Number`, `BigInt`, `Symbol`, `Error` hierarchy, `RegExp` (all flags, named groups, lookbehind, `d` indices), `Date` (system timezone database), `JSON`, `Map`, `Set`, `WeakMap`, `Promise`, `ArrayBuffer`, typed arrays, `DataView`, `Reflect`, URI functions, plus web/Node globals (`Buffer`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `EventTarget`, `AbortController`, `performance`, `crypto`, `console`, timers). |
-| **TypeScript & JSX** | `.ts`, `.tsx`, `.jsx` with TypeScript's `jsx` settings; primitive type evidence with guarded fallback; interfaces, type aliases, type-only imports, enums, namespaces, parameter properties. |
-| **Modules** | ES modules with top-level `await` and JSON imports (`with { type: "json" }`), CommonJS (`require`, `createRequire`), `node_modules` resolution, Node built-ins, and Rust host modules. |
+| Files and system | `fs`, `path`, `os`, `process`, `child_process`, `cluster`, `tty` |
+| Network | `net`, `http`, `https`, `http2`, `tls`, `dgram`, `dns`, `url`, `querystring` |
+| Data | `buffer`, `stream`, `string_decoder`, `zlib`, `crypto`, `sqlite` |
+| Program structure | `events`, `timers`, `async_hooks`, `diagnostics_channel`, `domain`, `module`, `vm`, `worker_threads` |
+| Tools | `test`, `assert`, `util`, `readline`, `repl`, `console`, `perf_hooks`, `trace_events`, `inspector`, `v8`, `sea` |
 
-Known gaps include `Intl`, `Proxy`, `WeakRef`, `SharedArrayBuffer`, `structuredClone`, and dynamic `import()` with runtime-only specifiers. See [docs/language.md](docs/language.md) for details.
+A module that loads can still lack some of its methods or options. The web APIs include `fetch`, `WebSocket`, `URL`, `URLPattern`, streams, `structuredClone`, `crypto.subtle`, `BroadcastChannel` and `WebAssembly`.
 
----
+### Known gaps
 
-## Node.js built-in modules
+- **Modules:** `node:wasi`, `node:quic` and `node:ffi` are missing.
+- **`Intl`** exists, but formats everything as US English.
+- **Inspector:** `node:inspector` loads, but a debugger cannot attach.
+- **Workers** are processes, so sockets and file handles cannot be sent to them.
+- **TLS** 1.0 and 1.1 connections are not supported.
 
-With the `node` feature (enabled by default), `node:*` modules are ported from Node.js 26.12.1 into strictly typed TypeScript in [crates/vela-node/lib](crates/vela-node/lib), backed by safe Rust host bindings in [crates/vela-node/src](crates/vela-node/src) and [crates/vela-sys](crates/vela-sys). `node:sqlite` has a SQLite of its own built in, the version Node has and with the same parts (`.cargo/config.toml` names them), which a C compiler builds.
+The [language guide](docs/language.md) lists each feature with its status and differences.
 
-| Module | Highlights |
-|---|---|
-| `assert`, `assert/strict` | Deep equality, `AssertionError` diffs, `rejects`/`doesNotReject`. |
-| `async_hooks` | `AsyncLocalStorage`, `AsyncResource`, timer/immediate context propagation. |
-| `buffer` | `Buffer`, `atob`, `btoa`, Rust-backed encoding, search, and comparison. |
-| `child_process` | `spawn`, `spawnSync`, `exec`, `execSync`, `execFile`, `execFileSync`, `fork`. |
-| `console` | Global `console`: groups, tables, timers, counters, `%` formatting. |
-| `crypto` | `createHash`/`hash` (MD5, SHA-1, SHA-224/256/384/512), `createHmac`, `pbkdf2`, `hkdf`, `randomBytes`, `randomFill`, `randomUUID`, `randomInt`, `timingSafeEqual`, `webcrypto`. |
-| `dgram` | UDP IPv4/IPv6 sockets (`createSocket`, `bind`, `send`, `connect`, multicast/broadcast/TTL). |
-| `diagnostics_channel`, `events` | `EventEmitter`, `EventTarget`, `AbortController`, `AbortSignal`. |
-| `dns`, `dns/promises` | `lookup`, `lookupService`. |
-| `domain` | `Domain`, `create`, `run`, `bind`, `intercept`, `process.domain`. |
-| `fs`, `fs/promises` | Sync, callback, and promise APIs, `FileHandle`, `ReadStream`, `WriteStream`, `rimraf`. |
-| `http` (`_http_*`) | `Server`, `ClientRequest`, `IncomingMessage`, `ServerResponse`, pooling `Agent`, keep-alive. |
-| `module` | `builtinModules`, `isBuiltin`, `createRequire`. |
-| `net` | TCP and Unix domain sockets (`Server`, `Socket`, `createServer`, `connect`, `BlockList`). |
-| `os` | Full OS info, CPUs, memory, interfaces, user info, priorities, signals/errno. |
-| `path` | POSIX and Win32 path operations. |
-| `perf_hooks` | `performance` (`now`, `mark`, `measure`, `timeOrigin`), `PerformanceObserver`. |
-| `process` | `EventEmitter`, `exit`, `beforeExit`, `uncaughtException`, `unhandledRejection`, `argv`, `env`, `hrtime`, `stdout`/`stderr`. |
-| `querystring`, `url` | WHATWG `URL`/`URLSearchParams`, legacy `parse`/`format`, `fileURLToPath`, `pathToFileURL`. |
-| `readline`, `readline/promises` | `Interface`, `createInterface`, `Readline`, `emitKeypressEvents`, cursor helpers. |
-| `sqlite` | `Database`, `Statement`, functions, aggregates and tables in JavaScript, sessions, tag stores, `backup`. |
-| `stream`, `stream/promises`, `stream/consumers` | `Readable`, `Writable`, `Duplex`, `Transform`, `PassThrough`, `pipeline`, `finished`, `compose`, `duplexPair`, operators. |
-| `string_decoder` | `StringDecoder` (UTF-8, UTF-16LE, base64, latin1, hex). |
-| `test`, `test/reporters` | `test`, `describe`, `it`, `before`/`after`, subtests, mocking, TAP/spec/dot/junit reporters. |
-| `timers`, `timers/promises` | `setTimeout`, `setInterval`, `setImmediate`, `scheduler`, abortable promise timers. |
-| `util`, `util/types` | `inspect`, `format`, `promisify`, `getCallSites`, runtime type checks. |
-| `zlib` | `Deflate`, `Inflate`, `Gzip`, `Gunzip`, `DeflateRaw`, `InflateRaw`, `Unzip` (streams + sync/async one-shots), `crc32`, `constants`, `codes`. |
+## Performance
 
-### Node.js test suite progress
+Vela is an interpreter and has no JIT compiler. That makes it quick to start and light on short programs, while Node is faster at long, hot computations.
 
-The [regression list](tests/node/passing.txt) covers **1,823 of 5,179** files from
-Node 26.12.1’s parallel and sequential suites. The [last full report](tests/node/status.md)
-predates the [Node CLI options](docs/language.md#node-command-line-options) work.
-The harness forwards supported `// Flags:` directives and reports missing options.
+Measured on 2026-12-26 on Apple silicon, against Node 26.12.1.
 
-- Run the regression list with `cargo test --release -p vela --test node_suite`.
-- Measure the files enabled by the flag work with `VELA_NODE_SUITE=flags cargo test --release -p vela --test node_suite -- --nocapture`. This prints results without changing the list.
-- Regenerate the full report and list with `VELA_NODE_SUITE=report cargo test --release -p vela --test node_suite -- --nocapture`.
+**Starting a program**, median of 25 runs:
 
----
+| | Vela | Node |
+|---|---:|---:|
+| `console.log("hello")` | 11 ms | 56 ms |
+| The same, with `node:http` loaded | 12 ms | 56 ms |
 
-## Workspace layout
+**`node:sqlite`**, in ns (lower is better):
+
+| | Vela | Node |
+|---|---:|---:|
+| `get` by id | 345 | 431 |
+| `all`, per row | 136 | 200 |
+| `prepare` | 991 | 1,319 |
+| Insert | 265 | 255 |
+| Calling a JavaScript function from SQL | 72 | 55 |
+
+**Interpreters compared**, in ns per iteration. Node runs with `--jitless` here, so this compares interpreters and not what Node reaches with its JIT:
+
+| Workload | Vela | Node `--jitless` | QuickJS |
+|---|---:|---:|---:|
+| Number loop | 2.7 | 7.7 | 13.2 |
+| Recursive calls | 7.1 | 13.0 | 16.7 |
+| Closures | 2.3 | 11.2 | 20.4 |
+| Objects | 17.7 | 20.1 | 67.9 |
+| Classes | 31.8 | 65.1 | 137.6 |
+| Building strings | 6.0 | 7.7 | 69.3 |
+| Joining strings | 18.9 | 15.9 | 39.8 |
+
+With its JIT, Node is well ahead on hot code: `fib(32)`, called recursively, takes it 10 ms and Vela 59 ms.
+
+Vela keeps compiled code between runs, so the second start of a large program is faster than the first. `VELA_CODE_CACHE=0` turns that off, and [the language guide](docs/language.md#compiled-code-kept-between-runs) says where it is kept.
+
+## How it works
+
+```text
+ .ts .tsx .js .jsx
+        │
+        ▼
+   vela-front     parse (SWC), resolve modules, gather types, lint
+        │
+        ▼
+    vela-ir       typed intermediate code, with guards where a type is only likely
+        │
+        ▼
+    vela-vm       bytecode, interpreter, garbage collector
+        │
+        ├── vela-host    Rust functions and classes seen from JavaScript
+        ├── vela-node    Node's library, in TypeScript and Rust
+        └── vela-napi    native addons
+```
+
+You can look at each step:
+
+```sh
+vela emit-ir app.ts    # the intermediate code
+vela dis app.ts        # the bytecode
+```
 
 | Crate | Role |
 |---|---|
-| `crates/vela` | Public embedding API (`Rt`, `Program`, `Session`), event loop, CLI, and interactive REPL. |
-| `crates/vela-front` | SWC-based JS/TS/JSX/TSX frontend, type evidence, module resolver, lints, and REPL analyzer. |
-| `crates/vela-ir` | Intermediate representation and bytecode format. |
-| `crates/vela-vm` | Garbage-collected bytecode VM (threaded interpreter + reference `match` loop). |
-| `crates/vela-host` | Host function/class registry, value conversion, and async `Resolver`. |
-| `crates/vela-macros` | Procedural macros (`#[vela::function]`, `#[vela::object]`, `#[vela::class]`, `#[vela::methods]`). |
-| `crates/vela-node` | Ported `node:*` TypeScript standard library and safe Rust host bindings. |
-| `crates/vela-sys` | Isolated low-level OS syscall wrappers (the only crate permitted to use `unsafe`). |
-| `crates/vela-napi` | Experimental Node-API compatibility layer. |
-| `crates/vela-bench` | Microbenchmarks and Criterion suite. |
+| [`vela`](crates/vela) | The embedding API, the event loop, the command line and the REPL |
+| [`vela-front`](crates/vela-front) | The compiler's front end, module resolution, lints and the JavaScript built-ins |
+| [`vela-ir`](crates/vela-ir) | The intermediate code |
+| [`vela-vm`](crates/vela-vm) | The bytecode interpreter and the garbage collector |
+| [`vela-host`](crates/vela-host) | Conversion of values, classes and async functions between Rust and JavaScript |
+| [`vela-macros`](crates/vela-macros) | `#[vela::function]`, `#[vela::class]` and the other macros |
+| [`vela-node`](crates/vela-node) | The `node:*` modules |
+| [`vela-napi`](crates/vela-napi) | Node-API, for native addons |
+| [`vela-sys`](crates/vela-sys) | System calls, SQLite and other C interfaces, behind safe Rust |
+| [`vela-wasm`](crates/vela-wasm) | The compiler and VM built for WebAssembly |
+| [`vela-bench`](crates/vela-bench) | Benchmarks |
 
----
+The `vela` crate has these features, all on by default:
 
-## Development & benchmarks
+| Feature | Adds |
+|---|---|
+| `cli` | The `vela` and `velax` commands |
+| `node` | The `node:*` modules |
+| `napi` | Native addons |
+| `threaded` | The faster interpreter loop; without it, a plain `match` loop runs |
+
+## Development
 
 ```sh
-# Run the full test suite (threaded interpreter and reference match loop)
-cargo test --workspace
-cargo test --workspace --no-default-features
-
-# Typecheck the ported Node.js TypeScript library
-npx tsc -p crates/vela-node/tsconfig.json --noEmit
-
-# Lint the workspace
+cargo build --release -p vela                    # target/release/vela
+cargo test --release --workspace                 # Vela's own tests
 cargo clippy --no-deps --workspace --all-targets -- -D warnings
-
-# Run benchmarks
-cargo run --release -p vela-bench
-cargo bench -p vela-bench
 ```
 
-The default build uses the threaded interpreter on the pinned nightly toolchain; `--no-default-features` selects the reference `match` dispatch loop. `vela-bench` compares workloads against embedded QuickJS and (when available) Node.js with `--jitless`.
+The suites of Node and TC39 are fetched once, and then run against the lists of tests that must pass ([Node's](tests/node/passing.txt), [test262's](tests/test262/passing.txt)):
+
+```sh
+sh tests/node/fetch.sh
+cargo test --release -p vela --test node_suite -- --nocapture
+
+sh tests/test262/fetch.sh
+VELA_TEST262=built-ins/Promise cargo test --release -p vela --test test262 -- --nocapture
+```
+
+To compare one workload with QuickJS and `node --jitless`:
+
+```sh
+cargo run --release -p vela-bench -- objects
+```
+
+When you change behaviour, compare it with real Node, add a test with Node's output, and update the feature's row in [docs/language.md](docs/language.md).
+
+## Documentation
+
+| Guide | About |
+|---|---|
+| [Language](docs/language.md) | Every language and Node feature, its status and its differences |
+| [Embedding](docs/embedding.md) | The Rust API |
+| [Lints](docs/lints.md) | Every lint, and how to set levels |
+| [Single executables](docs/sea.md) | `vela compile`, `vela:sea` and `node:sea` |
+| [Native addons](docs/napi.md) | Node-API support |
+| [Async](docs/async.md) | Generators, promises and the event loop |
+| [Performance ledger](docs/ledger.md) | Techniques, measurements and what is next |
