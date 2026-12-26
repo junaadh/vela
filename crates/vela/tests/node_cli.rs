@@ -3377,3 +3377,9 @@ fn options_go_on_after_the_code_to_print() {
 fn clones_know_the_library_s_classes() {
     fixture_agrees("clone_classes", include_str!("fixtures/clone_classes.txt"));
 }
+
+/// When a typed array asks for its species. The expected output is Node's.
+#[test]
+fn typed_arrays_ask_for_a_species_as_v8() {
+    fixture_agrees("typed_species", include_str!("fixtures/typed_species.txt"));
+}

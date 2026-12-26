@@ -287,12 +287,29 @@ function typedKindFor(value: unknown, getter: string): number {
   return kind;
 }
 
+// Whether a typed array of the library's own classes asks for its species. As V8, which does once
+// a class of a kind has one of its own, or its prototype another `constructor`: a change of
+// `%TypedArray%`'s alone it does not see.
+function looksForSpecies(): boolean {
+  if (__vela_native("getterOf", TypedArray, Symbol.species) === typedSpecies) return false;
+  for (let kind = 0; kind < typedClasses.length; kind++) {
+    const made = typedClasses[kind] as unknown as { prototype: object };
+    if (ownFlags(made, Symbol.species) >= 0) return true;
+    const constructor = ownDescriptor(made.prototype, "constructor");
+    if (constructor === undefined || constructor.value !== made) return true;
+  }
+  return false;
+}
+
 // SpeciesConstructor of a typed array: `like`'s `constructor[Symbol.species]` (a
 // subclass, say), else its own kind's constructor (`undefined` then).
 function typedSpeciesOf(like: unknown): (new (...args: unknown[]) => TypedArray) | undefined {
   const fallback = typedClasses[__vela_native("viewKind", like)];
   const C = (like as Properties).constructor;
   if (C === undefined) {
+    return undefined;
+  }
+  if (C === fallback && ownFlags(C, Symbol.species) < 0 && ownFlags(like, "constructor") < 0 && !looksForSpecies()) {
     return undefined;
   }
   // The class's own `Symbol.species` may have been changed.

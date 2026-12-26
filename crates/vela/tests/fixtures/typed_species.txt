@@ -1,0 +1,168 @@
+nothing
+  plain map Uint8Array 
+  plain filter Uint8Array 
+  plain slice Uint8Array 
+  plain subarray Uint8Array 
+  other map Uint16Array 
+  other filter Uint16Array 
+  other slice Uint16Array 
+  other subarray Uint16Array 
+  derived map Derived 
+  derived filter Derived 
+  derived slice Derived 
+  derived subarray Derived 
+  sixteen map Uint16Array 
+  sixteen filter Uint16Array 
+  sixteen slice Uint16Array 
+  sixteen subarray start offset of Uint16Array should be a multiple of 2 
+  buffer map Buffer 
+  buffer filter Buffer 
+  buffer slice Buffer 
+  buffer subarray Buffer 
+
+base
+  plain map Uint8Array 
+  plain filter Uint8Array 
+  plain slice Uint8Array 
+  plain subarray Uint8Array 
+  other map Uint16Array 
+  other filter Uint16Array 
+  other slice Uint16Array 
+  other subarray Uint16Array 
+  derived map Derived base Derived
+  derived filter Derived base Derived
+  derived slice Derived base Derived
+  derived subarray Derived base Derived
+  sixteen map Uint16Array 
+  sixteen filter Uint16Array 
+  sixteen slice Uint16Array 
+  sixteen subarray start offset of Uint16Array should be a multiple of 2 
+  buffer map Buffer 
+  buffer filter Buffer 
+  buffer slice Buffer 
+  buffer subarray Buffer 
+
+own
+  plain map Uint8Array own Uint8Array
+  plain filter Uint8Array own Uint8Array
+  plain slice Uint8Array own Uint8Array
+  plain subarray Uint8Array own Uint8Array
+  other map Uint16Array 
+  other filter Uint16Array 
+  other slice Uint16Array 
+  other subarray Uint16Array 
+  derived map Derived own Derived
+  derived filter Derived own Derived
+  derived slice Derived own Derived
+  derived subarray Derived own Derived
+  sixteen map Uint16Array 
+  sixteen filter Uint16Array 
+  sixteen slice Uint16Array 
+  sixteen subarray start offset of Uint16Array should be a multiple of 2 
+  buffer map Buffer 
+  buffer filter Buffer 
+  buffer slice Buffer 
+  buffer subarray Buffer 
+
+own and base
+  plain map Uint8Array own Uint8Array
+  plain filter Uint8Array own Uint8Array
+  plain slice Uint8Array own Uint8Array
+  plain subarray Uint8Array own Uint8Array
+  other map Uint16Array base Uint16Array
+  other filter Uint16Array base Uint16Array
+  other slice Uint16Array base Uint16Array
+  other subarray Uint16Array base Uint16Array
+  derived map Derived own Derived
+  derived filter Derived own Derived
+  derived slice Derived own Derived
+  derived subarray Derived own Derived
+  sixteen map Uint16Array 
+  sixteen filter Uint16Array 
+  sixteen slice Uint16Array 
+  sixteen subarray start offset of Uint16Array should be a multiple of 2 
+  buffer map Buffer 
+  buffer filter Buffer 
+  buffer slice Buffer 
+  buffer subarray Buffer 
+
+constructor of a prototype
+  plain map Uint8Array constructor,constructor
+  plain filter Uint8Array constructor,constructor
+  plain slice Uint8Array constructor,constructor
+  plain subarray Uint8Array constructor,constructor
+  other map Uint16Array 
+  other filter Uint16Array 
+  other slice Uint16Array 
+  other subarray Uint16Array 
+  derived map Derived 
+  derived filter Derived 
+  derived slice Derived 
+  derived subarray Derived 
+  sixteen map Uint16Array 
+  sixteen filter Uint16Array 
+  sixteen slice Uint16Array 
+  sixteen subarray start offset of Uint16Array should be a multiple of 2 
+  buffer map Buffer 
+  buffer filter Buffer 
+  buffer slice Buffer 
+  buffer subarray Buffer 
+
+constructor of an array
+  plain map Uint8Array 
+  plain filter Uint8Array 
+  plain slice Uint8Array 
+  plain subarray Uint8Array 
+  derived map Derived 
+  derived filter Derived 
+  derived slice Derived 
+  derived subarray Derived 
+  sixteen map Uint16Array 
+  sixteen filter Uint16Array 
+  sixteen slice Uint16Array 
+  sixteen subarray start offset of Uint16Array should be a multiple of 2 
+  buffer map Buffer 
+  buffer filter Buffer 
+  buffer slice Buffer 
+  buffer subarray Buffer 
+
+an array and base
+  plain map Uint8Array base Uint8Array
+  plain filter Uint8Array base Uint8Array
+  plain slice Uint8Array base Uint8Array
+  plain subarray Uint8Array base Uint8Array
+  derived map Derived base Derived
+  derived filter Derived base Derived
+  derived slice Derived base Derived
+  derived subarray Derived base Derived
+  sixteen map Uint16Array 
+  sixteen filter Uint16Array 
+  sixteen slice Uint16Array 
+  sixteen subarray start offset of Uint16Array should be a multiple of 2 
+  buffer map Buffer 
+  buffer filter Buffer 
+  buffer slice Buffer 
+  buffer subarray Buffer 
+
+no constructor
+  plain map Uint8Array 
+  plain filter Uint8Array 
+  plain slice Uint8Array 
+  plain subarray Uint8Array 
+  other map The .constructor property is not an object 
+  other filter The .constructor property is not an object 
+  other slice The .constructor property is not an object 
+  other subarray The .constructor property is not an object 
+  derived map Derived 
+  derived filter Derived 
+  derived slice Derived 
+  derived subarray Derived 
+  sixteen map Uint16Array 
+  sixteen filter Uint16Array 
+  sixteen slice Uint16Array 
+  sixteen subarray start offset of Uint16Array should be a multiple of 2 
+  buffer map Buffer 
+  buffer filter Buffer 
+  buffer slice Buffer 
+  buffer subarray Buffer 
+
