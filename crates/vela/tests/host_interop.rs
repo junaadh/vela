@@ -498,3 +498,42 @@ fn host_module_namespaces() {
         Ok(Value::from("greet,twice true 8 hi x Module false 2,4 greet"))
     );
 }
+
+#[test]
+fn host_functions_through_two_modules() {
+    // A host function passed on by one module and again by another stays in the namespace.
+    let dir = std::env::temp_dir().join(format!("vela-host-reexports-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, text) in [
+        ("a.ts", r#"export { twice } from "math"; import { greet } from "math"; export { greet };"#),
+        ("star.ts", r#"export * from "./a.ts";"#),
+        ("named.ts", r#"export { twice, greet as hello } from "./a.ts";"#),
+        ("deferred.ts", r#"export { twice } from "math";"#),
+        ("main.ts", r#"
+            // Loaded before anything asks for its namespace, which a later import then does.
+            import { twice } from "./deferred.ts";
+            const later: any = await import(["./deferred.ts"].join(""));
+            import * as star from "./star.ts";
+            import * as named from "./named.ts";
+            import * as one from "./a.ts";
+            const d: any = await import("./star.ts");
+            [
+                Object.keys(one).join(), Object.keys(star).join(), Object.keys(named).join(),
+                star.twice(2), named.hello("x"), later.twice(twice(4)), Object.keys(later).join(), d.greet("y"), [1].map(star.twice).join(),
+            ].join(" ");
+        "#),
+    ] {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let mut rt = Rt::new();
+    rt.module("math")
+        .function("twice", |x: f64| x * 2.0)
+        .unwrap()
+        .function("greet", |name: &str| format!("hi {name}"))
+        .unwrap();
+    let main = dir.join("main.ts");
+    let source = std::fs::read_to_string(&main).unwrap();
+    let result = rt.run_source(&main, &source).map_err(|error| error.to_string());
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(result, Ok(Value::from("greet,twice greet,twice hello,twice 4 hi x 16 twice hi y 2")));
+}

@@ -6255,15 +6255,18 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         let at = self.units.len();
         self.units.push(builder);
         let mut readable = Vec::new();
+        let mut hosts = Vec::new();
         for name in names {
-            let target = match self.export_target(index, &name) {
-                None | Some(Binds::Host { .. }) => continue,
-                Some(target) => target,
-            };
+            let Some(target) = self.export_target(index, &name) else { continue };
             let alias = format!("%export:{name}");
+            // A host function it passes on is a property as any other: a function value.
+            if let Binds::Host { export, .. } = &target {
+                hosts.push((alias.clone(), export.clone()));
+            }
             self.bind(at, alias.clone(), target);
             readable.push((name, alias));
         }
+        self.make_host_values(at, hosts);
         let made = if deferred.is_some() { modules::DEFERRED } else { modules::NAMESPACE };
         let mut statements = modules::namespace_statements(made, &readable);
         if deferred.is_some() {
@@ -6279,7 +6282,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         }
         let mut builder = self.units.pop().expect("pushed above");
         builder.globals.insert(modules::NAMESPACE.into(), global);
-        builder.source.body = statements.into_iter().map(ast::ModuleItem::Stmt).collect();
+        // After the function values, which the getters read.
+        builder.source.body.extend(statements.into_iter().map(ast::ModuleItem::Stmt));
         self.compile_unit(&mut builder, false)
     }
 
