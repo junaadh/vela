@@ -73,7 +73,7 @@ __vela_native("setIntrinsic", 15, GeneratorFunctionPrototype);
 __vela_native("setIntrinsic", 16, resumeGenerator);
 __vela_native("setIntrinsic", 102, generatorMethods.next);
 
-// `yield*`'s iterator: as `getIterator`, but failing as V8 does there
+// `yield*`'s iterator: as `getIterator`, the method read once, but failing as V8 does there
 // (`number 5 is not iterable (cannot read property Symbol(Symbol.iterator))`).
 const yieldIterator = (value: unknown): Iterator<unknown> => {
   const method = value === undefined || value === null ? undefined : (value as Properties)[Symbol.iterator];
@@ -89,7 +89,11 @@ const yieldIterator = (value: unknown): Iterator<unknown> => {
             : kind;
     throw new TypeError(shown + " is not iterable (cannot read property Symbol(Symbol.iterator))");
   }
-  return getIterator(value);
+  const iterator: unknown = __vela_call(method, value);
+  if (__vela_native("isPrimitive", iterator)) {
+    throw new TypeError("Result of the Symbol.iterator method is not an object");
+  }
+  return iterator as Iterator<unknown>;
 };
 
 // One step of `yield* ` over `iterator` (with its `next` method), for what the outer

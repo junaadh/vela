@@ -1942,6 +1942,7 @@ fn direct_buffers_and_regexps_are_nodes() {
         ("short_pieces", include_str!("fixtures/short_pieces.txt")),
         ("repeated_first", include_str!("fixtures/repeated_first.txt")),
         ("subclass_of_builtin", include_str!("fixtures/subclass_of_builtin.txt")),
+        ("yield_star_iterator", include_str!("fixtures/yield_star_iterator.txt")),
         ("matchall_taken_whole", include_str!("fixtures/matchall_taken_whole.txt")),
         ("direct_sets", include_str!("fixtures/direct_sets.txt")),
         ("direct_uri", include_str!("fixtures/direct_uri.txt")),
