@@ -177,60 +177,60 @@ impl ElementKind {
     }
 
     fn decode_raw(self, bytes: &[u8], little: Option<bool>) -> f64 {
-        let mut b = [0u8; 8];
-        b[..bytes.len()].copy_from_slice(bytes);
-        let n = bytes.len();
-        if little.is_some_and(|little| little != cfg!(target_endian = "little")) {
-            b[..n].reverse();
+        // By size, so that no element is a call to copy it.
+        fn take<const N: usize>(bytes: &[u8], little: Option<bool>) -> [u8; N] {
+            let mut b = bytes.first_chunk::<N>().copied().unwrap_or([0; N]);
+            if little.is_some_and(|little| little != cfg!(target_endian = "little")) {
+                b.reverse();
+            }
+            b
         }
         match self {
-            ElementKind::Int8 => f64::from(b[0] as i8),
-            ElementKind::Uint8 | ElementKind::Uint8Clamped => f64::from(b[0]),
-            ElementKind::Int16 => f64::from(i16::from_ne_bytes([b[0], b[1]])),
-            ElementKind::Uint16 => f64::from(u16::from_ne_bytes([b[0], b[1]])),
-            ElementKind::Int32 => f64::from(i32::from_ne_bytes([b[0], b[1], b[2], b[3]])),
-            ElementKind::Uint32 => f64::from(u32::from_ne_bytes([b[0], b[1], b[2], b[3]])),
-            ElementKind::Float16 => f16_to_f64(u16::from_ne_bytes([b[0], b[1]])),
-            ElementKind::Float32 => f64::from(f32::from_ne_bytes([b[0], b[1], b[2], b[3]])),
-            ElementKind::Float64 => f64::from_ne_bytes(b),
+            ElementKind::Int8 => f64::from(i8::from_ne_bytes(take(bytes, little))),
+            ElementKind::Uint8 | ElementKind::Uint8Clamped => f64::from(u8::from_ne_bytes(take(bytes, little))),
+            ElementKind::Int16 => f64::from(i16::from_ne_bytes(take(bytes, little))),
+            ElementKind::Uint16 => f64::from(u16::from_ne_bytes(take(bytes, little))),
+            ElementKind::Int32 => f64::from(i32::from_ne_bytes(take(bytes, little))),
+            ElementKind::Uint32 => f64::from(u32::from_ne_bytes(take(bytes, little))),
+            ElementKind::Float16 => f16_to_f64(u16::from_ne_bytes(take(bytes, little))),
+            ElementKind::Float32 => f64::from(f32::from_ne_bytes(take(bytes, little))),
+            ElementKind::Float64 => f64::from_ne_bytes(take(bytes, little)),
             // Read with `word`; as numbers only for completeness.
-            ElementKind::BigInt64 => i64::from_ne_bytes(b) as f64,
-            ElementKind::BigUint64 => u64::from_ne_bytes(b) as f64,
+            ElementKind::BigInt64 => i64::from_ne_bytes(take(bytes, little)) as f64,
+            ElementKind::BigUint64 => u64::from_ne_bytes(take(bytes, little)) as f64,
         }
     }
 
     /// Writes `value`, converted as JavaScript converts it for this kind, into `out`.
     pub(crate) fn encode(self, value: f64, out: &mut [u8], little: Option<bool>) {
-        let b: [u8; 8] = match self {
-            ElementKind::Int8 | ElementKind::Uint8 => widen(&[modular(value, 8) as u8]),
-            ElementKind::Uint8Clamped => widen(&[clamped(value)]),
-            ElementKind::Int16 | ElementKind::Uint16 => {
-                widen(&(modular(value, 16) as u16).to_ne_bytes())
+        fn put<const N: usize>(mut b: [u8; N], out: &mut [u8], little: Option<bool>) {
+            if little.is_some_and(|little| little != cfg!(target_endian = "little")) {
+                b.reverse();
             }
-            ElementKind::Int32 | ElementKind::Uint32 => {
-                widen(&(modular(value, 32) as u32).to_ne_bytes())
+            if let Some(out) = out.first_chunk_mut::<N>() {
+                *out = b;
             }
-            ElementKind::Float16 => widen(&f64_to_f16(value).to_ne_bytes()),
-            ElementKind::Float32 => widen(&(value as f32).to_ne_bytes()),
-            ElementKind::Float64 => value.to_ne_bytes(),
-            ElementKind::BigInt64 | ElementKind::BigUint64 => modular(value, 64).to_ne_bytes(),
-        };
-        let n = out.len();
-        out.copy_from_slice(&b[..n]);
-        if little.is_some_and(|little| little != cfg!(target_endian = "little")) {
-            out.reverse();
+        }
+        match self {
+            ElementKind::Int8 | ElementKind::Uint8 => put((modular(value, 8) as u8).to_ne_bytes(), out, little),
+            ElementKind::Uint8Clamped => put([clamped(value)], out, little),
+            ElementKind::Int16 | ElementKind::Uint16 => put((modular(value, 16) as u16).to_ne_bytes(), out, little),
+            ElementKind::Int32 | ElementKind::Uint32 => put((modular(value, 32) as u32).to_ne_bytes(), out, little),
+            ElementKind::Float16 => put(f64_to_f16(value).to_ne_bytes(), out, little),
+            ElementKind::Float32 => put((value as f32).to_ne_bytes(), out, little),
+            ElementKind::Float64 => put(value.to_ne_bytes(), out, little),
+            ElementKind::BigInt64 | ElementKind::BigUint64 => put(modular(value, 64).to_ne_bytes(), out, little),
         }
     }
 }
 
-fn widen(bytes: &[u8]) -> [u8; 8] {
-    let mut b = [0u8; 8];
-    b[..bytes.len()].copy_from_slice(bytes);
-    b
-}
-
-/// `value` modulo 2^`bits` (ToInt8, ToUint16 and the rest, before the sign).
+/// `value` modulo 2^`bits` (ToInt8, ToUint16 and the rest, before the sign), in the low
+/// bits.
 fn modular(value: f64, bits: u32) -> u64 {
+    // What fits an `i64` has those bits there, truncated as they must be; a NaN is 0.
+    if value.abs() < 9.2e18 || value.is_nan() {
+        return value as i64 as u64;
+    }
     if !value.is_finite() {
         return 0;
     }
@@ -1182,8 +1182,12 @@ impl Heap {
         let size = ElementKind::from_code(view.kind).map_or(1, ElementKind::size);
         let start = view.offset as usize;
         let end = start + view.length as usize * size;
-        self.buffer_bytes(view.buffer)
-            .and_then(|bytes| bytes.get(start..end))
+        // The view names its buffer's store: no looking it up again for each element.
+        self.buffers
+            .buffers
+            .get(view.store as usize)
+            .and_then(Option::as_ref)
+            .and_then(|buffer| buffer.bytes().get(start..end))
             .unwrap_or(&[])
     }
 
@@ -1191,10 +1195,12 @@ impl Heap {
         let size = ElementKind::from_code(view.kind).map_or(1, ElementKind::size);
         let start = view.offset as usize;
         let end = start + view.length as usize * size;
-        match self.buffer_bytes_mut(view.buffer) {
-            Some(bytes) if end <= bytes.len() => &mut bytes[start..end],
-            _ => &mut [],
-        }
+        self.buffers
+            .buffers
+            .get_mut(view.store as usize)
+            .and_then(Option::as_mut)
+            .and_then(|buffer| buffer.bytes_mut().get_mut(start..end))
+            .unwrap_or(&mut [])
     }
 
     /// Prototype `at` of [super::TYPED_PROTOS]: 0 for `ArrayBuffer`, then by kind.

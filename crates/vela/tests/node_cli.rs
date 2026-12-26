@@ -2437,6 +2437,13 @@ fn array_lengths_and_spreads_are_nodes() {
     fixture_agrees("array_length_spread", include_str!("fixtures/array_length_spread.txt"));
 }
 
+/// Each kind's element conversions, and views that share, move and lose bytes. The expected
+/// output is Node's.
+#[test]
+fn typed_elements_are_nodes() {
+    fixture_agrees("typed_elements", include_str!("fixtures/typed_elements.txt"));
+}
+
 /// The expected output is Node's, its bytes too: they are V8's format.
 #[test]
 fn serialized_values_are_v8s_bytes() {
