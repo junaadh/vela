@@ -6,7 +6,7 @@ use crate::region::Region;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug)]
 pub enum Ticket {}
@@ -35,6 +35,14 @@ impl SharedBytes {
     }
 
     pub fn sleep(&self, _ticket: Ticket, _timeout: Option<Duration>) -> bool {
+        match *self {}
+    }
+
+    pub fn doze(&self, _ticket: &Ticket, _end: Option<Instant>) -> bool {
+        match *self {}
+    }
+
+    pub fn leave(&self, _ticket: Ticket) -> bool {
         match *self {}
     }
 
