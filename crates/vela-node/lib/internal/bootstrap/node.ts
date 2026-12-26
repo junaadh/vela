@@ -232,11 +232,23 @@ function badVariable(message: string): Error {
 
 /** DEP0104 is told once, with `--pending-deprecation`. */
 let toldEnvType = false;
+/** `--trace-env`: asked once the options are there, then for every access. */
+let tracesEnv: boolean | undefined;
+function traceEnv(access: string, key?: string | symbol): void {
+  if (typeof key === 'symbol') return;
+  if (tracesEnv === undefined) {
+    // Reading the options reads `process.env` in turn.
+    tracesEnv = false;
+    tracesEnv = getOptionValue('--trace-env') === true;
+  }
+  if (tracesEnv) writeString(2, `[--trace-env] ${access}${key === undefined ? '' : ` "${key}"`}\n`);
+}
 // Node's `process.env` stores every assignment as a string (`EnvSetter` in
 // `src/node_env_var.cc`). The raw object above is what bootstrap itself writes.
 process.env = new Proxy(env, {
   get(target, key) {
     if (typeof key === 'symbol') return Reflect.get(target, key);
+    traceEnv('get', key);
     return target[String(key)];
   },
   set(target, key, value) {
@@ -257,6 +269,7 @@ process.env = new Proxy(env, {
     // A template, so that a symbol throws.
     const text = `${value}`;
     target[name] = text;
+    traceEnv('set', name);
     // Dates follow it at once.
     if (name === 'TZ') __vela_native('setZone', text);
     // libuv reads it when it makes its threads, for the first work they get.
@@ -274,6 +287,7 @@ process.env = new Proxy(env, {
   },
   deleteProperty(target, key) {
     if (typeof key !== 'symbol') delete target[String(key)];
+    traceEnv('delete', key);
     if (key === 'TZ') __vela_native('setZone', undefined);
     if (key === 'UV_THREADPOOL_SIZE') setThreads(undefined);
     return true;
@@ -283,7 +297,16 @@ process.env = new Proxy(env, {
   },
   has(target, key) {
     if (typeof key === 'symbol') return Reflect.has(target, key);
+    traceEnv('query', key);
     return String(key) in target;
+  },
+  getOwnPropertyDescriptor(target, key) {
+    traceEnv('query', key);
+    return Reflect.getOwnPropertyDescriptor(target, key);
+  },
+  ownKeys(target) {
+    traceEnv('enumerate environment variables');
+    return Reflect.ownKeys(target);
   },
 });
 internalBinding('util').markIntercepted(process.env);

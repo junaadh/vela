@@ -3651,3 +3651,19 @@ fn trace_exit_shows_where_the_program_left() {
     assert!(lines.next().is_some_and(|line| line.ends_with("WARNING: Exited the environment with code 0")), "{said}");
     assert!(said.contains("at leave ("), "{said}");
 }
+
+/// `--trace-env` names what the program does with `process.env`, in Node's words.
+#[test]
+fn trace_env_names_each_access() {
+    let output = vela().env_clear().args(["--trace-env", "tests/fixtures/trace_env.cjs"]).output().unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    let traced: Vec<&str> = said.lines().filter(|line| line.contains("VELA_") || line.ends_with("variables")).collect();
+    assert_eq!(traced, [
+        r#"[--trace-env] set "VELA_TRACED""#,
+        r#"[--trace-env] get "VELA_TRACED""#,
+        r#"[--trace-env] get "VELA_ABSENT""#,
+        r#"[--trace-env] query "VELA_TRACED""#,
+        r#"[--trace-env] delete "VELA_TRACED""#,
+        "[--trace-env] enumerate environment variables",
+    ], "{said}");
+}

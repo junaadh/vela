@@ -282,6 +282,7 @@ switches! {
     experimental_web_worker, no_experimental_web_worker, "experimental-web-worker", "Have the browsers' Worker as a global.", false;
     experimental_vm_modules, no_experimental_vm_modules, "experimental-vm-modules", "Have vm.SourceTextModule and vm.SyntheticModule.", false;
     experimental_print_required_tla, no_experimental_print_required_tla, "experimental-print-required-tla", "Show where a module that require() refuses awaits.", false;
+    trace_env, no_trace_env, "trace-env", "Print each access to process.env.", false;
     trace_exit, no_trace_exit, "trace-exit", "Show the stack when the program calls process.exit().", false;
     frozen_intrinsics, no_frozen_intrinsics, "frozen-intrinsics", "Freeze the built-in objects and their prototypes.", false;
     zero_fill_buffers, no_zero_fill_buffers, "zero-fill-buffers", "Zero every new Buffer: always on.", false;
