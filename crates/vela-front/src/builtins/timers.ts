@@ -488,6 +488,9 @@ const collectionHook: { run: (() => void) | undefined } = { run: undefined };
 // Set by a timer or an immediate that throws. As in Node, its ticks and microtasks then wait for
 // the next callback, even once a listener handled the throw.
 let callbackThrew = false;
+// A timer threw: the timers phase runs again, as Node's `RunTimers` calls `processTimers` again,
+// and what is left of the queues runs at its end.
+let timerThrew = false;
 // What a throw left of a check phase, as Node's `outstandingQueue`: the check phase runs again
 // for these alone, however few, and those queued since wait for the next one.
 let outstanding: Immediate[] | undefined;
@@ -558,8 +561,12 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
         runJobs(false);
         threw = false;
       } finally {
-        if (threw) callbackThrew = true;
+        if (threw) callbackThrew = timerThrew = true;
       }
+    }
+    if (timerThrew) {
+      timerThrew = false;
+      runJobs(false);
     }
   } else if (phase === 1) {
     // Node's native ones run once for a check phase, not again for what a throw left of it.

@@ -57,6 +57,8 @@ pub struct Run<'rt> {
     exited: bool,
     /// An 'uncaughtException' listener handled a throw.
     handled: bool,
+    /// The timers phase did not end: a throw left it, and it runs again.
+    timer_threw: bool,
     jobs: Vec<Job<'rt>>,
     /// The loop slept since it last took events: the next were not waiting for it.
     slept: bool,
@@ -125,6 +127,7 @@ impl<'rt> Run<'rt> {
             // An idle prompt is still a live process. Skip beforeExit and exit.
             exited: interactive,
             handled: false,
+            timer_threw: false,
             jobs: Vec::new(),
             slept: false,
             #[cfg(feature = "node")]
@@ -327,7 +330,7 @@ impl<'rt> Run<'rt> {
                     vela_host::loop_turned();
                     // Read the actual immediate count after entry and its jobs.
                     // An unref'ed callback alone must not start the first turn.
-                    if self.first && self.turns {
+                    if self.first && self.turns && !self.timer_threw {
                         self.turn(2)?;
                         // Node's native immediates run once even if nothing keeps the loop.
                         if self.left & NATIVE_IMMEDIATES != 0 {
@@ -368,10 +371,13 @@ impl<'rt> Run<'rt> {
                             self.addon_phase(uv::Phase::Timers(due))?;
                         }
                     }
-                    if self.first || self.rt.vm()?.next_timer().is_some_and(|d| d <= Instant::now()) {
+                    if self.first || self.timer_threw || self.rt.vm()?.next_timer().is_some_and(|d| d <= Instant::now()) {
                         #[cfg(feature = "node")]
                         let _timers = vela_node::process_timeout::Timers::run();
+                        // The phase runs again after a throw, until it ends without one.
+                        self.timer_threw = true;
                         self.turn(0)?;
+                        self.timer_threw = false;
                     }
                     #[cfg(feature = "napi")]
                     for phase in [uv::Phase::Timers(None), uv::Phase::Idle, uv::Phase::Prepare] {

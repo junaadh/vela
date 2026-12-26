@@ -24,5 +24,12 @@ setImmediate(() => L('e'));`,
   setTimeout(() => L('c'), 1);
   wait();
 }, 1);`,
+  // The only timer due, after the first turn and in it.
+  `setTimeout(() => { setImmediate(() => L('immediate')); process.nextTick(() => L('tick')); Promise.resolve().then(() => L('micro')); throw new Error('b'); }, 5); setTimeout(() => L('late'), 50);`,
+  `setTimeout(() => { setImmediate(() => L('immediate')); process.nextTick(() => L('tick')); Promise.resolve().then(() => L('micro')); throw new Error('first'); }, 0); wait(); setTimeout(() => L('late'), 50);`,
+  // Several of the first turn; each throws.
+  `for (const name of ['x', 'y', 'z']) setTimeout(() => { process.nextTick(() => L('tick-' + name)); Promise.resolve().then(() => L('micro-' + name)); setImmediate(() => L('immediate-' + name)); throw new Error(name); }, 1); wait();`,
+  // A tick of a timer that throws.
+  `setTimeout(() => { process.nextTick(() => { process.nextTick(() => L('inner')); throw new Error('tick'); }); setImmediate(() => L('immediate')); }, 1); setTimeout(() => L('second'), 1); wait();`,
 ];
 for (const program of programs) console.log(execFileSync(process.execPath, ['-e', prelude + program], { encoding: 'utf8' }).trim());
