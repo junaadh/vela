@@ -1030,7 +1030,7 @@ impl Sources {
             _ => None,
         };
         source.script = script.is_some();
-        let desugared = desugar::patterns(&mut body, iteration, !source.sloppy, script, direct)
+        let desugared = desugar::patterns(&source, &mut body, iteration, !source.sloppy, script, direct)
             .map_err(|(span, message)| source.error(Some(span), message))?;
         source.lengths = desugared.lengths;
         source.each_run = desugared.each_run;
@@ -1069,7 +1069,7 @@ impl Source {
         let mut body = module.body;
         natives.lower(&mut body).map_err(|(span, message)| self.error(Some(span), format!("SyntaxError: {message}")))?;
         with::lower(&mut body, !sloppy);
-        desugar::patterns(&mut body, true, !sloppy, None, None).map_err(|(span, message)| self.error(Some(span), message))?;
+        desugar::patterns(self, &mut body, true, !sloppy, None, None).map_err(|(span, message)| self.error(Some(span), message))?;
         // What linking rewrites in a file read this way.
         if self.dynamic {
             modules::dynamic_imports(&mut body);

@@ -43,6 +43,7 @@ pub(crate) struct Script {
 /// Rewrites every destructuring pattern in `body`, and with `iteration`, makes spread
 /// and array patterns over anything but an array go through the iterator protocol.
 pub(crate) fn patterns(
+    source: &crate::Source,
     body: &mut Vec<ast::ModuleItem>,
     iteration: bool,
     strict: bool,
@@ -50,6 +51,8 @@ pub(crate) fn patterns(
     given: Option<&crate::eval::Given<'_>>,
 ) -> Result<Desugared, (Span, std::borrow::Cow<'static, str>)> {
     let mut desugar = Desugar {
+        source,
+        parameter_places: Default::default(),
         strict,
         next: 0,
         temps: vec![Vec::new()],
@@ -126,7 +129,10 @@ fn taken_by(pattern: &ast::Pat) -> &'static str {
     if pattern.is_array() { &PAIR[1..] } else { "p" }
 }
 
-struct Desugar {
+struct Desugar<'a> {
+    source: &'a crate::Source,
+    /// Where a parameter starts iterating, by the array pattern's opening bracket.
+    parameter_places: std::collections::HashMap<swc_common::BytePos, Span>,
     /// The code being rewritten is strict: its functions' `arguments` map nothing.
     strict: bool,
     next: u32,
@@ -235,7 +241,66 @@ fn finds(member: &ast::MemberExpr) -> bool {
     !simple(&member.obj) || matches!(&member.prop, ast::MemberProp::Computed(key) if !simple(&key.expr))
 }
 
-impl Desugar {
+impl Desugar<'_> {
+    /// V8 starts at the parameter list's opening parenthesis. Reading an
+    /// element or property changes the location to its binding target.
+    fn parameter_places(&mut self, params: &[ast::Pat]) {
+        fn record(places: &mut std::collections::HashMap<swc_common::BytePos, Span>, at: &mut Span, pat: &ast::Pat) {
+            match pat {
+                ast::Pat::Array(array) => {
+                    places.insert(array.span.lo, *at);
+                    for elem in array.elems.iter().flatten() {
+                        *at = elem.span();
+                        record(places, at, elem);
+                    }
+                }
+                ast::Pat::Object(obj) => {
+                    for prop in &obj.props {
+                        match prop {
+                            ast::ObjectPatProp::KeyValue(pair) => {
+                                *at = pair.value.span();
+                                record(places, at, &pair.value);
+                            }
+                            ast::ObjectPatProp::Assign(prop) => *at = prop.key.id.span,
+                            ast::ObjectPatProp::Rest(rest) => record(places, at, &rest.arg),
+                        }
+                    }
+                }
+                ast::Pat::Assign(assign) => record(places, at, &assign.left),
+                ast::Pat::Rest(rest) => record(places, at, &rest.arg),
+                _ => {}
+            }
+        }
+        if params.iter().all(|param| param.is_ident()) {
+            return;
+        }
+        let Some(first) = params.first() else { return };
+        let start = self.source.file.start;
+        let Some(offset) = first.span().lo.0.checked_sub(start.0) else { return };
+        let Some(prefix) = self.source.text.get(..offset as usize) else { return };
+        let mut at = first.span();
+        for (pos, _) in prefix.rmatch_indices('(') {
+            let lo = start + swc_common::BytePos(pos as u32);
+            let open = Span::new(lo, lo + swc_common::BytePos(1));
+            if self.source.token_after(open) == Some(prefix.len()) {
+                at = open;
+                break;
+            }
+        }
+        for param in params {
+            record(&mut self.parameter_places, &mut at, param);
+        }
+    }
+
+    fn iteration_place(&self, src: &ast::Expr) -> Span {
+        match src {
+            ast::Expr::Ident(name) if name.sym.starts_with('%') => {
+                self.places.iter().rev().find(|(temp, _)| *temp == *name.sym).map_or(name.span, |&(_, span)| span)
+            }
+            src => read_at(src),
+        }
+    }
+
     /// What a spread in an array literal, a call or `new` reads: as `iterable_taking`, but
     /// an array literal is checked too, and the check is `%spread_array`.
     fn spread_value(&mut self, src: Box<ast::Expr>, last_spread: bool) -> Box<ast::Expr> {
@@ -266,13 +331,7 @@ impl Desugar {
             _ => {}
         }
         self.iterates = true;
-        // Where V8 places the iteration: at the name a property is read by.
-        let span = match &*src {
-            ast::Expr::Ident(name) if name.sym.starts_with('%') => {
-                self.places.iter().rev().find(|(temp, _)| *temp == *name.sym).map_or(DUMMY_SP, |&(_, span)| span)
-            }
-            src => read_at(src),
-        };
+        let span = self.iteration_place(&src);
         let (name, assign) = match *src {
             ast::Expr::Ident(name) if name.sym.starts_with('%') => (name.sym.to_string(), None),
             src => {
@@ -353,6 +412,16 @@ impl Desugar {
         src: Box<ast::Expr>,
         steps: &mut Vec<(Target, Box<ast::Expr>)>,
     ) {
+        let mut src = src;
+        if let ast::Pat::Array(array) = pattern
+            && let Some(&span) = self.parameter_places.get(&array.span.lo)
+        {
+            match &mut *src {
+                ast::Expr::Ident(name) => name.span = span,
+                ast::Expr::Cond(default) => default.span = span,
+                _ => {}
+            }
+        }
         match pattern {
             ast::Pat::Ident(binding) => steps.push((Target::Name(binding.id.clone()), src)),
             ast::Pat::Expr(target) => match &**target {
@@ -567,6 +636,7 @@ impl Desugar {
         steps: &mut Vec<(Target, Box<ast::Expr>)>,
     ) {
         self.iterates = true;
+        let span = self.iteration_place(&src);
         let source = self.fresh("d");
         steps.push((Target::Temp(source.clone()), src));
         let record = self.fresh("d");
@@ -576,7 +646,7 @@ impl Desugar {
                 // The rest is copied at once, which only a plain array allows.
                 call(if array.elems.iter().any(|element| matches!(element, Some(ast::Pat::Rest(_)))) { "%spread_array" } else { "%is_array" }, [ident(&source)]),
                 Box::new(ast::Expr::Lit(ast::Lit::Null(ast::Null { span: DUMMY_SP }))),
-                call("%pattern_iterator", [ident(&source)]),
+                call_at(span, "%pattern_iterator", [ident(&source)]),
             ),
         ));
         let mut rest = false;
@@ -711,6 +781,7 @@ impl Desugar {
     /// one lexical declaration, so defaults see earlier parameters and the TDZ of
     /// later ones. Keep the list when another operation needs it.
     fn bind_parameters(&mut self, params: Vec<ast::Pat>, list: &str, span: Span, needs_list: bool) -> (Vec<ast::Pat>, ast::Stmt) {
+        self.parameter_places(&params);
         if needs_list || params.iter().any(|param| matches!(param, ast::Pat::Rest(_))) {
             let (rest, prologue) = bind_from_rest(params, list, span);
             return (vec![rest], prologue);
@@ -731,7 +802,7 @@ impl Desugar {
     }
 }
 
-impl VisitMut for Desugar {
+impl VisitMut for Desugar<'_> {
     fn visit_mut_stmt(&mut self, statement: &mut ast::Stmt) {
         // `for (k in o)` is `for (k of %for_in_keys(o))`: own enumerable keys, which is
         // every key JavaScript would visit (class methods are not enumerable there).
@@ -821,6 +892,7 @@ impl VisitMut for Desugar {
             } else {
                 let name = self.fresh("params");
                 self.apart_from_params(&params.iter().collect::<Vec<_>>(), false, &mut body.stmts);
+                self.parameter_places(&params);
                 self.lengths.insert(constructor.span.lo, param_length(params.iter()));
                 let span = params.first().map_or(DUMMY_SP, |param| param.span());
                 let (rest, prologue) = bind_from_rest(params, &name, span);
@@ -1700,7 +1772,7 @@ pub(crate) fn block_body(arrow: &mut ast::ArrowExpr) -> &mut Vec<ast::Stmt> {
     }
 }
 
-impl Desugar {
+impl Desugar<'_> {
     /// The `arguments` a function with these parameters and body needs. None when nothing
     /// reads it, or when what reads it finds a parameter, or a `let`, `const`, `class` or
     /// function of the body, by that name.
@@ -2393,7 +2465,7 @@ fn aliasing(body: &ast::FunctionBody, names: &[String]) -> Aliasing {
     }
 }
 
-impl Desugar {
+impl Desugar<'_> {
     /// Annex B.3.2: in sloppy code a plain function declared in a block (or a `switch`
     /// case, or as an `if` branch) is also a `var` of the enclosing function or script,
     /// unless such a `var` would clash with a `let`, `const`, `class` or parameter
@@ -2432,8 +2504,8 @@ fn plain_functions(statements: &[ast::Stmt]) -> Vec<String> {
 }
 
 /// See [Desugar::block_functions]. It stops at nested functions, which get their own.
-struct BlockFunctions<'d> {
-    desugar: &'d mut Desugar,
+struct BlockFunctions<'d, 'a> {
+    desugar: &'d mut Desugar<'a>,
     /// The names each scope around the current one binds lexically; the first are the
     /// function's parameters and its top-level `let`, `const` and `class`.
     enclosing: Vec<Vec<String>>,
@@ -2442,7 +2514,7 @@ struct BlockFunctions<'d> {
     function: bool,
 }
 
-impl BlockFunctions<'_> {
+impl BlockFunctions<'_, '_> {
     /// One scope's statements (a block's, or a `switch`'s cases'): hoists what may be,
     /// after its inner scopes.
     /// `own`: more names the scope's functions may not take, as a `catch` block's
@@ -2539,7 +2611,7 @@ impl BlockFunctions<'_> {
     }
 }
 
-impl VisitMut for BlockFunctions<'_> {
+impl VisitMut for BlockFunctions<'_, '_> {
     fn visit_mut_stmt(&mut self, statement: &mut ast::Stmt) {
         // Annex B.3.3: `if (x) function f() {}` is `if (x) { function f() {} }`.
         if let ast::Stmt::If(branch) = statement {

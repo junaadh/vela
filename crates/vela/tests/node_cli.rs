@@ -3542,3 +3542,8 @@ fn template_sites_keep_identity_and_receiver() {
 fn bound_arguments_follow_the_receiver() {
     fixture_agrees("bound_arguments_follow_the_receiver", include_str!("fixtures/bound_arguments_follow_the_receiver.txt"));
 }
+
+#[test]
+fn array_pattern_positions() {
+    fixture_agrees("array_pattern_positions", include_str!("fixtures/array_pattern_positions.txt"));
+}
