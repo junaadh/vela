@@ -24,7 +24,7 @@ use vela_ir::{
 
 use crate::{Fault, RunError, atoms::AtomTable, heap::FnName, immediate, room, switch, value::{MAX_SHORT, Units}};
 use crate::snapshot::{Reader, Writer, flags, insns, word};
-use crate::value::{ATOM_NAMES, DEFAULT_STRING, EMPTY, OBJECT_STRING, Str, TYPE_NAME_IDS, TYPE_NAMES};
+use crate::value::{ARRAY_STRING, ATOM_NAMES, EMPTY, OBJECT_STRING, Str, TYPE_NAME_IDS, TYPE_NAMES};
 
 /// `NewObjectProto` for an object no `new` asked for (a class's prototype).
 pub(crate) const NO_CALLEE: u16 = u16::MAX;
@@ -1554,14 +1554,14 @@ impl Lowered {
             pool.extend(name.encode_utf16());
         }
         debug_assert_eq!(strs.len() as u32, OBJECT_STRING);
-        for text in ["[object Object]", "default"] {
+        for text in ["[object Object]", "default", "[object Array]"] {
             strs.push(Str {
                 start: pool.len() as u32,
                 len: text.len() as u32,
             });
             pool.extend(text.encode_utf16());
         }
-        debug_assert_eq!(strs.len() as u32, DEFAULT_STRING + 1);
+        debug_assert_eq!(strs.len() as u32, ARRAY_STRING + 1);
         (atoms, strs, pool)
     }
 }

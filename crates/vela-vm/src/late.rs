@@ -283,7 +283,7 @@ impl Vm {
         // String constants are on the heap, so they are valid across all programs; those
         // every program starts with are the main program's.
         let mut strs = Vec::with_capacity(lowered.strs.len());
-        strs.extend((0..=value::DEFAULT_STRING).map(Val::str));
+        strs.extend((0..=value::ARRAY_STRING).map(Val::str));
         for s in &lowered.strs[strs.len()..] {
             strs.push(self.heap.literal(&lowered.pool[s.start as usize..(s.start + s.len) as usize])?);
         }

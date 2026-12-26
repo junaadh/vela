@@ -16,7 +16,7 @@ use bytemuck::AnyBitPattern;
 use vela_sys::pages::Pages;
 use crate::shape::{self, Listing, NO_PROTO, ROOT, Shapes};
 use crate::value::{
-    INCLUDES, INDEX_OF, JOIN, LENGTH, NEXT, DEFAULT_STRING, OBJECT_STRING, TYPE_NAME_IDS, TYPE_NAMES, POP, PROTOTYPE, PUSH, Pool, S, SLICE,
+    INCLUDES, INDEX_OF, JOIN, LENGTH, NEXT, ARRAY_STRING, DEFAULT_STRING, OBJECT_STRING, TYPE_NAME_IDS, TYPE_NAMES, POP, PROTOTYPE, PUSH, Pool, S, SLICE,
     STACK, TO_STRING, V, VALUE_OF, Val, View, MAX_SHORT, Short, Units, is_narrow, narrow, strict_eq,
     to_number, units, widen,
 };
@@ -4118,7 +4118,7 @@ impl Heap {
         let tag = self.key(pool, symbol)?;
         let Some(tag) = self.data_get(value, tag) else { return Ok(None) };
         let V::Str(tag) = tag.unpack() else {
-            return if self.is_array(value)? { self.alloc_bytes(b"[object Array]").map(Some) } else { Ok(Some(Val::str(OBJECT_STRING))) };
+            return Ok(Some(Val::str(if self.is_array(value)? { ARRAY_STRING } else { OBJECT_STRING })));
         };
         let mut text: Vec<u16> = "[object ".encode_utf16().collect();
         units(pool, self, tag).append_to(&mut text);

@@ -2486,6 +2486,11 @@ fn typed_array_callbacks_are_nodes() {
     fixture_agrees("typed_callbacks", include_str!("fixtures/typed_callbacks.txt"));
 }
 
+#[test]
+fn object_to_string_texts() {
+    fixture_agrees("object_to_string_texts", include_str!("fixtures/object_to_string_texts.txt"));
+}
+
 /// The expected output is Node's, its bytes too: they are V8's format.
 #[test]
 fn serialized_values_are_v8s_bytes() {

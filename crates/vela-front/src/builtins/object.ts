@@ -723,34 +723,35 @@ class Object {
     if (this === null) {
       return "[object Null]";
     }
-    let builtin = "Object";
+    // Each whole text is a constant of the program: only a tag's own is put together.
+    let builtin = "[object Object]";
     if (__vela_native("isArray", this)) {
-      builtin = "Array";
+      builtin = "[object Array]";
     } else if (typeof this === "function") {
-      builtin = "Function";
+      builtin = "[object Function]";
     } else if (typeof this === "string") {
-      builtin = "String";
+      builtin = "[object String]";
     } else if (typeof this === "number") {
-      builtin = "Number";
+      builtin = "[object Number]";
     } else if (typeof this === "boolean") {
-      builtin = "Boolean";
+      builtin = "[object Boolean]";
     } else if (typeof this === "symbol") {
-      builtin = "Symbol";
+      builtin = "[object Symbol]";
     } else if (primitiveOf(this) !== undefined) {
       const boxed = typeof primitiveOf(this);
-      builtin = boxed === "string" ? "String" : boxed === "number" ? "Number" : boxed === "boolean" ? "Boolean" : boxed === "bigint" ? "BigInt" : "Symbol";
+      builtin = boxed === "string" ? "[object String]" : boxed === "number" ? "[object Number]" : boxed === "boolean" ? "[object Boolean]" : boxed === "bigint" ? "[object BigInt]" : "[object Symbol]";
     } else if (hasSlot(this, errorData)) {
-      builtin = "Error";
+      builtin = "[object Error]";
     } else if (isRegExpObject(this)) {
-      builtin = "RegExp";
+      builtin = "[object RegExp]";
     } else if (isDateObject(this)) {
-      builtin = "Date";
+      builtin = "[object Date]";
     } else if (hasSlot(this, argumentsTag)) {
-      builtin = "Arguments";
+      builtin = "[object Arguments]";
     }
     // `Symbol.toStringTag` wins (`"[object Map]"`, `"[object GeneratorFunction]"`).
     const tag = (this as Properties)[Symbol.toStringTag];
-    return "[object " + (typeof tag === "string" ? tag : builtin) + "]";
+    return typeof tag === "string" ? "[object " + tag + "]" : builtin;
   }
   toLocaleString(): string {
     return this.toString();

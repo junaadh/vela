@@ -23,9 +23,11 @@ pub(crate) const EMPTY: u32 = 0;
 pub(crate) const TYPE_NAME_IDS: u32 = 1;
 /// `"[object Object]"`, after the `TYPE_NAMES`: what an object converts to.
 pub(crate) const OBJECT_STRING: u32 = TYPE_NAME_IDS + TYPE_NAMES.len() as u32;
-/// `"default"`, the hint `+` and `==` convert an object with: the last of the strings every
-/// program starts with.
+/// `"default"`, the hint `+` and `==` convert an object with.
 pub(crate) const DEFAULT_STRING: u32 = OBJECT_STRING + 1;
+/// `"[object Array]"`, what `Object.prototype.toString` says of an array: the last of the
+/// strings every program starts with.
+pub(crate) const ARRAY_STRING: u32 = DEFAULT_STRING + 1;
 /// Interned property names the VM itself uses, first in every program's table.
 pub(crate) const LENGTH: u32 = 0;
 pub(crate) const PUSH: u32 = 1;
