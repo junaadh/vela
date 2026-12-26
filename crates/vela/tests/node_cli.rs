@@ -2100,6 +2100,13 @@ fn array_patterns_step_as_in_node() {
     fixture_agrees("pattern_steps", include_str!("fixtures/pattern_steps.txt"));
 }
 
+/// `for...of` over maps and sets, array patterns over arrays and iterators, and prototypes of
+/// literals. The expected output is Node's.
+#[test]
+fn walks_and_patterns_are_nodes() {
+    fixture_agrees("walks", include_str!("fixtures/walks.txt"));
+}
+
 /// `caller`, `using` in loops, optional calls, templates, BigInt keys and `__proto__:`. The
 /// expected output is Node's.
 #[test]

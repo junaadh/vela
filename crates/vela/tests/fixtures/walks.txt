@@ -1,0 +1,130 @@
+pairs are new [
+  [ [ 'a', [Object] ], [ 'b', [Object] ], [ 'c', [Object] ] ],
+  true,
+  false
+]
+kept parts [ 'a1', 'b2', 'c3' ]
+kept rest [
+  [ 'a', { v: 1 } ],
+  [ 'b', { v: 2 } ],
+  [ 'c', { v: 3 } ],
+  [ { v: 1 } ],
+  [ { v: 2 } ],
+  [ { v: 3 } ]
+]
+more names than parts [
+  'a',       1,
+  undefined, 'none',
+  'b',       2,
+  undefined, 'none',
+  'c',       3,
+  undefined, 'none'
+]
+assigned [ { key: 'c', first: 'a' }, 3 ]
+changed while it runs [ '1a', '3c', '4d', '1again' ]
+cleared while it runs [ 1, 9 ]
+many gone while it runs [ 23, 4554, 23 ]
+loops in loops aa1,ab2,ac3,ba2,bb4,bc6,ca3,cb6,cc9
+a default that loops [ 'x', 'x0y1', 'y', 1 ]
+left early [ 2, -1 ]
+pass a 1
+thrown out of threw TypeError: Cannot read properties of null (reading 'v')
+generators [
+  { value: 'default of p', done: false },
+  { value: 'default of p', done: false },
+  { value: [ 'p', 1 ], done: false },
+  { value: [ 'p', 7 ], done: false },
+  { value: [ 'q', 2 ], done: false },
+  { value: [ 'q', 2 ], done: false },
+  { value: 'end', done: true },
+  { value: undefined, done: true }
+]
+subclasses [
+  'a',   1,   'b',
+  2,     'c', 3,
+  'own', 0
+]
+sets [
+  3, 7, 30, 70, 300,
+  2, 2,  2,  2,   2
+]
+a map of a proxy threw TypeError: Method Map.prototype.entries called on incompatible receiver #<Map>
+an array iterator of the program's [
+  7,
+  false,
+  '[[["a",{"v":1}],["b",{"v":2}],["c",{"v":3}]],["a",{"v":1}],"a1",["b",{"v":2}],"b2",["c",{"v":3}],"c3"]'
+]
+put there while it runs ["a1",["b",{"v":2}],"b2","c3"]
+a next of the program's [ 'abc', 4 ]
+a return added in the loop [
+  'a',
+  'closed',
+  '[object Map Iterator]',
+  [ 'b', { v: 2 } ],
+  'a',
+  'closed',
+  '[object Map Iterator]',
+  [ 'b', { v: 2 } ],
+  'out'
+]
+declared [ 1, 2, 1, 6, 6, 'f', 4, 'default' ]
+assigned [ { list: [ 8 ], x: 1, y: 2 }, 3, true, '' ]
+in a loop [ 102, '' ]
+a step that fails [ 'TypeError', '' ]
+a name before it is there threw ReferenceError: Cannot access 'b' before initialization
+a type that changes 6xx6
+declared [
+  1,
+  2,
+  5,
+  6,
+  6,
+  'f',
+  4,
+  'next,next,next,next,default,next,next,next,return'
+]
+assigned [ { list: [ 8 ], x: 1, y: 2 }, 3, true, 'next,next,next,next' ]
+in a loop [ 102, 'next,next,return,next,next,return' ]
+a step that fails [ 'TypeError', 'next,next,return' ]
+a name before it is there threw ReferenceError: Cannot access 'b' before initialization
+a type that changes 6xx6
+holes and getters [ 'hole', 2, 'got', 'past' ]
+an index of the prototype [ 0, 'none', [ 1, 2, 'none' ] ]
+not iterable threw TypeError
+first [ 1, 2, [ 'z', 'w' ], true ]
+later [ 1, 2, [ 'z', 'w' ], true ]
+object [ true, false, [ 'a' ], 'undefined', false ]
+undefined [ false, true, [ 'a' ], 'function', false ]
+number [ false, true, [ 'a' ], 'function', false ]
+string [ false, true, [ 'a' ], 'function', false ]
+boolean [ false, true, [ 'a' ], 'function', false ]
+symbol [ false, true, [ 'a' ], 'function', false ]
+bigint [ false, true, [ 'a' ], 'function', false ]
+object [ true, false, [ 'a' ], 'function', true ]
+function [ true, false, [ 'a' ], 'function', true ]
+function [ true, false, [ 'a' ], 'function', true ]
+object [ true, false, [ 'a' ], 'function', false ]
+object [ true, true, [ 'a' ], 'function', false ]
+what is no prototype [
+  [ [ '__proto__' ], true ],
+  [ [ '__proto__' ], true ],
+  [ [ '__proto__' ], true ]
+]
+in order [ 'proto,key,value,spread', [ 'k', 's' ], 1 ]
+inside each other [ 1, 2, 3 ]
+with a yield [ 4, 1 ]
+nested threw TypeError: Cannot read properties of undefined (reading 'c')
+nested in what a call gave threw TypeError: Cannot read properties of undefined (reading 'b')
+nested, assigned threw TypeError: Cannot read properties of undefined (reading 'b')
+nested in a parameter threw TypeError: Cannot read properties of undefined (reading 'b')
+nested by index threw TypeError: Cannot read properties of undefined (reading 'b')
+an element threw TypeError: Cannot read properties of undefined (reading 'a')
+an element, assigned threw TypeError: Cannot read properties of undefined (reading 'a')
+an element of an element threw TypeError: Cannot read properties of undefined (reading 'a')
+a property of an element threw TypeError: Cannot read properties of undefined (reading 'b')
+an element of a parameter threw TypeError: Cannot read properties of null (reading 'a')
+an entry, assigned threw TypeError: Cannot read properties of undefined (reading 'v')
+a parameter threw TypeError: Cannot destructure property 'a' of 'undefined' as it is undefined.
+a later parameter threw TypeError: Cannot destructure property 'a' of 'undefined' as it is undefined.
+a property threw TypeError: Cannot destructure property 'b' of 'parts.none' as it is undefined.
+an index threw TypeError: Cannot destructure property 'a' of 'parts.list[0]' as it is undefined.

@@ -2219,6 +2219,52 @@ fn template_text(element: &ast::TplElement) -> Option<Vec<u16>> {
     Some(element.cooked.as_ref()?.to_ill_formed_utf16().collect())
 }
 
+/// What makes the record of an array pattern: `null` for an array read by index, else its
+/// iterator (see `Desugar::expand_stepwise`).
+fn record_choice(value: &ast::Expr) -> Option<&ast::CondExpr> {
+    let ast::Expr::Cond(choice) = value else { return None };
+    let made = matches!(&*choice.alt, ast::Expr::Call(ast::CallExpr { callee: ast::Callee::Expr(callee), .. })
+        if matches!(&**callee, ast::Expr::Ident(name) if &*name.sym == "%pattern_iterator"));
+    made.then_some(choice)
+}
+
+/// Whether the steps `values` of an array pattern are lowered twice: a few, with no code of
+/// their own that would be compiled again.
+fn copied<'e>(values: impl Iterator<Item = &'e ast::Expr>) -> bool {
+    use swc_ecma_visit::{Visit, VisitWith};
+    struct Finder(bool);
+    impl Visit for Finder {
+        fn visit_function(&mut self, _: &ast::Function) {
+            self.0 = true;
+        }
+        fn visit_arrow_expr(&mut self, _: &ast::ArrowExpr) {
+            self.0 = true;
+        }
+        fn visit_class(&mut self, _: &ast::Class) {
+            self.0 = true;
+        }
+        fn visit_yield_expr(&mut self, _: &ast::YieldExpr) {
+            self.0 = true;
+        }
+        fn visit_await_expr(&mut self, _: &ast::AwaitExpr) {
+            self.0 = true;
+        }
+    }
+    let mut finder = Finder(false);
+    let mut left = MOST_STEPS;
+    for value in values {
+        value.visit_with(&mut finder);
+        if finder.0 || left == 0 {
+            return false;
+        }
+        left -= 1;
+    }
+    true
+}
+
+/// How many steps of a pattern are lowered twice.
+const MOST_STEPS: usize = 16;
+
 /// An anonymous function or class, which takes its name from where it is put.
 fn anonymous_function(value: &ast::Expr) -> bool {
     match value {
@@ -7596,6 +7642,9 @@ struct Builder<'a> {
     pending_labels: Vec<String>,
     /// Open `try` regions, innermost last.
     tries: Vec<TryRegion>,
+    /// The array pattern lowered twice right now: its record's name, and whether this copy is
+    /// the one for a plain array, which has no record (see `stepped`).
+    stepped: Option<(String, bool)>,
     /// Whether the function's `var` bindings are declared yet.
     vars_hoisted: bool,
     /// Each local slot's source name, for error messages.
@@ -8034,6 +8083,7 @@ impl<'a> Builder<'a> {
             pending_labels: vec![],
             tries: vec![],
             generic_slots: HashSet::new(),
+            stepped: None,
             vars_hoisted: false,
             local_names: Vec::new(),
             global_names: Vec::new(),
@@ -9225,6 +9275,86 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Declares or, a `var`, assigns `items` in turn.
+    fn declarators(&mut self, items: &[ast::VarDeclarator], kind: ast::VarDeclKind) -> Result<()> {
+        let init = kind != ast::VarDeclKind::Var;
+        for (at, item) in items.iter().enumerate() {
+            let ast::Pat::Ident(binding) = &item.name else {
+                return Err(self.error(item, "destructuring is unsupported"));
+            };
+            let name = binding.id.sym.as_str();
+            if item.init.as_deref().is_some_and(|value| self.closes_nothing(value)) {
+                continue;
+            }
+            if self.stepped.is_none()
+                && let Some(choice) = item.init.as_deref().and_then(record_choice)
+                && copied(items[at + 1..].iter().filter_map(|item| item.init.as_deref()))
+            {
+                let typed = |this: &Self| -> Vec<_> {
+                    items[at..].iter().filter_map(|item| item.name.as_ident()).map(|name| this.binding(name.id.sym.as_str()).map(|binding| binding.typed)).collect()
+                };
+                let mut first = None;
+                self.stepped(name, choice, |this, record| {
+                    if let Some(record) = record {
+                        this.store(name, record, init);
+                    }
+                    this.declarators(&items[at + 1..], kind)?;
+                    // The two leave each variable with the same type.
+                    let found = typed(this);
+                    this.broken |= first.replace(found.clone()).is_some_and(|first| first[1..] != found[1..]);
+                    Ok(())
+                })?;
+                return Ok(());
+            }
+            let value = match &item.init {
+                Some(expression) => {
+                    self.hint_name(name, expression);
+                    self.expr(expression)?
+                }
+                None if kind == ast::VarDeclKind::Let => self.value(Op::Undefined, Type::Value),
+                None if kind == ast::VarDeclKind::Var => continue,
+                None => return Err(self.error(item, "const requires an initializer")),
+            };
+            self.store(name, value, init);
+        }
+        Ok(())
+    }
+
+    /// The steps of an array pattern, which `steps` lowers, once for a plain array and once for
+    /// what has the iterator `choice` makes, the value it is given: neither asks again at each
+    /// step which of the two it is.
+    fn stepped(&mut self, record: &str, choice: &ast::CondExpr, mut steps: impl FnMut(&mut Self, Option<ExprValue>) -> Result<()>) -> Result<()> {
+        let (yes, no) = (self.block(), self.block());
+        let mut exit = Way { block: self.block(), live: self.live.clone() };
+        let ways = self.branch_on(&choice.test, yes, no)?;
+        for (way, plain) in ways.into_iter().zip([true, false]) {
+            self.follow(way);
+            let made = if plain { None } else { Some(self.expr(&choice.alt)?) };
+            self.stepped = Some((record.to_owned(), plain));
+            let done = steps(self, made);
+            self.stepped = None;
+            done?;
+            let target = self.way(&mut exit);
+            self.seal(Terminator::Jump(target));
+        }
+        self.follow(exit);
+        Ok(())
+    }
+
+    /// Whether `value` closes the iterator of the pattern being lowered, and this copy has none.
+    fn closes_nothing(&self, value: &ast::Expr) -> bool {
+        let ast::Expr::Cond(choice) = value else { return false };
+        let ast::Expr::Ident(name) = &*choice.cons else { return false };
+        self.stepped.as_ref().is_some_and(|(record, plain)| *plain && *record == *name.sym) && self.known_record(&choice.test).is_some()
+    }
+
+    /// Whether `test` holds, when it asks for the record of the pattern being lowered.
+    fn known_record(&self, test: &ast::Expr) -> Option<bool> {
+        let (record, plain) = self.stepped.as_ref()?;
+        let ast::Expr::Bin(ast::BinExpr { op: ast::BinaryOp::EqEqEq, left, .. }) = test else { return None };
+        matches!(&**left, ast::Expr::Ident(name) if *name.sym == **record).then_some(*plain)
+    }
+
     fn statement_at(&mut self, statement: &ast::Stmt) -> Result<()> {
         match statement {
             ast::Stmt::Empty(_) => {}
@@ -9236,37 +9366,13 @@ impl<'a> Builder<'a> {
             ast::Stmt::Decl(ast::Decl::Var(declaration))
                 if declaration.kind != ast::VarDeclKind::Var && !declaration.declare =>
             {
-                for item in &declaration.decls {
-                    let ast::Pat::Ident(binding) = &item.name else {
-                        return Err(self.error(item, "destructuring is unsupported"));
-                    };
-                    let value = match &item.init {
-                        Some(expression) => {
-                            self.hint_name(binding.id.sym.as_str(), expression);
-                            self.expr(expression)?
-                        }
-                        None if declaration.kind == ast::VarDeclKind::Let => {
-                            self.value(Op::Undefined, Type::Value)
-                        }
-                        None => return Err(self.error(item, "const requires an initializer")),
-                    };
-                    self.store(binding.id.sym.as_str(), value, true);
-                }
+                self.declarators(&declaration.decls, declaration.kind)?;
             }
             ast::Stmt::Decl(ast::Decl::Var(declaration))
                 if declaration.kind == ast::VarDeclKind::Var && !declaration.declare =>
             {
                 // Declared by `hoist_vars`: an initializer is an assignment.
-                for item in &declaration.decls {
-                    let ast::Pat::Ident(binding) = &item.name else {
-                        return Err(self.error(item, "destructuring is unsupported"));
-                    };
-                    if let Some(expression) = &item.init {
-                        self.hint_name(binding.id.sym.as_str(), expression);
-                        let value = self.expr(expression)?;
-                        self.store(binding.id.sym.as_str(), value, false);
-                    }
-                }
+                self.declarators(&declaration.decls, ast::VarDeclKind::Var)?;
             }
             ast::Stmt::Decl(ast::Decl::Fn(_)) => {}
             ast::Stmt::Decl(ast::Decl::Class(declaration)) if !declaration.declare => {
@@ -9715,14 +9821,7 @@ impl<'a> Builder<'a> {
         match expression {
             ast::Expr::Paren(inner) => self.effect(&inner.expr)?,
             ast::Expr::Unary(unary) if matches!(unary.op, ast::UnaryOp::Bang | ast::UnaryOp::Void) => self.effect(&unary.arg)?,
-            ast::Expr::Seq(sequence) => {
-                for (i, expression) in sequence.exprs.iter().enumerate() {
-                    if i > 0 {
-                        self.starts_with(expression.span(), expression);
-                    }
-                    self.effect(expression)?;
-                }
-            }
+            ast::Expr::Seq(sequence) => self.effects(&sequence.exprs, 0)?,
             ast::Expr::Bin(binary) if matches!(binary.op, ast::BinaryOp::LogicalAnd | ast::BinaryOp::LogicalOr) => {
                 let (mut right, mut exit) = (way(self), way(self));
                 match binary.op {
@@ -9731,6 +9830,9 @@ impl<'a> Builder<'a> {
                 }
                 self.effect_to(right, &binary.right, &mut exit)?;
                 self.follow(exit);
+            }
+            ast::Expr::Cond(conditional) if let Some(plain) = self.known_record(&conditional.test) => {
+                self.effect(if plain { &conditional.cons } else { &conditional.alt })?;
             }
             ast::Expr::Cond(conditional) => {
                 let (mut yes, mut no, mut exit) = (way(self), way(self), way(self));
@@ -9750,6 +9852,38 @@ impl<'a> Builder<'a> {
         }
         self.live.truncate(kept);
         self.loc = outer;
+        Ok(())
+    }
+
+    /// Evaluates a sequence for its effects, starting with expression `from`.
+    fn effects(&mut self, expressions: &[Box<ast::Expr>], from: usize) -> Result<()> {
+        for (at, expression) in expressions.iter().enumerate().skip(from) {
+            if at > 0 {
+                self.starts_with(expression.span(), expression);
+            }
+            if let ast::Expr::Assign(made) = &**expression
+                && self.closes_nothing(&made.right)
+            {
+                continue;
+            }
+            let rest = &expressions[at + 1..];
+            // An assignment pattern's record (see `declarators`).
+            if self.stepped.is_none()
+                && let ast::Expr::Assign(made) = &**expression
+                && let Some(name) = made.left.as_ident()
+                && let Some(choice) = record_choice(&made.right)
+                && copied(rest.iter().map(|value| &**value))
+            {
+                let name = name.id.sym.as_str();
+                return self.stepped(name, choice, |this, record| {
+                    if let Some(record) = record {
+                        this.store(name, record, false);
+                    }
+                    this.effects(expressions, at + 1)
+                });
+            }
+            self.effect(expression)?;
+        }
         Ok(())
     }
 
@@ -10083,6 +10217,11 @@ impl<'a> Builder<'a> {
     /// `value`, a step of the array pattern whose record is `record` (see [crate::desugar]): a
     /// throw out of it, or a `return` where it yields, closes the iterator.
     fn closing(&mut self, record: &ast::Expr, value: &ast::Expr) -> Result<ExprValue> {
+        if let (ast::Expr::Ident(name), Some((of, true))) = (record, &self.stepped)
+            && *name.sym == **of
+        {
+            return self.expr(value);
+        }
         let kept = self.live.len();
         let record = self.expr(record)?.reg;
         let record = self.hidden_local(record);
@@ -11322,6 +11461,9 @@ impl<'a> Builder<'a> {
 
     /// `test ? consequent : alternate`.
     fn conditional(&mut self, conditional: &ast::CondExpr, inferred: Option<String>) -> Result<ExprValue> {
+        if let Some(plain) = self.known_record(&conditional.test) {
+            return self.expr(if plain { &conditional.cons } else { &conditional.alt });
+        }
         let (yes, no, join) = (self.block(), self.block(), self.block());
         let ways = self.branch_on(&conditional.test, yes, no)?;
         let mut arms = Vec::new();
@@ -14467,12 +14609,7 @@ impl<'a> Builder<'a> {
             // `a, b`: evaluates both, the value is `b`.
             ast::Expr::Seq(sequence) => {
                 let (last, before) = sequence.exprs.split_last().expect("a sequence has at least one expression");
-                for (i, expression) in before.iter().enumerate() {
-                    if i > 0 {
-                        self.starts_with(expression.span(), expression);
-                    }
-                    self.effect(expression)?;
-                }
+                self.effects(before, 0)?;
                 if !before.is_empty() {
                     self.starts_with(last.span(), last);
                 }

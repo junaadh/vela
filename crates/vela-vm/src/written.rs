@@ -194,7 +194,8 @@ impl Vm {
     /// read the source wrote, or one of a pattern inside another.
     pub(crate) fn taken_apart(&self, program: &Program, pc: usize, slot: u16) -> Option<String> {
         // A variable the compiler made: a pattern's.
-        if program.named(pc, slot).is_some() || u32::from(slot) >= program.locals_at(pc)? {
+        let made_up = |pc: usize, slot: u16| Some(program.named(pc, slot).is_none() && u32::from(slot) < program.locals_at(pc)?);
+        if !made_up(pc, slot)? {
             return None;
         }
         let Some((mut at, mut insn)) = program.made_at(pc, slot) else {
@@ -209,9 +210,10 @@ impl Vm {
             (at, insn) = made;
         }
         match insn {
-            Insn::GetProp { site, .. } if self.taken_apart(program, at, self.site(program, site)?.obj).is_some() => None,
-            // A parameter, out of those given.
-            Insn::GetIndex { obj, .. } if self.taken_apart(program, at, obj).is_some() => Some(String::new()),
+            Insn::GetProp { site, .. } if made_up(at, self.site(program, site)?.obj)? => None,
+            // A parameter, out of those given; an array pattern's list has a name of its own.
+            Insn::GetIndex { obj, .. } if program.made_at(at, obj).is_none() && self.taken_apart(program, at, obj).is_some() => Some(String::new()),
+            Insn::GetIndex { obj, .. } if made_up(at, obj)? => None,
             _ => self.written(program, pc, slot),
         }
     }
