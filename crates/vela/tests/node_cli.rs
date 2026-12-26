@@ -2496,6 +2496,11 @@ fn atomics_order_is_nodes() {
     fixture_agrees("atomics_order", include_str!("fixtures/atomics_order.txt"));
 }
 
+#[test]
+fn collection_copy_guards_are_nodes() {
+    fixture_agrees("collection_copy_guards", include_str!("fixtures/collection_copy_guards.txt"));
+}
+
 /// The expected output is Node's, its bytes too: they are V8's format.
 #[test]
 fn serialized_values_are_v8s_bytes() {

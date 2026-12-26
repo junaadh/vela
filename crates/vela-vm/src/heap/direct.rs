@@ -1851,39 +1851,60 @@ impl Heap {
     /// Whether `value` is a `Set` whose iterator is the one the prelude defines, with its
     /// `next` and no `return`.
     fn set_iterates_plainly(&mut self, pool: Pool<'_>, value: Val) -> Result<bool, RunError> {
-        self.collection_iterates_plainly(pool, value, SET_STORE, SET_VALUES, false)
+        Ok(self.plain_store(pool, value, SET_STORE, SET_VALUES, false)?.is_some())
     }
 
     /// Whether `value` is a `Map` whose iterator is the one the prelude defines, with its
     /// `next` and no `return`.
     fn map_iterates_plainly(&mut self, pool: Pool<'_>, value: Val) -> Result<bool, RunError> {
-        self.collection_iterates_plainly(pool, value, MAP_STORE, MAP_ENTRIES, true)
+        Ok(self.plain_store(pool, value, MAP_STORE, MAP_ENTRIES, true)?.is_some())
     }
 
-    /// Whether `value` has its own store of `kind` and iterates as the prelude defines
-    /// that collection: `Symbol.iterator` is the data property `iterator`, and `next` is
+    /// The own store of `kind` of `value` when it iterates as the prelude defines that
+    /// collection: `Symbol.iterator` is the data property `iterator`, and `next` is
     /// unpatched, with no `return` on the chain.
-    fn collection_iterates_plainly(
-        &mut self,
-        pool: Pool<'_>,
-        value: Val,
-        kind: usize,
-        iterator: usize,
-        map: bool,
-    ) -> Result<bool, RunError> {
-        if self.store_of(pool, value, kind)?.is_none() {
-            return Ok(false);
+    fn plain_store(&mut self, pool: Pool<'_>, value: Val, kind: usize, iterator: usize, map: bool) -> Result<Option<Val>, RunError> {
+        // An object made like the last: its structure says where the store is, and that the
+        // iterator is the prototype's, which the iteration's own check reads.
+        if let Some(rec) = value.as_object().and_then(|index| self.objects.get(index))
+            && let Some((shape, slot)) = self.plain_shapes[usize::from(map)]
+            && rec.shape == shape
+            && !rec.is_proxy()
+            && if map { self.map_iteration_holds() } else { self.set_iteration_holds() }
+        {
+            // One that nothing was added to has no store yet: `store_of` makes it.
+            let store = self.slots.data[(rec.start + slot) as usize];
+            if store != Val::NULL {
+                return Ok(Some(store));
+            }
         }
+        let Some(store) = self.store_of(pool, value, kind)? else {
+            return Ok(None);
+        };
         // Without the prelude, or before its end: nothing to walk as that collection.
         if self.intrinsics[iterator] == Val::UNDEFINED {
-            return Ok(false);
+            return Ok(None);
         }
         let holds = if map { self.map_iteration_holds() } else { self.set_iteration_holds() };
         if !holds && !self.check_collection_iteration(pool, map)? {
-            return Ok(false);
+            return Ok(None);
         }
         let symbol = self.key(pool, self.intrinsics[ITERATOR_SYMBOL])?;
-        Ok(self.data_get(value, symbol) == Some(self.intrinsics[iterator]))
+        if self.data_get(value, symbol) != Some(self.intrinsics[iterator]) {
+            return Ok(None);
+        }
+        let slot = self.key(pool, self.intrinsics[kind])?;
+        let shape = value.as_object().and_then(|index| self.objects.get(index)).map(|rec| rec.shape);
+        // Only one that inherits the iterator from the collection's prototype: its own could be
+        // written over without a new structure.
+        if let Some(shape) = shape
+            && self.shapes.proto(shape) == self.intrinsics[if map { MAP_PROTO } else { SET_PROTO }].as_object().unwrap_or(NO_OBJECT)
+            && self.shapes.property(shape, symbol).is_none()
+            && let Some((slot, _)) = self.shapes.property(shape, slot)
+        {
+            self.plain_shapes[usize::from(map)] = Some((shape, slot));
+        }
+        Ok(Some(store))
     }
 
     /// Whether what [Heap::check_collection_iteration] found for a `Set` is still so.
@@ -2017,16 +2038,16 @@ impl Heap {
         // The prototype first: most of what comes here is a program's own iterator.
         let Some(proto) = self.ordinary_proto(value) else { return Ok(None) };
         if proto == self.intrinsics[SET_PROTO] {
-            if !self.set_iterates_plainly(pool, value)? {
+            let Some(store) = self.plain_store(pool, value, SET_STORE, SET_VALUES, false)? else {
                 return Ok(None);
-            }
-            return self.plain_collection_iterable(pool, value, SET_STORE, 2, 1, limit);
+            };
+            return Ok(Some(self.collection_take(store, 2, 1, Val::num(0.0), limit)?.0));
         }
         if proto == self.intrinsics[MAP_PROTO] {
-            if !self.map_iterates_plainly(pool, value)? {
+            let Some(store) = self.plain_store(pool, value, MAP_STORE, MAP_ENTRIES, true)? else {
                 return Ok(None);
-            }
-            return self.plain_collection_iterable(pool, value, MAP_STORE, 5, 2, limit);
+            };
+            return Ok(Some(self.collection_take(store, 5, 2, Val::num(0.0), limit)?.0));
         }
         if proto == self.intrinsics[SET_ITERATOR_PROTO] || proto == self.intrinsics[MAP_ITERATOR_PROTO] {
             return self.plain_collection_iterator(pool, value, limit);
@@ -2042,24 +2063,6 @@ impl Heap {
     /// Whether `value` is an object whose prototype is intrinsic `proto`.
     fn inherits(&self, value: Val, proto: usize) -> bool {
         self.ordinary_proto(value) == Some(self.intrinsics[proto])
-    }
-
-    /// The items of a `Set` (`kind` 2, `stride` 1) or a `Map` (`kind` 5, `stride` 2)
-    /// whose iterator is the prelude's.
-    fn plain_collection_iterable(
-        &mut self,
-        pool: Pool<'_>,
-        value: Val,
-        store_kind: usize,
-        kind: u32,
-        stride: u32,
-        limit: Option<usize>,
-    ) -> Result<Option<Val>, RunError> {
-        let Some(store) = self.store_of(pool, value, store_kind)? else {
-            return Ok(None);
-        };
-        let (items, _) = self.collection_take(store, kind, stride, Val::num(0.0), limit)?;
-        Ok(Some(items))
     }
 
     /// The rest of a `Set` or `Map` iterator whose `next`, `Symbol.iterator` and chain
@@ -2354,15 +2357,11 @@ impl Heap {
     /// The store of `value` when `new Set(value)` or `new Map(value)` can copy it: an
     /// own store of the right kind, iterating as the prelude defines.
     fn copyable_store(&mut self, pool: Pool<'_>, value: Val, stride: u32) -> Result<Option<Val>, RunError> {
-        let plain = if stride == 1 {
-            self.set_iterates_plainly(pool, value)?
+        if stride == 1 {
+            self.plain_store(pool, value, SET_STORE, SET_VALUES, false)
         } else {
-            self.map_iterates_plainly(pool, value)?
-        };
-        if !plain {
-            return Ok(None);
+            self.plain_store(pool, value, MAP_STORE, MAP_ENTRIES, true)
         }
-        self.store_of(pool, value, if stride == 1 { SET_STORE } else { MAP_STORE })
     }
 
     /// `Object.fromEntries(entries)` for a plain array of pair arrays whose keys are

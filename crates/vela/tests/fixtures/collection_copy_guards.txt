@@ -1,0 +1,31 @@
+plain [[1,2,3],[["a",1],["b",2]],[1,2,3],[["a",1],["b",2]],[1,2,3],["a","b"]]
+empty, after others [[],[],[],[],[],[]]
+empty again [[],[]]
+before clear [[1,2,3],[["a",1],["b",2]],[1,2,3],[["a",1],["b",2]],[1,2,3],["a","b"]]
+after clear [[9],[],[9],[],[9],[]]
+own same [[1,2,3],[["a",1],["b",2]],[1,2,3],[["a",1],["b",2]],[1,2,3],["a","b"]]
+own other [["own"],[["own",0]],["own"],[["own",0]],["own"],["a","b"]]
+after own [[1,2,3],[["a",1],["b",2]],[1,2,3],[["a",1],["b",2]],[1,2,3],["a","b"]]
+set prototype patched [[["set","patched"]],[["a",1],["b",2]],[["set","patched"]],[["a",1],["b",2]],[["set","patched"]],["a","b"]]
+set prototype back [[1,2,3],[["a",1],["b",2]],[1,2,3],[["a",1],["b",2]],[1,2,3],["a","b"]]
+set getter
+set getter
+set getter
+set getter
+set getter [[1,2,3],[["a",1],["b",2]],[1,2,3],[["a",1],["b",2]],[1,2,3],["a","b"]]
+map prototype patched [[1,2,3],[["map","patched"]],[1,2,3],[["map","patched"]],[1,2,3],["a","b"]]
+map prototype back [[1,2,3],[["a",1],["b",2]],[1,2,3],[["a",1],["b",2]],[1,2,3],["a","b"]]
+map getter
+map getter
+map getter
+map getter [[1,2,3],[["a",1],["b",2]],[1,2,3],[["a",1],["b",2]],[1,2,3],["a","b"]]
+set next patched [[["set",1],["set",2],["set",3]],[["a",1],["b",2]],[["set",["set",1]],["set",["set",2]],["set",["set",3]]],[["a",1],["b",2]],[["set",1],["set",2],["set",3]],["a","b"]]
+set next back [[1,2,3],[["a",1],["b",2]],[1,2,3],[["a",1],["b",2]],[1,2,3],["a","b"]]
+map next patched [[1,2,3],[["map",["a",1]],["map",["b",2]]],[1,2,3],[["map",["map",["b",2]]]],[1,2,3],[["map","a"],["map","b"]]]
+map next back [[1,2,3],[["a",1],["b",2]],[1,2,3],[["a",1],["b",2]],[1,2,3],["a","b"]]
+other prototype [["moved"],[["moved",1]],["moved"],[["moved",1]],["moved"],["a","b"]]
+subclass [["mine"],[1,2],[3]]
+TypeError
+TypeError
+TypeError
+end [[1,2,3],[["a",1],["b",2]],[1,2,3],[["a",1],["b",2]],[1,2,3],["a","b"]]

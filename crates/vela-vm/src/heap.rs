@@ -1267,6 +1267,9 @@ pub(crate) struct Heap {
     /// The last structure found to have none of the slots built-in classes tell their objects
     /// by (see `object_tag`).
     untagged: u32,
+    /// For sets, then maps: the structure of the last found to iterate as the prelude
+    /// defines, and its store's slot (see `plain_store`).
+    plain_shapes: [Option<(u32, u32)>; 2],
     /// Flat match ranges reused by `Heap::replaced`.
     pub(crate) replace_matches: Vec<usize>,
     /// Reusable narrow-or-wide string builder for `replace` / `replaceAll`.
@@ -1516,6 +1519,7 @@ impl Heap {
         self.targets.clear();
         self.stepped = (NO_SHAPE, [0; 3]);
         self.untagged = NO_SHAPE;
+        self.plain_shapes = [None; 2];
         self.failed = None;
         self.proto_indices = false;
         self.key_atoms.clear();
