@@ -252,6 +252,13 @@ fn callbacks_run_in_their_async_context_as_in_node() {
     prints_as_node("async");
 }
 
+/// An addon finds the system libraries that Node has, though it is not linked with them.
+#[cfg(all(feature = "node", target_os = "macos"))]
+#[test]
+fn addons_find_the_libraries_node_is_linked_with() {
+    prints_as_node("system");
+}
+
 /// Thread-safe functions called from threads, beside thousands that wait; and property names.
 #[cfg(feature = "node")]
 #[test]

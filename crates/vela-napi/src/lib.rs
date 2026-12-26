@@ -633,6 +633,9 @@ unsafe extern "C" {
 
 /// `RTLD_LAZY`, as Node opens addons; the same value on macOS and Linux.
 const RTLD_LAZY: c_int = 1;
+/// Its names are for every library loaded later.
+#[cfg(target_os = "macos")]
+const RTLD_GLOBAL: c_int = 8;
 
 thread_local! {
     /// The module an addon registered with `napi_module_register` while it loaded.
@@ -690,7 +693,21 @@ pub fn load(cx: &mut Cx<'_>, path: &str, global: JsValue, node_library: Option<L
         return Err(coded_error(cx, ErrorKind::Error, &format!("invalid path: {path}"), "ERR_DLOPEN_FAILED"));
     };
     // SAFETY: a NUL-terminated path; what loading runs is the addon's.
-    let library = unsafe { dlopen(c_path.as_ptr(), RTLD_LAZY) };
+    let mut library = unsafe { dlopen(c_path.as_ptr(), RTLD_LAZY) };
+    // Node is linked with these, and an addon can use them without saying so. They take
+    // milliseconds to load, so only one that does not load without them has them.
+    #[cfg(target_os = "macos")]
+    if library.is_null() {
+        for framework in [
+            c"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+            c"/System/Library/Frameworks/Security.framework/Security",
+        ] {
+            // SAFETY: a library of the system's, which stays loaded.
+            unsafe { dlopen(framework.as_ptr(), RTLD_LAZY | RTLD_GLOBAL) };
+        }
+        // SAFETY: as above.
+        library = unsafe { dlopen(c_path.as_ptr(), RTLD_LAZY) };
+    }
     // What is loaded is mapped: it needs its name no more.
     drop(copy);
     if library.is_null() {
