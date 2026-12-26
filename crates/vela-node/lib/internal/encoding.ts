@@ -39,6 +39,9 @@ const {
   StringPrototypeToLowerCase,
   SymbolToStringTag,
   Uint8Array,
+  ObjectCreate,
+  Symbol,
+  TypeError,
 } = primordials;
 
 const {
@@ -384,7 +387,7 @@ class TextEncoder {
   [inspect](depth: number, opts: Record<string, unknown>): unknown {
     if (typeof depth === 'number' && depth < 0) return this;
     const ctor = getConstructorOf(this);
-    const obj: Record<string, unknown> = Object.create({
+    const obj: Record<string, unknown> = ObjectCreate({
       constructor: ctor === null ? TextEncoder : ctor,
     });
     obj.encoding = this.#encoding;
@@ -602,7 +605,7 @@ class TextDecoder {
     const constructor = getConstructorOf(this) || TextDecoder;
     // Node returns `this`, of whose symbols `inspect` then says no more than this.
     if (typeof depth === 'number' && depth < 0) return `[${constructor.name}]`;
-    const obj: Record<string, unknown> = Object.create({ constructor });
+    const obj: Record<string, unknown> = ObjectCreate({ constructor });
     obj.encoding = this.encoding;
     obj.fatal = this.fatal;
     obj.ignoreBOM = this.ignoreBOM;

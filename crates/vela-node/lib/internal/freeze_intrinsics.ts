@@ -137,6 +137,12 @@ const {
   encodeURIComponent,
   globalThis,
 } = primordials;
+// Not among Vela's primordials: kept as it was when the library loaded.
+const Math = globalThis.Math;
+// Not among Vela's primordials: kept as it was when the library loaded.
+const JSON = globalThis.JSON;
+// Not among Vela's primordials: kept as it was when the library loaded.
+const Reflect = globalThis.Reflect;
 // Not among Vela's primordials.
 const { prototype: GeneratorFunctionPrototypePrototype } = GeneratorFunctionPrototype as Function & Constructed;
 const { prototype: AsyncGeneratorFunctionPrototypePrototype } = AsyncGeneratorFunctionPrototype as Function & Constructed;

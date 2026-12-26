@@ -11,6 +11,7 @@ const {
   StringPrototypeIndexOf,
   StringPrototypeSlice,
   StringPrototypeStartsWith,
+  SyntaxError,
 } = primordials;
 
 /** A token as acorn's tokenizer gives it (`token.type.label`, `token.start`, `token.end`). */

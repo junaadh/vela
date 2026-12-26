@@ -10,6 +10,8 @@ const {
   StringPrototypeSlice,
   StringPrototypeStartsWith,
 } = primordials;
+const SymbolAsyncDispose: typeof Symbol.asyncDispose = primordials.SymbolAsyncDispose;
+const SymbolDispose: typeof Symbol.dispose = primordials.SymbolDispose;
 
 import type { VfsOptions } from 'node:internal/vfs/types';
 import type { StatsInstance as Stats } from 'node:internal/fs/utils';
@@ -298,8 +300,8 @@ class ZipFileHandle extends VirtualFileHandle {
  * deflate/inflate pass) completes.
  */
 class ZipProvider extends VirtualProvider {
-  declare [Symbol.asyncDispose]: () => Promise<void>;
-  declare [Symbol.dispose]: () => void;
+  declare [SymbolAsyncDispose]: () => Promise<void>;
+  declare [SymbolDispose]: () => void;
   #source: ZipSource;
 
   /**
@@ -654,8 +656,8 @@ class ZipProvider extends VirtualProvider {
   }
 }
 
-ZipProvider.prototype[Symbol.asyncDispose] = ZipProvider.prototype.close;
-ZipProvider.prototype[Symbol.dispose] = ZipProvider.prototype.closeSync;
+ZipProvider.prototype[SymbolAsyncDispose] = ZipProvider.prototype.close;
+ZipProvider.prototype[SymbolDispose] = ZipProvider.prototype.closeSync;
 
 export {
   ZipProvider,

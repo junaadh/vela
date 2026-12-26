@@ -19,6 +19,7 @@ const {
   StringPrototypeSplit,
   StringFromCharCode,
   TypedArrayPrototypeSlice,
+  Uint8Array,
 } = primordials;
 
 /** The record types Node asks for. */

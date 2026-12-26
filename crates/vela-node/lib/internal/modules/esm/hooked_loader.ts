@@ -48,6 +48,7 @@ const {
   StringPrototypeSplit,
   StringPrototypeStartsWith,
   encodeURIComponent,
+  Promise,
 } = primordials;
 const { importFrom, importJob, isModuleLinked, moduleJob, setImportHooks } = internalBinding('contextify');
 const { decorateErrorStack } = internalBinding('util');

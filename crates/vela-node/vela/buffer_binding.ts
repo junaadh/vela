@@ -16,6 +16,11 @@ const {
   ObjectAssign,
   TypedArrayPrototypeFill,
   Uint8Array,
+  ArrayBuffer,
+  Error,
+  Number,
+  RangeError,
+  TypeError,
 } = primordials;
 
 /** An error as Node's C++ makes one (src/node_errors.h): its class, with `code` set. */

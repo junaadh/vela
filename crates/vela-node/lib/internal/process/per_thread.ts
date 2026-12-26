@@ -6,6 +6,7 @@
 const {
   BigInt,
   NumberMAX_SAFE_INTEGER,
+  ErrorCaptureStackTrace,
 } = primordials;
 
 import { codes, ErrnoException } from 'node:internal/errors';
@@ -199,7 +200,7 @@ function velaReallyExit(code: number | string): never {
 function traceExit(code: number): void {
   const { isMainThread, threadId } = require('node:worker_threads') as typeof import('node:worker_threads');
   const trace: { stack?: string } = {};
-  Error.captureStackTrace(trace, velaReallyExit);
+  ErrorCaptureStackTrace(trace, velaReallyExit);
   const stack = trace.stack!;
   const frames = stack.indexOf('\n');
   process._rawDebug('%s', `(node:${process.pid}${isMainThread ? '' : `, thread:${threadId}`}) WARNING: Exited the environment with code ${code}` +

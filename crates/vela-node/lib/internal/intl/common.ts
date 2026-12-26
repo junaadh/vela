@@ -20,7 +20,9 @@ const {
   SymbolToStringTag,
   TypeError,
   RangeError,
+  Boolean,
 } = primordials;
+const SymbolToPrimitive: typeof Symbol.toPrimitive = primordials.SymbolToPrimitive;
 
 const { getConstructorName } = internalBinding('util');
 
@@ -86,7 +88,7 @@ export function toNumberOption(value: unknown): number {
 }
 
 export function toPrimitive(value: object, hintNumber: boolean): unknown {
-  const exotic = ReflectGet(value, Symbol.toPrimitive);
+  const exotic = ReflectGet(value, SymbolToPrimitive);
   if (exotic !== undefined && exotic !== null) {
     if (typeof exotic !== 'function') throw new TypeError('Cannot convert object to primitive value');
     const result = FunctionPrototypeCall(exotic as (this: unknown, hint: string) => unknown, value, hintNumber ? 'number' : 'default');

@@ -21,6 +21,8 @@ const {
   StringPrototypeCharCodeAt,
   TypeError,
 } = primordials;
+// Not among Vela's primordials: kept as it was when the library loaded.
+const Proxy = globalThis.Proxy;
 
 /** The most a store holds: bytes of its keys and values as UTF-16. */
 const kQuota = 10 * 1024 * 1024;

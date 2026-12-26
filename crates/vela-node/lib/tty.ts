@@ -9,6 +9,7 @@ import { codes } from 'node:internal/errors';
 const {
   NumberIsInteger,
   ObjectDefineProperty,
+  Boolean,
 } = primordials;
 
 const { ERR_INVALID_FD, ERR_TTY_INIT_FAILED } = codes;

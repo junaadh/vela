@@ -37,6 +37,7 @@ const {
   Int32Array,
   ReflectApply,
   TypedArrayPrototypeSlice,
+  Number,
 } = primordials;
 
 const { runJobs } = internalBinding('vela_loop');

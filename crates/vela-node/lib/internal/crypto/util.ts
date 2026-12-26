@@ -23,6 +23,9 @@ const {
   TypedArrayPrototypeGetLength,
   TypedArrayPrototypeSet,
   Uint8Array,
+  Error,
+  Symbol,
+  TypeError,
 } = primordials;
 
 const {

@@ -45,6 +45,7 @@ const {
   Symbol,
   SymbolFor,
   TypedArrayPrototypeSet,
+  Boolean,
 } = primordials;
 // A unique symbol keeps its type only in a binding that declares it.
 const SymbolAsyncDispose: typeof globalThis.Symbol.asyncDispose = primordials.SymbolAsyncDispose;

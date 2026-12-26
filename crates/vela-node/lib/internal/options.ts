@@ -8,6 +8,7 @@ const {
   SafeMap,
   StringPrototypeSlice,
   StringPrototypeStartsWith,
+  Number,
 } = primordials;
 
 /** An option's value: a flag, a number, a string, or a list (`--import`, ...). */

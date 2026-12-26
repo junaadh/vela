@@ -47,6 +47,8 @@ const {
   StringPrototypeIndexOf,
   StringPrototypeSlice,
   SymbolDispose,
+  BigInt,
+  Error,
 } = primordials;
 
 import type { VfsOptions } from 'node:internal/vfs/types';

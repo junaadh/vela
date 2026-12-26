@@ -13,6 +13,8 @@ const {
   StringPrototypeSplit,
   StringPrototypeStartsWith,
   StringPrototypeTrim,
+  RegExp,
+  Symbol,
 } = primordials;
 
 const kSetNoDelay: unique symbol = Symbol('kSetNoDelay') as typeof kSetNoDelay;

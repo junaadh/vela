@@ -43,6 +43,7 @@ const {
   TypeError,
   TypedArrayPrototypeSet,
   Uint8Array,
+  Error,
 } = primordials;
 
 const { setCompleted } = internalBinding('vela_loop');

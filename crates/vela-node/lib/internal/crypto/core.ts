@@ -68,6 +68,7 @@ const {
   TypedArrayPrototypeGetLength,
   TypedArrayPrototypeGetSymbolToStringTag,
   Uint8Array,
+  String,
 } = primordials;
 
 const {

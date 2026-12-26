@@ -35,6 +35,7 @@ const {
   ObjectAssign,
   ObjectKeys,
   ObjectSetPrototypeOf,
+  Uint8Array,
 } = primordials;
 
 const {

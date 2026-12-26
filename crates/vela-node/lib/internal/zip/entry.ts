@@ -74,6 +74,10 @@ const {
   NumberMAX_SAFE_INTEGER,
   StringPrototypeEndsWith,
 } = primordials;
+const SymbolAsyncDispose: typeof Symbol.asyncDispose = primordials.SymbolAsyncDispose;
+const SymbolAsyncIterator: typeof Symbol.asyncIterator = primordials.SymbolAsyncIterator;
+const SymbolDispose: typeof Symbol.dispose = primordials.SymbolDispose;
+const SymbolIterator: typeof Symbol.iterator = primordials.SymbolIterator;
 
 const {
     ERR_INVALID_ARG_TYPE,
@@ -649,7 +653,7 @@ class ZipEntry {
   // Synchronous serialization: emit the local file header (sec. 4.3.7)
   // followed by the raw (already-compressed) content bytes. Streaming
   // (source-backed) entries cannot be serialized this way.
-  *[Symbol.iterator]() {
+  *[SymbolIterator]() {
     if (this.#source) {
       throw new ERR_INVALID_STATE('a streaming entry cannot be serialized synchronously');
     }
@@ -666,7 +670,7 @@ class ZipEntry {
   // source once, computing CRC-32 and sizes on the fly and emitting a Zip64
   // data descriptor after the content (sec. 4.3.9); otherwise defer to the
   // buffered/file-backed paths.
-  async *[Symbol.asyncIterator]() {
+  async *[SymbolAsyncIterator]() {
     const source = this.#source;
     if (!source) {
       if (this.#fd !== null) {
@@ -674,7 +678,7 @@ class ZipEntry {
         yield* this.#rawChunks();
         return;
       }
-      yield* this[Symbol.iterator]!();
+      yield* this[SymbolIterator]!();
       return;
     }
     if (this.#serialized) {
@@ -727,16 +731,16 @@ class ZipEntry {
     this.#serialized = true;
     return source;
   }
-  [Symbol.dispose]() {
+  [SymbolDispose]() {
     const source = this.#releaseSource();
     if (source === null) return;
     if (typeof source.destroy === 'function') source.destroy();
     else if (typeof source.return === 'function') source.return();
   }
-  async [Symbol.asyncDispose]() {
+  async [SymbolAsyncDispose]() {
     const source = this.#releaseSource();
     if (source === null) return;
-    if (typeof source[Symbol.asyncDispose] === 'function') await source[Symbol.asyncDispose]!();
+    if (typeof source[SymbolAsyncDispose] === 'function') await source[SymbolAsyncDispose]!();
     else if (typeof source.destroy === 'function') source.destroy();
     else if (typeof source.return === 'function') await source.return();
   }

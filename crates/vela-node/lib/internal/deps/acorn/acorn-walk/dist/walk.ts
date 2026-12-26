@@ -1,6 +1,8 @@
 // Node.js v26.12.1 deps/acorn/acorn-walk/dist/walk.js, vendored for the REPL.
 // @ts-nocheck
 
+const { Error, ObjectCreate } = primordials;
+
 const walkExports: Record<string, unknown> = {};
 (function (exports) { 'use strict';
 
@@ -178,7 +180,7 @@ const walkExports: Record<string, unknown> = {};
   // Used to create a custom walker. Will fill in all missing node
   // type properties with the defaults.
   function make(funcs, baseVisitor) {
-    var visitor = Object.create(baseVisitor || base);
+    var visitor = ObjectCreate(baseVisitor || base);
     for (var type in funcs) { visitor[type] = funcs[type]; }
     return visitor
   }

@@ -16,6 +16,7 @@ const {
   StringPrototypeRepeat,
   StringPrototypeReplace,
   StringPrototypeStartsWith,
+  ReferenceError,
 } = primordials;
 
 const CJSGlobalLike = [

@@ -33,7 +33,7 @@ import {
 } from 'node:internal/crypto/webcrypto_util';
 import type { HashName, JsonWebKey } from 'node:internal/crypto/webcrypto_util';
 
-const { JSONParse, TypedArrayPrototypeGetBuffer, Uint8Array } = primordials;
+const { JSONParse, TypedArrayPrototypeGetBuffer, Uint8Array, BigInt, Number } = primordials;
 
 export type Pair = { publicKey: CryptoKey; privateKey: CryptoKey };
 

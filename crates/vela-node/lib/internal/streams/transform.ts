@@ -33,6 +33,7 @@ const {
   ObjectSetPrototypeOf,
   ReflectGet,
   Symbol,
+  Boolean,
 } = primordials;
 
 import { codes } from 'node:internal/errors';

@@ -20,6 +20,7 @@ const {
   SafeSet,
   StringPrototypeRepeat,
   StringPrototypeReplaceAll,
+  Boolean,
 } = primordials;
 
 const kDefaultIndent = '    ';

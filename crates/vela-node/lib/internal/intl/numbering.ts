@@ -5,6 +5,7 @@ import { char, localeKeyword } from 'node:internal/intl/common';
 const {
   ArrayPrototypePush,
   StringFromCodePoint,
+  Number,
 } = primordials;
 
 // The code point of each system's zero; the other digits follow it.

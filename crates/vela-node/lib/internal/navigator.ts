@@ -3,6 +3,8 @@
 // `process.arch` / `process.platform` / `process.version` here would run a test's
 // replacement getters the first time `navigator` is touched.
 
+const { ObjectDefineProperties, ObjectFreeze, Symbol } = primordials;
+
 import { getAvailableParallelism } from 'vela:node/os';
 import { arch as hostArch, platform as hostPlatform } from 'vela:node/process';
 import { codes } from 'node:internal/errors';
@@ -72,7 +74,7 @@ class Navigator {
   }
 
   get languages(): readonly string[] {
-    this.#languages ??= Object.freeze([this.language]);
+    this.#languages ??= ObjectFreeze([this.language]);
     return this.#languages;
   }
 
@@ -88,7 +90,7 @@ class Navigator {
   }
 }
 
-Object.defineProperties(Navigator.prototype, {
+ObjectDefineProperties(Navigator.prototype, {
   hardwareConcurrency: kEnumerableProperty,
   language: kEnumerableProperty,
   languages: kEnumerableProperty,

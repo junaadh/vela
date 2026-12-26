@@ -1,5 +1,7 @@
 // Ported from Node.js v26.12.1, lib/internal/fs/cp/cp-sync.js (MIT: see crates/vela-node/LICENSE).
 
+const { Boolean } = primordials;
+
 import fsBinding from 'vela:node/fs_binding';
 import assert from 'node:internal/assert';
 import { isSrcSubdir, type CpOptions, type FileStats } from 'node:internal/fs/cp/cp';

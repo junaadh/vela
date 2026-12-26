@@ -35,7 +35,9 @@ const {
   FunctionPrototypeCall,
   ObjectDefineProperty,
   SymbolAsyncDispose,
+  Symbol,
 } = primordials;
+const SymbolDispose: typeof Symbol.dispose = primordials.SymbolDispose;
 
 const {
   ERR_BUFFER_OUT_OF_BOUNDS,
@@ -287,7 +289,7 @@ class Socket extends EventEmitter {
         onAborted();
       } else {
         const disposable = addAbortListener(signal, onAborted);
-        this.once('close', disposable[Symbol.dispose]);
+        this.once('close', disposable[SymbolDispose]);
       }
     }
     if (udpSocketChannel.hasSubscribers) {

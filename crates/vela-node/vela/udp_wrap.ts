@@ -43,6 +43,9 @@ import { refusal, type Refusal } from 'vela:node/refusal';
 const {
   ArrayPrototypePush,
   ArrayPrototypeShift,
+  Number,
+  String,
+  Uint8Array,
 } = primordials;
 
 const { owner_symbol } = symbols;

@@ -37,6 +37,9 @@ const {
   StringPrototypeSlice,
   StringPrototypeStartsWith,
   Uint8Array,
+  ArrayBuffer,
+  ArrayBufferIsView,
+  ArrayPrototype,
 } = primordials;
 const { ERR_ILLEGAL_CONSTRUCTOR, ERR_INVALID_ARG_TYPE, ERR_INVALID_ARG_VALUE, ERR_INVALID_THIS } = codes;
 
@@ -403,7 +406,7 @@ function importKeyImpl(receiver: unknown, args: ArrayLike<unknown>): CryptoKey {
   const prefix = prepare(receiver, 'importKey', args.length, 5);
   const format = toKeyFormat(args[0], argument(prefix, 0)) as string;
   const given = args[1];
-  const isBytes = ArrayBuffer.isView(given) || given instanceof ArrayBuffer;
+  const isBytes = ArrayBufferIsView(given) || given instanceof ArrayBuffer;
   const keyData = isBytes
     ? toBufferSource(given, argument(prefix, 1))
     : toJsonWebKey(given, argument(prefix, 1)) as JsonWebKey;
@@ -445,7 +448,7 @@ function detach(value: unknown): void {
   if (value === null || typeof value !== 'object') return;
   ObjectSetPrototypeOf(value, null);
   if (ArrayIsArray(value)) {
-    ObjectSetPrototypeOf(value, Array.prototype);
+    ObjectSetPrototypeOf(value, ArrayPrototype);
     for (let i = 0; i < value.length; i++) detach(value[i]);
     return;
   }

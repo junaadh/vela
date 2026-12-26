@@ -3684,3 +3684,10 @@ fn trace_env_names_each_access() {
         "[--trace-env] enumerate environment variables",
     ], "{said}");
 }
+
+/// A program that replaced `String`, `Object.keys` and the like still has `require`,
+/// `process.env`, `console` and the rest. The expected output is Node's.
+#[test]
+fn replaced_built_ins_leave_the_library_working() {
+    file_agrees("replaced_globals.cjs", include_str!("fixtures/replaced_globals.txt"));
+}

@@ -57,7 +57,15 @@ const {
   SymbolIterator,
   SymbolToStringTag,
   Uint8Array,
+  ArrayBufferIsView,
+  Error,
+  Promise,
+  PromiseResolve,
+  RangeError,
+  TypeError,
+  decodeURIComponent,
 } = primordials;
+const SymbolAsyncIterator: typeof Symbol.asyncIterator = primordials.SymbolAsyncIterator;
 const { ERR_INVALID_THIS } = codes;
 
 interface InspectOptions {
@@ -628,7 +636,7 @@ class Body {
   read(): Promise<Uint8Array> {
     if (this.#stream === null) {
       this.#used = true;
-      return Promise.resolve(new Uint8Array(this.source!));
+      return PromiseResolve(new Uint8Array(this.source!));
     }
     return readAll(this.#stream);
   }
@@ -720,7 +728,7 @@ function extractBody(value: unknown, keepalive: boolean): Extracted {
   if (isBlob(value)) {
     return { body: new Body(new Uint8Array(blobBytes(value))), type: value.type || null };
   }
-  if (ArrayBuffer.isView(value)) {
+  if (ArrayBufferIsView(value)) {
     return { body: new Body(new Uint8Array(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength))), type: null };
   }
   if (isAnyArrayBuffer(value)) {
@@ -733,7 +741,7 @@ function extractBody(value: unknown, keepalive: boolean): Extracted {
   if (value instanceof URLSearchParams) {
     return { body: new Body(encodeUtf8(String(value))), type: 'application/x-www-form-urlencoded;charset=UTF-8' };
   }
-  if (typeof value === 'object' && value !== null && Symbol.asyncIterator in value) {
+  if (typeof value === 'object' && value !== null && SymbolAsyncIterator in value) {
     if (keepalive) throw new TypeError('keepalive');
     const chunks = ReadableStream.from(value as AsyncIterable<unknown>);
     const stream = chunks.pipeThrough(new TransformStream({
@@ -894,7 +902,7 @@ interface BodyOwner {
 // The bytes, which uses the body up. A null body is empty and stays unused.
 function consume(owner: BodyOwner): Promise<Uint8Array> {
   const { body } = owner;
-  if (body === null) return Promise.resolve(new Uint8Array(0));
+  if (body === null) return PromiseResolve(new Uint8Array(0));
   if (body.unusable) return PromiseReject(new TypeError('Body is unusable: Body has already been read'));
   return body.read();
 }

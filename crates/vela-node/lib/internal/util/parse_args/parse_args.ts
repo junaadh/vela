@@ -1,5 +1,7 @@
 // Node's `util.parseArgs` implementation for Vela.
 
+const { ArrayIsArray, Map, ObjectCreate, ObjectKeys, ObjectPrototype, TypeError } = primordials;
+
 interface ParseArgsOptionConfig {
   type: 'string' | 'boolean';
   multiple?: boolean;
@@ -51,7 +53,7 @@ export function parseArgs(config: ParseArgsConfig = {}): {
   const allowNegative = config.allowNegative ?? false;
 
   const shortToLong = new Map<string, string>();
-  const optKeys = Object.keys(options);
+  const optKeys = ObjectKeys(options);
   for (let i = 0; i < optKeys.length; i++) {
     const longName = optKeys[i];
     const cfg = options[longName];
@@ -60,7 +62,7 @@ export function parseArgs(config: ParseArgsConfig = {}): {
     }
   }
 
-  const values: Record<string, unknown> = Object.create(null);
+  const values: Record<string, unknown> = ObjectCreate(null);
   const positionals: string[] = [];
   const tokens: Token[] = [];
 
@@ -68,7 +70,7 @@ export function parseArgs(config: ParseArgsConfig = {}): {
     const cfg = options[name];
     if (cfg?.multiple) {
       let arr = values[name] as unknown[] | undefined;
-      if (!Array.isArray(arr)) {
+      if (!ArrayIsArray(arr)) {
         arr = [];
         values[name] = arr;
       }
@@ -101,7 +103,7 @@ export function parseArgs(config: ParseArgsConfig = {}): {
       const hasInline = eq >= 0;
       const inlineVal = hasInline ? arg.slice(eq + 1) : undefined;
       let negated = false;
-      if (allowNegative && name.startsWith('no-') && !Object.prototype.hasOwnProperty.call(options, name)) {
+      if (allowNegative && name.startsWith('no-') && !ObjectPrototype.hasOwnProperty.call(options, name)) {
         const base = name.slice(3);
         if (options[base]?.type === 'boolean') {
           name = base;

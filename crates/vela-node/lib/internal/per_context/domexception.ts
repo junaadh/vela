@@ -19,6 +19,7 @@ const {
   Symbol,
   SymbolToStringTag,
   TypeError,
+  Number,
 } = primordials;
 
 export const messaging_clone_symbol: unique symbol = Symbol('messaging_clone_symbol') as typeof messaging_clone_symbol;

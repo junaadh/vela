@@ -12,6 +12,9 @@ import { checkRead } from 'vela:node/permission';
 const {
   ArrayPrototypePush,
   SafeSet,
+  BigInt64Array,
+  Boolean,
+  Float64Array,
 } = primordials;
 
 export type FSEventCallback = (status: number, eventType: string, filename: string | Buffer | null) => void;

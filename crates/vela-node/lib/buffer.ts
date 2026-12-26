@@ -135,6 +135,7 @@ const {
   TypedArrayPrototypeSet,
   TypedArrayPrototypeSubarray,
   Uint8Array,
+  Boolean,
 } = primordials;
 // Read on its own, with its type: destructuring widens a unique symbol to `symbol`.
 const SymbolToPrimitive: typeof Symbol.toPrimitive = primordials.SymbolToPrimitive;

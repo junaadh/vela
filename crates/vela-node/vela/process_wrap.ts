@@ -15,7 +15,7 @@ import { LibuvStreamWrap } from 'vela:node/stream_wrap';
 import { signals as osSignals } from 'vela:node/os';
 import { close, kill, setRef, spawn, spawnSync as hostSpawnSync } from 'vela:node/processes';
 
-const { ArrayPrototypePush, ReflectApply, String } = primordials;
+const { ArrayPrototypePush, ReflectApply, String, Uint8Array } = primordials;
 
 const { owner_symbol } = symbols;
 

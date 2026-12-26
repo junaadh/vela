@@ -28,6 +28,8 @@ const {
   SymbolIterator,
   SymbolToStringTag,
   Uint8Array,
+  ObjectGetOwnPropertyDescriptor,
+  PromiseReject,
 } = primordials;
 
 const {
@@ -270,7 +272,7 @@ export class Blob {
       copy.set(data);
       return PromiseResolve(copy.buffer);
     } catch (error) {
-      return Promise.reject(error);
+      return PromiseReject(error);
     }
   }
 
@@ -282,7 +284,7 @@ export class Blob {
       copy.set(data);
       return PromiseResolve(copy);
     } catch (error) {
-      return Promise.reject(error);
+      return PromiseReject(error);
     }
   }
 
@@ -291,7 +293,7 @@ export class Blob {
       requireBlob(this);
       return PromiseResolve(new TextDecoder().decode(blobBytes(this)));
     } catch (error) {
-      return Promise.reject(error);
+      return PromiseReject(error);
     }
   }
 
@@ -427,10 +429,10 @@ ObjectDefineProperty(File.prototype, SymbolToStringTag, {
   configurable: true,
 });
 for (const name of ['name', 'lastModified']) {
-  const desc = Object.getOwnPropertyDescriptor(File.prototype, name);
+  const desc = ObjectGetOwnPropertyDescriptor(File.prototype, name);
   if (desc !== undefined) {
     desc.enumerable = true;
-    Object.defineProperty(File.prototype, name, desc);
+    ObjectDefineProperty(File.prototype, name, desc);
   }
 }
 

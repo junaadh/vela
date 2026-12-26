@@ -19,6 +19,8 @@ const {
   StringPrototypeSplit,
   StringPrototypeToLowerCase,
   Symbol,
+  JSONParse,
+  Number,
 } = primordials;
 
 const {
@@ -214,7 +216,7 @@ export class BlockList {
   }
 
   fromJSON(data: string | string[]): void {
-    const arr = typeof data === 'string' ? JSON.parse(data) as unknown : data;
+    const arr = typeof data === 'string' ? JSONParse(data) as unknown : data;
     if (!ArrayIsArray(arr)) {
       throw new ERR_INVALID_ARG_TYPE('data', ['Array', 'string'], data);
     }

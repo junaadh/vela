@@ -89,6 +89,8 @@ const {
   StringPrototypeTrim,
   Symbol,
   SymbolDispose,
+  Boolean,
+  ObjectCreate,
 } = primordials;
 
 const { kGenericUserError } = exitCodes;
@@ -410,7 +412,7 @@ class TestContext {
     if (this.#assert === undefined) {
       const test = this.#test;
       const map = lazyAssertObject(test.root.harness!);
-      const assertProxy: Record<string, (...args: unknown[]) => unknown> = Object.create(null);
+      const assertProxy: Record<string, (...args: unknown[]) => unknown> = ObjectCreate(null);
 
       this.#assert = assertProxy;
       map.forEach((method, name) => {

@@ -26,6 +26,7 @@ const {
   StringPrototypeToLowerCase,
   StringPrototypeToWellFormed,
   SymbolToStringTag,
+  TypeError,
 } = primordials;
 
 type ComponentName = 'protocol' | 'username' | 'password' | 'hostname' | 'port' | 'pathname' | 'search' | 'hash';

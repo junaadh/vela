@@ -71,7 +71,12 @@ const {
   PromisePrototypeThen,
   PromiseResolve,
   SymbolToStringTag,
+  Number,
 } = primordials;
+const SymbolAsyncDispose: typeof Symbol.asyncDispose = primordials.SymbolAsyncDispose;
+const SymbolAsyncIterator: typeof Symbol.asyncIterator = primordials.SymbolAsyncIterator;
+const SymbolDispose: typeof Symbol.dispose = primordials.SymbolDispose;
+const SymbolIterator: typeof Symbol.iterator = primordials.SymbolIterator;
 
 const {
     ERR_INVALID_ARG_TYPE,
@@ -669,11 +674,11 @@ class ZipFile {
     for (const name of this.keys()) yield [name, this.getSync(name)];
   }
   // Async iteration yields each resolved ZipEntry (awaiting the lazy handles).
-  async *[Symbol.asyncIterator]() {
+  async *[SymbolAsyncIterator]() {
     for (const promise of this.values()) yield await promise;
   }
   get size() { this.#assertOpen(); return MapPrototypeGetSize(this.#entries); }
-  [Symbol.iterator]() { return this.entries(); }
+  [SymbolIterator]() { return this.entries(); }
   get [SymbolToStringTag]() { return 'ZipFile'; }
   forEach(callback: (entry: ZipEntry, name: string, zip: ZipFile) => void, thisArg?: unknown) {
     validateFunction(callback, 'callback');
@@ -736,10 +741,10 @@ class ZipFile {
     MapPrototypeClear(this.#entries);
     fs.closeSync(this.#handle.fd);
   }
-  async [Symbol.asyncDispose]() {
+  async [SymbolAsyncDispose]() {
     await this.close();
   }
-  [Symbol.dispose]() {
+  [SymbolDispose]() {
     this.closeSync();
   }
   /**

@@ -2,6 +2,24 @@
 // The source is acorn's generated build. Type checking is off for this file.
 // @ts-nocheck
 
+const {
+  ArrayIsArray,
+  BigInt,
+  Error,
+  MathMin,
+  Object,
+  ObjectCreate,
+  ObjectDefineProperties,
+  ObjectKeys,
+  ObjectPrototype,
+  RegExp,
+  String,
+  StringFromCharCode,
+  Symbol,
+  SyntaxError,
+} = primordials;
+const SymbolIterator: typeof Symbol.iterator = primordials.SymbolIterator;
+
 const acornExports: Record<string, unknown> = {};
 (function (exports) { 'use strict';
 
@@ -70,7 +88,7 @@ const acornExports: Record<string, unknown> = {};
     if (code < 91) { return true }
     if (code < 97) { return code === 95 }
     if (code < 123) { return true }
-    if (code <= 0xffff) { return code >= 0xaa && nonASCIIidentifierStart.test(String.fromCharCode(code)) }
+    if (code <= 0xffff) { return code >= 0xaa && nonASCIIidentifierStart.test(StringFromCharCode(code)) }
     if (astral === false) { return false }
     return isInAstralSet(code, astralIdentifierStartCodes)
   }
@@ -84,7 +102,7 @@ const acornExports: Record<string, unknown> = {};
     if (code < 91) { return true }
     if (code < 97) { return code === 95 }
     if (code < 123) { return true }
-    if (code <= 0xffff) { return code >= 0xaa && nonASCIIidentifier.test(String.fromCharCode(code)) }
+    if (code <= 0xffff) { return code >= 0xaa && nonASCIIidentifier.test(StringFromCharCode(code)) }
     if (astral === false) { return false }
     return isInAstralSet(code, astralIdentifierStartCodes) || isInAstralSet(code, astralIdentifierCodes)
   }
@@ -268,7 +286,7 @@ const acornExports: Record<string, unknown> = {};
 
   var skipWhiteSpace = /(?:\s|\/\/.*|\/\*[^]*?\*\/)*/g;
 
-  var ref = Object.prototype;
+  var ref = ObjectPrototype;
   var hasOwnProperty = ref.hasOwnProperty;
   var toString = ref.toString;
 
@@ -276,11 +294,11 @@ const acornExports: Record<string, unknown> = {};
     hasOwnProperty.call(obj, propName)
   ); });
 
-  var isArray = Array.isArray || (function (obj) { return (
+  var isArray = ArrayIsArray || (function (obj) { return (
     toString.call(obj) === "[object Array]"
   ); });
 
-  var regexpCache = Object.create(null);
+  var regexpCache = ObjectCreate(null);
 
   function wordsRegexp(words) {
     return regexpCache[words] || (regexpCache[words] = new RegExp("^(?:" + words.replace(/ /g, "|") + ")$"))
@@ -288,9 +306,9 @@ const acornExports: Record<string, unknown> = {};
 
   function codePointToString(code) {
     // UTF-16 Decoding
-    if (code <= 0xFFFF) { return String.fromCharCode(code) }
+    if (code <= 0xFFFF) { return StringFromCharCode(code) }
     code -= 0x10000;
-    return String.fromCharCode((code >> 10) + 0xD800, (code & 1023) + 0xDC00)
+    return StringFromCharCode((code >> 10) + 0xD800, (code & 1023) + 0xDC00)
   }
 
   var loneSurrogate = /(?:[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF])/;
@@ -592,7 +610,7 @@ const acornExports: Record<string, unknown> = {};
     // Labels in scope.
     this.labels = [];
     // Thus-far undefined exports.
-    this.undefinedExports = Object.create(null);
+    this.undefinedExports = ObjectCreate(null);
 
     // If enabled, skip leading hashbang line.
     if (this.pos === 0 && options.allowHashBang && this.input.slice(0, 2) === "#!")
@@ -703,7 +721,7 @@ const acornExports: Record<string, unknown> = {};
     return new this(options, input)
   };
 
-  Object.defineProperties( Parser.prototype, prototypeAccessors );
+  ObjectDefineProperties( Parser.prototype, prototypeAccessors );
 
   var pp$9 = Parser.prototype;
 
@@ -741,7 +759,7 @@ const acornExports: Record<string, unknown> = {};
   // Scan for `in` or `instanceof` at the given position, knowing that
   // there's an `i` there.
   function keywordOpAt(parser, pos) {
-    var end = pos + 1, stop = Math.min(parser.input.length, pos + 11);
+    var end = pos + 1, stop = MathMin(parser.input.length, pos + 11);
     while (end < stop) {
       var ch = parser.fullCharCodeAt(end);
       if (!isIdentifierChar(ch, true)) { break }
@@ -891,14 +909,14 @@ const acornExports: Record<string, unknown> = {};
   // to its body instead of creating a new node.
 
   pp$8.parseTopLevel = function(node) {
-    var exports$1 = Object.create(null);
+    var exports$1 = ObjectCreate(null);
     if (!node.body) { node.body = []; }
     while (this.type !== types$1.eof) {
       var stmt = this.parseStatement(null, true, exports$1);
       node.body.push(stmt);
     }
     if (this.inModule)
-      { for (var i = 0, list = Object.keys(this.undefinedExports); i < list.length; i += 1)
+      { for (var i = 0, list = ObjectKeys(this.undefinedExports); i < list.length; i += 1)
         {
           var name = list[i];
 
@@ -1773,7 +1791,7 @@ const acornExports: Record<string, unknown> = {};
   };
 
   pp$8.enterClassBody = function() {
-    var element = {declared: Object.create(null), used: []};
+    var element = {declared: ObjectCreate(null), used: []};
     this.privateNameStack.push(element);
     return element.declared
   };
@@ -3676,7 +3694,7 @@ const acornExports: Record<string, unknown> = {};
   // or "arguments" and duplicate parameters.
 
   pp$5.checkParams = function(node, allowDuplicates) {
-    var nameHash = Object.create(null);
+    var nameHash = ObjectCreate(null);
     for (var i = 0, list = node.params; i < list.length; i += 1)
       {
       var param = list[i];
@@ -4117,7 +4135,7 @@ const acornExports: Record<string, unknown> = {};
     this.lastAssertionIsQuantifiable = false;
     this.numCapturingParens = 0;
     this.maxBackReference = 0;
-    this.groupNames = Object.create(null);
+    this.groupNames = ObjectCreate(null);
     this.backReferenceNames = [];
     this.branchID = null;
   };
@@ -4284,7 +4302,7 @@ const acornExports: Record<string, unknown> = {};
     state.lastAssertionIsQuantifiable = false;
     state.numCapturingParens = 0;
     state.maxBackReference = 0;
-    state.groupNames = Object.create(null);
+    state.groupNames = ObjectCreate(null);
     state.backReferenceNames.length = 0;
     state.branchID = null;
 
@@ -5517,7 +5535,7 @@ const acornExports: Record<string, unknown> = {};
 
   // If we're in an ES6 environment, make parsers iterable
   if (typeof Symbol !== "undefined")
-    { pp[Symbol.iterator] = function() {
+    { pp[SymbolIterator] = function() {
       var this$1$1 = this;
 
       return {
@@ -5631,7 +5649,7 @@ const acornExports: Record<string, unknown> = {};
         }
         break
       default:
-        if (ch > 8 && ch < 14 || ch >= 5760 && nonASCIIwhitespace.test(String.fromCharCode(ch))) {
+        if (ch > 8 && ch < 14 || ch >= 5760 && nonASCIIwhitespace.test(StringFromCharCode(ch))) {
           ++this.pos;
         } else {
           break loop
@@ -6122,7 +6140,7 @@ const acornExports: Record<string, unknown> = {};
           out += "\n";
           break
         default:
-          out += String.fromCharCode(ch);
+          out += StringFromCharCode(ch);
           break
         }
         if (this.options.locations) {
@@ -6170,7 +6188,7 @@ const acornExports: Record<string, unknown> = {};
     switch (ch) {
     case 110: return "\n" // 'n' -> '\n'
     case 114: return "\r" // 'r' -> '\r'
-    case 120: return String.fromCharCode(this.readHexChar(2)) // 'x'
+    case 120: return StringFromCharCode(this.readHexChar(2)) // 'x'
     case 117: return codePointToString(this.readCodePoint()) // 'u'
     case 116: return "\t" // 't' -> '\t'
     case 98: return "\b" // 'b' -> '\b'
@@ -6214,7 +6232,7 @@ const acornExports: Record<string, unknown> = {};
               : "Octal literal in strict mode"
           );
         }
-        return String.fromCharCode(octal)
+        return StringFromCharCode(octal)
       }
       if (isNewLine(ch)) {
         // Unicode new line characters after \ get removed from output in both
@@ -6222,7 +6240,7 @@ const acornExports: Record<string, unknown> = {};
         if (this.options.locations) { this.lineStart = this.pos; ++this.curLine; }
         return ""
       }
-      return String.fromCharCode(ch)
+      return StringFromCharCode(ch)
     }
   };
 

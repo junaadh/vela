@@ -12,6 +12,7 @@ const {
   ArrayPrototypeSlice,
   ArrayPrototypeSplice,
   StringPrototypeStartsWith,
+  Number,
 } = primordials;
 
 const INTERNAL = '__VELA_';

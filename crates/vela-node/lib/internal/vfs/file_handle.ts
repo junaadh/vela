@@ -6,6 +6,8 @@ const {
   MathMin,
   Number,
 } = primordials;
+const SymbolAsyncDispose: typeof Symbol.asyncDispose = primordials.SymbolAsyncDispose;
+const SymbolDispose: typeof Symbol.dispose = primordials.SymbolDispose;
 
 import type { Access } from 'node:internal/vfs/types';
 
@@ -93,8 +95,8 @@ function isCurrentPosition(position: number | null) {
  * Provides the interface that file handles must implement.
  */
 class VirtualFileHandle {
-  declare [Symbol.asyncDispose]: () => Promise<void>;
-  declare [Symbol.dispose]: () => void;
+  declare [SymbolAsyncDispose]: () => Promise<void>;
+  declare [SymbolDispose]: () => void;
   declare [kPath]: string;
   declare [kFlags]: string;
   declare [kMode]: number;
@@ -434,8 +436,8 @@ class VirtualFileHandle {
   }
 }
 
-VirtualFileHandle.prototype[Symbol.asyncDispose] = VirtualFileHandle.prototype.close;
-VirtualFileHandle.prototype[Symbol.dispose] = VirtualFileHandle.prototype.closeSync;
+VirtualFileHandle.prototype[SymbolAsyncDispose] = VirtualFileHandle.prototype.close;
+VirtualFileHandle.prototype[SymbolDispose] = VirtualFileHandle.prototype.closeSync;
 
 /**
  * A file handle for in-memory file content.

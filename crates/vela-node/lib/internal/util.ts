@@ -46,6 +46,7 @@ const {
   ObjectPrototypeHasOwnProperty,
   SymbolToStringTag,
   SafeWeakSet,
+  Boolean,
 } = primordials;
 
 // Proxies that stand for exotic objects of Node's own (`Storage`): `inspect` and

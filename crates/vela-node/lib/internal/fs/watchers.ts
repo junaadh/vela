@@ -31,6 +31,8 @@ const {
   PromiseWithResolvers,
   RegExpPrototypeExec,
   Symbol,
+  BigInt64Array,
+  String,
 } = primordials;
 
 const {

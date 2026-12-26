@@ -1,0 +1,39 @@
+require new
+require cached
+require json
+require builtin
+require.resolve
+require esm
+require missing
+env get
+env set
+{ a: [ 1, 'x', 2n ], m: Map(1) { 1 => 2 } } %s 3
+console.log
+console.error
+util.format
+inspect
+events
+buffer
+fs sync
+path
+url
+crypto
+zlib
+cwd etc
+emitWarning
+decodeURIComponent path
+nextTick
+timeout
+immediate
+interval
+timers/promises
+microtask
+fs.readFile
+fs.promises
+fs streams
+stream
+events.once
+import()
+stdout
+abort
+END

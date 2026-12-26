@@ -24,6 +24,7 @@ const {
   String,
   StringPrototypeReplace,
   StringPrototypeSplit,
+  Uint8Array,
 } = primordials;
 
 const {

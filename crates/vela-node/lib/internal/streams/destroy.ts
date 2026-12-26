@@ -4,6 +4,7 @@
 
 const {
   Symbol,
+  Boolean,
 } = primordials;
 
 import {

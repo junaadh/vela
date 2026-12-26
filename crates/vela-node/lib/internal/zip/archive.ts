@@ -26,7 +26,12 @@ const {
   JSONStringify,
   NumberMAX_SAFE_INTEGER,
   StringPrototypeEndsWith,
+  Number,
 } = primordials;
+const SymbolAsyncDispose: typeof Symbol.asyncDispose = primordials.SymbolAsyncDispose;
+const SymbolAsyncIterator: typeof Symbol.asyncIterator = primordials.SymbolAsyncIterator;
+const SymbolDispose: typeof Symbol.dispose = primordials.SymbolDispose;
+const SymbolIterator: typeof Symbol.iterator = primordials.SymbolIterator;
 
 const {
     ERR_ZIP_ARCHIVE_TOO_LARGE,
@@ -193,7 +198,7 @@ async function disposeQueuedEntries(iterator: Iterator<ZipEntry> | AsyncIterator
   const sync = iterator as Iterator<ZipEntry>;
   for (let next = sync.next(); !next.done; next = sync.next()) {
     const entry = next.value;
-    if (typeof entry?.[Symbol.asyncDispose] === 'function') await entry[Symbol.asyncDispose]();
+    if (typeof entry?.[SymbolAsyncDispose] === 'function') await entry[SymbolAsyncDispose]();
   }
 }
 
@@ -213,9 +218,9 @@ async function* generateZipArchive(entries: Iterable<ZipEntry> | AsyncIterable<Z
   const commentBuffer = normalizeCommentBuffer(comment);
   const centralHeaders: Buffer[] = [];
   let pos = baseOffset;
-  const isAsync = (entries as Partial<AsyncIterable<ZipEntry>>)[Symbol.asyncIterator] !== undefined;
+  const isAsync = (entries as Partial<AsyncIterable<ZipEntry>>)[SymbolAsyncIterator] !== undefined;
   const iterator: Iterator<ZipEntry> | AsyncIterator<ZipEntry> = isAsync
-    ? (entries as AsyncIterable<ZipEntry>)[Symbol.asyncIterator]() : (entries as Iterable<ZipEntry>)[Symbol.iterator]();
+    ? (entries as AsyncIterable<ZipEntry>)[SymbolAsyncIterator]() : (entries as Iterable<ZipEntry>)[SymbolIterator]();
   let completed = false;
   try {
     while (true) {
@@ -263,7 +268,7 @@ function* createZipArchiveSync(entries: Iterable<ZipEntry> | AsyncIterable<ZipEn
   const commentBuffer = normalizeCommentBuffer(comment);
   const centralHeaders: Buffer[] = [];
   let pos = baseOffset;
-  const iterator = (entries as Iterable<ZipEntry>)[Symbol.iterator]();
+  const iterator = (entries as Iterable<ZipEntry>)[SymbolIterator]();
   let completed = false;
   // As in generateZipArchive(), the entries are owned here: a streaming entry
   // throws when serialized synchronously, so on that throw (or an early
@@ -295,11 +300,11 @@ function* createZipArchiveSync(entries: Iterable<ZipEntry> | AsyncIterable<ZipEn
     completed = true;
   } finally {
     if (!completed) {
-      if (typeof current?.[Symbol.dispose] === 'function') current[Symbol.dispose]();
+      if (typeof current?.[SymbolDispose] === 'function') current[SymbolDispose]();
       const sync = iterator as Iterator<ZipEntry>;
   for (let next = sync.next(); !next.done; next = sync.next()) {
         const entry = next.value;
-        if (typeof entry?.[Symbol.dispose] === 'function') entry[Symbol.dispose]();
+        if (typeof entry?.[SymbolDispose] === 'function') entry[SymbolDispose]();
       }
     }
   }

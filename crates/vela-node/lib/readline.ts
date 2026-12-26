@@ -32,6 +32,7 @@ const {
   Promise,
   PromiseReject,
   StringPrototypeSlice,
+  Boolean,
 } = primordials;
 // A unique symbol keeps its type only in a binding that declares it.
 const SymbolDispose: typeof Symbol.dispose = primordials.SymbolDispose;

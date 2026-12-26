@@ -20,6 +20,8 @@ const {
   SafeMap,
   SafeWeakMap,
   Symbol,
+  Error,
+  ObjectIs,
 } = primordials;
 
 const {
@@ -316,7 +318,7 @@ EventEmitter.prototype.emit = function emit(this: Emitter, ...args: unknown[]): 
   const domain = this.domain instanceof Domain ? this.domain : null;
   const type = args[0];
   const shouldEmitError = type === 'error' && this.listenerCount('error') > 0;
-  if (shouldEmitError || domain === null || Object.is(this, process)) {
+  if (shouldEmitError || domain === null || ObjectIs(this, process)) {
     return ReflectApply(eventEmit, this, args) as boolean;
   }
   if (type === 'error') {

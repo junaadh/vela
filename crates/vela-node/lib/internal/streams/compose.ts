@@ -4,6 +4,7 @@
 
 const {
   ArrayPrototypeSlice,
+  Boolean,
 } = primordials;
 
 import { pipeline } from 'node:internal/streams/pipeline';

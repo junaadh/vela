@@ -7,6 +7,7 @@ const {
   ObjectCreate,
   SafeFinalizationRegistry,
   SafeSet,
+  WeakRef,
 } = primordials;
 
 type Event = 'exit' | 'beforeExit';

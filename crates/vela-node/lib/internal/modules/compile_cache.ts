@@ -12,6 +12,7 @@ import {
 
 const {
   ObjectFreeze,
+  TypeError,
 } = primordials;
 
 interface CompileCacheOptions {

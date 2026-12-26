@@ -28,6 +28,10 @@ const {
   StringPrototypeToLowerCase,
   StringPrototypeToUpperCase,
   Symbol,
+  ArrayBufferIsView,
+  Error,
+  TypeError,
+  Uint8Array,
 } = primordials;
 
 const { ERR_CRYPTO_INVALID_MAC, ERR_CRYPTO_MAC_FINALIZED, ERR_INVALID_ARG_TYPE, ERR_INVALID_ARG_VALUE } = codes;
@@ -224,7 +228,7 @@ function prepare(algorithm: string, kind: Kind, key: Uint8Array, options: Option
 }
 
 function bytes(value: ArrayBuffer | ArrayBufferView): Uint8Array {
-  return ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+  return ArrayBufferIsView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
     : new Uint8Array(value);
 }
 

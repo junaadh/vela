@@ -22,6 +22,7 @@ const {
   SafeSet,
   StringPrototypeStartsWith,
   SymbolAsyncIterator,
+  String,
 } = primordials;
 
 const {

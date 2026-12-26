@@ -14,7 +14,7 @@ import {
   validateUint32,
 } from 'node:internal/validators';
 
-const { StringPrototypeSlice, StringPrototypeToLowerCase } = primordials;
+const { StringPrototypeSlice, StringPrototypeToLowerCase, Number } = primordials;
 
 const { ERR_INVALID_ADDRESS, ERR_INVALID_ARG_VALUE } = codes;
 

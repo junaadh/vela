@@ -32,6 +32,8 @@ const {
   MapPrototypeSet,
   SymbolToStringTag,
 } = primordials;
+const SymbolDispose: typeof Symbol.dispose = primordials.SymbolDispose;
+const SymbolIterator: typeof Symbol.iterator = primordials.SymbolIterator;
 
 const {
     ERR_INVALID_ARG_TYPE,
@@ -130,7 +132,7 @@ class ZipBuffer {
     for (const name of this.keys()) yield [name, this.get(name)];
   }
   get size() { return MapPrototypeGetSize(this.#entries); }
-  [Symbol.iterator]() { return this.entries(); }
+  [SymbolIterator]() { return this.entries(); }
   get [SymbolToStringTag]() { return 'ZipBuffer'; }
   forEach(callback: (entry: ZipEntry, name: string, zip: ZipBuffer) => void, thisArg?: unknown) {
     validateFunction(callback, 'callback');
@@ -169,7 +171,7 @@ class ZipBuffer {
     return Buffer.concat(chunks);
   }
   // Dispose: drop all entries (this view holds no fd of its own).
-  [Symbol.dispose]() {
+  [SymbolDispose]() {
     MapPrototypeClear(this.#entries);
   }
 }

@@ -23,6 +23,7 @@ const {
   StringPrototypeToUpperCase,
   SymbolToStringTag,
   TypeError,
+  Boolean,
 } = primordials;
 
 interface Slots {

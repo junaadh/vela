@@ -3,6 +3,25 @@
 // crates/vela-node/LICENSE. Vela's changes are types and ES module exports; what Node does
 // not call (the AST's inspect form, `defaults`, `filter`, the list `match`) is left out.
 
+const {
+  Array,
+  Error,
+  Map,
+  MathAbs,
+  MathMax,
+  MathRandom,
+  Number,
+  ObjectAssign,
+  ObjectEntries,
+  ReflectDefineProperty,
+  RegExp,
+  Set,
+  String,
+  StringFromCharCode,
+  Symbol,
+  TypeError,
+} = primordials;
+
 export interface MinimatchOptions {
   allowWindowsEscape?: boolean;
   braceExpandMax?: number;
@@ -84,11 +103,11 @@ const range = (a: string, b: string, str: string): [number, number] | undefined 
 
 const EXPANSION_MAX = 1e5;
 const EXPANSION_MAX_LENGTH = 4e6;
-const escSlash = "\0SLASH" + Math.random() + "\0";
-const escOpen = "\0OPEN" + Math.random() + "\0";
-const escClose = "\0CLOSE" + Math.random() + "\0";
-const escComma = "\0COMMA" + Math.random() + "\0";
-const escPeriod = "\0PERIOD" + Math.random() + "\0";
+const escSlash = "\0SLASH" + MathRandom() + "\0";
+const escOpen = "\0OPEN" + MathRandom() + "\0";
+const escClose = "\0CLOSE" + MathRandom() + "\0";
+const escComma = "\0COMMA" + MathRandom() + "\0";
+const escPeriod = "\0PERIOD" + MathRandom() + "\0";
 const escSlashPattern = new RegExp(escSlash, "g");
 const escOpenPattern = new RegExp(escOpen, "g");
 const escClosePattern = new RegExp(escClose, "g");
@@ -177,8 +196,8 @@ function expandSequence(body: string, isAlphaSequence: boolean, max: number, max
   }
   const x = numeric(n[0]);
   const y = numeric(n[1]);
-  const width = Math.max(n[0].length, n[1].length);
-  let incr = n.length === 3 && n[2] !== void 0 ? Math.max(Math.abs(numeric(n[2])), 1) : 1;
+  const width = MathMax(n[0].length, n[1].length);
+  let incr = n.length === 3 && n[2] !== void 0 ? MathMax(MathAbs(numeric(n[2])), 1) : 1;
   let test = lte;
   const reverse = y < x;
   if (reverse) {
@@ -190,7 +209,7 @@ function expandSequence(body: string, isAlphaSequence: boolean, max: number, max
   for (let i = x; test(i, y) && N.length < max; i += incr) {
     let c;
     if (isAlphaSequence) {
-      c = String.fromCharCode(i);
+      c = StringFromCharCode(i);
       if (c === "\\") {
         c = "";
       }
@@ -357,7 +376,7 @@ const parseClass = (glob: string, position: number): [string, boolean, number, b
       }
     }
     if (c === "[" && !escaping) {
-      for (const [cls, [unip, u, neg]] of Object.entries(posixClasses)) {
+      for (const [cls, [unip, u, neg]] of ObjectEntries(posixClasses)) {
         if (glob.startsWith(cls, i)) {
           if (rangeStart) {
             return ["$.", false, glob.length - pos, true];
@@ -804,7 +823,7 @@ class AST {
       return body;
     }
     const flags = (this.#options.nocase ? "i" : "") + (uflag ? "u" : "");
-    return Object.assign(new RegExp(`^${re}$`, flags), {
+    return ObjectAssign(new RegExp(`^${re}$`, flags), {
       _src: re,
       _glob: glob
     });
@@ -1678,7 +1697,7 @@ class Minimatch {
     }
     const re = AST.fromGlob(pattern, this.options).toMMPattern();
     if (fastTest && typeof re === "object") {
-      Reflect.defineProperty(re, "test", { value: fastTest });
+      ReflectDefineProperty(re, "test", { value: fastTest });
     }
     return re;
   }

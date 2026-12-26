@@ -29,6 +29,7 @@ const {
   Symbol,
   TypeError,
   Uint8Array,
+  ObjectAssign,
 } = primordials;
 
 const {
@@ -207,7 +208,7 @@ const kCurveSizes: Record<string, number> = {
 export const kCurveNames = ['prime256v1', 'secp256k1', 'secp384r1', 'secp521r1'];
 
 function cryptoError<T extends Error>(error: T, code: string): T {
-  return Object.assign(error, { code });
+  return ObjectAssign(error, { code });
 }
 
 function operationFailed(message: string): Error {

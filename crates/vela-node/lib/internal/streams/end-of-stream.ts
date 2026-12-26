@@ -10,6 +10,7 @@ const {
   PromisePrototypeThen,
   ReflectApply,
   Symbol,
+  Boolean,
 } = primordials;
 // A unique symbol keeps its type only in a binding that declares it.
 const SymbolDispose: typeof globalThis.Symbol.dispose = primordials.SymbolDispose;

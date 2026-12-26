@@ -43,6 +43,9 @@ const {
   MathFloor,
   TypedArrayPrototypeSet,
   Uint8Array,
+  ArrayBuffer,
+  BigInt,
+  Number,
 } = primordials;
 const { ERR_INVALID_ARG_VALUE } = codes;
 

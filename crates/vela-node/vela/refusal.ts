@@ -1,3 +1,5 @@
+const { Error } = primordials;
+
 import { enabled } from 'vela:node/permission';
 
 const permissionEnabled: boolean = enabled();

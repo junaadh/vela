@@ -7,6 +7,7 @@
 const {
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
+  Uint8Array,
 } = primordials;
 
 import EventEmitter from 'node:events';

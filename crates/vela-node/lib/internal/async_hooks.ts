@@ -26,8 +26,10 @@ const {
   ObjectFreeze,
   ObjectPrototypeHasOwnProperty,
   SafeWeakMap,
-  SymbolDispose,
+  ArrayIsArray,
+  Symbol,
 } = primordials;
+const SymbolDispose: typeof Symbol.dispose = primordials.SymbolDispose;
 
 const { ERR_ASYNC_CALLBACK, ERR_ASYNC_TYPE, ERR_INVALID_ASYNC_ID } = codes;
 
@@ -262,7 +264,7 @@ function syncTimerAsyncHooks(): void {
       },
       // Named, as Node's `processImmediate` and `listOnTimeout` are (see vm.ts).
       function runInAsyncContext(captured: unknown, asyncId: number, triggerAsyncId: number, fn: () => void): void {
-        const snapshot = Array.isArray(captured) ? captured as [number, unknown] : undefined;
+        const snapshot = ArrayIsArray(captured) ? captured as [number, unknown] : undefined;
         const ctx = snapshot?.[1];
         const prevCtx = setAsyncContext(ctx);
         const hasHooks = activeHooks.length > 0 && asyncId !== 0;
@@ -643,7 +645,7 @@ class AsyncLocalStorage<T = unknown> {
           this.enterWith(previousStore as T);
         }
       },
-      [Symbol.dispose]: (): void => {
+      [SymbolDispose]: (): void => {
         scope.dispose();
       },
     };

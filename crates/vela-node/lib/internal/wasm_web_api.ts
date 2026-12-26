@@ -6,7 +6,7 @@ import { codes } from 'node:internal/errors';
 import { Response } from 'node:internal/fetch';
 import { isAnyArrayBuffer, isArrayBufferView } from 'node:internal/util/types';
 
-const { ArrayPrototypePush, PromiseResolve, TypedArrayPrototypeSet, Uint8Array } = primordials;
+const { ArrayPrototypePush, PromiseResolve, TypedArrayPrototypeSet, Uint8Array, TypeError } = primordials;
 
 const { ERR_INVALID_ARG_TYPE, ERR_WEBASSEMBLY_RESPONSE } = codes;
 

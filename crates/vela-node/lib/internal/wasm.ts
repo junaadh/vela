@@ -63,6 +63,8 @@ const {
   SymbolToStringTag,
   TypeError,
   Uint8Array,
+  Boolean,
+  Symbol,
 } = primordials;
 
 declare function __vela_native(name: 'bufferPin', buffer: ArrayBuffer): void;

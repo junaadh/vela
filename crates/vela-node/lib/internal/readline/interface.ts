@@ -33,6 +33,7 @@ const {
   StringPrototypeSplit,
   StringPrototypeStartsWith,
   Symbol,
+  Boolean,
 } = primordials;
 // A unique symbol keeps its type only in a binding that declares it.
 const SymbolAsyncIterator: typeof Symbol.asyncIterator = primordials.SymbolAsyncIterator;

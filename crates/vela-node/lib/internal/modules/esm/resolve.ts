@@ -13,6 +13,7 @@ import { resolveImport, takeNotices } from 'vela:eval';
 const {
   ArrayIsArray, JSONParse, ObjectKeys, RegExpPrototypeExec, SafeMap, SafeSet, StringPrototypeIncludes, StringPrototypeSplit,
   StringPrototypeStartsWith, decodeURIComponent,
+  Error,
 } = primordials;
 
 /**

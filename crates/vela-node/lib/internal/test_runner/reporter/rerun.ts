@@ -9,6 +9,7 @@ const {
   ArrayPrototypeMap,
   ArrayPrototypePush,
   JSONStringify,
+  ObjectCreate,
 } = primordials;
 
 interface SuiteNode {
@@ -23,8 +24,8 @@ function reportReruns(
   globalOptions: { cwd: string; rerunFailuresFilePath: string },
 ) {
   return async function reporter(source: AsyncIterable<{ type: string; data: ReportEventData }>): Promise<void> {
-    const obj: Record<string, unknown> = Object.create(null);
-    const disambiguator: Record<string, number> = Object.create(null);
+    const obj: Record<string, unknown> = ObjectCreate(null);
+    const disambiguator: Record<string, number> = ObjectCreate(null);
     let currentSuite: SuiteNode | null = null;
     const roots: SuiteNode[] = [];
 

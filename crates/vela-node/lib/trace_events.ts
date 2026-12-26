@@ -11,6 +11,7 @@ const {
   SafeMap,
   SafeSet,
   StringPrototypeReplaceAll,
+  TypeError,
 } = primordials;
 
 const {

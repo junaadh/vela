@@ -73,7 +73,7 @@ class SnapshotFile {
 
   constructor(snapshotFile: string) {
     this.snapshotFile = snapshotFile;
-    this.snapshots = Object.create(null);
+    this.snapshots = ObjectCreate(null);
     this.nameCounts = new SafeMap();
     this.loaded = false;
   }

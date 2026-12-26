@@ -36,6 +36,7 @@ const {
   PromiseWithResolvers,
   SafeMap,
   SafePromiseAllReturnVoid,
+  Boolean,
 } = primordials;
 
 const { ERR_TEST_FAILURE } = codes;

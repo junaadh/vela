@@ -64,6 +64,10 @@ const {
   StringPrototypeSplit,
   StringPrototypeStartsWith,
   StringPrototypeTrim,
+  ArrayIsArray,
+  Boolean,
+  ObjectCreate,
+  String,
 } = primordials;
 
 const { ERR_INVALID_ARG_VALUE, ERR_TEST_FAILURE } = codes;
@@ -415,7 +419,7 @@ function parseCommandLine(): GlobalTestOptions {
     isolation = getOptionValue('--test-isolation') as 'process' | 'none';
 
     const tagFilterFlag = getOptionValue('--experimental-test-tag-filter') as string[] | string | undefined;
-    if (Array.isArray(tagFilterFlag) && tagFilterFlag.length > 0) {
+    if (ArrayIsArray(tagFilterFlag) && tagFilterFlag.length > 0) {
       emitExperimentalWarning('Test tags');
       testTagFilterExpressions = tagFilterFlag;
       testTagFilters = ArrayPrototypeMap(
@@ -464,7 +468,7 @@ function parseCommandLine(): GlobalTestOptions {
       ? ArrayPrototypeMap(testSkipPatternFlag, (re: string) => convertStringToRegExp(re, '--test-skip-pattern'))
       : null;
     const tagFilterFlag = getOptionValue('--experimental-test-tag-filter') as string[] | string | undefined;
-    if (Array.isArray(tagFilterFlag) && tagFilterFlag.length > 0) {
+    if (ArrayIsArray(tagFilterFlag) && tagFilterFlag.length > 0) {
       emitExperimentalWarning('Test tags');
       testTagFilterExpressions = tagFilterFlag;
       testTagFilters = ArrayPrototypeMap(
@@ -690,7 +694,7 @@ function buildFileTree(summary: CoverageSummary): {
   treeDepth: number;
   longestFile: number;
 } {
-  const tree: FileTreeNode = Object.create(null);
+  const tree: FileTreeNode = ObjectCreate(null);
   let treeDepth = 1;
   let longestFile = 0;
 
@@ -701,7 +705,7 @@ function buildFileTree(summary: CoverageSummary): {
 
     ArrayPrototypeForEach(parts, (part: string, index: number) => {
       if (!current[part]) {
-        current[part] = Object.create(null);
+        current[part] = ObjectCreate(null);
       }
       current = current[part] as FileTreeNode;
       if (index === parts.length - 1) {

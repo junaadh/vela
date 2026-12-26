@@ -13,6 +13,7 @@ const {
   ReflectConstruct,
   StringPrototypeSlice,
   StringPrototypeSplit,
+  Object,
 } = primordials;
 
 const {

@@ -135,6 +135,8 @@ const { isArray } = Array;
 const { parse } = JSON;
 const { toString: tagOf } = objectPrototype;
 const stringOf = String;
+// The same of the rest: the program may replace them before its first `require`.
+const { Boolean, Error, TypeError, decodeURIComponent } = globalThis;
 export const cache: Record<string, Module> = create(null);
 let mainModule: Module | undefined;
 /** The main file's import, when it turned out to be an ES module. */

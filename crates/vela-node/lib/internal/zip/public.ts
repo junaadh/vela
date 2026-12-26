@@ -16,6 +16,7 @@ const {
   ObjectDefineProperty,
   ReflectApply,
   SymbolHasInstance,
+  ReflectGet,
 } = primordials;
 
 function emitZipExperimentalWarning(): void {
@@ -53,7 +54,7 @@ function shadow(wrapper: Function, raw: Function, factories: string[]): void {
       __proto__: null,
       configurable: true,
       writable: true,
-      value: experimentalZipFunction(Reflect.get(raw, name) as Function, raw),
+      value: experimentalZipFunction(ReflectGet(raw, name) as Function, raw),
     } as PropertyDescriptor);
   }
   ObjectDefineProperty(wrapper, 'name', { __proto__: null, value: raw.name } as PropertyDescriptor);

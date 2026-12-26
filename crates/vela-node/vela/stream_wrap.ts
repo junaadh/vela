@@ -46,6 +46,7 @@ const {
   Int32Array,
   ObjectDefineProperty,
   ReflectApply,
+  String,
 } = primordials;
 
 const { owner_symbol } = symbols;

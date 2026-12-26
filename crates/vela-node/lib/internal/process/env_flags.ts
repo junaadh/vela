@@ -15,6 +15,7 @@ const {
   SetPrototypeValues,
   StringPrototypeReplace,
   SymbolIterator,
+  Set,
 } = primordials;
 
 const names: string[] = [

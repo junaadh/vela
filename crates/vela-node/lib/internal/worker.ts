@@ -98,6 +98,7 @@ const {
   SymbolFor,
   TypeError,
   Uint8Array,
+  DateNow,
 } = primordials;
 
 const {
@@ -731,7 +732,7 @@ export class Worker extends EventEmitter {
       givenEnvironment = serializeMessage(entries, noHead);
     }
 
-    const loopFile = pathModule.join(tmpdir(), `vela-worker-loop-${pid()}-${this.threadId}-${Date.now()}`);
+    const loopFile = pathModule.join(tmpdir(), `vela-worker-loop-${pid()}-${this.threadId}-${DateNow()}`);
     this.#loop = watchLoop(loopFile);
     if (this.#loop !== 0) {
       this.#loopFile = loopFile;

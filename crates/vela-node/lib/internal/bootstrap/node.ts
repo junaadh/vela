@@ -94,7 +94,24 @@ const {
   SymbolFor,
   SymbolToStringTag,
   TypeError,
+  Error,
+  JSONStringify,
+  Number,
+  PromiseResolve,
+  ReferenceError,
+  ReflectDeleteProperty,
+  ReflectGet,
+  ReflectGetOwnPropertyDescriptor,
+  ReflectHas,
+  ReflectOwnKeys,
+  ReflectSet,
+  RegExpPrototype,
+  String,
 } = primordials;
+// Not among Vela's primordials: kept as it was when the library loaded.
+const Proxy = globalThis.Proxy;
+// Not among Vela's primordials: kept as it was when the library loaded.
+const Atomics = globalThis.Atomics;
 
 function defineValue(name: string, value: unknown): void {
   ObjectDefineProperty(process, name, {
@@ -247,7 +264,7 @@ function traceEnv(access: string, key?: string | symbol): void {
 // `src/node_env_var.cc`). The raw object above is what bootstrap itself writes.
 process.env = new Proxy(env, {
   get(target, key) {
-    if (typeof key === 'symbol') return Reflect.get(target, key);
+    if (typeof key === 'symbol') return ReflectGet(target, key);
     if (tracesEnv !== false) traceEnv('get', key);
     return target[String(key)];
   },
@@ -283,7 +300,7 @@ process.env = new Proxy(env, {
     if (!('value' in descriptor) || !descriptor.configurable || !descriptor.writable || !descriptor.enumerable) {
       throw badVariable("'process.env' only accepts a configurable, writable, and enumerable data descriptor");
     }
-    return Reflect.set(process.env, key, descriptor.value);
+    return ReflectSet(process.env, key, descriptor.value);
   },
   deleteProperty(target, key) {
     if (typeof key !== 'symbol') delete target[String(key)];
@@ -296,17 +313,17 @@ process.env = new Proxy(env, {
     return false;
   },
   has(target, key) {
-    if (typeof key === 'symbol') return Reflect.has(target, key);
+    if (typeof key === 'symbol') return ReflectHas(target, key);
     if (tracesEnv !== false) traceEnv('query', key);
     return String(key) in target;
   },
   getOwnPropertyDescriptor(target, key) {
     if (tracesEnv !== false) traceEnv('query', key);
-    return Reflect.getOwnPropertyDescriptor(target, key);
+    return ReflectGetOwnPropertyDescriptor(target, key);
   },
   ownKeys(target) {
     if (tracesEnv !== false) traceEnv('enumerate environment variables');
-    return Reflect.ownKeys(target);
+    return ReflectOwnKeys(target);
   },
 });
 internalBinding('util').markIntercepted(process.env);
@@ -690,7 +707,7 @@ if (getOptionValue('--expose-gc')) {
   ObjectDefineProperty(globalThis, 'gc', {
     enumerable: true, writable: true, configurable: false,
     value: function gc(options?: { execution?: string }): void | Promise<void> {
-      if (options?.execution === 'async') return Promise.resolve().then(() => requestGC());
+      if (options?.execution === 'async') return PromiseResolve().then(() => requestGC());
       requestGC();
     },
   });
@@ -837,7 +854,7 @@ internalBinding('vela_loop').setExitHooks(function emitBeforeExit(): void {
     uncaughtOrigin = 'unhandledRejection';
   }
   // As node::errors::TriggerUncaughtException: the program may have put its own on process.
-  const fatal: unknown = Reflect.get(runtimeProcess, '_fatalException');
+  const fatal: unknown = ReflectGet(runtimeProcess, '_fatalException');
   if (fatal === _fatalException) return onGlobalUncaughtException(er);
   if (typeof fatal !== 'function') {
     // A worker's parent hears of the code only.
@@ -881,7 +898,7 @@ internalBinding('vela_loop').setReportHooks(function reportField(value: unknown)
         // The report goes without where the event was emitted.
       }
     }
-    const awaits: unknown = Reflect.get(thrown, 'topLevelAwaitLocations');
+    const awaits: unknown = ReflectGet(thrown, 'topLevelAwaitLocations');
     const before = ArrayIsArray(awaits) && getOptionValue('--experimental-print-required-tla') === true ?
       (require('node:internal/modules/esm/module_job') as typeof import('node:internal/modules/esm/module_job')).showTopLevelAwaits(awaits) :
       isError(thrown) ? '\n' : '';
@@ -895,7 +912,7 @@ internalBinding('vela_loop').setReportHooks(function reportField(value: unknown)
 const reportedUnhandled: unknown[] = [];
 
 function isErrorLike(reason: unknown): reason is Error {
-  return typeof reason === 'object' && reason !== null && Object.prototype.hasOwnProperty.call(reason, 'stack');
+  return typeof reason === 'object' && reason !== null && ObjectPrototype.hasOwnProperty.call(reason, 'stack');
 }
 
 function emitUnhandledRejectionWarning(reason: unknown): void {
@@ -1433,7 +1450,7 @@ setLoaderHost({
   // `<require-esm>.mjs` is the linker's name for this eval: it compiles the module and
   // links the same facade a static `require` does (`module.exports`, or `__esModule`
   // beside a default). The value is already what `require` returns.
-  evaluate: (filename) => hostEvalCode(`import * as ns from ${JSON.stringify('file://' + filename)}; ns;`, '<require-esm>.mjs'),
+  evaluate: (filename) => hostEvalCode(`import * as ns from ${JSONStringify('file://' + filename)}; ns;`, '<require-esm>.mjs'),
   requiresModules: getOptionValue('--require-module') as boolean,
   format: (filename) => (require('node:internal/modules/esm/get_format') as typeof import('node:internal/modules/esm/get_format')).formatOfFile(filename),
   importMain: (filename) => {
@@ -1479,20 +1496,20 @@ if (typeof process._eval === 'string') {
   const dummy = new Module('<eval>');
   for (let i = 0; i < builtinModules.length; i++) {
     const name = builtinModules[i];
-    if (name[0] === '_' || name.includes('/') || Object.prototype.hasOwnProperty.call(globalThis, name)) {
+    if (name[0] === '_' || name.includes('/') || ObjectPrototype.hasOwnProperty.call(globalThis, name)) {
       continue;
     }
     const setReal = (val: unknown): void => {
       delete (globalThis as Record<string, unknown>)[name];
       (globalThis as Record<string, unknown>)[name] = val;
     };
-    Object.defineProperty(globalThis, name, {
+    ObjectDefineProperty(globalThis, name, {
       configurable: true,
       enumerable: false,
       get(): unknown {
         const lib = dummy.require(name);
         try {
-          Object.defineProperty(globalThis, name, {
+          ObjectDefineProperty(globalThis, name, {
             configurable: true,
             enumerable: false,
             get: () => lib,
@@ -1508,7 +1525,7 @@ if (typeof process._eval === 'string') {
   }
   // WebCrypto already owns `crypto`. Eval that names `crypto` means `node:crypto`.
   if (/\bcrypto\b/.test(process._eval)) {
-    Object.defineProperty(globalThis, 'crypto', {
+    ObjectDefineProperty(globalThis, 'crypto', {
       configurable: true,
       enumerable: true,
       writable: true,
@@ -1600,14 +1617,14 @@ function startMain(): void {
       enumerable: false,
       writable: true,
       value: function velaFreezeIntrinsics(): void {
-        Reflect.deleteProperty(globalThis, '__velaFreezeIntrinsics');
+        ReflectDeleteProperty(globalThis, '__velaFreezeIntrinsics');
         (require('node:internal/util') as typeof import('node:internal/util')).emitExperimentalWarning('Frozen intristics');
         (require('node:internal/freeze_intrinsics') as typeof import('node:internal/freeze_intrinsics')).default();
       },
     });
   }
   // The library's own matches do not show in `RegExp.$1`, `RegExp.lastMatch` and the rest.
-  RegExp.prototype.exec.call(/(?:)/, '');
+  RegExpPrototype.exec.call(/(?:)/, '');
   if (getOptionValue('--interactive') === true) {
     require('node:internal/main/repl');
   }
@@ -1626,7 +1643,7 @@ function startMain(): void {
       enumerable: false,
       writable: true,
       value: function velaRunMain(): void {
-        Reflect.deleteProperty(globalThis, '__velaRunMain');
+        ReflectDeleteProperty(globalThis, '__velaRunMain');
         if (testing) {
           require('node:internal/main/test_runner');
         } else if (benching) {

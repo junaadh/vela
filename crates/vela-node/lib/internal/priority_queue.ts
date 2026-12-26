@@ -1,5 +1,7 @@
 // Ported from Node.js v26.12.1, lib/internal/priority_queue.js (MIT: see crates/vela-node/LICENSE).
 
+const { Number } = primordials;
+
 type Comparator<T> = (a: T, b: T) => number;
 type PositionSetter<T> = (item: T, pos: number) => void;
 

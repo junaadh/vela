@@ -19,6 +19,7 @@ const {
   RegExpPrototypeSymbolReplace,
   String,
   StringPrototypeRepeat,
+  Boolean,
 } = primordials;
 
 const inspectOptions = { __proto__: null, colors: false, breakLength: Infinity };

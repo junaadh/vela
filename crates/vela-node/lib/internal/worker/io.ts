@@ -45,6 +45,8 @@ const {
   SafeArrayIterator,
   SafeMap,
   Symbol,
+  ArrayFrom,
+  TypeError,
 } = primordials;
 
 const {
@@ -64,7 +66,7 @@ function transferTypeError(message: string): TypeError {
 
 function iterableList(value: unknown, message: string): unknown[] {
   try {
-    return Array.from(value as Iterable<unknown>);
+    return ArrayFrom(value as Iterable<unknown>);
   } catch {
     throw transferTypeError(message);
   }

@@ -37,6 +37,7 @@ const {
   StringPrototypeStartsWith,
   StringPrototypeToLowerCase,
   TypeError,
+  Error,
 } = primordials;
 
 const { setCompleted } = internalBinding('vela_loop');

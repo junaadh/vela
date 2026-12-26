@@ -8,6 +8,7 @@ const {
   ArrayIsArray,
   FunctionPrototypeCall,
   Promise,
+  Boolean,
 } = primordials;
 // A unique symbol keeps its type only in a binding that declares it.
 const SymbolAsyncIterator: typeof globalThis.Symbol.asyncIterator = primordials.SymbolAsyncIterator;

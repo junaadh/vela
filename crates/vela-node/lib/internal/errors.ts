@@ -53,6 +53,10 @@ const {
   SymbolFor,
   TypeError,
   URIError,
+  Array,
+  Boolean,
+  Map,
+  SyntaxError,
 } = primordials;
 
 // The classes `E` makes: `new codes.ERR_X(...args)`, with their variants as properties

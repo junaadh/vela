@@ -1,5 +1,7 @@
 // Ported from Node.js v26.12.1, lib/punycode.js (MIT: see crates/vela-node/LICENSE).
 
+const { MathFloor, RangeError, StringFromCharCode, StringFromCodePoint } = primordials;
+
 const maxInt = 2147483647;
 const base = 36;
 const tMin = 1;
@@ -40,7 +42,7 @@ function ucs2decode(string: string): number[] {
 }
 
 function ucs2encode(codePoints: number[]): string {
-  return String.fromCodePoint(...codePoints);
+  return StringFromCodePoint(...codePoints);
 }
 
 function basicToDigit(codePoint: number): number {
@@ -56,12 +58,12 @@ function digitToBasic(digit: number, flag: number): number {
 
 function adapt(delta: number, numPoints: number, firstTime: boolean): number {
   let k = 0;
-  delta = firstTime ? Math.floor(delta / damp) : delta >> 1;
-  delta += Math.floor(delta / numPoints);
+  delta = firstTime ? MathFloor(delta / damp) : delta >> 1;
+  delta += MathFloor(delta / numPoints);
   for (; delta > ((base - tMin) * tMax) >> 1; k += base) {
-    delta = Math.floor(delta / (base - tMin));
+    delta = MathFloor(delta / (base - tMin));
   }
-  return Math.floor(k + (base - tMin + 1) * delta / (delta + skew));
+  return MathFloor(k + (base - tMin + 1) * delta / (delta + skew));
 }
 
 export function decode(input: string): string {
@@ -84,18 +86,18 @@ export function decode(input: string): string {
       if (index >= inputLength) error('Invalid input');
       const digit = basicToDigit(input.charCodeAt(index++));
       if (digit >= base) error('Invalid input');
-      if (digit > Math.floor((maxInt - i) / w)) error('Overflow: input needs wider integers to process');
+      if (digit > MathFloor((maxInt - i) / w)) error('Overflow: input needs wider integers to process');
       i += digit * w;
       const t = k <= bias ? tMin : (k >= bias + tMax ? tMax : k - bias);
       if (digit < t) break;
       const baseMinusT = base - t;
-      if (w > Math.floor(maxInt / baseMinusT)) error('Overflow: input needs wider integers to process');
+      if (w > MathFloor(maxInt / baseMinusT)) error('Overflow: input needs wider integers to process');
       w *= baseMinusT;
     }
     const out = output.length + 1;
     bias = adapt(i - oldi, out, oldi === 0);
-    if (Math.floor(i / out) > maxInt - n) error('Overflow: input needs wider integers to process');
-    n += Math.floor(i / out);
+    if (MathFloor(i / out) > maxInt - n) error('Overflow: input needs wider integers to process');
+    n += MathFloor(i / out);
     i %= out;
     output.splice(i++, 0, n);
   }
@@ -113,7 +115,7 @@ export function encode(input: string): string {
   for (let idx = 0; idx < inputLength; idx++) {
     const currentValue = codePoints[idx];
     if (currentValue < 0x80) {
-      output.push(String.fromCharCode(currentValue));
+      output.push(StringFromCharCode(currentValue));
     }
   }
 
@@ -128,7 +130,7 @@ export function encode(input: string): string {
       if (currentValue >= n && currentValue < m) m = currentValue;
     }
     const handledCPCountPlusOne = handledCPCount + 1;
-    if (m - n > Math.floor((maxInt - delta) / handledCPCountPlusOne)) {
+    if (m - n > MathFloor((maxInt - delta) / handledCPCountPlusOne)) {
       error('Overflow: input needs wider integers to process');
     }
     delta += (m - n) * handledCPCountPlusOne;
@@ -146,10 +148,10 @@ export function encode(input: string): string {
           if (q < t) break;
           const qMinusT = q - t;
           const baseMinusT = base - t;
-          output.push(String.fromCharCode(digitToBasic(t + (qMinusT % baseMinusT), 0)));
-          q = Math.floor(qMinusT / baseMinusT);
+          output.push(StringFromCharCode(digitToBasic(t + (qMinusT % baseMinusT), 0)));
+          q = MathFloor(qMinusT / baseMinusT);
         }
-        output.push(String.fromCharCode(digitToBasic(q, 0)));
+        output.push(StringFromCharCode(digitToBasic(q, 0)));
         bias = adapt(delta, handledCPCountPlusOne, handledCPCount === basicLength);
         delta = 0;
         ++handledCPCount;
