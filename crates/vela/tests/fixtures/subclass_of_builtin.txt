@@ -1,0 +1,91 @@
+[["U","U",[]],[],0]
+[["U","U",[]],[],0,true,true]
+[["U","U",[]],[],0]
+[["U","U",[]],[],0,true,true]
+[["U","U",["0","1","2"]],[0,0,0],0]
+[["U","U",["0","1","2"]],[0,0,0],0,true,true]
+[["U","U",["0","1","2","3","4","5","6","7","8","9","10","11","12","13","14","15"]],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],0]
+[["U","U",["0","1","2","3","4","5","6","7","8","9","10","11","12","13","14","15"]],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],0,true,true]
+[["U","U",["0","1","2","3","4","5","6","7","8","9","10","11"]],[0,0,0,0,0,0,0,0,0,0,0,0],4]
+[["U","U",["0","1","2","3","4","5","6","7","8","9","10","11"]],[0,0,0,0,0,0,0,0,0,0,0,0],4,true,true]
+[["U","U",["0","1","2","3","4","5","6","7"]],[0,0,0,0,0,0,0,0],4]
+[["U","U",["0","1","2","3","4","5","6","7"]],[0,0,0,0,0,0,0,0],4,true,true]
+[["U","U",["0","1","2"]],[1,2,3],0]
+[["U","U",["0","1","2"]],[1,2,3],0,true,true]
+[["U","U",["0","1"]],[44,2],0]
+[["U","U",["0","1"]],[44,2],0,true,true]
+[["U","U",["0","1","2","3"]],[0,0,0,0],0]
+[["U","U",["0","1","2","3"]],[0,0,0,0],0,true,true]
+[["U","U",["0","1"]],[0,0],0]
+[["U","U",["0","1"]],[0,0],0,true,true]
+[["U","U",[]],[],0]
+[["U","U",[]],[],0,true,true]
+["RangeError","Invalid typed array length: -1"]
+["RangeError","Invalid typed array length: 100"]
+["RangeError","Start offset 17 is outside the bounds of the buffer"]
+["TypeError","Cannot convert a BigInt value to a number"]
+["TypeError","Cannot convert a Symbol value to a number"]
+[["V","V",[]],[],0]
+[["V","V",[]],[],0,true,true]
+[["V","V",[]],[],0]
+[["V","V",[]],[],0,true,true]
+[["V","V",["0","1","2"]],[0,0,0],0]
+[["V","V",["0","1","2"]],[0,0,0],0,true,true]
+[["V","V",["0","1","2","3","4","5","6","7","8","9","10","11","12","13","14","15"]],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],0]
+[["V","V",["0","1","2","3","4","5","6","7","8","9","10","11","12","13","14","15"]],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],0,true,true]
+[["V","V",["0","1","2","3","4","5","6","7","8","9","10","11"]],[0,0,0,0,0,0,0,0,0,0,0,0],4]
+[["V","V",["0","1","2","3","4","5","6","7","8","9","10","11"]],[0,0,0,0,0,0,0,0,0,0,0,0],4,true,true]
+[["V","V",["0","1","2","3","4","5","6","7"]],[0,0,0,0,0,0,0,0],4]
+[["V","V",["0","1","2","3","4","5","6","7"]],[0,0,0,0,0,0,0,0],4,true,true]
+[["V","V",["0","1","2"]],[1,2,3],0]
+[["V","V",["0","1","2"]],[1,2,3],0,true,true]
+[["V","V",["0","1"]],[44,2],0]
+[["V","V",["0","1"]],[44,2],0,true,true]
+[["V","V",["0","1","2","3"]],[0,0,0,0],0]
+[["V","V",["0","1","2","3"]],[0,0,0,0],0,true,true]
+[["V","V",["0","1"]],[0,0],0]
+[["V","V",["0","1"]],[0,0],0,true,true]
+[["V","V",[]],[],0]
+[["V","V",[]],[],0,true,true]
+["RangeError","Invalid typed array length: -1"]
+["RangeError","Invalid typed array length: 100"]
+["RangeError","Start offset 17 is outside the bounds of the buffer"]
+["TypeError","Cannot convert a BigInt value to a number"]
+["TypeError","Cannot convert a Symbol value to a number"]
+[["F","F",["0","1","2","tag","seen"]],"field",3,3]
+[["A","A",[]],3,true]
+["1,2",0,1]
+["RangeError","Invalid array length"]
+[["M","M",[]],2,0]
+[1,0,"a+",["R","R",[]],["D","D",[]]]
+["SyntaxError","Invalid regular expression: /(/: Unterminated group"]
+read Symbol(Symbol.iterator)
+read length
+read 0
+read length
+read 1
+read length
+2
+true
+true
+[true,2]
+prototype read
+1
+2
+[2,4,true]
+[2,true]
+2
+trap 1 Q
+2
+{"n":2}
+["TypeError","Super constructor max of Q is not a constructor"]
+["TypeError","Super constructor null of Q is not a constructor"]
+["TypeError","Super constructor null of Q is not a constructor"]
+["TypeError","Super constructor #<Object> of Q is not a constructor"]
+2
+["at new Uint8Array","at new V","at"]
+["at new Uint8Array","at new V","at"]
+["at new RegExp","at new R","at"]
+["at new A","at","at Object.<anonymous>"]
+["at new Map","at new M","at"]
+["at new Float64Array","at new F","at"]

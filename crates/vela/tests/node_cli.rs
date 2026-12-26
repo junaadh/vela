@@ -1917,6 +1917,7 @@ fn direct_buffers_and_regexps_are_nodes() {
         ("bigint_products", include_str!("fixtures/bigint_products.txt")),
         ("short_pieces", include_str!("fixtures/short_pieces.txt")),
         ("repeated_first", include_str!("fixtures/repeated_first.txt")),
+        ("subclass_of_builtin", include_str!("fixtures/subclass_of_builtin.txt")),
         ("direct_sets", include_str!("fixtures/direct_sets.txt")),
         ("direct_uri", include_str!("fixtures/direct_uri.txt")),
         ("direct_typed", include_str!("fixtures/direct_typed.txt")),

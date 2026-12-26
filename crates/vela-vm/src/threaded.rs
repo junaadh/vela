@@ -3453,6 +3453,55 @@ handler! {
     }
 }
 
+/// What Rust did of a `new` whose object is made.
+enum Native {
+    /// Its constructor is no built-in one, or what follows is not its call.
+    Not,
+    /// Only the prelude's constructor can tell: the call is to run.
+    Declined,
+    /// The object is made: `value` goes to `made`, `undefined` to the call's `result`.
+    Built { result: u16, made: u16, value: Val },
+}
+
+/// Fills `object`, made for `new class`, from Rust when `func`, the function that
+/// constructs it, is a built-in one's and the call and its result follow at `pc`.
+#[inline(always)]
+fn construct_natively(cx: &mut Cx<'_>, pc: usize, object: Val, class: Val, func: u32) -> Result<Native, RunError> {
+    let program = cx.program;
+    let Some(entry) = cx.vm.heap.direct(func) else {
+        return Ok(Native::Not);
+    };
+    let Some(Insn::CallThis { dst: result, args }) = program.code.get(pc + 1).map(|insn| insn.get()) else {
+        return Ok(Native::Not);
+    };
+    let Some(Insn::ConstructResult { dst: made, .. }) = program.code.get(pc + 2).map(|insn| insn.get()) else {
+        return Ok(Native::Not);
+    };
+    cx.vm.heap.constructing = Some((object, class));
+    cx.vm.heap.construct_call = false;
+    cx.vm.fault_pc = pc + 1;
+    let top = cx.top;
+    let argc = cx.vm.pass_args(program, args + 2, cx.base, top);
+    let vm = &mut *cx.vm;
+    let built = if entry.direct == crate::heap::direct::Direct::NewArray {
+        // Another realm's `Array` makes arrays of its own prototype.
+        if vm.current_realm == Val::UNDEFINED {
+            vm.heap.plain_new_array(program.pool(), object, &vm.regs[top..top + argc])?
+        } else {
+            None
+        }
+    } else {
+        vm.heap.direct_construct(program.pool(), entry.direct, object, &vm.regs[top..top + argc])?.then_some(object)
+    };
+    Ok(match built {
+        Some(value) => {
+            vm.heap.constructing = None;
+            Native::Built { result, made, value }
+        }
+        None => Native::Declined,
+    })
+}
+
 /// Whether function `func` only passes its arguments on to its parent class.
 #[inline(always)]
 fn forwards(program: &Program, func: u32) -> bool {
@@ -3473,42 +3522,22 @@ handler! {
                 slow!(op_new_forwarded)
             }
             // A built-in one that Rust fills in at once.
-            if let Some(entry) = cx.vm.heap.direct(ctor.func)
-                && let Some(Insn::CallThis { dst: result, args }) = cx.program.code.get(pc + 1).map(|insn| insn.get())
-                && let Some(Insn::ConstructResult { dst: made, .. }) = cx.program.code.get(pc + 2).map(|insn| insn.get())
-            {
-                cx.vm.heap.constructing = Some((object, class));
-                cx.vm.heap.construct_call = false;
-                cx.vm.fault_pc = pc + 1;
-                let top = cx.top;
-                let argc = cx.vm.pass_args(cx.program, args + 2, cx.base, top);
-                refresh!();
-                let vm = &mut *cx.vm;
-                let built = if entry.direct == crate::heap::direct::Direct::NewArray {
-                    // Another realm's `Array` makes arrays of its own prototype.
-                    if vm.current_realm == Val::UNDEFINED {
-                        vm.heap.plain_new_array(cx.program.pool(), object, &vm.regs[top..top + argc])
-                    } else {
-                        Ok(None)
-                    }
-                } else {
-                    vm.heap.direct_construct(cx.program.pool(), entry.direct, object, &vm.regs[top..top + argc])
-                        .map(|filled| filled.then_some(object))
-                };
-                match built {
-                    Err(error) => fail!(error),
-                    Ok(Some(value)) => {
-                        vm.heap.constructing = None;
-                        spend_here!();
-                        w!(result, Val::UNDEFINED);
-                        w!(made, value);
-                        safepoint!();
-                        next!(pc + 3)
-                    }
-                    Ok(None) => {}
+            match construct_natively(cx, pc, object, class, ctor.func) {
+                Err(error) => fail!(error),
+                Ok(Native::Built { result, made, value }) => {
+                    refresh!();
+                    spend_here!();
+                    w!(result, Val::UNDEFINED);
+                    w!(made, value);
+                    safepoint!();
+                    next!(pc + 3)
                 }
-                cx.vm.heap.construct_call = true;
-                next!(pc + 1)
+                Ok(Native::Declined) => {
+                    refresh!();
+                    cx.vm.heap.construct_call = true;
+                    next!(pc + 1)
+                }
+                Ok(Native::Not) => {}
             }
             if ctor.plain
                 && cx.vm.current_realm == Val::UNDEFINED
@@ -3534,21 +3563,38 @@ handler! {
 
 handler! {
     /// The rest of a fused `new` of a class that only passes its arguments on, its object
-    /// made: no frame when the constructor they reach only stores its parameters.
+    /// made: no frame when the constructor they reach only stores its parameters, or is a
+    /// built-in one that Rust fills in at once.
     #[inline(never)]
     fn op_new_forwarded(code, pc, cx) {
         decode!(Insn::NewObjectProto { dst, callee, .. });
         check!(dst, callee);
         let (object, class) = (r!(dst), r!(callee));
         let runs = cx.vm.runs_for(cx.program, class);
-        if !cx.vm.heap.due()
-            && let Some(ctor) = cx.vm.heap.ctor(cx.program.pool(), runs)
-            && let Some(result) = frameless_init(cx, pc, object, ctor)
-            && let Some(Insn::ConstructResult { dst: made, .. }) = cx.program.code.get(pc + 2).map(|insn| insn.get())
-        {
-            w!(result, Val::UNDEFINED);
-            w!(made, object);
-            next!(pc + 3)
+        if let Some(ctor) = cx.vm.heap.ctor(cx.program.pool(), runs) {
+            match construct_natively(cx, pc, object, class, ctor.func) {
+                Err(error) => fail!(error),
+                Ok(Native::Built { result, made, value }) => {
+                    refresh!();
+                    spend_here!();
+                    w!(result, Val::UNDEFINED);
+                    w!(made, value);
+                    safepoint!();
+                    next!(pc + 3)
+                }
+                // The call that follows makes it, through the constructors between.
+                Ok(Native::Declined) => refresh!(),
+                Ok(Native::Not) => {
+                    if !cx.vm.heap.due()
+                        && let Some(result) = frameless_init(cx, pc, object, ctor)
+                        && let Some(Insn::ConstructResult { dst: made, .. }) = cx.program.code.get(pc + 2).map(|insn| insn.get())
+                    {
+                        w!(result, Val::UNDEFINED);
+                        w!(made, object);
+                        next!(pc + 3)
+                    }
+                }
+            }
         }
         cx.vm.heap.constructing = Some((object, class));
         cx.vm.heap.construct_call = true;
