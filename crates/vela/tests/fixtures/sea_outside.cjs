@@ -1,0 +1,10 @@
+const sea = require('node:sea');
+const said = (f) => { try { return String(f()); } catch (e) { return e.name + ' ' + e.code + ' ' + e.message; } };
+console.log(sea.isSea(), Object.keys(sea).join());
+console.log(said(() => sea.getRawAsset('a')));
+console.log(said(() => sea.getAsset('a', 'utf8')));
+console.log(said(() => sea.getAsset(1)));
+console.log(said(() => sea.getAssetAsBlob('a')));
+console.log(said(() => sea.getAssetKeys()));
+console.log(require('module').builtinModules.includes('node:sea'), said(() => require('sea')).split(' ').slice(0, 2).join(' '));
+import('node:sea').then((m) => console.log(Object.keys(m).join()));

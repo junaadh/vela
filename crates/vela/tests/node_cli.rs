@@ -3738,3 +3738,9 @@ fn preloads_run_before_the_repl() {
 fn require_cache_stands_for_a_built_in() {
     file_agrees("require_cache_builtin.cjs", include_str!("fixtures/require_cache_builtin.txt"));
 }
+
+/// `node:sea` outside a single executable application. The expected output is Node's.
+#[test]
+fn sea_is_not_one_here() {
+    file_agrees("sea_outside.cjs", include_str!("fixtures/sea_outside.txt"));
+}

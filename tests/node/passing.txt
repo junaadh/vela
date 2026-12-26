@@ -264,6 +264,7 @@ test/module-hooks/test-async-loader-hooks-use-hooks-require-esm.mjs
 test/module-hooks/test-async-loader-hooks-with-worker-permission-allowed.mjs
 test/module-hooks/test-async-loader-hooks-with-worker-permission-restricted.mjs
 test/module-hooks/test-async-loader-hooks-without-worker-permission.mjs
+test/module-hooks/test-module-hooks-builtin-require.js
 test/module-hooks/test-module-hooks-create-require-with-url.mjs
 test/module-hooks/test-module-hooks-custom-conditions-cjs.js
 test/module-hooks/test-module-hooks-custom-conditions-special-values.js
@@ -276,6 +277,7 @@ test/module-hooks/test-module-hooks-load-builtin-import.mjs
 test/module-hooks/test-module-hooks-load-builtin-override-commonjs.js
 test/module-hooks/test-module-hooks-load-builtin-override-json.js
 test/module-hooks/test-module-hooks-load-builtin-override-module.js
+test/module-hooks/test-module-hooks-load-builtin-require.js
 test/module-hooks/test-module-hooks-load-chained.js
 test/module-hooks/test-module-hooks-load-context-merged-esm.mjs
 test/module-hooks/test-module-hooks-load-context-merged.js
@@ -2383,6 +2385,7 @@ test/parallel/test-microtask-queue-run.js
 test/parallel/test-mime-api.js
 test/parallel/test-mime-whatwg.js
 test/parallel/test-mock-timers-abortsignal-timeout.js
+test/parallel/test-module-builtin-experimental.js
 test/parallel/test-module-builtin.js
 test/parallel/test-module-cache.js
 test/parallel/test-module-children.js
@@ -3056,6 +3059,8 @@ test/parallel/test-runner-wait-for.js
 test/parallel/test-runner-watch-mode-complex.mjs
 test/parallel/test-runner-worker-id.js
 test/parallel/test-runner-xfail.js
+test/parallel/test-sea-assets-not-in-sea.js
+test/parallel/test-sea-get-asset-keys.js
 test/parallel/test-set-http-max-http-headers.js
 test/parallel/test-set-incoming-message-header.js
 test/parallel/test-sigint-infinite-loop.js

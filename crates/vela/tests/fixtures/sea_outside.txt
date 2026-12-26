@@ -1,0 +1,8 @@
+false isSea,getAsset,getRawAsset,getAssetAsBlob,getAssetKeys
+Error ERR_NOT_IN_SINGLE_EXECUTABLE_APPLICATION Operation cannot be invoked when not in a single-executable application
+Error ERR_NOT_IN_SINGLE_EXECUTABLE_APPLICATION Operation cannot be invoked when not in a single-executable application
+TypeError ERR_INVALID_ARG_TYPE The "key" argument must be of type string. Received type number (1)
+Error ERR_NOT_IN_SINGLE_EXECUTABLE_APPLICATION Operation cannot be invoked when not in a single-executable application
+Error ERR_NOT_IN_SINGLE_EXECUTABLE_APPLICATION Operation cannot be invoked when not in a single-executable application
+true Error MODULE_NOT_FOUND
+default,getAsset,getAssetAsBlob,getAssetKeys,getRawAsset,isSea
