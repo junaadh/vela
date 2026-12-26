@@ -1544,6 +1544,12 @@ fn stack_traces_name_the_receiver_of_an_identifier() {
     file_agrees("stack_receivers.mjs", include_str!("fixtures/stack_receivers.txt"));
 }
 
+/// The files loaded at first and later reach a parent that watches them. The expected output is Node's.
+#[test]
+fn a_program_tells_which_files_it_loads() {
+    file_agrees("watch_reports.mjs", include_str!("fixtures/watch_reports.txt"));
+}
+
 /// `import()` of files that the program makes and changes first. The expected output is Node's.
 #[test]
 fn an_import_is_read_when_it_is_reached() {

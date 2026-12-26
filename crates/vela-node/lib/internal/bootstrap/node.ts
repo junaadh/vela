@@ -1344,6 +1344,7 @@ ObjectDefineProperty(globalThis, '__velaEvalCode', {
       return hostEvalCode(code, filename);
     } finally {
       emitNotices();
+      reportDependencies?.();
     }
   },
   writable: true,
@@ -1476,7 +1477,13 @@ setLoaderHost({
   // `<require-esm>.mjs` is the linker's name for this eval: it compiles the module and
   // links the same facade a static `require` does (`module.exports`, or `__esModule`
   // beside a default). The value is already what `require` returns.
-  evaluate: (filename) => hostEvalCode(`import * as ns from ${JSONStringify('file://' + filename)}; ns;`, '<require-esm>.mjs'),
+  evaluate: (filename) => {
+    try {
+      return hostEvalCode(`import * as ns from ${JSONStringify('file://' + filename)}; ns;`, '<require-esm>.mjs');
+    } finally {
+      reportDependencies?.();
+    }
+  },
   requiresModules: getOptionValue('--require-module') as boolean,
   format: (filename) => (require('node:internal/modules/esm/get_format') as typeof import('node:internal/modules/esm/get_format')).formatOfFile(filename),
   importMain: (filename) => {
