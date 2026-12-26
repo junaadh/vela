@@ -17,6 +17,9 @@ let prepareStackTraceCallback: ((global: object, error: object, trace: number[])
 function setPrepareStackTraceCallback(callback: (global: object, error: object, trace: number[]) => unknown): void {
   prepareStackTraceCallback = callback;
 }
+// While the callback runs, what reads any `stack` gets the plain text, as in V8, which else would
+// call `Error.prepareStackTrace` from inside itself without end.
+let formattingStack = false;
 const stackGetter = function (this: unknown): unknown {
   if ((typeof this !== "object" && typeof this !== "function") || this === null || !__vela_native("privateHas", this, stackFrames)) {
     return undefined;
@@ -24,12 +27,16 @@ const stackGetter = function (this: unknown): unknown {
   const frames = __vela_native("privateGet", this, stackFrames);
   if (frames !== undefined) {
     let text: unknown;
-    if (prepareStackTraceCallback === undefined) {
+    if (prepareStackTraceCallback === undefined || formattingStack) {
       text = describe(this as ErrorLike) + __vela_native("formatFrames", frames as number[]);
+      if (formattingStack) return text;
     } else {
-      // Taken before the callback runs, so a read of `stack` inside it finds no frames.
-      __vela_native("privateSet", this, stackFrames, undefined);
-      text = prepareStackTraceCallback(globalObject, this as object, frames as number[]);
+      formattingStack = true;
+      try {
+        text = prepareStackTraceCallback(globalObject, this as object, frames as number[]);
+      } finally {
+        formattingStack = false;
+      }
     }
     __vela_native("privateSet", this, stackFrames, undefined);
     __vela_native("privateSet", this, stackValue, text);

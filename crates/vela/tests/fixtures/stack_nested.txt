@@ -1,0 +1,6 @@
+prepared Error: outer |     at Object.<anonymous> ( true false
+prepared Error: outer |     at Object.<anonymous> ( true false 1
+prepared RangeError: again |     at Object.<anonymous> ( true false 2
+caught in prepare
+after
+Error: same |     at Object.<anonymous> (stack_nested.cjs:18:19)

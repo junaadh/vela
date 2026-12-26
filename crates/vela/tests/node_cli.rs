@@ -3901,3 +3901,8 @@ fn require_cache_stands_for_a_literal_require() {
 fn expose_gc_set_by_the_program_gives_new_contexts_gc() {
     fixture_agrees("vm_gc", include_str!("fixtures/vm_gc.txt"));
 }
+
+#[test]
+fn stack_read_inside_prepare_stack_trace_is_the_plain_text() {
+    fixture_agrees("stack_nested", include_str!("fixtures/stack_nested.txt"));
+}
