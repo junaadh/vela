@@ -582,8 +582,19 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::TO_UPPER_CASE | id::TO_LOWER_CASE => change_case(heap, pool, arg(0), id == id::TO_UPPER_CASE),
         id::NORMALIZE => {
             // `form`: 0 NFC, 1 NFD, 2 NFKC, 3 NFKD (the prelude checked it).
-            let text = heap.to_units(pool, arg(0))?;
             let form = num(heap, 1)? as u32;
+            // Every form leaves ASCII as it is, and NFC all below the first combining mark.
+            if let V::Str(s) = arg(0).unpack() {
+                let below = if form == 0 { 0x300 } else { 0x80 };
+                let plain = match crate::value::units(pool, heap, s).view() {
+                    View::One(bytes) => form == 0 || bytes.is_ascii(),
+                    View::Two(units) => units.iter().all(|&unit| unit < below),
+                };
+                if plain {
+                    return Ok(arg(0));
+                }
+            }
+            let text = heap.to_units(pool, arg(0))?;
             let out = map_text(&text, |run| {
                 match form {
                     0 => icu_normalizer::ComposingNormalizerBorrowed::new_nfc().normalize(run),

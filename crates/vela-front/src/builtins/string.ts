@@ -184,12 +184,12 @@ class String {
   matchAll(regexp: unknown): IteratorBase<MatchArray> {
     return undefined!;
   }
-  // A rest parameter, so that `length` is 0, as the specification has it.
-  normalize(...args: unknown[]): string {
+  // No parameter, so that `length` is 0, as the specification has it.
+  normalize(): string {
     if (this === undefined || this === null) {
       throw new TypeError("String.prototype.normalize called on null or undefined");
     }
-    const form = args[0];
+    const form: unknown = arguments[0];
     const text = stringOf(this);
     const f = form === undefined ? "NFC" : stringOf(form);
     const index = f === "NFC" ? 0 : f === "NFD" ? 1 : f === "NFKC" ? 2 : f === "NFKD" ? 3 : -1;
