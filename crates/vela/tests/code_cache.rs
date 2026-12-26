@@ -434,3 +434,14 @@ console.log(a.same() === a.same(), a.same() === b.same?.(), c.same() === c.same(
     let moved: Vec<_> = entries(&program.dir.join("new/cache")).iter().map(|path| bytes(path)).collect();
     assert!(kept.iter().all(|one| moved.contains(one)), "what moved is used as it is");
 }
+
+/// A function that comes from the cache when it is first called makes the ones inside it anew each
+/// time, though those were loaded before it. The expected output is Node's.
+#[test]
+fn a_kept_function_makes_new_functions_at_each_call() {
+    let program = modules("fresh", &[
+        ("make.mjs", "export function make(x) { function F() {} F.x = x; return F; }\nexport const arrow = (x) => { const f = () => 1; f.x = x; return f; };\n"),
+        ("main.mjs", "import './pad.mjs';\nconst m = await import(['./make.mjs'][0]);\nconst [a, b, c, d] = [m.make(1), m.make(2), m.arrow(3), m.arrow(4)];\nconsole.log(a.x, b.x, c.x, d.x);"),
+    ]);
+    assert_eq!(program.same("main.mjs"), "Some(0)\n1 2 3 4\n");
+}

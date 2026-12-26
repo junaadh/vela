@@ -234,7 +234,8 @@ impl Vm {
         for (i, function) in functions[..new].iter().enumerate() {
             file.names.insert(&function.name, func_base + i as u32);
         }
-        let mut lowered = load::lower_dynamic(&functions, &[&file.names, if file.shares { &self.late.names } else { &file.names }, &main.names], &main.fn_meta, func_base)?;
+        let known = load::Known { main: &main.fn_meta, loaded: &self.heap.dyn_fn_meta, base: self.heap.dyn_fn_base };
+        let mut lowered = load::lower_dynamic(&functions, &[&file.names, if file.shares { &self.late.names } else { &file.names }, &main.names], known, func_base)?;
 
         // Remap atoms into main_program + vm.heap.atoms.
         let pool = main.pool();

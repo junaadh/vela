@@ -1591,7 +1591,7 @@ pub(crate) fn lower_onto(mut out: Lowered, module: &Module, count: usize) -> Res
         out.imports.iter().enumerate().map(|(i, import)| (import.clone(), i as u32)).collect();
     let (now, later) = module.functions.split_at(count);
     for function in now {
-        let (info, slots) = FunctionLowering::new(function, &mut out, &mut import_ids, &[], &[], 0)?.run()?;
+        let (info, slots) = FunctionLowering::new(function, &mut out, &mut import_ids, &[], Known::default(), 0)?.run()?;
         out.debug.function(function, info.entry, &slots);
         out.funcs.push(info);
     }
@@ -1604,12 +1604,12 @@ pub(crate) fn lower_onto(mut out: Lowered, module: &Module, count: usize) -> Res
 }
 
 /// Lowers functions compiled at runtime (by `eval`, `Function` or `require`), which call
-/// and name each other by their ids in `names`, as they do the main program's, of whose
-/// functions JavaScript sees `main`. The first has id `first`. One without blocks stays a stub.
+/// and name each other by their ids in `names`, as they do the functions in `known`. The first
+/// has id `first`. One without blocks stays a stub.
 pub(crate) fn lower_dynamic(
     functions: &[Function],
     names: &[&crate::names::Names],
-    main: &[crate::heap::FnMeta],
+    known: Known<'_>,
     first: u32,
 ) -> Result<Lowered, RunError> {
     let mut out = Lowered::fresh();
@@ -1625,13 +1625,13 @@ pub(crate) fn lower_dynamic(
         realm_bound: function.realm_bound,
         sloppy: function.sloppy,
     }));
-    let mut import_ids: HashMap<(String, String), u32> = HashMap::new();
+    let mut import_ids: HashMap<(String, String), u32> = HashMap::default();
     for function in functions {
         if function.blocks.is_empty() {
             out.funcs.push(FuncInfo::later(function));
             continue;
         }
-        let (info, slots) = FunctionLowering::new(function, &mut out, &mut import_ids, names, main, first)?.run()?;
+        let (info, slots) = FunctionLowering::new(function, &mut out, &mut import_ids, names, known, first)?.run()?;
         out.debug.function(function, info.entry, &slots);
         out.funcs.push(info);
     }
@@ -1743,12 +1743,26 @@ enum Field {
 }
 
 struct FunctionLowering<'a> {
+/// The functions of the main program, and of what was loaded at runtime from id `base` on.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Known<'a> {
+    pub main: &'a [crate::heap::FnMeta],
+    pub loaded: &'a [crate::heap::FnMeta],
+    pub base: u32,
+}
+
+impl<'a> Known<'a> {
+    fn get(self, func: u32) -> Option<&'a crate::heap::FnMeta> {
+        self.main.get(func as usize).or_else(|| self.loaded.get(func.checked_sub(self.base)? as usize))
+    }
+}
+
     function: &'a Function,
     out: &'a mut Lowered,
     import_ids: &'a mut HashMap<(String, String), u32>,
     names: &'a [&'a crate::names::Names],
-    /// The main program's functions, when it is lowered already.
-    main: &'a [crate::heap::FnMeta],
+    /// The functions loaded before `out`'s.
+    known: Known<'a>,
     /// The function id `out.meta` starts at.
     first: u32,
     /// Per register: its slot.
@@ -1799,7 +1813,7 @@ impl<'a> FunctionLowering<'a> {
         out: &'a mut Lowered,
         import_ids: &'a mut HashMap<(String, String), u32>,
         names: &'a [&'a crate::names::Names],
-        main: &'a [crate::heap::FnMeta],
+        known: Known<'a>,
         first: u32,
     ) -> Result<Self, RunError> {
         let (reg_count, block_count) = numbers(function)?;
@@ -2090,7 +2104,7 @@ impl<'a> FunctionLowering<'a> {
             out,
             import_ids,
             names,
-            main,
+            known,
             first,
             slots,
             local_slots,
@@ -2890,9 +2904,9 @@ impl<'a> FunctionLowering<'a> {
                 // captures.
                 let meta = match func.checked_sub(self.first) {
                     Some(at) => self.out.meta.get(at as usize),
-                    None => self.main.get(func as usize),
+                    None => self.known.get(func),
                 };
-                let fresh = meta.is_some_and(|meta| meta.fresh);
+                let fresh = meta.ok_or_else(|| RunError::UnknownFunction(function.as_str().into()))?.fresh;
                 if captures.is_empty() && !fresh {
                     Insn::Fn { dst, func }
                 } else {
