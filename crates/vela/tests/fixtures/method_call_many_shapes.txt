@@ -1,0 +1,6 @@
+2850 r0 1:1:undefined 3:1:2;r1 1:1:undefined 3:1:2;r2 1:1:undefin fined 3:1:2;r38 1:1:undefined 3:1:2;r39 1:1:undefined 3:1:2;
+deep 1:1:undefined 3:1:2 | got 1:1:undefined 3:1:2 | r3 1:1:undefined 3:1:2
+TypeError Class constructor K cannot be invoked without 'new'
+TypeError not a function
+TypeError not a function
+RangeError Maximum call stack size exceeded true

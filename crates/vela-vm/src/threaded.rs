@@ -3319,6 +3319,13 @@ handler! {
         } else {
             callee
         };
+        // Where the receivers differ the site's cache misses, but the method it finds is
+        // often one called lately: entered without the long way.
+        // `target_of` remembers one not yet called, which a site like this may never
+        // reach otherwise.
+        if !is_class_call && cx.vm.current_realm == Val::UNDEFINED && target_of(cx, callee).is_some() {
+            call_known!(callee, target, args, dst);
+        }
         spend_here!();
         let this = if is_class_call { Val::UNDEFINED } else { target };
         cx.call = Call { callee, this, args, dst, left: false };
