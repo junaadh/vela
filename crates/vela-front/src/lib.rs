@@ -849,7 +849,7 @@ impl Sources {
         if !json
             && !addon
             && shape != Shape::Host
-            && let Some(modules::Early { span, message, report }) = modules::early_error(&parsed.body, strict, typescript, supers)
+            && let Some(modules::Early { span, message, report }) = modules::early_error(&parsed.body, strict, typescript, supers, matches!(shape, Shape::Script(_) | Shape::Direct(_)), &source.text, source.file.start)
         {
             let Some(report) = report else { return Err(source.error(Some(span), format!("SyntaxError: {message}"))) };
             let mut error = source.error(Some(span), report);

@@ -2086,6 +2086,13 @@ fn syntax_errors_read_as_in_node() {
     fixture_agrees("syntax_errors", include_str!("fixtures/syntax_errors.txt"));
 }
 
+/// What a program may not say twice, where or how, with the place of each. The expected output
+/// is Node's.
+#[test]
+fn early_errors_are_nodes() {
+    fixture_agrees("early_errors", include_str!("fixtures/early_errors.txt"));
+}
+
 /// Arrays of rest parameters count towards a collection, and one there keeps the call.
 #[test]
 fn rest_arrays_are_collected() {

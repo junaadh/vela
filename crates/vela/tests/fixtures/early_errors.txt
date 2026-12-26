@@ -1,0 +1,65 @@
+"let a; let a;" SyntaxError: Identifier 'a' has already been declared 11 1
+"{ let a; var a; }" SyntaxError: Identifier 'a' has already been declared 13 1
+"{ function f() {} let f; }" SyntaxError: Identifier 'f' has already been declared 22 1
+"function f(a) { let a; }" SyntaxError: Identifier 'a' has already been declared 20 1
+"(a) => { let a; }" SyntaxError: Identifier 'a' has already been declared 13 1
+"try {} catch (e) { let e; }" SyntaxError: Identifier 'e' has already been declared 23 1
+"try {} catch ([e]) { var e; }" SyntaxError: Identifier 'e' has already been declared 25 1
+"try {} catch (e) { var e; }" fine
+"switch (0) { case 1: let a; case 2: let a; }" SyntaxError: Identifier 'a' has already been declared 40 1
+"switch (0) { case 1: let a; default: var a; }" SyntaxError: Identifier 'a' has already been declared 41 1
+"for (let a of []) { var a; }" SyntaxError: Identifier 'a' has already been declared 24 1
+"for (let a;;) { var a; }" SyntaxError: Identifier 'a' has already been declared 20 1
+"for (let a, a;;) ;" SyntaxError: Identifier 'a' has already been declared 12 1
+"for (let let of []) ;" SyntaxError: let is disallowed as a lexically bound name 9 3
+"\"use strict\"; { function f() {} function f() {} }" SyntaxError: Identifier 'f' has already been declared 32 1
+"{ function f() {} function f() {} }" fine
+"{ async function f() {} function f() {} }" SyntaxError: Identifier 'f' has already been declared 24 1
+"l: l: ;" SyntaxError: Label 'l' has already been declared 3 1
+"l: { l: ; }" SyntaxError: Label 'l' has already been declared 5 1
+"\"use strict\"; l: function f() {}" SyntaxError: In strict mode code, functions can only be declared at top level or inside a block. 17 8
+"while (0) function f() {}" SyntaxError: In non-strict mode code, functions can only be declared at top level, inside a block, or as the body of an if statement. 10 8
+"class A { constructor() {} constructor() {} }" SyntaxError: A class may only have one constructor 27 11
+"class A { get constructor() {} }" SyntaxError: Class constructor may not be an accessor 14 11
+"class A { static prototype() {} }" SyntaxError: Classes may not have a static property named 'prototype' 17 9
+"class A { static prototype; }" SyntaxError: Classes may not have a static property named 'prototype' 17 9
+"class A { constructor; }" SyntaxError: Classes may not have a field named 'constructor' 10 11
+"class A { static { await; } }" SyntaxError: Unexpected reserved word 19 5
+"class A { static { return; } }" SyntaxError: Illegal return statement 19 6
+"class A { static { let a; var a; } }" SyntaxError: Identifier 'a' has already been declared 30 1
+"v\\u0061r a;" SyntaxError: Keyword must not contain escaped characters 0 8
+"({ g\\u0065t a() {} })" SyntaxError: Keyword must not contain escaped characters 3 8
+"class A { st\\u0061tic m() {} }" SyntaxError: Unexpected identifier 'm' 22 1
+"({ sup\\u0065r: 1 })" fine
+"class A { sup\\u0065r() {} #cl\\u0061ss; }" fine
+"({ async\nm() {} })" SyntaxError: Unexpected identifier 'm' 0 1
+"for (let a = 0\n;) ;" SyntaxError: Unexpected token ')' 1 1
+"\"use strict\"; eval = 1" SyntaxError: Unexpected eval or arguments in strict mode 14 4
+"\"use strict\"; (arguments) => 1" SyntaxError: Unexpected eval or arguments in strict mode 15 9
+"\"use strict\"; 010" SyntaxError: Octal literals are not allowed in strict mode. 14 3
+"`\\8`" SyntaxError: \8 and \9 are not allowed in template strings. 1 1
+"new.target" SyntaxError: new.target expression is not allowed here 4 6
+"function f() { new.target = 1 }" SyntaxError: Invalid left-hand side in assignment 15 10
+"({ __proto__: 1, \"__proto__\": 2 })" SyntaxError: Duplicate __proto__ fields are not allowed in object literals 17 11
+"(a, a) => 1" SyntaxError: Duplicate parameter name not allowed in this context 4 1
+"function f(a, [a]) {}" SyntaxError: Duplicate parameter name not allowed in this context 15 1
+"break" SyntaxError: Illegal break statement 0 5
+"continue" SyntaxError: Illegal continue statement: no surrounding iteration statement 0 8
+"l: { continue l; }" SyntaxError: Illegal continue statement: 'l' does not denote an iteration statement 14 1
+"{ using [a] = b; }" fine
+"({ a: 1n, 2n: 3 })" fine
+"{ function f(){} async function f(){} }" SyntaxError: Identifier 'f' has already been declared 17 1
+"{ async function f(){} async function f(){} }" SyntaxError: Identifier 'f' has already been declared 23 1
+"{ function f(){} function* f(){} }" SyntaxError: Identifier 'f' has already been declared 17 1
+"{ let f; function f(){} }" SyntaxError: Identifier 'f' has already been declared 9 1
+"{ class f{} function f(){} }" SyntaxError: Identifier 'f' has already been declared 12 1
+"{ function f(){} class f{} }" SyntaxError: Identifier 'f' has already been declared 17 9
+"{ function f(){} var f; }" SyntaxError: Identifier 'f' has already been declared 21 1
+"switch(0){case 1: async function f(){} function f(){} }" SyntaxError: Identifier 'f' has already been declared 39 1
+"try{}catch({e}){for(var e of []);}" SyntaxError: Identifier 'e' has already been declared 24 1
+"try{}catch(e){for(var e of []);}" fine
+"try{}catch([e]){{var e}}" SyntaxError: Identifier 'e' has already been declared 21 1
+"try{}catch([e]){ {function e(){}} }" fine
+"(a)=>{function a(){}}" fine
+"function g(){ let f; function f(){} }" SyntaxError: Identifier 'f' has already been declared 21 1
+"function g(){ function f(){} function* f(){} }" fine

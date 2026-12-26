@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use crate::packages::{Place, Problem};
+use rustc_hash::FxHashMap;
 use swc_common::{BytePos, DUMMY_SP, Span, Spanned, SyntaxContext};
 use swc_ecma_ast as ast;
 
@@ -1384,22 +1385,57 @@ pub(crate) struct Early {
 /// parsed as a script or as CommonJS those of strict code (a `"use strict"` directive does not
 /// make swc check them) and a few of sloppy code. The first.
 /// `supers`: whether `super()` and `super.x` are legal at the top level, as in the code of an
-/// `eval` in a method.
-pub(crate) fn early_error(body: &[ast::ModuleItem], strict: bool, typescript: bool, supers: (bool, bool)) -> Option<Early> {
+/// `eval` in a method. `script`: the top level is a script's, not a module's or a function's.
+/// `text` is the file's, whose first position is `start`.
+pub(crate) fn early_error(body: &[ast::ModuleItem], strict: bool, typescript: bool, supers: (bool, bool), script: bool, text: &str, start: BytePos) -> Option<Early> {
     use swc_ecma_visit::VisitWith;
     let place = Super { calls: supers.0, properties: supers.1 };
-    let mut check = EarlyErrors { strict, typescript, place, derived: false, error: None };
+    let mut check = EarlyErrors { strict, typescript, place, derived: false, awaits: false, scopes: Vec::new(), text, start, error: None };
+    if script {
+        check.no_using(body.iter().filter_map(ast::ModuleItem::as_stmt));
+    }
     body.visit_with(&mut check);
     check.error
 }
 
-struct EarlyErrors {
+/// The names one scope declares with `let`, `const`, `class` and the like.
+struct Lexicals {
+    names: FxHashMap<String, Span>,
+    /// A function's: a `var` in it goes no further out.
+    function: bool,
+}
+
+/// What a loop's head declares for its scope.
+fn head_lexicals(head: &ast::ForHead) -> FxHashMap<String, Span> {
+    let decls = match head {
+        ast::ForHead::VarDecl(made) if made.kind != ast::VarDeclKind::Var => &made.decls,
+        ast::ForHead::UsingDecl(made) => &made.decls,
+        _ => return FxHashMap::default(),
+    };
+    decls.iter().flat_map(|item| crate::lint::pattern_names(&item.name)).map(|name| (name.sym.to_string(), name.span)).collect()
+}
+
+/// What an identifier is written for (see `EarlyErrors::escaped`).
+#[derive(Clone, Copy, PartialEq)]
+enum Word {
+    Property,
+    Binding,
+    Name,
+}
+
+struct EarlyErrors<'t> {
     strict: bool,
     /// Only `super` is checked: swc finds the others there.
     typescript: bool,
     place: Super,
     /// The class around extends another.
     derived: bool,
+    /// In an async function, where `await` is no name.
+    awaits: bool,
+    /// The scopes around, from the function's.
+    scopes: Vec<Lexicals>,
+    text: &'t str,
+    start: BytePos,
     error: Option<Early>,
 }
 
@@ -1432,7 +1468,7 @@ pub(crate) fn strict_reserved(name: &str) -> bool {
 
 /// Whether string literal source `raw` has a legacy octal escape (`\\1`, `\\01`) or
 /// `\\8`/`\\9`.
-fn legacy_escape(raw: &str) -> bool {
+pub(crate) fn legacy_escape(raw: &str) -> bool {
     let bytes = raw.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -1502,7 +1538,170 @@ fn starts_with_let_bracket(mut expression: &ast::Expr) -> bool {
     }
 }
 
-impl EarlyErrors {
+impl EarlyErrors<'_> {
+    /// The file's text from `lo` to `hi`; nothing for what the compiler made.
+    fn between(&self, lo: BytePos, hi: BytePos) -> &str {
+        if lo < self.start || hi < lo {
+            return "";
+        }
+        self.text.get((lo - self.start).0 as usize..(hi - self.start).0 as usize).unwrap_or_default()
+    }
+
+    /// What `statements` declare for the scope they are, none of it twice; `functions`: a
+    /// function too, as in a block. At a function's top level it is a `var`, though not beside
+    /// a `let`. The error is where the second declaration is, of a function or class its start.
+    fn lexicals<'s>(&mut self, statements: impl IntoIterator<Item = &'s ast::Stmt>, functions: bool) -> FxHashMap<String, Span> {
+        let mut names = FxHashMap::default();
+        // Whether each is a function that may be there twice.
+        let mut seen: FxHashMap<&'s str, bool> = FxHashMap::default();
+        let mut add = |this: &mut Self, name: &'s ast::Ident, place: Span, again: bool| {
+            if seen.insert(&name.sym, again).is_some_and(|before| !(before && again)) && !this.typescript {
+                this.fail(place, format!("Identifier '{}' has already been declared", name.sym));
+            }
+        };
+        for statement in statements {
+            let ast::Stmt::Decl(declaration) = statement else { continue };
+            let made: &[ast::VarDeclarator] = match declaration {
+                ast::Decl::Class(class) => {
+                    add(self, &class.ident, class.class.span, false);
+                    names.insert(class.ident.sym.to_string(), class.ident.span);
+                    continue;
+                }
+                ast::Decl::Fn(made) => {
+                    let function = &made.function;
+                    let start = function.span.with_hi(function.span.lo + BytePos(1));
+                    let again = !functions || !self.strict && !function.is_async && !function.is_generator;
+                    add(self, &made.ident, start, again);
+                    if functions {
+                        names.entry(made.ident.sym.to_string()).or_insert(made.ident.span);
+                    }
+                    continue;
+                }
+                ast::Decl::Var(made) if made.kind != ast::VarDeclKind::Var => &made.decls,
+                ast::Decl::Using(made) => &made.decls,
+                _ => continue,
+            };
+            for name in made.iter().flat_map(|item| crate::lint::pattern_names(&item.name)) {
+                add(self, name, name.span, false);
+                names.entry(name.sym.to_string()).or_insert(name.span);
+            }
+        }
+        names
+    }
+
+    /// Reads what `visit` does in a scope with `names`.
+    fn scoped(&mut self, names: FxHashMap<String, Span>, function: bool, visit: impl FnOnce(&mut Self)) {
+        self.scopes.push(Lexicals { names, function });
+        visit(self);
+        self.scopes.pop();
+    }
+
+    /// A `var` of `name` may not meet a `let` on its way to the function. The error is where the
+    /// second of the two is.
+    fn meets(&mut self, name: &ast::Ident) {
+        let scopes = self.scopes.iter().rev();
+        let mut found = None;
+        for scope in scopes {
+            found = scope.names.get(&*name.sym).copied();
+            if found.is_some() || scope.function {
+                break;
+            }
+        }
+        if let Some(other) = found {
+            let later = if other.lo > name.span.lo { other } else { name.span };
+            self.fail(later, format!("Identifier '{}' has already been declared", name.sym));
+        }
+    }
+
+    /// `using` has no place in `statements`: a script's own, or a `case`'s.
+    fn no_using<'s>(&mut self, statements: impl IntoIterator<Item = &'s ast::Stmt>) {
+        for statement in statements {
+            if let ast::Stmt::Decl(ast::Decl::Using(made)) = statement
+                && let Some(ast::VarDeclarator { name: ast::Pat::Ident(name), .. }) = made.decls.first()
+            {
+                self.fail(name.id.span, format!("Unexpected identifier '{}'", name.id.sym));
+            }
+        }
+    }
+
+    /// A name written with escapes: not a word of the language, and not one that starts with a
+    /// joiner. `binds`: it is declared here.
+    fn escaped(&mut self, span: Span, name: &str, word: Word) {
+        if (span.hi - span.lo).0 as usize == name.len() {
+            return;
+        }
+        let written = self.between(span.lo, span.hi);
+        if !written.contains('\\') {
+            return;
+        }
+        if let Some(at) = separator_in_escape(written) {
+            let lo = span.lo + BytePos(at as u32);
+            self.fail(Span::new(lo, lo + BytePos(1)), "Invalid Unicode escape sequence");
+        } else if name.trim_start_matches('#').starts_with(['\u{200c}', '\u{200d}']) {
+            self.fail(span, "Invalid or unexpected token");
+        } else if word == Word::Property {
+            // A property may have any word for a name.
+        } else if name == "await" && self.awaits && word == Word::Binding {
+            self.fail(span, "Unexpected reserved word");
+        } else if crate::wording::reserved(name) || name == "super" || name == "await" && self.awaits {
+            self.fail(span, "Keyword must not contain escaped characters");
+        }
+    }
+
+    /// The `get`, `set` or `async` before the `key` of a method that starts at `lo`: written
+    /// plainly, and `async` on the key's line.
+    fn modifier(&mut self, lo: BytePos, key: Span, is_async: bool) {
+        let before = self.between(lo, key.lo).trim_end_matches(|c: char| c.is_whitespace() || c == '*');
+        let word = before.rsplit(char::is_whitespace).next().unwrap_or_default();
+        let (from, length) = ((before.len() - word.len()) as u32, word.len() as u32);
+        if word.contains('\\') {
+            let lo = lo + BytePos(from);
+            self.fail(Span::new(lo, lo + BytePos(length)), "Keyword must not contain escaped characters");
+        } else if is_async && word == "async" {
+            let after = lo + BytePos(from + length);
+            if self.between(after, key.lo).contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
+                let name = self.between(key.lo, key.hi).to_string();
+                self.fail(key, format!("Unexpected identifier '{name}'"));
+            }
+        }
+    }
+
+    /// The head of a `for (;;)` has both its semicolons: a line's end is none there.
+    fn semicolons(&mut self, statement: &ast::ForStmt) {
+        let parts = [
+            statement.init.as_ref().map(Spanned::span),
+            statement.test.as_ref().map(|test| test.span()),
+            statement.update.as_ref().map(|update| update.span()),
+        ];
+        let mut from = statement.span.lo;
+        let (mut found, mut close) = (0, None);
+        for part in parts.into_iter().flatten().chain([statement.body.span().shrink_to_lo()]) {
+            let gap = self.between(from, part.lo);
+            let mut rest = gap;
+            while let Some(at) = rest.find(['/', ';', ')']) {
+                let end = match rest.as_bytes()[at..] {
+                    [b';', ..] => {
+                        found += 1;
+                        at + 1
+                    }
+                    [b')', ..] => {
+                        close = Some(from + BytePos((gap.len() - rest.len() + at) as u32));
+                        at + 1
+                    }
+                    [b'/', b'*', ..] => rest[at..].find("*/").map_or(rest.len(), |end| at + end + 2),
+                    _ => rest[at..].find(['\n', '\r']).map_or(rest.len(), |end| at + end),
+                };
+                rest = &rest[end..];
+            }
+            // A declaration's span may have its semicolon.
+            found += u32::from(self.between(part.lo, part.hi).ends_with(';'));
+            from = part.hi;
+        }
+        if let (0 | 1, Some(at)) = (found, close) {
+            self.fail(Span::new(at, at + BytePos(1)), "Unexpected token ')'");
+        }
+    }
+
     fn fail(&mut self, span: swc_common::Span, message: impl Into<std::borrow::Cow<'static, str>>) {
         if !self.typescript {
             self.error.get_or_insert_with(|| Early { span, message: message.into(), report: None });
@@ -1565,15 +1764,180 @@ impl EarlyErrors {
         }
     }
 
+    /// What a loop, an `if` or a label has for a statement is no async function.
+    fn no_async(&mut self, statement: &ast::Stmt) {
+        if let ast::Stmt::Decl(ast::Decl::Fn(function)) = statement
+            && function.function.is_async
+        {
+            let lo = function.function.span.lo;
+            self.fail(Span::new(lo, lo + BytePos(5)), "Async functions can only be declared at the top level or inside a block.");
+        }
+    }
+
     /// A loop or `if` body: not a labelled function declaration.
     fn body(&mut self, statement: &ast::Stmt) {
+        self.no_async(statement);
         if let (ast::Stmt::Decl(ast::Decl::Fn(function)), true) = unlabelled(statement) {
             self.fail(function.ident.span, "Labelled function declarations are not allowed here");
         }
     }
 }
 
-impl swc_ecma_visit::Visit for EarlyErrors {
+/// Where the `_` is in an escape like `\u{1F_639}` of `written`: the parser takes it for one
+/// between a number's digits.
+fn separator_in_escape(written: &str) -> Option<usize> {
+    let bytes = written.as_bytes();
+    let mut i = 0;
+    while i + 2 < bytes.len() {
+        if bytes[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        if bytes[i + 1..].starts_with(b"u{") {
+            let digits = bytes[i + 3..].iter().take_while(|byte| byte.is_ascii_hexdigit()).count();
+            if bytes.get(i + 3 + digits) == Some(&b'_') {
+                return Some(i + 3 + digits);
+            }
+        }
+        i += 2;
+    }
+    None
+}
+
+/// Whether `key` is `prototype`, which no static member may be.
+fn is_prototype(key: &ast::PropName) -> bool {
+    match key {
+        ast::PropName::Ident(name) => &*name.sym == "prototype",
+        ast::PropName::Str(name) => name.value.as_str() == Some("prototype"),
+        _ => false,
+    }
+}
+
+impl swc_ecma_visit::Visit for EarlyErrors<'_> {
+    fn visit_function_body(&mut self, body: &ast::FunctionBody) {
+        use swc_ecma_visit::VisitWith;
+        let names = self.lexicals(&body.stmts, false);
+        self.scoped(names, true, |this| body.visit_children_with(this));
+    }
+    fn visit_block_stmt(&mut self, block: &ast::BlockStmt) {
+        use swc_ecma_visit::VisitWith;
+        let names = self.lexicals(&block.stmts, true);
+        self.scoped(names, false, |this| block.visit_children_with(this));
+    }
+    fn visit_catch_clause(&mut self, clause: &ast::CatchClause) {
+        use swc_ecma_visit::VisitWith;
+        // `catch (e) { var e }` is allowed; a pattern's names are as a `let`'s.
+        let names = match &clause.param {
+            None | Some(ast::Pat::Ident(_)) => FxHashMap::default(),
+            Some(pattern) => crate::lint::pattern_names(pattern).into_iter().map(|name| (name.sym.to_string(), name.span)).collect(),
+        };
+        self.scoped(names, false, |this| clause.visit_children_with(this));
+    }
+    fn visit_switch_stmt(&mut self, statement: &ast::SwitchStmt) {
+        use swc_ecma_visit::VisitWith;
+        statement.discriminant.visit_with(self);
+        for case in &statement.cases {
+            self.no_using(&case.cons);
+        }
+        let names = self.lexicals(statement.cases.iter().flat_map(|case| &case.cons), true);
+        self.scoped(names, false, |this| statement.cases.visit_with(this));
+    }
+    fn visit_var_decl(&mut self, declaration: &ast::VarDecl) {
+        use swc_ecma_visit::VisitWith;
+        if declaration.kind == ast::VarDeclKind::Var && self.scopes.iter().any(|scope| !scope.names.is_empty()) {
+            for name in declaration.decls.iter().flat_map(|item| crate::lint::pattern_names(&item.name)) {
+                self.meets(name);
+            }
+        }
+        declaration.visit_children_with(self);
+    }
+    fn visit_labeled_stmt(&mut self, statement: &ast::LabeledStmt) {
+        use swc_ecma_visit::VisitWith;
+        self.no_async(&statement.body);
+        statement.visit_children_with(self);
+    }
+    fn visit_class_method(&mut self, method: &ast::ClassMethod) {
+        use swc_ecma_visit::VisitWith;
+        if method.is_static && is_prototype(&method.key) {
+            self.fail(method.key.span(), "Classes may not have a static property named 'prototype'");
+        }
+        if method.function.is_async || method.kind != ast::MethodKind::Method {
+            self.modifier(method.span.lo, method.key.span(), method.function.is_async);
+        }
+        method.visit_children_with(self);
+    }
+    fn visit_private_method(&mut self, method: &ast::PrivateMethod) {
+        use swc_ecma_visit::VisitWith;
+        if method.function.is_async || method.kind != ast::MethodKind::Method {
+            self.modifier(method.span.lo, method.key.span, method.function.is_async);
+        }
+        method.visit_children_with(self);
+    }
+    fn visit_method_prop(&mut self, method: &ast::MethodProp) {
+        use swc_ecma_visit::VisitWith;
+        if method.function.is_async {
+            self.modifier(method.function.span.lo.min(method.key.span().lo), method.key.span(), true);
+        }
+        method.visit_children_with(self);
+    }
+    fn visit_getter_prop(&mut self, getter: &ast::GetterProp) {
+        use swc_ecma_visit::VisitWith;
+        self.modifier(getter.span.lo, getter.key.span(), false);
+        getter.visit_children_with(self);
+    }
+    fn visit_setter_prop(&mut self, setter: &ast::SetterProp) {
+        use swc_ecma_visit::VisitWith;
+        self.modifier(setter.span.lo, setter.key.span(), false);
+        setter.visit_children_with(self);
+    }
+    fn visit_private_name(&mut self, name: &ast::PrivateName) {
+        self.escaped(name.span.with_lo(name.span.lo + BytePos(1)), &name.name, Word::Property);
+    }
+    fn visit_ident_name(&mut self, name: &ast::IdentName) {
+        self.escaped(name.span, &name.sym, Word::Property);
+    }
+    fn visit_import_decl(&mut self, import: &ast::ImportDecl) {
+        for specifier in &import.specifiers {
+            let local = specifier.local();
+            if restricted(&local.sym) {
+                self.fail(local.span, "Unexpected eval or arguments in strict mode");
+            }
+        }
+    }
+    fn visit_meta_prop_expr(&mut self, meta: &ast::MetaPropExpr) {
+        if self.between(meta.span.lo, meta.span.hi).contains('\\') {
+            let written = if meta.kind == ast::MetaPropKind::NewTarget { "new.target" } else { "import.meta" };
+            self.fail(meta.span, format!("'{written}' must not contain escaped characters"));
+        }
+    }
+    fn visit_regex(&mut self, regex: &ast::Regex) {
+        if regex.exp.contains(['\u{2028}', '\u{2029}']) {
+            self.fail(regex.span.with_hi(regex.span.lo + BytePos(1)), "Invalid regular expression: missing /");
+        }
+    }
+    fn visit_tagged_tpl(&mut self, tagged: &ast::TaggedTpl) {
+        use swc_ecma_visit::VisitWith;
+        // Its tag may be given text with any escape.
+        tagged.tag.visit_with(self);
+        tagged.tpl.exprs.visit_with(self);
+    }
+    fn visit_tpl_element(&mut self, element: &ast::TplElement) {
+        let raw = &*element.raw;
+        if !raw.contains('\\') {
+            return;
+        }
+        let one = |at: usize| Span::new(element.span.lo + BytePos(at as u32), element.span.lo + BytePos(at as u32 + 1));
+        if let Some(at) = separator_in_escape(raw) {
+            self.fail(one(at), "Invalid Unicode escape sequence");
+        }
+        let mut escape = false;
+        for (at, byte) in raw.bytes().enumerate() {
+            if escape && matches!(byte, b'8' | b'9') {
+                self.fail(one(at - 1), "\\8 and \\9 are not allowed in template strings.");
+            }
+            escape = !escape && byte == b'\\';
+        }
+    }
     fn visit_fn_decl(&mut self, declaration: &ast::FnDecl) {
         self.visit_named_function(Some(&declaration.ident), &declaration.function, Super::NONE);
     }
@@ -1597,12 +1961,16 @@ impl swc_ecma_visit::Visit for EarlyErrors {
     }
     fn visit_class_prop(&mut self, field: &ast::ClassProp) {
         use swc_ecma_visit::VisitWith;
+        if field.is_static && is_prototype(&field.key) {
+            self.fail(field.key.span(), "Classes may not have a static property named 'prototype'");
+        }
         field.key.visit_with(self);
         field.decorators.visit_with(self);
         self.placed(Super::METHOD, &field.value);
     }
     fn visit_private_prop(&mut self, field: &ast::PrivateProp) {
         use swc_ecma_visit::VisitWith;
+        field.key.visit_with(self);
         field.decorators.visit_with(self);
         self.placed(Super::METHOD, &field.value);
     }
@@ -1613,7 +1981,8 @@ impl swc_ecma_visit::Visit for EarlyErrors {
         self.placed(Super::METHOD, &accessor.value);
     }
     fn visit_static_block(&mut self, block: &ast::StaticBlock) {
-        self.placed(Super::METHOD, &block.body);
+        let names = self.lexicals(&block.body.stmts, false);
+        self.scoped(names, true, |this| this.placed(Super::METHOD, &block.body.stmts));
     }
     fn visit_callee(&mut self, callee: &ast::Callee) {
         use swc_ecma_visit::VisitWith;
@@ -1640,7 +2009,10 @@ impl swc_ecma_visit::Visit for EarlyErrors {
         let params: Vec<_> = arrow.params.iter().collect();
         self.names(None, &params);
         self.distinct(&params);
+        let awaits = self.awaits;
+        self.awaits |= arrow.is_async;
         arrow.visit_children_with(self);
+        self.awaits = awaits;
         self.strict = outer;
     }
     fn visit_class(&mut self, class: &ast::Class) {
@@ -1680,6 +2052,10 @@ impl swc_ecma_visit::Visit for EarlyErrors {
         object.visit_children_with(self);
     }
     fn visit_str(&mut self, text: &ast::Str) {
+        if let Some(at) = text.raw.as_deref().and_then(separator_in_escape) {
+            let lo = text.span.lo + BytePos(at as u32);
+            self.fail(Span::new(lo, lo + BytePos(1)), "Invalid Unicode escape sequence");
+        }
         if self.strict && text.raw.as_deref().is_some_and(legacy_escape) {
             self.fail(text.span, "Octal escape sequences are not allowed in strict mode.");
         }
@@ -1718,12 +2094,14 @@ impl swc_ecma_visit::Visit for EarlyErrors {
         if self.strict && restricted(&binding.id.sym) {
             self.fail(binding.id.span, "Unexpected eval or arguments in strict mode");
         }
+        self.escaped(binding.id.span, &binding.id.sym, Word::Binding);
         binding.visit_children_with(self);
     }
     fn visit_ident(&mut self, ident: &ast::Ident) {
         if self.strict && strict_reserved(&ident.sym) {
             self.fail(ident.span, "Unexpected strict mode reserved word");
         }
+        self.escaped(ident.span, &ident.sym, Word::Name);
     }
     fn visit_if_stmt(&mut self, statement: &ast::IfStmt) {
         use swc_ecma_visit::VisitWith;
@@ -1761,8 +2139,15 @@ impl swc_ecma_visit::Visit for EarlyErrors {
     }
     fn visit_for_stmt(&mut self, statement: &ast::ForStmt) {
         use swc_ecma_visit::VisitWith;
+        self.semicolons(statement);
         self.body(&statement.body);
-        statement.visit_children_with(self);
+        let names = match &statement.init {
+            Some(ast::VarDeclOrExpr::VarDecl(made)) if made.kind != ast::VarDeclKind::Var => {
+                made.decls.iter().flat_map(|item| crate::lint::pattern_names(&item.name)).map(|name| (name.sym.to_string(), name.span)).collect()
+            }
+            _ => FxHashMap::default(),
+        };
+        self.scoped(names, false, |this| statement.visit_children_with(this));
     }
     fn visit_for_in_stmt(&mut self, statement: &ast::ForInStmt) {
         use swc_common::{BytePos, Spanned};
@@ -1778,7 +2163,7 @@ impl swc_ecma_visit::Visit for EarlyErrors {
             self.fail(value.span().with_lo(start), "for-in loop variable declaration may not have an initializer.");
         }
         self.body(&statement.body);
-        statement.visit_children_with(self);
+        self.scoped(head_lexicals(&statement.left), false, |this| statement.visit_children_with(this));
     }
     fn visit_for_of_stmt(&mut self, statement: &ast::ForOfStmt) {
         use swc_ecma_visit::VisitWith;
@@ -1792,7 +2177,7 @@ impl swc_ecma_visit::Visit for EarlyErrors {
                 }
             }
         }
-        statement.visit_children_with(self);
+        self.scoped(head_lexicals(&statement.left), false, |this| statement.visit_children_with(this));
     }
     fn visit_expr_stmt(&mut self, statement: &ast::ExprStmt) {
         use swc_ecma_visit::VisitWith;
@@ -1803,7 +2188,7 @@ impl swc_ecma_visit::Visit for EarlyErrors {
     }
 }
 
-impl EarlyErrors {
+impl EarlyErrors<'_> {
     fn visit_named_function(&mut self, name: Option<&ast::Ident>, function: &ast::Function, place: Super) {
         use swc_ecma_visit::VisitWith;
         let outer = self.strict;
@@ -1816,7 +2201,9 @@ impl EarlyErrors {
             self.distinct(&params);
         }
         // The name is checked above, under the function's strictness, not as a reference.
+        let awaits = std::mem::replace(&mut self.awaits, function.is_async);
         function.visit_children_with(self);
+        self.awaits = awaits;
         self.place = around;
         self.strict = outer;
     }
