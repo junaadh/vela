@@ -4123,6 +4123,7 @@ test/parallel/test-worker-nested-uncaught.js
 test/parallel/test-worker-nexttick-terminate.js
 test/parallel/test-worker-no-sab.js
 test/parallel/test-worker-no-stdin-stdout-interaction.js
+test/parallel/test-worker-node-options.js
 test/parallel/test-worker-non-fatal-uncaught-exception.js
 test/parallel/test-worker-on-process-exit.js
 test/parallel/test-worker-onmessage-not-a-function.js
