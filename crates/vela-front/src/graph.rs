@@ -28,6 +28,9 @@ pub struct Graph {
 pub fn graph(main: &Path, others: &[PathBuf], loader: &LoaderConfig) -> Result<Graph> {
     let (walked, files) = files::seen(|| -> Result<_> {
         let mut walk = Walk { loader, files: Files::of(loader), known: HashSet::default(), left: Vec::new(), modules: Vec::new(), problems: Vec::new() };
+        // What says which Node it follows, its workspace's `package.json` too. One that is wrong is
+        // told of when the program is compiled.
+        let _ = crate::target::Target::resolve(main.parent().unwrap_or(Path::new("/")), &Default::default());
         walk.known.insert(main.to_owned());
         walk.module(main)?;
         for other in others {

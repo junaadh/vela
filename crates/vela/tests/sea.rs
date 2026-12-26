@@ -246,6 +246,21 @@ if (isMainThread) new Worker(__filename);";
     prints(&vela, "2\n");
 }
 
+/// The version a workspace's root names is the program's in the executable too.
+#[test]
+fn a_program_of_a_workspace_follows_the_node_its_root_names() {
+    let dir = folder("workspace", &[
+        ("package.json", r#"{"workspaces":["apps/*"],"engines":{"node":"<23"}}"#),
+        ("apps/api/package.json", r#"{"name":"api"}"#),
+        ("apps/api/main.js", "console.log(typeof require('buffer').SlowBuffer);"),
+    ]);
+    let compiled = vela(&dir, &["compile", "apps/api/main.js", "-o", "tool"]);
+    assert_eq!(text(&compiled.stderr), "");
+    std::fs::remove_dir_all(dir.join("apps")).unwrap();
+    std::fs::remove_file(dir.join("package.json")).unwrap();
+    prints(&run(Path::new("/"), dir.join("tool"), &[]), "function\n");
+}
+
 #[test]
 fn what_a_program_does_not_have_is_told_of_and_fails_where_it_is_loaded() {
     let main = "try { require('./gone'); } catch (error) { console.log(error.code); }\nconsole.log(require('vela:sea').isSea());";
