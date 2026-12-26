@@ -10,6 +10,9 @@ use std::time::{Duration, Instant};
 /// What a [Pool] runs.
 pub type Work = Box<dyn FnOnce() + Send>;
 
+/// The stack of a thread of the pool, libuv's.
+const STACK: usize = 8 << 20;
+
 const IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 /// About what waking a thread takes, there and back.
 const LOOKOUT: Duration = Duration::from_micros(20);
@@ -190,13 +193,15 @@ impl Shared {
             Call::Idle(thread) => thread.unpark(),
             Call::New => {
                 let shared = Arc::clone(self);
-                thread::spawn(move || {
+                // As libuv's pool has them: what runs here may be an addon's, which expects it.
+                let run = move || {
                     let mut came = true;
                     while let Some(work) = shared.next(came) {
                         came = false;
                         work();
                     }
-                });
+                };
+                thread::Builder::new().stack_size(STACK).spawn(run).expect("a thread of the pool starts");
             }
         }
     }

@@ -11,12 +11,19 @@
 typedef struct {
     napi_async_work work;
     napi_ref callback;
-    int input, result, delay_ms, throws, again;
+    int input, result, delay_ms, throws, again, deep;
     pthread_t thread;
 } Job;
 
 static pthread_t main_thread;
 static atomic_int running, most, gate;
+
+// A kilobyte of stack at each of `n` calls: libuv's threads have eight megabytes.
+static int recurse(int n) {
+    volatile char used[1024];
+    used[0] = 1;
+    return n == 0 ? 0 : recurse(n - 1) + used[0];
+}
 
 static void execute(napi_env env, void *data) {
     Job *job = data;
@@ -24,7 +31,7 @@ static void execute(napi_env env, void *data) {
     while (now > seen && !atomic_compare_exchange_weak(&most, &seen, now)) {}
     if (job->delay_ms < 0) while (!atomic_load(&gate)) usleep(200);
     else if (job->delay_ms) usleep(job->delay_ms * 1000);
-    job->result = job->input * 2;
+    job->result = job->input * 2 + recurse(job->deep);
     job->thread = pthread_self();
     atomic_fetch_sub(&running, 1);
 }
@@ -73,6 +80,7 @@ static napi_value queue(napi_env env, napi_callback_info info) {
     job->delay_ms = number(env, argv[0], "delay");
     job->throws = number(env, argv[0], "throws");
     job->again = number(env, argv[0], "again");
+    job->deep = number(env, argv[0], "deep");
     OK(napi_create_reference(env, argv[1], 1, &job->callback));
     OK(napi_create_string_utf8(env, "work", NAPI_AUTO_LENGTH, &name));
     OK(napi_create_async_work(env, NULL, name, execute, complete, job, &job->work));

@@ -22,6 +22,7 @@ const run = (options) => new Promise((resolve) => addon.queue(options, (...args)
   log('at once', addon.stats());
 
   log('again', await run({ input: 5, again: 1 }));
+  log('deep', await run({ input: 5, deep: 6000 }));
 
   // Four that wait for the gate fill the pool; the fifth can still be cancelled.
   const held = [1, 2, 3, 4].map((input) => { let id; const done = new Promise((resolve) => { id = addon.queue({ input, delay: -1 }, (...args) => resolve(args)); }); return { id, done }; });
