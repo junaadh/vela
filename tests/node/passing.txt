@@ -1154,6 +1154,8 @@ test/parallel/test-fastutf8stream-mode.js
 test/parallel/test-fastutf8stream-partial-write-utf8.js
 test/parallel/test-fastutf8stream-periodicflush.js
 test/parallel/test-fastutf8stream-reopen.js
+test/parallel/test-fastutf8stream-retry.js
+test/parallel/test-fastutf8stream-sync.js
 test/parallel/test-fastutf8stream-write-arraybufferview.js
 test/parallel/test-fastutf8stream-write-buffer.js
 test/parallel/test-fastutf8stream-write.js

@@ -421,7 +421,7 @@ export class Utf8Stream extends EventEmitter {
 
   [SymbolDispose]() { this.destroy(); }
 
-  #release(err: unknown, n = 0): void {
+  #release(err: unknown, n?: number): void {
     if (err) {
       const isRetryableErr = ((err as IoError).code === 'EAGAIN' || (err as IoError).code === 'EBUSY');
       if (isRetryableErr) {
@@ -460,11 +460,12 @@ export class Utf8Stream extends EventEmitter {
     // Reset the retry counter only once real forward progress (n > 0) is
     // confirmed. Otherwise a stuck destination would never accumulate past
     // one retry and `maxWriteRetries` could never trigger.
-    if (n > 0) {
+    // What a `writeSync` of the program returns may be nothing: all was written, as in Node.
+    if (n! > 0) {
       this.#writeRetries = 0;
     }
 
-    const releasedBufObj = releaseWritingBuf(this.#writingBuf, this.#len, n);
+    const releasedBufObj = releaseWritingBuf(this.#writingBuf, this.#len, n!);
     this.#len = releasedBufObj.len;
     this.#writingBuf = releasedBufObj.writingBuf;
 
