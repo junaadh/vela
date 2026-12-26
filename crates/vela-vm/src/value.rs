@@ -211,6 +211,21 @@ impl Short {
         Some(Short { units, len: text.len() as u8 })
     }
 
+    /// Of `units`, if they are few and each fits a byte: one pass, and no copy of a
+    /// length the compiler cannot see.
+    #[inline]
+    pub(crate) fn narrowed(units: &[u16]) -> Option<Short> {
+        if units.is_empty() || units.len() > MAX_SHORT {
+            return None;
+        }
+        let (mut bytes, mut all) = ([0; MAX_SHORT], 0);
+        for (byte, &unit) in bytes.iter_mut().zip(units) {
+            *byte = unit as u8;
+            all |= unit;
+        }
+        (all < 256).then_some(Short { units: bytes, len: units.len() as u8 })
+    }
+
     /// The string of the units before the first zero, of which there is at least one.
     #[inline(always)]
     pub(crate) fn from_padded(units: [u8; MAX_SHORT]) -> Short {

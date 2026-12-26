@@ -1915,6 +1915,7 @@ fn direct_buffers_and_regexps_are_nodes() {
         ("date_receivers", include_str!("fixtures/date_receivers.txt")),
         ("bigint_shifts", include_str!("fixtures/bigint_shifts.txt")),
         ("bigint_products", include_str!("fixtures/bigint_products.txt")),
+        ("short_pieces", include_str!("fixtures/short_pieces.txt")),
         ("direct_sets", include_str!("fixtures/direct_sets.txt")),
         ("direct_uri", include_str!("fixtures/direct_uri.txt")),
         ("direct_typed", include_str!("fixtures/direct_typed.txt")),

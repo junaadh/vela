@@ -1790,14 +1790,10 @@ impl Heap {
         if units.is_empty() {
             return Ok(Val::str(crate::value::EMPTY));
         }
-        let wide = !is_narrow(units);
-        if !wide && units.len() <= MAX_SHORT {
-            let mut short = [0; MAX_SHORT];
-            narrow(units, &mut short);
-            if let Some(text) = Short::new(&short[..units.len()]) {
-                return Ok(Val::short(text));
-            }
+        if let Some(text) = Short::narrowed(units) {
+            return Ok(Val::short(text));
         }
+        let wide = !is_narrow(units);
         let block = self.new_block(units.len(), wide)?;
         let start = self.blocks.items[block as usize].start as usize;
         if wide {
