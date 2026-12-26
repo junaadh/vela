@@ -654,15 +654,45 @@ pub(crate) fn coded_error(cx: &mut Cx<'_>, kind: ErrorKind, message: &str, code:
     Throw::Value(error.value())
 }
 
+/// An addon among the files of the application this executable is, where the system can load it: in
+/// a folder of its own that only this user can write to, until this is dropped.
+struct Copy {
+    folder: String,
+    file: String,
+}
+
+impl Copy {
+    /// `None`: the system has the file at `path` itself.
+    fn of(path: &str) -> std::io::Result<Option<Self>> {
+        use vela_sys::embedded::{Entry, inside};
+        let path = std::path::Path::new(path);
+        let Some((tree, inner)) = inside(path) else { return Ok(None) };
+        let Some((_, Entry::File(content))) = tree.find(inner, true) else { return Err(std::io::ErrorKind::NotFound.into()) };
+        let folder = vela_sys::fs::mkdtemp(&std::env::temp_dir().join("vela-addon-").to_string_lossy())?;
+        let copy = Self { file: format!("{folder}/{}", path.file_name().unwrap_or_default().to_string_lossy()), folder };
+        std::fs::write(&copy.file, content)?;
+        Ok(Some(copy))
+    }
+}
+
+impl Drop for Copy {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
 /// Loads the addon at `path` (`require` of a `.node` file, through `vela:addons`):
 /// its exports. `global` is `globalThis`; `node` the target Node version.
 /// [Env::script] for `napi_run_script`.
 pub fn load(cx: &mut Cx<'_>, path: &str, global: JsValue, node_library: Option<Library>, node: u32, script: Script) -> std::result::Result<JsValue, Throw> {
-    let Ok(c_path) = CString::new(path) else {
+    let copy = Copy::of(path).map_err(|error| coded_error(cx, ErrorKind::Error, &format!("cannot unpack {path}: {error}"), "ERR_DLOPEN_FAILED"))?;
+    let Ok(c_path) = CString::new(copy.as_ref().map_or(path, |copy| &copy.file)) else {
         return Err(coded_error(cx, ErrorKind::Error, &format!("invalid path: {path}"), "ERR_DLOPEN_FAILED"));
     };
     // SAFETY: a NUL-terminated path; what loading runs is the addon's.
     let library = unsafe { dlopen(c_path.as_ptr(), RTLD_LAZY) };
+    // What is loaded is mapped: it needs its name no more.
+    drop(copy);
     if library.is_null() {
         // SAFETY: `dlerror` describes the failure just now, as a C string.
         let why = unsafe {

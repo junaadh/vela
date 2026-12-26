@@ -1,0 +1,185 @@
+//! `vela compile`: a program with everything it loads in one executable.
+
+use super::{Base, this_executable};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::path::{Component, Path, PathBuf};
+use vela::diagnostic::{Style, render};
+use vela::lint::{Group, Level, LintConfig, Selector};
+use vela::{Error, LoaderConfig, Rt};
+use vela_sys::embedded::application::File;
+use vela_sys::embedded::{self, Application, Extension, Kind, ROOT, Tree};
+
+/// What to make, and of what.
+#[derive(clap::Args)]
+pub struct Program {
+    /// The program's main file.
+    #[arg(value_hint = clap::ValueHint::FilePath)]
+    file: PathBuf,
+    /// Where to write the executable; the name of the main file without its extension.
+    #[arg(short, long, value_name = "FILE", value_hint = clap::ValueHint::FilePath)]
+    output: Option<PathBuf>,
+    /// Add a file, or a folder with all in it, that the program finds by a computed name.
+    #[arg(long, value_name = "PATH", value_hint = clap::ValueHint::AnyPath)]
+    include: Vec<PathBuf>,
+    /// Options the program runs with, as in NODE_OPTIONS, which it does not read.
+    #[arg(long, value_name = "OPTIONS", allow_hyphen_values = true)]
+    node_options: Option<String>,
+    /// Conditions for the `exports` of packages, here and when the program runs.
+    #[arg(short = 'C', long, value_name = "CONDITION")]
+    conditions: Vec<String>,
+    /// The `vela` to put the program in, for another system: this one unless given.
+    #[arg(long, value_name = "FILE", value_hint = clap::ValueHint::FilePath)]
+    executable: Option<PathBuf>,
+}
+
+impl Program {
+    pub fn node_options(&self) -> Option<&str> {
+        self.node_options.as_deref()
+    }
+}
+
+/// What is at a path, all links resolved.
+enum Item {
+    File,
+    Folder,
+    /// A link, and where it leads.
+    Link(PathBuf),
+}
+
+/// The files of a program at their real places, and the links that lead to them.
+#[derive(Default)]
+struct Places(BTreeMap<PathBuf, Item>);
+
+impl Places {
+    /// Adds what `path` leads to and each link on the way: where that is.
+    fn add(&mut self, path: &Path) -> io::Result<PathBuf> {
+        let mut real = PathBuf::new();
+        for part in std::path::absolute(path)?.components() {
+            match part {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    real.pop();
+                }
+                Component::Prefix(_) | Component::RootDir => real.push(part),
+                Component::Normal(name) => {
+                    real.push(name);
+                    if real.symlink_metadata()?.is_symlink() {
+                        let to = match self.0.get(&real) {
+                            Some(Item::Link(to)) => to.clone(),
+                            _ => real.canonicalize()?,
+                        };
+                        // What a link leads to can be behind others, which the program has no use for.
+                        self.0.insert(std::mem::replace(&mut real, to.clone()), Item::Link(to));
+                    }
+                }
+            }
+        }
+        let item = if real.is_dir() { Item::Folder } else { Item::File };
+        self.0.entry(real.clone()).or_insert(item);
+        Ok(real)
+    }
+
+    /// The folder that all files are in.
+    fn root(&self) -> PathBuf {
+        let mut folders = self.0.iter().filter(|(_, item)| matches!(item, Item::File)).filter_map(|(path, _)| path.parent());
+        let first = folders.next().unwrap_or(Path::new("/")).to_owned();
+        folders.fold(first, |root, folder| root.ancestors().find(|root| folder.starts_with(root)).map(Path::to_owned).unwrap_or_default())
+    }
+}
+
+/// `path` in the tree of files, whose root is `root`.
+fn within(path: &Path, root: &Path) -> Option<String> {
+    let path = path.strip_prefix(root).ok()?;
+    Some(path.components().map(|part| part.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"))
+}
+
+pub fn compile(program: &Program, mut options: Vec<String>, style: Style) -> Result<i32, Error> {
+    let main = vela_front::resolve_main(&program.file);
+    if !main.is_file() {
+        return Err(format!("no file {}", program.file.display()).into());
+    }
+    if let Some(gone) = program.include.iter().find(|path| !path.exists()) {
+        return Err(format!("--include: no file or folder {}", gone.display()).into());
+    }
+    let output = match &program.output {
+        Some(output) => output.clone(),
+        None => PathBuf::from(main.file_stem().unwrap_or_default()).with_extension(std::env::consts::EXE_EXTENSION),
+    };
+    if output.is_dir() {
+        return Err(format!("{} is a folder: name the executable with --output", output.display()).into());
+    }
+    options.extend(program.conditions.iter().map(|condition| format!("--conditions={condition}")));
+
+    let mut rt = Rt::new();
+    let loader = LoaderConfig { conditions: program.conditions.clone(), ..Default::default() };
+    rt.set_loader(loader.clone());
+    let main = std::path::absolute(main)?;
+    let graph = rt.graph(&main, &program.include)?;
+    for problem in &graph.problems {
+        eprintln!("{}\n", render(&**problem, style));
+    }
+
+    let mut places = Places::default();
+    let main = places.add(&main)?;
+    for path in &graph.files {
+        places.add(path)?;
+    }
+    let root = places.root();
+    let mut names = BTreeSet::new();
+    let mut contents = Vec::new();
+    let mut links = Vec::new();
+    for (path, item) in &places.0 {
+        // The rest is above the program, where it does not look.
+        let Some(name) = within(path, &root).filter(|name| !name.is_empty()) else { continue };
+        match item {
+            Item::File => contents.push((name, std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?)),
+            Item::Folder => drop(names.insert(name)),
+            Item::Link(to) => links.extend(within(to, &root).map(|to| (name, to))),
+        }
+    }
+    let mut files: Vec<(&str, File)> = names.iter().map(|name| (name.as_str(), File::Folder)).collect();
+    files.extend(contents.iter().map(|(name, content)| (name.as_str(), File::Content(content))));
+    files.extend(links.iter().map(|(name, to)| (name.as_str(), File::Link(to))));
+    let name = |path: &Path| within(path, &root).ok_or_else(|| format!("{} is not among the program's files", path.display()));
+    let main = name(&main)?;
+    let mut modules = Vec::with_capacity(graph.modules.len());
+    for (path, is_commonjs) in &graph.modules {
+        modules.push((Path::new(ROOT).join(name(&places.add(path)?)?), *is_commonjs));
+    }
+    let mut application = Application {
+        kind: Kind::Program,
+        extension: Extension::None,
+        mounts: true,
+        main: &main,
+        options: options.iter().map(String::as_str).collect(),
+        files,
+        ..Default::default()
+    };
+    let code = match program.executable {
+        // Its compiled code would be another's.
+        Some(_) => Vec::new(),
+        None => compiled(&application, &modules, loader)?,
+    };
+    application.code = &code;
+    let executable = program.executable.clone().map_or_else(this_executable, Ok)?;
+    let written = Base::read(&executable).and_then(|base| base.write(&application, &output));
+    // `--build-sea` says so of itself.
+    written.map_err(|problem| problem.trim_start_matches("Error: ").to_owned())?;
+    let size: usize = contents.iter().map(|(_, content)| content.len()).sum();
+    println!("{}: {} files, {} KiB, and {} KiB of compiled code", output.display(), contents.len(), size.div_ceil(1024), code.len().div_ceil(1024));
+    Ok(0)
+}
+
+/// The compiled code of `modules`, made where the application will have them.
+fn compiled(application: &Application, modules: &[(PathBuf, bool)], loader: LoaderConfig) -> Result<Vec<u8>, Error> {
+    // This process makes one application, and what is mounted stays.
+    let application = Application::read(application.bytes().leak())?;
+    embedded::mount(Tree::new(application.files.iter().copied()));
+    let mut rt = Rt::new();
+    rt.set_loader(loader);
+    let mut lints = LintConfig::new();
+    lints.set(Selector::Group(Group::All), Level::Allow);
+    rt.set_lints(lints);
+    Ok(rt.embeddable_code(modules)?)
+}

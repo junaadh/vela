@@ -356,6 +356,7 @@ const defaults: [name: string, value: OptionValue][] = [
   ['--zero-fill-buffers', false],
   ['[has_env_file_string]', false],
   ['--vela-eval-name', ''],
+  ['--vela-embedded', false],
   ['--vela-eval-script', false],
   ['[has_bench_samples]', false],
   ['[has_bench_warmup]', false],

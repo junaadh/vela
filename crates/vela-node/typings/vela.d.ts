@@ -849,6 +849,28 @@ declare module 'vela:node/builtins' {
   export function exists(id: string): boolean;
 }
 
+/** The application this executable is, if it is one (src/sea.rs). Paths are from its root. */
+declare module 'vela:node/sea' {
+  export function isSea(): boolean;
+  /** Whether it has files. */
+  export function isVfsEnabled(): boolean;
+  /** Whether `vela compile` made it. */
+  export function isProgram(): boolean;
+  /** The folder they are in. */
+  export function embeddedRoot(): string | undefined;
+  export function isExperimentalSeaWarningNeeded(): boolean;
+  /** The main script when it is no file: its path as it was given, its text, and whether it is a module. */
+  export function mainScript(): [name: string, text: string, isModule: boolean] | undefined;
+  export function getAsset(key: string): ArrayBuffer | undefined;
+  export function getAssetKeys(): string[];
+  /** A file's length; -1 for a folder, -2 for a link, -3 for nothing. */
+  export function stat(path: string, follow: boolean): number;
+  export function read(path: string): ArrayBuffer | undefined;
+  export function list(path: string): string[] | undefined;
+  export function realPath(path: string): string | undefined;
+  export function link(path: string): string | undefined;
+}
+
 declare module 'vela:node/icu' {
   /**
    * Node's `internalBinding('icu').getStringWidth` (src/node_i18n.cc): the columns `str`

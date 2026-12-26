@@ -1,5 +1,5 @@
-//! Embeds the ported modules: `lib/<name>.ts` is Node's built-in `node:<name>`, and
-//! `vela/<name>.ts` is `vela:node/<name>`, Vela's own TypeScript side of the host
+//! Embeds the ported modules: `lib/<name>.ts` is Node's built-in `node:<name>`,
+//! `own/<name>.ts` is `vela:<name>`, Vela's own for programs, and `vela/<name>.ts` is `vela:node/<name>`, Vela's own TypeScript side of the host
 //! (stand-ins for Node's C++ bindings) that only the built-ins import.
 
 use std::fmt::Write;
@@ -27,7 +27,10 @@ fn main() {
     println!("cargo:rerun-if-changed={}", lib.display());
     let host = Path::new(env!("CARGO_MANIFEST_DIR")).join("vela");
     println!("cargo:rerun-if-changed={}", host.display());
+    let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("own");
+    println!("cargo:rerun-if-changed={}", own.display());
     let mut files = Vec::new();
+    walk(&own, &mut files);
     walk(&lib, &mut files);
     walk(&host, &mut files);
     let mut table = String::from("&[\n");
@@ -40,7 +43,8 @@ fn main() {
         if *path == loader {
             return String::from("node:internal/modules/cjs/loader");
         }
-        let (prefix, base) = if path.starts_with(&host) { ("vela:node/", &host) } else { ("node:", &lib) };
+        let bases = [("vela:node/", &host), ("vela:", &own), ("node:", &lib)];
+        let (prefix, base) = bases.into_iter().find(|(_, base)| path.starts_with(base)).unwrap();
         format!("{prefix}{}", path.strip_prefix(base).unwrap().with_extension("").to_string_lossy().replace('\\', "/"))
     };
     files.push(loader.clone());
@@ -61,6 +65,10 @@ fn main() {
         {
             writeln!(lookup, "'{name}': () => require('node:{name}'),").unwrap();
         }
+    }
+    // Vela's own, by their whole name.
+    for name in files.iter().filter(|path| path.starts_with(&own)).map(|path| named(path)) {
+        writeln!(lookup, "'{name}': () => require('{name}'),").unwrap();
     }
     lookup.push_str(
         "}; defineValue('getBuiltinModule', function getBuiltinModule(id: string): unknown { \

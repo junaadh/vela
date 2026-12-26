@@ -36,6 +36,7 @@ mod pkcs12;
 pub mod process_timeout;
 mod process_wrap;
 pub mod report;
+mod sea;
 mod signal;
 mod temporal;
 mod worker;
@@ -148,6 +149,19 @@ fn system_error(result: std::io::Result<()>) -> (f64, String) {
     let errno = error.raw_os_error().unwrap_or(libc::EINVAL);
     let text = std::io::Error::from_raw_os_error(errno).to_string();
     (f64::from(errno), text.split(" (os error").next().unwrap_or_default().to_owned())
+}
+
+/// `uv_strerror` of the system's `error`.
+pub fn uv_message(error: &std::io::Error) -> String {
+    let code = error.raw_os_error().unwrap_or_default();
+    let known = UV_ERRORS.iter().find(|&&(_, linux, macos, _)| uv_code(linux, macos) == -code);
+    known.map_or_else(|| error.to_string(), |&(_, _, _, message)| message.to_string())
+}
+
+/// SHA-256, for the signature of an executable.
+pub fn sha256(bytes: &[u8]) -> [u8; 32] {
+    let digest = ring::digest::digest(&ring::digest::SHA256, bytes);
+    digest.as_ref().try_into().unwrap_or_default()
 }
 
 fn strings(cx: &mut Cx, items: &[String]) -> Result<JsValue, Throw> {
@@ -729,6 +743,7 @@ pub fn install(registry: &mut Registry) {
         })
         .expect("vela:node/errors registers once");
     install_os(registry);
+    sea::install(registry);
     buffer::install(registry);
     path::install(registry);
     permission::install(registry);

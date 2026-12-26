@@ -1020,6 +1020,11 @@ impl Rt {
         }
     }
 
+    /// The files of the program with main file `main`, and of `others` (see [vela_front::graph]).
+    pub fn graph(&self, main: &Path, others: &[std::path::PathBuf]) -> Result<vela_front::graph::Graph, Error> {
+        Ok(vela_front::graph::graph(main, others, &self.loader_config())?)
+    }
+
     /// What the lints reported in the last compile, warnings and denied lints; emptied.
     pub fn take_diagnostics(&self) -> Vec<lint::Diagnostic> {
         std::mem::take(&mut self.diagnostics.borrow_mut())
@@ -1205,6 +1210,27 @@ impl Rt {
         let code = self.code();
         code.open(dir, main);
         *self.writing.borrow_mut() = code.sweep();
+    }
+
+    /// Uses the compiled code in `pack`, which [Rt::embeddable_code] made.
+    pub fn embedded_code(&mut self, pack: &'static [u8]) {
+        self.code().embed(pack);
+    }
+
+    /// The compiled code of `modules` (and whether each is a CommonJS one), the main one first. One
+    /// that does not compile says so when it is loaded.
+    pub fn embeddable_code(&mut self, modules: &[(std::path::PathBuf, bool)]) -> std::io::Result<Vec<u8>> {
+        let code = self.code();
+        code.embed(&[]);
+        for (at, (path, is_commonjs)) in modules.iter().enumerate() {
+            if at == 0 || !is_commonjs && !code.has_module(path) {
+                let _ = self.compile_to_run(path);
+            }
+            if *is_commonjs {
+                let _ = vela_front::lint::repl::compile_required(path, &self.runtime_loader.borrow());
+            }
+        }
+        code.embeddable()
     }
 
     /// Node's `NODE_COMPILE_CACHE`, in place of [Rt::cache_code]: the compiled code of all files

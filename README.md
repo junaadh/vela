@@ -124,6 +124,8 @@ cargo run -q -p vela --example pi
 # {"target":"π","claims":5,"proven":true,"digits":800}
 ```
 
+`vela compile app.ts` makes one executable of a program and everything it loads, and `node:sea` and `--build-sea` are Node's: see [docs/sea.md](docs/sea.md).
+
 See [docs/embedding.md](docs/embedding.md) for `Rt::compile_file`, `Program::new`, `Rt::call`, `Persistent` roots, and driving the event loop directly.
 
 ---

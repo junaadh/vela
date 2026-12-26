@@ -19,11 +19,15 @@
       ],
       "vela:node/*": [
         "./vela/*"
+      ],
+      "vela:*": [
+        "./own/*"
       ]
     }
   },
   "include": [
     "lib/**/*.ts",
+    "own/**/*.ts",
     "vela/**/*.ts",
     "typings/primordials.d.ts",
     "typings/vela.d.ts",

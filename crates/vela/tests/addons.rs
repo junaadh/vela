@@ -72,6 +72,29 @@ fn build(name: &str) -> Option<PathBuf> {
     }
 }
 
+/// An addon in the executable of a program is loaded as from its file.
+#[cfg(feature = "cli")]
+#[test]
+fn a_compiled_program_has_its_addons() {
+    let Some(built) = build("basic") else { return };
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("compiled-addon");
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["basic.cjs", "basic.node"] {
+        std::fs::copy(built.join(name), dir.join(name)).unwrap();
+    }
+    let vela = env!("CARGO_BIN_EXE_vela");
+    let main = "require('./basic.cjs'); console.log('loaded', process.dlopen !== undefined);";
+    std::fs::write(dir.join("main.cjs"), main).unwrap();
+    let run = |program: &str, args: &[&str]| Command::new(program).args(args).current_dir(&dir).output().unwrap();
+    let plain = run(vela, &["main.cjs"]);
+    let compiled = run(vela, &["compile", "main.cjs", "-o", "app"]);
+    assert!(compiled.status.success(), "{compiled:?}");
+    std::fs::remove_file(dir.join("basic.node")).unwrap();
+    let ran = run(dir.join("app").to_str().unwrap(), &[]);
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&plain.stdout), "{ran:?}");
+    assert!(ran.status.success() && String::from_utf8_lossy(&ran.stdout).contains("loaded true"), "{ran:?}");
+}
+
 #[test]
 fn a_c_addon_runs_as_in_node() {
     let Some(dir) = build("basic") else { return };

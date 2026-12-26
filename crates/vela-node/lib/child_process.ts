@@ -23,6 +23,7 @@
 // The code is Node's; Vela's changes are types, ES module imports and exports in place of
 // `require` and `module.exports`, and what a `Vela:` comment says.
 
+import { isProgram } from 'vela:node/sea';
 import { Buffer } from 'node:buffer';
 import { clearTimeout, setTimeout } from 'node:timers';
 import type { AbortSignal } from 'node:internal/abort_controller';
@@ -103,6 +104,8 @@ const {
 } = child_process;
 
 const MAX_BUFFER = 1024 * 1024;
+// See `embedded::BE_VELA` in crates/vela-sys.
+const kBeVela = 'VELA_BE_VELA';
 
 interface SpawnOptions {
   [kWorker]?: boolean;
@@ -188,6 +191,11 @@ function fork(
   validateArgumentsNullCheck(execArgv, 'options.execArgv');
 
   const fullArgs = [...execArgv, modulePath, ...args as readonly string[]];
+
+  // Vela: the executable of a compiled program runs that, unless it is told to be `vela`.
+  if (settings.execPath === process.execPath && isProgram()) {
+    settings.env = { ...(settings.env ?? process.env), [kBeVela]: '1' };
+  }
 
   if (typeof settings.stdio === 'string') {
     settings.stdio = stdioStringToArray(settings.stdio, 'ipc');

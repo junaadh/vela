@@ -22,6 +22,7 @@ import { emitWarning, onWarning } from 'node:internal/process/warning';
 import { parseFileMode, validateInteger, validateString } from 'node:internal/validators';
 import { markBootstrapComplete } from 'vela:node/performance';
 import { enabled as permissionEnabled } from 'vela:node/permission';
+import { isExperimentalSeaWarningNeeded, isSea } from 'vela:node/sea';
 import { load as hostLoadAddon, setLibrary, version as napiVersion } from 'vela:addons';
 import {
   cacheKey,
@@ -568,6 +569,9 @@ defineValue('addUncaughtExceptionCaptureCallback', function addUncaughtException
   }
   uncaughtExceptionAuxiliaryCallbacks.push(fn);
 });
+
+// The programs this one starts are not to be `vela` because it is.
+if (env.VELA_BE_VELA && told.__VELA_WORKER_THREAD_ID === undefined) delete process.env.VELA_BE_VELA;
 
 // Node's process/pre_execution.js `setupChildProcessIpcChannel`.
 // The variables are read behind the proxy, which every start would pay for.
@@ -1620,6 +1624,12 @@ function initializePermission(): void {
 // build.rs calls this last, after the built-in table `getBuiltinModule` reads.
 function startMain(): void {
   markBootstrapComplete();
+  if (isSea()) {
+    if (told.__VELA_WORKER_THREAD_ID === undefined && isExperimentalSeaWarningNeeded()) {
+      (require('node:internal/util') as typeof import('node:internal/util')).emitExperimentalWarning('Single executable application');
+    }
+    (require('node:internal/vfs/sea') as typeof import('node:internal/vfs/sea')).initSeaVfs();
+  }
   initializePermission();
   emitNotices();
   reportDependencies?.();
@@ -1648,6 +1658,7 @@ function startMain(): void {
   const testing = getOptionValue('--test') === true;
   const benching = getOptionValue('--bench') === true;
   // So does `--check`.
+  // So does the main script of an application.
   if (testing || benching || getOptionValue('--vela-eval-script') === true) {
     ObjectDefineProperty(globalThis, '__velaRunMain', {
       __proto__: null,
@@ -1659,7 +1670,9 @@ function startMain(): void {
         if (getOptionValue('--interactive') === true) {
           require('node:internal/main/repl');
         }
-        if (getOptionValue('--check') === true) {
+        if (getOptionValue('--vela-embedded') === true) {
+          require('node:internal/main/embedding');
+        } else if (getOptionValue('--check') === true) {
           require('node:internal/main/check_syntax');
         } else if (testing) {
           require('node:internal/main/test_runner');

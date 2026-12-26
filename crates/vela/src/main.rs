@@ -5,6 +5,8 @@ mod node_args;
 mod package;
 mod repl;
 #[cfg(feature = "node")]
+mod sea;
+#[cfg(feature = "node")]
 mod watch;
 
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueHint};
@@ -166,6 +168,11 @@ struct Direct {
     #[arg(long = "experimental-default-config-file", alias = "experimental_default_config_file", hide = true)]
     default_config_file: bool,
 
+    /// Make a single executable application as this JSON file says.
+    #[cfg(feature = "node")]
+    #[arg(long, value_name = "CONFIG")]
+    build_sea: Option<String>,
+
     /// Run benchmark files: those named or matching a pattern.
     #[cfg(feature = "node")]
     #[arg(long)]
@@ -202,6 +209,9 @@ enum Command {
         #[arg(required = true, value_name = "BIN_OR_ARG")]
         args: Vec<String>,
     },
+    /// Make one executable of a program and every file it loads.
+    #[cfg(feature = "node")]
+    Compile(sea::program::Program),
     /// Print a file's IR (text form).
     EmitIr(Compile),
     /// Print a file's bytecode.
@@ -406,7 +416,8 @@ fn direct_parser() -> clap::Command {
 /// The options that come before `args`, those of the command line: `NODE_OPTIONS`, or in its absence
 /// what a `--config-file` and the files of `--env-file` have for it, and then the config file's own.
 /// The error is Node's text.
-fn given_options(args: &[String]) -> Result<Vec<String>, String> {
+/// `ignores`: an application that takes nothing from `NODE_OPTIONS`.
+fn given_options(args: &[String], ignores: bool) -> Result<Vec<String>, String> {
     // A worker's environment has them already.
     #[cfg(feature = "node")]
     let filed = if in_worker() { Default::default() } else { vela_node::dotenv::from_args(args)? };
@@ -415,7 +426,8 @@ fn given_options(args: &[String]) -> Result<Vec<String>, String> {
     let from_env = match told("__VELA_NODE_OPTIONS") {
         Some(told) => (!told.is_empty()).then(|| told.into()),
         None => std::env::var_os("NODE_OPTIONS"),
-    };
+    }
+    .filter(|_| !ignores);
     let mut options = match from_env {
         Some(given) => node_args::env_arguments(&given.to_string_lossy(), direct_parser)?,
         None => {
@@ -493,17 +505,46 @@ fn run_main() -> std::process::ExitCode {
         color: std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
         ..Style::default()
     };
+    #[cfg(feature = "node")]
+    let started = match sea::started() {
+        Ok(application) => application.filter(|application| !sea::is_vela(application)),
+        Err(problem) => {
+            eprintln!("vela: {problem}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    #[cfg(feature = "node")]
+    let ignores = started.is_some_and(|application| application.extension != vela_sys::embedded::Extension::Env);
+    // A worker's command line is its parent's.
+    #[cfg(feature = "node")]
+    let application = started.filter(|_| !in_worker());
+    #[cfg(feature = "node")]
+    let is_application = application.is_some();
+    #[cfg(not(feature = "node"))]
+    let (is_application, ignores) = (false, false);
     let raw_args = given_args();
+    #[cfg(feature = "node")]
+    let raw_args = match application {
+        None => raw_args,
+        Some(application) => match sea::arguments(application, raw_args, |options| node_args::env_arguments(options, direct_parser)) {
+            Ok(args) => args,
+            Err(message) => {
+                eprintln!("{}: {message}", std::env::args().next().unwrap_or_default());
+                return std::process::ExitCode::from(9);
+            }
+        },
+    };
     let command = Cli::command().arg_required_else_help(std::io::stdin().is_terminal());
-    let direct = raw_args.first().is_some_and(|arg| arg != "help" && command.find_subcommand(arg).is_none());
+    let direct = is_application || raw_args.first().is_some_and(|arg| arg != "help" && command.find_subcommand(arg).is_none());
     let line = if direct { node_args::with_print(&raw_args, direct_parser) } else { raw_args.clone() };
-    let explicit = raw_args.first().is_some_and(|arg| arg == "run");
+    let explicit = !is_application && raw_args.first().is_some_and(|arg| arg == "run");
     let invocation = &raw_args[usize::from(explicit)..];
     let program = std::env::args().next().unwrap_or_else(|| "vela".into());
     #[cfg(feature = "node")]
     vela_node::reached(vela_node::Milestone::NodeStart);
     if let [name, args @ ..] = invocation
         && (explicit || direct)
+        && !is_application
     {
         match package::script(name, args, explicit) {
             Ok(None) => {}
@@ -515,9 +556,9 @@ fn run_main() -> std::process::ExitCode {
     // command line after it. A worker's is its parent's, which it was told apart from its
     // environment. It goes for whatever runs a program in this process: `vela run file` and
     // `vela repl` take what their own options have of it.
-    let repl = raw_args.first().is_some_and(|arg| arg == "repl");
+    let repl = !is_application && raw_args.first().is_some_and(|arg| arg == "repl");
     let from_env = if raw_args.is_empty() || direct || explicit || repl {
-        match given_options(if direct { &line } else if explicit { invocation } else { &[] }) {
+        match given_options(if direct { &line } else if explicit { invocation } else { &[] }, ignores) {
             Ok(arguments) => arguments,
             Err(message) => {
                 eprintln!("{program}: {message}");
@@ -677,6 +718,17 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     if direct.runtime.conflicts() {
         return Ok(9);
     }
+    #[cfg(feature = "node")]
+    if let Some(config) = &direct.build_sea {
+        return Ok(sea::build(config));
+    }
+    // The application whose main script Vela's library runs.
+    #[cfg(feature = "node")]
+    let application = vela_sys::embedded::application().ok().flatten().filter(|application| !in_worker() && !sea::is_vela(application));
+    #[cfg(feature = "node")]
+    let embeds = application.is_some_and(sea::embeds);
+    #[cfg(not(feature = "node"))]
+    let embeds = false;
     let print_eval = direct.print_result || direct.print.is_some();
     if direct.runtime.check && (print_eval || direct.eval.is_some()) {
         eprintln!("{}: either --check or --eval can be used, not both", std::env::args().next().unwrap_or_default());
@@ -749,7 +801,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
             matches!(ext, Some("ts" | "mts" | "cts" | "tsx"))
         });
     let check = cfg!(feature = "node") && direct.runtime.check && !in_worker() && !typescript;
-    let mut entry_file = if eval_code.is_none() && !runner && !check && worker_code.is_none() {
+    let mut entry_file = if eval_code.is_none() && !runner && !check && !embeds && worker_code.is_none() {
         script_args.next().map(PathBuf::from)
     } else {
         None
@@ -782,6 +834,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     let from_stdin = eval_code.is_none()
         && !runner
         && !check
+        && !embeds
         && !direct.interactive
         && (dash || (entry_file.is_none() && !std::io::IsTerminal::is_terminal(&std::io::stdin())));
     let (eval_code, entry_file) = if from_stdin {
@@ -809,6 +862,9 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         flags.extend(loader_values);
         if check {
             flags.extend(["--check".into(), "true".into(), "--vela-eval-script".into(), "true".into()]);
+        }
+        if embeds {
+            flags.extend(["--vela-embedded".into(), "true".into(), "--vela-eval-script".into(), "true".into()]);
         }
         if test {
             flags.extend(["--test".into(), "true".into()]);
@@ -858,7 +914,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     let mut eval_source: Option<String> = None;
     #[cfg(feature = "node")]
     let eval_code = if node_repl { Some(eval_code.unwrap_or_default()) } else { eval_code };
-    let file_to_run = if runner || check {
+    let file_to_run = if runner || check || embeds {
         eval_source = Some(MAIN_STUB.into());
         std::env::current_dir()
             .unwrap_or_else(|_| std::env::temp_dir())
@@ -958,7 +1014,17 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         preserve_symlinks_main,
         ..Default::default()
     });
-    keep_code(&mut rt, eval_source.is_none().then_some(&file_to_run));
+    #[cfg(feature = "node")]
+    let embedded = vela_sys::embedded::application().ok().flatten();
+    #[cfg(feature = "node")]
+    if let Some(application) = embedded {
+        rt.embedded_code(application.code);
+    }
+    #[cfg(not(feature = "node"))]
+    let embedded: Option<()> = None;
+    if embedded.is_none() {
+        keep_code(&mut rt, eval_source.is_none().then_some(&file_to_run));
+    }
     let compiled = match &eval_source {
         Some(source) => rt.compile_source(&file_to_run, source),
         None => rt.compile_to_run(&file_to_run),
@@ -973,7 +1039,10 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
                 let mut argv = vec![
                     std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
                 ];
-                if worker_eval {
+                if application.is_some_and(|application| application.kind != vela_sys::embedded::Kind::Program) {
+                    // Node repeats the name it was run by.
+                    argv.push(std::env::args().next().unwrap_or_default());
+                } else if worker_eval {
                     argv.push("[worker eval]".into());
                 } else if let Some(url) = url {
                     argv.push(url);
@@ -1156,6 +1225,14 @@ fn run(
             heap_size = runtime.heap();
             preloads = (runtime.require, runtime.import);
             (compile, Action::Run(args))
+        }
+        #[cfg(feature = "node")]
+        Command::Compile(program) => {
+            let options = match program.node_options() {
+                Some(options) => node_args::env_arguments(options, direct_parser)?,
+                None => Vec::new(),
+            };
+            return sea::program::compile(&program, options, style);
         }
         Command::EmitIr(compile) => (compile, Action::EmitIr),
         Command::Dis(compile) => (compile, Action::Dis),
