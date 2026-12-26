@@ -41,8 +41,9 @@ function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
 fib(100);`, { name: 'recurses' });
   const blocked = await start(`${post}
 Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);`, { name: 'blocked' });
-  const outer = await start(`const inner = new (require('node:worker_threads').Worker)('setInterval(() => {}, 1000)', { eval: true, name: 'inner' });
-inner.on('online', () => require('node:worker_threads').parentPort.postMessage(0));`, { name: 'outer' });
+  // 'online' does not say the script has run: the inner one says that itself, so that it waits when asked.
+  const outer = await start(`const inner = new (require('node:worker_threads').Worker)("setInterval(() => {}, 1000); require('node:worker_threads').parentPort.postMessage(0)", { eval: true, name: 'inner' });
+inner.on('message', () => require('node:worker_threads').parentPort.postMessage(0));`, { name: 'outer' });
 
   const report = process.report.getReport();
   // Each comes when it is ready.
