@@ -448,6 +448,95 @@ function typedSortBy(target: TypedArray, len: number, compare: unknown): void {
   }
 }
 
+// The loops of the methods that call back, after their checks, over the elements `0..len`.
+// The VM runs them (`Each`): these bodies are for what it does not, a callback that is no
+// plain function.
+type Visitor = (this: unknown, value: number, index: number, array: unknown) => unknown;
+type Reducer = (acc: unknown, value: number, index: number, array: unknown) => unknown;
+
+const typedMapLoop = function (this: Elements, mapper: Visitor, thisArg: unknown, len: number, out: Elements): void {
+  for (let i = 0; i < len; i++) {
+    out[i] = __vela_call(mapper, thisArg, this[i], i, this) as number;
+  }
+};
+const typedVisitLoop = function (this: Elements, visit: Visitor, thisArg: unknown, len: number): void {
+  for (let i = 0; i < len; i++) {
+    __vela_call(visit, thisArg, this[i], i, this);
+  }
+};
+const typedFilterLoop = function (this: Elements, predicate: Visitor, thisArg: unknown, len: number): number[] {
+  const kept: number[] = [];
+  for (let i = 0; i < len; i++) {
+    const value = this[i];
+    if (__vela_call(predicate, thisArg, value, i, this)) {
+      createDataProperty(kept, kept.length, value);
+    }
+  }
+  return kept;
+};
+const typedSomeLoop = function (this: Elements, predicate: Visitor, thisArg: unknown, len: number): boolean {
+  for (let i = 0; i < len; i++) {
+    if (__vela_call(predicate, thisArg, this[i], i, this)) {
+      return true;
+    }
+  }
+  return false;
+};
+const typedEveryLoop = function (this: Elements, predicate: Visitor, thisArg: unknown, len: number): boolean {
+  for (let i = 0; i < len; i++) {
+    if (!__vela_call(predicate, thisArg, this[i], i, this)) {
+      return false;
+    }
+  }
+  return true;
+};
+const typedFindLoop = function (this: Elements, predicate: Visitor, thisArg: unknown, len: number): number | undefined {
+  for (let i = 0; i < len; i++) {
+    const value = this[i];
+    if (__vela_call(predicate, thisArg, value, i, this)) {
+      return value;
+    }
+  }
+  return undefined;
+};
+const typedFindIndexLoop = function (this: Elements, predicate: Visitor, thisArg: unknown, len: number): number {
+  for (let i = 0; i < len; i++) {
+    if (__vela_call(predicate, thisArg, this[i], i, this)) {
+      return i;
+    }
+  }
+  return -1;
+};
+const typedReduceLoop = function (this: Elements, reducer: Reducer, acc: unknown, len: number, taken: number): unknown {
+  for (let i = taken; i < len; i++) {
+    acc = __vela_call(reducer, undefined, acc, this[i], i, this);
+  }
+  return acc;
+};
+const typedReduceRightLoop = function (this: Elements, reducer: Reducer, acc: unknown, len: number, taken: number): unknown {
+  for (let i = len - 1 - taken; i >= 0; i--) {
+    acc = __vela_call(reducer, undefined, acc, this[i], i, this);
+  }
+  return acc;
+};
+const typedFindLastLoop = function (this: Elements, predicate: Visitor, thisArg: unknown, len: number): number | undefined {
+  for (let i = len - 1; i >= 0; i--) {
+    const value = this[i];
+    if (__vela_call(predicate, thisArg, value, i, this)) {
+      return value;
+    }
+  }
+  return undefined;
+};
+const typedFindLastIndexLoop = function (this: Elements, predicate: Visitor, thisArg: unknown, len: number): number {
+  for (let i = len - 1; i >= 0; i--) {
+    if (__vela_call(predicate, thisArg, this[i], i, this)) {
+      return i;
+    }
+  }
+  return -1;
+};
+
 class TypedArray {
   constructor(...args: unknown[]) {
     if (args[0] !== typedToken) {
@@ -540,12 +629,7 @@ class TypedArray {
   every(predicate: unknown, thisArg: unknown = undefined): boolean {
     const len = typedLength(this, "every");
     typedCallback(predicate);
-    for (let i = 0; i < len; i++) {
-      if (!__vela_call(predicate, thisArg, (this as unknown as Elements)[i], i, this)) {
-        return false;
-      }
-    }
-    return true;
+    return __vela_call(typedEveryLoop, this, predicate, thisArg, len) as boolean;
   }
   fill(value: unknown, start: unknown = undefined, end: unknown = undefined): this {
     const len = typedLength(this, "fill");
@@ -560,13 +644,7 @@ class TypedArray {
   filter(predicate: unknown, thisArg: unknown = undefined): TypedArray {
     const len = typedLength(this, "filter");
     typedCallback(predicate);
-    const kept: number[] = [];
-    for (let i = 0; i < len; i++) {
-      const value = (this as unknown as Elements)[i];
-      if (__vela_call(predicate, thisArg, value, i, this)) {
-        kept.push(value);
-      }
-    }
+    const kept = __vela_call(typedFilterLoop, this, predicate, thisArg, len) as number[];
     const out = typedCreate(this, kept.length);
     for (let i = 0; i < kept.length; i++) {
       (out as unknown as Elements)[i] = kept[i];
@@ -576,51 +654,27 @@ class TypedArray {
   find(predicate: unknown, thisArg: unknown = undefined): number | undefined {
     const len = typedLength(this, "find");
     typedCallback(predicate);
-    for (let i = 0; i < len; i++) {
-      const value = (this as unknown as Elements)[i];
-      if (__vela_call(predicate, thisArg, value, i, this)) {
-        return value;
-      }
-    }
-    return undefined;
+    return __vela_call(typedFindLoop, this, predicate, thisArg, len) as number | undefined;
   }
   findIndex(predicate: unknown, thisArg: unknown = undefined): number {
     const len = typedLength(this, "findIndex");
     typedCallback(predicate);
-    for (let i = 0; i < len; i++) {
-      if (__vela_call(predicate, thisArg, (this as unknown as Elements)[i], i, this)) {
-        return i;
-      }
-    }
-    return -1;
+    return __vela_call(typedFindIndexLoop, this, predicate, thisArg, len) as number;
   }
   findLast(predicate: unknown, thisArg: unknown = undefined): number | undefined {
     const len = typedLength(this, "findLast");
     typedCallback(predicate);
-    for (let i = len - 1; i >= 0; i--) {
-      const value = (this as unknown as Elements)[i];
-      if (__vela_call(predicate, thisArg, value, i, this)) {
-        return value;
-      }
-    }
-    return undefined;
+    return __vela_call(typedFindLastLoop, this, predicate, thisArg, len) as number | undefined;
   }
   findLastIndex(predicate: unknown, thisArg: unknown = undefined): number {
     const len = typedLength(this, "findIndexLast");
     typedCallback(predicate);
-    for (let i = len - 1; i >= 0; i--) {
-      if (__vela_call(predicate, thisArg, (this as unknown as Elements)[i], i, this)) {
-        return i;
-      }
-    }
-    return -1;
+    return __vela_call(typedFindLastIndexLoop, this, predicate, thisArg, len) as number;
   }
   forEach(visit: unknown, thisArg: unknown = undefined): void {
     const len = typedLength(this, "forEach");
     typedCallback(visit);
-    for (let i = 0; i < len; i++) {
-      __vela_call(visit, thisArg, (this as unknown as Elements)[i], i, this);
-    }
+    __vela_call(typedVisitLoop, this, visit, thisArg, len);
   }
   includes(search: unknown, fromIndex: unknown = undefined): boolean {
     const len = typedLength(this, "includes");
@@ -670,9 +724,7 @@ class TypedArray {
     const len = typedLength(this, "map");
     typedCallback(mapper);
     const out = typedCreate(this, len);
-    for (let i = 0; i < len; i++) {
-      (out as unknown as Elements)[i] = __vela_call(mapper, thisArg, (this as unknown as Elements)[i], i, this) as number;
-    }
+    __vela_call(typedMapLoop, this, mapper, thisArg, len, out);
     return out;
   }
   reverse(): this {
@@ -688,36 +740,30 @@ class TypedArray {
   reduce(reducer: unknown, ...initial: unknown[]): unknown {
     const len = typedLength(this, "reduce");
     typedCallback(reducer);
-    let i = 0;
+    let taken = 0;
     let acc: unknown = initial[0];
     if (initial.length === 0) {
       if (len === 0) {
         throw new TypeError("Reduce of empty array with no initial value");
       }
       acc = (this as unknown as Elements)[0];
-      i = 1;
+      taken = 1;
     }
-    for (; i < len; i++) {
-      acc = __vela_call(reducer, undefined, acc, (this as unknown as Elements)[i], i, this);
-    }
-    return acc;
+    return __vela_call(typedReduceLoop, this, reducer, acc, len, taken);
   }
   reduceRight(reducer: unknown, ...initial: unknown[]): unknown {
     const len = typedLength(this, "reduceRight");
     typedCallback(reducer);
-    let i = len - 1;
+    let taken = 0;
     let acc: unknown = initial[0];
     if (initial.length === 0) {
       if (len === 0) {
         throw new TypeError("Reduce of empty array with no initial value");
       }
-      acc = (this as unknown as Elements)[i];
-      i--;
+      acc = (this as unknown as Elements)[len - 1];
+      taken = 1;
     }
-    for (; i >= 0; i--) {
-      acc = __vela_call(reducer, undefined, acc, (this as unknown as Elements)[i], i, this);
-    }
-    return acc;
+    return __vela_call(typedReduceRightLoop, this, reducer, acc, len, taken);
   }
   set(source: unknown, offset: unknown = undefined): void {
     typedLength(this, "set");
@@ -763,12 +809,7 @@ class TypedArray {
   some(predicate: unknown, thisArg: unknown = undefined): boolean {
     const len = typedLength(this, "some");
     typedCallback(predicate);
-    for (let i = 0; i < len; i++) {
-      if (__vela_call(predicate, thisArg, (this as unknown as Elements)[i], i, this)) {
-        return true;
-      }
-    }
-    return false;
+    return __vela_call(typedSomeLoop, this, predicate, thisArg, len) as boolean;
   }
   sort(compare: unknown): this {
     checkComparator(compare);

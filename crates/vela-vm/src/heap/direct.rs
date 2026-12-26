@@ -341,10 +341,23 @@ pub(crate) enum Each {
     /// `forEach` of a `Map` and a `Set`, over the entries of its store.
     MapVisit,
     SetVisit,
+    /// The loops of a typed array's methods, whose prelude methods do the rest and call
+    /// them: over the elements of a view, with no frame of their own in a trace.
+    TypedMap,
+    TypedVisit,
+    TypedFilter,
+    TypedSome,
+    TypedEvery,
+    TypedFind,
+    TypedFindIndex,
+    TypedReduce,
+    TypedReduceRight,
+    TypedFindLast,
+    TypedFindLastIndex,
 }
 
 impl Each {
-    pub(crate) const ALL: [Each; 29] = [
+    pub(crate) const ALL: [Each; 40] = [
         Each::Map,
         Each::Visit,
         Each::Filter,
@@ -374,7 +387,55 @@ impl Each {
         Each::JsonStringify,
         Each::MapVisit,
         Each::SetVisit,
+        Each::TypedMap,
+        Each::TypedVisit,
+        Each::TypedFilter,
+        Each::TypedSome,
+        Each::TypedEvery,
+        Each::TypedFind,
+        Each::TypedFindIndex,
+        Each::TypedReduce,
+        Each::TypedReduceRight,
+        Each::TypedFindLast,
+        Each::TypedFindLastIndex,
     ];
+
+    /// What the loop does, whatever it goes over.
+    #[inline(always)]
+    pub(crate) const fn base(self) -> Each {
+        match self {
+            Each::TypedMap => Each::Map,
+            Each::TypedVisit => Each::Visit,
+            Each::TypedFilter => Each::Filter,
+            Each::TypedSome => Each::Some,
+            Each::TypedEvery => Each::Every,
+            Each::TypedFind => Each::Find,
+            Each::TypedFindIndex => Each::FindIndex,
+            Each::TypedReduce => Each::Reduce,
+            Each::TypedReduceRight => Each::ReduceRight,
+            Each::TypedFindLast => Each::FindLast,
+            Each::TypedFindLastIndex => Each::FindLastIndex,
+            each => each,
+        }
+    }
+
+    pub(crate) const fn is_typed(self) -> bool {
+        matches!(
+            self,
+            Each::TypedMap
+                | Each::TypedVisit
+                | Each::TypedFilter
+                | Each::TypedSome
+                | Each::TypedEvery
+                | Each::TypedFind
+                | Each::TypedFindIndex
+                | Each::TypedReduce
+                | Each::TypedReduceRight
+                | Each::TypedFindLast
+                | Each::TypedFindLastIndex
+        )
+
+    }
 
     /// Whether it is `Object.groupBy` or `Map.groupBy`.
     pub(crate) const fn is_group_by(self) -> bool {
@@ -415,17 +476,17 @@ impl Each {
 
     /// Whether it iterates from the end of the array downward.
     pub(crate) const fn backwards(self) -> bool {
-        matches!(self, Each::ReduceRight | Each::FindLast | Each::FindLastIndex)
+        matches!(self.base(), Each::ReduceRight | Each::FindLast | Each::FindLastIndex)
     }
 
     /// Whether it passes `(acc, item, index, array)` with no `thisArg`.
     pub(crate) const fn reduces(self) -> bool {
-        matches!(self, Each::Reduce | Each::ReduceRight)
+        matches!(self.base(), Each::Reduce | Each::ReduceRight)
     }
 
     /// Whether it visits holes as `undefined`.
     pub(crate) const fn finds(self) -> bool {
-        matches!(self, Each::Find | Each::FindIndex | Each::FindLast | Each::FindLastIndex)
+        matches!(self.base(), Each::Find | Each::FindIndex | Each::FindLast | Each::FindLastIndex)
     }
 
     /// The element after `index`, within `0..len`.
@@ -446,6 +507,7 @@ impl Each {
     /// The method's name, as a trace shows it: `Array.forEach`, `String.replace`.
     pub(crate) fn name(self) -> &'static str {
         match self {
+            Each::TypedMap | Each::TypedVisit | Each::TypedFilter | Each::TypedSome | Each::TypedEvery | Each::TypedFind | Each::TypedFindIndex | Each::TypedReduce | Each::TypedReduceRight | Each::TypedFindLast | Each::TypedFindLastIndex => self.base().name(),
             Each::Map => "Array.map",
             Each::Visit => "Array.forEach",
             Each::Filter => "Array.filter",
@@ -480,7 +542,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 317] = [
+const ALL: [Direct; 328] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -784,6 +846,17 @@ const ALL: [Direct; 317] = [
     Direct::NumberIsInteger { safe: true },
     Direct::NewArray,
     Direct::PlainIterable,
+    Direct::Each(Each::TypedMap),
+    Direct::Each(Each::TypedVisit),
+    Direct::Each(Each::TypedFilter),
+    Direct::Each(Each::TypedSome),
+    Direct::Each(Each::TypedEvery),
+    Direct::Each(Each::TypedFind),
+    Direct::Each(Each::TypedFindIndex),
+    Direct::Each(Each::TypedReduce),
+    Direct::Each(Each::TypedReduceRight),
+    Direct::Each(Each::TypedFindLast),
+    Direct::Each(Each::TypedFindLastIndex),
     Direct::GetProxyDetails,
     Direct::GetOwnNonIndexProperties,
     Direct::HasSlot(ARGUMENTS_TAG as u8),
@@ -844,7 +917,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     255 256 257 258 259 260 261
     262 263 264 265 266 267 268 269 270 271 272 273 274 275 276 277 278
     279 280 281 282 283 284 285 286 287 288 289 290 291 292 293 294 295 296 297 298
-    299 300 301 302 303 304 305 306 307 308 309 310 311 312 313 314 315 316
+    299 300 301 302 303 304 305 306 307 308 309 310 311 312 313 314 315 316 317 318 319 320 321 322 323 324 325 326 327
 );
 
 /// What `codePointAt` gives for `at`, a whole number.

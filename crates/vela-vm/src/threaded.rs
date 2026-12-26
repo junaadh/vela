@@ -409,6 +409,7 @@ enum EachFast {
 #[allow(clippy::too_many_arguments)]
 fn take_each_given(
     heap: &mut crate::heap::Heap,
+    typed: bool,
     each: Each,
     target: Val,
     result: Val,
@@ -425,6 +426,7 @@ fn take_each_given(
         _ if each.replaces() => {
             heap.push_fast(result, given)?;
         }
+        Each::Map if typed => heap.typed_put_num(result, index, given)?,
         Each::Map | Each::From => heap.put_item(result, index, given)?,
         Each::FlatMap => heap.push_mapped_fast(result, given)?,
         Each::Filter if truth => {
@@ -443,9 +445,9 @@ fn take_each_given(
 /// with nothing changed, for anything else, which [Vm::each_next] does. `BACK` is
 /// `each.backwards()`, and `KIND` fixes `each` at compile time when `< Each::ALL.len()`.
 #[inline(always)]
-fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<EachFast> {
+fn each_fast<const BACK: bool, const KIND: usize, const TYPED: bool>(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<EachFast> {
     use crate::each_reg::*;
-    let each = if KIND < Each::ALL.len() { Each::ALL[KIND] } else { each };
+    let each = if KIND < Each::ALL.len() { Each::ALL[KIND] } else { each.base() };
     let finds = if BACK { each.finds() } else { matches!(each, Each::Find | Each::FindIndex) };
     let reduces = each == if BACK { Each::ReduceRight } else { Each::Reduce };
     let vm = &mut *cx.vm;
@@ -483,7 +485,7 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
         if replaces || each == Each::From || vm.frames.is_empty() {
             return None;
         }
-        take_each_given(&mut vm.heap, each, target, result, item, index as u32, given, truth)?;
+        take_each_given(&mut vm.heap, TYPED, each, target, result, item, index as u32, given, truth)?;
         if each.guarded() {
             vm.handlers.pop();
         }
@@ -535,12 +537,11 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
                 }
                 Val::UNDEFINED
             }
-            _ => {
-                let V::Array(array) = target.unpack() else {
-                    return None;
-                };
-                vm.heap.array_item(array, next)?
-            }
+            _ => match target.unpack() {
+                V::Array(array) => vm.heap.array_item(array, next)?,
+                _ if TYPED => vm.heap.typed_get(target, next)?.unwrap_or(Val::UNDEFINED),
+                _ => return None,
+            },
         }
     };
     // A callback runs repeatedly with the same target. Reuse the call handlers'
@@ -557,7 +558,7 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
         return None;
     }
     // From here on nothing fails but what changes nothing.
-    take_each_given(&mut vm.heap, each, target, result, item, index, given, truth)?;
+    take_each_given(&mut vm.heap, TYPED, each, target, result, item, index, given, truth)?;
     let acc = if reduces { given } else { result };
     let caps = vm.heap.captures_at(callback.caps_start, caps)?;
     // In range, checked above. Not `[]`: a panic is a call.
@@ -2246,14 +2247,14 @@ handler! {
 /// [each_fast] with the handler's own copy for `KIND`, so that no element asks which
 /// loop it is in.
 macro_rules! each_handlers {
-    ($($name:ident $back:literal $kind:expr;)*) => {$(
+    ($($name:ident $back:literal $kind:expr, $typed:literal;)*) => {$(
         handler! {
             #[inline(never)]
             fn $name(code, pc, cx) {
                 decode!(Insn::EachNext { kind });
                 let each = Each::ALL[kind as usize % Each::ALL.len()];
                 if !cx.vm.heap.due()
-                    && let Some(step) = each_fast::<$back, { $kind }>(cx, each, pc)
+                    && let Some(step) = each_fast::<$back, { $kind }, $typed>(cx, each, pc)
                 {
                     match step {
                         EachFast::Enter(entry) => {
@@ -2274,21 +2275,31 @@ macro_rules! each_handlers {
 }
 
 each_handlers! {
-    op_each_map false Each::Map as usize;
-    op_each_visit false Each::Visit as usize;
-    op_each_filter false Each::Filter as usize;
-    op_each_some false Each::Some as usize;
-    op_each_every false Each::Every as usize;
-    op_each_find false Each::Find as usize;
-    op_each_find_index false Each::FindIndex as usize;
-    op_each_reduce false Each::Reduce as usize;
-    op_each_group_by false Each::GroupBy as usize;
-    op_each_map_group_by false Each::MapGroupBy as usize;
-    op_each_replace false Each::Replace as usize;
-    op_each_map_visit false Each::MapVisit as usize;
-    op_each_set_visit false Each::SetVisit as usize;
-    op_each_other false usize::MAX;
-    op_each_back true usize::MAX;
+    op_each_map false Each::Map as usize, false;
+    op_each_visit false Each::Visit as usize, false;
+    op_each_filter false Each::Filter as usize, false;
+    op_each_some false Each::Some as usize, false;
+    op_each_every false Each::Every as usize, false;
+    op_each_find false Each::Find as usize, false;
+    op_each_find_index false Each::FindIndex as usize, false;
+    op_each_reduce false Each::Reduce as usize, false;
+    op_each_group_by false Each::GroupBy as usize, false;
+    op_each_map_group_by false Each::MapGroupBy as usize, false;
+    op_each_replace false Each::Replace as usize, false;
+    op_each_map_visit false Each::MapVisit as usize, false;
+    op_each_set_visit false Each::SetVisit as usize, false;
+    op_each_other false usize::MAX, false;
+    op_each_back true usize::MAX, false;
+    op_each_typed_map false Each::Map as usize, true;
+    op_each_typed_visit false Each::Visit as usize, true;
+    op_each_typed_filter false Each::Filter as usize, true;
+    op_each_typed_some false Each::Some as usize, true;
+    op_each_typed_every false Each::Every as usize, true;
+    op_each_typed_find false Each::Find as usize, true;
+    op_each_typed_find_index false Each::FindIndex as usize, true;
+    op_each_typed_reduce false Each::Reduce as usize, true;
+    op_each_typed false usize::MAX, true;
+    op_each_typed_back true usize::MAX, true;
 }
 
 handler! {
@@ -4976,6 +4987,16 @@ handlers! {
             Each::MapGroupBy => slow!(op_each_map_group_by),
             Each::MapVisit => slow!(op_each_map_visit),
             Each::SetVisit => slow!(op_each_set_visit),
+            Each::TypedMap => slow!(op_each_typed_map),
+            Each::TypedVisit => slow!(op_each_typed_visit),
+            Each::TypedFilter => slow!(op_each_typed_filter),
+            Each::TypedSome => slow!(op_each_typed_some),
+            Each::TypedEvery => slow!(op_each_typed_every),
+            Each::TypedFind => slow!(op_each_typed_find),
+            Each::TypedFindIndex => slow!(op_each_typed_find_index),
+            Each::TypedReduce => slow!(op_each_typed_reduce),
+            each if each.is_typed() && each.backwards() => slow!(op_each_typed_back),
+            each if each.is_typed() => slow!(op_each_typed),
             each if each.is_iter() => slow!(op_each_next_slow),
             each if each.replaces() => slow!(op_each_replace),
             each if each.backwards() => slow!(op_each_back),

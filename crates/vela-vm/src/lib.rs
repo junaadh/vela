@@ -911,6 +911,10 @@ impl Program {
     fn traced(&self, pc: usize) -> Option<(Shown, Option<StackFrame>)> {
         let built_in = |frame| Some((Shown::BuiltIn, Some(frame)));
         if let Some(each) = self.each_at_pc(pc) {
+            // The prelude's method, which called it, is the frame of a typed array's.
+            if each.is_typed() {
+                return None;
+            }
             let name = each.name();
             let (type_name, method) = match name.split_once('.') {
                 Some((ty, m)) if !ty.starts_with('[') => (Some(ty.to_string()), m.to_string()),
@@ -2944,6 +2948,16 @@ impl Vm {
             } else {
                 return Ok(None);
             }
+        } else if each.is_typed() {
+            // `(mapper, thisArg, len, out)`, or `(reducer, acc, len, taken)`: the prelude
+            // has looked at the view, and made what a `map` fills.
+            if each.reduces() {
+                taken = arg(3).as_int().and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+            }
+            let Some(len) = arg(2).as_num() else {
+                return Ok(None);
+            };
+            len as u32
         } else {
             let V::Array(array) = target.unpack() else {
                 return Ok(None);
@@ -2968,7 +2982,8 @@ impl Vm {
         if self.frames.len() >= limits.call_depth {
             return Err(RunError::CallLimit);
         }
-        let result = match each {
+        let result = match each.base() {
+            Each::Map if each.is_typed() => arg(3),
             Each::From if target.as_array().is_some() => self.heap.new_array_reserving(std::iter::empty(), len as usize)?,
             Each::Map => self.heap.new_array_long(len)?,
             Each::From => self.heap.new_array((0..len).map(|_| Val::UNDEFINED))?,
@@ -2996,7 +3011,18 @@ impl Vm {
             | Each::IterFind
             | Each::JsonStringify
             | Each::MapVisit
-            | Each::SetVisit => return Ok(None),
+            | Each::SetVisit
+            | Each::TypedMap
+            | Each::TypedVisit
+            | Each::TypedFilter
+            | Each::TypedSome
+            | Each::TypedEvery
+            | Each::TypedFind
+            | Each::TypedFindIndex
+            | Each::TypedReduce
+            | Each::TypedReduceRight
+            | Each::TypedFindLast
+            | Each::TypedFindLastIndex => return Ok(None),
         };
         self.each_start(program, host, limits, each, target, result, Val::UNDEFINED, callee, this, len, taken, base, top, ret_pc, dst)
     }
@@ -3239,12 +3265,18 @@ impl Vm {
             return self.iter_next(program, host, limits, each, at, given);
         }
         use each_reg::*;
+        let typed = each.is_typed();
+        let each = each.base();
         let reg = |vm: &Self, i: usize| vm.regs[at + i];
         let index = reg(self, INDEX).as_num().unwrap_or(0.0) as i64;
         if let Some(given) = given {
             let result = reg(self, RESULT);
             match each {
                 Each::From if reg(self, ARRAY).as_array().is_some() => self.heap.push_item(result, given)?,
+                Each::Map if typed => {
+                    let written = self.heap.typed_write(program.pool(), result, index as f64, given);
+                    self.accessed(program, host, limits, at + FRAME, written.map(|()| Val::UNDEFINED))?;
+                }
                 Each::Map | Each::From => self.heap.put_own_item(result, index as u32, given),
                 Each::Reduce | Each::ReduceRight => self.regs[at + RESULT] = given,
                 Each::FlatMap if !self.heap.push_mapped(result, given)? => {
@@ -3358,6 +3390,9 @@ impl Vm {
                 self.missing_item(program, host, limits, at + FRAME, target, at_i, true)?
                     .unwrap_or(Val::UNDEFINED)
             }
+        } else if typed {
+            // Not there once the buffer shrank or went: `undefined`.
+            self.heap.typed_read(target, f64::from(i))
         } else {
             let V::Array(array) = target.unpack() else {
                 return Err(RunError::Fault(Fault::NotFunction));

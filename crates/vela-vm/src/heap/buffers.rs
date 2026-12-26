@@ -1308,6 +1308,16 @@ impl Heap {
         }
     }
 
+    /// `value[i] = given` on a typed array of numbers; `None`, with nothing done, when
+    /// `given` needs converting or `value` holds BigInts.
+    #[inline]
+    pub(crate) fn typed_put_num(&mut self, value: Val, i: u32, given: Val) -> Option<()> {
+        let n = given.as_num()?;
+        let (view, kind) = self.typed_array(value).filter(|(_, kind)| !kind.is_bigint())?;
+        self.put_element(view, kind, i, Elem::Num(n));
+        Some(())
+    }
+
     /// Writes element `i` of typed array `value` (nothing out of range): false if
     /// `value` is not a typed array.
     pub(crate) fn typed_put(&mut self, value: Val, i: f64, elem: Elem) -> bool {
@@ -1319,13 +1329,19 @@ impl Heap {
             && i >= 0.0
             && i < f64::from(view.length)
         {
-            let size = kind.size();
-            let at = i as usize * size;
-            if let Some(bytes) = self.view_bytes_mut(&view).get_mut(at..at + size) {
-                kind.store(elem, bytes, None);
-            }
+            self.put_element(view, kind, i as u32, elem);
         }
         true
+    }
+
+    /// Writes element `i` of `view`, nothing out of its range.
+    #[inline(always)]
+    fn put_element(&mut self, view: View, kind: ElementKind, i: u32, elem: Elem) {
+        let size = kind.size();
+        let at = i as usize * size;
+        if let Some(bytes) = self.view_bytes_mut(&view).get_mut(at..at + size) {
+            kind.store(elem, bytes, None);
+        }
     }
 
     /// For a typed array, what property name `atom` is as a canonical number, which no

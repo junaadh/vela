@@ -399,5 +399,16 @@ const directFunctions: unknown[] = [
   Number.isSafeInteger,
   Array,
   iterableOf,
+  typedMapLoop,
+  typedVisitLoop,
+  typedFilterLoop,
+  typedSomeLoop,
+  typedEveryLoop,
+  typedFindLoop,
+  typedFindIndexLoop,
+  typedReduceLoop,
+  typedReduceRightLoop,
+  typedFindLastLoop,
+  typedFindLastIndexLoop,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);
