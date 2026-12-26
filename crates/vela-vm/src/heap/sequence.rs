@@ -214,7 +214,7 @@ impl Sequence {
     /// and finds nothing once none is left.
     pub(super) fn find<T: Copy + Into<u16>>(&self, text: &[T], from: usize, ends: &mut Ends, steps: &mut u64) -> Option<Range<usize>> {
         if self.from_start {
-            return if from == 0 { self.match_at(text, 0, ends, steps) } else { None };
+            return if from == 0 { self.match_at(text, 0, ends, steps).ok() } else { None };
         }
         let first = self.places.first().filter(|place| !place.absent);
         let mut start = from;
@@ -222,26 +222,27 @@ impl Sequence {
             if let Some(place) = first {
                 start += text[start..].iter().position(|&unit| place.set.has(unit.into()))?;
             }
-            if let Some(found) = self.match_at(text, start, ends, steps) {
-                return Some(found);
+            match self.match_at(text, start, ends, steps) {
+                Ok(found) => return Some(found),
+                Err(_) if *steps == 0 => return None,
+                Err(next) => start = next,
             }
-            if *steps == 0 {
-                return None;
-            }
-            start += 1;
         }
         None
     }
 
     /// The match that starts at `start`, if one does: each place takes as much as it can,
-    /// and gives back one at a time when what follows does not match.
+    /// and gives back one at a time when what follows does not match. Else the next start
+    /// worth trying: where a first place that repeats (`a*b`) ran over several units, one
+    /// inside the run can only end where this one could, and what follows failed there.
     #[inline]
-    pub(super) fn match_at<T: Copy + Into<u16>>(&self, text: &[T], start: usize, ends: &mut Ends, steps: &mut u64) -> Option<Range<usize>> {
+    pub(super) fn match_at<T: Copy + Into<u16>>(&self, text: &[T], start: usize, ends: &mut Ends, steps: &mut u64) -> Result<Range<usize>, usize> {
         ends[0] = start;
         let mut at = 0;
+        let mut next = start + 1;
         loop {
             if *steps == 0 {
-                return None;
+                return Err(next);
             }
             let mut fits = true;
             while let Some(place) = self.places.get(at) {
@@ -253,14 +254,20 @@ impl Sequence {
                     fits = false;
                     break;
                 }
+                // The first place is matched once: what is given back comes after it.
+                if at == 0 && place.many {
+                    next = next.max(from + taken + 1);
+                }
                 at += 1;
                 ends[at] = from + taken;
             }
             if fits && (!self.to_end || ends[at] == text.len()) {
-                return Some(start..ends[at]);
+                return Ok(start..ends[at]);
             }
             loop {
-                let before = at.checked_sub(1)?;
+                let Some(before) = at.checked_sub(1) else {
+                    return Err(next);
+                };
                 let least = ends[before] + usize::from(!self.places[before].absent);
                 if ends[at] > least {
                     ends[at] -= 1;

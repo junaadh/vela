@@ -148,13 +148,12 @@ impl Pattern {
         };
         loop {
             let at = starts.find(text, from)?;
-            if let Some(found) = sequence.match_at(text, at, ends, steps) {
-                return Some(found);
+            match sequence.match_at(text, at, ends, steps) {
+                Ok(found) => return Some(found),
+                Err(_) if *steps == 0 => return None,
+                // A run to the end leaves no start: `Starts::find` takes one up to the end.
+                Err(next) => from = next.min(text.len()),
             }
-            if *steps == 0 {
-                return None;
-            }
-            from = at + 1;
         }
     }
 
