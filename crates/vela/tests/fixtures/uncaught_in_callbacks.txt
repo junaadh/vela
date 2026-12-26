@@ -1,0 +1,3 @@
+a | caught one | b | tick-of-thrower | tick-of-handler one | tick-b | micro-of-thrower | c | caught two | d | caught three | e | tick-of-handler two | tick-of-handler three | timer | queued-by-thrower
+caught only | next | tick-of-thrower | tick-of-handler only | timer
+a | caught one | b | tick-a | tick-of-handler one | tick-b | c | immediate

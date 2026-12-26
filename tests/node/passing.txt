@@ -3368,6 +3368,7 @@ test/parallel/test-timers-clearImmediate.js
 test/parallel/test-timers-destroyed.js
 test/parallel/test-timers-dispose.js
 test/parallel/test-timers-immediate-promisified.js
+test/parallel/test-timers-immediate-queue-throw.js
 test/parallel/test-timers-immediate-queue.js
 test/parallel/test-timers-immediate-unref-nested-once.js
 test/parallel/test-timers-immediate-unref-simple.js

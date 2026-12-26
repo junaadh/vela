@@ -499,6 +499,51 @@ const collectionHook: { run: (() => void) | undefined } = { run: undefined };
 // also in the poll phase, and phase 9 those closed, in the closing phase. Phase 10, before the check phase, tells of
 // the garbage collections. Phase 5 is a throw nothing caught
 // (`thrown`): -1 when a listener handled it, so the loop goes on, else the exit code.
+// Set by a timer or an immediate that throws. As in Node, its ticks and microtasks then wait for
+// the next callback, even once a listener handled the throw.
+let callbackThrew = false;
+// What a throw left of a check phase, as Node's `outstandingQueue`: the check phase runs again
+// for these alone, however few, and those queued since wait for the next one.
+let outstanding: Immediate[] | undefined;
+
+const runImmediates = (): void => {
+  let queue = outstanding;
+  if (queue === undefined) {
+    queue = timerState.immediates;
+    if (queue.length === 0) return;
+    timerState.immediates = [];
+  }
+  outstanding = undefined;
+  let next = 0;
+  let threw = true;
+  try {
+    while (next < queue.length) {
+      const immediate = queue[next++];
+      if (immediate._destroyed) {
+        continue;
+      }
+      retireImmediate(immediate);
+      const callback = immediate._onImmediate as Callable;
+      const args = immediate._argv;
+      try {
+        callTimer(immediate, callback, args);
+      } finally {
+        // The queue lives until the end of the phase; what the callback holds need not.
+        immediate._onImmediate = undefined;
+        // After its callback, which may still ask about the resource.
+        destroyTimerResource(immediate[timerAsyncId]);
+      }
+      runJobs(false);
+    }
+    threw = false;
+  } finally {
+    if (threw) {
+      if (next < queue.length) outstanding = queue.slice(next);
+      callbackThrew = true;
+    }
+  }
+};
+
 const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
   if (phase === 0) {
     const now = __vela_native("loopNow", first);
@@ -507,44 +552,19 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
       if (timer === undefined) {
         break;
       }
-      runTimer(timer);
-      runJobs(false);
-    }
-  } else if (phase === 1) {
-    runNativeImmediates();
-    const queue = timerState.immediates;
-    if (queue.length > 0) {
-      timerState.immediates = [];
-      let next = 0;
+      let threw = true;
       try {
-        while (next < queue.length) {
-          const immediate = queue[next++];
-          if (immediate._destroyed) {
-            continue;
-          }
-          retireImmediate(immediate);
-          const callback = immediate._onImmediate as Callable;
-          const args = immediate._argv;
-          try {
-            callTimer(immediate, callback, args);
-          } finally {
-            // The queue lives until the end of the phase; what the callback holds need not.
-            immediate._onImmediate = undefined;
-            // After its callback, which may still ask about the resource.
-            destroyTimerResource(immediate[timerAsyncId]);
-          }
-          runJobs(false);
-        }
+        runTimer(timer);
+        runJobs(false);
+        threw = false;
       } finally {
-        // As Node's processImmediate: after a throw, the ones not run yet stay at the
-        // head of the queue, ahead of those queued since, for the next check phase.
-        if (next < queue.length) {
-          const left = queue.slice(next);
-          for (const queued of timerState.immediates) left.push(queued);
-          timerState.immediates = left;
-        }
+        if (threw) callbackThrew = true;
       }
     }
+  } else if (phase === 1) {
+    // Node's native ones run once for a check phase, not again for what a throw left of it.
+    if (outstanding === undefined) runNativeImmediates();
+    runImmediates();
   } else if (phase === 3) {
     const hook = exitHooks.beforeExit;
     if (hook !== undefined) {
@@ -576,9 +596,13 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
       }
     };
     let code = handle();
+    const waits = callbackThrew;
+    callbackThrew = false;
+    // Node's noop immediate: what the ticks then run after, when nothing else is left.
+    if (waits && code < 0) setImmediate(() => {});
     while (code < 0) {
       try {
-        runCompleted();
+        if (!waits) runCompleted();
         break;
       } catch (error) {
         last = error;

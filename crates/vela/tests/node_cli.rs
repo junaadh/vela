@@ -3616,3 +3616,9 @@ fn utf8_stream_takes_a_write_that_says_nothing() {
 fn require_and_workers_are_published_to_channels() {
     file_agrees("module_channels.cjs", include_str!("fixtures/module_channels.txt"));
 }
+
+/// What runs after a handled throw of a timer or an immediate. The expected output is Node's.
+#[test]
+fn a_throw_in_a_callback_is_followed_as_in_node() {
+    file_agrees("uncaught_in_callbacks.cjs", include_str!("fixtures/uncaught_in_callbacks.txt"));
+}
