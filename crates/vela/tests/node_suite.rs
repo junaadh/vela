@@ -137,6 +137,7 @@ mod node_args;
 fn test_flags(text: &str) -> Result<Vec<&str>, String> {
     let mut parser = node_args::runtime_options()
         .arg(clap::Arg::new("import").long("import"))
+        .arg(clap::Arg::new("env-file").long("env-file"))
         .arg(clap::Arg::new("conditions").long("conditions").short('C'))
         .arg(clap::Arg::new("require").long("require").short('r'));
     let mut args = Vec::new();
