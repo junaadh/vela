@@ -1,0 +1,7 @@
+start path true undefined undefined
+end path true object undefined
+start no-such-module true undefined undefined
+error no-such-module true undefined MODULE_NOT_FOUND
+end no-such-module true undefined MODULE_NOT_FOUND
+MODULE_NOT_FOUND
+worker true

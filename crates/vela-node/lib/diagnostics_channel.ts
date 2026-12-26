@@ -43,6 +43,7 @@ import * as dc_binding from 'vela:node/diagnostics_channel';
 
 import { WeakReference, kEmptyObject } from 'node:internal/util';
 import { isPromise } from 'node:internal/util/types';
+import { setRequireTracer } from 'node:internal/modules/cjs/loader';
 
 /** A channel's name. */
 type ChannelName = string | symbol;
@@ -799,6 +800,14 @@ class TracingChannel {
     }
   }
 }
+
+// Node's `wrapModuleLoad` (lib/internal/modules/cjs/loader.js): `require` is traced once there
+// is anything to subscribe with.
+let onRequire: TracingChannel | undefined;
+setRequireTracer((id, parentFilename, load) => {
+  onRequire ??= tracingChannel('module.require');
+  return onRequire.hasSubscribers ? onRequire.traceSync(load, { __proto__: null, parentFilename, id }) : load();
+});
 
 function tracingChannel(nameOrChannels: string | TracingChannelChannels): TracingChannel {
   return new TracingChannel(nameOrChannels);

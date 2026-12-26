@@ -1,5 +1,6 @@
 // Ported from Node.js v26.12.1, lib/internal/worker.js (MIT: see crates/vela-node/LICENSE).
 
+import dc from 'node:diagnostics_channel';
 import EventEmitter from 'node:events';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { kWorker } from 'node:internal/child_process';
@@ -584,6 +585,8 @@ const kIsInternal = Symbol('kIsInternal');
 let received: (worker: Worker) => { message: unknown } | undefined;
 let isGone: (worker: Worker) => boolean;
 
+const workerThreadsChannel = dc.channel('worker_threads');
+
 export class Worker extends EventEmitter {
   threadId: number;
   stdin: Writable | Socket | null = null;
@@ -878,6 +881,9 @@ export class Worker extends EventEmitter {
     });
 
     process.nextTick(() => process.emit('worker', this));
+    if (workerThreadsChannel.hasSubscribers) {
+      workerThreadsChannel.publish({ worker: this });
+    }
   }
 
   /** The parent's end of the channel, while it is open. */

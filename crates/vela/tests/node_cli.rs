@@ -3611,3 +3611,8 @@ fn require_works_after_globals_are_replaced() {
 fn utf8_stream_takes_a_write_that_says_nothing() {
     file_agrees("utf8_stream_write.cjs", include_str!("fixtures/utf8_stream_write.txt"));
 }
+
+#[test]
+fn require_and_workers_are_published_to_channels() {
+    file_agrees("module_channels.cjs", include_str!("fixtures/module_channels.txt"));
+}

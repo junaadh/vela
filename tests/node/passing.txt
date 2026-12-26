@@ -970,6 +970,8 @@ test/parallel/test-diagnostics-channel-http2-server-stream-error.js
 test/parallel/test-diagnostics-channel-http2-server-stream-finish.js
 test/parallel/test-diagnostics-channel-http2-server-stream-start.js
 test/parallel/test-diagnostics-channel-many-channels.js
+test/parallel/test-diagnostics-channel-module-require-error.js
+test/parallel/test-diagnostics-channel-module-require.js
 test/parallel/test-diagnostics-channel-net-client-socket-tls.js
 test/parallel/test-diagnostics-channel-net.js
 test/parallel/test-diagnostics-channel-object-channel-pub-sub.js
@@ -1001,6 +1003,7 @@ test/parallel/test-diagnostics-channel-tracing-channel-sync-error.js
 test/parallel/test-diagnostics-channel-tracing-channel-sync-run-stores.js
 test/parallel/test-diagnostics-channel-tracing-channel-sync.js
 test/parallel/test-diagnostics-channel-udp.js
+test/parallel/test-diagnostics-channel-worker-threads.js
 test/parallel/test-diff.js
 test/parallel/test-directory-import.js
 test/parallel/test-disable-proto-throw.js
