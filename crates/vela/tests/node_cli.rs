@@ -3834,6 +3834,12 @@ fn sqlite_can_be_taken_away() {
     }
 }
 
+/// The default of a parameter can spread, or assign to a pattern. The expected output is Node's.
+#[test]
+fn a_default_parameter_spreads() {
+    fixture_agrees("default_parameter_spread", include_str!("fixtures/default_parameter_spread.txt"));
+}
+
 /// `-c` and `--check` check the syntax in the library, after what `--require` names. The expected output is Node's.
 #[test]
 fn check_syntax_is_nodes() {

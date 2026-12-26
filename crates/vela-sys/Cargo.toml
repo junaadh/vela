@@ -21,5 +21,5 @@ libz-rs-sys = "0.6.10"
 compu-brotli-sys = "=1.2.1"
 # node:sqlite: SQLite itself, in C. What Node builds it with beyond the crate's own flags is in
 # .cargo/config.toml (the crate's features for that would run bindgen).
-libsqlite3-sys = { version = "=0.41.0", features = ["bundled"] }
+libsqlite3-sys = { version = "=0.40.0", features = ["bundled"] }
 zstd-sys = { version = "=2.0.16", default-features = false, features = ["zstdmt"] }

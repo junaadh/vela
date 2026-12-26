@@ -1255,15 +1255,40 @@ pub(crate) fn number(value: f64) -> Box<ast::Expr> {
     })))
 }
 
-/// Whether any of `params` is a destructuring pattern (with or without a default), or is named in
-/// a default up to its own: that one may not read it yet, and a function in it reads it later.
+/// Whether `default` needs a temporary once it is rewritten, which the body has: for a spread, or an
+/// assignment to a pattern. The functions in it have their own.
+fn needs_temps(default: &ast::Expr) -> bool {
+    struct Needs(bool);
+    impl Visit for Needs {
+        fn visit_expr_or_spread(&mut self, item: &ast::ExprOrSpread) {
+            self.0 |= item.spread.is_some();
+            item.visit_children_with(self);
+        }
+
+        fn visit_assign_expr(&mut self, assign: &ast::AssignExpr) {
+            self.0 |= matches!(assign.left, ast::AssignTarget::Pat(_));
+            assign.visit_children_with(self);
+        }
+
+        fn visit_function(&mut self, _: &ast::Function) {}
+
+        fn visit_arrow_expr(&mut self, _: &ast::ArrowExpr) {}
+    }
+    let mut needs = Needs(false);
+    default.visit_with(&mut needs);
+    needs.0
+}
+
+/// Whether the body has to bind `params`: one is a destructuring pattern (with or without a default),
+/// has a default that [needs_temps], or is named in a default up to its own: that one may not read it
+/// yet, and a function in it reads it later.
 fn has_patterns<'p>(mut params: impl Iterator<Item = &'p ast::Pat>) -> bool {
     let mut defaulted: Vec<&ast::Expr> = Vec::new();
     params.any(|param| match param {
         ast::Pat::Array(_) | ast::Pat::Object(_) => true,
         ast::Pat::Assign(assign) => {
             defaulted.push(&assign.right);
-            !matches!(&*assign.left, ast::Pat::Ident(name) if !defaulted.iter().any(|default| mentions(*default, &name.id.sym)))
+            needs_temps(&assign.right) || !matches!(&*assign.left, ast::Pat::Ident(name) if !defaulted.iter().any(|default| mentions(*default, &name.id.sym)))
         }
         // The count of the arguments is there before any default runs.
         ast::Pat::Rest(rest) => !matches!(&*rest.arg, ast::Pat::Ident(name) if &*name.id.sym == COUNT || !defaulted.iter().any(|default| mentions(*default, &name.id.sym))),
