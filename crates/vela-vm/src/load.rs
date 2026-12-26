@@ -2115,6 +2115,47 @@ impl<'a> FunctionLowering<'a> {
         })
     }
 
+    /// For a sole rest parameter the argument count is exactly its length.
+    /// Only replace reads if the array cannot be observed, captured or changed.
+    fn rest_lengths(&mut self) -> Option<()> {
+        let f = self.function;
+        let [(arg, _)] = f.blocks[ENTRY].params[..] else { return None };
+        if !f.rest || f.counting || f.forwarding || self.uses[arg.0 as usize] != 1 {
+            return None;
+        }
+        // param_locals only lends the argument slot to an uncaptured local
+        // declared once and initialized from that argument.
+        let local = self.local_slots.iter().position(|&slot| slot == 0)? as u32;
+        let mut lengths = Vec::new();
+        for (bi, block) in f.blocks.iter().enumerate() {
+            for (i, ins) in block.instructions.iter().enumerate() {
+                match ins.op {
+                    Op::LocalInit(slot, src) if slot == local => {
+                        if src != arg || self.uses[ins.dst.0 as usize] != 0 {
+                            return None;
+                        }
+                    }
+                    Op::LocalSet(slot, _) | Op::TypedSet(slot, _) | Op::TypedGet(slot, _) if slot == local => return None,
+                    Op::LocalGet(slot) if slot == local => {
+                        let Op::GetProp(obj, name) = &block.instructions.get(i + 1)?.op else { return None };
+                        let at = self.starts[bi] + i + 1;
+                        if *obj != ins.dst || self.uses[obj.0 as usize] != 1 || self.fates[at] != Fate::Emit
+                            || self.out.atoms.find(name) != Some(crate::value::LENGTH)
+                        {
+                            return None;
+                        }
+                        lengths.push(at);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for at in lengths {
+            self.fates[at] = Fate::RestLength;
+        }
+        Some(())
+    }
+
     /// The function's frame, and the slot of each of its locals.
     fn run(mut self) -> Result<(FuncInfo, Vec<u32>), RunError> {
         // Slots are `u16` in the instruction encoding.
@@ -2122,6 +2163,7 @@ impl<'a> FunctionLowering<'a> {
             return Err(RunError::Fault(Fault::TooManyRegisters));
         }
         let entry = self.out.code.len() as u32;
+        let counting = self.function.counting || self.rest_lengths().is_some();
         self.hoisted(ENTRY)?;
         let mut index = 0;
         while let Some(block) = self.function.blocks.get(index) {
@@ -2163,7 +2205,7 @@ impl<'a> FunctionLowering<'a> {
             captures: self.function.captures,
             params: self.function.blocks[0].params.len() as u32,
             rest: self.function.rest,
-            counting: self.function.counting,
+            counting,
             parent: self.function.parent_cell.unwrap_or(FuncInfo::NO_PARENT),
             forwarding: self.function.forwarding,
             frame: self.temp + 1,
@@ -2398,6 +2440,10 @@ impl<'a> FunctionLowering<'a> {
             }
             match (fate, &instruction.op) {
                 (Fate::Skip, _) => {}
+                (Fate::RestLength, Op::GetProp(src, _)) => {
+                    self.loc = instruction.loc;
+                    self.emit(Insn::Move { dst: self.slot(instruction.dst), src: self.slot(*src) });
+                }
                 (Fate::Unchecked, Op::LocalInit(slot, src) | Op::LocalSet(slot, src)) => {
                     self.instruction(&Instruction { op: Op::TypedSet(*slot, *src), ..instruction.clone() })?;
                 }
@@ -3646,6 +3692,8 @@ fn numbers(function: &Function) -> Result<(usize, usize), RunError> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fate {
     Emit,
+    /// The rest parameter already holds the length.
+    RestLength,
     /// Emits nothing in place: hoisted or folded.
     Skip,
     /// Reads or writes a local known to be initialized, or initializes one whose

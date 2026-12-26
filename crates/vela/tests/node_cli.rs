@@ -3512,3 +3512,8 @@ fn predicate_callbacks_stop_at_the_match() {
 fn patterns_bind_from_argument_slots() {
     fixture_agrees("patterns_bind_from_argument_slots", include_str!("fixtures/patterns_bind_from_argument_slots.txt"));
 }
+
+#[test]
+fn rest_length_observes_the_array_when_needed() {
+    fixture_agrees("rest_length_observes_the_array_when_needed", include_str!("fixtures/rest_length_observes_the_array_when_needed.txt"));
+}
