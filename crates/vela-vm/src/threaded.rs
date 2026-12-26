@@ -3470,17 +3470,28 @@ handler! {
                 let argc = cx.vm.pass_args(cx.program, args + 2, cx.base, top);
                 refresh!();
                 let vm = &mut *cx.vm;
-                match vm.heap.direct_construct(cx.program.pool(), entry.direct, object, &vm.regs[top..top + argc]) {
+                let built = if entry.direct == crate::heap::direct::Direct::NewArray {
+                    // Another realm's `Array` makes arrays of its own prototype.
+                    if vm.current_realm == Val::UNDEFINED {
+                        vm.heap.plain_new_array(cx.program.pool(), object, &vm.regs[top..top + argc])
+                    } else {
+                        Ok(None)
+                    }
+                } else {
+                    vm.heap.direct_construct(cx.program.pool(), entry.direct, object, &vm.regs[top..top + argc])
+                        .map(|filled| filled.then_some(object))
+                };
+                match built {
                     Err(error) => fail!(error),
-                    Ok(true) => {
+                    Ok(Some(value)) => {
                         vm.heap.constructing = None;
                         spend_here!();
                         w!(result, Val::UNDEFINED);
-                        w!(made, object);
+                        w!(made, value);
                         safepoint!();
                         next!(pc + 3)
                     }
-                    Ok(false) => {}
+                    Ok(None) => {}
                 }
                 cx.vm.heap.construct_call = true;
                 next!(pc + 1)

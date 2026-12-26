@@ -2431,6 +2431,12 @@ fn fill_sets_what_was_a_hole() {
     fixture_agrees("array_fill", include_str!("fixtures/array_fill.txt"));
 }
 
+/// `new Array` made at once, and collection iterators spread at once. The expected output is Node's.
+#[test]
+fn array_lengths_and_spreads_are_nodes() {
+    fixture_agrees("array_length_spread", include_str!("fixtures/array_length_spread.txt"));
+}
+
 /// The expected output is Node's, its bytes too: they are V8's format.
 #[test]
 fn serialized_values_are_v8s_bytes() {

@@ -126,6 +126,8 @@ pub(crate) enum Direct {
     WeakSetAdd,
     WeakSetHas,
     WeakSetDelete,
+    /// `new Array(...)`: see `Heap::plain_new_array`.
+    NewArray,
     /// Constructors: see `Heap::direct_construct`.
     NewMap,
     NewSet,
@@ -475,7 +477,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 315] = [
+const ALL: [Direct; 316] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -777,6 +779,7 @@ const ALL: [Direct; 315] = [
     Direct::DateSet { first: 6, local: false },
     Direct::NumberIsInteger { safe: false },
     Direct::NumberIsInteger { safe: true },
+    Direct::NewArray,
     Direct::GetProxyDetails,
     Direct::GetOwnNonIndexProperties,
     Direct::HasSlot(ARGUMENTS_TAG as u8),
@@ -837,7 +840,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     255 256 257 258 259 260 261
     262 263 264 265 266 267 268 269 270 271 272 273 274 275 276 277 278
     279 280 281 282 283 284 285 286 287 288 289 290 291 292 293 294 295 296 297 298
-    299 300 301 302 303 304 305 306 307 308 309 310 311 312 313 314
+    299 300 301 302 303 304 305 306 307 308 309 310 311 312 313 314 315
 );
 
 /// What `codePointAt` gives for `at`, a whole number.
@@ -1085,7 +1088,7 @@ impl Heap {
                 .then(|| self.buffer_len(target))
                 .flatten()
                 .map(|len| Val::num(len as f64)),
-            Direct::NewRegExp | Direct::NewDate | Direct::NewPromise | Direct::NewProxy | Direct::NewMap | Direct::NewSet | Direct::NewWeakMap | Direct::NewWeakSet | Direct::NewWeakRef | Direct::NewTyped(_) => None,
+            Direct::NewArray | Direct::NewRegExp | Direct::NewDate | Direct::NewPromise | Direct::NewProxy | Direct::NewMap | Direct::NewSet | Direct::NewWeakMap | Direct::NewWeakSet | Direct::NewWeakRef | Direct::NewTyped(_) => None,
             // `Vm::make_call` does these.
             Direct::Call
             | Direct::Uncurried
@@ -2115,6 +2118,29 @@ impl Heap {
             Direct::NewTyped(kind) => self.construct_typed(pool, this, args, kind),
             _ => Ok(false),
         }
+    }
+
+    /// What `new Array(...args)` gives for `this`, an object of `Array.prototype` itself,
+    /// when the length is short enough never to be sparse. `None`, with nothing done,
+    /// when only the prelude's constructor can tell: a subclass, or a length to refuse.
+    pub(crate) fn plain_new_array(&mut self, pool: Pool<'_>, this: Val, args: &[Val]) -> Result<Option<Val>, RunError> {
+        if self.prototype_of(pool, this)? != self.intrinsics[ARRAY_PROTO] {
+            return Ok(None);
+        }
+        let &[length] = args else { return self.new_array(args.iter().copied()).map(Some) };
+        let Some(length) = length.as_num() else { return self.new_array(args.iter().copied()).map(Some) };
+        if !(0.0..=f64::from(super::sparse::GAP)).contains(&length) || length.fract() != 0.0 {
+            return Ok(None);
+        }
+        let length = length as usize;
+        let (array, start) = self.new_array_room(length, 0)?;
+        self.slots.data[start..start + length].fill(Val::HOLE);
+        if let Some(index) = array.as_array()
+            && length > 0
+        {
+            self.arrays.items[index as usize].flags |= HOLEY;
+        }
+        Ok(Some(array))
     }
 
     /// A typed array of `kind` from a length, or over a buffer it fits in, given as plain

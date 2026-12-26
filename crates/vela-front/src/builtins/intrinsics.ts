@@ -397,5 +397,6 @@ const directFunctions: unknown[] = [
   Date.prototype.setUTCMilliseconds,
   Number.isInteger,
   Number.isSafeInteger,
+  Array,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);
