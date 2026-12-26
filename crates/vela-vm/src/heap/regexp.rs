@@ -1107,25 +1107,27 @@ impl Heap {
             return Ok(None);
         };
         if global && direct == Direct::StringMatch {
-            let mut all = Vec::new();
+            // Where each match starts and ends, in the list a replacement keeps.
+            let mut all = std::mem::take(&mut self.replace_matches);
+            all.clear();
             let mut last_found = None;
-            self.regexp_search(pool, pattern, subject, 0, |found| {
-                all.push(found.range.clone());
+            let searched = self.regexp_search(pool, pattern, subject, 0, |found| {
+                all.extend([found.range.start, found.range.end]);
                 last_found = Some(found);
                 true
-            })?;
-            self.slots.data[start] = Val::num(0.0);
-            if all.is_empty() {
-                return Ok(Some(Val::NULL));
-            }
-            if let Some(found) = &last_found {
-                self.remember_legacy(subject, found);
-            }
-            let mut items = Vec::with_capacity(all.len());
-            for range in all {
-                items.push(self.substring(pool, text, range.start, range.end)?);
-            }
-            return self.new_array(items.into_iter()).map(Some);
+            });
+            let matched = searched.and_then(|()| {
+                self.slots.data[start] = Val::num(0.0);
+                if let Some(found) = &last_found {
+                    self.remember_legacy(subject, found);
+                }
+                if all.is_empty() {
+                    return Ok(Val::NULL);
+                }
+                self.array_made(all.len() / 2, |heap, i| heap.substring(pool, text, all[i * 2], all[i * 2 + 1]))
+            });
+            self.put_replace_matches(all);
+            return matched.map(Some);
         }
         // ToLength, as far as it matters: a place past the end is past it however far.
         let from = if global { last as usize } else { 0 };
@@ -1226,6 +1228,19 @@ impl Heap {
         }
     }
 
+    /// An array of the `len` values `item` gives, with no list of them made for a few.
+    fn array_made(&mut self, len: usize, mut item: impl FnMut(&mut Heap, usize) -> Result<Val, RunError>) -> Result<Val, RunError> {
+        let mut few = [Val::UNDEFINED; 8];
+        if len <= few.len() {
+            for (i, value) in few[..len].iter_mut().enumerate() {
+                *value = item(self, i)?;
+            }
+            return self.new_array(few[..len].iter().copied());
+        }
+        let items = (0..len).map(|i| item(self, i)).collect::<Result<Vec<_>, _>>()?;
+        self.new_array(items.into_iter())
+    }
+
     /// The `groups` of `found`, a match of compiled `pattern`: `undefined` without a named one.
     fn named_captures(&mut self, pool: Pool<'_>, pattern: Val, text: S, found: &Found) -> Result<Val, RunError> {
         let place = pattern.as_num().unwrap_or(0.0) as usize;
@@ -1282,15 +1297,13 @@ impl Heap {
         if self.shapes.len(shape) as usize != named.len() {
             return Err(RunError::Fault(Fault::ObjectRange));
         }
-        let mut items = Vec::with_capacity(found.captures().len() + 1);
-        items.push(self.substring(pool, text, found.range.start, found.range.end)?);
-        for group in found.captures() {
-            items.push(match group {
-                Some(range) => self.substring(pool, text, range.start, range.end)?,
-                None => Val::UNDEFINED,
-            });
-        }
-        let matched = self.new_array(items.into_iter())?;
+        let groups = found.captures();
+        let matched = self.array_made(groups.len() + 1, |heap, i| {
+            match i.checked_sub(1).map_or_else(|| Some(found.range.clone()), |group| groups[group].clone()) {
+                Some(range) => heap.substring(pool, text, range.start, range.end),
+                None => Ok(Val::UNDEFINED),
+            }
+        })?;
         let props = self.new_object(named.len())?;
         if let (V::Array(matched), V::Object(props)) = (matched.unpack(), props.unpack()) {
             let rec = &mut self.objects.items[props as usize];

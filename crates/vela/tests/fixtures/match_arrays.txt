@@ -1,0 +1,99 @@
+["o",null,0,"",""]
+null
+[]
+"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa"
+"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa"
+"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa"
+"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa"
+"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa"
+["a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa"]
+["\\d",["1","2","3","4","5","6","7","8","9","0"],0,"0",""]
+[["1"],1,1,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]]
+[[["1"],1,1,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["2"],1,3,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["3"],1,5,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["4"],1,7,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["5"],1,9,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["6"],1,11,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["7"],1,13,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["8"],1,15,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["9"],1,17,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["0"],1,19,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]]]
+"abcdefghij é€😀 aaaa"
+"a-b-c-d-e-f-g-h-i-j- é€😀 aaaa"
+"a<1>b<2>c<3>d<4>e<5>f<6>g<7>h<8>i<9>j<0> é€😀 aaaa"
+"a€b€c€d€e€f€g€h€i€j€ é€😀 aaaa"
+"a$1$2b$1$2c$1$2d$1$2e$1$2f$1$2g$1$2h$1$2i$1$2j$1$2 é€😀 aaaa"
+["a","b","c","d","e","f","g","h","i","j"," é€😀 aaaa"]
+["(\\w)(\\d)",["a1","b2","c3","d4","e5","f6","g7","h8","i9","j0"],0,"j0","j"]
+[["a1","a","1"],3,0,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]]
+[[["a1","a","1"],3,0,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]],[["b2","b","2"],3,2,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]],[["c3","c","3"],3,4,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]],[["d4","d","4"],3,6,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]],[["e5","e","5"],3,8,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]],[["f6","f","6"],3,10,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]],[["g7","g","7"],3,12,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]],[["h8","h","8"],3,14,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]],[["i9","i","9"],3,16,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]],[["j0","j","0"],3,18,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]]]
+" é€😀 aaaa"
+"---------- é€😀 aaaa"
+"<a1><b2><c3><d4><e5><f6><g7><h8><i9><j0> é€😀 aaaa"
+"€€€€€€€€€€ é€😀 aaaa"
+"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa"
+["","a","1","","b","2","","c","3","","d","4","","e","5","","f","6","","g","7","","h","8","","i","9","","j","0"," é€😀 aaaa"]
+["(\\w)(\\d)",["a1","a","1"],0,"a1","a"]
+[["a1","a","1"],3,0,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]]
+"b2c3d4e5f6g7h8i9j0 é€😀 aaaa"
+"-b2c3d4e5f6g7h8i9j0 é€😀 aaaa"
+"<a1>b2c3d4e5f6g7h8i9j0 é€😀 aaaa"
+"€b2c3d4e5f6g7h8i9j0 é€😀 aaaa"
+"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa"
+["","a","1","","b","2","","c","3","","d","4","","e","5","","f","6","","g","7","","h","8","","i","9","","j","0"," é€😀 aaaa"]
+["(x)?(\\d)",["1","2","3","4","5","6","7","8","9","0"],0,"0",""]
+[["1",null,"1"],3,1,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]]
+[[["1",null,"1"],3,1,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]],[["2",null,"2"],3,3,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]],[["3",null,"3"],3,5,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]],[["4",null,"4"],3,7,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]],[["5",null,"5"],3,9,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]],[["6",null,"6"],3,11,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]],[["7",null,"7"],3,13,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]],[["8",null,"8"],3,15,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]],[["9",null,"9"],3,17,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]],[["0",null,"0"],3,19,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","index","input","groups"]]]
+"abcdefghij é€😀 aaaa"
+"a-b-c-d-e-f-g-h-i-j- é€😀 aaaa"
+"a<1>b<2>c<3>d<4>e<5>f<6>g<7>h<8>i<9>j<0> é€😀 aaaa"
+"a€b€c€d€e€f€g€h€i€j€ é€😀 aaaa"
+"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa"
+["a",null,"1","b",null,"2","c",null,"3","d",null,"4","e",null,"5","f",null,"6","g",null,"7","h",null,"8","i",null,"9","j",null,"0"," é€😀 aaaa"]
+["(a)(1)(b)(2)(c)(3)(d)(4)(e)(5)",["a1b2c3d4e5","a","1","b","2","c","3","d","4","e","5"],0,"a1b2c3d4e5","a"]
+[["a1b2c3d4e5","a","1","b","2","c","3","d","4","e","5"],11,0,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","1","2","3","4","5","6","7","8","9","10","index","input","groups"]]
+"f6g7h8i9j0 é€😀 aaaa"
+"-f6g7h8i9j0 é€😀 aaaa"
+"<a1b2c3d4e5>f6g7h8i9j0 é€😀 aaaa"
+"€f6g7h8i9j0 é€😀 aaaa"
+"a1f6g7h8i9j0 é€😀 aaaa"
+["","a","1","b","2","c","3","d","4","e","5","f6g7h8i9j0 é€😀 aaaa"]
+["[a-z]{2}|\\u{20ac}",["aa","aa"],0,"aa",""]
+[["aa"],1,26,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]]
+[[["aa"],1,26,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["aa"],1,28,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]]]
+"a1b2c3d4e5f6g7h8i9j0 é€😀 "
+"a1b2c3d4e5f6g7h8i9j0 é€😀 --"
+"a1b2c3d4e5f6g7h8i9j0 é€😀 <aa><aa>"
+"a1b2c3d4e5f6g7h8i9j0 é€😀 €€"
+"a1b2c3d4e5f6g7h8i9j0 é€😀 $1$2$1$2"
+["a1b2c3d4e5f6g7h8i9j0 é€😀 ","",""]
+["a*",["a","","","","","","","","","","","","","","","","","","","","","","","","","","aaaa",""],0,"",""]
+[["a"],1,0,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]]
+[[["a"],1,0,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,1,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,2,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,3,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,4,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,5,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,6,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,7,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,8,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,9,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,10,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,11,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,12,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,13,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,14,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,15,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,16,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,17,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,18,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,19,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,20,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,21,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,22,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,23,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,24,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,25,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["aaaa"],1,26,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[""],1,30,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]]]
+"1b2c3d4e5f6g7h8i9j0 é€😀 "
+"--1-b-2-c-3-d-4-e-5-f-6-g-7-h-8-i-9-j-0- -é-€-\ud83d-\ude00- --"
+"<a><>1<>b<>2<>c<>3<>d<>4<>e<>5<>f<>6<>g<>7<>h<>8<>i<>9<>j<>0<> <>é<>€<>\ud83d<>\ude00<> <aaaa><>"
+"€€1€b€2€c€3€d€4€e€5€f€6€g€7€h€8€i€9€j€0€ €é€€€\ud83d€\ude00€ €€"
+"$1$2$1$21$1$2b$1$22$1$2c$1$23$1$2d$1$24$1$2e$1$25$1$2f$1$26$1$2g$1$27$1$2h$1$28$1$2i$1$29$1$2j$1$20$1$2 $1$2é$1$2€$1$2\ud83d$1$2\ude00$1$2 $1$2$1$2"
+["","1","b","2","c","3","d","4","e","5","f","6","g","7","h","8","i","9","j","0"," ","é","€","\ud83d","\ude00"," ",""]
+["\\d",null,0,"aaaa",""]
+null
+[]
+"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa"
+"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa"
+"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa"
+"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa"
+"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa"
+["a","b","c","d","e","f","g","h","i","j"," é€😀 aaaa"]
+[".",["a","1","b","2","c","3","d","4","e","5","f","6","g","7","h","8","i","9","j","0"," ","é","€","😀"," ","a","a","a","a"],0,"a",""]
+[["a"],1,0,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]]
+[[["a"],1,0,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["1"],1,1,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["b"],1,2,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["2"],1,3,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["c"],1,4,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["3"],1,5,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["d"],1,6,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["4"],1,7,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["e"],1,8,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["5"],1,9,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["f"],1,10,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["6"],1,11,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["g"],1,12,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["7"],1,13,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["h"],1,14,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["8"],1,15,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["i"],1,16,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["9"],1,17,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["j"],1,18,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["0"],1,19,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[" "],1,20,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["é"],1,21,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["€"],1,22,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["😀"],1,23,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[[" "],1,25,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["a"],1,26,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["a"],1,27,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["a"],1,28,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]],[["a"],1,29,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",null,["0","index","input","groups"]]]
+""
+"-----------------------------"
+"<a><1><b><2><c><3><d><4><e><5><f><6><g><7><h><8><i><9><j><0>< ><é><€><😀>< ><a><a><a><a>"
+"€€€€€€€€€€€€€€€€€€€€€€€€€€€€€"
+"$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2$1$2"
+["","","","","","","","","","","","","","","","","","","","","","","","","","","","","",""]
+["(?<l>[a-z])(?<d>\\d)",["a1","b2","c3","d4","e5","f6","g7","h8","i9","j0"],0,"j0","j"]
+[["a1","a","1"],3,0,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",[["l","a"],["d","1"]],["0","1","2","index","input","groups"]]
+[[["a1","a","1"],3,0,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",[["l","a"],["d","1"]],["0","1","2","index","input","groups"]],[["b2","b","2"],3,2,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",[["l","b"],["d","2"]],["0","1","2","index","input","groups"]],[["c3","c","3"],3,4,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",[["l","c"],["d","3"]],["0","1","2","index","input","groups"]],[["d4","d","4"],3,6,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",[["l","d"],["d","4"]],["0","1","2","index","input","groups"]],[["e5","e","5"],3,8,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",[["l","e"],["d","5"]],["0","1","2","index","input","groups"]],[["f6","f","6"],3,10,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",[["l","f"],["d","6"]],["0","1","2","index","input","groups"]],[["g7","g","7"],3,12,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",[["l","g"],["d","7"]],["0","1","2","index","input","groups"]],[["h8","h","8"],3,14,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",[["l","h"],["d","8"]],["0","1","2","index","input","groups"]],[["i9","i","9"],3,16,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",[["l","i"],["d","9"]],["0","1","2","index","input","groups"]],[["j0","j","0"],3,18,"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa",[["l","j"],["d","0"]],["0","1","2","index","input","groups"]]]
+" é€😀 aaaa"
+"---------- é€😀 aaaa"
+"<a1><b2><c3><d4><e5><f6><g7><h8><i9><j0> é€😀 aaaa"
+"€€€€€€€€€€ é€😀 aaaa"
+"a1b2c3d4e5f6g7h8i9j0 é€😀 aaaa"
+["","a","1","","b","2","","c","3","","d","4","","e","5","","f","6","","g","7","","h","8","","i","9","","j","0"," é€😀 aaaa"]
+[["a","a","a","a","a","a","a","a"],["a","a","a","a","a","a","a","a","a"],["abcdefg","a","b","c","d","e","f","g"],["abcdefgh","a","b","c","d","e","f","g","h"]]
+["éy€y","€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é€é"]

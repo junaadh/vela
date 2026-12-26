@@ -1362,9 +1362,8 @@ impl TextBuf {
     pub(crate) fn push_units(&mut self, src: &[u16]) {
         if !self.wide {
             if is_narrow(src) {
-                let start = self.bytes.len();
-                self.bytes.resize(start + src.len(), 0);
-                narrow(src, &mut self.bytes[start..]);
+                // Appended at once: nothing to zero first.
+                self.bytes.extend(src.iter().map(|&unit| unit as u8));
                 return;
             }
             self.widen(src.len());
