@@ -4413,11 +4413,20 @@ impl Heap {
             && target != self.intrinsics[ARRAY_PROTO]
             && let Ok(rec) = self.object(index)
             && !rec.is_proxy()
-            && self.shapes.property(rec.shape, atom).is_none()
             && self.typed_index(pool, target, atom).is_none()
         {
-            let ic = self.add_property(index, atom, value, shape::DATA)?;
-            return Ok(Some(Ic { chain: Chain::ALWAYS, ..ic }));
+            match self.shapes.property(rec.shape, atom) {
+                None => {
+                    let ic = self.add_property(index, atom, value, shape::DATA)?;
+                    return Ok(Some(Ic { chain: Chain::ALWAYS, ..ic }));
+                }
+                // Defined again as it is (`{ ...o, a }`): only its value changes.
+                Some((slot, shape::DATA)) => {
+                    self.slots.data[(rec.start + slot) as usize] = value;
+                    return Ok(Some(Ic::existing(rec.shape, slot)));
+                }
+                Some(_) => {}
+            }
         }
         self.define(pool, target, atom, value, shape::DATA)?;
         Ok(None)

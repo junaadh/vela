@@ -1,0 +1,71 @@
+{"a":{"value":0,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}} a,b
+{"a":{"value":2,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":0,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}} a,b
+{"a":{"value":2,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"b":{"value":2,"writable":true,"enumerable":true,"configurable":true},"a":{"value":0,"writable":true,"enumerable":true,"configurable":true}} b,a
+{"a":{"value":2,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":0,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}} a,b
+{"a":{"value":2,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"0":{"value":7,"writable":true,"enumerable":true,"configurable":true},"1":{"value":8,"writable":true,"enumerable":true,"configurable":true},"a":{"value":0,"writable":true,"enumerable":true,"configurable":true}} 0,1,a
+{"0":{"value":7,"writable":true,"enumerable":true,"configurable":true},"1":{"value":8,"writable":true,"enumerable":true,"configurable":true},"a":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"0":{"value":"h","writable":true,"enumerable":true,"configurable":true},"1":{"value":"i","writable":true,"enumerable":true,"configurable":true},"a":{"value":0,"writable":true,"enumerable":true,"configurable":true}} 0,1,a
+{"0":{"value":"h","writable":true,"enumerable":true,"configurable":true},"1":{"value":"i","writable":true,"enumerable":true,"configurable":true},"a":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":0,"writable":true,"enumerable":true,"configurable":true}} a
+{"a":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":0,"writable":true,"enumerable":true,"configurable":true}} a
+{"a":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":0,"writable":true,"enumerable":true,"configurable":true}} a
+{"a":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":0,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}} a,b
+{"a":{"value":2,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":1,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}} a,b
+{"a":{"value":3,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":1,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}} a,b
+{"a":{"value":3,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"b":{"value":2,"writable":true,"enumerable":true,"configurable":true},"a":{"value":1,"writable":true,"enumerable":true,"configurable":true}} b,a
+{"a":{"value":3,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":1,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}} a,b
+{"a":{"value":3,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"0":{"value":7,"writable":true,"enumerable":true,"configurable":true},"1":{"value":8,"writable":true,"enumerable":true,"configurable":true},"a":{"value":1,"writable":true,"enumerable":true,"configurable":true}} 0,1,a
+{"0":{"value":7,"writable":true,"enumerable":true,"configurable":true},"1":{"value":8,"writable":true,"enumerable":true,"configurable":true},"a":{"value":3,"writable":true,"enumerable":true,"configurable":true}}
+{"0":{"value":"h","writable":true,"enumerable":true,"configurable":true},"1":{"value":"i","writable":true,"enumerable":true,"configurable":true},"a":{"value":1,"writable":true,"enumerable":true,"configurable":true}} 0,1,a
+{"0":{"value":"h","writable":true,"enumerable":true,"configurable":true},"1":{"value":"i","writable":true,"enumerable":true,"configurable":true},"a":{"value":3,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":1,"writable":true,"enumerable":true,"configurable":true}} a
+{"a":{"value":3,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":1,"writable":true,"enumerable":true,"configurable":true}} a
+{"a":{"value":3,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":1,"writable":true,"enumerable":true,"configurable":true}} a
+{"a":{"value":3,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":1,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}} a,b
+{"a":{"value":3,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":2,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}} a,b
+{"a":{"value":4,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":2,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}} a,b
+{"a":{"value":4,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"b":{"value":2,"writable":true,"enumerable":true,"configurable":true},"a":{"value":2,"writable":true,"enumerable":true,"configurable":true}} b,a
+{"a":{"value":4,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":2,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}} a,b
+{"a":{"value":4,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"0":{"value":7,"writable":true,"enumerable":true,"configurable":true},"1":{"value":8,"writable":true,"enumerable":true,"configurable":true},"a":{"value":2,"writable":true,"enumerable":true,"configurable":true}} 0,1,a
+{"0":{"value":7,"writable":true,"enumerable":true,"configurable":true},"1":{"value":8,"writable":true,"enumerable":true,"configurable":true},"a":{"value":4,"writable":true,"enumerable":true,"configurable":true}}
+{"0":{"value":"h","writable":true,"enumerable":true,"configurable":true},"1":{"value":"i","writable":true,"enumerable":true,"configurable":true},"a":{"value":2,"writable":true,"enumerable":true,"configurable":true}} 0,1,a
+{"0":{"value":"h","writable":true,"enumerable":true,"configurable":true},"1":{"value":"i","writable":true,"enumerable":true,"configurable":true},"a":{"value":4,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":2,"writable":true,"enumerable":true,"configurable":true}} a
+{"a":{"value":4,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":2,"writable":true,"enumerable":true,"configurable":true}} a
+{"a":{"value":4,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":2,"writable":true,"enumerable":true,"configurable":true}} a
+{"a":{"value":4,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":2,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}} a,b
+{"a":{"value":4,"writable":true,"enumerable":true,"configurable":true},"b":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":1,"writable":true,"enumerable":true,"configurable":true}} {"a":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":2,"writable":true,"enumerable":true,"configurable":true}} null
+{"a":{"value":"field","writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":"field","writable":true,"enumerable":true,"configurable":true}}
+{"0":{"value":0,"writable":true,"enumerable":true,"configurable":true},"a":{"value":"field","writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":"field","writable":true,"enumerable":true,"configurable":true}}
+trap a field
+{"a":{"value":"field","writable":true,"enumerable":true,"configurable":true}}
+{"a":{"value":"field","writable":true,"enumerable":true,"configurable":true}}
+TypeError Cannot redefine property: a
+TypeError Cannot redefine property: a

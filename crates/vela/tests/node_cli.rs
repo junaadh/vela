@@ -2444,6 +2444,13 @@ fn typed_elements_are_nodes() {
     fixture_agrees("typed_elements", include_str!("fixtures/typed_elements.txt"));
 }
 
+/// A literal's property defined again, and class fields over properties an object has. The
+/// expected output is Node's.
+#[test]
+fn properties_defined_again_are_nodes() {
+    fixture_agrees("define_again", include_str!("fixtures/define_again.txt"));
+}
+
 /// The expected output is Node's, its bytes too: they are V8's format.
 #[test]
 fn serialized_values_are_v8s_bytes() {
