@@ -19,6 +19,7 @@ mod crypto_x509;
 mod crypto_xof;
 mod dgram;
 mod dns;
+pub mod dotenv;
 mod encoding;
 mod fs;
 mod fs_watch;
@@ -65,11 +66,20 @@ use vela_vm::{Cx, JsValue, Object, RunError, Throw, TypedArray};
 /// `process.argv` as the embedder gave it ([set_argv]).
 static ARGV: OnceLock<Vec<String>> = OnceLock::new();
 
-static ENV_FILES: OnceLock<Vec<String>> = OnceLock::new();
+static ENV_FILES: OnceLock<dotenv::Variables> = OnceLock::new();
 
-/// Contents in CLI order, parsed by the same binding as util.parseEnv.
-pub fn set_env_files(files: Vec<String>) {
-    let _ = ENV_FILES.set(files);
+/// What the files of `--env-file` set.
+pub fn set_env_files(variables: dotenv::Variables) {
+    let _ = ENV_FILES.set(variables);
+}
+
+/// Names and values in turn.
+fn variables(cx: &mut Cx, of: &dotenv::Variables) -> Result<JsValue, Throw> {
+    let mut values = Vec::with_capacity(of.len() * 2);
+    for text in of.iter().flat_map(|(name, value)| [name, value]) {
+        values.push(cx.string(text)?.value());
+    }
+    Ok(cx.array_of(&values)?.value())
 }
 
 static NODE_FLAGS: OnceLock<Vec<String>> = OnceLock::new();
@@ -491,7 +501,14 @@ pub fn install(registry: &mut Registry) {
         })
         .and_then(|module| {
             module.function("envFiles", |cx: &mut Cx| -> Result<JsValue, Throw> {
-                strings(cx, ENV_FILES.get().map_or(&[], Vec::as_slice))
+                variables(cx, ENV_FILES.get().unwrap_or(&dotenv::Variables::new()))
+            })
+        })
+        .and_then(|module| {
+            module.function("parseEnv", |cx: &mut Cx, content: String| -> Result<JsValue, Throw> {
+                let mut parsed = dotenv::Variables::new();
+                dotenv::parse(&content, &mut parsed);
+                variables(cx, &parsed)
             })
         })
         .and_then(|module| {

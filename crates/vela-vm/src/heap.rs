@@ -1166,7 +1166,7 @@ pub(crate) struct Heap {
     /// The `Atomics.wait` under way, which sleeps for a while at a time.
     pub(crate) waiting: Option<buffers::Waiting>,
     /// `Math.random`'s state.
-    rng: u64,
+    random: crate::random::Random,
     /// The getter or setter call the last access needs (see `Fault::AccessorCall`).
     pub(crate) pending: Option<Pending>,
     /// The host's handle stack (`api::Cx::push_handle`): values native code holds across
@@ -7358,19 +7358,9 @@ impl Heap {
         })
     }
 
-    /// A number in [0, 1), as `Math.random`: a generator seeded unpredictably the first
-    /// time a heap needs one.
+    /// `Math.random`.
     pub(crate) fn random(&mut self) -> f64 {
-        if self.rng == 0 {
-            self.rng = vela_sys::clock::seed() | 1;
-        }
-        // SplitMix64.
-        self.rng = self.rng.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.rng;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^= z >> 31;
-        (z >> 11) as f64 / (1u64 << 53) as f64
+        self.random.next()
     }
 
     /// Copies the enumerable own properties of object `src` onto `target`, in order. False when

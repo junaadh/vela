@@ -65,6 +65,15 @@ macro_rules! switches {
             /// Set the initial Error.stackTraceLimit.
             #[arg(long, alias = "stack_trace_limit", require_equals = true, value_name = "N", value_parser = stack_limit)]
             pub stack_trace_limit: Option<i32>,
+            /// What Math.random starts from, for the same numbers each time.
+            #[arg(long, alias = "random_seed", require_equals = true, value_name = "N", allow_hyphen_values = true)]
+            pub random_seed: Option<i32>,
+            /// How many threads V8 may use: there is none of its pool here.
+            #[arg(long, alias = "v8_pool_size", value_name = "N", hide = true, allow_hyphen_values = true)]
+            pub v8_pool_size: Option<i32>,
+            /// The initial process.title.
+            #[arg(long, value_name = "TITLE", value_parser = given::<String>)]
+            pub title: Option<String>,
             /// How unhandled promise rejections are reported.
             #[arg(long, alias = "unhandled_rejections", require_equals = true, value_name = "MODE", value_parser = unhandled_rejections_mode)]
             pub unhandled_rejections: Option<String>,
@@ -135,6 +144,9 @@ macro_rules! switches {
                 if let Some(limit) = self.stack_trace_limit {
                     values.extend(["--stack-trace-limit".into(), limit.to_string()]);
                 }
+                if let Some(threads) = self.v8_pool_size {
+                    values.extend(["--v8-pool-size".into(), threads.to_string()]);
+                }
                 if let Some(mode) = &self.unhandled_rejections {
                     values.extend(["--unhandled-rejections".into(), mode.clone()]);
                 }
@@ -169,7 +181,8 @@ macro_rules! switches {
                 }
                 for (name, value) in [("--tls-cipher-list", &self.tls_cipher_list), ("--tls-keylog", &self.tls_keylog),
                     ("--report-dir", &self.report_dir), ("--report-filename", &self.report_filename), ("--report-signal", &self.report_signal),
-                    ("--heapsnapshot-signal", &self.heapsnapshot_signal), ("--diagnostic-dir", &self.diagnostic_dir), ("--process-timeout", &self.process_timeout)] {
+                    ("--heapsnapshot-signal", &self.heapsnapshot_signal), ("--diagnostic-dir", &self.diagnostic_dir), ("--process-timeout", &self.process_timeout),
+                    ("--title", &self.title)] {
                     if let Some(value) = value {
                         values.extend([name.into(), value.clone()]);
                     }
@@ -495,7 +508,7 @@ pub fn split_node_options(value: &str) -> Result<Vec<String>, &'static str> {
 /// prints or tests instead of running a program, Vela's own `--errors`, `--env-file`, which
 /// Node reads before `NODE_OPTIONS`. `--stack-size` is V8's and not one of the few V8 options Node lets through.
 const NOT_IN_ENV: &[&str] = &[
-    "node_version", "eval", "print", "print_result", "check", "interactive", "test", "bench", "stack_size",
+    "node_version", "config_file", "default_config_file", "eval", "print", "print_result", "check", "interactive", "test", "bench", "stack_size", "random_seed",
     "env_file", "env_file_if_exists", "process_timeout", "report_on_process_timeout", "no_report_on_process_timeout",
     "experimental_test_tag_filter", "expose_internals", "no_expose_internals",
     "allow_natives_syntax", "no_allow_natives_syntax", "test_force_exit", "no_test_force_exit", "test_concurrency", "test_timeout", "test_update_snapshots",
@@ -504,59 +517,259 @@ const NOT_IN_ENV: &[&str] = &[
     "errors", "args",
 ];
 
-/// The switches of Node's `process.allowedNodeEnvironmentFlags` (a `no-` form of one goes
-/// without saying). Those Vela does not have are accepted and ignored.
-const NODE_ENV_SWITCHES: &[&str] = &[
-    "abort-on-uncaught-exception", "addons", "allow-addons", "allow-child-process", "allow-ffi", "allow-fs-vfs",
-    "allow-inspector", "allow-net", "allow-openssl-store", "allow-wasi", "allow-worker", "async-context-frame",
-    "cpu-prof", "debug-arraybuffer-allocations", "deprecation", "disable-sigusr1", "disable-wasm-trap-handler",
-    "disallow-code-generation-from-strings", "enable-etw-stack-walking", "enable-fips",
-    "enable-fips-indicator-events", "enable-network-family-autoselection", "enable-source-maps", "entry-url",
-    "es-module-specifier-resolution", "experimental-abortcontroller", "experimental-addon-modules",
-    "experimental-bench", "experimental-detect-module", "experimental-dtls", "experimental-eventsource",
-    "experimental-fetch", "experimental-ffi", "experimental-global-customevent", "experimental-global-navigator",
-    "experimental-global-webcrypto", "experimental-import-meta-resolve", "experimental-import-text",
-    "experimental-json-modules", "experimental-modules", "experimental-print-required-tla", "experimental-quic",
-    "experimental-repl-await", "experimental-report", "experimental-require-module", "experimental-shadow-realm",
-    "experimental-specifier-resolution", "experimental-sqlite", "experimental-stream-iter",
-    "experimental-strip-types", "experimental-top-level-await", "experimental-vfs", "experimental-vm-modules",
-    "experimental-wasi-unstable-preview1", "experimental-wasm-modules", "experimental-web-worker",
-    "experimental-websocket", "experimental-webstorage", "experimental-worker", "expose-gc",
-    "extra-info-on-fatal-exception", "force-async-hooks-checks", "force-context-aware", "force-fips",
-    "force-node-api-uncaught-exceptions-policy", "frozen-intrinsics", "global-search-paths", "heap-prof",
-    "http-parser", "insecure-http-parser", "inspect", "inspect-brk", "inspect-wait",
-    "interpreted-frames-native-stack", "jitless", "max-heap-size", "max-old-space-size", "max-semi-space-size",
-    "napi-modules", "network-family-autoselection", "node-memory-debug", "node-snapshot", "openssl-legacy-provider",
-    "openssl-shared-config", "pending-deprecation", "perf-basic-prof", "perf-basic-prof-only-functions", "perf-prof",
-    "perf-prof-unwinding-info", "permission", "permission-audit", "preserve-symlinks", "preserve-symlinks-main",
-    "report-compact", "report-exclude-env", "report-exclude-network", "report-on-fatalerror", "report-on-signal",
-    "report-uncaught-exception", "require-module", "strip-types", "test-coverage-include-all", "test-only",
-    "test-randomize", "throw-deprecation", "trace-deprecation", "trace-env", "trace-env-js-stack", "trace-env-native-stack",
-    "trace-events-enabled", "trace-exit", "trace-promises", "trace-sigint", "trace-sync-io", "trace-tls",
-    "trace-uncaught", "trace-warnings", "track-heap-objects", "use-env-proxy", "use-openssl-ca",
-    "use-system-ca", "verify-base-objects", "warnings", "watch", "watch-preserve-output", "webstorage",
-    "worker-snapshot", "zero-fill-buffers",
+/// What an option takes, as `options_parser::OptionType`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Switch,
+    Text,
+    List,
+    Integer,
+    Unsigned,
+    NoOp,
+    /// One of V8's: a switch, or with a value after `=`.
+    V8,
+}
+
+/// One of Node's options.
+pub struct NodeOption {
+    pub name: &'static str,
+    pub kind: Kind,
+    /// `NODE_OPTIONS` may have it.
+    pub in_env: bool,
+    /// Its namespace in a `--config-file`, or "".
+    pub namespace: &'static str,
+}
+
+const fn option(name: &'static str, kind: Kind, in_env: bool, namespace: &'static str) -> NodeOption {
+    NodeOption { name, kind, in_env, namespace }
+}
+
+/// Node's options that `NODE_OPTIONS` or a namespace of a `--config-file` may have, as its
+/// `getCLIOptionsInfo` tells of them. A `no-` form of a switch goes without saying. In `NODE_OPTIONS`
+/// those Vela does not have are accepted and ignored.
+#[rustfmt::skip]
+pub const OPTIONS: &[NodeOption] = {
+    use Kind::{Integer, List, NoOp, Switch, Text, Unsigned, V8};
+    &[
+        option("abort-on-uncaught-exception", V8, true, ""),
+        option("addons", Switch, true, ""),
+        option("allow-addons", Switch, true, "permission"),
+        option("allow-child-process", Switch, true, "permission"),
+        option("allow-ffi", Switch, true, "permission"),
+        option("allow-fs-read", List, true, "permission"),
+        option("allow-fs-vfs", Switch, true, "permission"),
+        option("allow-fs-write", List, true, "permission"),
+        option("allow-inspector", Switch, true, "permission"),
+        option("allow-net", Switch, true, "permission"),
+        option("allow-openssl-store", Switch, true, "permission"),
+        option("allow-wasi", Switch, true, "permission"),
+        option("allow-worker", Switch, true, "permission"),
+        option("async-context-frame", Switch, true, ""),
+        option("bench", Switch, false, "bench"),
+        option("bench-isolation", Text, true, "bench"),
+        option("bench-name-pattern", Text, true, "bench"),
+        option("bench-reporter", List, true, "bench"),
+        option("bench-reporter-destination", List, true, "bench"),
+        option("bench-samples", Unsigned, true, "bench"),
+        option("bench-warmup", Unsigned, true, "bench"),
+        option("conditions", List, true, ""),
+        option("cpu-prof", Switch, true, ""),
+        option("cpu-prof-dir", Text, true, ""),
+        option("cpu-prof-interval", Unsigned, true, ""),
+        option("cpu-prof-name", Text, true, ""),
+        option("debug-arraybuffer-allocations", Switch, true, ""),
+        option("deprecation", Switch, true, ""),
+        option("diagnostic-dir", Text, true, ""),
+        option("disable-proto", Text, true, ""),
+        option("disable-sigusr1", Switch, true, ""),
+        option("disable-warning", List, true, ""),
+        option("disable-wasm-trap-handler", Switch, true, ""),
+        option("disallow-code-generation-from-strings", V8, true, ""),
+        option("dns-result-order", Text, true, ""),
+        option("enable-etw-stack-walking", V8, true, ""),
+        option("enable-fips", Switch, true, ""),
+        option("enable-fips-indicator-events", Switch, true, ""),
+        option("enable-source-maps", Switch, true, ""),
+        option("entry-url", Switch, true, ""),
+        option("experimental-abortcontroller", NoOp, true, ""),
+        option("experimental-addon-modules", Switch, true, ""),
+        option("experimental-bench", Switch, true, ""),
+        option("experimental-detect-module", Switch, true, ""),
+        option("experimental-dtls", NoOp, true, ""),
+        option("experimental-eventsource", Switch, true, ""),
+        option("experimental-fetch", NoOp, true, ""),
+        option("experimental-ffi", Switch, true, ""),
+        option("experimental-global-customevent", NoOp, true, ""),
+        option("experimental-global-navigator", Switch, true, ""),
+        option("experimental-global-webcrypto", NoOp, true, ""),
+        option("experimental-import-meta-resolve", Switch, true, ""),
+        option("experimental-import-text", Switch, true, ""),
+        option("experimental-json-modules", NoOp, true, ""),
+        option("experimental-loader", List, true, ""),
+        option("experimental-modules", NoOp, true, ""),
+        option("experimental-package-map", Text, true, ""),
+        option("experimental-print-required-tla", Switch, true, ""),
+        option("experimental-quic", NoOp, true, ""),
+        option("experimental-repl-await", Switch, true, ""),
+        option("experimental-report", NoOp, true, ""),
+        option("experimental-require-module", Switch, true, ""),
+        option("experimental-shadow-realm", Switch, true, ""),
+        option("experimental-specifier-resolution", NoOp, true, ""),
+        option("experimental-sqlite", Switch, true, ""),
+        option("experimental-stream-iter", Switch, true, ""),
+        option("experimental-test-coverage", Switch, false, "test"),
+        option("experimental-test-module-mocks", Switch, false, "test"),
+        option("experimental-test-tag-filter", List, false, "test"),
+        option("experimental-top-level-await", NoOp, true, ""),
+        option("experimental-vfs", Switch, true, ""),
+        option("experimental-vm-modules", Switch, true, ""),
+        option("experimental-wasi-unstable-preview1", NoOp, true, ""),
+        option("experimental-wasm-modules", NoOp, true, ""),
+        option("experimental-web-worker", Switch, true, ""),
+        option("experimental-websocket", Switch, true, ""),
+        option("experimental-webstorage", Switch, true, ""),
+        option("experimental-worker", NoOp, true, ""),
+        option("expose-gc", V8, true, ""),
+        option("extra-info-on-fatal-exception", Switch, true, ""),
+        option("force-async-hooks-checks", Switch, true, ""),
+        option("force-context-aware", Switch, true, ""),
+        option("force-fips", Switch, true, ""),
+        option("force-node-api-uncaught-exceptions-policy", Switch, true, ""),
+        option("frozen-intrinsics", Switch, true, ""),
+        option("global-search-paths", Switch, true, ""),
+        option("heap-prof", Switch, true, ""),
+        option("heap-prof-dir", Text, true, ""),
+        option("heap-prof-interval", Unsigned, true, ""),
+        option("heap-prof-name", Text, true, ""),
+        option("heapsnapshot-near-heap-limit", Integer, true, ""),
+        option("heapsnapshot-signal", Text, true, ""),
+        option("http-parser", NoOp, true, ""),
+        option("icu-data-dir", Text, true, ""),
+        option("import", List, true, ""),
+        option("input-type", Text, true, ""),
+        option("insecure-http-parser", Switch, true, ""),
+        option("inspect", Switch, true, ""),
+        option("inspect-brk", Switch, true, ""),
+        option("inspect-port", Unsigned, true, ""),
+        option("inspect-publish-uid", Text, true, ""),
+        option("inspect-wait", Switch, true, ""),
+        option("interpreted-frames-native-stack", V8, true, ""),
+        option("jitless", V8, true, ""),
+        option("localstorage-file", Text, true, ""),
+        option("max-heap-size", V8, true, ""),
+        option("max-http-header-size", Unsigned, true, ""),
+        option("max-old-space-size", V8, true, ""),
+        option("max-old-space-size-percentage", Text, true, ""),
+        option("max-semi-space-size", V8, true, ""),
+        option("napi-modules", NoOp, true, ""),
+        option("network-family-autoselection", Switch, true, ""),
+        option("network-family-autoselection-attempt-timeout", Unsigned, true, ""),
+        option("node-memory-debug", NoOp, true, ""),
+        option("node-snapshot", Switch, true, ""),
+        option("openssl-config", Text, true, ""),
+        option("openssl-legacy-provider", Switch, true, ""),
+        option("openssl-shared-config", Switch, true, ""),
+        option("pending-deprecation", Switch, true, ""),
+        option("perf-basic-prof", V8, true, ""),
+        option("perf-basic-prof-only-functions", V8, true, ""),
+        option("perf-prof", V8, true, ""),
+        option("perf-prof-unwinding-info", V8, true, ""),
+        option("permission", Switch, true, "permission"),
+        option("permission-audit", Switch, true, ""),
+        option("preserve-symlinks", Switch, true, ""),
+        option("preserve-symlinks-main", Switch, true, ""),
+        option("redirect-warnings", Text, true, ""),
+        option("report-compact", Switch, true, ""),
+        option("report-dir", Text, true, ""),
+        option("report-exclude-env", Switch, true, ""),
+        option("report-exclude-network", Switch, true, ""),
+        option("report-filename", Text, true, ""),
+        option("report-on-fatalerror", Switch, true, ""),
+        option("report-on-signal", Switch, true, ""),
+        option("report-signal", Text, true, ""),
+        option("report-uncaught-exception", Switch, true, ""),
+        option("require", List, true, ""),
+        option("require-module", Switch, true, ""),
+        option("secure-heap", Integer, true, ""),
+        option("secure-heap-min", Integer, true, ""),
+        option("snapshot-blob", Text, true, ""),
+        option("stack-trace-limit", Integer, true, ""),
+        option("strip-types", Switch, true, ""),
+        option("test", Switch, false, "test"),
+        option("test-concurrency", Unsigned, false, "test"),
+        option("test-coverage-branches", Unsigned, true, "test"),
+        option("test-coverage-exclude", List, true, "test"),
+        option("test-coverage-functions", Unsigned, true, "test"),
+        option("test-coverage-include", List, true, "test"),
+        option("test-coverage-include-all", Switch, true, "test"),
+        option("test-coverage-lines", Unsigned, true, "test"),
+        option("test-force-exit", Switch, false, "test"),
+        option("test-global-setup", Text, true, "test"),
+        option("test-isolation", Text, true, "test"),
+        option("test-name-pattern", List, true, "test"),
+        option("test-only", Switch, true, "test"),
+        option("test-random-seed", Unsigned, true, "test"),
+        option("test-randomize", Switch, true, "test"),
+        option("test-reporter", List, true, "test"),
+        option("test-reporter-destination", List, true, "test"),
+        option("test-rerun-failures", Text, true, "test"),
+        option("test-shard", Text, true, "test"),
+        option("test-skip-pattern", List, true, "test"),
+        option("test-timeout", Unsigned, false, "test"),
+        option("test-update-snapshots", Switch, false, "test"),
+        option("throw-deprecation", Switch, true, ""),
+        option("title", Text, true, ""),
+        option("tls-cipher-list", Text, true, ""),
+        option("tls-keylog", Text, true, ""),
+        option("tls-max-v1.2", Switch, true, ""),
+        option("tls-max-v1.3", Switch, true, ""),
+        option("tls-min-v1.0", Switch, true, ""),
+        option("tls-min-v1.1", Switch, true, ""),
+        option("tls-min-v1.2", Switch, true, ""),
+        option("tls-min-v1.3", Switch, true, ""),
+        option("trace-deprecation", Switch, true, ""),
+        option("trace-env", Switch, true, ""),
+        option("trace-env-js-stack", Switch, true, ""),
+        option("trace-env-native-stack", Switch, true, ""),
+        option("trace-event-categories", Text, true, ""),
+        option("trace-event-file-pattern", Text, true, ""),
+        option("trace-exit", Switch, true, ""),
+        option("trace-promises", Switch, true, ""),
+        option("trace-require-module", Text, true, ""),
+        option("trace-sigint", Switch, true, ""),
+        option("trace-sync-io", Switch, true, ""),
+        option("trace-tls", Switch, true, ""),
+        option("trace-uncaught", Switch, true, ""),
+        option("trace-warnings", Switch, true, ""),
+        option("track-heap-objects", Switch, true, ""),
+        option("unhandled-rejections", Text, true, ""),
+        option("use-bundled-ca", Switch, true, ""),
+        option("use-env-proxy", Switch, true, ""),
+        option("use-largepages", Text, true, ""),
+        option("use-openssl-ca", Switch, true, ""),
+        option("use-system-ca", Switch, true, ""),
+        option("v8-pool-size", Integer, true, ""),
+        option("verify-base-objects", Switch, true, ""),
+        option("warnings", Switch, true, ""),
+        option("watch", Switch, true, "watch"),
+        option("watch-kill-signal", Text, true, "watch"),
+        option("watch-path", List, true, "watch"),
+        option("watch-preserve-output", Switch, true, "watch"),
+        option("worker-snapshot", Switch, true, ""),
+        option("zero-fill-buffers", Switch, true, ""),
+    ]
+};
+
+/// Other names of theirs.
+const OTHER_NAMES: &[(&str, Kind)] = &[
+    ("debug-port", Kind::Unsigned), ("enable-network-family-autoselection", Kind::Switch),
+    ("es-module-specifier-resolution", Kind::NoOp), ("experimental-strip-types", Kind::Switch),
+    ("experimental-test-isolation", Kind::Text), ("report-directory", Kind::Text), ("trace-events-enabled", Kind::Switch),
+    ("webstorage", Kind::Switch),
 ];
 
 /// Those of them that limit what a program can do: ignoring one is not left unsaid.
 const UNPROTECTED: &[&str] = &["disallow-code-generation-from-strings", "frozen-intrinsics"];
-
-/// The options of the same set that take a value.
-const NODE_ENV_VALUES: &[&str] = &[
-    "allow-fs-read", "allow-fs-write", "bench-isolation", "bench-name-pattern", "bench-reporter",
-    "bench-reporter-destination", "bench-samples", "bench-warmup", "conditions", "cpu-prof-dir", "cpu-prof-interval",
-    "cpu-prof-name", "debug-port", "diagnostic-dir", "disable-proto", "disable-warning", "dns-result-order",
-    "experimental-test-isolation", "heap-prof-dir",
-    "heap-prof-interval", "heap-prof-name", "heapsnapshot-near-heap-limit", "heapsnapshot-signal", "icu-data-dir",
-    "import", "input-type", "inspect-port", "inspect-publish-uid", "localstorage-file",
-    "max-http-header-size", "max-old-space-size-percentage", "network-family-autoselection-attempt-timeout",
-    "openssl-config", "redirect-warnings", "report-dir", "report-directory", "report-filename", "report-signal",
-    "require", "secure-heap", "secure-heap-min", "snapshot-blob", "stack-trace-limit", "test-coverage-branches",
-    "test-coverage-exclude", "test-coverage-functions", "test-coverage-include", "test-coverage-lines",
-    "test-global-setup", "test-isolation", "test-name-pattern", "test-random-seed", "test-reporter",
-    "test-reporter-destination", "test-rerun-failures", "test-shard", "test-skip-pattern", "title", "trace-event-categories", "trace-event-file-pattern", "trace-require-module",
-    "unhandled-rejections", "use-largepages", "v8-pool-size", "watch-kill-signal", "watch-path",
-];
 
 /// How many of the tokens after `option`, which the command line does not have, belong to it:
 /// `None` if Node does not take it from `NODE_OPTIONS` either.
@@ -565,23 +778,28 @@ fn ignored(option: &str, next: Option<&String>) -> Option<Result<usize, String>>
         Some((name, _)) => (name, true),
         None => (&option[2..], false),
     };
-    if NODE_ENV_VALUES.contains(&name) {
+    let kind = |name: &str| {
+        let found = OPTIONS.iter().find(|option| option.name == name && option.in_env).map(|option| option.kind);
+        found.or_else(|| OTHER_NAMES.iter().find(|(other, _)| *other == name).map(|(_, kind)| *kind))
+    };
+    let takes = |kind| matches!(kind, Kind::Text | Kind::List | Kind::Integer | Kind::Unsigned);
+    if kind(name).is_some_and(takes) {
         return Some(match next {
             _ if joined => Ok(0),
             Some(value) if !value.starts_with('-') => Ok(1),
             _ => Err(format!("{option} requires an argument")),
         });
     }
-    let negated = name.strip_prefix("no-");
     if UNPROTECTED.contains(&name) {
         eprintln!("warning: --{name} in NODE_OPTIONS has no effect: the program runs without that protection");
     }
-    if NODE_ENV_SWITCHES.contains(&name) || negated.is_some_and(|name| NODE_ENV_SWITCHES.contains(&name)) {
+    if kind(name).is_some() {
         return Some(Ok(0));
     }
-    negated
-        .is_some_and(|name| NODE_ENV_VALUES.contains(&name))
-        .then(|| Err(format!("{option} is an invalid negation because it is not a boolean option")))
+    match kind(name.strip_prefix("no-")?)? {
+        kind if takes(kind) => Some(Err(format!("{option} is an invalid negation because it is not a boolean option"))),
+        _ => Some(Ok(0)),
+    }
 }
 
 /// Node reads `_` as `-` in the name of a long option.
@@ -615,9 +833,17 @@ fn first_line(error: &clap::Error) -> String {
 /// `parser` is the direct command line's own, so the one set of definitions says what is an
 /// option, what it takes and how it combines. Errors are Node's message, without the
 /// program name.
-pub fn env_arguments(value: &str, mut parser: clap::Command) -> Result<Vec<String>, String> {
-    let tokens = split_node_options(value).map_err(str::to_owned)?;
+pub fn env_arguments(value: &str, parser: fn() -> clap::Command) -> Result<Vec<String>, String> {
+    arguments(&split_node_options(value).map_err(str::to_owned)?, true, parser)
+}
+
+/// The same of `tokens`, which are apart. `in_env`: only what `NODE_OPTIONS` may have.
+pub fn arguments(tokens: &[String], in_env: bool, parser: fn() -> clap::Command) -> Result<Vec<String>, String> {
     let mut accepted = Vec::new();
+    if tokens.is_empty() {
+        return Ok(accepted);
+    }
+    let mut parser = parser();
     let mut at = 0;
     while at < tokens.len() {
         let token = &tokens[at];
@@ -627,6 +853,9 @@ pub fn env_arguments(value: &str, mut parser: clap::Command) -> Result<Vec<Strin
             break;
         }
         let not_allowed = || {
+            if !in_env {
+                return format!("bad option: {token}");
+            }
             // Node names a long option up to and with its `=`.
             let end = token.find('=').filter(|_| token.starts_with("--")).map_or(token.len(), |equals| equals + 1);
             format!("{} is not allowed in NODE_OPTIONS", &token[..end])
@@ -640,7 +869,7 @@ pub fn env_arguments(value: &str, mut parser: clap::Command) -> Result<Vec<Strin
             .get_arguments()
             .find(|arg| names(arg, &spelling))
             .map(|arg| {
-                let allowed = !NOT_IN_ENV.contains(&arg.get_id().as_str());
+                let allowed = !in_env || !NOT_IN_ENV.contains(&arg.get_id().as_str());
                 (allowed, arg.is_require_equals_set(), arg.get_id() == "unhandled_rejections")
             });
         let Some((allowed, require_equals, rejections)) = found else {
@@ -680,6 +909,40 @@ pub fn env_arguments(value: &str, mut parser: clap::Command) -> Result<Vec<Strin
         }
     }
     Ok(accepted)
+}
+
+/// Where the options are in `args`, a command line for `parser`: what comes before the script, without
+/// the values that are apart.
+pub fn options(args: &[String], parser: &mut clap::Command) -> Vec<usize> {
+    let mut places = Vec::new();
+    let mut at = 0;
+    while let Some(arg) = args.get(at).filter(|arg| arg.starts_with('-') && !matches!(arg.as_str(), "-" | "--")) {
+        places.push(at);
+        at += 1;
+        let Some(value) = args.get(at) else { break };
+        let apart = if matches!(arg.as_str(), "-p" | "--print") {
+            !value.starts_with('-')
+        } else {
+            parser.try_get_matches_from_mut([arg]).is_err() && parser.try_get_matches_from_mut([arg, value]).is_ok()
+        };
+        at += usize::from(apart);
+    }
+    places
+}
+
+/// `args` with Node's `-p` spelled as the parser has it: `-pe` if the next argument is the code, which
+/// is so unless that is an option.
+pub fn with_print(args: &[String], parser: fn() -> clap::Command) -> Vec<String> {
+    let mut args = args.to_vec();
+    if args.iter().any(|arg| matches!(arg.as_str(), "-p" | "--print")) {
+        for at in options(&args, &mut parser()) {
+            if matches!(args[at].as_str(), "-p" | "--print") {
+                let code = args.get(at + 1).is_some_and(|next| !next.starts_with('-'));
+                args[at] = if code { "-pe" } else { "-p" }.to_owned();
+            }
+        }
+    }
+    args
 }
 
 /// Common parser for preserving the spelling of forwarded options.

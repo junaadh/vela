@@ -44,7 +44,10 @@ declare module 'vela:node/process' {
   export function argv(): string[];
   /** `process.execArgv`: Vela's own options, those before the entry file. */
   export function execArgv(): string[];
+  /** What the files of `--env-file` set: names and values in turn. */
   export function envFiles(): string[];
+  /** Node's `Dotenv::ParseContent`: what a `.env` file's text sets, names and values in turn. */
+  export function parseEnv(content: string): string[];
   export function nodeOptions(): string[];
   /** The files loaded since the last call, when `WATCH_REPORT_DEPENDENCIES` asks for them. */
   export function takeDependencies(): string[];

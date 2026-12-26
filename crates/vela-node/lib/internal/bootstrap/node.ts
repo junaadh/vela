@@ -46,6 +46,7 @@ import {
   argv,
   availableMemory as hostAvailableMemory,
   envFiles,
+  parseEnv,
   evalSource,
   execArgv,
   execve as hostExecve,
@@ -206,11 +207,9 @@ defineValue('_rawDebug', function _rawDebug(...args: unknown[]): void {
 // `process.env`: the variables as they were when the program started.
 const pairs = ownEnvironment;
 const env: Record<string, string | undefined> = process.env;
-// Later files override earlier ones. The inherited environment wins over both.
-for (const content of envFiles()) {
-  const parsed = internalBinding('util').parseEnv(content);
-  for (const key of primordials.ObjectKeys(parsed)) env[key] = parsed[key];
-}
+// The inherited environment wins over the files of `--env-file`.
+const filed = envFiles();
+for (let i = 0; i < filed.length; i += 2) env[filed[i]] = filed[i + 1];
 declare function __vela_native(name: 'setZone', zone: string | undefined): void;
 
 const filedZone = env.TZ;
@@ -307,7 +306,7 @@ defineValue('execPath', execPath());
 // A worker is a thread of the program.
 defineValue('pid', Number(told.__VELA_PID ?? pid()));
 defineValue('ppid', Number(told.__VELA_PPID ?? ppid()));
-defineValue('title', 'vela');
+defineValue('title', (getOptionValue('--title') as string) || 'vela');
 /** As C++'s `READONLY_PROPERTY`. */
 function defineReadonly(target: object, name: string, value: unknown): void {
   ObjectDefineProperty(target, name, { __proto__: null, value, writable: false, enumerable: true, configurable: true });
@@ -399,10 +398,9 @@ defineValue('loadEnvFile', function loadEnvFile(path: unknown = undefined): void
   const { getValidatedPath } = require('node:internal/fs/utils') as typeof import('node:internal/fs/utils');
   const file = path != null ? getValidatedPath(path as string) : '.env';
   const fs = require('node:fs') as typeof import('node:fs');
-  const parsed = internalBinding('util').parseEnv(fs.readFileSync(file, 'utf8') as string);
-  const names = primordials.ObjectKeys(parsed);
-  for (let i = 0; i < names.length; i++) {
-    if (!(names[i] in env)) env[names[i]] = parsed[names[i]];
+  const parsed = parseEnv(fs.readFileSync(file, 'utf8') as string);
+  for (let i = 0; i < parsed.length; i += 2) {
+    if (!(parsed[i] in env)) env[parsed[i]] = parsed[i + 1];
   }
 });
 

@@ -13,6 +13,9 @@ use std::sync::Arc;
 /// for the process, as V8's.
 pub static NATIVES_SYNTAX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// V8's `--random-seed`, what `Math.random` starts from: 0 for something else each time.
+pub static RANDOM_SEED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
 /// A function's source text, as `Function.prototype.toString` gives it: a range of its
 /// file's text, which every function of the file shares.
 #[derive(Clone)]

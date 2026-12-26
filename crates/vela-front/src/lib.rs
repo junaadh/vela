@@ -31,6 +31,7 @@ mod sources;
 pub mod strip;
 use sources::{FileId, Sources};
 pub mod lint;
+pub mod members;
 mod versions;
 mod wasm;
 pub mod target;

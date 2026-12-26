@@ -388,6 +388,7 @@ test/parallel/test-bench-cli-arguments.js
 test/parallel/test-bench-cli-backpressure.js
 test/parallel/test-bench-cli-lifecycle.js
 test/parallel/test-bench-cli-reporters.js
+test/parallel/test-bench-cli.js
 test/parallel/test-bench-clock-precision.js
 test/parallel/test-bench-context-control.js
 test/parallel/test-bench-context-errors.js
@@ -594,6 +595,7 @@ test/parallel/test-child-process-validate-stdio.js
 test/parallel/test-child-process-windows-hide.js
 test/parallel/test-cli-eval-event.js
 test/parallel/test-cli-node-options-disallowed.js
+test/parallel/test-cli-options-as-flags.js
 test/parallel/test-cli-options-precedence.js
 test/parallel/test-cli-permission-deny-fs.js
 test/parallel/test-cli-permission-multiple-allow.js
@@ -1056,6 +1058,9 @@ test/parallel/test-domain-uncaught-exception.js
 test/parallel/test-domain-with-abort-on-uncaught-exception.js
 test/parallel/test-domexception-cause.js
 test/parallel/test-domexception-subclass.js
+test/parallel/test-dotenv-edge-cases.js
+test/parallel/test-dotenv-node-options.js
+test/parallel/test-dotenv.js
 test/parallel/test-duplex-error.js
 test/parallel/test-emit-after-uncaught-exception.js
 test/parallel/test-env-var-no-warnings.js
@@ -2600,6 +2605,7 @@ test/parallel/test-permission-audit-net-does-not-deny.js
 test/parallel/test-permission-child-process-cli.js
 test/parallel/test-permission-child-process-inherit-flags-substring.js
 test/parallel/test-permission-child-process-inherit-flags.js
+test/parallel/test-permission-config-file.mjs
 test/parallel/test-permission-diagnostics-channel.js
 test/parallel/test-permission-drop-child-process.js
 test/parallel/test-permission-drop-diagnostics-channel.js
@@ -2738,6 +2744,7 @@ test/parallel/test-process-setsourcemapsenabled.js
 test/parallel/test-process-threadCpuUsage-main-thread.js
 test/parallel/test-process-threadCpuUsage-worker-threads.js
 test/parallel/test-process-timeout.js
+test/parallel/test-process-title-cli.js
 test/parallel/test-process-uid-gid.js
 test/parallel/test-process-umask-mask.js
 test/parallel/test-process-umask.js

@@ -61,9 +61,9 @@ import {
 const {
   getCallSites: bindingGetCallSites,
   markPromiseAsHandled: bindingMarkPromiseAsHandled,
-  parseEnv: bindingParseEnv,
 } = internalBinding('util');
 import type { CallSite } from '../typings/internalBinding/util';
+import { parseEnv as hostParseEnv } from 'vela:node/process';
 
 const {
   ArrayIsArray,
@@ -589,7 +589,10 @@ function _exceptionWithHostPort(...args: ConstructorParameters<typeof ExceptionW
  */
 function parseEnv(content: string): Record<string, string> {
   validateString(content, 'content');
-  return bindingParseEnv(content);
+  const pairs = hostParseEnv(content);
+  const parsed = ObjectCreate(null) as Record<string, string>;
+  for (let i = 0; i < pairs.length; i += 2) parsed[pairs[i]] = pairs[i + 1];
+  return parsed;
 }
 
 const lazySourceMap = getLazy(() => require('node:internal/source_map/source_map_cache') as SourceMapCache);

@@ -1,5 +1,6 @@
 //! The `vela` command line.
 
+mod config_file;
 mod node_args;
 mod package;
 mod repl;
@@ -66,13 +67,13 @@ struct Runtime {
 }
 
 fn heap_mib(value: &str) -> Result<usize, String> {
-    value.parse::<usize>().ok().and_then(|mib| mib.checked_mul(1 << 20))
-        .filter(|bytes| *bytes > 0).ok_or_else(|| "expected a positive heap size in MiB".to_owned())
+    value.parse::<usize>().ok().and_then(|mib| mib.checked_mul(1 << 20)).ok_or_else(|| "expected a heap size in MiB".to_owned())
 }
 
 fn runtime_limits(heap: Option<usize>, steps: Option<u64>) -> vela::Limits {
     vela::Limits {
-        heap_bytes: heap.unwrap_or_else(|| usize::try_from(4_u64 << 30).unwrap_or(vela::Limits::default().heap_bytes)),
+        // 0 is V8's word for its own choice.
+        heap_bytes: heap.filter(|bytes| *bytes > 0).unwrap_or_else(|| usize::try_from(4_u64 << 30).unwrap_or(vela::Limits::default().heap_bytes)),
         steps: steps.unwrap_or(u64::MAX),
         ..vela::Limits::default()
     }
@@ -120,34 +121,6 @@ impl Runtime {
         }
         values
     }
-
-    fn load_env(&self, matches: &clap::ArgMatches) -> Result<(), String> {
-        let mut files = Vec::new();
-        for (id, paths, optional) in [
-            ("env_file", &self.env_file, false),
-            ("env_file_if_exists", &self.env_file_if_exists, true),
-        ] {
-            if let Some(indices) = matches.indices_of(id) {
-                files.extend(indices.zip(paths).map(|(index, path)| (index, path, optional)));
-            }
-        }
-        files.sort_unstable_by_key(|item| item.0);
-        let mut contents = Vec::new();
-        for (_, path, optional) in files {
-            match std::fs::read_to_string(path) {
-                Ok(content) => contents.push(content),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    if !optional {
-                        return Err(format!("{}: not found", path.display()));
-                    }
-                    eprintln!("{} not found. Continuing without it.", path.display());
-                }
-                Err(error) => return Err(format!("{}: {error}", path.display())),
-            }
-        }
-        vela_node::set_env_files(contents);
-        Ok(())
-    }
 }
 
 #[derive(Args)]
@@ -163,7 +136,8 @@ struct Direct {
     #[arg(long, allow_hyphen_values = true, conflicts_with = "check")]
     #[cfg_attr(feature = "node", arg(conflicts_with_all = ["watch", "watch_path"]))]
     print: Option<String>,
-    /// Print the first expression argument or the result of -e (also -pe).
+    /// Print the result of the code: that of -e, or what follows.
+    // Its code comes as that of `-e` (node_args::with_print).
     #[arg(short = 'p', conflicts_with_all = ["check", "print"])]
     #[cfg_attr(feature = "node", arg(conflicts_with_all = ["watch", "watch_path"]))]
     print_result: bool,
@@ -179,8 +153,18 @@ struct Direct {
     args: Vec<String>,
 
     /// Run test files: those named, else those found in the working directory.
-    #[arg(long)]
+    #[arg(long, overrides_with = "no_test")]
     test: bool,
+    #[arg(long, hide = true, overrides_with = "test")]
+    no_test: bool,
+
+    /// Take options from a JSON file, node.config.json if none is named.
+    // Read before all this is parsed (config_file.rs).
+    #[arg(long, aliases = ["config_file", "experimental-config-file", "experimental_config_file"], value_name = "FILE",
+        num_args = 0..=1, require_equals = true, default_missing_value = "node.config.json")]
+    config_file: Option<PathBuf>,
+    #[arg(long = "experimental-default-config-file", alias = "experimental_default_config_file", hide = true)]
+    default_config_file: bool,
 
     /// Run benchmark files: those named or matching a pattern.
     #[cfg(feature = "node")]
@@ -414,6 +398,42 @@ fn given_args() -> Vec<String> {
     std::env::args().skip(1).collect()
 }
 
+/// The parser of the direct command line, for some of it.
+fn direct_parser() -> clap::Command {
+    Direct::augment_args(clap::Command::new("flags").disable_help_flag(true).no_binary_name(true).args_override_self(true))
+}
+
+/// The options that come before `args`, those of the command line: `NODE_OPTIONS`, or in its absence
+/// what a `--config-file` and the files of `--env-file` have for it, and then the config file's own.
+/// The error is Node's text.
+fn given_options(args: &[String]) -> Result<Vec<String>, String> {
+    // A worker's environment has them already.
+    #[cfg(feature = "node")]
+    let filed = if in_worker() { Default::default() } else { vela_node::dotenv::from_args(args)? };
+    let config = config_file::Config::read(args, direct_parser)?.unwrap_or_default();
+    // A worker is told an empty one when its parent has none.
+    let from_env = match told("__VELA_NODE_OPTIONS") {
+        Some(told) => (!told.is_empty()).then(|| told.into()),
+        None => std::env::var_os("NODE_OPTIONS"),
+    };
+    let mut options = match from_env {
+        Some(given) => node_args::env_arguments(&given.to_string_lossy(), direct_parser)?,
+        None => {
+            #[allow(unused_mut)]
+            let mut given = config.node_options;
+            #[cfg(feature = "node")]
+            if let Some(more) = filed.get("NODE_OPTIONS") {
+                given.extend(node_args::split_node_options(more)?);
+            }
+            node_args::arguments(&given, true, direct_parser)?
+        }
+    };
+    #[cfg(feature = "node")]
+    vela_node::set_env_files(filed);
+    options.extend(node_args::arguments(&config.flags, false, direct_parser)?);
+    Ok(options)
+}
+
 /// What this worker's parent told it as `name`.
 fn told(_name: &str) -> Option<String> {
     #[cfg(feature = "node")]
@@ -476,6 +496,7 @@ fn run_main() -> std::process::ExitCode {
     let raw_args = given_args();
     let command = Cli::command().arg_required_else_help(std::io::stdin().is_terminal());
     let direct = raw_args.first().is_some_and(|arg| arg != "help" && command.find_subcommand(arg).is_none());
+    let line = if direct { node_args::with_print(&raw_args, direct_parser) } else { raw_args.clone() };
     let explicit = raw_args.first().is_some_and(|arg| arg == "run");
     let invocation = &raw_args[usize::from(explicit)..];
     let program = std::env::args().next().unwrap_or_else(|| "vela".into());
@@ -496,14 +517,9 @@ fn run_main() -> std::process::ExitCode {
     // `vela repl` take what their own options have of it.
     let repl = raw_args.first().is_some_and(|arg| arg == "repl");
     let from_env = if raw_args.is_empty() || direct || explicit || repl {
-        let given = told("__VELA_NODE_OPTIONS").map(Into::into).or_else(|| std::env::var_os("NODE_OPTIONS"));
-        let parser = Direct::augment_args(
-            clap::Command::new("flags").disable_help_flag(true).no_binary_name(true).args_override_self(true),
-        );
-        match given.map(|value| node_args::env_arguments(&value.to_string_lossy(), parser)) {
-            None => Vec::new(),
-            Some(Ok(arguments)) => arguments,
-            Some(Err(message)) => {
+        match given_options(if direct { &line } else if explicit { invocation } else { &[] }) {
+            Ok(arguments) => arguments,
+            Err(message) => {
                 eprintln!("{program}: {message}");
                 return std::process::ExitCode::from(9);
             }
@@ -518,7 +534,7 @@ fn run_main() -> std::process::ExitCode {
     let mut merged = vec![program.clone()];
     if raw_args.is_empty() || direct {
         merged.extend(from_env);
-        merged.extend(raw_args.iter().cloned());
+        merged.extend(line);
     } else {
         merged.extend(raw_args.iter().cloned());
         if explicit {
@@ -527,7 +543,20 @@ fn run_main() -> std::process::ExitCode {
     }
     let matches = command.try_get_matches_from(merged).unwrap_or_else(|err| {
         if direct && err.use_stderr() {
-            let _ = err.print();
+            let unknown = err.get(clap::error::ContextKind::InvalidArg).filter(|_| err.kind() == clap::error::ErrorKind::UnknownArgument);
+            match unknown {
+                // Node's text, then what the parser suggests.
+                Some(option) => {
+                    let text = err.to_string();
+                    let option = option.to_string();
+                    let given = raw_args.iter().find(|arg| arg.split_once('=').is_some_and(|(name, _)| name == option));
+                    let option = given.unwrap_or(&option);
+                    eprint!("{program}: bad option: {option}\n{}", text.split_once('\n').map_or("", |(_, rest)| rest));
+                }
+                None => {
+                    let _ = err.print();
+                }
+            }
             std::process::exit(9);
         }
         err.exit()
@@ -557,19 +586,17 @@ fn run_main() -> std::process::ExitCode {
         let startup = match &cli.command {
             None if !cli.direct.node_version => Some((
                 &cli.direct.runtime,
-                &matches,
                 cli.direct.args.first().map(std::path::Path::new),
                 cli.direct.args.get(1..).unwrap_or_default(),
             )),
             Some(Command::Run { runtime, compile, args }) => Some((
                 runtime,
-                matches.subcommand().unwrap().1,
                 Some(compile.file.as_path()),
                 args.as_slice(),
             )),
             _ => None,
         };
-        if let Some((runtime, parsed, file, args)) = startup {
+        if let Some((runtime, file, args)) = startup {
             // The supervisor's child reads the same NODE_OPTIONS, and a worker never
             // watches.
             let supervised = std::env::var_os(watch::CHILD).is_some() || in_worker();
@@ -578,9 +605,8 @@ fn run_main() -> std::process::ExitCode {
             if runtime.watch.enabled() && !supervised && !testing {
                 return exit_from_result(runtime.watch.run(file, &raw_args, args), style);
             }
-            if let Err(error) = runtime.load_env(parsed) {
-                eprintln!("node: {error}");
-                return std::process::ExitCode::from(9);
+            if let Some(seed) = runtime.flags.random_seed {
+                vela_ir::RANDOM_SEED.store(seed, std::sync::atomic::Ordering::Relaxed);
             }
             if runtime.flags.allow_natives_syntax.is_some() || told("__VELA_NATIVES_SYNTAX").is_some() {
                 vela_ir::NATIVES_SYNTAX.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -701,11 +727,6 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     // Clap leaves the entire script tail intact. Use its length to preserve
     // the original spelling and grouping of options in process.execArgv.
     let mut script_args = direct.args.into_iter();
-    let eval_code = if direct.print_result && eval_code.is_none() && script_args.as_slice().first().is_some_and(|arg| arg != "-") {
-        script_args.next()
-    } else {
-        eval_code
-    };
     let own = raw.len() - script_args.len();
     #[cfg(feature = "node")]
     {
@@ -779,6 +800,9 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
                 flags.extend(["--watch".into(), "true".into()]);
             }
         }
+        if let Some(config) = direct.config_file.or(direct.default_config_file.then(|| config_file::DEFAULT.into())) {
+            flags.extend(["--config-file".into(), config.display().to_string()]);
+        }
         if bench {
             flags.extend(["--bench".into(), "true".into()]);
         }
@@ -813,7 +837,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         vela_node::set_node_flags(flags);
         let opts = &raw[..own];
         let end = own - usize::from(opts.last().is_some_and(|s| s == "--"));
-        vela_node::set_exec_argv(raw[..end].to_vec(), eval_code.clone().filter(|_| !imports_main));
+        vela_node::set_exec_argv(raw[..end].iter().map(|arg| config_file::spelled(arg)).collect(), eval_code.clone().filter(|_| !imports_main));
     }
     let mut eval_source: Option<String> = None;
     #[cfg(feature = "node")]

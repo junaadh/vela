@@ -35,6 +35,7 @@ mod switch;
 mod table;
 mod names;
 mod native;
+mod random;
 #[cfg(feature = "threaded")]
 mod threaded;
 mod report;

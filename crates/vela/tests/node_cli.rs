@@ -3345,3 +3345,29 @@ fn the_engines_functions_are_called() {
     let output = run(&[]);
     assert!(output.stdout.is_empty() && String::from_utf8_lossy(&output.stderr).contains("SyntaxError"), "{output:?}");
 }
+
+/// `--config-file` and `.env` files with `NODE_OPTIONS`. The expected output is Node's.
+#[test]
+fn a_configuration_file_has_options() {
+    file_agrees("config_file/main.cjs", include_str!("fixtures/config_file.txt"));
+}
+
+/// `--random-seed`: V8's numbers. The expected output is Node's.
+#[test]
+fn a_seed_gives_the_same_numbers() {
+    let output = vela().args(["--random-seed=17", "tests/fixtures/random_seed.cjs"]).output().unwrap();
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), include_str!("fixtures/random_seed.txt"));
+}
+
+/// `-p` takes the next argument unless that is an option, and options go on after it, as in Node.
+#[test]
+fn options_go_on_after_the_code_to_print() {
+    let shown = |args: &[&str]| String::from_utf8(vela().args(args).output().unwrap().stdout).unwrap();
+    let code = "process.argv.slice(1).join() + '|' + process.title";
+    assert_eq!(shown(&["-p", code, "--title", "it", "a", "--", "b"]), "a,--,b|it\n");
+    assert_eq!(shown(&["-p", code, "--title=it", "--", "a", "--", "b"]), "a,--,b|it\n");
+    assert_eq!(shown(&["-p", "--title=it", "-e", code, "a"]), "a|it\n");
+    let output = vela().args(["--env-filex=1", "a.js"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(9));
+    assert!(String::from_utf8(output.stderr).unwrap().contains(": bad option: --env-filex=1\n"));
+}

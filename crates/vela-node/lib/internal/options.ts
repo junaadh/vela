@@ -40,6 +40,7 @@ const defaults: [name: string, value: OptionValue][] = [
   ['--check', false],
   ['--completion-bash', false],
   ['--conditions', []],
+  ['--config-file', ''],
   ['--cpu-prof', false],
   ['--cpu-prof-dir', ''],
   ['--cpu-prof-interval', 1000],
@@ -64,7 +65,6 @@ const defaults: [name: string, value: OptionValue][] = [
   ['--experimental-addon-modules', false],
   ['--experimental-async-context-frame', false],
   ['--experimental-bench', false],
-  ['--experimental-config-file', ''],
   ['--experimental-default-config-file', false],
   ['--experimental-default-type', ''],
   ['--experimental-detect-module', true],
@@ -434,6 +434,7 @@ function getOptionsAsFlagsFromBinding(): string[] {
 }
 
 const shortOptions = new SafeMap<string, string>([
+  ['--experimental-config-file', '--config-file'],
   ['--loader', '--experimental-loader'],
   ['-C', '--conditions'],
   ['-r', '--require'],

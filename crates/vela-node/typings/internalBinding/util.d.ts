@@ -84,11 +84,6 @@ export interface UtilBinding {
    * Runs no `Error.prepareStackTrace`.
    */
   isInsideNodeModules(frameLimit: number, defaultValue?: boolean): boolean;
-  /**
-   * Node's `internalBinding('util').parseEnv` (its `Dotenv::ParseContent`): the variables
-   * a `.env` file's text sets, as a plain object, later lines overriding earlier ones.
-   */
-  parseEnv(content: string): Record<string, string>;
   /** Node's `internalBinding('util').markPromiseAsHandled`: marks the promise as having a
    * rejection handler, so its rejection is not reported as unhandled. */
   markPromiseAsHandled(promise: Promise<unknown>): void;
