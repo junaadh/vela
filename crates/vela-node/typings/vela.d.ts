@@ -16,7 +16,8 @@ declare module 'vela:node/process' {
   /** `UV_THREADPOOL_SIZE` was given this, or removed: the threads for files, names and ciphers. */
   export function setThreads(size: string | undefined): void;
   export function arch(): string;
-  export function cwd(): string;
+  /** `undefined` when the call failed: `ctx` then says why. */
+  export function cwd(ctx: { errno?: number; code?: string; message?: string; syscall?: string }): string | undefined;
   /** The environment as `[name, value, name, value, ...]`. */
   export function environment(): string[];
   /** Node's `process.reallyExit`: ends the run with `code`; nothing catches it. */

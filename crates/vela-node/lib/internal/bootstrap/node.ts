@@ -169,8 +169,16 @@ defineValue('arch', arch());
 // Node's does_own_process_state.js: the working directory, cached until `chdir`.
 let cachedCwd = '';
 defineValue('cwd', function wrappedCwd(): string {
-  if (cachedCwd === '')
-    cachedCwd = cwd();
+  if (cachedCwd === '') {
+    const ctx: { errno?: number; code?: string; message?: string; syscall?: string } = {};
+    const directory = cwd(ctx);
+    if (directory === undefined) {
+      // As Node's C++ words it (src/node_process_methods.cc).
+      const removed = ctx.code === 'ENOENT' ? ', the current working directory was likely removed without changing the working directory' : '';
+      throw new UVException({ errno: ctx.errno!, code: ctx.code, message: `process.cwd failed with error ${ctx.message}${removed}`, syscall: 'uv_cwd' });
+    }
+    cachedCwd = directory;
+  }
   return cachedCwd;
 });
 defineValue('chdir', function wrappedChdir(directory: string): void {
@@ -178,7 +186,7 @@ defineValue('chdir', function wrappedChdir(directory: string): void {
   const err = hostChdir(directory);
   if (err !== 0) {
     // Node's C++ throws UVException(err, "chdir", nullptr, cwd, directory).
-    throw new UVException({ errno: err, syscall: 'chdir', path: cwd(), dest: directory });
+    throw new UVException({ errno: err, syscall: 'chdir', path: cwd({}), dest: directory });
   }
   // Mark cache that it requires an update.
   cachedCwd = '';

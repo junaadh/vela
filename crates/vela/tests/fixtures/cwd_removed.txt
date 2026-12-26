@@ -1,0 +1,8 @@
+Error ENOENT: process.cwd failed with error no such file or directory, the current working directory was likely removed without changing the working directory, uv_cwd
+errno,code,syscall -2 ENOENT uv_cwd true
+Error ENOENT: process.cwd failed with error no such file or directory, the current working directory was likely removed without changing the working directory, uv_cwd
+errno,code,syscall -2 ENOENT uv_cwd true
+0 first undefined internal/preload null
+main
+
+true

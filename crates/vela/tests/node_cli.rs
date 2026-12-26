@@ -3700,6 +3700,12 @@ fn preloaded_modules_know_they_are_preloaded() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/preload_state.txt"), "{output:?}");
 }
 
+/// A working directory that was removed. The expected output is Node's.
+#[test]
+fn a_removed_working_directory_is_told_as_in_node() {
+    file_agrees("cwd_removed.cjs", include_str!("fixtures/cwd_removed.txt"));
+}
+
 /// With `-i`, what `--require` names runs before the REPL says anything, as in Node.
 #[test]
 fn preloads_run_before_the_repl() {

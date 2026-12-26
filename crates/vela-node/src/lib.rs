@@ -280,10 +280,8 @@ pub fn install(registry: &mut Registry) {
         })
         .and_then(|module| module.function("arch", |_: &mut Cx| -> String { arch().to_string() }))
         .and_then(|module| {
-            module.function("cwd", |_: &mut Cx| -> Result<String, Throw> {
-                std::env::current_dir()
-                    .map(|dir| dir.display().to_string())
-                    .map_err(|error| Throw::error(format!("process.cwd failed: {error}")))
+            module.function("cwd", |cx: &mut Cx, ctx: Object| -> Result<Option<String>, Throw> {
+                checked(cx, ctx, std::env::current_dir().map(|dir| dir.display().to_string()), "uv_cwd")
             })
         })
         .and_then(|module| {

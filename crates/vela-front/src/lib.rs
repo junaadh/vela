@@ -3253,8 +3253,10 @@ impl Compiler<'_> {
             // for all requires, just as Node's Module._preloadModules does.
             if !loader.require.is_empty() {
                 // Node's preloads have a parent that looks in the `node_modules` from the
-                // working directory up.
-                let code = std::iter::once("module.paths = module.constructor._nodeModulePaths(process.cwd());\n".into())
+                // working directory up, unless that directory is gone.
+                let paths = "module.id = 'internal/preload'; module.filename = null; module.paths = undefined; try { module.paths = module.constructor._nodeModulePaths(process.cwd()); } \
+                             catch (error) { if (error.code !== 'ENOENT') throw error; }\n";
+                let code = std::iter::once(paths.into())
                     .chain(loader.require.iter().map(|specifier| format!("require({});\n", modules::quote(specifier))))
                     .collect();
                 let runtime = modules::quote(commonjs::RUNTIME_SPECIFIER);
