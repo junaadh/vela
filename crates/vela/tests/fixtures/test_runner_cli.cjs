@@ -47,13 +47,18 @@ for (const name in files) {
 
 const env = { ...process.env, VELA_ERRORS: 'node' };
 delete env.NODE_TEST_CONTEXT;
+// What a file wrote to stderr reaches the runner through a pipe of its own: where its lines fall
+// among those of stdout is not said, in Node either, so they are compared apart.
 function plain(text) {
-  return text.replaceAll(dir, 'DIR')
+  const stderr = [];
+  const rest = text.replaceAll(dir, 'DIR')
     .replace(/duration_ms:? [\d.]+/g, 'duration')
     .replace(/\([\d.]+ms\)/g, '(T)')
     // The frames of the library itself, and the program's name in a hint.
     .replace(/^.*(node:|Promise\.all \(index|lines matching cause).*\n/gm, '')
-    .replace(/`\S+ --trace-warnings/g, '`node --trace-warnings');
+    .replace(/`\S+ --trace-warnings/g, '`node --trace-warnings')
+    .replace(/^(# )?(\(Use `node --trace-warnings .*|err)\n/gm, (line) => (stderr.push(line), ''));
+  return stderr.length === 0 ? rest : rest + '-- stderr of the files:\n' + stderr.join('');
 }
 function run(...args) {
   const child = spawnSync(process.execPath, ['--test', ...args], { cwd: dir, env, encoding: 'utf8' });

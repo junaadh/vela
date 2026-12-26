@@ -1,5 +1,4 @@
 ==  1 null
-(Use `node --trace-warnings ...` to show where the warning was created)
 out 1
 ✔ passes (T)
 ✖ fails (T)
@@ -9,7 +8,6 @@ out 1
   ⚠ todo (T) # TODO
 ✔ group (T)
 ✔ empty.test.cjs (T)
-err
 ✔ only this (T)
 ℹ 'only' and 'runOnly' require the --test-only command-line option.
 ✔ not this (T)
@@ -35,10 +33,12 @@ test at a.test.js:3:1
 test at a.test.js:5:70
 ⚠ todo (T) # TODO
   1
+-- stderr of the files:
+(Use `node --trace-warnings ...` to show where the warning was created)
+err
 
 == --test-reporter=tap 1 null
 TAP version 13
-# (Use `node --trace-warnings ...` to show where the warning was created)
 # out 1
 # Subtest: passes
 ok 1 - passes
@@ -95,7 +95,6 @@ ok 2 - empty.test.cjs
   duration
   type: 'test'
   ...
-# err
 # Subtest: only this
 ok 6 - only this
   ---
@@ -118,6 +117,9 @@ ok 7 - not this
 # skipped 1
 # todo 1
 # duration
+-- stderr of the files:
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# err
 
 == --test-isolation=none --test-reporter=tap 0 null
 TAP version 13
@@ -176,7 +178,6 @@ ok 1 - only this
 
 == --test-reporter=tap --test-skip-pattern=fails --experimental-test-tag-filter=not slow a.test.js 0 null
 TAP version 13
-# (Use `node --trace-warnings ...` to show where the warning was created)
 # out 1
 # Subtest: passes
 ok 1 - passes
@@ -199,6 +200,8 @@ ok 2 - skipped # SKIP later
 # skipped 1
 # todo 0
 # duration
+-- stderr of the files:
+# (Use `node --trace-warnings ...` to show where the warning was created)
 
 == --test-reporter=./reporter.mjs --test-shard=2/3 0 null
 test:pass empty.test.cjs
