@@ -426,7 +426,8 @@ mod tests {
             "null!.x;",
             "/^(a+)+$/.test('a'.repeat(40) + '!');",
             "/a*a*a*a*a*b/.test('a'.repeat(3000));",
-            "/(?=a*)b/.test('a'.repeat(100_000));",
+            // The work is inside the lookahead, and no one character rules the places out.
+            "/(?=a*[bc])/.test('a'.repeat(100_000));",
             "'x'.replace(/x/, 'y'); /^(?:a|b)*?c/.exec('ab'.repeat(500_000));",
             "new ArrayBuffer(2 ** 30);",
             "new ArrayBuffer(8, { maxByteLength: 2 ** 30 }).resize(2 ** 30);",
