@@ -3572,7 +3572,15 @@ handler! {
         let (object, class) = (r!(dst), r!(callee));
         let runs = cx.vm.runs_for(cx.program, class);
         if let Some(ctor) = cx.vm.heap.ctor(cx.program.pool(), runs) {
-            match construct_natively(cx, pc, object, class, ctor.func) {
+            // Most built-ins fill only an object of their own prototype, which a subclass's
+            // is not: asking them here would only be asking twice.
+            let native = match cx.vm.heap.direct(ctor.func) {
+                Some(entry) if matches!(entry.direct, crate::heap::direct::Direct::NewTyped(_)) => {
+                    construct_natively(cx, pc, object, class, ctor.func)
+                }
+                _ => Ok(Native::Not),
+            };
+            match native {
                 Err(error) => fail!(error),
                 Ok(Native::Built { result, made, value }) => {
                     refresh!();
