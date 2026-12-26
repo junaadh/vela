@@ -11,7 +11,7 @@ use crate::modules::Dynamic;
 use crate::sources::{FileId, unmarked};
 use crate::{Callee, Export, Global, Import, ImportKind, MODULE_BODY, Source, Unit};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use swc_common::DUMMY_SP;
@@ -69,7 +69,7 @@ enum Exported {
 impl Declared {
     /// Of `unit`, just declared; `vars`: the program's `var` globals.
     pub(crate) fn of(unit: &Unit, dynamic: &Dynamic, vars: &[u32]) -> Self {
-        let sorted = |names: &std::collections::HashSet<String>| {
+        let sorted = |names: &rustc_hash::FxHashSet<String>| {
             let mut names: Vec<String> = names.iter().cloned().collect();
             names.sort_unstable();
             names
@@ -106,7 +106,7 @@ impl Declared {
         exports.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         let mut patterns: Vec<_> = dynamic.patterns.iter().map(|(&at, parts)| (at, parts.clone())).collect();
         patterns.sort_unstable();
-        let places = |places: &std::collections::HashSet<usize>| {
+        let places = |places: &rustc_hash::FxHashSet<usize>| {
             let mut places: Vec<_> = places.iter().copied().collect();
             places.sort_unstable();
             places
@@ -146,7 +146,7 @@ impl Declared {
     /// globals from `next_global` on.
     pub(crate) fn unit(&self, id: String, path: &Path, text: Arc<str>, file: FileId, next_global: &mut u32, vars: &mut Vec<u32>) -> (Unit, Dynamic) {
         let spanned = |names: &[String]| names.iter().map(|name| (name.clone(), DUMMY_SP)).collect::<Vec<_>>();
-        let mut globals = HashMap::with_capacity(self.globals.len());
+        let mut globals = HashMap::with_capacity_and_hasher(self.globals.len(), Default::default());
         for (name, mutable, var) in &self.globals {
             let slot = *next_global;
             *next_global += 1;
@@ -385,9 +385,13 @@ impl Kept {
     /// The code of `unit`, whose globals `cells` are, compiled under the names of [renamed].
     pub(crate) fn new(declared: Declared, unit: &Unit, cells: Vec<String>, mut functions: Vec<Function>) -> Self {
         // Only the globals it uses, numbered as they come.
-        let mut places = HashMap::new();
+        let mut places = HashMap::default();
         let mut used = Vec::new();
         for function in &mut functions {
+            // Which file it is, [Fit] says: a long path for each function would be much of a pack.
+            if !function.file.is_empty() {
+                OWN.clone_into(&mut function.file);
+            }
             each(function, &mut |_| {}, &mut |slot| {
                 if *slot >= CELLS {
                     let at = (*slot - CELLS) as usize;
@@ -461,7 +465,7 @@ impl Kept {
             moved: self.moved,
         };
         let mut functions = self.functions;
-        let mut places = HashMap::with_capacity(self.ends.len());
+        let mut places = HashMap::with_capacity_and_hasher(self.ends.len(), Default::default());
         let mut ends = self.ends.iter();
         let mut start = 0;
         for function in &mut functions {

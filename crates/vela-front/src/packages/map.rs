@@ -1,7 +1,7 @@
 //! `--experimental-package-map`: a file that says which packages there are, where each is, and
 //! which each may import, instead of `node_modules` (Node's internal/modules/package_map.js).
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::path::{Path, PathBuf};
 
 use super::{Json, Naming, Problem};
@@ -79,7 +79,7 @@ fn invalid(config: &Path, reason: &str, cause: Option<Cause>) -> Problem {
 
 impl PackageMap {
     pub(super) fn empty(given: &Path) -> Self {
-        Self { config: given.into(), packages: HashMap::new(), keys: HashMap::new() }
+        Self { config: given.into(), packages: HashMap::default(), keys: HashMap::default() }
     }
 
     /// The map in the file `given`, a path from the working directory.
@@ -96,7 +96,7 @@ impl PackageMap {
     }
 
     fn parse(config: PathBuf, json: &Json) -> Result<Self, Problem> {
-        let mut map = Self { packages: HashMap::new(), keys: HashMap::new(), config };
+        let mut map = Self { packages: HashMap::default(), keys: HashMap::default(), config };
         let bad = |reason: String, cause| Err(invalid(&map.config, &reason, cause));
         let Some(Json::Obj(packages)) = json.get("packages") else {
             return bad("missing \"packages\" object".into(), None);
@@ -138,7 +138,7 @@ impl PackageMap {
                 Some(Json::Obj(pairs)) => {
                     pairs.iter().filter_map(|(name, key)| Some((name.clone(), key.string()?.to_string()))).collect()
                 }
-                _ => HashMap::new(),
+                _ => HashMap::default(),
             };
             map.keys.insert(path.clone(), key.clone());
             map.packages.insert(key.clone(), Package { path, dependencies });

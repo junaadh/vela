@@ -1,7 +1,7 @@
 //! SWC parsing and lowering for the Vela prototype.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::fmt;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -669,7 +669,7 @@ impl Sources {
             awaits: Vec::new(),
             redeclares: false,
             lints: None,
-            lengths: HashMap::new(),
+            lengths: HashMap::default(),
             commonjs: false,
             rewritten: false,
             uses: modules::Uses::default(),
@@ -696,7 +696,7 @@ impl Sources {
         } else if shape != Shape::File {
             modules::Kind::Module
         } else if iteration {
-            modules::kind(path)
+            self.files.kind(path)
         } else {
             modules::Kind::Module
         };
@@ -1348,7 +1348,7 @@ fn assigned_idents(body: &[ast::ModuleItem]) -> HashSet<String> {
             expr.visit_children_with(self);
         }
     }
-    let mut finder = Finder(HashSet::new());
+    let mut finder = Finder(HashSet::default());
     for item in body {
         item.visit_with(&mut finder);
     }
@@ -1831,13 +1831,13 @@ fn dependencies_first(index: usize, visited: &mut HashSet<usize>, order: &mut Ve
 /// For each module of `order` ([evaluation_order]'s), the module its import cycle was
 /// reached by, which runs last of them: itself when it is in none.
 fn cycle_roots(units: &[Unit], order: &[usize]) -> HashMap<usize, usize> {
-    let mut importers: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut importers: HashMap<usize, Vec<usize>> = HashMap::default();
     for &index in order {
         for dependency in units[index].dependencies() {
             importers.entry(dependency).or_default().push(index);
         }
     }
-    let mut roots = HashMap::new();
+    let mut roots = HashMap::default();
     for &root in order.iter().rev() {
         let mut stack = vec![root];
         while let Some(index) = stack.pop() {
@@ -2681,8 +2681,8 @@ impl Prelude {
         }
         let mut prelude = Prelude {
             module: std::sync::OnceLock::new(),
-            globals: Globals::new(),
-            public: HashSet::new(),
+            globals: Globals::default(),
+            public: HashSet::default(),
             views: Default::default(),
             var_slots: Vec::new(),
             init: String::new(),
@@ -3454,7 +3454,7 @@ impl Compiler<'_> {
         }
         let extension = path.extension().and_then(|extension| extension.to_str());
         // Without an extension its first bytes say so, but for a main file that is CommonJS.
-        let may_be = extension.is_none() && !(self.entering && !matches!(modules::kind(path), modules::Kind::Module));
+        let may_be = extension.is_none() && !(self.entering && !matches!(self.sources.files.kind(path), modules::Kind::Module));
         if self.loads_wasm() && (extension == Some("wasm") || may_be) {
             let bytes = files::read(path).map_err(io_error)?;
             if extension.is_some() || wasm::is_wasm(&bytes) {
@@ -3504,7 +3504,7 @@ impl Compiler<'_> {
         if !matches!(path.extension().and_then(|extension| extension.to_str()), Some("js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts" | "tsx") | None) {
             return None;
         }
-        let kind = modules::kind(path);
+        let kind = self.sources.files.kind(path);
         let around = self.sources.around(path, kind, self.target);
         let key = |form| Key { form, path: path.display().to_string(), query: query.clone() };
         // As a CommonJS file the main one can be Node's loader's to look up.
@@ -3615,7 +3615,7 @@ impl Compiler<'_> {
             self.report_lints(&mut source, base.as_deref());
         }
         self.keeping = None;
-        let imported = !loader.import.is_empty() || loader.hooks || exists && modules::kind(&path) == modules::Kind::Module;
+        let imported = !loader.import.is_empty() || loader.hooks || exists && self.sources.files.kind(&path) == modules::Kind::Module;
         let text = format!(
             "import {{ runMain }} from {};\nconst running = runMain({}, {imported}, {});\nif (running !== undefined) await running;\n",
             modules::quote(commonjs::RUNTIME_SPECIFIER),
@@ -3642,7 +3642,7 @@ impl Compiler<'_> {
             return None;
         }
         let path = self.sources.files.known_as(path, false).ok()?;
-        if !self.loads_entry(&path, files::length(&path).ok()?) || modules::kind(&path) == modules::Kind::Module {
+        if !self.loads_entry(&path, files::length(&path).ok()?) || self.sources.files.kind(&path) == modules::Kind::Module {
             return None;
         }
         let text = crate::files::read_to_string(&path).ok()?;
@@ -4021,7 +4021,7 @@ impl Compiler<'_> {
             return vec![from];
         }
         let mut found = Vec::new();
-        gather(&self.units, from, &mut HashSet::new(), &mut found);
+        gather(&self.units, from, &mut HashSet::default(), &mut found);
         found
     }
 
@@ -4504,7 +4504,7 @@ impl Compiler<'_> {
         };
         let functions = |item: &ast::ModuleItem| matches!(item, ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Fn(_))));
         let reassigned_fns =
-            if source.body.iter().any(functions) { assigned_idents(&source.body) } else { HashSet::new() };
+            if source.body.iter().any(functions) { assigned_idents(&source.body) } else { HashSet::default() };
         for item in &source.body {
             match item {
                 ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Fn(declaration))) => {
@@ -4655,7 +4655,7 @@ impl Compiler<'_> {
         };
         let mut vars = Vec::new();
         var_names(statements.iter().copied(), &mut vars);
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         for ident in vars {
             if seen.insert(&ident.sym) {
                 declare(&mut unit, ident, true, true)?;
@@ -4778,7 +4778,7 @@ impl Compiler<'_> {
             let mut names = Vec::new();
             for specifier in &info.reexports {
                 if matches!(unit.resolved.get(specifier), Some(Dependency::Missing)) {
-                    deferred_names(&self.loader, &self.sources.files, self.target, specifier, base, &mut HashSet::new(), &mut names);
+                    deferred_names(&self.loader, &self.sources.files, self.target, specifier, base, &mut HashSet::default(), &mut names);
                 }
             }
             for name in names {
@@ -4881,7 +4881,7 @@ impl Compiler<'_> {
             return String::new();
         }
         let mut edges = Vec::new();
-        let mut seen = HashSet::from([dependency]);
+        let mut seen = HashSet::from_iter([dependency]);
         // What is left to look at, the next one last.
         let mut left: Vec<(usize, &str)> = Vec::new();
         fn enter<'a>(units: &'a [Unit], module: usize, left: &mut Vec<(usize, &'a str)>) {
@@ -4918,7 +4918,7 @@ impl Compiler<'_> {
 
     /// Whether module `from` asks for module `to`, by itself or through others.
     fn reaches(&self, from: usize, to: usize) -> bool {
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         let mut stack = vec![from];
         while let Some(at) = stack.pop() {
             if at == to {
@@ -4993,7 +4993,7 @@ impl Compiler<'_> {
         if !self.units.iter().any(|unit| unit.source.top_level_await) {
             return false;
         }
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         let mut stack = vec![index];
         while let Some(at) = stack.pop() {
             if !seen.insert(at) {
@@ -5015,6 +5015,31 @@ impl Compiler<'_> {
             }
         }
         false
+    }
+
+    /// [Self::graph_awaits] of every module, by number.
+    fn graphs_that_await(&self) -> Vec<bool> {
+        let mut awaits = vec![false; self.units.len()];
+        let mut left: Vec<usize> = (0..awaits.len()).filter(|&at| self.units[at].source.top_level_await).collect();
+        if left.is_empty() {
+            return awaits;
+        }
+        let mut importers = vec![Vec::new(); awaits.len()];
+        for (at, unit) in self.units.iter().enumerate() {
+            for (specifier, _) in unit.requests.iter().filter(|(specifier, _)| !unit.lazy.contains(specifier)) {
+                if let Some(Dependency::Module(dependency)) = unit.resolved.get(specifier)
+                    && self.units[*dependency].commonjs.is_none()
+                {
+                    importers[*dependency].push(at);
+                }
+            }
+        }
+        while let Some(at) = left.pop() {
+            if !std::mem::replace(&mut awaits[at], true) {
+                left.append(&mut importers[at]);
+            }
+        }
+        awaits
     }
 
     /// How `require` of each of `specifiers` goes in module `index` (a CommonJS module's
@@ -5307,7 +5332,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
     /// CommonJS modules ask for is theirs to run.
     fn import_order(&self, index: usize) -> (Vec<usize>, Vec<String>) {
         let (mut order, mut hosts) = (Vec::new(), Vec::new());
-        dependencies_first(index, &mut HashSet::new(), &mut order, |index| {
+        dependencies_first(index, &mut HashSet::default(), &mut order, |index| {
             let unit = &self.units[index];
             if unit.host.is_some() || unit.commonjs.is_some() {
                 return Vec::new();
@@ -5327,11 +5352,11 @@ const $$vela_cjs_default = $$vela_cjs_exports;
     /// Those of `modules` whose graph awaits at its top level.
     fn waiting(&self, modules: &[usize]) -> HashSet<usize> {
         let mut stack: Vec<usize> = modules.iter().copied().filter(|&module| self.units[module].source.top_level_await).collect();
-        let mut waiting = HashSet::new();
+        let mut waiting = HashSet::default();
         if stack.is_empty() {
             return waiting;
         }
-        let mut importers: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut importers: HashMap<usize, Vec<usize>> = HashMap::default();
         for &module in modules {
             for dependency in self.units[module].dependencies() {
                 importers.entry(dependency).or_default().push(module);
@@ -5762,18 +5787,18 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         // What code compiled later may ask for: what each module exports, and that it runs
         // once, whoever asks first.
         if self.keeps {
-            let awaits = self.units.iter().any(|unit| unit.source.top_level_await);
+            let awaits = self.graphs_that_await();
             for index in self.own_files() {
                 self.bind_exports(index);
                 self.required_modules.insert(index);
-                if awaits && self.graph_awaits(index) {
+                if awaits[index] {
                     self.async_lazy.insert(index);
                 }
             }
         }
         // Namespace objects, built at the start of their module's initialization. Making
         // one can ask for more (`export * as`).
-        let mut built = HashSet::new();
+        let mut built = HashSet::default();
         loop {
             let wanted: Vec<usize> = (0..self.units.len())
                 .filter(|&index| {
@@ -5799,7 +5824,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         // and so on down: each of them runs once, whoever asks first.
         let mut pending: Vec<usize> = std::mem::take(&mut self.required_modules).into_iter().collect();
         pending.sort_unstable();
-        let mut guarded = HashSet::new();
+        let mut guarded = HashSet::default();
         while let Some(index) = pending.pop() {
             // A library module's initializer runs once already, its imports first.
             if !guarded.insert(index) || self.units[index].library.is_some() || self.units[index].loaded {
@@ -5819,13 +5844,13 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             inits.push(self.compile_unit(unit, self.wait || long)?);
         }
         let mut order = Vec::new();
-        let mut visited = HashSet::new();
+        let mut visited = HashSet::default();
         if let Some(bootstrap) = self.bootstrap {
             evaluation_order(&units, bootstrap, &mut visited, &mut order);
         }
         // A top-level await in a preload must settle before even the next
         // root's dependencies start. Shared modules still evaluate only once.
-        let mut after = HashMap::new();
+        let mut after = HashMap::default();
         let mut previous = None;
         let mut under_entry = 0;
         for root in self.preloads.iter().copied().chain([entry]) {
@@ -6001,7 +6026,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
     }
 
     fn resolve_export(&mut self, mut leads: Vec<Lead>) -> std::result::Result<Option<Binds>, Conflict> {
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         let mut found = None;
         while let Some(lead) = leads.pop() {
             if let Lead::Export(index, name) = &lead
@@ -6080,7 +6105,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
     /// it has a star for.
     fn export_names(&self, index: usize) -> Vec<String> {
         let mut out = Vec::new();
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         // What is left to look at, the next one last; whether a built-in passes its names on.
         let mut left = vec![(index, false)];
         while let Some((at, builtin)) = left.pop() {
@@ -8083,7 +8108,7 @@ impl<'a> Builder<'a> {
             live: vec![],
             scopes: vec![Scope::default()],
             #[cfg(debug_assertions)]
-            unseen: HashSet::new(),
+            unseen: HashSet::default(),
             reachable: true,
             current: OpenBlock {
                 id: BlockId(first_block),
@@ -8104,7 +8129,7 @@ impl<'a> Builder<'a> {
             next_closure: 0,
             sites: 0,
             resumes: vec![],
-            captured: HashSet::new(),
+            captured: HashSet::default(),
             typed_slots: 0,
             typeable: Vec::new(),
             broken: false,
@@ -8113,7 +8138,7 @@ impl<'a> Builder<'a> {
             loops: vec![],
             pending_labels: vec![],
             tries: vec![],
-            generic_slots: HashSet::new(),
+            generic_slots: HashSet::default(),
             stepped: None,
             vars_hoisted: false,
             local_names: Vec::new(),
@@ -8597,7 +8622,7 @@ impl<'a> Builder<'a> {
     /// check their operands, typed or not: typed ones only save something where a loop runs on
     /// them. Without one, a typed copy costs its guards and the moves into its slots.
     fn loops(&self) -> bool {
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         self.blocks.iter().any(|block| {
             seen.insert(block.id);
             block.terminator.targets().any(|target| seen.contains(&target.block))
@@ -8811,8 +8836,8 @@ impl<'a> Builder<'a> {
             })
         };
         // Slots a function declaration stores to rather than initializes.
-        let mut initialized = HashSet::new();
-        let mut declared = HashSet::new();
+        let mut initialized = HashSet::default();
+        let mut declared = HashSet::default();
         // Those a call may be lowered as the body of.
         let mut small: Vec<pure::Candidate> = Vec::new();
         let fixed = |name: &str| !self.context.source.uses.assigned.contains(name);
@@ -9084,7 +9109,7 @@ impl<'a> Builder<'a> {
                 }
             }
             None => {
-                let mut seen = HashSet::new();
+                let mut seen = HashSet::default();
                 for (depth, scope) in self.scopes.iter().rev().enumerate() {
                     for (&name, &binding) in scope {
                         if !hidden(name) && seen.insert(name) {
@@ -13095,7 +13120,7 @@ impl<'a> Builder<'a> {
         let mut constructor = None;
         let mut fields = Vec::new();
         let mut methods = Vec::new();
-        let mut field_keys = HashMap::new();
+        let mut field_keys = HashMap::default();
         for (at, member) in class.body.iter().enumerate() {
             match member {
                 ast::ClassMember::Constructor(ctor) => constructor = Some(ctor),
@@ -15662,7 +15687,7 @@ fn annotation(binding: &ast::BindingIdent) -> Option<Type> {
 
 /// The names the prelude's `installGlobals({ ... }, flags)` calls put on `globalThis`.
 fn public_globals(body: &[ast::ModuleItem]) -> HashSet<String> {
-    let mut names = HashSet::new();
+    let mut names = HashSet::default();
     for item in body {
         let ast::ModuleItem::Stmt(ast::Stmt::Expr(statement)) = item else { continue };
         let ast::Expr::Call(call) = &*statement.expr else { continue };
@@ -15694,7 +15719,7 @@ mod scan_tests {
     use super::*;
 
     fn parsed_names() -> HashSet<String> {
-        let mut names: HashSet<String> = HashSet::from(["try".to_string(), "globalThis".to_string()]);
+        let mut names: HashSet<String> = HashSet::from_iter(["try".to_string(), "globalThis".to_string()]);
         let map = SourceMap::default();
         let file = map.new_source_file(
             FileName::Custom("prelude.ts".into()).into(),
@@ -15758,7 +15783,7 @@ mod scan_tests {
         )
         .expect("the prelude parses");
         // `globalThis` is the prelude's `globalObject`.
-        let mut names = HashSet::from(["globalThis".to_string()]);
+        let mut names = HashSet::from_iter(["globalThis".to_string()]);
         for item in &module.body {
             match item {
                 ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Class(class))) => {

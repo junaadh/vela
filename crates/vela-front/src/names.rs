@@ -6,10 +6,9 @@
 
 use crate::pure::Bodies;
 use crate::{Mentions, ast};
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use std::cell::{Ref, RefCell};
-use std::collections::HashMap;
 use swc_ecma_visit::{Visit, VisitWith};
 
 /// A name, by when the module first used it.
@@ -23,7 +22,7 @@ pub(crate) const THIS: NameId = NameId(0);
 pub(crate) type NameSet<'a> = Cow<'a, [NameId]>;
 
 /// A map from names, hashed as the numbers they are.
-pub(crate) type NameMap<T> = HashMap<NameId, T, FxBuildHasher>;
+pub(crate) type NameMap<T> = FxHashMap<NameId, T>;
 
 #[derive(Default)]
 struct Table {

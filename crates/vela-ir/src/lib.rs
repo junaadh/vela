@@ -5,7 +5,7 @@
 
 pub mod json;
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -715,7 +715,7 @@ pub fn verify_first(module: &Module, count: usize, linked: impl Fn(&str) -> Opti
             ),
         });
     }
-    let mut names: HashMap<&str, u32> = HashMap::with_capacity(module.functions.len());
+    let mut names: HashMap<&str, u32> = HashMap::with_capacity_and_hasher(module.functions.len(), Default::default());
     for function in &module.functions {
         if names
             .insert(function.name.as_str(), function.captures)
@@ -763,7 +763,7 @@ fn verify_function(function: &Function, captures_of: &dyn Fn(&str) -> Option<u32
             "entry parameters must be JS values",
         ));
     }
-    let captured: std::collections::HashSet<u32> = function
+    let captured: rustc_hash::FxHashSet<u32> = function
         .blocks
         .iter()
         .flat_map(|block| &block.instructions)
@@ -774,7 +774,7 @@ fn verify_function(function: &Function, captures_of: &dyn Fn(&str) -> Option<u32
         .flatten()
         .chain(0..function.captures)
         .collect();
-    let mut blocks = HashMap::new();
+    let mut blocks = HashMap::default();
     for block in &function.blocks {
         if blocks.insert(block.id, block).is_some() {
             errors.push(error(function, Some(block.id), "duplicate block ID"));
@@ -782,7 +782,7 @@ fn verify_function(function: &Function, captures_of: &dyn Fn(&str) -> Option<u32
     }
     for block in &function.blocks {
         let at = Some(block.id);
-        let mut regs = HashMap::new();
+        let mut regs = HashMap::default();
         for &(reg, ty) in &block.params {
             if regs.insert(reg, ty).is_some() {
                 errors.push(error(

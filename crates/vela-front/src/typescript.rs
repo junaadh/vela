@@ -7,7 +7,7 @@
 //! (`let n: number`, `(s: string) =>`) as evidence for its typed code. They are taken
 //! out before and put back after, by the position of the name they annotate.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use swc_common::{BytePos, Mark};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitMut, VisitMutWith, VisitWith};

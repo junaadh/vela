@@ -3,7 +3,7 @@
 //! 25.6.1, `cjs-module-lexer` before) reads tokens, not syntax; its rules are spelled
 //! here over the syntax tree, looking at the text where spacing changes its answer.
 
-use std::collections::HashSet;
+use rustc_hash::FxHashSet as HashSet;
 use swc_common::{BytePos, Span, Spanned};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
@@ -51,7 +51,7 @@ impl CommonJs {
             requires: reader.requires,
             ..CommonJs::default()
         };
-        let mut names = HashSet::new();
+        let mut names = HashSet::default();
         let mut bindings: Vec<(String, String)> = Vec::new();
         for (_, event) in reader.events {
             match event {
@@ -70,7 +70,7 @@ impl CommonJs {
                 }
             }
         }
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         info.reexports
             .retain(|specifier| seen.insert(specifier.clone()));
         info

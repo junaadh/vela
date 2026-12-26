@@ -15,7 +15,8 @@
 //! - a comparison, `!` or truth test that only feeds a branch is part of the branch;
 //! - a `switch` on literals is one lookup (see `switch`).
 
-use std::collections::{HashMap, HashSet, hash_map::Entry};
+use crate::{FastMap as HashMap, FastSet as HashSet};
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 use vela_ir::{
     UnaryOp,
@@ -1338,7 +1339,7 @@ impl Lowered {
         }
         // The functions' names go in the pool.
         let mut pool = self.pool.clone();
-        let mut places: HashMap<&[u16], Str> = HashMap::new();
+        let mut places: HashMap<&[u16], Str> = HashMap::default();
         out.len(self.meta.len());
         for meta in &self.meta {
             let place = match &meta.name {
@@ -1742,7 +1743,6 @@ enum Field {
     Operand(usize),
 }
 
-struct FunctionLowering<'a> {
 /// The functions of the main program, and of what was loaded at runtime from id `base` on.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Known<'a> {
@@ -1757,6 +1757,7 @@ impl<'a> Known<'a> {
     }
 }
 
+struct FunctionLowering<'a> {
     function: &'a Function,
     out: &'a mut Lowered,
     import_ids: &'a mut HashMap<(String, String), u32>,
@@ -2592,7 +2593,7 @@ impl<'a> FunctionLowering<'a> {
         let start = self.out.operands.len();
         // Each slot's two words and what it leads to. Of equal cases the first counts.
         let (mut strings, mut numbers) = (Vec::new(), Vec::new());
-        let (mut texts, mut keys) = (std::collections::HashSet::new(), std::collections::HashSet::new());
+        let (mut texts, mut keys) = (HashSet::default(), HashSet::default());
         for (case, target) in cases {
             match case {
                 Case::String(units) if texts.insert(units) => {
@@ -4116,13 +4117,13 @@ fn plan(
     }
 
     // Each constant is made once at a place, whoever reads it.
-    let mut some: HashMap<usize, HashSet<&Constant>> = HashMap::new();
+    let mut some: HashMap<usize, HashSet<&Constant>> = HashMap::default();
     for (before, constant, ..) in &constants {
         if let Before::Some { header, .. } = before {
             some.entry(*header).or_default().insert(constant);
         }
     }
-    let mut made: HashMap<(usize, &Constant), Reg> = HashMap::new();
+    let mut made: HashMap<(usize, &Constant), Reg> = HashMap::default();
     for (before, constant, block, i) in &constants {
         let place = match *before {
             Before::Always(place) => place,

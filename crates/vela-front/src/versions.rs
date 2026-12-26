@@ -4,7 +4,7 @@
 
 use crate::lint::{Finding, Lint};
 use crate::target::{Target, Version};
-use std::collections::HashSet;
+use rustc_hash::FxHashSet as HashSet;
 use swc_common::{BytePos, Span, Spanned};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
@@ -263,7 +263,7 @@ impl Visit for Checker<'_> {
 fn pattern_features(pattern: &str) -> (bool, bool) {
     let chars: Vec<char> = pattern.chars().collect();
     let (mut modifiers, mut duplicates) = (false, false);
-    let mut names = HashSet::new();
+    let mut names = HashSet::default();
     let mut in_class = false;
     let mut i = 0;
     while i < chars.len() {

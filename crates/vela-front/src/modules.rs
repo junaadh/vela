@@ -2,7 +2,7 @@
 //! TypeScript resolves them, and a JavaScript file's `.d.ts` applied to it as type
 //! evidence.
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::path::{Path, PathBuf};
 use crate::packages::{Place, Problem};
 use rustc_hash::FxHashMap;
@@ -831,8 +831,8 @@ pub(crate) fn is_source(extension: &str) -> bool {
 
 /// How `path` loads: by extension, then the nearest `package.json`'s `"type"`. A
 /// TypeScript file with module syntax is a module whatever the package says, as `tsc`
-/// compiles it.
-pub(crate) fn kind(path: &Path) -> Kind {
+/// compiles it. `package` gives what the package around a folder says.
+pub(crate) fn kind_by(path: &Path, package: impl FnOnce(Option<&Path>) -> Kind) -> Kind {
     let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
     if name.ends_with(".cjs") || name.ends_with(".cts") {
         return Kind::CommonJs;
@@ -841,10 +841,9 @@ pub(crate) fn kind(path: &Path) -> Kind {
         return Kind::Module;
     }
     let typescript = name.ends_with(".ts");
-    match package_type(path.parent()) {
-        Some(kind) if kind == "module" => Kind::Module,
-        Some(kind) if kind == "commonjs" && !typescript => Kind::CommonJs,
-        _ => Kind::Detect,
+    match package(path.parent()) {
+        Kind::CommonJs if typescript => Kind::Detect,
+        kind => kind,
     }
 }
 
@@ -987,7 +986,7 @@ pub(crate) fn value_uses(body: &[ast::ModuleItem], names: &HashSet<String>) -> H
     }
     let mut finder = Finder {
         names,
-        found: HashSet::new(),
+        found: HashSet::default(),
     };
     if !names.is_empty() {
         body.visit_with(&mut finder);
@@ -1647,6 +1646,7 @@ impl EarlyErrors<'_> {
             self.fail(span, "Keyword must not contain escaped characters");
         }
     }
+
     /// A variable in the braces of an `import` or `export`.
     fn listed(&mut self, variable: &ast::Ident) {
         if self.strict && strict_reserved(&variable.sym) {
@@ -1654,7 +1654,6 @@ impl EarlyErrors<'_> {
         }
         self.escaped(variable.span, &variable.sym, Word::Name);
     }
-
 
     /// The `get`, `set` or `async` before the `key` of a method that starts at `lo`: written
     /// plainly, and `async` on the key's line.
@@ -2110,6 +2109,7 @@ impl swc_ecma_visit::Visit for EarlyErrors<'_> {
             self.fail(ident.span, "Unexpected strict mode reserved word");
         }
         self.escaped(ident.span, &ident.sym, Word::Name);
+    }
     /// The name something is imported or exported by, which any word may be.
     fn visit_module_export_name(&mut self, name: &ast::ModuleExportName) {
         match name {
@@ -2133,7 +2133,6 @@ impl swc_ecma_visit::Visit for EarlyErrors<'_> {
         use swc_ecma_visit::VisitWith;
         self.listed(&import.local);
         import.visit_children_with(self);
-    }
     }
     fn visit_if_stmt(&mut self, statement: &ast::IfStmt) {
         use swc_ecma_visit::VisitWith;
@@ -2286,8 +2285,8 @@ pub(crate) fn created_requires(body: &mut [ast::ModuleItem]) -> Option<CreatedRe
     use swc_ecma_visit::{Visit, VisitMut, VisitMutWith, VisitWith};
     const CREATE: &str = "%create_require";
     let module_specifier = |import: &ast::ImportDecl| matches!(import.src.value.as_str(), Some("module" | "node:module"));
-    let mut direct: HashSet<String> = HashSet::new();
-    let mut namespaces: HashSet<String> = HashSet::new();
+    let mut direct: HashSet<String> = HashSet::default();
+    let mut namespaces: HashSet<String> = HashSet::default();
     for item in body.iter() {
         let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)) = item else { continue };
         if import.type_only || !module_specifier(import) {
@@ -2372,7 +2371,7 @@ pub(crate) fn created_requires(body: &mut [ast::ModuleItem]) -> Option<CreatedRe
             self.used.insert(name.sym.to_string());
         }
     }
-    let mut calls = Calls { holders: HashSet::new(), requires: Vec::new(), used: HashSet::new() };
+    let mut calls = Calls { holders: HashSet::default(), requires: Vec::new(), used: HashSet::default() };
     for item in body.iter() {
         if !matches!(item, ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(_))) {
             item.visit_with(&mut calls);
@@ -2702,12 +2701,12 @@ pub(crate) fn own_proto_keys(body: &mut Vec<ast::ModuleItem>) {
 pub(crate) fn has_free_names(
     module: &ast::Module,
     unresolved: swc_common::Mark,
-    known: &std::collections::HashSet<String>,
+    known: &rustc_hash::FxHashSet<String>,
 ) -> bool {
     use swc_ecma_visit::{Visit, VisitWith};
     struct Free<'a> {
         unresolved: SyntaxContext,
-        known: &'a std::collections::HashSet<String>,
+        known: &'a rustc_hash::FxHashSet<String>,
         found: bool,
     }
     impl Visit for Free<'_> {
@@ -2749,9 +2748,9 @@ pub(crate) struct Dynamic {
     /// anything between each two, by the import's position.
     pub(crate) patterns: HashMap<usize, Vec<String>>,
     /// Those that are `import.source(...)`, by position.
-    pub(crate) sources: std::collections::HashSet<usize>,
+    pub(crate) sources: rustc_hash::FxHashSet<usize>,
     /// Those that are `import.defer(...)`, by position.
-    pub(crate) defers: std::collections::HashSet<usize>,
+    pub(crate) defers: rustc_hash::FxHashSet<usize>,
 }
 
 /// `require("specifier")` in a built-in source, as Node's internal modules `require`
@@ -2933,7 +2932,7 @@ pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem]) -> Dynamic {
         let ast::Expr::Lit(ast::Lit::Str(kind)) = only(only(expr, "with")?, "type")? else { return None };
         Attribute::named(kind.value.as_str()?)
     }
-    let mut asked = HashMap::new();
+    let mut asked = HashMap::default();
     for item in body.iter() {
         let ast::ModuleItem::ModuleDecl(declaration) = item else { continue };
         let (source, with) = match declaration {

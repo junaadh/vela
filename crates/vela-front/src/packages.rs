@@ -5,7 +5,7 @@
 //! Errors carry Node's codes and messages.
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use swc_ecma_ast as ast;
@@ -210,6 +210,20 @@ impl Files {
             self.manifests.borrow_mut().insert(dir.to_path_buf(), found.clone());
         }
         Ok(found)
+    }
+
+    /// See [modules::kind_by].
+    pub(crate) fn kind(&self, path: &Path) -> modules::Kind {
+        modules::kind_by(path, |mut dir| {
+            while let Some(here) = dir.filter(|here| here.file_name().is_none_or(|name| name != "node_modules")) {
+                let known = self.manifests.borrow().get(here).map(|manifest| manifest.kind);
+                if known.is_some() || crate::files::is_file(&here.join("package.json")) {
+                    return known.or_else(|| Some(self.manifest(here).ok()??.kind)).unwrap_or(modules::Kind::Detect);
+                }
+                dir = crate::files::above(here);
+            }
+            modules::Kind::Detect
+        })
     }
 
     /// [Files::known_as], or `path` itself where that fails.

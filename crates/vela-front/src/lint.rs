@@ -16,7 +16,7 @@
 //! Within one source, groups apply before single lints. `warnings` stands for every lint
 //! that would warn: `deny(warnings)` makes them errors.
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -588,14 +588,14 @@ pub(crate) fn check(
     // Statements by the line they start on, outermost first, for line comments.
     let mut starts = Starts::default();
     body.visit_with(&mut starts);
-    let mut statement_at: HashMap<usize, Range<usize>> = HashMap::new();
+    let mut statement_at: HashMap<usize, Range<usize>> = HashMap::default();
     for span in starts.0 {
         let range = offset(span.lo)..offset(span.hi);
         statement_at.entry(lines.line(range.start)).or_insert(range);
     }
 
     let (leading, trailing) = comments.borrow_all();
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::default();
     let all = leading.values().chain(trailing.values()).flatten();
     for comment in all {
         if !seen.insert(comment.span.lo) {
@@ -1180,7 +1180,7 @@ impl<'g> Checker<'g> {
 
     fn push(&mut self) {
         self.scopes.push(Scope {
-            names: HashMap::new(),
+            names: HashMap::default(),
             bindings: Vec::new(),
         });
     }
@@ -1672,7 +1672,7 @@ impl<'g> Checker<'g> {
     }
 
     fn duplicate_keys(&mut self, object: &ast::ObjectLit) {
-        let mut seen: HashMap<String, &'static str> = HashMap::new();
+        let mut seen: HashMap<String, &'static str> = HashMap::default();
         for prop in &object.props {
             let ast::PropOrSpread::Prop(prop) = prop else {
                 // A spread may bring any key: later keys legitimately override it.

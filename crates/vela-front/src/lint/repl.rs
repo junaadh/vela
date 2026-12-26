@@ -329,7 +329,7 @@ impl Scope {
             }
         }
         let lexical = if first {
-            HashSet::new()
+            HashSet::default()
         } else {
             self.declarations(&source)?
         };
@@ -410,13 +410,14 @@ impl Scope {
             compiler.bootstrap = Some(compiler.host_source(BOOTSTRAP)?);
         }
         let mut modules = self.modules.clone();
+        let awaits = compiler.graphs_that_await();
         let mut new_modules = Vec::new();
         for index in entry + 1..compiler.units.len() {
             let unit = &compiler.units[index];
             if compiler.commonjs_runtime == Some(index) || (unit.path.is_some() && unit.commonjs.is_none()) {
                 // The async evaluation plan already schedules dependencies.
                 // A synchronous guard must not also invoke those initializers.
-                if compiler.graph_awaits(index) {
+                if awaits[index] {
                     compiler.async_lazy.insert(index);
                 }
                 compiler.namespace_global(index);
@@ -927,7 +928,7 @@ fn compile_now(
 /// Drops the top-level functions that a later one of the same name replaces before any
 /// code runs.
 fn keep_last_functions(body: &mut Vec<ast::ModuleItem>) {
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::default();
     let mut keep: Vec<bool> = body
         .iter()
         .rev()
@@ -971,8 +972,8 @@ impl ImportCompletions {
         Self {
             dir,
             installed: Default::default(),
-            subpaths: HashMap::new(),
-            exports: HashMap::new(),
+            subpaths: HashMap::default(),
+            exports: HashMap::default(),
         }
     }
 
@@ -1042,7 +1043,7 @@ impl ImportCompletions {
             if import.type_only || !(import.span.lo.0 as usize..import.span.hi.0 as usize).contains(&cursor) {
                 continue;
             }
-            let mut used = HashSet::new();
+            let mut used = HashSet::default();
             let mut found = false;
             for spec in &import.specifiers {
                 if let ast::ImportSpecifier::Named(named) = spec {
@@ -1067,7 +1068,7 @@ impl ImportCompletions {
                         specifier,
                         packages::Mode::Import,
                         target,
-                        &mut HashSet::new(),
+                        &mut HashSet::default(),
                         &mut names,
                     );
                 }

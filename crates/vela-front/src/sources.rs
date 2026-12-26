@@ -3,7 +3,7 @@
 use bytes_str::BytesStr;
 use crate::{Diagnostic, LintConfig, LoaderConfig, Unit, lint, modules, packages};
 use serde_json::{Value, value::RawValue};
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use swc_common::{BytePos, FileName, SourceFile, SourceMap, Span};

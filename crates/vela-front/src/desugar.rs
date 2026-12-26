@@ -25,7 +25,7 @@ use swc_ecma_visit::{Visit, VisitMut, VisitMutWith, VisitWith};
 /// What desugaring tells the compiler: each rewritten function's `length`, by where it
 /// starts, and whether the code now calls the prelude's iterator helpers.
 pub(crate) struct Desugared {
-    pub lengths: std::collections::HashMap<swc_common::BytePos, u32>,
+    pub lengths: rustc_hash::FxHashMap<swc_common::BytePos, u32>,
     pub iterates: bool,
     /// All of the code is in a block, whose bindings are new each time it runs.
     pub each_run: bool,
@@ -58,7 +58,7 @@ pub(crate) fn patterns(
         temps: vec![Vec::new()],
         places: Vec::new(),
         error: None,
-        lengths: std::collections::HashMap::new(),
+        lengths: rustc_hash::FxHashMap::default(),
         iteration,
         iterates: false,
         arguments: false,
@@ -132,7 +132,7 @@ fn taken_by(pattern: &ast::Pat) -> &'static str {
 struct Desugar<'a> {
     source: &'a crate::Source,
     /// Where a parameter starts iterating, by the array pattern's opening bracket.
-    parameter_places: std::collections::HashMap<swc_common::BytePos, Span>,
+    parameter_places: rustc_hash::FxHashMap<swc_common::BytePos, Span>,
     /// The code being rewritten is strict: its functions' `arguments` map nothing.
     strict: bool,
     next: u32,
@@ -142,7 +142,7 @@ struct Desugar<'a> {
     places: Vec<(String, Span)>,
     error: Option<(Span, &'static str)>,
     /// The `length` of functions whose parameters were rewritten, by their start.
-    lengths: std::collections::HashMap<swc_common::BytePos, u32>,
+    lengths: rustc_hash::FxHashMap<swc_common::BytePos, u32>,
     /// Rewrite iteration into the iterator protocol (not in the prelude).
     iteration: bool,
     /// Something now calls `%iterable`, the prelude's `iterableOf`.
@@ -245,7 +245,7 @@ impl Desugar<'_> {
     /// V8 starts at the parameter list's opening parenthesis. Reading an
     /// element or property changes the location to its binding target.
     fn parameter_places(&mut self, params: &[ast::Pat]) {
-        fn record(places: &mut std::collections::HashMap<swc_common::BytePos, Span>, at: &mut Span, pat: &ast::Pat) {
+        fn record(places: &mut rustc_hash::FxHashMap<swc_common::BytePos, Span>, at: &mut Span, pat: &ast::Pat) {
             match pat {
                 ast::Pat::Array(array) => {
                     places.insert(array.span.lo, *at);

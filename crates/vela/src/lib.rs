@@ -222,7 +222,7 @@ fn compile_script(
 /// What `evalHooked` was given (see `typings/vela.d.ts`).
 fn hooked_modules(given: Vec<String>) -> vela_front::hooked::Hooked {
     let mut given = given.into_iter();
-    let mut modules = vela_front::hooked::Hooked::new();
+    let mut modules = vela_front::hooked::Hooked::default();
     while let (Some(url), Some(format), Some(source), Some(count)) = (given.next(), given.next(), given.next(), given.next()) {
         let count = count.parse().unwrap_or(0);
         let imports = (0..count).filter_map(|_| Some((given.next()?, given.next()?))).collect();
@@ -236,7 +236,7 @@ fn hooked_modules(given: Vec<String>) -> vela_front::hooked::Hooked {
 /// What `linkVmModules` was given: the same of the modules of `vm`.
 fn vm_modules(given: Vec<String>) -> vela_front::hooked::Hooked {
     let mut given = given.into_iter();
-    let mut modules = vela_front::hooked::Hooked::new();
+    let mut modules = vela_front::hooked::Hooked::default();
     while let (Some(url), Some(name), Some(asks), Some(line), Some(column), Some(source), Some(count)) =
         (given.next(), given.next(), given.next(), given.next(), given.next(), given.next(), given.next())
     {

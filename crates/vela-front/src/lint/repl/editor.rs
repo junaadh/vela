@@ -146,7 +146,7 @@ pub fn signature(source: &str) -> Option<String> {
 pub fn builtin_signature(names: &[&str]) -> Option<String> {
     static INDEX: std::sync::OnceLock<HashMap<String, String>> = std::sync::OnceLock::new();
     let index = INDEX.get_or_init(|| {
-        let mut index = HashMap::new();
+        let mut index = HashMap::default();
         let Some(module) = parse(PRELUDE_SOURCE) else {
             return index;
         };

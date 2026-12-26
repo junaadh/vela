@@ -7,7 +7,8 @@ use crate::commonjs::CommonJs;
 use crate::files;
 use crate::packages::Files;
 use crate::{CompileError, LoaderConfig, Result, Source, modules, resolve_import, resolve_require};
-use std::collections::{BTreeSet, HashSet};
+use rustc_hash::FxHashSet as HashSet;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use swc_common::Span;
 use swc_ecma_ast as ast;
@@ -26,7 +27,7 @@ pub struct Graph {
 /// folders with all in them.
 pub fn graph(main: &Path, others: &[PathBuf], loader: &LoaderConfig) -> Result<Graph> {
     let (walked, files) = files::seen(|| -> Result<_> {
-        let mut walk = Walk { loader, files: Files::of(loader), known: HashSet::new(), left: Vec::new(), modules: Vec::new(), problems: Vec::new() };
+        let mut walk = Walk { loader, files: Files::of(loader), known: HashSet::default(), left: Vec::new(), modules: Vec::new(), problems: Vec::new() };
         walk.known.insert(main.to_owned());
         walk.module(main)?;
         for other in others {

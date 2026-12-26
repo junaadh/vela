@@ -5,7 +5,7 @@ pub(crate) enum Subpaths {
     Exports(Vec<String>),
     Files {
         root: PathBuf,
-        folders: std::collections::HashMap<String, Vec<String>>,
+        folders: rustc_hash::FxHashMap<String, Vec<String>>,
     },
 }
 

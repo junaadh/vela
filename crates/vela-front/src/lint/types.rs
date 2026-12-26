@@ -3,7 +3,7 @@
 //! this is no type checker, and a warning must not be wrong.
 
 use super::{Finding, Lint};
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use swc_common::Span;
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};

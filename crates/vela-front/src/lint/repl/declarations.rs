@@ -6,7 +6,7 @@ use swc_common::comments::{CommentKind, Comments, SingleThreadedComments};
 pub struct Declarations {
     pending: Option<String>,
     pub types: HashSet<String>,
-    pub docs: HashMap<String, String>,
+    pub docs: std::collections::HashMap<String, String>,
     // Local binding -> (module, original name). A namespace has no original name.
     pub imports: HashMap<String, (String, Option<String>)>,
 }

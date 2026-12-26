@@ -4,7 +4,7 @@
 
 use crate::{Compiler, CompileError, Dependency, Origin, Result, Shape, Source, Sources, modules, packages};
 use swc_ecma_ast as ast;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -227,7 +227,7 @@ impl crate::lint::repl::EvalLoader {
         let (mut seen, mut names) = Default::default();
         let directory = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("/"));
         crate::deferred_names(self.config(), self.files(), Default::default(), path, directory, &mut seen, &mut names);
-        let mut known = std::collections::HashSet::new();
+        let mut known = rustc_hash::FxHashSet::default();
         names.retain(|name| known.insert(name.clone()));
         names
     }

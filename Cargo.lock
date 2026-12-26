@@ -3329,6 +3329,7 @@ dependencies = [
 name = "vela-ir"
 version = "0.1.0"
 dependencies = [
+ "rustc-hash",
  "serde",
 ]
 

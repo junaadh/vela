@@ -16,7 +16,7 @@ use crate::{
 };
 use rustc_hash::FxHashSet;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::ptr::NonNull;
 use swc_common::{BytePos, Span};
 use swc_ecma_visit::{Visit, VisitMut, VisitMutWith, VisitWith};
@@ -232,7 +232,7 @@ struct PackedFunction {
     meta: Meta,
     inherited: Option<Part>,
     #[cfg(debug_assertions)]
-    unseen: std::collections::HashSet<NameId>,
+    unseen: rustc_hash::FxHashSet<NameId>,
     binds_this: bool,
     text: InText,
     taken: bool,
@@ -921,7 +921,7 @@ pub(crate) mod tests {
     use crate::Options;
     use crate::lint::repl::{EvalLoader, compile_eval};
     use crate::packages::LoaderConfig;
-    use std::collections::HashMap;
+    use rustc_hash::FxHashMap as HashMap;
     use std::path::Path;
     use vela_ir::{Function, Op};
 
@@ -962,7 +962,7 @@ pub(crate) mod tests {
         let compiled = compile_eval(path, text, &loader, true).map_err(|error| error.to_string())?;
         let mut late = compiled.late;
         let mut left = compiled.module.functions;
-        let mut done = HashMap::new();
+        let mut done = HashMap::default();
         while let Some(function) = left.pop() {
             if !function.blocks.is_empty() {
                 done.insert(function.name.clone(), function);

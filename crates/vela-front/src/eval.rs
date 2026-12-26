@@ -18,7 +18,8 @@
 //! made from that arrow: `const %scope0 = %eval_scope(["x"], [1])`, and `x` is `%scope0.x`.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashSet};
+use rustc_hash::FxHashSet as HashSet;
+use std::collections::BTreeMap;
 
 use rustc_hash::FxHashMap;
 use swc_common::{DUMMY_SP, Span};
@@ -317,7 +318,7 @@ type Words = Option<HashSet<String>>;
 /// The words of the code `args` have `eval` run. With an `eval` of its own it may use any.
 fn words(args: &[ast::ExprOrSpread]) -> Words {
     let Some(ast::ExprOrSpread { spread: None, expr }) = args.first() else {
-        return args.is_empty().then(HashSet::new);
+        return args.is_empty().then(HashSet::default);
     };
     let text = known_text(expr)?;
     if text.contains("\\u") {
@@ -372,7 +373,7 @@ fn keeps(statements: &[&ast::Stmt], params: &[&ast::Pat], own: &[(String, Kind)]
         return true;
     }
     statements.iter().for_each(|statement| statement.visit_with(&mut evals));
-    let mut declared: HashSet<String> = HashSet::new();
+    let mut declared: HashSet<String> = HashSet::default();
     for words in evals.0 {
         let Some(words) = words else { return true };
         if words.contains("var") || words.contains("function") {
@@ -566,7 +567,7 @@ impl Calls<'_> {
                 })));
             }
         }
-        let mut seen: HashSet<&str> = HashSet::new();
+        let mut seen: HashSet<&str> = HashSet::default();
         for name in self.privates.iter().rev().flatten() {
             if has(name) && seen.insert(name) {
                 add(&format!("#{name}"), private(name));
