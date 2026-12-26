@@ -484,7 +484,16 @@ impl Heap {
                 let text = String::from_utf16_lossy(&flags);
                 let regex = match regress::v8::compile(&source, &text) {
                     Ok(regex) => regex,
-                    Err(message) => return Ok(Err(message)),
+                    // V8 shows the flags of the pattern it refuses in one order.
+                    Err(message) => {
+                        let mut ordered: Vec<char> = text.chars().collect();
+                        ordered.sort_by_key(|&flag| "dgimsuvy".find(flag));
+                        let ordered: String = ordered.into_iter().collect();
+                        return Ok(Err(match message.rsplit_once(&format!("/{text}: ")) {
+                            Some((head, reason)) => format!("{head}/{ordered}: {reason}"),
+                            None => message,
+                        }));
+                    }
                 };
                 let has_named = source.windows(4).any(|w| {
                     w[0] == u16::from(b'(')

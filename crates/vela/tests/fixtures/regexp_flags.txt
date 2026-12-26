@@ -1,0 +1,15 @@
+["SyntaxError","Invalid regular expression: /(/dg: Unterminated group"]
+["SyntaxError","Invalid regular expression: /(?<a>x)(?<a>y)/dg: Duplicate capture group name"]
+"made"
+["SyntaxError","Invalid regular expression: /(/gy: Unterminated group"]
+["SyntaxError","Invalid regular expression: /(?<a>x)(?<a>y)/gy: Duplicate capture group name"]
+"made"
+["SyntaxError","Invalid regular expression: /(/gimsv: Unterminated group"]
+["SyntaxError","Invalid regular expression: /(?<a>x)(?<a>y)/gimsv: Duplicate capture group name"]
+"made"
+["SyntaxError","Invalid flags supplied to RegExp constructor 'gg'"]
+["SyntaxError","Invalid flags supplied to RegExp constructor 'gg'"]
+["SyntaxError","Invalid flags supplied to RegExp constructor 'gg'"]
+["SyntaxError","Invalid flags supplied to RegExp constructor 'gz'"]
+["SyntaxError","Invalid flags supplied to RegExp constructor 'gz'"]
+["SyntaxError","Invalid flags supplied to RegExp constructor 'gz'"]
