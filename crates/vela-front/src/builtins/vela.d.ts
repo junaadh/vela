@@ -80,6 +80,11 @@ declare function __vela_native(name: "plainSpecies", value: unknown): boolean;
 declare function __vela_native(name: "arrayItself", value: unknown): value is unknown[];
 declare function __vela_native(name: "arrayIterates", value: unknown): value is unknown[];
 declare function __vela_native(name: "arraySpreads", value: unknown): value is unknown[];
+// Whether `value` is no object or function: one instruction.
+declare function __vela_native(name: "isPrimitive", value: unknown): value is string | number | bigint | boolean | symbol | null | undefined;
+// `value[Symbol.iterator]` of an ordinary object with a function of its own there, read without
+// running anything; `undefined` when `getIterator` has to see.
+declare function __vela_native(name: "iteratorMethod", value: unknown): Function | undefined;
 // What became of the iterator chain of the `Set` or `Map` with `store`: 0 when it is the
 // library's, else 1 for a `Set` and 2 for a `Map`.
 declare function __vela_native(name: "changedIteration", store: unknown[]): number;

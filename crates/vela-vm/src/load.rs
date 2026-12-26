@@ -231,6 +231,8 @@ pub(crate) enum Insn {
     WalkNext { dst: u16, store: u16, at: u16 },
     /// What that entry gives it. `args`: `[store, next, pair]` (see `Heap::walked_item`).
     WalkItem { dst: u16, args: u32 },
+    /// What `for...of` over `src` calls by itself for an iterator (see `Heap::iterator_method`).
+    IteratorMethod { dst: u16, src: u16 },
     /// The object of a call of generator function `callee`.
     NewGenerator { dst: u16, callee: u16 },
     /// Before `for...of`'s `const r = next.call(iterator); if (r.done) break; r.value`: does
@@ -451,6 +453,7 @@ impl Insn {
             | PrivateGet { dst, .. }
             | ForInStill { dst, .. }
             | WalkNext { dst, .. }
+            | IteratorMethod { dst, .. }
             | WalkItem { dst, .. }
             | NewGenerator { dst, .. }
             | LastResult { dst, .. }
@@ -1722,7 +1725,7 @@ impl Shift {
                 | PrivateGet { .. } | PrivateSet { .. } | PrivateAdd { .. } | HasProp { .. } | IterLen { .. } | ArrayNext { .. } | This { .. } | Callee { .. } | Suspend { .. } | Yield { .. }
                 | ResumeMode { .. } | Stack { .. } | NewObjectProto { .. } | MakeClass { .. }
                 | ConstructResult { .. } | InstanceOf { .. } | ArrayPush { .. } | ArrayExtend { .. } | Int { .. } | IntIndex { .. } | IntTest { .. } | IntJump { .. }
-                | WalkNext { .. } | NewGenerator { .. } | LastResult { .. } | StepNext { .. } | StepResult { .. } | AddImm { .. } | SubImm { .. } | MulImm { .. } | RemImm { .. } | StrictEqImm { .. } | UnitAt { .. } | AddLoop { .. } | IncLoop { .. } => {}
+                | WalkNext { .. } | IteratorMethod { .. } | NewGenerator { .. } | LastResult { .. } | StepNext { .. } | StepResult { .. } | AddImm { .. } | SubImm { .. } | MulImm { .. } | RemImm { .. } | StrictEqImm { .. } | UnitAt { .. } | AddLoop { .. } | IncLoop { .. } => {}
             }
         }
     }
@@ -3016,6 +3019,10 @@ impl<'a> FunctionLowering<'a> {
                     }
                     (crate::native::id::LAST_RESULT, [value]) => {
                         self.emit(Insn::LastResult { dst, src: r(value) });
+                        return Ok(());
+                    }
+                    (crate::native::id::ITERATOR_METHOD, [value]) => {
+                        self.emit(Insn::IteratorMethod { dst, src: r(value) });
                         return Ok(());
                     }
                     (crate::native::id::WALK_NEXT, [store, at]) => {

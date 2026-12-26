@@ -2022,6 +2022,7 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%function_apply", "functionApply"),
     ("%sync_parameter", "syncParameter"),
     ("%get_iterator", "getIterator"),
+    ("%iterator_made", "iteratorMade"),
     ("%delegate_yield", "delegateYield"),
     ("%yield_iterator", "yieldIterator"),
     ("%close_iterator", "closeIterator"),
@@ -10928,6 +10929,21 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
+    /// Goes to `missing` when `value` is `undefined`, else on: `value` there.
+    fn when_given(&mut self, value: Reg, missing: BlockId) -> Reg {
+        let undefined = self.emit(Op::Undefined);
+        let none = self.emit(Op::StrictEq(value, undefined));
+        let given = self.block();
+        self.seal(Terminator::Branch {
+            condition: none,
+            on_true: Target { block: missing, args: Vec::new() },
+            on_false: Target { block: given, args: vec![value] },
+        });
+        self.open_with(given, vec![(value, Type::Value)]);
+        self.live.clear();
+        value
+    }
+
     /// Before a `for...of` over the value in local `iterable`: whether it is an array or
     /// a plain `Set` or `Map`, and its iterator when it is neither (else `undefined`). A plain
     /// `Set` pins its store here.
@@ -10943,8 +10959,6 @@ impl<'a> Builder<'a> {
         self.emit(Op::LocalDeclare(is_array));
         self.emit(Op::TypedSet(is_array, array));
         let set_check = self.block();
-        let set_start = self.block();
-        let make = self.block();
         let start = self.block();
         self.branch(array, start, set_check);
         self.open(set_check);
@@ -10966,20 +10980,26 @@ impl<'a> Builder<'a> {
         });
         let zero = self.emit(Op::ConstNumber(0.0));
         let at = self.hidden_local(zero);
+        // An ordinary object's own function is called from here.
         let target = self.emit(Op::LocalGet(iterable));
-        let walked = self.emit(Op::Native {
-            name: "walkedStore".into(),
-            args: vec![target],
-        });
-        let undefined = self.emit(Op::Undefined);
-        let missing = self.emit(Op::StrictEq(walked, undefined));
-        self.seal(Terminator::Branch {
-            condition: missing,
-            on_true: Target { block: make, args: Vec::new() },
-            on_false: Target { block: set_start, args: vec![walked] },
-        });
-        self.open_with(set_start, vec![(walked, Type::Value)]);
-        self.live.clear();
+        let method = self.emit(Op::Native { name: "iteratorMethod".into(), args: vec![target] });
+        let (ask, make, read) = (self.block(), self.block(), self.block());
+        let method = self.when_given(method, ask);
+        let target = self.emit(Op::LocalGet(iterable));
+        let made = self.emit(Op::CallThis { callee: method, this: target, args: Vec::new() });
+        self.emit(Op::LocalSet(iterator, made));
+        let primitive = self.emit(Op::Primitive(made));
+        let check = self.block();
+        self.branch(primitive, check, read);
+        self.open(check);
+        let callee = self.read_hidden("%iterator_made");
+        let made = self.emit(Op::LocalGet(iterator));
+        self.emit(Op::CallValue { callee, args: vec![made] });
+        self.jump_if_reachable(read);
+        self.open(ask);
+        let target = self.emit(Op::LocalGet(iterable));
+        let walked = self.emit(Op::Native { name: "walkedStore".into(), args: vec![target] });
+        let walked = self.when_given(walked, make);
         let yes = self.emit(Op::ConstBoolean(true));
         self.emit(Op::TypedSet(walks, yes));
         self.emit(Op::LocalSet(store, walked));
@@ -10987,22 +11007,15 @@ impl<'a> Builder<'a> {
             let made = self.emit(Op::Native { name: "walkedPair".into(), args: vec![walked] });
             self.emit(Op::LocalSet(pair, made));
         }
-        let pin = self.emit(Op::ConstNumber(1.0));
-        self.emit(Op::Native {
-            name: "collectionPin".into(),
-            args: vec![walked, pin],
-        });
         self.jump_if_reachable(start);
         self.open(make);
-        let helper = ast::Ident::new_no_ctxt("%get_iterator".into(), swc_common::DUMMY_SP);
-        let (op, _) = self.read(&helper).expect("reading a name does not fail");
-        let callee = self.emit(op);
+        let callee = self.read_hidden("%get_iterator");
         let target = self.emit(Op::LocalGet(iterable));
-        let made = self.emit(Op::CallValue {
-            callee,
-            args: vec![target],
-        });
+        let made = self.emit(Op::CallValue { callee, args: vec![target] });
         self.emit(Op::LocalSet(iterator, made));
+        self.jump_if_reachable(read);
+        self.open(read);
+        let made = self.emit(Op::LocalGet(iterator));
         let method = self.emit(Op::GetProp(made, "next".encode_utf16().collect()));
         self.emit(Op::LocalSet(next, method));
         self.jump_if_reachable(start);
@@ -13882,6 +13895,9 @@ impl<'a> Builder<'a> {
                     return Ok(self.value(Op::Callee, Type::Value));
                 }
                 let args = self.arguments(rest)?;
+                if let ("isPrimitive", [value]) = (native.as_str(), args.as_slice()) {
+                    return Ok(self.value(Op::Primitive(*value), Type::Boolean));
+                }
                 Ok(self.value(Op::Native { name: native, args }, Type::Value))
             }
             _ => Err(self.error(name, "unknown name")),

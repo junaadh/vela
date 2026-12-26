@@ -3717,7 +3717,8 @@ handlers! {
 
     StepNext { iterator, next } => fn op_step_next(code, pc, cx) {
         let (iterator, next) = (r!(iterator), r!(next));
-        if !cx.vm.heap.is_generator_next(next) {
+        let generator = cx.vm.heap.is_generator_next(next);
+        if !generator && !cx.vm.heap.is_builtin_next(next) {
             next!(pc + 1)
         }
         let at = |pc: usize| code.get(pc).map(std::cell::Cell::get);
@@ -3730,6 +3731,17 @@ handlers! {
         // A branch backwards runs by itself: it spends a step.
         if done <= pc || read <= pc {
             next!(pc + 1)
+        }
+        if !generator {
+            match cx.vm.heap.step_builtin(cx.program.pool(), iterator, next) {
+                Ok(Ok(Some(item))) => w!(value, item),
+                Ok(Ok(None)) => next!(done),
+                Ok(Err(())) => next!(pc + 1),
+                Err(error) => fail!(error),
+            }
+            // A pair is a new array.
+            safepoint!();
+            next!(read + 1)
         }
         spend!();
         cx.vm.fault_pc = pc + 1;
@@ -3772,6 +3784,12 @@ handlers! {
             slow!(op_for_in_still_slow)
         }
         w!(dst, Val::TRUE);
+        next!(pc + 1)
+    }
+
+    IteratorMethod { dst, src } => fn op_iterator_method(code, pc, cx) {
+        check!(dst, src);
+        w!(dst, cx.vm.heap.iterator_method(r!(src)));
         next!(pc + 1)
     }
 

@@ -1,0 +1,75 @@
+map keys [ 'a', 'b', 'c' ]
+set keys [ 'x', 'y' ]
+array keys [ 0, 1, 2 ]
+map values [ 1, 2, 3 ]
+set values [ 'x', 'y' ]
+array values [ 'p', undefined, 'q' ]
+map entries [ [ 'a', 1 ], [ 'b', 2 ], [ 'c', 3 ] ]
+set entries [ [ 'x', 'x' ], [ 'y', 'y' ] ]
+array entries [ [ 0, 'p' ], [ 1, undefined ], [ 2, 'q' ] ]
+stopped and gone on with [ [ 1, 'then', 2, 'then', 3 ], [], { value: undefined, done: true } ]
+moved by the body [ 'a', [ 'b', 2 ], 'c', undefined, 1, 2, 3, 4, 5, undefined ]
+grown by the body [
+  [
+    1, 2, 3, 4,
+    1, 2, 3, 4
+  ],
+  1,
+  4
+]
+past its end [ [ 1 ], [] ]
+pairs are new [ [ 'a', 1 ], [ 'b', 2 ], [ 'c', 3 ], [ 0, 'z' ] ]
+elements with getters [ 1, 'got' ]
+a typed array [ 7, 8 ]
+an array-like [ 'zero', undefined ]
+a next of its own [ 1, 0 ]
+a next taken from another threw TypeError: Method Map Iterator.prototype.next called on incompatible receiver #<Object>
+a next of an array for a map threw TypeError: Method Array Iterator.prototype.next called on incompatible receiver [object Map Iterator]
+a return of its own [ 'a', true, 'b' ]
+nested in one iterator [ 'ab', 'ac' ]
+its calls [
+  [ 0, 1 ],
+  0,
+  5,
+  0,
+  1,
+  2,
+  [ 0, 1 ],
+  'iterator,next0,next0,next0,iterator,next0,return0,iterator,next0,next0,iterator,next0,next0,next0,return0,iterator,next0,next0,next0'
+]
+inherited [ [ 0, 1, 2 ], [ 0, 1, 2 ], [ 0, 1, 2 ] ]
+a getter [ [ 0 ], 0, 2 ]
+next is read once 1
+a function for an iterator [ 0 ]
+changed between loops threw TypeError: iterable is not iterable
+an iterator that is null threw TypeError: Result of the Symbol.iterator method is not an object
+a pattern of one that is null threw TypeError: Result of the Symbol.iterator method is not an object
+an iterator that is 5 threw TypeError: Result of the Symbol.iterator method is not an object
+a pattern of one that is 5 threw TypeError: Result of the Symbol.iterator method is not an object
+an iterator that is text threw TypeError: Result of the Symbol.iterator method is not an object
+a pattern of one that is text threw TypeError: Result of the Symbol.iterator method is not an object
+an iterator that is undefined threw TypeError: Result of the Symbol.iterator method is not an object
+a pattern of one that is undefined threw TypeError: Result of the Symbol.iterator method is not an object
+no next threw TypeError: undefined is not a function
+a next that is no function threw TypeError: number 5 is not a function
+a result that is no object threw TypeError: Iterator result 5 is not an object
+no iterator threw TypeError: iterable is not iterable
+an iterator method that is no function threw TypeError: iterable is not iterable
+one that throws threw RangeError: no
+a proxy [ 1, 2 ]
+a set subclass with its own [ [ 9, 8 ], 9, 8, 'none' ]
+defaults [
+  1,            0,
+  [],           {},
+  'made',       'e',
+  null,         -1,
+  'q',          undefined,
+  [ 1, 2 ],     [ 5, 6 ],
+  [ [ 7, 8 ] ]
+]
+surrogates [ 'a', '😀', 'none' ]
+indexes of the prototype 0,,c,,,0,,h,i
+where it throws [
+  '    at [Symbol.iterator] iterators.cjs:211:49)',
+  '    at iterators.cjs:213:21'
+]

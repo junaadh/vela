@@ -2107,6 +2107,13 @@ fn walks_and_patterns_are_nodes() {
     fixture_agrees("walks", include_str!("fixtures/walks.txt"));
 }
 
+/// Loops and patterns over a program's own iterators and the built-in ones, stepped by hand,
+/// changed or ended early. The expected output is Node's.
+#[test]
+fn iterators_are_nodes() {
+    fixture_agrees("iterators", include_str!("fixtures/iterators.txt"));
+}
+
 /// `caller`, `using` in loops, optional calls, templates, BigInt keys and `__proto__:`. The
 /// expected output is Node's.
 #[test]

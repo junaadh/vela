@@ -299,6 +299,7 @@ natives! {
     CURRENT_REALM = "currentRealm",
     SET_REALM = "setRealm",
     RENEW_STRUCTURE = "renewStructure",
+    ITERATOR_METHOD = "iteratorMethod",
     WALKED_STORE = "walkedStore",
     WALK_NEXT = "walkNext",
     WALKED_ITEM = "walkedItem",
@@ -817,6 +818,8 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         // Instructions (`Insn::StepNext`, `Insn::StepResult`, `Insn::WalkNext`,
         // `Insn::WalkItem`); by themselves nothing.
         id::STEP_NEXT | id::STEP_RESULT | id::WALK_NEXT | id::WALKED_ITEM => Ok(Val::UNDEFINED),
+        // `Insn::IteratorMethod`, likewise.
+        id::ITERATOR_METHOD => Ok(Val::UNDEFINED),
         // `lastResult(value)`: `{ value, done: true }`.
         id::LAST_RESULT => heap.new_iterator_result(pool, arg(0), true),
         id::DRAIN_INTO => heap.drain_into(pool, arg(0), arg(1)).map(Val::bool),

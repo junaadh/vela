@@ -242,6 +242,7 @@ impl Line<'_> {
                 let ops = &p.operands[args as usize..];
                 op("for_in.still", format!("r{dst}, r{}, r{}, r{}", ops[0], ops[1], ops[2]))
             }
+            IteratorMethod { dst, src } => op("iter.method", format!("r{dst}, r{src}")),
             WalkNext { dst, store, at } => op("walk.next", format!("r{dst}, r{store}, r{at}")),
             WalkItem { dst, args } => {
                 let ops = &p.operands[args as usize..];

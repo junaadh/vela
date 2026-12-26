@@ -15,7 +15,7 @@
 //! A `WeakMap`'s and a `WeakSet`'s store hold their keys weakly (see [super::weak]).
 
 use super::weak::Cells;
-use super::{ArrayRec, COLLECTION, Heap, ITERATED_SLOT, KIND_SLOT, LIVE, MAP_STORE, MAX_ARRAY, NEXT_INDEX_SLOT, PLAIN_ARRAY_ITERATOR, PLAIN_MAP_ITERATOR, PLAIN_SET_ITERATOR, SET_STORE, STORE_SLOT};
+use super::{ArrayRec, COLLECTION, Heap, LIVE, MAP_STORE, MAX_ARRAY, PLAIN_ARRAY_ITERATOR, PLAIN_MAP_ITERATOR, PLAIN_SET_ITERATOR, SET_STORE};
 use crate::shape;
 use crate::{Fault, RunError};
 use crate::value::{Pool, Units, V, Val, quick_eq, units};
@@ -210,6 +210,17 @@ pub(crate) enum SetOp {
     IsSubsetOf,
     IsSupersetOf,
     IsDisjointFrom,
+}
+
+/// A step of a built-in iterator, not taken yet.
+struct Step {
+    /// `None` at the end.
+    item: Option<Val>,
+    /// The slot that holds how far the iterator is, and what it becomes.
+    slot: usize,
+    to: Val,
+    /// The store the iterator leaves.
+    unpin: Option<u32>,
 }
 
 /// The entry a `for...of` that goes on at `next` is at.
@@ -941,9 +952,54 @@ impl Heap {
         Some((self.slots.data[start], self.slots.data[start + 1].as_num()? as u32, start))
     }
 
+    /// The result object of `step`, which then counts. `None`, with nothing done, without
+    /// a step or room.
+    fn step_result(&mut self, step: Option<Step>) -> Option<Val> {
+        let step = step?;
+        let result = self.iterator_result(step.item.unwrap_or(Val::UNDEFINED), step.item.is_none())?;
+        self.take_step(&step);
+        Some(result)
+    }
+
+    fn take_step(&mut self, step: &Step) {
+        self.slots.data[step.slot] = step.to;
+        if let Some(record) = step.unpin {
+            self.unpin(record);
+        }
+    }
+
+    /// Whether `next` is that of the arrays', maps' or sets' iterators.
+    #[inline(always)]
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    pub(crate) fn is_builtin_next(&self, next: Val) -> bool {
+        next != Val::UNDEFINED && [super::ARRAY_ITERATOR_NEXT, super::MAP_ITERATOR_NEXT, super::SET_ITERATOR_NEXT].iter().any(|&which| self.intrinsics[which] == next)
+    }
+
+    /// What `next.call(iterator)` gives, without its result object: an item, or `None` at the
+    /// end. `Err(())`, with nothing done, when only the prelude's can tell. `next`: see
+    /// [Heap::is_builtin_next].
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    pub(crate) fn step_builtin(&mut self, pool: Pool<'_>, iterator: Val, next: Val) -> Result<Result<Option<Val>, ()>, RunError> {
+        let step = if next == self.intrinsics[super::MAP_ITERATOR_NEXT] {
+            self.next_in_collection(pool, iterator, 2)?
+        } else if next == self.intrinsics[super::SET_ITERATOR_NEXT] {
+            self.next_in_collection(pool, iterator, 1)?
+        } else {
+            self.next_in_array(iterator)?
+        };
+        let Some(step) = step else { return Ok(Err(())) };
+        self.take_step(&step);
+        Ok(Ok(step.item))
+    }
+
     /// `next()` of `iterator`, an array's over an array. `None`, with nothing done, when
     /// only the prelude's can tell.
     pub(crate) fn array_step(&mut self, iterator: Val) -> Result<Option<Val>, RunError> {
+        let step = self.next_in_array(iterator)?;
+        Ok(self.step_result(step))
+    }
+
+    fn next_in_array(&mut self, iterator: Val) -> Result<Option<Step>, RunError> {
         let Some((items, at, start)) = self.plain_steps(iterator, super::PLAIN_ARRAY_ITERATOR) else {
             return Ok(None);
         };
@@ -953,11 +1009,7 @@ impl Heap {
             _ => return Ok(None),
         };
         if ended {
-            let result = self.iterator_result(Val::UNDEFINED, true);
-            if result.is_some() {
-                self.slots.data[start] = Val::UNDEFINED;
-            }
-            return Ok(result);
+            return Ok(Some(Step { item: None, slot: start, to: Val::UNDEFINED, unpin: None }));
         }
         let kind = self.slots.data[start + 2].as_num().unwrap_or(0.0);
         let index = Val::count(at);
@@ -970,11 +1022,7 @@ impl Heap {
             };
             if kind == 0.0 { value } else { self.new_array([index, value].into_iter())? }
         };
-        let result = self.iterator_result(item, false);
-        if result.is_some() {
-            self.slots.data[start + 1] = Val::count(at + 1);
-        }
-        Ok(result)
+        Ok(Some(Step { item: Some(item), slot: start + 1, to: Val::count(at + 1), unpin: None }))
     }
 
     /// `next()` of `iterator`, a string's, likewise.
@@ -1012,6 +1060,11 @@ impl Heap {
     /// `next()` of `iterator`, a `Map`'s (`stride` 2) or a `Set`'s (1), as the prelude's
     /// `stepCollection` has it. `None`, with nothing done, when it is not one.
     pub(crate) fn collection_step(&mut self, pool: Pool<'_>, iterator: Val, stride: u32) -> Result<Option<Val>, RunError> {
+        let step = self.next_in_collection(pool, iterator, stride)?;
+        Ok(self.step_result(step))
+    }
+
+    fn next_in_collection(&mut self, pool: Pool<'_>, iterator: Val, stride: u32) -> Result<Option<Step>, RunError> {
         let Some((iterated, next_index, kind)) = self.stepped_slots(pool, iterator)? else {
             return Ok(None);
         };
@@ -1020,27 +1073,19 @@ impl Heap {
         if kind % 2 + 1 != stride {
             return Ok(None);
         }
+        let ended = |unpin| Step { item: None, slot: iterated, to: Val::UNDEFINED, unpin };
         let store = self.slots.data[iterated];
         if store == Val::UNDEFINED {
-            return Ok(self.iterator_result(Val::UNDEFINED, true));
+            return Ok(Some(ended(None)));
         }
         let (index, record) = self.store(store)?;
         let at = self.next_live(index, stride, self.slots.data[next_index]);
         if at < 0.0 {
-            let result = self.iterator_result(Val::UNDEFINED, true);
-            if result.is_some() {
-                self.slots.data[iterated] = Val::UNDEFINED;
-                self.unpin(record);
-            }
-            return Ok(result);
+            return Ok(Some(ended(Some(record))));
         }
         let at = at as u32;
         let item = self.collection_item(index, stride, at, kind)?;
-        let result = self.iterator_result(item, false);
-        if result.is_some() {
-            self.slots.data[next_index] = Val::count(at + 1);
-        }
-        Ok(result)
+        Ok(Some(Step { item: Some(item), slot: next_index, to: Val::count(at + 1), unpin: None }))
     }
 
     /// The first live entry at or after `from` of array `index`, a store of `stride`
@@ -1173,7 +1218,7 @@ impl Heap {
         };
         // `kind * 2 + stride - 1`: see `CollectionIterator`.
         let encoded = f64::from(kind * 2 + stride - 1);
-        let Some(made) = self.made_iterator(pool, sample, STORE_SLOT, store, encoded)? else {
+        let Some(made) = self.made_iterator(sample, store, encoded) else {
             return Ok(None);
         };
         self.collection_pin(store, Val::num(1.0))?;
@@ -1182,57 +1227,25 @@ impl Heap {
 
     /// `Array.prototype.values` and the other kinds, for a real array only.
     /// `None` for a proxy, a typed array, a primitive or an array-like.
-    pub(crate) fn builtin_array_iterator(&mut self, pool: Pool<'_>, target: Val, kind: u32) -> Result<Option<Val>, RunError> {
+    pub(crate) fn builtin_array_iterator(&mut self, target: Val, kind: u32) -> Option<Val> {
         if !matches!(target.unpack(), V::Array(_)) {
-            return Ok(None);
+            return None;
         }
-        self.made_iterator(pool, PLAIN_ARRAY_ITERATOR, ITERATED_SLOT, target, f64::from(kind))
+        self.made_iterator(PLAIN_ARRAY_ITERATOR, target, f64::from(kind))
     }
 
-    /// An object with `sample`'s structure: `held` under `held_slot`, position 0, `kind`.
+    /// An object with `sample`'s structure: `held`, position 0, `kind`.
     /// `None` without a sample or without room.
-    fn made_iterator(
-        &mut self,
-        pool: Pool<'_>,
-        sample_at: usize,
-        held_slot: usize,
-        held: Val,
-        kind: f64,
-    ) -> Result<Option<Val>, RunError> {
-        let Some(index) = self.intrinsics[sample_at].as_object() else {
-            return Ok(None);
-        };
-        let Some(sample) = self.objects.get(index).copied() else {
-            return Ok(None);
-        };
+    fn made_iterator(&mut self, sample: usize, held: Val, kind: f64) -> Option<Val> {
+        let sample = self.objects.get(self.intrinsics[sample].as_object()?).copied()?;
         if sample.is_proxy() || self.shapes.len(sample.shape) != 3 {
-            return Ok(None);
+            return None;
         }
-        let Some(held_at) = self.hidden_slot(pool, sample.shape, held_slot)? else {
-            return Ok(None);
-        };
-        let Some(next_at) = self.hidden_slot(pool, sample.shape, NEXT_INDEX_SLOT)? else {
-            return Ok(None);
-        };
-        let Some(kind_at) = self.hidden_slot(pool, sample.shape, KIND_SLOT)? else {
-            return Ok(None);
-        };
-        let Some(made) = self.try_new_object_with(sample.shape, 3, sample.made_func) else {
-            return Ok(None);
-        };
-        let Some(start) = made.as_object().and_then(|index| self.objects.get(index)).map(|rec| rec.start as usize) else {
-            return Ok(None);
-        };
-        self.slots.data[start + held_at as usize] = held;
-        self.slots.data[start + next_at as usize] = Val::count(0);
-        self.slots.data[start + kind_at as usize] = Val::num(kind);
-        Ok(Some(made))
-    }
-
-    /// The slot of private symbol `which` in `shape`, when `hide` defined it.
-    fn hidden_slot(&mut self, pool: Pool<'_>, shape: u32, which: usize) -> Result<Option<u32>, RunError> {
-        let atom = self.key(pool, self.intrinsics[which])?;
-        Ok(self.shapes.property(shape, atom).and_then(|(slot, flags)| (flags == shape::WRITABLE).then_some(slot)))
+        let made = self.try_new_object_with(sample.shape, 3, sample.made_func)?;
+        let start = self.objects.get(made.as_object()?)?.start as usize;
+        // The order the constructors add them in: no program can reach a sample.
+        self.slots.data[start..start + 3].copy_from_slice(&[held, Val::count(0), Val::num(kind)]);
+        Some(made)
     }
 
     /// `{ value, done }`; `None` without room, for the prelude to make it.

@@ -123,6 +123,14 @@ class StringIterator extends IteratorBase<string> {
   }
 }
 
+// What a `Symbol.iterator` method gave must be an object. Whether its `next` is callable shows
+// when it is called.
+const iteratorMade: (iterator: unknown) => asserts iterator is Iterator<unknown> = (iterator) => {
+  if (__vela_native("isPrimitive", iterator)) {
+    throw new TypeError("Result of the Symbol.iterator method is not an object");
+  }
+};
+
 // GetIterator: what `for...of`, spread and array patterns call on what is not an array.
 // `known` is the method, for a caller that has read it.
 const getIterator = (value: unknown, lastSpread?: boolean, known?: unknown): Iterator<unknown> => {
@@ -141,12 +149,9 @@ const getIterator = (value: unknown, lastSpread?: boolean, known?: unknown): Ite
     const shown = value === null ? "object null" : typeof value === "undefined" ? "undefined" : typeof value === "object" || typeof value === "function" || typeof value === "symbol" ? typeof value : typeof value + " " + shownText(value);
     throw new TypeError(shown + " is not iterable (cannot read property Symbol(Symbol.iterator))");
   }
-  const iterator = __vela_call(method, value);
-  if (typeof iterator !== "function" && (typeof iterator !== "object" || iterator === null)) {
-    throw new TypeError("Result of the Symbol.iterator method is not an object");
-  }
-  // An object: whether its `next` is callable shows when it is called.
-  return iterator as Iterator<unknown>;
+  const iterator: unknown = __vela_call(method, value);
+  iteratorMade(iterator);
+  return iterator;
 };
 
 // IteratorClose after a normal completion: calls `return`, if there is one, which must
@@ -248,7 +253,7 @@ function eachOf(iterable: unknown, visit: (item: unknown, index: number) => void
   const next: unknown = iterator.next;
   for (let i = 0; ; i++) {
     const step = __vela_call(next, iterator) as IteratorResult<unknown>;
-    if (typeof step !== "function" && (typeof step !== "object" || step === null)) {
+    if (__vela_native("isPrimitive", step)) {
       throw new TypeError("Iterator result " + shownText(step) + " is not an object");
     }
     if (step.done) return;
@@ -270,10 +275,12 @@ const iterableOf = (value: unknown, count?: number, lastSpread?: boolean, known?
   if (plain !== undefined) {
     return plain as unknown[];
   }
+  // An ordinary object's own function is called from here; `getIterator` does the rest.
+  const method = known === undefined ? __vela_native("iteratorMethod", value) : undefined;
   const out: unknown[] = [];
   // A generator nothing about which was changed is its own iterator. What it yields goes
   // to `out` without a stop, but for `yield*`, whose results it hands on.
-  if (count === undefined && __vela_native("drainInto", value, out)) {
+  if (count === undefined && method === undefined && __vela_native("drainInto", value, out)) {
     for (;;) {
       const step = __vela_resume(value, undefined, 0) as IteratorResult<unknown>;
       if (step.done) return out;
@@ -281,8 +288,9 @@ const iterableOf = (value: unknown, count?: number, lastSpread?: boolean, known?
       __vela_native("drainInto", value, out);
     }
   }
-  const iterator = getIterator(value, lastSpread, known);
-  const next: unknown = iterator.next;
+  const iterator: unknown = method !== undefined ? __vela_call(method, value) : getIterator(value, lastSpread, known);
+  if (method !== undefined) iteratorMade(iterator);
+  const next: unknown = (iterator as Iterator<unknown>).next;
   if (typeof next !== "function" && count !== 0) throw new TypeError(shownText(next) + " is not a function");
   if (count === undefined && drainHelper(iterator, next, out)) {
     return out;
@@ -293,10 +301,13 @@ const iterableOf = (value: unknown, count?: number, lastSpread?: boolean, known?
       return out;
     }
     const step = __vela_call(next, iterator) as IteratorResult<unknown>;
-    if (typeof step !== "function" && (typeof step !== "object" || step === null)) {
+    if (__vela_native("isPrimitive", step)) {
       throw new TypeError("Iterator result " + shownText(step) + " is not an object");
     }
     if (step.done) {
+      // A pattern reads `count` elements: past the end it finds `undefined`, not what a program
+      // gave `Array.prototype` there.
+      while (count !== undefined && out.length < count) __vela_native("appendElement", out, undefined);
       return out;
     }
     __vela_native("appendElement", out, step.value);

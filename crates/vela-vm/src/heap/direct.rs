@@ -1273,9 +1273,9 @@ impl Heap {
             Direct::MapEntries => return self.builtin_collection_iterator(pool, target, false, 2),
             Direct::SetValues => return self.builtin_collection_iterator(pool, target, true, 1),
             Direct::SetEntries => return self.builtin_collection_iterator(pool, target, true, 2),
-            Direct::ArrayValues => return self.builtin_array_iterator(pool, target, 0),
-            Direct::ArrayKeys => return self.builtin_array_iterator(pool, target, 1),
-            Direct::ArrayEntries => return self.builtin_array_iterator(pool, target, 2),
+            Direct::ArrayValues => self.builtin_array_iterator(target, 0),
+            Direct::ArrayKeys => self.builtin_array_iterator(target, 1),
+            Direct::ArrayEntries => self.builtin_array_iterator(target, 2),
             Direct::ObjectItems(entries) => self.object_items(pool, arg(0), entries)?,
             Direct::ObjectAssign => self.assign(pool, args)?,
             Direct::DefineProperty => self.define_new(pool, arg(0), arg(1), arg(2))?,
@@ -1641,6 +1641,22 @@ impl Heap {
         next == self.intrinsics[GENERATOR_NEXT] && next != Val::UNDEFINED
     }
 
+    /// `value[Symbol.iterator]` when that is a function reading which runs nothing. `undefined`
+    /// for all else, for what iterates itself, and for a `Map`'s and a `Set`'s own:
+    /// `walkedStore` and `getIterator` know those.
+    pub(crate) fn iterator_method(&mut self, value: Val) -> Val {
+        let found = |this: &mut Self| {
+            let symbol = this.intrinsic_symbol_atom(ITERATOR_SYMBOL)?;
+            let rec = value.as_object().and_then(|index| this.objects.get(index)).copied().filter(|rec| !rec.is_proxy())?;
+            let ic = this.find(rec.shape, symbol).ok().filter(|ic| ic.chain != Chain::NEVER && ic.shape & cache::GETTER == 0)?;
+            this.found(&rec, ic)
+        };
+        match found(self) {
+            Some(method) if matches!(method.unpack(), V::Fn(_) | V::Closure(_)) && ![ITERATOR_SELF, SET_VALUES, MAP_ENTRIES].iter().any(|&own| self.intrinsics[own] == method) => method,
+            _ => Val::UNDEFINED,
+        }
+    }
+
     /// Whether `value` is an object that inherits `[Symbol.iterator]() { return this; }`, as
     /// generators do.
     fn iterates_itself(&mut self, value: Val) -> bool {
@@ -1714,13 +1730,14 @@ impl Heap {
     }
 
     /// The store of `value` when it is a `Set` or `Map` whose iterator is the one the prelude
-    /// defines, with its `next` and no `return`: iterating it is walking that store.
+    /// defines, with its `next` and no `return`: iterating it is walking that store. It is
+    /// pinned for that.
     pub(crate) fn walked_store(&mut self, pool: Pool<'_>, value: Val) -> Result<Option<Val>, RunError> {
         if self.set_iterates_plainly(pool, value)? {
-            return self.store_of(pool, value, SET_STORE);
+            return self.pinned_store(pool, value, 1);
         }
         if self.map_iterates_plainly(pool, value)? {
-            return self.store_of(pool, value, MAP_STORE);
+            return self.pinned_store(pool, value, 2);
         }
         Ok(None)
     }
@@ -1862,7 +1879,20 @@ impl Heap {
     /// What spreading `value` gives when its iterator is the prelude's, or `None` when
     /// only the iterator protocol can tell. `count` is how many items to take, or
     /// `undefined` for the rest.
+    /// A pattern's `count` elements are all there: past the end it finds `undefined`, not what a
+    /// program gave `Array.prototype` there.
     pub(crate) fn plain_iterable(&mut self, pool: Pool<'_>, value: Val, count: Val) -> Result<Option<Val>, RunError> {
+        let made = self.items_of(pool, value, count)?;
+        if let Some(V::Array(index)) = made.map(|items| items.unpack()) {
+            let missing = (count.as_num().unwrap_or(0.0) as u32).saturating_sub(self.array(index)?.len);
+            for _ in 0..missing {
+                self.append_elements(Val::array(index), &[Val::UNDEFINED])?;
+            }
+        }
+        Ok(made)
+    }
+
+    fn items_of(&mut self, pool: Pool<'_>, value: Val, count: Val) -> Result<Option<Val>, RunError> {
         let limit = match count.unpack() {
             V::Undefined => None,
             _ => {

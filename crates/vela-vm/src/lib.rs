@@ -3878,8 +3878,8 @@ impl Vm {
         }
         let target = self.regs[at + each_reg::ARRAY];
         let index = self.regs[at + each_reg::INDEX].as_num().unwrap_or(0.0);
-        let iter = match self.heap.builtin_array_iterator(program.pool(), target, 0) {
-            Ok(Some(iter)) => {
+        let iter = match self.heap.builtin_array_iterator(target, 0) {
+            Some(iter) => {
                 if let Some(obj) = iter.as_object().and_then(|i| self.heap.objects.get(i)) {
                     let next = (index as i64 + 1).max(0) as u32;
                     if let Some(slot) = self.heap.slots.data.get_mut(obj.start as usize + 1) {
@@ -3888,7 +3888,7 @@ impl Vm {
                 }
                 iter
             }
-            _ => match self.heap.new_object_proto(proto) {
+            None => match self.heap.new_object_proto(proto) {
                 Ok(iter) => iter,
                 Err(_) => return,
             },
@@ -9488,6 +9488,7 @@ impl Vm {
                     };
                     r!(dst) = Val::bool(still);
                 }
+                Insn::IteratorMethod { dst, src } => r!(dst) = self.heap.iterator_method(r!(src)),
                 Insn::WalkNext { dst, store, at } => r!(dst) = self.heap.walk_next(r!(store), r!(at))?,
                 Insn::WalkItem { dst, args } => {
                     let at = args as usize;
