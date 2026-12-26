@@ -61,9 +61,15 @@ fn build(name: &str) -> Option<PathBuf> {
         // Node-API's symbols come from the executable that loads the addon.
         cc.args(["-undefined", "dynamic_lookup"]);
     }
-    cc.arg("-o").arg(dir.join(format!("{name}.node"))).arg(fixtures.join(format!("{name}.c")));
+    // Tests that use one addon build it at once: each puts it there whole.
+    let made = tempfile::tempdir_in(&dir).unwrap();
+    let addon = made.path().join("addon.node");
+    cc.arg("-o").arg(&addon).arg(fixtures.join(format!("{name}.c")));
     match cc.status() {
-        Ok(status) if status.success() => Some(dir),
+        Ok(status) if status.success() => {
+            std::fs::rename(&addon, dir.join(format!("{name}.node"))).unwrap();
+            Some(dir)
+        }
         Ok(status) => panic!("cc failed building {name}.c: {status}"),
         Err(error) => {
             eprintln!("skipped: no C compiler ({error})");
