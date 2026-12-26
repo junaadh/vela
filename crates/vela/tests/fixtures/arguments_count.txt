@@ -97,7 +97,52 @@ called again and again [
   true,                  'closure',
   '3',                   true
 ]
+callbacks, each many times map 3
+map of two 3:number
+forEach 3
+forEach of two 3:number
+filter 3
+filter of two 3:number
+some 3
+some of two 3:number
+find 3
+find of two 3:number
+findIndex 3
+findIndex of two 3:number
+findLast 3
+findLast of two 3:number
+findLastIndex 3
+findLastIndex of two 3:number
+reduce 4
+reduce of two 4:number
+reduceRight 4
+reduceRight of two 4:number
+flatMap 3
+flatMap of two 3:number
+sort 2
+sort of two 2:number
+toSorted 2
+toSorted of two 2:number
+every 3
+Map 3
+Set 3
+from 2
+from a length 2
+groupBy 2
+Map.groupBy 2
+replace 3
+replace of groups 5
+replaceAll 3
+typed map 3
+typed forEach 3
+typed reduce 4
+typed sort 2
+iterator map 2
+iterator forEach 2
+iterator reduce 3
+reviver 3
+replacer 2
 hoisted calls 600
 the source function f(a) { return arguments.length; }
-the place of an error Cannot read properties of undefined (reading 'b')    at f (arguments_count.cjs:92:81)
+the place of an error Cannot read properties of undefined (reading 'b')    at f (arguments_count.cjs:106:81)
 async [ 0, 0, undefined ] [ 2, 2, 1 ] 3 1

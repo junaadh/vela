@@ -564,7 +564,7 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
     let local = program.is_local_func(func)?;
     let info = program.funcs.get(local as usize)?.get();
     // A rest parameter allocates, and a callee read needs the function: `enter` does those.
-    if info.rest || info.callee || info.forwarding || info.entry == crate::load::FuncInfo::LATER {
+    if info.rest && !info.counting || info.callee || info.forwarding || info.entry == crate::load::FuncInfo::LATER {
         return None;
     }
     let (params, locals) = (info.params as usize, info.cleared as usize);
@@ -600,6 +600,15 @@ fn each_fast<const BACK: bool, const KIND: usize>(cx: &mut Cx<'_>, each: Each, r
                 _ => Val::UNDEFINED,
             };
         }
+    }
+    if info.counting {
+        let given = match each {
+            _ if replaces => replace_slice.2,
+            _ if reduces => 4,
+            Each::From | Each::GroupBy | Each::MapGroupBy => 2,
+            _ => 3,
+        };
+        *callee_params.last_mut()? = Val::int(given as i32);
     }
     let callee_locals = rest.get_mut(..locals)?;
     for reg in callee_locals.iter_mut() {

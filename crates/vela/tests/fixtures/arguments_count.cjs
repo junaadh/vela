@@ -87,6 +87,20 @@ show('called again and again', () => {
   for (const way in ways) { let last, same = true; for (let i = 0; i < 50; i++) { const now = ways[way]().toString(); same &&= last === undefined || last === now; last = now; } out.push(way, last, same); }
   return out;
 });
+show('callbacks, each many times', () => {
+  const list = Array.from({ length: 20 }, (_, i) => i), seen = {};
+  const count = (name) => function () { (seen[name] ??= new Set()).add(arguments.length); return arguments.length > 9; };
+  const second = (name) => function (a, b) { (seen[name] ??= new Set()).add(arguments.length + ':' + typeof b); return 0; };
+  for (const name of ['map', 'forEach', 'filter', 'some', 'find', 'findIndex', 'findLast', 'findLastIndex', 'reduce', 'reduceRight', 'flatMap', 'sort', 'toSorted']) { list.slice()[name](count(name)); list.slice()[name](second(name + ' of two')); }
+  list.every(function () { (seen.every ??= new Set()).add(arguments.length); return true; });
+  new Map(list.map((n) => [n, n])).forEach(count('Map')); new Set(list).forEach(count('Set'));
+  Array.from(list, count('from')); Array.from({ length: 5 }, count('from a length')); Object.groupBy(list, count('groupBy')); Map.groupBy(list, count('Map.groupBy'));
+  'aaaaaaaa'.replace(/a/g, count('replace')); 'abababab'.replace(/(a)(b)/g, count('replace of groups')); 'aaaa'.replaceAll('a', count('replaceAll'));
+  new Uint8Array(9).map(count('typed map')); new Uint8Array(9).forEach(count('typed forEach')); new Uint8Array(9).reduce(count('typed reduce')); new Uint8Array(9).sort(count('typed sort'));
+  list.values().map(count('iterator map')).toArray(); list.values().forEach(count('iterator forEach')); list.values().reduce(count('iterator reduce'));
+  JSON.parse('[1,2,3]', count('reviver')); JSON.stringify(list, count('replacer'));
+  return Object.entries(seen).map(([name, counts]) => name + ' ' + [...counts]).join('\n');
+});
 show('hoisted calls', () => { function f(a, b) { return a === undefined ? arguments.length : b; } let all = 0; for (let i = 0; i < 100; i++) all += f() + f(undefined, 1) + f(1, 2) + f(1, 2, 3); return all; });
 show('the source', () => (function f(a) { return arguments.length; }).toString());
 show('the place of an error', () => { function f(a) { return arguments.length.a.b; } try { f(1); } catch (error) { return error.message + error.stack.split('\n')[1].replace(/\(.*[\\/]/, '('); } });
