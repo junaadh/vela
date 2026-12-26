@@ -88,6 +88,8 @@ pub(crate) enum Direct {
     DateLocal(u8),
     /// `Date.UTC`.
     DateUtcOf,
+    /// `Date.prototype.set*`, from the field it sets first (see `Heap::time_set`).
+    DateSet { first: u8, local: bool },
     /// Constructors: see `Heap::direct_construct`.
     NewRegExp,
     NewDate,
@@ -471,7 +473,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 299] = [
+const ALL: [Direct; 313] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -757,6 +759,20 @@ const ALL: [Direct; 299] = [
     Direct::FromCharCode,
     Direct::FromCodePoint,
     Direct::GetOwnPropertyDescriptors,
+    Direct::DateSet { first: 2, local: true },
+    Direct::DateSet { first: 2, local: false },
+    Direct::DateSet { first: 1, local: true },
+    Direct::DateSet { first: 1, local: false },
+    Direct::DateSet { first: 0, local: true },
+    Direct::DateSet { first: 0, local: false },
+    Direct::DateSet { first: 3, local: true },
+    Direct::DateSet { first: 3, local: false },
+    Direct::DateSet { first: 4, local: true },
+    Direct::DateSet { first: 4, local: false },
+    Direct::DateSet { first: 5, local: true },
+    Direct::DateSet { first: 5, local: false },
+    Direct::DateSet { first: 6, local: true },
+    Direct::DateSet { first: 6, local: false },
     Direct::GetProxyDetails,
     Direct::GetOwnNonIndexProperties,
     Direct::HasSlot(ARGUMENTS_TAG as u8),
@@ -817,6 +833,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     255 256 257 258 259 260 261
     262 263 264 265 266 267 268 269 270 271 272 273 274 275 276 277 278
     279 280 281 282 283 284 285 286 287 288 289 290 291 292 293 294 295 296 297 298
+    299 300 301 302 303 304 305 306 307 308 309 310 311 312
 );
 
 /// What `codePointAt` gives for `at`, a whole number.
@@ -1043,6 +1060,7 @@ impl Heap {
             },
             Direct::DateUtcOf => number_fields(args).map(|(fields, len)| Val::num(self.time_of(&fields[..len], false))),
             Direct::DateUtc(field) => self.date_value(target).and_then(Val::as_num).map(|t| Val::num(super::date::utc_field(t, field))),
+            Direct::DateSet { first, local } => self.set_date(target, usize::from(first), args, local),
             Direct::ReturnThis => Some(target),
             Direct::TypedLength => self.typed_array(target).map(|(view, _)| Val::num(f64::from(view.length))),
             Direct::TypedByteLength => self.typed_array(target).map(|(view, kind)| Val::num((view.length as usize * kind.size()) as f64)),
@@ -2282,6 +2300,20 @@ impl Heap {
         let date = self.objects.get(date)?;
         let plain = date.shape == self.objects.get(made)?.shape && !date.is_proxy();
         plain.then(|| self.slots.data[date.start as usize])
+    }
+
+    /// A plain `Date`'s setter given numbers, so that nothing of the program's runs.
+    /// `None`: the prelude's, which also takes anything else.
+    fn set_date(&mut self, date: Val, first: usize, args: &[Val], local: bool) -> Option<Val> {
+        let time = self.date_value(date)?.as_num()?;
+        let most = if first < 3 { 3 - first } else { 7 - first };
+        let (args, len) = number_fields(&args[..args.len().min(most)])?;
+        let Some(time) = self.time_set(time, first, &args[..len], local) else {
+            return Some(Val::num(f64::NAN));
+        };
+        let start = self.objects.get(date.as_object()?)?.start;
+        self.slots.data[start as usize] = Val::num(time);
+        Some(Val::num(time))
     }
 
     /// The time of a plain `Date` as a `Number`, when `ToPrimitive(date, "number")` can

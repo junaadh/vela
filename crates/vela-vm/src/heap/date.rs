@@ -311,6 +311,45 @@ impl Heap {
         if field == 8 { ((0.0 - offset) / 60_000.0).trunc() + 0.0 } else { utc_field(time + offset, field) }
     }
 
+    /// What `Date.prototype.set*` (the `UTC` ones with `local` false) makes of time value
+    /// `time` when given `values` for its fields from `first` on (0=FullYear, 1=Month,
+    /// 2=Date, 3=Hours, ..., 6=Milliseconds). `None` for an invalid date, which the setter
+    /// leaves alone (`setFullYear` starts it from +0).
+    pub(super) fn time_set(&mut self, time: f64, first: usize, values: &[f64], local: bool) -> Option<f64> {
+        let time = if time.is_nan() {
+            (first == 0).then_some(0.0)?
+        } else if local {
+            time + self.offset_at(time)
+        } else {
+            time
+        };
+        let t = time as i64;
+        let (days, ms) = (t.div_euclid(MS_PER_DAY as i64), t.rem_euclid(MS_PER_DAY as i64));
+        let (year, month, date) = civil(days);
+        let mut fields = [year, month - 1, date, ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000].map(|field| field as f64);
+        fields[first..first + values.len()].copy_from_slice(values);
+        if !fields.iter().all(|field| field.is_finite()) {
+            return Some(f64::NAN);
+        }
+        let [year, month, date, hour, minute, second, ms] = fields.map(f64::trunc);
+        Some(self.clipped(year, month, date, hour * 3_600_000.0 + minute * 60_000.0 + second * 1000.0 + ms, local))
+    }
+
+    /// MakeDay, MakeDate, UTC with `local`, and TimeClip, of whole fields.
+    fn clipped(&mut self, year: f64, month: f64, date: f64, ms: f64, local: bool) -> f64 {
+        // V8's limits.
+        if year.abs() > 1e6 || month.abs() > 1e7 {
+            return f64::NAN;
+        }
+        let time = (days_to_month(year, month) + date - 1.0) * MS_PER_DAY + ms;
+        if !time.is_finite() {
+            return f64::NAN;
+        }
+        let time = if local { time - self.offset_of_local(time) } else { time };
+        // TimeClip.
+        if time.abs() <= 8.64e15 { time.trunc() + 0.0 } else { f64::NAN }
+    }
+
     /// The time value `new Date(year, month, ...)` has, or with `local` false `Date.UTC`'s.
     pub(super) fn time_of(&mut self, fields: &[f64], local: bool) -> f64 {
         let field = |at: usize, missing: f64| fields.get(at).copied().unwrap_or(missing);
@@ -318,19 +357,9 @@ impl Heap {
         if !all.iter().all(|field| field.is_finite()) {
             return f64::NAN;
         }
-        // V8's limits.
-        if all[0].abs() > 1e6 || all[1].abs() > 1e7 {
-            return f64::NAN;
-        }
         let [year, month, date, hour, minute, second, ms] = all.map(f64::trunc);
         let year = if (0.0..=99.0).contains(&year) { 1900.0 + year } else { year };
-        let time = (days_to_month(year, month) + date - 1.0) * MS_PER_DAY + (hour * 3_600_000.0 + minute * 60_000.0 + second * 1000.0 + ms);
-        if !time.is_finite() {
-            return f64::NAN;
-        }
-        let time = if local { time - self.offset_of_local(time) } else { time };
-        // TimeClip.
-        if time.abs() <= 8.64e15 { time.trunc() + 0.0 } else { f64::NAN }
+        self.clipped(year, month, date, hour * 3_600_000.0 + minute * 60_000.0 + second * 1000.0 + ms, local)
     }
 
     /// `[id, offset, daylight]` of the zone `id` names in any case, or the local one, at UTC
