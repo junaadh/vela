@@ -189,7 +189,21 @@ function resourceUsage(): Record<string, number> {
 
 /** `process.reallyExit`: ends the run with `code`, after nothing else. */
 function velaReallyExit(code: number | string): never {
-  return reallyExit(+code | 0);
+  const status = +code | 0;
+  const { getOptionValue } = require('node:internal/options') as typeof import('node:internal/options');
+  if (getOptionValue('--trace-exit')) traceExit(status);
+  return reallyExit(status);
+}
+
+/** What `--trace-exit` shows (Node's `Environment::Exit`, src/env.cc). */
+function traceExit(code: number): void {
+  const { isMainThread, threadId } = require('node:worker_threads') as typeof import('node:worker_threads');
+  const trace: { stack?: string } = {};
+  Error.captureStackTrace(trace, velaReallyExit);
+  const stack = trace.stack!;
+  const frames = stack.indexOf('\n');
+  process._rawDebug('%s', `(node:${process.pid}${isMainThread ? '' : `, thread:${threadId}`}) WARNING: Exited the environment with code ${code}` +
+    (frames < 0 ? '' : stack.slice(frames)));
 }
 
 export {

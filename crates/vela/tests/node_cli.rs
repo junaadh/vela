@@ -3634,3 +3634,13 @@ fn requests_of_files_are_listed() {
 fn imports_are_published_to_the_channel() {
     file_agrees("module_import_channel.cjs", include_str!("fixtures/module_import_channel.txt"));
 }
+
+/// `--trace-exit` says where `process.exit()` was called from.
+#[test]
+fn trace_exit_shows_where_the_program_left() {
+    let output = vela().args(["--trace-exit", "tests/fixtures/trace_exit.cjs"]).output().unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    let mut lines = said.lines();
+    assert!(lines.next().is_some_and(|line| line.ends_with("WARNING: Exited the environment with code 0")), "{said}");
+    assert!(said.contains("at leave ("), "{said}");
+}
