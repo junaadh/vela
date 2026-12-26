@@ -3767,3 +3767,18 @@ fn post_message_to_thread_is_nodes() {
 fn broadcast_reaches_workers() {
     file_agrees("broadcast_threads.cjs", include_str!("fixtures/broadcast_threads.txt"));
 }
+
+/// `--check` reads TypeScript as TypeScript, which Node does not, and reports what does not parse
+/// as any code that does not compile: the class once, as Node's report has it.
+#[test]
+fn a_broken_typescript_file_fails_the_check_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("broken.ts");
+    std::fs::write(&file, "const a: = 1;\n").unwrap();
+    for errors in ["node", "vela"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_vela")).arg("--check").arg(&file).env("VELA_ERRORS", errors).output().unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{said}");
+        assert_eq!(said.matches("SyntaxError: ").count(), 1, "{said}");
+    }
+}

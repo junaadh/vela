@@ -678,10 +678,8 @@ fn check_syntax(entry_file: Option<PathBuf>, input_type: Option<&str>) -> Result
             (PathBuf::from(name), std::io::read_to_string(std::io::stdin())?)
         }
     };
-    if let Err(error) = vela_front::check_syntax(&path, source) {
-        eprintln!("{}:{}:{}\nSyntaxError: {}", error.source, error.line, error.column, error.message);
-        return Ok(1);
-    }
+    // Reported as any code that does not compile.
+    vela_front::check_syntax(&path, source)?;
     Ok(0)
 }
 
