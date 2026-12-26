@@ -2451,6 +2451,13 @@ fn properties_defined_again_are_nodes() {
     fixture_agrees("define_again", include_str!("fixtures/define_again.txt"));
 }
 
+/// A worker whose loop spends its steps inside `new` still answers. The expected output is
+/// Node's.
+#[test]
+fn workers_spinning_in_new_answer() {
+    fixture_agrees("worker_spins_making", include_str!("fixtures/worker_spins_making.txt"));
+}
+
 /// The expected output is Node's, its bytes too: they are V8's format.
 #[test]
 fn serialized_values_are_v8s_bytes() {

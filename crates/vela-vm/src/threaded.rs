@@ -839,8 +839,11 @@ macro_rules! handler {
                 () => {
                     match $cx.steps.checked_sub(1) {
                         Some(left) => $cx.steps = left,
+                        // What the host was asked is attended to where a jump or a call
+                        // finds no step left, not in the middle of an instruction: with
+                        // the host asking, the next of those does.
                         None => match $cx.vm.refuel(&$cx.host) {
-                            Ok(left) => $cx.steps = left,
+                            Ok(left) => $cx.steps = if $cx.host.asked() { 0 } else { left },
                             Err(error) => fail!(error),
                         },
                     }
