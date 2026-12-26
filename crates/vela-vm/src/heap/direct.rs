@@ -1909,30 +1909,33 @@ impl Heap {
             return self.plain_string_iterable(pool, value, limit);
         }
         // The prototype first: most of what comes here is a program's own iterator.
-        if self.inherits(value, SET_PROTO) {
+        let Some(proto) = self.ordinary_proto(value) else { return Ok(None) };
+        if proto == self.intrinsics[SET_PROTO] {
             if !self.set_iterates_plainly(pool, value)? {
                 return Ok(None);
             }
             return self.plain_collection_iterable(pool, value, SET_STORE, 2, 1, limit);
         }
-        if self.inherits(value, MAP_PROTO) {
+        if proto == self.intrinsics[MAP_PROTO] {
             if !self.map_iterates_plainly(pool, value)? {
                 return Ok(None);
             }
             return self.plain_collection_iterable(pool, value, MAP_STORE, 5, 2, limit);
         }
-        if self.inherits(value, SET_ITERATOR_PROTO) || self.inherits(value, MAP_ITERATOR_PROTO) {
+        if proto == self.intrinsics[SET_ITERATOR_PROTO] || proto == self.intrinsics[MAP_ITERATOR_PROTO] {
             return self.plain_collection_iterator(pool, value, limit);
         }
         Ok(None)
     }
 
+    fn ordinary_proto(&self, value: Val) -> Option<Val> {
+        let rec = self.objects.get(value.as_object()?)?;
+        (!rec.is_proxy()).then(|| Val::object(self.shapes.proto(rec.shape)))
+    }
+
     /// Whether `value` is an object whose prototype is intrinsic `proto`.
     fn inherits(&self, value: Val, proto: usize) -> bool {
-        let (V::Object(index), V::Object(made)) = (value.unpack(), self.intrinsics[proto].unpack()) else {
-            return false;
-        };
-        self.objects.get(index).is_some_and(|rec| !rec.is_proxy() && self.shapes.proto(rec.shape) == made)
+        self.ordinary_proto(value) == Some(self.intrinsics[proto])
     }
 
     /// The items of a `Set` (`kind` 2, `stride` 1) or a `Map` (`kind` 5, `stride` 2)

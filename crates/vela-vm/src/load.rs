@@ -3051,6 +3051,11 @@ impl<'a> FunctionLowering<'a> {
                         }
                         return Ok(());
                     }
+                    // ArrayPush leaves the array, appendElement leaves undefined.
+                    (crate::native::id::APPEND_ELEMENT, [array, value]) if !used => {
+                        self.emit(Insn::ArrayPush { dst, array: r(array), value: r(value) });
+                        return Ok(());
+                    }
                     (crate::native::id::NEW_GENERATOR, [callee]) => {
                         self.emit(Insn::NewGenerator { dst, callee: r(callee) });
                         return Ok(());

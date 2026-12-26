@@ -3527,3 +3527,8 @@ fn async_generator_requests_keep_job_order() {
 fn promise_reactions_keep_their_observable_steps() {
     fixture_agrees("promise_reactions_keep_their_observable_steps", include_str!("fixtures/promise_reactions_keep_their_observable_steps.txt"));
 }
+
+#[test]
+fn iterator_reads_and_closes_in_order() {
+    fixture_agrees("iterator_reads_and_closes_in_order", include_str!("fixtures/iterator_reads_and_closes_in_order.txt"));
+}

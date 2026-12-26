@@ -1,0 +1,6 @@
+normal iterator,next,step0,done,value,step1,done,value,return,closed,1,2,iterator,next,step0,done,value,return,closed,body
+short iterator,next,step0,done,value,step1,done,1,2,iterator,next,step0,done,value,return,closed,body
+throw iterator,next,step0,done,value,step1,Error,iterator,next,step0,done,value,return,closed,body
+getter iterator,next,step0,done,value,step1,done,value,return,Error,iterator,next,step0,done,value,return,body
+bad iterator,next,step0,done,value,step1,done,value,return,closed,TypeError,iterator,next,step0,done,value,return,closed,body
+7 8
