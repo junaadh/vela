@@ -6357,10 +6357,15 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 unit.source.body = added;
                 made?;
                 let kept = apart::Kept::new(*declared, unit, cells, functions);
-                if let (Some(code), Some(first_global)) = (&self.code, self.first_global()) {
-                    code.keep_module(key, &unit.source.text, around, first_global, &kept);
+                match (&self.code, self.first_global(), kept.bytes()) {
+                    (Some(code), Some(first_global), Ok(bytes)) => {
+                        let bytes = lint::repl::cache::Blob::new(bytes);
+                        code.keep_module(key, &unit.source.text, around, first_global, bytes.clone());
+                        // As a later run reads it: its functions wait until they are called.
+                        apart::Kept::read(&bytes).unwrap_or(kept)
+                    }
+                    _ => kept,
                 }
-                kept
             }
         };
         let functions = kept.functions(unit, &unit.source.file_shown());

@@ -70,7 +70,7 @@ pub(crate) struct Blob {
 }
 
 impl Blob {
-    fn new(bytes: Vec<u8>) -> Self {
+    pub(crate) fn new(bytes: Vec<u8>) -> Self {
         let end = bytes.len() as u32;
         Self { of: Arc::new(Bytes::Read(bytes)), start: 0, end }
     }
@@ -367,12 +367,12 @@ impl Cache {
         })
     }
 
-    pub(crate) fn keep_module(&self, key: Key, text: &str, around: u64, first_global: u32, made: &Kept) {
+    /// Keeps `module`, a module's [Kept::bytes].
+    pub(crate) fn keep_module(&self, key: Key, text: &str, around: u64, first_global: u32, module: Blob) {
         if !crate::files::is_file(Path::new(&key.path)) {
             return;
         }
-        let Ok(bytes) = made.bytes() else { return };
-        let entry = Entry { stamp: Stamp::of(text), at: None, around: Some(around), prelude_globals: first_global, module: Blob::new(bytes), late: None };
+        let entry = Entry { stamp: Stamp::of(text), at: None, around: Some(around), prelude_globals: first_global, module, late: None };
         self.insert(key, entry);
     }
 
