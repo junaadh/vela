@@ -2085,6 +2085,7 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%script_function", "scriptFunction"),
     ("%script_vars", "scriptVars"),
     ("%script_let", "scriptLet"),
+    ("%known_template", "knownTemplate"),
     ("%template_object", "templateObjectGlobal"),
     ("%super_set", "superSetGlobal"),
     ("%with_object", "withObject"),
@@ -11568,18 +11569,44 @@ impl<'a> Builder<'a> {
             }
         };
         let site = format!("{}:{}:{}", self.context.source.name, self.context.source.mark, tagged.tpl.span.lo.0.saturating_sub(self.context.source.file.start.0));
-        let mut args = vec![self.value(Op::ConstString(units(&site)), Type::String).reg];
+        // The tag and receiver must survive the cache miss and any suspension
+        // in a substitution. A super receiver may not yet be in the live set.
+        for reg in [callee, this] {
+            if !self.live.iter().any(|&(live, _)| live == reg) {
+                self.live.push((reg, Type::Value));
+            }
+        }
+        let site = self.value(Op::ConstString(units(&site)), Type::String).reg;
+        let lookup = self.read_hidden("%known_template");
+        let strings = self.emit(Op::CallValue { callee: lookup, args: vec![site] });
+        let (make, join) = (self.block(), self.block());
+        let mut pass: Vec<_> = self.live.iter().map(|&(reg, _)| reg).collect();
+        let missing = Target { block: make, args: pass.clone() };
+        pass.push(strings);
+        let found = self.emit(Op::Truthy(strings));
+        self.seal(Terminator::Branch {
+            condition: found,
+            on_true: Target { block: join, args: pass },
+            on_false: missing,
+        });
+        self.open_with(make, self.live.clone());
+        let mut args = vec![site];
         for element in &tagged.tpl.quasis {
             let cooked = match template_text(element) {
-                Some(cooked) => self.value(Op::ConstString(cooked), Type::String).reg,
-                None => self.value(Op::Undefined, Type::Value).reg,
+                Some(cooked) => self.emit(Op::ConstString(cooked)),
+                None => self.emit(Op::Undefined),
             };
             args.push(cooked);
-            let raw = self.value(Op::ConstString(units(&line_feeds(&element.raw))), Type::String).reg;
+            let raw = self.emit(Op::ConstString(units(&line_feeds(&element.raw))));
             args.push(raw);
         }
         let helper = self.read_hidden("%template_object");
-        let strings = self.value(Op::CallValue { callee: helper, args }, Type::Value).reg;
+        let made = self.emit(Op::CallValue { callee: helper, args });
+        let mut pass: Vec<_> = self.live.iter().map(|&(reg, _)| reg).collect();
+        pass.push(made);
+        self.seal(Terminator::Jump(Target { block: join, args: pass }));
+        self.live.push((strings, Type::Value));
+        self.open_with(join, self.live.clone());
         let mut values = vec![strings];
         for expression in &tagged.tpl.exprs {
             values.push(self.expr(expression)?.reg);

@@ -1,0 +1,16 @@
+get
+arg
+obj true true a
+b a\nb 1 -1
+get
+arg
+obj true true a
+b a\nb 2 0
+true
+undefined true true a
+b a\nb 3 -1
+undefined true true undefined \unicode  -1
+patched
+B true true super super 1 -1
+B true true super super 2 4
+true

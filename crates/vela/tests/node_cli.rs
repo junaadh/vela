@@ -3532,3 +3532,8 @@ fn promise_reactions_keep_their_observable_steps() {
 fn iterator_reads_and_closes_in_order() {
     fixture_agrees("iterator_reads_and_closes_in_order", include_str!("fixtures/iterator_reads_and_closes_in_order.txt"));
 }
+
+#[test]
+fn template_sites_keep_identity_and_receiver() {
+    fixture_agrees("template_sites_keep_identity_and_receiver", include_str!("fixtures/template_sites_keep_identity_and_receiver.txt"));
+}

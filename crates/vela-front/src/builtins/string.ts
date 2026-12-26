@@ -435,19 +435,19 @@ function padding(text: string, maxLength: number, fillString: string | undefined
 // invalid escape) with their raw forms as `raw`, both frozen, and the same object every
 // time that call site runs. `parts` are cooked and raw strings in turn.
 let templateObjects: Map<string, readonly (string | undefined)[]> | undefined;
+const knownTemplate = (site: string): readonly (string | undefined)[] | undefined => {
+  if (templateObjects === undefined) return undefined;
+  return __vela_call(mapGet, templateObjects, site);
+};
+
+// Only the first visit passes the parts and builds a rest array.
 function templateObject(site: string, ...parts: (string | undefined)[]): readonly (string | undefined)[] {
-  if (templateObjects === undefined) {
-    templateObjects = new Map();
-  }
-  const known = __vela_call(mapGet, templateObjects, site);
-  if (known !== undefined) {
-    return known;
-  }
+  if (templateObjects === undefined) templateObjects = new Map();
   const cooked: (string | undefined)[] = [];
   const raw: string[] = [];
   for (let i = 0; i < parts.length; i += 2) {
-    cooked.push(parts[i]);
-    raw.push(parts[i + 1] as string);
+    __vela_native("appendElement", cooked, parts[i]);
+    __vela_native("appendElement", raw, parts[i + 1]);
   }
   setIntegrity(raw, true);
   __vela_native("defineProperty", cooked, "raw", raw, 0);
