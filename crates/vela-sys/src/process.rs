@@ -218,7 +218,8 @@ pub fn end_with(pid: i32, files: Vec<String>) -> io::Result<()> {
 
 fn end(files: &[String]) -> ! {
     for file in files {
-        let _ = std::fs::remove_file(file);
+        // One of them may be a directory, with all in it.
+        let _ = std::fs::remove_file(file).or_else(|_| std::fs::remove_dir_all(file));
     }
     exit_now(1)
 }

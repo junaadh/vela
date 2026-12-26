@@ -1,0 +1,13 @@
+Error ERR_WORKER_MESSAGING_SAME_THREAD Cannot sent a message to the same thread
+Error ERR_WORKER_MESSAGING_FAILED Cannot find the destination thread or listener
+ids 1,2
+thread 1 got "hello" from 0, delivered
+thread 2 got "hello" from 0, delivered
+Error ERR_WORKER_MESSAGING_ERRORED The destination thread threw an error while processing the message
+id 3
+Error ERR_WORKER_MESSAGING_FAILED Cannot find the destination thread or listener
+thread 0 got "from a child" from 1, delivered
+thread 2 got "to its own" from 1, delivered
+Error ERR_WORKER_MESSAGING_SAME_THREAD Cannot sent a message to the same thread
+Error ERR_WORKER_MESSAGING_FAILED Cannot find the destination thread or listener
+closed its port and ended 0

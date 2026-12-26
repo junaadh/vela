@@ -24,6 +24,7 @@ import {
   moveMessagePortToContext,
   receiveMessageOnPort,
 } from 'node:internal/worker/io';
+import { postMessageToThread } from 'node:internal/worker/messaging';
 
 // The worker of the module hooks does not show its own to them.
 const internal = told.__VELA_HOOKS_WORKER !== undefined;
@@ -39,6 +40,7 @@ export {
   markAsUntransferable,
   moveMessagePortToContext,
   receiveMessageOnPort,
+  postMessageToThread,
   isMainThread,
   isInternalThread,
   threadId,
@@ -64,6 +66,7 @@ const workerThreadsExports = {
   isMarkedAsUntransferable,
   receiveMessageOnPort,
   resourceLimits,
+  postMessageToThread,
   threadId,
   threadName,
   SHARE_ENV,

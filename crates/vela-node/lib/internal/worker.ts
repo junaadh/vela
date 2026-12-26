@@ -98,6 +98,7 @@ const {
   SymbolFor,
   TypeError,
   Uint8Array,
+  Int32Array,
   DateNow,
 } = primordials;
 
@@ -453,7 +454,9 @@ const givenData = takeGiven(0);
 export const workerData: unknown = givenData === undefined ? null : givenData;
 
 const environmentData = new SafeMap<unknown, unknown>();
-const entries = takeGiven(1) as Array<[unknown, unknown]> | undefined;
+const environment = takeGiven(1) as
+  [entries: Array<[unknown, unknown]>, mainThreadPort: MessagePort | undefined, lastThreadId: Int32Array] | undefined;
+const entries = environment?.[0];
 if (entries !== undefined) {
   for (let i = 0; i < entries.length; i++) {
     environmentData.set(entries[i][0], entries[i][1]);
@@ -483,6 +486,10 @@ let activeParentPort: MessagePort | null = null;
 if (!isMainThread) {
   const files: string[] = [];
   if (told.__VELA_WORKER_LOOP !== undefined) ArrayPrototypePush(files, told.__VELA_WORKER_LOOP);
+  // What the program's threads share is under the first one's directory, which goes with it.
+  if (told.__VELA_SHARED !== undefined && told.__VELA_WORKER_PARENT === told.__VELA_PID) {
+    ArrayPrototypePush(files, told.__VELA_SHARED);
+  }
   endWith(Number(told.__VELA_WORKER_PARENT), files);
   if (told.__VELA_WORKER_LOOP !== undefined) shareLoop(told.__VELA_WORKER_LOOP);
   // Each write reaches the parent as a chunk of its own, as Node's worker stdio does over
@@ -554,12 +561,20 @@ if (!isMainThread) {
       answer(ASK_STATISTICS, Buffer.from(JSONStringify(getHeapStatistics())));
     }
   });
+  const mainThreadPort = environment?.[1];
+  if (mainThreadPort !== undefined) {
+    (require('node:internal/worker/messaging') as typeof import('node:internal/worker/messaging')).setupMainThreadPort(mainThreadPort);
+  }
   writeFrame(asFrame(FRAME_ONLINE, Buffer.alloc(FRAME_HEAD)));
 }
 export const parentPort: MessagePort | null = activeParentPort;
 
 // Vela: each process numbers its own, after itself.
-let nextThreadId = threadId + 1;
+// The last number given to a thread of the program, which all its workers count up: theirs are
+// processes, so it is in memory they share, made with the first.
+let lastThreadId = environment?.[2];
+const { add: AtomicsAdd } = globalThis.Atomics;
+const { SharedArrayBuffer: SharedMemory } = globalThis;
 
 export interface WorkerOptions {
   argv?: unknown[];
@@ -702,7 +717,8 @@ export class Worker extends EventEmitter {
       const { value, moved } = detach(opts.workerData, opts.transferList);
       data = serializeMessage(value, noHead, moved, this.#links);
     }
-    this.threadId = nextThreadId++;
+    lastThreadId ??= new Int32Array(new SharedMemory(4));
+    this.threadId = AtomicsAdd(lastThreadId, 0, 1) + 1;
 
     childEnv.__VELA_CHANNEL_FD = '3';
     // As Node: a worker given an environment or options reads its own `NODE_OPTIONS`.
@@ -725,12 +741,15 @@ export class Worker extends EventEmitter {
     childEnv.__VELA_WORKER_NAME = name;
     childEnv.__VELA_SHARED = directory();
     childEnv.__VELA_TIME_ORIGIN = String(performance.timeOrigin);
-    let givenEnvironment: Buffer | undefined;
-    if (environmentData.size > 0) {
-      const entries: Array<[unknown, unknown]> = [];
-      environmentData.forEach((value, key) => entries.push([key, value]));
-      givenEnvironment = serializeMessage(entries, noHead);
-    }
+    const entries: Array<[unknown, unknown]> = [];
+    environmentData.forEach((value, key) => entries.push([key, value]));
+    // Its port to the main thread, for `postMessageToThread`. The worker of the module hooks
+    // and a web worker have none, as neither has `process` for a program to send to.
+    const mainThreadPort = this.#received === undefined && web === undefined ?
+      (require('node:internal/worker/messaging') as typeof import('node:internal/worker/messaging')).createMainThreadPort(this.threadId) :
+      undefined;
+    const givenEnvironment = serializeMessage(
+      [entries, mainThreadPort, lastThreadId], noHead, mainThreadPort === undefined ? undefined : [mainThreadPort], this.#links);
 
     const loopFile = pathModule.join(tmpdir(), `vela-worker-loop-${pid()}-${this.threadId}-${DateNow()}`);
     this.#loop = watchLoop(loopFile);
@@ -903,6 +922,9 @@ export class Worker extends EventEmitter {
   #ended(code: number, errText = ''): void {
     // One that never came online and did not say why: only its report tells.
     const compiled = this.#online;
+    if (this.#received === undefined && this.publicPort === undefined) {
+      (require('node:internal/worker/messaging') as typeof import('node:internal/worker/messaging')).destroyMainThreadPort(this.threadId);
+    }
     this.#exited = true;
     this.#online = false;
     this.threadId = -1;

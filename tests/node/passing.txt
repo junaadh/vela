@@ -4128,6 +4128,9 @@ test/parallel/test-worker-message-port-transfer-terminate.js
 test/parallel/test-worker-message-port.js
 test/parallel/test-worker-message-transfer-port-mark-as-untransferable.js
 test/parallel/test-worker-messageerror-listener-cleanup.js
+test/parallel/test-worker-messaging-errors-handler.js
+test/parallel/test-worker-messaging-errors-invalid.js
+test/parallel/test-worker-messaging-errors-timeout.js
 test/parallel/test-worker-mjs-workerdata.js
 test/parallel/test-worker-nested-on-process-exit.js
 test/parallel/test-worker-nested-uncaught.js

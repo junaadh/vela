@@ -3750,3 +3750,9 @@ fn sea_is_not_one_here() {
 fn check_syntax_is_nodes() {
     file_agrees("check_syntax.cjs", include_str!("fixtures/check_syntax.txt"));
 }
+
+/// `postMessageToThread`, between the main thread and workers of workers. The expected output is Node's.
+#[test]
+fn post_message_to_thread_is_nodes() {
+    file_agrees("post_to_thread.cjs", include_str!("fixtures/post_to_thread.txt"));
+}
