@@ -8789,6 +8789,12 @@ impl Heap {
         format!("[object {builtin}]")
     }
 
+    /// What the own data property `atom` of `object` holds.
+    fn data_slot(&self, object: &ObjectRec, atom: u32) -> Option<Val> {
+        let (slot, flags) = self.shapes.peek(object.shape, atom)?;
+        (flags & shape::ACCESSOR == 0).then(|| self.slots.data[(object.start + slot) as usize])
+    }
+
     /// Lightweight receiver type key (no allocation, no user code). Returns `Ok(key)` when
     /// cacheable, or `Err(tag_val)` for a heap `Symbol.toStringTag` without an interned atom.
     pub(crate) fn receiver_type_key(
@@ -8796,6 +8802,7 @@ impl Heap {
         pool: Pool<'_>,
         receiver: Val,
         mut has_fn_name: impl FnMut(u32) -> bool,
+        extends: impl Fn(u32) -> bool,
     ) -> Result<ReceiverTypeKey, Val> {
         const CONSTRUCTOR_U16: &[u16] = &[
             b'c' as u16, b'o' as u16, b'n' as u16, b's' as u16, b't' as u16, b'r' as u16,
@@ -8822,29 +8829,47 @@ impl Heap {
             V::Symbol(id) => self.symbols.get(id as usize).map(|&(_, atom)| atom),
             _ => None,
         };
-        // What made an object names it before its tag does, as in V8: the constructor its own
-        // prototype has. Not `Object`.
+        // Whether the constructor `proto` has of its own is a class that extends another.
+        let derived = |proto: u32| {
+            let rec = self.objects.get(proto)?;
+            let class = self.data_slot(rec, ctor_atom?)?.as_object()?;
+            let class = self.objects.get(class)?;
+            Some(Val::object(self.shapes.proto(class.shape)) != self.intrinsics[FUNCTION_PROTO])
+        };
+        // As V8 has it, `new F` names what it made `F`, whatever its prototype became since. Not
+        // what a class that extends another made, nor by `Object`.
         if let V::Object(index) = receiver.unpack()
             && let Some(rec) = self.objects.get(index)
-            && let proto = self.shapes.proto(rec.shape)
-            && self.intrinsics[OBJECT_PROTO] != Val::object(proto)
-            && let Some(rec) = self.objects.get(proto)
-            && let Some(ctor_atom) = ctor_atom
-            && let Some((slot, flags)) = self.shapes.peek(rec.shape, ctor_atom)
-            && flags & shape::ACCESSOR == 0
-            && let made_by = self.slots.data[(rec.start + slot) as usize]
-            && let Some(key) = called(made_by)
         {
-            // V8 asks a class that extends another for the name in its code.
-            let extends = made_by.as_object().and_then(|class| self.objects.get(class)).is_some_and(|class| {
-                Val::object(self.shapes.proto(class.shape)) != self.intrinsics[FUNCTION_PROTO]
-            });
-            return match self.given_name(pool, made_by) {
-                Some(name) if !extends && !empty(name) => Err(name),
-                _ => Ok(key),
+            let proto = self.shapes.proto(rec.shape);
+            // The constructor its prototype has of its own.
+            let inherited = self.objects.get(proto).and_then(|proto| self.data_slot(proto, ctor_atom?));
+            let built_in = |function: Val| {
+                let meta = self.ctor_func(function).and_then(|func| self.fn_meta(pool, func));
+                meta.is_some_and(|meta| meta.source.is_none())
             };
+            // Some of the built-ins make their objects themselves: those keep theirs as well.
+            let made = match rec.made_func {
+                NO_MADE_FUNC => inherited.filter(|&function| self.intrinsics[OBJECT_PROTO] != Val::object(proto) && built_in(function)),
+                made if extends(made) || self.fn_meta(pool, made).is_some_and(|meta| meta.name.units(pool.units).iter().copied().eq("Object".encode_utf16())) => None,
+                made => Some(inherited.filter(|&function| self.ctor_func(function) == Some(made)).unwrap_or_else(|| Val::function(made))),
+            };
+            if let Some(function) = made
+                && let Some(key) = called(function)
+            {
+                // By its `name`, where that is no longer the one of its code.
+                return match self.given_name(pool, function) {
+                    Some(name) if !empty(name) => Err(name),
+                    _ => Ok(key),
+                };
+            }
         }
-        if let Some(found) = self.walk_receiver_protos(receiver, |_, rec| {
+        if receiver.is_array() && self.walk_receiver_protos(receiver, |at, _| derived(at)) != Some(true) {
+            return Ok(ReceiverTypeKey::Array);
+        }
+        // Else the tag or the constructor nearest the object, but not a constructor of its own.
+        let own = receiver.as_object();
+        if let Some(found) = self.walk_receiver_protos(receiver, |at, rec| {
             if let Some(tag_atom) = tag_atom
                 && let Some((slot, flags)) = self.shapes.peek(rec.shape, tag_atom)
                 && flags & shape::ACCESSOR == 0
@@ -8873,6 +8898,7 @@ impl Heap {
                 }
             }
             if let Some(ctor_atom) = ctor_atom
+                && own != Some(at)
                 && let Some((slot, flags)) = self.shapes.peek(rec.shape, ctor_atom)
                 && flags & shape::ACCESSOR == 0
             {

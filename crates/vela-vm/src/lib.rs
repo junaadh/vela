@@ -8218,6 +8218,16 @@ impl Vm {
         Some((program, *regs.get(caller.base as usize + slot as usize)?))
     }
 
+    /// Whether global function `func` is the constructor of a class that extends another.
+    fn is_derived(&self, current: &Program, func: u32) -> bool {
+        let func = self.late.home(func);
+        let found = match current.is_local_func(func) {
+            Some(local) => Some((current, local)),
+            None => self.resolve_foreign(current, func).ok(),
+        };
+        found.and_then(|(program, local)| program.funcs.get(local as usize)).is_some_and(|info| info.get().parent_cell().is_some())
+    }
+
     /// Trace name of global function `func` (own name or inferred display, without `"new "`).
     fn trace_fn_name_by_func(&self, current: &Program, func: u32) -> Option<String> {
         if let Some(meta) = self.heap.fn_meta(current.pool(), func)
@@ -8534,10 +8544,15 @@ impl Vm {
         // By the name its function has now, which another of the same code may not have.
         let generator = generator.and_then(|task| self.generator_name(program, task));
         let type_key = || {
-            self.heap.receiver_type_key(pool, recv, |func| {
-                self.heap.fn_meta(pool, func).is_some_and(|meta| !meta.name.units(pool.units).is_empty())
-                    || self.trace_fn_name_by_func(program, func).is_some()
-            })
+            self.heap.receiver_type_key(
+                pool,
+                recv,
+                |func| {
+                    self.heap.fn_meta(pool, func).is_some_and(|meta| !meta.name.units(pool.units).is_empty())
+                        || self.trace_fn_name_by_func(program, func).is_some()
+                },
+                |func| self.is_derived(program, func),
+            )
         };
         let (type_name, method_key) = match generator.map_or_else(|| Err(type_key()), Ok) {
             Ok(name) => (name, None),

@@ -3906,3 +3906,8 @@ fn expose_gc_set_by_the_program_gives_new_contexts_gc() {
 fn stack_read_inside_prepare_stack_trace_is_the_plain_text() {
     fixture_agrees("stack_nested", include_str!("fixtures/stack_nested.txt"));
 }
+
+#[test]
+fn stack_traces_name_receivers_by_what_made_them() {
+    fixture_agrees("stack_receiver_makers", include_str!("fixtures/stack_receiver_makers.txt"));
+}

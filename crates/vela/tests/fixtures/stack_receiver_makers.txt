@@ -1,0 +1,54 @@
+at F.m
+at B.m
+at B.m
+at Object.m
+at A.m
+at A.m at Array.m at Map.m at Array.m at Set.m
+at Object.m
+at F.m
+at F2.m
+at G.m
+at G.m
+at L.m at L.m
+at M.m
+at C.m at C.m
+at Object.m
+at Object.m at Array.m
+A.prototype at Object.m
+B.prototype at A.m
+F.prototype at Object.m
+create({constructor:A}) at A.m
+create(A.prototype) own ctor F at A.m
+literal tag at Tag.m
+create(proto tag) at Tag.m
+literal proto ctor at A.m
+null proto own ctor at Object.m
+F tag at F.m
+B tag at Tag.m
+create(F.prototype) at Object.m
+setProto({}, F.prototype) at Object.m
+function own ctor at q.m
+array own ctor tag at Array.m
+math at Math.m
+json at JSON.m
+new Object at Object.m
+new Object tag at Tag.m
+map tag at Map.m
+promise at Promise.m
+error at Error.m
+F at F.m
+F own ctor at F.m
+F then setProto A at F.m
+F then setProto {} at F.m
+F own ctor setProto {} at F.m
+B at B.m
+B own ctor at B.m
+B setProto {} at Object.m
+B setProto F at Object.m
+B own ctor setProto {} at Object.m
+literal own ctor at Object.m
+literal ctor at Object.m
+create(F inst) at Object.m
+F dictionary at F.m
+array own ctor at Array.m
+map own ctor at Map.m
