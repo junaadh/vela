@@ -3682,6 +3682,8 @@ test/parallel/test-util-throttle.js
 test/parallel/test-util-types-exists.js
 test/parallel/test-util-types.js
 test/parallel/test-util.js
+test/parallel/test-uv-errmap.js
+test/parallel/test-uv-errno.js
 test/parallel/test-uv-unmapped-exception.js
 test/parallel/test-v8-collect-gc-profile-exit-before-stop.js
 test/parallel/test-v8-collect-gc-profile-in-worker.js

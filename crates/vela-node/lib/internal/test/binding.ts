@@ -45,7 +45,7 @@ let uv: object | undefined;
 function uvBinding(): object {
   if (uv !== undefined) return uv;
   const list = errorList();
-  const constants: Record<string, number | (() => Map<number, [string, string]>)> = ObjectCreate(null);
+  const constants: Record<string, number | (() => Map<number, [string, string]>) | ((err: number) => string)> = ObjectCreate(null);
   const pairs: Array<[number, [string, string]]> = [];
   for (let i = 0; i < list.length; i++) {
     const entry = list[i];
@@ -57,6 +57,9 @@ function uvBinding(): object {
   }
   const map = new Map(pairs);
   constants.getErrorMap = (): Map<number, [string, string]> => new Map(map);
+  const entryOf = (err: number, at: 0 | 1): string => map.get(err)?.[at] ?? `Unknown system error ${err}`;
+  constants.errname = (err: number): string => entryOf(err, 0);
+  constants.getErrorMessage = (err: number): string => entryOf(err, 1);
   uv = constants;
   return uv;
 }
