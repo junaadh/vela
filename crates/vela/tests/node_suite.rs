@@ -25,6 +25,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+/// Those that wait for something to coincide, with the time they give it themselves.
+const PATIENT: &[(&str, Duration)] = &[("test-fs-read-stream-pos.js", Duration::from_secs(95))];
 const MARK: &str = "// vela: patched by crates/vela/tests/node_suite.rs, 4\n";
 /// How [MARK] starts in every version of the patch.
 const ANY_MARK: &str = "// vela: patched by crates/vela/tests/node_suite.rs";
@@ -226,11 +228,12 @@ fn run_one(vela: &Path, suite: &Path, test: &str, scratch: &Path, worker_id: usi
     let mut child = cmd.spawn().expect("vela runs");
     let pid = child.id();
     let start = Instant::now();
+    let limit = PATIENT.iter().find(|(name, _)| test.ends_with(name)).map_or(TIMEOUT, |&(_, limit)| limit);
     let status = loop {
         if let Some(status) = child.try_wait().expect("waiting on vela") {
             break Some(status);
         }
-        if start.elapsed() > TIMEOUT {
+        if start.elapsed() > limit {
             kill_group(pid);
             let _ = child.kill();
             let _ = child.wait();
