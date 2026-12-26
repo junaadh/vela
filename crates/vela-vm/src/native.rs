@@ -236,6 +236,9 @@ natives! {
     PROMISE_HANDLED = "promiseHandled",
     PROMISE_RESULT = "promiseResult",
     PROMISE_MARK_HANDLED = "promiseMarkHandled",
+    PROMISE_TRACK = "promiseTrack",
+    PROMISE_TRACKED = "promiseTracked",
+    PROMISE_TELL = "promiseTell",
     PERFORM_THEN = "performThen",
     PROMISE_FULFILL = "promiseFulfill",
     PROMISE_REJECT = "promiseReject",
@@ -700,6 +703,12 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             Some(Err(_)) => 2.0,
         })),
         id::PROMISE_HANDLED => Ok(Val::bool(heap.promise_handled(arg(0)))),
+        id::PROMISE_TRACK => {
+            heap.promise_track(arg(0));
+            Ok(Val::UNDEFINED)
+        }
+        id::PROMISE_TRACKED => Ok(Val::bool(heap.promise_tracked(arg(0)))),
+        id::PROMISE_TELL => Ok(Val::bool(heap.promise_tell(arg(0)))),
         id::PROMISE_MARK_HANDLED => {
             heap.mark_handled(arg(0));
             Ok(Val::UNDEFINED)

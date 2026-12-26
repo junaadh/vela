@@ -128,7 +128,14 @@ pub(crate) struct PromiseRec {
     rest: Vec<Reaction>,
     /// A combination's (`Heap::combine`): the elements it waits for, 0 once resolved.
     remaining: u32,
+    /// Promise hooks: [`TRACKED`] and [`TOLD`].
+    hooks: u8,
 }
+
+/// The `init` hook saw the promise, so `resolve` is told when the VM settles it.
+const TRACKED: u8 = 1;
+/// The `resolve` hook was told.
+const TOLD: u8 = 2;
 
 impl PromiseRec {
     fn pending() -> PromiseRec {
@@ -139,6 +146,7 @@ impl PromiseRec {
             first: None,
             rest: Vec::new(),
             remaining: 0,
+            hooks: 0,
         }
     }
 }
@@ -764,6 +772,31 @@ impl Heap {
         if let Some(index) = self.promise_index(value) {
             self.promises.items[index as usize].handled = true;
         }
+    }
+
+    /// `promiseTrack(promise)`: the `init` hook saw it.
+    pub(crate) fn promise_track(&mut self, value: Val) {
+        if let Some(index) = self.promise_index(value) {
+            self.promises.items[index as usize].hooks |= TRACKED;
+        }
+    }
+
+    pub(crate) fn promise_tracked(&self, value: Val) -> bool {
+        self.promise_index(value)
+            .is_some_and(|index| self.promises.items[index as usize].hooks & TRACKED != 0)
+    }
+
+    /// Whether the `resolve` hook is to be told of `value` now: it has settled and was not yet.
+    pub(crate) fn promise_tell(&mut self, value: Val) -> bool {
+        let Some(index) = self.promise_index(value) else {
+            return false;
+        };
+        let record = &mut self.promises.items[index as usize];
+        let tell = record.state != PENDING && record.hooks & TOLD == 0;
+        if tell {
+            record.hooks |= TOLD;
+        }
+        tell
     }
 
     /// Whether a reaction or `markPromiseAsHandled` has taken promise `value`.

@@ -161,6 +161,8 @@ declare function __vela_native(name: "promiseState", promise: unknown): number;
 declare function __vela_native(name: "promiseHandled", promise: unknown): boolean;
 declare function __vela_native(name: "promiseResult", promise: unknown): unknown;
 declare function __vela_native(name: "promiseMarkHandled", promise: unknown): void;
+declare function __vela_native(name: "promiseTrack", promise: unknown): void;
+declare function __vela_native(name: "promiseTracked" | "promiseTell", promise: unknown): boolean;
 declare function __vela_native(name: "performThen", promise: unknown, onFulfilled: unknown, onRejected: unknown, derived: unknown, resolve: unknown, reject: unknown): void;
 declare function __vela_native(name: "promiseFulfill", promise: unknown, value: unknown): void;
 declare function __vela_native(name: "promiseReject", promise: unknown, reason: unknown): void;

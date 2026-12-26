@@ -2501,6 +2501,11 @@ fn collection_copy_guards_are_nodes() {
     fixture_agrees("collection_copy_guards", include_str!("fixtures/collection_copy_guards.txt"));
 }
 
+#[test]
+fn promise_hook_dispatch_is_nodes() {
+    fixture_agrees("promise_hook_dispatch", include_str!("fixtures/promise_hook_dispatch.txt"));
+}
+
 /// The expected output is Node's, its bytes too: they are V8's format.
 #[test]
 fn serialized_values_are_v8s_bytes() {

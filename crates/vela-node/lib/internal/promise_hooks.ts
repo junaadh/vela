@@ -30,6 +30,16 @@ const hooks: {
 };
 
 function initAll(promise: object, parent?: object): void {
+  // One hook is the usual case: every promise comes here, so it gets no copy of the list.
+  if (hooks.init.length === 1) {
+    const init = hooks.init[0];
+    try {
+      init(promise, parent);
+    } catch (err) {
+      triggerUncaughtException(err, false);
+    }
+    return;
+  }
   const hookSet = ArrayPrototypeSlice(hooks.init);
   const exceptions: unknown[] = [];
 
@@ -51,6 +61,15 @@ function initAll(promise: object, parent?: object): void {
 
 function makeRunHook(list: PromiseHook[]): (promise: object) => void {
   return (promise: object): void => {
+    if (list.length === 1) {
+      const only = list[0];
+      try {
+        only(promise);
+      } catch (err) {
+        triggerUncaughtException(err, false);
+      }
+      return;
+    }
     const hookSet = ArrayPrototypeSlice(list);
     const exceptions: unknown[] = [];
 

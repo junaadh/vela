@@ -184,25 +184,21 @@ function promiseHooksOn(): boolean {
     || promiseAsyncHooks.after !== undefined;
 }
 
-// Promises `init` saw: the ones `resolve` is told of.
-const trackedPromises: WeakSet<object> = new WeakSet();
-const resolvedPromises: WeakSet<object> = new WeakSet();
 const asyncEnterStack: object[] = [];
 
 function notePromiseInit(promise: object, parent?: object): void {
   const hook = promiseAsyncHooks.init;
   if (hook !== undefined) {
     hook(promise, parent);
-    __vela_call(weakSetAdd, trackedPromises, promise);
+    // `resolve` is told of those `init` saw, also when the VM settles them.
+    __vela_native("promiseTrack", promise);
   }
 }
 
 function notePromiseResolve(promise: unknown): void {
   const hook = promiseAsyncHooks.resolve;
-  if (hook === undefined || !isObject(promise) || __vela_call(weakSetHas, resolvedPromises, promise)) return;
-  if (__vela_native("promiseState", promise) === 0) return;
-  __vela_call(weakSetAdd, resolvedPromises, promise);
-  hook(promise);
+  if (hook === undefined || !__vela_native("promiseTell", promise)) return;
+  hook(promise as object);
 }
 
 // Tells the `resolve` hook of the promises that settled since, in the order they did.
@@ -211,7 +207,7 @@ function flushPromiseResolves(): void {
   for (;;) {
     const promise = __vela_native("takeSettled");
     if (promise === undefined) return;
-    if (__vela_call(weakSetHas, trackedPromises, promise)) notePromiseResolve(promise);
+    if (__vela_native("promiseTracked", promise)) notePromiseResolve(promise);
   }
 }
 
@@ -242,6 +238,27 @@ function wrapPromiseHandler(promise: object, handler: unknown, rejected: boolean
       // Read after the callback: the callback may remove the hook.
       const after = promiseAsyncHooks.after;
       if (after !== undefined) after(promise);
+    }
+  };
+}
+
+// The two reactions of an `await` under promise hooks: what `wrapPromiseHandler` gives a
+// handler that only settles `target`, as one function.
+function awaitHandler(reaction: object, target: object, rejected: boolean): unknown {
+  const hooked = promiseAsyncHooks.before !== undefined || promiseAsyncHooks.after !== undefined;
+  return function promiseHookHandler(value: unknown): unknown {
+    if (hooked) {
+      const before = promiseAsyncHooks.before;
+      if (before !== undefined) before(reaction);
+    }
+    try {
+      if (rejected) rejectPromise(target, value);
+      else resolvePromise(target, value);
+      return value;
+    } finally {
+      // Read after the callback: the callback may remove the hook.
+      const after = hooked ? promiseAsyncHooks.after : undefined;
+      if (after !== undefined) after(reaction);
     }
   };
 }
@@ -430,14 +447,8 @@ const asyncAwait = (owner: object, value: unknown): void => {
     const awaited = promiseResolve(Promise, value);
     // Node's await reaction is its own promise, triggered by the awaited one.
     const reaction = newPromise(isObject(awaited) ? awaited : undefined);
-    const fulfill = wrapPromiseHandler(reaction, (settled: unknown): unknown => {
-      resolvePromise(reaction, settled);
-      return settled;
-    }, false);
-    const reject = wrapPromiseHandler(reaction, (reason: unknown): unknown => {
-      rejectPromise(reaction, reason);
-      return reason;
-    }, true);
+    const fulfill = awaitHandler(reaction, reaction, false);
+    const reject = awaitHandler(reaction, reaction, true);
     __vela_native("performThen", awaited, fulfill, reject, reaction, undefined, undefined);
     // `awaitPromise` resumes the async function and marks `reaction` handled.
     __vela_native("awaitPromise", owner, reaction);
@@ -455,14 +466,8 @@ const asyncResolve = (promise: object, value: unknown): void => {
   if (promiseHooksOn()) {
     const awaited = promiseResolve(Promise, value);
     const reaction = newPromise(isObject(awaited) ? awaited : undefined);
-    const fulfill = wrapPromiseHandler(reaction, (settled: unknown): unknown => {
-      resolvePromise(promise, settled);
-      return settled;
-    }, false);
-    const reject = wrapPromiseHandler(reaction, (reason: unknown): unknown => {
-      rejectPromise(promise, reason);
-      return reason;
-    }, true);
+    const fulfill = awaitHandler(reaction, promise, false);
+    const reject = awaitHandler(reaction, promise, true);
     if (isObject(awaited)) {
       __vela_native("performThen", awaited, fulfill, reject, reaction, undefined, undefined);
       // The async function's promise takes the rejection; the reaction is only the await.

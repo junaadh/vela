@@ -181,26 +181,25 @@ function hidePromises(hidden: boolean): void {
   promisesHidden = hidden;
 }
 
-const promiseIds: WeakMap<object, number> = new SafeWeakMap();
-const promiseTriggers: WeakMap<object, number> = new SafeWeakMap();
+// What a promise the hooks were told of runs as: made once, pushed at each of its reactions.
+const promiseRecords: WeakMap<object, Running> = new SafeWeakMap();
 
 function onPromiseInit(promise: object, parent?: object): void {
-  if (promisesHidden || promiseIds.has(promise)) return;
+  if (promisesHidden || promiseRecords.has(promise)) return;
   const id = nextAsyncId++;
-  let triggerId = executionAsyncId();
+  let triggerId = running[depth].asyncId;
   if (parent !== undefined) {
-    const parentId = promiseIds.get(parent);
-    if (parentId !== undefined) triggerId = parentId;
+    const made = promiseRecords.get(parent);
+    if (made !== undefined) triggerId = made.asyncId;
   }
-  promiseIds.set(promise, id);
-  promiseTriggers.set(promise, triggerId);
+  promiseRecords.set(promise, { asyncId: id, triggerId, resource: promise });
   emitInit(id, 'PROMISE', triggerId, promise);
   if (destroyHooksExist()) registerDestroyHook(promise, { asyncId: id, destroyed: false });
 }
 
 function onPromiseResolve(promise: object): void {
-  const id = promiseIds.get(promise);
-  if (id !== undefined) emitPromiseResolve(id);
+  const made = promiseRecords.get(promise);
+  if (made !== undefined) emitPromiseResolve(made.asyncId);
 }
 
 function onResourceInit(resource: object, type: string): number {
@@ -219,16 +218,16 @@ function onResourceDestroy(asyncId: number): void {
 let alsActive = false;
 
 function onPromiseBefore(promise: object): void {
-  const id = promiseIds.get(promise);
-  if (id === undefined) return;
-  pushAsyncContext({ asyncId: id, triggerId: promiseTriggers.get(promise) ?? id, resource: promise });
-  emitBefore(id);
+  const made = promiseRecords.get(promise);
+  if (made === undefined) return;
+  pushAsyncContext(made);
+  emitBefore(made.asyncId);
 }
 
 function onPromiseAfter(promise: object): void {
-  const id = promiseIds.get(promise);
-  if (id === undefined) return;
-  emitAfter(id);
+  const made = promiseRecords.get(promise);
+  if (made === undefined) return;
+  emitAfter(made.asyncId);
   popAsyncContext();
 }
 
