@@ -1606,6 +1606,7 @@ fn import_commonjs_runtime(unit: &mut Unit) {
         ("%cjs_rt_load", "load"),
         ("%cjs_rt_load_module", "loadModule"),
         ("%cjs_rt_not_found", "notFound"),
+        ("%cjs_rt_cache", "cache"),
         ("%cjs_rt_module_error", "requireModuleError"),
         ("%cjs_rt_async_module", "requireAsyncModule"),
         ("%cjs_rt_cycle", "requireCycle"),
@@ -5079,7 +5080,17 @@ impl Compiler<'_> {
                 ),
             };
             let quoted = modules::quote(specifier);
-            dispatch.push_str(&format!("  if (specifier === {quoted}) return {value};\n"));
+            // What a program puts in `require.cache` under a built-in's name stands for it, but not
+            // for the `node:` spelling (`loadFile` of the loader).
+            let stands = !specifier.starts_with("node:")
+                && matches!(self.units[index].resolved.get(specifier), Some(Dependency::Module(dependency)) if self.units[*dependency].is_public_builtin());
+            if stands {
+                dispatch.push_str(&format!(
+                    "  if (specifier === {quoted}) {{ const stand = $$vela_cjs_rt_cache[{quoted}]; return stand === undefined ? {value} : stand.exports; }}\n"
+                ));
+            } else {
+                dispatch.push_str(&format!("  if (specifier === {quoted}) return {value};\n"));
+            }
             resolve.push_str(&format!("  if (specifier === {quoted}) return {resolved};\n"));
         }
         (dispatch, resolve, bindings)

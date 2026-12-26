@@ -3789,3 +3789,10 @@ fn a_broken_typescript_file_fails_the_check_once() {
 fn a_replaced_module_wrapper_is_used() {
     fixture_agrees("module_wrapper", include_str!("fixtures/module_wrapper.txt"));
 }
+
+/// What `require.cache` has under a built-in's name stands for a literal `require` of it too.
+/// The expected output is Node's.
+#[test]
+fn require_cache_stands_for_a_literal_require() {
+    fixture_agrees("require_cache_literal", include_str!("fixtures/require_cache_literal.txt"));
+}

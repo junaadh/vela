@@ -2977,6 +2977,7 @@ test/parallel/test-require-invalid-main-no-exports.js
 test/parallel/test-require-invalid-package.js
 test/parallel/test-require-json.js
 test/parallel/test-require-mjs.js
+test/parallel/test-require-node-prefix.js
 test/parallel/test-require-nul.js
 test/parallel/test-require-package-map.js
 test/parallel/test-require-process.js
