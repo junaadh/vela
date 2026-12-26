@@ -483,6 +483,10 @@ fn within(frames: &[StackFrame]) -> String {
 /// Node's own report: the line that threw, a caret under the spot, and `text`, which has
 /// the rest (see `reportWhole` in the bootstrap).
 fn as_node(text: &str, thrown: Option<&StackFrame>, source: &dyn Fn(&str) -> Option<String>) -> String {
+    // An error whose stack shows where it is, as one that did not compile (`reportWhole`).
+    if let Some(decorated) = text.strip_prefix('\0') {
+        return decorated.to_owned();
+    }
     let mut out = String::new();
     // Nothing separates a value that is no error from the caret; a blank line is first.
     if !text.starts_with('\n') {

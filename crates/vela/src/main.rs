@@ -129,16 +129,16 @@ struct Direct {
     #[arg(short = 'v')]
     node_version: bool,
     /// Evaluate JavaScript.
-    #[arg(short = 'e', long, allow_hyphen_values = true, conflicts_with_all = ["check", "print"])]
+    #[arg(short = 'e', long, allow_hyphen_values = true, conflicts_with = "print")]
     #[cfg_attr(feature = "node", arg(conflicts_with_all = ["watch", "watch_path"]))]
     eval: Option<String>,
     /// Evaluate JavaScript and print the result.
-    #[arg(long, allow_hyphen_values = true, conflicts_with = "check")]
+    #[arg(long, allow_hyphen_values = true)]
     #[cfg_attr(feature = "node", arg(conflicts_with_all = ["watch", "watch_path"]))]
     print: Option<String>,
     /// Print the result of the code: that of -e, or what follows.
     // Its code comes as that of `-e` (node_args::with_print).
-    #[arg(short = 'p', conflicts_with_all = ["check", "print"])]
+    #[arg(short = 'p', conflicts_with = "print")]
     #[cfg_attr(feature = "node", arg(conflicts_with_all = ["watch", "watch_path"]))]
     print_result: bool,
     /// Select the module format for evaluated code or stdin.
@@ -678,6 +678,10 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         return Ok(9);
     }
     let print_eval = direct.print_result || direct.print.is_some();
+    if direct.runtime.check && (print_eval || direct.eval.is_some()) {
+        eprintln!("{}: either --check or --eval can be used, not both", std::env::args().next().unwrap_or_default());
+        return Ok(9);
+    }
     // Node's checks of `--test` and `--bench` (EnvironmentOptions::CheckOptions).
     #[cfg(feature = "node")]
     let (bench, watches) = (direct.bench, direct.runtime.watch.enabled());
@@ -737,12 +741,20 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     }
     // A `Worker` with `eval` or a `data:` URL has code, not a file.
     let worker_code = worker_code();
-    let mut entry_file = if eval_code.is_none() && !runner && worker_code.is_none() {
+    // Vela's library checks the syntax, as Node's does: the file stays in `process.argv`.
+    // A TypeScript one is parsed here, as TypeScript: Node's check reads it as JavaScript.
+    let typescript = input_type.as_deref().is_some_and(|kind| kind.ends_with("typescript"))
+        || script_args.as_slice().first().is_some_and(|file| {
+            let ext = std::path::Path::new(file).extension().and_then(|ext| ext.to_str());
+            matches!(ext, Some("ts" | "mts" | "cts" | "tsx"))
+        });
+    let check = cfg!(feature = "node") && direct.runtime.check && !in_worker() && !typescript;
+    let mut entry_file = if eval_code.is_none() && !runner && !check && worker_code.is_none() {
         script_args.next().map(PathBuf::from)
     } else {
         None
     };
-    if direct.runtime.check {
+    if direct.runtime.check && !check {
         return check_syntax(entry_file.filter(|file| !file.as_os_str().is_empty()), input_type.as_deref());
     }
     let worker_module = worker_code.as_ref().is_some_and(|&(_, module)| module);
@@ -769,6 +781,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     let dash = stand_in.as_ref().is_some_and(|file| !file.as_os_str().is_empty());
     let from_stdin = eval_code.is_none()
         && !runner
+        && !check
         && !direct.interactive
         && (dash || (entry_file.is_none() && !std::io::IsTerminal::is_terminal(&std::io::stdin())));
     let (eval_code, entry_file) = if from_stdin {
@@ -794,6 +807,9 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     {
         let mut flags = direct.runtime.values();
         flags.extend(loader_values);
+        if check {
+            flags.extend(["--check".into(), "true".into(), "--vela-eval-script".into(), "true".into()]);
+        }
         if test {
             flags.extend(["--test".into(), "true".into()]);
             if direct.runtime.watch.enabled() {
@@ -842,7 +858,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     let mut eval_source: Option<String> = None;
     #[cfg(feature = "node")]
     let eval_code = if node_repl { Some(eval_code.unwrap_or_default()) } else { eval_code };
-    let file_to_run = if runner {
+    let file_to_run = if runner || check {
         eval_source = Some(MAIN_STUB.into());
         std::env::current_dir()
             .unwrap_or_else(|_| std::env::temp_dir())

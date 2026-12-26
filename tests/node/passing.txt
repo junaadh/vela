@@ -621,6 +621,8 @@ test/parallel/test-cli-options-as-flags.js
 test/parallel/test-cli-options-precedence.js
 test/parallel/test-cli-permission-deny-fs.js
 test/parallel/test-cli-permission-multiple-allow.js
+test/parallel/test-cli-syntax-eval.js
+test/parallel/test-cli-syntax-piped-bad.js
 test/parallel/test-cli-syntax-piped-good.js
 test/parallel/test-client-request-destroy.js
 test/parallel/test-cluster-accept-fail.js
@@ -4296,6 +4298,7 @@ test/sequential/test-child-process-execsync.js
 test/sequential/test-child-process-exit.js
 test/sequential/test-child-process-pass-fd.js
 test/sequential/test-cli-syntax-bad.js
+test/sequential/test-cli-syntax-file-not-found.js
 test/sequential/test-cli-syntax-good.js
 test/sequential/test-cluster-net-listen-ipv6only-none.js
 test/sequential/test-cluster-net-listen-ipv6only-rr.js

@@ -1,0 +1,38 @@
+-c bad.js 1 "" ./bad.js:1 | SyntaxError: Unexpected identifier 'bar'
+  starts "./bad.js:1"
+-c good.js 0 "" 
+-c good 0 "" 
+-c good.mjs 0 "" 
+-c module.js 0 "" 
+-c bad.mjs 1 "" ./bad.mjs:1 | SyntaxError: Unexpected identifier 'bar'
+  starts "./bad.mjs:1"
+-c nope.js 1 "" Error: Cannot find module './nope.js'
+-c 1 "" [stdin]:1 | SyntaxError: Unexpected identifier 'bar'
+  starts "[stdin]:1"
+-c - 0 "" 
+--input-type=module -c 1 "" [stdin]:1 | SyntaxError: Unexpected identifier 'bar'
+  starts "[stdin]:1"
+--input-type=module -c 0 "" 
+-r ./pre.cjs -c bad.js 1 "preload\n" ./bad.js:1 | SyntaxError: Unexpected identifier 'bar'
+  starts "./bad.js:1"
+-c -e foo 9 "" node: either --check or --eval can be used, not both
+-c -p foo 9 "" node: either --check or --eval can be used, not both
+--check bad.js 1 "" ./bad.js:1 | SyntaxError: Unexpected identifier 'bar'
+  starts "./bad.js:1"
+--check good.js 0 "" 
+--check good 0 "" 
+--check good.mjs 0 "" 
+--check module.js 0 "" 
+--check bad.mjs 1 "" ./bad.mjs:1 | SyntaxError: Unexpected identifier 'bar'
+  starts "./bad.mjs:1"
+--check nope.js 1 "" Error: Cannot find module './nope.js'
+--check 1 "" [stdin]:1 | SyntaxError: Unexpected identifier 'bar'
+  starts "[stdin]:1"
+--check - 0 "" 
+--input-type=module --check 1 "" [stdin]:1 | SyntaxError: Unexpected identifier 'bar'
+  starts "[stdin]:1"
+--input-type=module --check 0 "" 
+-r ./pre.cjs --check bad.js 1 "preload\n" ./bad.js:1 | SyntaxError: Unexpected identifier 'bar'
+  starts "./bad.js:1"
+--check -e foo 9 "" node: either --check or --eval can be used, not both
+--check -p foo 9 "" node: either --check or --eval can be used, not both

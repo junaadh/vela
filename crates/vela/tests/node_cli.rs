@@ -3744,3 +3744,9 @@ fn require_cache_stands_for_a_built_in() {
 fn sea_is_not_one_here() {
     file_agrees("sea_outside.cjs", include_str!("fixtures/sea_outside.txt"));
 }
+
+/// `-c` and `--check` check the syntax in the library, after what `--require` names. The expected output is Node's.
+#[test]
+fn check_syntax_is_nodes() {
+    file_agrees("check_syntax.cjs", include_str!("fixtures/check_syntax.txt"));
+}

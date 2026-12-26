@@ -907,6 +907,12 @@ internalBinding('vela_loop').setReportHooks(function reportField(value: unknown)
       }
     }
     const awaits: unknown = ReflectGet(thrown, 'topLevelAwaitLocations');
+    // A stack that already begins with its source line has no other put above it: the NUL says
+    // so to what prints it (`as_node` in crates/vela/src/diagnostic.rs).
+    const { decorated_private_symbol } = internalBinding('util').privateSymbols;
+    if ((thrown as { [key: symbol]: unknown })[decorated_private_symbol] === true) {
+      return `\0${inspect(thrown)}\n${footer}`;
+    }
     const before = ArrayIsArray(awaits) && getOptionValue('--experimental-print-required-tla') === true ?
       (require('node:internal/modules/esm/module_job') as typeof import('node:internal/modules/esm/module_job')).showTopLevelAwaits(awaits) :
       isError(thrown) ? '\n' : '';
@@ -1641,6 +1647,7 @@ function startMain(): void {
   // So do `--test` and `--bench`, whose files are their runner's.
   const testing = getOptionValue('--test') === true;
   const benching = getOptionValue('--bench') === true;
+  // So does `--check`.
   if (testing || benching || getOptionValue('--vela-eval-script') === true) {
     ObjectDefineProperty(globalThis, '__velaRunMain', {
       __proto__: null,
@@ -1652,7 +1659,9 @@ function startMain(): void {
         if (getOptionValue('--interactive') === true) {
           require('node:internal/main/repl');
         }
-        if (testing) {
+        if (getOptionValue('--check') === true) {
+          require('node:internal/main/check_syntax');
+        } else if (testing) {
           require('node:internal/main/test_runner');
         } else if (benching) {
           require('node:internal/main/bench_runner');
