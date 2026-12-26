@@ -3691,3 +3691,11 @@ fn trace_env_names_each_access() {
 fn replaced_built_ins_leave_the_library_working() {
     file_agrees("replaced_globals.cjs", include_str!("fixtures/replaced_globals.txt"));
 }
+
+/// What `--require` names loads with `module.isPreloading`, from a parent that has Node's
+/// lookup paths. The expected output is Node's.
+#[test]
+fn preloaded_modules_know_they_are_preloaded() {
+    let output = vela().args(["--require", "./tests/fixtures/preload_state_first.cjs", "tests/fixtures/preload_state.cjs"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/preload_state.txt"), "{output:?}");
+}

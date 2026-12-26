@@ -366,6 +366,13 @@ defineProperty(Module.prototype, "constructor", {
 });
 const resolveFilename = Module._resolveFilename;
 
+/** Whether what `--require` names is loading: the program's roots around those say so. */
+let preloading = false;
+export function setPreloading(now: boolean): void {
+  preloading = now;
+}
+defineProperty(Module.prototype, "isPreloading", { get: () => preloading });
+
 function updateChildren(parent: Module | null | undefined, child: Module, scan: boolean): void {
   const children = parent?.children;
   if (children && !(scan && children.includes(child))) {

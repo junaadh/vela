@@ -3252,10 +3252,17 @@ impl Compiler<'_> {
             // The CommonJS cache keys the wrapper by filename. Use one parent
             // for all requires, just as Node's Module._preloadModules does.
             if !loader.require.is_empty() {
-                let code = loader.require.iter()
-                    .map(|specifier| format!("require({});\n", modules::quote(specifier)))
+                // Node's preloads have a parent that looks in the `node_modules` from the
+                // working directory up.
+                let code = std::iter::once("module.paths = module.constructor._nodeModulePaths(process.cwd());\n".into())
+                    .chain(loader.require.iter().map(|specifier| format!("require({});\n", modules::quote(specifier))))
                     .collect();
+                let runtime = modules::quote(commonjs::RUNTIME_SPECIFIER);
+                // `module.isPreloading`, which Node says while these load.
+                let says = |now: bool| format!("import {{ setPreloading }} from {runtime};\nsetPreloading({now});\n");
+                preload("[preload].mjs", says(true))?;
                 preload("[preload].cjs", code)?;
+                preload("[preload].mjs", says(false))?;
             }
             // The bootstrap defines it; a name of its own keeps the two wrappers apart.
             if loader.frozen_intrinsics {
