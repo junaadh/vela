@@ -599,6 +599,10 @@ const importCallback = async (load: () => ModuleJob, source: boolean): Promise<u
 // `diagnostics_channel` is loaded.
 type ImportTracer = (specifier: unknown, parent: string, run: () => Promise<unknown>) => Promise<unknown>;
 let importTracer: ImportTracer | undefined;
+// And around a `require`. It is kept here, not in the loader, which may not have run yet
+// when `diagnostics_channel` does (an embedded run).
+type RequireTracer = (id: string, parentFilename: string | undefined, load: () => unknown) => unknown;
+let requireTracer: RequireTracer | undefined;
 
 // The engine passes on what the host's promise becomes.
 const importModule = (load: () => ModuleJob, specifier: unknown, parent: string, source = false): unknown => {

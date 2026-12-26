@@ -54,6 +54,9 @@ export interface Host {
   warn(message: string): void;
   /** `util.inspect`. */
   inspect(value: unknown): string;
+  /** What the `module.require` tracing channel puts around a `require`, once
+   * `diagnostics_channel` is loaded. */
+  requireTracer(): ((id: string, parentFilename: string | undefined, load: () => unknown) => unknown) | undefined;
   /** An environment variable, as Node's `safeGetenv` reads it. */
   env(name: string): string | undefined;
   /** `process.execPath`. */
@@ -107,14 +110,6 @@ let host: Host | undefined;
 export function setHost(given: Host): void {
   host = given;
   Module._initPaths();
-}
-
-/** What the `module.require` tracing channel puts around a `require`, once
- * `diagnostics_channel` is loaded. */
-type Tracer = (id: string, parentFilename: string | undefined, load: () => unknown) => unknown;
-let tracer: Tracer | undefined;
-export function setRequireTracer(given: Tracer): void {
-  tracer = given;
 }
 
 let hooks: Hooks | undefined;
@@ -300,6 +295,7 @@ export class Module {
       error.code = "ERR_INVALID_ARG_VALUE";
       throw error;
     }
+    const tracer = host?.requireTracer();
     return tracer === undefined ? Module._load(id, this, false) : tracer(id, this.filename ?? undefined, () => Module._load(id, this, false));
   }
 

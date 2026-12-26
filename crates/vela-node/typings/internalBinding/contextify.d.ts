@@ -49,6 +49,8 @@ export type ImportCallback = (
   option: symbol, specifier: string, phase: number, attributes: Record<string, string>, referrerName: string,
 ) => unknown;
 
+type RequireTracer = (id: string, parentFilename: string | undefined, load: () => unknown) => unknown;
+
 export interface ContextifyBinding {
   startSigintWatchdog(): boolean;
   stopSigintWatchdog(): boolean;
@@ -84,6 +86,9 @@ export interface ContextifyBinding {
   } | undefined): void;
   /** Modules that load from here on have no `import.meta.resolve`. */
   disallowMetaResolve(): void;
+  /** What the `module.require` tracing channel puts around every `require`. */
+  setRequireTracer(tracer: RequireTracer): void;
+  requireTracer(): RequireTracer | undefined;
   /** What the `module.import` tracing channel puts around every `import()`. */
   setImportTracer(tracer: (specifier: unknown, parent: string, run: () => Promise<unknown>) => Promise<unknown>): void;
   /** The number the compiler knows a host defined option by. */

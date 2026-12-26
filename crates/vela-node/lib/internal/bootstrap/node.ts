@@ -1447,6 +1447,7 @@ setLoaderHost({
   isProxy: (value) => (require('node:internal/util/types') as typeof import('node:internal/util/types')).isProxy(value),
   warn: (message) => process.emitWarning(message),
   inspect: (value) => require('node:internal/util/inspect').inspect(value),
+  requireTracer: () => internalBinding('contextify').requireTracer(),
   env: (name) => process.env[name],
   execPath: () => process.execPath,
   resolvePath: (...segments) => require('node:path').resolve(...segments),
