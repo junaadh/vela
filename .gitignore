@@ -1,1 +1,15 @@
 /target
+
+# Output of runs by hand, and the lock file of a mistyped `lockf`
+/*.txt
+/*.log
+/lockf
+*.profraw
+*.cpuprofile
+*.heapsnapshot
+
+# Of one machine or person
+.DS_Store
+.env
+.env.*
+/.claude/settings.local.json
