@@ -145,9 +145,12 @@ const { escape, unescape } = globalThis;
 /** A class as far as its prototype goes. */
 interface Constructed { prototype: object }
 type Namespace = Record<string, Constructed>;
-const { Intl, SharedArrayBuffer, Temporal, WebAssembly } = globalThis as unknown as {
-  Intl?: Namespace; SharedArrayBuffer?: Constructed; Temporal?: Namespace; WebAssembly?: Namespace;
-};
+const named: { Intl?: object; SharedArrayBuffer?: Constructed; Temporal?: object; WebAssembly?: object } = globalThis;
+const { SharedArrayBuffer } = named;
+// Each namespace holds classes by name.
+const Intl = named.Intl as Namespace | undefined;
+const Temporal = named.Temporal as Namespace | undefined;
+const WebAssembly = named.WebAssembly as Namespace | undefined;
 
 export default function freezeIntrinsics(): void {
   const { Console } = require('node:console') as typeof import('node:console');
